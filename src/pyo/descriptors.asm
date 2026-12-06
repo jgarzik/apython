@@ -2758,6 +2758,7 @@ staticmethod_type:
     dq PyStaticMethodObject.sm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; classmethod_type - type descriptor for classmethod wrapper
 align 8
@@ -2793,6 +2794,7 @@ classmethod_type:
     dq PyClassMethodObject.cm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; classmethod_descriptor_type - C/builtin classmethod descriptor (types.ClassMethodDescriptorType)
 extern classmethod_descr_repr
@@ -2831,6 +2833,7 @@ classmethod_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; property_type - type descriptor for property descriptor
 align 8
@@ -2866,6 +2869,7 @@ property_type:
     dq 0           ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; member_descr_type - type descriptor for __slots__ member descriptors
 md_name_str: db "member_descriptor", 0
@@ -2902,6 +2906,7 @@ member_descr_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 u_name_str: db "types.UnionType", 0
@@ -2939,6 +2944,7 @@ union_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 
 section .text
@@ -3014,6 +3020,7 @@ getset_descr_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 mp_name_str: db "mappingproxy", 0
@@ -3051,6 +3058,7 @@ mappingproxy_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 mappingproxy_number_methods:

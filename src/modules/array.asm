@@ -1769,6 +1769,7 @@ array_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq array_as_buffer          ; tp_as_buffer
+    dq 0                        ; tp_version
 section .text
 
 ;; ============================================================================

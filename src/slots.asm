@@ -155,7 +155,7 @@ DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
     ; Allocated for this type, so this type frees it: user_type_dealloc reads
     ; the bit.  rax is the table and stays so.
     mov rcx, [rbp - SET_OWNS]
-    or [rbx + PyTypeObject.tp_flags], rcx
+    lock or [rbx + PyTypeObject.tp_flags], rcx
 
 .have:
     pop r14

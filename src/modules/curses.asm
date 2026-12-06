@@ -3112,4 +3112,5 @@ ncurses_ver_type:
     dq 0
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
     dq nv_desc                          ; STRUCTSEQ_DESC

@@ -2886,6 +2886,7 @@ task_step_wrapper_type:
     dq 0                            ; tp_dictoffset
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 task_wakeup_type:
@@ -2919,6 +2920,7 @@ task_wakeup_type:
     dq 0                            ; tp_dictoffset
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .rodata
 tmod_asyncio:        db "_asyncio", 0

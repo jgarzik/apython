@@ -1431,6 +1431,7 @@ mbuf_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 global bufferwrapper_type
@@ -1465,3 +1466,4 @@ bufferwrapper_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq bufferwrapper_as_buffer  ; tp_as_buffer
+    dq 0                        ; tp_version

@@ -9,6 +9,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "helgrind.inc"
 extern dict_get
 extern dict_set
 extern type_number_methods
@@ -495,15 +496,11 @@ DEF_FUNC_BARE type_bump_version
     lock xadd [rel type_version_counter], eax
     inc eax                         ; eax = new version value
     jz .tbv_ver_retry               ; skip 0 (sentinel for unversioned)
-    mov ecx, eax                    ; keep new 32-bit version in ecx
-.tbv_cas:
-    mov rax, [rdi + PyTypeObject.tp_flags]
-    mov edx, eax                    ; keep low 32 flag bits
-    mov r8, rcx
-    shl r8, TYPE_VERSION_SHIFT
-    or rdx, r8
-    lock cmpxchg [rdi + PyTypeObject.tp_flags], rdx
-    jne .tbv_cas
+%ifdef HELGRIND
+    lea rcx, [rdi + PyTypeObject.tp_version]
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    xchg [rdi + PyTypeObject.tp_version], eax
 .tbv_out:
     ret
 END_FUNC type_bump_version
@@ -570,11 +567,12 @@ DEF_FUNC type_clear_version_tree
     test rdi, rdi
     jz .tcvt_out
     mov rbx, rdi
-.tcvt_cas:
-    mov rax, [rbx + PyTypeObject.tp_flags]
-    mov edx, eax                    ; keep low 32 flag bits, version = 0
-    lock cmpxchg [rbx + PyTypeObject.tp_flags], rdx
-    jne .tcvt_cas
+%ifdef HELGRIND
+    lea rcx, [rbx + PyTypeObject.tp_version]
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    xor eax, eax
+    xchg [rbx + PyTypeObject.tp_version], eax
     mov rdi, rbx
     call sub_list_snapshot
     test rax, rax

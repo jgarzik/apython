@@ -1279,6 +1279,7 @@ lru_elem_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
 
 align 8
 global lru_cache_type
@@ -1313,6 +1314,7 @@ lru_cache_type:
     dq PyLruCacheObject.lc_dict         ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .rodata
 lru_elem_tp_name:   db "functools._lru_list_elem", 0

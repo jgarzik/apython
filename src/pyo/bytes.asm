@@ -3220,6 +3220,7 @@ bytes_type:
     dq 0                        ; tp_tailslots
     extern bytes_as_buffer
     dq bytes_as_buffer          ; tp_as_buffer
+    dq 0                        ; tp_version
 align 8
 global bytes_iter_type
 bytes_iter_type:
@@ -3253,6 +3254,7 @@ bytes_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .rodata
 bytes_range_msg: db "bytes must be in range(0, 256)", 0

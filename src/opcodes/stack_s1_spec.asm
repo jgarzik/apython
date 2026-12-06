@@ -806,8 +806,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     ja .lai_s1_deopt
 
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lai_s1_deopt
 
@@ -853,8 +852,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
 
     OBJ_LOCK rdi
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lai_s1_mt_unlock_inst_deopt
 
@@ -935,8 +933,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
     V_TEST_PTR r14, rax
     ja .lamnd_s1_deopt
     mov rax, [r14 + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, [rbx]
     jne .lamnd_s1_deopt
 

@@ -1338,6 +1338,7 @@ task_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; The loop is per thread, as CPython's running loop is: ThreadState.eventloop
 ; (src/include/threadstate.inc), with its backend's state beside it.

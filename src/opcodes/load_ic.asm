@@ -303,8 +303,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict
     V_TEST_PTR rdi, rax
     ja .lamnd_deopt
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, [rbx]                  ; CACHE[+0] = static type version
     jne .lamnd_deopt
 
@@ -359,8 +358,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
 
     ; Guard 1: the type's VERSION == the cached one
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, [rbx]                 ; CACHE[+0]
     jne .lam_deopt
 
@@ -532,8 +530,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     ; Step 2: asymmetric-RCU guard + INCREF cached method (zero OBJ_LOCK held).
     IC_READ_LOCK_VM
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, [rbx]
     jne .lam_mt_rcu_deopt
     mov rax, [rax + PyTypeObject.tp_dict]
@@ -632,8 +629,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     ; no data descriptor for this name), all invalidated via
     ; type_refresh_attr_flags down every subclass.
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]           ; CACHE[+0] = the type's version
     jne .lai_deopt
 
@@ -697,8 +693,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     ; OBJ_LOCK inst pins ob_type and inst_dict against concurrent __class__/__dict__ swaps.
     OBJ_LOCK rdi
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lai_mt_unlock_inst_deopt
 
@@ -820,8 +815,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; checked about the MRO -- all of that moves only through
     ; type_refresh_attr_flags, which stamps a new version down every subclass.
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]            ; CACHE[+0] = the type's version
     jne .lap_deopt
 
@@ -996,8 +990,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 
     IC_READ_LOCK_VM
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lap_mt_rcu_deopt
 
@@ -1091,8 +1084,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
 
     ; Guard 1: the type, in the state the install site vetted it in.
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]            ; CACHE[+0] = version
     jne .sai_deopt
 
@@ -1168,8 +1160,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
 
     OBJ_LOCK rdi
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .sai_mt_unlock_inst_deopt
 
@@ -1299,8 +1290,7 @@ DEF_FUNC_BARE op_store_attr_slot
     ja .sas_deopt
 
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]            ; CACHE[+0] = version
     jne .sas_deopt
 
@@ -1329,8 +1319,7 @@ DEF_FUNC_BARE op_store_attr_slot
 
     OBJ_LOCK rdi
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .sas_mt_unlock_deopt
 

@@ -1561,6 +1561,7 @@ semlock_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .rodata
 align 8

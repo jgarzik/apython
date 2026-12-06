@@ -367,6 +367,7 @@ bool_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; True and False are integers of one limb and of none: static, immortal, and
 ; laid out as any heap integer is (see pyo/int_obj.asm).
@@ -576,6 +577,7 @@ none_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; None singleton - immortal object, never freed
 align 8
@@ -699,6 +701,7 @@ notimpl_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; NotImplemented singleton - immortal object, never freed
 align 8
@@ -759,6 +762,7 @@ ellipsis_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Ellipsis singleton - immortal object, never freed
 align 8

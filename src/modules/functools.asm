@@ -2093,6 +2093,7 @@ keywrapper_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 global partial_type
@@ -2127,6 +2128,7 @@ partial_type:
     dq PyPartialObject.p_dict           ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .rodata
 ft_n_module:        db "_functools", 0

@@ -1411,20 +1411,24 @@ struc PyTypeObject
     ; Pointer to PyBufferProcs (bf_getbuffer, bf_releasebuffer), or 0 when the
     ; type does not support the buffer protocol.
     .tp_as_buffer:   resq 1  ; +232
+    ; Monotonic 32-bit type attribute version (0 = unversioned).  Separate from
+    ; tp_flags so version bumps and flag updates never contend or race.
+    .tp_version:     resd 1  ; +240
+    .tp_ver_pad:     resd 1  ; +244
 endstruc
 
 TYPE_OBJECT_SIZE equ PyTypeObject_size
 
-; Two words past PyTypeObject, for a HEAPTYPE only -- a static type's table
-; ends at PyTypeObject_size and nothing reads past it.
-;
-; The first is where a struct sequence keeps its descriptor (STRUCTSEQ_DESC,
-; below), so a class that derives from one finds it where it looks; the second
-; is CPython's ht_qualname.  __qualname__ lives here (exposed via a getset on
-; `type`) rather than in tp_dict so `'__qualname__' in C.__dict__` is False and
-; instances of C do not inherit it via instance lookup.
-HT_QUALNAME        equ PyTypeObject_size + 8
-HEAPTYPE_ALLOC_SIZE equ PyTypeObject_size + 16
+; Heap-type extension layout: PyTypeObject followed by two heap-only qwords
+; (structseq descriptor at +PyTypeObject_size and __qualname__ at +8).
+struc PyHeapType
+    .ht_type:      resb PyTypeObject_size
+    .ht_structseq: resq 1
+    .ht_qualname:  resq 1
+endstruc
+
+HT_QUALNAME         equ PyHeapType.ht_qualname
+HEAPTYPE_ALLOC_SIZE equ PyHeapType_size
 
 ; Number methods structure
 struc PyNumberMethods
@@ -1641,7 +1645,7 @@ struc StructSeqDesc
 endstruc
 
 ; The descriptor's offset within a struct-sequence type object.
-STRUCTSEQ_DESC equ PyTypeObject_size
+STRUCTSEQ_DESC equ PyHeapType.ht_structseq
 
 ; One row of builtin_module_table (src/modtable.asm): a module compiled into
 ; the interpreter.  Both sys.modules and sys.builtin_module_names are built
@@ -1791,21 +1795,8 @@ TYPE_FLAG_OSERROR_SUBCLASS equ 0x20000000
 ; ob_data that instance_dealloc must free and array ops must recognise.
 TYPE_FLAG_ARRAY_SUBCLASS   equ 0x40000000
 
-; The type's VERSION lives in the high 32 bits of tp_flags, which the flags
-; above leave free. It is a stamp from one global
-; counter, so a version identifies a particular type in a particular state of
-; its dict, and comparing one is both "the same class" and "nothing has been
-; added to it or to anything in its MRO since".
-;
-; Stored in the upper 32 bits of tp_flags rather than a new PyTypeObject
-; field because STRUCTSEQ_DESC sits at PyTypeObject_size and static type
-; tables are fixed-width dq tables.
-;
-; ZERO MEANS NEVER CACHE.  A static type's hand-written table has zeroes there
-; and never gets a version, which is correct rather than merely safe: its
-; instances have no instance dict, so the caches that read this do not apply
-; to them.  type_bump_version skips zero on wraparound, as dk_version does.
-TYPE_VERSION_SHIFT equ 32
+; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
+; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.
 
 ; Comparison opcodes (used by tp_richcompare)
 PY_LT equ 0

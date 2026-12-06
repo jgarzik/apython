@@ -3492,6 +3492,7 @@ et_treebuilder_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
 
 align 8
 global et_xmlparser_type
@@ -3526,6 +3527,7 @@ et_xmlparser_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
 
 section .rodata
 etp_tb_tp_name:    db "xml.etree.ElementTree.TreeBuilder", 0

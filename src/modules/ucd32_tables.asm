@@ -44,6 +44,7 @@ ucd32_category_strings:
     dq ucd32_category_s27
     dq ucd32_category_s28
     dq ucd32_category_s29
+    dq 0                        ; tp_version
 ucd32_category_s0: db "Cc", 0
 ucd32_category_s1: db "Cf", 0
 ucd32_category_s2: db "Cn", 0

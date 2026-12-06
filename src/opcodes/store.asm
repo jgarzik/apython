@@ -798,8 +798,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
 
     ; The version the handler will guard on.
     mov [rbp - STS_TYPE], rax
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rax + PyTypeObject.tp_version]
     test ecx, ecx
     jz .sts_out
     mov [rbp - STS_VER], ecx
@@ -866,8 +865,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
 %endif
     ; Verify tp_version unchanged since pre-lookup snapshot.
     mov rcx, [rbp - STS_TYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     cmp ecx, [rbp - STS_VER]
     jne .sts_out
     extern ic_spec_lock
@@ -970,8 +968,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
 
     ; Verify tp_version unchanged since pre-lookup snapshot.
     mov rax, [rbp - STS_TYPE]
-    mov rax, [rax + PyTypeObject.tp_flags]
-    shr rax, TYPE_VERSION_SHIFT
+    mov eax, [rax + PyTypeObject.tp_version]
     cmp eax, [rbp - STS_VER]
     jne .sts_out
 

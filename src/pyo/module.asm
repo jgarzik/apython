@@ -1099,6 +1099,7 @@ module_type:
     dq PyModuleObject.mod_dict  ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ;; ============================================================================
 ;; (was src/pyo/namespace.asm)
@@ -1657,6 +1658,7 @@ namespace_type:
     dq PySimpleNamespaceObject.ns_dict  ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .text
 

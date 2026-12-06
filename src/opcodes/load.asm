@@ -587,8 +587,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Look up attribute; snapshot pre-lookup tp_version so MT IC installs can
     ; verify no type_setattr occurred between lookup and CACHE publication.
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     mov [rbp - LA_PRE_VER], rdx
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
@@ -966,8 +965,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The version is what the handler guards on, so a type without one -- a
     ; static type, whose instances have no instance dict anyway -- cannot be
     ; cached.
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rax + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_simple_push
     mov [rbp - LA_TAGTYPE], rax    ; the type, held across the calls below
@@ -1037,8 +1035,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     mov word [rbx + 4], ax         ; CACHE[+4] = dense index
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
     jmp .la_simple_push
@@ -1088,8 +1085,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; Verify tp_version is unchanged since pre-lookup snapshot.
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_simple_push
     cmp rcx, [rbp - LA_PRE_VER]
@@ -1256,9 +1252,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_method_push             ; no tp_dict, skip
 
     ; Write CACHE: [+0]=type version(32b), [+4]=dk_version(16b), [+6]=descr(64b)
-    mov rax, [rcx + PyTypeObject.tp_flags]
-    mov r8, rax
-    shr rax, TYPE_VERSION_SHIFT
+    mov r8, [rcx + PyTypeObject.tp_flags]
+    mov eax, [rcx + PyTypeObject.tp_version]
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
     ; Dictless immutable static builtin type with no tp_getattr (dict, list,
@@ -1453,8 +1448,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The version is what the handler guards on, and it is what pins the
     ; property the getter is read out of: rebinding the class attribute goes
     ; through type_setattr, which stamps a new one down every subclass.
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rax + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_prop_call
     mov [rbp - LA_TAGTYPE], rax
@@ -1509,8 +1503,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; rewrite the very class this cached, and a version stamped after it would
     ; be the new one against a getter read before it.
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_prop_call
     cmp rcx, [rbp - LA_PRE_VER]

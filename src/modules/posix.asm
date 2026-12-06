@@ -3333,6 +3333,7 @@ stat_result_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
     dq sr_desc                  ; STRUCTSEQ_DESC
 
 align 8
@@ -3368,6 +3369,7 @@ uname_result_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
     dq un_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 align 8
@@ -3403,6 +3405,7 @@ terminal_size_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
     dq ts_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata

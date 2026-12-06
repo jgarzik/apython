@@ -1065,6 +1065,7 @@ dict_keys_view_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Dict values view type
 align 8
@@ -1100,6 +1101,7 @@ dict_values_view_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Dict items view type
 align 8
@@ -1135,3 +1137,4 @@ dict_items_view_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version

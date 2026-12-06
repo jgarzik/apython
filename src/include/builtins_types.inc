@@ -54,6 +54,7 @@ builtin_func_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Method descriptor type object (e.g. list.append, str.upper)
 align 8
@@ -89,6 +90,7 @@ method_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Wrapper descriptor type object (e.g. int.__add__, object.__init__)
 align 8
@@ -124,6 +126,7 @@ wrapper_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .bss
 global bfg_get_cached

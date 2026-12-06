@@ -2336,6 +2336,7 @@ profiler_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 global profiler_entry_type
@@ -2370,6 +2371,7 @@ profiler_entry_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
     dq lsp_entry_desc                   ; STRUCTSEQ_DESC
 
 align 8
@@ -2405,6 +2407,7 @@ profiler_subentry_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
     dq lsp_subentry_desc                ; STRUCTSEQ_DESC
 
 section .rodata

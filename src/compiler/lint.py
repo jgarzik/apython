@@ -766,13 +766,23 @@ def check_macro_type_tables(files, nfields):
     bad = []
     for path in files:
         src = open(path).read()
-        for m in re.finditer(r'^%macro\s+(\w+)\s+\d+\s*$(.*?)^%endmacro',
+        for m in re.finditer(r'^%macro\s+(\w+)\s+\d+(?:-\d+)?(?:\s+\S+)?\s*$(.*?)^%endmacro',
                              src, re.S | re.M):
             body = m.group(2)
             if 'ob_ref_local' not in body or 'tp_name' not in body:
                 continue
             n = 0
+            in_else = False
             for L in body.split('\n'):
+                s = L.strip()
+                if s.startswith('%else'):
+                    in_else = True
+                    continue
+                if s.startswith('%endif'):
+                    in_else = False
+                    continue
+                if in_else:
+                    continue
                 d = dq.match(L)
                 if d:
                     n += int(d.group(1)) if d.group(1) else 1
@@ -782,6 +792,40 @@ def check_macro_type_tables(files, nfields):
                             "macro %s lays out %d qwords, PyTypeObject is %d"
                             % (m.group(1), n, nfields),
                             "every type it builds reads the next object's fields"))
+    return bad
+
+
+TP_FLAGS_PREPUB_FILES = frozenset({
+    'src/buildclass.asm',
+    'src/buildclass_type.asm',
+    'src/buildclass_ns.asm',
+    'src/buildclass_stmt.asm',
+    'src/pyo/structseq.asm',
+    'src/modules/asyncio_future.asm',
+    'src/modules/asyncio_task.asm',
+})
+TP_FLAGS_WRITE_RE = re.compile(
+    r'^\s*(?!lock\b)(?:mov|or|and|xor|bts|btr)\b[^;\n]*\[[^\]\n]*PyTypeObject\.tp_flags\]',
+    re.I,
+)
+
+
+def check_tp_flags_writes(files):
+    """Post-publication writes to PyTypeObject.tp_flags must be atomic (`lock`)."""
+    bad = []
+    for path in files:
+        if path in TP_FLAGS_PREPUB_FILES:
+            continue
+        for lineno, line in enumerate(open(path), 1):
+            code = line.split(';', 1)[0]
+            if 'PyTypeObject.tp_flags]' not in code:
+                continue
+            # Only flag when tp_flags is the destination operand (before comma).
+            lhs = code.split(',', 1)[0]
+            if TP_FLAGS_WRITE_RE.match(lhs):
+                bad.append((path, lineno,
+                            "unlocked write to PyTypeObject.tp_flags: `%s`" % code.strip(),
+                            "use `lock or` / `lock cmpxchg` so concurrent weakref/slot updates cannot be lost"))
     return bad
 
 
@@ -1992,7 +2036,8 @@ def main():
                 + check_handler_vm_regs(everything)
                 + check_lazy_publish(everything)
                 + check_abi_contracts(everything)
-                + check_gmp_immutability(everything))
+                + check_gmp_immutability(everything)
+                + check_tp_flags_writes(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

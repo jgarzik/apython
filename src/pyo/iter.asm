@@ -2964,6 +2964,7 @@ list_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Tuple iterator type
 align 8
@@ -2999,6 +3000,7 @@ tuple_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Range iterator type
 align 8
@@ -3034,6 +3036,7 @@ longrange_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 global range_iter_type
@@ -3068,6 +3071,7 @@ range_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Range object type (reusable sequence, creates fresh iterators)
 align 8
@@ -3122,6 +3126,7 @@ range_obj_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 ; Range object sequence methods
 align 8

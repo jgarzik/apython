@@ -2101,6 +2101,7 @@ weakref_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 proxy_seq_methods:
@@ -2190,6 +2191,7 @@ proxy_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 align 8
 global callableproxy_type
@@ -2224,6 +2226,7 @@ callableproxy_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
 
 section .text
 

@@ -44,6 +44,7 @@ udp_category_strings:
     dq udp_category_s27
     dq udp_category_s28
     dq udp_category_s29
+    dq 0                        ; tp_version
 udp_category_s0: db "Cc", 0
 udp_category_s1: db "Cf", 0
 udp_category_s2: db "Cn", 0
