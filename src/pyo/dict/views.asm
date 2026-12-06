@@ -68,7 +68,9 @@ section .text
 ;; dict_view_new(rdi=dict, rsi=kind, rdx=type_ptr) -> PyDictViewObject*
 ;; Create a new dict view. kind: 0=keys, 1=values, 2=items
 ;; ============================================================================
-DEF_FUNC dict_view_new, 8            ; 3 pushes, so rsp is 16-aligned
+DVN_RES   equ 8             ; the new view
+DVN_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC dict_view_new, DVN_FRAME
     push rbx
     push r12
     push r13
@@ -85,14 +87,12 @@ DEF_FUNC dict_view_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + PyDictViewObject.dv_kind], r12
 
     ; INCREF dict
-    push rax
+    mov [rbp - DVN_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DVN_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DVN_RES]
 
     pop r13
     pop r12
@@ -137,7 +137,9 @@ END_FUNC dict_view_len
 ;; dict_view_iter(rdi=view) -> PyDictIterObject*
 ;; Create an iterator for this view, using the view's kind.
 ;; ============================================================================
-DEF_FUNC dict_view_iter
+DVI_RES   equ 8             ; the new iterator
+DVI_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC dict_view_iter, DVI_FRAME
     push rbx
     push r12
 
@@ -170,13 +172,11 @@ DEF_FUNC dict_view_iter
     mov [rax + PyDictIterObject.it_version], rcx
 
     ; INCREF dict
-    push rax                    ; save iterator
+    mov [rbp - DVI_RES], rax    ; save iterator
     call obj_incref
-    pop rax                     ; restore iterator
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DVI_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DVI_RES]
 
     pop r12
     pop rbx
@@ -198,6 +198,7 @@ END_FUNC dict_view_iter
 DVR_VIEW  equ 8
 DVR_LIST  equ 16
 DVR_TEXT  equ 24
+DVR_RES   equ 32            ; the str being built
 DVR_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 
 DEF_FUNC dict_view_repr, DVR_FRAME
@@ -283,20 +284,20 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
     mov qword [rax + PyStrObject.ob_cp_index], 0
-    push rax
+    mov [rbp - DVR_RES], rax
 
     lea rdi, [rax + PyStrObject.data]
     mov rsi, rbx
     mov rdx, r12
     call ap_memcpy
-    mov rax, [rsp]
+    mov rax, [rbp - DVR_RES]
     mov byte [rax + PyStrObject.data + r12], '('
     lea rdi, [rax + PyStrObject.data + r12 + 1]
     mov rcx, [rbp - DVR_TEXT]
     lea rsi, [rcx + PyStrObject.data]
     mov rdx, [rcx + PyStrObject.ob_size]
     call ap_memcpy
-    mov rax, [rsp]
+    mov rax, [rbp - DVR_RES]
     mov rcx, [rbp - DVR_TEXT]
     mov rdx, [rcx + PyStrObject.ob_size]
     lea rcx, [r12 + rdx]
@@ -310,7 +311,7 @@ DEF_FUNC dict_view_repr, DVR_FRAME
 
     mov rdi, [rbp - DVR_TEXT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - DVR_RES]
     pop r12
     pop rbx
     leave
@@ -510,7 +511,7 @@ END_FUNC dict_view_binop
 ;; dict_view_<op>(rdi = left Value, rsi = right Value) -> rax = Value, or 0
 ;; One of the four set operators, named for the slot it fills.
 ;; ============================================================================
-DEF_FUNC_LOCAL dict_view_%1, 8      ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL dict_view_%1         ; no frame, + 0 pushes: 16-aligned
     mov edx, %2
     call dict_view_binop
     leave

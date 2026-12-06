@@ -376,14 +376,14 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     ; pairs and reject a mappingproxy while update accepted both.
     call dict_new
     mov r15, rax
-    sub rsp, 24
+    sub rsp, 16                         ; (self, args[0]): keeps rsp 16-aligned
     mov [rsp], r15
     mov rax, [rbx]                      ; args[0]
     mov [rsp + 8], rax
     mov rdi, rsp
     mov esi, 2
     call dict_method_update             ; kw_names_pending is already cleared
-    add rsp, 24
+    add rsp, 16
     ERR_NULL .dtc_update_failed         ; update left its exception pending
     mov rdi, rax
     DECREF_V rdi, rsi                   ; the None it returns
@@ -1228,17 +1228,19 @@ DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 ;; a str or bytes is not, and a tuple counts only while it is tracked itself.
 ;; gc_track is idempotent, so this is safe to call on every insertion.
 ;; ============================================================================
-DEF_FUNC dict_maybe_track, 8            ; 1 pushes, so rsp is 16-aligned
+DMT_VAL   equ 8             ; the value, across the key's test
+DMT_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_maybe_track, DMT_FRAME
     push rbx
     mov rbx, rdi
     cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .dmt_done               ; already in a generation
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jnz .dmt_done               ; private instance __dict__: owner traverses inline
-    push rdx                    ; the value, across the key's test
+    mov [rbp - DMT_VAL], rdx
     mov rdi, rsi
     call dict_value_trackable
-    pop rdi                     ; the value
+    mov rdi, [rbp - DMT_VAL]
     test eax, eax
     jnz .dmt_track
     call dict_value_trackable
@@ -1965,7 +1967,9 @@ extern dict_repr
 ;; Create a new dict key iterator.
 ;; rdi = dict
 ;; ============================================================================
-DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DTI_RES   equ 8             ; the new iterator
+DTI_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_tp_iter, DTI_FRAME
     push rbx
 
     mov rbx, rdi               ; save dict
@@ -1991,14 +1995,12 @@ DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rax + PyDictIterObject.it_version], rcx
 
     ; INCREF the dict
-    push rax
+    mov [rbp - DTI_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DTI_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DTI_RES]
 
     pop rbx
     leave
@@ -2072,7 +2074,9 @@ DEF_FUNC_BARE dict_iter_next
 
     mov edi, 2
     extern tuple_new
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call tuple_new
+    add rsp, 8
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], rbx
     mov [r9 + 8], r12
@@ -2227,10 +2231,12 @@ extern dict_richcompare
 ;; Called as dict.__reversed__(self).
 ;; args[0] = dict (self), nargs = 1
 ;; ============================================================================
-DEF_FUNC dict_reversed
+DRV_RES   equ 8             ; the new iterator
+DRV_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_reversed, DRV_FRAME
+    push rbx
     ; args[0] = self (dict)
     mov rax, [rdi]             ; dict payload
-    push rbx
 
     mov rbx, rax               ; rbx = dict
 
@@ -2251,14 +2257,12 @@ DEF_FUNC dict_reversed
     mov [rax + PyDictIterObject.it_version], rcx
 
     ; INCREF the dict
-    push rax
+    mov [rbp - DRV_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DRV_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DRV_RES]
 
     pop rbx
     leave
@@ -2322,7 +2326,9 @@ DEF_FUNC_BARE dict_rev_iter_next
     INCREF_V r12, rdx
     OBJ_UNLOCK r11
     mov edi, 2
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call tuple_new
+    add rsp, 8
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], rbx
     mov [r9 + 8], r12
