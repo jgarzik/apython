@@ -198,6 +198,7 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov [rax + PyStrObject.ob_size], r12
     mov qword [rax + PyStrObject.ob_hash], -1
     mov [rax + PyStrObject.ob_length], r12   ; corrected after the copy
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov qword [rax + PyStrObject.data + r12], 0
     ; The tail __dict__ and every tail slot start empty.  gc_alloc does not
     ; zero, and a slot read before it is written is a Value either way.

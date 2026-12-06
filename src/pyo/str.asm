@@ -460,6 +460,75 @@ END_FUNC str_set_length
 
 
 ;; ============================================================================
+;; str_cp_index_build(rdi = PyStrObject*) -> rax = uint64_t* byte-offset table
+;;
+;; Lazily build and atomically publish a checkpoint table storing the UTF-8
+;; byte offset of every STR_CP_IDX_STRIDE-th (64th) code point.  Entry k holds
+;; the byte offset of code point k * 64 for 0 <= k <= (ob_length >> 6).
+;; Lock-free: if two threads build concurrently, the loser frees its table and
+;; returns the published winner.
+;; ============================================================================
+DEF_FUNC_LOCAL str_cp_index_build
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi                    ; PyStrObject*
+    mov rax, [rbx + PyStrObject.ob_length]
+    shr rax, STR_CP_IDX_SHIFT
+    inc rax                         ; nentries = (ob_length >> 6) + 1
+    lea rdi, [rax * 8]
+    call ap_malloc
+    mov r12, rax                    ; table ptr
+
+    lea rdi, [rbx + PyStrObject.data]
+    mov r13, [rbx + PyStrObject.ob_size]
+    xor r14d, r14d                  ; byte cursor
+    xor r8d, r8d                    ; code point index
+    xor r9d, r9d                    ; table write index
+    mov r10, [rbx + PyStrObject.ob_length]
+.scib_loop:
+    test r8d, STR_CP_IDX_STRIDE - 1
+    jnz .scib_step
+    mov [r12 + r9*8], r14
+    inc r9
+.scib_step:
+    cmp r8, r10
+    jae .scib_publish
+    cmp r14, r13
+    jae .scib_publish
+    CP_ADVANCE rdi, r13, r14, rcx, rdx, rsi
+    inc r8
+    jmp .scib_loop
+
+.scib_publish:
+%ifdef HELGRIND
+    HG_HAPPENS_BEFORE r12
+    lea rcx, [rbx + PyStrObject.ob_cp_index]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    xor eax, eax
+    lock cmpxchg [rbx + PyStrObject.ob_cp_index], r12
+    jz .scib_won
+    ; Another thread published first; free our duplicate and return winner.
+    mov r13, rax
+    mov rdi, r12
+    call ap_free
+    mov rax, r13
+    HG_HAPPENS_AFTER rax
+    jmp .scib_ret
+.scib_won:
+    mov rax, r12
+.scib_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC str_cp_index_build
+
+;; ============================================================================
 ;; str_byte_to_cp(rdi = PyStrObject*, rsi = byte offset) -> rax = code point index
 ;; The inverse of str_cp_offset, for the methods that search in bytes and have
 ;; to report a position in code points.
@@ -482,85 +551,55 @@ DEF_FUNC str_byte_to_cp
     mov r14, rsi                    ; target byte offset
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
-    xor r8d, r8d                    ; best cache slot (0 = miss)
-    xor r11d, r11d                  ; best starting cp
 
-    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
-    cmp qword [rdi + PyStrObject.ob_length], 16
+%ifdef HELGRIND
+    lea rcx, [rdi + PyStrObject.ob_cp_index]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    mov r8, [rdi + PyStrObject.ob_cp_index]
+    test r8, r8
+    jnz .btc_bsearch
+    cmp qword [rdi + PyStrObject.ob_length], STR_CP_IDX_MIN_LEN
     jb .walk
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .walk
-
-    mov r10, [gs:ThreadState.ts_self]
-    mov r9, [rel str_nonascii_dealloc_epoch]
-    lea rcx, [r10 + ThreadState.ts_str_cursor]
-    xor edx, edx
-.btc_probe:
-    cmp [rcx], rdi
-    jne .btc_pnext
-    cmp [rcx + 8], r9
-    jne .btc_pnext
-    mov rsi, [rcx + 24]             ; cached byte_off
-    cmp rsi, r14
-    je .btc_exact
-    ja .btc_pnext
-    cmp rsi, r13
-    jbe .btc_pnext
-    mov r13, rsi
-    mov rax, [rcx + 16]
-    mov r8, rcx
-    mov r11, rax
-.btc_pnext:
-    add rcx, 32
-    inc edx
-    cmp edx, 4
-    jb .btc_probe
-    jmp .walk
-
-.btc_exact:
-    mov rax, [rcx + 16]
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    cmp r14, STR_CP_IDX_MIN_LEN
+    jb .walk
+    push rdi
+    sub rsp, 8
+    call str_cp_index_build
+    add rsp, 8
+    pop rdi
+    mov r8, rax
+.btc_bsearch:
+    HG_HAPPENS_AFTER r8
+    ; Binary search r8[0..hi] for largest lo with r8[lo] <= r14.
+    xor ecx, ecx                    ; lo = 0
+    mov rdx, [rdi + PyStrObject.ob_length]
+    shr rdx, STR_CP_IDX_SHIFT       ; hi = ob_length >> 6
+.btc_bs_loop:
+    cmp rcx, rdx
+    jae .btc_bs_done
+    lea r9, [rcx + rdx + 1]
+    shr r9, 1                       ; mid = (lo + hi + 1) >> 1
+    cmp [r8 + r9*8], r14
+    ja .btc_bs_hi
+    mov rcx, r9
+    jmp .btc_bs_loop
+.btc_bs_hi:
+    lea rdx, [r9 - 1]
+    jmp .btc_bs_loop
+.btc_bs_done:
+    mov r13, [r8 + rcx*8]           ; byte offset of chunk lo
+    mov rax, rcx
+    shl rax, STR_CP_IDX_SHIFT       ; cp index of chunk lo
 
 .walk:
     cmp r13, r14
-    jge .done
+    jge .btc_ret
     cmp r13, r12
-    jge .done
+    jge .btc_ret
     CP_ADVANCE rbx, r12, r13, rcx, rdx, rsi
     inc rax
     jmp .walk
-.done:
-    cmp qword [rdi + PyStrObject.ob_length], 16
-    jb .btc_ret
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .btc_ret
-    ; Update in place on short forward steps; otherwise allocate round-robin slot.
-    test r8, r8
-    jz .btc_rr
-    mov rcx, rax
-    sub rcx, r11
-    cmp rcx, 4
-    jbe .btc_store
-.btc_rr:
-    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
-    mov ecx, edx
-    inc ecx
-    and ecx, 3
-    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
-    shl edx, 5
-    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
-.btc_store:
-    mov [r8], rdi
-    mov [r8 + 8], r9
-    mov [r8 + 16], rax
-    mov [r8 + 24], r13
 .btc_ret:
     pop r14
     pop r13
@@ -682,86 +721,40 @@ DEF_FUNC str_cp_offset
     mov r14, rsi                    ; target code point index
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
-    xor r8d, r8d                    ; best cache slot (0 = miss)
-    xor r11d, r11d                  ; best starting cp
 
-    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
-    cmp qword [rdi + PyStrObject.ob_length], 16
+%ifdef HELGRIND
+    lea rcx, [rdi + PyStrObject.ob_cp_index]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    mov r8, [rdi + PyStrObject.ob_cp_index]
+    test r8, r8
+    jnz .cpo_indexed
+    cmp qword [rdi + PyStrObject.ob_length], STR_CP_IDX_MIN_LEN
     jb .walk
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .walk
-
-    mov r10, [gs:ThreadState.ts_self]
-    mov r9, [rel str_nonascii_dealloc_epoch]
-    lea rcx, [r10 + ThreadState.ts_str_cursor]
-    xor edx, edx
-.cpo_probe:
-    cmp [rcx], rdi
-    jne .cpo_pnext
-    cmp [rcx + 8], r9
-    jne .cpo_pnext
-    mov rsi, [rcx + 16]             ; cached cp_idx
-    cmp rsi, r14
-    je .cpo_exact
-    ja .cpo_pnext
-    cmp rsi, rax
-    jbe .cpo_pnext
-    mov rax, rsi
-    mov r13, [rcx + 24]
-    mov r8, rcx
-    mov r11, rsi
-.cpo_pnext:
-    add rcx, 32
-    inc edx
-    cmp edx, 4
-    jb .cpo_probe
-    jmp .walk
-
-.cpo_exact:
-    mov rax, [rcx + 24]
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    cmp r14, STR_CP_IDX_STRIDE
+    jb .walk
+    push rdi
+    sub rsp, 8
+    call str_cp_index_build
+    add rsp, 8
+    pop rdi
+    mov r8, rax
+.cpo_indexed:
+    HG_HAPPENS_AFTER r8
+    mov rcx, r14
+    shr rcx, STR_CP_IDX_SHIFT       ; chunk = target_cp >> 6
+    mov r13, [r8 + rcx*8]           ; exact byte offset at chunk * 64
+    mov rax, rcx
+    shl rax, STR_CP_IDX_SHIFT       ; starting cp = chunk * 64
 
 .walk:
     cmp rax, r14
-    jge .done
+    jge .cpo_ret
     cmp r13, r12
-    jge .done
+    jge .cpo_ret
     CP_ADVANCE rbx, r12, r13, rcx, rdx, rsi
     inc rax
     jmp .walk
-.done:
-    cmp qword [rdi + PyStrObject.ob_length], 16
-    jb .cpo_ret
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .cpo_ret
-    ; Update in place on short forward steps (s[0], s[1], ...); use a separate
-    ; slot for larger jumps so both slice endpoints stay hot simultaneously.
-    test r8, r8
-    jz .cpo_rr
-    mov rcx, rax
-    sub rcx, r11
-    cmp rcx, 4
-    jbe .cpo_store
-.cpo_rr:
-    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
-    mov ecx, edx
-    inc ecx
-    and ecx, 3
-    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
-    shl edx, 5
-    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
-.cpo_store:
-    mov [r8], rdi
-    mov [r8 + 8], r9
-    mov [r8 + 16], rax
-    mov [r8 + 24], r13
 .cpo_ret:
     mov rax, r13
     pop r14
@@ -1391,6 +1384,7 @@ DEF_FUNC str_from_cstr_heap
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r12
     mov qword [rax + PyStrObject.ob_hash], -1  ; not computed
+    mov qword [rax + PyStrObject.ob_cp_index], 0
 
     ; Copy string data
     push rax                 ; save obj ptr
@@ -1456,6 +1450,7 @@ DEF_FUNC str_alloc_bytes
     mov [rax + PyStrObject.ob_size], rbx
     mov [rax + PyStrObject.ob_length], r12
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov qword [rax + PyStrObject.data + rbx], 0
 
     pop r12
@@ -1487,6 +1482,7 @@ DEF_FUNC str_new_heap, 8            ; 3 pushes, so rsp is 16-aligned
     mov [r13 + PyObject.ob_type], rcx
     mov [r13 + PyStrObject.ob_size], r12
     mov qword [r13 + PyStrObject.ob_hash], -1
+    mov qword [r13 + PyStrObject.ob_cp_index], 0
 
     ; Copy data
     lea rdi, [r13 + PyStrObject.data]
@@ -1600,8 +1596,9 @@ str_char_table:
     dq 1                        ; ob_size, in bytes
     dq -1                       ; ob_hash, not yet computed
     dq 1                        ; ob_length, in code points
+    dq 0                        ; ob_cp_index
     db sci                      ; data: one ASCII byte
-    times 15 db 0               ; the NUL, and the padding to the stride
+    times 7 db 0                ; the NUL, and the padding to the stride
 %assign sci sci+1
 %endrep
 %rep 128
@@ -1611,9 +1608,10 @@ str_char_table:
     dq 2                        ; ob_size: two bytes of UTF-8
     dq -1                       ; ob_hash, not yet computed
     dq 1                        ; ob_length: still one character
+    dq 0                        ; ob_cp_index
     db 0xC0 | (sci >> 6)        ; data: the two-byte encoding of U+00xx
     db 0x80 | (sci & 0x3F)
-    times 14 db 0
+    times 6 db 0
 %assign sci sci+1
 %endrep
 section .text
@@ -1672,57 +1670,37 @@ DEF_FUNC_BARE str_new
 END_FUNC str_new
 
 ;; ============================================================================
-;; str_cursor_invalidate(rdi = PyStrObject *self) -> void
-;; Clears any ts_str_cursor entries referencing self (ST) or bumps the global
-;; non-ASCII dealloc epoch (MT). Preserves rdi and rsi.
+;; str_cp_index_free(rdi = PyStrObject *self) -> void
+;; Free and clear any lazily allocated UTF-8 code-point index. Preserves rdi/rsi.
 ;; ============================================================================
-global str_cursor_invalidate
-DEF_FUNC_BARE str_cursor_invalidate
-    mov rax, [rdi + PyStrObject.ob_length]
-    cmp rax, [rdi + PyStrObject.ob_size]
-    je .sci_done
-    cmp rax, 16
-    jb .sci_done
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    jne .sci_mt_epoch
-    mov rdx, [gs:ThreadState.ts_self]
-    lea rcx, [rdx + ThreadState.ts_str_cursor]
-    cmp [rcx], rdi
-    jne .sci_s1
-    mov qword [rcx], 0
-.sci_s1:
-    cmp [rcx + 32], rdi
-    jne .sci_s2
-    mov qword [rcx + 32], 0
-.sci_s2:
-    cmp [rcx + 64], rdi
-    jne .sci_s3
-    mov qword [rcx + 64], 0
-.sci_s3:
-    cmp [rcx + 96], rdi
-    jne .sci_done
-    mov qword [rcx + 96], 0
+global str_cp_index_free
+DEF_FUNC_BARE str_cp_index_free
+    mov rax, [rdi + PyStrObject.ob_cp_index]
+    test rax, rax
+    jz .scif_done
+    mov qword [rdi + PyStrObject.ob_cp_index], 0
+    push rdi
+    push rsi
+    sub rsp, 8                      ; 2 pushes + sub 8 + retaddr = 16-aligned
+    mov rdi, rax
+    call ap_free
+    add rsp, 8
+    pop rsi
+    pop rdi
+.scif_done:
     ret
-.sci_mt_epoch:
-    lock inc qword [rel str_nonascii_dealloc_epoch]
-.sci_done:
-    ret
-END_FUNC str_cursor_invalidate
+END_FUNC str_cp_index_free
 
 ;; ============================================================================
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
-    ; Invalidate non-ASCII UTF-8 cursor cache entries for strings eligible for
-    ; caching (non-ASCII with ob_length >= 16).
-    mov rax, [rdi + PyStrObject.ob_length]
-    cmp rax, [rdi + PyStrObject.ob_size]
-    je .sd_free
-    cmp rax, 16
-    jb .sd_free
+    mov rax, [rdi + PyStrObject.ob_cp_index]
+    test rax, rax
+    jz .sd_free
     push rdi                        ; aligns rsp to 16 before call
-    call str_cursor_invalidate
+    mov rdi, rax
+    call ap_free
     pop rdi
 .sd_free:
     jmp ap_free
@@ -1751,6 +1729,7 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     lea rcx, [rel str_type]
     mov [r13 + PyObject.ob_type], rcx
     mov qword [r13 + PyStrObject.ob_hash], -1
+    mov qword [r13 + PyStrObject.ob_cp_index], 0
 
     ; Pick the delimiter as CPython does: a single quote normally, a double
     ; quote when the text contains ' and no ", so the quote inside needs no
@@ -2421,6 +2400,7 @@ DEF_FUNC str_concat
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r13
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     ; Concatenating whole strings concatenates their code points too.
     mov rcx, [rbx + PyStrObject.ob_length]
     add rcx, [r12 + PyStrObject.ob_length]
@@ -2518,6 +2498,7 @@ DEF_FUNC str_repeat
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r14
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbx + PyStrObject.ob_length]
     imul rcx, r12
     mov [rax + PyStrObject.ob_length], rcx
@@ -3077,6 +3058,7 @@ DEF_FUNC str_getslice, SGS_FRAME
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
 
     mov qword [rbp - SGS_POS], 0
     mov qword [rbp - SGS_I], 0
@@ -3393,9 +3375,4 @@ align 8
 codec_encode_impl: dq 0
 codec_decode_impl: dq 0
 codec_surrogate_impl: dq 0
-
-section .bss
-alignb 8
-global str_nonascii_dealloc_epoch
-str_nonascii_dealloc_epoch: resq 1
 

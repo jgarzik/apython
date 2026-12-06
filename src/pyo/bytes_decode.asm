@@ -815,6 +815,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov qword [rbp - BD_POS], 0     ; write cursor
     mov qword [rbp - BD_READ], 0    ; read cursor
 
@@ -956,6 +957,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov qword [rbp - BD_POS], 0
     mov rbx, [rbp - BD_SELF]
     xor ecx, ecx
@@ -1007,6 +1009,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov [rax + PyStrObject.ob_length], r12
     mov qword [rbp - BD_POS], 0
     xor ecx, ecx

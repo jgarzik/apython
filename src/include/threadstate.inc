@@ -228,10 +228,6 @@ struc ThreadState
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup
     .tb_eg_depth:         resq 1  ; exception-group nesting of the report being printed
     .tb_eg_close:         resq 1  ; the group being printed still owes its closing rule
-    ; ---- per-thread lock-free non-ASCII UTF-8 cursor cache -----------------
-    .ts_str_cursor:       resb 128 ; 4 x (ptr:8, epoch:8, cp:8, byte_off:8)
-    .ts_str_cursor_rr:    resd 1   ; round-robin eviction slot (0..3)
-    .ts_str_cursor_pad:   resd 1
     ; ---- byte flags, last -------------------------------------------------
     .throw_pending:       resb 1  ; gen_throw set current_exception
     .tb_suppress_frame:   resb 1  ; the next unwind adds no traceback entry

@@ -286,6 +286,7 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     push rax
 
     lea rdi, [rax + PyStrObject.data]

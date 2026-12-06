@@ -980,6 +980,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rcx, [rel str_type]
     mov [r15 + PyObject.ob_type], rcx
     mov qword [r15 + PyStrObject.ob_hash], -1
+    mov qword [r15 + PyStrObject.ob_cp_index], 0
     mov [r15 + PyStrObject.ob_size], r13
     mov [r15 + PyStrObject.ob_length], r13   ; corrected once the bytes are in
 
@@ -2607,6 +2608,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbx + PyStrObject.ob_size]
     lea rdx, [rcx + 2]
     mov [rax + PyStrObject.ob_size], rdx
@@ -2726,6 +2728,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbx + PyStrObject.ob_size]
     inc rcx
     mov [rax + PyStrObject.ob_size], rcx

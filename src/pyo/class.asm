@@ -204,6 +204,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov rdi, [rbx + PyIntSubclassObject.int_value]
     XDECREF_V rdi, rsi
 .no_int_value:
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .no_str_cp_index
+    mov rdi, rbx
+    extern str_cp_index_free
+    call str_cp_index_free
+.no_str_cp_index:
 
     ; DECREF_VAL each __slots__ slot.  Slots start after the whole instance
     ; header, which for a container subclass is the embedded base plus the

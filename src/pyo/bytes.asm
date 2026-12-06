@@ -1187,6 +1187,7 @@ DEF_FUNC bytes_latin1_to_str, BL1_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbp - BL1_LEN]
     mov [rax + PyStrObject.ob_length], rcx
     mov qword [rbp - BL1_POS], 0

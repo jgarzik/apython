@@ -143,8 +143,13 @@ struc PyStrObject
     .ob_size:   resq 1    ; +24: length in bytes
     .ob_hash:   resq 1    ; +32: cached hash (-1 = not computed)
     .ob_length: resq 1    ; +40: length in code points
-    .data:                 ; +48: null-terminated UTF-8 bytes (variable)
+    .ob_cp_index: resq 1  ; +48: lazy uint64_t[] byte offsets every 64 code points (or 0)
+    .data:                 ; +56: null-terminated UTF-8 bytes (variable)
 endstruc
+
+STR_CP_IDX_SHIFT   equ 6
+STR_CP_IDX_STRIDE  equ 64
+STR_CP_IDX_MIN_LEN equ 128
 
 ; Bytes object
 struc PyBytesObject

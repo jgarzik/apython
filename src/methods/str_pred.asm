@@ -47,6 +47,7 @@ str_pad_space:
     dq 1                        ; ob_size, in bytes
     dq -1                       ; ob_hash
     dq 1                        ; ob_length, in code points
+    dq 0                        ; ob_cp_index
     db " ", 0, 0, 0, 0, 0, 0, 0
 
 section .text
@@ -627,6 +628,7 @@ DEF_FUNC str_pad_build, SPB_FRAME
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov [rax + PyStrObject.ob_size], rbx
     ; The length in CODE POINTS is the padding plus the string's own, which
     ; is not the byte count once the fill is outside ASCII.

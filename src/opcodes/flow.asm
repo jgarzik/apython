@@ -542,6 +542,7 @@ DEF_FUNC op_build_string, BS_FRAME
     mov rax, [rbp - BS_CP]
     mov [rbx + PyStrObject.ob_length], rax
     mov qword [rbx + PyStrObject.ob_hash], -1
+    mov qword [rbx + PyStrObject.ob_cp_index], 0
 
     ; --- pass two: one memcpy per fragment ---------------------------------
     xor r12, r12               ; the write offset
