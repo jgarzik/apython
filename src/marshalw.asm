@@ -1729,6 +1729,7 @@ END_FUNC marshal_load_fn
 PCP_SRC   equ 8
 PCP_LEN   equ 16
 PCP_STEM  equ 24
+PCP_TMP   equ 32            ; a temporary held across a call
 PCP_FRAME equ 40            ; + 1 push = 48, 16-aligned
 global pyc_cache_path
 DEF_FUNC pyc_cache_path, PCP_FRAME
@@ -1793,9 +1794,9 @@ DEF_FUNC pyc_cache_path, PCP_FRAME
     add rdi, rbx
     mov rsi, [rbp - PCP_SRC]
     add rsi, [rbp - PCP_STEM]
-    push rdx
+    mov [rbp - PCP_TMP], rdx
     call ap_memcpy
-    pop rdx
+    mov rdx, [rbp - PCP_TMP]
     add rbx, rdx
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYCW]
@@ -1856,6 +1857,7 @@ PYCW_PATHMAX     equ 4000
 
 PW_SRC    equ 8
 PW_CODE   equ 16
+PW_TMP    equ 24            ; a temporary held across a call
 PW_CLEN   equ 48            ; the cache path's full length
 PW_BYTES  equ 56            ; the marshalled code, as a bytes object
 PW_FD     equ 64
@@ -1863,8 +1865,8 @@ PW_STAT   equ 64 + PYCW_STAT_SIZE
 PW_FRAME  equ PW_STAT + 8   ; + 1 push = 224, 16-aligned
 global pyc_write_cache
 DEF_FUNC pyc_write_cache, PW_FRAME
-    ENSURE_MARSHAL
     push rbx
+    ENSURE_MARSHAL
     mov [rbp - PW_SRC], rdi
     mov [rbp - PW_CODE], rsi
     test rdi, rdi
@@ -1881,10 +1883,10 @@ DEF_FUNC pyc_write_cache, PW_FRAME
     test rdi, rdi
     jz .pw_out
     CSTRING rsi, "dont_write_bytecode"
-    push rdi
+    mov [rbp - PW_TMP], rdi
     mov rdi, rsi
     call str_intern_cstr
-    pop rdi
+    mov rdi, [rbp - PW_TMP]
     test rax, rax
     jz .pw_out
     mov rsi, rax

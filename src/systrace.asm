@@ -226,6 +226,7 @@ SI_KW_NAMES equ 56
 SI_PREV_EV   equ 64
 SI_PREV_FR   equ 72
 SI_PREV_FLOC equ 80
+SI_RES       equ 88         ; the callback's result, across the epilogue's calls
 SI_FRAME     equ 96
 DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov [rbp - SI_FN], rdi
@@ -313,21 +314,18 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     jz .si_no_sync
     cmp qword [gs:ThreadState.ts_trace_flocals], 0
     je .si_no_sync
-    push rax
-    sub rsp, 8
+    mov [rbp - SI_RES], rax
     mov rdi, [rbp - SI_ARGS]
     call systrace_locals_to_fast
     test eax, eax
     jnz .si_sync_ok
     ; Warning escalated to error (e.g. -Werror): drop callback result.
-    pop rcx
-    pop rdi
+    mov rdi, [rbp - SI_RES]
     XDECREF_V rdi, rdx
     xor eax, eax
     jmp .si_no_sync
 .si_sync_ok:
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SI_RES]
 .si_no_sync:
     dec qword [gs:ThreadState.tracing_depth]
     mov rcx, [rbp - SI_PREV_FLOC]
@@ -337,8 +335,7 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov rcx, [rbp - SI_PREV_EV]
     mov [gs:ThreadState.ts_trace_event], rcx
 
-    push rax
-    sub rsp, 8
+    mov [rbp - SI_RES], rax
     mov rsi, [rbp - SI_SAVED]
     test rsi, rsi
     jz .si_exc_settled
@@ -353,14 +350,13 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov rdi, [rbp - SI_SAVED]
     call obj_decref
 .si_exc_settled:
-    add rsp, 8
     mov rdi, [rbp - SI_ARGS + 8]
     call obj_decref
     mov rdi, [rbp - SI_ARGS]
     call obj_decref
     mov rax, [rbp - SI_KW_NAMES]
     mov [gs:ThreadState.kw_names_pending], rax
-    pop rax
+    mov rax, [rbp - SI_RES]
     leave
     ret
 .si_fail:
@@ -565,9 +561,10 @@ END_FUNC systrace_c_event
 ;; it is why a frame entered while tracing is off is never traced.
 ;; ============================================================================
 STC_OBJ   equ 8
-STC_FRAME equ 24            ; + 0 pushes = 24; padded to 32 below
+STC_TMP   equ 16            ; a temporary held across a call
+STC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global systrace_call
-DEF_FUNC systrace_call, 32
+DEF_FUNC systrace_call, STC_FRAME
     ; A generator function's first pass through eval_frame exists only to run
     ; RETURN_GENERATOR and hand back the generator object; CPython reports
     ; nothing for it, and the 'call' its caller sees comes from the first
@@ -633,10 +630,10 @@ DEF_FUNC systrace_call, 32
     mov rsi, rax
     mov rdi, [rbp - STC_OBJ]
     call systrace_result
-    push rax
+    mov [rbp - STC_TMP], rax
     mov rdi, [rbp - STC_OBJ]
     call obj_decref
-    pop rax
+    mov rax, [rbp - STC_TMP]
     leave
     ret
 .stc_none:
@@ -658,9 +655,10 @@ END_FUNC systrace_call
 STL_EVENT equ 8
 STL_ARG   equ 16
 STL_OBJ   equ 24
-STL_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
+STL_TMP   equ 32            ; a temporary held across a call
+STL_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 global systrace_local
-DEF_FUNC systrace_local, 48
+DEF_FUNC systrace_local, STL_FRAME
     mov [rbp - STL_EVENT], rdi
     mov [rbp - STL_ARG], rsi
 
@@ -690,10 +688,10 @@ DEF_FUNC systrace_local, 48
     mov rsi, rax
     mov rdi, [rbp - STL_OBJ]
     call systrace_result
-    push rax
+    mov [rbp - STL_TMP], rax
     mov rdi, [rbp - STL_OBJ]
     call obj_decref
-    pop rax
+    mov rax, [rbp - STL_TMP]
     leave
     ret
 .stl_none:

@@ -68,6 +68,7 @@ section .text
 ;; NULL unless the class actually defines something.
 ;; ============================================================================
 SET_OWNS  equ 8             ; the TYPE_FLAG_OWNS_* bit for this kind of table
+SET_TMP   equ 16            ; a temporary held across a call
 SET_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
     push rbx
@@ -136,13 +137,13 @@ DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
 .copy_shared:                       ; shared with an ancestor: copy first
     mov rdi, r14
     call .alloc_zeroed
-    push rax
+    mov [rbp - SET_TMP], rax
     mov rdi, rax
     mov rsi, r12
     mov rdx, r14
     extern ap_memcpy
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - SET_TMP]
     mov [rbx + r13], rax
     jmp .owned
 
@@ -1359,26 +1360,25 @@ END_FUNC slot_failed
 ;;   exception pending
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC slot_tp_iter, 8    ; + 1 push = 16, 16-aligned
+STI_SELF  equ 8
+STI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC slot_tp_iter, STI_FRAME
     ; `__iter__ = None` disables iteration, and says so in the type's own
     ; name.  This is one of exactly two slots whose wrapper interprets None
     ; -- the other is tp_hash -- and it has to be asked here, before
     ; dunder_call_1 turns a None dunder into "'NoneType' object is not
     ; callable".
-    push rdi
+    mov [rbp - STI_SELF], rdi
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_iter]
     call dunder_lookup
-    pop rdi
+    mov rdi, [rbp - STI_SELF]
     test rax, rax
     jz .sti_go                  ; absent: the ordinary path reports it
     IS_NONE rax, rcx
     je .sti_disabled
-    push rdi
-    sub rsp, 8
     DECREF_V rax, rdx
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - STI_SELF]
 
 .sti_go:
     lea rsi, [rel dunder_iter]
@@ -1800,7 +1800,8 @@ TIS_OWNER equ 32            ; the MRO entry whose tp_dict answered
 TIS_BEST  equ 40            ; the strongest answer so far for this slot's group
 TIS_RANK  equ 48            ; and how strong it is: 2 wrapper, 1 inherited, 0 none
 TIS_SRC   equ 56            ; which type an inherited slot is read from
-TIS_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
+TIS_TMP   equ 72            ; a temporary held across a call
+TIS_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
 
 DEF_FUNC type_install_slots, TIS_FRAME
     push rbx
@@ -2044,9 +2045,9 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; found" does not mean "not there".  Clearing unconditionally emptied
     ; tp_call on every metaclass, and `Circle()` for a class with an ABCMeta
     ; metaclass became "'ABCMeta' object is not callable".
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     call slot_current           ; rax = what the slot holds now
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     cmp rax, [rbx + SlotEntry.wrapper]
     jne .skip
 
@@ -2065,19 +2066,19 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; base's table to write a 0 into would break the inheritance it stands for.
     test rdx, rdx
     jnz .store_indirect_write
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     call slot_table_offset
     mov rcx, [rbp - TIS_TYPE]
     mov rcx, [rcx + rax]
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     test rcx, rcx
     jz .skip
 .store_indirect_write:
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     mov rdi, [rbp - TIS_TYPE]
     mov rsi, [rbx + SlotEntry.kind]
     call slot_ensure_table      ; rax = the method table
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     mov rbx, [rbp - TIS_ENTRY]
     mov rcx, [rbx + SlotEntry.offset]
     mov [rax + rcx], rdx

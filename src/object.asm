@@ -416,6 +416,7 @@ END_FUNC obj_default_repr_named
 global obj_repr_named_at
 ORN_OBJ  equ 8
 ORN_NAME equ 16
+ORN_TMP  equ 24             ; a temporary held across a call
 ORN_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC obj_repr_named_at, ORN_FRAME
     mov [rbp - ORN_OBJ], rdi
@@ -431,10 +432,10 @@ DEF_FUNC obj_repr_named_at, ORN_FRAME
     test rsi, rsi
     jz .orn_addr
     mov rdi, rax
-    push rsi
+    mov [rbp - ORN_TMP], rsi
     lea rsi, [rel odr_space]
     call rbt_append_cstr
-    pop rsi
+    mov rsi, [rbp - ORN_TMP]
     mov rdi, rax
     call rbt_append_cstr
 .orn_addr:
@@ -1375,13 +1376,14 @@ END_FUNC rbt_typename
 ;; "attempt to assign sequence of wrong size to extended slice" does not name
 ;; either size.  Signed, unlike most of those.
 ;; ============================================================================
+MAI_BUF equ 48              ; digit scratch; + 2 pushes = 64, 16-aligned
 DEF_FUNC msg_append_i64
     push rbx
     push r12
     mov rbx, rdi                ; dest
     mov rax, rsi
 
-    sub rsp, 40
+    sub rsp, MAI_BUF
     lea rcx, [rsp + 32]
     mov byte [rcx], 0
     xor r12d, r12d              ; negative?
@@ -1414,7 +1416,7 @@ DEF_FUNC msg_append_i64
     mov rdi, rbx
     mov rsi, rcx
     call rbt_append_cstr
-    add rsp, 40
+    add rsp, MAI_BUF
     pop r12
     pop rbx
     leave
@@ -1535,6 +1537,7 @@ RVR_OBJ    equ 16
 RVR_REPR   equ 24
 RVR_FULL   equ 32
 RVR_SUFFIX equ 40           ; the text after the repr, or 0
+RVR_TMP    equ 48           ; a temporary held across a call
 RVR_FRAME  equ 48           ; + 0 pushes = 48, 16-aligned
 
 extern str_from_cstr_heap
@@ -1583,12 +1586,12 @@ rvr_body:
     mov rdi, [rbp - RVR_FULL]
     mov rsi, rax
     call str_concat           ; err: both strs were built from C strings just above
-    push rax
+    mov [rbp - RVR_TMP], rax
     mov rdi, [rbp - RVR_FULL]
     call obj_decref
     mov rdi, [rbp - RVR_REPR]
     call obj_decref
-    pop rax
+    mov rax, [rbp - RVR_TMP]
     mov [rbp - RVR_FULL], rax
 .rvr_no_suffix:
 

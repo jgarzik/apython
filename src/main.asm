@@ -1687,17 +1687,18 @@ END_FUNC main_is_dir_or_zip
 ;; CPython's exit 2, and the difference matters to a caller that distinguishes
 ;; a bad invocation from a program that ran and failed.
 ;; ============================================================================
-DEF_FUNC_LOCAL main_usage_error, 8   ; + 1 push = 16, 16-aligned
-    push rdi
+MUE_MSG   equ 8
+MUE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_usage_error, MUE_FRAME
+    mov [rbp - MUE_MSG], rdi
     mov edi, 2
     CSTRING rsi, "Error: "
     mov edx, 7
     call sys_write
-    pop rdi
-    push rdi
+    mov rdi, [rbp - MUE_MSG]
     call ap_strlen
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - MUE_MSG]
     mov edi, 2
     call sys_write
     mov edi, 2
@@ -2321,11 +2322,13 @@ DEF_FUNC_LOCAL main_start_diagnostics
 END_FUNC main_start_diagnostics
 
 ;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
-DEF_FUNC_LOCAL main_config_error, 8     ; + 1 push = 16, 16-aligned
-    push rdi
+MCE_MSG   equ 8
+MCE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_config_error, MCE_FRAME
+    mov [rbp - MCE_MSG], rdi
     call ap_strlen
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - MCE_MSG]
     mov edi, 2
     call sys_write
     mov edi, 2

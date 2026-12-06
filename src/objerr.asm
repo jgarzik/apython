@@ -354,7 +354,8 @@ RBA_GOT   equ 16
 RBA_WANT  equ 24
 RBA_OVER  equ 32            ; 1 = too many, 0 = too few
 RBA_BUF   equ 240
-RBA_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
+RBA_TMP   equ 248           ; a temporary held across a call
+RBA_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
 global set_builtin_arity
 DEF_FUNC set_builtin_arity, RBA_FRAME
     mov [rbp - RBA_DESC], rdi
@@ -371,18 +372,18 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov rsi, [rdi + PyBuiltinObject.func_name]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__setitem__"
-    push rdx
+    mov [rbp - RBA_TMP], rdx
     call ap_strcmp
-    pop rdx
+    mov rdx, [rbp - RBA_TMP]
     test eax, eax
     jz .rba_wrapper_gap
     mov rcx, [rbp - RBA_DESC]
     mov rsi, [rcx + PyBuiltinObject.func_name]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__delitem__"
-    push rdx
+    mov [rbp - RBA_TMP], rdx
     call ap_strcmp
-    pop rdx
+    mov rdx, [rbp - RBA_TMP]
     test eax, eax
     jz .rba_wrapper_gap
     xor edx, edx
@@ -1077,6 +1078,7 @@ RNA_ISSET equ 24            ; 1 for a store or a delete, 0 for a read
 ; rtn_buf, which stayed behind.
 RNA_BUFSZ equ 512
 RNA_BUF   equ 32 + RNA_BUFSZ
+RNA_TMP   equ 32            ; a temporary held across a call
 RNA_FRAME equ RNA_BUF       ; + 2 pushes, 16-aligned
 
 ; .rna_set_attr's own frame, which is its own rbp and not set_attribute_error's.
@@ -1158,9 +1160,9 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     call obj_decref
     jmp .rna_pending_raise
 .rna_fresh:
-    push rdi
+    mov [rbp - RNA_TMP], rdi
     call value_type
-    pop rdi
+    mov rdi, [rbp - RNA_TMP]
     mov r12, rax
 
     ; A module names itself rather than its type: CPython says

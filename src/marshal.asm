@@ -698,7 +698,9 @@ END_FUNC marshal_count_ok
 ;; r12 = FLAG_REF indicator (0 or 1)
 ;; Both are callee-saved and pushed in the prologue.
 ;; ============================================================================
-DEF_FUNC marshal_read_object
+MRO_TMP   equ 8             ; a temporary held across a call
+MRO_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC marshal_read_object, MRO_FRAME
     push rbx
     push r12
 
@@ -1159,10 +1161,10 @@ mdo_binary_float:
 ;--------------------------------------------------------------------------
 mdo_binary_complex:
     call marshal_read_long64   ; real part, raw bits
-    push rax
+    mov [rbp - MRO_TMP], rax
     call marshal_read_long64   ; imaginary part
     movq xmm1, rax
-    pop rax
+    mov rax, [rbp - MRO_TMP]
     movq xmm0, rax
     extern complex_from_doubles
     call complex_from_doubles
@@ -2802,24 +2804,24 @@ END_FUNC marshal_load_stream
 ;; marshal_module_init() -> rax = the `marshal` module, owned, or 0
 ;; ============================================================================
 MMI_MOD   equ 8
-MMI_FRAME equ 16            ; + 1 push = 24... one word more to land right
+MMI_VAL   equ 16            ; the value being stored, held across the key's build
+MMI_KEY   equ 24            ; its key str
+MMI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global marshal_module_init
-DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
+DEF_FUNC marshal_module_init, MMI_FRAME
     push rbx
     ; module_new takes a name STRING and a dict, not a C string.
     CSTRING rdi, "marshal"
     call str_from_cstr_heap
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, rax
     xor esi, esi                        ; module_new makes the dict
     call module_new
     mov rbx, rax
-    pop rdi
-    push rbx
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rbx
     test rbx, rbx
     jz .mmi_fail
     mov [rbp - MMI_MOD], rbx
@@ -2830,17 +2832,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "load"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     extern marshal_dump_fn
@@ -2849,17 +2851,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "dump"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     extern marshal_dumps_fn
@@ -2868,17 +2870,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "dumps"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     lea rdi, [rel marshal_loads_fn]
@@ -2886,33 +2888,33 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "loads"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     ; CPython's `version` is 4, and importlib compares against it.
     mov edi, 4
     call val_from_i64
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "version"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     DECREF_V rdi, rcx
 
     mov rax, rbx

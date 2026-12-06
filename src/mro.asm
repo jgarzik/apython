@@ -28,6 +28,8 @@ section .text
 
 ;; ============================================================================
 ;; type_mro_next(rdi = origin type, rsi = current type) -> rax = next or NULL
+;; ABI: preserve
+;; Clobbers: rax, rcx, rdx, r8, r9
 ;;
 ;; The origin's tp_mro is authoritative when it exists; otherwise the answer is
 ;; the current type's tp_base, which is what single inheritance always gave.

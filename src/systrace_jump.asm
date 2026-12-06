@@ -175,6 +175,7 @@ END_FUNC sj_read_lt_svarint
 SML_CODE  equ 8
 SML_LEN   equ 16
 SML_LINES equ 24
+SML_TMP   equ 32                            ; a temporary held across a call
 SML_FSIZE equ 32                            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL sj_marklines, SML_FSIZE
     push rbx
@@ -249,11 +250,11 @@ DEF_FUNC_LOCAL sj_marklines, SML_FSIZE
     jmp .sml_record
 .sml_long:
     call sj_read_lt_svarint
-    push rcx
+    mov [rbp - SML_TMP], rcx
     call sj_read_lt_varint
     call sj_read_lt_varint
     call sj_read_lt_varint
-    pop rcx
+    mov rcx, [rbp - SML_TMP]
     add eax, ecx
 
 .sml_record:

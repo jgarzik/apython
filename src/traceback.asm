@@ -59,7 +59,9 @@ section .text
 
 ;; ============================================================================
 ;; tb_read_varint(r8 = cursor) -> ecx = varint, r8 = advanced cursor
-;; Reads a PEP 626 varint.  rax, rdx, rsi, r9, r10 are preserved; r11 is clobbered.
+;; ABI: preserve
+;; Clobbers: rcx, r8, r11
+;; Reads a PEP 626 varint.  Every other register is preserved.
 ;; ============================================================================
 DEF_FUNC_BARE tb_read_varint
     push rax
@@ -87,6 +89,8 @@ END_FUNC tb_read_varint
 
 ;; ============================================================================
 ;; tb_read_svarint(r8 = cursor) -> ecx = signed varint, r8 = advanced cursor
+;; ABI: preserve
+;; Clobbers: rcx, r8, r11
 ;; ============================================================================
 DEF_FUNC_BARE tb_read_svarint
     call tb_read_varint
@@ -946,6 +950,7 @@ TC_PRIM  equ 88
 TC_SEC   equ 96
 TC_SEGB  equ 104            ; the segment's start, as a clamped byte offset
 TC_BUF   equ 112 + TB_LINE
+TC_TMP   equ TC_BUF + 8     ; a temporary held across a call
 TC_FRAME equ TC_BUF + 16    ; + 2 pushes = TC_BUF + 32
 
 DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
@@ -984,9 +989,9 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     ; Byte offsets to character offsets.
     mov rdi, [rbp - TC_LINE]
     mov rsi, rax
-    push rdx
+    mov [rbp - TC_TMP], rdx
     call tb_byte_to_char
-    pop rdx
+    mov rdx, [rbp - TC_TMP]
     mov [rbp - TC_START], rax
     mov rdi, [rbp - TC_LINE]
     mov rsi, rdx
@@ -1297,6 +1302,7 @@ AN_LEN   equ 32             ; its length, 1 or 2
 AN_DISQ  equ 40             ; the segment cannot be a BinOp or Subscript
 AN_SOPEN equ 48             ; `[` of the last depth-0 subscript, or -1
 AN_SCLOSE equ 56            ; its `]`, or -1
+AN_TMP   equ 64             ; a temporary held across a call
 AN_FRAME equ 72            ; + 5 pushes = 112, 16-aligned
 
 ; Precedence, lowest binding first.  Only the binary operators appear.
@@ -1532,9 +1538,9 @@ DEF_FUNC tb_anchors, AN_FRAME
     add rdi, r13
     mov rsi, rdx
     sub rsi, r13
-    push rdx
+    mov [rbp - AN_TMP], rdx
     call tb_anchor_keyword
-    pop rdx
+    mov rdx, [rbp - AN_TMP]
     test eax, eax
     jz .an_name_ordinary
     mov qword [rbp - AN_DISQ], 1
@@ -1854,7 +1860,9 @@ TS_LOC   equ 88             ; four qwords: start line, end line, start, end col
 TS_PATH  equ 96 + TB_PATH
 TS_LBUF  equ TS_PATH + TB_LINE
 TS_CBUF  equ TS_LBUF + TB_CHUNK
-TS_FRAME equ TS_CBUF + 16
+TS_TMP   equ TS_CBUF + 8    ; temporaries held across a call
+TS_TMP2  equ TS_CBUF + 16
+TS_FRAME equ TS_CBUF + 24   ; + 3 pushes: TS_CBUF + 48, 16-aligned
 DEF_FUNC tb_write_source, TS_FRAME
     push rbx
     push r12
@@ -1987,14 +1995,13 @@ DEF_FUNC tb_write_source, TS_FRAME
     dec rdx
     jmp .ts_rstrip
 .ts_emit:
-    push rcx
-    push rdx
+    mov [rbp - TS_TMP], rcx
+    mov [rbp - TS_TMP2], rdx
     call tb_write_margin
     CSTRING rdi, "    "
     call tb_write_cstr
-    pop rdx
-    pop rcx
-    push rcx
+    mov rdx, [rbp - TS_TMP2]
+    mov rcx, [rbp - TS_TMP]
     lea rdi, [rbp - TS_LBUF]
     add rdi, rcx
     mov rsi, rdx
@@ -2002,19 +2009,18 @@ DEF_FUNC tb_write_source, TS_FRAME
     call tb_write
     CSTRING rdi, `\n`
     call tb_write_cstr
-    pop rcx
+    mov rcx, [rbp - TS_TMP]
 
     ; The caret line under it, when there is a location to draw from.
     cmp qword [rbp - TS_CODE], 0
     je .ts_close
     cmp qword [rbp - TS_LASTI], 0
     jl .ts_close
-    push rcx
     mov rdi, [rbp - TS_CODE]
     mov rsi, [rbp - TS_LASTI]
     lea rdx, [rbp - TS_LOC]
     call code_addr2location
-    pop rcx
+    mov rcx, [rbp - TS_TMP]
     test eax, eax
     jz .ts_close
     lea rdi, [rbp - TS_LBUF]
