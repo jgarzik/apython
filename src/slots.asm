@@ -405,7 +405,6 @@ DEF_FUNC slot_nb_bool
     test rax, rax
     jz .failed
 
-    extern bool_true
     extern bool_false
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -627,7 +626,6 @@ DEF_FUNC slot_tp_richcompare, STRC_FRAME
     mov rsi, [rax + rcx*8]      ; the dunder name C string
 
     mov rdi, [rbx + PyObject.ob_type]
-    extern dunder_lookup
     call dunder_lookup
     test rax, rax
     jz .rc_notimplemented
@@ -997,7 +995,6 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     ; encoding, rather than from a dereference.
     V_TEST_PTR rsi, rax
     ja .sbr_no
-    extern value_type
     call value_type              ; rdi is still the left Value
     test rax, rax
     jz .sbr_no
@@ -1021,7 +1018,6 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     mov rdi, [rbp - SBR_RIGHT]
     mov rdi, [rdi + PyObject.ob_type]
     mov rsi, [rbp - SBR_NAME]
-    extern dunder_lookup
     call dunder_lookup
     test rax, rax               ; dunder_lookup answers with an owned Value; 0 is the miss
     jz .sbr_no                  ; the right type does not define it
@@ -1056,12 +1052,10 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     mov rdi, [rbp - SBR_RIGHT]
     mov rsi, [rbp - SBR_LEFT]
     mov rdx, [rbp - SBR_NAME]
-    extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .sbr_none_or_raised
     test rax, rax
     jz .sbr_none_or_raised
 
-    extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .sbr_drop_notimpl
@@ -1071,7 +1065,6 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
 
 .sbr_drop_notimpl:
     mov rdi, rax                ; dunder_call_2 hands back an owned reference
-    extern obj_decref
     call obj_decref
 .sbr_no:
     xor eax, eax
@@ -1167,7 +1160,6 @@ DEF_FUNC slot_length
     test eax, eax
     jz .sl_drop_raised
     mov rdi, [rsp + 8]
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_GMP
     jne .sl_drop_raised
@@ -1354,7 +1346,6 @@ END_FUNC slot_mp_ass_subscript
 DEF_FUNC_LOCAL slot_failed
     cmp qword [gs:ThreadState.current_exception], 0
     jne .have_exc
-    extern set_exception
     extern exc_RuntimeError_type
     SET_EXC exc_RuntimeError_type, "slot wrapper failed without an exception"
 .have_exc:
@@ -1478,12 +1469,9 @@ STC_BOUND equ 32              ; 1 when __call__ was a descriptor and __get__
 STC_BUF   equ 48 + (STC_MAX + 1) * 8
 STC_FRAME equ ((STC_BUF + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 
-extern ap_malloc
 extern ap_free
-extern dunder_lookup
 extern dunder_call
 extern exc_MemoryError_type
-extern set_exception
 extern sub_list_for_type
 extern recursion_limit
 
@@ -1529,7 +1517,6 @@ DEF_FUNC slot_tp_call, STC_FRAME
     ; called with the arguments unchanged (self is already bound by __get__).
     mov rdi, rax
     mov rsi, [rbp - STC_SELF]
-    extern dunder_bind
     call dunder_bind            ; err: edx = 2 is the raise, tested below
     cmp edx, 2
     je .stc_get_raised
@@ -1628,7 +1615,6 @@ DEF_FUNC slot_tp_call, STC_FRAME
     ; Compose the TypeError naming what __get__ returned BEFORE releasing it,
     ; since this may hold the last reference.
     mov rdi, rax
-    extern value_type
     call value_type
     test rax, rax
     jz .stc_bound_anon
@@ -1671,18 +1657,15 @@ DEF_FUNC slot_tp_call, STC_FRAME
     ja .stc_nc_value
     mov rsi, [rax + PyObject.ob_type]
     CSTRING rdi, `'\x01' object is not callable`
-    extern type_name_message
     call type_name_message      ; rax = the composed C string
     mov rsi, rax
     lea rdi, [rel exc_TypeError_type]
-    extern set_exception
     call set_exception
     jmp .stc_fail
 .stc_nc_value:
     ; __get__ answered an immediate -- an int, a float -- which has no ob_type
     ; to read.  value_type is the one that takes a Value.
     mov rdi, rax
-    extern value_type
     call value_type
     test rax, rax
     jz .stc_nc_anon
@@ -1733,7 +1716,6 @@ DEF_FUNC_BARE slot_tp_descr_get
     lea rdx, [rel none_singleton]
 .stdg_have_owner:
     lea rcx, [rel sl_get_name]
-    extern dunder_call_3
     jmp dunder_call_3
 END_FUNC slot_tp_descr_get
 
@@ -1907,7 +1889,6 @@ DEF_FUNC type_install_slots, TIS_FRAME
     call obj_decref
     mov rdi, [rbp - TIS_TYPE]
     mov rsi, [rbp - TIS_OWNER]
-    extern type_is_subtype
     call type_is_subtype
     mov rbx, [rbp - TIS_ENTRY]      ; the walk's cursor, across the call
     test eax, eax

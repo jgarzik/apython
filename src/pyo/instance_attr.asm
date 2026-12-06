@@ -152,7 +152,6 @@ DEF_FUNC instance_getattr, IGA_FRAME
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .iga_drop_call
-    extern object_method_getattribute
     lea r8, [rel object_method_getattribute]
     cmp [rax + PyBuiltinObject.func_ptr], r8
     jne .iga_drop_call
@@ -882,7 +881,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rcx, [rax + PyObject.ob_type]
 
     ; Check for member descriptor (slot) → read from instance offset
-    extern member_descr_type
     lea rdx, [rel member_descr_type]
     cmp rcx, rdx
     je .found_slot
@@ -890,7 +888,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; A getset descriptor calls its getter.  int, float and complex register
     ; real/imag/numerator/denominator this way, and a subclass instance
     ; reaches them here rather than through the base's tp_getattr.
-    extern getset_descr_type
     lea rdx, [rel getset_descr_type]
     cmp rcx, rdx
     je .found_getset
@@ -1115,7 +1112,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]    ; the attribute name str
     lea rdx, [rel ig_getattr_name]
-    extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .getattr_raised
     test rax, rax
     jz .getattr_raised          ; the slot is present, so NULL means it raised
@@ -1332,7 +1328,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     jz .agh_no
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .agh_no
@@ -1430,7 +1425,6 @@ DEF_FUNC instance_setattr
     mov rax, [rcx + PyTypeObject.tp_descr_set]
     test rax, rax
     jz .sa_drop_no_slot
-    extern getset_descr_type
     lea rdx, [rel getset_descr_type]
     cmp rcx, rdx
     jne .sa_call_descr_set
@@ -1470,7 +1464,6 @@ DEF_FUNC instance_setattr
     jne .sa_plain_name
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .sa_set_class
@@ -1489,7 +1482,6 @@ DEF_FUNC instance_setattr
     ; In free-threaded mode, pin inst_dict under OBJ_LOCK rbx so concurrent
     ; `obj.__dict__ = new_dict` cannot free it during dict_set / dict_del_opt.
     xor r14d, r14d                      ; r14 = pinned dict to decref (0 in ST)
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .sa_plain_mt
     LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
@@ -1627,7 +1619,6 @@ DEF_FUNC instance_setattr
     mov rdi, [rbx + PyObject.ob_type]
     extern module_type
     lea rsi, [rel module_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .sa_layout_dict_readonly
@@ -1682,7 +1673,6 @@ DEF_FUNC instance_setattr
     extern type_name_message
     call type_name_message
     mov rsi, rax
-    extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
     call set_exception
     jmp .sa_fail
@@ -2062,7 +2052,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     jz .ocsn_not_handled
 
     ; None -> explicitly no slots
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .ocsn_none

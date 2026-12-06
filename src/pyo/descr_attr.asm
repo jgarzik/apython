@@ -216,7 +216,6 @@ DEF_FUNC_LOCAL _get_prop_getter_builtin
     lea rdi, [rel _prop_getter_impl]
     CSTRING rsi, "getter"
     call builtin_func_new
-    extern property_type
     lea rcx, [rel property_type]
     mov [rax + PyBuiltinObject.func_owner], rcx
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
@@ -236,7 +235,6 @@ DEF_FUNC_LOCAL _get_prop_deleter_builtin
     lea rdi, [rel _prop_deleter_impl]
     CSTRING rsi, "deleter"
     call builtin_func_new
-    extern property_type
     lea rcx, [rel property_type]
     mov [rax + PyBuiltinObject.func_owner], rcx
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
@@ -336,7 +334,6 @@ DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
     V_TEST_PTR r12, rdx
     ja .pc_ret_new
     mov rdi, [r12 + PyObject.ob_type]
-    extern property_type
     lea rsi, [rel property_type]
     extern type_is_subtype
     call type_is_subtype
@@ -721,7 +718,6 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     push rax                            ; pad
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
     pop rdi
@@ -739,7 +735,6 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     push rax
     push rax                            ; pad
     mov rdi, rbx
-    extern obj_decref
     DECREF_V rdi, rcx
     pop rax
     pop rcx
@@ -901,7 +896,6 @@ DEF_FUNC descr_wraps_copy, DWC_FRAME
 .dwc_have_dict:
     mov rsi, [rbp - DWC_KEY]
     mov rdx, rbx
-    extern dict_set
     call dict_set               ; err: -1 checked after releasing val+key
     push rax
     sub rsp, 8
@@ -924,9 +918,7 @@ DEF_FUNC descr_wraps_copy, DWC_FRAME
     ; Swallow AttributeError (matching CPython's functools_copy_attr);
     ; propagate any other exception.
     mov rdi, [rax + PyObject.ob_type]
-    extern exc_AttributeError_type
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .dwc_fail
@@ -1089,13 +1081,11 @@ DEF_FUNC classmethod_tp_descr_get, CMTDG_FRAME
     leave
     ret
 .cmtdg_uninit:
-    extern exc_RuntimeError_type
     SET_EXC exc_RuntimeError_type, "uninitialized classmethod object"
     xor eax, eax
     leave
     ret
 .cmtdg_none_none:
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
     xor eax, eax
     leave

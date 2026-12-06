@@ -267,7 +267,6 @@ DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
 
 .bsf_drop_notimpl:
     mov rdi, rax                ; dunder_call_2 hands back an owned reference
-    extern obj_decref
     call obj_decref
 .bsf_no:
     xor eax, eax
@@ -351,7 +350,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
 
     mov rdi, [rbp - CSF_RTYPE]
     mov rsi, [rbp - CSF_LTYPE]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .csf_no
@@ -377,11 +375,9 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     jz .csf_no
     mov rdi, [rbp - CSF_RIGHT]
     mov rsi, [rbp - CSF_LEFT]
-    extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .csf_none_or_raised
     test rax, rax
     jz .csf_none_or_raised
-    extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
@@ -402,7 +398,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     call rax
     test rax, rax
     jz .csf_none_or_raised
-    extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
@@ -412,7 +407,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
 
 .csf_drop_notimpl:
     mov rdi, rax
-    extern obj_decref
     call obj_decref
 .csf_no:
     xor eax, eax
@@ -1215,10 +1209,7 @@ DEF_FUNC_BARE op_binary_op
 
 .binop_dunder_start:
     extern binop_dunder_table
-    extern binop_rdunder_table
     extern binop_inplace_dunder_table
-    extern dunder_call_2
-    extern dunder_lookup
 
     ; Check if left is heaptype
     mov rdi, [rsp + BO_LEFT]
@@ -1485,7 +1476,6 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     sub rax, r11
     jo .binop_generic
-    extern eval_hook_mask
     cmp qword [rel eval_hook_mask], 0
     jne .binop_sub_int_plain
     cmp byte [rbx + 2], OP_STORE_FAST
@@ -1644,7 +1634,6 @@ DEF_FUNC_BARE op_compare_op
     jb .cmp_slow_path
 
     ; Both immediate int: specialize (skip jump-fusion while hooks are active)
-    extern eval_hook_mask
     cmp qword [rel eval_hook_mask], 0
     jne .cmp_spec_int_plain
     cmp byte [rbx + 2], 114    ; POP_JUMP_IF_FALSE
@@ -1692,7 +1681,6 @@ DEF_FUNC_BARE op_compare_op
     V_IS_INT rsi, rax
     jb .cmp_slow_real
 .cmp_float_pair_ok:
-    extern eval_hook_mask
     cmp qword [rel eval_hook_mask], 0
     jne .cmp_spec_float_plain
     cmp byte [rbx + 2], 114     ; POP_JUMP_IF_FALSE
@@ -1749,7 +1737,6 @@ DEF_FUNC_BARE op_compare_op
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .cmp_no_float
 .cmp_probe_not_heap:
-    extern float_binop_accepts
     call float_binop_accepts
     mov ecx, [rsp + CO_OP]
     mov rdi, [rsp + BO_LEFT]
@@ -1801,8 +1788,6 @@ DEF_FUNC_BARE op_compare_op
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .cmp_left_declines
 
-    extern cmp_dunder_table
-    extern dunder_call_2
     lea rax, [rel cmp_dunder_table]
     movsxd rdx, ecx
     mov rdx, [rax + rdx*8]     ; rdx = dunder name C string
@@ -1828,7 +1813,6 @@ DEF_FUNC_BARE op_compare_op
     push rcx
     sub rsp, 8
     mov rdi, rax
-    extern obj_decref
     call obj_decref
     add rsp, 8
     pop rcx
@@ -1855,7 +1839,6 @@ DEF_FUNC_BARE op_compare_op
     jnz .cmp_ne_from_eq_have
     CMP_DECLINED_OR_RAISED 0, .cmp_decline_left
 .cmp_ne_from_eq_have:
-    extern notimpl_singleton
     lea r8, [rel notimpl_singleton]
     cmp rax, r8
     jne .cmp_ne_negate
@@ -1868,8 +1851,6 @@ DEF_FUNC_BARE op_compare_op
     jmp .cmp_decline_left
 .cmp_ne_negate:
     ; Negate __eq__ result if it is a bool singleton
-    extern bool_true
-    extern bool_false
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .ne_return_false
@@ -1967,8 +1948,6 @@ DEF_FUNC_BARE op_compare_op
     movsxd rdx, ecx
     mov edx, [rax + rdx*4]
 
-    extern cmp_dunder_table
-    extern dunder_call_2
     lea rax, [rel cmp_dunder_table]
     movsxd rdx, edx
     mov rdx, [rax + rdx*8]
@@ -2047,7 +2026,6 @@ section .text
     mov [rsp + 56], rsi
     mov rdi, rsp
     lea rsi, [rel cmp_msg_quote]
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, r10

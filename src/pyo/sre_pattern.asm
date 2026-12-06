@@ -179,7 +179,6 @@ DEF_FUNC sre_pattern_repr, 56
 .spr_u8_slice:
     mov rdi, rdx
     mov rsi, r8
-    extern str_new_heap
     call str_new_heap
     test rax, rax
     jz .spr_fail
@@ -339,7 +338,6 @@ DEF_FUNC sre_pattern_repr, 56
     call str_new_heap
     mov rbx, rax
     mov rdi, [rbp - SPR_BUF]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - SPR_REPR]
     call obj_decref
@@ -523,7 +521,6 @@ DEF_FUNC_LOCAL sp_arg_i64
     call int_to_i64
     jmp .sai_out
 .sai_type_error:
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "an integer is required"
     mov rax, -1
     jmp .sai_out
@@ -1403,7 +1400,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
     jmp .sub_repl_concated
 
@@ -1448,7 +1444,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
     pop rdi
     pop rdi                    ; the expansion again
@@ -1530,7 +1525,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
     push rax
     push rax
@@ -1612,7 +1606,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
     push rax
     mov rdi, [rbp - SUB_RESULT]
@@ -1894,7 +1887,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 .subn_repl_type:
     mov rsi, [rbp - SN_REPL]
     CSTRING rdi, `expected str instance, \x01 found`
-    extern set_type_error_with_name
     call set_type_error_with_name
 .subn_abort_nostate:
     ; Refused before the state was built: only the empty result is held.
@@ -1948,7 +1940,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
     push rax
     mov rdi, [rbp - SN_RESULT]
@@ -1981,7 +1972,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
     jmp .subn_repl_concated
 
@@ -2026,7 +2016,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
     pop rdi
     pop rdi                    ; the expansion again
@@ -2107,7 +2096,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
     push rax
     push rax
@@ -2184,7 +2172,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov edx, [rax + SRE_PatternObject.is_bytes]
     pop rsi
     pop rdi
-    extern sre_concat
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
     push rax
     mov rdi, [rbp - SN_RESULT]
@@ -2275,7 +2262,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 .subn_join_tail:
     mov rsi, [rbp - SN_BADIDX]
     lea rdi, [rel sp_join_item]
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .subn_abort_out
 

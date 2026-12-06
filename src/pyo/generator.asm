@@ -840,7 +840,6 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; Print the full unraisable report (generator repr and traceback), matching CPython.
     push rdi
     mov rsi, rbx
-    extern traceback_print_unraisable
     call traceback_print_unraisable
     pop rdi
     call obj_decref
@@ -896,7 +895,6 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; collector's lists, because obj_dealloc untracked it on the way in and a
     ; cycle through a live object the collector cannot see is a leak.
     mov rdi, rbx
-    extern gc_track
     call gc_track
     pop r12
     pop rbx
@@ -918,7 +916,6 @@ DEF_FUNC async_gen_call_finalizer, AGF_FRAME
     mov rdi, rax
     lea rsi, [rbp - AGF_GEN]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n
     ERR_NULL .release
     DECREF_V rax, rcx
@@ -1412,7 +1409,6 @@ DEF_FUNC gen_throw, GT_FRAME
     lea rcx, [rel user_type_metatype]
     cmp rax, rcx
     je .gt_from_class
-    extern type_type
     lea rcx, [rel type_type]
     cmp rax, rcx
     je .gt_from_class
@@ -1697,7 +1693,6 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern obj_call_n
     call obj_call_n             ; err: .gci_raised, after the release
     mov [rbp - GCI_NAME], rax   ; whatever it answered, or 0 with a raise
     mov rdi, [rbp - GCI_IT]
@@ -1782,7 +1777,6 @@ DEF_FUNC gen_close_impl, GC_FRAME
     ; gen_throw handles `yield from` delegation by closing any active
     ; sub-iterator explicitly (even if held by another reference) before
     ; raising GeneratorExit in the outer generator.
-    extern exc_GeneratorExit_type
     mov rdi, rbx
     lea rsi, [rel exc_GeneratorExit_type]
     call gen_throw
@@ -1799,7 +1793,6 @@ DEF_FUNC gen_close_impl, GC_FRAME
     lea rdx, [rel exc_GeneratorExit_type]
     cmp rcx, rdx
     je .gc_swallow
-    extern exc_StopIteration_type
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .gc_propagate
@@ -1887,7 +1880,6 @@ DEF_FUNC gen_getattr
     call _get_gen_send_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -1901,7 +1893,6 @@ DEF_FUNC gen_getattr
     call _get_gen_close_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -1915,7 +1906,6 @@ DEF_FUNC gen_getattr
     call _get_gen_throw_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2170,7 +2160,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_send_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2184,7 +2173,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_close_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2198,7 +2186,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_throw_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2914,7 +2901,6 @@ DEF_FUNC coro_wrapper_new, 8
     mov rbx, rdi
     mov edi, PyCoroWrapperObject_size
     lea rsi, [rel coro_wrapper_type]
-    extern gc_alloc
     call gc_alloc
     INCREF rbx
     mov [rax + PyCoroWrapperObject.cw_coro], rbx
@@ -2925,7 +2911,6 @@ DEF_FUNC coro_wrapper_new, 8
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern gc_track
     call gc_track
     add rsp, 8
     pop rax
@@ -2996,7 +2981,6 @@ DEF_FUNC_LOCAL coro_wrapper_dealloc, 8
     mov rbx, rdi
     call coro_wrapper_clear
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
     pop rbx
     leave

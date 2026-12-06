@@ -76,7 +76,6 @@ DEF_FUNC str_method_lower
     mov rax, [rdi]
     mov rdi, rax
     mov esi, 1
-    extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
     leave
     ret
@@ -250,7 +249,6 @@ DEF_FUNC str_cp_matches, SCM_FRAME
     cmp rsi, [rbp - SCM_CLEN]
     jge .scpm_no
     mov rdi, [rbp - SCM_CHARS]
-    extern ucase_utf8_get
     call ucase_utf8_get         ; eax = code point, ecx = width
     movsxd rcx, ecx
     add [rbp - SCM_POS], rcx
@@ -272,7 +270,6 @@ DEF_FUNC str_cp_matches, SCM_FRAME
     ret
 .scpm_wide:
     mov edi, eax
-    extern uflags_of
     call uflags_of
     ; UF_SPACE, the fifth bit of the flag word gen_unicodecase.py builds.
     ; Named here rather than included: str_case.asm owns the enum and nothing
@@ -1756,7 +1753,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov r8, [rax + rcx*8]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "maxsplit"
-    extern ap_strcmp
     call ap_strcmp
     pop r9
     pop rcx
@@ -2441,7 +2437,6 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     DECREF_V rdi, rcx
     TS_LEA rdi, ts_errbuf
     CSTRING rsi, "Unknown conversion specifier "
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov cl, byte [rbp - SF_CONV]
     mov [rax], cl
@@ -3107,7 +3102,6 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     mov rdi, [rbp - FES_STATE]
     test rdi, rdi
     jz .fes_out
-    extern ap_free
     call ap_free
 .fes_out:
     pop rax
@@ -3180,16 +3174,12 @@ DEF_FUNC_LOCAL fm_lookup
 .fml_none:
     push rdi
     push rdi
-    extern value_type
     call value_type
     mov rsi, rax
     CSTRING rdi, `'\x01' object is not subscriptable`
-    extern type_name_message
     call type_name_message
     mov rsi, rax
-    extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
-    extern set_exception
     call set_exception
     pop rdi
     pop rdi
@@ -3265,7 +3255,6 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
     mov rsi, [rdi + PyStrObject.ob_size]
     lea rdi, [rdi + PyStrObject.data]
-    extern str_new_heap
     call str_new_heap
     test rax, rax
     jz .sgna_failed
@@ -3283,7 +3272,6 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     ret
 .sgna_drop:
     mov rdi, [rbp - SGNA_STR]
-    extern obj_decref
     call obj_decref
 .sgna_failed:
     xor eax, eax

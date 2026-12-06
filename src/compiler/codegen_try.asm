@@ -1553,19 +1553,6 @@ END_FUNC cg_call_exit_none
 
 section .text
 
-extern ast_at
-extern ast_child
-extern ast_obj_at
-extern cg_block
-extern cg_emit
-extern cg_emit_jump
-extern cg_label_bind
-extern cg_label_new
-extern cg_nameop
-extern cg_pop_handler
-extern cg_push_handler
-extern cg_body
-extern cg_expr
 
 global cg_except_star_clauses
 
@@ -1949,22 +1936,9 @@ END_FUNC cg_clear_star_name
 
 section .text
 
-extern ast_at
-extern ast_child
-extern cg_block
-extern cg_const
-extern cg_emit
-extern cg_emit_jump
 extern cg_emit_jump_back
-extern cg_expr
-extern cg_label_bind
-extern cg_label_new
 extern cg_loop_pop
 extern cg_loop_push
-extern cg_pop_handler
-extern cg_push_handler
-extern cg_store
-extern none_singleton
 
 global cg_send_loop
 global cg_e_await

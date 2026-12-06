@@ -96,13 +96,11 @@ DEF_FUNC scalar_dunder_new
     je .sdn_str
     test rax, TYPE_FLAG_STR_SUBCLASS
     jnz .sdn_str
-    extern float_type
     lea rcx, [rel float_type]
     cmp rbx, rcx
     je .sdn_float
     test rax, TYPE_FLAG_FLOAT_SUBCLASS
     jnz .sdn_float
-    extern complex_type
     lea rcx, [rel complex_type]
     cmp rbx, rcx
     je .sdn_complex
@@ -284,7 +282,6 @@ DEF_FUNC object_method_sizeof
     jz .oso_return
     mov rdi, [rax + PyBytesObject.ob_size]
     add rdi, PyBytesObject.data + 1
-    extern bytes_type
     cmp rcx, bytes_type
     je .oso_return
     add rdi, 7                 ; subclass storage has a padded terminator
@@ -350,7 +347,6 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     jne .or_bad_nargs
     mov rax, [rdi]
     mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = None sentinel (skip override check)
@@ -453,7 +449,6 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     call import_module          ; err: its 0 is tested below, once the name is released
     mov [rbp - ORI_MOD], rax
     mov rdi, [rbp - ORI_KEY]
-    extern obj_decref
     call obj_decref
     mov rax, [rbp - ORI_MOD]
     test rax, rax
@@ -534,7 +529,6 @@ DEF_FUNC object_method_init, OMI_FRAME
     mov rsi, [rbp - OMI_SELF]
     CSTRING rdi, \
         `\x01.__init__() takes exactly one argument (the instance to initialize)`
-    extern set_type_error_with_typename
     call set_type_error_with_typename
     xor eax, eax
     leave
@@ -550,7 +544,6 @@ DEF_FUNC object_method_str
     test rsi, rsi
     jz .oms_bad
     mov rdi, [rdi]
-    extern obj_repr
     call obj_repr               ; err: 0 returned directly to caller
     leave
     ret
@@ -989,7 +982,6 @@ DEF_DUNDER_ITER range
 ;; as CPython's bytes_bytes does.
 ;; Fails: 0
 ;; ============================================================================
-extern bytes_type
 DEF_FUNC bytes_dunder_bytes
     cmp rsi, 1
     jne .bdb_bad
@@ -2066,14 +2058,12 @@ DEF_FUNC_LOCAL object_collect_slots, OCS_FRAME
     mov rdi, [rbp - OCS_VAL]
     DECREF_V rdi, rcx
     mov rdi, [rbp - OCS_DESCR]
-    extern obj_decref
     call obj_decref
     jmp .ocs_next_entry
 
 .ocs_slot_empty:
     OBJ_UNLOCK r8
     mov rdi, [rbp - OCS_DESCR]
-    extern obj_decref
     call obj_decref
     jmp .ocs_next_entry
 
@@ -2426,7 +2416,6 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern obj_is_true
     call obj_is_true            ; err: tested as rbx below, once the answer is released
     mov rbx, rax
     mov rdi, [rsp + 8]
@@ -2798,7 +2787,6 @@ END_FUNC generic_method_contains
 ;; container and scalar __new__ in this tree did that.
 ;; ============================================================================
 extern type_check_is_class
-extern type_is_subtype
 extern set_new_bad_class
 NCC_OWNER equ 8
 NCC_ARGS  equ 16
@@ -3028,7 +3016,6 @@ END_FUNC %1
 %endmacro
 
 extern container_dunder_new
-extern set_type
 extern module_type
 extern module_method_new
 NEW_THUNK list_dunder_new,      list_type,      container_dunder_new
@@ -3055,7 +3042,7 @@ DEF_FUNC bytes_dunder_new
     jz .validate
     sub rdx, [rax + PyTupleObject.ob_size]
 .validate:
-    extern bytes_type, bytes_type_call
+    extern bytes_type_call
     lea rdi, [rel bytes_type]
     mov rsi, rbx
     call new_check_class

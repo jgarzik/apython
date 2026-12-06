@@ -176,7 +176,6 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     mov rsi, rbx
 .report:
     mov rdi, [gs:ThreadState.current_exception]
-    extern traceback_print_unraisable
     call traceback_print_unraisable
     jmp .del_restore
 END_FUNC obj_call_finalizer
@@ -338,7 +337,6 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov qword [rbx + PyByteArrayObject.ob_bytes], 0
     mov qword [rbx + PyByteArrayObject.ob_cap], 0
     mov qword [rbx + PyByteArrayObject.ob_size], 0
-    extern ap_free
     call ap_free
 .id_no_bytes:
 
@@ -537,7 +535,6 @@ IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ;; ============================================================================
 extern recursion_limit
 extern exc_RecursionError_type
-extern set_exception
 DEF_FUNC instance_repr
     xor esi, esi                ; repr() asked, so report __repr__
     C_RECURSION_ENTER .ir_too_deep
@@ -599,7 +596,6 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     ; answer.  Found in a class's own dict, `__repr__ = object.__repr__` is
     ; an override like any other, and is called.
     extern dunder_repr
-    extern dunder_call_1
     extern dunder_lookup_owner
     mov qword [rbp - IR_OWNER], 0
     mov rdi, [rbx + PyObject.ob_type]
@@ -723,13 +719,11 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rbx, [rdi + PyObject.ob_type]
 
     CSTRING rdi, "__qualname__"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
-    extern type_getattr_meta
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
     ja .ird_name_none
@@ -776,7 +770,6 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_build
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jne .ird_build
@@ -1676,7 +1669,6 @@ DEF_FUNC type_call
     ja .no_init
     mov rdi, [r14 + PyObject.ob_type]
     mov rsi, rbx
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .no_init
@@ -1885,7 +1877,6 @@ DEF_FUNC type_call
     TC_RELEASE_BOUND_INIT
     CSTRING rdi, `__init__() should return None, not '\x01'`
     mov rsi, r15
-    extern set_type_error_with_name
     call set_type_error_with_name
     DECREF_V r15, rcx           ; what __init__ did return
     ; Unwind the argument carve and release the instance, same as .init_raised.
@@ -2185,7 +2176,6 @@ DEF_FUNC type_clear, 8            ; 1 pushes, so rsp is 16-aligned
     mov rdi, [rbx + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tcl_mro
-    extern dict_clear_gc
     call dict_clear_gc          ; the contents, not the dict itself
 .tcl_mro:
     mov rdi, [rbx + PyTypeObject.tp_mro]

@@ -480,7 +480,6 @@ BCL_RSP   equ 8 + 40 + 64
     jl .bc_no_base
     push rsi
     lea rdi, [rsi - 2]      ; nbases
-    extern tuple_new
     call tuple_new
     pop rsi
     mov [rbp - BCL_BASES], rax
@@ -630,7 +629,6 @@ BCL_RSP   equ 8 + 40 + 64
     push r9
     push r10
     push r11
-    extern value_type
     call value_type
     pop r11
     pop r10
@@ -694,11 +692,9 @@ BCL_RSP   equ 8 + 40 + 64
     lea rax, [rel type_type]
     cmp r8, rax
     je .bc_metaclass_settled
-    extern user_type_metatype
     lea rax, [rel user_type_metatype]
     cmp r8, rax
     je .bc_metaclass_settled
-    extern exc_metatype
     lea rax, [rel exc_metatype]
     cmp r8, rax
     je .bc_metaclass_settled
@@ -810,7 +806,6 @@ BCL_RSP   equ 8 + 40 + 64
     mov rdi, [rbp - BCL_META]
     ; CPython requires a callable here, not necessarily a type:
     ; `class D(metaclass=f)` for a plain function binds D to f's return value.
-    extern type_check_is_class
 
     ; meta(name, bases, ns, **kwds)
     mov rcx, [rbp - BCL_BASES]
@@ -1204,7 +1199,6 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     push rax
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     pop rdi
     push rax

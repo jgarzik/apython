@@ -1018,8 +1018,6 @@ extern rbt_append_cstr
 extern str_from_cstr
 extern builtin_func_getattr
 extern builtin_func_call
-extern type_is_subtype
-extern value_type
 extern classmethod_bind
 extern classmethod_descriptor_type
 extern ap_strcmp

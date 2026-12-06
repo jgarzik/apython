@@ -756,7 +756,6 @@ DEF_FUNC module_setattr
     pop rsi
     pop rdi
 .ms_dict_readonly:
-    extern exc_AttributeError_type
     SET_EXC exc_AttributeError_type, "readonly attribute"
     mov rax, -1
     leave
@@ -819,7 +818,6 @@ DEF_FUNC module_repr, MR_FRAME
     push rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    extern dict_get
     call dict_get       ; err: tested below, once the name is released
     pop rdi
     push rax
@@ -1109,17 +1107,8 @@ module_type:
 
 section .text
 
-extern obj_incref
-extern obj_decref
-extern dict_new
-extern dict_type
-extern str_type
-extern str_from_cstr
-extern str_from_cstr_heap
 extern str_new_heap
 extern obj_repr
-extern type_type
-extern exc_TypeError_type
 
 section .text
 
@@ -1370,7 +1359,6 @@ DEF_FUNC namespace_setattr, NSS_FRAME
     ret
 
 .nss_delete:
-    extern dict_del_opt
     call dict_del_opt         ; err: the key is an attribute name, a str
     test eax, eax
     js .nss_missing
@@ -1458,7 +1446,6 @@ DEF_FUNC namespace_repr, NR_FRAME
 
 .nr_recursive:
     lea rdi, [rel nr_recursive_str]
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     pop r13
     pop rbx
@@ -1579,7 +1566,6 @@ section .text
 ;; requires BOTH to be namespaces -- a subclass counts -- and then asks the
 ;; two dicts.
 ;; ============================================================================
-extern type_is_subtype
 extern dict_richcompare
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC namespace_richcompare, NRC_FRAME
@@ -1893,7 +1879,6 @@ DEF_FUNC module_method_new, MMN_FRAME
     jz .mmn_not_a_type
     mov [rbp - MMN_TYPE], rdi
     lea rsi, [rel module_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .mmn_not_a_module

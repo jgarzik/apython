@@ -89,7 +89,6 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     test esi, esi
     jz .sq_have_chain
     mov rdi, [rbp - SQ_COMP]
-    extern sym_at
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     je .sq_have_chain
@@ -131,7 +130,6 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     push rax
     mov esi, [rax + Scope.node]
     mov rdi, [rbp - SQ_COMP]
-    extern ast_at
     call ast_at
     test rax, rax
     jz .sq_not_wrapper
@@ -238,7 +236,6 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     ; The arena owns it; CompUnit.qualname borrows, like every other name.
     mov rdi, [rbp - SQ_COMP]
     mov rsi, rax
-    extern comp_keep
     call comp_keep
     mov rax, [rbp - SQ_ACC]
     mov rdx, [rbp - SQ_UNIT]
@@ -1297,7 +1294,6 @@ DEF_FUNC cg_expr, CE_FRAME
     push rax
     mov rdi, rbx
     mov esi, r13d
-    extern ast_span_at
     call ast_span_at
     pop rdx                             ; the kind
     pop r8
@@ -2183,15 +2179,12 @@ DEF_FUNC_LOCAL cg_warn_is_literal, CWIL_FRAME
     jz .cwil_no
     mov rax, [rax + PyObject.ob_type]
     ; None, True and False are what `is` exists for.
-    extern none_type
     lea rcx, [rel none_type]
     cmp rax, rcx
     je .cwil_no
-    extern bool_type
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .cwil_no
-    extern ellipsis_type
     lea rcx, [rel ellipsis_type]
     cmp rax, rcx
     je .cwil_no

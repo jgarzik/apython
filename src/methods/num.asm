@@ -97,7 +97,6 @@ DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rsi                ; the destination mpz_t
 
     mov rdi, [rdi]              ; args[0] = self, a Value
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .nsm_from_si
@@ -127,7 +126,6 @@ DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
 .nsm_bad:
     mov rsi, rdi
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
-    extern set_type_error_with_name
     call set_type_error_with_name
     mov rax, -1
     pop rbx
@@ -156,7 +154,6 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     ; subclass instance's own compact/mpz fields are not the wrapped int's,
     ; so I(2**70).bit_length() read compact off the wrapper and answered 0.
     mov rdi, [rdi]
-    extern int_unwrap
     call int_unwrap
     mov rax, rdi
     cmp edx, INT_KIND_I64
@@ -166,7 +163,6 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
 .ibl_bad:
     mov rsi, rax
     CSTRING rdi, `descriptor 'bit_length' for 'int' objects doesn't apply to a '\x01' object`
-    extern set_type_error_with_name
     call set_type_error_with_name
     xor eax, eax
     leave
@@ -487,7 +483,6 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     ; obj_as_index, not a int immediate test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
     mov rdi, [rbx + 8]                          ; args[1] = length
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .itb_fail
     mov [rbp - ITB_LEN], rax
@@ -710,7 +705,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     lea rdi, [rel bytes_type]
     lea rsi, [rbp - IFB_VAL]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n
     mov rsi, [rbp - IFB_NARGS]
     ERR_NULL .ifb_failed
@@ -763,7 +757,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rdi, rax
     lea rsi, [rbp - IFB_VAL]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n             ; err: 0 propagated directly to caller after DECREF
     push rax
     sub rsp, 8
@@ -1423,8 +1416,6 @@ FFH_FRAME  equ 88               ; + 3 pushes: rsp is 16-aligned at every call
 
 extern strtod
 extern ap_memcpy
-extern exc_OverflowError_type
-extern exc_MemoryError_type
 
 DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     push rbx
@@ -1863,7 +1854,6 @@ DEF_FUNC complex_method_getnewargs, CMG_FRAME
     mov rdi, [rdi]
     mov [rbp - CMG_SELF], rdi
     mov edi, 2
-    extern tuple_new
     call tuple_new
     mov [rbp - CMG_TUP], rax
     mov rcx, [rbp - CMG_SELF]
@@ -1918,7 +1908,6 @@ DEF_FUNC int_method_as_integer_ratio, NIR_FRAME
     ; int_unwrap flattens bool and an int subclass, so True and I(5) answer
     ; with a plain int the way CPython's do.
     mov rdi, [rdi]
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .nir_i64
@@ -1931,7 +1920,6 @@ DEF_FUNC int_method_as_integer_ratio, NIR_FRAME
 .nir_have:
     mov [rbp - NIR_SELF], rax
     mov edi, 2
-    extern tuple_new
     call tuple_new
     mov [rbp - NIR_TUP], rax
     mov rdx, [rax + PyTupleObject.ob_item]

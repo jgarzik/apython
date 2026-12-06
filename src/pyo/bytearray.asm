@@ -311,7 +311,6 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
 .bia_not_iter:
     mov rsi, [rsi]
     lea rdi, [rel bytearray_conv_msg]
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bia_fail
 
@@ -384,7 +383,6 @@ DEF_FUNC bytearray_dunder_init
     call bytearray_init_from_args       ; err: returns 0 on error, checked below
     test eax, eax
     jz .bdi_fail
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
     leave
@@ -875,7 +873,6 @@ DEF_FUNC bytearray_ass_subscript, 104
 .bas_int:
     mov rdi, [rbp - BAS_KEY]
     lea rsi, [rel bsu_index_msg]
-    extern obj_as_index_seq
     call obj_as_index_seq
     ERR_M1 .bas_fail
     mov rbx, rax
@@ -1424,7 +1421,6 @@ DEF_FUNC bytearray_contains, BCT_FRAME
 .bct_arg_type:
     mov rsi, [rbp - BCT_VAL]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
 .bct_fail:
     mov rax, -1
@@ -2142,7 +2138,6 @@ DEF_FUNC bytearray_inplace_repeat, BAO_FRAME
     ; has to be.  A decline, so `b *= R()` still reaches R.__rmul__.
     mov [rbp - BAO_ARG], rsi
     mov rdi, rsi
-    extern binop_is_count
     call binop_is_count
     test eax, eax
     jz .bir_fail

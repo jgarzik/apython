@@ -135,7 +135,6 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     mov rdi, rbx
     mov rsi, [rbp - CGW_SCOPE]
     xor edx, edx
-    extern sym_finalize
     call sym_finalize
     test eax, eax
     jz .cgw_free_name
@@ -151,7 +150,6 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     jz .cgw_free_name
     mov rdi, rbx
     mov rsi, rax
-    extern ast_obj
     call ast_obj
     mov rdi, [rbp - CGW_NAME]
     call obj_decref
@@ -185,7 +183,6 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     mov rsi, r12
     mov rdx, [rbp - CGW_SCOPE]
     mov rcx, [rbp - CGW_LINE]
-    extern cg_closure_tuple
     call cg_closure_tuple
     cmp rax, -1
     je .cgw_fail
@@ -312,7 +309,6 @@ DEF_FUNC_LOCAL cg_generic_name, CGN_FRAME
     CSTRING rsi, ">"
     call rbt_append_cstr
     lea rdi, [rbp - CGN_BUF]
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     pop rbx
     leave
@@ -404,7 +400,6 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rdi, r12
     mov rsi, [rbx + Comp.filename]
     mov rdx, [rbp - CGB_NAME]
-    extern cg_unit_init
     call cg_unit_init
     mov rax, [rbp - CGB_SCOPE]
     mov [r12 + CompUnit.scope], eax
@@ -420,7 +415,6 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CGB_SCOPE]
-    extern cg_cell_prologue
     call cg_cell_prologue
     test eax, eax
     jz .cgb_fail
@@ -571,11 +565,9 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
 
     mov rdi, rbx
     mov rsi, r12
-    extern asm_assemble
     call asm_assemble
     mov [rbp - CGB_CODE], rax
     mov rdi, r12
-    extern cg_unit_free
     call cg_unit_free
     mov rax, [rbp - CGB_CODE]
     jmp .cgb_ret
@@ -841,7 +833,6 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CBT_SCOPE]
-    extern cg_cell_prologue
     call cg_cell_prologue
     test eax, eax
     jz .cbt_fail

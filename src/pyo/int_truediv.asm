@@ -406,7 +406,6 @@ DEF_FUNC int_true_divide, ITD_FRAME
 .itd_have_drop:
     sub rax, [rbp - ITD_SHIFT]
     mov edi, eax
-    extern ldexp
     call ldexp wrt ..plt
     movq rax, xmm0
     mov [rbp - ITD_RESULT], rax
@@ -452,7 +451,6 @@ DEF_FUNC int_true_divide, ITD_FRAME
 
 .itd_overflow:
     call itd_clear
-    extern exc_OverflowError_type
     extern set_exception
     SET_EXC exc_OverflowError_type, "integer division result too large for a float"
     pop r13

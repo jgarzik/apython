@@ -159,7 +159,6 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov rdi, rsi
     test rdi, rdi
     jz .tpu_unknown
-    extern obj_repr
     call obj_repr               ; err: 0 checked below
     V_TEST_PTR rax, rdx
     ja .tpu_failed
@@ -241,17 +240,14 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov qword [rbp - TPH_ARG], 0
 
     ; sys.unraisablehook, if sys is loaded and something replaced it.
-    extern sys_module_obj
     mov rbx, [rel sys_module_obj]
     test rbx, rbx
     jz .tph_default
     CSTRING rdi, "unraisablehook"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
     pop rdi
@@ -264,11 +260,9 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     ; The default is this printer wearing a builtin's clothes; calling it
     ; would be a detour through a structseq and back.
     mov rax, [rbx + PyObject.ob_type]
-    extern builtin_func_type
     lea rcx, [rel builtin_func_type]
     cmp rax, rcx
     jne .tph_call_hook
-    extern sys_unraisablehook_func
     mov rax, [rbx + PyBuiltinObject.func_ptr]
     lea rcx, [rel sys_unraisablehook_func]
     cmp rax, rcx
@@ -277,9 +271,6 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 .tph_call_hook:
     mov [rbp - TPH_HOOK], rbx
     ; The five-field structseq CPython passes.
-    extern unraisable_args_type
-    extern structseq_new
-    extern structseq_set
     lea rdi, [rel unraisable_args_type]
     call structseq_new
     test rax, rax
@@ -337,7 +328,6 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rdi, [rbp - TPH_HOOK]
     lea rsi, [rbp - TPH_ARGV]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n             ; err: a hook that raises is reported below
     push rax
     ; A hook that raises is reported against the HOOK, and the exception it
@@ -750,9 +740,6 @@ TPN_TMP   equ 32            ; owned: the name, a str, a repr
 TPN_ITEM  equ 40            ; owned while its str() runs
 TPN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
-extern list_type
-extern obj_repr
-extern type_is_subtype
 
 DEF_FUNC tb_print_notes, TPN_FRAME
     mov [rbp - TPN_EXC], rdi
@@ -1273,7 +1260,6 @@ twn_get_str:
     mov [rbp - TWN_KEY], rax
     mov rdi, [rbp - TWN_TYPE]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
@@ -1614,7 +1600,6 @@ sh_attr_int:
     push rdx
     push rax
     mov rdi, rax
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     pop rdx
@@ -1622,7 +1607,6 @@ sh_attr_int:
     jz .shi_bad_obj
     push rdi
     sub rsp, 8
-    extern int_to_i64
     call int_to_i64
     add rsp, 8
     pop rdi

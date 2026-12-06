@@ -449,7 +449,6 @@ DEF_FUNC type_wrap_implicit_classmethods, TWI_FRAME
 
     mov rdi, [rbp - TWI_DICT]
     mov rsi, rax
-    extern dict_get
     call dict_get
     ERR_DICT_GET .twi_one_fail
     test rax, rax
@@ -477,7 +476,6 @@ DEF_FUNC type_wrap_implicit_classmethods, TWI_FRAME
     pop rdi                     ; owned func from dict_get
     push rax
     sub rsp, 8
-    extern obj_decref
     call obj_decref
     add rsp, 8
     pop rax
@@ -489,7 +487,6 @@ DEF_FUNC type_wrap_implicit_classmethods, TWI_FRAME
     mov rdi, [rbp - TWI_DICT]
     mov rsi, [rbp - TWI_KEY]
     mov rdx, rax
-    extern dict_set
     call dict_set               ; err: tested once the wrapper is released
     add rsp, 8
     pop rdi
@@ -524,13 +521,11 @@ DEF_FUNC_LOCAL tah_dict_get, 16
     push rbx
     sub rsp, 8
     mov rbx, rsi
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    extern dict_get
     call dict_get               ; err: returned to the caller as is, once the
                                 ; key this built is released
     add rsp, 8
@@ -613,7 +608,6 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     mov [rbp - TSC_NAME], rax                   ; owned from here
     mov rdi, [rbp - TSC_DICT]
     mov rsi, rax
-    extern dict_get
     call dict_get               ; a Value; 0 is the miss
     ERR_DICT_GET .tsc_fail_name
     test rax, rax
@@ -717,7 +711,6 @@ DEF_FUNC type_sort_slots, TSS_FRAME
     mov [rbp - TSS_CLS], rdx
 
     mov rdi, rcx
-    extern tuple_new
     call tuple_new
     mov [rbp - TSS_TUP], rax
     mov qword [rbp - TSS_I], 0

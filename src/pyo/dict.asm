@@ -1064,7 +1064,6 @@ DEF_FUNC dict_resize_to, DR_FRAME
     mov qword [rbx + PyDictObject.dk_nentries], 0
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dr_no_quiesce
-    extern ic_read_quiesce
     call ic_read_quiesce
 .dr_no_quiesce:
     ; r12, not rcx: ap_free below is a call and rcx is caller-saved.
@@ -1247,7 +1246,6 @@ DEF_FUNC dict_maybe_track, 8            ; 1 pushes, so rsp is 16-aligned
     jz .dmt_done
 .dmt_track:
     mov rdi, rbx
-    extern gc_track
     call gc_track
 .dmt_done:
     pop rbx
@@ -1891,7 +1889,6 @@ DEF_FUNC dict_del, DD_FRAME
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dd_release
     mov r12, rdi
-    extern ic_read_quiesce
     call ic_read_quiesce
     mov rdi, r12
 
@@ -1966,7 +1963,6 @@ DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     pop rax
     push rax
     mov rdi, rax
-    extern gc_track
     call gc_track
     pop rax
 
@@ -2092,7 +2088,6 @@ DEF_FUNC_LOCAL dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Free self
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
 
     pop rbx
@@ -2164,7 +2159,6 @@ DEF_FUNC dict_pop_key, DPK_FRAME
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpk_no_quiesce
-    extern ic_read_quiesce
     call ic_read_quiesce
 .dpk_no_quiesce:
     DECREF_V r13, rcx           ; release key outside lock
@@ -2398,7 +2392,6 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     mov [rbp - DIO_ARGS + 8], rsi
     lea rdi, [rbp - DIO_ARGS]
     mov esi, 2
-    extern dict_method_update
     call dict_method_update
     ERR_NULL .nb_ior_failed     ; update raised: 0 WITH it pending is a failure,
                                 ; where 0 alone would read as NotImplemented
@@ -2553,7 +2546,6 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     ; Compare values with Python equality (handling cross-type equality like
     ; 1 == 1.0 and True == 1, identity fast path, reflected __eq__, and -1 on
     ; exception) via obj_richcompare_bool.
-    extern obj_richcompare_bool
     mov rdi, [rbp - DRC_LVAL]
     mov rsi, [rbp - DRC_RVAL]
     mov edx, 2                      ; PY_EQ

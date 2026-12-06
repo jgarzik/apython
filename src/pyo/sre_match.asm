@@ -312,7 +312,6 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - MRP_END]
     add [rbp - MRP_END], rdx
-    extern ap_memcpy
     call ap_memcpy
 
 .mrp_no_text:

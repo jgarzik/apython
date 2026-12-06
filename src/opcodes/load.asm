@@ -491,8 +491,6 @@ END_FUNC op_load_build_class
 ;; Followed by 9 CACHE entries (18 bytes) that must be skipped.
 ;; ============================================================================
 extern module_type
-extern classmethod_type
-extern staticmethod_type
 DEF_FUNC op_load_attr, LA_FRAME
     PUBLISH_FRAME
 
@@ -967,7 +965,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     test r8d, r8d
     jnz .la_simple_push
 .la_ic_name_free:
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .la_simple_push
@@ -981,7 +978,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_simple_push
     mov rdi, rsi
     mov rsi, [rbp - LA_NAME]
-    extern dict_get_index
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
@@ -1161,7 +1157,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Static types using instance_getattr (e.g. partial, _lru_cache_wrapper)
     ; already bound methods into PyMethodObject above; anything else returned
     ; came from the instance __dict__ and must not bind self.
-    extern instance_getattr
     lea rcx, [rel instance_getattr]
     cmp [rax + PyTypeObject.tp_getattr], rcx
     je .la_not_method
@@ -1234,7 +1229,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_ic_with_values
     extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_ic_nd_write
     cmp dword [rbx], 0
@@ -1258,9 +1252,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, [rbp - LA_PRE_VER]
     jne .la_method_push
 %endif
-    extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_ic_wv_write
     cmp dword [rbx], 0
@@ -1474,9 +1466,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_prop_call
     cmp rcx, [rbp - LA_PRE_VER]
     jne .la_prop_call
-    extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_prop_ic_write
     cmp dword [rbx], 0
@@ -1500,7 +1490,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jnz .la_prop_got
     mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
-    extern attr_getattr_hook
     call attr_getattr_hook     ; -> rax = Value; 0 leaves it pending
 .la_prop_got:
     mov [rbp - LA_SAVE], rax
@@ -1777,7 +1766,6 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     call rbt_append_cstr
 
     extern exc_UnboundLocalError_type
-    extern exc_NameError_type
     lea rdi, [rel exc_UnboundLocalError_type]
     xor edx, edx
     cmp qword [rbp - ULR_FREE], 0
@@ -1858,7 +1846,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super
-    extern super_type
     lea rcx, [rel super_type]
     cmp rax, rcx
     jne .lsa_shadowed
@@ -2054,7 +2041,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rax, [rbp - LSA_SELF]
     mov [rbp - LSA_ARGS + 8], rax
     extern super_construct
-    extern super_type
     lea rdi, [rel super_type]
     lea rsi, [rbp - LSA_ARGS]
     mov edx, 2
@@ -2111,7 +2097,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     DUNDER_EXC_SAVE [rbp - LSA_SAVEDEXC]
     mov rdi, [rbp - LSA_BIND]
     mov rsi, [rbp - LSA_NAME]
-    extern super_getattr_value
     call super_getattr_value
     mov [rbp - LSA_ATTR], rax
     mov rdi, [rbp - LSA_BIND]
@@ -2171,7 +2156,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     PUBLISH_SP_VM
     lea rdi, [rel exc_TypeError_type]
     mov rsi, [rbp - LSA_ORIGIN]
-    extern raise_exception
     leave
     jmp raise_exception
 
@@ -2302,7 +2286,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov [rbp - LSA_ATTR], rax
     mov rdi, rax
     xor esi, esi                   ; super() has already chosen the receiver
-    extern builtin_should_bind
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
     mov rax, [rbp - LSA_ATTR]
     test eax, eax
@@ -2365,7 +2348,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; where the stack was before the three operands came off it.
     PUBLISH_SP_VM
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .lsa_staticmethod:
@@ -2493,7 +2475,6 @@ DEF_FUNC raise_name_not_defined, RNND_FRAME
     mov byte [rcx+16], 0
     ; Total appended: 16 chars
 
-    extern exc_NameError_type
     lea rdi, [rel exc_NameError_type]
     lea rsi, [rbp - RNND_BUF]
     mov rdx, [rbp - RNND_NAME]
@@ -2573,8 +2554,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ; metatype's -- and the descriptor protocol below needs to know: a
     ; property found on the class is the property, one found on the metatype
     ; runs.  Nothing else has anything to report.
-    extern type_getattr
-    extern type_getattr_meta
     lea rdx, [rel type_getattr]
     cmp rcx, rdx
     je .ga_call_type_getattr

@@ -2099,6 +2099,44 @@ def check_returns_contract(files):
     return bad
 
 
+def check_duplicate_externs(files):
+    """Forbid duplicate unconditional extern declarations within a single file."""
+    bad = []
+    ext_re = re.compile(r'^\s*extern\s+(.+?)\s*$')
+    for p in files:
+        seen = {}
+        in_macro = False
+        in_ifdef = 0
+        for n, line in enumerate(open(p), 1):
+            code = line.split(';')[0].strip()
+            if code.startswith('%macro'):
+                in_macro = True
+                continue
+            if code.startswith('%endmacro'):
+                in_macro = False
+                continue
+            if in_macro:
+                continue
+            if code.startswith('%if'):
+                in_ifdef += 1
+                continue
+            if code.startswith('%endif'):
+                in_ifdef = max(0, in_ifdef - 1)
+                continue
+            if in_ifdef:
+                continue
+            m = ext_re.match(code)
+            if m:
+                for sym in (s.strip() for s in m.group(1).split(',') if s.strip()):
+                    if sym in seen:
+                        bad.append((p, n,
+                                    "duplicate extern %s (first declared at line %d)" % (sym, seen[sym]),
+                                    "remove the redundant extern"))
+                    else:
+                        seen[sym] = n
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -2143,7 +2181,8 @@ def main():
                 + check_no_raw_ob_head(everything + headers)
                 + check_dead_data_symbols(everything, headers)
                 + check_dead_vocab(everything, headers)
-                + check_returns_contract(everything))
+                + check_returns_contract(everything)
+                + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

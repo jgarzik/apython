@@ -278,7 +278,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
 .egc_seq_ok:
     mov [rbp - EGC_SEQV], r12
     lea rsi, [rbp - EGC_SEQV]
-    extern tuple_type
     lea rdi, [rel tuple_type]
     mov edx, 1
     extern tuple_type_call
@@ -367,7 +366,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     pop rsi
     CSTRING rdi, "Item "
     CSTRING rdx, " of second argument (exceptions) is not an exception"
-    extern exc_ValueError_type
     extern set_value_error_counted
     call set_value_error_counted
     jmp .egc_propagate
@@ -618,7 +616,6 @@ DEF_FUNC eg_str, EST_FRAME
     ; The message, then at most " (18446744073709551615 sub-exceptions)".
     mov rdi, [rax + PyVarObject.ob_size]
     add rdi, 64
-    extern ap_malloc
     call ap_malloc
     mov [rbp - EST_BUF], rax
 
@@ -659,15 +656,12 @@ DEF_FUNC eg_str, EST_FRAME
     call rbt_append_cstr
 
     mov rdi, [rbp - EST_BUF]
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     push rax                    ; and a pad, for the alignment
     mov rdi, [rbp - EST_BUF]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - EST_MSG]
-    extern obj_decref
     call obj_decref
     pop rax
     pop rax
@@ -804,11 +798,9 @@ DEF_FUNC_LOCAL eg_is_exc_type
     test rdi, rdi
     jz .eiet_no
     mov rax, [rdi + PyObject.ob_type]
-    extern exc_metatype
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
     je .eiet_cls
-    extern type_type
     lea rcx, [rel type_type]
     cmp rax, rcx
     je .eiet_cls

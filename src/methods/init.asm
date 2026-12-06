@@ -739,7 +739,6 @@ END_FUNC add_staticmethod
 ;; add_new_staticmethod(rdi = type dict, rsi = function) -> void; register `function`
 ;; as the type's __new__, wrapped so it is not bound to the instance.
 extern staticmethod_construct
-extern staticmethod_type
 global add_new_staticmethod
 DEF_FUNC add_new_staticmethod, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
@@ -1391,7 +1390,6 @@ DEF_FUNC methods_init
     ; collections.abc.Coroutine is a structural check over send, throw, close
     ; and __await__, and asyncio's create_task makes it: without `throw` the
     ; object agen.aclose() answers was "not a coroutine" there.
-    extern _agt_throw_impl
     ADD_FN mn_throw, _agt_throw_impl
     extern async_gen_athrow_dunder_iter
     ADD_FN mn___iter__, async_gen_athrow_dunder_iter
@@ -1866,7 +1864,6 @@ DEF_FUNC methods_init
     ; Registered per type rather than through the shared helper: each call
     ; builds its own builtin object, so type_stamp_methods gives each its own
     ; owner and the receiver check refuses the other type, as CPython does.
-    extern set_method_reduce
     ADD_FN_N mn___reduce__, set_method_reduce, 1, 1
 
     lea rax, [rel frozenset_type]

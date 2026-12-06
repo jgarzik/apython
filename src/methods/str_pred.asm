@@ -28,7 +28,6 @@ extern bool_false
 extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
-extern str_byte_to_cp
 extern str_type
 
 ; Set entry layout constants (must match set.asm)
@@ -277,7 +276,6 @@ DEF_FUNC str_method_isidentifier
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 10
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -291,7 +289,6 @@ DEF_FUNC str_method_isprintable
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 9
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -304,7 +301,6 @@ DEF_FUNC str_method_isascii
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 11
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -319,7 +315,6 @@ DEF_FUNC str_method_isdecimal
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 1
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -332,7 +327,6 @@ DEF_FUNC str_method_isnumeric
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 3
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -349,7 +343,6 @@ DEF_FUNC str_method_isalpha
     ; table the case mappings read.
     mov rdi, [rdi]
     xor esi, esi
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -366,7 +359,6 @@ DEF_FUNC str_method_isalnum
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 4
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -383,7 +375,6 @@ DEF_FUNC str_method_isspace
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 5
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -400,7 +391,6 @@ DEF_FUNC str_method_isupper
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 6
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -417,7 +407,6 @@ DEF_FUNC str_method_islower
     ; table the case mappings read.
     mov rdi, [rdi]
     mov esi, 7
-    extern str_pred_impl
     call str_pred_impl
     RET_BOOL_RAX
     leave
@@ -450,7 +439,6 @@ DEF_FUNC str_method_capitalize
     mov rax, [rdi]
     mov rdi, rax
     mov esi, 3
-    extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
     leave
     ret
@@ -466,7 +454,6 @@ DEF_FUNC str_method_swapcase
     mov rax, [rdi]
     mov rdi, rax
     mov esi, 4
-    extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
     leave
     ret
@@ -482,7 +469,6 @@ DEF_FUNC str_method_casefold
     mov rax, [rdi]
     mov rdi, rax
     mov esi, 5
-    extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
     leave
     ret
@@ -525,7 +511,6 @@ DEF_FUNC str_fill_char, SFC_FRAME
 .sfc_not_str:
     mov rsi, [rbp - SFC_ARG]
     CSTRING rdi, `The fill character must be a unicode character, not \x01`
-    extern set_type_error_with_name
     call set_type_error_with_name
     xor eax, eax
     leave
@@ -791,7 +776,6 @@ DEF_FUNC str_method_ljust, PA_FRAME
 
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 8]                  ; args[1], the width
-    extern str_pad_width
     xor esi, esi                        ; a width has to fit a C ssize_t
     call str_pad_width
     ERR_M1 .ljust_fail
@@ -804,7 +788,6 @@ DEF_FUNC str_method_ljust, PA_FRAME
     jl .ljust_have_fill
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 16]                 ; args[2]
-    extern str_fill_char
     call str_fill_char
     ERR_NULL .ljust_fail
     mov r12, rax
@@ -817,7 +800,6 @@ DEF_FUNC str_method_ljust, PA_FRAME
     xor esi, esi
     mov rdx, r13
     mov rcx, r12
-    extern str_pad_build
     call str_pad_build
     pop r13
     pop r12
@@ -861,7 +843,6 @@ DEF_FUNC str_method_rjust, PA_FRAME
 
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 8]                  ; args[1], the width
-    extern str_pad_width
     xor esi, esi                        ; a width has to fit a C ssize_t
     call str_pad_width
     ERR_M1 .rjust_fail
@@ -874,7 +855,6 @@ DEF_FUNC str_method_rjust, PA_FRAME
     jl .rjust_have_fill
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 16]                 ; args[2]
-    extern str_fill_char
     call str_fill_char
     ERR_NULL .rjust_fail
     mov r12, rax
@@ -887,7 +867,6 @@ DEF_FUNC str_method_rjust, PA_FRAME
     mov rsi, r13
     xor edx, edx
     mov rcx, r12
-    extern str_pad_build
     call str_pad_build
     pop r13
     pop r12

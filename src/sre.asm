@@ -418,7 +418,6 @@ DEF_FUNC sre_require_subject
     mov r12, rsi
     extern str_type
 extern bytes_new
-extern ap_memcpy
     V_TEST_PTR rdi, rax
     ja .srs_not_string
     test rdi, rdi
@@ -515,7 +514,6 @@ DEF_FUNC sre_new_slice
     push rdi
     push rsi
     mov rdi, rsi
-    extern bytes_new
     call bytes_new
     pop rdx                     ; length
     pop rsi                     ; source
@@ -524,7 +522,6 @@ DEF_FUNC sre_new_slice
     push rax
     sub rsp, 8
     lea rdi, [rax + PyBytesObject.data]
-    extern ap_memcpy
     call ap_memcpy
     add rsp, 8
     pop rax
@@ -565,7 +562,6 @@ DEF_FUNC sre_concat, SCC_FRAME
     test rsi, rsi
     jz .scc_str_type_error
     mov rax, [rsi + PyObject.ob_type]
-    extern str_type
     lea rcx, [rel str_type]
     cmp rax, rcx
     jne .scc_str_type_error
@@ -584,7 +580,6 @@ DEF_FUNC sre_concat, SCC_FRAME
     ; replacements work as in CPython.
     mov [rbp - SCC_A], rdi
     mov [rbp - SCC_B], rsi
-    extern bytes_like_ptr_len
     call bytes_like_ptr_len     ; rdi, the left
     test ecx, ecx
     jz .scc_type_error

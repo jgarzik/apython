@@ -537,7 +537,6 @@ DEF_FUNC dict_method_update, DU_FRAME
 
 .du_mutated:
     extern exc_RuntimeError_type
-    extern set_exception
     SET_EXC exc_RuntimeError_type, "dict mutated during update"
     ; fall through: the exception is pending, which is what .du_propagate is for
 
@@ -710,7 +709,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     mov rsi, r14
     CSTRING rdx, " to a sequence"
     CSTRING rdi, "cannot convert dictionary update sequence element #"
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .du_propagate
 
@@ -907,7 +905,6 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov [rbp - DFK_CLS], rax
 
     ; Default value = None
-    extern none_singleton
     lea rax, [rel none_singleton]
     mov [rbp - DFK_VAL], rax
 
@@ -983,7 +980,6 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern obj_call_n
     call obj_call_n
     ERR_NULL .dfk_ctor_failed
     mov qword [rbp - DFK_EXACT], 0
@@ -1143,7 +1139,6 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     jz .dfkt_unlock_empty
     mov rdi, r12
     shl rdi, 4
-    extern ap_malloc
     call ap_malloc
     mov [rbp - DFKT_BUF], rax
     mov r9, rax                    ; write cursor
@@ -1176,7 +1171,6 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     mov rbx, [rbp - DFKT_DICT]
     mov rdi, rbx
     mov rsi, rcx
-    extern dict_reserve
     call dict_reserve
 
     ; Insert each unique (hash, key) directly into the fresh dict

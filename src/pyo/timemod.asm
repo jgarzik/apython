@@ -435,7 +435,6 @@ END_FUNC time_clock_getres_func
 ;; An int, and nothing else.  CPython's clinic takes a clockid_t, which means
 ;; __index__ is honoured; obj_as_index is that.
 ;; ============================================================================
-extern obj_as_index
 DEF_FUNC_LOCAL tm_clock_id_arg, 16
     ; obj_as_index takes the legacy (payload, tag) PAIR, not a Value -- hand
     ; it only rdi and it reads whatever was in edx as the tag, which made
@@ -522,10 +521,7 @@ extern bool_true
 extern bool_false
 extern set_type_error_counted
 extern set_type_error_with_name
-extern none_singleton
 extern ap_strcmp
-extern ap_strlen
-extern str_type
 extern type_is_subtype
 
 DEF_FUNC time_get_clock_info_func, TCI_FRAME
@@ -792,7 +788,6 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     jnz .sleep_again
 
 .sleep_finished:
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
     leave
@@ -812,13 +807,11 @@ DEF_FUNC time_sleep_func, TSL_FRAME
 .sleep_type_error:
     FAIL exc_TypeError_type, "sleep() argument must be a number", .sleep_handler_raised
 .sleep_nan:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, "Invalid value NaN (not a number)", .sleep_handler_raised
 .sleep_overflow:
     ; CPython reaches the same overflow by two roads and says so differently:
     ; an int is rejected converting to _PyTime_t, a float converting back out
     ; to the platform's timespec.  The wording is what a program greps for.
-    extern exc_OverflowError_type
     mov rax, [rbp - TSL_ARG]
     V_IS_FLOAT rax, rcx
     jbe .sleep_overflow_float
@@ -2260,7 +2253,6 @@ DEF_FUNC time_clock_settime_func, TCS_FRAME
     neg rax
     mov rdi, rax
     xor esi, esi
-    extern set_oserror
     call set_oserror
     jmp .tcs_fail
 .tcs_valerr:

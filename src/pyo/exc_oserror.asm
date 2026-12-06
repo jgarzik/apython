@@ -855,7 +855,6 @@ DEF_FUNC set_oserror
     test rax, rax
     jz .so_out
     mov rdi, rax
-    extern exc_install
     call exc_install            ; adopts the reference
 .so_out:
     xor eax, eax
@@ -881,7 +880,6 @@ DEF_FUNC oserror_build, RO_FRAME
     call val_from_i64
     mov [rbp - RO_ARGS], rax        ; args[0] = errno
     pop rdi
-    extern strerror
     call strerror wrt ..plt
     mov rdi, rax
     call str_from_cstr_heap

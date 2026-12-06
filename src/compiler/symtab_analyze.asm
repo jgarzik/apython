@@ -1281,7 +1281,6 @@ DEF_FUNC sym_str_eq, 8
     mov rdx, rax
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rsi + PyStrObject.data]
-    extern ap_memcmp
     call ap_memcmp
     test eax, eax
     jnz .differ

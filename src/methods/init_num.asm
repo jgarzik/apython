@@ -111,10 +111,6 @@ extern mn_hex
 extern mn_is_integer
 extern mn_to_bytes
 
-extern gs_real
-extern gs_imag
-extern gs_numerator
-extern gs_denominator
 
 section .text
 
@@ -365,7 +361,6 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     ; (matching CPython's PyMemberDef T_DOUBLE | READONLY).
     extern member_descr_new
     lea rdi, [rel gs_real]
-    extern str_intern_cstr
     call str_intern_cstr
     push rax
     sub rsp, 8
@@ -381,11 +376,9 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     mov rdi, rbx
     push rdx
     sub rsp, 8
-    extern dict_set_str
     call dict_set_str
     add rsp, 8
     pop rdi
-    extern obj_decref
     call obj_decref
     add rsp, 16
 

@@ -461,7 +461,6 @@ DEF_FUNC_BARE op_store_subscr
 
     ; Look up __setitem__
     extern dunder_setitem
-    extern dunder_lookup
     mov rdi, [rsp + SSUB_OBJ]
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_setitem]
@@ -686,7 +685,6 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     call obj_decref
     PUBLISH_SP_VM              ; r13 already popped all count*2 slots (Rule B)
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .build_map_push:
@@ -869,7 +867,6 @@ DEF_FUNC_BARE op_for_iter
     jmp .fi_no_specialize
 
 .fi_specialize_range:
-    extern eval_hook_mask
     cmp qword [rel eval_hook_mask], 0
     jne .fi_spec_range_plain
     cmp byte [rbx + 2], OP_STORE_FAST
@@ -959,7 +956,6 @@ DEF_FUNC_BARE op_for_iter
 .next_propagate:
     add rsp, 16                ; discard the saved exception and jump offset
     PUBLISH_SP_VM
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .next_got_value:
@@ -1185,12 +1181,10 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; Get iterable type to extract items
     mov rax, [rsi + PyObject.ob_type]
 
-    extern tuple_type
     lea rdx, [rel tuple_type]
     cmp rax, rdx
     je .extend_tuple
 
-    extern list_type
     lea rdx, [rel list_type]
     cmp rax, rdx
     je .extend_list
@@ -1283,7 +1277,6 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; The iterable is not released here.  The unwinder restores r13 to the
     ; pre-instruction value stack depth, where VPOP_VAL had not yet taken the
     ; iterable off, so the unwind owns that reference.
-    extern eval_exception_unwind
     leave
     jmp eval_exception_unwind
 
@@ -1295,7 +1288,6 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; different one again.
     mov rsi, [rbp - LE_TYPE]
     CSTRING rdi, `Value after * must be an iterable, not \x01`
-    extern raise_type_error_with_typename
     jmp raise_type_error_with_typename
 END_FUNC op_list_extend
 
@@ -1454,7 +1446,6 @@ DEF_FUNC_BARE op_contains_op
     jz .contains_iter_fallback
 
     extern dunder_contains
-    extern dunder_call_2
     mov rdi, [rsp + CN_RIGHT] ; container = self
     mov rsi, [rsp + CN_LEFT]  ; value = other Value
     lea rdx, [rel dunder_contains]
@@ -1466,7 +1457,6 @@ DEF_FUNC_BARE op_contains_op
     push rax                   ; save result Value (+16 with pad)
     sub rsp, 8
     mov rdi, rax
-    extern obj_is_true
     extern obj_richcompare_bool
     call obj_is_true
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
@@ -1500,7 +1490,6 @@ DEF_FUNC_BARE op_contains_op
     mov rdi, [rsp + CN_RIGHT]
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_contains]
-    extern dunder_lookup
     call dunder_lookup
     test rax, rax               ; owned Value; 0 is the miss
     jz .contains_iter_fallback  ; genuinely not defined
@@ -1558,7 +1547,6 @@ DEF_FUNC_BARE op_contains_op
     DECREF_V_VM rdi, rsi
     pop rdi                      ; iterator
     call obj_decref
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .contains_iter_raised:
@@ -1625,7 +1613,6 @@ DEF_FUNC_BARE op_contains_op
     mov rdi, [rsp + 16 + CN_RIGHT]  ; container
     mov rsi, [rsp + 8]              ; index (i64)
     V_PACK_I64 rsi, rcx
-    extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     call dunder_call_2          ; err: 0, absent or raised, goes to .contains_gi_null_result
     test rax, rax
@@ -1668,7 +1655,6 @@ DEF_FUNC_BARE op_contains_op
 .contains_gi_eq_raised:
     DECREF_V_VM rdi, rsi
     add rsp, 16
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .contains_gi_found_decref_rax:
@@ -1697,7 +1683,6 @@ DEF_FUNC_BARE op_contains_op
 
 .contains_gi_reraise:
     add rsp, 16                  ; pop index counter + pad
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .contains_gi_no_dunder:
@@ -1885,7 +1870,6 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern str_new_slice
     call str_new_slice
     sub r13, 16
     mov [r13 - 8], rax
@@ -2025,7 +2009,6 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     jz .sslc_no_ass
     mov rsi, [rbp - SSLC_SLICE]
     mov rdx, [rbp - SSLC_VAL]
-    extern dunder_setitem
     extern dunder_call_3
     lea rcx, [rel dunder_setitem]
     call dunder_call_3
@@ -2189,7 +2172,6 @@ DEF_FUNC op_dict_update
     ; element lengths where CPython says the str is not a mapping -- so the
     ; keys() test is made first, as DICT_MERGE makes it.
     CSTRING rdi, "keys"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov rbx, rax
     mov rdi, [rbp - DU_SOURCE]
@@ -2198,7 +2180,6 @@ DEF_FUNC op_dict_update
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov r14, rax
     mov rdi, rbx
-    extern obj_decref
     call obj_decref
     test r14, r14
     jz .du_keys_missing
@@ -2263,7 +2244,6 @@ DEF_FUNC op_dict_update
     mov rsi, [rbp - DU_SOURCE]
 .du_name_it:
     CSTRING rdi, `'\x01' object is not a mapping`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 
 .du_type_error:
@@ -2431,7 +2411,6 @@ DEF_FUNC op_dict_merge
     push rax                            ; pad
     mov rdi, [rbp - DM_SOURCE]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
     pop rdi
@@ -2452,7 +2431,6 @@ DEF_FUNC op_dict_merge
     mov rax, [rbp - DM_SOURCE]
     mov [rsp], rax
     extern dict_type_call
-    extern dict_type
     lea rdi, [rel dict_type]
     mov rsi, rsp
     mov edx, 1
@@ -2533,8 +2511,6 @@ DEF_FUNC op_dict_merge
     jmp .dm_fail_temp
 
 .dm_immediate_type:
-    extern float_type
-    extern int_type
     lea rax, [rel int_type]
     V_IS_FLOAT rsi, rdx
     ja .dm_immediate_stored
@@ -2806,7 +2782,6 @@ DEF_FUNC op_set_update
 .su_iter_raised:
     ; The iterable is left alone: the unwinder restores r13 to the
     ; pre-instruction depth, where VPOP_VAL had not taken it off.
-    extern eval_exception_unwind
     add rsp, 72
     pop r14
     pop rbx
@@ -2883,7 +2858,6 @@ DEF_FUNC op_set_update
     ; `{*5}` and `s.update(5)` both say.
     mov rsi, [rbp - SU_SET]
     CSTRING rdi, `'\x01' object is not iterable`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 END_FUNC op_set_update
 

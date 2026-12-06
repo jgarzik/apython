@@ -255,7 +255,6 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Check if __next__ exists via dunder_lookup
     mov rdi, rcx                   ; type
-    extern dunder_next
     lea rsi, [rel dunder_next]
     extern dunder_exists
     call dunder_exists
@@ -290,7 +289,6 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call value_type             ; int or float; there is nothing to release
     mov rsi, rax
     CSTRING rdi, `iter() returned non-iterator of type '\x01'`
-    extern set_type_error_with_typename
     call set_type_error_with_typename
     jmp .iter_failed
 
@@ -671,7 +669,6 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     call obj_decref
     mov rsi, [rbp - EN_BADVAL]
     CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .enum_fail
 
@@ -1795,7 +1792,6 @@ DEF_FUNC_LOCAL filter_iternext
     mov rdi, r14             ; func, as a Value
     mov rsi, rsp             ; &args[0]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n
     add rsp, 16             ; pop args
     ERR_NULL .filter_call_failed
@@ -1895,7 +1891,6 @@ END_FUNC filter_dealloc
 ;; builtin_reversed(args, nargs) -> ReversedIterObject*
 ;; Fails: 0
 ;; nargs=1: reversed(sequence)
-extern dunder_call_1
 
 DEF_FUNC builtin_reversed, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
@@ -2010,7 +2005,6 @@ section .text
 
     ; Check __getitem__ exists
     mov rdi, rcx            ; type
-    extern dunder_getitem
     lea rsi, [rel dunder_getitem]
     call dunder_exists
     test eax, eax
@@ -2018,12 +2012,10 @@ section .text
 
     ; Call __len__ to get length
     mov rdi, r12
-    extern dunder_len
     lea rsi, [rel dunder_len]
     call dunder_call_1
     ERR_PENDING .rev_fail       ; __len__ raised
     mov rdi, rax
-    extern int_to_i64
     call int_to_i64
     jmp .rev_have_len
 
@@ -2120,7 +2112,6 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     mov rdi, [rbx + IT_FIELD1]   ; seq
     mov rsi, [rbx + IT_FIELD2]   ; index (raw i64)
     V_PACK_I64 rsi, rcx
-    extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .revi_check_exc
@@ -2453,14 +2444,12 @@ DEF_FUNC seq_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
     ; object holding its own iterator is a cycle only the collector can break.
     mov rdi, ITER_OBJ_SIZE
     lea rsi, [rel seq_iter_type]
-    extern gc_alloc
     call gc_alloc
     INCREF rbx
     mov [rax + IT_FIELD1], rbx     ; it_obj
     mov qword [rax + IT_FIELD2], 0 ; it_index = 0
     push rax
     mov rdi, rax
-    extern gc_track
     call gc_track
     pop rax
 
@@ -2620,7 +2609,6 @@ DEF_FUNC_LOCAL callable_iter_dealloc, 8            ; 1 pushes, so rsp is 16-alig
     mov rbx, rdi
     call callable_iter_clear    ; drops the callable and the sentinel
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc             ; untracks AND frees; ap_free here too was a
                                 ; double free
     pop rbx
@@ -2652,9 +2640,7 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     mov rdi, [rbx + IT_FIELD1]     ; obj
     mov rsi, [rbx + IT_FIELD2]     ; index (raw i64 = SmallInt payload)
     V_PACK_I64 rsi, rcx
-    extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .si_check_exc
     test rax, rax
     jz .si_check_exc               ; NULL — check for IndexError
@@ -2675,7 +2661,6 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     test rax, rax
     jz .si_drop_seq                ; no exception, clean exhaustion
     mov rcx, [rax + PyObject.ob_type]
-    extern exc_IndexError_type
     lea rdx, [rel exc_IndexError_type]
     cmp rcx, rdx
     je .si_clear_exc               ; IndexError → normal exhaustion
@@ -2732,7 +2717,6 @@ DEF_FUNC_LOCAL seq_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 .sid_free:
     ; Free self
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
 
     pop rbx

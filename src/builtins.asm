@@ -662,10 +662,7 @@ bko_getitem_methods:
     dq list_type
     dq 0
 section .text
-extern dict_type
-extern set_type
 extern frozenset_type
-extern list_type
 
 section .rodata
 global builtin_func_repr_unknown_str
@@ -707,7 +704,6 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     jz .psr_none
     mov [rbp - PSR_SINK], rax
     CSTRING rdi, "stdout"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - PSR_NAME], rax
     mov rdi, [rbp - PSR_SINK]
@@ -933,7 +929,6 @@ DEF_FUNC_LOCAL print_sink_flush, PSF_FRAME
     neg eax
     mov edi, eax
     xor esi, esi
-    extern set_oserror
     call set_oserror
     jmp .psf_failed
 
@@ -1540,7 +1535,6 @@ DEF_FUNC builtin_len, LEN_FRAME
     ; Heap int — read value (assume fits in 64 bits)
     push rax                ; save result for DECREF
     sub rsp, 8
-    extern int_to_i64
     mov rdi, rax
     call int_to_i64
     add rsp, 8
@@ -1669,7 +1663,6 @@ DEF_FUNC builtin_range, RNG_FRAME
     mov rsi, r12
     CSTRING rdi, "range expected at most 3 arguments, got "
     CSTRING rdx, ""
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .range_fail
 .range_0:
@@ -1793,7 +1786,6 @@ DEF_FUNC builtin_bool
 
     ; bool(x) - test truthiness
     mov rdi, [rdi]             ; args[0]
-    extern obj_is_true
     call obj_is_true           ; eax = 0 or 1
     ERR_M1 .bool_raised
     test eax, eax
@@ -1891,17 +1883,14 @@ DEF_FUNC builtin_float, BF_FRAME
     je .float_from_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .float_from_str
-    extern bytes_type
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .float_from_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .float_from_bytes
-    extern bytearray_type
     lea rcx, [rel bytearray_type]
     cmp rax, rcx
     je .float_from_bytearray
-    extern memoryview_type
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     je .float_from_memoryview
@@ -1913,7 +1902,6 @@ DEF_FUNC builtin_float, BF_FRAME
     mov [rbp - BF_ARG], rdi
     mov rdi, rax
     lea rsi, [rel bytearray_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     mov rdi, [rbp - BF_ARG]
@@ -2011,7 +1999,6 @@ DEF_FUNC builtin_float, BF_FRAME
     push rax
     push rax                    ; a pair, so the calls stay 16-byte aligned
     mov rdi, [rbp - BF_ARG]
-    extern value_type
     call value_type
     test rax, rax
     jz .frp_done
@@ -2175,7 +2162,6 @@ DEF_FUNC builtin_float, BF_FRAME
     push rsi
     push rax
     lea rdi, [rax + 1]
-    extern ap_malloc
     call ap_malloc
     pop rdx
     pop rsi
@@ -2186,7 +2172,6 @@ DEF_FUNC builtin_float, BF_FRAME
     jz .float_str_have_data
     push rdi
     push rdi
-    extern ap_memcpy
     call ap_memcpy
     pop rdi
     pop rcx
@@ -2288,7 +2273,6 @@ DEF_FUNC builtin_float, BF_FRAME
     jz .float_str_kept
     movq rax, xmm0
     push rax
-    extern ap_free
     call ap_free
     pop rax
     movq xmm0, rax
@@ -2698,13 +2682,11 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel bi_name_IOError]
-    extern exc_OSError_type
     lea rdx, [rel exc_OSError_type]
     call add_exc_type_builtin
 
     mov rdi, rbx
     lea rsi, [rel bi_name_EnvironmentError]
-    extern exc_OSError_type
     lea rdx, [rel exc_OSError_type]
     call add_exc_type_builtin
 
@@ -3033,7 +3015,6 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     ; frozenset
     mov rdi, rbx
     lea rsi, [rel bi_name_frozenset]
-    extern frozenset_type
     extern frozenset_type_call
     lea rdx, [rel frozenset_type]
     lea rcx, [rel frozenset_type_call]

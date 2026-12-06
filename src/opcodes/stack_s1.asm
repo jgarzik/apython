@@ -462,7 +462,6 @@ END_FUNC op_load_global_module_s1
 ;; op_load_global_builtin_s1 (111) -> DISPATCH_S1 (spills r14, loads builtin -> r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_builtin_s1
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .lgb_s1_deopt_mt

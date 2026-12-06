@@ -232,7 +232,6 @@ DEF_FUNC str_method_partition, PT_FRAME
     leave
     ret
 .part_empty_sep:
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "empty separator"
 .part_fail:
     xor eax, eax
@@ -953,7 +952,6 @@ extern bytes_type
 extern list_type
 extern tuple_type
 extern type_is_subtype
-extern dict_type
 extern dunder_call_2
 extern obj_dealloc
 extern set_type_error_with_name
@@ -1636,7 +1634,6 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov [rbp - SRN_WHICH], rsi
     lea rdi, [rbp - SRN_BUF]
     CSTRING rsi, "maketrans() argument "
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - SRN_WHICH]
@@ -2007,7 +2004,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rbx, [rbp - SE_SELF]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
-    extern ap_memcpy
     call ap_memcpy
     pop rax
     pop r12
@@ -2237,7 +2233,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     ; "not None" where the tp_name is "NoneType": CPython's argument clinic
     ; words it that way, and it is the clinic's wording a program greps for.
     mov rsi, rax
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rsi, rcx
     je .se_bad_enc_none
@@ -2369,7 +2364,6 @@ DEF_FUNC_LOCAL str_set_encode_error, SRE_FRAME
     lea rsi, [rel see_close]
     call rbt_append_cstr
 
-    extern exc_UnicodeEncodeError_type
     lea rdi, [rel exc_UnicodeEncodeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception

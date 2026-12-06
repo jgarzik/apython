@@ -72,7 +72,6 @@ extern cg_unit_free
 extern cg_unit_init
 extern exc_from_cstr
 extern exc_set_context
-extern obj_decref
 extern par_expect
 extern par_expr
 extern par_module
@@ -83,7 +82,6 @@ extern par_finish_list
 extern cg_body
 extern par_kind
 extern par_advance
-extern str_from_cstr_heap
 
 ; --- Named frame-layout constants ---
 CI_SRC   equ 16
@@ -730,7 +728,6 @@ DEF_FUNC par_eval_root, PER_FRAME
     lea rsi, [rel exc_IndentationError_type]
     CSTRING rdx, "unexpected indent"
     extern comp_error_span
-    extern exc_IndentationError_type
     call comp_error_span
 .fail:
     xor eax, eax
@@ -1966,12 +1963,8 @@ END_FUNC par_single_check
 
 section .text
 
-extern ap_free
-extern ap_malloc
 extern ap_strlen
-extern obj_decref
 extern pyc_read_file
-extern str_from_cstr_heap
 extern sys_close
 extern sys_fstat
 extern sys_open
@@ -2269,10 +2262,7 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_decref
-extern none_singleton
 extern obj_incref
-extern str_from_cstr_heap
 extern str_type
 extern code_type
 extern bytes_type

@@ -180,7 +180,6 @@ DEF_FUNC type_method_new, TMN_FRAME
     call rbt_append_cstr
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - TMN_BUF]
-    extern set_exception
     call set_exception
 .tmn_failed:
     xor eax, eax
@@ -371,7 +370,6 @@ END_FUNC type_method_init
 ;; that could not find it.
 ;; ============================================================================
 DEF_FUNC type_method_prepare
-    extern dict_new
     call dict_new
     test rax, rax
     jz .tmp_fail
@@ -415,13 +413,11 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
 
     ; What the object IS.
     mov rdi, [rbp - TIC_OBJ]
-    extern value_type
     call value_type
     test rax, rax
     jz .tic_declared
     mov rdi, rax
     mov rsi, [rbp - TIC_CLS]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .tic_true
@@ -430,7 +426,6 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
     ; ...and what it SAYS it is, which is a separate question a mock answers
     ; differently.  obj_declared_class hands back a new reference.
     mov rdi, [rbp - TIC_OBJ]
-    extern obj_declared_class
     call obj_declared_class
     ERR_PENDING .tic_fail
     test rax, rax
@@ -442,7 +437,6 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
     push rax
     push rax                        ; pad
     mov rdi, rbx
-    extern obj_decref
     call obj_decref
     pop rax
     pop rax

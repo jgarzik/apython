@@ -697,7 +697,6 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     mov rdi, [rbp - IB_BUF]
     call ap_free
     extern set_exception
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "Exceeds the limit for integer string conversion"
     RET_NULL
     leave

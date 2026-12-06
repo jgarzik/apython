@@ -164,10 +164,8 @@ DEF_FUNC ps_try, PT2_FRAME
     mov r9d, ecx                        ; end_lineno
     add r10d, r8d                       ; end_col
     mov rdi, rbx
-    extern exc_SyntaxError_type
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "cannot have both 'except' and 'except*' on the same 'try'"
-    extern comp_error_span
     call comp_error_span
     jmp .fail
 .set_star:
@@ -182,7 +180,6 @@ DEF_FUNC ps_try, PT2_FRAME
     shr rax, 32
     mov r8d, eax                        ; col
     mov rdi, rbx
-    extern exc_SyntaxError_type
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "default 'except:' must be last"
     extern comp_error

@@ -452,7 +452,6 @@ DEF_FUNC par_statement, 8
     ; where nothing else will take it: ast_take_typecomment collects one only
     ; when a statement precedes it.  CPython records it on the Module wherever
     ; it appears, so record it here and carry on to the real statement.
-    extern ast_take_typeignore
     call ast_take_typeignore
     mov rdi, rbx
     call par_kind
@@ -1148,7 +1147,7 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
 .bt_literal:
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    extern ast_obj_at, none_singleton, bool_true, bool_false, ellipsis_singleton
+    extern none_singleton, bool_true, bool_false, ellipsis_singleton
     call ast_obj_at
     lea rcx, [rel none_singleton]
     cmp rax, rcx
@@ -2020,7 +2019,6 @@ DEF_FUNC psu_no_block, PNB_FRAME
     mov rdi, [rbp - PNB_COMP]
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "incomplete input"
-    extern comp_error_span
     call comp_error_span
     xor eax, eax
     leave
@@ -2620,7 +2618,6 @@ DEF_FUNC par_for_target, PFT_FRAME
     mov rdi, rbx
     mov esi, [rbp - PFT_FIRST]
     CSTRING rdx, "cannot assign to that loop target"
-    extern comp_error_node
     call comp_error_node
 .fail:
     xor eax, eax

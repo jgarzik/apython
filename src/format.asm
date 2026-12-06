@@ -385,7 +385,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_family_done
-    extern bool_type
     mov rdx, [r15 + PyTypeObject.tp_flags]
     ; For any non-exact builtin subclass (bool, int/float/str/complex subclass,
     ; or plain object), an empty format_spec delegates to str(self) in Python 3.12.
@@ -484,7 +483,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rax, [rel float_type]
     cmp r15, rax
     je .fs_body_float
-    extern complex_type
     lea rax, [rel complex_type]
     cmp r15, rax
     je .fs_body_complex
@@ -574,10 +572,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov rdi, rax
     CSTRING rsi, "'"
     call rbt_append_cstr
-    extern exc_ValueError_type
     lea rdi, [rel exc_ValueError_type]
     mov rsi, rsp
-    extern set_exception
     call set_exception
     jmp .fs_fail
 
@@ -720,7 +716,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_body_int
 
 .fs_int_precision:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, \
           "Precision not allowed in integer format specifier", .fs_fail
 
@@ -774,7 +769,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     sub rsp, 64
     mov rdi, rsp
     CSTRING rsi, "Cannot specify '"
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rcx, [rbp - FS_GROUP]
     mov [rax], cl
@@ -812,7 +806,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp qword [rbp - FS_PREC], -1
     jne .fs_char_prec
     mov rdi, [rbp - FS_VALUE]
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .fs_fail
     test rax, rax
@@ -1111,7 +1104,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; r15 does not hold the value's type yet: it is assigned after the parse,
     ; and this is reached from inside it.
     mov rdi, [rbp - FS_VALUE]
-    extern value_type
     call value_type
     mov r14, rax                ; the parse is over; r14 is free
 
@@ -1458,7 +1450,6 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     push rcx
     push rsi
     lea rdi, [rcx + 16]
-    extern ap_malloc
     call ap_malloc
     mov [rbp - FIB_HEAP], rax
     mov rbx, rax
@@ -1486,7 +1477,6 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     jmp .fib_assemble
 
 .fib_wide_error:
-    extern exc_OverflowError_type
     FAIL exc_OverflowError_type, "%c arg not in range(0x110000)", .fib_fail
 END_FUNC format_int_body
 
@@ -1809,9 +1799,6 @@ FLB_RLEN   equ 120
 FLB_HASGRP equ 128
 FLB_FRAME  equ 136              ; + 5 pushes (40) = 176, 16-aligned
 extern localeconv
-extern ap_malloc
-extern ap_free
-extern str_new_heap
 
 DEF_FUNC_LOCAL format_locale_body, FLB_FRAME
     push rbx
@@ -2845,7 +2832,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdi, [rax + PyComplexObject.cval_real]
     lea rsi, [rbp - FCB_SPEC]
     mov rdx, [rbp - FCB_SPECLEN]
-    extern float_format_spec
     call float_format_spec
     mov [rbp - FCB_RE], rax
 
@@ -2864,7 +2850,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call format_locale_body
     mov rbx, rax
     mov rdi, [rbp - FCB_RE]
-    extern obj_decref
     call obj_decref
     mov [rbp - FCB_RE], rbx
     mov rdi, [rbp - FCB_IM]
@@ -2883,7 +2868,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rax, [rbp - FCB_IM]
     add rdi, [rax + PyStrObject.ob_size]
     add rdi, 8
-    extern ap_malloc
     call ap_malloc
     mov [rbp - FCB_OUT], rax
     mov rbx, rax                        ; rbx = write cursor
@@ -2908,7 +2892,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     lea rsi, [rax + PyStrObject.data]
     mov rdx, [rax + PyStrObject.ob_size]
     add rbx, rdx
-    extern ap_memcpy
     call ap_memcpy
 
     ; The imaginary part is always signed.
@@ -2933,15 +2916,12 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdi, [rbp - FCB_OUT]
     mov rsi, rbx
     sub rsi, rdi                        ; the byte length
-    extern str_new_heap
     call str_new_heap
     mov rbx, rax                        ; the finished body
 
     mov rdi, [rbp - FCB_OUT]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - FCB_RE]
-    extern obj_decref
     call obj_decref
     mov rdi, [rbp - FCB_IM]
     call obj_decref
@@ -2977,8 +2957,6 @@ END_FUNC format_complex_body
 extern int_is_integer
 extern int_float
 extern float_int
-extern float_type
-extern obj_as_index
 extern dunder_lookup
 extern dunder_call_1
 extern type_is_subtype
@@ -3210,7 +3188,6 @@ END_FUNC fmt_percent_coerce
 ;; string out of it.
 ;; ============================================================================
 extern set_type_error_with_name
-extern str_type
 global format_require_str
 DEF_FUNC_BARE format_require_str
     V_TEST_PTR rdi, rcx

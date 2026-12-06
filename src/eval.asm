@@ -980,7 +980,6 @@ DEF_FUNC_BARE eval_exception_unwind
     test rdi, rdi
     jz .no_cfex_kwnames
     mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
-    extern obj_decref
     call obj_decref
 .no_cfex_kwnames:
 

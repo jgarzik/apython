@@ -122,7 +122,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int_s1
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2
@@ -151,7 +150,6 @@ DEF_FUNC_BARE op_binary_op_multiply_int_s1
     VPUSH r14
     PUBLISH_FRAME
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2
@@ -378,7 +376,6 @@ DEF_FUNC_BARE op_binary_op_add_int_store_fast_s1
     PUBLISH_FRAME
     sub rax, [rel v_int_bias]
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]
@@ -415,7 +412,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int_store_fast_s1
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]
@@ -947,7 +943,6 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
 
 .lamnd_s1_deopt:
     VPUSH r14
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .lamnd_s1_deopt_mt
     mov dword [rbx], 0

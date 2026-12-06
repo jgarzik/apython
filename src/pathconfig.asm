@@ -531,7 +531,6 @@ PVH_PATH  equ 48 + PC_MAX       ; the file's path
 PVH_BUF   equ 48 + 2 * PC_MAX   ; its contents
 PVH_FRAME equ 48 + 2 * PC_MAX
 DEF_FUNC pc_venv_home, PVH_FRAME
-    extern sys_open, sys_read, sys_close
     mov [rbp - PVH_OUT], rsi
     mov rsi, rdi
     lea rdi, [rbp - PVH_PATH]

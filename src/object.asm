@@ -782,7 +782,6 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     jae .oao_keep
     V_TEST_PTR rdi, rcx
     ja .oao_refuse
-    extern int_unwrap
     call int_unwrap             ; an int subclass wraps a real int
     cmp edx, INT_KIND_I64
     je .oao_unwrapped_imm
@@ -1083,7 +1082,6 @@ END_FUNC set_type_error_with_typename
 global type_name_message
 DEF_FUNC_BARE type_name_message
     xor edx, edx
-    extern format_template_type_name
     jmp format_template_type_name
 END_FUNC type_name_message
 
@@ -1304,7 +1302,6 @@ DEF_FUNC set_binop_type_error_ex
     mov r9, rsi                     ; right Value
     lea rdi, [rel exc_TypeError_type]
     CSTRING rsi, "%s%s%T' and '%T'"
-    extern exc_format
     call exc_format
     leave
     ret
@@ -1736,13 +1733,11 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
     mov rdi, rsi
     push rdi
     push rdi
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     pop rdi
     test eax, eax
     jz .src_overflow
-    extern int_to_i64
     call int_to_i64
     mov [rbp - SRC_ARG], rax    ; the answer, across the release below
     call .src_release
@@ -1765,7 +1760,6 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
     FAIL exc_TypeError_type, "__index__ returned non-int", .src_fail
 .src_overflow:
     call .src_release
-    extern exc_OverflowError_type
     FAIL exc_OverflowError_type, "cannot fit 'int' into an index-sized integer", .src_fail
 .src_bad:
     call .src_release
@@ -2017,12 +2011,10 @@ DEF_FUNC obj_richcompare, ORC_FRAME
     cmp rax, [rbp - ORC_RIGHT]
     jne .orc_ret_true
 .orc_ret_false:
-    extern bool_false
     lea rax, [rel bool_false]
     INCREF rax
     jmp .orc_have_result
 .orc_ret_true:
-    extern bool_true
     lea rax, [rel bool_true]
     INCREF rax
     jmp .orc_have_result
@@ -2456,7 +2448,6 @@ section .text
 ;; __hash__ or set __hash__ = None.  Raises TypeError("unhashable type: '<name>'").
 ;; ============================================================================
 DEF_FUNC set_hash_not_implemented
-    extern exc_TypeError_type
     push rdi
     sub rsp, 8
     TS_LEA rdi, ts_errbuf
@@ -2694,7 +2685,6 @@ DEF_FUNC_BARE obj_is_true
     ret
 
 .dunder_bool_none_error:
-    extern exc_TypeError_type
     FAIL exc_TypeError_type, "cannot interpret 'NoneType' object as an integer", .fail
 
 .dunder_bool_type_error:
@@ -2745,7 +2735,6 @@ DEF_FUNC_BARE obj_is_true
     ret
 
 .len_negative_error:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, "__len__() should return >= 0", .fail
 
 .fail:

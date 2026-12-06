@@ -1251,7 +1251,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
 
 .ttc_empty:
     xor edi, edi
-    extern tuple_new
     call tuple_new
     pop r14
     pop r13

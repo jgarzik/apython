@@ -474,7 +474,6 @@ DEF_FUNC slice_indices_live, SLI_FRAME
 sli_body:
     mov rbx, rdi                ; slice
 
-    extern none_singleton
 
     ; --- convert, which is where user code may run -------------------------
     ; step (default 1)
@@ -689,7 +688,6 @@ END_FUNC slice_getattr
 ;; smi_cmp_zero(rdi = int Value) -> eax = <0, 0, or >0
 ;; ============================================================================
 DEF_FUNC_LOCAL smi_cmp_zero
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_GMP
     je .scz_gmp
@@ -709,7 +707,6 @@ DEF_FUNC_LOCAL smi_cmp_zero
     ret
 .scz_gmp:
     lea rdi, [rdi + PyIntObject.mpz]
-    extern __gmpz_cmp_si
     xor esi, esi
     call __gmpz_cmp_si wrt ..plt
     leave
@@ -953,7 +950,6 @@ DEF_FUNC slice_method_indices, SMI_FRAME
 
 .smi_build_tuple:
     mov edi, 3
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .smi_failed

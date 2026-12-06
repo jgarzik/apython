@@ -510,7 +510,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     ; replaces sent a subclass down the generic iterator path, where its own
     ; __iter__ was asked.  CPython never asks: PyAnySet_Check sends every one
     ; of them to the table.
-    extern frozenset_type
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .supd_from_set
     extern dict_type
@@ -657,7 +656,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 .supd_unlock_done:
     OBJ_UNLOCK r12
 .supd_done:
-    extern none_singleton
     RET_NONE
     pop r13
     pop r12
@@ -2016,7 +2014,6 @@ DEF_FUNC set_method_reduce, SRD_FRAME
     mov [rbp - SRD_SELF], rdi
 
     ; list(self) -- the argument the constructor takes back.
-    extern list_type
     extern obj_call_n
     lea rdi, [rel list_type]
     lea rsi, [rbp - SRD_SELF]           ; the one-Value argument array

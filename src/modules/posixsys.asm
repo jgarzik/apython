@@ -304,7 +304,6 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call close
     mov edi, [rbp - FPT_ERR]
     xor esi, esi
-    extern set_oserror
     call set_oserror
     jmp .fpt_fail
 .fpt_err:
@@ -1385,7 +1384,6 @@ DEF_FUNC_LOCAL psys_makedev, 16
     leave
     ret
 .md_neg:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
     jmp .md_fail
 .md_ovf:

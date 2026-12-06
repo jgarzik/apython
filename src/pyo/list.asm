@@ -730,7 +730,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; refuses the rest in the container's own words.
     mov rdi, rsi
     lea rsi, [rel ls_index_msg]
-    extern obj_as_index_seq
     call obj_as_index_seq
     ERR_M1 .las_fail
     mov rsi, rax
@@ -2263,7 +2262,6 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .lic_list
-    extern tuple_type
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .lic_tuple
@@ -2399,7 +2397,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     jnz .lir_have_count
     push rdi
     mov rdi, rsi
-    extern binop_is_count
     call binop_is_count
     pop rdi
     test eax, eax
@@ -2416,7 +2413,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 
     ; The same funnel sq_repeat uses.  int_to_i64 truncated, so `a *= 2**64`
     ; emptied the list instead of refusing.
-    extern seq_repeat_count
     call seq_repeat_count
     ERR_M1 .lir_fail
     mov r12, rax              ; r12 = count
@@ -2505,7 +2501,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     leave
     ret
 .lir_toobig:
-    extern exc_MemoryError_type
     SET_EXC exc_MemoryError_type, ""
     jmp .lir_fail
 .lir_sorting:
@@ -2698,7 +2693,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern int_is_integer
     call int_is_integer
     test eax, eax
     jz .ltc_hint_not_int
@@ -2802,7 +2796,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_not_iterable:
-    extern exc_TypeError_type
     FAIL exc_TypeError_type, "list() argument must be an iterable", .ltc_fail
 
 .ltc_length_hint_failed:

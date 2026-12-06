@@ -233,7 +233,6 @@ DEF_FUNC builtin_hasattr, 24
     DUNDER_EXC_SAVE [rbp - HA_EXC]
     mov rdi, [rbx]
     mov rsi, [rbx + 8]
-    extern obj_getattr_raw
     call obj_getattr_raw        ; err: .hasattr_missing distinguishes miss from raise
     test rax, rax
     jz .hasattr_missing
@@ -350,7 +349,6 @@ DEF_FUNC_LOCAL setattr_impl
     ; object.__setattr__ cannot be applied to type objects (matching CPython's
     ; object_set_attribute / test_carloverre_multi_inherit_invalid); types use
     ; type.__setattr__ instead.
-    extern instance_setattr
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .setattr_type_obj_err

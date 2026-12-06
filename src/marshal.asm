@@ -2230,9 +2230,6 @@ extern sys_open
 extern sys_close
 extern sys_fstat
 extern sys_read
-extern ap_malloc
-extern ap_free
-extern fatal_error
 ; Global marshal state (defined in marshal.asm)
 ; struct stat offsets (x86-64 Linux)
 STAT_SIZE       equ 144         ; sizeof(struct stat)
@@ -2401,13 +2398,9 @@ extern set_exception
 extern exc_ValueError_type
 extern exc_EOFError_type
 extern exc_TypeError_type
-extern bytes_like_ptr_len
 extern module_new
-extern dict_set
 extern str_from_cstr_heap
-extern obj_decref
 extern builtin_func_new
-extern str_type
 
 ;; ============================================================================
 ;; marshal_loads_fn(rdi = args, rsi = nargs) -> rax = the object the stream
@@ -2541,7 +2534,6 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
 
     ; The refs array owns a reference to everything the stream named; give
     ; them back, then free the array, exactly as pyc_read_file does.
-    extern marshal_cleanup_refs
     call marshal_cleanup_refs
     mov r11, [gs:ThreadState.ts_marshal]
     mov rdi, [r11 + MarshalState.marshal_refs]

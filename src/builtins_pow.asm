@@ -205,7 +205,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 
     ; Both integers?  Delegate to int_power, which handles SmallInt, heap
     ; ints and int subclasses (and GMP overflow) itself.
-    extern int_is_integer
     mov rdi, r12
     call int_is_integer
     test eax, eax
@@ -416,7 +415,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; modulus is ValueError "complex modulo", and complex.__pow__ is the
     ; generated three-argument wrapper, which calls this -- so looking it up
     ; would be a recursion with no floor.
-    extern complex_type
     lea rcx, [rel complex_type]
     cmp rdi, rcx
     je .pow_complex_modulo
@@ -429,7 +427,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     jnz .pow_complex_modulo
 
     CSTRING rsi, "__pow__"
-    extern dunder_lookup
     call dunder_lookup
     V_TEST_PTR rax, rdx
     ja .pow_three_gmp
@@ -490,7 +487,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     jmp .pow_three_gmp
 
 .pow_complex_modulo:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, "complex modulo", .pow_propagate
 
 .pow_not_all_ints:

@@ -625,7 +625,6 @@ DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [r13 + PyBuiltinObject.func_name], rax
     add rsp, 8
@@ -1143,7 +1142,6 @@ DEF_FUNC builtin_func_dunder_get
     IS_NONE rsi, rcx
     je .bfg_self
     mov rdi, rax
-    extern method_new
     call method_new
     leave
     ret
@@ -1241,7 +1239,6 @@ DEF_FUNC method_descr_tp_descr_get, MDDG_FRAME
     ERR_M1 .mddg_fail
     mov rdi, [rbp - MDDG_SELF]
     mov rsi, [rbp - MDDG_OBJ]
-    extern method_new
     call method_new
     leave
     ret

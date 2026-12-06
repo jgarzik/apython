@@ -291,7 +291,6 @@ DEF_FUNC_LOCAL bc_take_qualname, BTQ_FRAME
     V_TEST_PTR rax, rcx
     ja .btq_release_key
     mov rcx, [rax + PyObject.ob_type]
-    extern str_type
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .btq_release_val
@@ -300,7 +299,6 @@ DEF_FUNC_LOCAL bc_take_qualname, BTQ_FRAME
     mov [r12 + HT_QUALNAME], rax
     mov rdi, [r12 + PyTypeObject.tp_dict]
     mov rsi, [rbp - BTQ_KEY]
-    extern dict_del_opt
     call dict_del_opt         ; err: the key is a str built in this function
     jmp .btq_release_key
 .btq_release_val:
@@ -347,7 +345,6 @@ DEF_FUNC_LOCAL bc_check_qualname, BCQ_FRAME
     test rdi, rdi
     jz .bcq_done
     mov rax, [rdi + PyObject.ob_type]
-    extern dict_type
     lea rcx, [rel dict_type]
     cmp rax, rcx
     jne .bcq_done               ; a __prepare__ mapping: type_new does not look
@@ -482,7 +479,6 @@ DEF_FUNC_LOCAL bc_slot_is_dict_name
     lea rsi, [rdi + PyStrObject.data]
     CSTRING rdi, "__dict__"
     xchg rdi, rsi
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jnz .bsidn_no
@@ -592,7 +588,6 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     jmp .bsv_fail
 
 .bsv_not_identifier:
-    extern exc_TypeError_type
     FAIL exc_TypeError_type, "__slots__ must be identifiers", .bsv_fail
 
 .bsv_double_dict:
@@ -968,8 +963,6 @@ TFP_RSP   equ 40 + 88
     ; memoryview borrows its storage and gets no tail dict.  bytearray has a
     ; fixed-size header with an out-of-line buffer, so its dict goes past the
     ; header like any other builtin.
-    extern bytearray_type
-    extern memoryview_type
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     je .bc_layout_none
@@ -1095,13 +1088,11 @@ TFP_RSP   equ 40 + 88
     test rbx, rbx
     jz .tfp_new_done
     mov rax, [rbx + PyObject.ob_type]
-    extern func_type
     lea rcx, [rel func_type]
     cmp rax, rcx
     jne .tfp_new_drop_done
     sub rsp, 16
     mov [rsp], rbx
-    extern staticmethod_type
     extern staticmethod_construct
     lea rdi, [rel staticmethod_type]
     mov rsi, rsp
@@ -1238,8 +1229,6 @@ TFP_RSP   equ 40 + 88
     jz .bc_no_slots
     V_TEST_PTR rax, rdx
     ja .bc_slots_from_iter
-    extern tuple_type
-    extern list_type
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
@@ -1559,7 +1548,6 @@ TFP_RSP   equ 40 + 88
     ; the object at the end: enum's `StrEnum(str, ReprEnum)` linearised to
     ; [StrEnum, str, object, ReprEnum, Enum].
     mov edi, 1
-    extern tuple_new
     call tuple_new
     mov rcx, [rax + PyTupleObject.ob_item]
     lea rdx, [rel object_type]
@@ -1633,7 +1621,6 @@ TFP_RSP   equ 40 + 88
     test rdi, rdi
     jz .bc_not_metatype
     lea rsi, [rel type_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bc_not_metatype
@@ -1647,7 +1634,6 @@ TFP_RSP   equ 40 + 88
     mov qword [r12 + PyTypeObject.tp_basicsize], TYPE_OBJECT_SIZE
     ; Calling a metatype builds a class, so it needs type's tp_call, not the
     ; instance-constructing one a heaptype gets by default.
-    extern type_call
     lea rax, [rel type_call]
     mov [r12 + PyTypeObject.tp_call], rax
     ; And say so in a bit, so that "is this object a class?" is one test
@@ -1724,7 +1710,6 @@ TFP_RSP   equ 40 + 88
     ; by constructing one of the group's OWN type, so a subclass reaches all
     ; of them.
     extern exc_BaseExceptionGroup_type
-    extern type_is_subtype
     mov rdi, [rbp - TFP_BASE]
     lea rsi, [rel exc_BaseExceptionGroup_type]
     call type_is_subtype
@@ -2070,7 +2055,6 @@ TFP_RSP   equ 40 + 88
 .bc_no_init_subclass:
 
     ; Track the type object in GC
-    extern gc_track
     mov rdi, r12
     call gc_track
 
@@ -2185,7 +2169,6 @@ DEF_FUNC_LOCAL bc_inherit_lifecycle
     test qword [r9 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .bil_done
 
-    extern instance_dealloc
     mov rax, [r9 + PyTypeObject.tp_dealloc]
     test rax, rax
     jz .bil_traverse
@@ -2194,7 +2177,6 @@ DEF_FUNC_LOCAL bc_inherit_lifecycle
     je .bil_traverse
     mov [r12 + PyTypeObject.tp_dealloc], rax
 .bil_traverse:
-    extern instance_traverse
     mov rax, [r9 + PyTypeObject.tp_traverse]
     test rax, rax
     jz .bil_clear
@@ -2203,7 +2185,6 @@ DEF_FUNC_LOCAL bc_inherit_lifecycle
     je .bil_clear
     mov [r12 + PyTypeObject.tp_traverse], rax
 .bil_clear:
-    extern instance_clear
     mov rax, [r9 + PyTypeObject.tp_clear]
     test rax, rax
     jz .bil_done

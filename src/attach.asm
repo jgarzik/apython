@@ -204,7 +204,6 @@ DEF_FUNC rt_pin_threading
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
     inc qword [rel rt_foreign_pin_count]
-    extern rt_enable_threading
     call rt_enable_threading
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     lea rdi, [rel tstate_list_lock]
@@ -555,7 +554,6 @@ DEF_FUNC rt_fork, GF_FRAME
     call stw_start_world
     mov rdi, [rbp - GF_SBUF]
     mov rsi, [rbp - GF_SLEN]
-    extern ic_qsbr_decref_buf
     call ic_qsbr_decref_buf
 .gf_err_ret:
     mov rax, [rbp - GF_ERR]
@@ -568,7 +566,6 @@ DEF_FUNC rt_fork, GF_FRAME
     call stw_start_world
     mov rdi, [rbp - GF_SBUF]
     mov rsi, [rbp - GF_SLEN]
-    extern ic_qsbr_decref_buf
     call ic_qsbr_decref_buf
 .gf_out:
     mov rax, [rbp - GF_PID]

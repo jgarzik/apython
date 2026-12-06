@@ -640,7 +640,6 @@ FTL_FRAME   equ 56        ; + 1 push = 64
 global frame_fast_to_locals
 extern dict_new
 extern dict_copy_shallow
-extern dict_type
 extern cell_type
 DEF_FUNC frame_fast_to_locals, FTL_FRAME
     push rbx

@@ -2845,7 +2845,6 @@ DEF_FUNC in_call, ICL_FRAME
     mov ecx, eax                        ; and its line
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
-    extern comp_error_span
     call comp_error_span
     jmp .fail
 .ord_ok:

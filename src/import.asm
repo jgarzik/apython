@@ -27,7 +27,6 @@ extern module_type
 extern obj_call_n
 extern exc_set_import
 extern set_exception
-extern str_from_cstr_heap
 extern str_intern_cstr
 extern dict_new
 extern list_new
@@ -1442,7 +1441,6 @@ IMW_ARG equ 0
 IMW_MOD equ 8
 IMW_SZ  equ 16
 IMW_CALL_ARG equ 16
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .cached_ready
     push rax                    ; IMW_MOD: the owned module
@@ -1500,12 +1498,10 @@ IMW_CALL_ARG equ 16
     ; Register array.array with collections.abc.MutableSequence on first
     ; `import array` (after sys.path is configured, matching CPython's
     ; array_modexec).
-    extern array_module_obj
     cmp rax, [rel array_module_obj]
     jne .cached_not_array
     push rax
     sub rsp, 8
-    extern array_register_abc
     call array_register_abc
     add rsp, 8
     pop rax
@@ -2790,7 +2786,6 @@ DEF_FUNC_BARE ts_get_path_scratch
     test rax, rax
     jnz .tgps_store
     CSTRING rdi, "out of memory allocating import scratch"
-    extern fatal_error
     call fatal_error
 .tgps_store:
     mov [gs:ThreadState.ts_path_scratch], rax

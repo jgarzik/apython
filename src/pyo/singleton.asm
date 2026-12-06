@@ -414,8 +414,6 @@ END_FUNC bool_init
 
 section .text
 
-extern str_from_cstr
-extern type_type
 
 ;; ============================================================================
 ;; none_repr(PyObject *self) -> PyObject*

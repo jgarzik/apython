@@ -961,7 +961,6 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     ; CPython's 'c' is a one-byte BYTES, not an int.
     mov rdi, rax                        ; the item's own address
     mov esi, 1
-    extern bytes_from_data
     call bytes_from_data
     leave
     ret
@@ -1463,7 +1462,6 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     lea rdx, [rel mv_tobytes_kwnames]
     lea rcx, [rbp - MVM_TMP]
     lea r8, [rel mv_fn_tobytes]
-    extern math_bind_kw_named
     call math_bind_kw_named
     ERR_M1 .mvt_fail
     cmp rax, 1
@@ -2493,7 +2491,6 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     ; avoiding lock inversion / self-deadlock when the exporter (e.g. array)
     ; takes OBJ_LOCK inside bf_getbuffer.
     mov rdi, [rbp - MA_VAL]
-    extern PyObject_CheckBuffer
     call PyObject_CheckBuffer
     test eax, eax
     jz .ma_value_type

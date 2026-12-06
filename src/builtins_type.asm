@@ -71,8 +71,6 @@ ISI_FRAME equ 16            ; + 2 pushes = 32
 ;; obj_getattr_opt suppresses only the AttributeError meaning "absent", so 0
 ;; with no pending exception always means "nothing declared".
 ;; ============================================================================
-extern obj_getattr_opt
-extern dunder_name_obj
 ODC_OBJ   equ 8
 ODC_TYPE  equ 16
 ODC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
@@ -157,8 +155,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     cmp rsi, 2
     jne .isinstance_error
 
-    extern bool_true
-    extern bool_false
 
     mov rax, [rdi]
     mov [rbp - ISI_OBJ], rax   ; the object as a Value, for __instancecheck__
@@ -195,20 +191,17 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     V_TEST_PTR rcx, rax
     ja .isinstance_type_error
     mov rax, [rcx + PyObject.ob_type]
-    extern tuple_type
     lea r8, [rel tuple_type]
     cmp rax, r8
     je .isinstance_tuple
     ; A parameterized generic has its own refusal in CPython, and saying only
     ; that it is not a type buries which of the two mistakes it was.
-    extern generic_alias_type
     lea r8, [rel generic_alias_type]
     cmp rax, r8
     je .isinstance_generic
     ; A union is its members, and isinstance over one is isinstance over
     ; them: CPython treats `int | str` exactly as it treats `(int, str)`.
     ; The message here has always said "or a union"; nothing accepted one.
-    extern union_type
     lea r8, [rel union_type]
     cmp rax, r8
     jne .isinstance_not_union
@@ -219,7 +212,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     push rcx
     push rdx
     mov rdi, rcx
-    extern type_check_is_class
     call type_check_is_class
     pop rdx
     pop rcx
@@ -233,7 +225,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rdi, rcx                ; the class
     mov rsi, [rbp - ISI_OBJ]    ; the object
     CSTRING rdx, "__instancecheck__"
-    extern type_custom_check
     call type_custom_check
     ERR_M1 .isinstance_fail     ; the hook raised, or its answer's __bool__ did
     pop rdx
@@ -310,7 +301,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 .isinstance_check:
     ; The MRO, not the tp_base chain: a class with several bases is an
     ; instance of all of them.
-    extern type_is_subtype
     push rcx                    ; the target class: type_is_subtype clobbers it
     push rcx
     mov rdi, rdx

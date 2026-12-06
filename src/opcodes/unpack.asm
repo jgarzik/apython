@@ -45,8 +45,6 @@ extern float_type
 ;; Pop TOS (tuple/list/str), push items[count-1], ..., items[0] (reverse order)
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
-extern str_new
-extern str_type
 DEF_FUNC_BARE op_unpack_sequence
     PUBLISH_FRAME
     ; Specialize, then run generically this time.  A tuple or a list is the
@@ -93,12 +91,10 @@ DEF_FUNC_BARE op_unpack_sequence
 
     mov rax, [rdi + PyObject.ob_type]
 
-    extern tuple_type
     lea rdx, [rel tuple_type]
     cmp rax, rdx
     je .unpack_tuple
 
-    extern list_type
     lea rdx, [rel list_type]
     cmp rax, rdx
     je .unpack_list
@@ -170,7 +166,6 @@ DEF_FUNC_BARE op_unpack_sequence
     ; PyFrame.disp_sp (the pre-instruction stack depth), so the sequence
     ; VPOP popped is still owned and released by the unwind.
     add rsp, 24                     ; the three words the prologue pushed
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .unpack_type_error:
@@ -456,7 +451,6 @@ END_FUNC raise_unpack_count
 ;; Pop iterable from TOS, push count_after items, then a list of remaining,
 ;; then count_before items (in reverse order on stack).
 ;; ============================================================================
-extern list_type
 
 ; IPAY/ITAG are the iterable as a (payload, tag) pair
 UEX_TOTAL   equ 32
@@ -509,7 +503,6 @@ DEF_FUNC op_unpack_ex
     cmp rax, rcx
     je .ue_list
 
-    extern tuple_type
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .ue_tuple
@@ -658,7 +651,6 @@ DEF_FUNC op_unpack_ex
 
     ; Create temp list
     xor edi, edi
-    extern list_new
     call list_new
     mov [rbp - UEX_TMPL], rax
 
@@ -710,7 +702,6 @@ DEF_FUNC op_unpack_ex
     call obj_decref
     ; Leave the iterable alone: the unwinder restores r13 to its
     ; pre-instruction depth and releases it.
-    extern eval_exception_unwind
     add rsp, 120
     pop r14
     pop rbx

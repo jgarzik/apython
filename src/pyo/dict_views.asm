@@ -200,7 +200,6 @@ DVR_LIST  equ 16
 DVR_TEXT  equ 24
 DVR_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 
-extern obj_repr
 DEF_FUNC dict_view_repr, DVR_FRAME
     push rbx
     push r12
@@ -220,7 +219,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     ERR_M1 .dvr_failed          ; too deep: nothing was pushed
 
     xor edi, edi
-    extern list_new
     call list_new
     mov [rbp - DVR_LIST], rax
     mov rbx, rax
@@ -237,7 +235,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    extern list_append
     call list_append          ; err: a list built here is not being sorted
     add rsp, 8
     pop rdi
@@ -280,7 +277,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     mov rdx, [rax + PyStrObject.ob_size]
     lea rdi, [r12 + rdx]
     add rdi, PyStrObject.data + 10      ; two brackets, a NUL and slack
-    extern ap_malloc
     call ap_malloc
     INIT_OBJ_RC rax
     lea rcx, [rel str_type]
@@ -292,7 +288,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, rbx
     mov rdx, r12
-    extern ap_memcpy
     call ap_memcpy
     mov rax, [rsp]
     mov byte [rax + PyStrObject.data + r12], '('
@@ -335,7 +330,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     ; is what makes d['k'] = d.values() print
     ; dict_values([dict_values([...])]) rather than one level deeper.
     CSTRING rdi, "..."
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     pop r12
     pop rbx
@@ -386,7 +380,6 @@ DEF_FUNC dict_items_view_contains, 8    ; + 1 push = 16, 16-aligned
     mov rdi, [rdi + PyDictViewObject.dv_dict]
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rsi, [rax]                      ; the key
-    extern dict_get
     call dict_get                   ; a borrowed Value, or 0
     ERR_PENDING .divc_error
     test rax, rax
@@ -444,11 +437,9 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     test rdi, rdi
     jz .dvs_build
     mov rax, [rdi + PyObject.ob_type]
-    extern set_type
     lea rcx, [rel set_type]
     cmp rax, rcx
     je .dvs_keep
-    extern frozenset_type
     lea rcx, [rel frozenset_type]
     cmp rax, rcx
     jne .dvs_build
@@ -461,7 +452,6 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     lea rsi, [rbp - DVS_ARG]
     lea rdi, [rel set_type]
     mov edx, 1
-    extern set_type_call
     call set_type_call        ; err: its 0 is this function's own answer
     leave
     ret
@@ -497,7 +487,6 @@ DEF_FUNC_LOCAL dict_view_binop, DVB_FRAME
     mov rsi, rax
     mov rdi, [rbp - DVB_LEFT]
     mov edx, [rbp - DVB_OP]
-    extern obj_binary_op
     call obj_binary_op          ; err: 0 returned after releasing both sets (borrows both)
     mov [rbp - DVB_RES], rax
     mov rdi, [rbp - DVB_RIGHT]
@@ -568,14 +557,12 @@ DEF_FUNC_LOCAL dvr_all_contained_in, DAC_FRAME
     mov [rbp - DAC_B], rsi
     DUNDER_EXC_SAVE [rbp - DAC_EXC]
 
-    extern get_iterator
     call get_iterator
     ERR_NULL .dac_error
     mov r12, rax
 
 .dac_loop:
     mov rdi, r12
-    extern call_iternext
     call call_iternext          ; err: .dac_exhausted checks EXC_RAISED_SINCE
     test rax, rax
     jz .dac_exhausted
@@ -849,7 +836,6 @@ DEF_FUNC dict_view_reversed, DVREV_FRAME
     mov edi, PyDictIterObject_size
     extern dict_rev_iter_type
     lea rsi, [rel dict_rev_iter_type]
-    extern gc_alloc
     call gc_alloc
     pop rdi
     pop rdi                         ; rdi = the dict again
@@ -868,14 +854,12 @@ DEF_FUNC dict_view_reversed, DVREV_FRAME
 
     push rax
     push rax
-    extern obj_incref
     call obj_incref                 ; the iterator holds the dict
     pop rax
     pop rax
     push rax
     push rax
     mov rdi, rax
-    extern gc_track
     call gc_track
     pop rax
     pop rax
@@ -941,14 +925,12 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     mov rdi, [rdi + 8]
 
     ; get_iterator takes an unpacked (payload, tag) pair.
-    extern get_iterator
     call get_iterator
     ERR_NULL .dvj_raised
     mov [rbp - DVJ_ITER], rax
 
 .dvj_loop:
     mov rdi, [rbp - DVJ_ITER]
-    extern call_iternext
     call call_iternext          ; err: .dvj_exhausted checks current_exception
     test rax, rax
     jz .dvj_exhausted
@@ -995,7 +977,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     jne .dvj_raised_iter
     mov rdi, [rbp - DVJ_ITER]
     DECREF_V rdi, rcx
-    extern bool_true
     lea rax, [rel bool_true]
     INCREF rax
     pop rbx
@@ -1005,7 +986,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
 .dvj_false:
     mov rdi, [rbp - DVJ_ITER]
     DECREF_V rdi, rcx
-    extern bool_false
     lea rax, [rel bool_false]
     INCREF rax
     pop rbx
@@ -1025,7 +1005,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     leave
     ret
 .dvj_args:
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "isdisjoint() takes exactly one argument"
     jmp .dvj_raised
 END_FUNC dict_view_isdisjoint

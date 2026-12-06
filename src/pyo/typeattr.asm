@@ -572,7 +572,6 @@ DEF_FUNC_LOCAL tya_collect_postorder, TCP_FRAME
 .tcp_do_append:
     mov rdi, [rbp - TCP_LIST]
     mov rsi, [rbp - TCP_CLS]
-    extern list_append
     call list_append            ; err: list is local scratch, never being sorted
 .tcp_ret:
     pop r12
@@ -692,7 +691,6 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     ; Collect cls and all live descendants in post-order, then reverse for
     ; topological order (cls at index 0, every parent before its children).
     xor edi, edi
-    extern list_new
     call list_new
     mov [rbp - TSB_WORK], rax
     mov rdi, [rbp - TSB_CLS]
@@ -1364,7 +1362,6 @@ DEF_FUNC type_setattr
     ; where the dict_set above is not; borrow that word to carry the name
     ; across, since rsi does not survive a call and there is no frame.
     mov [rsp], rsi
-    extern dict_del_opt
     call dict_del_opt           ; -1 when it was never there -- err: the key is an attribute name, a str
     mov rsi, [rsp]
     pop rcx
@@ -1380,7 +1377,6 @@ DEF_FUNC type_setattr
     test rax, TYPE_FLAG_HEAPTYPE
     jz .ts_done
     mov rdi, rbx
-    extern type_install_slots_tree
     call type_install_slots_tree
 
     ; And the __getattribute__ bit, which unlike a slot is inherited -- so
@@ -1933,7 +1929,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jnz .tga_have_tp_dict
-    extern dict_new
     call dict_new
     mov [r12 + PyTypeObject.tp_dict], rax
     mov rdi, rax
@@ -2294,7 +2289,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     pop r12
     pop rbx
@@ -2435,9 +2429,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rax, rax
     jz .tga_mg_fail
     mov rdi, [rax + PyObject.ob_type]
-    extern exc_AttributeError_type
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .tga_mg_fail
@@ -2494,7 +2486,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern attr_is_get_data_descr
     call attr_is_get_data_descr
     mov ecx, eax
     add rsp, 8
@@ -2554,7 +2545,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     sub rsp, 8
     mov rdi, rax
     xor esi, esi                   ; the receiver here is a CLASS, by design
-    extern builtin_should_bind
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
     mov ecx, eax
     add rsp, 8
@@ -2625,7 +2615,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     cmp r12, rax
     je .tga_ts_static
     mov rsi, rbx
-    extern dict_get_mro
     call dict_get_mro
     test rax, rax
     jnz .tga_ret_owned
@@ -2781,7 +2770,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_ret_owned
 
 .tga_ret_none:
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
 .tga_ret_owned:
@@ -2916,7 +2904,6 @@ DEF_FUNC type_dunder_setattr
     mov rdi, rax
     call type_setattr
     ERR_M1 .tds_fail
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
     leave

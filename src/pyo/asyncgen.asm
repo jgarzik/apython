@@ -1541,7 +1541,6 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     je .aai_bad_noniter
     mov rsi, [rbx + AnextAwaitable.aa_awaitable]
     CSTRING rdi, `anext(): __anext__ returned non-awaitable of type '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .aai_done_empty
 .aai_bad_coro:

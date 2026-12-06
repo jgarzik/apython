@@ -159,7 +159,6 @@ DEF_FUNC builtin_callable
 .callable_error:
     CSTRING rdx, " given)"
     CSTRING rdi, "callable() takes exactly one argument ("
-    extern set_type_error_counted
     call set_type_error_counted
     leave
     ret
@@ -282,7 +281,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     cmp rax, [rbp - NX_EXC]
     je .next_two_ret_default           ; the one already being handled
     mov rcx, [rax + PyObject.ob_type]
-    extern exc_StopIteration_type
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .next_two_raised
@@ -340,7 +338,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     test rax, rax
     jz .next_stop                      ; no exception, clean exhaustion
     mov rcx, [rax + PyObject.ob_type]
-    extern exc_StopIteration_type
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .next_got_val_null             ; other exception: leave it, propagate
@@ -427,7 +424,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
 .next_type_error:
     mov rsi, [rbp - NX_ARG]
     CSTRING rdi, `'\x01' object is not an iterator`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .next_got_val_null
 
@@ -718,10 +714,7 @@ SM_COMP  equ 56             ; and the compensation term beside it
 SM_PHASE equ 64             ; 0 = not yet a float sum, 1 = in it, 2 = left it
 SM_FRAME equ 80             ; + 2 pushes = 96, 16-byte aligned
 
-extern set_type_error_with_name
 extern obj_binary_op
-extern bytes_type
-extern bytearray_type
 
 DEF_FUNC builtin_sum, SM_FRAME
     push rbx
@@ -740,7 +733,6 @@ DEF_FUNC builtin_sum, SM_FRAME
     mov rcx, [rcx]
     lea rdi, [rcx + PyStrObject.data]
     CSTRING rsi, "start"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jnz .sum_bad_kw
@@ -1644,7 +1636,6 @@ DEF_FUNC dir_default, DD_FRAME
     sub rsp, 8
     mov rdi, [rbp - DD_OBJ]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 on absent/error checked below
     mov r13, rax
     add rsp, 8
@@ -1851,7 +1842,6 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
 
     mov rdi, rax
     lea rsi, [rel dunder_dir_name]
-    extern dunder_call_1
     call dunder_call_1          ; -> the Value __dir__ answered, or a NULL one  ; err: 0, absent or raised, is tested below
     test rax, rax
     jnz .bd_have_dunder
@@ -2036,11 +2026,7 @@ section .text
 extern sys_write
 extern sys_read
 extern sys_module_obj
-extern obj_getattr_opt
-extern obj_call_n
-extern obj_str
 extern str_new_heap
-extern str_from_cstr_heap
 extern fileobj_flush_std
 extern exc_EOFError_type
 extern exc_RuntimeError_type
@@ -2820,7 +2806,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     ; rsi is still nargs at both of these, and rbx is still the caller's.
     CSTRING rdi, "format expected at least 1 argument, got "
     xor edx, edx
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .fmt_fail
 
@@ -2833,7 +2818,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
 .fmt_spec_error:
     mov rsi, [rbp - FMT_SPEC]
     CSTRING rdi, `format() argument 2 must be str, not \x02`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .fmt_fail
 END_FUNC builtin_format_fn
@@ -2900,7 +2884,6 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
 
 .vars_no_arg:
     ; Same as locals()
-    extern builtin_locals
     xor edi, edi
     xor esi, esi
     call builtin_locals         ; err: its 0 is this function's own
@@ -3010,7 +2993,6 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     test eax, eax
     jz .aiter_type_error
 
-    extern dunder_call_1
     CSTRING rsi, "__aiter__"
     call dunder_call_1          ; err: 0 on failure propagates pending exc
     leave
@@ -3173,7 +3155,6 @@ END_FUNC builtin_anext_fn
 extern sys_modules_dict
 extern obj_as_index
 extern exc_NotImplementedError_type
-extern ap_strcmp
 extern tuple_type
 extern tuple_new
 extern list_type
@@ -3381,11 +3362,9 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     mov [rbp - BBP_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
-    extern sys_module_obj
     mov rdi, [rel sys_module_obj]
     test rdi, rdi
     jz .bbp_lost
-    extern str_from_cstr_heap
     CSTRING rdi, "breakpointhook"
     call str_from_cstr_heap
     test rax, rax
@@ -3393,7 +3372,6 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov [rbp - BBP_NAME], rax
     mov rsi, rax
     mov rdi, [rel sys_module_obj]
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: tested below
     mov [rbp - BBP_HOOK], rax
     mov rdi, [rbp - BBP_NAME]
@@ -3411,7 +3389,6 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rdi, [rbp - BBP_HOOK]
     mov rsi, [rbp - BBP_ARGS]
     mov rdx, [rbp - BBP_NARGS]
-    extern obj_call_n
     call obj_call_n             ; err: .bbp_raised, below
     mov [rbp - BBP_NAME], rax
     mov rdi, [rbp - BBP_HOOK]
@@ -3437,7 +3414,6 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .bbp_lost_set:
-    extern exc_RuntimeError_type
     SET_EXC exc_RuntimeError_type, "lost sys.breakpointhook"
     xor eax, eax
     xor edx, edx

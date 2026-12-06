@@ -717,7 +717,6 @@ DEF_FUNC fileobj_flush_std, FFS_FRAME
     jmp .ffs_done
 
 .ffs_fallback:
-    extern sys_stdout_obj
     mov rdi, [rel sys_stdout_obj]
     test rdi, rdi
     jz .ffs_done
@@ -891,7 +890,6 @@ DEF_FUNC fileobj_exit
     call fileobj_close_method
     ; The result is None; __exit__ answers False so an exception propagates.
     DECREF_V rax, rdx
-    extern bool_false
     RET_FALSE
     leave
     ret
@@ -1203,7 +1201,6 @@ DEF_FUNC fileobj_buffer, FBF_FRAME
     ; _io.FileIO(fd, mode, closefd=False) -- and closefd matters: this fd
     ; belongs to the process, not to the wrapper.
     CSTRING rdi, "_io"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - FBF_NAME], rax
     mov rdi, rax
@@ -1221,7 +1218,6 @@ DEF_FUNC fileobj_buffer, FBF_FRAME
     mov [rbp - FBF_NAME], rax
     mov rdi, [rbp - FBF_MOD]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax                ; a Value: _io.FileIO, whatever it is
     mov rdi, [rbp - FBF_NAME]
@@ -1237,13 +1233,11 @@ DEF_FUNC fileobj_buffer, FBF_FRAME
     mov rcx, [rbp - FBF_SELF]
     mov rcx, [rcx + PyFileObject.file_mode]
     mov [rsp + 8], rcx
-    extern bool_false
     lea rcx, [rel bool_false]
     mov [rsp + 16], rcx
     mov rdi, rbx
     mov rsi, rsp
     mov edx, 3
-    extern obj_call_n
     call obj_call_n             ; err: .fbf_fail, below
     add rsp, 32
     push rax

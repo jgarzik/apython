@@ -1400,13 +1400,11 @@ DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
 .rai_exact_int:
     push rdi
     push rdi                        ; 16-aligned across int_fits_i64
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     pop rdi
     test eax, eax
     jz .rai_wide_int
-    extern int_to_i64
     call int_to_i64
     mov [rbx], rax
     mov eax, 1
@@ -1898,7 +1896,6 @@ DEF_FUNC_LOCAL range_len_value, RLV_FRAME
     mov rdi, [rbp - RLV_B]
     mov rsi, rax
     mov edx, PY_LT
-    extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jle .rlv_done               ; -1 is an error, 0 is "not negative"
@@ -2409,7 +2406,6 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rax, V_INT(1)
     mov rdi, rax
 .rws_step_given:
-    extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rws_fail
     mov [rbp - RWS_STEP], rax

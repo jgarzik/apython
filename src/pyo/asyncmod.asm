@@ -38,7 +38,6 @@ extern exc_ValueError_type
 extern exc_RuntimeError_type
 extern exc_TimeoutError_type
 extern exc_CancelledError_type
-extern task_type
 extern type_type
 extern task_new
 extern eventloop_init
@@ -329,7 +328,6 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
 .awf_error:
     FAIL exc_TypeError_type, "wait_fd() takes exactly 2 arguments", .awf_fail
 .awf_value_error:
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "wait_fd() fd must not be negative"
 .awf_fail:
     xor eax, eax
@@ -974,7 +972,6 @@ DEF_FUNC gather_awaitable_iternext, GAI_FRAME
     mov rax, [rax + rcx*8]
     mov rdi, [rax + AsyncTask.exception]
     INCREF rdi
-    extern exc_install
     call exc_install
     xor eax, eax
     leave

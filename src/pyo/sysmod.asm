@@ -1641,7 +1641,6 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     jz .sgs_ret
     push rax
     mov rdi, rax
-    extern int_to_i64
     call int_to_i64
     add rax, GC_HEAD_SIZE
     mov rdi, rax
@@ -1750,7 +1749,6 @@ DEF_FUNC sys_setrecursionlimit_func
     pop rdi
     test eax, eax
     jz .srl_error
-    extern int_to_i64
     call int_to_i64
     cmp rax, 1
     jl .srl_value_error
@@ -1895,7 +1893,6 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
     ret
 
 .set_imsd_value_error:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, \
         "maxdigits must be 0 or larger than 640", .set_imsd_fail
 
@@ -1935,7 +1932,6 @@ DEF_FUNC sys_get_coroutine_origin_tracking_depth_func
     leave
     ret
 .get_codt_error:
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "get_coroutine_origin_tracking_depth() takes no arguments"
     leave
     ret
@@ -1969,7 +1965,6 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     ret
 
 .set_codt_value_error:
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "depth must be >= 0"
     leave
     ret
@@ -2411,7 +2406,6 @@ DEF_FUNC sys_getallocatedblocks_func
     test rsi, rsi
     jnz .sgab_args
     extern ap_live_blocks
-    extern set_exception
     call ap_live_blocks
     V_PACK_I64 rax, rcx
     leave
@@ -2473,7 +2467,6 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
     push rbx
     test rsi, rsi
     jnz .gah_args
-    extern asyncgen_hooks_type
     lea rdi, [rel asyncgen_hooks_type]
     call structseq_new
     test rax, rax
@@ -2989,7 +2982,6 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     ; `sys.excepthook(*sys.exc_info())` outside an except block passes three
     ; of them.  traceback_print read the exception's own fields off it.
     mov rdi, [rbp - SEH_EXC]
-    extern value_type
     call value_type             ; a Value, which may be an immediate
     test rax, rax
     jz .seh_bad
@@ -2997,7 +2989,6 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     mov rdi, rax
     extern exc_BaseException_type
     lea rsi, [rel exc_BaseException_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .seh_not_exc
@@ -3013,7 +3004,6 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     mov [rbp - SEH_NAME], rax
     mov rdi, [rel sys_module_obj]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below; absent/error falls back to fd 2
     mov [rbp - SEH_SINK], rax
     mov rdi, [rbp - SEH_NAME]
@@ -3145,12 +3135,10 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
 .suh_no_object:
 
     CSTRING rdi, "exc_value"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - UNH_KEY], rax
     mov rdi, [rbp - UNH_EXC]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - UNH_EXC], rax
     mov rdi, [rbp - UNH_KEY]
@@ -3217,7 +3205,6 @@ DEF_FUNC sys_exc_info_func
     push rax
     sub rsp, 8
     mov edi, 3
-    extern tuple_new
     call tuple_new
     add rsp, 8
     pop rcx

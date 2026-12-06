@@ -691,7 +691,6 @@ END_FUNC int_get_denominator
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC int_float
-    extern float_to_f64
     call float_to_f64
     movq rax, xmm0
     ; An integer too wide for a double is an OverflowError here, and only

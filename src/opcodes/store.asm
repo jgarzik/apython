@@ -535,7 +535,6 @@ DEF_FUNC_BARE op_delete_global
     sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
                                ; handler, so a call needs an even push list
     push rsi
-    extern dict_del_opt
     call dict_del_opt
     ERR_M1_JUMP
     pop rsi
@@ -865,7 +864,6 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jmp .sts_out
 
 .sts_name_free:
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .sts_out

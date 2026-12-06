@@ -80,7 +80,6 @@ DEF_FUNC bytes_check_errors_type
     call bd_append_typename
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
-    extern set_exception
     call set_exception
     mov rax, -1
     leave
@@ -1065,7 +1064,6 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
 .bd_empty:
     CSTRING rdi, ""
     xor esi, esi
-    extern str_new_heap
     call str_new_heap
     pop r12
     pop rbx

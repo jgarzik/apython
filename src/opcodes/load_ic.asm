@@ -166,7 +166,6 @@ END_FUNC op_load_global_module
 ;; CACHE layout at rbx: [+0]=(ver[46:32]|0x8000) [+2]=index [+4]=ver[31:0]
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_builtin
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .lgb_deopt_mt
@@ -306,7 +305,6 @@ DEF_FUNC_BARE op_load_attr_method_no_dict
     DISPATCH
 
 .lamnd_deopt:
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .lamnd_deopt_mt
     mov dword [rbx], 0              ; ST: allow fresh re-specialization
@@ -332,7 +330,6 @@ END_FUNC op_load_attr_method_no_dict
 ;; (obj stays as self, cached method pushed on top)
 ;; ============================================================================
 DEF_FUNC_BARE op_load_attr_method_with_values
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .lam_deopt_mt
@@ -597,7 +594,6 @@ END_FUNC op_load_attr_method_with_values
 ;; stamp a new version down all subclasses.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_attr_instance_value
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .lai_deopt_mt
@@ -788,7 +784,6 @@ LAP_FRAME  equ 56               ; a handler is entered with rsp 16-aligned, so
                                 ; push rbp + 56 brings it back to aligned
 
 DEF_FUNC op_load_attr_property, LAP_FRAME
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .lap_deopt_mt
@@ -1066,7 +1061,6 @@ END_FUNC op_load_attr_property
 ;; nothing guards on an instance dict's version anyway.
 ;; ============================================================================
 DEF_FUNC_BARE op_store_attr_instance_value
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .sai_deopt_mt
@@ -1272,7 +1266,6 @@ END_FUNC op_store_attr_instance_value
 ;;     [+6]   the deopt backoff counter
 ;; ============================================================================
 DEF_FUNC_BARE op_store_attr_slot
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .sas_deopt_mt

@@ -315,7 +315,6 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern module_type
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel module_type]
     cmp rcx, rdx

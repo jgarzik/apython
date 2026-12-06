@@ -1114,7 +1114,6 @@ DEF_FUNC mmapbuf_bf_getbuffer, MBG_FRAME
     leave
     ret
 .mbg_ro_err:
-    extern exc_BufferError_type
     SET_EXC exc_BufferError_type, "Object is not writable."
     mov rax, -1
     pop rbx

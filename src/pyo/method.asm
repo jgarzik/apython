@@ -448,7 +448,6 @@ DEF_FUNC method_getattr, MG_FRAME
     jz .mg_no_func
     mov rdi, rax
     push rax
-    extern obj_incref
     call obj_incref
     pop rax
 .mg_no_func:
@@ -593,7 +592,6 @@ DEF_FUNC method_repr, MR_FRAME
     jz .mr_close
     ; obj_repr takes a Value, which is what im_self holds.
     mov [rbp - MR_LEN], r12
-    extern obj_repr
     call obj_repr
     ERR_NULL .mr_fail
     mov r12, [rbp - MR_LEN]
@@ -621,7 +619,6 @@ DEF_FUNC method_repr, MR_FRAME
     inc r12
     mov rdi, rbx
     mov rsi, r12
-    extern str_new_heap
     call str_new_heap
     pop r12
     pop rbx
@@ -1031,7 +1028,6 @@ DEF_FUNC_LOCAL method_wrapper_repr, MWR_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbx + PyMethodObject.im_self]
-    extern value_type
     call value_type
     mov rsi, [rax + PyTypeObject.tp_name]
     add rsp, 8
@@ -1065,7 +1061,6 @@ DEF_FUNC method_wrapper_getattr, MWG_FRAME
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__self__"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .mwg_self

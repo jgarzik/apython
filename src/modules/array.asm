@@ -2905,7 +2905,6 @@ DEF_FUNC array_getattr, AGA_FRAME
     mov [rbp - AGA_NAME], rdi
     lea rdi, [rbp - AGA_NAME]
     mov esi, 1
-    extern builtin_chr
     call builtin_chr            ; err: its 0 is this function's own
     leave
     ret

@@ -1911,7 +1911,6 @@ END_FUNC wr_getweakrefs_func
 ;; taken as a shorter one.
 ;; ============================================================================
 WRD_FRAME equ 8             ; + 1 push = 16, 16-aligned
-extern set_type_error_counted
 extern set_type_error_with_name
 DEF_FUNC wr_remove_dead_func, WRD_FRAME
     push rbx
@@ -2524,7 +2523,6 @@ DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
     mov rdi, rbx
     mov rsi, [rbp - PCON_ITEM]
     mov edx, CMP_EQ
-    extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 handled below after decref
     push rax
     sub rsp, 8
@@ -2587,7 +2585,6 @@ DEF_FUNC_LOCAL proxy_iter, PI_FRAME
     mov [rbp - PI_ARG], rax
     lea rdi, [rbp - PI_ARG]
     mov esi, 1
-    extern builtin_iter_fn
     call builtin_iter_fn        ; err: 0 returned after dropping referent
     mov r12, rax
     mov rdi, rbx
@@ -2719,7 +2716,6 @@ DEF_FUNC_LOCAL proxy_richcompare, PRC_FRAME
     mov rdi, [rbp - PRC_A]
     mov rsi, [rbp - PRC_B]
     mov rdx, [rbp - PRC_OP]
-    extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 tested below
     mov r12, rax
     cmp qword [rbp - PRC_OA], 0

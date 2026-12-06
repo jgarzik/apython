@@ -2368,7 +2368,6 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     leave
     ret
 .pesp_ovf:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "signed integer is greater than maximum"
     jmp .pesp_fail
 .pesp_type:

@@ -178,8 +178,6 @@ SS_BLEN  equ 64
 SS_BUF   equ 72             ; the assembly buffer, ap_malloc'd
 SS_FRAME equ 80             ; + 0 pushes = 80, 16-aligned
 extern obj_getattr_opt
-extern ap_malloc
-extern ap_free
 extern none_singleton
 global exc_syntax_str
 DEF_FUNC exc_syntax_str, SS_FRAME
@@ -630,7 +628,6 @@ UES_BUF     equ 64          ; heap buffer pointer
 UES_FRAME   equ 72          ; + 1 push = 80, 16-aligned
 
 extern rbt_append_cstr
-extern msg_append_i64
 extern msg_append_hex2
 extern msg_append_escaped_cp
 extern str_cp_at
@@ -1027,7 +1024,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     mov rax, [rdi]
     mov [rbp - ESS_SELF], rax
     mov rbx, [rdi + 8]
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rbx, rcx
     je .ess_none
@@ -1040,7 +1036,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     REQUIRE_DICT_TYPE rax, rcx, .ess_not_dict
     ; Snapshot entries into a dict copy so setattr cannot mutate the table under us.
     mov rdi, rbx
-    extern dict_copy_shallow
     call dict_copy_shallow      ; err: checked via test rax, rax below
     test rax, rax
     jz .ess_fail
@@ -1064,7 +1059,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     V_TEST_PTR rdx, r8
     ja .ess_bad_key
     mov r8, [rdx + PyObject.ob_type]
-    extern str_type
     lea r9, [rel str_type]
     cmp r8, r9
     je .ess_set
@@ -1090,7 +1084,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     SET_EXC exc_TypeError_type, "attribute name must be string"
 .ess_drop_fail:
     mov rdi, [rbp - ESS_DICT]
-    extern obj_decref
     call obj_decref
     jmp .ess_fail
 .ess_done_dict:
@@ -1136,7 +1129,6 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     cmp rdx, 2
     jne .evca_chk_ude
     lea rsi, [rel exc_SyntaxError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .evca_ok
@@ -1191,7 +1183,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     V_TEST_PTR rbx, rcx
     ja .evca_ude_bad
     mov rax, [rbx + PyObject.ob_type]
-    extern bytes_type, bytes_like_ptr_len, bytes_from_data
+    extern bytes_like_ptr_len, bytes_from_data
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .evca_ok

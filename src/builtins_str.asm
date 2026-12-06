@@ -386,7 +386,6 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     test rax, rax
     jz .sras_unknown
     ; CPython's _PyArg_BadArgument writes "None" and not "NoneType".
-    extern none_type
     lea rcx, [rel none_type]
     cmp rax, rcx
     je .sras_none

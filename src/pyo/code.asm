@@ -790,7 +790,6 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     call code_addr2location_at
 
     mov edi, 4
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .cpo_drop
@@ -844,7 +843,6 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     call list_append          ; err: a list built here is not being sorted
     add rsp, 8
     pop rdi
-    extern obj_decref
     call obj_decref             ; list_append took its own reference
     inc qword [rbp - CPO_I]
     jmp .cpo_loop
@@ -1684,7 +1682,6 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     xor ecx, ecx
     movsxd r10, dword [rbx + PyCodeObject.co_code_len]
     lea r8, [rel cd_base_op]
-    extern op_meta
     lea r9, [rel op_meta]
 .crc_code_loop:
     lea rax, [rcx + 2]
@@ -2625,7 +2622,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov [rbp - COL_N], rax
 
     mov rdi, rax
-    extern list_new
     call list_new
     test rax, rax
     jz .col_failed
@@ -2651,7 +2647,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov rsi, rax
     lea rdx, [rbp - COL_LOC]
     lea rcx, [rbp - COL_CUR]
-    extern code_addr2location_at
     call code_addr2location_at
     mov rcx, [rbp - COL_LOC]
     cmp qword [rbp - COL_I], 0
@@ -2694,7 +2689,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
 ;; it: a non-dotted label ends their scope.
 col_emit:
     mov edi, 3
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .ce_done
@@ -2719,10 +2713,8 @@ col_emit:
     mov [rdx + 16], rcx
     mov rdi, [rbp - COL_LIST]
     mov rsi, [rbp - COL_TUP]
-    extern list_append
     call list_append          ; err: a list built here is not being sorted
     mov rdi, [rbp - COL_TUP]
-    extern obj_decref
     call obj_decref
 .ce_done:
     ret
@@ -2765,7 +2757,6 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     mov [rbp - CBL_LIST], rax
 
     mov edi, 64
-    extern ap_malloc
     call ap_malloc
     test rax, rax
     jz .cbl_free_list
@@ -2850,7 +2841,6 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     call bytes_from_data
     mov rbx, rax
     mov rdi, [rbp - CBL_BUF]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - CBL_LIST]
     call obj_decref
@@ -2940,7 +2930,6 @@ DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     jne .vfo_argerr
     mov rbx, [rdi]                      ; self, always a pointer
     mov rdi, [rdi + 8]
-    extern obj_as_index
     call obj_as_index                   ; names the type for a non-integer
     ERR_M1 .vfo_fail
     mov rbx, [rbx + PyCodeObject.co_localsplusnames]
@@ -2990,7 +2979,6 @@ DEF_FUNC_LOCAL _get_co_positions_builtin
     jnz .ret
     lea rdi, [rel code_method_co_positions]
     lea rsi, [rel co_attr_positions]
-    extern builtin_func_new
     call builtin_func_new
     mov [rel _co_positions_cache], rax
 .ret:

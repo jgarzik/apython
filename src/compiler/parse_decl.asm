@@ -1647,7 +1647,6 @@ DEF_FUNC_LOCAL par_rewrite_ast_name, PRAN_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [rbp - PRAN_OLD]
     lea rsi, [rsi + PyStrObject.data]
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jnz .pran_ret

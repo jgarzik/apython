@@ -93,7 +93,6 @@ DEF_FUNC int_sub_new, ISN_FRAME
     mov [rbp - ISN_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    extern builtin_int_fn
     call builtin_int_fn
     ERR_NULL .isn_fail
     mov [rbp - ISN_VAL], rax
@@ -168,7 +167,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     ; included, and its one-argument case is the same obj_str.
     mov rdi, rsi
     mov rsi, rdx
-    extern builtin_str_fn
     call builtin_str_fn         ; err: .ssn_failed, below
     test rax, rax
     jz .ssn_failed
@@ -193,7 +191,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     lea rdi, [r12 + PyStrObject.data + 16]
     add rdi, rcx
     mov rsi, [rbp - SSN_TYPE]
-    extern gc_alloc
     call gc_alloc                   ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + PyStrObject.ob_size], r12
     mov qword [rax + PyStrObject.ob_hash], -1
@@ -220,7 +217,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rdx, r12
     call ap_memcpy
     mov rdi, [rsp]
-    extern str_set_length
     call str_set_length
     mov rdi, [rbp - SSN_SRC]
     call obj_decref
@@ -240,7 +236,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     pop rax
     mov rdi, rax
     push rax
-    extern gc_track
     call gc_track
     pop rax
     pop r12
@@ -365,7 +360,6 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .bsib_set_table
     mov rsi, DICT_INIT_CAP
-    extern dict_alloc_tables
     call dict_alloc_tables
     mov qword [rbx + PyDictObject.dk_nentries], 0
     DICT_STAMP_KEYS_VERSION rbx, rax

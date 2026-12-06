@@ -41,7 +41,6 @@ RS_PTR   equ 0
 RS_RSP   equ 8
 
 section .text
-extern ap_realloc
 extern recursion_limit
 
 ; obj_repr returns NULL both for "this type has no repr" and for "the repr
@@ -751,7 +750,6 @@ DEF_FUNC set_repr, RB_FRAME
     ; Anything that is not exactly `set` prints as Name({...}): that is how
     ; CPython renders frozenset, and a subclass of either.  Neither was
     ; handled, so repr(frozenset([1])) came out as {1}.
-    extern set_type
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel set_type]
     cmp rax, rcx

@@ -1129,7 +1129,6 @@ DEF_FUNC super_tp_descr_get, STDG_FRAME
 .stdg_subclass:
     lea rsi, [rbp - STDG_ARGS]
     mov edx, 2
-    extern obj_call_n
     call obj_call_n             ; err: 0 returned directly to caller
     leave
     ret

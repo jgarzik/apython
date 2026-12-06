@@ -1138,7 +1138,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     mov rax, [rbp - CVP_ERR]
     test rax, rax
     jz .cvp_default_err
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .cvp_default_err
@@ -1181,7 +1180,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     ret
 
 .cvp_missing_call:
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "_codecs.encode is not callable"
     xor eax, eax
     jmp .cvp_release
@@ -1226,7 +1224,6 @@ DEF_FUNC codec_unknown_encoding, CUE_FRAME
     lea rsi, [rbx + PyStrObject.data]
     call rbt_append_cstr
 .cue_raise:
-    extern exc_LookupError_type
     lea rdi, [rel exc_LookupError_type]
     lea rsi, [rbp - CUE_MSG]
     extern set_exception

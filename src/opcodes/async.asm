@@ -74,7 +74,6 @@ extern opcode_dispatch_table
 AAI_OBJ   equ 8
 AAI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 extern dunder_lookup
-extern dunder_call_1
 extern raise_type_error_with_name
 
 global async_awaitable_iter
@@ -302,7 +301,6 @@ DEF_FUNC_BARE op_get_awaitable
     RAISE exc_TypeError_type, "__await__() returned a coroutine"
 
 .gaw_propagate:
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 
@@ -433,7 +431,6 @@ DEF_FUNC_BARE op_get_aiter
 
 .gai_raise:
     CSTRING rdi, `'async for' requires an object with __aiter__ method, got \x01`
-    extern raise_type_error_with_name
     call raise_type_error_with_name
 END_FUNC op_get_aiter
 
@@ -662,7 +659,6 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     ; decref here and segfaulted for exactly that reason.
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel baw_str_aenter]
-    extern dunder_lookup
     call dunder_lookup
     V_TEST_PTR rax, rcx
     ja .baw_no_either_set_rsi
@@ -670,7 +666,6 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     call obj_decref
     mov rsi, rbx
     CSTRING rdi, `'\x01' object does not support the asynchronous context manager protocol (missed __aexit__ method)`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 .baw_no_either_set_rsi:
     mov rsi, rbx

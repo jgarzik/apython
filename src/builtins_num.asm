@@ -89,7 +89,6 @@ DEF_FUNC builtin_abs
     je .abs_gmp_check
 
     ; Check bool_type (bool singletons: payload is 0 or 1 in mpz)
-    extern bool_type
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .abs_bool
@@ -112,7 +111,6 @@ DEF_FUNC builtin_abs
 .abs_bool:
     ; Bool singleton: check if True (mpz=1) or False (mpz=0), both non-negative
     ; Return as SmallInt: True.abs = 1, False.abs = 0
-    extern bool_true
     lea rcx, [rel bool_true]
     xor eax, eax
     cmp rbx, rcx
@@ -588,7 +586,6 @@ DEF_FUNC_BARE bool_type_call
     jmp builtin_bool
 .bool_kwargs_error:
     mov qword [gs:ThreadState.kw_names_pending], 0
-    extern exc_TypeError_type
     sub rsp, 8                  ; bare: realign for the call
     SET_EXC exc_TypeError_type, "bool() takes no keyword arguments"
     add rsp, 8
@@ -836,7 +833,6 @@ DEF_FUNC builtin_chr, 16
     test eax, eax
     jz .chr_too_wide
 .chr_have_value:
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .chr_fail
 
@@ -1063,7 +1059,6 @@ END_FUNC builtin_hex
 ;; ============================================================================
 
 extern float_round_ndigits
-extern int_fits_i64
 extern int_shrink
 extern __gmpz_init
 extern __gmpz_set_si
@@ -1145,7 +1140,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     push r11
     lea rdi, [r11 + PyStrObject.data]
     CSTRING rsi, "number"
-    extern ap_strcmp
     call ap_strcmp
     mov edx, eax
     pop r11
@@ -1206,7 +1200,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov rsi, rcx
     CSTRING rdi, "round() takes at most 2 keyword arguments ("
     CSTRING rdx, " given)"
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .rnd_fail
 .rnd_kw_dup:
@@ -1240,7 +1233,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     roundsd xmm0, xmm0, 0
     movq rdi, xmm0
     V_FROM_F64 rdi, rax
-    extern float_int
     call float_int            ; err: the 0 is this function's own answer
     pop rbx
     leave
@@ -1283,7 +1275,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     lea rax, [rel none_singleton]
     cmp [rdi + 8], rax
     je .rnd_one_arg
-    extern int_unwrap
     mov rbx, rdi                ; args array
     mov rdi, [rbx]
     call int_unwrap
@@ -1567,7 +1558,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
     call __gmpz_mul wrt ..plt
 
     mov edi, PyIntObject_size
-    extern ap_malloc
     call ap_malloc
     mov rbx, rax
     INIT_OBJ_RC rbx
@@ -1577,7 +1567,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
     call __gmpz_init wrt ..plt
     lea rdi, [rbx + PyIntObject.mpz]
     lea rsi, [rbp - IRP_Q]
-    extern __gmpz_set
     call __gmpz_set wrt ..plt
 
     lea rdi, [rbp - IRP_POW]
@@ -1867,7 +1856,6 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     push r9
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "real"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .ctc_kw_real
@@ -2002,9 +1990,7 @@ BCC_EXC   equ 24
 BCC_DUN   equ 32            ; whether __complex__ may be tried
 BCC_FRAME equ 32            ; + 0 pushes = 32
 
-extern dunder_call_1
 extern obj_dealloc
-extern complex_type
 
 DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov [rbp - BCC_OUT], rsi

@@ -358,10 +358,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, [gs:ThreadState.ts_self]
     xor esi, esi
     call sysprofile_install
-    extern ic_qsbr_flush
     call ic_qsbr_flush
     mov rdi, [gs:ThreadState.ts_self]
-    extern brc_drain_thread
     call brc_drain_thread
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_unregister_thread

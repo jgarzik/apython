@@ -12,7 +12,6 @@ extern tuple_type
 extern tuple_new
 extern bytes_method_hex
 extern str_from_cstr_heap
-extern tuple_new
 extern list_append
 extern list_new
 extern int_is_integer
@@ -400,7 +399,6 @@ DEF_FUNC bytes_contains, BCN_FRAME
     ja .bc_have_int
     push rsi
     push rsi
-    extern int_fits_i64
     call int_fits_i64
     pop rsi
     pop rsi
@@ -743,7 +741,6 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     leave
     ret
 .br_oom:
-    extern exc_MemoryError_type
     SET_EXC exc_MemoryError_type, "out of memory"
     RET_NULL
     pop r15
@@ -936,7 +933,6 @@ DEF_FUNC bytes_like_ptr_len, BPL_FRAME
     push rax
     push r10
     lea rdi, [rbp - BPL_VIEW]
-    extern PyBuffer_Release
     call PyBuffer_Release
     pop r10
     pop rax
@@ -1855,7 +1851,6 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     jmp .bc_right_done
 .bc_right_buf:
     mov rdi, r12
-    extern PyObject_CheckBuffer
     call PyObject_CheckBuffer
     test eax, eax
     jz .bc_type_error
@@ -2177,7 +2172,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     je .bls_copy_view
     cmp qword [rbp - BLS_NARGS], 0
     jl .bls_try_buffer          ; iterable-only mode skips int/bool/__index__/str
-    extern int_type
     lea rcx, [rel int_type]
     cmp rax, rcx
     je .bls_count_obj
@@ -2187,7 +2181,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ; bytes(True) was "'bool' object is not iterable".
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .bls_count_obj
-    extern bool_type
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .bls_count_obj
@@ -2222,7 +2215,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jz .bls_propagate
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_TypeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bls_propagate
@@ -2294,7 +2286,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jmp .bls_fail
 
 .bls_not_index:
-    extern str_type
 extern codec_error_id
 extern exc_LookupError_type
 extern str_set_length
@@ -2339,7 +2330,6 @@ extern str_set_length
     ; A count that does not fit is an OverflowError, not a truncation:
     ; bytes(2**70) answered b"" and bytearray(-(2**70)) "negative count".
     push rdi
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     test eax, eax
@@ -2460,7 +2450,6 @@ extern str_set_length
     mov r12, rcx
     mov rdi, [rbp - BLS_BUF]
     lea rsi, [r12 + 8]
-    extern ap_realloc
     call ap_realloc
     mov [rbp - BLS_BUF], rax
 .bls_iter_store:
@@ -2501,7 +2490,6 @@ extern str_set_length
     jmp .bls_iter_range
 .bls_iter_bad_item:
     call .bls_release
-    extern set_type_error_with_name
     CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
     mov rsi, [rbp - BLS_BADITEM]
     call set_type_error_with_name
@@ -2561,7 +2549,6 @@ extern str_set_length
     mov [rbp - BLS_TMP], rdi
     mov rdi, rax
     lea rsi, [rel str_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bls_enc_no_str
@@ -2595,7 +2582,6 @@ extern str_set_length
     ret
 
 .bls_count_overflow:
-    extern exc_OverflowError_type
     FAIL exc_OverflowError_type, \
           "cannot fit 'int' into an index-sized integer", .bls_fail
 .bls_negative:
@@ -2776,7 +2762,6 @@ DEF_FUNC bytes_bind_args, BBA_FRAME
     jmp .out
 .errors_only:
     mov rdi, [rbx]
-    extern value_type
     call value_type
     test rax, rax
     jz .no_source_for_errors
@@ -2910,7 +2895,6 @@ DEF_FUNC_LOCAL bytes_bad_keyword
     mov rsi, r12
     xor edx, edx
     mov ecx, 1
-    extern str_mod_impl
     call str_mod_impl           ; err: release the format before checking
     mov r12, rax
     mov rdi, rbx

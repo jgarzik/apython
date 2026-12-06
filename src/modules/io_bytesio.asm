@@ -79,7 +79,6 @@ extern io_msg_whence2
 extern io_readinto_msg
 extern memoryview_type
 extern mv_format_B
-extern set_exception
 extern type_stamp_methods
 extern im_n_close
 extern im_n_enter
@@ -594,7 +593,6 @@ DEF_FUNC bytesio_readinto_fn, BRI_FRAME
     call ap_memcpy
 .bri_rel:
     lea rdi, [rbp - BRI_VIEW]
-    extern PyBuffer_Release
     call PyBuffer_Release
     mov rdx, [rbp - BRI_N]
     V_PACK_I64 rdx, rcx
@@ -635,7 +633,6 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     mov rdi, [rbp - BW_ARG]
     lea rsi, [rbp - BW_VIEW]
     xor edx, edx            ; PyBUF_SIMPLE
-    extern PyObject_GetBuffer
     call PyObject_GetBuffer
     ERR_M1 .fail
     mov r10, [rbp - BW_VIEW + Py_buffer.len]
@@ -961,14 +958,12 @@ DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
 
     mov edi, PyBytesIOBufObject_size
     lea rsi, [rel bytesiobuf_type]
-    extern gc_alloc
     call gc_alloc
     mov [rax + PyBytesIOBufObject.biob_bio], rbx
     push rax
     sub rsp, 8
     INCREF rbx
     mov rdi, [rsp + 8]
-    extern gc_track
     call gc_track
     mov rdi, [rsp + 8]
     extern memoryview_from_object

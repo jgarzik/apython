@@ -1705,7 +1705,6 @@ DEF_FUNC float_int
     leave
     ret
 .is_infinite:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "cannot convert float infinity to integer"
     leave
     ret
@@ -1882,7 +1881,6 @@ DEF_FUNC_LOCAL fc_wide_int
     ; whatever byte followed decided whether the comparison went through GMP,
     ; so `I(2**60 + 1) == float(I(2**60 + 1))` came out True where the float
     ; has rounded and CPython says False.
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .fcw_flat                ; NOT necessarily inside +-2^50 -- see below
@@ -1965,7 +1963,6 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     call __gmpz_init wrt ..plt
     lea rdi, [rbp - FIV_TMP]
     movsd xmm0, [rbp - FIV_D]
-    extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt  ; truncates toward zero
 
     cmp dword [rbp - FIV_TAG], INT_KIND_I64

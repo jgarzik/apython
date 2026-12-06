@@ -1889,7 +1889,6 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov qword [rbp - GCG_BRC_LEN], 0
     mov rdi, [rbp - GCG_QSBR_BUF]
     mov rsi, [rbp - GCG_QSBR_LEN]
-    extern ic_qsbr_decref_buf
     call ic_qsbr_decref_buf
     mov qword [rbp - GCG_QSBR_BUF], 0
     mov qword [rbp - GCG_QSBR_LEN], 0

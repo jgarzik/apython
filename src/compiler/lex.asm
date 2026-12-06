@@ -742,7 +742,6 @@ DEF_FUNC lex_run, LR_FRAME
     mov rdi, rbx
     lea rsi, [rel exc_IndentationError_type]
     CSTRING rdx, "unindent does not match any outer indentation level"
-    extern comp_error_span
     call comp_error_span
     jmp .fail
 

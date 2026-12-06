@@ -410,7 +410,6 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     cmp qword [rel audit_hook_count], 0
     je .ggf_no_audit
     mov rdi, rsi
-    extern tuple_new
     call tuple_new
     mov rbx, rax
     mov r12, [rbx + PyTupleObject.ob_item]
@@ -611,7 +610,6 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
 .ggs_loop:
     cmp qword [rbp - GGS_I], 3
     jge .ggs_done
-    extern dict_new
     call dict_new
     mov [rbp - GGS_DICT], rax
     mov rbx, [rbp - GGS_I]
@@ -654,7 +652,6 @@ DEF_FUNC_LOCAL gm_stat_put
     mov rbx, rdi
     mov r12, rdx
     mov rdi, rsi
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rbx

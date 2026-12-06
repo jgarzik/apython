@@ -61,10 +61,8 @@ DEF_FUNC set_value_error_counted
     mov r8, rdx                     ; tail (or 0)
     mov rcx, rsi                    ; count
     mov rdx, rdi                    ; prefix
-    extern exc_ValueError_type
     lea rdi, [rel exc_ValueError_type]
     CSTRING rsi, "%s%d%s"
-    extern exc_format
     call exc_format
     leave
     ret
@@ -78,7 +76,6 @@ DEF_FUNC set_typed_message
     mov rdx, rsi                    ; prefix
     lea rdi, [rel exc_TypeError_type]
     CSTRING rsi, "%s%T%s"
-    extern exc_format
     call exc_format
     leave
     ret
@@ -1040,16 +1037,13 @@ END_FUNC set_missing_arguments
 ;; Composes and records the AttributeError for failed attribute access,
 ;; attaching CPython's `name` and `obj` attributes.
 ;; ============================================================================
-extern value_type
 extern module_type
-extern str_type
 extern exc_AttributeError_type
 extern exc_isinstance
 extern exc_from_cstr
 extern exc_setattr
 extern str_intern_cstr
 extern dict_get
-extern obj_decref
 extern none_singleton
 ;; ============================================================================
 ;; set_attribute_error(rdi = the object as a Value, rsi = the attribute name,
@@ -1079,7 +1073,6 @@ RNA_FRAME equ RNA_BUF       ; + 2 pushes, 16-aligned
 RSA_VAL   equ 8
 RSA_NAME  equ 16
 RSA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-extern str_type
 global set_attribute_error
 DEF_FUNC set_attribute_error, RNA_FRAME
     push rbx
@@ -1104,16 +1097,13 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     jne .rna_pending_raise
     mov rbx, [gs:ThreadState.current_exception]
     mov rdi, rbx
-    extern exc_AttributeError_type
     lea rsi, [rel exc_AttributeError_type]
-    extern exc_isinstance
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .rna_pending_raise
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     test rdi, rdi
     jz .rna_pending_fill
-    extern str_intern_cstr
     CSTRING rdi, "name"
     call str_intern_cstr
     test rax, rax
@@ -1121,7 +1111,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     mov r12, rax
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     mov rsi, r12
-    extern dict_get
     call dict_get
     ERR_DICT_GET .rna_name_raised   ; from the register: an exception IS pending here
     push rax
@@ -1167,7 +1156,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; A module names itself rather than its type: CPython says
     ; "module 'sys' has no attribute 'zzz'", not "'module' object has ...".
     ; The name is the one thing that tells you WHICH module was asked.
-    extern module_type
     lea rcx, [rel module_type]
     cmp r12, rcx
     je .rna_module
@@ -1238,14 +1226,12 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     mov [rsp], rax
     mov [rsp + 8], rdx
     mov rsi, rsp
-    extern str_vformat
     call str_vformat            ; err: no %R specifier, cannot fail
     add rsp, 16
 
 .rna_have_msg:
     ; rax = owned PyStrObject* message (never truncated, always valid UTF-8).
     mov rbx, rax
-    extern exc_AttributeError_type
     extern exc_new
     extern exc_install
     lea rdi, [rel exc_AttributeError_type]
@@ -1289,7 +1275,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
 .rsa_have:
     mov rdi, rbx
     mov rsi, rax
-    extern exc_setattr
     call exc_setattr        ; err: no field name, so no refusal
     mov rdi, [rbp - RSA_NAME]
     call obj_decref                     ; str_intern_cstr's; dict_set took one
@@ -1495,7 +1480,6 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [r9 + r10*8]
     lea rsi, [rsi + PyStrObject.data]
-    extern ap_strcmp
     call ap_strcmp
     mov r11d, eax
     pop r10
@@ -1761,7 +1745,6 @@ DEF_FUNC exc_store_named, ESN_FRAME
 
     ; Family 1, 2, 3 all carry .name
     CSTRING rdi, "name"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     sub rsp, 8
@@ -1773,7 +1756,6 @@ DEF_FUNC exc_store_named, ESN_FRAME
     lea rdx, [rel none_singleton]
 .esn_have1:
     xor ecx, ecx
-    extern exc_setattr
     call exc_setattr            ; err: `name` is no field name
     add rsp, 8
     pop rdi
@@ -1858,7 +1840,6 @@ DEF_FUNC exc_set_import_from, ERI_FRAME
     mov [rbp - ERI_PATH], rcx
     mov [rbp - ERI_FROM], r8
     mov [rbp - ERI_OWN], r9
-    extern exc_from_cstr
     call exc_from_cstr
     test rax, rax
     jz .eri_oom
@@ -1889,7 +1870,6 @@ DEF_FUNC exc_set_import_from, ERI_FRAME
     add rsp, 8
     pop rdi
 .eri_raise:
-    extern exc_install
     call exc_install
     xor eax, eax
     leave

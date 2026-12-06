@@ -574,7 +574,6 @@ DEF_FUNC ar_typeignores, ATI2_FRAME
     mov rbx, rdi
     mov [rbp - ATI2_COMP], rdi
 
-    extern list_new
     xor edi, edi
     call list_new
     test rax, rax
@@ -589,7 +588,6 @@ DEF_FUNC ar_typeignores, ATI2_FRAME
     cmp rcx, [rbp - ATI2_N]
     jae .ati2_done
     mov edi, 2
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .ati2_done
@@ -610,17 +608,14 @@ DEF_FUNC ar_typeignores, ATI2_FRAME
     inc rcx
     mov esi, [rax + rcx*4]
     mov rdi, rbx
-    extern ast_obj_at
     call ast_obj_at
     INCREF rax
     mov rdx, [r12 + PyTupleObject.ob_item]
     mov [rdx + 8], rax
     mov rdi, [rbp - ATI2_LIST]
     mov rsi, r12
-    extern list_append
     call list_append          ; err: a list built here is not being sorted
     mov rdi, r12
-    extern obj_decref
     call obj_decref
     add qword [rbp - ATI2_I], 2
     jmp .ati2_loop

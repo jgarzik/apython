@@ -185,7 +185,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ;
     ; Start at 256 bytes (a pool allocator size class) to avoid libc malloc
     ; overhead on typical short format results.
-    extern ap_malloc, ap_free, ap_realloc
+    extern ap_realloc
     mov edi, 256
     call ap_malloc
     mov r13, rax               ; r13 = output buffer
@@ -455,7 +455,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_error
 
 .sm_prec_overflow:
-    extern exc_OverflowError_type
     lea rdi, [rel exc_OverflowError_type]
     CSTRING rsi, "Python int too large to convert to C int"
     jmp .sm_error
@@ -626,7 +625,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     cmp rcx, r8
     jne .sm_int_go
     ; bool singleton → extract 0/1 by comparing with bool_true
-    extern bool_true
     lea rcx, [rel bool_true]
     xor edi, edi
     cmp rax, rcx
@@ -1356,7 +1354,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_sc_format
 .sm_sc_char_int:
     mov rdi, [rbp-SM_VALUE]
-    extern int_is_integer
     call int_is_integer
     test eax, eax
     jz .sm_sc_char_bad
@@ -1365,7 +1362,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; OverflowError, with a message naming the conversion.  The bytes arm just
     ; below has always done its own for the same reason.
     mov rdi, [rbp-SM_VALUE]
-    extern int_to_i64
     call int_to_i64
     test rax, rax
     js .sm_sc_char_range
@@ -1433,7 +1429,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     test eax, eax
     jz .sm_sc_bc_bad
     mov rdi, [rbp-SM_VALUE]
-    extern int_to_i64
     call int_to_i64
     test rax, rax
     jl .sm_sc_bc_range
@@ -1535,13 +1530,11 @@ END_FUNC str_mod_impl
 ;; ============================================================================
 DEF_FUNC_LOCAL str_mod_subscript
     mov rax, [rdi + PyObject.ob_type]
-    extern dict_type
     lea rcx, [rel dict_type]
     cmp rax, rcx
     je .sms_dict
     REQUIRE_DICT_TYPE rax, rcx, .sms_generic
 .sms_dict:
-    extern dict_get
     call dict_get       ; err: returned as is; the caller tells a miss from a failure
     leave
     ret

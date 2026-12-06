@@ -477,13 +477,11 @@ extern ap_realloc
 extern ap_memcpy
 extern bytes_from_data
 extern bytes_new
-extern str_from_cstr_heap
 extern obj_as_index
 extern int_is_integer
 extern val_to_i64
 extern bool_true
 extern bool_false
-extern dict_new
 extern instance_dealloc
 extern bytes_like_ptr_len
 extern obj_is_true
@@ -493,7 +491,6 @@ extern obj_repr
 extern str_concat
 extern dict_get
 extern exc_IndexError_type
-extern str_type
 extern bytes_type
 extern bytearray_type
 extern memoryview_type
@@ -689,7 +686,6 @@ io_set_typename_common:
 
     mov rdi, rbx
     TS_LEA rsi, ts_errbuf
-    extern set_exception
     call set_exception
     xor eax, eax
     pop r13
@@ -1306,7 +1302,6 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     FI_DROP_MODE
     mov edi, EISDIR
     mov rsi, [rbp - FI_FILE]
-    extern set_oserror
     call set_oserror
     jmp .fi_fail
 .fi_closefd_path:
@@ -1783,7 +1778,6 @@ DEF_FUNC fileio_writable_buffer, 8            ; + 1 push = 16, 16-aligned
     lea rcx, [rel exc_TypeError_type]
     cmp rax, rcx
     je .fwb_replace
-    extern exc_BufferError_type
     lea rcx, [rel exc_BufferError_type]
     cmp rax, rcx
     jne .fwb_err
@@ -2101,7 +2095,6 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
 
     ; Build "unclosed file " + repr(source).
     mov rdi, [rbp - FDW_SRC]
-    extern obj_repr
     call obj_repr               ; err: 0 goes to .fdw_clear_and_restore
     test rax, rax
     jz .fdw_clear_and_restore
@@ -2115,7 +2108,6 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
 
     mov rdi, rax
     mov rsi, [rbp - FDW_REPR]
-    extern str_concat
     call str_concat             ; err: tested below after releasing pieces
     mov [rbp - FDW_MSG], rax
     mov rdi, [rbp - FDW_PREF]
@@ -2233,7 +2225,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     jz .fc_after_flush
     mov rdi, [rbp - FC_SELF]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 with pending exc parked in FC_EXC below
     test rax, rax
     jz .fc_flush_maybe_exc
@@ -2274,7 +2265,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     jz .fc_do_close
     mov rdi, [rbp - FC_SELF]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: cleared below if absent or raised
     test rax, rax
     jz .fc_clear_fin_err
@@ -2352,7 +2342,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     sub rsp, 8
     mov rsi, rdi
     mov rdi, rax
-    extern exc_set_context
     call exc_set_context
     add rsp, 8
     pop rdi
@@ -3397,7 +3386,6 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    extern dict_get
     call dict_get               ; err: key was just inserted by IO_PROPERTY
     test rax, rax
     jz .mfi_closed_doc_done

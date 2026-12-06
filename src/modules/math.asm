@@ -106,8 +106,6 @@ extern get_iterator_opt
 extern obj_binary_op
 extern tuple_type
 extern tuple_type_call
-extern bool_true
-extern bool_false
 extern nextafter
 extern modf
 extern int_is_integer
@@ -1611,7 +1609,6 @@ DEF_FUNC math_bind_kw_named, MBK_FRAME
     jne .mbk_named
     FAIL exc_TypeError_type, "invalid keyword argument", .mbk_fail
 .mbk_named:
-    extern rbt_append_cstr
     mov [rbp - MBK_KW], r8          ; the offending name, for the message
     lea rdi, [rbp - MBK_BUF]
     CSTRING rsi, "'"

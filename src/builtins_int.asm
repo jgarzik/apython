@@ -218,9 +218,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     test rdx, TYPE_FLAG_STR_SUBCLASS
     jnz .int_from_str
 
-    extern bytes_type
-    extern bytearray_type
-    extern memoryview_type
     ; Check bytes, bytearray, or subclasses (walk base chain)
     mov rcx, rax
 .int_check_bytes_chain:
@@ -241,7 +238,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; int(array('B', b'100')) is 100.  CPython's own test_int asserts it, and
     ; guards the whole case on `from array import array` succeeding -- so the
     ; assertion only became reachable when the module arrived.
-    extern array_type
     lea rdx, [rel array_type]
     cmp rcx, rdx
     je .int_from_array
@@ -318,7 +314,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, [rbp - BI_XLAT]
     test rdi, rdi
     jz .int_str_kept
-    extern ap_free
     call ap_free
 .int_str_kept:
     mov rax, rbx
@@ -347,7 +342,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, rax
     lea rsi, [rbx + PyBytesObject.data]
     mov rdx, rcx
-    extern ap_memcpy
     call ap_memcpy
     ; Null-terminate with 8-byte zero-fill
     mov rdi, [rbp - BI_DATA]          ; rdi = buffer
@@ -646,7 +640,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov [rbp - BI_ARGS], rax        ; the result, across the warning
     mov rdi, [rbp - BI_DUNDER]
     mov rsi, rcx                    ; the result's type
-    extern type_name_message
     call type_name_message
     mov rdi, rax
     call deprecation_warn
@@ -1025,7 +1018,6 @@ BI_BASE_ARG equ 16
     ; leading-zero rule could not see a Unicode zero either.
     mov qword [rbp - BI_XLAT], 0
     mov rdi, rbx
-    extern str_decimal_ascii
     call str_decimal_ascii
     test rax, rax
     jz .int_base_str_ascii
@@ -1192,7 +1184,6 @@ BI_BASE_ARG equ 16
     ; reports b'x' -- so a temporary stands in for it.
     mov rdi, [rbp - BI_OBJ]
     mov rax, [rdi + PyObject.ob_type]
-    extern bytearray_type
     lea rcx, [rel bytearray_type]
     cmp rax, rcx
     jne .ile_repr_src

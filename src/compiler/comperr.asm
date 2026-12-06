@@ -485,7 +485,6 @@ END_FUNC comp_msg_start
 ;; comp_msg_cstr(rdi = a position in the buffer, rsi = text) -> rax = the NUL
 ;; it wrote, which is where the next piece goes
 ;; ============================================================================
-extern rbt_append_cstr
 DEF_FUNC comp_msg_cstr
     call rbt_append_cstr
     leave
@@ -496,7 +495,6 @@ END_FUNC comp_msg_cstr
 ;; comp_msg_i64(rdi = a position in the buffer, rsi = a number) -> rax = the
 ;; NUL it wrote
 ;; ============================================================================
-extern msg_append_i64
 DEF_FUNC comp_msg_i64
     call msg_append_i64
     leave
@@ -786,11 +784,9 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     mov rdi, [rbp - CEW_FN]
     lea rsi, [rbp - CEW_ARGS]
     mov edx, 4
-    extern obj_call_n
     call obj_call_n             ; err: .cew_raised, below
     push rax
     mov rdi, [rbp - CEW_ARGS]
-    extern obj_decref
     call obj_decref
     pop rax
     test rax, rax
@@ -838,11 +834,9 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     jz .cew_raised_done
     mov rdi, rax
     mov rsi, [rax + PyObject.ob_type]
-    extern exc_SyntaxWarning_type
     lea rax, [rel exc_SyntaxWarning_type]
     mov rdi, rsi
     mov rsi, rax
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .cew_raised_done
@@ -905,7 +899,6 @@ DEF_FUNC_BARE comp_defer_warnings
     push rdx
     push rcx
     mov edx, CompWarn_size
-    extern ap_memcpy
     call ap_memcpy
     pop rcx
     pop rdx
@@ -1609,7 +1602,6 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern import_module
     call import_module          ; err: tested below
     mov rbx, rax
     mov rdi, r12
@@ -1621,7 +1613,6 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov r12, rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    extern dict_get
     call dict_get               ; err: tested below
     mov rbx, rax
     mov rdi, r12
@@ -1651,7 +1642,6 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rdi, rbx
     lea rsi, [rbp - CDS_ARGS]
     mov edx, 3
-    extern obj_call_n
     call obj_call_n             ; err: 0 propagates SyntaxError
     mov rbx, rax
     mov rdi, [rbp - CDS_ARGS]

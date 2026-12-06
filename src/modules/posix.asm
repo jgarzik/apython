@@ -1810,7 +1810,6 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .pio_bytes
-    extern bytearray_type
     lea rcx, [rel bytearray_type]
     cmp rax, rcx
     jne .pio_int_arg
@@ -1825,7 +1824,6 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     ja .pio_too_big
     mov [rbp - PIO_LEN], rdx
     lea rdi, [rbp - PIO_BUF]
-    extern ap_memcpy
     call ap_memcpy
 
     mov rdi, [rbp - PIO_FD]
@@ -1836,7 +1834,6 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     js .pio_failed
     lea rdi, [rbp - PIO_BUF]
     mov rsi, [rbp - PIO_LEN]
-    extern bytes_from_data
     call bytes_from_data
     pop r12
     pop rbx

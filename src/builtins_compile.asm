@@ -71,7 +71,6 @@ DEF_FUNC_LOCAL co_ast_builder, CAB_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern import_module
     call import_module          ; err: its 0 is tested below, once the name is released
     mov [rbp - CAB_MOD], rax
     mov rdi, [rbp - CAB_KEY]
@@ -169,12 +168,10 @@ DEF_FUNC comp_audit_compile, CAC_FRAME
     jne .cac_emit
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
-    extern bytes_from_data
     call bytes_from_data
     mov [rbp - CAC_TMP], rax
     mov rbx, rax
 .cac_emit:
-    extern audit_emit_cstr2
     CSTRING rdi, "compile"
     mov rsi, rbx
     mov rdx, [rbp - CAC_FN]
@@ -427,7 +424,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_ISBYTES], rdx
 .co_have_src:
     mov rdi, r12
-    extern comp_decode_filename
     call comp_decode_filename
     ERR_NULL .propagate
     mov [rbp - CO_OWNFN], rax
@@ -483,7 +479,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SLOTS + 32]       ; dont_inherit
     test rdi, rdi
     jz .co_audit
-    extern obj_is_true
     call obj_is_true
     ERR_M1 .propagate
     mov [rbp - CO_DONTINH], rax
@@ -521,7 +516,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdx, r13
     mov rcx, [rbp - CO_MODE]
     mov r8, [rbp - CO_FLAGS]
-    extern compile_ast_input
     call compile_ast_input
     test rax, rax
     jz .propagate

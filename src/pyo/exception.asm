@@ -166,7 +166,6 @@ DEF_FUNC_BARE exc_is_exception
     jz .nope
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_BaseException_type]
-    extern type_is_subtype
     jmp type_is_subtype
 .nope:
     xor eax, eax
@@ -1128,7 +1127,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jmp .found_in_dict
 
 .return_none:
-    extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
     pop r14
@@ -1427,7 +1425,6 @@ DEF_FUNC exc_setattr, ESA_FRAME
     push rdx
     mov rdi, rax
     lea rsi, [rel exc_BaseException_type]
-    extern type_is_subtype
     call type_is_subtype
     pop rdx
     pop rsi
@@ -1505,7 +1502,6 @@ END_FUNC exc_setattr
 ;; If type is a flat tuple, checks each element (nested tuples and classes not
 ;; inheriting from BaseException raise TypeError, matching CPython 3.12).
 ;; ============================================================================
-extern tuple_type
 DEF_FUNC_BARE exc_isinstance
     ; rdi = exc, rsi = target type (or flat tuple of exception types)
     V_TEST_PTR rsi, rax
@@ -1839,7 +1835,6 @@ DEF_FUNC exc_method_new, EMN_FRAME
     jz .emn_not_a_type
     mov rdi, rbx
     lea rsi, [rel exc_BaseException_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .emn_not_an_exc
@@ -1849,7 +1844,6 @@ DEF_FUNC exc_method_new, EMN_FRAME
     ; BaseExceptionGroup subclasses delegate here via super().__new__(cls, msg,
     ; excs); dispatch them to eg_new so eg_exceptions is properly populated.
     mov rdi, rbx
-    extern exc_BaseExceptionGroup_type
     lea rsi, [rel exc_BaseExceptionGroup_type]
     call type_is_subtype
     test eax, eax
@@ -1973,7 +1967,6 @@ EAN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 extern list_new
 extern list_append
 extern list_type
-extern type_is_subtype
 
 DEF_FUNC exc_method_add_note, EAN_FRAME
     cmp rsi, 2
@@ -2204,7 +2197,6 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     test rax, rax
     jnz .erd_have_args
     xor edi, edi
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .erd_failed
@@ -2509,7 +2501,6 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rsi, rcx
     CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
     CSTRING rdx, " given)"
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .etc_fail
 

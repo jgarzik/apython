@@ -201,7 +201,6 @@ CPS_BRK   equ 80            ; whether a '(' was consumed
 CPS_XLAT  equ 88            ; the Unicode-to-ASCII copy, or 0
 CPS_FRAME equ 96            ; + 0 pushes = 96, 16-byte aligned
 
-extern ap_malloc
 extern ap_free
 extern strtod
 extern exc_ValueError_type

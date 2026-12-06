@@ -379,7 +379,6 @@ DEF_FUNC op_format_value, FV_FRAME
     jmp .fv_have_result
 
 .fv_conv_failed:
-    extern eval_exception_unwind
     PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
@@ -443,12 +442,10 @@ DEF_FUNC op_format_value, FV_FRAME
 
 .fv_use_str:
     ; Default: str() — conversion 0 (none) and 1 (!s) both use str()
-    extern obj_str
     call obj_str                ; err: 0 checked at shared join label
     jmp .fv_have_result
 
 .fv_repr:
-    extern obj_repr
     call obj_repr               ; err: 0 returned after cleanup
 
 .fv_have_result:
@@ -890,7 +887,6 @@ DEF_FUNC op_send, SND_FRAME
 
 .send_duck_send:
     CSTRING rdi, "send"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - SND_METH], rax
     mov rdi, [rbp - SND_RECV]
@@ -1122,7 +1118,6 @@ DEF_FUNC op_send, SND_FRAME
     ; work at all.
     PUBLISH_SP_VM
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .send_error:
@@ -1193,7 +1188,6 @@ DEF_FUNC_BARE op_get_yield_from_iter
 .gyfi_error:
     add rsp, 16                ; discard saved iterable + pad
 .gyfi_error_nopush:
-    extern exc_TypeError_type
     RAISE exc_TypeError_type, "object is not iterable"
 END_FUNC op_get_yield_from_iter
 

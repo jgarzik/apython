@@ -214,7 +214,6 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     ; for static immutable builtin types (their tp_dicts never mutate after init,
     ; so dict_get_mro_nolock is 100% lock-free and avoids bucket contention).
     mov rax, [rdi + PyTypeObject.tp_flags]
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .tlc_check_ver
     test rax, TYPE_FLAG_HEAPTYPE

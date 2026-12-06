@@ -156,14 +156,11 @@ END_FUNC posix_fork
 ;; Python hooks (matching CPython's C _posixsubprocess).
 ;; ============================================================================
 DEF_FUNC posix_raw_fork, 16
-    extern rt_fork
     call rt_fork
     test rax, rax
     jl .prfk_failed
     jnz .prfk_ret
-    extern signal_after_fork_child
     call signal_after_fork_child
-    extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
     xor eax, eax
 .prfk_ret:
@@ -331,7 +328,6 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rax, [rsi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .prf_not_call
-    extern list_append
     call list_append          ; err: the three fork-hook lists are private to this module
 .prf_next:
     inc qword [rbp - PRF_I]
@@ -1913,7 +1909,6 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     call __errno_location wrt ..plt
     mov edi, [rax]
     xor esi, esi
-    extern set_oserror
     call set_oserror
     jmp .pts_fail
 .pts_ovf:

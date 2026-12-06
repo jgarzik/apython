@@ -548,7 +548,6 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
 
 .ca_store:
     mov rax, [rbp - CA_SET]
-    extern frozenset_type
     lea rcx, [rel frozenset_type]
     mov [rax + PyObject.ob_type], rcx   ; the name set is immutable
     mov rdi, [rbp - CA_CLS]
@@ -1298,7 +1297,6 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     call dunder_name_obj        ; borrowed, interned by literal
     mov rsi, rax
     mov rdi, [rbp - IC_INST]
-    extern obj_getattr_opt
     call obj_getattr_opt
     ERR_PENDING .propagate
     test rax, rax
