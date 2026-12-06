@@ -860,7 +860,22 @@ END_FUNC set_add_prehashed
 ;; Fails: -1
 ;; Reuse each entry's hash. Pin the key before releasing the source lock
 ;; because probing the destination can call Python and mutate either set.
-DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
+DEF_FUNC_BARE set_update_from_set
+    mov edx, 1
+    jmp set_apply_set
+END_FUNC set_update_from_set
+
+;; set_toggle_from_set(rdi = fresh destination, rsi = distinct source) -> rax = 0
+;; Fails: -1
+DEF_FUNC_BARE set_toggle_from_set
+    mov edx, 1 | SAD_TOGGLE
+    jmp set_apply_set
+END_FUNC set_toggle_from_set
+
+;; set_apply_set(rdi = destination set, rsi = source set, edx = insertion flags) -> 0
+;; Fails: -1
+SAS_FLAGS equ 8
+DEF_FUNC_LOCAL set_apply_set, 8      ; + 5 pushes = 48, 16-aligned
     push rbx
     push r12
     push r13
@@ -868,6 +883,7 @@ DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
     push r15
     cmp rdi, rsi
     je .done
+    mov [rbp - SAS_FLAGS], edx
     mov rbx, rdi
     mov r12, rsi
     cmp byte [rel rt_threaded], 0
@@ -878,10 +894,63 @@ DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
     jmp .done
 
 .reserve:
+    test byte [rbp - SAS_FLAGS], SAD_TOGGLE
+    jnz .walk
     mov rsi, [r12 + PySetObject.ob_size]
     call set_reserve
+.walk:
     mov r14, [r12 + PySetObject.ob_size]
     xor r13d, r13d
+    ; Reserve already covered the full source for a plain union. While the
+    ; first slot can settle each immediate key, no comparison callback can
+    ; change either table and no per-key capacity check is needed.
+    test byte [rbp - SAS_FLAGS], SAD_TOGGLE
+    jnz .loop
+    cmp byte [rel rt_threaded], 0
+    jne .loop
+    mov r8, [rbx + PySetObject.entries]
+    mov r9, [rbx + PySetObject.capacity]
+    dec r9
+    mov r10, [r12 + PySetObject.entries]
+    xor r11d, r11d
+.prefix:
+    test r14, r14
+    jz .prefix_done
+    mov r15, [r10 + SET_ENTRY_KEY]
+    test r15, r15
+    jz .prefix_next
+    V_IS_INT r15, rax
+    jb .prefix_done
+    mov rdx, [r10 + SET_ENTRY_HASH]
+    mov rax, rdx
+    and rax, r9
+    shl rax, 4                  ; SET_ENTRY_SIZE
+    add rax, r8
+    mov rcx, [rax + SET_ENTRY_KEY]
+    test rcx, rcx
+    jz .prefix_vacant
+    cmp rcx, r15
+    jne .prefix_done
+    cmp rdx, [rax + SET_ENTRY_HASH]
+    jne .prefix_done
+    jmp .prefix_consumed
+.prefix_vacant:
+    cmp qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    je .prefix_done
+    mov [rax + SET_ENTRY_HASH], rdx
+    mov [rax + SET_ENTRY_KEY], r15
+    inc r11
+.prefix_consumed:
+    dec r14
+.prefix_next:
+    inc r13
+    add r10, SET_ENTRY_SIZE
+    jmp .prefix
+.prefix_done:
+    test r11, r11
+    jz .loop
+    add [rbx + PySetObject.ob_size], r11
+    inc qword [rbx + PySetObject.dk_version]
 .loop:
     test r14, r14
     jz .done
@@ -899,7 +968,7 @@ DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
     OBJ_UNLOCK r12
     mov rdi, rbx
     mov rsi, r15
-    mov ecx, 1                   ; transfer the pin to the destination
+    mov ecx, [rbp - SAS_FLAGS]   ; includes transfer of the pinned key
     call set_add_core
     ERR_M1 .failed
     jmp .next
@@ -924,8 +993,7 @@ DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
     DECREF_V r15, rcx
     mov rax, -1
     jmp .out
-END_FUNC set_update_from_set
-
+END_FUNC set_apply_set
 
 ;; ============================================================================
 ;; set_add_impl(rdi=set, rsi=key Value, edx=steal) -> rax = 0
@@ -962,6 +1030,7 @@ END_FUNC set_add_impl
 ;; Fails: -1
 ;; ============================================================================
 SAD_STEAL equ 8
+SAD_TOGGLE equ 2
 SAD_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     push rbx
@@ -1024,8 +1093,8 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     dec qword [rbx + PySetObject.dk_tombstones]
 .fresh_slot:
     mov [rax + SET_ENTRY_HASH], r13
-    cmp qword [rbp - SAD_STEAL], 0
-    jne .sad_key_owned
+    test byte [rbp - SAD_STEAL], 1
+    jnz .sad_key_owned
     INCREF_V r12, rcx
 .sad_key_owned:
     mov [rax + SET_ENTRY_KEY], r12
@@ -1043,11 +1112,26 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     leave
     ret
 .sad_existing:
+    test byte [rbp - SAD_STEAL], SAD_TOGGLE
+    jnz .sad_toggle
     OBJ_UNLOCK rbx
-    cmp qword [rbp - SAD_STEAL], 0
-    je .done
+.sad_release_pin:
+    test byte [rbp - SAD_STEAL], 1
+    jz .done
     DECREF_V r12, rcx           ; release stolen duplicate key outside lock
     jmp .done
+.sad_toggle:
+    ; An existing entry cancels the incoming key. Release both references
+    ; once the tombstone is visible and the result is unlocked.
+    mov r14, [rax + SET_ENTRY_KEY]
+    mov qword [rax + SET_ENTRY_KEY], 0
+    mov qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    dec qword [rbx + PySetObject.ob_size]
+    inc qword [rbx + PySetObject.dk_tombstones]
+    inc qword [rbx + PySetObject.dk_version]
+    OBJ_UNLOCK rbx
+    DECREF_V r14, rcx
+    jmp .sad_release_pin
 .sad_fail:
     mov rax, -1                 ; unhashable, or __eq__ raised; nothing was stored
     jmp .sad_out

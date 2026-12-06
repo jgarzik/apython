@@ -1225,178 +1225,54 @@ sn_symmetric_difference:        db "symmetric_difference", 0
 sn_symmetric_difference_update: db "symmetric_difference_update", 0
 section .text
 
-; Same borrowed-key and moving-table hazard as set_binop_intersection above,
-; twice: the walk runs once over each operand.
-SMSD_KEY   equ 8
-SMSD_IDX   equ 16
-SMSD_FRAME equ 24           ; + 5 pushes = 64, 16-aligned
 ;; set_method_symmetric_difference(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
+DEF_FUNC set_method_symmetric_difference, 8  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
-    push r14
-    push r15
-
     cmp rsi, 2
     jne .smsd_error
-
-    mov r14, [rdi]          ; self
-    ; The method forms take any iterable where the operators take only a set.
-    ; This read the argument as a PyDictObject whatever it was, so
-    ; s.difference([1]) walked a list's header as a hash table, found nothing
-    ; occupied, and answered s unchanged.
+    mov r12, [rdi]
     mov rdi, [rdi + 8]
-    call set_coerce_operand      ; err: the 0 is tested just below
+    call set_coerce_operand
     ERR_NULL .smsd_fail
-    mov r15, rax            ; owned: the set itself, or one built from it
+    mov r13, rax
 
-    ; The result takes the left operand's kind: a frozenset operator or method
-    ; answers a frozenset, not a set.
-    mov rdi, r14
+    ; Seed the result with the right operand, then toggle the left keys.
+    mov rdi, r12
     call set_result_type
     mov rdi, rax
     call set_new_of_type
-    mov rbx, rax            ; new set
-
-    ; Add elements in self but NOT in other
-    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.smsd_self_loop:
-    test r12, r12
-    jz .smsd_other
-    OBJ_LOCK r14
-    cmp rcx, [r14 + PySetObject.capacity]
-    jge .smsd_self_unlock_other
-    mov [rbp - SMSD_IDX], rcx
-
-    mov rdx, [r14 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .smsd_self_unlock_next
-    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
-    dec r12
-
-    INCREF_V rsi, rax
-    OBJ_UNLOCK r14
-    mov [rbp - SMSD_KEY], rsi
-    mov rdi, r15
-    mov rdx, r13
-    call set_contains_prehashed
-    ERR_M1 .smsd_fail_key
-    mov rsi, [rbp - SMSD_KEY]
-    test eax, eax
-    jnz .smsd_self_drop
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, r13
+    call set_clone_into
+    mov rdi, r13
+    call obj_decref
 
     mov rdi, rbx
-    mov rdx, r13
-    call set_add_prehashed
-    ERR_M1 .smsd_fail_key
-
-.smsd_self_drop:
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
-    jmp .smsd_self_next
-
-.smsd_self_unlock_next:
-    OBJ_UNLOCK r14
-.smsd_self_next:
-    mov rcx, [rbp - SMSD_IDX]
-    inc ecx
-    jmp .smsd_self_loop
-
-.smsd_self_unlock_other:
-    OBJ_UNLOCK r14
-.smsd_other:
-    ; Add elements in other but NOT in self
-    mov r12, [r15 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.smsd_other_loop:
-    test r12, r12
-    jz .smsd_done
-    OBJ_LOCK r15
-    cmp rcx, [r15 + PySetObject.capacity]
-    jge .smsd_other_unlock_done
-    mov [rbp - SMSD_IDX], rcx
-
-    mov rdx, [r15 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .smsd_other_unlock_next
-    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
-    dec r12
-
-    INCREF_V rsi, rax
-    OBJ_UNLOCK r15
-    mov [rbp - SMSD_KEY], rsi
-    mov rdi, r14
-    mov rdx, r13
-    call set_contains_prehashed
-    ERR_M1 .smsd_fail_key
-    mov rsi, [rbp - SMSD_KEY]
-    test eax, eax
-    jnz .smsd_other_drop
-
-    mov rdi, rbx
-    mov rdx, r13
-    call set_add_prehashed
-    ERR_M1 .smsd_fail_key
-
-.smsd_other_drop:
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
-    jmp .smsd_other_next
-
-.smsd_other_unlock_next:
-    OBJ_UNLOCK r15
-.smsd_other_next:
-    mov rcx, [rbp - SMSD_IDX]
-    inc ecx
-    jmp .smsd_other_loop
-
-.smsd_other_unlock_done:
-    OBJ_UNLOCK r15
-.smsd_done:
-    mov rdi, r15
-    call obj_decref     ; the coerced operand
+    mov rsi, r12
+    extern set_toggle_from_set
+    call set_toggle_from_set
+    ERR_M1 .smsd_drop_result
     mov rax, rbx
-    pop r15
-    pop r14
+.smsd_out:
     pop r13
     pop r12
     pop rbx
     leave
     ret
-
-.smsd_fail_key:
-    ; hashing or comparing an element raised part way: the key held for the
-    ; turn, the half-built result and the coerced operand all go back
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
+.smsd_drop_result:
     mov rdi, rbx
-    call obj_decref
-    mov rdi, r15
     call obj_decref
 .smsd_fail:
-    ; not iterable, or iterating it raised
     RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
+    jmp .smsd_out
 .smsd_error:
-    ; CPython names the method in full and reports the count:
-    ;   set.symmetric_difference() takes exactly one argument (2 given)
     lea rdi, [rel sn_symmetric_difference]
     call set_arity_error
-    jmp .smsd_fail
+    jmp .smsd_out
 END_FUNC set_method_symmetric_difference
 
 ;; ============================================================================
