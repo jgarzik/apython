@@ -783,6 +783,7 @@ PS2_LINE  equ 16
 PS2_BYTES equ 24
 PS2_UNI   equ 32
 PS2_BUF   equ 72         ; a Buf lives here
+PS2_TMP   equ 88         ; a temporary held across a call
 PS2_FRAME equ 88         ; + 1 push = 96, 16-aligned
 global pf_string
 DEF_FUNC pf_string, PS2_FRAME
@@ -854,10 +855,10 @@ DEF_FUNC pf_string, PS2_FRAME
     call ast_obj
     mov r8, rax
 
-    push r8
+    mov [rbp - PS2_TMP], r8
     lea rdi, [rbp - PS2_BUF]
     call buf_free
-    pop r8
+    mov r8, [rbp - PS2_TMP]
 
     mov rdi, rbx
     mov esi, AST_CONST
@@ -1063,8 +1064,9 @@ PEE_POS   equ 16
 PEE_LEN   equ 24
 PEE_WHY   equ 32
 PEE_BYTES equ 40
-PEE_FRAME equ 48            ; + 1 push = 56... one word more to land right
-DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
+PEE_MSG   equ 48            ; the message buffer
+PEE_FRAME equ 56            ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PEE_COMP], rdi
@@ -1075,7 +1077,7 @@ DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
     mov [rbp - PEE_BYTES], r9
 
     call comp_msg_start
-    push rax
+    mov [rbp - PEE_MSG], rax
     mov rdi, rax
     cmp qword [rbp - PEE_BYTES], 0
     jne .pee_bytes
@@ -1108,13 +1110,10 @@ DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
     call comp_msg_i64
 
 .pee_have_msg:
-    pop rdx                             ; the message
-
     ; The span is the whole string token, which is the one the parser is on.
-    push rdx
     mov rdi, rbx
     call par_peek
-    pop rdx
+    mov rdx, [rbp - PEE_MSG]            ; the message
     mov ecx, [rax + Token.lineno]
     mov r8d, [rax + Token.col]
     mov r9d, ecx

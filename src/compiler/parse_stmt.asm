@@ -321,6 +321,7 @@ PPS_STMT  equ 16
 PPS_NAME  equ 24
 PPS_TOK   equ 32
 PPS_PEND  equ 40
+PPS_MSG   equ 48            ; the message buffer
 PPS_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
     push rbx
@@ -401,7 +402,7 @@ DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
     ; "Missing parentheses in call to 'print'. Did you mean print(...)?",
     ; from the name to the end of the line.
     call comp_msg_start
-    push rax
+    mov [rbp - PPS_MSG], rax
     mov rdi, rax
     CSTRING rsi, "Missing parentheses in call to '"
     call comp_msg_cstr
@@ -417,7 +418,7 @@ DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
     mov rdi, rax
     CSTRING rsi, "(...)?"
     call comp_msg_cstr
-    pop rdx
+    mov rdx, [rbp - PPS_MSG]
 
     ; The span ends where the token that follows the name does, which for a
     ; whole `print 'hi'` is the end of the line.
@@ -521,6 +522,7 @@ PE2_OP    equ 40
 PE2_NODE  equ 48
 PE2_PAREN equ 56         ; 1 when the statement began with '(' -- see .annassign
 PE2_BAD   equ 64         ; the target an assignment was refused for
+PE2_TMP   equ 72         ; a temporary held across a call
 PE2_FRAME equ 72         ; + 1 push = 80
 DEF_FUNC par_expr_stmt, PE2_FRAME
     push rbx
@@ -775,9 +777,9 @@ DEF_FUNC par_expr_stmt, PE2_FRAME
     mov rdx, rax
     mov rdi, rbx
     mov rsi, [rbp - PE2_NODE]
-    push rdx
+    mov [rbp - PE2_TMP], rdx
     call ast_at
-    pop rdx
+    mov rdx, [rbp - PE2_TMP]
     mov [rax + AstNode.c], edx
     ; The node was made before the value: its end is here, not at the
     ; annotation.
@@ -982,6 +984,7 @@ PK_MARK  equ 40
 PK_NODE  equ 48
 PK_ALINE equ 56          ; where one alias starts, which is not where the
                          ; statement does
+PK_TMP   equ 64          ; a temporary held across a call (both frames)
 PK_FRAME equ 72          ; + 1 push = 80, 16-byte aligned
 PK2_FRAME equ 64         ; + 2 pushes = 80, 16-byte aligned; for the handlers
                          ; that save r12
@@ -1004,10 +1007,10 @@ DEF_FUNC_LOCAL ps_simple, PK_FRAME
     jne .have
     mov esi, AST_CONTINUE
 .have:
-    push rsi
+    mov [rbp - PK_TMP], rsi
     mov rdi, rbx
     call par_advance
-    pop rsi
+    mov rsi, [rbp - PK_TMP]
     mov rdi, rbx
     xor edx, edx
     mov rcx, [rbp - PK_LINE]
@@ -1040,9 +1043,9 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     mov rsi, rax
     mov rdi, rbx
     mov edx, CTX_DEL
-    push rsi
+    mov [rbp - PK_TMP], rsi
     call ast_set_ctx
-    pop rsi
+    mov rsi, [rbp - PK_TMP]
     test eax, eax
     jz .bad_target
     mov rdi, rbx
@@ -1408,6 +1411,7 @@ END_FUNC par_bound_name
 ;; ============================================================================
 ;; par_name_obj(Comp *c) -> rax = obj index for the current NAME, 0 on error
 ;; ============================================================================
+PNO_TMP equ 8
 DEF_FUNC par_name_obj, 8
     push rbx
     mov rbx, rdi
@@ -1423,10 +1427,10 @@ DEF_FUNC par_name_obj, 8
     call comp_name_obj
     test rax, rax
     jz .fail
-    push rax
+    mov [rbp - PNO_TMP], rax
     mov rdi, rbx
     call par_advance
-    pop rax
+    mov rax, [rbp - PNO_TMP]
     pop rbx
     leave
     ret
@@ -1501,9 +1505,9 @@ DEF_FUNC_LOCAL ps_import, PK2_FRAME
 .bound_is_as:
     mov rdi, rbx
     mov rsi, [rbp - PK_NODE]
-    push rdx
+    mov [rbp - PK_TMP], rdx
     call ast_at
-    pop rdx
+    mov rdx, [rbp - PK_TMP]
     mov [rax + AstNode.c], edx
     mov rdi, rbx
     mov rsi, [rbp - PK_NODE]
@@ -1536,6 +1540,7 @@ END_FUNC ps_import
 ;; ps_from(rdi=Comp *c) -> rax = AST_IMPORTFROM node, 0 error (`from ... import`)
 PFR_LEVEL equ 64
 PFR_MOD   equ 72
+PFR_TMP   equ 80         ; a temporary held across a call
 PFR_FRAME equ 80         ; + 2 pushes = 96
 DEF_FUNC_LOCAL ps_from, PFR_FRAME
     push rbx
@@ -1637,7 +1642,7 @@ DEF_FUNC_LOCAL ps_from, PFR_FRAME
     call ast_make
     ; Both halves are already mangled by par_name_obj, so the bound name is
     ; just the asname when there is one and the imported name otherwise.
-    push rax
+    mov [rbp - PFR_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call ast_at
@@ -1647,7 +1652,7 @@ DEF_FUNC_LOCAL ps_from, PFR_FRAME
     mov rdx, [rbp - PK_A]
 .from_bound_as:
     mov [rax + AstNode.c], edx
-    pop rax
+    mov rax, [rbp - PFR_TMP]
     mov rdi, rbx
     mov rsi, rax
     call ast_push
@@ -1915,6 +1920,7 @@ END_FUNC ps_note_future
 ;; pnf_known(rdi = a NUL-terminated name, rsi = a NUL-separated, NUL-NUL
 ;;           terminated list) -> eax = 1 when the name is in the list
 ;; ============================================================================
+PNK_TMP equ 8
 DEF_FUNC_LOCAL pnf_known, 8
     push rbx
     mov rbx, rdi
@@ -1922,9 +1928,9 @@ DEF_FUNC_LOCAL pnf_known, 8
     cmp byte [rsi], 0
     je .pk_no
     mov rdi, rbx
-    push rsi
+    mov [rbp - PNK_TMP], rsi
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - PNK_TMP]
     test eax, eax
     jz .pk_yes
     ; past this entry's NUL
