@@ -653,11 +653,11 @@ END_FUNC op_binary_op_truediv_int
 ;; the deopt is therefore just a rewrite, with the operands still in place.
 ;;
 ;; NaN is the one thing the integer forms do not have to think about.
-;; `ucomisd` reports unordered as ZF=1, PF=1, CF=1, so `seta`/`setae` are
-;; already false for it, while `setb`/`setbe`/`sete` would each be wrongly
-;; true and `setne` wrongly false.  Those four are corrected with the parity
-;; flag: AND with `setnp` for the three that must become false, OR with
-;; `setp` for the one that must become true.
+;; `ucomisd` reports unordered as ZF=1, PF=1, CF=1, which read as flags alone
+;; is "below or equal".  FLOAT_CMP_BIT turns the flags into one outcome bit
+;; and lets the parity flag override it with the unordered bit; the oparg's
+;; mask has that bit set only for `!=`, so every other comparison with a NaN
+;; is false.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float
     FLOAT_PAIR_OR_DEOPT_M .cf_deopt
