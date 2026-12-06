@@ -256,7 +256,6 @@ sq_e_float:             db "_sqlite3core: expected float", 0
 sq_e_int:               db "_sqlite3core: expected int", 0
 sq_e_int64:             db "Python int too large to convert to SQLite INTEGER", 0
 sq_e_cint:              db "Python int too large to convert to C int", 0
-sq_e_kw:                db "_sqlite3core functions take no keyword arguments", 0
 
 section .text
 

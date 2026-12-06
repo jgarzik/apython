@@ -3110,7 +3110,6 @@ pm_n_environ:    db "environ", 0
 pm_n_error:      db "error", 0
 pm_n_stat_result: db "stat_result", 0
 pm_n_terminal_size: db "terminal_size", 0
-pm_n_have_functions: db "_have_functions", 0
 
 pm_n_O_RDONLY:    db "O_RDONLY", 0
 pm_n_O_WRONLY:    db "O_WRONLY", 0

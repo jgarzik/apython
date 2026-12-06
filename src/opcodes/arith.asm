@@ -2292,7 +2292,6 @@ bops_irshift:   db ">>=", 0
 bops_isub:      db "-=", 0
 bops_itruediv:  db "/=", 0
 bops_ixor:      db "^=", 0
-bops_unknown:   db "?", 0
 cmp_msg_quote:  db "'", 0
 cmp_msg_tail:   db "' not supported between instances", 0
 global binop_msg_prefix

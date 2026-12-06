@@ -2565,7 +2565,6 @@ END_FUNC methods_init
 ;; Data section
 ;; ============================================================================
 section .rodata
-mn___isabstractmethod__: db "__isabstractmethod__", 0
 mn___self__: db "__self__", 0
 mn___self_class__: db "__self_class__", 0
 mn___thisclass__: db "__thisclass__", 0
@@ -2583,14 +2582,6 @@ mn_suboffsets: db "suboffsets", 0
 mn_c_contiguous: db "c_contiguous", 0
 mn_f_contiguous: db "f_contiguous", 0
 mn_contiguous: db "contiguous", 0
-mn_fget: db "fget", 0
-mn_fset: db "fset", 0
-mn_fdel: db "fdel", 0
-mn_getter: db "getter", 0
-mn_setter: db "setter", 0
-mn_deleter: db "deleter", 0
-mn___func__: db "__func__", 0
-mn___wrapped__: db "__wrapped__", 0
 
 empty_str_cstr: db 0
 
@@ -2658,10 +2649,7 @@ mn_isupper:     db "isupper", 0
 mn_islower:     db "islower", 0
 mn___new__:     db "__new__", 0
 mn___get__:     db "__get__", 0
-mn___set_name__: db "__set_name__", 0
 mn___call__:    db "__call__", 0
-mn___set__:     db "__set__", 0
-mn___delete__:  db "__delete__", 0
 mn_title:       db "title", 0
 mn_capitalize:  db "capitalize", 0
 mn_swapcase:    db "swapcase", 0
@@ -2883,9 +2871,7 @@ mn___rmul__:    db "__rmul__", 0
 mn___iadd__:    db "__iadd__", 0
 mn___init__:    db "__init__", 0
 mn___str__:     db "__str__", 0
-mn___code__:    db "__code__", 0
 mn___class_getitem__: db "__class_getitem__", 0
-mn___globals__: db "__globals__", 0
 mn___repr__:    db "__repr__", 0
 
 ;; The set method names set_add_operator_methods walks, in order, and one

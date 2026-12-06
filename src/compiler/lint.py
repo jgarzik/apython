@@ -2017,7 +2017,7 @@ def check_gmp_immutability(files):
 
 
 def check_dead_data_symbols(files, headers):
-    """Flag .bss/.data labels referenced nowhere outside their own definition."""
+    """Flag .bss/.data/.rodata labels referenced nowhere outside their own definition."""
     bad = []
     # Count identifier tokens across all hand-written + generated .asm and .inc
     # files (excluding comments) so cross-file and macro uses are seen.
@@ -2050,7 +2050,7 @@ def check_dead_data_symbols(files, headers):
             if sm:
                 sec = sm.group(1)
                 continue
-            if sec not in ('.bss', '.data'):
+            if sec not in ('.bss', '.data', '.rodata'):
                 continue
             lm = lbl_re.match(code)
             if lm:

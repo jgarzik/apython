@@ -340,9 +340,6 @@ DEF_FUNC async_get_context_kwnames
     ret
 END_FUNC async_get_context_kwnames
 
-;; async_get_msg_kwnames() -> borrowed 1-tuple ("msg",)
-;; Fails: 0
-
 ;; async_call_soon(rdi = loop (borrowed), rsi = func (borrowed),
 ;;                 rdx = arg (borrowed or 0), rcx = ctx (borrowed or 0)) -> 0 / -1
 ;; Fails: -1
@@ -651,7 +648,6 @@ async_package_name: db "asyncio", 0
 async_policy_name: db "get_event_loop_policy", 0
 async_call_soon_name: db "call_soon", 0
 async_kw_context_name: db "context", 0
-async_kw_msg_name: db "msg", 0
 async_mod_exceptions: db "asyncio.exceptions", 0
 async_attr_invalid_state: db "InvalidStateError", 0
 async_attr_cancelled_err: db "CancelledError", 0

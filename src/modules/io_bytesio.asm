@@ -132,8 +132,6 @@ im_n_getvalue:   db "getvalue", 0
 im_n_getbuffer:  db "getbuffer", 0
 im_n_read1:      db "read1", 0
 im_n_readline:   db "readline", 0
-im_n_readlines:  db "readlines", 0
-im_n_writelines: db "writelines", 0
 im_n_flush:      db "flush", 0
 im_n_iter:       db "__iter__", 0
 im_n_next:       db "__next__", 0

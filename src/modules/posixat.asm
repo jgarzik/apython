@@ -122,8 +122,6 @@ DEF_FUNC_LOCAL pat_ret_errno_owned2, PREO2_FRAME
     ret
 END_FUNC pat_ret_errno_owned2
 
-;; pat_ret_errno(rdi = path_obj_or_0) -> 0 (sets OSError from errno)
-
 ;; pat_is_int(rdi = Value) -> eax = 1 if int/int-subclass, else 0
 DEF_FUNC_BARE pat_is_int
     V_IS_INT rdi, rax

@@ -1289,9 +1289,6 @@ DEF_FUNC_BARE array_dunder_buffer
     jmp wrap_buffer_common
 END_FUNC array_dunder_buffer
 
-;; mmapbuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
-;; Fails: 0
-
 ;; ============================================================================
 ;; wrap_releasebuffer(rdi = args, rsi = nargs) -> None or 0
 ;; Fails: 0

@@ -195,7 +195,6 @@ px_e_sep:       db "namespace_separator must be a one-character string or None",
 px_e_intern:    db "intern must be a dict or None", 0
 px_e_index:     db "_pyexpatcore: handler index out of range", 0
 px_e_data:      db "Parse() argument must be str or a bytes-like object", 0
-px_e_callable:  db "handler must be callable or None", 0
 px_e_flag:      db "_pyexpatcore: unknown flag", 0
 
 ; One field of the status tuple: int_from_i64 answers with the old

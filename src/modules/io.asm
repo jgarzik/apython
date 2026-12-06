@@ -544,9 +544,6 @@ io_msg_modetype: db "FileIO() argument 'mode' must be str", 0
 io_msg_filetype: db "expected str, bytes or os.PathLike object", 0
 io_msg_badmode:  db "invalid mode: ", 0
 io_msg_onemode:  db "Must have exactly one of create/read/write/append mode and at most one plus", 0
-io_msg_nofile:   db "FileIO() missing required argument 'file' (pos 1)", 0
-global io_msg_byteslike
-io_msg_byteslike: db "a bytes-like object is required", 0
 global io_msg_binto
 io_msg_binto:    db "readinto() argument must be read-write bytes-like object", 0
 global io_msg_negseek

@@ -1208,16 +1208,6 @@ DEF_FUNC bytes_latin1_to_str, BL1_FRAME
     ret
 END_FUNC bytes_latin1_to_str
 
-;; bytes_mod_is_byteslike(rdi = a Value) -> eax = 1 when %s would insert its
-;; bytes rather than its repr
-;; bytes_mod_reject_wide(rdi = a Value)
-;; A str argument survives this pipeline only if it is pure ASCII: everything
-;; goes out through a latin-1 re-encode, so a code point above 0x7f would come
-;; back as a single mangled byte.  CPython rejects a str for %s outright
-;; ("%b requires a bytes-like object..."); it accepts one for %r and %a, which
-;; is why only the wide ones are refused here rather than all of them.
-;; Fails: -1
-
 ;; bytes_mod_is_byteslike(rdi=val) -> eax = 1 if bytes/bytearray/memoryview else 0
 global bytes_mod_is_byteslike
 DEF_FUNC_BARE bytes_mod_is_byteslike

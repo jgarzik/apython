@@ -412,11 +412,6 @@ DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
     ret
 END_FUNC enum_parse_start
 
-;; builtin_enumerate(args, nargs) -> EnumerateIterObject*
-;; Fails: 0
-;; nargs=1: enumerate(iterable), start=0
-;; nargs=2: enumerate(iterable, start)
-;; Supports start= keyword arg and subclasses via builtin_enumerate_for_type.
 EN_ARGS    equ 8
 EN_NPOS    equ 16
 EN_START   equ 24     ; owned exact int Value (SmallInt or PyIntObject*)

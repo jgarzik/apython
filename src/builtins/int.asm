@@ -55,7 +55,6 @@ int_trunc_deprecated: db "The delegation of int() to __trunc__ is deprecated.", 
 ; The \x01 is where type_name_message puts the type's name.
 int_dunder_int_msg:   db `__int__ returned non-int (type \x01).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.`, 0
 int_dunder_index_msg: db `__index__ returned non-int (type \x01).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.`, 0
-int_dunder_trunc_msg: db `__trunc__ returned non-int (type \x01).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python.`, 0
 
 section .text
 

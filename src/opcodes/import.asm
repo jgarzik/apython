@@ -335,8 +335,6 @@ DEF_FUNC op_import_from, IF2_FRAME
 END_FUNC op_import_from
 
 section .rodata
-if_dunder_name: db "__name__", 0
-if_dot_str: db ".", 0
 section .text
 
 ;; ============================================================================

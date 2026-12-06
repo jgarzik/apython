@@ -2183,4 +2183,3 @@ section .bss
 type_version_counter: resd 1
 
 section .rodata
-ia_dunder_delete: db "__delete__", 0

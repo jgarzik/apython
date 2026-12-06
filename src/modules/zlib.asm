@@ -141,11 +141,6 @@ zn_stream_set_dict:  db "stream_set_dict", 0
 zn_stream_copy:      db "stream_copy", 0
 zn_stream_free:  db "stream_free", 0
 zn_version:      db "ZLIB_VERSION", 0
-zc_e_init:       db "failed to initialise the compression stream", 0
-zc_e_handle:     db "invalid stream handle", 0
-zc_e_ended:      db "stream is already finished", 0
-zc_e_mem:        db "out of memory while compressing", 0
-zc_e_data:       db "invalid or incomplete deflate data", 0
 zc_e_notbytes:   db `a bytes-like object is required, not '\x01'`, 0
 zc_e_open:       db "Error ", 0
 zc_e_decomp:     db " while decompressing data", 0
@@ -153,7 +148,6 @@ zc_e_comp:       db " while compressing data", 0
 zc_e_colon:      db ": ", 0
 section .bss
 section .rodata
-zc_e_nargs:      db "_zlibcore: wrong number of arguments", 0
 
 section .text
 

@@ -1286,7 +1286,6 @@ mmapbuf_type:
 
 section .rodata
 mb_tp_name:    db "_mmapcore.MmapBuffer", 0
-mb_fmt_B:      db "B", 0
 mc_name:       db "_mmapcore", 0
 mc_n_map:      db "map", 0
 mc_n_unmap:    db "unmap", 0

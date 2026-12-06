@@ -94,7 +94,6 @@ END_FUNC sre_pattern_dealloc
 
 section .rodata
 spr_prefix:     db "re.compile(", 0
-spr_comma:      db ", ", 0
 spr_f_ignore:   db "re.IGNORECASE", 0
 spr_f_locale:   db "re.LOCALE", 0
 spr_f_multi:    db "re.MULTILINE", 0

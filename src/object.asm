@@ -1007,18 +1007,11 @@ rbt_close:   db "'", 0
 rbt_unknown: db "object", 0
 hni_open:    db "unhashable type: '", 0
 odr_open:    db "<", 0
-odr_close:   db ">", 0
 odr_object:  db " object", 0
 odr_object_at: db " at 0x", 0
-odr_quote:   db "'", 0
 odr_space:   db " ", 0
 odr_dot:     db ".", 0
-drs_prefix:  db "descriptor ", 0
-drs_after_name: db "' ", 0
-drs_requires: db "requires a '", 0
-drs_middle:  db "' object but received a '", 0
 mah_digits:  db "0123456789abcdef", 0
-tnm_none:    db "None", 0
 
 section .bss
 
@@ -2954,8 +2947,6 @@ type_number_methods:
     times 20 dq 0
 
 section .rodata
-obj_print_newline: db 10
-obj_print_null_str: db "<NULL>", 10
 type_repr_unknown_str: db "<class '?'>", 0
 type_type_name: db "type", 0
 

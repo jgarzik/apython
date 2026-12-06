@@ -2286,27 +2286,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     ret
 END_FUNC str_method_encode
 
-
-
-
-;; see_append_u64(rdi = dest, rsi = the value) -> rax = the new NUL
-
 section .rodata
-see_hexdigits: db "0123456789abcdef"
-see_quote:     db "'", 0
-see_cant:      db "' codec can't encode character '", 0
-; NASM processes no escapes in a double-quoted string, so one backslash here
-; is one backslash in the message.
-see_smallx:    db "\x", 0
-see_smallu:    db "\u", 0
-see_bigu:      db "\U", 0
-see_inpos:     db "' in position ", 0
-see_cants:     db "' codec can't encode characters in position ", 0
-see_dash:      db "-", 0
-see_ordinal:   db ": ordinal not in range(", 0
-see_close:     db ")", 0
-see_latin1_name: db "latin-1", 0
-see_ascii_name:  db "ascii", 0
 sp_fn_encode:     db "encode", 0
 sp_fn_splitlines: db "splitlines", 0
 sp_fn_expandtabs: db "expandtabs", 0

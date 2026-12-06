@@ -2836,7 +2836,6 @@ mv_format_table:
     dq 0
 
 section .rodata
-mv_dunder_buffer: db "__buffer__", 0
 
 section .text
 

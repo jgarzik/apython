@@ -2898,8 +2898,6 @@ main_exit_sigint: resb 1
 
 section .rodata
 help_flag: db "--help", 0
-help_short_flag: db "-h", 0
-help_q_flag: db "-?", 0
 help_msg:
     db "usage: apython [option] ... [-c cmd | -m mod | file | -] [arg] ...", 10
     db "Options:", 10

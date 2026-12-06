@@ -2172,11 +2172,6 @@ sm_int_info:     db "int_info", 0
 sm_hash_info:    db "hash_info", 0
 sm_thread_info:  db "thread_info", 0
 sm_final:        db "final", 0
-sm_executable:   db "executable", 0
-sm_prefix:       db "prefix", 0
-sm_exec_prefix:  db "exec_prefix", 0
-sm_base_prefix:      db "base_prefix", 0
-sm_base_exec_prefix: db "base_exec_prefix", 0
 sm_platlibdir:   db "platlibdir", 0
 sm_abiflags:     db "abiflags", 0
 sm_lib:          db "lib", 0
@@ -2255,8 +2250,6 @@ sm_pycache_prefix: db "pycache_prefix", 0
 sm_path_hooks:   db "path_hooks", 0
 sm_get_asyncgen_hooks: db "get_asyncgen_hooks", 0
 sm_set_asyncgen_hooks: db "set_asyncgen_hooks", 0
-sm_firstiter:    db "firstiter", 0
-sm_finalizer:    db "finalizer", 0
 sm_displayhook:  db "displayhook", 0
 sm_dunder_displayhook: db "__displayhook__", 0
 sm_getrefcount:  db "getrefcount", 0

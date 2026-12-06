@@ -1787,11 +1787,6 @@ END_FUNC builtin_oct
 
 ; const_one is read by round() and pow(); it lived in a .rodata block shared
 ; with format()'s name string, which is now in builtins_obj.asm.
-section .rodata
-
-align 8
-const_one: dq 0x3ff0000000000000   ; 1.0 in IEEE 754
-
 section .text
 
 ;; ============================================================================

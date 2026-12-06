@@ -1167,11 +1167,9 @@ mod_repr_open:    db "<module '", 0
 mod_repr_unknown: db "?", 0
 mod_repr_builtin: db "' (built-in)>", 0
 mod_repr_plain:   db "'>", 0
-mod_repr_from:    db "' from '", 0
 mod_repr_open_r:  db "<module ", 0
 mod_repr_from_r:  db " from ", 0
 mod_repr_close_r: db ">", 0
-mod_repr_close:   db "'>", 0
 module_type_name: db "module", 0
 ma_dunder_dict: db "__dict__", 0
 mg_dunder_getattr: db "__getattr__", 0

@@ -1086,7 +1086,6 @@ bd_msg_inpos:     db " in position ", 0
 bd_msg_colon:     db ": ", 0
 bd_msg_bytes:     db " codec can't decode bytes in position ", 0
 bd_msg_dash:      db "-", 0
-bd_msg_handler:   db "unknown error handler name '", 0
 bd_msg_errtype:   db "decode() argument 'errors' must be str, not ", 0
 bd_msg_enctype:   db "decode() argument 'encoding' must be str, not ", 0
 bd_reason_start:  db "invalid start byte", 0
