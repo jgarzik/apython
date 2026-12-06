@@ -1648,11 +1648,21 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     mov qword [gs:ThreadState.current_exception], 0
 
     mov rax, [r12 + PyObject.ob_type]
+    extern coro_type
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .aai_step_coro
     mov rax, [rax + PyTypeObject.tp_iternext]
     test rax, rax
     jz .aai_restore_not_iter
     mov rdi, r12
     call rax
+    jmp .aai_step_done
+.aai_step_coro:
+    extern gen_iternext
+    mov rdi, r12
+    call gen_iternext
+.aai_step_done:
     test rax, rax
     jnz .aai_yielded
 

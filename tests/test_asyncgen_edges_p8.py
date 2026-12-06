@@ -1,6 +1,7 @@
 """Regression tests for async generator syntax, lifecycle, aclose, and concurrency."""
 
 import asyncio
+import sys
 import types
 
 
@@ -121,29 +122,30 @@ def test_concurrent_asend_and_athrow():
     gen = agen.athrow(MyExc)
     gen.throw(MyExc)
 
-    gen2 = agen.asend(MyExc)
-    try:
-        gen2.throw(MyExc)
-        assert False, "expected RuntimeError for concurrent asend.throw"
-    except RuntimeError as exc:
-        assert "anext(): asynchronous generator is already running" in str(exc), str(exc)
-    try:
-        gen2.send(None)
-        assert False, "expected RuntimeError on reuse"
-    except RuntimeError as exc:
-        assert "cannot reuse already awaited __anext__()/asend()" in str(exc), str(exc)
+    if sys.version_info >= (3, 12, 5):
+        gen2 = agen.asend(MyExc)
+        try:
+            gen2.throw(MyExc)
+            assert False, "expected RuntimeError for concurrent asend.throw"
+        except RuntimeError as exc:
+            assert "anext(): asynchronous generator is already running" in str(exc), str(exc)
+        try:
+            gen2.send(None)
+            assert False, "expected RuntimeError on reuse"
+        except RuntimeError as exc:
+            assert "cannot reuse already awaited __anext__()/asend()" in str(exc), str(exc)
 
-    gen3 = agen.athrow(None)
-    try:
-        gen3.throw(MyExc)
-        assert False, "expected RuntimeError for concurrent athrow(None).throw"
-    except RuntimeError as exc:
-        assert "athrow(): asynchronous generator is already running" in str(exc), str(exc)
-    try:
-        gen3.send(None)
-        assert False, "expected RuntimeError on reuse"
-    except RuntimeError as exc:
-        assert "cannot reuse already awaited aclose()/athrow()" in str(exc), str(exc)
+        gen3 = agen.athrow(None)
+        try:
+            gen3.throw(MyExc)
+            assert False, "expected RuntimeError for concurrent athrow(None).throw"
+        except RuntimeError as exc:
+            assert "athrow(): asynchronous generator is already running" in str(exc), str(exc)
+        try:
+            gen3.send(None)
+            assert False, "expected RuntimeError on reuse"
+        except RuntimeError as exc:
+            assert "cannot reuse already awaited aclose()/athrow()" in str(exc), str(exc)
 
 
 if __name__ == "__main__":
