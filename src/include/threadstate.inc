@@ -117,7 +117,7 @@ struc ThreadState
     .marshal_tmpbuf:      resq 1  ; scratch buffer for streaming marshal_read_bytes
     .marshal_tmpcap:      resq 1  ; capacity of marshal_tmpbuf
     .ts_next:             resq 1  ; the list of every thread's state, which
-    .ts_prev:             resq 1  ;   tstate_list_head anchors (src/gil.asm)
+    .ts_prev:             resq 1  ;   tstate_list_head anchors (src/attach.asm)
     .ts_ident:            resq 1  ; pthread_self(), what get_ident() answers
     .ts_native_id:        resq 1  ; gettid()
     .ts_fault_slot:        resq 1  ; process-lifetime diagnostic stack buffers

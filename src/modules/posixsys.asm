@@ -5,7 +5,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 
@@ -216,7 +216,7 @@ DEF_FUNC_LOCAL psys_openpty, OPT_FRAME
 END_FUNC psys_openpty
 
 ;; psys_forkpty() -> (pid, master_fd)
-;; Uses openpty + gil_fork + login_tty so STW, allocator/runtime locks, and
+;; Uses openpty + rt_fork + login_tty so STW, allocator/runtime locks, and
 ;; os.register_at_fork hooks stay consistent across threaded forkpty().
 ;; Fails: 0
 FPT_M     equ 4
@@ -243,8 +243,8 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
     call posix_run_fork_hooks
-    extern gil_fork
-    call gil_fork
+    extern rt_fork
+    call rt_fork
     test rax, rax
     jl .fpt_fork_err
     mov [rbp - FPT_PID], eax

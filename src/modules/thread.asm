@@ -31,7 +31,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -68,9 +68,8 @@ extern _exit
 extern tstate_install
 extern tstate_link
 extern tstate_unlink
-extern gil_take
-extern gil_drop
-extern gil_threaded
+extern rt_attach
+extern rt_detach
 extern rt_fork_gen
 extern rt_fork_reinit_lock
 extern rt_enable_threading
@@ -102,7 +101,7 @@ extern sem_post
 extern sem_getvalue
 extern clock_gettime
 extern confstr
-extern gil_interval_ns
+extern rt_switch_interval_ns
 extern __errno_location
 
 SYS_gettid              equ 186
@@ -212,11 +211,11 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     syscall
     mov [gs:ThreadState.ts_native_id], rax
 
-    ; Link while DETACHED, then attach via gil_take (waits out any active STW
+    ; Link while DETACHED, then attach via rt_attach (waits out any active STW
     ; or parks permanently if shutdown already began).
     extern tstate_link_started
     call tstate_link_started
-    call gil_take
+    call rt_attach
     lock inc qword [rel tc_running]
 
     mov rdi, [rbx + ThreadStart.bootstrap]
@@ -935,7 +934,7 @@ END_FUNC thread_info_version
 ;; _threadcore.get_interval() -> the GIL switch interval, in nanoseconds
 ;; ============================================================================
 DEF_FUNC tc_get_interval
-    mov rdi, [rel gil_interval_ns]
+    mov rdi, [rel rt_switch_interval_ns]
     call val_from_i64
     leave
     ret
@@ -954,7 +953,7 @@ DEF_FUNC tc_set_interval
     mov ecx, 1
     cmp rax, 1
     cmovl rax, rcx
-    mov [rel gil_interval_ns], rax
+    mov [rel rt_switch_interval_ns], rax
     RET_NONE
     leave
     ret

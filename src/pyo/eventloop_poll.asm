@@ -6,7 +6,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "eventloop.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 extern ap_malloc
 extern ap_realloc

@@ -19,7 +19,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "threadstate.inc"
 %include "value.inc"
 
@@ -117,7 +117,7 @@ align 8
 signal_wakeup_config: dq (SIG_WAKEUP_WARN << 32) | 0xffffffff
 
 ;; "At least one signal is waiting to be delivered" is the EB_SIGNAL bit of
-;; eval_breaker (src/gil.asm), the one word the eval loop's checkpoints test,
+;; eval_breaker (src/attach.asm), the one word the eval loop's checkpoints test,
 ;; so the check it pays on every backward jump is one load and one branch.
 extern eval_breaker
 extern tstate_main_ptr

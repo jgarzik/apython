@@ -8,7 +8,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 

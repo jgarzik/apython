@@ -7,7 +7,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "value.inc"
 
 ASM_INIT

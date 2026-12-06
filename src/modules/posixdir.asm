@@ -21,7 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0

@@ -906,8 +906,8 @@ DEF_FUNC import_module_level, IML_FRAME
     mov [rbp - IML_MOD], rax
 
     ; Wait for concurrent initialization in another thread if threaded
-    extern gil_threaded
-    cmp qword [rel gil_threaded], 0
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
     je .iml_cached_ready
     CSTRING rdi, "_ensure_initialized"
     call im_importlib_func
@@ -1441,8 +1441,8 @@ IMW_ARG equ 0
 IMW_MOD equ 8
 IMW_SZ  equ 16
 IMW_CALL_ARG equ 16
-    extern gil_threaded
-    cmp qword [rel gil_threaded], 0
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
     je .cached_ready
     push rax                    ; IMW_MOD: the owned module
     push rax                    ; IMW_ARG: slot for the helper's one argument

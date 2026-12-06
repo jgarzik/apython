@@ -3,7 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 extern dict_get
 extern dict_set

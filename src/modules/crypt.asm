@@ -6,7 +6,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT

@@ -27,7 +27,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"

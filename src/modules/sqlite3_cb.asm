@@ -4,8 +4,8 @@
 ; sqlite3_prepare_v2 / sqlite3_close / sqlite3_create_*.  Because blocking
 ; libsqlite3 calls in sqlite3.asm release the GIL, every entry point here
 ; checks whether THIS thread already holds the GIL (`[rel gil_holder] ==
-; [gs:ThreadState.ts_self]`): if not, it calls `gil_acquire` on entry and
-; `gil_release` on exit.  This is safe even when callbacks re-enter SQLite or
+; [gs:ThreadState.ts_self]`): if not, it calls `rt_attach_if_threaded` on entry and
+; `rt_detach_if_threaded` on exit.  This is safe even when callbacks re-enter SQLite or
 ; when `xDestroy` fires during a GIL-held registration call.
 ;
 ;   **NEVER `RAISE` FROM THIS FILE.**
@@ -17,14 +17,14 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 %include "sqlite3.inc"
 
 ASM_INIT
 
-extern gil_acquire
-extern gil_release
+extern rt_attach_if_threaded
+extern rt_detach_if_threaded
 extern sq_callback_tracebacks
 extern sq_data_error_type
 extern sq_cb_free_if_set
@@ -128,7 +128,7 @@ DEF_FUNC sq_cb_gil_enter
     mov rax, [gs:ThreadState.ts_self]
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     je .already_held
-    call gil_acquire
+    call rt_attach_if_threaded
     mov eax, 1
     leave
     ret
@@ -144,7 +144,7 @@ END_FUNC sq_cb_gil_enter
 DEF_FUNC sq_cb_gil_leave
     test rdi, rdi
     jz .done
-    call gil_release
+    call rt_detach_if_threaded
 .done:
     leave
     ret

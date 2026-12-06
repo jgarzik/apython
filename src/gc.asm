@@ -26,7 +26,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 extern ap_malloc
 extern ap_free

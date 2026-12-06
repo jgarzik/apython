@@ -6,8 +6,8 @@
 ; All shared runtime state is protected by per-object/subsystem leaf futex
 ; locks (src/sync.asm) and biased reference counting (BRC).
 ;
-; ALLOW_THREADS_BEGIN/END (gil_release/gil_acquire) and BLOCKING_CALL
-; (gil_blocking_call) mark threads as TS_STATE_DETACHED around blocking
+; ALLOW_THREADS_BEGIN/END (rt_detach_if_threaded/rt_attach_if_threaded) and BLOCKING_CALL
+; (rt_blocking_call) mark threads as TS_STATE_DETACHED around blocking
 ; syscalls and long native C calls so Stop-The-World (STW) GC, fork(), and
 ; interpreter shutdown never wait on a blocked thread.
 ;
@@ -17,7 +17,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -65,7 +65,7 @@ extern ap_exited_live
 section .data
 align 64
 ; The dispatch loop's checkpoints test this one word against zero.  Bits are
-; EB_* (gil.inc): EB_SIGNAL, EB_STOP_WORLD, EB_BRC_MERGE.  Isolated on its own
+; EB_* (attach.inc): EB_SIGNAL, EB_STOP_WORLD, EB_BRC_MERGE.  Isolated on its own
 ; 64-byte cache line so signal/STW/BRC writes never false-share read-mostly
 ; interpreter globals or tstate_list_head.
 global eval_breaker
@@ -75,13 +75,11 @@ eval_breaker:       dq 0
 align 8
 
 ; Kept for sys.getswitchinterval / sys.setswitchinterval API compatibility.
-global gil_interval_ns
-gil_interval_ns:    dq 5000000
+global rt_switch_interval_ns
+rt_switch_interval_ns:    dq 5000000
 
-global gil_threaded
-gil_threaded:       dq 0        ; set alongside rt_threaded when threading starts
-global gil_finalizing
-gil_finalizing:     dq 0        ; the main thread is shutting down
+global rt_finalizing
+rt_finalizing:     dq 0        ; the main thread is shutting down
 
 ; The thread whose tstate handles signals and owns shutdown.  Updated on fork.
 global tstate_main_ptr
@@ -113,7 +111,7 @@ rt_fork_reinit_lock: dd 0
 section .text
 
 ;; ============================================================================
-;; gil_init() -> nothing
+;; rt_init() -> nothing
 ;;
 ;; Called once by main after tstate_install: registers the main thread with
 ;; ts_tid = 1, ts_state = TS_STATE_ATTACHED, and bounds glibc malloc arenas
@@ -121,7 +119,7 @@ section .text
 ;; allowing parallel libc allocations.
 ;; ============================================================================
 M_ARENA_MAX equ -8
-DEF_FUNC gil_init
+DEF_FUNC rt_init
     mov edi, M_ARENA_MAX
     mov esi, 8
     call mallopt
@@ -146,7 +144,7 @@ DEF_FUNC gil_init
     call faulthandler_install_altstack
     leave
     ret
-END_FUNC gil_init
+END_FUNC rt_init
 
 ;; ============================================================================
 ;; rt_begin_thread_start() -> nothing
@@ -354,7 +352,6 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
     call sharded_rc_demote_all_single
     test rdx, rdx
     jnz .rtut_drain_sharded
-    mov qword [rel gil_threaded], 0
     xor eax, eax
     xchg [rel rt_threaded], al
 .rtut_unlock:
@@ -381,13 +378,13 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
 END_FUNC rt_try_unlatch_threading
 
 ;; ============================================================================
-;; gil_take() -> nothing
+;; rt_attach() -> nothing
 ;;
 ;; Attach the calling thread to the free-threaded runtime (blocking if a STW
 ;; pause is active, or parking permanently if shutdown is in progress).
 ;; ============================================================================
-DEF_FUNC_BARE gil_take
-    cmp qword [rel gil_finalizing], 0
+DEF_FUNC_BARE rt_attach
+    cmp qword [rel rt_finalizing], 0
     je rt_reattach
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -396,37 +393,28 @@ DEF_FUNC_BARE gil_take
 .gt_park:
     call pause
     jmp .gt_park
-END_FUNC gil_take
+END_FUNC rt_attach
 
 ;; ============================================================================
-;; gil_drop() -> nothing
-;;
-;; Detach the calling thread from the free-threaded runtime.
-;; ============================================================================
-DEF_FUNC_BARE gil_drop
-    jmp rt_detach
-END_FUNC gil_drop
-
-;; ============================================================================
-;; gil_release() -> nothing
+;; rt_detach_if_threaded() -> nothing
 ;;
 ;; ALLOW_THREADS_BEGIN: detach before a blocking call so STW pauses do not
 ;; wait for this thread.  No-op while rt_threaded == 0 or main is shutting down.
 ;; ============================================================================
-DEF_FUNC_BARE gil_release
+DEF_FUNC_BARE rt_detach_if_threaded
     cmp byte [rel rt_threaded], 0
     je .gr_out
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je rt_detach
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
     jne rt_detach
 .gr_out:
     ret
-END_FUNC gil_release
+END_FUNC rt_detach_if_threaded
 
 ;; ============================================================================
-;; gil_acquire() -> nothing; rax and rdx are preserved
+;; rt_attach_if_threaded() -> nothing; rax and rdx are preserved
 ;;
 ;; ALLOW_THREADS_END: reattach after a blocking call (waiting out any active
 ;; STW pause, or parking permanently if shutdown began while detached).
@@ -434,8 +422,8 @@ END_FUNC gil_release
 GA_RAX   equ 8
 GA_RDX   equ 16
 GA_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
-DEF_FUNC gil_acquire, GA_FRAME
-    cmp qword [rel gil_finalizing], 0
+DEF_FUNC rt_attach_if_threaded, GA_FRAME
+    cmp qword [rel rt_finalizing], 0
     je .ga_not_fin
     mov rcx, [gs:ThreadState.ts_self]
     cmp rcx, [rel tstate_main_ptr]
@@ -455,7 +443,7 @@ DEF_FUNC gil_acquire, GA_FRAME
 .ga_out:
     leave
     ret
-END_FUNC gil_acquire
+END_FUNC rt_attach_if_threaded
 
 ;; ============================================================================
 ;; eval_breaker_slow() -> eax = 1 when a signal handler raised, else 0
@@ -513,7 +501,7 @@ DEF_FUNC eval_breaker_slow
 END_FUNC eval_breaker_slow
 
 ;; ============================================================================
-;; gil_fork() -> rax = the child's pid, 0 in the child, or -errno
+;; rt_fork() -> rax = the child's pid, 0 in the child, or -errno
 ;;
 ;; When threaded, pauses all other Python threads via stw_stop_world() before
 ;; calling glibc fork() so no runtime leaf futex is held across fork().
@@ -529,7 +517,7 @@ GF_SLEN  equ 168                ; sharded_rc_sync_stw dead len
 GF_FRAME equ 176                ; + 0 pushes = 176, 16-aligned
 SYS_gettid_nr   equ 186
 SIG_SETMASK_HOW equ 2
-DEF_FUNC gil_fork, GF_FRAME
+DEF_FUNC rt_fork, GF_FRAME
     mov qword [rbp - GF_STW], 0
     mov qword [rbp - GF_SBUF], 0
     mov qword [rbp - GF_SLEN], 0
@@ -590,7 +578,6 @@ DEF_FUNC gil_fork, GF_FRAME
 .gf_child:
     inc qword [rel rt_fork_gen]
     mov dword [rel rt_fork_reinit_lock], 0
-    mov qword [rel gil_threaded], 0
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     mov [rel tstate_list_head], rax
@@ -639,22 +626,22 @@ DEF_FUNC gil_fork, GF_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC gil_fork
+END_FUNC rt_fork
 
 ;; ============================================================================
-;; gil_blocking_call(rax = function, rdi..r9 = args) -> rax, rdx
+;; rt_blocking_call(rax = function, rdi..r9 = args) -> rax, rdx
 ;;
-;; BLOCKING_CALL (gil.inc): detach around a blocking native syscall wrapper
+;; BLOCKING_CALL (attach.inc): detach around a blocking native syscall wrapper
 ;; when rt_threaded != 0.  Single-threaded: one branch + tail jump.
 ;; ============================================================================
 GBC_FN    equ 8
 GBC_ARGS  equ 56                ; six words, rdi lowest
 GBC_FRAME equ 64                ; + 0 pushes = 64, 16-aligned
-global gil_blocking_call
-gil_blocking_call:
+global rt_blocking_call
+rt_blocking_call:
     cmp byte [rel rt_threaded], 0
     je .gbc_direct
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .gbc_detach
     mov r10, [gs:ThreadState.ts_self]
     cmp r10, [rel tstate_main_ptr]
@@ -680,7 +667,7 @@ gil_blocking_call:
     call [rbp - GBC_FN]
     mov [rbp - GBC_ARGS], rax
     mov [rbp - GBC_ARGS + 8], rdx
-    call gil_take
+    call rt_attach
     mov rax, [rbp - GBC_ARGS]
     mov rdx, [rbp - GBC_ARGS + 8]
     leave

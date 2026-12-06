@@ -18,7 +18,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "value.inc"
 %include "eventloop.inc"
 
@@ -369,8 +369,8 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
     ; and gives the GIL up for a few microseconds it did not need to.  The
     ; address is in this frame.
     mov rax, [rbp - SBL_FN]
-    extern gil_blocking_call
-    call gil_blocking_call
+    extern rt_blocking_call
+    call rt_blocking_call
     pop rbx
     leave
     ret

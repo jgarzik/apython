@@ -7,7 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -19,9 +19,8 @@ extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named

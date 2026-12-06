@@ -11,7 +11,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "value.inc"
 
 extern sys_fork
@@ -116,8 +116,8 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     mov esi, 1
     call posix_run_fork_hooks
 
-    extern gil_fork
-    call gil_fork               ; glibc's fork, and the GIL reset in the child
+    extern rt_fork
+    call rt_fork               ; glibc's fork, and the GIL reset in the child
     mov [rbp - PFK_PID], rax
     test rax, rax
     jl .pfk_failed
@@ -156,8 +156,8 @@ END_FUNC posix_fork
 ;; Python hooks (matching CPython's C _posixsubprocess).
 ;; ============================================================================
 DEF_FUNC posix_raw_fork, 16
-    extern gil_fork
-    call gil_fork
+    extern rt_fork
+    call rt_fork
     test rax, rax
     jl .prfk_failed
     jnz .prfk_ret

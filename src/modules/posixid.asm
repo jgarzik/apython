@@ -21,7 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 
 extern dict_set_str
 extern posix_int_arg

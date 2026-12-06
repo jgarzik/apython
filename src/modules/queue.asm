@@ -11,7 +11,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 ASM_INIT
 

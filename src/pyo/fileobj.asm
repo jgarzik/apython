@@ -3,7 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "threadstate.inc"
 extern ap_malloc
 extern ap_free

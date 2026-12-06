@@ -7,7 +7,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 ; External symbols used
 extern dict_get

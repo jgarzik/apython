@@ -19,7 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 %include "posixpath.inc"
 
@@ -45,9 +45,8 @@ extern exc_ValueError_type
 extern exc_install
 extern exc_isinstance
 extern exc_new
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append

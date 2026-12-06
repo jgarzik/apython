@@ -4,7 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 %include "helgrind.inc"
 
@@ -12,8 +12,7 @@ ASM_INIT
 
 extern dict_version_clock
 extern eval_breaker
-extern gil_threaded
-extern gil_finalizing
+extern rt_finalizing
 extern tstate_main_ptr
 extern tstate_list_head
 extern tstate_list_lock
@@ -113,7 +112,7 @@ section .text
 ;; ============================================================================
 ;; rt_enable_threading() -> nothing
 ;;
-;; Publish rt_threaded = 1 and gil_threaded = 1 with full memory ordering so
+;; Publish rt_threaded = 1 with full memory ordering so
 ;; every subsequently started thread and leaf lock observes concurrent mode.
 ;; ============================================================================
 global rt_enable_threading
@@ -124,8 +123,7 @@ DEF_FUNC_BARE rt_enable_threading
     ; Under Helgrind keep ic_membarrier_ok == 0 so IC readers use striped futex
     ; locks visible to Helgrind, and mark atomic control words untracked.
     HG_DISABLE_CHECKING_SYM rt_threaded, 1
-    HG_DISABLE_CHECKING_SYM gil_threaded, 8
-    HG_DISABLE_CHECKING_SYM gil_finalizing, 8
+    HG_DISABLE_CHECKING_SYM rt_finalizing, 8
     HG_DISABLE_CHECKING_SYM eval_breaker, 8
     HG_DISABLE_CHECKING_SYM stw_requested, 4
     HG_DISABLE_CHECKING_SYM stw_remaining, 4
@@ -146,7 +144,6 @@ DEF_FUNC_BARE rt_enable_threading
     jnz .ret_mb_done
     mov byte [rel ic_membarrier_ok], 1
 .ret_mb_done:
-    mov qword [rel gil_threaded], 1
     mov al, 1
     xchg [rel rt_threaded], al
     ret
@@ -1741,7 +1738,7 @@ END_FUNC rt_detach
 ;; ============================================================================
 global rt_reattach
 DEF_FUNC rt_reattach
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rtr_not_fin
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1752,7 +1749,7 @@ DEF_FUNC rt_reattach
 .rtr_retry:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rtr_check_stw
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1823,7 +1820,7 @@ DEF_FUNC stw_safepoint
 .sp_unlock_wait:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .sp_wait_loop
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1839,7 +1836,7 @@ DEF_FUNC stw_safepoint
     syscall
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .sp_recheck_stw
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -2031,7 +2028,7 @@ DEF_FUNC rt_foreign_enter
 
     ; Known Python thread: check shutdown before rt_threaded early-out, then
     ; reattach if detached (e.g. inside ALLOW_THREADS ffi_call).
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rfe_not_fin
     cmp rax, [rel tstate_main_ptr]
     jne .rfe_park_forever
@@ -2060,7 +2057,7 @@ DEF_FUNC rt_foreign_enter
 
 .rfe_foreign:
     ; Foreign C pthread with no ThreadState: park if interpreter is shutting down.
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     jne .rfe_park_forever
     extern rt_begin_thread_start
     call rt_begin_thread_start

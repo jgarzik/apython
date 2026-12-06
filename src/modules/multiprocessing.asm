@@ -14,7 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -36,9 +36,8 @@ extern gc_dealloc
 extern gc_track
 extern gc_untrack
 extern getset_descr_new
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named

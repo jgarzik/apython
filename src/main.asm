@@ -65,8 +65,8 @@ DEF_FUNC main, 8
     mov r15, rsi
     lea rdi, [rel main_tstate]
     call tstate_install
-    extern gil_init
-    call gil_init               ; this thread is the main one, and holds the GIL
+    extern rt_init
+    call rt_init               ; this thread is the main one, and holds the GIL
     ; Match CPython Py_PreInitialize: initialize LC_CTYPE from the environment
     ; so nl_langinfo(CODESET) / _locale.getencoding() reflects UTF-8 vs POSIX/C
     ; locale while leaving LC_NUMERIC in "C" for strtod.
