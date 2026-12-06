@@ -825,14 +825,12 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
 .sm_arg_positional:
     cmp qword [rbp-SM_ISTUPLE], 1
     je .sm_arg_tuple
-    ; Single value.  A mapping counts as one too -- "%s" % {"a": 1} formats
-    ; the dict -- but only once: a second unkeyed conversion has nothing left,
-    ; which is what CPython reports as "not enough arguments".
-    cmp qword [rbp-SM_ISMAP], 1
-    jne .sm_arg_single
+    ; Single value, a mapping included -- "%s" % {"a": 1} formats the dict --
+    ; and it is taken once: a second conversion has nothing left, which is
+    ; what CPython reports as "not enough arguments" (its getnextarg runs
+    ; with arglen = -1).  "%s %s" % 1 used to format the 1 twice.
     test r15, r15
     jnz .sm_arg_none
-.sm_arg_single:
     mov rax, [rbp-SM_ARGS]
     inc r15
     ret
