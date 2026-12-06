@@ -739,9 +739,7 @@ DEF_FUNC dict_lookup, DL_FRAME
     jae .dl_int_key
     V_TEST_PTR rsi, rax
     ja .dl_hash_generic         ; a float immediate has no cached hash
-    mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    cmp qword [rsi + PyObject.ob_type], str_type
     jne .dl_hash_generic
     ; The hash is cached in the string itself, so the indirect obj_hash call
     ; is pure overhead once it has been taken.  -1 is the "not yet" sentinel;

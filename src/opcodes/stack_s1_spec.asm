@@ -672,8 +672,7 @@ DEF_FUNC_BARE op_store_subscr_list_int_s1
     mov rdi, [r13 - 8]
     V_TEST_PTR rdi, rdx
     ja .ssl_s1_deopt
-    lea rdx, [rel list_type]
-    cmp [rdi + PyObject.ob_type], rdx
+    cmp qword [rdi + PyObject.ob_type], list_type
     jne .ssl_s1_deopt
 
     V_TO_I64 rax

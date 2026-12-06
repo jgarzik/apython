@@ -585,6 +585,7 @@ Prefer the shorter encoding when it is equivalent:
 | `mov eax, 5` | `mov rax, 5` | A 32-bit write zero-extends |
 | `mov edi, edi` | `and rdi, 0xffffffff` | Same zero-extension |
 | `lea` | `shl` + `add` | Preserves flags |
+| `cmp reg, symbol` | `lea tmp, [rel symbol]` + `cmp reg, tmp` | One instruction, no scratch; an address is a 32-bit immediate |
 
 Lint enforces the first four. When live flags require the longer form,
 annotate the line with `; lint: flags` and name the live flag.
