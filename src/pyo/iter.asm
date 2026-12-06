@@ -864,7 +864,7 @@ RMS_FRAME equ 40          ; + 1 push = 56
 DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     push rbx
     mov rbx, rdi
-    ; Classify from the Value, not from the tag in edx: BINARY_SUBSCR builds
+    ; Classify from the Value, not from the NaN-boxed Value: BINARY_SUBSCR builds
     ; the Value with V_PACK, which clobbers the register the tag was in.
     mov rax, rsi
     V_TEST_PTR rax, rcx
@@ -949,7 +949,7 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
 END_FUNC range_obj_mp_subscript
 
 ;; ============================================================================
-;; range_obj_reversed(rdi = PyRangeObject*) -> rax = iterator*, edx = TAG_PTR (or 0, 0)
+;; range_obj_reversed(rdi = PyRangeObject*) -> rax = iterator* (or 0, 0)
 ;; Returns a new range_iterator or longrange_iterator that iterates in reverse.
 ;; ============================================================================
 RREV_SELF equ 8
@@ -1400,13 +1400,11 @@ DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
 .rai_exact_int:
     push rdi
     push rdi                        ; 16-aligned across int_fits_i64
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     pop rdi
     test eax, eax
     jz .rai_wide_int
-    extern int_to_i64
     call int_to_i64
     mov [rbx], rax
     mov eax, 1
@@ -1898,7 +1896,6 @@ DEF_FUNC_LOCAL range_len_value, RLV_FRAME
     mov rdi, [rbp - RLV_B]
     mov rsi, rax
     mov edx, PY_LT
-    extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jle .rlv_done               ; -1 is an error, 0 is "not negative"
@@ -2409,7 +2406,6 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rax, V_INT(1)
     mov rdi, rax
 .rws_step_given:
-    extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rws_fail
     mov [rbp - RWS_STEP], rax
@@ -2824,7 +2820,7 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     ; that was libc free it was reliably non-zero and the accident held; the
     ; pool allocator leaves the class's previous free-list head there, which is
     ; ZERO the first time a block of that size comes back.  A zero tag is
-    ; TAG_NULL, and builtin_print reads TAG_NULL as "skip this argument", so
+    ; NULL Value, and builtin_print reads NULL Value as "skip this argument", so
     ; `print(r, ...)` printed nothing at all for r.  repr.asm has said
     ; "ap_free clobbers rdx" at each of its own exits for as long as it has
     ; existed; this file did not.
@@ -2964,6 +2960,9 @@ list_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Tuple iterator type
 align 8
@@ -2999,6 +2998,9 @@ tuple_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Range iterator type
 align 8
@@ -3034,6 +3036,9 @@ longrange_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global range_iter_type
@@ -3068,6 +3073,9 @@ range_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Range object type (reusable sequence, creates fresh iterators)
 align 8
@@ -3122,6 +3130,9 @@ range_obj_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Range object sequence methods
 align 8

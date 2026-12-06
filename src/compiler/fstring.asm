@@ -1084,7 +1084,6 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "invalid syntax. Perhaps you forgot a comma?"
-    extern comp_error_span
     call comp_error_span
     jmp .expr_restore_fail
 .expr_eof_delim:
@@ -1289,7 +1288,6 @@ DEF_FUNC par_fstring_field, FF_FRAME
     lea r10d, [r8d + 1]                 ; end_col = col + 1
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
-    extern comp_error_span
     call comp_error_span
     jmp .fail
 .unterminated:

@@ -19,6 +19,7 @@ extern builtin_func_hash
 extern builtin_func_richcompare
 extern builtin_func_traverse
 extern builtin_func_clear
+extern method_descr_tp_descr_get
 
 ; Builtin function type object
 align 8
@@ -54,6 +55,9 @@ builtin_func_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Method descriptor type object (e.g. list.append, str.upper)
 align 8
@@ -89,6 +93,9 @@ method_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq method_descr_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Wrapper descriptor type object (e.g. int.__add__, object.__init__)
 align 8
@@ -124,6 +131,9 @@ wrapper_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq method_descr_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .bss
 global bfg_get_cached

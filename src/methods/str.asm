@@ -76,7 +76,6 @@ DEF_FUNC str_method_lower
     mov rax, [rdi]
     mov rdi, rax
     mov esi, 1
-    extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
     leave
     ret
@@ -250,7 +249,6 @@ DEF_FUNC str_cp_matches, SCM_FRAME
     cmp rsi, [rbp - SCM_CLEN]
     jge .scpm_no
     mov rdi, [rbp - SCM_CHARS]
-    extern ucase_utf8_get
     call ucase_utf8_get         ; eax = code point, ecx = width
     movsxd rcx, ecx
     add [rbp - SCM_POS], rcx
@@ -272,7 +270,6 @@ DEF_FUNC str_cp_matches, SCM_FRAME
     ret
 .scpm_wide:
     mov edi, eax
-    extern uflags_of
     call uflags_of
     ; UF_SPACE, the fifth bit of the flag word gen_unicodecase.py builds.
     ; Named here rather than included: str_case.asm owns the enum and nothing
@@ -1756,7 +1753,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov r8, [rax + rcx*8]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "maxsplit"
-    extern ap_strcmp
     call ap_strcmp
     pop r9
     pop rcx
@@ -2266,7 +2262,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov [rbp - SF_STATE + 16], rax
 
     xor r15d, r15d              ; cursor
-    mov qword [rbp - SF_AUTO], 0
+    mov qword [rbp - SF_AUTO], -1  ; -1=unset, >=0=auto next, -2=manual
 
 .fm_loop:
     cmp r15, r13
@@ -2324,12 +2320,12 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     movzx eax, byte [r12 + r15]
     cmp al, '['
     jne .fm_scan_not_open
-    inc r14
+    mov r14d, 1                 ; inside [...] until the first ']' (brackets do not nest)
     jmp .fm_scan_next
 .fm_scan_not_open:
     cmp al, ']'
     jne .fm_scan_check_end
-    dec r14
+    xor r14d, r14d
     jmp .fm_scan_next
 .fm_scan_check_end:
     test r14, r14
@@ -2340,6 +2336,8 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     je .fm_field_end
     cmp al, '}'
     je .fm_field_end
+    cmp al, '{'
+    je .fm_unexpected_brace
 .fm_scan_next:
     inc r15
     jmp .fm_scan_field
@@ -2441,7 +2439,6 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     DECREF_V rdi, rcx
     TS_LEA rdi, ts_errbuf
     CSTRING rsi, "Unknown conversion specifier "
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov cl, byte [rbp - SF_CONV]
     mov [rax], cl
@@ -2537,6 +2534,9 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     SET_EXC exc_ValueError_type, "Single '}' encountered in format string"
     jmp .fm_fail
 
+.fm_unexpected_brace:
+    SET_EXC exc_ValueError_type, "unexpected '{' in field name"
+    jmp .fm_fail
 .fm_unterminated:
     SET_EXC exc_ValueError_type, "Single '{' encountered in format string"
     jmp .fm_fail
@@ -2611,7 +2611,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     xor ecx, ecx
 .rf_digits:
     cmp rcx, [rbp - RF_LEN]
-    jge .rf_positional
+    jge .rf_manual_pos
     mov rdx, [rbp - RF_NAME]
     movzx eax, byte [rdx + rcx]
     cmp al, '0'
@@ -2619,10 +2619,15 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     cmp al, '9'
     ja .rf_keyword
     imul r12, r12, 10
+    jo .rf_huge_index
     sub eax, '0'
     add r12, rax
+    jo .rf_huge_index
     inc rcx
     jmp .rf_digits
+.rf_huge_index:
+    SET_EXC exc_ValueError_type, "Too many decimal digits in format string"
+    jmp .rf_fail
 
 .rf_mapping:
     ; format_map() rejects empty and all-digit positional field names.
@@ -2672,7 +2677,20 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
 .rf_auto:
     mov rax, [rbp - RF_AUTO]
     mov r12, [rax]
+    cmp r12, -2
+    je .rf_switch_to_auto
+    cmp r12, -1
+    jne .rf_auto_go
+    xor r12d, r12d
+    mov qword [rax], 0
+.rf_auto_go:
     inc qword [rax]
+    jmp .rf_positional
+.rf_manual_pos:
+    mov rax, [rbp - RF_AUTO]
+    cmp qword [rax], 0
+    jge .rf_switch_to_manual
+    mov qword [rax], -2
 .rf_positional:
     cmp r12, [rbp - RF_NPOS]
     jge .rf_index_error
@@ -2684,6 +2702,14 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     pop rbx
     leave
     ret
+.rf_switch_to_auto:
+    SET_EXC exc_ValueError_type, \
+        "cannot switch from manual field specification to automatic field numbering"
+    jmp .rf_fail
+.rf_switch_to_manual:
+    SET_EXC exc_ValueError_type, \
+        "cannot switch from automatic field numbering to manual field specification"
+    jmp .rf_fail
 
 .rf_keyword:
     mov rax, [rbp - RF_KWN]
@@ -2837,7 +2863,8 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     je .frf_attr
     cmp al, '['
     je .frf_item
-    jmp .frf_done
+    SET_EXC exc_ValueError_type, "Only '.' or '[' may follow ']' in format field specifier"
+    jmp .frf_fail
 
 .frf_attr:
     mov rax, [rbp - FRF_POS]
@@ -2855,10 +2882,12 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     inc qword [rbp - FRF_POS]
     jmp .frf_attr_scan
 .frf_attr_end:
-    mov rdi, [rbp - FRF_NAME]
-    add rdi, [rbp - FRF_START]
     mov rsi, [rbp - FRF_POS]
     sub rsi, [rbp - FRF_START]
+    test rsi, rsi
+    jz .frf_empty_attr
+    mov rdi, [rbp - FRF_NAME]
+    add rdi, [rbp - FRF_START]
     call str_new_heap
     mov r12, rax
     mov rdi, rbx
@@ -2906,13 +2935,15 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     cmp al, '9'
     ja .frf_key_str
     imul r8, r8, 10
+    jo .frf_key_overflow
     sub eax, '0'
     add r8, rax
+    jo .frf_key_overflow
     inc rcx
     jmp .frf_key_digits
 .frf_key_int:
-    mov rax, r8
-    V_PACK_I64 rax, rcx
+    mov rdi, r8
+    call val_from_i64
     mov r12, rax
     jmp .frf_have_key
 .frf_key_str:
@@ -2945,6 +2976,12 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     leave
     ret
 
+.frf_key_overflow:
+    SET_EXC exc_ValueError_type, "Too many decimal digits in format string"
+    jmp .frf_fail
+.frf_empty_attr:
+    SET_EXC exc_ValueError_type, "Empty attribute in format string"
+    jmp .frf_fail
 .frf_no_attr:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .frf_fail
@@ -3062,33 +3099,83 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
 .fes_field:
     inc rcx
     mov [rbp - FES_START], rcx
+    mov rdx, -1                 ; offset of ':' inside nested field, or -1
 .fes_field_scan:
     cmp rcx, r12
     jge .fes_unterminated
-    cmp byte [rbx + PyStrObject.data + rcx], '}'
+    movzx eax, byte [rbx + PyStrObject.data + rcx]
+    cmp al, '}'
     je .fes_field_end
+    cmp al, '{'
+    je .fes_max_recursion
+    cmp al, ':'
+    jne .fes_scan_next
+    cmp rdx, -1
+    jne .fes_scan_next
+    mov rdx, rcx
+.fes_scan_next:
     inc rcx
     jmp .fes_field_scan
 .fes_field_end:
     mov [rbp - FES_POS], rcx
+    push rdx                    ; save colon position (rsp 8-off)
+    sub rsp, 8                  ; 16-aligned
+    mov r8, rcx
+    cmp rdx, -1
+    cmovne r8, rdx
+    sub r8, [rbp - FES_START]
     mov rdi, [rbp - FES_ARGS]
     mov rsi, [rbp - FES_NPOS]
     mov rdx, [rbp - FES_KWN]
     lea rcx, [rbx + PyStrObject.data]
     add rcx, [rbp - FES_START]
-    mov r8, [rbp - FES_POS]
-    sub r8, [rbp - FES_START]
     mov r9, [rbp - FES_AUTO]
     call fm_resolve_full
-    ERR_NULL .fes_fail
+    ERR_NULL .fes_fail_colon
+    pop rdx                     ; discard padding
+    pop rdx                     ; colon position or -1
+    cmp rdx, -1
+    je .fes_plain_nested
+    push rax                    ; [rsp+8] after sub = val (rsp 8-off)
+    lea rdi, [rbx + PyStrObject.data + rdx + 1]
+    mov rsi, [rbp - FES_POS]
+    sub rsi, rdx
+    dec rsi
+    sub rsp, 8                  ; 16-aligned
+    call str_new_heap
+    add rsp, 8
+    push rax                    ; spec str (16-aligned: 2 pushes)
+    sub rsp, 16
+    mov rcx, [rsp + 24]         ; val
+    mov [rsp], rcx
+    mov [rsp + 8], rax          ; spec str
+    mov rdi, rsp
+    mov esi, 2
+    call builtin_format_fn      ; err: 0 checked below
+    add rsp, 16
+    mov r12, rax
+    pop rdi                     ; spec str
+    call obj_decref
+    pop rdi                     ; val
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .fes_fail
+    jmp .fes_append_nested
+.fes_fail_colon:
+    add rsp, 16
+    jmp .fes_fail
+.fes_plain_nested:
     push rax
+    sub rsp, 8
     mov rdi, rax
     call obj_str                ; err: 0 checked below
     mov r12, rax
+    add rsp, 8
     pop rdi
     DECREF_V rdi, rcx
     test r12, r12
     jz .fes_fail                ; str() of the field raised
+.fes_append_nested:
     lea rdi, [rbp - FES_STATE]
     lea rsi, [r12 + PyStrObject.data]
     mov rdx, [r12 + PyStrObject.ob_size]
@@ -3107,7 +3194,6 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     mov rdi, [rbp - FES_STATE]
     test rdi, rdi
     jz .fes_out
-    extern ap_free
     call ap_free
 .fes_out:
     pop rax
@@ -3116,6 +3202,9 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     leave
     ret
 
+.fes_max_recursion:
+    SET_EXC exc_ValueError_type, "Max string recursion exceeded"
+    jmp .fes_fail
 .fes_unterminated:
     SET_EXC exc_ValueError_type, "unmatched '{' in format spec"
 .fes_fail:
@@ -3180,16 +3269,12 @@ DEF_FUNC_LOCAL fm_lookup
 .fml_none:
     push rdi
     push rdi
-    extern value_type
     call value_type
     mov rsi, rax
     CSTRING rdi, `'\x01' object is not subscriptable`
-    extern type_name_message
     call type_name_message
     mov rsi, rax
-    extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
-    extern set_exception
     call set_exception
     pop rdi
     pop rdi
@@ -3265,7 +3350,6 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
     mov rsi, [rdi + PyStrObject.ob_size]
     lea rdi, [rdi + PyStrObject.data]
-    extern str_new_heap
     call str_new_heap
     test rax, rax
     jz .sgna_failed
@@ -3283,7 +3367,6 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     ret
 .sgna_drop:
     mov rdi, [rbp - SGNA_STR]
-    extern obj_decref
     call obj_decref
 .sgna_failed:
     xor eax, eax

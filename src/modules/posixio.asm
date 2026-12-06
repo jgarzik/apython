@@ -6,7 +6,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 
@@ -1152,6 +1152,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     mov qword [rbp - XA_POWN], 0
     mov qword [rbp - XA_BUF], 0
     mov qword [rbp - XA_ISFD], 0
+    mov qword [rbp - XA_FLAGS], 0
     call pio_parse_follow_kw    ; err: rcx == -1 checked below
     test rcx, rcx
     jnz .lxa_fail
@@ -1166,6 +1167,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     lea r8, [rel none_singleton]
     cmp rdi, r8
     je .lxa_dot
+    mov [rbp - XA_FLAGS], rdi
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
     call pio_path_or_fd         ; err: r8 == -1 checked below
@@ -1280,7 +1282,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
 .lxa_oserr:
     call .lxa_cleanup
     mov edi, ebx
-    xor esi, esi
+    mov rsi, [rbp - XA_FLAGS]
     call set_oserror
     xor eax, eax
     pop r12
@@ -1330,12 +1332,12 @@ DEF_FUNC posixio_register, PIOR_FRAME
     MODULE_ADD_FUNC pio_writev,          pio_n_writev
     MODULE_ADD_FUNC pio_preadv,          pio_n_preadv
     MODULE_ADD_FUNC pio_pwritev,         pio_n_pwritev
-    MODULE_ADD_FUNC pio_splice,          pio_n_splice
-    MODULE_ADD_FUNC pio_copy_file_range, pio_n_copy_file_range
-    MODULE_ADD_FUNC pio_getxattr,        pio_n_getxattr
-    MODULE_ADD_FUNC pio_setxattr,        pio_n_setxattr
-    MODULE_ADD_FUNC pio_removexattr,     pio_n_removexattr
-    MODULE_ADD_FUNC pio_listxattr,       pio_n_listxattr
+    MODULE_ADD_FUNC_KW pio_splice,          pio_n_splice
+    MODULE_ADD_FUNC_KW pio_copy_file_range, pio_n_copy_file_range
+    MODULE_ADD_FUNC_KW pio_getxattr,        pio_n_getxattr
+    MODULE_ADD_FUNC_KW pio_setxattr,        pio_n_setxattr
+    MODULE_ADD_FUNC_KW pio_removexattr,     pio_n_removexattr
+    MODULE_ADD_FUNC_KW pio_listxattr,       pio_n_listxattr
 
     lea rbx, [rel pio_consts]
 .pior_loop:

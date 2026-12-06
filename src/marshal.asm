@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
+%include "marshal.inc"
 %include "opcodes.inc"
 
 ;; ============================================================================
@@ -107,12 +108,15 @@ MARSHAL_STACK_ROOM equ 1024 * 1024
 ;; reading zeros on its way out.
 ;; ============================================================================
 DEF_FUNC_LOCAL marshal_fail
-    cmp qword [gs:ThreadState.marshal_soft], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_soft], 0
     je .mf_fatal
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .mf_done
     movsx rsi, esi
-    mov [gs:ThreadState.marshal_error], rsi
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_error], rsi
 .mf_done:
     xor eax, eax
     leave
@@ -136,14 +140,16 @@ MSF_RES   equ 32
 MSF_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC_LOCAL marshal_stream_fill, MSF_FRAME
     push rbx
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .msf_fail
     test rsi, rsi
     jz .msf_ok
     mov [rbp - MSF_DST], rdi
     mov [rbp - MSF_N], rsi
 
-    mov rbx, [gs:ThreadState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rbx, [r11 + MarshalState.marshal_readinto]
     test rbx, rbx
     jz .msf_use_read
 
@@ -218,7 +224,8 @@ DEF_FUNC_LOCAL marshal_stream_fill, MSF_FRAME
     jmp .msf_exc
 
 .msf_use_read:
-    mov rbx, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rbx, [r11 + MarshalState.marshal_read]
     mov rdi, [rbp - MSF_N]
     call val_from_i64
     mov [rbp - MSF_ARG], rax
@@ -268,9 +275,11 @@ DEF_FUNC_LOCAL marshal_stream_fill, MSF_FRAME
     call marshal_fail
     jmp .msf_fail
 .msf_exc:
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .msf_fail
-    mov qword [gs:ThreadState.marshal_error], MARSHAL_ERR_EXC
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_EXC
 .msf_fail:
     xor eax, eax
     pop rbx
@@ -284,17 +293,23 @@ END_FUNC marshal_stream_fill
 ;; ============================================================================
 MR_TMP equ 8
 DEF_FUNC marshal_read_byte, 16
-    mov rax, [gs:ThreadState.marshal_readinto]
-    or rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    or rax, [r11 + MarshalState.marshal_read]
     jnz .mrb_stream
 
-    mov rax, [gs:ThreadState.marshal_pos]
-    cmp rax, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rax, [r11 + MarshalState.marshal_len]
     jge mread_byte_eof
 
-    mov rcx, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_buf]
     movzx eax, byte [rcx + rax]
-    inc qword [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    inc qword [r11 + MarshalState.marshal_pos]
 
     leave
     ret
@@ -326,18 +341,24 @@ mread_byte_eof:
 ;; Read 4 bytes little-endian from buffer.
 ;; ============================================================================
 DEF_FUNC marshal_read_long, 16
-    mov rax, [gs:ThreadState.marshal_readinto]
-    or rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    or rax, [r11 + MarshalState.marshal_read]
     jnz .mrl_stream
 
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     lea rcx, [rax + 4]
-    cmp rcx, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rcx, [r11 + MarshalState.marshal_len]
     jg mread_long_eof
 
-    mov rcx, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_buf]
     mov eax, [rcx + rax]       ; little-endian read (x86 native)
-    add qword [gs:ThreadState.marshal_pos], 4
+    mov r11, [gs:ThreadState.ts_marshal]
+    add qword [r11 + MarshalState.marshal_pos], 4
 
     leave
     ret
@@ -369,18 +390,24 @@ mread_long_eof:
 ;; Read 8 bytes little-endian from buffer.
 ;; ============================================================================
 DEF_FUNC marshal_read_long64, 16
-    mov rax, [gs:ThreadState.marshal_readinto]
-    or rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    or rax, [r11 + MarshalState.marshal_read]
     jnz .mrl64_stream
 
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     lea rcx, [rax + 8]
-    cmp rcx, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rcx, [r11 + MarshalState.marshal_len]
     jg mread_long64_eof
 
-    mov rcx, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_buf]
     mov rax, [rcx + rax]       ; little-endian read (x86 native)
-    add qword [gs:ThreadState.marshal_pos], 8
+    mov r11, [gs:ThreadState.ts_marshal]
+    add qword [r11 + MarshalState.marshal_pos], 8
 
     leave
     ret
@@ -412,19 +439,25 @@ mread_long64_eof:
 ;; Returns pointer to current position in buffer, advances pos by n.
 ;; ============================================================================
 DEF_FUNC marshal_read_bytes, 16
-    mov rax, [gs:ThreadState.marshal_readinto]
-    or rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    or rax, [r11 + MarshalState.marshal_read]
     jnz .mrbs_stream
 
     mov rsi, rdi               ; rsi = n
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     lea rcx, [rax + rsi]
-    cmp rcx, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rcx, [r11 + MarshalState.marshal_len]
     jg mread_bytes_eof
 
-    mov rcx, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_buf]
     lea rax, [rcx + rax]       ; rax = &buf[pos]
-    add [gs:ThreadState.marshal_pos], rsi
+    mov r11, [gs:ThreadState.ts_marshal]
+    add [r11 + MarshalState.marshal_pos], rsi
 
     leave
     ret
@@ -433,23 +466,29 @@ DEF_FUNC marshal_read_bytes, 16
     jz .mrbs_empty
     js mread_bytes_eof
     mov [rbp - MR_TMP], rdi
-    cmp rdi, [gs:ThreadState.marshal_tmpcap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rdi, [r11 + MarshalState.marshal_tmpcap]
     jbe .mrbs_have_buf
     mov rsi, rdi
-    mov rdi, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_tmpbuf]
     call ap_realloc
     test rax, rax
     jz .mrbs_sfail
-    mov [gs:ThreadState.marshal_tmpbuf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpbuf], rax
     mov rcx, [rbp - MR_TMP]
-    mov [gs:ThreadState.marshal_tmpcap], rcx
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpcap], rcx
 .mrbs_have_buf:
-    mov rdi, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_tmpbuf]
     mov rsi, [rbp - MR_TMP]
     call marshal_stream_fill
     test eax, eax
     jz .mrbs_sfail
-    mov rax, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_tmpbuf]
     leave
     ret
 .mrbs_empty:
@@ -466,6 +505,34 @@ section .rodata
 marshal_empty_buf: db 0
 section .text
 
+;; ============================================================================
+;; marshal_alloc_state() -> rax = MarshalState*
+;; Lazily allocates per-thread MarshalState via libc calloc (freed on thread
+;; exit).  Preserves all six argument registers (rdi, rsi, rdx, rcx, r8, r9).
+;; ============================================================================
+global marshal_alloc_state
+DEF_FUNC marshal_alloc_state
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push r8
+    push r9
+    mov edi, 1
+    mov esi, MarshalState_size
+    extern calloc
+    call calloc
+    mov [gs:ThreadState.ts_marshal], rax
+    pop r9
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    leave
+    ret
+END_FUNC marshal_alloc_state
+
 mread_bytes_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
@@ -478,18 +545,23 @@ mread_bytes_eof:
 ;; marshal_init_refs() -> nothing - Initialize the reference list
 ;; ============================================================================
 DEF_FUNC marshal_init_refs
+    ENSURE_MARSHAL
 
-    mov qword [gs:ThreadState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
 
     ; Check if already allocated with sufficient capacity
-    cmp qword [gs:ThreadState.marshal_ref_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_ref_cap], 0
     jne .already_allocated
 
     ; Allocate the initial ref array (one Value per entry)
     mov rdi, MARSHAL_REFS_INIT_CAP * 8
     call ap_malloc
-    mov [gs:ThreadState.marshal_refs], rax
-    mov qword [gs:ThreadState.marshal_ref_cap], MARSHAL_REFS_INIT_CAP
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_cap], MARSHAL_REFS_INIT_CAP
 
 .already_allocated:
     leave
@@ -505,28 +577,37 @@ DEF_FUNC marshal_add_ref, 8
     mov rbx, rdi               ; rbx = Value
 
     ; Check if we need to grow
-    mov rax, [gs:ThreadState.marshal_ref_count]
-    cmp rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rax, [r11 + MarshalState.marshal_ref_cap]
     jl .store
 
     ; Grow: double the capacity
-    mov rdi, [gs:ThreadState.marshal_refs]
-    mov rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_cap]
     shl rax, 1                 ; new_cap = old_cap * 2
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
     mov rsi, rax
     shl rsi, 3                 ; new_cap * 8
     call ap_realloc
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
 
 .store:
     ; The refs array takes ownership — INCREF and store
     INCREF_V rbx, rcx
-    mov rax, [gs:ThreadState.marshal_ref_count]
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], rbx
     inc rax
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
 
     pop rbx
     leave
@@ -541,12 +622,15 @@ DEF_FUNC marshal_cleanup_refs, 8        ; rsp 16-aligned at the call the macros 
     push rbx
     push r12
     push r13
+    ENSURE_MARSHAL
 
-    mov r13, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov r13, [r11 + MarshalState.marshal_ref_count]
     test r13, r13
     jz .cleanup_done
 
-    mov rbx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rbx, [r11 + MarshalState.marshal_refs]
     xor r12d, r12d             ; index
 .cleanup_loop:
     cmp r12, r13
@@ -556,7 +640,8 @@ DEF_FUNC marshal_cleanup_refs, 8        ; rsp 16-aligned at the call the macros 
     inc r12
     jmp .cleanup_loop
 .cleanup_done:
-    mov qword [gs:ThreadState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
     pop r13
     pop r12
     pop rbx
@@ -575,11 +660,15 @@ END_FUNC marshal_cleanup_refs
 ;; part way through left the arm's loop counting down from four billion.
 ;; ============================================================================
 DEF_FUNC_LOCAL marshal_count_ok
-    mov rax, [gs:ThreadState.marshal_readinto]
-    or rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    or rax, [r11 + MarshalState.marshal_read]
     jnz .mco_stream
-    mov rax, [gs:ThreadState.marshal_len]
-    sub rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    sub rax, [r11 + MarshalState.marshal_pos]
     cmp rdi, rax
     ja .mco_short
     mov rax, rdi
@@ -616,22 +705,26 @@ DEF_FUNC marshal_read_object
     ; A failure already recorded: unwind without reading anything more.  The
     ; handlers below go on calling this for their children, and they have to
     ; get an answer rather than a second refusal.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne mdo_soft_fail
 
     ; And the machine stack, which nesting is what spends.  The floor is set
     ; by whichever entry point is reading; zero, meaning nobody set one, is
     ; below every real rsp and so never fires.
-    cmp rsp, [gs:ThreadState.marshal_rsp_floor]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rsp, [r11 + MarshalState.marshal_rsp_floor]
     jb mdo_too_deep
 
     ; Read type byte.  Nothing was recorded before this read -- the guard
     ; above saw to that -- so if something is now, this read is what stopped,
     ; and CPython words that one case differently.
     call marshal_read_byte
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_EOF
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_EOF
     je mdo_eof_at_object
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne mdo_soft_fail
     movzx eax, al
     mov ebx, eax               ; ebx = full type byte
@@ -724,7 +817,8 @@ mdo_soft_fail:
     ret
 
 mdo_eof_at_object:
-    mov qword [gs:ThreadState.marshal_error], MARSHAL_ERR_OBJ
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_OBJ
     jmp mdo_soft_fail
 
 mdo_too_deep:
@@ -871,7 +965,8 @@ mdo_long:
     shl eax, 8
     or rax, [rsp + 16]
     mov r8d, eax               ; r8d = 16-bit digit value
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .long_small_abort
     test r8d, 0x8000
     jnz .long_small_bad
@@ -952,7 +1047,8 @@ mdo_long:
     shl eax, 8
     or rax, [rsp + 16]
     mov r8d, eax               ; r8d = 16-bit digit
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .long_gmp_abort
     test r8d, 0x8000
     jnz .long_gmp_bad
@@ -1101,7 +1197,7 @@ mdo_short_ascii:
     call str_intern_bytes
     jmp .msa_done
 .msa_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .msa_done:
 
     pop r13
@@ -1136,7 +1232,7 @@ mdo_ascii:
     call str_intern_bytes
     jmp .mas_done
 .mas_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .mas_done:
 
     pop r13
@@ -1169,7 +1265,7 @@ mdo_unicode:
     call str_intern_bytes
     jmp .mun_done
 .mun_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .mun_done:
 
     pop r13
@@ -1216,7 +1312,8 @@ mdo_small_tuple:
     jz .stuple_no_reserve
     xor edi, edi               ; NULL placeholder
     call marshal_add_ref
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax         ; save ref index for fixup
 .stuple_no_reserve:
@@ -1237,7 +1334,8 @@ mdo_small_tuple:
 .stuple_loop:
     ; A refusal already recorded means every read below returns nothing and
     ; consumes nothing, so this loop would never reach its end.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .stuple_done
     cmp r15, r13
     jge .stuple_done
@@ -1254,7 +1352,8 @@ mdo_small_tuple:
     test eax, eax
     jz .stuple_no_fixup
     mov rax, [rsp + 8]        ; ref index
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r14     ; a pointer is its own Value
     mov rdi, r14
     call obj_incref            ; refs array takes ownership of real object
@@ -1284,7 +1383,8 @@ mdo_tuple:
     jz .tuple_no_reserve
     xor edi, edi               ; NULL placeholder
     call marshal_add_ref
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax         ; save ref index for fixup
 .tuple_no_reserve:
@@ -1305,7 +1405,8 @@ mdo_tuple:
 .tuple_loop:
     ; A refusal already recorded means every read below returns nothing and
     ; consumes nothing, so this loop would never reach its end.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .tuple_done
     cmp r15, r13
     jge .tuple_done
@@ -1322,7 +1423,8 @@ mdo_tuple:
     test eax, eax
     jz .tuple_no_fixup
     mov rax, [rsp + 8]        ; ref index
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r14     ; a pointer is its own Value
     mov rdi, r14
     call obj_incref            ; refs array takes ownership of real object
@@ -1343,9 +1445,11 @@ mdo_ref:
     call marshal_read_long     ; eax = index
     mov edi, eax               ; zero-extend to rdi (index is unsigned)
     ; Bounds check
-    cmp rdi, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rdi, [r11 + MarshalState.marshal_ref_count]
     jge mdo_ref_oob
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov rax, [rcx + rdi*8]
     INCREF_V rax, rdx
 .ref_done:
@@ -1425,7 +1529,8 @@ mdo_code:
     jz .code_no_placeholder
     xor edi, edi               ; NULL placeholder
     call marshal_add_ref
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 104], rax       ; save ref index
 .code_no_placeholder:
@@ -1711,7 +1816,8 @@ mdo_code:
     test r12d, r12d
     jz .code_no_fixup
     mov rax, [rsp + 104]       ; ref index
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r13     ; a pointer is its own Value
     mov rdi, r13
     call obj_incref            ; refs array takes ownership of real object
@@ -1845,7 +1951,8 @@ mdo_list:
     jz .mlist_no_reserve
     xor edi, edi
     call marshal_add_ref
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax
 .mlist_no_reserve:
@@ -1872,7 +1979,8 @@ mdo_list:
     test r14, r14
     jz .mlist_no_publish
     mov rax, [rsp + 8]
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r14
     mov rdi, r14
     call obj_incref
@@ -1882,7 +1990,8 @@ mdo_list:
 .mlist_loop:
     ; A refusal already recorded means every read below returns nothing and
     ; consumes nothing, so this loop would never reach its end.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .mlist_done
     cmp r15, r13
     jge .mlist_done
@@ -1923,7 +2032,8 @@ mdo_dict:
     jz .mdict_no_reserve
     xor edi, edi
     call marshal_add_ref
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax
 .mdict_no_reserve:
@@ -1944,7 +2054,8 @@ mdo_dict:
     test r14, r14
     jz .mdict_no_publish
     mov rax, [rsp + 8]
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r14
     mov rdi, r14
     call obj_incref
@@ -1953,7 +2064,8 @@ mdo_dict:
 .mdict_loop:
     ; A refusal already recorded means every read below returns nothing and
     ; consumes nothing, so this loop would never reach its end.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .mdict_done
     ; A NULL type byte ends the dict; marshal_read_object returns 0 for it
     ; (and on any EOF/error), which works for both buffer and stream readers.
@@ -2016,7 +2128,8 @@ mdo_set_common:
     sub rsp, 8                 ; align rsp (push 0/1 left arm frame 8 mod 16)
     call marshal_add_ref
     add rsp, 8
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax         ; save ref index for fixup
 .fset_no_reserve:
@@ -2038,7 +2151,8 @@ mdo_set_common:
 .fset_loop:
     ; A refusal already recorded means every read below returns nothing and
     ; consumes nothing, so this loop would never reach its end.
-    cmp qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     jne .fset_done
     cmp r15, r13
     jge .fset_done
@@ -2064,7 +2178,8 @@ mdo_set_common:
     test eax, eax
     jz .fset_no_fixup
     mov rax, [rsp + 8]        ; ref index
-    mov rcx, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.marshal_refs]
     mov [rcx + rax*8], r14     ; a pointer is its own Value
     mov rdi, r14
     call obj_incref            ; refs array takes ownership of real object
@@ -2110,13 +2225,11 @@ marshal_err_deep:    db "marshal: nesting too deep", 0
 
 section .text
 
+
 extern sys_open
 extern sys_close
 extern sys_fstat
 extern sys_read
-extern ap_malloc
-extern ap_free
-extern fatal_error
 ; Global marshal state (defined in marshal.asm)
 ; struct stat offsets (x86-64 Linux)
 STAT_SIZE       equ 144         ; sizeof(struct stat)
@@ -2131,6 +2244,7 @@ O_RDONLY        equ 0
 ;; and returns the code object via marshal_read_object.
 ;; ============================================================================
 DEF_FUNC pyc_read_file
+    ENSURE_MARSHAL
     push rbx
     push r12
     push r13
@@ -2189,9 +2303,12 @@ DEF_FUNC pyc_read_file
     jne pyc_bad_magic
 
     ; Set up marshal read state
-    mov [gs:ThreadState.marshal_buf], rbx
-    mov qword [gs:ThreadState.marshal_pos], PYC_HEADER_SIZE  ; skip 16-byte header
-    mov [gs:ThreadState.marshal_len], r13
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rbx
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_pos], PYC_HEADER_SIZE  ; skip 16-byte header
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], r13
 
     ; Initialize marshal reference list
     call marshal_init_refs
@@ -2261,6 +2378,7 @@ pyc_err_magic: db "pyc: invalid magic number (expected Python 3.12)", 0
 
 section .text
 
+
 ;; ============================================================================
 ;; The `marshal` module: loads() over the reader above.
 ;;
@@ -2280,13 +2398,9 @@ extern set_exception
 extern exc_ValueError_type
 extern exc_EOFError_type
 extern exc_TypeError_type
-extern bytes_like_ptr_len
 extern module_new
-extern dict_set
 extern str_from_cstr_heap
-extern obj_decref
 extern builtin_func_new
-extern str_type
 
 ;; ============================================================================
 ;; marshal_loads_fn(rdi = args, rsi = nargs) -> rax = the object the stream
@@ -2327,6 +2441,7 @@ END_FUNC marshal_loads_fn
 global marshal_loads_noaudit
 DEF_FUNC marshal_loads_noaudit, ML_FRAME
     push rbx
+    ENSURE_MARSHAL
     cmp rsi, 1
     jne .mlf_arity
     mov rdi, [rdi]
@@ -2338,54 +2453,80 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
 
     ; Park the reader's state: a nested marshal is possible, and an import
     ; may already be using it.
-    mov rax, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_buf]
     mov [rbp - ML_SAVE], rax
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     mov [rbp - ML_SAVE + 8], rax
-    mov rax, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_len]
     mov [rbp - ML_SAVE + 16], rax
-    mov rax, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_refs]
     mov [rbp - ML_SAVE + 24], rax
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     mov [rbp - ML_SAVE + 32], rax
-    mov rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_cap]
     mov [rbp - ML_SAVE + 40], rax
-    mov rax, [gs:ThreadState.marshal_soft]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_soft]
     mov [rbp - ML_SAVE + 48], rax
-    mov rax, [gs:ThreadState.marshal_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_error]
     mov [rbp - ML_SAVE + 56], rax
-    mov rax, [gs:ThreadState.marshal_rsp_floor]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_rsp_floor]
     mov [rbp - ML_SAVE + 64], rax
-    mov rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_read]
     mov [rbp - ML_SAVE + 72], rax
-    mov rax, [gs:ThreadState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
     mov [rbp - ML_SAVE + 80], rax
-    mov rax, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_tmpbuf]
     mov [rbp - ML_SAVE + 88], rax
-    mov rax, [gs:ThreadState.marshal_tmpcap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_tmpcap]
     mov [rbp - ML_SAVE + 96], rax
 
     mov rax, [rbp - ML_DATA]
-    mov [gs:ThreadState.marshal_buf], rax
-    mov qword [gs:ThreadState.marshal_pos], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_pos], 0
     mov rax, [rbp - ML_LEN]
-    mov [gs:ThreadState.marshal_len], rax
-    mov qword [gs:ThreadState.marshal_refs], 0
-    mov qword [gs:ThreadState.marshal_ref_count], 0
-    mov qword [gs:ThreadState.marshal_ref_cap], 0
-    mov qword [gs:ThreadState.marshal_read], 0
-    mov qword [gs:ThreadState.marshal_readinto], 0
-    mov qword [gs:ThreadState.marshal_tmpbuf], 0
-    mov qword [gs:ThreadState.marshal_tmpcap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_refs], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_read], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_readinto], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_tmpbuf], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_tmpcap], 0
 
     ; Refuse softly from here: there is a frame to raise into, and the bytes
     ; came from the program rather than from a file the interpreter opened
     ; before it had one.
-    mov qword [gs:ThreadState.marshal_soft], 1
-    mov qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_soft], 1
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     mov rax, rsp
     sub rax, MARSHAL_STACK_ROOM
-    mov [gs:ThreadState.marshal_rsp_floor], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_rsp_floor], rax
     call marshal_init_refs
 
     call marshal_read_object
@@ -2393,41 +2534,55 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
 
     ; The refs array owns a reference to everything the stream named; give
     ; them back, then free the array, exactly as pyc_read_file does.
-    extern marshal_cleanup_refs
     call marshal_cleanup_refs
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .mlf_no_refs
     call ap_free
 .mlf_no_refs:
     mov rax, [rbp - ML_SAVE]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - ML_SAVE + 8]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - ML_SAVE + 16]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - ML_SAVE + 24]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - ML_SAVE + 32]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - ML_SAVE + 40]
-    mov [gs:ThreadState.marshal_ref_cap], rax
-    mov rax, [gs:ThreadState.marshal_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_error]
     mov [rbp - ML_DATA], rax    ; which refusal, before the caller's is back
     mov rax, [rbp - ML_SAVE + 48]
-    mov [gs:ThreadState.marshal_soft], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_soft], rax
     mov rax, [rbp - ML_SAVE + 56]
-    mov [gs:ThreadState.marshal_error], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_error], rax
     mov rax, [rbp - ML_SAVE + 64]
-    mov [gs:ThreadState.marshal_rsp_floor], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_rsp_floor], rax
     mov rax, [rbp - ML_SAVE + 72]
-    mov [gs:ThreadState.marshal_read], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_read], rax
     mov rax, [rbp - ML_SAVE + 80]
-    mov [gs:ThreadState.marshal_readinto], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_readinto], rax
     mov rax, [rbp - ML_SAVE + 88]
-    mov [gs:ThreadState.marshal_tmpbuf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpbuf], rax
     mov rax, [rbp - ML_SAVE + 96]
-    mov [gs:ThreadState.marshal_tmpcap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpcap], rax
 
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_NONE
     jne .mlf_refused
@@ -2478,98 +2633,141 @@ END_FUNC marshal_loads_noaudit
 global marshal_load_stream
 DEF_FUNC marshal_load_stream, ML_FRAME
     push rbx
+    ENSURE_MARSHAL
     mov [rbp - ML_DATA], rdi    ; read_fn
     mov [rbp - ML_LEN], rsi     ; readinto_fn
 
-    mov rax, [gs:ThreadState.marshal_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_buf]
     mov [rbp - ML_SAVE], rax
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     mov [rbp - ML_SAVE + 8], rax
-    mov rax, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_len]
     mov [rbp - ML_SAVE + 16], rax
-    mov rax, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_refs]
     mov [rbp - ML_SAVE + 24], rax
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     mov [rbp - ML_SAVE + 32], rax
-    mov rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_cap]
     mov [rbp - ML_SAVE + 40], rax
-    mov rax, [gs:ThreadState.marshal_soft]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_soft]
     mov [rbp - ML_SAVE + 48], rax
-    mov rax, [gs:ThreadState.marshal_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_error]
     mov [rbp - ML_SAVE + 56], rax
-    mov rax, [gs:ThreadState.marshal_rsp_floor]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_rsp_floor]
     mov [rbp - ML_SAVE + 64], rax
-    mov rax, [gs:ThreadState.marshal_read]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_read]
     mov [rbp - ML_SAVE + 72], rax
-    mov rax, [gs:ThreadState.marshal_readinto]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_readinto]
     mov [rbp - ML_SAVE + 80], rax
-    mov rax, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_tmpbuf]
     mov [rbp - ML_SAVE + 88], rax
-    mov rax, [gs:ThreadState.marshal_tmpcap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_tmpcap]
     mov [rbp - ML_SAVE + 96], rax
 
-    mov qword [gs:ThreadState.marshal_buf], 0
-    mov qword [gs:ThreadState.marshal_pos], 0
-    mov qword [gs:ThreadState.marshal_len], 0
-    mov qword [gs:ThreadState.marshal_refs], 0
-    mov qword [gs:ThreadState.marshal_ref_count], 0
-    mov qword [gs:ThreadState.marshal_ref_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_buf], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_pos], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_len], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_refs], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_cap], 0
     mov rax, [rbp - ML_DATA]
-    mov [gs:ThreadState.marshal_read], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_read], rax
     mov rax, [rbp - ML_LEN]
-    mov [gs:ThreadState.marshal_readinto], rax
-    mov qword [gs:ThreadState.marshal_tmpbuf], 0
-    mov qword [gs:ThreadState.marshal_tmpcap], 0
-    mov qword [gs:ThreadState.marshal_soft], 1
-    mov qword [gs:ThreadState.marshal_error], MARSHAL_ERR_NONE
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_readinto], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_tmpbuf], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_tmpcap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_soft], 1
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
     mov rax, rsp
     sub rax, MARSHAL_STACK_ROOM
-    mov [gs:ThreadState.marshal_rsp_floor], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_rsp_floor], rax
     call marshal_init_refs
 
     call marshal_read_object
     mov rbx, rax
 
     call marshal_cleanup_refs
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .mls_no_refs
     call ap_free
 .mls_no_refs:
-    mov rdi, [gs:ThreadState.marshal_tmpbuf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_tmpbuf]
     test rdi, rdi
     jz .mls_no_tmp
     call ap_free
 .mls_no_tmp:
-    mov rax, [gs:ThreadState.marshal_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_error]
     mov [rbp - ML_DATA], rax
 
     mov rax, [rbp - ML_SAVE]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - ML_SAVE + 8]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - ML_SAVE + 16]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - ML_SAVE + 24]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - ML_SAVE + 32]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - ML_SAVE + 40]
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
     mov rax, [rbp - ML_SAVE + 48]
-    mov [gs:ThreadState.marshal_soft], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_soft], rax
     mov rax, [rbp - ML_SAVE + 56]
-    mov [gs:ThreadState.marshal_error], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_error], rax
     mov rax, [rbp - ML_SAVE + 64]
-    mov [gs:ThreadState.marshal_rsp_floor], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_rsp_floor], rax
     mov rax, [rbp - ML_SAVE + 72]
-    mov [gs:ThreadState.marshal_read], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_read], rax
     mov rax, [rbp - ML_SAVE + 80]
-    mov [gs:ThreadState.marshal_readinto], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_readinto], rax
     mov rax, [rbp - ML_SAVE + 88]
-    mov [gs:ThreadState.marshal_tmpbuf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpbuf], rax
     mov rax, [rbp - ML_SAVE + 96]
-    mov [gs:ThreadState.marshal_tmpcap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_tmpcap], rax
 
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_NONE
     jne .mls_refused

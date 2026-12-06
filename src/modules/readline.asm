@@ -23,8 +23,8 @@ extern exc_ValueError_type
 extern fileobj_fd_isatty
 extern fileobj_flush_std
 extern free
-extern gil_acquire
-extern gil_release
+extern rt_attach_if_threaded
+extern rt_detach_if_threaded
 extern list_append
 extern list_new
 extern module_new
@@ -415,7 +415,7 @@ RIPH_FRAME equ 8                ; + 1 push = 16, 16-aligned
 DEF_FUNC_LOCAL rl_invoke_py_hook, RIPH_FRAME
     push rbx
     mov rbx, rdi
-    call gil_acquire
+    call rt_attach_if_threaded
     mov rdi, rbx
     call rl_get_hook_ref
     mov rbx, rax
@@ -436,7 +436,7 @@ DEF_FUNC_LOCAL rl_invoke_py_hook, RIPH_FRAME
     mov rdi, rbx
     call obj_decref
 .riph_rel:
-    call gil_release
+    call rt_detach_if_threaded
     xor eax, eax
     pop rbx
     leave
@@ -550,7 +550,7 @@ DEF_FUNC_LOCAL rl_cb_flex_complete, RFC_FRAME
     movsxd rax, edx
     mov [rbp - RFC_END], rax
 
-    call gil_acquire
+    call rt_attach_if_threaded
     mov rax, [rel rl_syms + RLS_APPEND_CHAR*8]
     mov dword [rax], 0
     mov rax, [rel rl_syms + RLS_SUPPRESS_APPEND*8]
@@ -604,7 +604,7 @@ DEF_FUNC_LOCAL rl_cb_flex_complete, RFC_FRAME
     call rax
     push rax
     sub rsp, 8
-    call gil_release
+    call rt_detach_if_threaded
     add rsp, 8
     pop rax
     leave
@@ -627,7 +627,7 @@ DEF_FUNC_LOCAL rl_cb_display_matches, RDM_FRAME
     mov [rbp - RDM_NUM], rax
     movsxd rax, edx
     mov [rbp - RDM_MAX], rax
-    call gil_acquire
+    call rt_attach_if_threaded
     lea rdi, [rel rl_py_display]
     call rl_get_hook_ref
     mov rbx, rax
@@ -681,7 +681,7 @@ DEF_FUNC_LOCAL rl_cb_display_matches, RDM_FRAME
     mov rdi, rbx
     call obj_decref
 .rdm_rel:
-    call gil_release
+    call rt_detach_if_threaded
     pop r12
     pop rbx
     leave
@@ -809,7 +809,7 @@ DEF_FUNC_LOCAL rl_try_input, RTI_FRAME
     lea r12, [rax + PyStrObject.data]
 .rti_have_prompt:
     ; Release GIL and serialize GNU readline calls across threads
-    call gil_release
+    call rt_detach_if_threaded
     lea rdi, [rel rl_mutex]
     call pthread_mutex_lock wrt ..plt
 
@@ -858,7 +858,7 @@ DEF_FUNC_LOCAL rl_try_input, RTI_FRAME
 .rti_unlock:
     lea rdi, [rel rl_mutex]
     call pthread_mutex_unlock wrt ..plt
-    call gil_acquire
+    call rt_attach_if_threaded
 
     test rbx, rbx
     jz .rti_eof
@@ -1521,7 +1521,7 @@ DEF_FUNC_LOCAL rl_set_completer_delims_fn, 8    ; + 1 push (rbx) = 16, 16-aligne
     test rax, rax
     jz .rscd_done
     mov rbx, rax
-    call gil_release
+    call rt_detach_if_threaded
     lea rdi, [rel rl_mutex]
     call pthread_mutex_lock wrt ..plt
     mov rdi, [rel rl_delim_buf]
@@ -1534,7 +1534,7 @@ DEF_FUNC_LOCAL rl_set_completer_delims_fn, 8    ; + 1 push (rbx) = 16, 16-aligne
 .rscd_no_old:
     lea rdi, [rel rl_mutex]
     call pthread_mutex_unlock wrt ..plt
-    call gil_acquire
+    call rt_attach_if_threaded
 .rscd_done:
     RET_NONE
     pop rbx

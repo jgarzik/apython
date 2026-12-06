@@ -1018,8 +1018,6 @@ extern rbt_append_cstr
 extern str_from_cstr
 extern builtin_func_getattr
 extern builtin_func_call
-extern type_is_subtype
-extern value_type
 extern classmethod_bind
 extern classmethod_descriptor_type
 extern ap_strcmp
@@ -1359,6 +1357,70 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     leave
     ret
 END_FUNC classmethod_descr_dunder_get
+
+;; ============================================================================
+;; classmethod_descr_tp_descr_get(rdi = cmd, rsi = obj_or_0, rdx = owner)
+;;   -> rax = owned Value, or 0 on error
+;; Fails: 0
+;; ============================================================================
+CMDDG_FRAME equ 8               ; + 1 push = 16, 16-aligned
+global classmethod_descr_tp_descr_get
+DEF_FUNC classmethod_descr_tp_descr_get, CMDDG_FRAME
+    push rbx
+    mov rbx, [rdi + PyClassMethodObject.cm_callable]
+    test rbx, rbx
+    jz .cmddg_fail
+    test rdx, rdx
+    jnz .cmddg_check_type
+    test rsi, rsi
+    jz .cmddg_none_none
+    mov rdi, rsi
+    call value_type
+    mov rdx, rax
+    test rdx, rdx
+    jz .cmddg_bad_type
+.cmddg_check_type:
+    V_TEST_PTR rdx, rax
+    ja .cmddg_bad_type
+    mov rax, [rdx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .cmddg_bad_type
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .cmddg_bind
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    call type_is_subtype
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .cmddg_bad_subtype
+.cmddg_bind:
+    mov rdi, rbx
+    mov rsi, rdx
+    call classmethod_bind       ; err: 0 returned directly to caller
+    pop rbx
+    leave
+    ret
+.cmddg_none_none:
+    SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
+    jmp .cmddg_fail
+.cmddg_bad_type:
+    mov rdi, rbx
+    mov esi, 1
+    call cmd_set_type_error
+    jmp .cmddg_fail
+.cmddg_bad_subtype:
+    mov rdi, rbx
+    mov esi, 2
+    call cmd_set_type_error
+.cmddg_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC classmethod_descr_tp_descr_get
 
 %macro CMDE_OWNER_CSTR 0
     mov rcx, [rbp - CMDE_BF]

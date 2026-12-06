@@ -96,6 +96,8 @@ DEF_FUNC gen_new
     ; owned pointer the moment they started consulting the field.
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -150,6 +152,8 @@ DEF_FUNC coro_new
     mov qword [r12 + PyGenObject.gi_return_value], 0
     mov qword [r12 + PyGenObject.ag_hooks_done], 0   ; see gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -202,6 +206,8 @@ DEF_FUNC async_gen_new
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_started], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -525,7 +531,7 @@ END_FUNC async_gen_init_hooks
 ;; Called by GET_ANEXT. Creates an AsyncGenASend wrapper that, when iterated
 ;; by SEND, actually resumes the async generator.
 ;; rdi = async generator
-;; Returns: (rax=AsyncGenASend*, edx=TAG_PTR)
+;; Returns: owned (AsyncGenASend* in rax)
 ;; ============================================================================
 
 
@@ -840,7 +846,6 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; Print the full unraisable report (generator repr and traceback), matching CPython.
     push rdi
     mov rsi, rbx
-    extern traceback_print_unraisable
     call traceback_print_unraisable
     pop rdi
     call obj_decref
@@ -870,6 +875,20 @@ DEF_FUNC gen_dealloc, GD_FRAME
     mov rdi, [rbx + PyGenObject.gi_code]
     call obj_decref
 
+    ; DECREF gi_name and gi_qualname if set
+    mov rdi, [rbx + PyGenObject.gi_name]
+    test rdi, rdi
+    jz .gd_no_name
+    mov qword [rbx + PyGenObject.gi_name], 0
+    call obj_decref
+.gd_no_name:
+    mov rdi, [rbx + PyGenObject.gi_qualname]
+    test rdi, rdi
+    jz .gd_no_qualname
+    mov qword [rbx + PyGenObject.gi_qualname], 0
+    call obj_decref
+.gd_no_qualname:
+
     ; The snapshotted finalizer, if it was never handed over -- a generator
     ; that ran to the end keeps one and is freed without ever consulting it.
     ; Owned since firstiter, and released by nobody until now: five started and
@@ -896,7 +915,6 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; collector's lists, because obj_dealloc untracked it on the way in and a
     ; cycle through a live object the collector cannot see is a leak.
     mov rdi, rbx
-    extern gc_track
     call gc_track
     pop r12
     pop rbx
@@ -918,7 +936,6 @@ DEF_FUNC async_gen_call_finalizer, AGF_FRAME
     mov rdi, rax
     lea rsi, [rbp - AGF_GEN]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n
     ERR_NULL .release
     DECREF_V rax, rcx
@@ -1412,7 +1429,6 @@ DEF_FUNC gen_throw, GT_FRAME
     lea rcx, [rel user_type_metatype]
     cmp rax, rcx
     je .gt_from_class
-    extern type_type
     lea rcx, [rel type_type]
     cmp rax, rcx
     je .gt_from_class
@@ -1426,7 +1442,7 @@ DEF_FUNC gen_throw, GT_FRAME
 .gt_from_class:
     mov rdi, r12               ; exc_type
     xor esi, esi               ; no message
-    xor edx, edx               ; TAG_NULL
+    xor edx, edx               ; NULL Value
     call exc_new
 
 .gt_have_exc:
@@ -1536,6 +1552,20 @@ DEF_FUNC gen_throw, GT_FRAME
     ret
 
 .gt_exhausted:
+    ; An already-exhausted coroutine rejects throw() with RuntimeError just
+    ; like send(), rather than re-raising the thrown exception.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    jne .gt_exh_not_coro
+    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.gt_exh_not_coro:
     ; Generator is exhausted -- re-raise the exception.
     ;
     ; throw() takes a class OR an already-built instance, and this arm used
@@ -1697,7 +1727,6 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern obj_call_n
     call obj_call_n             ; err: .gci_raised, after the release
     mov [rbp - GCI_NAME], rax   ; whatever it answered, or 0 with a raise
     mov rdi, [rbp - GCI_IT]
@@ -1782,7 +1811,6 @@ DEF_FUNC gen_close_impl, GC_FRAME
     ; gen_throw handles `yield from` delegation by closing any active
     ; sub-iterator explicitly (even if held by another reference) before
     ; raising GeneratorExit in the outer generator.
-    extern exc_GeneratorExit_type
     mov rdi, rbx
     lea rsi, [rel exc_GeneratorExit_type]
     call gen_throw
@@ -1799,7 +1827,6 @@ DEF_FUNC gen_close_impl, GC_FRAME
     lea rdx, [rel exc_GeneratorExit_type]
     cmp rcx, rdx
     je .gc_swallow
-    extern exc_StopIteration_type
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .gc_propagate
@@ -1887,7 +1914,6 @@ DEF_FUNC gen_getattr
     call _get_gen_send_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -1901,7 +1927,6 @@ DEF_FUNC gen_getattr
     call _get_gen_close_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -1915,7 +1940,6 @@ DEF_FUNC gen_getattr
     call _get_gen_throw_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2170,7 +2194,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_send_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2184,7 +2207,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_close_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2198,7 +2220,6 @@ DEF_FUNC async_gen_getattr
     call _get_gen_throw_builtin
     mov rdi, rax
     mov rsi, rbx
-    extern method_new
     call method_new
     pop r12
     pop rbx
@@ -2441,8 +2462,9 @@ gen_type:
     dq gen_repr                 ; tp_str
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
+    extern gen_setattr
     dq gen_getattr              ; tp_getattr (.send, .close, .throw)
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq gen_iter_self            ; tp_iter (return self)
     dq gen_iternext             ; tp_iternext
@@ -2461,6 +2483,9 @@ gen_type:
     dq 0      ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global coro_type
@@ -2476,10 +2501,10 @@ coro_type:
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
     dq coro_getattr             ; tp_getattr
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
-    dq gen_iter_self            ; tp_iter (return self)
-    dq gen_iternext             ; tp_iternext
+    dq 0                        ; tp_iter (coroutines are awaitable, not iterable)
+    dq 0                        ; tp_iternext
     dq 0                        ; tp_init
     dq 0                        ; tp_new
     dq 0                        ; tp_as_number
@@ -2495,6 +2520,9 @@ coro_type:
     dq 0      ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global async_gen_type
@@ -2510,7 +2538,7 @@ async_gen_type:
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
     dq async_gen_getattr        ; tp_getattr
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq gen_iter_self            ; tp_iter (return self)
     dq async_gen_iternext       ; tp_iternext
@@ -2529,6 +2557,9 @@ async_gen_type:
     dq 0      ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ags_name_str: db "async_generator_asend", 0
 
@@ -2544,6 +2575,9 @@ async_gen_wrapped_type:
     dq AsyncGenWrapped_size     ; tp_basicsize
     dq agw_dealloc              ; tp_dealloc
     times 24 dq 0               ; the rest: this box is never used as a value
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global async_gen_asend_type
@@ -2578,6 +2612,9 @@ async_gen_asend_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 agt_name_str: db "async_generator_athrow", 0
 align 8
@@ -2613,6 +2650,9 @@ async_gen_athrow_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 
@@ -2758,7 +2798,7 @@ section .text
 
 ;; ============================================================================
 ;; async_gen_dunder_aiter(rdi = args Value[], rsi = nargs)
-;;   -> (rax = args[0], rdx = TAG_PTR) -- an async generator is its own
+;;   -> (rax = args[0], rdx = heap ptr) -- an async generator is its own
 ;;      async iterator
 ;;
 ;; CPython's async_generator carries __aiter__ and __anext__ by name, and
@@ -2865,6 +2905,13 @@ END_FUNC gen_get_suspended
 ;; one too.
 ;; ============================================================================
 DEF_FUNC gen_get_qualname, 16       ; + 0 pushes = 16, 16-aligned
+    mov rax, [rdi + PyGenObject.gi_qualname]
+    test rax, rax
+    jz .ggq_from_code
+    INCREF rax
+    leave
+    ret
+.ggq_from_code:
     mov rax, [rdi + PyGenObject.gi_code]
     test rax, rax
     jz .ggq_fallback
@@ -2896,7 +2943,6 @@ DEF_FUNC coro_wrapper_new, 8
     mov rbx, rdi
     mov edi, PyCoroWrapperObject_size
     lea rsi, [rel coro_wrapper_type]
-    extern gc_alloc
     call gc_alloc
     INCREF rbx
     mov [rax + PyCoroWrapperObject.cw_coro], rbx
@@ -2907,7 +2953,6 @@ DEF_FUNC coro_wrapper_new, 8
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern gc_track
     call gc_track
     add rsp, 8
     pop rax
@@ -2978,7 +3023,6 @@ DEF_FUNC_LOCAL coro_wrapper_dealloc, 8
     mov rbx, rdi
     call coro_wrapper_clear
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
     pop rbx
     leave
@@ -3148,3 +3192,6 @@ coro_wrapper_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

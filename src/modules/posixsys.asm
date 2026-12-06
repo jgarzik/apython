@@ -5,9 +5,10 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
+%include "posixpath.inc"
 
 extern dict_set_str
 extern dict_new
@@ -17,6 +18,7 @@ extern bytes_new
 extern builtin_func_new
 extern obj_decref
 extern obj_as_index
+extern int_from_sm2
 extern none_singleton
 extern set_oserror
 extern set_exception
@@ -63,6 +65,7 @@ extern lchown
 extern chroot
 extern confstr
 extern fpathconf
+extern pathconf
 
 PS_F_SETFD         equ 2
 PS_FD_CLOEXEC      equ 1
@@ -216,7 +219,7 @@ DEF_FUNC_LOCAL psys_openpty, OPT_FRAME
 END_FUNC psys_openpty
 
 ;; psys_forkpty() -> (pid, master_fd)
-;; Uses openpty + gil_fork + login_tty so STW, allocator/runtime locks, and
+;; Uses openpty + rt_fork + login_tty so STW, allocator/runtime locks, and
 ;; os.register_at_fork hooks stay consistent across threaded forkpty().
 ;; Fails: 0
 FPT_M     equ 4
@@ -243,8 +246,8 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
     call posix_run_fork_hooks
-    extern gil_fork
-    call gil_fork
+    extern rt_fork
+    call rt_fork
     test rax, rax
     jl .fpt_fork_err
     mov [rbp - FPT_PID], eax
@@ -304,7 +307,6 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call close
     mov edi, [rbp - FPT_ERR]
     xor esi, esi
-    extern set_oserror
     call set_oserror
     jmp .fpt_fail
 .fpt_err:
@@ -586,20 +588,41 @@ END_FUNC psys_getrandom
 ;; ============================================================================
 EFD_INIT  equ 8
 EFD_FLAGS equ 16
-EFD_FRAME equ 16            ; + 2 pushes = 32
+EFD_KW1   equ 24                ; out[1] = flags
+EFD_KW0   equ 32                ; out[0] = initval (base for math_bind_kw_named)
+EFD_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     push rbx
     push r12
     mov qword [rbp - EFD_FLAGS], PS_EFD_CLOEXEC
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp rsi, 1
-    jl .efd_argerr
-    cmp rsi, 2
-    jg .efd_argerr
+    mov qword [rbp - EFD_KW0], 0
+    mov qword [rbp - EFD_KW1], 0
     mov rbx, rdi
-    mov r12, rsi
-    mov rdi, [rbx]
+    lea rdx, [rel efd_kwnames]
+    lea rcx, [rbp - EFD_KW0]
+    lea r8, [rel psys_n_eventfd]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .efd_fail
+    ; rax = positional count; merge positionals into EFD_KW0 / EFD_KW1
+    cmp rax, 2
+    ja .efd_argerr
+    test rax, rax
+    jz .efd_check_init
+    cmp qword [rbp - EFD_KW0], 0
+    jne .efd_dup_kw
+    mov rcx, [rbx]
+    mov [rbp - EFD_KW0], rcx
+    cmp rax, 2
+    jb .efd_check_init
+    cmp qword [rbp - EFD_KW1], 0
+    jne .efd_dup_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - EFD_KW1], rcx
+.efd_check_init:
+    mov rdi, [rbp - EFD_KW0]
+    test rdi, rdi
+    jz .efd_argerr
     call obj_as_index
     ERR_M1 .efd_fail
     test rax, rax
@@ -608,9 +631,9 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     cmp rax, rcx
     ja .efd_ovf
     mov [rbp - EFD_INIT], rax
-    cmp r12, 2
-    jl .efd_do
-    mov rdi, [rbx + 8]
+    mov rdi, [rbp - EFD_KW1]
+    test rdi, rdi
+    jz .efd_do
     call obj_as_index
     ERR_M1 .efd_fail
     mov [rbp - EFD_FLAGS], rax
@@ -632,6 +655,9 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     pop rbx
     leave
     ret
+.efd_dup_kw:
+    SET_EXC exc_TypeError_type, "eventfd() got multiple values for argument"
+    jmp .efd_fail
 .efd_neg:
     SET_EXC exc_ValueError_type, "eventfd initval must be non-negative"
     jmp .efd_fail
@@ -647,6 +673,13 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     leave
     ret
 END_FUNC psys_eventfd
+
+section .rodata
+efd_kw_initval: db "initval", 0
+efd_kw_flags:   db "flags", 0
+align 8
+efd_kwnames:    dq efd_kw_initval, efd_kw_flags, 0
+section .text
 
 ;; psys_eventfd_read(fd) -> int
 ;; Fails: 0
@@ -682,7 +715,9 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     jmp .efr_fail
 .efr_ok:
     mov rdi, [rbp - EFR_VAL]
-    call val_from_i64
+    xor esi, esi
+    xor edx, edx
+    call int_from_sm2
     pop r12
     pop rbx
     leave
@@ -699,11 +734,12 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     ret
 END_FUNC psys_eventfd_read
 
-;; psys_eventfd_write(fd, val) -> None
+;; psys_eventfd_write(fd, val) -> None (val is unsigned 64-bit integer)
 ;; Fails: 0
 EFW_FD    equ 8
 EFW_VAL   equ 16
-EFW_FRAME equ 16            ; + 2 pushes = 32
+EFW_LIMB  equ 24
+EFW_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     push rbx
     push r12
@@ -715,11 +751,51 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     ERR_M1 .efw_fail
     mov [rbp - EFW_FD], rax
     mov rdi, [rbx + 8]
-    call obj_as_index
-    ERR_M1 .efw_fail
-    test rax, rax
-    jl .efw_neg
+    ; Convert val to uint64 via __index__ + int_view (accepts 0 .. 2**64 - 1).
+    V_IS_INT rdi, rax
+    jae .efw_imm
+    extern obj_as_index_object
+    call obj_as_index_object
+    ERR_NULL .efw_fail
+    mov r12, rax
+    V_IS_INT r12, rax
+    jae .efw_imm_r12
+    mov rdi, r12
+    lea rsi, [rbp - EFW_LIMB]
+    extern int_view
+    call int_view               ; rax = limbs*, rdx = signed count
+    test rdx, rdx
+    jl .efw_neg_decref
+    jz .efw_zero_decref
+    cmp rdx, 1
+    jg .efw_ovf_decref
+    mov rax, [rax]
     mov [rbp - EFW_VAL], rax
+    mov rdi, r12
+    call obj_decref
+    jmp .efw_do_write
+.efw_zero_decref:
+    mov qword [rbp - EFW_VAL], 0
+    mov rdi, r12
+    call obj_decref
+    jmp .efw_do_write
+.efw_neg_decref:
+    mov rdi, r12
+    call obj_decref
+    jmp .efw_neg
+.efw_ovf_decref:
+    mov rdi, r12
+    call obj_decref
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C unsigned long long"
+    jmp .efw_fail
+.efw_imm_r12:
+    mov rdi, r12
+.efw_imm:
+    V_TO_I64 rdi
+    test rdi, rdi
+    jl .efw_neg
+    mov [rbp - EFW_VAL], rdi
+.efw_do_write:
 
     ALLOW_THREADS_BEGIN
     mov edi, [rbp - EFW_FD]
@@ -1340,7 +1416,6 @@ DEF_FUNC_LOCAL psys_makedev, 16
     mov rdi, rcx
     xor esi, esi
     xor edx, edx
-    extern int_from_sm2
     call int_from_sm2
     pop r12
     pop rbx
@@ -1354,7 +1429,6 @@ DEF_FUNC_LOCAL psys_makedev, 16
     leave
     ret
 .md_neg:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
     jmp .md_fail
 .md_ovf:
@@ -2187,6 +2261,108 @@ DEF_FUNC_LOCAL psys_fpathconf, 16
     ret
 END_FUNC psys_fpathconf
 
+;; psys_pathconf(path, name) -> int (accepts path or integer fd)
+;; Fails: 0
+PPC_PATH  equ 8
+PPC_OWN   equ 16
+PPC_ISFD  equ 24
+PPC_ORIG  equ 32
+PPC_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL psys_pathconf, PPC_FRAME
+    push rbx
+    push r12
+    mov qword [rbp - PPC_OWN], 0
+    mov qword [rbp - PPC_ISFD], 0
+    cmp rsi, 2
+    jne .ppc_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    mov [rbp - PPC_ORIG], rdi
+    V_IS_INT rdi, rax
+    jae .ppc_as_fd
+    V_TEST_PTR rdi, rax
+    ja .ppc_as_path
+    mov rax, [rdi + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jz .ppc_as_path
+.ppc_as_fd:
+    call obj_as_index
+    ERR_M1 .ppc_fail
+    mov [rbp - PPC_PATH], rax
+    mov qword [rbp - PPC_ISFD], 1
+    jmp .ppc_lookup
+.ppc_as_path:
+    CSTRING rsi, "pathconf: path"
+    mov edx, POSIX_PATH_KIND_FD
+    call posix_path_arg
+    ERR_NULL .ppc_fail
+    mov [rbp - PPC_PATH], rax
+    mov [rbp - PPC_OWN], rdx
+.ppc_lookup:
+    mov rdi, [rbx + 8]
+    lea rsi, [rel psys_pathconf_table]
+    call psys_lookup_name       ; err: rdx == -1 checked below
+    test rdx, rdx
+    jnz .ppc_fail
+    mov r12d, eax
+    call __errno_location
+    mov dword [rax], 0
+    cmp qword [rbp - PPC_ISFD], 0
+    jne .ppc_call_f
+    mov rdi, [rbp - PPC_PATH]
+    mov esi, r12d
+    call pathconf
+    jmp .ppc_res
+.ppc_call_f:
+    mov edi, [rbp - PPC_PATH]
+    mov esi, r12d
+    call fpathconf
+.ppc_res:
+    mov rbx, rax
+    mov rdi, [rbp - PPC_OWN]
+    test rdi, rdi
+    jz .ppc_chk
+    mov qword [rbp - PPC_OWN], 0
+    call obj_decref
+.ppc_chk:
+    cmp rbx, -1
+    jne .ppc_ok
+    call __errno_location
+    mov edi, [rax]
+    test edi, edi
+    jnz .ppc_oserr
+.ppc_ok:
+    mov rdi, rbx
+    call val_from_i64
+    pop r12
+    pop rbx
+    leave
+    ret
+.ppc_oserr:
+    xor esi, esi
+    cmp qword [rbp - PPC_ISFD], 0
+    jne .ppc_oserr_call
+    mov rsi, [rbp - PPC_ORIG]
+.ppc_oserr_call:
+    call set_oserror
+    jmp .ppc_fail
+.ppc_argerr:
+    CSTRING rdi, "pathconf() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.ppc_fail:
+    mov rdi, [rbp - PPC_OWN]
+    test rdi, rdi
+    jz .ppc_ret0
+    call obj_decref
+.ppc_ret0:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC psys_pathconf
+
 ;; ============================================================================
 ;; psys_add_dict_table(rdi = mod_dict, rsi = dict_attr_name, rdx = table) -> void
 PADT_MOD  equ 8
@@ -2265,11 +2441,11 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     MODULE_ADD_FUNC psys_login_tty,       psys_n_login_tty
     MODULE_ADD_FUNC psys_system,          psys_n_system
     MODULE_ADD_FUNC psys_pipe2,           psys_n_pipe2
-    MODULE_ADD_FUNC psys_getrandom,       psys_n_getrandom
-    MODULE_ADD_FUNC psys_eventfd,         psys_n_eventfd
+    MODULE_ADD_FUNC_KW psys_getrandom,       psys_n_getrandom
+    MODULE_ADD_FUNC_KW psys_eventfd,         psys_n_eventfd
     MODULE_ADD_FUNC psys_eventfd_read,    psys_n_eventfd_read
     MODULE_ADD_FUNC psys_eventfd_write,   psys_n_eventfd_write
-    MODULE_ADD_FUNC psys_memfd_create,    psys_n_memfd_create
+    MODULE_ADD_FUNC_KW psys_memfd_create,    psys_n_memfd_create
     MODULE_ADD_FUNC psys_wait3,           psys_n_wait3
     MODULE_ADD_FUNC psys_wait4,           psys_n_wait4
     MODULE_ADD_FUNC psys_waitid,          psys_n_waitid
@@ -2279,13 +2455,14 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     MODULE_ADD_FUNC psys_makedev,         psys_n_makedev
     MODULE_ADD_FUNC psys_major,           psys_n_major
     MODULE_ADD_FUNC psys_minor,           psys_n_minor
-    MODULE_ADD_FUNC psys_mkfifo,          psys_n_mkfifo
-    MODULE_ADD_FUNC psys_mknod,           psys_n_mknod
+    MODULE_ADD_FUNC_KW psys_mkfifo,          psys_n_mkfifo
+    MODULE_ADD_FUNC_KW psys_mknod,           psys_n_mknod
     MODULE_ADD_FUNC psys_fchown,          psys_n_fchown
     MODULE_ADD_FUNC psys_lchown,          psys_n_lchown
     MODULE_ADD_FUNC psys_chroot,          psys_n_chroot
     MODULE_ADD_FUNC psys_confstr,         psys_n_confstr
     MODULE_ADD_FUNC psys_fpathconf,       psys_n_fpathconf
+    MODULE_ADD_FUNC psys_pathconf,        psys_n_pathconf
 
     ; waitid_result structseq
     lea rdi, [rel waitid_result_type]
@@ -2397,6 +2574,9 @@ waitid_result_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq wr_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata
@@ -2431,6 +2611,7 @@ psys_n_chroot:          db "chroot", 0
 psys_n_confstr:         db "confstr", 0
 psys_n_confstr_names:   db "confstr_names", 0
 psys_n_fpathconf:       db "fpathconf", 0
+psys_n_pathconf:        db "pathconf", 0
 psys_n_pathconf_names:  db "pathconf_names", 0
 
 %macro PSCONST 2

@@ -39,6 +39,7 @@
 %define MACROS_INC
 
 %include "threadstate.inc"
+%include "helgrind.inc"
 %include "sync.inc"
 %include "value.inc"
 
@@ -122,7 +123,7 @@
 ; Biased reference counting (heap pointers only — callers must not pass SmallInts).
 ; INCREF_OBJ reg, scratch: owner-local plain inc, immortal (ob_tid==0) no-op,
 ; remote inline `lock add ob_ref_shared, REF_SHARED_ONE`.
-%macro _INCREF_OBJ 3            ; %1 = PyObject* reg, %2 = scratch, %3 = ts_tid addr
+%macro _INCREF_OBJ 4            ; %1 = PyObject* reg, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
     mov _R32_%+%2, [%1 + PyObject.ob_tid]
     cmp _R32_%+%2, [%3]
     jne %%nonlocal
@@ -131,16 +132,23 @@
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%done
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
+    HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    jmp %%done
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    inc dword [%4 + %2*4]
 %%done:
 %endmacro
 
 %macro INCREF_OBJ 2             ; %1 = PyObject* reg, %2 = scratch 64-bit reg
-    _INCREF_OBJ %1, %2, gs:ThreadState.ts_tid
+    _INCREF_OBJ %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 %macro INCREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
-    _INCREF_OBJ %1, %2, r15 + ThreadState.ts_tid
+    _INCREF_OBJ %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 %macro INCREF 1                 ; %1 = PyObject* reg (preserves all GPRs)
@@ -172,7 +180,7 @@
 ; %3 = ts_tid memory address (`gs:ThreadState.ts_tid` or `r15 + ThreadState.ts_tid`).
 ; Preserves ALL GPRs on the owner non-zero and immortal fast paths, and keeps
 ; rsp 16-byte aligned across slow-path calls.
-%macro _DECREF_PTR_FAST 3
+%macro _DECREF_PTR_FAST 4
 %ifidni %1, rax
     push rcx
     mov ecx, [%1 + PyObject.ob_tid]
@@ -195,8 +203,10 @@
     jmp %%skip
 %%nonlocal:
     test ecx, ecx
+    jz %%pop_skip
+    cmp ecx, REF_TID_SHARDED
+    je %%sharded
     pop rcx
-    jz %%skip
     push rdi
     push rdi
     mov rdi, %1
@@ -204,6 +214,12 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov ecx, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + rcx*4]
+%%pop_skip:
+    pop rcx
 %%skip:
 %else
     push rax
@@ -229,8 +245,10 @@
     jmp %%skip
 %%nonlocal:
     test eax, eax
+    jz %%pop_skip
+    cmp eax, REF_TID_SHARDED
+    je %%sharded
     pop rax
-    jz %%skip
     push rdi
     push rdi
 %ifnidni %1, rdi
@@ -240,31 +258,37 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov eax, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + rax*4]
+%%pop_skip:
+    pop rax
 %%skip:
 %endif
 %endmacro
 
 %macro DECREF 1                 ; %1 = PyObject* reg (preserves all GPRs on fast path; preserves rdi on slow path)
-    _DECREF_PTR_FAST %1, 1, gs:ThreadState.ts_tid
+    _DECREF_PTR_FAST %1, 1, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; DECREF for a register operand.  Preserves all GPRs on fast path; clobbers rdi and caller-saved regs on zero.
 %macro DECREF_REG 1
-    _DECREF_PTR_FAST %1, 0, gs:ThreadState.ts_tid
+    _DECREF_PTR_FAST %1, 0, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; Handler-only forms using pinned r15 (ThreadState*).
 %macro DECREF_VM 1
-    _DECREF_PTR_FAST %1, 1, r15 + ThreadState.ts_tid
+    _DECREF_PTR_FAST %1, 1, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 %macro DECREF_REG_VM 1
-    _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid
+    _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 ; Scratch-aware DECREF for a known non-NULL PyObject* (no push/pop on fast path).
 ; Clobbers %2 on fast path; clobbers rdi and caller-saved regs on zero dealloc.
-%macro _DECREF_OBJ_FAST 3       ; %1 = PyObject* reg, %2 = distinct scratch, %3 = ts_tid addr
+%macro _DECREF_OBJ_FAST 4       ; %1 = PyObject* reg, %2 = distinct scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
 %ifidni %1, %2
     %error "DECREF_OBJ reg and scratch must differ"
 %endif
@@ -282,6 +306,8 @@
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%skip
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
     push rdi
     push rdi
 %ifnidni %1, rdi
@@ -291,15 +317,19 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + %2*4]
 %%skip:
 %endmacro
 
 %macro DECREF_OBJ 2             ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
-    _DECREF_OBJ_FAST %1, %2, gs:ThreadState.ts_tid
+    _DECREF_OBJ_FAST %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 %macro DECREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
-    _DECREF_OBJ_FAST %1, %2, r15 + ThreadState.ts_tid
+    _DECREF_OBJ_FAST %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 ; Scratch-aware leaf-handler DECREF for a known non-NULL PyObject* (no push/pop
@@ -325,6 +355,8 @@
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%skip
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
     push rdi
     push rdi
 %ifnidni %1, rdi
@@ -336,6 +368,10 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [r15 + ThreadState.ts_sharded_rc + %2*4]
 %%skip:
 %endmacro
 
@@ -358,6 +394,8 @@
 %%nonlocal:
     test r11d, r11d
     jz %%skip
+    cmp r11d, REF_TID_SHARDED
+    je %%sharded
     lea r11, [rbx - 2]
     mov [r12 + PyFrame.disp_ip], r11
     push rdi
@@ -367,6 +405,10 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov r11d, [rax + PyObject.ob_ref_local]
+    dec dword [r15 + ThreadState.ts_sharded_rc + r11*4]
 %%skip:
 %else
     push rax
@@ -386,8 +428,10 @@
     jmp %%skip
 %%nonlocal:
     test eax, eax
+    jz %%pop_skip
+    cmp eax, REF_TID_SHARDED
+    je %%sharded
     pop rax
-    jz %%skip
     lea r11, [rbx - 2]
     mov [r12 + PyFrame.disp_ip], r11
     push rdi
@@ -399,6 +443,12 @@
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov eax, [%1 + PyObject.ob_ref_local]
+    dec dword [r15 + ThreadState.ts_sharded_rc + rax*4]
+%%pop_skip:
+    pop rax
 %%skip:
 %endif
 %endmacro
@@ -533,8 +583,9 @@
 ; them.
 %macro CHECK_EVAL_SIGNALS 0
     extern eval_breaker
-    cmp qword [rel eval_breaker], 0
-    je %%no_signals
+    mov rax, [rel eval_breaker]
+    or rax, [r15 + ThreadState.ts_eval_breaker]
+    jz %%no_signals
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     extern eval_breaker_slow
@@ -847,7 +898,9 @@
     jne %1
 %endmacro
 
-; Build a builtin function and store it in a module dict (r12) under its own name.
+; Build an immortal builtin function and store it in a module dict (r12) under
+; its own name.  Default-closed: rejects keyword arguments unless registered
+; via MODULE_ADD_FUNC_KW.
 ;
 ;   MODULE_ADD_FUNC impl_symbol, name_cstr_symbol
 ;
@@ -856,15 +909,46 @@
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rsp + 8], rax
     lea rdi, [rel %2]
-    call str_from_cstr_heap
+    extern str_intern_cstr
+    call str_intern_cstr
     mov [rsp], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, [rsp + 8]
     extern dict_set_str
     call dict_set_str           ; a module's own dict, before it is published
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+%endmacro
+
+; Same as MODULE_ADD_FUNC, opting the function into keyword arguments (BF_KWARGS).
+%macro MODULE_ADD_FUNC_KW 2     ; %1 = implementation, %2 = NUL-terminated name
+    sub rsp, 16
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    call builtin_func_new
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    mov [rsp + 8], rax
+    lea rdi, [rel %2]
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov [rsp], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    extern dict_set_str
+    call dict_set_str
     mov rdi, [rsp]
     call obj_decref
     mov rdi, [rsp + 8]

@@ -13,6 +13,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "threadstate.inc"
 %include "value.inc"
 
@@ -2477,13 +2478,21 @@ DEF_FUNC async_future_init, AFI_FRAME
     call obj_decref
 
     ; Register Future methods.
+%macro FUT_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro FUT_METHOD 2
     mov rdi, rbx
     lea rsi, [rel %1]
     lea rdx, [rel %2]
     call async_add_method
 %endmacro
-    FUT_METHOD fn_dunder_init,   future_method_init
+    FUT_METHOD_KW fn_dunder_init, future_method_init
     FUT_METHOD fn_dunder_del,    future_method_del
     FUT_METHOD fn_dunder_repr,   future_method_repr
     FUT_METHOD fn_dunder_await,  future_method_await
@@ -2492,9 +2501,9 @@ DEF_FUNC async_future_init, AFI_FRAME
     FUT_METHOD fn_exception,     future_method_exception
     FUT_METHOD fn_set_result,    future_method_set_result
     FUT_METHOD fn_set_exception, future_method_set_exception
-    FUT_METHOD fn_add_cb,        future_method_add_done_callback
+    FUT_METHOD_KW fn_add_cb,     future_method_add_done_callback
     FUT_METHOD fn_rem_cb,        future_method_remove_done_callback
-    FUT_METHOD fn_cancel,        future_method_cancel
+    FUT_METHOD_KW fn_cancel,     future_method_cancel
     FUT_METHOD fn_cancelled,     future_method_cancelled
     FUT_METHOD fn_done,          future_method_done
     FUT_METHOD fn_get_loop,      future_method_get_loop
@@ -2607,10 +2616,12 @@ future_iter_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .bss
 alignb 8
-fut_fin_buf: resb 256
 
 section .rodata
 fmod_asyncio:       db "_asyncio", 0

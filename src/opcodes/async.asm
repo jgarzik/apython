@@ -74,8 +74,8 @@ extern opcode_dispatch_table
 AAI_OBJ   equ 8
 AAI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 extern dunder_lookup
-extern dunder_call_1
 extern raise_type_error_with_name
+extern set_type_error_with_name
 
 global async_awaitable_iter
 DEF_FUNC async_awaitable_iter, AAI_FRAME
@@ -302,7 +302,6 @@ DEF_FUNC_BARE op_get_awaitable
     RAISE exc_TypeError_type, "__await__() returned a coroutine"
 
 .gaw_propagate:
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 
@@ -433,7 +432,6 @@ DEF_FUNC_BARE op_get_aiter
 
 .gai_raise:
     CSTRING rdi, `'async for' requires an object with __aiter__ method, got \x01`
-    extern raise_type_error_with_name
     call raise_type_error_with_name
 END_FUNC op_get_aiter
 
@@ -524,12 +522,44 @@ DEF_FUNC_BARE op_get_anext
     DISPATCH
 
 .gan_not_awaitable:
-    ; rdi is what __anext__ answered.  CPython replaces whatever __await__
-    ; may have left pending with this message and chains the prior exception as
-    ; the cause; raise_exception already sets __context__.
+    ; rdi is what __anext__ answered (owned).  Replace any pending exception
+    ; from __await__ with TypeError and chain the prior exception as __cause__.
+    push rdi                    ; [rsp + 8] = invalid object (owned)
+    mov rax, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0
+    push rax                    ; [rsp] = prev_exc or 0 (16-aligned: 2 pushes)
     mov rsi, rdi
     CSTRING rdi, `'async for' received an invalid object from __anext__: \x01`
-    jmp raise_type_error_with_name
+    call set_type_error_with_name
+    pop rdx                     ; prev_exc or 0
+    pop rdi                     ; invalid object
+    push rdx
+    sub rsp, 8
+    DECREF_V_VM rdi, rcx
+    add rsp, 8
+    pop rdx                     ; prev_exc or 0
+    test rdx, rdx
+    jz eval_exception_unwind
+    mov rax, [r15 + ThreadState.current_exception]
+    test rax, rax
+    jz .gan_drop_prev
+    mov [rax + PyExceptionObject.exc_cause], rdx
+    mov qword [rax + PyExceptionObject.exc_suppress], 1
+    ; Also set __context__ = prev_exc (matching `raise ... from prev`).
+    mov rdi, rdx
+    push rax
+    sub rsp, 8
+    extern obj_incref
+    call obj_incref
+    add rsp, 8
+    pop rax
+    mov rdx, [rax + PyExceptionObject.exc_cause]
+    mov [rax + PyExceptionObject.exc_context], rdx
+    jmp eval_exception_unwind
+.gan_drop_prev:
+    mov rdi, rdx
+    call obj_decref
+    jmp eval_exception_unwind
 
 .gan_null:
     ; Exhausted, or raised.  Manufacturing a StopAsyncIteration for both is
@@ -662,7 +692,6 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     ; decref here and segfaulted for exactly that reason.
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel baw_str_aenter]
-    extern dunder_lookup
     call dunder_lookup
     V_TEST_PTR rax, rcx
     ja .baw_no_either_set_rsi
@@ -670,7 +699,6 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     call obj_decref
     mov rsi, rbx
     CSTRING rdi, `'\x01' object does not support the asynchronous context manager protocol (missed __aexit__ method)`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 .baw_no_either_set_rsi:
     mov rsi, rbx
@@ -704,10 +732,17 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     jne .baw_enter_raised
 .baw_no_enter:
     ; The __aexit__ method pushed above has taken mgr's slot, so the unwinder
-    ; releases that and not mgr.  Same shape as op_before_with's .bw_no_enter.
+    ; releases that and not mgr.  Format the error while mgr is still alive,
+    ; then drop mgr and unwind.
+    mov rsi, [rbp - BAW_MGR]
+    CSTRING rdi, `'\x01' object does not support the asynchronous context manager protocol`
+    call set_type_error_with_name
     mov rdi, [rbp - BAW_MGR]
     call obj_decref
-    RAISE exc_TypeError_type, "'async with' requires __aenter__ method"
+    pop r12
+    pop rbx
+    leave
+    jmp eval_exception_unwind
 END_FUNC op_before_async_with
 
 ;; ============================================================================

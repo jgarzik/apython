@@ -4,7 +4,7 @@
 
 set -e
 
-APYTHON=./apython
+APYTHON=${APYTHON:-./apython}
 PYTHON=python3
 TESTDIR=tests
 TIMEOUT=60          # no test should take anywhere near this; a hang must not

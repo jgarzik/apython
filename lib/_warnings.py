@@ -30,8 +30,14 @@ _filters_version = 1
 
 
 def _filters_mutated():
-    global _filters_version
+    global _filters_version, _last_filters
+    import sys
     _filters_version += 1
+    mod = sys.modules.get("warnings")
+    if mod is not None:
+        cur = getattr(mod, "filters", None)
+        if cur is not None:
+            _last_filters = cur
 
 
 def _is_ignored(category, action):
@@ -51,29 +57,29 @@ def _match(pattern, text):
         return pattern == text
 
 
+_last_filters = filters
+
+
 def _live(name, fallback):
     """The value `warnings` currently has for `name`, not the one here.
 
-    `catch_warnings.__enter__` does `warnings.filters = warnings.filters[:]`
-    -- it REBINDS the attribute rather than mutating the list -- so inside
-    such a block `warnings.filters` and this module's `filters` are two
-    different lists, and every simplefilter() call goes into the one this
-    module was not reading.  The whole error action was therefore dead inside
-    a catch_warnings block, which is how every test suite asserts a warning.
-
-    CPython's C half re-reads the attribute off the warnings module on every
-    warning -- `get_warnings_attr(interp, &_Py_ID(filters), ...)` -- and that
-    dynamic lookup is exactly what makes the rebinding work.  This is the same
-    thing, and warn_explicit already reached for `showwarning` this way.
-
-    The module's own value is the fallback, for the window before `warnings`
-    has finished importing: `importlib._bootstrap` can warn during it.
+    `catch_warnings.__enter__` rebinds `warnings.filters`, so re-read
+    dynamically off `sys.modules["warnings"]` while falling back to the
+    last seen value if an attribute is deleted (matching CPython's _warnings).
     """
+    global _last_filters
     import sys
     mod = sys.modules.get("warnings")
     if mod is None:
         return fallback
-    return getattr(mod, name, fallback)
+    val = getattr(mod, name, None)
+    if val is None:
+        if name == "filters":
+            return _last_filters
+        return fallback
+    if name == "filters":
+        _last_filters = val
+    return val
 
 
 def _find_action(message, category, module, lineno):
@@ -187,13 +193,24 @@ def _warn_resource(message, source):
     """Emit ResourceWarning for native _io finalization, skipping lib/_io.py."""
     global _io_prefix_cache
     if _io_prefix_cache is None:
+        import os
         import sys
+        prefixes = []
         io_mod = sys.modules.get("_io")
         io_file = getattr(io_mod, "__file__", None) if io_mod is not None else None
         if isinstance(io_file, str):
-            _io_prefix_cache = (io_file,)
-        elif isinstance(__file__, str) and __file__.endswith("_warnings.py"):
-            _io_prefix_cache = (__file__[:-len("_warnings.py")] + "_io.py",)
+            prefixes.append(io_file)
+            rp = os.path.realpath(io_file)
+            if rp not in prefixes:
+                prefixes.append(rp)
+        if isinstance(__file__, str) and __file__.endswith("_warnings.py"):
+            p = __file__[:-len("_warnings.py")] + "_io.py"
+            if p not in prefixes:
+                prefixes.append(p)
+            rp = os.path.realpath(p)
+            if rp not in prefixes:
+                prefixes.append(rp)
+        _io_prefix_cache = tuple(prefixes)
     return warn(message, ResourceWarning, stacklevel=2, source=source,
                 skip_file_prefixes=_io_prefix_cache or ())
 
@@ -223,40 +240,67 @@ def _already_warned(registry, key, should_set=False):
     return False
 
 
-def warn_explicit(message, category, filename, lineno, module=None,
-                  registry=None, module_globals=None, source=None):
-    """The whole of the action protocol, which used to be only "ignore".
+def _check_module_globals_loader(module_globals):
+    """Validate __loader__ / __spec__.loader in module_globals (gh-86298)."""
+    has_spec = "__spec__" in module_globals
+    spec = module_globals.get("__spec__")
+    loader = module_globals.get("__loader__")
+    if loader is None:
+        if not has_spec:
+            return
+        if spec is None:
+            raise ValueError("Module globals is missing a __spec__.loader")
+        if not hasattr(spec, "loader"):
+            raise AttributeError("Module globals is missing a __spec__.loader")
+        if spec.loader is None:
+            raise ValueError("Module globals is missing a __spec__.loader")
+        return
+    if not has_spec or spec is None or not hasattr(spec, "loader"):
+        warn("Module globals is missing a __spec__.loader", DeprecationWarning)
+    elif spec.loader is not loader:
+        warn("Module globals; __loader__ != __spec__.loader", DeprecationWarning)
 
-    "error" RAISES the warning, which is what a test suite turns on to make
-    a deprecation fail; "once", "module" and "default" each remember what
-    they have shown, in the registry the caller's globals carry.  All four
-    were shown unconditionally.
-    """
+
+def warn_explicit(message, category, filename, lineno,
+                  module=None, registry=None, module_globals=None,
+                  source=None):
+    """Show a warning with explicit location and filter/registry state."""
     import sys
-    if module is None:
-        module = filename
-        if module and module.endswith(".py"):
-            module = module[:-3]
-    text = str(message)
+    if not isinstance(lineno, int):
+        raise TypeError("lineno must be an integer")
+    if registry is not None and not isinstance(registry, dict):
+        raise TypeError("'registry' must be a dict or None")
+    if module_globals is not None and not isinstance(module_globals, dict):
+        raise TypeError("module_globals must be a dict, not '%s'"
+                        % (type(module_globals).__name__,))
     if isinstance(message, Warning):
+        text = str(message)
         category = type(message)
     else:
-        # What is SHOWN is a Warning instance, not the string: CPython wraps
-        # it, and a recorded warning's .message is the instance -- which is
-        # what a test reads .args off.
-        message = category(text)
+        if not (isinstance(category, type) and issubclass(category, Warning)):
+            raise TypeError("category must be a Warning subclass, not '%s'"
+                            % (type(category).__name__,))
+        text = str(message)
+        message = category(message)
+    if module is None:
+        module = filename or "<unknown>"
+        if isinstance(module, str) and module.endswith(".py"):
+            module = module[:-3]
     key = (text, category, lineno)
-    # The registry is consulted BEFORE the filters are, which is CPython's
-    # order and the reason the version stamp exists at all.
     if registry is not None and _already_warned(registry, key):
         return
     action = _find_action(message, category, module, lineno)
     if action == "ignore":
         return
+    if module_globals is not None:
+        _check_module_globals_loader(module_globals)
+        try:
+            import linecache
+            linecache.lazycache(filename, module_globals)
+        except Exception:
+            pass
     if action == "error":
-        if isinstance(message, Warning):
-            raise message
-        raise category(message)
+        raise message
 
     # "Store in the registry that we've been here, except when the action is
     # always."  The second key -- (text, category), with no line -- is what
@@ -287,16 +331,24 @@ def warn_explicit(message, category, filename, lineno, module=None,
         showmsg(wmsg_cls(message, category, filename, lineno, None, None,
                          source))
         return
-    line = _source_line(filename, lineno)
     show = getattr(mod, "showwarning", None) if mod is not None else None
     if show is not None:
         try:
-            show(message, category, filename, lineno, None, line)
+            show(message, category, filename, lineno, None, None)
         except TypeError:
             # A showwarning of the four-argument shape, which is what a
             # program that replaced it may well have written.
             show(message, category, filename, lineno)
         return
+    line = None
+    if filename and lineno > 0:
+        try:
+            import linecache
+            line = linecache.getline(filename, lineno, module_globals) or None
+        except Exception:
+            line = None
+    if line is None:
+        line = _source_line(filename, lineno)
     try:
         sys.stderr.write("%s:%s: %s: %s\n"
                          % (filename, lineno, category.__name__, text))

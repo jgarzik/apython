@@ -15,8 +15,13 @@
 %include "posixpath.inc"
 
 extern ap_strlen
+extern ap_malloc
+extern ap_free
+extern bytes_new
+extern str_new_heap
 extern exc_TypeError_type
 extern exc_ValueError_type
+extern exc_UnicodeEncodeError_type
 extern obj_decref
 extern set_exception
 extern str_type
@@ -165,6 +170,97 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     mov qword [rbp - PPA_ISBYTES], 0
     mov rcx, [rdi + PyStrObject.ob_size]
     lea rax, [rdi + PyStrObject.data]
+    ; Fast scan for WTF-8 surrogates (0xED followed by 0xA0..0xBF).
+    xor r8d, r8d
+.ppa_surr_scan:
+    cmp r8, rcx
+    jae .ppa_checked
+    cmp byte [rax + r8], 0xED
+    jne .ppa_surr_next
+    lea r9, [r8 + 2]
+    cmp r9, rcx
+    jae .ppa_checked
+    movzx edx, byte [rax + r8 + 1]
+    cmp edx, 0xA0
+    jb .ppa_surr_next
+    cmp edx, 0xBF
+    jbe .ppa_surr_decode
+.ppa_surr_next:
+    inc r8
+    jmp .ppa_surr_scan
+
+.ppa_surr_decode:
+    ; Slow path: PEP 383 surrogateescape decode U+DC80..U+DCFF -> 0x80..0xFF.
+    ; Reject any other lone surrogate with UnicodeEncodeError.
+    push rdi
+    push rcx
+    mov rdi, rcx
+    call bytes_new              ; rax = PyBytesObject* (cap >= ob_size)
+    pop rcx                     ; orig byte len
+    pop rdi                     ; orig PyStrObject*
+    test rax, rax
+    jz .ppa_propagate
+    lea r8, [rdi + PyStrObject.data]
+    lea r9, [rax + PyBytesObject.data]
+    xor r10d, r10d              ; src index
+    xor r11d, r11d              ; dst index
+.ppa_sd_loop:
+    cmp r10, rcx
+    jae .ppa_sd_done
+    movzx edx, byte [r8 + r10]
+    cmp edx, 0xED
+    jne .ppa_sd_copy1
+    lea rsi, [r10 + 2]
+    cmp rsi, rcx
+    jae .ppa_sd_copy1
+    movzx esi, byte [r8 + r10 + 1]
+    cmp esi, 0xA0
+    jb .ppa_sd_copy1
+    cmp esi, 0xBF
+    ja .ppa_sd_copy1
+    ; Surrogate: only U+DC80..U+DCFF (0xED 0xB2..0xB3 0x80..0xBF) is valid.
+    cmp esi, 0xB2
+    jb .ppa_sd_bad_surr
+    cmp esi, 0xB3
+    ja .ppa_sd_bad_surr
+    movzx edx, byte [r8 + r10 + 2]
+    mov ecx, edx
+    and ecx, 0xC0
+    cmp ecx, 0x80
+    jne .ppa_sd_bad_surr
+    and esi, 0x03
+    shl esi, 6
+    and edx, 0x3F
+    or edx, esi
+    mov [r9 + r11], dl
+    inc r11
+    add r10, 3
+    mov rcx, [rdi + PyStrObject.ob_size]
+    jmp .ppa_sd_loop
+.ppa_sd_copy1:
+    mov [r9 + r11], dl
+    inc r11
+    inc r10
+    jmp .ppa_sd_loop
+.ppa_sd_bad_surr:
+    mov rdi, rax
+    call obj_decref
+    POSIX_PATH_DONE [rbp - PPA_OWNED]
+    lea rdi, [rel exc_UnicodeEncodeError_type]
+    CSTRING rsi, "surrogates not allowed"
+    call set_exception
+    jmp .ppa_fail_out
+.ppa_sd_done:
+    mov byte [r9 + r11], 0
+    mov [rax + PyBytesObject.ob_size], r11
+    ; Replace PPA_OWNED with our new bytes buffer (releasing any __fspath__ str).
+    push rax
+    push r11
+    POSIX_PATH_DONE [rbp - PPA_OWNED]
+    pop rcx                     ; decoded byte len
+    pop rax                     ; PyBytesObject*
+    mov [rbp - PPA_OWNED], rax
+    lea rax, [rax + PyBytesObject.data]
     jmp .ppa_checked
 .ppa_bytes:
     mov qword [rbp - PPA_ISBYTES], 1
@@ -301,3 +397,250 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     call set_exception
     jmp .ppa_fail_out
 END_FUNC posix_path_arg
+
+;; ============================================================================
+;; posix_fs_decode_bytes(rdi = const uint8_t *data, rsi = size_t len)
+;;   -> rax = owned PyStrObject* decoded via UTF-8 + PEP 383 surrogateescape
+;;
+;; Fast path: valid non-surrogate UTF-8 goes straight to str_new_heap with zero
+;; extra allocation.  Any invalid byte 0x80..0xFF is mapped to WTF-8
+;; U+DC80..U+DCFF (0xED, 0xB0|(b>>6), 0x80|(b&0x3F)).
+;; Fails: 0
+;; ============================================================================
+PFD_DATA  equ 8
+PFD_LEN   equ 16
+PFD_BUF   equ 24
+PFD_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+global posix_fs_decode_bytes
+DEF_FUNC posix_fs_decode_bytes, PFD_FRAME
+    push rbx
+    push r12
+    mov [rbp - PFD_DATA], rdi
+    mov [rbp - PFD_LEN], rsi
+    mov qword [rbp - PFD_BUF], 0
+
+    xor ecx, ecx
+.pfd_chk:
+    cmp rcx, rsi
+    jae .pfd_clean
+    movzx eax, byte [rdi + rcx]
+    cmp eax, 0x80
+    jb .pfd_c1
+    cmp eax, 0xC2
+    jb .pfd_slow
+    cmp eax, 0xDF
+    jbe .pfd_c2
+    cmp eax, 0xEF
+    jbe .pfd_c3
+    cmp eax, 0xF4
+    ja .pfd_slow
+    lea rdx, [rcx + 3]
+    cmp rdx, rsi
+    jae .pfd_slow
+    movzx r8d, byte [rdi + rcx + 1]
+    movzx r9d, byte [rdi + rcx + 2]
+    movzx r10d, byte [rdi + rcx + 3]
+    mov r11d, r8d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_slow
+    mov r11d, r9d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_slow
+    mov r11d, r10d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_slow
+    cmp eax, 0xF0
+    jne .pfd_c4_hi
+    cmp r8d, 0x90
+    jb .pfd_slow
+.pfd_c4_hi:
+    cmp eax, 0xF4
+    jne .pfd_c4_ok
+    cmp r8d, 0x8F
+    ja .pfd_slow
+.pfd_c4_ok:
+    add rcx, 4
+    jmp .pfd_chk
+.pfd_c3:
+    lea rdx, [rcx + 2]
+    cmp rdx, rsi
+    jae .pfd_slow
+    movzx r8d, byte [rdi + rcx + 1]
+    movzx r9d, byte [rdi + rcx + 2]
+    mov r11d, r8d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_slow
+    mov r11d, r9d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_slow
+    cmp eax, 0xE0
+    jne .pfd_c3_surr
+    cmp r8d, 0xA0
+    jb .pfd_slow
+.pfd_c3_surr:
+    cmp eax, 0xED
+    jne .pfd_c3_ok
+    cmp r8d, 0xA0
+    jae .pfd_slow
+.pfd_c3_ok:
+    add rcx, 3
+    jmp .pfd_chk
+.pfd_c2:
+    lea rdx, [rcx + 1]
+    cmp rdx, rsi
+    jae .pfd_slow
+    movzx r8d, byte [rdi + rcx + 1]
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .pfd_slow
+    add rcx, 2
+    jmp .pfd_chk
+.pfd_c1:
+    inc rcx
+    jmp .pfd_chk
+
+.pfd_clean:
+    call str_new_heap
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.pfd_slow:
+    lea rdi, [rsi + rsi*2 + 1]
+    call ap_malloc
+    mov [rbp - PFD_BUF], rax
+    mov rbx, rax
+    mov rdi, [rbp - PFD_DATA]
+    mov rsi, [rbp - PFD_LEN]
+    xor ecx, ecx
+    xor r12d, r12d
+.pfd_loop:
+    cmp rcx, rsi
+    jae .pfd_make
+    movzx eax, byte [rdi + rcx]
+    cmp eax, 0x80
+    jb .pfd_emit1
+    cmp eax, 0xC2
+    jb .pfd_escape
+    cmp eax, 0xDF
+    jbe .pfd_try2
+    cmp eax, 0xEF
+    jbe .pfd_try3
+    cmp eax, 0xF4
+    ja .pfd_escape
+    lea rdx, [rcx + 3]
+    cmp rdx, rsi
+    jae .pfd_escape
+    movzx r8d, byte [rdi + rcx + 1]
+    movzx r9d, byte [rdi + rcx + 2]
+    movzx r10d, byte [rdi + rcx + 3]
+    mov r11d, r8d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    mov r11d, r9d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    mov r11d, r10d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    cmp eax, 0xF0
+    jne .pfd_t4_hi
+    cmp r8d, 0x90
+    jb .pfd_escape
+.pfd_t4_hi:
+    cmp eax, 0xF4
+    jne .pfd_t4_ok
+    cmp r8d, 0x8F
+    ja .pfd_escape
+.pfd_t4_ok:
+    mov [rbx + r12], al
+    mov [rbx + r12 + 1], r8b
+    mov [rbx + r12 + 2], r9b
+    mov [rbx + r12 + 3], r10b
+    add r12, 4
+    add rcx, 4
+    jmp .pfd_loop
+.pfd_try3:
+    lea rdx, [rcx + 2]
+    cmp rdx, rsi
+    jae .pfd_escape
+    movzx r8d, byte [rdi + rcx + 1]
+    movzx r9d, byte [rdi + rcx + 2]
+    mov r11d, r8d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    mov r11d, r9d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    cmp eax, 0xE0
+    jne .pfd_t3_surr
+    cmp r8d, 0xA0
+    jb .pfd_escape
+.pfd_t3_surr:
+    cmp eax, 0xED
+    jne .pfd_t3_ok
+    cmp r8d, 0xA0
+    jae .pfd_escape
+.pfd_t3_ok:
+    mov [rbx + r12], al
+    mov [rbx + r12 + 1], r8b
+    mov [rbx + r12 + 2], r9b
+    add r12, 3
+    add rcx, 3
+    jmp .pfd_loop
+.pfd_try2:
+    lea rdx, [rcx + 1]
+    cmp rdx, rsi
+    jae .pfd_escape
+    movzx r8d, byte [rdi + rcx + 1]
+    mov r11d, r8d
+    and r11d, 0xC0
+    cmp r11d, 0x80
+    jne .pfd_escape
+    mov [rbx + r12], al
+    mov [rbx + r12 + 1], r8b
+    add r12, 2
+    add rcx, 2
+    jmp .pfd_loop
+.pfd_emit1:
+    mov [rbx + r12], al
+    inc r12
+    inc rcx
+    jmp .pfd_loop
+.pfd_escape:
+    mov byte [rbx + r12], 0xED
+    mov r8d, eax
+    shr r8d, 6
+    or r8d, 0xB0
+    mov [rbx + r12 + 1], r8b
+    and eax, 0x3F
+    or eax, 0x80
+    mov [rbx + r12 + 2], al
+    add r12, 3
+    inc rcx
+    jmp .pfd_loop
+
+.pfd_make:
+    mov rdi, rbx
+    mov rsi, r12
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, [rbp - PFD_BUF]
+    call ap_free
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_fs_decode_bytes

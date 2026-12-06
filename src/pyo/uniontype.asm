@@ -20,7 +20,7 @@ section .text
 
 ;; ============================================================================
 ;; union_type_or(rdi = the left Value, rsi = the right Value)
-;;   -> (rax = a UnionType, rdx = TAG_PTR), or a NULL Value when the pair is
+;;   -> (rax = a UnionType, rdx = heap ptr), or a NULL Value when the pair is
 ;;      not unionable
 ;; Fails: 0?
 ;;

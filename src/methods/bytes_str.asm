@@ -586,7 +586,6 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
 .bju_fill_msg:
     mov rsi, [rbp - BJU_ARGS]
     mov rsi, [rsi + 16]
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rsi, rcx
     je .bju_fill_none           ; the clinic says "None", not "NoneType"
@@ -1234,7 +1233,6 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     ; The type it actually got: this named 'str' whatever was passed.
     mov rsi, [rbp - BTR_TABLE]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .btr_fail
 .btr_table_len:
@@ -1482,7 +1480,6 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
 .bra_affix_type:
     mov rsi, [rbp - BRA_AFFIX]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bra_fail
 .bra_args:

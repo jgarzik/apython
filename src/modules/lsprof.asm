@@ -110,11 +110,7 @@ struc ProfilerContext
 endstruc
 
 struc PyProfilerObject
-    .ob_ref_local:      resd 1  ; +0
-    .ob_ref_shared:     resd 1  ; +4
-    .ob_tid:            resd 1  ; +8
-    .ob_mutex:          resd 1  ; +12
-    .ob_type:           resq 1  ; +16
+    OB_HEAD
     .entries:           resq 1  ; +24  ProfilerEntry* root
     .current_ctx:       resq 1  ; +32  ProfilerContext*
     .freelist_ctx:      resq 1  ; +40  ProfilerContext*
@@ -2336,6 +2332,9 @@ profiler_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global profiler_entry_type
@@ -2370,6 +2369,9 @@ profiler_entry_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq lsp_entry_desc                   ; STRUCTSEQ_DESC
 
 align 8
@@ -2405,6 +2407,9 @@ profiler_subentry_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq lsp_subentry_desc                ; STRUCTSEQ_DESC
 
 section .rodata

@@ -232,7 +232,6 @@ DEF_FUNC str_method_partition, PT_FRAME
     leave
     ret
 .part_empty_sep:
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "empty separator"
 .part_fail:
     xor eax, eax
@@ -953,7 +952,6 @@ extern bytes_type
 extern list_type
 extern tuple_type
 extern type_is_subtype
-extern dict_type
 extern dunder_call_2
 extern obj_dealloc
 extern set_type_error_with_name
@@ -1121,7 +1119,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
 
 .trn_do_dunder:
     ; rdi = table, rsi = the ordinal as a Value.  dunder_call_2 wants the
-    ; argument split, and answers (0, TAG_NULL) for a miss or a raise.
+    ; argument split, and answers 0 (NULL Value) for a miss or a raise.
     mov rdi, [rbp - TRN_TAB]
     mov rsi, rbx
     V_PACK_I64 rsi, rcx
@@ -1636,7 +1634,6 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov [rbp - SRN_WHICH], rsi
     lea rdi, [rbp - SRN_BUF]
     CSTRING rsi, "maketrans() argument "
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - SRN_WHICH]
@@ -1741,8 +1738,21 @@ DEF_FUNC str_method_removeprefix
     ret
 
 .rmpfx_return_self:
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .rmpfx_copy_base
     mov rax, rbx
     INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.rmpfx_copy_base:
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, r13
+    call str_new_heap
     pop r14
     pop r13
     pop r12
@@ -1824,8 +1834,21 @@ DEF_FUNC str_method_removesuffix
     ret
 
 .rmsfx_return_self:
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .rmsfx_copy_base
     mov rax, rbx
     INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.rmsfx_copy_base:
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, r13
+    call str_new_heap
     pop r14
     pop r13
     pop r12
@@ -2007,7 +2030,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rbx, [rbp - SE_SELF]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
-    extern ap_memcpy
     call ap_memcpy
     pop rax
     pop r12
@@ -2237,7 +2259,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     ; "not None" where the tp_name is "NoneType": CPython's argument clinic
     ; words it that way, and it is the clinic's wording a program greps for.
     mov rsi, rax
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rsi, rcx
     je .se_bad_enc_none
@@ -2369,7 +2390,6 @@ DEF_FUNC_LOCAL str_set_encode_error, SRE_FRAME
     lea rsi, [rel see_close]
     call rbt_append_cstr
 
-    extern exc_UnicodeEncodeError_type
     lea rdi, [rel exc_UnicodeEncodeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
@@ -2636,5 +2656,4 @@ sp_splitlines_kwnames:
 sp_expandtabs_kwnames:
     dq sp_kw_tabsize, 0
 section .bss
-se_msgbuf: resb 160
 section .text

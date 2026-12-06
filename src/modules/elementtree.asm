@@ -77,11 +77,7 @@ extern type_type
 
 ; PyElementObject (64 bytes, GC-tracked, basetype, weakrefable)
 struc PyElementObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .el_tag:        resq 1  ; +24  owned Value (None initially)
     .el_text:       resq 1  ; +32  owned Value (None initially)
     .el_tail:       resq 1  ; +40  owned Value (None initially)
@@ -92,11 +88,7 @@ endstruc
 ; PyElementIterObject (48 bytes, GC-tracked, non-instantiable)
 ; Used for both elem.iter(tag=None) (mode=0) and elem.itertext() (mode=1).
 struc PyElementIterObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .ei_stack:      resq 1  ; +24  owned PyListObject* of pending items
     .ei_tag:        resq 1  ; +32  owned filter Value (0 = match all)
     .ei_mode:       resq 1  ; +40  0 = iter(tag), 1 = itertext()
@@ -1889,7 +1881,8 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     lea rdx, [rel et_element_m_init]
     mov ecx, 2
     mov r8, -1
-    call add_method_to_dict_checked
+    extern add_method_to_dict_checked_kw
+    call add_method_to_dict_checked_kw
 
     ; Dunder methods (needed for subclass slot inheritance, e.g. sequence iter)
     mov rdi, rbx
@@ -2039,7 +2032,8 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     ; SubElement (with __module__ = "_elementtree")
     lea rdi, [rel et_subelement_fn]
     lea rsi, [rel et_n_SubElement]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - EMC_VAL], rax
     mov rcx, [rbp - EMC_MODN]
     INCREF rcx
@@ -2146,6 +2140,9 @@ et_element_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 et_iter_type:
@@ -2179,6 +2176,9 @@ et_iter_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 et_n_module:        db "_elementtree", 0

@@ -541,7 +541,6 @@ DEF_FUNC dunder_call_1
 
 .bind_uncallable:
     mov rdi, r12
-    extern value_type
     call value_type
     test rax, rax
     jz .dc1_name_it
@@ -589,7 +588,6 @@ DEF_FUNC dunder_call_1
     ; The two slots whose WRAPPER interprets None -- tp_iter and tp_hash, the
     ; only ones update_one_slot special-cases -- test for it before they get
     ; here, so "not iterable" and "unhashable type" still win.
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "'NoneType' object is not callable"
     jmp .bind_raised
 
@@ -743,7 +741,6 @@ DEF_FUNC dunder_call_2
     ; The two slots whose WRAPPER interprets None -- tp_iter and tp_hash, the
     ; only ones update_one_slot special-cases -- test for it before they get
     ; here, so "not iterable" and "unhashable type" still win.
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "'NoneType' object is not callable"
     jmp .bind_raised
 
@@ -924,7 +921,6 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     ; The two slots whose WRAPPER interprets None -- tp_iter and tp_hash, the
     ; only ones update_one_slot special-cases -- test for it before they get
     ; here, so "not iterable" and "unhashable type" still win.
-    extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "'NoneType' object is not callable"
     jmp .bind_raised
 
@@ -1274,7 +1270,6 @@ section .text
 ;;
 ;; A Python function always binds; it is a descriptor in CPython too.
 ;; ============================================================================
-extern func_type
 global builtin_should_bind
 BSB_FN    equ 8
 BSB_RECV  equ 16
@@ -1306,14 +1301,12 @@ DEF_FUNC builtin_should_bind, BSB_FRAME
     test rcx, rcx
     jz .bsb_yes                     ; unstamped: nothing to check it against
     mov rdi, rsi
-    extern value_type
     call value_type
     test rax, rax
     jz .bsb_wrong
     mov rdi, rax
     mov rsi, [rbp - BSB_FN]
     mov rsi, [rsi + PyBuiltinObject.func_owner]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bsb_wrong

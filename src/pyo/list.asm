@@ -730,7 +730,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; refuses the rest in the container's own words.
     mov rdi, rsi
     lea rsi, [rel ls_index_msg]
-    extern obj_as_index_seq
     call obj_as_index_seq
     ERR_M1 .las_fail
     mov rsi, rax
@@ -1527,7 +1526,13 @@ END_FUNC list_ass_subscript
 ;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_len
+%ifdef HELGRIND
+    OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
+    OBJ_UNLOCK rdi
+%else
+    mov rax, [rdi + PyListObject.ob_size]
+%endif
     ret
 END_FUNC list_len
 
@@ -1702,7 +1707,10 @@ extern list_repr
 ;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_bool
-    cmp qword [rdi + PyListObject.ob_size], 0
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyListObject.ob_size]
+    OBJ_UNLOCK rdi
+    test rax, rax
     setne al
     movzx eax, al
     ret
@@ -2223,7 +2231,7 @@ END_FUNC list_repeat
 ;; list_inplace_concat(left, right) -> rax = left, with a new reference
 ;; Fails: 0?
 ;; nb_iadd / sq_inplace_concat: extend left list in-place with right iterable
-;; Returns (left, TAG_PTR) — same object.
+;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
 LIC_SELF   equ 8
 LIC_ITER   equ 16
@@ -2254,7 +2262,6 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .lic_list
-    extern tuple_type
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .lic_tuple
@@ -2324,7 +2331,7 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     EXC_RAISED_SINCE [rbp - LIC_EXC], rcx, .lic_gen_raised
 
 .lic_done:
-    ; Return (self, TAG_PTR) — INCREF self
+    ; Return (self, heap ptr) — INCREF self
     INCREF rbx
     mov rax, rbx
     pop r13
@@ -2371,7 +2378,7 @@ END_FUNC list_inplace_concat
 ;; list_inplace_repeat(left, right) -> rax = left, with a new reference
 ;; Fails: 0?
 ;; nb_imul / sq_inplace_repeat: repeat left list in-place by right integer
-;; Returns (left, TAG_PTR) — same object.
+;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
 LIR_OLDSIZE equ 16
 LIR_FRAME   equ 24            ; + 1 push = 32, 16-aligned
@@ -2390,7 +2397,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     jnz .lir_have_count
     push rdi
     mov rdi, rsi
-    extern binop_is_count
     call binop_is_count
     pop rdi
     test eax, eax
@@ -2407,7 +2413,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 
     ; The same funnel sq_repeat uses.  int_to_i64 truncated, so `a *= 2**64`
     ; emptied the list instead of refusing.
-    extern seq_repeat_count
     call seq_repeat_count
     ERR_M1 .lir_fail
     mov r12, rax              ; r12 = count
@@ -2496,7 +2501,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     leave
     ret
 .lir_toobig:
-    extern exc_MemoryError_type
     SET_EXC exc_MemoryError_type, ""
     jmp .lir_fail
 .lir_sorting:
@@ -2689,7 +2693,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern int_is_integer
     call int_is_integer
     test eax, eax
     jz .ltc_hint_not_int
@@ -2793,7 +2796,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_not_iterable:
-    extern exc_TypeError_type
     FAIL exc_TypeError_type, "list() argument must be an iterable", .ltc_fail
 
 .ltc_length_hint_failed:
@@ -2921,7 +2923,7 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
-;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool*, edx = TAG_PTR (or 0, 0)
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool* (or 0, 0)
 ;; CPython's list_richcompare, followed exactly: both sizes are re-read on
 ;; every iteration because an element's __eq__ can mutate or clear either
 ;; list (bpo-38588). If the index has run off the end of what remains, the
@@ -3159,6 +3161,9 @@ list_type:
     dq 0       ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 

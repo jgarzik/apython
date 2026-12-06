@@ -21,21 +21,43 @@ def dword_fields(paths):
         src = open(p).read()
         for m in re.finditer(r'struc\s+(\w+)(.*?)endstruc', src, re.S):
             st, body = m.group(1), m.group(2)
+            if re.search(r'^\s*OB_HEAD\b', body, re.M):
+                for hf in ('ob_ref_local', 'ob_ref_shared', 'ob_tid', 'ob_mutex'):
+                    out.add("%s.%s" % (st, hf))
             for f in re.finditer(r'^\s*\.(\w+):\s*resd\s+1\s*(?:;.*)?$', body, re.M):
                 out.add("%s.%s" % (st, f.group(1)))
     return out
 
+def check_no_raw_ob_head(paths):
+    """Object structs must use OB_HEAD instead of pasting the 5 header fields."""
+    bad = []
+    for p in paths:
+        src = open(p).read()
+        for m in re.finditer(r'struc\s+(\w+)(.*?)endstruc', src, re.S):
+            st, body = m.group(1), m.group(2)
+            if re.search(r'^\s*\.ob_ref_local:\s*resd\s+1', body, re.M):
+                line = src[:m.start()].count('\n') + 1
+                bad.append((p, line,
+                            "struc %s expands object header by hand" % st,
+                            "use OB_HEAD instead of repeating .ob_ref_local..ob_type"))
+    return bad
+
 def check_field_widths(files, fields):
     bad = []
+    if not fields:
+        return bad
+    line_re = re.compile(
+        r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64)
+    field_re = re.compile(
+        r'\b(?:' + '|'.join(re.escape(f) for f in sorted(fields)) + r')\b')
     for path in files:
         for n, line in enumerate(open(path), 1):
             code = line.split(';')[0]
-            m = re.match(r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64, code)
+            m = line_re.match(code)
             if not m:
                 continue
-            for fld in fields:
-                if re.search(r'\b%s\b' % re.escape(fld), m.group(2)):
-                    bad.append((path, n, "64-bit read of 4-byte field %s" % fld, code.strip()))
+            for fm in field_re.finditer(m.group(2)):
+                bad.append((path, n, "64-bit read of 4-byte field %s" % fm.group(0), code.strip()))
     return bad
 
 def check_tailjumps(files):
@@ -466,7 +488,7 @@ GENERATED = {
     'src/modules/unicodenorm_tables.asm',
     'src/modules/ucd32_tables.asm',
     'src/dtoa_tables.asm',
-    'src/builtins_doc.asm',
+    'src/builtins/doc.asm',
     'src/stdlib_names.asm',
 }
 
@@ -687,8 +709,11 @@ def type_field_count(headers):
     for path in headers:
         m = re.search(r'struc\s+PyTypeObject(.*?)endstruc', open(path).read(), re.S)
         if m:
-            nq = len(re.findall(r'^\s*\.\w+:\s*resq\s+1', m.group(1), re.M))
-            nd = len(re.findall(r'^\s*\.\w+:\s*resd\s+1', m.group(1), re.M))
+            body = m.group(1)
+            nq = len(re.findall(r'^\s*\.\w+:\s*resq\s+1', body, re.M))
+            nd = len(re.findall(r'^\s*\.\w+:\s*resd\s+1', body, re.M))
+            if re.search(r'^\s*OB_HEAD\b', body, re.M):
+                nq += 3  # 4 resd + 1 resq = 24 bytes = 3 qwords
             return nq + nd // 2
     return None
 
@@ -761,13 +786,23 @@ def check_macro_type_tables(files, nfields):
     bad = []
     for path in files:
         src = open(path).read()
-        for m in re.finditer(r'^%macro\s+(\w+)\s+\d+\s*$(.*?)^%endmacro',
+        for m in re.finditer(r'^%macro\s+(\w+)\s+\d+(?:-\d+)?(?:\s+\S+)?\s*$(.*?)^%endmacro',
                              src, re.S | re.M):
             body = m.group(2)
             if 'ob_ref_local' not in body or 'tp_name' not in body:
                 continue
             n = 0
+            in_else = False
             for L in body.split('\n'):
+                s = L.strip()
+                if s.startswith('%else'):
+                    in_else = True
+                    continue
+                if s.startswith('%endif'):
+                    in_else = False
+                    continue
+                if in_else:
+                    continue
                 d = dq.match(L)
                 if d:
                     n += int(d.group(1)) if d.group(1) else 1
@@ -780,9 +815,43 @@ def check_macro_type_tables(files, nfields):
     return bad
 
 
+TP_FLAGS_PREPUB_FILES = frozenset({
+    'src/buildclass/buildclass.asm',
+    'src/buildclass/type.asm',
+    'src/buildclass/ns.asm',
+    'src/buildclass/stmt.asm',
+    'src/pyo/structseq.asm',
+    'src/modules/asyncio_future.asm',
+    'src/modules/asyncio_task.asm',
+})
+TP_FLAGS_WRITE_RE = re.compile(
+    r'^\s*(?!lock\b)(?:mov|or|and|xor|bts|btr)\b[^;\n]*\[[^\]\n]*PyTypeObject\.tp_flags\]',
+    re.I,
+)
+
+
+def check_tp_flags_writes(files):
+    """Post-publication writes to PyTypeObject.tp_flags must be atomic (`lock`)."""
+    bad = []
+    for path in files:
+        if path in TP_FLAGS_PREPUB_FILES:
+            continue
+        for lineno, line in enumerate(open(path), 1):
+            code = line.split(';', 1)[0]
+            if 'PyTypeObject.tp_flags]' not in code:
+                continue
+            # Only flag when tp_flags is the destination operand (before comma).
+            lhs = code.split(',', 1)[0]
+            if TP_FLAGS_WRITE_RE.match(lhs):
+                bad.append((path, lineno,
+                            "unlocked write to PyTypeObject.tp_flags: `%s`" % code.strip(),
+                            "use `lock or` / `lock cmpxchg` so concurrent weakref/slot updates cannot be lost"))
+    return bad
+
+
 def all_asm():
     """Every hand-written .asm in the tree."""
-    return sorted(glob.glob('src/*.asm') + glob.glob('src/*/*.asm'))
+    return sorted(glob.glob('src/*.asm') + glob.glob('src/*/*.asm') + glob.glob('src/*/*/*.asm'))
 
 
 def _file_consts(src):
@@ -1948,6 +2017,126 @@ def check_gmp_immutability(files):
     return bad
 
 
+def check_dead_data_symbols(files, headers):
+    """Flag .bss/.data labels referenced nowhere outside their own definition."""
+    bad = []
+    # Count identifier tokens across all hand-written + generated .asm and .inc
+    # files (excluding comments) so cross-file and macro uses are seen.
+    all_paths = list(set(files + headers + glob.glob('src/**/*.asm', recursive=True)))
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    counts = {}
+    texts = {}
+    for p in all_paths:
+        src = open(p).read()
+        texts[p] = src
+        for line in src.split('\n'):
+            code = line.split(';')[0]
+            for tok in tok_re.findall(code):
+                counts[tok] = counts.get(tok, 0) + 1
+
+    sec_re = re.compile(r'^\s*section\s+(\.\w+)')
+    lbl_re = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):\s*(?:res[bwdqt]|d[bwdqt]|times\b|$)')
+    glob_re = re.compile(r'^\s*global\s+([A-Za-z_][A-Za-z0-9_]*)')
+    for p in files:
+        sec = None
+        lines = texts[p].split('\n')
+        gset = set()
+        for line in lines:
+            gm = glob_re.match(line.split(';')[0])
+            if gm:
+                gset.add(gm.group(1))
+        for n, line in enumerate(lines, 1):
+            code = line.split(';')[0]
+            sm = sec_re.match(code)
+            if sm:
+                sec = sm.group(1)
+                continue
+            if sec not in ('.bss', '.data'):
+                continue
+            lm = lbl_re.match(code)
+            if lm:
+                name = lm.group(1)
+                expected = 2 if name in gset else 1
+                if counts.get(name, 0) <= expected:
+                    bad.append((p, n,
+                                "dead %s symbol %s" % (sec, name),
+                                "referenced nowhere; delete it or use alignb for padding"))
+    return bad
+
+
+def check_dead_vocab(files, headers):
+    """Ban obsolete pre-NaN-box vocabulary (TAG_*, edx = tag) in comments/code."""
+    bad = []
+    dead_re = re.compile(
+        r'\bTAG_(?:PTR|BOOL|INT|FLOAT|NONE|NULL|STR|SMALLINT|OBJ|IMM)\b'
+        r'|edx\s*=\s*tag\b|tag\s+in\s+edx\b'
+        r'|rcx\s*=\s*left\s+tag|r8\s*=\s*right\s+tag'
+        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag',
+        re.I)
+    for p in files + headers:
+        for n, line in enumerate(open(p), 1):
+            m = dead_re.search(line)
+            if m:
+                bad.append((p, n,
+                            "obsolete pre-NaN-box vocabulary: %r" % m.group(0),
+                            "Values are single 64-bit NaN-boxed words; update the comment"))
+    return bad
+
+
+VALID_RETURNS = {'owned', 'borrowed', 'value', 'status', 'void', 'ptr'}
+
+def check_returns_contract(files):
+    """Validate machine-readable `;; Returns: <kind>` docblock annotations."""
+    bad = []
+    ret_re = re.compile(r'^;;\s*Returns:\s*(\S+)')
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            m = ret_re.match(line)
+            if m and m.group(1) not in VALID_RETURNS:
+                bad.append((p, n,
+                            "unknown Returns contract %r" % m.group(1),
+                            "use one of: " + ", ".join(sorted(VALID_RETURNS))))
+    return bad
+
+
+def check_duplicate_externs(files):
+    """Forbid duplicate unconditional extern declarations within a single file."""
+    bad = []
+    ext_re = re.compile(r'^\s*extern\s+(.+?)\s*$')
+    for p in files:
+        seen = {}
+        in_macro = False
+        in_ifdef = 0
+        for n, line in enumerate(open(p), 1):
+            code = line.split(';')[0].strip()
+            if code.startswith('%macro'):
+                in_macro = True
+                continue
+            if code.startswith('%endmacro'):
+                in_macro = False
+                continue
+            if in_macro:
+                continue
+            if code.startswith('%if'):
+                in_ifdef += 1
+                continue
+            if code.startswith('%endif'):
+                in_ifdef = max(0, in_ifdef - 1)
+                continue
+            if in_ifdef:
+                continue
+            m = ext_re.match(code)
+            if m:
+                for sym in (s.strip() for s in m.group(1).split(',') if s.strip()):
+                    if sym in seen:
+                        bad.append((p, n,
+                                    "duplicate extern %s (first declared at line %d)" % (sym, seen[sym]),
+                                    "remove the redundant extern"))
+                    else:
+                        seen[sym] = n
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -1970,7 +2159,7 @@ def main():
                 + check_frame_offsets(everything)
                 + check_separators(everything) + check_file_size(everything) + check_docblocks(everything)
                 + check_text(everything) + check_guards(headers)
-                + check_type_tables(everything, nfields)
+                + check_type_tables(everything + headers, nfields)
                 + check_macro_type_tables(everything, nfields)
                 + check_alignment(everything)
                 + check_encoding(everything)
@@ -1987,7 +2176,13 @@ def main():
                 + check_handler_vm_regs(everything)
                 + check_lazy_publish(everything)
                 + check_abi_contracts(everything)
-                + check_gmp_immutability(everything))
+                + check_gmp_immutability(everything)
+                + check_tp_flags_writes(everything)
+                + check_no_raw_ob_head(everything + headers)
+                + check_dead_data_symbols(everything, headers)
+                + check_dead_vocab(everything, headers)
+                + check_returns_contract(everything)
+                + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

@@ -488,7 +488,6 @@ DEF_FUNC_LOCAL cg_s_expr, CST_FRAME
     jne .plain_discard
     mov rdi, rbx
     mov esi, [r12 + CompUnit.scope]
-    extern sym_at
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     jne .plain_discard
@@ -715,7 +714,6 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     mov rcx, [rbp - CTA_LINE]
     call cg_emit
 
-    extern none_singleton
     lea rsi, [rel none_singleton]
     INCREF rsi
     mov rdi, r12

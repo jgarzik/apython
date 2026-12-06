@@ -492,7 +492,6 @@ DEF_FUNC op_call, CL_FRAME
     ; is a bug in the callee, and pushing the NULL -- which is what this did --
     ; hands it to whichever instruction dereferences it first.  CPython's
     ; _Py_CheckFunctionResult says the same thing in the same words.
-    extern exc_SystemError_type
     extern set_exception
     SET_EXC exc_SystemError_type, "NULL result without error in call"
     jmp .propagate_exc
@@ -513,7 +512,6 @@ DEF_FUNC op_call, CL_FRAME
 
 .propagate_exc:
     ; Exception pending from callee — propagate to caller's handler
-    extern eval_exception_unwind
     leave
     PUBLISH_SP_VM  ; update — cleanup already popped/DECREF'd args
     jmp eval_exception_unwind
@@ -828,14 +826,12 @@ DEF_FUNC op_call_function_ex
     push rsi
     sub rsp, 8
     mov rdi, [rbp - CFX_FUNC]
-    extern systrace_c_callable
     call systrace_c_callable
     mov [rbp - CFX_CFUNC], rax
     test rax, rax
     jz .cfex_pos_noprof
     mov rdi, rax
     xor esi, esi                            ; c_call
-    extern systrace_c_event
     call systrace_c_event
 .cfex_pos_noprof:
     add rsp, 8
@@ -1102,7 +1098,6 @@ DEF_FUNC op_call_function_ex
     jne .cfex_prof_post
     mov esi, 2                              ; c_exception
 .cfex_prof_post:
-    extern systrace_c_event
     call systrace_c_event
 .cfex_no_prof_post:
     ; PEP 669 C_RETURN / C_RAISE before args/func are DECREFed
@@ -1158,7 +1153,6 @@ DEF_FUNC op_call_function_ex
 
 .cfex_propagate_exc:
     ; Exception pending from callee — propagate to caller's handler
-    extern eval_exception_unwind
     add rsp, CFX_CARVE
     pop r12
     pop rbx
@@ -1169,7 +1163,6 @@ DEF_FUNC op_call_function_ex
 .cfex_not_callable:
     mov rsi, [rbp - CFX_FUNC]
     CSTRING rdi, `'\x01' object is not callable`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 END_FUNC op_call_function_ex
 
@@ -1388,7 +1381,6 @@ DEF_FUNC op_before_with
     extern dunder_enter
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel dunder_enter]
-    extern dunder_lookup
     call dunder_lookup
     V_TEST_PTR rax, rcx
     ja .bw_no_either_set_rsi
@@ -1396,7 +1388,6 @@ DEF_FUNC op_before_with
     call obj_decref
     mov rsi, rbx
     CSTRING rdi, `'\x01' object does not support the context manager protocol (missed __exit__ method)`
-    extern raise_type_error_with_name
     jmp raise_type_error_with_name
 .bw_no_either_set_rsi:
     mov rsi, rbx

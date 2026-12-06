@@ -72,7 +72,6 @@ extern cg_unit_free
 extern cg_unit_init
 extern exc_from_cstr
 extern exc_set_context
-extern obj_decref
 extern par_expect
 extern par_expr
 extern par_module
@@ -83,7 +82,6 @@ extern par_finish_list
 extern cg_body
 extern par_kind
 extern par_advance
-extern str_from_cstr_heap
 
 ; --- Named frame-layout constants ---
 CI_SRC   equ 16
@@ -730,7 +728,6 @@ DEF_FUNC par_eval_root, PER_FRAME
     lea rsi, [rel exc_IndentationError_type]
     CSTRING rdx, "unexpected indent"
     extern comp_error_span
-    extern exc_IndentationError_type
     call comp_error_span
 .fail:
     xor eax, eax
@@ -1966,12 +1963,8 @@ END_FUNC par_single_check
 
 section .text
 
-extern ap_free
-extern ap_malloc
 extern ap_strlen
-extern obj_decref
 extern pyc_read_file
-extern str_from_cstr_heap
 extern sys_close
 extern sys_fstat
 extern sys_open
@@ -2269,10 +2262,7 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_decref
-extern none_singleton
 extern obj_incref
-extern str_from_cstr_heap
 extern str_type
 extern code_type
 extern bytes_type
@@ -2296,7 +2286,6 @@ section .bss
 ; Set by ev_resolve_ns when it had to build the locals mapping itself; the
 ; caller takes it from here and releases it.  Read immediately after the call,
 ; so a nested eval cannot race it.
-ev_locals_owned: resq 1
 
 section .text
 
@@ -2313,14 +2302,15 @@ section .text
 ;;   globals only   -> locals = globals
 ;;   both given     -> used as they are
 ;; ============================================================================
-NS_ARGS  equ 8
-NS_NARGS equ 16
-NS_GLOB  equ 24
-NS_LOC   equ 32
-NS_FRAME equ 40          ; + 1 push = 48
+NS_ARGS   equ 8
+NS_NARGS  equ 16
+NS_GLOB   equ 24
+NS_LOC    equ 32
+NS_OWNLOC equ 40
+NS_FRAME  equ 40         ; + 1 push = 48, 16-aligned
 DEF_FUNC ev_resolve_ns, NS_FRAME
     push rbx
-    mov qword [gs:ThreadState.ts_ev_locals_owned], 0
+    mov qword [rbp - NS_OWNLOC], 0
     mov [rbp - NS_ARGS], rdi
     mov [rbp - NS_NARGS], rsi
     mov qword [rbp - NS_GLOB], 0
@@ -2378,7 +2368,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     pop rcx
     test rax, rax
     jz .ftl_failed
-    mov [gs:ThreadState.ts_ev_locals_owned], rax
+    mov [rbp - NS_OWNLOC], rax
     mov rdx, rax
     jmp .use_frame_locals
 .ftl_failed:
@@ -2413,6 +2403,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
 
     mov rax, [rbp - NS_GLOB]
     mov rdx, [rbp - NS_LOC]
+    mov rcx, [rbp - NS_OWNLOC]
     pop rbx
     leave
     ret
@@ -2664,7 +2655,6 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     ERR_NULL .ev_own_prop_0     ; nothing is held yet
     mov [rbp - EV_GLOB], rax
     mov [rbp - EV_LOC], rdx
-    mov rcx, [gs:ThreadState.ts_ev_locals_owned]
     mov [rbp - EV_OWNLOC], rcx
 
     mov rdi, rax
@@ -2874,7 +2864,6 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     ERR_NULL .ev_own_prop_2     ; nothing is held yet
     mov [rbp - EV_GLOB], rax
     mov [rbp - EV_LOC], rdx
-    mov rcx, [gs:ThreadState.ts_ev_locals_owned]
     mov [rbp - EV_OWNLOC], rcx
 
     mov rdi, rax

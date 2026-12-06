@@ -214,13 +214,12 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     ; for static immutable builtin types (their tp_dicts never mutate after init,
     ; so dict_get_mro_nolock is 100% lock-free and avoids bucket contention).
     mov rax, [rdi + PyTypeObject.tp_flags]
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .tlc_check_ver
     test rax, TYPE_FLAG_HEAPTYPE
     jz .tlc_walk_only
 .tlc_check_ver:
-    shr rax, TYPE_VERSION_SHIFT
+    mov eax, [rdi + PyTypeObject.tp_version]
     test eax, eax
     jz .tlc_walk_only
 
@@ -241,8 +240,7 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 
     ; Lock bucket, read live tp_version under lock, and test hit.
     TC_LOCK_SLOT r8
-    mov rax, [rbx + PyTypeObject.tp_flags]
-    shr rax, TYPE_VERSION_SHIFT
+    mov eax, [rbx + PyTypeObject.tp_version]
     test eax, eax
     jz .tlc_unlock_walk_only
     mov [rbp - TLC_VER], rax
@@ -276,8 +274,7 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 
     ; Re-lock bucket and verify tp_version did not change during tc_walk.
     TC_LOCK_SLOT r8
-    mov r9, [rbx + PyTypeObject.tp_flags]
-    shr r9, TYPE_VERSION_SHIFT
+    mov r9d, [rbx + PyTypeObject.tp_version]
     cmp r9, [rbp - TLC_VER]
     jne .tlc_skip_fill
 

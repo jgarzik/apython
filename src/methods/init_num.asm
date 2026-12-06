@@ -111,10 +111,6 @@ extern mn_hex
 extern mn_is_integer
 extern mn_to_bytes
 
-extern gs_real
-extern gs_imag
-extern gs_numerator
-extern gs_denominator
 
 section .text
 
@@ -169,10 +165,11 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     ADD_FN_NK mn_to_bytes, int_method_to_bytes, 1, 3
 
 
-    ; Add from_bytes as classmethod
+    ; Add from_bytes as classmethod (accepts byteorder=, signed= kwargs)
     lea rdi, [rel int_classmethod_from_bytes]
     lea rsi, [rel mn_from_bytes]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     push rax                    ; save builtin_func
 
     ; Wrap in PyClassMethodObject (GC-tracked)
@@ -193,7 +190,7 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     call str_intern_cstr
     push rax                    ; save key
 
-    ; dict_set(dict, key, classmethod_wrapper, TAG_PTR, TAG_PTR)
+    ; dict_set(dict, key, classmethod_wrapper)
     mov rdi, rbx
     mov rsi, rax                ; key
     mov rdx, [rsp + 8]         ; classmethod wrapper
@@ -364,7 +361,6 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     ; (matching CPython's PyMemberDef T_DOUBLE | READONLY).
     extern member_descr_new
     lea rdi, [rel gs_real]
-    extern str_intern_cstr
     call str_intern_cstr
     push rax
     sub rsp, 8
@@ -380,11 +376,9 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     mov rdi, rbx
     push rdx
     sub rsp, 8
-    extern dict_set_str
     call dict_set_str
     add rsp, 8
     pop rdi
-    extern obj_decref
     call obj_decref
     add rsp, 16
 

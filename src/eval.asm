@@ -980,7 +980,6 @@ DEF_FUNC_BARE eval_exception_unwind
     test rdi, rdi
     jz .no_cfex_kwnames
     mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
-    extern obj_decref
     call obj_decref
 .no_cfex_kwnames:
 
@@ -1197,7 +1196,7 @@ DEF_FUNC_BARE eval_exception_unwind
     ; Clear instr_ptr so gen_throw/gen_send detect exhaustion
     mov qword [r12 + PyFrame.instr_ptr], 0
     xor eax, eax
-    xor edx, edx              ; TAG_NULL for proper value return
+    xor edx, edx              ; NULL Value for proper value return
     jmp eval_return
 END_FUNC eval_exception_unwind
 

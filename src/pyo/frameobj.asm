@@ -747,7 +747,6 @@ section .rodata
 fsa_ro_open: db "attribute '", 0
 fsa_ro_tail: db "' of 'frame' objects is not writable", 0
 section .bss
-fsa_buf: resb 128
 section .text
 
 ;; ============================================================================
@@ -1190,6 +1189,8 @@ SGF_PREV  equ 24
 SGF_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC sys_getframe_func, SGF_FRAME
     push rbx
+    cmp rsi, 1
+    ja .sgf_args
     mov qword [rbp - SGF_DEPTH], 0
     test rsi, rsi
     jz .sgf_have_depth
@@ -1242,6 +1243,10 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     leave
     ret
 
+.sgf_args:
+    SET_EXC exc_TypeError_type, "_getframe() takes at most 1 argument"
+    jmp .sgf_null
+
 .sgf_too_deep:
     SET_EXC exc_ValueError_type, "call stack is not deep enough"
     pop rbx
@@ -1269,7 +1274,6 @@ SCF_NEXT  equ 32            ; the next ThreadState, read before Python can run
 SCF_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC sys_current_frames_func, SCF_FRAME
     push rbx
-    extern dict_new
     call dict_new
     test rax, rax
     jz .scf_fail
@@ -1297,7 +1301,6 @@ DEF_FUNC sys_current_frames_func, SCF_FRAME
     mov rdi, [rbp - SCF_DICT]
     mov rsi, [rbp - SCF_KEY]
     mov rdx, [rbp - SCF_VIEW]
-    extern dict_set
     call dict_set_str               ; takes its own references
     mov rax, [rbp - SCF_KEY]
     DECREF_V rax, rcx
@@ -1382,7 +1385,6 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     push rax
     sub rsp, 8
     mov rsi, rax
-    extern dict_get
     call dict_get       ; err: tested at .sgm_miss, once the key is released
     add rsp, 8
     pop rcx
@@ -1692,7 +1694,6 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     ; frame running module-level code (exec, eval, a module body) it is the
     ; caller's own dict, often the module's globals, and unittest's
     ; assertRaises clears every frame of the traceback it catches.
-    extern dict_new
     call dict_new
     test rax, rax
     jz .fmc_failed              ; out of memory, already recorded
@@ -1775,6 +1776,9 @@ frame_object_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 fo_name: db "frame", 0

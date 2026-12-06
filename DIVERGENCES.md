@@ -37,7 +37,7 @@ file in the commit that closes it.
   BytesIO, Task -- which means a field on each of those structs, a zeroing
   store at each of their forty-odd allocation sites, a release in each
   dealloc, and, because `type` is one of them, a second new `PyTypeObject`
-  field and another pass over all 94 tables.  A missed zeroing store is a
+  field and another pass over all 144 static type tables.  A missed zeroing store is a
   garbage pointer walked as a list.  The whole of it buys one number that
   still would not match CPython's, since the basicsizes it is an offset into
   differ anyway.
@@ -125,7 +125,7 @@ blessing a divergence instead of catching it.
 
 Threads are real pthreads executing Python bytecode in parallel with no global
 interpreter lock (`sys._is_gil_enabled() -> False`; `src/sync.asm` and
-`src/gil.asm`), and CPython's own `threading.py`, `queue.py` and
+`src/attach.asm`), and CPython's own `threading.py`, `queue.py` and
 `concurrent.futures` run on it unchanged.  What differs from CPython:
 
 - **Signals are blocked in every thread but the main one.**  CPython leaves
@@ -203,20 +203,16 @@ read; `sys.implementation.cache_tag` is `apython-312`.
 
 ## `type.__flags__` reports a subset of CPython's Py_TPFLAGS_*
 
-`tp_flags` cannot be handed back raw -- the low 32 bits are this tree's own
-layout and the high 32 are the type version -- so `__flags__` translates.  The
-translation is faithful for every bit it reports, and it does not report the
-ones this tree has no counterpart for:
+`tp_flags` cannot be handed back raw -- its bit positions are this tree's own
+layout -- so `__flags__` translates (with `tp_version` stored in its own qword
+on `PyTypeObject`).  The translation is faithful for every bit it reports, and
+it does not report the ones this tree has no counterpart for:
 
   - `MANAGED_DICT` and `MANAGED_WEAKREF`.  The absence of managed dicts is
     itself recorded above; an instance dict here is an ordinary field, and
     saying otherwise would be a lie about the layout.
   - `HAVE_VECTORCALL` and `ITEMS_AT_END`, which describe CPython's call and
     allocation internals.
-
-`HAVE_GC` is reported and differs on a few builtins: `int`, `str`, `bytes` and
-`float` are collector-tracked here and are not in CPython.  That is a real
-difference in what the collector walks, not a translation gap.
 
 A partial answer is a hazard -- code masking a bit that is not modelled reads
 a confident zero -- and the alternative is not better: refusing to answer at
@@ -304,3 +300,26 @@ include variable storage.
 What this costs is `test.support.check_sizeof`, which asserts exact figures:
 those tests fail rather than crash, and they are measuring CPython's layout
 rather than a property of the language.
+
+## Permanent Scope Boundaries
+
+The following CPython-specific areas are permanently outside apython's mission
+(a standalone Linux x86-64 pure-assembly Python 3.12 runtime) and are tracked
+as exclusions in `tests/conformance_scope.txt`:
+
+- **CPython C API and native `.so` extension ABI:** `test_capi`, `_testcapi`,
+  `_testclinic`, `_testbuffer`'s C `ndarray`, `test_cext`, `test_cppext`,
+  `test_embed`, `test_stable_abi_ctypes`, `test_importlib.extension`, and
+  `test_peg_generator.test_c_parser`.
+- **CPython source-tree and host-debugger tooling:** `test_gdb`,
+  `test_perf_profiler`, `test_perfmaps`, `test_asdl_parser`, and
+  `test_fileutils`.
+- **CPython internal caches, exact bytecode offsets, and object-size/NaN
+  layout details:** `test_type_cache`, exact CPython bytecode-offset assertions
+  in `test_monitoring`, exact CPython `sys.getsizeof` struct-size assertions,
+  and negative-NaN payload sign preservation (NaN-boxing canonicalizes NaNs to
+  a positive quiet NaN).
+
+Subinterpreters (`test_interpreters`, `test__xxsubinterpreters`,
+`test__xxinterpchannels`) are not a permanent exclusion; they remain a deferred
+architectural track in [ROADMAP.md](ROADMAP.md).

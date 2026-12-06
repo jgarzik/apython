@@ -7,8 +7,9 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posix.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 
@@ -1784,9 +1785,6 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
-    je .ptp_seq_ok
-    lea rcx, [rel list_type]
-    cmp rax, rcx
     jne .ptp_bad
 .ptp_seq_ok:
     cmp qword [rdi + PyTupleObject.ob_size], 2
@@ -2386,22 +2384,22 @@ DEF_FUNC posixat_register, PAR_FRAME
     push rbx
     mov r12, rdi
 
-    MODULE_ADD_FUNC pat_open,     pat_n_open
-    MODULE_ADD_FUNC pat_stat,     pat_n_stat
-    MODULE_ADD_FUNC pat_lstat,    pat_n_lstat
-    MODULE_ADD_FUNC pat_unlink,   pat_n_unlink
-    MODULE_ADD_FUNC pat_unlink,   pat_n_remove
-    MODULE_ADD_FUNC pat_rmdir,    pat_n_rmdir
-    MODULE_ADD_FUNC pat_mkdir,    pat_n_mkdir
-    MODULE_ADD_FUNC pat_rename,   pat_n_rename
-    MODULE_ADD_FUNC pat_rename,   pat_n_replace
-    MODULE_ADD_FUNC pat_link,     pat_n_link
-    MODULE_ADD_FUNC pat_symlink,  pat_n_symlink
-    MODULE_ADD_FUNC pat_readlink, pat_n_readlink
-    MODULE_ADD_FUNC pat_chmod,    pat_n_chmod
-    MODULE_ADD_FUNC pat_chown,    pat_n_chown
-    MODULE_ADD_FUNC pat_access,   pat_n_access
-    MODULE_ADD_FUNC pat_utime,    pat_n_utime
+    MODULE_ADD_FUNC_KW pat_open,     pat_n_open
+    MODULE_ADD_FUNC_KW pat_stat,     pat_n_stat
+    MODULE_ADD_FUNC_KW pat_lstat,    pat_n_lstat
+    MODULE_ADD_FUNC_KW pat_unlink,   pat_n_unlink
+    MODULE_ADD_FUNC_KW pat_unlink,   pat_n_remove
+    MODULE_ADD_FUNC_KW pat_rmdir,    pat_n_rmdir
+    MODULE_ADD_FUNC_KW pat_mkdir,    pat_n_mkdir
+    MODULE_ADD_FUNC_KW pat_rename,   pat_n_rename
+    MODULE_ADD_FUNC_KW pat_rename,   pat_n_replace
+    MODULE_ADD_FUNC_KW pat_link,     pat_n_link
+    MODULE_ADD_FUNC_KW pat_symlink,  pat_n_symlink
+    MODULE_ADD_FUNC_KW pat_readlink, pat_n_readlink
+    MODULE_ADD_FUNC_KW pat_chmod,    pat_n_chmod
+    MODULE_ADD_FUNC_KW pat_chown,    pat_n_chown
+    MODULE_ADD_FUNC_KW pat_access,   pat_n_access
+    MODULE_ADD_FUNC_KW pat_utime,    pat_n_utime
     MODULE_ADD_FUNC pat_listdir,  pat_n_listdir
     MODULE_ADD_FUNC pat_chdir,    pat_n_chdir
     MODULE_ADD_FUNC pat_truncate, pat_n_truncate

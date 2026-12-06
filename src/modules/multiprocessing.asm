@@ -14,7 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -36,9 +36,8 @@ extern gc_dealloc
 extern gc_track
 extern gc_untrack
 extern getset_descr_new
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
@@ -82,11 +81,7 @@ EAGAIN_ERRNO    equ 11
 ETIMEDOUT_ERRNO equ 110
 
 struc PySemLockObject
-    .ob_ref_local:  resd 1              ; +0
-    .ob_ref_shared: resd 1              ; +4
-    .ob_tid:        resd 1              ; +8
-    .ob_mutex:      resd 1              ; +12
-    .ob_type:       resq 1              ; +16
+    OB_HEAD
     .sl_handle:     resq 1              ; +24  sem_t* (0 = SEM_FAILED)
     .sl_last_tid:   resq 1              ; +32  owner ts_tid
     .sl_count:      resq 1              ; +40  net acquire count in this process
@@ -331,7 +326,7 @@ DEF_FUNC_LOCAL semlock_clear, 8         ; + 1 push = 16-aligned
 END_FUNC semlock_clear
 
 ;; ============================================================================
-;; semlock_type_new(rdi = cls, rsi = args, rdx = nargs) -> (rax = obj, edx = tag)
+;; semlock_type_new(rdi = cls, rsi = args, rdx = nargs) -> rax = obj
 ;; SemLock(kind, value, maxvalue, name, unlink)
 ;; ============================================================================
 SLN_CLS    equ 8
@@ -1276,6 +1271,25 @@ MPM_DICT  equ 24
 MPM_FLAGS equ 32
 MPM_FRAME equ 32                        ; + 2 pushes = 48, 16-aligned
 
+%macro SL_ADD_METHOD_KW 2
+    CSTRING rdi, %2
+    call str_from_cstr_heap
+    mov [rbp - MPM_KEY], rax
+    lea rdi, [rel %1]
+    CSTRING rsi, %2
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov [rbp - MPM_VAL], rax
+    mov rdi, rbx
+    mov rsi, [rbp - MPM_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - MPM_VAL]
+    call obj_decref
+    mov rdi, [rbp - MPM_KEY]
+    call obj_decref
+%endmacro
+
 %macro SL_ADD_METHOD 2
     CSTRING rdi, %2
     call str_from_cstr_heap
@@ -1329,7 +1343,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     jz .fail
     mov rbx, rax
 
-    SL_ADD_METHOD semlock_m_acquire,    "acquire"
+    SL_ADD_METHOD_KW semlock_m_acquire, "acquire"
     SL_ADD_METHOD semlock_m_release,    "release"
     SL_ADD_METHOD semlock_m_enter,      "__enter__"
     SL_ADD_METHOD semlock_m_exit,       "__exit__"
@@ -1542,6 +1556,9 @@ semlock_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 align 8

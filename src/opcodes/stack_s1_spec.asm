@@ -19,6 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "ic_guards.inc"
 
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
@@ -122,7 +123,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int_s1
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2
@@ -151,7 +151,6 @@ DEF_FUNC_BARE op_binary_op_multiply_int_s1
     VPUSH r14
     PUBLISH_FRAME
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2
@@ -378,7 +377,6 @@ DEF_FUNC_BARE op_binary_op_add_int_store_fast_s1
     PUBLISH_FRAME
     sub rax, [rel v_int_bias]
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]
@@ -415,7 +413,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int_store_fast_s1
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]
@@ -806,32 +803,14 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     ja .lai_s1_deopt
 
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lai_s1_deopt
 
     LOAD_INST_DICT rsi, rdi, .lai_s1_deopt
     test rsi, rsi
     jz .lai_s1_deopt
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_s1_deopt
-
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shr r9d, 1
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_s1_deopt
-
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_s1_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_deopt
 
     CLEAR_ATTR_ERROR_PENDING_VM
     INCREF_V_VM rax, rdx
@@ -853,8 +832,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
 
     OBJ_LOCK rdi
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
     jne .lai_s1_mt_unlock_inst_deopt
 
@@ -867,22 +845,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     jne .lai_s1_mt_unlock_inst_deopt
 
     OBJ_LOCK rsi
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_s1_mt_unlock_both_deopt
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shr r9d, 1
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_s1_mt_unlock_both_deopt
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_s1_mt_unlock_both_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_mt_unlock_both_deopt
 
     INCREF_V_VM rax, rdx
     OBJ_UNLOCK rsi
@@ -935,8 +898,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
     V_TEST_PTR r14, rax
     ja .lamnd_s1_deopt
     mov rax, [r14 + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, [rbx]
     jne .lamnd_s1_deopt
 
@@ -950,7 +912,6 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
 
 .lamnd_s1_deopt:
     VPUSH r14
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .lamnd_s1_deopt_mt
     mov dword [rbx], 0

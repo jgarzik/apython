@@ -92,7 +92,6 @@ DEF_FUNC_LOCAL cm_to_parts, CM1_FRAME
     V_TEST_PTR rax, rcx
     ja .ctp_bad_complex
     mov rcx, [rax + PyObject.ob_type]
-    extern complex_type
     lea rdx, [rel complex_type]
     cmp rcx, rdx
     je .ctp_is_complex
@@ -1024,7 +1023,6 @@ DEF_FUNC cmath_isclose, CIC_FRAME
     movsd xmm1, [rbp - CIC_A + 8]
     subsd xmm1, [rbp - CIC_B + 8]
     and rsp, -16
-    extern hypot
     call hypot wrt ..plt
     movsd [rbp - CIC_DIFF], xmm0
 
@@ -1144,7 +1142,7 @@ DEF_FUNC cmath_module_create, CMC_FRAME
     MODULE_ADD_FUNC cmath_isnan,    cm_n_isnan
     MODULE_ADD_FUNC cmath_isinf,    cm_n_isinf
     MODULE_ADD_FUNC cmath_isfinite, cm_n_isfinite
-    MODULE_ADD_FUNC cmath_isclose,  cm_n_isclose
+    MODULE_ADD_FUNC_KW cmath_isclose,  cm_n_isclose
 
     CM_ADD_FLOAT cm_n_pi,  0x400921FB54442D18
     CM_ADD_FLOAT cm_n_e,   0x4005BF0A8B145769

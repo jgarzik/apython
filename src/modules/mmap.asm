@@ -21,7 +21,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 ASM_INIT
 extern none_singleton
@@ -80,11 +80,7 @@ struc MHandle
 endstruc
 
 struc PyMmapBufObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mb_handle:     resq 1
     .mb_writable:   resq 1
 endstruc
@@ -1118,7 +1114,6 @@ DEF_FUNC mmapbuf_bf_getbuffer, MBG_FRAME
     leave
     ret
 .mbg_ro_err:
-    extern exc_BufferError_type
     SET_EXC exc_BufferError_type, "Object is not writable."
     mov rax, -1
     pop rbx
@@ -1286,6 +1281,9 @@ mmapbuf_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq mmapbuf_as_buffer        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 mb_tp_name:    db "_mmapcore.MmapBuffer", 0

@@ -1,5 +1,6 @@
 build/
 apython
+apython-*
 __pycache__/
 *.pyc
 

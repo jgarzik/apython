@@ -8,7 +8,7 @@ fallback reports a float as an AttributeError.
 """
 
 
-def index(a):
+def index(a, /):
     """a.__index__(), with PyNumber_Index's refusals rather than __index__'s.
 
     operator.py's fallback is `return a.__index__()`, so a float arrives as
@@ -41,7 +41,7 @@ def index(a):
     return int(result)
 
 
-def _compare_digest(a, b):
+def _compare_digest(a, b, /):
     """A comparison whose running time does not depend on where the first
     difference is.
 
@@ -82,3 +82,60 @@ def _compare_digest(a, b):
     for i in range(max(len(a), len(b))):
         result |= a[i % len(a)] ^ b[i % len(b)]
     return result == 0
+
+
+# Positional-only operator functions matching CPython's C _operator module.
+def lt(a, b, /): return a < b
+def le(a, b, /): return a <= b
+def eq(a, b, /): return a == b
+def ne(a, b, /): return a != b
+def ge(a, b, /): return a >= b
+def gt(a, b, /): return a > b
+def not_(a, /): return not a
+def truth(a, /): return True if a else False
+def is_(a, b, /): return a is b
+def is_not(a, b, /): return a is not b
+def abs(a, /): return __import__("builtins").abs(a)
+def add(a, b, /): return a + b
+def and_(a, b, /): return a & b
+def floordiv(a, b, /): return a // b
+def inv(a, /): return ~a
+def invert(a, /): return ~a
+def lshift(a, b, /): return a << b
+def mod(a, b, /): return a % b
+def mul(a, b, /): return a * b
+def matmul(a, b, /): return a @ b
+def neg(a, /): return -a
+def or_(a, b, /): return a | b
+def pos(a, /): return +a
+def pow(a, b, /): return a ** b
+def rshift(a, b, /): return a >> b
+def sub(a, b, /): return a - b
+def truediv(a, b, /): return a / b
+def xor(a, b, /): return a ^ b
+def concat(a, b, /):
+    if not hasattr(a, "__getitem__"):
+        raise TypeError("'%s' object can't be concatenated" % type(a).__name__)
+    return a + b
+def contains(a, b, /): return b in a
+def delitem(a, b, /): del a[b]
+def getitem(a, b, /): return a[b]
+def setitem(a, b, c, /): a[b] = c
+def iadd(a, b, /): a += b; return a
+def iand(a, b, /): a &= b; return a
+def iconcat(a, b, /):
+    if not hasattr(a, "__getitem__"):
+        raise TypeError("'%s' object can't be concatenated" % type(a).__name__)
+    a += b
+    return a
+def ifloordiv(a, b, /): a //= b; return a
+def ilshift(a, b, /): a <<= b; return a
+def imod(a, b, /): a %= b; return a
+def imul(a, b, /): a *= b; return a
+def imatmul(a, b, /): a @= b; return a
+def ior(a, b, /): a |= b; return a
+def ipow(a, b, /): a **= b; return a
+def irshift(a, b, /): a >>= b; return a
+def isub(a, b, /): a -= b; return a
+def itruediv(a, b, /): a /= b; return a
+def ixor(a, b, /): a ^= b; return a

@@ -70,7 +70,7 @@ SET_EMPTY_CAP equ 1
 ; Tombstone marker for deleted entries (must not collide with any tag)
 
 ;; ============================================================================
-;; set_new() -> PySetObject* (uses PyDictObject layout)
+;; set_new() -> PySetObject* 
 ;; Allocate a new empty set with initial capacity 8
 ;; ============================================================================
 DEF_FUNC_BARE set_new
@@ -91,23 +91,23 @@ DEF_FUNC set_new_of_type
     mov r12, rdi                ; the type to build
 
     ; Allocate set header (GC-tracked, reuses PyDictObject layout)
-    mov edi, PyDictObject_size
+    mov edi, PySetObject_size
     mov rsi, r12
     call gc_alloc
     mov rbx, rax                ; rbx = set (ob_ref_local=1, ob_type set)
 
-    mov qword [rbx + PyDictObject.ob_size], 0
-    mov qword [rbx + PyDictObject.dk_version], 0
-    mov qword [rbx + PyDictObject.dk_tombstones], 0
-    mov qword [rbx + SET_FINGER], 0
-    mov qword [rbx + SET_HASH], -1      ; no hash has been asked for yet
+    mov qword [rbx + PySetObject.ob_size], 0
+    mov qword [rbx + PySetObject.dk_version], 0
+    mov qword [rbx + PySetObject.dk_tombstones], 0
+    mov qword [rbx + PySetObject.set_finger], 0
+    mov qword [rbx + PySetObject.set_hash], -1      ; no hash has been asked for yet
 
     ; Point at the shared empty table so empty sets and pre-reserved set
     ; literals pay zero initial table allocation (same pattern as
     ; dict_empty_entries in dict_new).
-    mov qword [rbx + PyDictObject.capacity], SET_EMPTY_CAP
+    mov qword [rbx + PySetObject.capacity], SET_EMPTY_CAP
     lea rax, [rel set_empty_entries]
-    mov [rbx + PyDictObject.entries], rax
+    mov [rbx + PySetObject.entries], rax
 
     mov rdi, rbx
     call gc_track
@@ -161,17 +161,17 @@ global set_release_table
 DEF_FUNC set_release_table, 8           ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
-    mov rdi, [rbx + PyDictObject.entries]
+    mov rdi, [rbx + PySetObject.entries]
     lea rax, [rel set_empty_entries]
     cmp rdi, rax
     je .srt_done                        ; already shared; nothing to release
     call ap_free
     lea rax, [rel set_empty_entries]
-    mov [rbx + PyDictObject.entries], rax
-    mov qword [rbx + PyDictObject.capacity], SET_EMPTY_CAP
-    mov qword [rbx + PyDictObject.dk_tombstones], 0
-    mov qword [rbx + SET_FINGER], 0
-    mov qword [rbx + SET_HASH], -1
+    mov [rbx + PySetObject.entries], rax
+    mov qword [rbx + PySetObject.capacity], SET_EMPTY_CAP
+    mov qword [rbx + PySetObject.dk_tombstones], 0
+    mov qword [rbx + PySetObject.set_finger], 0
+    mov qword [rbx + PySetObject.set_hash], -1
 .srt_done:
     pop rbx
     leave
@@ -252,7 +252,7 @@ DEF_FUNC set_coerce_operand, SCO_FRAME
 END_FUNC set_coerce_operand
 
 ;; ============================================================================
-;; frozenset_hash(rdi = self, edx = tag) -> rax = the hash
+;; frozenset_hash(rdi = self) -> rax = the hash
 ;;
 ;; frozenset_type.tp_hash was 0, so a frozenset could not be a dict key or a
 ;; set member -- the very things it exists for.  This is CPython's own
@@ -273,12 +273,12 @@ DEF_FUNC frozenset_hash
     ; times the element count, so `hash(f)` in a loop over a hundred-element
     ; frozenset read five hundred slots each time round.  Every use of a
     ; frozenset as a dict key or a set member goes through here.
-    mov rax, [rbx + SET_HASH]
+    mov rax, [rbx + PySetObject.set_hash]
     cmp rax, -1
     jne .fsh_ret
 
-    mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.capacity]
+    mov r12, [rbx + PySetObject.entries]
+    mov r13, [rbx + PySetObject.capacity]
     xor r8d, r8d                ; the accumulator; nothing here calls out
     xor ecx, ecx
 
@@ -309,7 +309,7 @@ DEF_FUNC frozenset_hash
 .fsh_length:
     ; Fold the size in, so frozensets of different sizes do not collide as
     ; readily, then scramble once more.
-    mov rax, [rbx + PyDictObject.ob_size]
+    mov rax, [rbx + PySetObject.ob_size]
     inc rax
     mov edi, 1927868237
     imul rax, rdi
@@ -326,7 +326,7 @@ DEF_FUNC frozenset_hash
     mov eax, 590923713
 
 .fsh_store:
-    mov [rbx + SET_HASH], rax
+    mov [rbx + PySetObject.set_hash], rax
 
 .fsh_ret:
     pop r13
@@ -412,8 +412,8 @@ DEF_FUNC_LOCAL set_find_slot
 
     ; Keep everything the probe loop needs in registers (entry array, mask, key,
     ; and hash) and load each slot's key once per probe.
-    mov r14, [rbx + PyDictObject.entries]
-    mov r15, [rbx + PyDictObject.capacity]
+    mov r14, [rbx + PySetObject.entries]
+    mov r15, [rbx + PySetObject.capacity]
     dec r15                     ; mask
 
     ; i = (i * 5 + 1 + perturb) & mask, perturb >>= 5 -- dict's recurrence.
@@ -473,7 +473,7 @@ DEF_FUNC_LOCAL set_find_slot
     ; Different Values still need the real question asked: 1.0 == 1, and a
     ; user class decides for itself.  Release OBJ_LOCK across __eq__, pinning
     ; the stored key so another thread or __eq__ cannot free it.
-    mov rdx, [rbx + PyDictObject.dk_version]
+    mov rdx, [rbx + PySetObject.dk_version]
     mov [rbp - SFS_VER], rdx
     mov [rbp - SFS_KEY], rdi
     INCREF_V rdi, rdx
@@ -500,9 +500,9 @@ DEF_FUNC_LOCAL set_find_slot
 
     OBJ_LOCK rbx
     mov rdx, [rbp - SFS_VER]
-    cmp rdx, [rbx + PyDictObject.dk_version]
+    cmp rdx, [rbx + PySetObject.dk_version]
     jne .sfs_restart
-    cmp r14, [rbx + PyDictObject.entries]
+    cmp r14, [rbx + PySetObject.entries]
     jne .sfs_restart
     test edi, edi
     jnz .found_existing
@@ -586,12 +586,12 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
     mov r14, rsi                ; the capacity asked for
 
     ; Save old entries and capacity
-    mov r12, [rbx + PyDictObject.entries]    ; old entries
-    mov r13, [rbx + PyDictObject.capacity]   ; old capacity
+    mov r12, [rbx + PySetObject.entries]    ; old entries
+    mov r13, [rbx + PySetObject.capacity]   ; old capacity
 
-    mov [rbx + PyDictObject.capacity], r14
-    mov qword [rbx + PyDictObject.dk_tombstones], 0  ; rehash clears tombstones
-    mov qword [rbx + SET_FINGER], 0     ; and the table it indexed is gone
+    mov [rbx + PySetObject.capacity], r14
+    mov qword [rbx + PySetObject.dk_tombstones], 0  ; rehash clears tombstones
+    mov qword [rbx + PySetObject.set_finger], 0     ; and the table it indexed is gone
 
     ; Allocate new entries array
     imul rdi, r14, SET_ENTRY_SIZE
@@ -605,12 +605,12 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
     call ap_memset
 
     ; Store new entries pointer
-    mov [rbx + PyDictObject.entries], r15
+    mov [rbx + PySetObject.entries], r15
 
     ; Rehash: iterate old entries, re-insert non-empty ones.  ob_size is the
     ; count of them and nothing here calls out, so the walk stops on the last
     ; one rather than at the end of an array that is three quarters empty.
-    mov rax, [rbx + PyDictObject.ob_size]
+    mov rax, [rbx + PySetObject.ob_size]
     mov [rbp - SRT_LIVE], rax
     xor ecx, ecx               ; ecx = index into old entries
 
@@ -701,7 +701,7 @@ END_FUNC set_resize_to
 ;; reclaims tombstones without unbounded growth.
 ;; ============================================================================
 DEF_FUNC_BARE set_resize
-    mov rsi, [rdi + PyDictObject.ob_size]
+    mov rsi, [rdi + PySetObject.ob_size]
     mov rax, rsi
     add rsi, rsi                ; used * 2
     cmp rax, 50000
@@ -740,11 +740,11 @@ DEF_FUNC set_reserve, 8         ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     OBJ_LOCK rbx
-    mov rax, [rbx + PyDictObject.ob_size]
-    add rax, [rbx + PyDictObject.dk_tombstones]
+    mov rax, [rbx + PySetObject.ob_size]
+    add rax, [rbx + PySetObject.dk_tombstones]
     add rax, rsi
     lea rax, [rax + rax*4]      ; what the table will hold, times five
-    mov rcx, [rbx + PyDictObject.capacity]
+    mov rcx, [rbx + PySetObject.capacity]
     mov rdx, rcx
     lea rdx, [rdx + rdx*2]      ; capacity * 3
     cmp rax, rdx
@@ -795,44 +795,44 @@ DEF_FUNC set_clone_into, 16             ; + 4 pushes = 48, 16-aligned
     mov r12, rsi                ; src
     OBJ_LOCK2 rbx, r12
 
-    cmp qword [r12 + PyDictObject.ob_size], 0
+    cmp qword [r12 + PySetObject.ob_size], 0
     je .sci_done                ; nothing to carry; the default table is right
 
     ; Free the destination's current table and allocate directly; the memcpy
     ; below overwrites every byte so zeroing and re-probing are unnecessary.
     lea rax, [rel set_empty_entries]
-    mov rdi, [rbx + PyDictObject.entries]
+    mov rdi, [rbx + PySetObject.entries]
     cmp rdi, rax
     je .sci_alloc               ; the shared table is not ours to free
     call ap_free
 .sci_alloc:
-    mov r13, [r12 + PyDictObject.capacity]
+    mov r13, [r12 + PySetObject.capacity]
     mov rdi, r13
     shl rdi, 4                  ; * SET_ENTRY_SIZE
     call ap_malloc
-    mov [rbx + PyDictObject.entries], rax
-    mov [rbx + PyDictObject.capacity], r13
-    mov qword [rbx + SET_FINGER], 0
-    mov qword [rbx + SET_HASH], -1
+    mov [rbx + PySetObject.entries], rax
+    mov [rbx + PySetObject.capacity], r13
+    mov qword [rbx + PySetObject.set_finger], 0
+    mov qword [rbx + PySetObject.set_hash], -1
 
     mov rdi, rax
-    mov rsi, [r12 + PyDictObject.entries]
+    mov rsi, [r12 + PySetObject.entries]
     mov rdx, r13
     shl rdx, 4
     call ap_memcpy
 
-    mov rax, [r12 + PyDictObject.ob_size]
-    mov [rbx + PyDictObject.ob_size], rax
-    mov rax, [r12 + PyDictObject.dk_tombstones]
-    mov [rbx + PyDictObject.dk_tombstones], rax
-    inc qword [rbx + PyDictObject.dk_version]
+    mov rax, [r12 + PySetObject.ob_size]
+    mov [rbx + PySetObject.ob_size], rax
+    mov rax, [r12 + PySetObject.dk_tombstones]
+    mov [rbx + PySetObject.dk_tombstones], rax
+    inc qword [rbx + PySetObject.dk_version]
 
     ; One reference for each key the copy now holds.  A tombstone carries a
     ; zero key and owns nothing.  ob_size is exactly how many live keys are
     ; in there and nothing here can call out, so the count is the bound: the
     ; empty tail of the table is never touched.
-    mov r13, [rbx + PyDictObject.entries]
-    mov r14, [rbx + PyDictObject.ob_size]
+    mov r13, [rbx + PySetObject.entries]
+    mov r14, [rbx + PySetObject.ob_size]
 .sci_loop:
     test r14, r14
     jz .sci_done
@@ -951,11 +951,11 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
 
     ; Ensure room under OBJ_LOCK rbx (handles fresh shared empty table too:
     ; (0 + 0 + 1)*5 = 5 >= 1*3 = 3 always triggers resize).
-    mov rcx, [rbx + PyDictObject.ob_size]
-    add rcx, [rbx + PyDictObject.dk_tombstones]
+    mov rcx, [rbx + PySetObject.ob_size]
+    add rcx, [rbx + PySetObject.dk_tombstones]
     inc rcx
     lea rcx, [rcx + rcx*4]      ; (fill + 1) * 5
-    mov rdx, [rbx + PyDictObject.capacity]
+    mov rdx, [rbx + PySetObject.capacity]
     lea rdx, [rdx + rdx*2]      ; capacity * 3
     cmp rcx, rdx
     jl .sad_insert
@@ -963,8 +963,8 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     mov rdi, rbx
     call set_resize
     ; Fresh table has no tombstones and no duplicates; pure integer probe.
-    mov r14, [rbx + PyDictObject.entries]
-    mov rdx, [rbx + PyDictObject.capacity]
+    mov r14, [rbx + PySetObject.entries]
+    mov rdx, [rbx + PySetObject.capacity]
     dec rdx                     ; mask
     mov r8, r13                 ; perturb = hash
     mov rcx, r13
@@ -985,7 +985,7 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     ; --- Insert new entry ---
     cmp qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
     jne .fresh_slot
-    dec qword [rbx + PyDictObject.dk_tombstones]
+    dec qword [rbx + PySetObject.dk_tombstones]
 .fresh_slot:
     mov [rax + SET_ENTRY_HASH], r13
     cmp qword [rbp - SAD_STEAL], 0
@@ -993,8 +993,8 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     INCREF_V r12, rcx
 .sad_key_owned:
     mov [rax + SET_ENTRY_KEY], r12
-    inc qword [rbx + PyDictObject.ob_size]
-    inc qword [rbx + PyDictObject.dk_version]
+    inc qword [rbx + PySetObject.ob_size]
+    inc qword [rbx + PySetObject.dk_version]
 
     OBJ_UNLOCK rbx
 .done:
@@ -1504,8 +1504,8 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_eq:
     ; Check lengths
-    mov rax, [rdi + PyDictObject.ob_size]
-    cmp rax, [rsi + PyDictObject.ob_size]
+    mov rax, [rdi + PySetObject.ob_size]
+    cmp rax, [rsi + PySetObject.ob_size]
     jne .src_false
 
     ; Two operands that have both been hashed and whose hashes differ cannot
@@ -1515,10 +1515,10 @@ DEF_FUNC set_richcompare, SRC_FRAME
     ; and simply falls through.  CPython's set_richcompare does exactly this
     ; and for the same reason -- a dict keyed by frozensets asks this
     ; question on every collision.
-    mov rax, [rdi + SET_HASH]
+    mov rax, [rdi + PySetObject.set_hash]
     cmp rax, -1
     je .src_eq_walk
-    mov rcx, [rsi + SET_HASH]
+    mov rcx, [rsi + PySetObject.set_hash]
     cmp rcx, -1
     je .src_eq_walk
     cmp rax, rcx
@@ -1528,19 +1528,19 @@ DEF_FUNC set_richcompare, SRC_FRAME
     ; Every element of self must be in other
     mov rbx, rdi               ; self (set)
     mov r12, rsi               ; other (set)
-    mov r13, [rbx + PyDictObject.ob_size]   ; live elements still to visit
+    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx               ; index
 .src_eq_loop:
     test r13, r13
     jz .src_true
     OBJ_LOCK rbx
-    cmp rcx, [rbx + PyDictObject.capacity]
+    cmp rcx, [rbx + PySetObject.capacity]
     jge .src_eq_unlock_true
     mov [rbp - SRC_IDX], rcx
 
     ; Get entry at index
     imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PyDictObject.entries]
+    add rax, [rbx + PySetObject.entries]
     ; Occupied entries have a non-zero key Value
     mov rsi, [rax + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1576,22 +1576,22 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_le:
     ; self <= other: self is subset of other (every elem of self in other)
-    mov rax, [rdi + PyDictObject.ob_size]
-    cmp rax, [rsi + PyDictObject.ob_size]
+    mov rax, [rdi + PySetObject.ob_size]
+    cmp rax, [rsi + PySetObject.ob_size]
     ja .src_false
     mov rbx, rdi               ; self
     mov r12, rsi               ; other
-    mov r13, [rbx + PyDictObject.ob_size]   ; live elements still to visit
+    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx               ; index
 .src_le_loop:
     test r13, r13
     jz .src_true
     OBJ_LOCK rbx
-    cmp rcx, [rbx + PyDictObject.capacity]
+    cmp rcx, [rbx + PySetObject.capacity]
     jge .src_le_unlock_true
     mov [rbp - SRC_IDX], rcx
     imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PyDictObject.entries]
+    add rax, [rbx + PySetObject.entries]
     mov rsi, [rax + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .src_le_unlock_next
@@ -1623,22 +1623,22 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_ge:
     ; self >= other: other is subset of self → swap and do <=
-    mov rax, [rsi + PyDictObject.ob_size]
-    cmp rax, [rdi + PyDictObject.ob_size]
+    mov rax, [rsi + PySetObject.ob_size]
+    cmp rax, [rdi + PySetObject.ob_size]
     ja .src_false              ; other is the bigger one; see .src_le
     mov rbx, rsi               ; other (check all of other in self)
     mov r12, rdi               ; self
-    mov r13, [rbx + PyDictObject.ob_size]   ; live elements still to visit
+    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx               ; index
 .src_ge_loop:
     test r13, r13
     jz .src_true
     OBJ_LOCK rbx
-    cmp rcx, [rbx + PyDictObject.capacity]
+    cmp rcx, [rbx + PySetObject.capacity]
     jge .src_ge_unlock_true
     mov [rbp - SRC_IDX], rcx
     imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PyDictObject.entries]
+    add rax, [rbx + PySetObject.entries]
     mov rsi, [rax + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .src_ge_unlock_next
@@ -1670,15 +1670,15 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_lt:
     ; self < other: proper subset (self <= other AND len(self) < len(other))
-    mov rax, [rdi + PyDictObject.ob_size]
-    cmp rax, [rsi + PyDictObject.ob_size]
+    mov rax, [rdi + PySetObject.ob_size]
+    cmp rax, [rsi + PySetObject.ob_size]
     jge .src_false             ; not strictly smaller → false
     jmp .src_le                ; then check subset
 
 .src_gt:
     ; self > other: proper superset (self >= other AND len(self) > len(other))
-    mov rax, [rdi + PyDictObject.ob_size]
-    cmp rax, [rsi + PyDictObject.ob_size]
+    mov rax, [rdi + PySetObject.ob_size]
+    cmp rax, [rsi + PySetObject.ob_size]
     jle .src_false             ; not strictly larger → false
     jmp .src_ge                ; then check superset
 
@@ -1802,9 +1802,9 @@ DEF_FUNC set_remove, SRM_FRAME
     mov r14, [rax + SET_ENTRY_KEY]
     mov qword [rax + SET_ENTRY_KEY], 0
     mov qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
-    dec qword [rbx + PyDictObject.ob_size]
-    inc qword [rbx + PyDictObject.dk_tombstones]
-    inc qword [rbx + PyDictObject.dk_version]
+    dec qword [rbx + PySetObject.ob_size]
+    inc qword [rbx + PySetObject.dk_tombstones]
+    inc qword [rbx + PySetObject.dk_version]
     OBJ_UNLOCK rbx
     DECREF_V r14, rsi
     xor eax, eax                ; 0 = removed
@@ -1845,10 +1845,10 @@ DEF_FUNC set_dealloc, 8         ; + 5 pushes = 48, 16-aligned
     push r15
 
     mov rbx, rdi                ; self (set)
-    mov r12, [rbx + PyDictObject.entries]    ; the base, for the free below
-    mov r13, [rbx + PyDictObject.ob_size]    ; live keys still to release
+    mov r12, [rbx + PySetObject.entries]    ; the base, for the free below
+    mov r13, [rbx + PySetObject.ob_size]    ; live keys still to release
     mov r15, r12                             ; the walking pointer
-    mov r14, [rbx + PyDictObject.capacity]
+    mov r14, [rbx + PySetObject.capacity]
     shl r14, 4
     add r14, r12                             ; one past the end
 
@@ -2096,7 +2096,13 @@ extern set_repr
 ;; Returns ob_size (number of items)
 ;; ============================================================================
 DEF_FUNC_BARE set_len
-    mov rax, [rdi + PyDictObject.ob_size]
+%ifdef HELGRIND
+    OBJ_LOCK rdi
+    mov rax, [rdi + PySetObject.ob_size]
+    OBJ_UNLOCK rdi
+%else
+    mov rax, [rdi + PySetObject.ob_size]
+%endif
     ret
 END_FUNC set_len
 
@@ -2125,7 +2131,7 @@ DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     ; so `for x in s: s.add(2)` quietly finished with whatever it happened to
     ; visit where CPython raises.
     OBJ_LOCK rbx
-    mov rcx, [rbx + PyDictObject.ob_size]
+    mov rcx, [rbx + PySetObject.ob_size]
     OBJ_UNLOCK rbx
     mov [rax + PyDictIterObject.it_version], rcx
 
@@ -2156,12 +2162,12 @@ DEF_FUNC_BARE set_iter_next
     test r11, r11
     jz .si_done                 ; already dropped, or cleared by the collector
     OBJ_LOCK r11
-    mov rcx, [r11 + PyDictObject.ob_size]
+    mov rcx, [r11 + PySetObject.ob_size]
     cmp rcx, [rdi + PyDictIterObject.it_version]
     jne .si_unlock_mutation_error
     mov rcx, [rdi + PyDictIterObject.it_index]      ; current index
-    mov rdx, [r11 + PyDictObject.capacity]          ; capacity
-    mov rsi, [r11 + PyDictObject.entries]           ; entries ptr
+    mov rdx, [r11 + PySetObject.capacity]          ; capacity
+    mov rsi, [r11 + PySetObject.entries]           ; entries ptr
 
 .si_scan:
     cmp rcx, rdx
@@ -2490,7 +2496,7 @@ SNB_RIGHT equ 24
 
 ; Both operands of a set operator must be sets (unlike set.union(iterable),
 ; which accepts any iterable): non-set operands must decline rather than
-; being passed to helpers expecting a PyDictObject.
+; being passed to helpers expecting a PySetObject.
 ;
 ; Declining with a NULL Value rather than raising is what lets the protocol try
 ; the other operand and then a user class's __ror__.
@@ -2602,44 +2608,44 @@ DEF_FUNC set_swap_storage, 8        ; rsp 16-aligned at the call the macros belo
     mov r12, rsi
     OBJ_LOCK rbx
 
-    mov rax, [rbx + PyDictObject.ob_size]
-    mov rcx, [r12 + PyDictObject.ob_size]
-    mov [rbx + PyDictObject.ob_size], rcx
-    mov [r12 + PyDictObject.ob_size], rax
+    mov rax, [rbx + PySetObject.ob_size]
+    mov rcx, [r12 + PySetObject.ob_size]
+    mov [rbx + PySetObject.ob_size], rcx
+    mov [r12 + PySetObject.ob_size], rax
 
-    mov rax, [rbx + PyDictObject.capacity]
-    mov rcx, [r12 + PyDictObject.capacity]
-    mov [rbx + PyDictObject.capacity], rcx
-    mov [r12 + PyDictObject.capacity], rax
+    mov rax, [rbx + PySetObject.capacity]
+    mov rcx, [r12 + PySetObject.capacity]
+    mov [rbx + PySetObject.capacity], rcx
+    mov [r12 + PySetObject.capacity], rax
 
-    mov rax, [rbx + PyDictObject.entries]
-    mov rcx, [r12 + PyDictObject.entries]
-    mov [rbx + PyDictObject.entries], rcx
-    mov [r12 + PyDictObject.entries], rax
+    mov rax, [rbx + PySetObject.entries]
+    mov rcx, [r12 + PySetObject.entries]
+    mov [rbx + PySetObject.entries], rcx
+    mov [r12 + PySetObject.entries], rax
 
-    mov rax, [rbx + PyDictObject.dk_tombstones]
-    mov rcx, [r12 + PyDictObject.dk_tombstones]
-    mov [rbx + PyDictObject.dk_tombstones], rcx
-    mov [r12 + PyDictObject.dk_tombstones], rax
+    mov rax, [rbx + PySetObject.dk_tombstones]
+    mov rcx, [r12 + PySetObject.dk_tombstones]
+    mov [rbx + PySetObject.dk_tombstones], rcx
+    mov [r12 + PySetObject.dk_tombstones], rax
 
     ; The pop cursor indexes the table, so it travels with it.
-    mov rax, [rbx + SET_FINGER]
-    mov rcx, [r12 + SET_FINGER]
-    mov [rbx + SET_FINGER], rcx
-    mov [r12 + SET_FINGER], rax
+    mov rax, [rbx + PySetObject.set_finger]
+    mov rcx, [r12 + PySetObject.set_finger]
+    mov [rbx + PySetObject.set_finger], rcx
+    mov [r12 + PySetObject.set_finger], rax
 
     ; A cached hash describes the ELEMENTS, and both objects just got a
     ; different set of them.  Neither is a frozenset today -- only `|=` and
     ; its siblings come through here, and those are mutable-set operators --
     ; but a stale hash is the kind of thing that is discovered years later
     ; by a dict lookup that cannot find a key it is holding.
-    mov qword [rbx + SET_HASH], -1
-    mov qword [r12 + SET_HASH], -1
+    mov qword [rbx + PySetObject.set_hash], -1
+    mov qword [r12 + PySetObject.set_hash], -1
 
     ; The version counter belongs to the object, not to the table, so it does
     ; not travel -- but it does have to move, or an iterator that is mid-walk
     ; will not notice that the set changed under it.
-    inc qword [rbx + PyDictObject.dk_version]
+    inc qword [rbx + PySetObject.dk_version]
     OBJ_UNLOCK rbx
 
     DECREF_REG r12              ; releases the previous table and its keys
@@ -2748,7 +2754,7 @@ set_type:
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
     dq type_type                ; ob_type
     dq set_name_str             ; tp_name
-    dq PyDictObject_size        ; tp_basicsize (reuse dict layout)
+    dq PySetObject_size        ; tp_basicsize 
     dq set_dealloc              ; tp_dealloc
     dq set_repr                 ; tp_repr
     dq set_repr                 ; tp_str
@@ -2775,6 +2781,9 @@ set_type:
     dq 0         ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Frozenset type object
 align 8
@@ -2784,7 +2793,7 @@ frozenset_type:
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
     dq type_type                ; ob_type
     dq frozenset_name_str       ; tp_name
-    dq PyDictObject_size        ; tp_basicsize (reuse dict layout)
+    dq PySetObject_size        ; tp_basicsize 
     dq set_dealloc              ; tp_dealloc (same as set)
     dq set_repr                 ; tp_repr (TODO: frozenset({...}) format)
     dq set_repr                 ; tp_str
@@ -2810,6 +2819,9 @@ frozenset_type:
     dq 0         ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Set iterator type
 align 8
@@ -2845,6 +2857,9 @@ set_iter_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 
@@ -2858,7 +2873,6 @@ section .text
 ;; set_traverse(rdi = set, r14 = visit) -> void
 ;; Set entries are 16 bytes (hash + key Value), distinct from DictEntry (24 bytes).
 ;; ============================================================================
-SET_ENTRY_SIZE_GC    equ 16
 SET_ENTRY_KEY_GC     equ 8
 
 DEF_FUNC set_traverse, 16       ; + 4 pushes = 48, 16-aligned
@@ -2868,11 +2882,11 @@ DEF_FUNC set_traverse, 16       ; + 4 pushes = 48, 16-aligned
     push r15
 
     mov rbx, rdi
-    mov r12, [rbx + PyDictObject.entries]   ; set reuses PyDictObject layout for header
-    mov r13, [rbx + PyDictObject.capacity]
+    mov r12, [rbx + PySetObject.entries]   ; set reuses PyDictObject layout for header
+    mov r13, [rbx + PySetObject.capacity]
     ; r15, not r14: r14 is where the collector left the visit callback, and
     ; VISIT_V calls through it.
-    mov r15, [rbx + PyDictObject.ob_size]   ; live keys still to visit
+    mov r15, [rbx + PySetObject.ob_size]   ; live keys still to visit
 .st_loop:
     ; The capacity is the backstop; the live count is what usually ends this.
     test r15, r15
@@ -2881,7 +2895,7 @@ DEF_FUNC set_traverse, 16       ; + 4 pushes = 48, 16-aligned
     jz .st_done
     dec r13
     mov rdi, [r12 + SET_ENTRY_KEY_GC]
-    add r12, SET_ENTRY_SIZE_GC
+    add r12, SET_ENTRY_SIZE
     test rdi, rdi                           ; empty or tombstone?
     jz .st_loop
     dec r15
@@ -2913,20 +2927,20 @@ DEF_FUNC set_clear_gc, SCG_FRAME
 
     mov rbx, rdi
     OBJ_LOCK rbx
-    mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.capacity]
-    mov r14, [rbx + PyDictObject.ob_size]   ; live keys still to release
-    mov qword [rbx + PyDictObject.ob_size], 0
-    inc qword [rbx + PyDictObject.dk_version]
+    mov r12, [rbx + PySetObject.entries]
+    mov r13, [rbx + PySetObject.capacity]
+    mov r14, [rbx + PySetObject.ob_size]   ; live keys still to release
+    mov qword [rbx + PySetObject.ob_size], 0
+    inc qword [rbx + PySetObject.dk_version]
     lea rax, [rel set_empty_entries]
     cmp r12, rax
     je .sc_unlock_done                      ; the shared table holds nothing
     mov [rbp - SCG_BASE], r12
-    mov [rbx + PyDictObject.entries], rax
-    mov qword [rbx + PyDictObject.capacity], SET_EMPTY_CAP
-    mov qword [rbx + PyDictObject.dk_tombstones], 0
-    mov qword [rbx + SET_FINGER], 0
-    mov qword [rbx + SET_HASH], -1
+    mov [rbx + PySetObject.entries], rax
+    mov qword [rbx + PySetObject.capacity], SET_EMPTY_CAP
+    mov qword [rbx + PySetObject.dk_tombstones], 0
+    mov qword [rbx + PySetObject.set_finger], 0
+    mov qword [rbx + PySetObject.set_hash], -1
     OBJ_UNLOCK rbx
 .sc_loop:
     test r14, r14
@@ -2935,7 +2949,7 @@ DEF_FUNC set_clear_gc, SCG_FRAME
     jz .sc_free
     dec r13
     mov rdi, [r12 + SET_ENTRY_KEY_GC]
-    add r12, SET_ENTRY_SIZE_GC
+    add r12, SET_ENTRY_SIZE
     test rdi, rdi                           ; empty or tombstone?
     jz .sc_loop
     dec r14

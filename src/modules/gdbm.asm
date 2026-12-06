@@ -19,7 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 %include "posixpath.inc"
 
@@ -45,9 +45,8 @@ extern exc_ValueError_type
 extern exc_install
 extern exc_isinstance
 extern exc_new
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
@@ -105,11 +104,7 @@ GDBM_INT_MAX        equ 0x7FFFFFFF
 
 ; PyGdbmObject layout (40 bytes, non-GC: holds no Python object references)
 struc PyGdbmObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .di_size:       resq 1  ; +24  cached entry count, -1 = unknown
     .di_dbm:        resq 1  ; +32  GDBM_FILE handle, 0 = closed
 endstruc
@@ -2021,6 +2016,9 @@ gdbm_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 gd_empty_cstr:        db 0

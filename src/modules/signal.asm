@@ -19,7 +19,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "threadstate.inc"
 %include "value.inc"
 
@@ -107,8 +107,6 @@ signal_wakeup_errors: resd SIG_WAKEUP_ERRORS
 
 ;; Scratch for building a `struct sigaction`.  Only ever touched with signals
 ;; that are about to be reinstalled, so a handler cannot see it half-written.
-sig_act: resb SIG_SA_SIZE
-sig_old: resb SIG_SA_SIZE
 
 section .data
 align 8
@@ -117,7 +115,7 @@ align 8
 signal_wakeup_config: dq (SIG_WAKEUP_WARN << 32) | 0xffffffff
 
 ;; "At least one signal is waiting to be delivered" is the EB_SIGNAL bit of
-;; eval_breaker (src/gil.asm), the one word the eval loop's checkpoints test,
+;; eval_breaker (src/attach.asm), the one word the eval loop's checkpoints test,
 ;; so the check it pays on every backward jump is one load and one branch.
 extern eval_breaker
 extern tstate_main_ptr
@@ -728,7 +726,6 @@ DEF_FUNC_LOCAL signal_method_siginterrupt, SIR_FRAME
     leave
     ret
 .sir_oserror:
-    extern __errno_location
     call __errno_location
     mov edi, [rax]
     xor esi, esi
@@ -1572,13 +1569,11 @@ DEF_FUNC_LOCAL sig_seconds_to_timespec, STS_FRAME
     mov [rbp - STS_ARG], rdi
     push rdi
     push rdi
-    extern float_binop_accepts
     call float_binop_accepts
     pop rdi
     pop rdi
     test eax, eax
     jz .stts_type
-    extern float_to_f64
     call float_to_f64
     ucomisd xmm0, xmm0
     jp .stts_nan
@@ -1604,7 +1599,6 @@ DEF_FUNC_LOCAL sig_seconds_to_timespec, STS_FRAME
 .stts_type:
     mov rsi, [rbp - STS_ARG]
     CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .stts_fail
 .stts_nan:
@@ -2137,6 +2131,9 @@ struct_siginfo_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq siginfo_desc             ; STRUCTSEQ_DESC
 
 section .rodata

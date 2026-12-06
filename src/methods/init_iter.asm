@@ -156,7 +156,6 @@ extern bytes_iter_reduce
 extern bytearray_iter_reduce
 extern seqiter_setstate
 extern seqiter_length_hint
-extern range_iter_length_hint
 extern dictiter_length_hint
 extern setiter_length_hint
 extern dictrev_length_hint

@@ -5,6 +5,8 @@
 %ifndef EVENTLOOP_INC
 %define EVENTLOOP_INC
 
+
+%include "asyncio.inc"
 ; I/O backend vtable — each backend fills in function pointers
 struc IOBackend
     .init:           resq 1  ; () -> 0 ok, -1 fail
@@ -77,6 +79,36 @@ struc IoUringCqe
     .user_data: resq 1  ; +0
     .res:       resd 1  ; +8
     .flags:     resd 1  ; +12
+endstruc
+
+; Per-thread event loop and I/O backend state (lazily allocated into
+; ThreadState.ts_eventloop by eventloop_ensure_state).
+struc EventLoopState
+    .eventloop:                resb EventLoop_size
+    .eventloop_root_exception: resq 1
+    .poll_fds:                 resq 1  ; PollFd*
+    .poll_fd_tasks:            resq 1  ; AsyncTask**
+    .poll_cap:                 resd 1
+    .poll_nfds:                resd 1
+    .timer_heap:               resq 1  ; TimerEntry*
+    .timer_cap:                resd 1
+    .timer_count:              resd 1
+    .uring_fd:                 resd 1
+    .uring_pad:                resd 1
+    .uring_sq_ring:            resq 1  ; mmap'd SQ ring base
+    .uring_cq_ring:            resq 1  ; mmap'd CQ ring base
+    .uring_sqes:               resq 1  ; mmap'd SQE array base
+    .uring_sq_size:            resq 1
+    .uring_cq_size:            resq 1
+    .uring_sqe_size:           resq 1
+    .uring_sq_mask:            resd 1
+    .uring_cq_mask:            resd 1
+    .uring_sq_head:            resq 1  ; ptr to sq head in shared memory
+    .uring_sq_tail:            resq 1
+    .uring_sq_array:           resq 1
+    .uring_cq_head:            resq 1
+    .uring_cq_tail:            resq 1
+    .uring_cqes_base:          resq 1
 endstruc
 
 ; io_uring_params structure for setup

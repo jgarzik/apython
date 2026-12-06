@@ -126,7 +126,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
@@ -171,7 +170,7 @@ END_FUNC op_binary_op_subtract_int
 ;; ============================================================================
 ;; op_binary_op_add_float (6) -> nothing; pushes the sum and dispatches
 ;;
-;; Guard: both TOS and TOS1 must be TAG_FLOAT.
+;; Guard: both TOS and TOS1 must be float immediate.
 ;; On guard failure: deopt back to BINARY_OP (122).
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
@@ -279,7 +278,6 @@ DEF_FUNC_BARE op_binary_op_multiply_int
 .mul_int_box:
     PUBLISH_FRAME
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
@@ -434,7 +432,7 @@ END_FUNC op_compare_op_int
 ;; ============================================================================
 ;; op_binary_op_and_int (202) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
+;; Guard: both operands int immediate.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
 ;; immediates is always an immediate.
 ;; ============================================================================
@@ -500,7 +498,7 @@ END_FUNC op_binary_op_xor_int
 ;; ============================================================================
 ;; op_binary_op_remainder_int (205) -> nothing; pushes the result and dispatches
 ;;
-;; Guards: both operands TAG_SMALLINT, and a non-zero divisor -- a zero one
+;; Guards: both operands int immediate, and a non-zero divisor -- a zero one
 ;; deopts so the generic path raises ZeroDivisionError.
 ;;
 ;; `idiv` gives C's remainder, which carries the DIVIDEND's sign; Python's
@@ -901,9 +899,9 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     mov rsi, [rax + PyStrObject.ob_size]
     add rsi, [rdx + PyStrObject.ob_size]
     add rsi, PyStrObject.data + 8       ; header, and the readers' padding
-    ; Invalidate any cached UTF-8 cursor before ap_realloc may move/free rdi.
-    extern str_cursor_invalidate
-    call str_cursor_invalidate          ; preserves rdi, rsi
+    ; Free any lazily built UTF-8 code-point index before ap_realloc modifies rdi.
+    extern str_cp_index_free
+    call str_cp_index_free              ; preserves rdi, rsi
     call ap_realloc                     ; fatal on failure; never returns 0
 
     ; realloc may have moved the object, and its header still describes the
@@ -973,7 +971,6 @@ DEF_FUNC_BARE op_binary_op_add_int_store_fast
     PUBLISH_FRAME
     sub rax, [rel v_int_bias]
     mov rdi, rax
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]
@@ -1009,7 +1006,6 @@ DEF_FUNC_BARE op_binary_op_subtract_int_store_fast
     PUBLISH_FRAME rax
     sub rdx, [rel v_int_bias]
     mov rdi, rdx
-    extern val_from_i64
     call val_from_i64
     sub r13, 16
     movzx ecx, byte [rbx + 3]

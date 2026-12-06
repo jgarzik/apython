@@ -42,103 +42,41 @@ section .text
 ;; every arity message and this tree reported it in almost none, so a caller
 ;; was told the rule but not what it had actually passed.
 ;; ============================================================================
-RTC_N     equ 8
-RTC_TAIL  equ 16
-RTC_BUF   equ 192
-RTC_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
 global set_type_error_counted
-DEF_FUNC set_type_error_counted, RTC_FRAME
-    mov [rbp - RTC_N], rsi
-    mov [rbp - RTC_TAIL], rdx
-    mov rsi, rdi
-    lea rdi, [rbp - RTC_BUF]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RTC_N]
-    call msg_append_i64
-    cmp qword [rbp - RTC_TAIL], 0
-    je .rtc_raise
-    mov rdi, rax
-    mov rsi, [rbp - RTC_TAIL]
-    call rbt_append_cstr
-.rtc_raise:
+DEF_FUNC set_type_error_counted
+    mov r8, rdx                     ; tail (or 0)
+    mov rcx, rsi                    ; count
+    mov rdx, rdi                    ; prefix
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - RTC_BUF]
-    call set_exception
+    CSTRING rsi, "%s%d%s"
+    extern exc_format
+    call exc_format
     leave
     ret
 END_FUNC set_type_error_counted
 
-;; ============================================================================
-;; set_value_error_counted(rdi = the text before the number, rsi = the
-;;                           count, rdx = the text after it, or 0)
-;;   -> rax = 0, always, with the exception pending:
-;;      the composed message, as a ValueError
-;;
-;; The same composition as set_type_error_counted, for the messages that
-;; are ValueErrors: "Item 0 of second argument (exceptions) is not an
-;; exception".
-;; ============================================================================
+;; set_value_error_counted(rdi = prefix, rsi = count, rdx = tail or 0) -> 0
 global set_value_error_counted
-DEF_FUNC set_value_error_counted, RTC_FRAME
-    mov [rbp - RTC_N], rsi
-    mov [rbp - RTC_TAIL], rdx
-    mov rsi, rdi
-    lea rdi, [rbp - RTC_BUF]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RTC_N]
-    call msg_append_i64
-    cmp qword [rbp - RTC_TAIL], 0
-    je .rvc_raise
-    mov rdi, rax
-    mov rsi, [rbp - RTC_TAIL]
-    call rbt_append_cstr
-.rvc_raise:
-    extern exc_ValueError_type
+DEF_FUNC set_value_error_counted
+    mov r8, rdx                     ; tail (or 0)
+    mov rcx, rsi                    ; count
+    mov rdx, rdi                    ; prefix
     lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rbp - RTC_BUF]
-    call set_exception
+    CSTRING rsi, "%s%d%s"
+    call exc_format
     leave
     ret
 END_FUNC set_value_error_counted
 
-
-;; ============================================================================
-;; set_typed_message(rdi = a Value, rsi = the text before the type name,
-;;                     rdx = the text after it, or 0)
-;;   -> rax = 0, always, with the exception pending:
-;;      a TypeError naming the argument's type
-;;
-;; The shape CPython uses for a refusal that is about WHAT it was handed:
-;; "argument of type 'ValueError' is not iterable", "__bytes__ returned
-;; non-bytes (type int)".  Three messages in this tree said the same thing
-;; with the type left out, each from a different file, because naming a type
-;; in a message meant building a buffer and none of them wanted to.
-;; ============================================================================
-RTM_VAL    equ 8
-RTM_SUFFIX equ 16
-RTM_BUF    equ 224
-RTM_FRAME  equ 224          ; + 0 pushes = 224, 16-aligned
+;; set_typed_message(rdi = Value, rsi = prefix, rdx = suffix or 0) -> 0
 global set_typed_message
-DEF_FUNC set_typed_message, RTM_FRAME
-    mov [rbp - RTM_VAL], rdi
-    mov [rbp - RTM_SUFFIX], rdx
-    lea rdi, [rbp - RTM_BUF]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RTM_VAL]
-    extern rbt_typename
-    call rbt_typename
-    mov rsi, [rbp - RTM_SUFFIX]
-    test rsi, rsi
-    jz .rtm_raise
-    mov rdi, rax
-    call rbt_append_cstr
-.rtm_raise:
+DEF_FUNC set_typed_message
+    mov r8, rdx                     ; suffix (or 0)
+    mov rcx, rdi                    ; Value
+    mov rdx, rsi                    ; prefix
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - RTM_BUF]
-    call set_exception
+    CSTRING rsi, "%s%T%s"
+    call exc_format
     leave
     ret
 END_FUNC set_typed_message
@@ -462,6 +400,16 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov rcx, [rbp - RBA_DESC]
     cmp qword [rcx + PyBuiltinObject.func_owner], 0
     je .rba_bare_name
+    ; str slice-search methods (find, rfind, index, rindex, count, startswith,
+    ; endswith) omit the "str." prefix in CPython's arity TypeErrors.
+    lea rax, [rel str_type]
+    cmp [rcx + PyBuiltinObject.func_owner], rax
+    jne .rba_with_owner
+    cmp qword [rcx + PyBuiltinObject.min_args], 2
+    jne .rba_with_owner
+    cmp qword [rcx + PyBuiltinObject.max_args], 4
+    je .rba_bare_name
+.rba_with_owner:
     mov rsi, [rcx + PyBuiltinObject.func_owner]
     mov rsi, [rsi + PyTypeObject.tp_name]
     call rbt_append_cstr
@@ -1099,16 +1047,13 @@ END_FUNC set_missing_arguments
 ;; Composes and records the AttributeError for failed attribute access,
 ;; attaching CPython's `name` and `obj` attributes.
 ;; ============================================================================
-extern value_type
 extern module_type
-extern str_type
 extern exc_AttributeError_type
 extern exc_isinstance
 extern exc_from_cstr
 extern exc_setattr
 extern str_intern_cstr
 extern dict_get
-extern obj_decref
 extern none_singleton
 ;; ============================================================================
 ;; set_attribute_error(rdi = the object as a Value, rsi = the attribute name,
@@ -1138,7 +1083,6 @@ RNA_FRAME equ RNA_BUF       ; + 2 pushes, 16-aligned
 RSA_VAL   equ 8
 RSA_NAME  equ 16
 RSA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-extern str_type
 global set_attribute_error
 DEF_FUNC set_attribute_error, RNA_FRAME
     push rbx
@@ -1163,16 +1107,13 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     jne .rna_pending_raise
     mov rbx, [gs:ThreadState.current_exception]
     mov rdi, rbx
-    extern exc_AttributeError_type
     lea rsi, [rel exc_AttributeError_type]
-    extern exc_isinstance
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .rna_pending_raise
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     test rdi, rdi
     jz .rna_pending_fill
-    extern str_intern_cstr
     CSTRING rdi, "name"
     call str_intern_cstr
     test rax, rax
@@ -1180,7 +1121,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     mov r12, rax
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     mov rsi, r12
-    extern dict_get
     call dict_get
     ERR_DICT_GET .rna_name_raised   ; from the register: an exception IS pending here
     push rax
@@ -1226,7 +1166,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; A module names itself rather than its type: CPython says
     ; "module 'sys' has no attribute 'zzz'", not "'module' object has ...".
     ; The name is the one thing that tells you WHICH module was asked.
-    extern module_type
     lea rcx, [rel module_type]
     cmp r12, rcx
     je .rna_module
@@ -1245,159 +1184,148 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     jnz .rna_class
 
 .rna_plain:
-    lea rbx, [rbp - RNA_BUF]
-    xor ecx, ecx
-    mov byte [rbx], 39                  ; '
-    inc rcx
+    xor eax, eax
     test r12, r12
-    jz .rna_after_type
-    mov rsi, [r12 + PyTypeObject.tp_name]
-    jmp .rna_type
+    jz .rna_plain_go
+    mov rax, [r12 + PyTypeObject.tp_name]
+.rna_plain_go:
+    CSTRING rdi, "'%s' object has no attribute '%S'"
+    jmp .rna_format_msg
 
 .rna_module:
-    lea rbx, [rbp - RNA_BUF]
-    xor ecx, ecx
-    mov rsi, [rdi + PyModuleObject.mod_name]
-    test rsi, rsi
-    jz .rna_module_unnamed
-    CSTRING rsi, "module '"
-    jmp .rna_module_prefix
-.rna_module_unnamed:
-    CSTRING rsi, "module '?"
-.rna_module_prefix:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_module_name
-    inc rsi
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_module_prefix
-.rna_module_name:
-    mov rsi, [rdi + PyModuleObject.mod_name]
-    test rsi, rsi
-    jz .rna_after_module
-    lea rsi, [rsi + PyStrObject.data]
-.rna_module_loop:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_after_module
-    inc rsi
-    cmp rcx, RNA_BUFSZ - 2
-    jae .rna_after_module
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_module_loop
-.rna_class:
-    lea rbx, [rbp - RNA_BUF]
-    xor ecx, ecx
-    CSTRING rsi, "type object '"
-.rna_class_prefix:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_class_name
-    inc rsi
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_class_prefix
-.rna_class_name:
-    mov rsi, [rdi + PyTypeObject.tp_name]   ; a C string, as .rna_type reads it
-    test rsi, rsi
-    jz .rna_after_module
-.rna_class_loop:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_after_module
-    inc rsi
-    cmp rcx, RNA_BUFSZ - 2
-    jae .rna_after_module
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_class_loop
-
-.rna_after_module:
-    CSTRING rsi, `' has no attribute '`
-    jmp .rna_mid
-
-.rna_type:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_after_type
-    inc rsi
-    cmp rcx, RNA_BUFSZ - 2
-    jae .rna_after_type
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_type
-.rna_after_type:
-    CSTRING rsi, `' object has no attribute '`
-.rna_mid:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .rna_name
-    inc rsi
-    cmp rcx, RNA_BUFSZ - 2
-    jae .rna_name
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .rna_mid
-.rna_name:
-    mov rsi, [rbp - RNA_NAME]
-    test rsi, rsi
-    jz .rna_close
-    mov rax, [rsi + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
-    jne .rna_close
-    mov rdx, [rsi + PyStrObject.ob_size]
-    lea rsi, [rsi + PyStrObject.data]
-    xor eax, eax
-.rna_name_copy:
-    cmp rax, rdx
-    jge .rna_close
-    cmp rcx, RNA_BUFSZ - 3
-    jae .rna_close
-    mov r8b, [rsi + rax]
-    mov [rbx + rcx], r8b
-    inc rcx
-    inc rax
-    jmp .rna_name_copy
-.rna_close:
-    mov byte [rbx + rcx], 39            ; '
-    inc rcx
-    mov byte [rbx + rcx], 0
-
-    ; PEP 678's two attributes.  They are filled HERE and not in exc_from_cstr,
-    ; which every internally raised exception passes through: `name` on a
-    ; StopIteration means something else entirely.  What reads them is the
-    ; suggestion machinery -- traceback's "Did you mean: ..." and
-    ; test_exceptions -- and `getattr(obj, n)` inside a __getattr__ hook, which
-    ; asks `e.obj is self` to tell its own miss from a nested one.
-    ; A store or a delete gets neither: CPython's set_attribute_error_context
-    ; is called only from the generic GET, so `del o.zzz` leaves .name None.
-    cmp qword [rbp - RNA_ISSET], 0
-    jne .rna_bare
-    lea rdi, [rel exc_AttributeError_type]
-    extern exc_AttributeError_type
-    mov rsi, rbx
-    extern exc_from_cstr
-    call exc_from_cstr
+    ; CPython module_getattro reads __name__ from mod_dict (not mod_name) so
+    ; an uninitialized module (ModuleType.__new__(ModuleType)) or one whose
+    ; __name__ was deleted raises "module has no attribute '...'", not "''".
+    mov rax, [rdi + PyModuleObject.mod_dict]
     test rax, rax
-    jz .rna_bare
-
-    ; INSTALLED first, and only then written to.  A fresh exception is
-    ; GC-tracked and held by nothing but this register, and `exc_setattr`
-    ; allocates twice -- a dict and an interned str -- either of which can
-    ; run a collection.  Writing the attributes before the install left the
-    ; object collectable for the length of two calls, and what that produced
-    ; was a SIGSEGV in `gc_list_remove` from an unrelated `POP_EXCEPT` much
-    ; later.  exc_install takes the reference over, so afterwards
-    ; current_exception is a real owner.
+    jz .rna_module_unnamed
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "__name__"
+    call str_intern_cstr
+    mov rsi, rax
+    add rsp, 8
+    pop rdi                     ; mod_dict
+    test rsi, rsi
+    jz .rna_module_unnamed_clr
+    push rsi
+    sub rsp, 8
+    call dict_get               ; err: cleared if pending
+    mov rdx, rax
+    add rsp, 8
+    pop rdi                     ; "__name__" key
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rna_module_unnamed_clr
+    test rax, rax
+    jz .rna_module_unnamed
+    V_TEST_PTR rax, rcx
+    ja .rna_module_unnamed
+    mov rcx, [rax + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_module_named
     mov rdi, rax
+    call obj_decref
+    jmp .rna_module_unnamed
+.rna_module_named:
+    ; Format "module '%S' has no attribute '%S'" and release owned __name__.
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "module '%S' has no attribute '%S'"
+    mov rdx, [rbp - RNA_NAME]
+    test rdx, rdx
+    jz .rna_mn_arg1_ok
+    mov rcx, [rdx + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_mn_arg1_ok
+    xor edx, edx
+.rna_mn_arg1_ok:
+    sub rsp, 16
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    mov rsi, rsp
+    extern str_vformat
+    call str_vformat            ; err: no %R specifier, cannot fail
+    add rsp, 16
+    mov rdx, rax                ; formatted message
+    add rsp, 8
+    pop rdi                     ; owned __name__
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .rna_have_msg
+.rna_module_unnamed_clr:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .rna_module_unnamed
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.rna_module_unnamed:
+    CSTRING rdi, "module has no attribute '%S'"
+    mov rax, [rbp - RNA_NAME]
+    test rax, rax
+    jz .rna_mu_ok
+    mov rcx, [rax + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_mu_ok
+    xor eax, eax
+.rna_mu_ok:
+    sub rsp, 16
+    mov [rsp], rax
+    mov rsi, rsp
+    call str_vformat            ; err: no %R specifier, cannot fail
+    add rsp, 16
+    jmp .rna_have_msg
+
+.rna_class:
+    mov rax, [rdi + PyTypeObject.tp_name]
+    CSTRING rdi, "type object '%s' has no attribute '%S'"
+
+.rna_format_msg:
+    ; rdi = fmt, rax = arg0, [rbp - RNA_NAME] = arg1 (if str_type, else 0)
+    mov rdx, [rbp - RNA_NAME]
+    test rdx, rdx
+    jz .rna_arg1_ok
+    mov rcx, [rdx + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_arg1_ok
+    xor edx, edx
+.rna_arg1_ok:
+    sub rsp, 16
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    mov rsi, rsp
+    call str_vformat            ; err: no %R specifier, cannot fail
+    add rsp, 16
+
+.rna_have_msg:
+    ; rax = owned PyStrObject* message (never truncated, always valid UTF-8).
+    mov rbx, rax
+    extern exc_new
     extern exc_install
+    lea rdi, [rel exc_AttributeError_type]
+    mov rsi, rbx
+    call exc_new
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, r12
     call exc_install
+    cmp qword [rbp - RNA_ISSET], 0
+    jne .rna_return
     mov rbx, [gs:ThreadState.current_exception]
     test rbx, rbx
-    jz .rna_installed
+    jz .rna_return
 
     CSTRING rdi, "name"
     mov rsi, [rbp - RNA_NAME]
@@ -1405,15 +1333,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     CSTRING rdi, "obj"
     mov rsi, [rbp - RNA_OBJ]
     call .rna_set_attr
-
-.rna_installed:
-    jmp .rna_return
-
-.rna_bare:
-    ; A store, a delete, or an exc_from_cstr that could not allocate.
-    lea rdi, [rel exc_AttributeError_type]
-    mov rsi, rbx
-    call set_exception
     jmp .rna_return
 
 ;; A local helper, not a DEF_FUNC: rbx is the exception and rdi/rsi are the
@@ -1435,7 +1354,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
 .rsa_have:
     mov rdi, rbx
     mov rsi, rax
-    extern exc_setattr
     call exc_setattr        ; err: no field name, so no refusal
     mov rdi, [rbp - RSA_NAME]
     call obj_decref                     ; str_intern_cstr's; dict_set took one
@@ -1641,7 +1559,6 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [r9 + r10*8]
     lea rsi, [rsi + PyStrObject.data]
-    extern ap_strcmp
     call ap_strcmp
     mov r11d, eax
     pop r10
@@ -1907,7 +1824,6 @@ DEF_FUNC exc_store_named, ESN_FRAME
 
     ; Family 1, 2, 3 all carry .name
     CSTRING rdi, "name"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     sub rsp, 8
@@ -1919,7 +1835,6 @@ DEF_FUNC exc_store_named, ESN_FRAME
     lea rdx, [rel none_singleton]
 .esn_have1:
     xor ecx, ecx
-    extern exc_setattr
     call exc_setattr            ; err: `name` is no field name
     add rsp, 8
     pop rdi
@@ -2004,7 +1919,6 @@ DEF_FUNC exc_set_import_from, ERI_FRAME
     mov [rbp - ERI_PATH], rcx
     mov [rbp - ERI_FROM], r8
     mov [rbp - ERI_OWN], r9
-    extern exc_from_cstr
     call exc_from_cstr
     test rax, rax
     jz .eri_oom
@@ -2035,7 +1949,6 @@ DEF_FUNC exc_set_import_from, ERI_FRAME
     add rsp, 8
     pop rdi
 .eri_raise:
-    extern exc_install
     call exc_install
     xor eax, eax
     leave

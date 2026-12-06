@@ -568,7 +568,6 @@ DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
-    extern exc_ExceptionGroup_type
     lea rcx, [rel exc_ExceptionGroup_type]
     cmp rax, rcx
     je .cds_builtin

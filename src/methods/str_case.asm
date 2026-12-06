@@ -25,7 +25,6 @@ extern ap_free
 extern ap_memcpy
 extern str_new_heap
 extern str_alloc_bytes
-extern ap_memcpy
 extern str_set_length
 extern set_exception
 extern exc_TypeError_type
@@ -229,7 +228,6 @@ DEF_FUNC str_decimal_ascii, SDA_FRAME
     ; One output byte per input byte is always enough: every replacement is
     ; one byte and every code point is at least one.
     lea rdi, [rax + 8]
-    extern ap_malloc
     call ap_malloc
     test rax, rax
     jz .sda_none

@@ -14,7 +14,7 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "value.inc"
 %include "posixpath.inc"
 
@@ -37,6 +37,9 @@ extern __errno_location
 extern sys_fcntl
 extern sys_flock
 extern sys_ioctl
+extern sys_dup2
+extern sys_dup3
+extern ap_strcmp
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type
@@ -482,6 +485,220 @@ DEF_FUNC posix_fstatvfs, PFSV_FRAME
     ret
 END_FUNC posix_fstatvfs
 
+;; ============================================================================
+;; posix.dup(fd, /) -> int fd (non-inheritable per PEP 446)
+;; Fails: 0
+;; ============================================================================
+F_DUPFD_CLOEXEC equ 1030
+
+global posix_dup
+DEF_FUNC posix_dup, 16
+    cmp rsi, 1
+    jne .pdp_argerr
+    mov rdi, [rdi]
+    call posix_int_arg
+    ERR_M1 .pdp_fail
+    mov rdi, rax
+    mov esi, F_DUPFD_CLOEXEC
+    xor edx, edx
+    call sys_fcntl
+    test rax, rax
+    jns .pdp_ok
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    call set_oserror
+    jmp .pdp_fail
+.pdp_ok:
+    mov rdi, rax
+    call val_from_i64
+    leave
+    ret
+.pdp_argerr:
+    FAIL exc_TypeError_type, "dup() takes exactly one argument", .pdp_fail
+.pdp_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posix_dup
+
+;; ============================================================================
+;; posix.dup2(fd, fd2, inheritable=True) -> fd2
+;; Fails: 0
+;; ============================================================================
+PD2_FD    equ 8
+PD2_FD2   equ 16
+PD2_INH   equ 24
+PD2_HAVE  equ 32
+PD2_NPOS  equ 40
+PD2_ARGS  equ 48
+PD2_I     equ 56
+PD2_FD_I  equ 64
+PD2_FRAME equ 64            ; + 2 pushes (rbx, r12) = 80, 16-aligned
+global posix_dup2
+DEF_FUNC posix_dup2, PD2_FRAME
+    push rbx
+    push r12
+    mov [rbp - PD2_ARGS], rdi
+    mov [rbp - PD2_NPOS], rsi
+    mov qword [rbp - PD2_HAVE], 0
+    mov qword [rbp - PD2_INH], 0
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test r12, r12
+    jz .pd2_pos
+    mov rax, [r12 + PyTupleObject.ob_size]
+    sub [rbp - PD2_NPOS], rax
+
+.pd2_pos:
+    mov rax, [rbp - PD2_NPOS]
+    cmp rax, 3
+    ja .pd2_toomany
+    mov rbx, [rbp - PD2_ARGS]
+    test rax, rax
+    jz .pd2_kw
+    mov rcx, [rbx]
+    mov [rbp - PD2_FD], rcx
+    or qword [rbp - PD2_HAVE], 1
+    cmp rax, 2
+    jb .pd2_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - PD2_FD2], rcx
+    or qword [rbp - PD2_HAVE], 2
+    cmp rax, 3
+    jb .pd2_kw
+    mov rcx, [rbx + 16]
+    mov [rbp - PD2_INH], rcx
+    or qword [rbp - PD2_HAVE], 4
+
+.pd2_kw:
+    test r12, r12
+    jz .pd2_parse
+    mov qword [rbp - PD2_I], 0
+.pd2_kw_loop:
+    mov rcx, [rbp - PD2_I]
+    cmp rcx, [r12 + PyTupleObject.ob_size]
+    jae .pd2_parse
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "inheritable"
+    call ap_strcmp
+    mov rcx, [rbp - PD2_I]
+    test eax, eax
+    jz .pd2_kw_inh
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "fd"
+    call ap_strcmp
+    mov rcx, [rbp - PD2_I]
+    test eax, eax
+    jz .pd2_kw_fd
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "fd2"
+    call ap_strcmp
+    mov rcx, [rbp - PD2_I]
+    test eax, eax
+    jnz .pd2_badkw
+    test qword [rbp - PD2_HAVE], 2
+    jnz .pd2_dup
+    mov rdx, [rbp - PD2_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - PD2_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - PD2_FD2], rax
+    or qword [rbp - PD2_HAVE], 2
+    jmp .pd2_kw_next
+.pd2_kw_fd:
+    test qword [rbp - PD2_HAVE], 1
+    jnz .pd2_dup
+    mov rdx, [rbp - PD2_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - PD2_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - PD2_FD], rax
+    or qword [rbp - PD2_HAVE], 1
+    jmp .pd2_kw_next
+.pd2_kw_inh:
+    test qword [rbp - PD2_HAVE], 4
+    jnz .pd2_dup
+    mov rdx, [rbp - PD2_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - PD2_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - PD2_INH], rax
+    or qword [rbp - PD2_HAVE], 4
+.pd2_kw_next:
+    inc qword [rbp - PD2_I]
+    jmp .pd2_kw_loop
+
+.pd2_parse:
+    test qword [rbp - PD2_HAVE], 1
+    jz .pd2_missing
+    test qword [rbp - PD2_HAVE], 2
+    jz .pd2_missing
+    mov rdi, [rbp - PD2_FD]
+    call posix_int_arg
+    ERR_M1 .pd2_fail
+    mov [rbp - PD2_FD_I], rax
+    mov rdi, [rbp - PD2_FD2]
+    call posix_int_arg
+    ERR_M1 .pd2_fail
+    mov rbx, rax                ; fd2
+    mov r12d, 1                 ; default inheritable=True
+    test qword [rbp - PD2_HAVE], 4
+    jz .pd2_call
+    mov rdi, [rbp - PD2_INH]
+    call obj_is_true
+    ERR_M1 .pd2_fail
+    mov r12d, eax
+
+.pd2_call:
+    mov rdi, [rbp - PD2_FD_I]
+    mov rsi, rbx
+    test r12d, r12d
+    jz .pd2_cloexec
+    call sys_dup2
+    jmp .pd2_check
+.pd2_cloexec:
+    mov edx, O_CLOEXEC
+    call sys_dup3
+.pd2_check:
+    test rax, rax
+    jns .pd2_ok
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    call set_oserror
+    jmp .pd2_fail
+.pd2_ok:
+    mov rdi, rax
+    call val_from_i64
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.pd2_toomany:
+    FAIL exc_TypeError_type, "dup2() takes at most 3 arguments", .pd2_fail
+.pd2_missing:
+    FAIL exc_TypeError_type, "dup2() missing required argument", .pd2_fail
+.pd2_badkw:
+    FAIL exc_TypeError_type, "dup2() got an unexpected keyword argument", .pd2_fail
+.pd2_dup:
+    FAIL exc_TypeError_type, "dup2() got multiple values for argument", .pd2_fail
+.pd2_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_dup2
+
 section .rodata
 sv_name: db "os.statvfs_result", 0
 sv_f0:   db "f_bsize", 0
@@ -550,4 +767,7 @@ statvfs_result_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq sv_desc                  ; STRUCTSEQ_DESC

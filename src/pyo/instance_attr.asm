@@ -9,6 +9,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "helgrind.inc"
 extern dict_get
 extern dict_set
 extern type_number_methods
@@ -50,6 +51,7 @@ extern classmethod_type
 extern property_type
 extern member_descr_type
 extern getset_descr_type
+extern dunder_exists
 
 ; Kept in class.asm, which also uses them
 extern base_slot
@@ -150,7 +152,6 @@ DEF_FUNC instance_getattr, IGA_FRAME
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .iga_drop_call
-    extern object_method_getattribute
     lea r8, [rel object_method_getattribute]
     cmp [rax + PyBuiltinObject.func_ptr], r8
     jne .iga_drop_call
@@ -243,55 +244,20 @@ END_FUNC instance_getattr
 ;; descriptors: they lose to an entry in the instance dict, and that is the
 ;; whole distinction this exists to draw.
 ;; ============================================================================
-DEF_FUNC attr_is_data_descr, 8   ; 1 push below, so rsp stays 16-aligned
-    push rbx
+DEF_FUNC_BARE attr_is_data_descr
     V_TEST_PTR rdi, rax
     ja .aidd_no                 ; an immediate is not a descriptor
     test rdi, rdi
     jz .aidd_no
-    mov rbx, [rdi + PyObject.ob_type]
-    test rbx, rbx
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
     jz .aidd_no
-
-    lea rax, [rel member_descr_type]
-    cmp rbx, rax
-    je .aidd_yes
-    lea rax, [rel getset_descr_type]
-    cmp rbx, rax
-    je .aidd_yes
-    lea rax, [rel property_type]
-    cmp rbx, rax
-    je .aidd_yes
-
-    ; Anything else is one only if its own type says so.  This answer must be
-    ; EXACT: instance_getattr_default calls it live at .found_type to decide
-    ; whether the MRO entry outranks the instance dict, and a non-data
-    ; descriptor that answered yes there would beat an instance attribute.
-    ; The cached flag's scan wants a different question and asks
-    ; attr_may_be_data_descr below.
-    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .aidd_no
-    mov rdi, rbx
-    CSTRING rsi, "__set__"
-    extern dunder_exists
-    call dunder_exists
-    test eax, eax
-    jnz .aidd_yes
-    mov rdi, rbx
-    CSTRING rsi, "__delete__"
-    call dunder_exists
-    test eax, eax
-    jnz .aidd_yes
-
+    cmp qword [rax + PyTypeObject.tp_descr_set], 0
+    setne al
+    movzx eax, al
+    ret
 .aidd_no:
     xor eax, eax
-    pop rbx
-    leave
-    ret
-.aidd_yes:
-    mov eax, 1
-    pop rbx
-    leave
     ret
 END_FUNC attr_is_data_descr
 
@@ -301,45 +267,22 @@ END_FUNC attr_is_data_descr
 ;; A set-only / delete-only data descriptor does NOT shadow the dict on read.
 ;; ============================================================================
 global attr_is_get_data_descr
-DEF_FUNC attr_is_get_data_descr, 8      ; 1 push = 16, 16-aligned
-    push rbx
+DEF_FUNC_BARE attr_is_get_data_descr
     V_TEST_PTR rdi, rax
     ja .aigdd_no
     test rdi, rdi
     jz .aigdd_no
-    mov rbx, [rdi + PyObject.ob_type]
-    test rbx, rbx
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
     jz .aigdd_no
-
-    lea rax, [rel member_descr_type]
-    cmp rbx, rax
-    je .aigdd_yes
-    lea rax, [rel getset_descr_type]
-    cmp rbx, rax
-    je .aigdd_yes
-    lea rax, [rel property_type]
-    cmp rbx, rax
-    je .aigdd_yes
-
-    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .aigdd_no
-    call attr_is_data_descr
-    test eax, eax
-    jz .aigdd_no
-    mov rdi, rbx
-    CSTRING rsi, "__get__"
-    call dunder_exists
-    test eax, eax
-    jnz .aigdd_yes
+    cmp qword [rax + PyTypeObject.tp_descr_set], 0
+    je .aigdd_no
+    cmp qword [rax + PyTypeObject.tp_descr_get], 0
+    setne al
+    movzx eax, al
+    ret
 .aigdd_no:
     xor eax, eax
-    pop rbx
-    leave
-    ret
-.aigdd_yes:
-    mov eax, 1
-    pop rbx
-    leave
     ret
 END_FUNC attr_is_get_data_descr
 
@@ -495,15 +438,11 @@ DEF_FUNC_BARE type_bump_version
     lock xadd [rel type_version_counter], eax
     inc eax                         ; eax = new version value
     jz .tbv_ver_retry               ; skip 0 (sentinel for unversioned)
-    mov ecx, eax                    ; keep new 32-bit version in ecx
-.tbv_cas:
-    mov rax, [rdi + PyTypeObject.tp_flags]
-    mov edx, eax                    ; keep low 32 flag bits
-    mov r8, rcx
-    shl r8, TYPE_VERSION_SHIFT
-    or rdx, r8
-    lock cmpxchg [rdi + PyTypeObject.tp_flags], rdx
-    jne .tbv_cas
+%ifdef HELGRIND
+    lea rcx, [rdi + PyTypeObject.tp_version]
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    xchg [rdi + PyTypeObject.tp_version], eax
 .tbv_out:
     ret
 END_FUNC type_bump_version
@@ -570,11 +509,12 @@ DEF_FUNC type_clear_version_tree
     test rdi, rdi
     jz .tcvt_out
     mov rbx, rdi
-.tcvt_cas:
-    mov rax, [rbx + PyTypeObject.tp_flags]
-    mov edx, eax                    ; keep low 32 flag bits, version = 0
-    lock cmpxchg [rbx + PyTypeObject.tp_flags], rdx
-    jne .tcvt_cas
+%ifdef HELGRIND
+    lea rcx, [rbx + PyTypeObject.tp_version]
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    xor eax, eax
+    xchg [rbx + PyTypeObject.tp_version], eax
     mov rdi, rbx
     call sub_list_snapshot
     test rax, rax
@@ -941,7 +881,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rcx, [rax + PyObject.ob_type]
 
     ; Check for member descriptor (slot) → read from instance offset
-    extern member_descr_type
     lea rdx, [rel member_descr_type]
     cmp rcx, rdx
     je .found_slot
@@ -949,7 +888,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; A getset descriptor calls its getter.  int, float and complex register
     ; real/imag/numerator/denominator this way, and a subclass instance
     ; reaches them here rather than through the base's tp_getattr.
-    extern getset_descr_type
     lea rdx, [rel getset_descr_type]
     cmp rcx, rdx
     je .found_getset
@@ -1170,11 +1108,10 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; absent turned that into a plain AttributeError, which is what a caller
     ; would then swallow.  dunder_call_2 raises it, so just let it through.
 
-    ; dunder_call_2(self, name, "__getattr__", TAG_PTR)
+    ; dunder_call_2(self, name, "__getattr__", heap ptr)
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]    ; the attribute name str
     lea rdx, [rel ig_getattr_name]
-    extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .getattr_raised
     test rax, rax
     jz .getattr_raised          ; the slot is present, so NULL means it raised
@@ -1391,7 +1328,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     jz .agh_no
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .agh_no
@@ -1483,112 +1419,22 @@ DEF_FUNC instance_setattr
     mov r9, rax
 
 .sa_found_type:
-    ; Check if it's a member descriptor (r9 = owned heap pointer)
+    ; Dispatch any data descriptor (member, property, getset, heaptype) via tp_descr_set.
     mov r14, r9                 ; keep owned descriptor in callee-saved r14
-    extern member_descr_type
-    lea rcx, [rel member_descr_type]
-    cmp [r14 + PyObject.ob_type], rcx
-    je .sa_member
-
-    lea rcx, [rel property_type]
-    cmp [r14 + PyObject.ob_type], rcx
-    jne .sa_check_getset
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r13                ; the value Value; 0 means delete
-    extern property_descr_set
-    call property_descr_set     ; err: its status is this slot's own
-    push rax
-    sub rsp, 8
-    mov rdi, r14
-    call obj_decref
-    add rsp, 8
-    pop rax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sa_check_getset:
-    extern getset_descr_type
-    lea rcx, [rel getset_descr_type]
-    cmp [r14 + PyObject.ob_type], rcx
-    jne .sa_check_heap_descr
-    test qword [r14 + PyGetSetDescrObject.gs_flags], GS_LAYOUT
-    jnz .sa_drop_no_slot
-    mov rdi, r14
-    mov rsi, rbx
-    mov rdx, r13
-    extern getset_descr_set
-    call getset_descr_set       ; err: its status is this slot's own
-    push rax
-    sub rsp, 8
-    mov rdi, r14
-    call obj_decref
-    add rsp, 8
-    pop rax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sa_check_heap_descr:
     mov rcx, [r14 + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .sa_drop_no_slot
-    mov rdi, rcx
-    extern dunder_set
-    lea rsi, [rel dunder_set]
-    test r13, r13
-    jnz .sa_heap_lookup
-    lea rsi, [rel ia_dunder_delete]
-.sa_heap_lookup:
-    call dunder_lookup          ; rax = the function (owned), or 0
+    mov rax, [rcx + PyTypeObject.tp_descr_set]
     test rax, rax
     jz .sa_drop_no_slot
-SA_ARG_DESC equ 0
-SA_ARG_INST equ 8
-SA_ARG_VAL  equ 16
-SA_ARG_FN   equ 24
-SA_ARG_SZ   equ 32
-    sub rsp, SA_ARG_SZ
-    mov [rsp + SA_ARG_DESC], r14
-    mov [rsp + SA_ARG_INST], rbx
-    mov [rsp + SA_ARG_VAL], r13
-    mov [rsp + SA_ARG_FN], rax
-    mov rdi, rax
-    mov rsi, rsp
-    mov edx, 3
-    test r13, r13
-    jnz .sa_heap_call
-    mov edx, 2                  ; __delete__(descriptor, instance)
-.sa_heap_call:
-    extern obj_call_n
-    call obj_call_n             ; err: checked via ERR_NULL .sa_fail after releasing r14 + fn
-    mov r8, [rsp + SA_ARG_FN]   ; owned fn
-    add rsp, SA_ARG_SZ
-    push rax
-    push r8
-    mov rdi, r8
-    DECREF_V rdi, rcx
-    mov rdi, r14
-    call obj_decref
-    pop r8
-    pop rax
-    ERR_NULL .sa_fail
-    DECREF_V rax, rcx
-    jmp .sa_ok
-
-.sa_member:
+    lea rdx, [rel getset_descr_type]
+    cmp rcx, rdx
+    jne .sa_call_descr_set
+    test qword [r14 + PyGetSetDescrObject.gs_flags], GS_LAYOUT
+    jnz .sa_drop_no_slot
+.sa_call_descr_set:
     mov rdi, r14
     mov rsi, rbx
-    mov rdx, r13
-    extern member_descr_set
-    call member_descr_set       ; err: forward the result
+    mov rdx, r13                ; new Value, or 0 for delete
+    call rax                    ; err: status returned after releasing r14
     push rax
     sub rsp, 8
     mov rdi, r14
@@ -1618,7 +1464,6 @@ SA_ARG_SZ   equ 32
     jne .sa_plain_name
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .sa_set_class
@@ -1637,7 +1482,6 @@ SA_ARG_SZ   equ 32
     ; In free-threaded mode, pin inst_dict under OBJ_LOCK rbx so concurrent
     ; `obj.__dict__ = new_dict` cannot free it during dict_set / dict_del_opt.
     xor r14d, r14d                      ; r14 = pinned dict to decref (0 in ST)
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .sa_plain_mt
     LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
@@ -1775,7 +1619,6 @@ SA_ARG_SZ   equ 32
     mov rdi, [rbx + PyObject.ob_type]
     extern module_type
     lea rsi, [rel module_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .sa_layout_dict_readonly
@@ -1830,7 +1673,6 @@ SA_ARG_SZ   equ 32
     extern type_name_message
     call type_name_message
     mov rsi, rax
-    extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
     call set_exception
     jmp .sa_fail
@@ -2210,7 +2052,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     jz .ocsn_not_handled
 
     ; None -> explicitly no slots
-    extern none_singleton
     lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .ocsn_none

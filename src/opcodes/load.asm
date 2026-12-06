@@ -252,8 +252,17 @@ DEF_FUNC_BARE op_load_global
     ja .lg_mt_push
     cmp rcx, [rsp]
     jne .lg_mt_push
+    mov rsi, [rsp + 8]
+    mov rdi, 0x7FFFFFFFFFFF
+    cmp rsi, rdi
+    ja .lg_mt_push
     mov rdi, [r12 + PyFrame.builtins]
     lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+%ifdef HELGRIND
+    mov rdi, [r12 + PyFrame.globals]
+    lea rdi, [rdi + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rdi, 8
+%endif
     extern ic_spec_lock
     RT_LOCK ic_spec_lock
     cmp word [rbx], 0
@@ -266,12 +275,12 @@ DEF_FUNC_BARE op_load_global
     pop rdx
     pop rax
 .lg_mt_bi_write:
-    mov rsi, [rsp + 8]         ; saved globals->dk_version
-    mov dword [rbx + 4], esi   ; CACHE[2..3] = low 32 bits (seq)
+    mov rsi, [rsp + 8]         ; saved globals->dk_keys_version (<= 47 bits)
+    mov dword [rbx + 4], esi   ; CACHE[2..3] = version[31:0]
     mov word [rbx + 2], dx     ; CACHE[1] = dense index into builtins
-    shr rsi, 40
-    or si, 0x8000              ; bit 15 = published as BUILTIN + thread id
-    mov word [rbx], si         ; CACHE[0] = (tid | 0x8000)
+    shr rsi, 32
+    or si, 0x8000              ; bit 15 = published BUILTIN + version[46:32]
+    mov word [rbx], si         ; CACHE[0] = (ver_hi15 | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
     RT_UNLOCK ic_spec_lock
 
@@ -319,20 +328,28 @@ DEF_FUNC_BARE op_load_global
     add rdi, rdx               ; rdi = entry ptr
 
     ; Specialize to LOAD_GLOBAL_BUILTIN on the same two conditions.  The
-    ; cache holds [+0]=(tid|0x8000), [+2]=index, [+4]=globals dk_version lo32.
+    ; cache holds [+0]=(ver[46:32]|0x8000), [+2]=index, [+4]=ver[31:0].
     cmp rax, 0xFFFF
     ja .lg_bi_generic
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_bi_generic
-    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
-    mov word [rbx + 2], ax     ; CACHE[1] = index
     mov rdx, [r12 + PyFrame.globals]
-    mov rdx, [rdx + PyDictObject.dk_version]
-    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version lo32
-    shr rdx, 40
+    mov rdx, [rdx + PyDictObject.dk_keys_version]
+    mov rcx, 0x7FFFFFFFFFFF
+    cmp rdx, rcx
+    ja .lg_bi_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+%ifdef HELGRIND
+    mov rcx, [r12 + PyFrame.globals]
+    lea rcx, [rcx + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    mov word [rbx + 2], ax     ; CACHE[1] = index
+    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version[31:0]
+    shr rdx, 32
     or dx, 0x8000
-    mov word [rbx], dx         ; CACHE[0] = (tid | 0x8000)
+    mov word [rbx], dx         ; CACHE[0] = (globals version[46:32] | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
 .lg_bi_generic:
     mov rax, [rdi + DictEntry.value]
@@ -474,8 +491,6 @@ END_FUNC op_load_build_class
 ;; Followed by 9 CACHE entries (18 bytes) that must be skipped.
 ;; ============================================================================
 extern module_type
-extern classmethod_type
-extern staticmethod_type
 DEF_FUNC op_load_attr, LA_FRAME
     PUBLISH_FRAME
 
@@ -580,8 +595,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Look up attribute; snapshot pre-lookup tp_version so MT IC installs can
     ; verify no type_setattr occurred between lookup and CACHE publication.
     mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    shr rdx, TYPE_VERSION_SHIFT
+    mov edx, [rax + PyTypeObject.tp_version]
     mov [rbp - LA_PRE_VER], rdx
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
@@ -802,56 +816,41 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rcx, rdx
     je .la_handle_property
 
-    extern getset_descr_type
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    je .la_handle_getset
-
-    ; General descriptor protocol: check for __get__ on attr's type
-    ; Only check if attr's type is a heaptype (user-defined descriptor), or a
-    ; static one that says it is a descriptor -- `super` is the only such.
-    mov rdx, [rcx + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    ; General descriptor protocol via tp_descr_get (covers getset_descr,
+    ; member_descr, super, lru_cache, and all heaptype __get__ descriptors).
+    ; Functions / method_descriptors / wrapper_descriptors still route through
+    ; .la_check_flag to preserve zero-alloc [func, self] pushes and method IC.
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
     jz .la_check_flag
+    extern func_tp_descr_get
+    lea rdx, [rel func_tp_descr_get]
+    cmp r8, rdx
+    je .la_check_flag
+    extern method_descr_tp_descr_get
+    lea rdx, [rel method_descr_tp_descr_get]
+    cmp r8, rdx
+    je .la_check_flag
 
-    ; Check if attr's type has __get__
-    mov rdi, rcx               ; attr's type
-    lea rsi, [rel dunder_get]
-    extern dunder_exists
-    call dunder_exists
-    test eax, eax
-    jz .la_check_flag          ; no __get__, treat normally
-
-    ; Has __get__!  Which two arguments it gets depends on where the lookup
-    ; started.  `obj.x` is __get__(obj, type(obj)); `C.x` is __get__(None, C),
-    ; and CPython's type.__getattribute__ is what draws that line.  Passing
-    ; the class as the instance and the METAclass as the owner made every
-    ; descriptor that distinguishes the two answer the wrong case -- enum's
-    ; property looks the name up in the instance's value rather than handing
-    ; back the member, which is what stopped `import enum`'s users working.
-    ;
-    ; The test is TYPE_FLAG_METATYPE on the object's own type, not a compare
-    ; against type_type: a class built by a metaclass of its own is still a
-    ; class.  And the descriptor has to have come from the class's OWN mro --
-    ; one found on the metatype is an ordinary instance access, where the
-    ; class IS the instance.
-    mov rsi, [rbp - LA_OBJ]    ; obj (Value)
+    ; Compute (obj_or_0, owner_type): class own-MRO access (LA_OWNMRO != 0)
+    ; passes obj=0, owner=cls; instance or metaclass access passes obj=LA_OBJ,
+    ; owner=type(obj).
+    mov rsi, [rbp - LA_OBJ]
     V_TEST_PTR rsi, rcx
     ja .la_descr_imm_args
-    mov rdx, [rsi + PyObject.ob_type] ; type(obj)
-    cmp qword [rbp - LA_FROMMETA], 0
-    jne .la_descr_have_args
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .la_descr_have_args
+    cmp qword [rbp - LA_OWNMRO], 0
+    jne .la_descr_own_mro
+    mov rdx, [rsi + PyObject.ob_type]
+    jmp .la_descr_have_args
+.la_descr_own_mro:
     mov rdx, rsi               ; owner = the class
-    LOAD_NONE rsi              ; instance = None
+    xor esi, esi               ; obj = NULL (class access)
     jmp .la_descr_have_args
 .la_descr_imm_args:
     mov rdx, [rbp - LA_TAGTYPE]
 .la_descr_have_args:
-    mov rdi, [rbp - LA_ATTR]   ; descriptor (attr)
-    lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 offered to __getattr__, then .la_propagate
+    mov rdi, [rbp - LA_ATTR]
+    call r8                    ; tp_descr_get(descr, obj_or_0, owner)
     test rax, rax
     jnz .la_descr_got
     mov rdi, [rbp - LA_OBJ]
@@ -869,8 +868,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - LA_SAVE]
-    ; As above: a user __get__ that raised returns 0, and pushing it lost
-    ; the exception.
     test rax, rax
     jz .la_propagate
     cmp qword [rbp - LA_FLAG], 0
@@ -880,33 +877,6 @@ DEF_FUNC op_load_attr, LA_FRAME
 
 .la_descr_get_flag1:
     ; flag=1: push NULL + result
-    VPUSH_NULL
-    VPUSH rax
-    jmp .la_done
-
-.la_handle_getset:
-    ; A getset descriptor found on the object's TYPE reads through its getter.
-    ; Reached any other way it is itself the answer -- `int.real` comes back
-    ; out of int's own dict through type_getattr, which is exactly what
-    ; CPython's __get__(None, type) hands back.
-    cmp qword [rbp - LA_FROM_TYPE], 0
-    je .la_check_flag
-    mov rdi, [rbp - LA_ATTR]
-    mov rsi, [rbp - LA_OBJ]
-    extern getset_descr_get
-    call getset_descr_get       ; -> a Value
-    ERR_NULL_JUMP
-    mov [rbp - LA_SAVE], rax
-    mov rdi, [rbp - LA_ATTR]
-    call obj_decref             ; the descriptor, INCREF'd by the dict walk
-    mov rdi, [rbp - LA_OBJ]
-    DECREF_V_VM rdi, rsi
-    mov rax, [rbp - LA_SAVE]
-    cmp qword [rbp - LA_FLAG], 0
-    jne .la_getset_flag1
-    VPUSH rax
-    jmp .la_done
-.la_getset_flag1:
     VPUSH_NULL
     VPUSH rax
     jmp .la_done
@@ -959,8 +929,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The version is what the handler guards on, so a type without one -- a
     ; static type, whose instances have no instance dict anyway -- cannot be
     ; cached.
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rax + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_simple_push
     mov [rbp - LA_TAGTYPE], rax    ; the type, held across the calls below
@@ -996,7 +965,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     test r8d, r8d
     jnz .la_simple_push
 .la_ic_name_free:
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
 %ifdef NO_THREADED_IC
     jne .la_simple_push
@@ -1010,7 +978,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_simple_push
     mov rdi, rsi
     mov rsi, [rbp - LA_NAME]
-    extern dict_get_index
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
@@ -1030,8 +997,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     mov word [rbx + 4], ax         ; CACHE[+4] = dense index
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
     jmp .la_simple_push
@@ -1081,8 +1047,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; Verify tp_version is unchanged since pre-lookup snapshot.
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_simple_push
     cmp rcx, [rbp - LA_PRE_VER]
@@ -1192,7 +1157,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Static types using instance_getattr (e.g. partial, _lru_cache_wrapper)
     ; already bound methods into PyMethodObject above; anything else returned
     ; came from the instance __dict__ and must not bind self.
-    extern instance_getattr
     lea rcx, [rel instance_getattr]
     cmp [rax + PyTypeObject.tp_getattr], rcx
     je .la_not_method
@@ -1249,9 +1213,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_method_push             ; no tp_dict, skip
 
     ; Write CACHE: [+0]=type version(32b), [+4]=dk_version(16b), [+6]=descr(64b)
-    mov rax, [rcx + PyTypeObject.tp_flags]
-    mov r8, rax
-    shr rax, TYPE_VERSION_SHIFT
+    mov r8, [rcx + PyTypeObject.tp_flags]
+    mov eax, [rcx + PyTypeObject.tp_version]
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
     ; Dictless immutable static builtin type with no tp_getattr (dict, list,
@@ -1266,7 +1229,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_ic_with_values
     extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_ic_nd_write
     cmp dword [rbx], 0
@@ -1290,9 +1252,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, [rbp - LA_PRE_VER]
     jne .la_method_push
 %endif
-    extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_ic_wv_write
     cmp dword [rbx], 0
@@ -1446,8 +1406,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The version is what the handler guards on, and it is what pins the
     ; property the getter is read out of: rebinding the class attribute goes
     ; through type_setattr, which stamps a new one down every subclass.
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rax + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_prop_call
     mov [rbp - LA_TAGTYPE], rax
@@ -1502,15 +1461,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; rewrite the very class this cached, and a version stamped after it would
     ; be the new one against a getter read before it.
     mov rcx, [rbp - LA_TAGTYPE]
-    mov rcx, [rcx + PyTypeObject.tp_flags]
-    shr rcx, TYPE_VERSION_SHIFT
+    mov ecx, [rcx + PyTypeObject.tp_version]
     test ecx, ecx
     jz .la_prop_call
     cmp rcx, [rbp - LA_PRE_VER]
     jne .la_prop_call
-    extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .la_prop_ic_write
     cmp dword [rbx], 0
@@ -1534,7 +1490,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jnz .la_prop_got
     mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
-    extern attr_getattr_hook
     call attr_getattr_hook     ; -> rax = Value; 0 leaves it pending
 .la_prop_got:
     mov [rbp - LA_SAVE], rax
@@ -1811,7 +1766,6 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     call rbt_append_cstr
 
     extern exc_UnboundLocalError_type
-    extern exc_NameError_type
     lea rdi, [rel exc_UnboundLocalError_type]
     xor edx, edx
     cmp qword [rbp - ULR_FREE], 0
@@ -1892,7 +1846,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super
-    extern super_type
     lea rcx, [rel super_type]
     cmp rax, rcx
     jne .lsa_shadowed
@@ -2088,7 +2041,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rax, [rbp - LSA_SELF]
     mov [rbp - LSA_ARGS + 8], rax
     extern super_construct
-    extern super_type
     lea rdi, [rel super_type]
     lea rsi, [rbp - LSA_ARGS]
     mov edx, 2
@@ -2145,7 +2097,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     DUNDER_EXC_SAVE [rbp - LSA_SAVEDEXC]
     mov rdi, [rbp - LSA_BIND]
     mov rsi, [rbp - LSA_NAME]
-    extern super_getattr_value
     call super_getattr_value
     mov [rbp - LSA_ATTR], rax
     mov rdi, [rbp - LSA_BIND]
@@ -2205,7 +2156,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     PUBLISH_SP_VM
     lea rdi, [rel exc_TypeError_type]
     mov rsi, [rbp - LSA_ORIGIN]
-    extern raise_exception
     leave
     jmp raise_exception
 
@@ -2336,7 +2286,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov [rbp - LSA_ATTR], rax
     mov rdi, rax
     xor esi, esi                   ; super() has already chosen the receiver
-    extern builtin_should_bind
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
     mov rax, [rbp - LSA_ATTR]
     test eax, eax
@@ -2399,7 +2348,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; where the stack was before the three operands came off it.
     PUBLISH_SP_VM
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .lsa_staticmethod:
@@ -2527,7 +2475,6 @@ DEF_FUNC raise_name_not_defined, RNND_FRAME
     mov byte [rcx+16], 0
     ; Total appended: 16 chars
 
-    extern exc_NameError_type
     lea rdi, [rel exc_NameError_type]
     lea rsi, [rbp - RNND_BUF]
     mov rdx, [rbp - RNND_NAME]
@@ -2607,8 +2554,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ; metatype's -- and the descriptor protocol below needs to know: a
     ; property found on the class is the property, one found on the metatype
     ; runs.  Nothing else has anything to report.
-    extern type_getattr
-    extern type_getattr_meta
     lea rdx, [rel type_getattr]
     cmp rcx, rdx
     je .ga_call_type_getattr
@@ -2759,7 +2704,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov [rbp - GA_ATTR], rax
 
 .ga_have_attr:
-    ; --- the descriptor protocol, over whatever the lookup produced ---
+    ; --- the descriptor protocol via tp_descr_get ---
     ; Except over INSTANCE STORAGE.  A property in an instance dict or a
     ; __slots__ slot is a property object, not a call to its getter.
     cmp qword [rbp - GA_FROMINST], 0
@@ -2768,140 +2713,37 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     V_TEST_PTR rax, rcx
     ja .ga_plain
     mov rcx, [rax + PyObject.ob_type]
-
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
-    je .ga_static
-
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
-    je .ga_class
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
-    je .ga_class
-
-    lea rdx, [rel property_type]
-    cmp rcx, rdx
-    je .ga_property
-
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    je .ga_getset
-
-    ; A user-defined descriptor: a heaptype whose own type defines __get__,
-    ; or a static type that declares itself one (`super`).
-    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
     jz .ga_plain
-    mov rdi, rcx
-    lea rsi, [rel dunder_get]
-    call dunder_exists
-    test eax, eax
-    jz .ga_plain
-    mov rdi, [rbp - GA_ATTR]
-    ; Found in a CLASS's own MRO, it is read through the class: __get__(None,
-    ; cls), as `cls.name` does.  Passing the class as the instance and its
-    ; metatype as the owner made getattr(cls, name) disagree with cls.name for
-    ; every Python-written data descriptor -- ctypes' Structure fields among
-    ; them, whose __get__ then refused the class as "not a ctype instance".
+    ; Functions / method_descriptors / wrapper_descriptors are handled in
+    ; .ga_plain (which binds only when GA_FROMTYPE == 1, leaving values like
+    ; method.__func__ unbound).
+    lea rdx, [rel func_tp_descr_get]
+    cmp r8, rdx
+    je .ga_plain
+    lea rdx, [rel method_descr_tp_descr_get]
+    cmp r8, rdx
+    je .ga_plain
+    ; Class own-MRO access passes obj=0, owner=cls; instance or metaclass
+    ; access passes obj=GA_OBJ, owner=GA_TYPE.
+    mov rdi, rax
     cmp qword [rbp - GA_OWNMRO], 0
-    jne .ga_user_own
+    jne .ga_descr_own
     mov rsi, [rbp - GA_OBJ]
     mov rdx, [rbp - GA_TYPE]
-    jmp .ga_user_call
-.ga_user_own:
-    lea rsi, [rel none_singleton]
+    jmp .ga_descr_call
+.ga_descr_own:
+    xor esi, esi
     mov rdx, [rbp - GA_OBJ]
-.ga_user_call:
-    lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 offered to __getattr__ below
+.ga_descr_call:
+    call r8                     ; err: 0 offered to __getattr__ below
     test rax, rax
-    jnz .ga_user_got
+    jnz .ga_descr_got
     mov rdi, [rbp - GA_OBJ]
     mov rsi, [rbp - GA_NAME]
     call attr_getattr_hook
-.ga_user_got:
-    mov [rbp - GA_SAVE], rax
-    mov rdi, [rbp - GA_ATTR]
-    call obj_decref
-    mov rax, [rbp - GA_SAVE]
-    pop rbx
-    leave
-    ret
-
-.ga_getset:
-    ; As in op_load_attr: through the type it is a read, out of the type's own
-    ; dict it is the descriptor itself.
-    cmp qword [rbp - GA_FROMTYPE], 0
-    je .ga_plain
-    mov rdi, [rbp - GA_ATTR]
-    mov rsi, [rbp - GA_OBJ]
-    call getset_descr_get       ; err: 0 goes to the caller as it stands
-    mov [rbp - GA_SAVE], rax
-    mov rdi, [rbp - GA_ATTR]
-    call obj_decref
-    mov rax, [rbp - GA_SAVE]
-    pop rbx
-    leave
-    ret
-
-.ga_static:
-    mov rax, [rbp - GA_ATTR]
-    mov rbx, [rax + PyStaticMethodObject.sm_callable]
-    INCREF rbx
-    mov rdi, rax
-    call obj_decref
-    mov rax, rbx
-    pop rbx
-    leave
-    ret
-
-.ga_class:
-    ; Bind to obj itself only when found on obj's own MRO; otherwise bind to
-    ; type(obj) (which covers both regular instances and metaclass classmethods).
-    mov rax, [rbp - GA_ATTR]
-    mov rbx, [rax + PyClassMethodObject.cm_callable]
-    mov rdi, [rbp - GA_OBJ]
-    cmp qword [rbp - GA_OWNMRO], 0
-    jne .ga_class_self
-    mov rdi, [rbp - GA_TYPE]
-.ga_class_self:
-    mov [rbp - GA_CLASS], rdi
-    mov rdi, rbx
-    mov rsi, [rbp - GA_CLASS]
-    call classmethod_bind       ; err: 0 returned after decref
-    mov [rbp - GA_SAVE], rax
-    mov rdi, [rbp - GA_ATTR]
-    call obj_decref
-    mov rax, [rbp - GA_SAVE]
-    pop rbx
-    leave
-    ret
-
-.ga_property:
-    ; A property found in the CLASS's own MRO is the property itself --
-    ; `C.prop` is what you write `C.prop.__doc__ = ...` on -- while one found
-    ; on the METATYPE runs, which is what makes Enum.__members__ work.  Which
-    ; it was is type_getattr_meta's answer; deciding it from "is the object a
-    ; class" gets the second case wrong.
-    cmp qword [rbp - GA_OWNMRO], 0
-    je .ga_property_run
-    mov rax, [rbp - GA_ATTR]
-    pop rbx
-    leave
-    ret
-.ga_property_run:
-    mov rdi, [rbp - GA_ATTR]
-    mov rsi, [rbp - GA_OBJ]
-    call property_descr_get     ; err: 0 is offered to __getattr__ below
-    ; As in op_load_attr: an AttributeError out of the getter is the attribute
-    ; saying it is absent, and a class with __getattr__ gets its chance at the
-    ; name.  getattr(o, n, default) reaches the property through here.
-    test rax, rax
-    jnz .ga_prop_got
-    mov rdi, [rbp - GA_OBJ]
-    mov rsi, [rbp - GA_NAME]
-    call attr_getattr_hook
-.ga_prop_got:
+.ga_descr_got:
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref

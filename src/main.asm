@@ -65,8 +65,8 @@ DEF_FUNC main, 8
     mov r15, rsi
     lea rdi, [rel main_tstate]
     call tstate_install
-    extern gil_init
-    call gil_init               ; this thread is the main one, and holds the GIL
+    extern rt_init
+    call rt_init               ; this thread is the main one, and holds the GIL
     ; Match CPython Py_PreInitialize: initialize LC_CTYPE from the environment
     ; so nl_langinfo(CODESET) / _locale.getencoding() reflects UTF-8 vs POSIX/C
     ; locale while leaving LC_NUMERIC in "C" for strtod.
@@ -717,7 +717,6 @@ DEF_FUNC main, 8
     call sys_write
     jmp .load_failed_ret1
 .cmd_utf8_ok:
-    extern str_from_cstr_heap
     CSTRING rdi, "<string>"
     cmp qword [rel cmd_is_stdin], 0
     je .cmd_have_name
@@ -1218,7 +1217,6 @@ DEF_FUNC main, 8
     ; the collection below: a __del__ that prints has to reach the same
     ; stream, in order, and a buffer abandoned at exit is output that was
     ; produced and never seen.
-    extern fileobj_flush_std
     call fileobj_flush_std
 
     ; Tear down __main__ and imported modules with full GC while sys and
@@ -1391,7 +1389,6 @@ DEF_FUNC main, 8
     ; without this the order through a pipe came out inverted.  The unraisable
     ; hook does NOT do it -- CPython's does not either.
     push rdi
-    extern fileobj_flush_std
     call fileobj_flush_std
     pop rdi
     call main_run_excepthook
@@ -1695,7 +1692,6 @@ DEF_FUNC_LOCAL main_usage_error, 8   ; + 1 push = 16, 16-aligned
     mov edi, 2
     CSTRING rsi, "Error: "
     mov edx, 7
-    extern sys_write
     call sys_write
     pop rdi
     push rdi
@@ -1709,7 +1705,6 @@ DEF_FUNC_LOCAL main_usage_error, 8   ; + 1 push = 16, 16-aligned
     mov edx, 1
     call sys_write
     mov edi, 2
-    extern sys_exit_now
     call sys_exit_now
     ud2
 END_FUNC main_usage_error
@@ -1730,7 +1725,6 @@ MRS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL main_read_stdin, MRS_FRAME
     mov edi, 65536
     mov [rbp - MRS_CAP], rdi
-    extern ap_malloc
     call ap_malloc
     test rax, rax
     jz .mrs_fail
@@ -1791,9 +1785,7 @@ MSO_CUR   equ 32
 MSO_KEY   equ 40
 MSO_FRAME equ 48
 DEF_FUNC main_sys_options, MSO_FRAME
-    extern sys_module_obj
     extern dict_get
-    extern list_append
     extern str_new_heap
     mov rax, [rel sys_module_obj]
     mov rax, [rax + PyModuleObject.mod_dict]
@@ -2737,7 +2729,6 @@ END_FUNC main_run_excepthook
 ;; main_env_set(rdi = variable name) -> ZF clear when it is set and non-empty
 ;; ============================================================================
 DEF_FUNC main_env_set
-    extern getenv
     call getenv
     test rax, rax
     jz .mes_out
@@ -2763,7 +2754,6 @@ MIS_FRAME equ 32
 DEF_FUNC main_run_startup, MIS_FRAME
     mov [rbp - MIS_SRC], rdi
     mov [rbp - MIS_LEN], rsi
-    extern str_from_cstr_heap
     CSTRING rdi, "<startup>"
     call str_from_cstr_heap
     mov [rbp - MIS_DICT], rax         ; the filename, briefly
@@ -2771,7 +2761,6 @@ DEF_FUNC main_run_startup, MIS_FRAME
     mov rsi, [rbp - MIS_LEN]
     mov rdx, rax
     mov ecx, CMODE_EXEC
-    extern compile_source
     call compile_source
     mov [rbp - MIS_CODE], rax
     mov rdi, [rbp - MIS_DICT]
@@ -2781,7 +2770,6 @@ DEF_FUNC main_run_startup, MIS_FRAME
 
     call dict_new
     mov [rbp - MIS_DICT], rax
-    extern builtins_dict_global
     lea rdi, [rel __builtins__cstr]
     call str_from_cstr_heap
     push rax

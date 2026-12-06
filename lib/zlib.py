@@ -60,10 +60,43 @@ _DEFLATE = 0
 _INFLATE = 1
 
 
+def _as_bytes(data):
+    if isinstance(data, (bytes, bytearray)):
+        return data
+    try:
+        mv = memoryview(data)
+    except TypeError:
+        raise TypeError(
+            "a bytes-like object is required, not '%s'"
+            % (type(data).__name__,)
+        ) from None
+    try:
+        return mv.tobytes()
+    finally:
+        mv.release()
+
+
+def _as_index(val):
+    if isinstance(val, int):
+        return val
+    idx = getattr(type(val), "__index__", None)
+    if idx is None:
+        raise TypeError(
+            "'%s' object cannot be interpreted as an integer"
+            % (type(val).__name__,)
+        )
+    res = idx(val)
+    if not isinstance(res, int):
+        raise TypeError(
+            "__index__ returned non-int (type %s)" % (type(res).__name__,)
+        )
+    return res
+
+
 def crc32(data, value=0):
     """The CRC-32 of data, continuing from value."""
     try:
-        return _zlibcore.crc32(data, value & 0xffffffff)
+        return _zlibcore.crc32(_as_bytes(data), value & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
 
@@ -71,7 +104,7 @@ def crc32(data, value=0):
 def adler32(data, value=1):
     """The Adler-32 checksum of data, continuing from value."""
     try:
-        return _zlibcore.adler32(data, value & 0xffffffff)
+        return _zlibcore.adler32(_as_bytes(data), value & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
 
@@ -87,7 +120,7 @@ class _Stream:
 
     def _set_dict(self, zdict):
         try:
-            _zlibcore.stream_set_dict(self._handle, zdict)
+            _zlibcore.stream_set_dict(self._handle, _as_bytes(zdict))
         except ValueError as e:
             self._close()
             raise error(str(e)) from None
@@ -99,7 +132,7 @@ class _Stream:
         if self._handle < 0:
             raise error("stream is already finished")
         try:
-            return _zlibcore.stream_feed(self._handle, data, flush, max_length)
+            return _zlibcore.stream_feed(self._handle, _as_bytes(data), flush, max_length)
         except ValueError as e:
             raise error(str(e)) from None
 
@@ -135,7 +168,7 @@ class Compress(_Stream):
         if zdict is not None:
             self._set_dict(zdict)
 
-    def compress(self, data):
+    def compress(self, data, /):
         if self._flushed:
             raise error("compressor has already been flushed")
         return self._feed(data, Z_NO_FLUSH)
@@ -184,7 +217,8 @@ class Decompress(_Stream):
         if unused:
             self.unused_data += unused
 
-    def decompress(self, data, max_length=0):
+    def decompress(self, data, /, max_length=0):
+        max_length = _as_index(max_length)
         if max_length < 0:
             raise ValueError("max_length must be non-negative")
         if self._handle >= 0:
@@ -193,7 +227,8 @@ class Decompress(_Stream):
         self._refresh()
         return out
 
-    def flush(self, length=DEF_BUF_SIZE):
+    def flush(self, length=DEF_BUF_SIZE, /):
+        length = _as_index(length)
         if length <= 0:
             raise ValueError("length must be greater than zero")
         if self._handle < 0:

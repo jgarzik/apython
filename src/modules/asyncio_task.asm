@@ -7,6 +7,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "threadstate.inc"
 %include "value.inc"
 
@@ -2753,22 +2754,30 @@ DEF_FUNC async_task_init, ATI_FRAME
     call obj_decref
 
     ; Register Task methods.
+%macro TASK_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro TASK_METHOD 2
     mov rdi, rbx
     lea rsi, [rel %1]
     lea rdx, [rel %2]
     call async_add_method
 %endmacro
-    TASK_METHOD tn_dunder_init,   task_method_init
+    TASK_METHOD_KW tn_dunder_init, task_method_init
     TASK_METHOD tn_dunder_del,    task_method_del
     TASK_METHOD tn_dunder_repr,   task_method_repr
     TASK_METHOD tn_set_result,    task_method_set_result
     TASK_METHOD tn_set_exception, task_method_set_exception
-    TASK_METHOD tn_cancel,        task_method_cancel
+    TASK_METHOD_KW tn_cancel,    task_method_cancel
     TASK_METHOD tn_cancelling,    task_method_cancelling
     TASK_METHOD tn_uncancel,      task_method_uncancel
-    TASK_METHOD tn_get_stack,     task_method_get_stack
-    TASK_METHOD tn_print_stack,   task_method_print_stack
+    TASK_METHOD_KW tn_get_stack, task_method_get_stack
+    TASK_METHOD_KW tn_print_stack, task_method_print_stack
     TASK_METHOD tn_get_coro,      task_method_get_coro
     TASK_METHOD tn_get_context,   task_method_get_context
     TASK_METHOD tn_get_name,      task_method_get_name
@@ -2878,6 +2887,9 @@ task_step_wrapper_type:
     dq 0                            ; tp_dictoffset
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 task_wakeup_type:
@@ -2911,6 +2923,9 @@ task_wakeup_type:
     dq 0                            ; tp_dictoffset
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 tmod_asyncio:        db "_asyncio", 0

@@ -8,7 +8,7 @@
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 
@@ -1171,8 +1171,8 @@ DEF_FUNC posixspawn_register, PSR_FRAME
     push rbx
     mov r12, rdi
 
-    MODULE_ADD_FUNC posix_spawn_fn,  psp_n_spawn
-    MODULE_ADD_FUNC posix_spawnp_fn, psp_n_spawnp
+    MODULE_ADD_FUNC_KW posix_spawn_fn,  psp_n_spawn
+    MODULE_ADD_FUNC_KW posix_spawnp_fn, psp_n_spawnp
 
     lea rbx, [rel psp_consts]
 .psr_loop:

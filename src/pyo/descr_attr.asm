@@ -196,6 +196,12 @@ DEF_FUNC_LOCAL _get_prop_setter_builtin
     lea rdi, [rel _prop_setter_impl]
     CSTRING rsi, "setter"
     call builtin_func_new
+    extern property_type
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_setter_cache], rax
 .ret:
     leave
@@ -210,6 +216,11 @@ DEF_FUNC_LOCAL _get_prop_getter_builtin
     lea rdi, [rel _prop_getter_impl]
     CSTRING rsi, "getter"
     call builtin_func_new
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_getter_cache], rax
 .ret:
     leave
@@ -224,6 +235,11 @@ DEF_FUNC_LOCAL _get_prop_deleter_builtin
     lea rdi, [rel _prop_deleter_impl]
     CSTRING rsi, "deleter"
     call builtin_func_new
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_deleter_cache], rax
 .ret:
     leave
@@ -318,7 +334,6 @@ DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
     V_TEST_PTR r12, rdx
     ja .pc_ret_new
     mov rdi, [r12 + PyObject.ob_type]
-    extern property_type
     lea rsi, [rel property_type]
     extern type_is_subtype
     call type_is_subtype
@@ -703,7 +718,6 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     push rax                            ; pad
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
     pop rdi
@@ -721,7 +735,6 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     push rax
     push rax                            ; pad
     mov rdi, rbx
-    extern obj_decref
     DECREF_V rdi, rcx
     pop rax
     pop rcx
@@ -883,7 +896,6 @@ DEF_FUNC descr_wraps_copy, DWC_FRAME
 .dwc_have_dict:
     mov rsi, [rbp - DWC_KEY]
     mov rdx, rbx
-    extern dict_set
     call dict_set               ; err: -1 checked after releasing val+key
     push rax
     sub rsp, 8
@@ -906,9 +918,7 @@ DEF_FUNC descr_wraps_copy, DWC_FRAME
     ; Swallow AttributeError (matching CPython's functools_copy_attr);
     ; propagate any other exception.
     mov rdi, [rax + PyObject.ob_type]
-    extern exc_AttributeError_type
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .dwc_fail
@@ -958,52 +968,11 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     test rdi, rdi
     jz .cmb_method
     mov rcx, [rdi + PyObject.ob_type]
-    extern property_type
-    lea rdx, [rel property_type]
-    cmp rcx, rdx
-    je .cmb_property
-    extern getset_descr_type
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    je .cmb_getset
-    extern member_descr_type
-    lea rdx, [rel member_descr_type]
-    cmp rcx, rdx
-    je .cmb_member
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    mov rax, [rcx + PyTypeObject.tp_descr_get]
+    test rax, rax
     jz .cmb_method
-    push rcx
-    sub rsp, 8
-    mov rdi, rcx
-    CSTRING rsi, "__get__"
-    extern dunder_exists
-    call dunder_exists
-    add rsp, 8
-    pop rcx
-    test eax, eax
-    jz .cmb_method
-    mov rdi, [rbp - CMB_CALL]
-    mov rsi, [rbp - CMB_CLS]
     mov rdx, [rsi + PyObject.ob_type]
-    CSTRING rcx, "__get__"
-    extern dunder_call_3
-    call dunder_call_3          ; err: 0 returned directly to caller
-    leave
-    ret
-
-.cmb_property:
-    extern property_descr_get
-    call property_descr_get     ; err: 0 returned directly to caller
-    leave
-    ret
-.cmb_getset:
-    extern getset_descr_get
-    call getset_descr_get       ; err: 0 returned directly to caller
-    leave
-    ret
-.cmb_member:
-    extern member_descr_get
-    call member_descr_get       ; err: 0 returned directly to caller
+    call rax                    ; err: 0 returned directly to caller
     leave
     ret
 
@@ -1014,3 +983,111 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     leave
     ret
 END_FUNC classmethod_bind
+
+;; ============================================================================
+;; property_tp_descr_get(rdi = prop, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global property_tp_descr_get
+DEF_FUNC_BARE property_tp_descr_get
+    test rsi, rsi
+    jz .ptdg_self
+    extern property_descr_get
+    jmp property_descr_get
+.ptdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC property_tp_descr_get
+
+;; ============================================================================
+;; getset_tp_descr_get(rdi = gs, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global getset_tp_descr_get
+DEF_FUNC_BARE getset_tp_descr_get
+    test rsi, rsi
+    jz .gtdg_self
+    extern getset_descr_get
+    jmp getset_descr_get
+.gtdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC getset_tp_descr_get
+
+;; ============================================================================
+;; member_tp_descr_get(rdi = md, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global member_tp_descr_get
+DEF_FUNC_BARE member_tp_descr_get
+    test rsi, rsi
+    jz .mtdg_self
+    extern member_descr_get
+    jmp member_descr_get
+.mtdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC member_tp_descr_get
+
+;; ============================================================================
+;; staticmethod_tp_descr_get(rdi = sm, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global staticmethod_tp_descr_get
+DEF_FUNC staticmethod_tp_descr_get
+    mov rax, [rdi + PyStaticMethodObject.sm_callable]
+    test rax, rax
+    jz .smtdg_uninit
+    INCREF_V rax, rcx
+    leave
+    ret
+.smtdg_uninit:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "uninitialized staticmethod object"
+    xor eax, eax
+    leave
+    ret
+END_FUNC staticmethod_tp_descr_get
+
+;; ============================================================================
+;; classmethod_tp_descr_get(rdi = cm, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+CMTDG_CALL  equ 8
+CMTDG_FRAME equ 16              ; + 0 pushes = 16, 16-aligned
+global classmethod_tp_descr_get
+DEF_FUNC classmethod_tp_descr_get, CMTDG_FRAME
+    mov rax, [rdi + PyClassMethodObject.cm_callable]
+    test rax, rax
+    jz .cmtdg_uninit
+    mov [rbp - CMTDG_CALL], rax
+    test rdx, rdx
+    jnz .cmtdg_bind
+    test rsi, rsi
+    jz .cmtdg_none_none
+    mov rdi, rsi
+    extern value_type
+    call value_type
+    mov rdx, rax
+    test rdx, rdx
+    jz .cmtdg_none_none
+.cmtdg_bind:
+    mov rdi, [rbp - CMTDG_CALL]
+    mov rsi, rdx
+    call classmethod_bind       ; err: 0 returned directly to caller
+    leave
+    ret
+.cmtdg_uninit:
+    SET_EXC exc_RuntimeError_type, "uninitialized classmethod object"
+    xor eax, eax
+    leave
+    ret
+.cmtdg_none_none:
+    SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
+    xor eax, eax
+    leave
+    ret
+END_FUNC classmethod_tp_descr_get

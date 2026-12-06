@@ -5,8 +5,8 @@
 ; threading._shutdown(), which waits for every non-daemon thread to finish,
 ; and atexit's callbacks.  Both run while the interpreter is still whole.
 ; Then finalization proper starts, and from that moment no other thread may
-; run Python again: gil_finalizing makes the main thread keep the GIL for
-; good and parks anyone else who asks for it (src/gil.asm).
+; run Python again: rt_finalizing makes the main thread keep the GIL for
+; good and parks anyone else who asks for it (src/attach.asm).
 ;
 ; Neither module is imported for the purpose.  A program that never imported
 ; threading has no threads to wait for, and one that never imported atexit
@@ -36,7 +36,7 @@ extern obj_dealloc
 extern obj_call_n
 extern traceback_print
 extern fileobj_flush_std
-extern gil_finalizing
+extern rt_finalizing
 extern rt_threaded
 extern stw_stop_world
 extern stw_start_world
@@ -139,11 +139,11 @@ DEF_FUNC interp_shutdown
     call faulthandler_shutdown
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
-    mov qword [rel gil_finalizing], 1
+    mov qword [rel rt_finalizing], 1
     cmp byte [rel rt_threaded], 0
     je .sd_done
     ; Park every live daemon thread permanently at STW safepoints (any thread
-    ; already detached will park on reattach when it sees gil_finalizing == 1),
+    ; already detached will park on reattach when it sees rt_finalizing == 1),
     ; then release stw_mutex and drop back to single-threaded teardown so final
     ; GC and deallocation run without contending or deadlocking.
     call stw_stop_world
@@ -252,6 +252,9 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov [rbp - IFM_GLOB], rdi
     mov qword [rbp - IFM_WR], 0
 
+    ; Flush any deferred QSBR-retired objects before final GC.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
     ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
     mov edi, 2
     call gc_collect_gen
@@ -312,7 +315,6 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern module_type
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel module_type]
     cmp rcx, rdx

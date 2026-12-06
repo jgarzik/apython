@@ -139,11 +139,9 @@ DEF_FUNC type_custom_check, TCI_FRAME
     lea rax, [rel type_type]
     cmp rdi, rax
     je .tcc_none
-    extern user_type_metatype
     lea rax, [rel user_type_metatype]
     cmp rdi, rax
     je .tcc_none
-    extern exc_metatype
     lea rax, [rel exc_metatype]
     cmp rdi, rax
     je .tcc_none
@@ -615,7 +613,6 @@ DEF_FUNC_LOCAL mro_inconsistent_error, MIE_FRAME
 
     lea rdi, [rbp - MIE_BUF]
     CSTRING rsi, `Cannot create a consistent method resolution\norder (MRO) for bases `
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov r12, rax                ; cursor in MIE_BUF
     ; Keep >= 83 bytes of headroom inside the 512-byte MIE_BUF so ", " (2B) +
@@ -676,7 +673,6 @@ DEF_FUNC_LOCAL mro_inconsistent_error, MIE_FRAME
 .mie_set:
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - MIE_BUF]
-    extern set_exception
     call set_exception
     pop r13
     pop r12

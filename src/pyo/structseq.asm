@@ -239,7 +239,7 @@ DEF_FUNC structseq_getattr, SSG_FRAME
 END_FUNC structseq_getattr
 
 ;; ============================================================================
-;; structseq_repr(rdi = self, edx = tag) -> rax = str, edx = TAG_PTR
+;; structseq_repr(rdi = self) -> rax = str
 ;;
 ;; "os.stat_result(st_mode=33188, st_ino=..., ...)" -- the type's full dotted
 ;; tp_name, then the SEQUENCE fields only.  CPython's shows no more than
@@ -946,6 +946,17 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     ret
 END_FUNC structseq_reduce
 
+;; structseq_disallow_new(rdi = PyTypeObject *cls, ...) -> 0 (TypeError)
+DEF_FUNC_LOCAL structseq_disallow_new
+    mov rsi, rdi
+    CSTRING rdi, `cannot create '\x01' instances`
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
+    xor eax, eax
+    leave
+    ret
+END_FUNC structseq_disallow_new
+
 ;; ============================================================================
 ;; structseq_init_type(rdi = PyTypeObject *type) -> void
 ;; ============================================================================
@@ -980,10 +991,13 @@ DEF_FUNC structseq_init_type, SSI_FRAME
     or qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_FINAL
     lea rax, [rel tuple_type]
     mov [rdi + PyTypeObject.tp_base], rax
-    ; tp_new, so that type_call does not fall through to tuple's -- which
-    ; allocates with a GC header this family's dealloc does not expect.
+    ; Preserve an explicit tp_new (such as structseq_disallow_new on
+    ; non-instantiable types like sys.flags and sys.version_info).
+    cmp qword [rdi + PyTypeObject.tp_new], 0
+    jne .ssi_has_new
     lea rcx, [rel structseq_type_new]
     mov [rdi + PyTypeObject.tp_new], rcx
+.ssi_has_new:
     mov rcx, [rax + PyTypeObject.tp_iter]
     mov [rdi + PyTypeObject.tp_iter], rcx
     mov rcx, [rax + PyTypeObject.tp_hash]
@@ -1199,8 +1213,6 @@ ssq_seq_open:  db "-sequence (", 0
 ssq_seq_close: db "-sequence given)", 0
 
 section .bss
-ssq_msgbuf: resb 192
-ssq_numbuf: resb 32
 
 section .rodata
 
@@ -1245,7 +1257,7 @@ version_info_type:
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
     dq 0                        ; tp_init
-    dq 0                        ; tp_new
+    dq structseq_disallow_new   ; tp_new
     dq 0                        ; tp_as_number
     dq 0                        ; tp_as_sequence
     dq 0                        ; tp_as_mapping
@@ -1259,6 +1271,9 @@ version_info_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq vi_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 ;; ============================================================================
@@ -1320,6 +1335,9 @@ asyncgen_hooks_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq agh_desc                 ; STRUCTSEQ_DESC, one qword past the type
 
 ;; ============================================================================
@@ -1385,6 +1403,9 @@ unraisable_args_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq uh_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .text
@@ -1465,6 +1486,9 @@ float_info_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq float_info_desc          ; STRUCTSEQ_DESC, one qword past the type
 
 ;; sys.int_info
@@ -1523,6 +1547,9 @@ int_info_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq int_info_desc            ; STRUCTSEQ_DESC, one qword past the type
 
 ;; sys.hash_info
@@ -1591,6 +1618,9 @@ hash_info_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq hash_info_desc           ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata
@@ -1667,6 +1697,9 @@ thread_info_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq thread_info_desc         ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata
@@ -1749,7 +1782,7 @@ flags_type:
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
     dq 0                        ; tp_init
-    dq 0                        ; tp_new
+    dq structseq_disallow_new   ; tp_new
     dq 0                        ; tp_as_number
     dq 0                        ; tp_as_sequence
     dq 0                        ; tp_as_mapping
@@ -1763,4 +1796,7 @@ flags_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq flags_desc               ; STRUCTSEQ_DESC

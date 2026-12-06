@@ -21,6 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
+%include "src/include/marshal.inc"
 
 MARSHAL_TYPE_NULL             equ 0x30
 MARSHAL_TYPE_NONE             equ 0x4e
@@ -91,18 +92,11 @@ section .bss
 ;; The output.  One buffer for the whole dump, grown by doubling; a nested
 ;; object writes into the same one, which is why these are globals rather
 ;; than a parameter threaded through every writer.
-mw_buf:   resq 1
-mw_len:   resq 1
-mw_cap:   resq 1
-mw_error: resq 1            ; non-zero once a refusal has been recorded
 
 ;; The FLAG_REF memo: object pointer -> the index it was written at.  A flat
 ;; array searched linearly.  CPython uses a hash table; this is a dump, the
 ;; arrays are short in every real case, and a wrong answer here is a wrong
 ;; FILE rather than a slow one.
-mw_memo:     resq 1         ; {ptr, index} pairs
-mw_memo_len: resq 1
-mw_memo_cap: resq 1
 
 section .text
 
@@ -113,12 +107,15 @@ MWR_NEED  equ 8             ; the size the buffer must reach
 MWR_CAP   equ 16            ; the capacity being asked for, across the realloc
 MWR_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mw_reserve, MWR_FRAME
-    mov rax, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_len]
     add rax, rdi
-    cmp rax, [gs:ThreadState.ts_mw_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rax, [r11 + MarshalState.ts_mw_cap]
     jbe .mwr_ok
     mov [rbp - MWR_NEED], rax
-    mov rax, [gs:ThreadState.ts_mw_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_cap]
     test rax, rax
     jnz .mwr_grow
     mov eax, 256
@@ -127,20 +124,24 @@ DEF_FUNC_LOCAL mw_reserve, MWR_FRAME
     cmp rax, [rbp - MWR_NEED]
     jb .mwr_grow
     mov [rbp - MWR_CAP], rax
-    mov rdi, [gs:ThreadState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_buf]
     mov rsi, rax
     call ap_realloc
     test rax, rax
     jz .mwr_fail
-    mov [gs:ThreadState.ts_mw_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_buf], rax
     mov rax, [rbp - MWR_CAP]
-    mov [gs:ThreadState.ts_mw_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_cap], rax
 .mwr_ok:
     mov eax, 1
     leave
     ret
 .mwr_fail:
-    mov qword [gs:ThreadState.ts_mw_error], 1
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 1
     xor eax, eax
     leave
     ret
@@ -157,11 +158,14 @@ DEF_FUNC_LOCAL mw_byte, MWV_FRAME
     call mw_reserve
     test eax, eax
     jz .mwb_out
-    mov rax, [gs:ThreadState.ts_mw_buf]
-    mov rcx, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_len]
     mov rdx, [rbp - MWV_VAL]
     mov [rax + rcx], dl
-    inc qword [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    inc qword [r11 + MarshalState.ts_mw_len]
 .mwb_out:
     leave
     ret
@@ -176,11 +180,14 @@ DEF_FUNC_LOCAL mw_long, MWV_FRAME
     call mw_reserve
     test eax, eax
     jz .mwl_out
-    mov rax, [gs:ThreadState.ts_mw_buf]
-    mov rcx, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_len]
     mov rdx, [rbp - MWV_VAL]
     mov [rax + rcx], edx
-    add qword [gs:ThreadState.ts_mw_len], 4
+    mov r11, [gs:ThreadState.ts_marshal]
+    add qword [r11 + MarshalState.ts_mw_len], 4
 .mwl_out:
     leave
     ret
@@ -195,11 +202,14 @@ DEF_FUNC_LOCAL mw_short, MWV_FRAME
     call mw_reserve
     test eax, eax
     jz .mws_out
-    mov rax, [gs:ThreadState.ts_mw_buf]
-    mov rcx, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_len]
     mov rdx, [rbp - MWV_VAL]
     mov [rax + rcx], dx
-    add qword [gs:ThreadState.ts_mw_len], 2
+    mov r11, [gs:ThreadState.ts_marshal]
+    add qword [r11 + MarshalState.ts_mw_len], 2
 .mws_out:
     leave
     ret
@@ -214,11 +224,14 @@ DEF_FUNC_LOCAL mw_long64, MWV_FRAME
     call mw_reserve
     test eax, eax
     jz .mwq_out
-    mov rax, [gs:ThreadState.ts_mw_buf]
-    mov rcx, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_len]
     mov rdx, [rbp - MWV_VAL]
     mov [rax + rcx], rdx
-    add qword [gs:ThreadState.ts_mw_len], 8
+    mov r11, [gs:ThreadState.ts_marshal]
+    add qword [r11 + MarshalState.ts_mw_len], 8
 .mwq_out:
     leave
     ret
@@ -238,13 +251,16 @@ DEF_FUNC_LOCAL mw_bytes, MWB_FRAME
     call mw_reserve
     test eax, eax
     jz .mwbs_out
-    mov rdi, [gs:ThreadState.ts_mw_buf]
-    add rdi, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    add rdi, [r11 + MarshalState.ts_mw_len]
     mov rsi, [rbp - MWB_DATA]
     mov rdx, [rbp - MWB_LEN]
     call ap_memcpy
     mov rax, [rbp - MWB_LEN]
-    add [gs:ThreadState.ts_mw_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    add [r11 + MarshalState.ts_mw_len], rax
 .mwbs_out:
     leave
     ret
@@ -260,10 +276,12 @@ END_FUNC mw_bytes
 ;; object number 7", which is the opposite question.
 ;; ============================================================================
 DEF_FUNC_LOCAL mw_memo_find, 16
-    mov rsi, [gs:ThreadState.ts_mw_memo]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rsi, [r11 + MarshalState.ts_mw_memo]
     test rsi, rsi
     jz .mmf_no
-    mov rcx, [gs:ThreadState.ts_mw_memo_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_memo_len]
     xor edx, edx
 .mmf_loop:
     cmp rdx, rcx
@@ -293,10 +311,13 @@ MMA_OBJ   equ 8
 MMA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mw_memo_add, MMA_FRAME
     mov [rbp - MMA_OBJ], rdi
-    mov rax, [gs:ThreadState.ts_mw_memo_len]
-    cmp rax, [gs:ThreadState.ts_mw_memo_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp rax, [r11 + MarshalState.ts_mw_memo_cap]
     jb .mma_room
-    mov rax, [gs:ThreadState.ts_mw_memo_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo_cap]
     test rax, rax
     jnz .mma_double
     mov eax, 16
@@ -306,7 +327,8 @@ DEF_FUNC_LOCAL mw_memo_add, MMA_FRAME
 .mma_alloc:
     push rax
     push rax
-    mov rdi, [gs:ThreadState.ts_mw_memo]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_memo]
     mov rsi, rax
     shl rsi, 4
     call ap_realloc
@@ -314,11 +336,15 @@ DEF_FUNC_LOCAL mw_memo_add, MMA_FRAME
     pop rcx
     test rax, rax
     jz .mma_fail
-    mov [gs:ThreadState.ts_mw_memo], rax
-    mov [gs:ThreadState.ts_mw_memo_cap], rcx
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_memo], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_memo_cap], rcx
 .mma_room:
-    mov rax, [gs:ThreadState.ts_mw_memo]
-    mov rcx, [gs:ThreadState.ts_mw_memo_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rcx, [r11 + MarshalState.ts_mw_memo_len]
     mov rsi, rcx
     shl rsi, 4
     add rax, rsi
@@ -327,7 +353,8 @@ DEF_FUNC_LOCAL mw_memo_add, MMA_FRAME
     ; The index a reference will name is how many objects have been memoised,
     ; which is the position CPython's w_ref assigns.
     mov [rax + 8], rcx
-    inc qword [gs:ThreadState.ts_mw_memo_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    inc qword [r11 + MarshalState.ts_mw_memo_len]
 .mma_fail:
     leave
     ret
@@ -349,7 +376,8 @@ MWF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL mw_ref, MWF_FRAME
     mov [rbp - MWF_OBJ], rdi
     mov [rbp - MWF_TYPE], rsi
-    cmp qword [gs:ThreadState.ts_mw_version], 3
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 3
     jl .mwf_noref
     call mw_memo_find
     test rax, rax
@@ -404,11 +432,14 @@ global mw_object
 DEF_FUNC mw_object, MWO_FRAME
     push rbx
     mov [rbp - MWO_VAL], rdi
-    cmp qword [gs:ThreadState.ts_mw_error], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 0
     jne .mwo_ret_now
-    mov rax, [gs:ThreadState.ts_mw_depth]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_depth]
     inc rax
-    mov [gs:ThreadState.ts_mw_depth], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_depth], rax
     cmp rax, MAX_MARSHAL_STACK_DEPTH
     ja .mwo_too_deep
 
@@ -648,7 +679,8 @@ DEF_FUNC mw_object, MWO_FRAME
     ; Version 3: TYPE_UNICODE or TYPE_INTERNED with 4-byte length.
     ; Version >= 4: SHORT_ASCII / ASCII / UNICODE (and _INTERNED variants).
     mov qword [rbp - MWO_N], 0          ; 1 = the SHORT form's one-byte length
-    cmp qword [gs:ThreadState.ts_mw_version], 3
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 3
     jge .mwo_str_v3plus
     mov esi, MARSHAL_TYPE_UNICODE
     jmp .mwo_str_ref
@@ -656,7 +688,8 @@ DEF_FUNC mw_object, MWO_FRAME
     mov rdi, rbx
     call str_is_interned
     mov [rbp - MWO_I], rax              ; 1 = interned
-    cmp qword [gs:ThreadState.ts_mw_version], 4
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 4
     jl .mwo_str_unicode
     mov rax, [rbx + PyStrObject.ob_size]
     cmp rax, [rbx + PyStrObject.ob_length]
@@ -808,17 +841,17 @@ DEF_FUNC mw_object, MWO_FRAME
     call mw_ref
     test eax, eax
     jnz .mwo_out
-    mov rdi, [rbx + PyDictObject.ob_size]
+    mov rdi, [rbx + PySetObject.ob_size]
     call mw_long
-    cmp qword [rbx + PyDictObject.ob_size], 1
+    cmp qword [rbx + PySetObject.ob_size], 1
     ja .mwo_set_sorted
     mov qword [rbp - MWO_I], 0
 .mwo_set_loop:
     OBJ_LOCK rbx
     mov rcx, [rbp - MWO_I]
-    cmp rcx, [rbx + PyDictObject.capacity]
+    cmp rcx, [rbx + PySetObject.capacity]
     jae .mwo_set_unlock_out
-    mov rax, [rbx + PyDictObject.entries]
+    mov rax, [rbx + PySetObject.entries]
     mov rdx, rcx
     shl rdx, 4                          ; SET_ENTRY_SIZE, and not DictEntry's
     add rax, rdx
@@ -895,20 +928,24 @@ DEF_FUNC mw_object, MWO_FRAME
     jmp .mwo_out
 
 .mwo_out:
-    dec qword [gs:ThreadState.ts_mw_depth]
+    mov r11, [gs:ThreadState.ts_marshal]
+    dec qword [r11 + MarshalState.ts_mw_depth]
 .mwo_ret_now:
     pop rbx
     leave
     ret
 
 .mwo_too_deep:
-    mov qword [gs:ThreadState.ts_mw_error], 3
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 3
     jmp .mwo_out
 .mwo_exc_pending:
-    mov qword [gs:ThreadState.ts_mw_error], 4
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 4
     jmp .mwo_out
 .mwo_unmarshallable:
-    mov qword [gs:ThreadState.ts_mw_error], 2
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 2
     jmp .mwo_out
 END_FUNC mw_object
 
@@ -976,7 +1013,7 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
 
     ; Snapshot all live elements under OBJ_LOCK (INCREF'd).
     OBJ_LOCK rbx
-    mov r12, [rbx + PyDictObject.ob_size]
+    mov r12, [rbx + PySetObject.ob_size]
     test r12, r12
     jz .mws_unlock_empty
     mov rdi, r12
@@ -985,8 +1022,8 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
     mov [rbp - MWS_ITEMS], rax
     xor ecx, ecx                ; slot index
     xor edx, edx                ; output count
-    mov rsi, [rbx + PyDictObject.capacity]
-    mov r8, [rbx + PyDictObject.entries]
+    mov rsi, [rbx + PySetObject.capacity]
+    mov r8, [rbx + PySetObject.entries]
 .mws_snap:
     cmp rcx, rsi
     jae .mws_snap_done
@@ -1011,23 +1048,32 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
     OBJ_UNLOCK rbx
 
     ; Save parent writer state on stack.
-    mov rax, [gs:ThreadState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_buf]
     mov [rbp - MWS_SAVE], rax
-    mov rax, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_len]
     mov [rbp - MWS_SAVE + 8], rax
-    mov rax, [gs:ThreadState.ts_mw_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_cap]
     mov [rbp - MWS_SAVE + 16], rax
-    mov rax, [gs:ThreadState.ts_mw_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_error]
     mov [rbp - MWS_SAVE + 24], rax
-    mov rax, [gs:ThreadState.ts_mw_memo]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo]
     mov [rbp - MWS_SAVE + 32], rax
-    mov rax, [gs:ThreadState.ts_mw_memo_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo_len]
     mov [rbp - MWS_SAVE + 40], rax
-    mov rax, [gs:ThreadState.ts_mw_memo_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_memo_cap]
     mov [rbp - MWS_SAVE + 48], rax
-    mov rax, [gs:ThreadState.ts_mw_version]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_version]
     mov [rbp - MWS_SAVE + 56], rax
-    mov rax, [gs:ThreadState.ts_mw_depth]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_depth]
     mov [rbp - MWS_SAVE + 64], rax
 
     ; Dump each element independently to obtain its sort key.
@@ -1038,15 +1084,18 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
     jae .mws_keys_done
     call mw_begin
     mov rax, [rbp - MWS_SAVE + 56]
-    mov [gs:ThreadState.ts_mw_version], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_version], rax
     mov rax, [rbp - MWS_SAVE + 64]
-    mov [gs:ThreadState.ts_mw_depth], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_depth], rax
     mov rax, [rbp - MWS_ITEMS]
     mov rcx, [rbp - MWS_I]
     shl rcx, 4
     mov rdi, [rax + rcx + 8]
     call mw_object
-    mov rax, [gs:ThreadState.ts_mw_error]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_mw_error]
     mov [rbp - MWS_ERR], rax
     call mw_end
     test rax, rax
@@ -1061,28 +1110,38 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
 .mws_keys_done:
     ; Restore parent writer state.
     mov rax, [rbp - MWS_SAVE]
-    mov [gs:ThreadState.ts_mw_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_buf], rax
     mov rax, [rbp - MWS_SAVE + 8]
-    mov [gs:ThreadState.ts_mw_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_len], rax
     mov rax, [rbp - MWS_SAVE + 16]
-    mov [gs:ThreadState.ts_mw_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_cap], rax
     mov rax, [rbp - MWS_SAVE + 24]
-    mov [gs:ThreadState.ts_mw_error], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_error], rax
     mov rax, [rbp - MWS_SAVE + 32]
-    mov [gs:ThreadState.ts_mw_memo], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_memo], rax
     mov rax, [rbp - MWS_SAVE + 40]
-    mov [gs:ThreadState.ts_mw_memo_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_memo_len], rax
     mov rax, [rbp - MWS_SAVE + 48]
-    mov [gs:ThreadState.ts_mw_memo_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_memo_cap], rax
     mov rax, [rbp - MWS_SAVE + 56]
-    mov [gs:ThreadState.ts_mw_version], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_version], rax
     mov rax, [rbp - MWS_SAVE + 64]
-    mov [gs:ThreadState.ts_mw_depth], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_depth], rax
 
     mov rax, [rbp - MWS_ERR]
     test rax, rax
     jz .mws_sort
-    mov [gs:ThreadState.ts_mw_error], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_error], rax
     jmp .mws_cleanup
 
 .mws_sort:
@@ -1209,7 +1268,8 @@ DEF_FUNC_LOCAL mw_code_fields, MCF_FRAME
     leave
     ret
 .mcf_oom:
-    mov qword [gs:ThreadState.ts_mw_error], 1
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 1
     leave
     ret
 END_FUNC mw_code_fields
@@ -1222,15 +1282,24 @@ END_FUNC mw_code_fields
 ;; unit, and they are what a caller must bracket every top-level write with.
 ;; ============================================================================
 DEF_FUNC_LOCAL mw_begin, 16
-    mov qword [gs:ThreadState.ts_mw_buf], 0
-    mov qword [gs:ThreadState.ts_mw_len], 0
-    mov qword [gs:ThreadState.ts_mw_cap], 0
-    mov qword [gs:ThreadState.ts_mw_error], 0
-    mov qword [gs:ThreadState.ts_mw_memo], 0
-    mov qword [gs:ThreadState.ts_mw_memo_len], 0
-    mov qword [gs:ThreadState.ts_mw_memo_cap], 0
-    mov qword [gs:ThreadState.ts_mw_version], 4
-    mov qword [gs:ThreadState.ts_mw_depth], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_buf], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_len], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_error], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_memo], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_memo_len], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_memo_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_version], 4
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_depth], 0
     leave
     ret
 END_FUNC mw_begin
@@ -1242,27 +1311,36 @@ MWE_OUT   equ 8
 MWE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mw_end, MWE_FRAME
     mov qword [rbp - MWE_OUT], 0
-    cmp qword [gs:ThreadState.ts_mw_error], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 0
     jne .mwe_free
-    mov rdi, [gs:ThreadState.ts_mw_buf]
-    mov rsi, [gs:ThreadState.ts_mw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rsi, [r11 + MarshalState.ts_mw_len]
     call bytes_from_data
     mov [rbp - MWE_OUT], rax
 .mwe_free:
-    mov rdi, [gs:ThreadState.ts_mw_buf]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_buf]
     test rdi, rdi
     jz .mwe_no_buf
     call ap_free
 .mwe_no_buf:
-    mov rdi, [gs:ThreadState.ts_mw_memo]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.ts_mw_memo]
     test rdi, rdi
     jz .mwe_no_memo
     call ap_free
 .mwe_no_memo:
-    mov qword [gs:ThreadState.ts_mw_buf], 0
-    mov qword [gs:ThreadState.ts_mw_memo], 0
-    mov qword [gs:ThreadState.ts_mw_cap], 0
-    mov qword [gs:ThreadState.ts_mw_memo_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_buf], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_memo], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.ts_mw_memo_cap], 0
     mov rax, [rbp - MWE_OUT]
     leave
     ret
@@ -1283,6 +1361,7 @@ MDS_VI64  equ 24            ; parsed integer version
 MDS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global marshal_dumps_fn
 DEF_FUNC marshal_dumps_fn, MDS_FRAME
+    ENSURE_MARSHAL
     test rsi, rsi
     jz .mds_args
     cmp rsi, 2
@@ -1317,7 +1396,8 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     ERR_M1 .mds_oom
     call mw_begin
     mov rax, [rbp - MDS_VI64]
-    mov [gs:ThreadState.ts_mw_version], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_version], rax
     mov rdi, [rbp - MDS_VAL]
     call mw_object
     call mw_end
@@ -1327,9 +1407,11 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     ret
 .mds_failed:
     ; mw_error 2 = unmarshallable, 3 = recursion limit, 4 = exc pending, 1 = oom
-    cmp qword [gs:ThreadState.ts_mw_error], 2
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 2
     je .mds_unmarsh
-    cmp qword [gs:ThreadState.ts_mw_error], 3
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 3
     je .mds_too_deep
     jmp .mds_oom
 .mds_unmarsh:
@@ -1370,6 +1452,7 @@ MDP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 global marshal_dump_fn
 DEF_FUNC marshal_dump_fn, MDP_FRAME
     push rbx
+    ENSURE_MARSHAL
     cmp rsi, 2
     jb .mdp_args
     cmp rsi, 3
@@ -1404,7 +1487,8 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
 
     call mw_begin
     mov rax, [rbp - MDP_VI64]
-    mov [gs:ThreadState.ts_mw_version], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_mw_version], rax
     mov rdi, [rbx]
     call mw_object
     call mw_end
@@ -1479,9 +1563,11 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     leave
     ret
 .mdp_failed:
-    cmp qword [gs:ThreadState.ts_mw_error], 2
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 2
     je .mdp_unmarsh
-    cmp qword [gs:ThreadState.ts_mw_error], 3
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_error], 3
     je .mdp_too_deep
     jmp .mdp_propagate
 .mdp_unmarsh:
@@ -1647,6 +1733,7 @@ PCP_FRAME equ 40            ; + 1 push = 48, 16-aligned
 global pyc_cache_path
 DEF_FUNC pyc_cache_path, PCP_FRAME
     push rbx
+    ENSURE_MARSHAL
     mov [rbp - PCP_SRC], rdi
     test rdi, rdi
     jz .pcp_no
@@ -1691,7 +1778,8 @@ DEF_FUNC pyc_cache_path, PCP_FRAME
     mov edx, pycw_dirname_len
     call ap_memcpy
     add rbx, pycw_dirname_len
-    mov [gs:ThreadState.ts_pycw_dirlen], rbx
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_pycw_dirlen], rbx
 
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYCW]
@@ -1718,7 +1806,8 @@ DEF_FUNC pyc_cache_path, PCP_FRAME
     add rbx, pycw_suffix_len
     cmp rbx, PYCW_PATHMAX
     ja .pcp_no
-    mov [gs:ThreadState.ts_pycw_len], rbx
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.ts_pycw_len], rbx
     call ts_get_path_scratch
     lea rax, [rax + TS_PATH_PYCW]
     pop rbx
@@ -1774,6 +1863,7 @@ PW_STAT   equ 64 + PYCW_STAT_SIZE
 PW_FRAME  equ PW_STAT + 8   ; + 1 push = 224, 16-aligned
 global pyc_write_cache
 DEF_FUNC pyc_write_cache, PW_FRAME
+    ENSURE_MARSHAL
     push rbx
     mov [rbp - PW_SRC], rdi
     mov [rbp - PW_CODE], rsi
@@ -1830,7 +1920,8 @@ DEF_FUNC pyc_write_cache, PW_FRAME
     call pyc_cache_path
     test rax, rax
     jz .pw_out
-    mov rax, [gs:ThreadState.ts_pycw_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.ts_pycw_len]
     mov [rbp - PW_CLEN], rax
 
     ; The source's mtime, size and MODE.  The first two are what the header
@@ -1846,13 +1937,15 @@ DEF_FUNC pyc_write_cache, PW_FRAME
     ; The directory, which usually exists; EEXIST is the ordinary answer.
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYCW]
-    mov rbx, [gs:ThreadState.ts_pycw_dirlen]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rbx, [r11 + MarshalState.ts_pycw_dirlen]
     mov byte [rdi + rbx], 0
     mov esi, 0o777
     call sys_mkdir
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYCW]
-    mov rbx, [gs:ThreadState.ts_pycw_dirlen]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rbx, [r11 + MarshalState.ts_pycw_dirlen]
     mov byte [rdi + rbx], '/'
 
     ; The temporary: the target plus ".<pid><tid>", renamed into place at the end.
@@ -1980,10 +2073,5 @@ pycw_suffix:      db ".apython-312.pyc", 0
 pycw_suffix_len   equ 17
 
 section .bss
-pycw_path:  resb PYCW_PATHMAX + 64
-pycw_tmp:   resb PYCW_PATHMAX + 64
-pycw_hdr:   resb 16
-pycw_dirlen: resq 1
-pycw_len:   resq 1
 
 section .text

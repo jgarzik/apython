@@ -176,7 +176,6 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     mov rsi, rbx
 .report:
     mov rdi, [gs:ThreadState.current_exception]
-    extern traceback_print_unraisable
     call traceback_print_unraisable
     jmp .del_restore
 END_FUNC obj_call_finalizer
@@ -204,6 +203,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov rdi, [rbx + PyIntSubclassObject.int_value]
     XDECREF_V rdi, rsi
 .no_int_value:
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .no_str_cp_index
+    mov rdi, rbx
+    extern str_cp_index_free
+    call str_cp_index_free
+.no_str_cp_index:
 
     ; DECREF_VAL each __slots__ slot.  Slots start after the whole instance
     ; header, which for a container subclass is the embedded base plus the
@@ -331,7 +337,6 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov qword [rbx + PyByteArrayObject.ob_bytes], 0
     mov qword [rbx + PyByteArrayObject.ob_cap], 0
     mov qword [rbx + PyByteArrayObject.ob_size], 0
-    extern ap_free
     call ap_free
 .id_no_bytes:
 
@@ -439,7 +444,7 @@ DEF_FUNC instance_dealloc, ID_FRAME
     extern set_clear_gc
     mov rdi, rbx
     call set_clear_gc
-    mov rdi, [rbx + PyDictObject.entries]
+    mov rdi, [rbx + PySetObject.entries]
     test rdi, rdi
     jz .id_no_storage
     ; Not the shared empty table, which lives in .rodata and belongs to no
@@ -451,13 +456,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     lea rax, [rel set_empty_entries]
     cmp rdi, rax
     je .id_set_shared
-    mov qword [rbx + PyDictObject.entries], 0
-    mov qword [rbx + PyDictObject.capacity], 0
+    mov qword [rbx + PySetObject.entries], 0
+    mov qword [rbx + PySetObject.capacity], 0
     call ap_free
     jmp .id_no_storage
 .id_set_shared:
-    mov qword [rbx + PyDictObject.entries], 0
-    mov qword [rbx + PyDictObject.capacity], 0
+    mov qword [rbx + PySetObject.entries], 0
+    mov qword [rbx + PySetObject.capacity], 0
 
 .id_no_storage:
 
@@ -516,7 +521,7 @@ IR_OWNER equ 32            ; the type whose dict held __repr__
 IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; ============================================================================
-;; instance_repr(rdi = an instance) -> (rax = a str, edx = TAG_PTR), or (0, 0)
+;; instance_repr(rdi = an instance) -> rax = a str, or (0, 0)
 ;;
 ;; `Foo.__repr__ = Foo.__str__` makes the two chase each other: instance_repr
 ;; finds __repr__, which is object.__str__, which asks for __repr__ again.  No
@@ -530,7 +535,6 @@ IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ;; ============================================================================
 extern recursion_limit
 extern exc_RecursionError_type
-extern set_exception
 DEF_FUNC instance_repr
     xor esi, esi                ; repr() asked, so report __repr__
     C_RECURSION_ENTER .ir_too_deep
@@ -592,7 +596,6 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     ; answer.  Found in a class's own dict, `__repr__ = object.__repr__` is
     ; an override like any other, and is called.
     extern dunder_repr
-    extern dunder_call_1
     extern dunder_lookup_owner
     mov qword [rbp - IR_OWNER], 0
     mov rdi, [rbx + PyObject.ob_type]
@@ -716,13 +719,11 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rbx, [rdi + PyObject.ob_type]
 
     CSTRING rdi, "__qualname__"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
-    extern type_getattr_meta
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
     ja .ird_name_none
@@ -769,7 +770,6 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_build
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jne .ird_build
@@ -963,7 +963,7 @@ END_FUNC instance_str_inner
 ;; rdi = type (the class being called)
 ;; rsi = args array
 ;; edx = nargs
-;; Returns: new instance
+;; Returns: owned (new instance)
 ;; ============================================================================
 ; Local frame offsets for .normal_type_call (rbp-relative, after 5 pushes + sub rsp, 24)
 TC_SAVED    equ 40              ; the five registers .normal_type_call pushes
@@ -1564,61 +1564,21 @@ DEF_FUNC type_call
     jmp .lookup_init
 
 .new_found:
-    ; rax = __new__ Value (owned)
+    ; rax = __new__ Value (owned).  Invoke tp_descr_get(descr, NULL, cls) for
+    ; any descriptor (staticmethod, classmethod, classmethod_descriptor,
+    ; func, partialmethod, or custom __get__).
     V_TEST_PTR rax, rdx
     ja .tc_new_not_ptr
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
-    je .tc_new_staticmethod
-    extern classmethod_type
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
-    je .tc_new_classmethod
-    extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
-    jne .tc_new_check_descr
-.tc_new_classmethod:
-    ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
-    ; receives (cls, cls, *args).
-    mov rdi, [rax + PyClassMethodObject.cm_callable]
-    V_TEST_PTR rdi, r8
-    ja .tc_new_cm_imm
-    test rdi, rdi
-    jz .tc_new_cm_imm
-    push rax
-    sub rsp, 8
-    mov rsi, rbx
-    extern method_new
-    call method_new
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    jmp .tc_new_unwrapped
-.tc_new_check_descr:
-    ; Custom descriptor __new__ (e.g. functools.partialmethod): invoke __get__(None, cls).
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
     jz .tc_new_unwrapped
     mov [rbp - TC_NEW_FUNC], rax
-    mov rdi, rcx
-    lea rsi, [rel dunder_get]
-    extern dunder_exists
-    call dunder_exists
-    test eax, eax
-    mov rax, [rbp - TC_NEW_FUNC]
-    jz .tc_new_unwrapped
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdi, rax
-    lea rsi, [rel none_singleton]
-    mov rdx, rbx
-    lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 checked below after decref
+    xor esi, esi                ; obj = NULL (class access: __get__(None, cls))
+    mov rdx, rbx                ; owner = cls
+    call r8                     ; err: 0 checked below after decref
     mov rcx, rax
     mov rdi, [rbp - TC_NEW_FUNC]
     mov qword [rbp - TC_NEW_FUNC], 0
@@ -1633,20 +1593,6 @@ DEF_FUNC type_call
     ja .tc_new_not_ptr
     mov rcx, [rbp - TC_KWNAMES]
     mov [gs:ThreadState.kw_names_pending], rcx
-    jmp .tc_new_unwrapped
-.tc_new_cm_imm:
-    mov rdi, rax
-    call obj_decref
-    jmp .tc_new_not_ptr
-.tc_new_staticmethod:
-    mov rcx, [rax + PyStaticMethodObject.sm_callable]
-    INCREF_V rcx, r8
-    push rcx
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop rax
     jmp .tc_new_unwrapped
 .tc_new_not_ptr:
     mov qword [rbp - TC_NEW_FUNC], 0
@@ -1723,7 +1669,6 @@ DEF_FUNC type_call
     ja .no_init
     mov rdi, [r14 + PyObject.ob_type]
     mov rsi, rbx
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .no_init
@@ -1932,7 +1877,6 @@ DEF_FUNC type_call
     TC_RELEASE_BOUND_INIT
     CSTRING rdi, `__init__() should return None, not '\x01'`
     mov rsi, r15
-    extern set_type_error_with_name
     call set_type_error_with_name
     DECREF_V r15, rcx           ; what __init__ did return
     ; Unwind the argument carve and release the instance, same as .init_raised.
@@ -2232,7 +2176,6 @@ DEF_FUNC type_clear, 8            ; 1 pushes, so rsp is 16-aligned
     mov rdi, [rbx + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tcl_mro
-    extern dict_clear_gc
     call dict_clear_gc          ; the contents, not the dict itself
 .tcl_mro:
     mov rdi, [rbx + PyTypeObject.tp_mro]
@@ -2375,7 +2318,6 @@ tc_init_name_obj:     resq 1
 
 section .data
 
-instance_repr_cstr: db "<instance>", 0
 global init_dunder_cstr
 init_dunder_cstr:
 init_name_cstr:     db "__init__", 0
@@ -2419,13 +2361,16 @@ user_type_metatype:
     dq type_type                ; tp_base — metatype inherits from type
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE  ; tp_flags (heaptypes are gc_alloc'd)
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE | TYPE_FLAG_SHARDED_RC  ; tp_flags (heaptypes are gc_alloc'd)
     dq 0                        ; tp_bases
     dq type_traverse            ; tp_traverse
     dq type_clear               ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; object_type - base type for all Python objects
 ; Used as explicit base class: class Foo(object): pass
@@ -2460,13 +2405,16 @@ object_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq instance_traverse                        ; tp_traverse
     dq instance_clear                        ; tp_clear
     dq 0           ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 
 section .text

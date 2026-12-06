@@ -4,14 +4,15 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
+%include "helgrind.inc"
 
 ASM_INIT
 
+extern dict_version_clock
 extern eval_breaker
-extern gil_threaded
-extern gil_finalizing
+extern rt_finalizing
 extern tstate_main_ptr
 extern tstate_list_head
 extern tstate_list_lock
@@ -73,8 +74,6 @@ alignb 64
 global brc_buckets
 brc_buckets:    resb (BRC_NBUCKETS * BRC_BUCKET_STRIDE)
 alignb 64
-brc_pending_total: resq 1
-alignb 64
 ; Global leaf lock serializing cold IC installs and one-shot code_quicken.
 global ic_spec_lock
 ic_spec_lock:   resd 1
@@ -85,19 +84,56 @@ alignb 64
 ; PRIVATE_EXPEDITED is unavailable).
 global ic_read_locks
 ic_read_locks:  resb (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE)
+alignb 64
+; Thread ID recycling free list (protected by rt_tid_lock).
+rt_tid_lock:     resd 1
+                 resd 1
+rt_tid_free_buf: resq 1
+rt_tid_free_len: resq 1
+rt_tid_free_cap: resq 1
+alignb 64
+; Slotted Sharded Reference Counting (REF_TID_SHARDED) state.
+; Objects promoted during STW receive a slot in 0..SHARDED_RC_CAP-1 stored in
+; ob_ref_local (read-only outside STW); every thread updates its private
+; ThreadState.ts_sharded_rc[slot] with plain non-atomic inc/dec.
+RC_PROMOTE_CAP   equ 32
+sharded_rc_objs: resq SHARDED_RC_CAP
+sharded_rc_free: resd SHARDED_RC_CAP
+sharded_rc_free_len: resd 1
+sharded_rc_hwm:  resd 1
+sharded_rc_active: resd 1
+rc_promote_lock: resd 1
+rc_promote_len:  resd 1
+                 resd 1
+rc_promote_buf:  resq RC_PROMOTE_CAP
 
 section .text
 
 ;; ============================================================================
 ;; rt_enable_threading() -> nothing
 ;;
-;; Publish rt_threaded = 1 and gil_threaded = 1 with full memory ordering so
+;; Publish rt_threaded = 1 with full memory ordering so
 ;; every subsequently started thread and leaf lock observes concurrent mode.
 ;; ============================================================================
 global rt_enable_threading
 DEF_FUNC_BARE rt_enable_threading
     ; Register Linux PRIVATE_EXPEDITED membarrier once before threads start
     ; so IC_READ_LOCK_VM / IC_READ_UNLOCK_VM can use zero-atomic asymmetric RCU.
+%ifdef HELGRIND
+    ; Under Helgrind keep ic_membarrier_ok == 0 so IC readers use striped futex
+    ; locks visible to Helgrind, and mark atomic control words untracked.
+    HG_DISABLE_CHECKING_SYM rt_threaded, 1
+    HG_DISABLE_CHECKING_SYM rt_finalizing, 8
+    HG_DISABLE_CHECKING_SYM eval_breaker, 8
+    HG_DISABLE_CHECKING_SYM stw_requested, 4
+    HG_DISABLE_CHECKING_SYM stw_remaining, 4
+    HG_DISABLE_CHECKING_SYM rt_next_tid, 4
+    HG_DISABLE_CHECKING_SYM dict_version_clock, 8
+    HG_DISABLE_CHECKING_SYM sharded_rc_active, 4
+    HG_DISABLE_CHECKING_SYM sharded_rc_hwm, 4
+    HG_DISABLE_CHECKING_SYM rc_promote_len, 4
+    jmp .ret_mb_done
+%endif
     cmp byte [rel ic_membarrier_ok], 0
     jne .ret_mb_done
     mov eax, SYS_membarrier
@@ -108,7 +144,6 @@ DEF_FUNC_BARE rt_enable_threading
     jnz .ret_mb_done
     mov byte [rel ic_membarrier_ok], 1
 .ret_mb_done:
-    mov qword [rel gil_threaded], 1
     mov al, 1
     xchg [rel rt_threaded], al
     ret
@@ -116,18 +151,98 @@ END_FUNC rt_enable_threading
 
 ;; ============================================================================
 ;; rt_tid_alloc() -> eax = unique non-zero compact tid (1..0xFFFFFFFE)
+;;
+;; Reuses recycled tids from rt_tid_free_buf so live tids stay dense and
+;; bounded by peak concurrency rather than monotonically exhausting 32 bits.
 ;; ============================================================================
 global rt_tid_alloc
-DEF_FUNC_BARE rt_tid_alloc
-.retry:
-    mov eax, 1
-    lock xadd [rel rt_next_tid], eax
-    test eax, eax
-    jz .retry
-    cmp eax, REF_TID_MERGED
-    je .retry
+DEF_FUNC rt_tid_alloc, 8                ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_lock
+    mov rcx, [rel rt_tid_free_len]
+    test rcx, rcx
+    jz .rta_fresh
+    dec rcx
+    mov [rel rt_tid_free_len], rcx
+    mov rax, [rel rt_tid_free_buf]
+    mov ebx, [rax + rcx*4]
+    jmp .rta_unlock
+.rta_fresh:
+    mov ebx, [rel rt_next_tid]
+    inc dword [rel rt_next_tid]
+    test ebx, ebx
+    jz .rta_fresh
+    cmp ebx, REF_TID_SHARDED
+    je .rta_fresh
+    cmp ebx, REF_TID_MERGED
+    je .rta_fresh
+.rta_unlock:
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_unlock
+    mov eax, ebx
+    pop rbx
+    leave
     ret
 END_FUNC rt_tid_alloc
+
+;; ============================================================================
+;; rt_tid_free(edi = uint32_t tid) -> nothing
+;;
+;; Return an exited thread's tid to the free list.  Must be called only after
+;; brc_unregister_thread + brc_drain_thread + tstate_unlink so any racing
+;; brc_enqueue has either seen the old thread or completed orphan-merge under
+;; the bucket lock before a new thread can register the recycled tid.
+;; ============================================================================
+global rt_tid_free
+DEF_FUNC rt_tid_free, 8                 ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    cmp edi, 1
+    jbe .rtf_ret
+    cmp edi, REF_TID_SHARDED
+    je .rtf_ret
+    cmp edi, REF_TID_MERGED
+    je .rtf_ret
+    mov ebx, edi
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_lock
+    mov rcx, [rel rt_tid_free_len]
+    cmp rcx, [rel rt_tid_free_cap]
+    jb .rtf_push
+    mov rax, [rel rt_tid_free_cap]
+    test rax, rax
+    jnz .rtf_double
+    mov eax, 64
+    jmp .rtf_grow
+.rtf_double:
+    shl rax, 1
+.rtf_grow:
+    push rax
+    sub rsp, 8
+    mov rdi, [rel rt_tid_free_buf]
+    lea rsi, [rax * 4]
+    call realloc wrt ..plt
+    add rsp, 8
+    pop rcx                             ; new cap
+    test rax, rax
+    jnz .rtf_grown
+    CSTRING rdi, "out of memory growing tid free list"
+    call fatal_error
+.rtf_grown:
+    mov [rel rt_tid_free_buf], rax
+    mov [rel rt_tid_free_cap], rcx
+    mov rcx, [rel rt_tid_free_len]
+.rtf_push:
+    mov rax, [rel rt_tid_free_buf]
+    mov [rax + rcx*4], ebx
+    inc qword [rel rt_tid_free_len]
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_unlock
+.rtf_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC rt_tid_free
 
 ;; ============================================================================
 ;; rt_mutex_lock(rdi = uint32_t *mutex) -> nothing
@@ -137,6 +252,7 @@ END_FUNC rt_tid_alloc
 ;; ============================================================================
 global rt_mutex_lock
 DEF_FUNC_BARE rt_mutex_lock
+    HG_MUTEX_LOCK_PRE rdi
     xor eax, eax
     mov edx, 1
     lock cmpxchg [rdi], edx
@@ -160,6 +276,7 @@ DEF_FUNC_BARE rt_mutex_lock
     test eax, eax
     jnz .rml_wait
 .rml_done:
+    HG_MUTEX_LOCK_POST rdi
     ret
 END_FUNC rt_mutex_lock
 
@@ -168,6 +285,7 @@ END_FUNC rt_mutex_lock
 ;; ============================================================================
 global rt_mutex_unlock
 DEF_FUNC_BARE rt_mutex_unlock
+    HG_MUTEX_UNLOCK_PRE rdi
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
@@ -181,6 +299,7 @@ DEF_FUNC_BARE rt_mutex_unlock
     xor r9d, r9d
     syscall
 .rmu_done:
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 END_FUNC rt_mutex_unlock
 
@@ -194,6 +313,7 @@ END_FUNC rt_mutex_unlock
 ;; ============================================================================
 global rt_mutex_lock_p
 DEF_FUNC_BARE rt_mutex_lock_p
+    HG_MUTEX_LOCK_PRE rdi
     push rax
     push rdx
     xor eax, eax
@@ -202,6 +322,7 @@ DEF_FUNC_BARE rt_mutex_lock_p
     jnz .rmlp_slow
     pop rdx
     pop rax
+    HG_MUTEX_LOCK_POST rdi
     ret
 .rmlp_slow:
     push rcx
@@ -232,8 +353,51 @@ DEF_FUNC_BARE rt_mutex_lock_p
     pop rcx
     pop rdx
     pop rax
+    HG_MUTEX_LOCK_POST rdi
     ret
 END_FUNC rt_mutex_lock_p
+
+;; ============================================================================
+;; rt_mutex_lock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Contended slow path for inline OBJ_LOCK (xchg [m], 1 returned non-zero).
+;; ============================================================================
+global rt_mutex_lock_slow_p
+DEF_FUNC_BARE rt_mutex_lock_slow_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+.rmlsp_xchg:
+    mov eax, 2
+    xchg [rdi], eax
+    test eax, eax
+    jz .rmlsp_done
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAIT_PRIVATE
+    mov edx, 2
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    jmp .rmlsp_xchg
+.rmlsp_done:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rt_mutex_lock_slow_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock_p(rdi = uint32_t *mutex) -> nothing
@@ -245,12 +409,14 @@ END_FUNC rt_mutex_lock_p
 ;; ============================================================================
 global rt_mutex_unlock_p
 DEF_FUNC_BARE rt_mutex_unlock_p
+    HG_MUTEX_UNLOCK_PRE rdi
     push rax
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
     je .rmup_wake
     pop rax
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 .rmup_wake:
     push rcx
@@ -275,8 +441,47 @@ DEF_FUNC_BARE rt_mutex_unlock_p
     pop rdx
     pop rcx
     pop rax
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 END_FUNC rt_mutex_unlock_p
+
+;; ============================================================================
+;; rt_mutex_unlock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Contended slow path for inline OBJ_UNLOCK (lock dec 2 -> 1 left ZF=0).
+;; Releases the mutex to 0 and wakes one kernel futex waiter.
+;; ============================================================================
+global rt_mutex_unlock_slow_p
+DEF_FUNC_BARE rt_mutex_unlock_slow_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    xor eax, eax
+    xchg [rdi], eax
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rt_mutex_unlock_slow_p
 
 ;; ============================================================================
 ;; ic_read_lock_vm() -> nothing (r15 = ThreadState*)
@@ -296,6 +501,13 @@ DEF_FUNC_BARE ic_read_lock_vm
     shl rdi, 6
     lea rax, [rel ic_read_locks]
     add rdi, rax
+%ifdef HELGRIND
+    call rt_mutex_lock_p
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+%endif
     xor eax, eax
     mov edx, 1
     lock cmpxchg [rdi], edx
@@ -328,6 +540,12 @@ DEF_FUNC_BARE ic_read_unlock_vm
     shl rdi, 6
     lea rax, [rel ic_read_locks]
     add rdi, rax
+%ifdef HELGRIND
+    call rt_mutex_unlock_p
+    pop rdi
+    pop rax
+    ret
+%endif
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
@@ -443,6 +661,207 @@ DEF_FUNC ic_read_quiesce
 END_FUNC ic_read_quiesce
 
 ;; ============================================================================
+;; ic_qsbr_flush() -> nothing
+;;
+;; Detach the current thread's retired IC object batch, run a single
+;; ic_read_quiesce() grace period for the whole batch, then decref every
+;; retired object and free the batch buffer.  Safe across reentrant __del__
+;; finalizers because ts_qsbr_buf/ts_qsbr_len are cleared before any decref.
+;; ============================================================================
+QSBR_BATCH_CAP equ 256
+global ic_qsbr_flush
+DEF_FUNC ic_qsbr_flush
+    mov rcx, [gs:ThreadState.ts_qsbr_len]
+    test rcx, rcx
+    jz .iqf_done
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, [gs:ThreadState.ts_qsbr_buf]
+    mov r12, rcx
+    mov qword [gs:ThreadState.ts_qsbr_buf], 0
+    mov qword [gs:ThreadState.ts_qsbr_len], 0
+    call ic_read_quiesce
+    xor r13d, r13d
+.iqf_loop:
+    cmp r13, r12
+    jae .iqf_free
+    mov rdi, [rbx + r13*8]
+    call obj_decref
+    inc r13
+    jmp .iqf_loop
+.iqf_free:
+    mov rdi, rbx
+    call free wrt ..plt
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+.iqf_done:
+    leave
+    ret
+END_FUNC ic_qsbr_flush
+
+;; ============================================================================
+;; ic_retire_val(rdi = Value) -> nothing
+;;
+;; Deferred reclamation for a displaced Value removed from a DICT_FLAG_IC_SHARED
+;; dict (module globals / builtins).  Immediates and immortal objects return in
+;; 4 instructions with zero sync; single-threaded mode decrefs immediately;
+;; threaded mode batches up to QSBR_BATCH_CAP mortal objects per ic_read_quiesce.
+;; ============================================================================
+global ic_retire_val
+DEF_FUNC_BARE ic_retire_val
+    V_TEST_PTR rdi, rax
+    ja .irv_ret                         ; immediate: nothing to free
+    cmp dword [rdi + PyObject.ob_tid], REF_TID_IMMORTAL
+    je .irv_ret                         ; immortal: never freed
+    cmp byte [rel rt_threaded], 0
+    je obj_decref                       ; single-threaded: direct tail decref
+    mov rax, [gs:ThreadState.ts_qsbr_buf]
+    test rax, rax
+    jz .irv_slow_alloc
+    mov rcx, [gs:ThreadState.ts_qsbr_len]
+    mov [rax + rcx*8], rdi
+    inc rcx
+    mov [gs:ThreadState.ts_qsbr_len], rcx
+    cmp rcx, QSBR_BATCH_CAP
+    jae ic_qsbr_flush
+.irv_ret:
+    ret
+.irv_slow_alloc:
+    push rdi
+    mov edi, QSBR_BATCH_CAP * 8
+    call malloc wrt ..plt
+    pop rdi
+    test rax, rax
+    jz .irv_oom
+    mov [gs:ThreadState.ts_qsbr_buf], rax
+    mov [rax], rdi
+    mov qword [gs:ThreadState.ts_qsbr_len], 1
+    ret
+.irv_oom:
+    CSTRING rdi, "out of memory allocating QSBR retire buffer"
+    sub rsp, 8
+    call fatal_error
+END_FUNC ic_retire_val
+
+;; ============================================================================
+;; ic_qsbr_collect_stw() -> (rax = PyObject** buf or 0, rdx = count)
+;;
+;; Called ONLY during Stop-The-World (no mutator is in an IC read section, so
+;; STW itself is a full grace period).  Detaches every thread's pending
+;; ts_qsbr_buf into one heap array for the caller to release via
+;; ic_qsbr_decref_buf after stw_start_world.
+;; ============================================================================
+global ic_qsbr_collect_stw
+DEF_FUNC ic_qsbr_collect_stw
+    push rbx
+    push r12
+    push r13
+    push r14
+    ; Pass 1: sum ts_qsbr_len across all threads
+    xor r12d, r12d
+    mov rbx, [rel tstate_list_head]
+.iqc_cnt:
+    test rbx, rbx
+    jz .iqc_alloc
+    add r12, [rbx + ThreadState.ts_qsbr_len]
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .iqc_cnt
+.iqc_alloc:
+    test r12, r12
+    jz .iqc_empty
+    lea rdi, [r12 * 8]
+    call malloc wrt ..plt
+    test rax, rax
+    jz .iqc_oom
+    mov r13, rax                        ; combined out buffer
+    xor r14d, r14d                      ; write cursor
+    mov rbx, [rel tstate_list_head]
+.iqc_copy:
+    test rbx, rbx
+    jz .iqc_done
+    mov rcx, [rbx + ThreadState.ts_qsbr_len]
+    test rcx, rcx
+    jz .iqc_next
+    mov rsi, [rbx + ThreadState.ts_qsbr_buf]
+    mov qword [rbx + ThreadState.ts_qsbr_buf], 0
+    mov qword [rbx + ThreadState.ts_qsbr_len], 0
+    xor edx, edx
+.iqc_inner:
+    cmp rdx, rcx
+    jae .iqc_free_one
+    mov rax, [rsi + rdx*8]
+    mov [r13 + r14*8], rax
+    inc r14
+    inc rdx
+    jmp .iqc_inner
+.iqc_free_one:
+    mov rdi, rsi
+    call free wrt ..plt
+.iqc_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .iqc_copy
+.iqc_done:
+    mov rax, r13
+    mov rdx, r14
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.iqc_empty:
+    xor eax, eax
+    xor edx, edx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.iqc_oom:
+    CSTRING rdi, "out of memory in ic_qsbr_collect_stw"
+    call fatal_error
+END_FUNC ic_qsbr_collect_stw
+
+;; ============================================================================
+;; ic_qsbr_decref_buf(rdi = PyObject** buf, rsi = count) -> nothing
+;; Decref every object in a buffer returned by ic_qsbr_collect_stw and free it.
+;; ============================================================================
+global ic_qsbr_decref_buf
+DEF_FUNC ic_qsbr_decref_buf
+    test rdi, rdi
+    jz .iqd_done
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.iqd_loop:
+    cmp r13, r12
+    jae .iqd_free
+    mov rdi, [rbx + r13*8]
+    call obj_decref
+    inc r13
+    jmp .iqd_loop
+.iqd_free:
+    mov rdi, rbx
+    call free wrt ..plt
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+.iqd_done:
+    leave
+    ret
+END_FUNC ic_qsbr_decref_buf
+
+;; ============================================================================
 ;; rt_mutex_lock2_p(rdi = mutex1, rsi = mutex2) -> nothing
 ;; ABI: preserve
 ;; Clobbers: none
@@ -507,6 +926,10 @@ DEF_FUNC brc_register_thread
     push rbx
     push r12
     mov rbx, rdi
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_brc_len]
+    HG_DISABLE_CHECKING rax, 8
+%endif
     mov eax, [rbx + ThreadState.ts_tid]
     and eax, BRC_BUCKET_MASK
     shl eax, 6                          ; * 64 (BRC_BUCKET_STRIDE)
@@ -572,11 +995,12 @@ END_FUNC brc_unregister_thread
 
 ;; ============================================================================
 ;; brc_enqueue(edi = owner_tid, rsi = PyObject *obj) -> eax = 1 if queued to
-;;   live owner, 0 if owner has exited (orphaned)
+;;   live owner, 0 if owner exited and merged (still alive), 2 if owner exited
+;;   and total refcount reached 0 (caller must obj_dealloc after return)
 ;;
 ;; Called by a remote thread when ob_ref_shared drops below 0 on a non-merged
-;; object.  Uses libc malloc/realloc for the queue array so it never recurses
-;; into ap_malloc.
+;; object.  Orphan merge runs under the bucket lock so a recycled tid cannot
+;; register and touch ob_ref_local concurrently with orphan merging.
 ;; ============================================================================
 BE_TID   equ 8
 BE_OBJ   equ 16
@@ -641,8 +1065,11 @@ DEF_FUNC brc_enqueue, BE_FRAME
     mov rdx, [rbp - BE_OBJ]
     mov [rax + rcx*8], rdx
     inc qword [rbx + ThreadState.ts_brc_len]
-    lock inc qword [rel brc_pending_total]
-    lock or qword [rel eval_breaker], EB_BRC_MERGE
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [rbx + ThreadState.ts_eval_breaker], EB_BRC_MERGE
 
     mov rdi, r12
     call rt_mutex_unlock
@@ -653,9 +1080,29 @@ DEF_FUNC brc_enqueue, BE_FRAME
     ret
 
 .be_orphan:
+    ; Owner thread exited: merge ob_ref_local into ob_ref_shared while holding
+    ; the bucket lock so a new thread registering a recycled tid cannot race on
+    ; ob_ref_local or ob_tid.
+    mov rbx, [rbp - BE_OBJ]
+    mov r8d, [rbx + PyObject.ob_ref_local]
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    shl r8d, REF_SHARED_SHIFT
+    mov eax, [rbx + PyObject.ob_ref_shared]
+.be_orphan_cas:
+    mov edx, eax
+    add edx, r8d
+    and edx, ~REF_QUEUED_BIT
+    or edx, REF_MERGED_BIT
+    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
+    jne .be_orphan_cas
+    xor ebx, ebx
+    cmp edx, REF_MERGED_BIT
+    sete bl
+    add ebx, ebx                        ; 2 = dead (must dealloc), 0 = alive
     mov rdi, r12
     call rt_mutex_unlock
-    xor eax, eax
+    mov eax, ebx
     pop r12
     pop rbx
     leave
@@ -693,20 +1140,14 @@ DEF_FUNC brc_take_queue
     mov qword [rbx + ThreadState.ts_brc_buf], 0
     mov qword [rbx + ThreadState.ts_brc_len], 0
     mov qword [rbx + ThreadState.ts_brc_cap], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
     mov rbx, rax
     mov rdi, r12
     call rt_mutex_unlock
-    mov rdx, [r13]
-    neg rdx
-    mov rax, rdx
-    lock xadd [rel brc_pending_total], rax
-    add rax, rdx
-    jnz .btq_ret
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
-    cmp qword [rel brc_pending_total], 0
-    je .btq_ret
-    lock or qword [rel eval_breaker], EB_BRC_MERGE
-.btq_ret:
     mov rax, rbx
     add rsp, 8
     pop r13
@@ -715,6 +1156,11 @@ DEF_FUNC brc_take_queue
     leave
     ret
 .btq_empty:
+%ifdef HELGRIND
+    lea rcx, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
     mov rdi, r12
     call rt_mutex_unlock
     xor eax, eax
@@ -742,15 +1188,12 @@ DEF_FUNC brc_reset_after_fork
     mov ecx, (BRC_NBUCKETS * BRC_BUCKET_STRIDE) / 8
     rep stosq
     mov qword [rbx + ThreadState.ts_brc_hash_next], 0
-    mov qword [rel brc_pending_total], 0
-    mov rax, [rbx + ThreadState.ts_brc_len]
-    test rax, rax
-    jz .braf_clear_eb
-    mov [rel brc_pending_total], rax
-    jmp .braf_reg
-.braf_clear_eb:
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
+    cmp qword [rbx + ThreadState.ts_brc_len], 0
+    jne .braf_reg
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
 .braf_reg:
+    mov dword [rel rt_tid_lock], 0
+    mov qword [rel rt_tid_free_len], 0
     mov byte [rel rt_threaded], 0
     mov rdi, rbx
     call brc_register_thread
@@ -776,6 +1219,8 @@ DEF_FUNC_BARE obj_decref_local_zero
     cmp dword [rdi + PyObject.ob_ref_shared], 0
     je obj_dealloc
 .odlz_conc:
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
     mov eax, [rdi + PyObject.ob_ref_shared]
 .odlz_cas:
@@ -784,8 +1229,12 @@ DEF_FUNC_BARE obj_decref_local_zero
     lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
     jne .odlz_cas
     cmp edx, REF_MERGED_BIT
-    je obj_dealloc
+    je .odlz_dealloc
     ret
+.odlz_dealloc:
+    HG_HAPPENS_AFTER rdi
+    HG_HAPPENS_FORGET rdi
+    jmp obj_dealloc
 END_FUNC obj_decref_local_zero
 
 ;; ============================================================================
@@ -799,6 +1248,38 @@ global obj_decref_shared
 DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
+    cmp dword [rbx + PyObject.ob_tid], REF_TID_SHARDED
+    je .ods_sharded
+    HG_HAPPENS_BEFORE rbx
+    HG_DISABLE_CHECKING rbx, 12
+    ; Check sharded-RC promotion BEFORE dropping our reference while caller
+    ; still guarantees rbx is live (reading ob_type after decrementing is a UAF).
+    cmp byte [rel rt_threaded], 0
+    je .ods_dec
+    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP
+    jae .ods_dec
+    cmp dword [rel rc_promote_len], RC_PROMOTE_CAP
+    jae .ods_dec
+    mov rax, [rbx + PyObject.ob_type]
+    test rax, rax
+    jz .ods_dec
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SHARDED_RC
+    jz .ods_dec
+    mov eax, [rbx + PyObject.ob_ref_shared]
+    mov ecx, eax
+    sar ecx, REF_SHARED_SHIFT
+    test eax, REF_MERGED_BIT
+    jnz .ods_chk_merged
+    cmp ecx, 1
+    jl .ods_dec
+    jmp .ods_do_promote
+.ods_chk_merged:
+    cmp ecx, 2
+    jl .ods_dec
+.ods_do_promote:
+    mov rdi, rbx
+    call rc_promote_enqueue
+.ods_dec:
     mov eax, [rbx + PyObject.ob_ref_shared]
 .ods_cas:
     test eax, REF_MERGED_BIT
@@ -815,22 +1296,10 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     mov edi, [rbx + PyObject.ob_tid]
     mov rsi, rbx
     call brc_enqueue
-    test eax, eax
-    jnz .ods_done
-    mov r8d, [rbx + PyObject.ob_ref_local]
-    mov dword [rbx + PyObject.ob_ref_local], 0
-    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
-    shl r8d, REF_SHARED_SHIFT
-    mov eax, [rbx + PyObject.ob_ref_shared]
-.ods_orphan_cas:
-    mov edx, eax
-    add edx, r8d
-    and edx, ~REF_QUEUED_BIT
-    or edx, REF_MERGED_BIT
-    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
-    jne .ods_orphan_cas
-    cmp edx, REF_MERGED_BIT
+    cmp eax, 2
     jne .ods_done
+    HG_HAPPENS_AFTER rbx
+    HG_HAPPENS_FORGET rbx
     mov rdi, rbx
     pop rbx
     leave
@@ -842,6 +1311,12 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     pop rbx
     leave
     ret
+.ods_sharded:
+    mov eax, [rbx + PyObject.ob_ref_local]
+    dec dword [gs:ThreadState.ts_sharded_rc + rax*4]
+    pop rbx
+    leave
+    ret
 .ods_merged:
     mov edx, eax
     sub edx, REF_SHARED_ONE
@@ -849,6 +1324,8 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     jne .ods_cas
     cmp edx, REF_MERGED_BIT
     jne .ods_done
+    HG_HAPPENS_AFTER rbx
+    HG_HAPPENS_FORGET rbx
     mov rdi, rbx
     pop rbx
     leave
@@ -895,6 +1372,8 @@ global obj_decref_no_dealloc
 DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
+    HG_HAPPENS_BEFORE rbx
+    HG_DISABLE_CHECKING rbx, 12
     mov eax, [rbx + PyObject.ob_tid]
     test eax, eax
     jz .odnd_alive
@@ -917,11 +1396,14 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     leave
     ret
 .odnd_dead:
+    HG_HAPPENS_AFTER rbx
     xor eax, eax
     pop rbx
     leave
     ret
 .odnd_nonlocal:
+    cmp eax, REF_TID_SHARDED
+    je .odnd_sharded
     mov eax, [rbx + PyObject.ob_ref_shared]
 .odnd_scas:
     test eax, REF_MERGED_BIT
@@ -938,21 +1420,7 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     mov edi, [rbx + PyObject.ob_tid]
     mov rsi, rbx
     call brc_enqueue
-    test eax, eax
-    jnz .odnd_alive
-    mov r8d, [rbx + PyObject.ob_ref_local]
-    mov dword [rbx + PyObject.ob_ref_local], 0
-    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
-    shl r8d, REF_SHARED_SHIFT
-    mov eax, [rbx + PyObject.ob_ref_shared]
-.odnd_ocas:
-    mov edx, eax
-    add edx, r8d
-    and edx, ~REF_QUEUED_BIT
-    or edx, REF_MERGED_BIT
-    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
-    jne .odnd_ocas
-    cmp edx, REF_MERGED_BIT
+    cmp eax, 2
     je .odnd_dead
     jmp .odnd_alive
 .odnd_sstore:
@@ -967,6 +1435,10 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     cmp edx, REF_MERGED_BIT
     je .odnd_dead
     jmp .odnd_alive
+.odnd_sharded:
+    mov eax, [rbx + PyObject.ob_ref_local]
+    dec dword [gs:ThreadState.ts_sharded_rc + rax*4]
+    jmp .odnd_alive
 END_FUNC obj_decref_no_dealloc
 
 ;; ============================================================================
@@ -974,6 +1446,7 @@ END_FUNC obj_decref_no_dealloc
 ;; ============================================================================
 global obj_try_incref
 DEF_FUNC_BARE obj_try_incref
+    HG_DISABLE_CHECKING rdi, 12
     mov eax, [rdi + PyObject.ob_tid]
     test eax, eax
     jz .oti_ok
@@ -986,6 +1459,8 @@ DEF_FUNC_BARE obj_try_incref
     mov eax, 1
     ret
 .oti_shared:
+    cmp eax, REF_TID_SHARDED
+    je .oti_sharded
     mov eax, [rdi + PyObject.ob_ref_shared]
 .oti_cas:
     test eax, REF_MERGED_BIT
@@ -1003,6 +1478,11 @@ DEF_FUNC_BARE obj_try_incref
 .oti_dead:
     xor eax, eax
     ret
+.oti_sharded:
+    mov eax, [rdi + PyObject.ob_ref_local]
+    inc dword [gs:ThreadState.ts_sharded_rc + rax*4]
+    mov eax, 1
+    ret
 END_FUNC obj_try_incref
 
 ;; ============================================================================
@@ -1010,6 +1490,7 @@ END_FUNC obj_try_incref
 ;; ============================================================================
 global obj_get_refcount
 DEF_FUNC_BARE obj_get_refcount
+    HG_DISABLE_CHECKING rdi, 12
     mov ecx, [rdi + PyObject.ob_tid]
     test ecx, ecx
     jz .ogr_immortal
@@ -1018,6 +1499,8 @@ DEF_FUNC_BARE obj_get_refcount
     movsxd rax, eax
     cmp ecx, REF_TID_MERGED
     je .ogr_done
+    cmp ecx, REF_TID_SHARDED
+    je .ogr_sharded
     mov edx, [rdi + PyObject.ob_ref_local]
     add rax, rdx
 .ogr_done:
@@ -1025,6 +1508,15 @@ DEF_FUNC_BARE obj_get_refcount
 .ogr_immortal:
     mov eax, 0xFFFFFFFF
     ret
+.ogr_sharded:
+    ; Only the STW owner itself (after sharded_rc_sync_stw has folded all
+    ; ts_sharded_rc deltas into ob_ref_shared) can skip sharded_rc_read_live.
+    ; Another thread observing stw_requested != 0 has not parked yet, so its
+    ; own ts_sharded_rc delta is still live and unfolded.
+    mov rcx, [rel stw_owner_ts]
+    cmp rcx, [gs:ThreadState.ts_self]
+    je .ogr_done
+    jmp sharded_rc_read_live
 END_FUNC obj_get_refcount
 
 ;; ============================================================================
@@ -1032,6 +1524,7 @@ END_FUNC obj_get_refcount
 ;; ============================================================================
 global obj_addref_bulk
 DEF_FUNC_BARE obj_addref_bulk
+    HG_DISABLE_CHECKING rdi, 12
     mov eax, [rdi + PyObject.ob_tid]
     cmp eax, [gs:ThreadState.ts_tid]
     jne .oab_nonlocal
@@ -1040,10 +1533,16 @@ DEF_FUNC_BARE obj_addref_bulk
 .oab_nonlocal:
     test eax, eax
     jz .oab_done
+    cmp eax, REF_TID_SHARDED
+    je .oab_sharded
     mov ecx, esi
     shl ecx, REF_SHARED_SHIFT
     lock add dword [rdi + PyObject.ob_ref_shared], ecx
 .oab_done:
+    ret
+.oab_sharded:
+    mov ecx, [rdi + PyObject.ob_ref_local]
+    add dword [gs:ThreadState.ts_sharded_rc + rcx*4], esi
     ret
 END_FUNC obj_addref_bulk
 
@@ -1069,6 +1568,8 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     jae .bdt_free
     mov rdi, [rbx + r13*8]
     inc r13
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
     mov r8d, [rdi + PyObject.ob_ref_local]
     mov dword [rdi + PyObject.ob_ref_local], 0
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
@@ -1083,6 +1584,8 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     jne .bdt_cas
     cmp edx, REF_MERGED_BIT
     jne .bdt_loop
+    HG_HAPPENS_AFTER rdi
+    HG_HAPPENS_FORGET rdi
     call obj_dealloc
     jmp .bdt_loop
 .bdt_free:
@@ -1142,6 +1645,7 @@ DEF_FUNC brc_drain_all_stw, BDA_FRAME
     jae .bda_free_q
     mov r14, [rbx + r13*8]
     inc r13
+    HG_DISABLE_CHECKING r14, 12
     mov r8d, [r14 + PyObject.ob_ref_local]
     mov dword [r14 + PyObject.ob_ref_local], 0
     shl r8d, REF_SHARED_SHIFT
@@ -1189,7 +1693,6 @@ DEF_FUNC brc_drain_all_stw, BDA_FRAME
     mov r15, [r15 + ThreadState.ts_next]
     jmp .bda_ts_loop
 .bda_done:
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
     mov rax, [rbp - BDA_BUF]
     mov rdx, [rbp - BDA_LEN]
     pop r15
@@ -1221,6 +1724,7 @@ DEF_FUNC rt_detach
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .rtd_unlock
     mov dword [rax + ThreadState.ts_state], TS_STATE_DETACHED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     cmp dword [rel stw_requested], 0
     je .rtd_unlock
     cmp rax, [rel stw_owner_ts]
@@ -1252,7 +1756,7 @@ END_FUNC rt_detach
 ;; ============================================================================
 global rt_reattach
 DEF_FUNC rt_reattach
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rtr_not_fin
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1263,7 +1767,7 @@ DEF_FUNC rt_reattach
 .rtr_retry:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rtr_check_stw
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1273,6 +1777,7 @@ DEF_FUNC rt_reattach
     jne .rtr_wait
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
+    HG_HAPPENS_AFTER_SYM stw_requested
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
 .rtr_done:
@@ -1319,6 +1824,7 @@ DEF_FUNC stw_safepoint
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .sp_unlock_wait
     mov dword [rax + ThreadState.ts_state], TS_STATE_PARKED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     dec dword [rel stw_remaining]
     jnz .sp_unlock_wait
     mov eax, SYS_futex
@@ -1332,7 +1838,7 @@ DEF_FUNC stw_safepoint
 .sp_unlock_wait:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .sp_wait_loop
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1348,7 +1854,7 @@ DEF_FUNC stw_safepoint
     syscall
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .sp_recheck_stw
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
@@ -1358,6 +1864,7 @@ DEF_FUNC stw_safepoint
     jne .sp_unlock_wait
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
+    HG_HAPPENS_AFTER_SYM stw_requested
 .sp_unlock_done:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
@@ -1419,7 +1926,7 @@ DEF_FUNC stw_stop_world
 .ssw_wait:
     mov edx, [rel stw_remaining]
     test edx, edx
-    jz .ssw_done
+    jz .ssw_parked
     mov eax, SYS_futex
     lea rdi, [rel stw_remaining]
     mov esi, FUTEX_WAIT_PRIVATE
@@ -1429,6 +1936,8 @@ DEF_FUNC stw_stop_world
     xor r9d, r9d
     syscall
     jmp .ssw_wait
+.ssw_parked:
+    HG_HAPPENS_AFTER_SYM stw_remaining
 .ssw_done:
     leave
     ret
@@ -1441,12 +1950,13 @@ END_FUNC stw_stop_world
 ;; ============================================================================
 global stw_start_world
 DEF_FUNC stw_start_world
-    cmp byte [rel rt_threaded], 0
+    cmp qword [rel stw_owner_ts], 0
     je .srw_done
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
     lock and qword [rel eval_breaker], ~EB_STOP_WORLD
     mov qword [rel stw_owner_ts], 0
+    HG_HAPPENS_BEFORE_SYM stw_requested
     mov dword [rel stw_requested], 0
     mov eax, SYS_futex
     lea rdi, [rel stw_requested]
@@ -1481,7 +1991,8 @@ DEF_FUNC_BARE stw_reset_after_fork
     xor eax, eax
     mov ecx, (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE) / 8
     rep stosq
-    lock and qword [rel eval_breaker], ~(EB_STOP_WORLD | EB_GC_COLLECT)
+    lock and qword [rel eval_breaker], ~EB_STOP_WORLD
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_GC_COLLECT
     ret
 END_FUNC stw_reset_after_fork
 
@@ -1496,6 +2007,7 @@ DEF_FUNC_BARE stw_notify_unlink
     cmp dword [rdi + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .snu_done
     mov dword [rdi + ThreadState.ts_state], TS_STATE_DETACHED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     cmp dword [rel stw_requested], 0
     je .snu_done
     cmp rdi, [rel stw_owner_ts]
@@ -1534,7 +2046,7 @@ DEF_FUNC rt_foreign_enter
 
     ; Known Python thread: check shutdown before rt_threaded early-out, then
     ; reattach if detached (e.g. inside ALLOW_THREADS ffi_call).
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     je .rfe_not_fin
     cmp rax, [rel tstate_main_ptr]
     jne .rfe_park_forever
@@ -1563,9 +2075,10 @@ DEF_FUNC rt_foreign_enter
 
 .rfe_foreign:
     ; Foreign C pthread with no ThreadState: park if interpreter is shutting down.
-    cmp qword [rel gil_finalizing], 0
+    cmp qword [rel rt_finalizing], 0
     jne .rfe_park_forever
-    call rt_enable_threading
+    extern rt_begin_thread_start
+    call rt_begin_thread_start
     mov edi, 64
     mov esi, TSTATE_ALLOC_SZ
     call aligned_alloc wrt ..plt
@@ -1584,9 +2097,6 @@ DEF_FUNC rt_foreign_enter
     call pthread_setspecific wrt ..plt
     call rt_tid_alloc
     mov [rbx + ThreadState.ts_tid], eax
-    mov ecx, eax
-    shl rcx, 40
-    mov [rbx + ThreadState.ts_dict_ver], rcx
     mov dword [rbx + ThreadState.ts_state], TS_STATE_DETACHED
     mov rdi, rbx
     call brc_register_thread
@@ -1595,7 +2105,8 @@ DEF_FUNC rt_foreign_enter
     mov eax, SYS_gettid_sync
     syscall
     mov [rbx + ThreadState.ts_native_id], rax
-    call tstate_link
+    extern tstate_link_started
+    call tstate_link_started
     call rt_reattach
     mov eax, 2
     pop r12
@@ -1654,14 +2165,18 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     call ap_free
 .rfl_no_repr:
     mov rbx, [gs:ThreadState.ts_self]
+    call ic_qsbr_flush
     mov rdi, rbx
     call brc_drain_thread
     mov rdi, rbx
     call brc_unregister_thread
     mov rdi, rbx
     call brc_drain_thread
+    call sharded_rc_thread_exit
     call alloc_thread_flush
     call tstate_unlink
+    mov edi, [rbx + ThreadState.ts_tid]
+    call rt_tid_free
 
     ; Clear pthread TLS key and gs_base before freeing ThreadState
     mov edi, [rel rt_tstate_key]
@@ -1687,6 +2202,26 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     jz .rfl_no_path
     call free wrt ..plt
 .rfl_no_path:
+    mov rdi, [rbx + ThreadState.ts_err_dyn]
+    test rdi, rdi
+    jz .rfl_no_err_dyn
+    call free wrt ..plt
+.rfl_no_err_dyn:
+    mov rdi, [rbx + ThreadState.ts_qsbr_buf]
+    test rdi, rdi
+    jz .rfl_no_qsbr
+    call free wrt ..plt
+.rfl_no_qsbr:
+    mov rdi, [rbx + ThreadState.ts_marshal]
+    test rdi, rdi
+    jz .rfl_no_marshal
+    call free wrt ..plt
+.rfl_no_marshal:
+    mov rdi, [rbx + ThreadState.ts_eventloop]
+    test rdi, rdi
+    jz .rfl_no_eventloop
+    call free wrt ..plt
+.rfl_no_eventloop:
     mov rdi, rbx
     call free wrt ..plt
 
@@ -1695,3 +2230,576 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     leave
     ret
 END_FUNC rt_foreign_leave
+
+;; ============================================================================
+;; sharded_rc_read_live(rdi = PyObject *obj) -> rax = total refcount
+;;
+;; Cold helper for obj_get_refcount when ob_tid == REF_TID_SHARDED outside STW.
+;; Sums ob_ref_shared >> 2 with every live thread's ts_sharded_rc[slot].
+;; ============================================================================
+DEF_FUNC_LOCAL sharded_rc_read_live
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12d, [rbx + PyObject.ob_ref_local] ; slot
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov eax, [rbx + PyObject.ob_ref_shared]
+    sar eax, REF_SHARED_SHIFT
+    movsxd rax, eax
+    mov rcx, [rel tstate_list_head]
+.srrl_loop:
+    test rcx, rcx
+    jz .srrl_done
+%ifdef HELGRIND
+    lea rdx, [rcx + ThreadState.ts_sharded_rc + r12*4]
+    HG_DISABLE_CHECKING rdx, 4
+%endif
+    movsxd rdx, dword [rcx + ThreadState.ts_sharded_rc + r12*4]
+    add rax, rdx
+    mov rcx, [rcx + ThreadState.ts_next]
+    jmp .srrl_loop
+.srrl_done:
+    mov rbx, rax
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sharded_rc_read_live
+
+;; ============================================================================
+;; rc_promote_enqueue(rdi = PyObject *obj) -> nothing
+;;
+;; Queue a contended TYPE_FLAG_SHARDED_RC object for STW promotion to
+;; REF_TID_SHARDED.  Takes a temporary +1 ref via obj_try_incref so the object
+;; stays alive until rc_promote_pending_stw processes it.
+;; ============================================================================
+DEF_FUNC_LOCAL rc_promote_enqueue, 8    ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel rc_promote_lock]
+    call rt_mutex_lock
+    mov eax, [rbx + PyObject.ob_tid]
+    test eax, eax
+    jz .rpe_unlock
+    cmp eax, REF_TID_SHARDED
+    je .rpe_unlock
+    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP
+    jae .rpe_unlock
+    mov ecx, [rel rc_promote_len]
+    cmp ecx, RC_PROMOTE_CAP
+    jae .rpe_unlock
+    ; Deduplicate within the small pending queue
+    lea rdx, [rel rc_promote_buf]
+    xor eax, eax
+.rpe_dup:
+    cmp eax, ecx
+    jae .rpe_add
+    cmp [rdx + rax*8], rbx
+    je .rpe_unlock
+    inc eax
+    jmp .rpe_dup
+.rpe_add:
+    mov rdi, rbx
+    call obj_try_incref
+    test eax, eax
+    jz .rpe_unlock
+    mov ecx, [rel rc_promote_len]
+    lea rdx, [rel rc_promote_buf]
+    mov [rdx + rcx*8], rbx
+    inc ecx
+    mov [rel rc_promote_len], ecx
+    lock or qword [rel eval_breaker], EB_RC_PROMOTE
+.rpe_unlock:
+    lea rdi, [rel rc_promote_lock]
+    call rt_mutex_unlock
+    pop rbx
+    leave
+    ret
+END_FUNC rc_promote_enqueue
+
+;; ============================================================================
+;; rc_promote_pending_stw() -> nothing
+;;
+;; Called from eval_breaker_slow (zero locks held) when EB_RC_PROMOTE is set.
+;; Runs a brief STW pause to transition queued objects to REF_TID_SHARDED.
+;; ============================================================================
+RPP_BRC_BUF  equ 8
+RPP_BRC_LEN  equ 16
+RPP_DEAD_LEN equ 24
+RPP_DEAD_ARR equ 280                    ; 32 * 8 = 256 bytes at [rbp-280..rbp-25]
+RPP_FRAME    equ 288                    ; + 4 pushes = 320, 16-aligned
+global rc_promote_pending_stw
+DEF_FUNC rc_promote_pending_stw, RPP_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    lock and qword [rel eval_breaker], ~EB_RC_PROMOTE
+    cmp dword [rel rc_promote_len], 0
+    je .rpp_ret
+    mov qword [rbp - RPP_DEAD_LEN], 0
+    call stw_stop_world
+    call brc_drain_all_stw
+    mov [rbp - RPP_BRC_BUF], rax
+    mov [rbp - RPP_BRC_LEN], rdx
+
+    mov r12d, [rel rc_promote_len]
+    mov dword [rel rc_promote_len], 0
+    xor r13d, r13d
+.rpp_loop:
+    cmp r13d, r12d
+    jae .rpp_start_world
+    lea rax, [rel rc_promote_buf]
+    mov rbx, [rax + r13*8]
+    inc r13d
+    HG_DISABLE_CHECKING rbx, 12
+    mov eax, [rbx + PyObject.ob_tid]
+    test eax, eax
+    jz .rpp_loop
+    cmp eax, REF_TID_SHARDED
+    je .rpp_already_sharded
+
+    ; Compute total refcount minus the queue's temporary +1 ref.
+    xor ecx, ecx
+    cmp eax, REF_TID_MERGED
+    je .rpp_no_local
+    mov ecx, [rbx + PyObject.ob_ref_local]
+.rpp_no_local:
+    mov edx, [rbx + PyObject.ob_ref_shared]
+    sar edx, REF_SHARED_SHIFT
+    add edx, ecx
+    dec edx                             ; drop queue's +1 ref
+    test edx, edx
+    jle .rpp_dead
+
+    ; Allocate a sharded RC slot (free stack first, else hwm).
+    mov eax, [rel sharded_rc_free_len]
+    test eax, eax
+    jz .rpp_alloc_hwm
+    dec eax
+    mov [rel sharded_rc_free_len], eax
+    lea rcx, [rel sharded_rc_free]
+    mov r14d, [rcx + rax*4]
+    jmp .rpp_got_slot
+.rpp_alloc_hwm:
+    mov r14d, [rel sharded_rc_hwm]
+    cmp r14d, SHARDED_RC_CAP
+    jae .rpp_full
+    inc dword [rel sharded_rc_hwm]
+.rpp_got_slot:
+    ; Ensure every live thread's delta for this slot starts at 0.
+    mov rcx, [rel tstate_list_head]
+.rpp_zero_ts:
+    test rcx, rcx
+    jz .rpp_install
+%ifdef HELGRIND
+    lea rax, [rcx + ThreadState.ts_sharded_rc + r14*4]
+    HG_DISABLE_CHECKING rax, 4
+%endif
+    mov dword [rcx + ThreadState.ts_sharded_rc + r14*4], 0
+    mov rcx, [rcx + ThreadState.ts_next]
+    jmp .rpp_zero_ts
+.rpp_install:
+    lea rax, [rel sharded_rc_objs]
+    mov [rax + r14*8], rbx
+    inc dword [rel sharded_rc_active]
+    mov [rbx + PyObject.ob_ref_local], r14d
+    shl edx, REF_SHARED_SHIFT
+    or edx, REF_MERGED_BIT
+    mov [rbx + PyObject.ob_ref_shared], edx
+    mov dword [rbx + PyObject.ob_tid], REF_TID_SHARDED
+    jmp .rpp_loop
+
+.rpp_full:
+    ; Table full: drop queue's +1 ref by folding into merged state.
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    shl edx, REF_SHARED_SHIFT
+    or edx, REF_MERGED_BIT
+    mov [rbx + PyObject.ob_ref_shared], edx
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    jmp .rpp_loop
+
+.rpp_dead:
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    mov dword [rbx + PyObject.ob_ref_shared], REF_MERGED_BIT | REF_SHARED_ONE
+    mov rax, [rbp - RPP_DEAD_LEN]
+    lea rcx, [rbp - RPP_DEAD_ARR]
+    mov [rcx + rax*8], rbx
+    inc rax
+    mov [rbp - RPP_DEAD_LEN], rax
+    jmp .rpp_loop
+
+.rpp_already_sharded:
+    mov ecx, [rbx + PyObject.ob_ref_local]
+    dec dword [gs:ThreadState.ts_sharded_rc + rcx*4]
+    jmp .rpp_loop
+
+.rpp_start_world:
+    call stw_start_world
+    mov rdi, [rbp - RPP_BRC_BUF]
+    mov rsi, [rbp - RPP_BRC_LEN]
+    call ic_qsbr_decref_buf
+    xor r13d, r13d
+    mov r12, [rbp - RPP_DEAD_LEN]
+.rpp_free_dead:
+    cmp r13, r12
+    jae .rpp_ret
+    lea rcx, [rbp - RPP_DEAD_ARR]
+    mov rdi, [rcx + r13*8]
+    call obj_decref
+    inc r13
+    jmp .rpp_free_dead
+.rpp_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC rc_promote_pending_stw
+
+;; ============================================================================
+;; sharded_rc_sync_stw() -> (rax = PyObject** dead_buf or 0, rdx = count)
+;;
+;; Called ONLY during Stop-The-World.  Folds every thread's ts_sharded_rc[slot]
+;; deltas into ob_ref_shared (zeroing per-thread slots).  Any sharded object
+;; reaching total refcount <= 0 is detached from its slot and returned in
+;; dead_buf (with ob_tid=REF_TID_MERGED, rc=1) for ic_qsbr_decref_buf after STW.
+;; ============================================================================
+SRS_BUF   equ 8
+SRS_LEN   equ 16
+SRS_CAP   equ 24
+SRS_FRAME equ 32                        ; + 4 pushes = 64, 16-aligned
+global sharded_rc_sync_stw
+DEF_FUNC sharded_rc_sync_stw, SRS_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    cmp dword [rel sharded_rc_active], 0
+    je .srs_empty
+    mov qword [rbp - SRS_BUF], 0
+    mov qword [rbp - SRS_LEN], 0
+    mov qword [rbp - SRS_CAP], 0
+    xor r12d, r12d
+    mov r13d, [rel sharded_rc_hwm]
+.srs_loop:
+    cmp r12d, r13d
+    jae .srs_done
+    lea rax, [rel sharded_rc_objs]
+    mov rbx, [rax + r12*8]
+    test rbx, rbx
+    jz .srs_next
+    ; Sum and zero all threads' deltas for slot r12d.
+    xor r14d, r14d
+    mov rcx, [rel tstate_list_head]
+.srs_sum:
+    test rcx, rcx
+    jz .srs_fold
+%ifdef HELGRIND
+    lea rax, [rcx + ThreadState.ts_sharded_rc + r12*4]
+    HG_DISABLE_CHECKING rax, 4
+%endif
+    add r14d, [rcx + ThreadState.ts_sharded_rc + r12*4]
+    mov dword [rcx + ThreadState.ts_sharded_rc + r12*4], 0
+    mov rcx, [rcx + ThreadState.ts_next]
+    jmp .srs_sum
+.srs_fold:
+    HG_DISABLE_CHECKING rbx, 12
+    mov eax, [rbx + PyObject.ob_ref_shared]
+    sar eax, REF_SHARED_SHIFT
+    add eax, r14d
+    test eax, eax
+    jle .srs_dead
+    shl eax, REF_SHARED_SHIFT
+    or eax, REF_MERGED_BIT
+    mov [rbx + PyObject.ob_ref_shared], eax
+    jmp .srs_next
+.srs_dead:
+    lea rax, [rel sharded_rc_objs]
+    mov qword [rax + r12*8], 0
+    mov ecx, [rel sharded_rc_free_len]
+    lea rdx, [rel sharded_rc_free]
+    mov [rdx + rcx*4], r12d
+    inc ecx
+    mov [rel sharded_rc_free_len], ecx
+    dec dword [rel sharded_rc_active]
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    mov dword [rbx + PyObject.ob_ref_shared], REF_MERGED_BIT | REF_SHARED_ONE
+    ; Append rbx to dead_buf
+    mov rcx, [rbp - SRS_LEN]
+    cmp rcx, [rbp - SRS_CAP]
+    jb .srs_push
+    mov rax, [rbp - SRS_CAP]
+    test rax, rax
+    jnz .srs_dbl
+    mov eax, 32
+    jmp .srs_grow
+.srs_dbl:
+    shl rax, 1
+.srs_grow:
+    mov [rbp - SRS_CAP], rax
+    mov rdi, [rbp - SRS_BUF]
+    lea rsi, [rax * 8]
+    call realloc wrt ..plt
+    test rax, rax
+    jz .srs_oom
+    mov [rbp - SRS_BUF], rax
+    mov rcx, [rbp - SRS_LEN]
+.srs_push:
+    mov rax, [rbp - SRS_BUF]
+    mov [rax + rcx*8], rbx
+    inc rcx
+    mov [rbp - SRS_LEN], rcx
+.srs_next:
+    inc r12d
+    jmp .srs_loop
+.srs_done:
+    mov rax, [rbp - SRS_BUF]
+    mov rdx, [rbp - SRS_LEN]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.srs_empty:
+    xor eax, eax
+    xor edx, edx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.srs_oom:
+    CSTRING rdi, "out of memory in sharded_rc_sync_stw"
+    call fatal_error
+END_FUNC sharded_rc_sync_stw
+
+;; ============================================================================
+;; sharded_rc_demote_obj_stw(rdi = PyObject *obj) -> nothing
+;;
+;; Called during STW on an unreachable cyclic object before releasing STW so
+;; tp_clear can immediately free it when its cycle refs drop to 0.
+;; ============================================================================
+global sharded_rc_demote_obj_stw
+DEF_FUNC_BARE sharded_rc_demote_obj_stw
+    cmp dword [rdi + PyObject.ob_tid], REF_TID_SHARDED
+    jne .srdo_ret
+    mov eax, [rdi + PyObject.ob_ref_local]
+    lea rcx, [rel sharded_rc_objs]
+    mov qword [rcx + rax*8], 0
+    mov edx, [rel sharded_rc_free_len]
+    lea rcx, [rel sharded_rc_free]
+    mov [rcx + rdx*4], eax
+    inc edx
+    mov [rel sharded_rc_free_len], edx
+    dec dword [rel sharded_rc_active]
+    mov dword [rdi + PyObject.ob_ref_local], 0
+    mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
+.srdo_ret:
+    ret
+END_FUNC sharded_rc_demote_obj_stw
+
+;; ============================================================================
+;; sharded_rc_demote_all_single() -> (rax = PyObject** buf or 0, rdx = count)
+;;
+;; Called by rt_try_unlatch_threading under tstate_list_lock when only one
+;; thread exists.  Demotes all sharded objects back to normal owner-local RC
+;; and returns any pending promotion-queue refs or zero-rc objects in buf for
+;; the caller to release via ic_qsbr_decref_buf after releasing tstate_list_lock.
+;; ============================================================================
+SRD_BUF   equ 8
+SRD_LEN   equ 16
+SRD_CAP   equ 24
+SRD_FRAME equ 32                        ; + 4 pushes = 64, 16-aligned
+global sharded_rc_demote_all_single
+DEF_FUNC sharded_rc_demote_all_single, SRD_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov qword [rbp - SRD_BUF], 0
+    mov qword [rbp - SRD_LEN], 0
+    mov qword [rbp - SRD_CAP], 0
+
+    ; 1. Drain any pending rc_promote_buf entries (each holds a +1 ref to drop)
+    mov r12d, [rel rc_promote_len]
+    test r12d, r12d
+    jz .srd_slots
+    mov dword [rel rc_promote_len], 0
+    lock and qword [rel eval_breaker], ~EB_RC_PROMOTE
+    lea rdi, [r12 * 8]
+    call malloc wrt ..plt
+    test rax, rax
+    jz .srd_oom
+    mov [rbp - SRD_BUF], rax
+    mov [rbp - SRD_CAP], r12
+    mov [rbp - SRD_LEN], r12
+    lea rsi, [rel rc_promote_buf]
+    xor ecx, ecx
+.srd_cp_pend:
+    cmp ecx, r12d
+    jae .srd_slots
+    mov rdx, [rsi + rcx*8]
+    mov [rax + rcx*8], rdx
+    inc ecx
+    jmp .srd_cp_pend
+
+.srd_slots:
+    cmp dword [rel sharded_rc_active], 0
+    je .srd_reset
+    mov r14d, [gs:ThreadState.ts_tid]
+    xor r12d, r12d
+    mov r13d, [rel sharded_rc_hwm]
+.srd_loop:
+    cmp r12d, r13d
+    jae .srd_reset
+    lea rax, [rel sharded_rc_objs]
+    mov rbx, [rax + r12*8]
+    test rbx, rbx
+    jz .srd_next
+    mov qword [rax + r12*8], 0
+    mov edx, [gs:ThreadState.ts_sharded_rc + r12*4]
+    mov dword [gs:ThreadState.ts_sharded_rc + r12*4], 0
+    mov eax, [rbx + PyObject.ob_ref_shared]
+    sar eax, REF_SHARED_SHIFT
+    add eax, edx
+    test eax, eax
+    jle .srd_dead
+    mov [rbx + PyObject.ob_tid], r14d
+    mov [rbx + PyObject.ob_ref_local], eax
+    mov dword [rbx + PyObject.ob_ref_shared], 0
+    jmp .srd_next
+.srd_dead:
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    mov dword [rbx + PyObject.ob_ref_shared], REF_MERGED_BIT | REF_SHARED_ONE
+    mov rcx, [rbp - SRD_LEN]
+    cmp rcx, [rbp - SRD_CAP]
+    jb .srd_push
+    mov rax, [rbp - SRD_CAP]
+    test rax, rax
+    jnz .srd_dbl
+    mov eax, 32
+    jmp .srd_grow
+.srd_dbl:
+    shl rax, 1
+.srd_grow:
+    mov [rbp - SRD_CAP], rax
+    mov rdi, [rbp - SRD_BUF]
+    lea rsi, [rax * 8]
+    call realloc wrt ..plt
+    test rax, rax
+    jz .srd_oom
+    mov [rbp - SRD_BUF], rax
+    mov rcx, [rbp - SRD_LEN]
+.srd_push:
+    mov rax, [rbp - SRD_BUF]
+    mov [rax + rcx*8], rbx
+    inc rcx
+    mov [rbp - SRD_LEN], rcx
+.srd_next:
+    inc r12d
+    jmp .srd_loop
+.srd_reset:
+    mov dword [rel sharded_rc_active], 0
+    mov dword [rel sharded_rc_hwm], 0
+    mov dword [rel sharded_rc_free_len], 0
+    mov rax, [rbp - SRD_BUF]
+    mov rdx, [rbp - SRD_LEN]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.srd_oom:
+    CSTRING rdi, "out of memory in sharded_rc_demote_all_single"
+    call fatal_error
+END_FUNC sharded_rc_demote_all_single
+
+;; ============================================================================
+;; sharded_rc_thread_exit() -> nothing
+;;
+;; Fold this exiting thread's ts_sharded_rc deltas back into each sharded
+;; object's ob_ref_shared before tstate_unlink.  Safe without STW because this
+;; thread is still TS_STATE_ATTACHED, preventing concurrent STW slot freeing.
+;; ============================================================================
+global sharded_rc_thread_exit
+DEF_FUNC_BARE sharded_rc_thread_exit
+    cmp dword [rel sharded_rc_active], 0
+    je .srte_ret
+    xor ecx, ecx
+    mov r8d, [rel sharded_rc_hwm]
+    lea r9, [rel sharded_rc_objs]
+.srte_loop:
+    cmp ecx, r8d
+    jae .srte_ret
+    mov edx, [gs:ThreadState.ts_sharded_rc + rcx*4]
+    test edx, edx
+    jz .srte_next
+    mov dword [gs:ThreadState.ts_sharded_rc + rcx*4], 0
+    mov rax, [r9 + rcx*8]
+    test rax, rax
+    jz .srte_next
+    shl edx, REF_SHARED_SHIFT
+    HG_DISABLE_CHECKING rax, 12
+    lock add dword [rax + PyObject.ob_ref_shared], edx
+.srte_next:
+    inc ecx
+    jmp .srte_loop
+.srte_ret:
+    ret
+END_FUNC sharded_rc_thread_exit
+
+;; ============================================================================
+;; sharded_rc_reset_after_fork(rdi = surviving ThreadState*) -> nothing
+;;
+;; Reset sharded RC locks/tables in a forked child and demote all sharded
+;; objects back to normal owner-local RC owned by the surviving thread.
+;; ============================================================================
+global sharded_rc_reset_after_fork
+DEF_FUNC_BARE sharded_rc_reset_after_fork
+    mov dword [rel rc_promote_lock], 0
+    mov dword [rel rc_promote_len], 0
+    lock and qword [rel eval_breaker], ~EB_RC_PROMOTE
+    mov r8d, [rel sharded_rc_hwm]
+    test r8d, r8d
+    jz .srf_reset
+    mov r9d, [rdi + ThreadState.ts_tid]
+    lea r10, [rel sharded_rc_objs]
+    xor ecx, ecx
+.srf_loop:
+    cmp ecx, r8d
+    jae .srf_reset
+    mov rdx, [r10 + rcx*8]
+    mov dword [rdi + ThreadState.ts_sharded_rc + rcx*4], 0
+    test rdx, rdx
+    jz .srf_next
+    mov qword [r10 + rcx*8], 0
+    mov eax, [rdx + PyObject.ob_ref_shared]
+    sar eax, REF_SHARED_SHIFT
+    test eax, eax
+    jg .srf_alive
+    mov eax, 1
+.srf_alive:
+    mov [rdx + PyObject.ob_tid], r9d
+    mov [rdx + PyObject.ob_ref_local], eax
+    mov dword [rdx + PyObject.ob_ref_shared], 0
+.srf_next:
+    inc ecx
+    jmp .srf_loop
+.srf_reset:
+    mov dword [rel sharded_rc_active], 0
+    mov dword [rel sharded_rc_hwm], 0
+    mov dword [rel sharded_rc_free_len], 0
+    ret
+END_FUNC sharded_rc_reset_after_fork

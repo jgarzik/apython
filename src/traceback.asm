@@ -40,7 +40,6 @@ extern str_type
 extern ap_strcmp
 extern tuple_type
 extern obj_decref
-extern str_type
 extern none_singleton
 extern exc_SyntaxError_type
 extern exc_isinstance

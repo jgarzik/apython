@@ -211,7 +211,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     jne .e_unknown_nowarn
     mov dword [rbx + Comp.str_warned], 1
     ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
-    extern comp_msg_start, comp_msg_cstr, comp_warn
+    extern comp_warn
     push rax
     sub rsp, 8
     call comp_msg_start
@@ -299,7 +299,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp dword [rbx + Comp.str_warned], 0
     jne .oct_emit
     mov dword [rbx + Comp.str_warned], 1
-    extern comp_msg_start, comp_msg_cstr, comp_warn
     call comp_msg_start
     push rax
     push rax                            ; 16-byte aligned
@@ -333,7 +332,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     sub rsp, 8
     mov rdi, rbx
     mov edx, r8d                        ; lineno
-    extern comp_warn_span
     call comp_warn_span
     add rsp, 8
     pop rdx
@@ -374,7 +372,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     sub rsi, r13
     inc r12
     mov [rbp - PSE_P], r12
-    extern uniname_lookup
     call uniname_lookup
     cmp rax, -1
     je .named_unknown
@@ -457,9 +454,26 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rsi, [rbp - PSE_ACC]
     cmp qword [rbp - PSE_BYTES], 0
     jne .hex_byte
+    cmp rsi, 0x10FFFF
+    ja .pe_illegal_cp
     mov rdi, [rbp - PSE_OUT]
     call par_utf8_emit
     jmp .pe_done
+.pe_illegal_cp:
+    mov rdi, rbx
+    mov rsi, [rbp - PSE_CONT]
+    mov rdx, [rbp - PSE_ESC]
+    mov rcx, [rbp - PSE_P]
+    sub rcx, rdx
+    CSTRING r8, "illegal Unicode character"
+    xor r9d, r9d
+    call par_escape_error
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .hex_byte:
     mov rdi, [rbp - PSE_OUT]
     and esi, 0xff
@@ -989,7 +1003,6 @@ DEF_FUNC par_fstring_piece_any, PFA_FRAME
     mov esi, eax
     mov edx, [rbx + Comp.tok_idx]
     inc edx
-    extern ast_end_at
     call ast_end_at
     mov rdi, rbx
     mov rsi, [rbp - PFA_NODE]

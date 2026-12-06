@@ -194,7 +194,7 @@ END_FUNC generic_alias_dealloc
 
 ;; ============================================================================
 ;; generic_alias_construct(rdi = type, rsi = args, rdx = nargs)
-;;   -> rax = a new GenericAlias, rdx = TAG_PTR
+;;   -> rax = a new GenericAlias, rdx = heap ptr
 ;;
 ;; tp_new for generic_alias_type: types.GenericAlias(origin, args).
 ;;
@@ -432,7 +432,6 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     jmp .pack
 .empty:
     xor edi, edi
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .fail
@@ -699,7 +698,6 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     jz .gar_close
     ; A tuple argument prints comma-joined without its parentheses, and a
     ; type prints as its name: list[int], not list[<class 'int'>].
-    extern tuple_type
     V_TEST_PTR rdi, rax         ; classify before reading ob_type: the
     ja .gar_one                 ; argument may be a number
     mov rax, [rdi + PyObject.ob_type]
@@ -752,7 +750,6 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     push r15
     ; ... shows as "...", which is what CPython's alias repr does even though
     ; repr(Ellipsis) is "Ellipsis"
-    extern ellipsis_singleton
     lea rax, [rel ellipsis_singleton]
     cmp rdi, rax
     jne .geo_not_ellipsis
@@ -1543,7 +1540,6 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     mov [rbp - GAS_ARGS], rax
 
     mov rdi, [rax + PyTupleObject.ob_size]
-    extern list_new
     call list_new
     test rax, rax
     jz .gas_fail
@@ -1590,7 +1586,6 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
 .gas_keep:
     mov rdi, [rbp - GAS_NEW]
     mov rsi, rbx
-    extern list_append
     call list_append                    ; err: internal list cannot fail
     jmp .gas_next
 
@@ -2145,7 +2140,6 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     jz .do_splice
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx + rcx*8 - 8]
-    extern ellipsis_singleton
     lea r8, [rel ellipsis_singleton]
     cmp rdx, r8
     je .drop_sub_keep
@@ -2688,7 +2682,6 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     ; A list argument inside GenericAlias (e.g. Callable[[int, str], float])
     ; formats each element via ga_emit_name so types print as `int`, not `<class 'int'>`.
     mov rax, [r12 + PyObject.ob_type]
-    extern list_type
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .gen_list
@@ -2712,7 +2705,6 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rdi
     sub rsp, 8
     CSTRING rdi, "__module__"
-    extern str_from_cstr
     call str_from_cstr
     add rsp, 8
     pop rdi
@@ -2721,7 +2713,6 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax                        ; save owned "__module__" key
     sub rsp, 8
     mov rsi, rax
-    extern dict_get_mro
     call dict_get_mro               ; err: checked via test rax, rax below
     mov rcx, rax
     add rsp, 8
@@ -3029,7 +3020,6 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     mov rdi, [rdi + PyGenericAliasObject.ga_origin]
     mov rsi, [rsi + PyGenericAliasObject.ga_origin]
     mov edx, PY_EQ
-    extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jl .grc_raised
@@ -3201,7 +3191,6 @@ DEF_FUNC generic_alias_dunder_reduce, GARED_FRAME
     extern builtins_dict_global
     mov rdi, [rel builtins_dict_global]
     mov rsi, rax
-    extern dict_get
     call dict_get                       ; err: checked via test rax, rax below
     mov rcx, rax
     add rsp, 8
@@ -3391,6 +3380,9 @@ generic_alias_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 ga_iter_name_str: db "generic_alias_iterator", 0
@@ -3429,3 +3421,6 @@ ga_iter_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

@@ -69,22 +69,14 @@ extern type_type
 
 ; PyKeyWrapperObject (40 bytes, GC-tracked)
 struc PyKeyWrapperObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .kw_cmp:        resq 1  ; +24  owned Value
     .kw_obj:        resq 1  ; +32  owned Value or 0
 endstruc
 
 ; PyPartialObject (56 bytes, GC-tracked basetype)
 struc PyPartialObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .p_func:        resq 1  ; +24  owned Value
     .p_args:        resq 1  ; +32  owned PyTupleObject*
     .p_kw:          resq 1  ; +40  owned PyDictObject*
@@ -624,7 +616,7 @@ END_FUNC partial_traverse
 
 ;; ============================================================================
 ;; partial_type_new(rdi = cls, rsi = args, rdx = nargs)
-;;   -> (PyPartialObject*, TAG_PTR) or (0, 0)
+;;   -> (PyPartialObject*, heap ptr) or (0, 0)
 ;; tp_new slot: partial(func, /, *args, **keywords)
 ;; ============================================================================
 PTN_CLS    equ 8
@@ -1997,7 +1989,8 @@ DEF_FUNC functools_module_create, FMC_FRAME
     ; cmp_to_key
     lea rdi, [rel ft_cmp_to_key_fn]
     lea rsi, [rel ft_n_cmp_to_key]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - FMC_VAL], rax
     lea rdi, [rel ft_n_cmp_to_key]
     call str_from_cstr_heap
@@ -2092,6 +2085,9 @@ keywrapper_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global partial_type
@@ -2126,6 +2122,9 @@ partial_type:
     dq PyPartialObject.p_dict           ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 ft_n_module:        db "_functools", 0

@@ -198,7 +198,6 @@ END_FUNC import_module_dict
 ;; ============================================================================
 extern dict_set
 extern obj_incref
-extern str_from_cstr_heap
 extern str_concat
 extern import_find_and_load
 
@@ -226,7 +225,6 @@ DEF_FUNC op_import_from, IF2_FRAME
     ; attribute protocol, as `obj.name` does; tp_getattr alone handed back
     ; the descriptor itself.  CPython's import_from is PyObject_GetAttr.
     mov rax, [rdi + PyObject.ob_type]
-    extern module_type
     lea rcx, [rel module_type]
     cmp rax, rcx
     je .if_plain_module
@@ -566,7 +564,6 @@ DEF_FUNC_LOCAL ife_initializing, IFI_FRAME
     mov [rbp - IFI_KEY], rax
     mov rdi, [rbp - IFI_SPEC]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8

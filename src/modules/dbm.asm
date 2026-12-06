@@ -17,7 +17,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 %include "posixpath.inc"
 
@@ -41,9 +41,8 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_install
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
@@ -85,11 +84,7 @@ DBM_INT_MAX equ 0x7FFFFFFF
 
 ; PyDbmObject layout (48 bytes, non-GC)
 struc PyDbmObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .di_flags:      resq 1  ; +24  O_* flags passed to dbm_open
     .di_size:       resq 1  ; +32  cached entry count, -1 = unknown
     .di_dbm:        resq 1  ; +40  DBM* handle, 0 = closed
@@ -1698,6 +1693,9 @@ dbm_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 db_empty_cstr:        db 0

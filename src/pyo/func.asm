@@ -228,7 +228,6 @@ DEF_FUNC func_call
 
 .general_binder:
     ; Get builtins from global (avoids r12 caller-frame assumption)
-    extern builtins_dict_global
     mov rdx, [rel builtins_dict_global]
 
     ; Create new frame: frame_new(code, globals, builtins, locals=NULL)
@@ -876,7 +875,6 @@ END_FUNC func_dealloc
 ;; ============================================================================
 section .bss
 ;; Where the __code__ mismatch message is composed.
-sc_msgbuf: resb 256
 section .text
 
 ;; ============================================================================
@@ -1039,7 +1037,6 @@ DEF_FUNC func_setattr, SC_FRAME
     V_TEST_PTR r13, rax
     ja .sdict_bad_type
     mov rax, [r13 + PyObject.ob_type]
-    extern dict_type
     lea rcx, [rel dict_type]
     cmp rax, rcx
     je .sdict_ok
@@ -1272,7 +1269,6 @@ DEF_FUNC func_setattr, SC_FRAME
     ; stores None the way CPython's does rather than restoring the default.
     test r13, r13
     jnz .smod_have
-    extern none_singleton
     lea r13, [rel none_singleton]
 .smod_have:
     INCREF_V r13, rax
@@ -1506,7 +1502,6 @@ END_FUNC func_free_count
 ;; Get an attribute from a function. Checks func_dict for arbitrary attrs.
 ;; rdi = function, rsi = name
 ;; ============================================================================
-extern ap_strcmp
 extern str_type
 extern str_from_cstr_heap
 DEF_FUNC func_getattr
@@ -1902,7 +1897,6 @@ DEF_FUNC func_getattr
     pop rax
     jmp .rb_ret
 .rb_default:
-    extern builtins_dict_global
     mov rax, [rel builtins_dict_global]
     test rax, rax
     jz .not_found
@@ -2142,7 +2136,6 @@ DEF_FUNC set_too_many_positional, RTMP_FRAME
     mov byte [rdi], 0          ; null terminate
 
     ; Raise TypeError with buffer
-    extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - RTMP_BUF]
     call set_exception
@@ -2266,13 +2259,16 @@ func_type:
     dq 0                    ; tp_base
     dq 0                    ; tp_dict
     dq 0                    ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC  ; tp_flags
     dq 0                    ; tp_bases
     dq func_traverse                        ; tp_traverse
     dq func_clear                        ; tp_clear
     dq 0       ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq func_tp_descr_get        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ;; ============================================================================
 ;; (was src/pyo/cell.asm)
@@ -2280,12 +2276,21 @@ func_type:
 
 section .text
 
-extern gc_alloc
-extern gc_track
-extern gc_dealloc
-extern obj_incref
-extern str_from_cstr
-extern type_type
+
+;; ============================================================================
+;; func_tp_descr_get(rdi = func, rsi = obj_or_0, rdx = owner) -> rax Value
+;; ============================================================================
+global func_tp_descr_get
+DEF_FUNC_BARE func_tp_descr_get
+    test rsi, rsi
+    jz .ftdg_self
+    extern method_new
+    jmp method_new
+.ftdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC func_tp_descr_get
 
 ;; ============================================================================
 ;; cell_new(rdi = contents Value) -> PyCellObject*
@@ -2634,7 +2639,6 @@ DEF_FUNC cell_setattr, CSA_FRAME
 .csa_other:
     mov rdi, [rbp - CSA_CELL]
     mov rsi, [rbp - CSA_NAME]
-    extern set_no_attribute_store
     call set_no_attribute_store
     mov rax, -1
     leave
@@ -2775,13 +2779,16 @@ cell_type:
     dq 0                      ; tp_base
     dq 0                      ; tp_dict
     dq 0                      ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC  ; tp_flags
     dq 0                      ; tp_bases
     dq cell_traverse                        ; tp_traverse
     dq cell_clear                        ; tp_clear
     dq 0       ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 

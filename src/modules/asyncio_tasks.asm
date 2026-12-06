@@ -44,7 +44,7 @@ DEF_FUNC async_tasks_init
     mov rdx, rax
     lea rdi, [rel async_eager_tasks_name]
     call async_publish_registry
-    MODULE_ADD_FUNC async_current_task, async_current_task_name
+    MODULE_ADD_FUNC_KW async_current_task, async_current_task_name
     MODULE_ADD_FUNC async_enter_task, async_enter_task_name
     MODULE_ADD_FUNC async_leave_task, async_leave_task_name
     MODULE_ADD_FUNC async_swap_task, async_swap_task_name

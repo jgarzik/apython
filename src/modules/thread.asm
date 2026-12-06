@@ -31,7 +31,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -68,9 +68,8 @@ extern _exit
 extern tstate_install
 extern tstate_link
 extern tstate_unlink
-extern gil_take
-extern gil_drop
-extern gil_threaded
+extern rt_attach
+extern rt_detach
 extern rt_fork_gen
 extern rt_fork_reinit_lock
 extern rt_enable_threading
@@ -102,7 +101,7 @@ extern sem_post
 extern sem_getvalue
 extern clock_gettime
 extern confstr
-extern gil_interval_ns
+extern rt_switch_interval_ns
 extern __errno_location
 
 SYS_gettid              equ 186
@@ -126,11 +125,7 @@ endstruc
 ; Acquire+owner store and owner clear+release execute atomically in native
 ; code so no Python signal handler can run between them or inside __enter__.
 struc PyOwnedLockObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
     .pad:           resd 1  ; +60
@@ -144,11 +139,7 @@ endstruc
 ; reinitializes after os.fork() so a thread parked at a safepoint inside a
 ; stand-in method never deadlocks a forked child.
 struc PyInternalLockObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
     .pad:           resd 1  ; +60
@@ -202,9 +193,6 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     extern rt_tid_alloc
     call rt_tid_alloc
     mov [gs:ThreadState.ts_tid], eax
-    mov ecx, eax
-    shl rcx, 40
-    mov [gs:ThreadState.ts_dict_ver], rcx
     mov dword [gs:ThreadState.ts_state], TS_STATE_DETACHED
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_register_thread
@@ -215,10 +203,11 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     syscall
     mov [gs:ThreadState.ts_native_id], rax
 
-    ; Link while DETACHED, then attach via gil_take (waits out any active STW
+    ; Link while DETACHED, then attach via rt_attach (waits out any active STW
     ; or parks permanently if shutdown already began).
-    call tstate_link
-    call gil_take
+    extern tstate_link_started
+    call tstate_link_started
+    call rt_attach
     lock inc qword [rel tc_running]
 
     mov rdi, [rbx + ThreadStart.bootstrap]
@@ -284,6 +273,14 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, r12
     call obj_decref
 .te_no_dict:
+    ; Flush deferred QSBR retirements and BRC queue BEFORE releasing join
+    ; sentinels so __del__ finalizers run with a live datastack and complete
+    ; before t.join() returns in the caller.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    extern brc_drain_thread
+    call brc_drain_thread
     ; Release all sentinel locks now that function/args/kwargs, frame, and
     ; thread-local state have all been released (CPython _PyThreadState_Clear).
     test r13, r13
@@ -361,19 +358,24 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, [gs:ThreadState.ts_self]
     xor esi, esi
     call sysprofile_install
+    call ic_qsbr_flush
     mov rdi, [gs:ThreadState.ts_self]
-    extern brc_drain_thread
     call brc_drain_thread
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_unregister_thread
     call brc_unregister_thread
     mov rdi, [gs:ThreadState.ts_self]
     call brc_drain_thread
+    extern sharded_rc_thread_exit
+    call sharded_rc_thread_exit
     extern alloc_thread_flush
     call alloc_thread_flush
     mov r12, [gs:ThreadState.ts_self]
     ; tstate_unlink atomically detaches (notifying STW if waiting) and unlinks.
     call tstate_unlink
+    mov edi, [r12 + ThreadState.ts_tid]
+    extern rt_tid_free
+    call rt_tid_free
     lock dec qword [rel tc_running]
 
     ; Past this line the thread is detached/unlinked and touches no Python state.
@@ -392,6 +394,26 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_path_scratch
     call free
 .te_no_path_scratch:
+    mov rdi, [r12 + ThreadState.ts_err_dyn]
+    test rdi, rdi
+    jz .te_no_err_dyn
+    call free
+.te_no_err_dyn:
+    mov rdi, [r12 + ThreadState.ts_qsbr_buf]
+    test rdi, rdi
+    jz .te_no_qsbr
+    call free
+.te_no_qsbr:
+    mov rdi, [r12 + ThreadState.ts_marshal]
+    test rdi, rdi
+    jz .te_no_marshal
+    call free
+.te_no_marshal:
+    mov rdi, [r12 + ThreadState.ts_eventloop]
+    test rdi, rdi
+    jz .te_no_eventloop
+    call free
+.te_no_eventloop:
     mov rdi, r12
     extern faulthandler_free_altstack
     call faulthandler_free_altstack
@@ -456,8 +478,10 @@ DEF_FUNC tc_start, TS_FRAME
     xor eax, eax
     rep stosq
 
-    ; Enable free-threaded synchronization BEFORE spawning the first worker.
-    call rt_enable_threading
+    ; Enable free-threaded synchronization BEFORE spawning the worker,
+    ; serialized against unlatching via rt_thread_starting.
+    extern rt_begin_thread_start
+    call rt_begin_thread_start
 
     lea rdi, [rbp - TS_ATTR]
     call pthread_attr_init
@@ -493,7 +517,7 @@ DEF_FUNC tc_start, TS_FRAME
     call pthread_attr_destroy
 
     cmp dword [rbp - TS_RC], 0
-    jne .ts_failed
+    jne .ts_create_failed
 
     mov rdi, [rbp - TS_TID]
     call val_from_i64
@@ -502,6 +526,9 @@ DEF_FUNC tc_start, TS_FRAME
     leave
     ret
 
+.ts_create_failed:
+    extern rt_cancel_thread_start
+    call rt_cancel_thread_start
 .ts_failed:
     ; Nothing started: give back what the thread would have released.
     mov rdi, [rbx + ThreadStart.tstate]
@@ -531,6 +558,7 @@ END_FUNC tc_start
 ;; ============================================================================
 global thread_running_reset
 DEF_FUNC_BARE thread_running_reset
+    HG_DISABLE_CHECKING_SYM tc_running, 8
     mov qword [rel tc_running], 0
     ret
 END_FUNC thread_running_reset
@@ -906,7 +934,7 @@ END_FUNC thread_info_version
 ;; _threadcore.get_interval() -> the GIL switch interval, in nanoseconds
 ;; ============================================================================
 DEF_FUNC tc_get_interval
-    mov rdi, [rel gil_interval_ns]
+    mov rdi, [rel rt_switch_interval_ns]
     call val_from_i64
     leave
     ret
@@ -925,7 +953,7 @@ DEF_FUNC tc_set_interval
     mov ecx, 1
     cmp rax, 1
     cmovl rax, rcx
-    mov [rel gil_interval_ns], rax
+    mov [rel rt_switch_interval_ns], rax
     RET_NONE
     leave
     ret
@@ -1040,7 +1068,16 @@ DEF_FUNC ol_enter, OLE_FRAME
     test eax, eax
     jz .ole_acquired
 
-    cmp [rbx + PyOwnedLockObject.owner], r12
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_lock
+    mov rax, [rbx + PyOwnedLockObject.owner]
+    push rax
+    sub rsp, 8
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
+    add rsp, 8
+    pop rax
+    cmp rax, r12
     je .ole_reentrant
 
     cmp qword [rel interp_finalizing], 0
@@ -1073,7 +1110,11 @@ DEF_FUNC ol_enter, OLE_FRAME
     ret
 
 .ole_acquired:
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_lock
     mov [rbx + PyOwnedLockObject.owner], r12
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
     RET_NONE
     pop r12
     pop rbx
@@ -1458,6 +1499,9 @@ owned_lock_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 internal_lock_type:
@@ -1491,6 +1535,9 @@ internal_lock_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 tc_name:              db "_threadcore", 0

@@ -178,16 +178,16 @@ TOKEN_SHIFT equ 5
 ;;
 ;; CPython says "expected an indented block after 'if' statement on line 3",
 ;; and the statement is the one thing par_suite cannot see: it is called from
-;; fourteen places and takes only a Comp*.  Two ThreadState fields
-;; (ts_psu_what, ts_psu_line) carry it, which is safe because par_suite reads
-;; them before descending into a nested suite.  Defined here because both
-;; parse_stmt.asm and parse_try.asm use them.
+;; fourteen places and takes only a Comp*.  Two Comp fields (psu_what,
+;; psu_line) carry it, which is safe because par_suite reads them before
+;; descending into a nested suite.  Defined here because parse_stmt.asm,
+;; parse_try.asm, and parse_decl.asm use them (with rbx = Comp*).
 ;; ============================================================================
 %macro SUITE_FOR 2              ; %1 = the text, %2 = a source of the line
     CSTRING rax, %1
-    mov [gs:ThreadState.ts_psu_what], rax
+    mov [rbx + Comp.psu_what], rax
     mov eax, %2
-    mov [gs:ThreadState.ts_psu_line], rax
+    mov [rbx + Comp.psu_line], eax
 %endmacro
 
 ;; SUITE_FOR_HERE text -- the same, for a clause that is its own statement.
@@ -198,9 +198,9 @@ TOKEN_SHIFT equ 5
     mov rdi, rbx
     call par_peek
     mov eax, [rax + Token.lineno]
-    mov [gs:ThreadState.ts_psu_line], rax
+    mov [rbx + Comp.psu_line], eax
     CSTRING rax, %1
-    mov [gs:ThreadState.ts_psu_what], rax
+    mov [rbx + Comp.psu_what], rax
 %endmacro
 
 ;; ===========================================================================
@@ -690,6 +690,9 @@ struc Comp
     .feature_ver: resd 1            ; Python 3.x minor version (default 12)
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
+    .psu_what:  resq 1              ; SUITE_FOR expected-after text
+    .psu_line:  resd 1              ; SUITE_FOR header line number
+    .psu_pad:   resd 1
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

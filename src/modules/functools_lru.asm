@@ -5,7 +5,7 @@
 ;   - `_lru_cache_wrapper(user_function, maxsize, typed, cache_info_type)`
 ;   - Three modes: uncached (maxsize == 0), unbounded (maxsize is None), and
 ;     bounded doubly-linked LRU ring (maxsize > 0).
-;   - Descriptor protocol (`__get__` + TYPE_FLAG_DESCRIPTOR) so `@lru_cache`
+;   - Descriptor protocol (tp_descr_get / __get__) so `@lru_cache`
 ;     binds methods cleanly, plus instance `__dict__` (`tp_dictoffset`) for
 ;     `functools.update_wrapper`.
 ;   - Methods: `cache_info`, `cache_clear`, `__reduce__`, `__copy__`,
@@ -59,11 +59,7 @@ extern type_type
 
 ; PyLruElemObject (56 bytes, non-GC; owned by cache dict)
 struc PyLruElemObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .le_prev:       resq 1  ; +24  borrowed ring link
     .le_next:       resq 1  ; +32  borrowed ring link
     .le_key:        resq 1  ; +40  owned Value
@@ -75,11 +71,7 @@ endstruc
 ; as PyLruElemObject.le_prev (+24) and .le_next (+32), so `self` itself acts
 ; as the circular ring sentinel without pointer adjustment!
 struc PyLruCacheObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .lc_root_prev:  resq 1  ; +24  MRU end (or self when empty)
     .lc_root_next:  resq 1  ; +32  LRU/oldest end (or self when empty)
     .lc_func:       resq 1  ; +40  owned Value
@@ -822,7 +814,7 @@ END_FUNC lru_cache_call
 
 ;; ============================================================================
 ;; lru_cache_type_new(rdi = cls, rsi = args, rdx = nargs)
-;;   -> (PyLruCacheObject*, TAG_PTR) or (0, 0)
+;;   -> (PyLruCacheObject*, heap ptr) or (0, 0)
 ;; tp_new slot: _lru_cache_wrapper(user_function, maxsize, typed, cache_info_type)
 ;; ============================================================================
 LCN_CLS    equ 8
@@ -1130,6 +1122,19 @@ DEF_FUNC_LOCAL lru_m_get
 END_FUNC lru_m_get
 
 ;; ============================================================================
+;; lru_tp_descr_get(rdi = lru, rsi = obj_or_0, rdx = owner) -> rax Value
+;; ============================================================================
+DEF_FUNC_BARE lru_tp_descr_get
+    test rsi, rsi
+    jz .ltdg_self
+    jmp method_new
+.ltdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC lru_tp_descr_get
+
+;; ============================================================================
 ;; lru_m_copy(rdi = args, rsi = nargs) -> self
 ;; __copy__(self) / __deepcopy__(self, memo)
 ;; ============================================================================
@@ -1279,6 +1284,9 @@ lru_elem_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global lru_cache_type
@@ -1306,13 +1314,16 @@ lru_cache_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in lru_init_type)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_DESCRIPTOR ; tp_flags
+    dq TYPE_FLAG_HAVE_GC                ; tp_flags
     dq 0                                ; tp_bases
     dq lru_cache_traverse               ; tp_traverse
     dq lru_cache_clear_slot             ; tp_clear
     dq PyLruCacheObject.lc_dict         ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq lru_tp_descr_get         ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 lru_elem_tp_name:   db "functools._lru_list_elem", 0

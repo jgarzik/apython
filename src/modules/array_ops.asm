@@ -1915,7 +1915,7 @@ END_FUNC array_float_arg
 
 ;; ============================================================================
 ;; array_richcompare_direct(rdi = left, rsi = right, edx = op)
-;;   -> (rax = bool_true/bool_false, edx = TAG_PTR), or (0, 0) on NotImpl/err
+;;   -> rax = bool_true/bool_false, or (0, 0) on NotImpl/err
 ;;
 ;; Element-wise comparison without list_richcompare's identity shortcut, so
 ;; array('f', [nan]) != array('f', [nan]) is True and ==, <, <=, >, >= are

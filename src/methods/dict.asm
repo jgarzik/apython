@@ -537,7 +537,6 @@ DEF_FUNC dict_method_update, DU_FRAME
 
 .du_mutated:
     extern exc_RuntimeError_type
-    extern set_exception
     SET_EXC exc_RuntimeError_type, "dict mutated during update"
     ; fall through: the exception is pending, which is what .du_propagate is for
 
@@ -710,7 +709,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     mov rsi, r14
     CSTRING rdx, " to a sequence"
     CSTRING rdi, "cannot convert dictionary update sequence element #"
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .du_propagate
 
@@ -837,10 +835,7 @@ DEF_FUNC dict_clone_tables, 8           ; + 5 pushes = 48, 16-aligned
     mov [rbx + PyDictObject.ob_size], rax
     mov eax, [r12 + PyDictObject.dk_kind]
     mov [rbx + PyDictObject.dk_kind], eax
-    mov rax, [gs:ThreadState.ts_dict_ver]
-    inc rax
-    mov [gs:ThreadState.ts_dict_ver], rax
-    mov [rbx + PyDictObject.dk_version], rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
 
 .dct_done:
     xor eax, eax
@@ -910,7 +905,6 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov [rbp - DFK_CLS], rax
 
     ; Default value = None
-    extern none_singleton
     lea rax, [rel none_singleton]
     mov [rbp - DFK_VAL], rax
 
@@ -986,7 +980,6 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    extern obj_call_n
     call obj_call_n
     ERR_NULL .dfk_ctor_failed
     mov qword [rbp - DFK_EXACT], 0
@@ -1138,15 +1131,14 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     mov r14d, DICT_ENTRY_SIZE
     jmp .dfkt_src_ready
 .dfkt_src_set:
-    mov r12, [rbx + PyDictObject.capacity]
-    mov r13, [rbx + PyDictObject.entries]
-    mov r14d, 16                   ; SET_ENTRY_SIZE
+    mov r12, [rbx + PySetObject.capacity]
+    mov r13, [rbx + PySetObject.entries]
+    mov r14d, SET_ENTRY_SIZE
 .dfkt_src_ready:
     test r12, r12
     jz .dfkt_unlock_empty
     mov rdi, r12
     shl rdi, 4
-    extern ap_malloc
     call ap_malloc
     mov [rbp - DFKT_BUF], rax
     mov r9, rax                    ; write cursor
@@ -1179,7 +1171,6 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     mov rbx, [rbp - DFKT_DICT]
     mov rdi, rbx
     mov rsi, rcx
-    extern dict_reserve
     call dict_reserve
 
     ; Insert each unique (hash, key) directly into the fresh dict
@@ -1318,10 +1309,7 @@ DEF_FUNC dict_method_popitem
     mov qword [r10 + rcx*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
-    mov rax, [gs:ThreadState.ts_dict_ver]
-    inc rax
-    mov [gs:ThreadState.ts_dict_ver], rax
-    mov [rbx + PyDictObject.dk_version], rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpopitem_no_quiesce

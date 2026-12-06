@@ -3,24 +3,25 @@
 %ifndef OBJECT_INC
 %define OBJECT_INC
 
-; PyObject base structure
-struc PyObject
+; Common 24-byte object header embedded at offset 0 of every PyObject subclass.
+%macro OB_HEAD 0
     .ob_ref_local:  resd 1
     .ob_ref_shared: resd 1
     .ob_tid:        resd 1
     .ob_mutex:      resd 1
     .ob_type:       resq 1
+%endmacro
+
+; PyObject base structure
+struc PyObject
+    OB_HEAD
 endstruc
 
 OBJ_HEADER_SIZE equ PyObject_size  ; 24
 
 ; PyVarObject (variable-size objects)
 struc PyVarObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: number of items
 endstruc
 
@@ -48,11 +49,7 @@ PYHASH_MODULUS equ 0x1FFFFFFFFFFFFFFF
 ; exactly as any other integer does, and int_dealloc hands the buffer back
 ; with __gmpz_clear.
 struc PyIntObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mpz:       resb 16   ; +24: a read-only mpz_t view (alloc:4, size:4, *d:8)
     .limbs:     resq 3    ; +40: the limbs, as many as the value needs
 endstruc
@@ -99,31 +96,23 @@ INT_MUL_GMP_MIN    equ 3                     ; smaller factor: mpn_mul / mpn_sqr
 %%done:
 %endmacro
 
-; Float object
+; Float object (heap instances of float subclasses; exact float is an immediate)
 struc PyFloatObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .value:     resq 1    ; +24: double value
 endstruc
 
 ; Complex object.
 ;
-; Unlike float -- which is a NaN-boxed immediate, leaving PyFloatObject above
-; all but vestigial -- a complex is a real heap object.  A pointer is its own
+; Unlike exact float (a NaN-boxed immediate; PyFloatObject serves float
+; subclasses), a complex is always a heap object.  A pointer is its own
 ; Value, so the box is untouched and --selftest-value has nothing to say about
 ; it.  It holds two raw doubles and no references, so it is invisible to the
 ; collector: no tp_traverse, no tp_clear, no TYPE_FLAG_HAVE_GC, and ap_malloc
 ; rather than gc_alloc (gc_alloc hands back raw + GC_HEAD_SIZE, which
 ; obj_dealloc's plain-free path would hand to ap_free unshifted).
 struc PyComplexObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .cval_real: resq 1    ; +24: double
     .cval_imag: resq 1    ; +32: double
 endstruc
@@ -135,24 +124,21 @@ endstruc
 ; the two are equal, which is the fast path every code-point-aware operation
 ; checks first.
 struc PyStrObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: length in bytes
     .ob_hash:   resq 1    ; +32: cached hash (-1 = not computed)
     .ob_length: resq 1    ; +40: length in code points
-    .data:                 ; +48: null-terminated UTF-8 bytes (variable)
+    .ob_cp_index: resq 1  ; +48: lazy uint64_t[] byte offsets every 64 code points (or 0)
+    .data:                 ; +56: null-terminated UTF-8 bytes (variable)
 endstruc
+
+STR_CP_IDX_SHIFT   equ 6
+STR_CP_IDX_STRIDE  equ 64
+STR_CP_IDX_MIN_LEN equ 128
 
 ; Bytes object
 struc PyBytesObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: length in bytes
     .data:                 ; +32: raw bytes (variable)
 endstruc
@@ -171,11 +157,7 @@ endstruc
 ; tp_clear: there is nothing in there for the collector to follow, and giving
 ; it one would have it read integers as pointers.
 struc PyArrayObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:    resq 1   ; +24: item COUNT, not bytes
     .ob_cap:     resq 1   ; +32: items that fit in ob_data
     .ob_data:    resq 1   ; +40: the buffer, or 0 when empty
@@ -186,11 +168,7 @@ struc PyArrayObject
 endstruc
 
 struc PyByteArrayObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: length in bytes
     .ob_cap:    resq 1    ; +32: usable bytes at ob_bytes, excluding the NUL
     .ob_bytes:  resq 1    ; +40: the buffer
@@ -248,11 +226,7 @@ PyBUF_MAX_NDIM       equ 64
 ; Managed buffer object (CPython _PyManagedBufferObject): owns one master
 ; Py_buffer shared across a memoryview and its slices/casts/toreadonly views.
 struc PyManagedBufferObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mb_exports:    resq 1      ; +24: count of live memoryviews sharing this mbuf
     .mb_flags:      resq 1      ; +32: MB_RELEASED
     .mb_master:     resb Py_buffer_size ; +40..+135: master Py_buffer
@@ -264,42 +238,20 @@ MB_RELEASED equ 0x0001
 ; __buffer__ and the exporter object so PyBuffer_Release invokes
 ; __release_buffer__ with the exact inner view.
 struc PyBufferWrapperObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .bw_mv:         resq 1      ; +24: owned memoryview returned by __buffer__
     .bw_obj:        resq 1      ; +32: owned exporter object
 endstruc
 
-; BytesIO.getbuffer() exporter proxy (_io._BytesIOBuffer)
-struc PyBytesIOBufObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .biob_bio:      resq 1      ; +24: owned PyBytesIOObject*
-endstruc
-
 ; Native pickle.PickleBuffer (PEP 574 out-of-band buffer wrapper)
 struc PyPickleBufferObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .pb_view:       resb Py_buffer_size ; +24..+119: exported Py_buffer
 endstruc
 
 ; MemoryView object — reference to a slice/cast of a buffer-protocol exporter
 struc PyMemoryViewObject
-    .ob_ref_local:    resd 1
-    .ob_ref_shared:   resd 1
-    .ob_tid:          resd 1
-    .ob_mutex:        resd 1
-    .ob_type:         resq 1
+    OB_HEAD
     .mv_mbuf:         resq 1    ; +24: owned PyManagedBufferObject*, or 0 once released
     .mv_buf:          resq 1    ; +32: data start pointer (0 once released)
     .mv_len:          resq 1    ; +40: view length in BYTES
@@ -327,11 +279,7 @@ MV_FLAG_OWNS_ARRAYS equ 0x0020
 
 ; List object
 struc PyListObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: item count
     .allocated: resq 1    ; +32: capacity
     .ob_item:   resq 1    ; +40: ptr to payload (u64[]) array
@@ -340,23 +288,19 @@ endstruc
 ; Weak reference (src/pyo/weakrefmod.asm).  The referent is borrowed and is
 ; zeroed when it dies; the side table in that file owns the reference objects.
 struc PyWeakRefObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .wr_object:   resq 1  ; +24: the referent, 0 once it is gone
     .wr_callback: resq 1  ; +32: owned callable, or 0
     .wr_hash:     resq 1  ; +40: cached hash, -1 until computed
 endstruc
 
-; Tuple object
+; Tuple object.
+; For an exact tuple, .ob_item points at the inline payload immediately after
+; this header; for structseq and tuple subclasses, .ob_item points at an
+; out-of-line array so hidden structseq fields or __dict__/__slots__ can sit
+; at PyTupleObject_size.
 struc PyTupleObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: item count
     .ob_hash:   resq 1    ; +32: cached hash (-1 = not computed)
     .ob_item:   resq 1     ; +40: ptr to payload (u64[]) array
@@ -364,18 +308,15 @@ endstruc
 
 ; Dict object
 struc PyDictObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_size:   resq 1    ; +24: item count
     .capacity:  resq 1    ; +32: hash table capacity
-    .entries:   resq 1    ; +40: ptr to entry array
-    .dk_version: resq 1   ; +48: version counter (bumped on mutation)
+    .dk_version: resq 1   ; +40: version counter (same cache line as ob_mutex)
+    ; Cache line 1 (with 16-byte GC header, +48..+111 starts at 64-byte boundary
+    ; in the 128-byte slab): read-mostly fields isolated from ob_mutex/dk_version.
+    .entries:   resq 1    ; +48: ptr to entry array
     .dk_tombstones: resq 1 ; +56: count of deleted (holed) entries
-    ; Compact layout, appended so `set` -- which shares this header but has
-    ; its own entry code -- is unaffected by their presence.
+    ; Compact dict layout fields (+64..+111).
     .dk_indices: resq 1   ; +64: ptr to int64[capacity], -1 empty, -2 dummy,
                           ;      else an index into .entries
     .dk_nentries: resq 1  ; +72: high-water mark of .entries in use
@@ -386,6 +327,8 @@ struc PyDictObject
     ; hash-matching probe.  CPython's dk_kind, one bit of it.
     .dk_kind:  resd 1     ; +80: 1 while all keys are exact str
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
+    .dk_keys_version: resq 1 ; +88: structural key version (insert/delete/clear only)
+    .dk_pad:   resq 2     ; +96..+111: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
 endstruc
 
 DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
@@ -415,6 +358,35 @@ endstruc
 DICT_ENTRY_SIZE equ DictEntry_size  ; 24
 DICT_INIT_CAP   equ 8               ; initial hash-table slots for dict and set
 
+; DICT_STAMP_VERSION dict, scratch -- give a dict a globally unique 64-bit
+; dk_version drawn from 4096-version thread-local blocks reserved from
+; dict_version_clock.  Scratch must be rax (dict_ver_refill returns in rax
+; and preserves all other GPRs).
+%macro DICT_STAMP_VERSION 2
+    mov %2, [gs:ThreadState.ts_dict_ver]
+    test %2, 0xFFF
+    jnz %%fast
+    extern dict_ver_refill
+    call dict_ver_refill
+%ifnidni %2, rax
+    mov %2, rax
+%endif
+    jmp %%store
+%%fast:
+    inc %2
+    mov [gs:ThreadState.ts_dict_ver], %2
+%%store:
+    mov [%1 + PyDictObject.dk_version], %2
+%endmacro
+
+; Same as DICT_STAMP_VERSION, also updating dk_keys_version (structural change:
+; creation, key insert, key delete, clear, popitem, clone).  Value-only updates
+; call DICT_STAMP_VERSION so LOAD_GLOBAL_BUILTIN caches stay valid.
+%macro DICT_STAMP_KEYS_VERSION 2
+    DICT_STAMP_VERSION %1, %2
+    mov [%1 + PyDictObject.dk_keys_version], %2
+%endmacro
+
 ; How far the hash is shifted down for each step of the probe recurrence,
 ; i = (i*5 + perturb + 1) & mask.  CPython's PERTURB_SHIFT, and Tim Peters'
 ; note that 4 and 6 were not significantly worse.
@@ -436,26 +408,28 @@ PERTURB_SHIFT   equ 5
 
 ENTRY_TOMBSTONE_HASH equ -1
 
+; Set / frozenset object (80 bytes; +16B GC header = 96B slab).
+; The first seven fields (+0..+56) match PyDictObject so shared table-iteration
+; helpers (tableiter_reduce_core, set_iter_next) address ob_size/capacity/entries
+; uniformly.
+; .set_finger is the pop() scan cursor hint (masked before use).
+; .set_hash is a frozenset's cached hash (-1 until computed; mutable sets keep
+; it at -1 so set_richcompare's O(1) inequality shortcut needs no type test).
+struc PySetObject
+    OB_HEAD
+    .ob_size:       resq 1  ; +24: live element count
+    .capacity:      resq 1  ; +32: hash table capacity (power of 2)
+    .dk_version:    resq 1  ; +40: mutation version counter (for iter/reentrancy)
+    .entries:       resq 1  ; +48: ptr to SetEntry[capacity] array
+    .dk_tombstones: resq 1  ; +56: count of deleted (holed) entries
+    .set_finger:    resq 1  ; +64: pop() scan cursor hint
+    .set_hash:      resq 1  ; +72: frozenset cached hash (-1 = uncomputed)
+endstruc
+
 ; A set entry mirrors DictEntry minus the value: hash at +0, key Value at +8.
 SET_ENTRY_HASH equ 0
 SET_ENTRY_KEY  equ 8
 SET_ENTRY_SIZE equ 16           ; the two fields above, and nothing else
-
-; A set reuses the dict header but not its compact-layout words: dk_indices,
-; dk_nentries and dk_kind mean nothing to a set.  The first of them is set's
-; pop() cursor -- CPython calls it `finger` -- so draining a set does not
-; rescan from slot zero on every call.  It is only ever a hint: it is masked
-; before use, so a stale one costs a wrong starting slot and nothing more.
-SET_FINGER equ PyDictObject.dk_indices ; the word PyDictObject calls dk_indices
-
-; The second is a frozenset's cached hash, -1 until something asks for it.
-; CPython's PySetObject has the same field and the same sentinel, and a
-; MUTABLE set simply leaves it at -1 forever -- which is what makes the
-; O(1) inequality shortcut in set_richcompare need no type test: two sets
-; whose cached hashes are both set and differ cannot be equal, and a set
-; that never cached one never takes the shortcut.  frozenset_hash maps a
-; computed -1 onto another constant so the sentinel stays unambiguous.
-SET_HASH equ PyDictObject.dk_nentries  ; the word PyDictObject calls dk_nentries
 
 ; Set-entry counterpart of ENTRY_CLASSIFY.
 %macro SET_ENTRY_CLASSIFY 3     ; %1 = entry ptr, %2 = empty label, %3 = tombstone label
@@ -481,11 +455,7 @@ SET_HASH equ PyDictObject.dk_nentries  ; the word PyDictObject calls dk_nentries
 
 ; Function object
 struc PyFuncObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .func_code:     resq 1  ; +24: ptr to code object
     .func_globals:  resq 1  ; +32: ptr to globals dict
     .func_name:     resq 1  ; +40: ptr to str object
@@ -515,11 +485,7 @@ endstruc
 
 ; Code object
 struc PyCodeObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .co_argcount:       resd 1  ; +24
     .co_kwonlyargcount: resd 1  ; +28
     .co_nlocals:        resd 1  ; +32
@@ -614,11 +580,7 @@ endstruc
 
 ; Module object
 struc PyModuleObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mod_name:    resq 1  ; +24: ptr to str
     .mod_dict:    resq 1  ; +32: ptr to module dict
 endstruc
@@ -627,11 +589,7 @@ endstruc
 ; PEP 585 generic alias: list[int].  _collections_abc takes GenericAlias from
 ; `type(list[int])`, and every annotation-bearing stdlib module needs it.
 struc PyGenericAliasObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ga_origin: resq 1  ; +24: the type being subscripted (owned)
     .ga_args:   resq 1  ; +32: the argument, a tuple if it was one (owned)
     ; PEP 646's `*tuple[int, str]`: iterating a GenericAlias yields one item,
@@ -644,11 +602,7 @@ endstruc
 ; CPython exposes func.__code__, code.co_name and friends this way, and
 ; types.py takes GetSetDescriptorType from one of them.
 struc PyGetSetDescrObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .gs_get:    resq 1  ; +24: C getter(self) -> Value, or 0
     .gs_set:    resq 1  ; +32: C setter(self, value) -> int, or 0
     .gs_name:   resq 1  ; +40: ptr to the name (PyStrObject*, owned)
@@ -684,31 +638,19 @@ GS_LAYOUT   equ 2
 
 ; types.SimpleNamespace: attributes are the entries of a dict.
 struc PySimpleNamespaceObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ns_dict:   resq 1  ; +24: the attribute dict (owned)
 endstruc
 
 ; Read-only view of a mapping.  type.__dict__ is one of these in CPython,
 ; and types.py takes MappingProxyType from it.
 struc PyMappingProxyObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mp_mapping: resq 1 ; +24: the wrapped dict (owned)
 endstruc
 
 struc PyMemberDescrObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     ; The byte offset of the slot within an instance.  NEGATIVE for a slot at
     ; the instance's TAIL, which is where a str subclass's go; SLOT_ADDR is
     ; the one place that knows.
@@ -723,62 +665,38 @@ endstruc
 
 ; Class instance object
 struc PyInstanceObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .inst_dict:   resq 1  ; +24: ptr to instance __dict__
 endstruc
 
 ; Int subclass instance (class MyInt(int): ...)
 struc PyIntSubclassObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .inst_dict:   resq 1  ; +24: ptr to instance __dict__
     .int_value:   resq 1  ; +32: the wrapped integer, as a Value
 endstruc
 
 ; Iterator objects
 struc PyListIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_seq:    resq 1    ; +24: ptr to list
     .it_index:  resq 1    ; +32: current index
 endstruc
 
 struc PyTupleIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_seq:    resq 1
     .it_index:  resq 1
 endstruc
 
 struc PyStrIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_seq:    resq 1    ; +24: ptr to str
     .it_index:  resq 1    ; +32: current byte index
 endstruc
 
 struc PyDictIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_dict:    resq 1    ; +24: ptr to dict
     .it_index:   resq 1    ; +32: current entry index
     .it_kind:    resq 1    ; +40: 0=keys, 1=values, 2=items
@@ -788,11 +706,7 @@ struc PyDictIterObject
 endstruc
 
 struc PyDictViewObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .dv_dict:   resq 1    ; +24: ptr to dict (INCREF'd)
     .dv_kind:   resq 1    ; +32: 0=keys, 1=values, 2=items
 endstruc
@@ -804,11 +718,7 @@ endstruc
 ; checks .wide and takes a slower path built on the Values when it is set.
 ; The three Values are OWNED references -- a wide bound is a heap int.
 struc PyRangeObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .start:     resq 1    ; +24: start value (raw i64), exact unless .wide
     .stop:      resq 1    ; +32: stop value (raw i64), exact unless .wide
     .step:      resq 1    ; +40: step value (raw i64), exact unless .wide
@@ -819,11 +729,7 @@ struc PyRangeObject
 endstruc
 
 struc PyRangeIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_current: resq 1   ; +24: current value
     .it_stop:    resq 1   ; +32: stop value
     .it_step:    resq 1   ; +40: step value
@@ -835,33 +741,21 @@ endstruc
 ; are owned Values, and .it_len counts DOWN, as CPython's does: a wide range
 ; has no int64 length to compare against.
 struc PyLongRangeIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_current: resq 1   ; +24: the next value to yield
     .it_step:    resq 1   ; +32
     .it_len:     resq 1   ; +40: how many are left
 endstruc
 
 struc PyBytesIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .it_seq:    resq 1    ; +24: ptr to bytes obj
     .it_index:  resq 1    ; +32: current index
 endstruc
 
 ; Slice object
 struc PySliceObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .start:       resq 1    ; +24: Value
     .stop:        resq 1    ; +32: Value
     .step:        resq 1    ; +40: Value
@@ -869,11 +763,7 @@ endstruc
 
 ; Cell object (for closures)
 struc PyCellObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ob_ref:    resq 1    ; +24: contained Value (0 if empty)
 endstruc
 
@@ -884,11 +774,7 @@ endstruc
 ; diamond, where the class after B in type(self).__mro__ is a sibling of B and
 ; not one of its bases at all.
 struc PySuperObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .su_type:     resq 1  ; +24: __thisclass__, owned
     .su_obj:      resq 1  ; +32: __self__, owned, or 0 for super(B)
     .su_obj_type: resq 1  ; +40: __self_class__, owned, or 0
@@ -896,44 +782,28 @@ endstruc
 
 ; Bound method
 struc PyMethodObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .im_func:   resq 1    ; +24: function
     .im_self:   resq 1    ; +32: instance
 endstruc
 
 ; StaticMethod wrapper (descriptor)
 struc PyStaticMethodObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .sm_callable: resq 1  ; +24: wrapped function
     .sm_dict:     resq 1  ; +32: optional instance __dict__ (lazy)
 endstruc
 
 ; ClassMethod wrapper (descriptor)
 struc PyClassMethodObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .cm_callable: resq 1  ; +24: wrapped function
     .cm_dict:     resq 1  ; +32: optional instance __dict__ (lazy)
 endstruc
 
 ; Property descriptor
 struc PyPropertyObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .prop_get:    resq 1  ; +24: fget function or NULL
     .prop_set:    resq 1  ; +32: fset function or NULL
     .prop_del:    resq 1  ; +40: fdel function or NULL
@@ -945,11 +815,7 @@ endstruc
 
 ; Generator object
 struc PyGenObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .gi_frame:  resq 1    ; +24: suspended frame
     .gi_running: resq 1   ; +32: 1 if currently executing
     .gi_code:   resq 1    ; +40: code object
@@ -967,6 +833,8 @@ struc PyGenObject
     ; never run, and instr_ptr cannot tell them apart: it is non-zero for
     ; both and zero only once the generator is finished.
     .gi_started: resq 1      ; +80
+    .gi_qualname: resq 1     ; +88: writable __qualname__ override (owned str or 0)
+    .ag_running_async: resq 1 ; +96: 1 while an async gen awaitable is active
 endstruc
 
 ; File object (for sys.stdout, sys.stderr, sys.stdin)
@@ -977,11 +845,7 @@ endstruc
 FILE_BUFSZ equ 8192
 
 struc PyFileObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .file_fd:     resq 1  ; +24: OS file descriptor
     .file_name:   resq 1  ; +32: name string ('<stdout>' etc)
     .file_mode:   resq 1  ; +40: mode string ('w', 'r')
@@ -1000,296 +864,20 @@ struc PyFileObject
     .file_closed: resq 1
 endstruc
 
-; _io.FileIO.  Begins with PyInstanceObject's layout (PyObject + inst_dict), because FileIO
-; is a heaptype built with type_from_parts over _RawIOBase: instance_new
-; allocates tp_basicsize and zero-fills, so the fields below start where the
-; base's layout ends and cost nothing but a patched tp_basicsize.
-struc PyFileIOObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .inst_dict:   resq 1  ; +24: the tp_dictoffset _RawIOBase hands down
-    .fio_fd:      resq 1  ; +32: the descriptor, meaningless unless FIO_OPEN
-    .fio_flags:   resq 1  ; +40
-    .fio_name:    resq 1  ; +48: the name as given, a Value -- an adopted
-                          ;      descriptor makes it an int, not a str
-    .fio_blksize: resq 1  ; +56: st_blksize, what readall() grows by
-    .fio_mode:    resq 1  ; +64: the mode string, strong
-endstruc
-
-FIO_OPEN      equ 0x01
-FIO_READABLE  equ 0x02
-FIO_WRITABLE  equ 0x04
-FIO_APPENDING equ 0x08
-FIO_CREATED   equ 0x10
-FIO_CLOSEFD   equ 0x20
-; Whether seekability has been asked yet, and the answer.  One lseek settles
-; it, and a pipe must answer False rather than raising every time.
-FIO_SEEK_KNOWN equ 0x40
-FIO_SEEKABLE   equ 0x80
-
-; _io.BytesIO.  Laid out like PyFileIOObject and for the same reason: a
-; heaptype over _BufferedIOBase whose tp_basicsize is patched, so the fields
-; below sit past the instance header the base hands down.
-struc PyBytesIOObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .inst_dict:   resq 1  ; +24
-    .bio_buf:     resq 1  ; +32: the storage, or 0 once closed
-    .bio_size:    resq 1  ; +40: bytes written, which is what getvalue returns
-    .bio_cap:     resq 1  ; +48: bytes allocated
-    .bio_pos:     resq 1  ; +56: the read/write cursor
-    .bio_exports: resq 1  ; +64: live getbuffer() views, which block a resize
-endstruc
-
-; Async task object (for event loop)
-struc AsyncTask
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .coro:         resq 1  ; +24: PyGenObject* (coroutine)
-    .result:       resq 1  ; +32: result Value
-    .pad_result:   resq 1  ; +40: alignment / reserved
-    .exception:    resq 1  ; +48: exception or NULL
-    ; +56 must line up with PyGenObject.gi_return_value: op_send reads that
-    ; offset on whatever object a coroutine yielded, a task included.
-    .send_value:   resq 1  ; +56: Value to send on next resume
-    .pad_send:     resq 1  ; +64: alignment / reserved
-    .done:         resd 1  ; +72: 0=pending, 1=done
-    .cancelling:   resd 1  ; +76: 1=cancel requested
-    .n_waiters:    resd 1  ; +80: number of waiters
-    ; Non-zero while this task is in the ready queue.  Prevents duplicate
-    ; enqueueing, which would overwrite .next and truncate the queue.
-    .queued:       resd 1  ; +84
-    .waiters:      resq 1  ; +88: ptr to AsyncTask*[] array
-    .waiters_cap:  resd 1  ; +96: waiters array capacity
-    .pad2:         resd 1  ; +100
-    .next:         resq 1  ; +104: ready queue linkage
-    .ts_sec:       resq 1  ; +112: timespec seconds (for uring timeout SQE)
-    .ts_nsec:      resq 1  ; +120: timespec nanoseconds
-endstruc
-
-; Sleep awaitable object (for asyncio.sleep)
-; The awaitable _asynciocore.wait_fd() hands back: it yields the IO_WAIT
-; sentinel once, which suspends the running task on the descriptor, and is
-; exhausted after that.  The Python stream layer is built on it.
-struc IOWaitAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .fd_events:  resq 1  ; +24: fd | (poll mask << 32), the sentinel payload
-    .yielded:    resd 1  ; +32: 0 = not yet, 1 = done
-    .pad:        resd 1  ; +36
-endstruc
-
-struc SleepAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .delay_ns:  resq 1  ; +24
-    .yielded:   resd 1  ; +32: 0=not yet, 1=done
-    .pad:       resd 1  ; +36
-endstruc
-
-; asyncio.gather()'s awaitable.
-;
-; Waits on each already-enqueued task in turn while all tasks run concurrently
-; on the event loop; the order only determines which result is collected first.
-;
-; +56 must line up with PyGenObject.gi_return_value: op_send reads that offset
-; on the exhaustion path, the same reason WaitForAwaitable does.
-struc GatherAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    ; A plain ap_malloc'd AsyncTask*[], each entry owned, NOT a list: this
-    ; object is not GC-visible, and a collection that ran while only this
-    ; field referenced a list freed it under us.  Tasks are not collectable,
-    ; so raw pointers to them are safe -- the same reason WaitForAwaitable
-    ; keeps its inner_task raw.
-    .ga_tasks:        resq 1  ; +24
-    .ga_count:        resq 1  ; +32: how many
-    .ga_index:        resq 1  ; +40: the task being waited on
-    .ga_flags:        resq 1  ; +48: 1 = return_exceptions
-    .gi_return_value: resq 1  ; +56: the results list, as a Value
-    .ga_state:        resq 1  ; +64: 0 running, 1 finished
-endstruc
-
-; WaitFor awaitable object (for asyncio.wait_for)
-struc WaitForAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .inner_task:      resq 1  ; +24: AsyncTask* being waited on
-    .timeout_ns:      resq 1  ; +32: timeout in nanoseconds
-    .state:           resd 1  ; +40: 0=init, 1=yielded, 2=done
-    .pad:             resd 1  ; +44
-    ; +48 is reserved padding so gi_return_value below aligns at +56 with
-    ; PyGenObject.gi_return_value, which op_send reads generically on exhaustion.
-    .unused:          resq 1  ; +48
-    .gi_return_value: resq 1  ; +56: result Value (matches PyGenObject offset)
-endstruc
-
-; ReadAwaitable — awaitable for stream.read(n)
-struc ReadAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .fd:        resd 1  ; +24: socket fd
-    .nbytes:    resd 1  ; +28: bytes to read
-    .yielded:   resd 1  ; +32: 0=not yet, 1=done
-    .pad:       resd 1  ; +36
-endstruc
-
-; WriteAwaitable — awaitable for stream.write(data)
-struc WriteAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .fd:        resd 1  ; +24: socket fd
-    .pad1:      resd 1  ; +28
-    .data:      resq 1  ; +32: string Value (INCREF'd)
-    .yielded:   resd 1  ; +40: 0=not yet, 1=done
-    .pad2:      resd 1  ; +44
-endstruc
-
-; DrainAwaitable — awaitable for stream.drain()
-struc DrainAwaitable
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .fd:        resd 1  ; +24: socket fd
-    .yielded:   resd 1  ; +28: 0=not yet, 1=done
-endstruc
-
-; AsyncGenASend — wrapper returned by async_gen.__anext__()
-; SEND/tp_iternext on this object resumes the async gen.
-; Layout must keep gi_return_value at +56 because op_send reads that offset
-; from the receiver on exhaustion.
-;; The box CALL_INTRINSIC_1 INTRINSIC_ASYNC_GEN_WRAP puts around a value an
-;; async generator yields.  An async generator's frame yields for two different
-;; reasons -- an item for its consumer, and an `await` passing through to the
-;; event loop -- and this box is the only thing that tells them apart.
+; The box CALL_INTRINSIC_1 INTRINSIC_ASYNC_GEN_WRAP puts around a value an
+; async generator yields.  An async generator's frame yields for two different
+; reasons -- an item for its consumer, and an `await` passing through to the
+; event loop -- and this box is the only thing that tells them apart.
 struc AsyncGenWrapped
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .agw_value:     resq 1  ; +24: the wrapped Value, owned
 endstruc
-
-; _asyncio.Future — native asyncio Future object (heaptype over object).
-; Begins with PyInstanceObject's header (PyObject BRC header + inst_dict)
-; so type_from_parts's tp_dictoffset=24 and subclass __slots__/__dict__ work
-; identically to _io.FileIO and _io.BytesIO.
-FUT_STATE_PENDING   equ 0
-FUT_STATE_CANCELLED equ 1
-FUT_STATE_FINISHED  equ 2
-
-struc PyFutureObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .inst_dict:          resq 1  ; +24: instance __dict__ (tp_dictoffset = 24)
-    .fut_loop:           resq 1  ; +32: event loop (owned Value, 0 = uninitialized)
-    .fut_callback0:      resq 1  ; +40: first done callback (owned Value, or 0)
-    .fut_context0:       resq 1  ; +48: first callback context (owned Value, or 0)
-    .fut_callbacks:      resq 1  ; +56: list of (cb, ctx) tuples for 2nd+ (owned, or 0)
-    .fut_exception:      resq 1  ; +64: exception (owned Value, or 0)
-    .fut_exception_tb:   resq 1  ; +72: saved traceback (owned Value, or 0)
-    .fut_result:         resq 1  ; +80: result (owned Value, or 0)
-    .fut_source_tb:      resq 1  ; +88: source traceback list (owned Value, or 0)
-    .fut_cancel_msg:     resq 1  ; +96: cancel message (owned Value, or 0)
-    .fut_cancelled_exc:  resq 1  ; +104: saved CancelledError (owned Value, or 0)
-    .fut_state:          resd 1  ; +112: FUT_STATE_*
-    .fut_log_tb:         resd 1  ; +116: 1 if unretrieved exception should be logged
-    .fut_blocking:       resd 1  ; +120: 1 if _asyncio_future_blocking is True
-    .fut_pad:            resd 1  ; +124: alignment pad (total 128)
-endstruc
-
-; _asyncio.Task — native asyncio Task, subclassing _asyncio.Future.
-; Prefix matches PyFutureObject byte-for-byte so every Future method works
-; directly on Task instances and Task subclasses.
-struc PyTaskObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .inst_dict:          resq 1  ; +24
-    .fut_loop:           resq 1  ; +32
-    .fut_callback0:      resq 1  ; +40
-    .fut_context0:       resq 1  ; +48
-    .fut_callbacks:      resq 1  ; +56
-    .fut_exception:      resq 1  ; +64
-    .fut_exception_tb:   resq 1  ; +72
-    .fut_result:         resq 1  ; +80
-    .fut_source_tb:      resq 1  ; +88
-    .fut_cancel_msg:     resq 1  ; +96
-    .fut_cancelled_exc:  resq 1  ; +104
-    .fut_state:          resd 1  ; +112
-    .fut_log_tb:         resd 1  ; +116
-    .fut_blocking:       resd 1  ; +120
-    .fut_pad:            resd 1  ; +124
-    .task_fut_waiter:    resq 1  ; +128: awaited Future (owned Value, or 0)
-    .task_coro:          resq 1  ; +136: wrapped coroutine (owned Value, or 0)
-    .task_name:          resq 1  ; +144: name str or int counter (owned Value, or 0)
-    .task_context:       resq 1  ; +152: contextvars.Context (owned Value, or 0)
-    .task_must_cancel:   resd 1  ; +160: 1 if next step must throw CancelledError
-    .task_log_destroy:   resd 1  ; +164: 1 if pending task logs on __del__
-    .task_num_cancels:   resd 1  ; +168: cancellation request count
-    .task_pad:           resd 1  ; +172: alignment pad (total 176)
-endstruc
-
-; _asyncio.FutureIter — iterator returned by Future.__await__ / Future.__iter__.
-; gi_return_value sits at +56 (matching PyGenObject.gi_return_value) so op_send
-; and builtin_next_fn read the Future's result directly when tp_iternext exhausts.
-struc PyFutureIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .fi_future:          resq 1  ; +24: PyFutureObject* (owned, 0 once exhausted/closed)
-    .fi_pad1:            resq 1  ; +32
-    .fi_pad2:            resq 1  ; +40
-    .fi_pad3:            resq 1  ; +48
-    .gi_return_value:    resq 1  ; +56: result Value for op_send exhaustion (owned, or 0)
-endstruc                         ; 64 bytes
 
 ; coroutine_wrapper — iterator returned by coroutine.__await__().
 ; gi_return_value sits at +56 so op_send and builtin_next_fn read the wrapped
 ; coroutine's return value directly when tp_iternext exhausts.
 struc PyCoroWrapperObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .cw_coro:            resq 1  ; +24: PyGenObject* (owned)
     .cw_pad1:            resq 1  ; +32
     .cw_pad2:            resq 1  ; +40
@@ -1297,34 +885,12 @@ struc PyCoroWrapperObject
     .gi_return_value:    resq 1  ; +56: return Value (owned, or 0)
 endstruc                         ; 64 bytes
 
-; _asyncio.TaskStepMethWrapper — callable scheduled via loop.call_soon for Task._step
-struc PyTaskStepWrapperObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .sw_task:            resq 1  ; +24: PyTaskObject* (owned)
-    .sw_arg:             resq 1  ; +32: exception Value or 0 (owned)
-    .sw_eager:           resq 1  ; +40: 1 when invoked from eager_start (skips enter/leave)
-endstruc                         ; 48 bytes
-
-; Callable bound wrapper for Task._wakeup (used in add_done_callback)
-struc PyTaskWakeupObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .tw_task:            resq 1  ; +24: PyTaskObject* (owned)
-endstruc                         ; 32 bytes
-
+; AsyncGenASend — wrapper returned by async_gen.__anext__()
+; SEND/tp_iternext on this object resumes the async gen.
+; Layout must keep gi_return_value at +56 because op_send reads that offset
+; from the receiver on exhaustion.
 struc AsyncGenASend
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .ags_gen:       resq 1  ; +24: pointer to async generator (INCREF'd)
     .ags_state:     resd 1  ; +32: 0=initial, 1=yielded, 2=closed
     .ags_aclose:    resd 1  ; +36: 1 when this athrow came from aclose() rather
@@ -1348,11 +914,7 @@ endstruc
 
 ; Type object layout
 struc PyTypeObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .tp_name:        resq 1  ; +24  ptr to C string
     .tp_basicsize:   resq 1  ; +32
     .tp_dealloc:     resq 1  ; +40  function ptr
@@ -1390,20 +952,29 @@ struc PyTypeObject
     ; Pointer to PyBufferProcs (bf_getbuffer, bf_releasebuffer), or 0 when the
     ; type does not support the buffer protocol.
     .tp_as_buffer:   resq 1  ; +232
+    ; Monotonic 32-bit type attribute version (0 = unversioned).  Separate from
+    ; tp_flags so version bumps and flag updates never contend or race.
+    .tp_version:     resd 1  ; +240
+    .tp_ver_pad:     resd 1  ; +244
+    ; Descriptor protocol slots:
+    ;   tp_descr_get(rdi=descr, rsi=obj_or_0, rdx=owner_type) -> rax=owned Value or 0
+    ;   tp_descr_set(rdi=descr, rsi=obj, rdx=value_or_0_del)  -> rax=0 ok, -1 err
+    .tp_descr_get:   resq 1  ; +248
+    .tp_descr_set:   resq 1  ; +256
 endstruc
 
 TYPE_OBJECT_SIZE equ PyTypeObject_size
 
-; Two words past PyTypeObject, for a HEAPTYPE only -- a static type's table
-; ends at PyTypeObject_size and nothing reads past it.
-;
-; The first is where a struct sequence keeps its descriptor (STRUCTSEQ_DESC,
-; below), so a class that derives from one finds it where it looks; the second
-; is CPython's ht_qualname.  __qualname__ lives here (exposed via a getset on
-; `type`) rather than in tp_dict so `'__qualname__' in C.__dict__` is False and
-; instances of C do not inherit it via instance lookup.
-HT_QUALNAME        equ PyTypeObject_size + 8
-HEAPTYPE_ALLOC_SIZE equ PyTypeObject_size + 16
+; Heap-type extension layout: PyTypeObject followed by two heap-only qwords
+; (structseq descriptor at +PyTypeObject_size and __qualname__ at +8).
+struc PyHeapType
+    .ht_type:      resb PyTypeObject_size
+    .ht_structseq: resq 1
+    .ht_qualname:  resq 1
+endstruc
+
+HT_QUALNAME         equ PyHeapType.ht_qualname
+HEAPTYPE_ALLOC_SIZE equ PyHeapType_size
 
 ; Number methods structure
 struc PyNumberMethods
@@ -1465,31 +1036,6 @@ struc PyMappingMethods
     .mp_ass_subscript: resq 1  ; +16
 endstruc
 
-; Linux x86-64 `struct stat`, as filled by stat/lstat/fstat syscalls.
-;
-; st_mode, st_uid, and st_gid are 32-bit -- always read them with 32-bit loads
-; so the neighbouring field is not ORed in.
-struc StatBuf
-    .st_dev:        resq 1  ; +0
-    .st_ino:        resq 1  ; +8
-    .st_nlink:      resq 1  ; +16
-    .st_mode:       resd 1  ; +24  (32-bit)
-    .st_uid:        resd 1  ; +28  (32-bit)
-    .st_gid:        resd 1  ; +32  (32-bit)
-    .st_pad0:       resd 1  ; +36
-    .st_rdev:       resq 1  ; +40
-    .st_size:       resq 1  ; +48
-    .st_blksize:    resq 1  ; +56
-    .st_blocks:     resq 1  ; +64
-    .st_atime:      resq 1  ; +72
-    .st_atime_ns:   resq 1  ; +80
-    .st_mtime:      resq 1  ; +88
-    .st_mtime_ns:   resq 1  ; +96
-    .st_ctime:      resq 1  ; +104
-    .st_ctime_ns:   resq 1  ; +112
-    .st_unused:     resq 3  ; +120
-endstruc                    ; 144 bytes
-
 ; open() flags from Linux <fcntl.h>.
 O_RDONLY    equ 0o0
 O_WRONLY    equ 0o1
@@ -1531,56 +1077,6 @@ S_IFDIR  equ 0o040000
 S_IFCHR  equ 0o020000
 S_IFIFO  equ 0o010000
 
-; linux_dirent64, the record getdents64 writes.  d_reclen is the stride to the
-; next record and is TWO bytes: a 64-bit read of it ORs in d_type and five
-; bytes of the name, which is exactly the multi-gigabyte-memcpy bug CLAUDE.md
-; records.  lint.py derives widths from `resd` and so does not catch a `resw`.
-; posix.DirEntry -- one directory entry, as scandir() hands it back.  It keeps
-; what getdents64 already told us (the name and d_type) so the ordinary
-; is_dir()/is_file() questions cost no syscall at all, which is the whole point
-; of scandir over listdir + stat.
-struc PyDirEntryObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .de_name:   resq 1      ; +24: PyStrObject*, owned
-    .de_path:   resq 1      ; +32: PyStrObject*, owned -- the scandir argument
-                            ;      joined to the name, which is what .path is
-    .de_type:   resq 1      ; +40: d_type from the dirent, DT_UNKNOWN if the
-                            ;      filesystem did not say
-    .de_ino:    resq 1      ; +48: d_ino, what .inode() answers
-    .de_dirfd:  resq 1      ; +56: dir_fd from scandir(fd), or -100 (AT_FDCWD)
-endstruc
-
-; The iterator scandir() returns.  It holds the entries it has already built --
-; the directory is read in one pass, where CPython reads it lazily -- and a
-; context manager's close() drops them.
-struc PyScandirIterObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .sd_list:   resq 1      ; +24: PyListObject* of DirEntry, owned; 0 = closed
-    .sd_index:  resq 1      ; +32
-endstruc
-
-struc LinuxDirent64
-    .d_ino:    resq 1   ; +0
-    .d_off:    resq 1   ; +8
-    .d_reclen: resw 1   ; +16  (16-bit -- the stride)
-    .d_type:   resb 1   ; +18
-    .d_name:            ; +19, NUL-terminated
-endstruc
-
-; Linux's `struct utsname`: six fixed 65-byte NUL-terminated fields.  os.uname()
-; exposes the first five; the sixth, domainname, is a GNU extension CPython
-; does not report.
-UTSNAME_FIELD equ 65
-UTSNAME_SIZE  equ 65 * 6
-
 ; ioctl request numbers
 TCGETS equ 0x5401
 
@@ -1588,16 +1084,6 @@ TCGETS equ 0x5401
 F_GETFD    equ 1
 F_SETFD    equ 2
 FD_CLOEXEC equ 1
-
-; d_type values
-DT_UNKNOWN equ 0
-DT_FIFO    equ 1
-DT_CHR     equ 2
-DT_DIR     equ 4
-DT_BLK     equ 6
-DT_REG     equ 8
-DT_LNK     equ 10
-DT_SOCK    equ 12
 
 ; waitpid() options, and the encoding of the status word it fills in.
 WNOHANG   equ 1
@@ -1620,7 +1106,7 @@ struc StructSeqDesc
 endstruc
 
 ; The descriptor's offset within a struct-sequence type object.
-STRUCTSEQ_DESC equ PyTypeObject_size
+STRUCTSEQ_DESC equ PyHeapType.ht_structseq
 
 ; One row of builtin_module_table (src/modtable.asm): a module compiled into
 ; the interpreter.  Both sys.modules and sys.builtin_module_names are built
@@ -1732,17 +1218,6 @@ TYPE_FLAG_AWAITABLE      equ 0x400000
 ; listed.
 TYPE_FLAG_DECLARED_SLOTS equ 0x800000
 
-; A STATIC type whose tp_dict defines __get__, so an instance of it found in a
-; class dict is a descriptor and has to be bound on the way out.
-;
-; The attribute paths ask "is this a descriptor?" by looking __get__ up on the
-; attribute's own type, gated on TYPE_FLAG_HEAPTYPE (builtin descriptors like
-; property, getset, classmethod, staticmethod, function are special-cased by
-; identity above it).  `super` (and any other static type defining __get__ in
-; tp_dict) sets this flag so attribute lookup binds it without widening the
-; gate to every static type.
-TYPE_FLAG_DESCRIPTOR     equ 0x1000000
-
 ; TYPE_FLAG_MRO_HAS_DATA_DESCR narrowed to the HEAPTYPES of the MRO: some class
 ; written in Python, in this type's MRO, keeps something that may be a data
 ; descriptor in its dict.  The same over-approximation, from the same scan.
@@ -1769,22 +1244,12 @@ TYPE_FLAG_OSERROR_SUBCLASS equ 0x20000000
 ; array.array keeps its scalar buffer out of line, so subclass instances own
 ; ob_data that instance_dealloc must free and array ops must recognise.
 TYPE_FLAG_ARRAY_SUBCLASS   equ 0x40000000
+; Eligible for slotted sharded refcounting (REF_TID_SHARDED) when shared across
+; threads: functions, code objects, modules, classes, bound methods, descriptors.
+TYPE_FLAG_SHARDED_RC       equ 0x80000000
 
-; The type's VERSION lives in the high 32 bits of tp_flags, which the flags
-; above leave free. It is a stamp from one global
-; counter, so a version identifies a particular type in a particular state of
-; its dict, and comparing one is both "the same class" and "nothing has been
-; added to it or to anything in its MRO since".
-;
-; Stored in the upper 32 bits of tp_flags rather than a new PyTypeObject
-; field because STRUCTSEQ_DESC sits at PyTypeObject_size and static type
-; tables are fixed-width dq tables.
-;
-; ZERO MEANS NEVER CACHE.  A static type's hand-written table has zeroes there
-; and never gets a version, which is correct rather than merely safe: its
-; instances have no instance dict, so the caches that read this do not apply
-; to them.  type_bump_version skips zero on wraparound, as dk_version does.
-TYPE_VERSION_SHIFT equ 32
+; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
+; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.
 
 ; Comparison opcodes (used by tp_richcompare)
 PY_LT equ 0
@@ -1868,8 +1333,12 @@ struc PyFrame
                             ;      frame's first eval_frame entry stores it.
     .mon_last_line: resd 1  ; +128: PEP 669 last reported LINE (-1 = none/after RESUME)
     .mon_last_off:  resd 1  ; +132: PEP 669 last byte offset (-1 = none)
-    .localsplus:            ; +136: Value array (variable size)
+    .ns_flags:      resd 1  ; +136: FRAME_NS_* cached namespace exact-dict flags
+    .ns_pad:        resd 1  ; +140: alignment padding
+    .localsplus:            ; +144: Value array (variable size)
 endstruc
+
+FRAME_NS_EXACT_DICTS equ 1  ; globals and builtins are both exact PyDictObject
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`
 FRAME_ENTRY_INLINE equ 1    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
@@ -1897,11 +1366,7 @@ FRAME_HEADER_SIZE equ PyFrame.localsplus
 ; so an object holding one would be looking at a later call's frame; this
 ; copies what a caller can read and outlives the frames.
 struc PyFrameObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .f_back:      resq 1  ; +24: the next snapshot outward, owned, or 0
     .f_code:      resq 1  ; +32
     .f_globals:   resq 1  ; +40
@@ -1964,11 +1429,7 @@ EXC_TIMEOUT_ERROR          equ 28
 
 ; Exception object
 struc PyExceptionObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .exc_type:      resq 1  ; +24: ptr to exception type object
     .exc_value:     resq 1  ; +32: value, as a Value
     .exc_tb:        resq 1  ; +40: ptr to traceback or NULL
@@ -1991,11 +1452,7 @@ endstruc
 
 ; Exception group object (extends PyExceptionObject with eg_exceptions)
 struc PyExceptionGroupObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .exc_type:      resq 1  ; +24
     .exc_value:     resq 1  ; +32 (message, as a Value)
     .exc_tb:        resq 1  ; +40
@@ -2013,11 +1470,7 @@ TB_RECURSIVE_CUTOFF equ 3
 
 ; Traceback object
 struc PyTracebackObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .tb_next:   resq 1  ; +24: ptr to next traceback or NULL
     .tb_lineno: resq 1  ; +32: line number (i64), 0 when unknown
     .tb_code:   resq 1  ; +40: owned ref to the PyCodeObject, or NULL
@@ -2035,16 +1488,12 @@ endstruc
 
 ; Builtin C function object
 struc PyBuiltinObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
-    .func_id:     resq 1  ; +24: builtin function ID
+    OB_HEAD
+    .func_flags:  resq 1  ; +24: BF_* flags (BF_KWARGS = accepts keyword args)
     .func_name:   resq 1  ; +32: ptr to name string
     .func_ptr:    resq 1  ; +40: ptr to C implementation
     .min_args:    resq 1  ; +48: minimum nargs (including self), 0 = no check
-    .max_args:    resq 1  ; +56: >=0 max (no kwargs), -1 unlimited (kwargs ok), <=-2 max=(-v)-2 (kwargs ok)
+    .max_args:    resq 1  ; +56: >=0 max, -1 unlimited, <=-2 max=(-v)-2 (sets BF_KWARGS)
     ; The two below are what a repr needs and nothing else reads.  CPython
     ; has three distinct types here -- builtin_function_or_method,
     ; method_descriptor and wrapper_descriptor -- reprd three ways; this tree
@@ -2054,6 +1503,8 @@ struc PyBuiltinObject
     .func_module: resq 1  ; +80: module name str (owned) for non-builtins, or 0
     .func_self:   resq 1  ; +88: bound receiver Value (or wrapped PyFuncObject* for PYWRAP), or 0
 endstruc
+
+BF_KWARGS             equ 1
 
 BUILTIN_KIND_FUNCTION equ 0
 BUILTIN_KIND_METHOD   equ 1

@@ -1251,7 +1251,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
 
 .ttc_empty:
     xor edi, edi
-    extern tuple_new
     call tuple_new
     pop r14
     pop r13
@@ -1394,6 +1393,9 @@ tuple_type:
     dq 0        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 

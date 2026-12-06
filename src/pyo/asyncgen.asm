@@ -74,10 +74,11 @@ section .text
 ;;   2 (closed)   → raise StopAsyncIteration
 ;;
 ;; rdi = AsyncGenASend wrapper
-;; Returns: a Value in rax, or 0 for exhaustion.  tp_iternext's contract is one
-;; Value; every producer packs and every consumer unpacks exactly once.  0 with
-;; an exception pending is a failure -- the body raised, the generator is
-;; finished (StopAsyncIteration), or the awaitable was reused.
+;; Returns: owned (Value in rax, or 0 for exhaustion/error)
+;; tp_iternext's contract is one Value; every producer packs and every consumer
+;; unpacks exactly once.  0 with an exception pending is a failure -- the body
+;; raised, the generator is finished (StopAsyncIteration), or the awaitable was
+;; reused.
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC ags_iternext
@@ -86,16 +87,34 @@ DEF_FUNC ags_iternext
 
     mov rbx, rdi               ; rbx = wrapper
 
-    ; Check state
+    ; Check state: 0=INIT, 1=ITER (suspended on inner await), 2=CLOSED
     mov eax, [rbx + AsyncGenASend.ags_state]
-    cmp eax, 1
-    je .agsi_second_call
     cmp eax, 2
     jae .agsi_closed
 
-    ; State 0: initial — resume the async generator
     mov r12, [rbx + AsyncGenASend.ags_gen] ; r12 = async generator
 
+    ; State 0 (INIT): guard against concurrent awaitables and just-started non-None send
+    test eax, eax
+    jnz .agsi_active
+    cmp qword [r12 + PyGenObject.ag_running_async], 0
+    jne .agsi_already_running
+    cmp qword [r12 + PyGenObject.gi_started], 0
+    jne .agsi_claim_async
+    mov rax, [rbx + AsyncGenASend.ags_sendval]
+    test rax, rax
+    jz .agsi_claim_async
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .agsi_claim_async
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    FAIL exc_TypeError_type, "can't send non-None value to a just-started async generator", .agsi_error
+
+.agsi_claim_async:
+    mov qword [r12 + PyGenObject.ag_running_async], 1
+    mov dword [rbx + AsyncGenASend.ags_state], 1
+
+.agsi_active:
     ; Check if generator is exhausted
     mov rdi, [r12 + PyGenObject.gi_frame]
     test rdi, rdi
@@ -178,8 +197,13 @@ DEF_FUNC ags_iternext
     pop rax                    ; result Value
     mov [r12 + PyGenObject.gi_return_value], rax
 
-    ; Mark wrapper as closed
+    ; Mark wrapper as closed and release ag_running_async
+    mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
+
+    ; During aclose(), clean exit returns None rather than StopAsyncIteration.
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    jne .agsi_aclose_return_none
 
     ; Raise StopAsyncIteration
     lea rdi, [rel exc_StopAsyncIteration_type]
@@ -188,6 +212,15 @@ DEF_FUNC ags_iternext
     call exc_new
     mov rdi, rax
     call exc_install
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+.agsi_aclose_return_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    mov [rbx + AsyncGenASend.gi_return_value], rax
     RET_NULL
     pop r12
     pop rbx
@@ -219,7 +252,31 @@ DEF_FUNC ags_iternext
     mov qword [r12 + PyGenObject.gi_frame], 0
     call frame_free
 .agsi_body_raised_closed:
+    mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
+    ; During aclose(), swallow GeneratorExit / StopAsyncIteration and return None.
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    je .agsi_body_raised_ret
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .agsi_aclose_return_none
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_GeneratorExit_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .agsi_aclose_swallow
+    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call type_is_subtype
+    test eax, eax
+    jz .agsi_body_raised_ret
+.agsi_aclose_swallow:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .agsi_aclose_return_none
+.agsi_body_raised_ret:
     xor eax, eax
     pop r12
     pop rbx
@@ -246,17 +303,24 @@ DEF_FUNC ags_iternext
     ; The item: unwrap it, hand it to SEND through the exhaustion path, and
     ; drop the box.  gi_return_value owns its reference (ags_dealloc frees it),
     ; so the value is INCREF'd before the box that held it goes away.
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    jne .agsi_aclose_ignored_exit
     mov rcx, [rax + AsyncGenWrapped.agw_value]
     INCREF_V rcx, rdx
     mov [rbx + AsyncGenASend.gi_return_value], rcx
     mov rdi, rax
     DECREF_REG rdi
-    mov dword [rbx + AsyncGenASend.ags_state], 1
     RET_NULL
     pop r12
     pop rbx
     leave
     ret
+.agsi_aclose_ignored_exit:
+    mov rdi, rax
+    DECREF_REG rdi
+    FAIL exc_RuntimeError_type, "async generator ignored GeneratorExit", .agsi_error
 
 .agsi_passthrough:
     ; .agsi_yielded already packed this, and tp_iternext's contract is one
@@ -268,19 +332,12 @@ DEF_FUNC ags_iternext
     leave
     ret
 
-.agsi_second_call:
-    ; State 1: already yielded — return NULL to signal SEND exhaustion
-    ; SEND will read gi_return_value from the wrapper (at offset +48)
-    ; which holds the yielded value stored during state 0.
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-
 .agsi_gen_exhausted:
     ; Generator already exhausted
+    mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    jne .agsi_aclose_return_none
     lea rdi, [rel exc_StopAsyncIteration_type]
     xor esi, esi
     xor edx, edx
@@ -293,12 +350,21 @@ DEF_FUNC ags_iternext
     leave
     ret
 
+.agsi_already_running:
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    FAIL exc_RuntimeError_type, "anext(): asynchronous generator is already running", .agsi_error
+
 .agsi_closed:
     ; State 2: closed.  CPython refuses a REUSE rather than reporting
     ; exhaustion -- an asend is one step of one iteration, and driving the
     ; same one twice is a bug in the caller, not the end of the generator.
-    ; `async for` never reuses one: GET_ANEXT builds a fresh wrapper per turn.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel async_gen_athrow_type]
+    cmp rax, rcx
+    je .agsi_closed_athrow
     FAIL exc_RuntimeError_type, "cannot reuse already awaited __anext__()/asend()", .agsi_error
+.agsi_closed_athrow:
+    FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agsi_error
 
 .agsi_closed_unused:
     lea rdi, [rel exc_StopAsyncIteration_type]
@@ -393,6 +459,12 @@ DEF_FUNC ags_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     mov qword [rbx + AsyncGenASend.ags_sendval], 0
     DECREF_V rdi, rsi
 
+    ; Release ag_running_async if this awaitable is being dropped while active
+    cmp dword [rbx + AsyncGenASend.ags_state], 1
+    jne .agsd_not_active
+    mov rax, [rbx + AsyncGenASend.ags_gen]
+    mov qword [rax + PyGenObject.ag_running_async], 0
+.agsd_not_active:
     ; DECREF the async generator
     mov rdi, [rbx + AsyncGenASend.ags_gen]
     call obj_decref
@@ -431,19 +503,20 @@ DEF_FUNC agt_iternext, AGT_FRAME
     push r12
     mov rbx, rdi
 
-    ; An aclose or an athrow is ONE awaitable: it completes on the drive that
-    ; delivers its result, and driving it again is the caller's bug.  asend
-    ; parks at state 1 instead because SEND reads gi_return_value on the same
-    ; call and its own by-name path is what marks it used.
+    ; State 0=INIT, 1=ITER (suspended on inner await -> resume via ags_iternext),
+    ; 2=CLOSED (reuse error).
     mov eax, [rbx + AsyncGenASend.ags_state]
-    cmp eax, 1
+    cmp eax, 2
     jae .agt_reuse
+    cmp eax, 1
+    je .agt_resume
 
-    cmp dword [rbx + AsyncGenASend.ags_started], 0
-    jne .agt_resume
-
-    mov dword [rbx + AsyncGenASend.ags_started], 1
     mov r12, [rbx + AsyncGenASend.ags_gen]
+    cmp qword [r12 + PyGenObject.ag_running_async], 0
+    jne .agt_already_running
+    mov qword [r12 + PyGenObject.ag_running_async], 1
+    mov dword [rbx + AsyncGenASend.ags_state], 1
+    mov dword [rbx + AsyncGenASend.ags_started], 1
 
     ; The exception is consumed here: gen_throw takes its own reference, and
     ; leaving it in place would make .agt_resume push it as a SENT value.
@@ -451,6 +524,17 @@ DEF_FUNC agt_iternext, AGT_FRAME
     mov qword [rbx + AsyncGenASend.ags_sendval], 0
     test rsi, rsi
     jz .agt_close
+
+    ; Deferred validation for athrow(None)
+    lea rcx, [rel none_singleton]
+    cmp rsi, rcx
+    jne .agt_throw_valid
+    mov rdi, rsi
+    call obj_decref
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    FAIL exc_TypeError_type, "exceptions must be classes or instances deriving from BaseException, not NoneType", .agt_null
+.agt_throw_valid:
 
     mov [rbp - AGT_EXC], rsi    ; a frame slot, not a push: a lone push would
                                 ; leave gen_throw -- and every finally body it
@@ -469,7 +553,7 @@ DEF_FUNC agt_iternext, AGT_FRAME
 
     ; A value came out.  The generator's own yield is a wrapped box; anything
     ; else is an `await` inside the handler passing outward, and reaches the
-    ; loop unchanged with ags_state left at 0 so the next drive resumes.
+    ; loop unchanged with ags_state=1 and ag_running_async=1.
     V_TEST_PTR rax, rcx
     ja .agt_out
     test rax, rax
@@ -479,18 +563,20 @@ DEF_FUNC agt_iternext, AGT_FRAME
     cmp rcx, rdx
     jne .agt_out
 
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
     mov rcx, [rax + AsyncGenWrapped.agw_value]
     INCREF_V rcx, rdx
     mov [rbx + AsyncGenASend.gi_return_value], rcx
     mov rdi, rax
     DECREF_REG rdi
-    mov dword [rbx + AsyncGenASend.ags_state], 2
     jmp .agt_null
 
 .agt_throw_done:
     ; The generator finished.  If it did not handle the throw its exception
     ; is pending and belongs to the awaiting frame; if it swallowed it and
     ; returned, the athrow ends the way an exhausted iteration does.
+    mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
     cmp qword [gs:ThreadState.current_exception], 0
     jne .agt_null
@@ -503,14 +589,76 @@ DEF_FUNC agt_iternext, AGT_FRAME
     jmp .agt_null
 
 .agt_close:
-    ; aclose().  gen_close runs the finally blocks and answers None, or 0
-    ; with the exception pending if one of them raises -- which is stored as
-    ; no result at all, and .agt_null's 0 is then the failure.
+    ; aclose(): if already exhausted or never started, close frame and return None.
+    ; Otherwise throw GeneratorExit via gen_throw so `finally: await ...` can
+    ; suspend and resume cleanly across event loop turns.
+    mov rdi, [r12 + PyGenObject.gi_frame]
+    test rdi, rdi
+    jz .agt_close_none
+    cmp qword [r12 + PyGenObject.gi_started], 0
+    jne .agt_close_throw
+    mov qword [r12 + PyGenObject.gi_frame], 0
+    call frame_free
+    jmp .agt_close_none
+.agt_close_throw:
     mov rdi, r12
-    call gen_close              ; err: a 0 is this drive's own, through .agt_null
-    mov [rbx + AsyncGenASend.gi_return_value], rax
+    lea rsi, [rel exc_GeneratorExit_type]
+    call gen_throw
+    test rax, rax
+    jz .agt_close_done
+    ; Unwrapped value = inner `await` inside finally: keep ag_running_async=1, ags_state=1.
+    V_TEST_PTR rax, rcx
+    ja .agt_out
+    test rax, rax
+    jz .agt_out
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel async_gen_wrapped_type]
+    cmp rcx, rdx
+    jne .agt_out
+    ; Wrapped yield during aclose() -> async generator ignored GeneratorExit.
+    mov rdi, rax
+    DECREF_REG rdi
+    mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
+    FAIL exc_RuntimeError_type, "async generator ignored GeneratorExit", .agt_null
+.agt_close_done:
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .agt_close_ret_none
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_GeneratorExit_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .agt_close_swallow
+    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call type_is_subtype
+    test eax, eax
+    jz .agt_null
+.agt_close_swallow:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.agt_close_ret_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    mov [rbx + AsyncGenASend.gi_return_value], rax
     jmp .agt_null
+.agt_close_none:
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    jmp .agt_close_ret_none
+
+.agt_already_running:
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    jne .agt_ar_aclose
+    FAIL exc_RuntimeError_type, "athrow(): asynchronous generator is already running", .agt_null
+.agt_ar_aclose:
+    FAIL exc_RuntimeError_type, "aclose(): asynchronous generator is already running", .agt_null
 
 .agt_out:
     pop r12
@@ -627,6 +775,18 @@ DEF_FUNC_LOCAL _agen_athrow_impl, AAT_FRAME
     mov [rbp - AAT_RECV], rax
     add rdi, 8                          ; self is not one of them
     dec rsi
+    ; CPython defers validating athrow(None) until the awaitable is actually driven.
+    cmp rsi, 1
+    jne .aat_validate
+    mov rax, [rdi]
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .aat_validate
+    mov rdi, [rbp - AAT_RECV]
+    mov rsi, rax
+    call async_gen_athrow_new
+    jmp .out
+.aat_validate:
     lea rdx, [rel aat_name]
     lea rcx, [rel aat_deprecated]
     call throw_args_exc
@@ -844,7 +1004,6 @@ section .rodata
 aat_name: db "athrow", 0
 aat_deprecated: db "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.", 0
 section .bss
-aat_buf: resb 96
 section .text
 
 ;; ============================================================================
@@ -1118,11 +1277,20 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     cmp rcx, rdx
     jne .agtt_receiver
 .agtt_ok:
-    cmp dword [rax + AsyncGenASend.ags_state], 1
-    jae .agtt_reuse
     mov [rbp - AGTT_SELF], rax
     mov rcx, [rax + AsyncGenASend.ags_gen]
     mov [rbp - AGTT_GEN], rcx
+    mov edx, [rax + AsyncGenASend.ags_state]
+    cmp edx, 2
+    jae .agtt_reuse
+    test edx, edx
+    jnz .agtt_active
+    ; State 0 (INIT): check concurrent ag_running_async before claiming it.
+    cmp qword [rcx + PyGenObject.ag_running_async], 0
+    jne .agtt_already_running
+    mov qword [rcx + PyGenObject.ag_running_async], 1
+    mov dword [rax + AsyncGenASend.ags_state], 1
+.agtt_active:
     ; An athrow's own exception will never be delivered now; ags_dealloc still
     ; owns it, and the flag is what keeps a later drive from throwing it.
     mov dword [rax + AsyncGenASend.ags_started], 1
@@ -1137,7 +1305,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; the awaiting side that COMPLETES the await -- so it becomes
     ; StopIteration(value), which is what CPython's async_gen_unwrap_value does
     ; with one.  Anything else is an `await` inside the handler passing outward,
-    ; and reaches the caller unchanged.
+    ; and reaches the caller unchanged (keeping ag_running_async=1, ags_state=1).
     V_TEST_PTR rax, rcx
     ja .agtt_out
     test rax, rax
@@ -1154,6 +1322,8 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rdi, rax
     DECREF_REG rdi
     mov rsi, [rbp - AGTT_VAL]
+    mov rdx, [rbp - AGTT_GEN]
+    mov qword [rdx + PyGenObject.ag_running_async], 0
     mov rcx, [rbp - AGTT_SELF]
     mov dword [rcx + AsyncGenASend.ags_state], 2
     ; In ACLOSE mode a yield is not an answer: the generator was told to shut
@@ -1169,6 +1339,8 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     FAIL exc_RuntimeError_type, "async generator ignored GeneratorExit", .agtt_propagate
 
 .agtt_finished:
+    mov rdx, [rbp - AGTT_GEN]
+    mov qword [rdx + PyGenObject.ag_running_async], 0
     mov rcx, [rbp - AGTT_SELF]
     mov dword [rcx + AsyncGenASend.ags_state], 2
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1231,8 +1403,30 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     leave
     ret
 
+.agtt_already_running:
+    mov rcx, [rbp - AGTT_SELF]
+    mov dword [rcx + AsyncGenASend.ags_state], 2
+    mov rax, [rcx + PyObject.ob_type]
+    lea rdx, [rel async_gen_athrow_type]
+    cmp rax, rdx
+    jne .agtt_ar_asend
+    cmp dword [rcx + AsyncGenASend.ags_aclose], 0
+    jne .agtt_ar_aclose
+    FAIL exc_RuntimeError_type, "athrow(): asynchronous generator is already running", .agtt_propagate
+.agtt_ar_aclose:
+    FAIL exc_RuntimeError_type, "aclose(): asynchronous generator is already running", .agtt_propagate
+.agtt_ar_asend:
+    FAIL exc_RuntimeError_type, "anext(): asynchronous generator is already running", .agtt_propagate
+
 .agtt_reuse:
+    mov rcx, [rbp - AGTT_SELF]
+    mov rax, [rcx + PyObject.ob_type]
+    lea rdx, [rel async_gen_athrow_type]
+    cmp rax, rdx
+    jne .agtt_reuse_asend
     FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agtt_propagate
+.agtt_reuse_asend:
+    FAIL exc_RuntimeError_type, "cannot reuse already awaited __anext__()/asend()", .agtt_propagate
 .agtt_arity:
     FAIL exc_TypeError_type, "throw() takes exactly one argument", .agtt_propagate
 .agtt_receiver:
@@ -1264,6 +1458,11 @@ DEF_FUNC _ags_close_impl
     cmp rcx, rdx
     jne .agsc_receiver
 .agsc_ok:
+    cmp dword [rax + AsyncGenASend.ags_state], 1
+    jne .agsc_mark_closed
+    mov rcx, [rax + AsyncGenASend.ags_gen]
+    mov qword [rcx + PyGenObject.ag_running_async], 0
+.agsc_mark_closed:
     mov dword [rax + AsyncGenASend.ags_state], 2
     RET_NONE
     leave
@@ -1350,11 +1549,7 @@ END_FUNC _get_agen_asend_builtin
 ;; return value on exhaustion automatically.
 ;; ============================================================================
 struc AnextAwaitable
-    .ob_ref_local:   resd 1
-    .ob_ref_shared:  resd 1
-    .ob_tid:         resd 1
-    .ob_mutex:       resd 1
-    .ob_type:        resq 1
+    OB_HEAD
     .aa_awaitable:   resq 1     ; +24: inner awaitable Value (owned)
     .aa_iter:        resq 1     ; +32: resolved awaitable iterator (owned)
     .aa_default:     resq 1     ; +40: default Value (owned)
@@ -1453,11 +1648,21 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     mov qword [gs:ThreadState.current_exception], 0
 
     mov rax, [r12 + PyObject.ob_type]
+    extern coro_type
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .aai_step_coro
     mov rax, [rax + PyTypeObject.tp_iternext]
     test rax, rax
     jz .aai_restore_not_iter
     mov rdi, r12
     call rax
+    jmp .aai_step_done
+.aai_step_coro:
+    extern gen_iternext
+    mov rdi, r12
+    call gen_iternext
+.aai_step_done:
     test rax, rax
     jnz .aai_yielded
 
@@ -1545,7 +1750,6 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     je .aai_bad_noniter
     mov rsi, [rbx + AnextAwaitable.aa_awaitable]
     CSTRING rdi, `anext(): __anext__ returned non-awaitable of type '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .aai_done_empty
 .aai_bad_coro:
@@ -2064,4 +2268,147 @@ anext_awaitable_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 section .text
+
+;; ============================================================================
+;; Writable __name__ / __qualname__ setters and tp_setattr for generators,
+;; coroutines, and async generators.
+;; ============================================================================
+
+;; gen_set_name(rdi = PyGenObject*, rsi = new Value or 0) -> rax = 0 ok, -1 error
+;; Fails: -1
+extern str_type
+DEF_FUNC gen_set_name, 16
+    test rsi, rsi
+    jz .gsn_del
+    V_TEST_PTR rsi, rax
+    ja .gsn_not_str
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .gsn_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .gsn_not_str
+.gsn_ok:
+    INCREF rsi
+    mov rax, [rdi + PyGenObject.gi_name]
+    mov [rdi + PyGenObject.gi_name], rsi
+    test rax, rax
+    jz .gsn_done
+    mov rdi, rax
+    call obj_decref
+.gsn_done:
+    xor eax, eax
+    leave
+    ret
+.gsn_del:
+    SET_EXC exc_TypeError_type, "cannot delete attribute"
+    mov rax, -1
+    leave
+    ret
+.gsn_not_str:
+    SET_EXC exc_TypeError_type, "__name__ must be set to a string object"
+    mov rax, -1
+    leave
+    ret
+END_FUNC gen_set_name
+
+;; gen_set_qualname(rdi = PyGenObject*, rsi = new Value or 0) -> rax = 0 ok, -1 error
+;; Fails: -1
+DEF_FUNC gen_set_qualname, 16
+    test rsi, rsi
+    jz .gsq_del
+    V_TEST_PTR rsi, rax
+    ja .gsq_not_str
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .gsq_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .gsq_not_str
+.gsq_ok:
+    INCREF rsi
+    mov rax, [rdi + PyGenObject.gi_qualname]
+    mov [rdi + PyGenObject.gi_qualname], rsi
+    test rax, rax
+    jz .gsq_done
+    mov rdi, rax
+    call obj_decref
+.gsq_done:
+    xor eax, eax
+    leave
+    ret
+.gsq_del:
+    SET_EXC exc_TypeError_type, "cannot delete attribute"
+    mov rax, -1
+    leave
+    ret
+.gsq_not_str:
+    SET_EXC exc_TypeError_type, "__qualname__ must be set to a string object"
+    mov rax, -1
+    leave
+    ret
+END_FUNC gen_set_qualname
+
+;; gen_setattr(rdi = PyGenObject*, rsi = name PyStrObject*, rdx = value or 0)
+;;   -> rax = 0 ok, -1 error
+;; Fails: -1
+GSA_SELF  equ 8
+GSA_NAME  equ 16
+GSA_VAL   equ 24
+GSA_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+extern ap_strcmp
+extern dict_get_str
+extern set_no_attribute_store
+DEF_FUNC gen_setattr, GSA_FRAME
+    mov [rbp - GSA_SELF], rdi
+    mov [rbp - GSA_NAME], rsi
+    mov [rbp - GSA_VAL], rdx
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__name__"
+    call ap_strcmp
+    test eax, eax
+    jz .gsa_name
+    mov rsi, [rbp - GSA_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__qualname__"
+    call ap_strcmp
+    test eax, eax
+    jz .gsa_qualname
+    ; Known attribute in tp_dict -> readonly attribute; else no attribute.
+    mov rax, [rbp - GSA_SELF]
+    mov rax, [rax + PyObject.ob_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .gsa_no_attr
+    mov rsi, [rbp - GSA_NAME]
+    call dict_get_str
+    test rax, rax
+    jz .gsa_no_attr
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    mov rax, -1
+    leave
+    ret
+.gsa_no_attr:
+    mov rdi, [rbp - GSA_SELF]
+    mov rsi, [rbp - GSA_NAME]
+    call set_no_attribute_store
+    mov rax, -1
+    leave
+    ret
+.gsa_name:
+    mov rdi, [rbp - GSA_SELF]
+    mov rsi, [rbp - GSA_VAL]
+    call gen_set_name           ; err: propagated directly as tp_setattr's return
+    leave
+    ret
+.gsa_qualname:
+    mov rdi, [rbp - GSA_SELF]
+    mov rsi, [rbp - GSA_VAL]
+    call gen_set_qualname       ; err: propagated directly as tp_setattr's return
+    leave
+    ret
+END_FUNC gen_setattr

@@ -45,11 +45,7 @@ extern tuple_new
 
 ; Mirror of PyElementObject from elementtree.asm
 struc PyElementObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .el_tag:        resq 1  ; +24
     .el_text:       resq 1  ; +32
     .el_tail:       resq 1  ; +40
@@ -1689,33 +1685,34 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
     mov r8d, 1
     call add_method_to_dict_checked
 
+    extern add_method_to_dict_checked_kw
     mov rdi, rbx
     lea rsi, [rel et_n_find]
     lea rdx, [rel et_m_find]
     mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_findtext]
     lea rdx, [rel et_m_findtext]
     mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_findall]
     lea rdx, [rel et_m_findall]
     mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_iterfind]
     lea rdx, [rel et_m_iterfind]
     mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_copy]

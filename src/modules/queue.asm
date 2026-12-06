@@ -11,7 +11,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
-%include "gil.inc"
+%include "attach.inc"
 
 ASM_INIT
 
@@ -66,11 +66,7 @@ SQ_INIT_CAP     equ 8
 
 ; PySimpleQueueObject (64 bytes, GC-tracked)
 struc PySimpleQueueObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sq_buf:        resq 1  ; +24  Value* ring buffer (power-of-2 cap) or 0
     .sq_head:       resq 1  ; +32  read index
     .sq_count:      resq 1  ; +40  number of live items
@@ -1073,6 +1069,9 @@ simplequeue_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 align 8

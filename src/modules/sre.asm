@@ -285,7 +285,8 @@ END_FUNC sre_ascii_iscased_func
 DEF_FUNC sre_ascii_tolower_func
     cmp rsi, 1
     jne .atl_error
-    mov eax, [rdi]              ; char value
+    mov rdi, [rdi]
+    call val_to_i64
     cmp eax, 'A'
     jb .atl_done
     cmp eax, 'Z'
@@ -304,40 +305,18 @@ END_FUNC sre_ascii_tolower_func
 ;; ============================================================================
 ;; sre_unicode_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
+UF_CASED_BIT equ 2048
 DEF_FUNC sre_unicode_iscased_func
     cmp rsi, 1
     jne .uic_error
-    mov eax, [rdi]
-    ; Check if char has a case mapping
-    cmp eax, 'A'
-    jb .uic_check_ext
-    cmp eax, 'Z'
-    jbe .uic_true
-    cmp eax, 'a'
-    jb .uic_check_ext
-    cmp eax, 'z'
-    jbe .uic_true
-.uic_check_ext:
-    ; Extended Latin
-    cmp eax, 0xc0
-    jb .uic_false
-    cmp eax, 0xff
-    jbe .uic_true
-    ; Basic check for common Unicode ranges
-    cmp eax, 0x100
-    jb .uic_false
-    ; Simplified: assume cased if in Latin Extended or other letter ranges
-    mov eax, 1
-    RET_BOOL_RAX
-    leave
-    ret
-.uic_false:
-    xor eax, eax
-    RET_BOOL_RAX
-    leave
-    ret
-.uic_true:
-    mov eax, 1
+    mov rdi, [rdi]
+    call val_to_i64
+    mov edi, eax
+    extern uflags_of
+    call uflags_of
+    test eax, UF_CASED_BIT
+    setnz al
+    movzx eax, al
     RET_BOOL_RAX
     leave
     ret
@@ -353,23 +332,11 @@ END_FUNC sre_unicode_iscased_func
 DEF_FUNC sre_unicode_tolower_func
     cmp rsi, 1
     jne .utl_error
-    mov eax, [rdi]
-    cmp eax, 'A'
-    jb .utl_done
-    cmp eax, 'Z'
-    jbe .utl_lower
-    cmp eax, 0xc0
-    jb .utl_done
-    cmp eax, 0xd6
-    jbe .utl_lower
-    cmp eax, 0xd8
-    jb .utl_done
-    cmp eax, 0xde
-    jbe .utl_lower
-    jmp .utl_done
-.utl_lower:
-    add eax, 32
-.utl_done:
+    mov rdi, [rdi]
+    call val_to_i64
+    mov edi, eax
+    extern sre_unicode_tolower
+    call sre_unicode_tolower
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -398,24 +365,8 @@ DEF_FUNC sre_getlower_func
     ; If ASCII flag, use ASCII tolower
     test ecx, SRE_FLAG_ASCII
     jnz .gl_ascii
-    ; Default: unicode tolower
-    cmp eax, 'A'
-    jb .gl_done
-    cmp eax, 'Z'
-    ja .gl_check_ext
-    add eax, 32
-    jmp .gl_done
-.gl_check_ext:
-    cmp eax, 0xc0
-    jb .gl_done
-    cmp eax, 0xd6
-    jbe .gl_do_lower
-    cmp eax, 0xd8
-    jb .gl_done
-    cmp eax, 0xde
-    ja .gl_done
-.gl_do_lower:
-    add eax, 32
+    mov edi, eax
+    call sre_unicode_tolower
     jmp .gl_done
 .gl_ascii:
     cmp eax, 'A'

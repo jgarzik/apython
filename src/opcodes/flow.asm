@@ -379,7 +379,6 @@ DEF_FUNC op_format_value, FV_FRAME
     jmp .fv_have_result
 
 .fv_conv_failed:
-    extern eval_exception_unwind
     PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
@@ -443,12 +442,10 @@ DEF_FUNC op_format_value, FV_FRAME
 
 .fv_use_str:
     ; Default: str() — conversion 0 (none) and 1 (!s) both use str()
-    extern obj_str
     call obj_str                ; err: 0 checked at shared join label
     jmp .fv_have_result
 
 .fv_repr:
-    extern obj_repr
     call obj_repr               ; err: 0 returned after cleanup
 
 .fv_have_result:
@@ -542,6 +539,7 @@ DEF_FUNC op_build_string, BS_FRAME
     mov rax, [rbp - BS_CP]
     mov [rbx + PyStrObject.ob_length], rax
     mov qword [rbx + PyStrObject.ob_hash], -1
+    mov qword [rbx + PyStrObject.ob_cp_index], 0
 
     ; --- pass two: one memcpy per fragment ---------------------------------
     xor r12, r12               ; the write offset
@@ -864,6 +862,9 @@ DEF_FUNC op_send, SND_FRAME
     cmp rsi, rcx
     jne .send_non_none
     mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .send_use_iternext
     cmp qword [rax + PyTypeObject.tp_iternext], 0
     je .send_error
     jmp .send_use_iternext
@@ -889,7 +890,6 @@ DEF_FUNC op_send, SND_FRAME
 
 .send_duck_send:
     CSTRING rdi, "send"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - SND_METH], rax
     mov rdi, [rbp - SND_RECV]
@@ -1011,8 +1011,12 @@ DEF_FUNC op_send, SND_FRAME
     cmp rax, rcx
     jne .send_do_iternext
     cmp qword [rdi + PyGenObject.gi_frame], 0
-    jne .send_do_iternext
+    jne .send_coro_iternext
     xor eax, eax
+    jmp .send_check_result
+.send_coro_iternext:
+    extern gen_iternext
+    call gen_iternext
     jmp .send_check_result
 .send_do_iternext:
     mov rax, [rax + PyTypeObject.tp_iternext]
@@ -1121,7 +1125,6 @@ DEF_FUNC op_send, SND_FRAME
     ; work at all.
     PUBLISH_SP_VM
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .send_error:
@@ -1155,7 +1158,14 @@ DEF_FUNC_BARE op_get_yield_from_iter
     je .gyfi_done              ; already a generator, leave on stack
     lea rcx, [rel coro_type]
     cmp rax, rcx
-    je .gyfi_done              ; already a coroutine, leave on stack
+    jne .gyfi_call_iter
+    ; Coroutine objects may only be yielded-from inside a coroutine or
+    ; @types.coroutine generator.
+    mov rax, [r12 + PyFrame.code]
+    mov eax, [rax + PyCodeObject.co_flags]
+    test eax, CO_COROUTINE | CO_ITERABLE_COROUTINE
+    jnz .gyfi_done
+    RAISE exc_TypeError_type, "cannot 'yield from' a coroutine object in a non-coroutine generator"
 
 .gyfi_call_iter:
     ; Not a generator — call tp_iter to get an iterator
@@ -1192,7 +1202,6 @@ DEF_FUNC_BARE op_get_yield_from_iter
 .gyfi_error:
     add rsp, 16                ; discard saved iterable + pad
 .gyfi_error_nopush:
-    extern exc_TypeError_type
     RAISE exc_TypeError_type, "object is not iterable"
 END_FUNC op_get_yield_from_iter
 

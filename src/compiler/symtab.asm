@@ -117,11 +117,9 @@ DEF_FUNC sym_new, SN_FRAME
 .sn_named:
     mov rdi, rbx
     mov esi, [rbp - SN_NODE]
-    extern ast_at
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    extern ast_obj_at
     call ast_obj_at
     ; A borrowed reference, as everything in comp.objs is.  A class body whose
     ; `a` is not a name reads as 0 here and is simply left unnamed.
@@ -135,7 +133,6 @@ DEF_FUNC sym_new, SN_FRAME
     ; "<lambda>.<locals>.<lambda>".  Left at 0, the chain was dropped whole.
     mov rdi, rbx
     lea rsi, [rel sym_lambda_name]
-    extern comp_intern_cstr
     call comp_intern_cstr
     mov [r12 + Scope.name], rax
 .sn_unnamed:

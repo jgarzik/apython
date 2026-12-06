@@ -333,7 +333,6 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     ja .iwc_bad_mod
     test rdx, rdx
     jz .iwc_bad_mod
-    extern str_type
     mov rcx, [rdx + PyObject.ob_type]
     lea r9, [rel str_type]
     cmp rcx, r9

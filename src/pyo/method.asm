@@ -145,7 +145,7 @@ END_FUNC method_wrapper_new
 
 ;; ============================================================================
 ;; method_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the bound method, edx = TAG_PTR; (0, 0) with the exception
+;;   -> rax = the bound method; (0, 0) with the exception
 ;;      pending for a refused argument
 ;; Fails: 0
 ;;
@@ -448,7 +448,6 @@ DEF_FUNC method_getattr, MG_FRAME
     jz .mg_no_func
     mov rdi, rax
     push rax
-    extern obj_incref
     call obj_incref
     pop rax
 .mg_no_func:
@@ -593,7 +592,6 @@ DEF_FUNC method_repr, MR_FRAME
     jz .mr_close
     ; obj_repr takes a Value, which is what im_self holds.
     mov [rbp - MR_LEN], r12
-    extern obj_repr
     call obj_repr
     ERR_NULL .mr_fail
     mov r12, [rbp - MR_LEN]
@@ -621,7 +619,6 @@ DEF_FUNC method_repr, MR_FRAME
     inc r12
     mov rdi, rbx
     mov rsi, r12
-    extern str_new_heap
     call str_new_heap
     pop r12
     pop rbx
@@ -960,6 +957,9 @@ method_wrapper_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; method_type - type descriptor for bound methods
 align 8
@@ -988,13 +988,16 @@ method_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL      ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
     dq 0                        ; tp_bases
     dq method_traverse                        ; tp_traverse
     dq method_clear                        ; tp_clear
     dq 0         ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 
@@ -1025,7 +1028,6 @@ DEF_FUNC_LOCAL method_wrapper_repr, MWR_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbx + PyMethodObject.im_self]
-    extern value_type
     call value_type
     mov rsi, [rax + PyTypeObject.tp_name]
     add rsp, 8
@@ -1059,7 +1061,6 @@ DEF_FUNC method_wrapper_getattr, MWG_FRAME
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__self__"
-    extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .mwg_self

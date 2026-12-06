@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "marshal.inc"
 
 extern dict_get
 extern dict_set
@@ -26,7 +27,6 @@ extern module_type
 extern obj_call_n
 extern exc_set_import
 extern set_exception
-extern str_from_cstr_heap
 extern str_intern_cstr
 extern dict_new
 extern list_new
@@ -906,8 +906,8 @@ DEF_FUNC import_module_level, IML_FRAME
     mov [rbp - IML_MOD], rax
 
     ; Wait for concurrent initialization in another thread if threaded
-    extern gil_threaded
-    cmp qword [rel gil_threaded], 0
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
     je .iml_cached_ready
     CSTRING rdi, "_ensure_initialized"
     call im_importlib_func
@@ -1371,7 +1371,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
 .skip_set_parent:
     ; Decide what to return based on fromlist
     mov rax, [rbp - IF_FROMLIST]
-    ; Check if fromlist is None (inline TAG_NONE has payload=0, pointer form has none_singleton)
+    ; Check if fromlist is None (inline None has payload=0, pointer form has none_singleton)
     test rax, rax
     jz .return_top
     lea rcx, [rel none_singleton]
@@ -1441,8 +1441,7 @@ IMW_ARG equ 0
 IMW_MOD equ 8
 IMW_SZ  equ 16
 IMW_CALL_ARG equ 16
-    extern gil_threaded
-    cmp qword [rel gil_threaded], 0
+    cmp byte [rel rt_threaded], 0
     je .cached_ready
     push rax                    ; IMW_MOD: the owned module
     push rax                    ; IMW_ARG: slot for the helper's one argument
@@ -1499,12 +1498,10 @@ IMW_CALL_ARG equ 16
     ; Register array.array with collections.abc.MutableSequence on first
     ; `import array` (after sys.path is configured, matching CPython's
     ; array_modexec).
-    extern array_module_obj
     cmp rax, [rel array_module_obj]
     jne .cached_not_array
     push rax
     sub rsp, 8
-    extern array_register_abc
     call array_register_abc
     add rsp, 8
     pop rax
@@ -2243,23 +2240,33 @@ DEF_FUNC import_load_module, IF_FRAME
     DUNDER_EXC_SAVE [rbp - IF_EXC]
 
     ; Save marshal globals
-    mov rax, [gs:ThreadState.marshal_buf]
+    ENSURE_MARSHAL
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_buf]
     mov [rbp - IF_MBUF], rax
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     mov [rbp - IF_MPOS], rax
-    mov rax, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_len]
     mov [rbp - IF_MLEN], rax
-    mov rax, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_refs]
     mov [rbp - IF_MREFS], rax
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     mov [rbp - IF_MRCNT], rax
-    mov rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_cap]
     mov [rbp - IF_MRCAP], rax
 
     ; Reset marshal refs so inner import allocates fresh arrays
-    mov qword [gs:ThreadState.marshal_refs], 0
-    mov qword [gs:ThreadState.marshal_ref_count], 0
-    mov qword [gs:ThreadState.marshal_ref_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_refs], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_cap], 0
 
     ; Read the file -> code object; a .py is compiled on the spot.
     mov rdi, r12
@@ -2278,7 +2285,8 @@ DEF_FUNC import_load_module, IF_FRAME
     call pyc_write_cache
 
     ; Free inner import's marshal refs array (if allocated)
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .skip_inner_refs_free
     call ap_free
@@ -2286,17 +2294,23 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Restore marshal globals
     mov rax, [rbp - IF_MBUF]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - IF_MPOS]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - IF_MLEN]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - IF_MREFS]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - IF_MRCNT]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - IF_MRCAP]
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
 
     ; Create module dict
     call dict_new
@@ -2640,7 +2654,8 @@ DEF_FUNC import_load_module, IF_FRAME
     mov rdi, r12
     call ap_free
     ; Free inner import's marshal refs array (if allocated)
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .skip_fail_refs_free
     call ap_free
@@ -2648,17 +2663,23 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Restore marshal globals even on failure
     mov rax, [rbp - IF_MBUF]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - IF_MPOS]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - IF_MLEN]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - IF_MREFS]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - IF_MRCNT]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - IF_MRCAP]
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
 
     xor eax, eax
     pop r15
@@ -2765,7 +2786,6 @@ DEF_FUNC_BARE ts_get_path_scratch
     test rax, rax
     jnz .tgps_store
     CSTRING rdi, "out of memory allocating import scratch"
-    extern fatal_error
     call fatal_error
 .tgps_store:
     mov [gs:ThreadState.ts_path_scratch], rax

@@ -627,8 +627,19 @@ DEF_FUNC code_getattr
     ret
 
 .return_lnotab:
+    CSTRING rdi, "co_lnotab is deprecated, use co_lines instead."
+    extern deprecation_warn
+    call deprecation_warn
+    test eax, eax
+    jz .return_lnotab_err
     mov rdi, rbx
     call code_build_lnotab
+    pop r12
+    pop rbx
+    leave
+    ret
+.return_lnotab_err:
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -773,6 +784,14 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     mov qword [rbp - CPO_CUR + 8], 0
     mov qword [rbp - CPO_CUR + 16], 0
 
+    ; Empty co_linetable yields no position entries (matches CPython).
+    mov rax, [rbp - CPO_CODE]
+    mov rax, [rax + PyCodeObject.co_linetable]
+    test rax, rax
+    jz .cpo_done
+    cmp qword [rax + PyBytesObject.ob_size], 0
+    je .cpo_done
+
 .cpo_loop:
     mov rax, [rbp - CPO_I]
     cmp rax, [rbp - CPO_N]
@@ -790,7 +809,6 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     call code_addr2location_at
 
     mov edi, 4
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .cpo_drop
@@ -844,7 +862,6 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     call list_append          ; err: a list built here is not being sorted
     add rsp, 8
     pop rdi
-    extern obj_decref
     call obj_decref             ; list_append took its own reference
     inc qword [rbp - CPO_I]
     jmp .cpo_loop
@@ -956,13 +973,16 @@ code_type:
     dq 0                ; tp_base
     dq 0                ; tp_dict
     dq 0                ; tp_mro
-    dq TYPE_FLAG_FINAL ; tp_flags
+    dq TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                ; tp_bases
     dq 0                ; tp_traverse
     dq 0                ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 
 section .rodata
@@ -1035,8 +1055,8 @@ DEF_FUNC_LOCAL _get_co_replace_builtin
     jnz .ret
     lea rdi, [rel code_method_replace]
     lea rsi, [rel cr_attr_replace]
-    extern builtin_func_new
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rel _co_replace_cache], rax
 .ret:
     leave
@@ -1681,7 +1701,6 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     xor ecx, ecx
     movsxd r10, dword [rbx + PyCodeObject.co_code_len]
     lea r8, [rel cd_base_op]
-    extern op_meta
     lea r9, [rel op_meta]
 .crc_code_loop:
     lea rax, [rcx + 2]
@@ -1795,7 +1814,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
 END_FUNC code_richcompare
 
 ;; ============================================================================
-;; code_type_new(rdi = type, rsi = args, rdx = nargs) -> (rax = PyCodeObject*, edx = TAG_PTR)
+;; code_type_new(rdi = type, rsi = args, rdx = nargs) -> rax = PyCodeObject*
 ;; Fails: 0
 ;; types.CodeType(argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize,
 ;;                flags, codestring, constants, names, varnames, filename, name,
@@ -2075,7 +2094,7 @@ END_FUNC code_type_new
 
 ;; ============================================================================
 ;; code_method_replace(args, nargs)
-;;   -> rax = a new PyCodeObject with some fields changed, rdx = TAG_PTR
+;;   -> rax = a new PyCodeObject with some fields changed, rdx = heap ptr
 ;;
 ;; Every argument is keyword-only, as CPython's is; what is not named is
 ;; copied.  Supports co_varnames, co_freevars, and co_cellvars by rebuilding
@@ -2622,7 +2641,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov [rbp - COL_N], rax
 
     mov rdi, rax
-    extern list_new
     call list_new
     test rax, rax
     jz .col_failed
@@ -2636,6 +2654,14 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov qword [rbp - COL_CUR + 8], 0
     mov qword [rbp - COL_CUR + 16], 0
 
+    ; Empty co_linetable yields no line runs (matches CPython).
+    mov rax, [rbp - COL_CODE]
+    mov rax, [rax + PyCodeObject.co_linetable]
+    test rax, rax
+    jz .col_done
+    cmp qword [rax + PyBytesObject.ob_size], 0
+    je .col_done
+
 .col_loop:
     mov rax, [rbp - COL_I]
     cmp rax, [rbp - COL_N]
@@ -2648,7 +2674,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov rsi, rax
     lea rdx, [rbp - COL_LOC]
     lea rcx, [rbp - COL_CUR]
-    extern code_addr2location_at
     call code_addr2location_at
     mov rcx, [rbp - COL_LOC]
     cmp qword [rbp - COL_I], 0
@@ -2691,7 +2716,6 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
 ;; it: a non-dotted label ends their scope.
 col_emit:
     mov edi, 3
-    extern tuple_new
     call tuple_new
     test rax, rax
     jz .ce_done
@@ -2716,10 +2740,8 @@ col_emit:
     mov [rdx + 16], rcx
     mov rdi, [rbp - COL_LIST]
     mov rsi, [rbp - COL_TUP]
-    extern list_append
     call list_append          ; err: a list built here is not being sorted
     mov rdi, [rbp - COL_TUP]
-    extern obj_decref
     call obj_decref
 .ce_done:
     ret
@@ -2762,7 +2784,6 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     mov [rbp - CBL_LIST], rax
 
     mov edi, 64
-    extern ap_malloc
     call ap_malloc
     test rax, rax
     jz .cbl_free_list
@@ -2847,7 +2868,6 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     call bytes_from_data
     mov rbx, rax
     mov rdi, [rbp - CBL_BUF]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - CBL_LIST]
     call obj_decref
@@ -2937,7 +2957,6 @@ DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     jne .vfo_argerr
     mov rbx, [rdi]                      ; self, always a pointer
     mov rdi, [rdi + 8]
-    extern obj_as_index
     call obj_as_index                   ; names the type for a non-integer
     ERR_M1 .vfo_fail
     mov rbx, [rbx + PyCodeObject.co_localsplusnames]
@@ -2987,7 +3006,6 @@ DEF_FUNC_LOCAL _get_co_positions_builtin
     jnz .ret
     lea rdi, [rel code_method_co_positions]
     lea rsi, [rel co_attr_positions]
-    extern builtin_func_new
     call builtin_func_new
     mov [rel _co_positions_cache], rax
 .ret:

@@ -1637,7 +1637,7 @@ END_FUNC float_parse_exp10
 ;; float_int(rdi = self Value) -> SmallInt or GMP int
 ;; Convert float to int by truncation.
 ;;
-;; Takes a packed Value like every other nb_ slot: either a TAG_FLOAT
+;; Takes a packed Value like every other nb_ slot: either a float immediate
 ;; immediate or a float subclass instance with an inline double at value.
 ;; Fails: 0
 ;; ============================================================================
@@ -1705,7 +1705,6 @@ DEF_FUNC float_int
     leave
     ret
 .is_infinite:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "cannot convert float infinity to integer"
     leave
     ret
@@ -1882,7 +1881,6 @@ DEF_FUNC_LOCAL fc_wide_int
     ; whatever byte followed decided whether the comparison went through GMP,
     ; so `I(2**60 + 1) == float(I(2**60 + 1))` came out True where the float
     ; has rounded and CPython says False.
-    extern int_unwrap
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .fcw_flat                ; NOT necessarily inside +-2^50 -- see below
@@ -1894,7 +1892,7 @@ DEF_FUNC_LOCAL fc_wide_int
     jmp .fcw_magnitude
 
 .fcw_flat:
-    ; int_unwrap hands back TAG_SMALLINT for a COMPACT HEAP INT as well as for
+    ; int_unwrap hands back int immediate for a COMPACT HEAP INT as well as for
     ; a true immediate, and a compact heap int covers the whole int64 range --
     ; not just +-2^50.  Treating that tag as "small enough for a double to be
     ; exact" answered `I(2**60 + 1) == float(...)` with True inside list.sort,
@@ -1965,7 +1963,6 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     call __gmpz_init wrt ..plt
     lea rdi, [rbp - FIV_TMP]
     movsd xmm0, [rbp - FIV_D]
-    extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt  ; truncates toward zero
 
     cmp dword [rbp - FIV_TAG], INT_KIND_I64
@@ -2465,8 +2462,6 @@ fi_neg_two63: dq 0xc3e0000000000000   ; -(2.0**63)
 pos_inf:     dq 0x7ff0000000000000
 neg_inf:     dq 0xfff0000000000000
 const_one_f:  dq 0x3ff0000000000000   ; 1.0 in IEEE 754
-const_half_f: dq 0x3fe0000000000000   ; 0.5
-const_two_f:  dq 0x4000000000000000   ; 2.0
 
 align 8
 global float_number_methods
@@ -2543,3 +2538,6 @@ float_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

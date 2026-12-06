@@ -19,7 +19,9 @@
 
 %include "macros.inc"
 %include "object.inc"
-%include "gil.inc"
+%include "posix.inc"
+%include "io.inc"
+%include "attach.inc"
 %include "posixpath.inc"
 
 ASM_INIT
@@ -475,13 +477,11 @@ extern ap_realloc
 extern ap_memcpy
 extern bytes_from_data
 extern bytes_new
-extern str_from_cstr_heap
 extern obj_as_index
 extern int_is_integer
 extern val_to_i64
 extern bool_true
 extern bool_false
-extern dict_new
 extern instance_dealloc
 extern bytes_like_ptr_len
 extern obj_is_true
@@ -491,7 +491,6 @@ extern obj_repr
 extern str_concat
 extern dict_get
 extern exc_IndexError_type
-extern str_type
 extern bytes_type
 extern bytearray_type
 extern memoryview_type
@@ -574,8 +573,6 @@ global io_msg_whence2
 io_msg_whence2:  db ", should be 0, 1 or 2)", 0
 
 section .bss
-io_badmode_char: resb 1
-io_badmode_msg:  resb 64
 
 section .rodata
 
@@ -619,7 +616,6 @@ END_FUNC fileio_check
 section .bss
 global io_msgbuf
 io_msgbuf: resb 256
-io_numbuf: resb 32
 
 section .text
 
@@ -690,7 +686,6 @@ io_set_typename_common:
 
     mov rdi, rbx
     TS_LEA rsi, ts_errbuf
-    extern set_exception
     call set_exception
     xor eax, eax
     pop r13
@@ -882,7 +877,7 @@ DEF_FUNC_LOCAL fileio_mode_flags
     je .fmf_a
     cmp al, '+'
     je .fmf_plus
-    mov byte [gs:ThreadState.ts_io_badmode_char], al
+    movzx edx, al               ; return bad mode letter in dl
     mov rax, -2                 ; an unknown letter, which the message names
     leave
     ret
@@ -980,7 +975,7 @@ FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
 %%no_mode:
 %endmacro
 
-;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC fileio_init_fn, FI_FRAME
     cmp rsi, 2
     jl .fi_argerr
@@ -1307,7 +1302,6 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     FI_DROP_MODE
     mov edi, EISDIR
     mov rsi, [rbp - FI_FILE]
-    extern set_oserror
     call set_oserror
     jmp .fi_fail
 .fi_closefd_path:
@@ -1339,12 +1333,15 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call set_exception
     jmp .fi_fail
 .fi_mode_letter:
+    push rdx
+    sub rsp, 8
     FI_DROP_MODE
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_badmode]
     mov edx, 40
     call io_copy_bounded
-    mov cl, byte [gs:ThreadState.ts_io_badmode_char]
+    add rsp, 8
+    pop rcx                     ; bad mode letter from fileio_mode_flags (dl)
     mov [rax], cl
     mov byte [rax + 1], 0
     lea rdi, [rel exc_ValueError_type]
@@ -1661,7 +1658,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ret
 END_FUNC fileio_readall_impl
 
-;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC fileio_readall_fn
     test rsi, rsi
     jz .fral_argerr
@@ -1781,7 +1778,6 @@ DEF_FUNC fileio_writable_buffer, 8            ; + 1 push = 16, 16-aligned
     lea rcx, [rel exc_TypeError_type]
     cmp rax, rcx
     je .fwb_replace
-    extern exc_BufferError_type
     lea rcx, [rel exc_BufferError_type]
     cmp rax, rcx
     jne .fwb_err
@@ -2099,7 +2095,6 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
 
     ; Build "unclosed file " + repr(source).
     mov rdi, [rbp - FDW_SRC]
-    extern obj_repr
     call obj_repr               ; err: 0 goes to .fdw_clear_and_restore
     test rax, rax
     jz .fdw_clear_and_restore
@@ -2113,7 +2108,6 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
 
     mov rdi, rax
     mov rsi, [rbp - FDW_REPR]
-    extern str_concat
     call str_concat             ; err: tested below after releasing pieces
     mov [rbp - FDW_MSG], rax
     mov rdi, [rbp - FDW_PREF]
@@ -2231,7 +2225,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     jz .fc_after_flush
     mov rdi, [rbp - FC_SELF]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 with pending exc parked in FC_EXC below
     test rax, rax
     jz .fc_flush_maybe_exc
@@ -2272,7 +2265,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     jz .fc_do_close
     mov rdi, [rbp - FC_SELF]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: cleared below if absent or raised
     test rax, rax
     jz .fc_clear_fin_err
@@ -2350,7 +2342,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     sub rsp, 8
     mov rsi, rdi
     mov rdi, rax
-    extern exc_set_context
     call exc_set_context
     add rsp, 8
     pop rdi
@@ -2381,7 +2372,7 @@ DEF_FUNC fileio_close_fn, FC_FRAME
 END_FUNC fileio_close_fn
 
 
-;; fileio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 ;; flush() on a raw file has nothing to flush -- there is no buffer -- but it
 ;; still has to exist and still has to refuse a closed file: every buffered
 ;; layer above calls it on the way down.
@@ -2405,7 +2396,7 @@ DEF_FUNC fileio_flush_fn
     ret
 END_FUNC fileio_flush_fn
 
-;; bytesio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC bytesio_flush_fn
     test rsi, rsi
     jz .bfl_argerr
@@ -2446,7 +2437,7 @@ DEF_FUNC fileio_fileno_fn
     ret
 END_FUNC fileio_fileno_fn
 
-;; fileio_isatty_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_isatty_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 FIT_BUF   equ 80            ; struct termios is 60 bytes
 FIT_FRAME equ 80            ; + 0 pushes = 80
 
@@ -2509,7 +2500,7 @@ END_FUNC %1
 FIO_PREDICATE fileio_readable_fn, FIO_READABLE, "readable() takes no arguments"
 FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 
-;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
 DEF_FUNC fileio_seekable_fn
@@ -2557,7 +2548,7 @@ DEF_FUNC fileio_seekable_fn
 END_FUNC fileio_seekable_fn
 
 ;; ============================================================================
-;; fileio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; fileio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 ;; The context manager, which is how nearly every open() in real code is
 ;; written.  __exit__ closes and swallows nothing.
 ;; ============================================================================
@@ -2579,7 +2570,7 @@ DEF_FUNC fileio_enter_fn
     ret
 END_FUNC fileio_enter_fn
 
-;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC fileio_exit_fn
     test rsi, rsi
     jz .fex_argerr
@@ -2596,7 +2587,7 @@ DEF_FUNC fileio_exit_fn
 END_FUNC fileio_exit_fn
 
 ;; ============================================================================
-;; fileio_repr_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
+;; fileio_repr_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; repr(FileIO), which CPython prints with the name as given -- a path stays
 ;; quoted, an adopted descriptor stays a number.
 ;; ============================================================================
@@ -2780,7 +2771,7 @@ io_bytesio_type: dq 0
 
 section .text
 
-;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
+;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; mode and closed are read-only attributes in CPython, so they are properties
 ;; here too rather than dict entries -- see io_add_property.
 DEF_FUNC fileio_mode_get_fn
@@ -2798,7 +2789,7 @@ DEF_FUNC fileio_mode_get_fn
     ret
 END_FUNC fileio_mode_get_fn
 
-;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 DEF_FUNC fileio_closed_get_fn
     test rsi, rsi
     jz .fcg_argerr
@@ -3279,6 +3270,14 @@ DEF_FUNC iobase_exit_fn
     ret
 END_FUNC iobase_exit_fn
 
+%macro IO_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -3358,7 +3357,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     mov rbx, rax
     mov [rbp - MFI_NS], rax
 
-    IO_METHOD im_n_init,     fileio_init_fn
+    IO_METHOD_KW im_n_init,  fileio_init_fn
     IO_METHOD im_n_read,     fileio_read_fn
     IO_METHOD im_n_readall,  fileio_readall_fn
     IO_METHOD im_n_readinto, fileio_readinto_fn
@@ -3387,7 +3386,6 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    extern dict_get
     call dict_get               ; err: key was just inserted by IO_PROPERTY
     test rax, rax
     jz .mfi_closed_doc_done

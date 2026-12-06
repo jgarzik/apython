@@ -54,6 +54,7 @@ section .text
 
 ;; ============================================================================
 ;; complex_from_doubles(xmm0 = real, xmm1 = imag) -> rax = PyComplexObject*
+;; Returns: owned
 ;;
 ;; The one allocator.  It must never raise and must depend on nothing but
 ;; ap_malloc and the static type object: the source compiler calls it for a
@@ -76,10 +77,6 @@ DEF_FUNC complex_from_doubles, CFD_FRAME
     movsd xmm1, [rbp - CFD_IM]
     movsd [rax + PyComplexObject.cval_real], xmm0
     movsd [rax + PyComplexObject.cval_imag], xmm1
-    ; Set the legacy tag as well.  A pointer is its own Value, so rax alone is
-    ; the answer for a caller that wants a Value -- but the builtin-call path
-    ; reads edx as a tag, and leaving whatever ap_malloc happened to put there
-    ; made this correct only by luck.
     leave
     ret
 END_FUNC complex_from_doubles
@@ -111,16 +108,17 @@ DEF_FUNC complex_to_parts, CTP_FRAME
     jnz .ctp_complex
     lea rcx, [rel int_type]
     cmp rax, rcx
-    je .ctp_heap_number
+    je .ctp_heap_int
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .ctp_heap_number
     lea rcx, [rel float_type]
     cmp rax, rcx
     je .ctp_heap_number
-    test qword [rax + PyTypeObject.tp_flags], \
-              TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jnz .ctp_heap_number
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .ctp_heap_int
     jmp .ctp_no
 
 .ctp_complex:
@@ -130,6 +128,28 @@ DEF_FUNC complex_to_parts, CTP_FRAME
     movsd [rax], xmm0
     movsd [rax + 8], xmm1
     mov eax, 1
+    leave
+    ret
+
+.ctp_heap_int:
+    ; Huge ints whose double conversion overflows to +-inf must raise OverflowError.
+    call float_to_f64
+    movq rax, xmm0
+    mov rcx, 0x7FFFFFFFFFFFFFFF
+    and rax, rcx
+    mov rcx, 0x7FF0000000000000
+    cmp rax, rcx
+    je .ctp_int_overflow
+    mov rax, [rbp - CTP_OUT]
+    movsd [rax], xmm0
+    xorpd xmm1, xmm1
+    movsd [rax + 8], xmm1
+    mov eax, 1
+    leave
+    ret
+.ctp_int_overflow:
+    SET_EXC exc_OverflowError_type, "int too large to convert to float"
+    xor eax, eax
     leave
     ret
 
@@ -204,7 +224,6 @@ CPS_BRK   equ 80            ; whether a '(' was consumed
 CPS_XLAT  equ 88            ; the Unicode-to-ASCII copy, or 0
 CPS_FRAME equ 96            ; + 0 pushes = 96, 16-byte aligned
 
-extern ap_malloc
 extern ap_free
 extern strtod
 extern exc_ValueError_type
@@ -559,6 +578,19 @@ DEF_FUNC_LOCAL cps_strtod
     mov rdi, rbx
     mov rsi, r12
     call strtod wrt ..plt
+    ; Preserve explicit sign on NaN (e.g. complex("-nan") -> copysign == -1.0).
+    ucomisd xmm0, xmm0
+    jnp .cst_ret
+    movq rax, xmm0
+    mov rcx, 0x7FFFFFFFFFFFFFFF
+    and rax, rcx
+    cmp byte [rbx], '-'
+    jne .cst_nan_done
+    mov rcx, 0x8000000000000000
+    or rax, rcx
+.cst_nan_done:
+    movq xmm0, rax
+.cst_ret:
     pop r12
     pop rbx
     leave
@@ -1179,7 +1211,7 @@ DEF_FUNC_BARE complex_cdiv_raw
 END_FUNC complex_cdiv_raw
 
 ;; ============================================================================
-;; complex_repr(rdi = PyComplexObject*) -> rax = PyStrObject*, edx = TAG_PTR
+;; complex_repr(rdi = PyComplexObject*) -> rax = PyStrObject*
 ;;
 ;; CPython's rule: a real part of exactly +0.0 is not printed and the result is
 ;; bare (`2j`); anything else is parenthesised with an explicit sign on the
@@ -1360,6 +1392,27 @@ DEF_FUNC complex_compare, CC_FRAME
     call complex_to_parts
     test eax, eax
     jz .cc_decline
+    ; Exact int comparison when right operand is an integer (avoids double
+    ; rounding and huge-int OverflowError in complex.__eq__(z, i)).
+    mov rdi, [rbp - CC_RSAVE]
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .cc_not_int
+    movsd xmm0, [rbp - CC_A + 8]
+    xorpd xmm1, xmm1
+    ucomisd xmm0, xmm1
+    jp .cc_false                ; imag is NaN -> never equal to int
+    jne .cc_false               ; imag != 0.0 -> never equal to int
+    mov rdi, [rbp - CC_A]
+    V_FROM_F64 rdi, rax
+    mov rsi, [rbp - CC_RSAVE]
+    mov edx, [rbp - CC_OP]
+    extern float_compare
+    call float_compare
+    leave
+    ret
+.cc_not_int:
     mov rdi, [rbp - CC_RSAVE]
     lea rsi, [rbp - CC_B]
     call complex_to_parts
@@ -1559,3 +1612,6 @@ complex_type:
     dq 0                      ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

@@ -223,7 +223,6 @@ DEF_FUNC traceback_setattr, TBS_FRAME
     ; legal way to clear tb_next, handled above.
     mov rsi, rdx
     CSTRING rdi, `expected traceback object, got '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .tbs_fail
 .tbs_no_attr:
@@ -603,7 +602,6 @@ DEF_FUNC traceback_method_dir, TBD_FRAME
     jne .tbd_nargs
     extern list_new
     extern list_append
-    extern str_from_cstr
     mov edi, 4
     call list_new
     mov rbx, rax
@@ -683,4 +681,7 @@ traceback_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 tb_type_name: db "traceback", 0

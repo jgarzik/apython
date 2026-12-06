@@ -62,7 +62,7 @@ section .text
 ;; instance_new(PyTypeObject *type) -> PyInstanceObject*
 ;; Allocate a new instance of the given class type.
 ;; rdi = type (the class)
-;; Returns: new instance with refcnt=1, ob_type=type, inst_dict=new dict
+;; Returns: owned (new instance with refcnt=1, ob_type=type, inst_dict=new dict)
 ;; ============================================================================
 ;; ============================================================================
 ;; builtin_sub_init_base(rdi = instance)
@@ -93,7 +93,6 @@ DEF_FUNC int_sub_new, ISN_FRAME
     mov [rbp - ISN_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    extern builtin_int_fn
     call builtin_int_fn
     ERR_NULL .isn_fail
     mov [rbp - ISN_VAL], rax
@@ -168,7 +167,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     ; included, and its one-argument case is the same obj_str.
     mov rdi, rsi
     mov rsi, rdx
-    extern builtin_str_fn
     call builtin_str_fn         ; err: .ssn_failed, below
     test rax, rax
     jz .ssn_failed
@@ -193,11 +191,11 @@ DEF_FUNC str_sub_new, SSN_FRAME
     lea rdi, [r12 + PyStrObject.data + 16]
     add rdi, rcx
     mov rsi, [rbp - SSN_TYPE]
-    extern gc_alloc
     call gc_alloc                   ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + PyStrObject.ob_size], r12
     mov qword [rax + PyStrObject.ob_hash], -1
     mov [rax + PyStrObject.ob_length], r12   ; corrected after the copy
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov qword [rax + PyStrObject.data + r12], 0
     ; The tail __dict__ and every tail slot start empty.  gc_alloc does not
     ; zero, and a slot read before it is written is a Value either way.
@@ -219,7 +217,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rdx, r12
     call ap_memcpy
     mov rdi, [rsp]
-    extern str_set_length
     call str_set_length
     mov rdi, [rbp - SSN_SRC]
     call obj_decref
@@ -239,7 +236,6 @@ DEF_FUNC str_sub_new, SSN_FRAME
     pop rax
     mov rdi, rax
     push rax
-    extern gc_track
     call gc_track
     pop rax
     pop r12
@@ -364,41 +360,24 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .bsib_set_table
     mov rsi, DICT_INIT_CAP
-    extern dict_alloc_tables
     call dict_alloc_tables
     mov qword [rbx + PyDictObject.dk_nentries], 0
-    ; A version of its own, from the clock every dict draws on (see
-    ; DICT_STAMP_VERSION in dict.asm): a zeroed one is shared by every dict
-    ; subclass instance that has not been written to yet.
-    extern dict_version_clock
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    jne .bsib_ver_atomic
-    mov rax, [rel dict_version_clock]
-    inc rax
-    mov [rel dict_version_clock], rax
-    jmp .bsib_ver_store
-.bsib_ver_atomic:
-    mov eax, 1
-    lock xadd [rel dict_version_clock], rax
-    inc rax
-.bsib_ver_store:
-    mov [rbx + PyDictObject.dk_version], rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     jmp .bsib_done
 
 .bsib_set_table:
     ; A set uses a single flat entry array layout.
-    mov edi, DICT_INIT_CAP * DICT_ENTRY_SIZE
+    mov edi, DICT_INIT_CAP * SET_ENTRY_SIZE
     call ap_malloc
-    mov [rbx + PyDictObject.entries], rax
+    mov [rbx + PySetObject.entries], rax
     mov rdi, rax
-    mov ecx, DICT_INIT_CAP * DICT_ENTRY_SIZE / 8
+    mov ecx, DICT_INIT_CAP * SET_ENTRY_SIZE / 8
     xor eax, eax
     rep stosq
-    mov qword [rbx + PyDictObject.capacity], DICT_INIT_CAP
+    mov qword [rbx + PySetObject.capacity], DICT_INIT_CAP
     ; A frozenset caches its hash there, and -1 is the not-yet-computed
     ; sentinel; the zeroed instance would otherwise claim a hash of zero.
-    mov qword [rbx + SET_HASH], -1
+    mov qword [rbx + PySetObject.set_hash], -1
 
 .bsib_done:
     pop rbx
@@ -569,7 +548,7 @@ DEF_FUNC instance_new
     call gc_alloc
     mov r12, rax                ; r12 = instance (ob_ref_local=1, ob_tid and ob_type set)
 
-    ; Zero-fill body past header (handles slot init to TAG_NULL)
+    ; Zero-fill body past header (handles slot init to NULL Value)
     pop rcx                     ; size in bytes
     sub rcx, OBJ_HEADER_SIZE
     jle .skip_zero
@@ -975,6 +954,5 @@ onf_not_safe_tail: db ".__new__()", 0
 section .bss
 ; Two type names and the fixed text.  Written only on the way to a raise, so
 ; it is never live across anything that could compose another message.
-onf_msgbuf: resb 256
 
 section .text

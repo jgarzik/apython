@@ -19,9 +19,10 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posix.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -330,65 +331,79 @@ END_FUNC psd_join
 ;; ============================================================================
 ;; direntry_statbuf(rdi = self, esi = follow, rdx = StatBuf*) -> eax
 ;;   0 = filled in, else the errno
-;;
-;; The path is the entry's own, so there is no argument conversion to do: it is
-;; already the NUL-terminated bytes the syscall wants.  Which KIND it is has to
-;; be asked, though: a scandir over a bytes argument builds bytes entries, and
-;; PyBytesObject.data is at +24 where PyStrObject.data is at +40 -- reading one
-;; at the other's offset is sixteen bytes past the start of the object.
 ;; ============================================================================
-DEF_FUNC_BARE direntry_statbuf
-    mov r8, [rdi + PyDirEntryObject.de_dirfd]
-    cmp r8, PD_AT_FDCWD
+DSB_DIRFD  equ 8
+DSB_FOLLOW equ 16
+DSB_BUF    equ 24
+DSB_OWNED  equ 32
+DSB_FRAME  equ 48               ; + 0 pushes = 48, 16-aligned
+DEF_FUNC direntry_statbuf, DSB_FRAME
+    mov rax, [rdi + PyDirEntryObject.de_dirfd]
+    mov [rbp - DSB_DIRFD], rax
+    mov [rbp - DSB_FOLLOW], rsi
+    mov [rbp - DSB_BUF], rdx
+    mov qword [rbp - DSB_OWNED], 0
+
+    cmp rax, PD_AT_FDCWD
     jne .dsb_at
-    mov rax, [rdi + PyDirEntryObject.de_path]
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rcx, rdi
-    jne .dsb_bytes_path
-    lea rdi, [rax + PyStrObject.data]
-    jmp .dsb_have_path
-.dsb_bytes_path:
-    lea rdi, [rax + PyBytesObject.data]
-.dsb_have_path:
-    mov rax, rsi
-    mov rsi, rdx
-    test eax, eax
+    mov rdi, [rdi + PyDirEntryObject.de_path]
+    xor esi, esi
+    xor edx, edx
+    call posix_path_arg         ; err: 0 -> ENOENT fallback (de_path is always str/bytes)
+    test rax, rax
+    jz .dsb_einval
+    mov [rbp - DSB_OWNED], rdx
+    mov rdi, rax
+    mov rsi, [rbp - DSB_BUF]
+    cmp qword [rbp - DSB_FOLLOW], 0
     jz .dsb_lstat
     call sys_stat
     jmp .dsb_check
 .dsb_lstat:
     call sys_lstat
-.dsb_check:
-    test rax, rax
-    jz .dsb_ok
-    neg rax
-    ret
+    jmp .dsb_check
+
 .dsb_at:
-    ; scandir(fd): stat relative to de_dirfd via newfstatat(dirfd, name, buf, flags)
-    mov rax, [rdi + PyDirEntryObject.de_name]
-    mov rcx, [rax + PyObject.ob_type]
-    lea r9, [rel str_type]
-    cmp rcx, r9
-    jne .dsb_at_bytes
-    lea r9, [rax + PyStrObject.data]
-    jmp .dsb_at_call
-.dsb_at_bytes:
-    lea r9, [rax + PyBytesObject.data]
-.dsb_at_call:
+    mov rdi, [rdi + PyDirEntryObject.de_name]
+    xor esi, esi
+    xor edx, edx
+    call posix_path_arg         ; err: 0 -> EINVAL fallback
+    test rax, rax
+    jz .dsb_einval
+    mov [rbp - DSB_OWNED], rdx
+    mov rdi, [rbp - DSB_DIRFD]
+    mov rsi, rax
+    mov rdx, [rbp - DSB_BUF]
     xor r10d, r10d
-    test esi, esi
+    cmp qword [rbp - DSB_FOLLOW], 0
     jnz .dsb_at_sys
     mov r10d, PD_AT_SYMLINK_NOFOLLOW
 .dsb_at_sys:
-    mov rdi, r8                 ; dirfd
-    mov rsi, r9                 ; name cstr
-    ; rdx already holds StatBuf*
     mov eax, PD_SYS_NEWFSTATAT
     syscall
-    jmp .dsb_check
+
+.dsb_check:
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - DSB_OWNED]
+    test rdi, rdi
+    jz .dsb_no_own
+    call obj_decref
+.dsb_no_own:
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .dsb_ok
+    neg rax
+    leave
+    ret
+.dsb_einval:
+    mov eax, 22                 ; EINVAL
+    leave
+    ret
 .dsb_ok:
     xor eax, eax
+    leave
     ret
 END_FUNC direntry_statbuf
 
@@ -557,6 +572,14 @@ DEF_FUNC direntry_m_fspath
     leave
     ret
 END_FUNC direntry_m_fspath
+
+;; direntry_m_reduce(rdi = args, rsi = nargs) -> 0 (TypeError: cannot pickle)
+DEF_FUNC_LOCAL direntry_m_reduce
+    SET_EXC exc_TypeError_type, "cannot pickle 'posix.DirEntry' object"
+    xor eax, eax
+    leave
+    ret
+END_FUNC direntry_m_reduce
 
 ;; direntry_m_stat(rdi = args, rsi = nargs) -> Value (os.stat_result)
 ;; Fails: 0
@@ -1080,6 +1103,14 @@ DEF_FUNC_LOCAL posixdir_cleanup, 8      ; + 1 push = 16, 16-aligned
     ret
 END_FUNC posixdir_cleanup
 
+%macro PD_ADD_FN_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro PD_ADD_FN 2              ; %1 = the name symbol, %2 = the implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -1110,13 +1141,15 @@ DEF_FUNC posixdir_register, PDR_FRAME
     mov rbx, rax
     lea rcx, [rel direntry_type]
     mov [rcx + PyTypeObject.tp_dict], rax
-    PD_ADD_FN de_n_is_dir,     direntry_m_is_dir
-    PD_ADD_FN de_n_is_file,    direntry_m_is_file
+    PD_ADD_FN_KW de_n_is_dir,     direntry_m_is_dir
+    PD_ADD_FN_KW de_n_is_file,    direntry_m_is_file
     PD_ADD_FN de_n_is_symlink, direntry_m_is_symlink
-    PD_ADD_FN de_n_stat,       direntry_m_stat
+    PD_ADD_FN_KW de_n_stat,       direntry_m_stat
     PD_ADD_FN de_n_inode,      direntry_m_inode
-    PD_ADD_FN de_n_is_junction, direntry_m_is_junction
+    PD_ADD_FN_KW de_n_is_junction, direntry_m_is_junction
     PD_ADD_FN de_n_fspath,     direntry_m_fspath
+    PD_ADD_FN de_n_reduce,     direntry_m_reduce
+    PD_ADD_FN de_n_reduce_ex,  direntry_m_reduce
     mov rdi, rbx
     extern add_class_getitem
     call add_class_getitem
@@ -1187,6 +1220,8 @@ de_n_stat:       db "stat", 0
 de_n_inode:      db "inode", 0
 de_n_is_junction: db "is_junction", 0
 de_n_fspath:     db "__fspath__", 0
+de_n_reduce:     db "__reduce__", 0
+de_n_reduce_ex:  db "__reduce_ex__", 0
 
 sd_n_close:  db "close", 0
 sd_n_next:   db "__next__", 0
@@ -1234,6 +1269,9 @@ direntry_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 scandir_iter_type:
@@ -1267,3 +1305,6 @@ scandir_iter_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

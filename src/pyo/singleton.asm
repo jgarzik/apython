@@ -95,7 +95,7 @@ END_FUNC bool_from_int
 
 ;; ============================================================================
 ;; Bool-specific bitwise: return bool when both args bool, else delegate to int
-;; Calling convention: rdi=left_payload, edx=left_tag, rsi=right_payload, ecx=right_tag
+;; Calling convention: rdi = left Value, rsi = right Value -> rax = Value
 ;; ============================================================================
 
 ;; bool_and / bool_or / bool_xor (Value left, Value right) -> Value
@@ -161,9 +161,9 @@ END_FUNC bool_xor
 
 ;; ============================================================================
 ;; Bool unary: +True -> 1 (int), abs(True) -> 1 (int)
-;; For TAG_BOOL, payload is already 0 or 1, just change tag to SmallInt
-;; Calling convention for unary: rdi=payload, edx=tag (but ignored since we
-;; know we're called from bool's number methods, so tag is TAG_BOOL)
+;; For bool, payload is already 0 or 1, just change tag to SmallInt
+;; Calling convention for unary: rdi=payload (but ignored since we
+;; know we're called from bool's number methods, so tag is bool)
 ;; ============================================================================
 
 ;; ============================================================================
@@ -193,9 +193,9 @@ DEF_FUNC_BARE bool_absolute
 END_FUNC bool_absolute
 
 ;; ============================================================================
-;; bool_getattr(self, name_str) -> (rax=payload, edx=tag)
+;; bool_getattr(self, name_str) -> rax = Value
 ;; Handles .real and .imag for bool; returns SmallInt
-;; rdi = self (either TAG_BOOL payload 0/1, or TAG_PTR bool singleton ptr)
+;; rdi = self (either bool payload 0/1, or heap ptr bool singleton ptr)
 ;; rsi = name string
 ;; ============================================================================
 DEF_FUNC bool_getattr
@@ -244,11 +244,11 @@ DEF_FUNC bool_getattr
 
 .real:
     ; True.real -> 1, False.real -> 0 (as SmallInt)
-    ; rbx is either 0/1 (TAG_BOOL) or ptr to bool_true/bool_false (TAG_PTR)
-    ; Detect: if rbx <= 1, it's TAG_BOOL payload; else it's a pointer
+    ; rbx is either 0/1 (bool) or ptr to bool_true/bool_false (heap ptr)
+    ; Detect: if rbx <= 1, it's bool payload; else it's a pointer
     cmp rbx, 1
     jbe .real_tag_bool
-    ; TAG_PTR: compare with bool_true singleton
+    ; heap ptr: compare with bool_true singleton
     lea rax, [rel bool_true]
     cmp rbx, rax
     je .real_one
@@ -367,6 +367,9 @@ bool_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; True and False are integers of one limb and of none: static, immortal, and
 ; laid out as any heap integer is (see pyo/int_obj.asm).
@@ -411,8 +414,6 @@ END_FUNC bool_init
 
 section .text
 
-extern str_from_cstr
-extern type_type
 
 ;; ============================================================================
 ;; none_repr(PyObject *self) -> PyObject*
@@ -444,7 +445,7 @@ END_FUNC none_bool
 
 ;; ============================================================================
 ;; singleton_type_call(rdi = the type, rsi = args, rdx = nargs)
-;;   -> (rax = the singleton, rdx = TAG_PTR), or (0, 0) with a TypeError
+;;   -> (rax = the singleton, rdx = heap ptr), or (0, 0) with a TypeError
 ;;      pending for any argument at all
 ;; Fails: 0
 ;;
@@ -576,6 +577,9 @@ none_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; None singleton - immortal object, never freed
 align 8
@@ -699,6 +703,9 @@ notimpl_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; NotImplemented singleton - immortal object, never freed
 align 8
@@ -759,6 +766,9 @@ ellipsis_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; Ellipsis singleton - immortal object, never freed
 align 8

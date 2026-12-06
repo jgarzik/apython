@@ -62,11 +62,7 @@ extern type_type
 
 ; PyJsonScannerObject (80 bytes, GC-tracked)
 struc PyJsonScannerObject
-    .ob_ref_local:      resd 1  ; +0
-    .ob_ref_shared:     resd 1  ; +4
-    .ob_tid:            resd 1  ; +8
-    .ob_mutex:          resd 1  ; +12
-    .ob_type:           resq 1  ; +16
+    OB_HEAD
     .js_strict:         resq 1  ; +24  0 or 1
     .js_object_hook:    resq 1  ; +32  Value (owned)
     .js_pairs_hook:     resq 1  ; +40  Value (owned)
@@ -2236,6 +2232,9 @@ json_scanner_type:
     dq 0                                ; tp_dictoffset
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 js_n_module:        db "_json", 0

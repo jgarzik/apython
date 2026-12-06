@@ -27,7 +27,6 @@ extern rbt_typename
 extern rbt_append_cstr
 extern exc_TypeError_type
 extern exc_AttributeError_type
-extern ap_strcmp
 extern obj_call_n
 extern method_new
 extern builtin_func_new
@@ -36,7 +35,7 @@ extern descr_func_attr
 
 ;; ============================================================================
 ;; staticmethod_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the wrapper, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the wrapper; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for staticmethod_type.  The class is NOT always staticmethod: see
@@ -179,7 +178,7 @@ END_FUNC staticmethod_call
 
 ;; ============================================================================
 ;; classmethod_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the wrapper, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the wrapper; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for classmethod_type.  The class is NOT always classmethod: see
@@ -278,7 +277,7 @@ END_FUNC classmethod_dealloc
 
 ;; ============================================================================
 ;; property_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the property, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the property; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for property_type: property(fget), property(fget, fset), or with
@@ -732,7 +731,6 @@ prop_msg_deleter: db "deleter", 0
 prop_msg_getter: db "getter", 0
 
 section .bss
-prop_msg_buf: resb 256
 
 
 section .text
@@ -961,7 +959,6 @@ DEF_FUNC_LOCAL member_descr_repr, MDR_FRAME
     mov rbx, rdi
     lea rdi, [rbp - MDR_BUF]
     CSTRING rsi, "<member '"
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbx + PyMemberDescrObject.md_name]
@@ -1027,7 +1024,6 @@ extern dict_get
 extern str_new_heap
 extern str_from_cstr_heap
 extern obj_repr
-extern obj_incref
 ;; ============================================================================
 ;; mappingproxy_construct(PyObject *type, PyObject **args, int64_t nargs)
 ;; tp_new for mappingproxy_type: MappingProxyType(mapping).
@@ -1038,10 +1034,9 @@ extern obj_incref
 ;; there.  enum's `__members__` is a MappingProxyType(...) call.  It goes in
 ;; tp_new, not tp_call: tp_call on a type is what makes that type's *instances*
 ;; callable.
-;;   -> (rax = the proxy, edx = TAG_PTR), or (0, 0) with a TypeError pending
+;;   -> rax = the proxy, or (0, 0) with a TypeError pending
 ;; Fails: 0
 ;; ============================================================================
-extern type_is_subtype
 MPC_ARG   equ 8
 MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC mappingproxy_construct, MPC_FRAME
@@ -1522,11 +1517,9 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
 END_FUNC getset_descr_getattr
 
 section .bss
-gda_buf: resb 320
 extern bool_false
 extern bool_true
 extern none_type
-extern obj_hash
 extern union_getattr
 extern union_hash
 extern union_repr
@@ -1542,8 +1535,6 @@ section .text
 ;; string -- and the stdlib reads a descriptor's repr to classify it.
 ;; ============================================================================
 global getset_descr_repr
-extern rbt_append_cstr
-extern str_from_cstr
 DEF_FUNC getset_descr_repr
     mov rsi, rdi
     lea rdi, [rel gdr_open]
@@ -1704,7 +1695,6 @@ gds_ro_open: db "attribute '", 0
 gds_ro_tail: db " is not writable", 0
 gdr_tail:    db "' objects", 0
 section .bss
-gdr_buf: resb 320
 section .text
 
 section .rodata
@@ -1801,7 +1791,6 @@ DEF_FUNC_LOCAL getset_check_receiver, GCR_FRAME
     mov rdi, rax
     mov rcx, [rbp - GCR_DESC]
     mov rsi, [rcx + PyGetSetDescrObject.gs_owner]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .gcr_bad
@@ -2058,7 +2047,6 @@ DEF_FUNC member_descr_set, MDS_FRAME
     mov rsi, [rcx + PyMemberDescrObject.md_name]
     lea rdi, [rel exc_AttributeError_type]
     lea rsi, [rsi + PyStrObject.data]
-    extern exc_AttributeError_type
     call set_exception
 .mds_fail:
     mov rax, -1
@@ -2137,7 +2125,6 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     mov rdi, [rax + PyMemberDescrObject.md_doc]
     test rdi, rdi
     jz .mda_doc_none
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     leave
     ret
@@ -2448,7 +2435,6 @@ section .text
 ;; args[0] is the descriptor, args[1] the instance (None through the class),
 ;; args[2] the owner type when given.
 ;; ============================================================================
-extern none_singleton
 DEF_FUNC func_dunder_get
     mov rax, [rdi]                      ; the function itself
     cmp rsi, 2
@@ -2539,7 +2525,6 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     ; NUMBER.  value_type is the one place that knows all three encodings.
     ; args is not needed past here -- rbx holds the callable -- so rdi is
     ; free to carry the argument.
-    extern value_type
     mov rdi, rdx
     call value_type
     mov rdx, rax
@@ -2751,13 +2736,17 @@ staticmethod_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq staticmethod_traverse                        ; tp_traverse
     dq staticmethod_clear                        ; tp_clear
     dq PyStaticMethodObject.sm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern staticmethod_tp_descr_get
+    dq staticmethod_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; classmethod_type - type descriptor for classmethod wrapper
 align 8
@@ -2786,13 +2775,17 @@ classmethod_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq classmethod_traverse                        ; tp_traverse
     dq classmethod_clear                        ; tp_clear
     dq PyClassMethodObject.cm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern classmethod_tp_descr_get
+    dq classmethod_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; classmethod_descriptor_type - C/builtin classmethod descriptor (types.ClassMethodDescriptorType)
 extern classmethod_descr_repr
@@ -2831,6 +2824,10 @@ classmethod_descriptor_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern classmethod_descr_tp_descr_get
+    dq classmethod_descr_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; property_type - type descriptor for property descriptor
 align 8
@@ -2859,13 +2856,17 @@ property_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq property_traverse                        ; tp_traverse
     dq property_clear                        ; tp_clear
     dq 0           ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern property_tp_descr_get
+    dq property_tp_descr_get    ; tp_descr_get
+    dq property_descr_set       ; tp_descr_set
 
 ; member_descr_type - type descriptor for __slots__ member descriptors
 md_name_str: db "member_descriptor", 0
@@ -2902,6 +2903,10 @@ member_descr_type:
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern member_tp_descr_get
+    dq member_tp_descr_get      ; tp_descr_get
+    dq member_descr_set         ; tp_descr_set
 
 align 8
 u_name_str: db "types.UnionType", 0
@@ -2939,6 +2944,9 @@ union_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 
 section .text
@@ -3014,6 +3022,10 @@ getset_descr_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+extern getset_tp_descr_get
+    dq getset_tp_descr_get      ; tp_descr_get
+    dq getset_descr_set         ; tp_descr_set
 
 align 8
 mp_name_str: db "mappingproxy", 0
@@ -3051,6 +3063,9 @@ mappingproxy_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 mappingproxy_number_methods:

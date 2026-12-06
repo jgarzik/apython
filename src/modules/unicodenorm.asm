@@ -713,7 +713,6 @@ DEF_FUNC udn_encode, UDE_FRAME
     leave
     ret
 .oom:
-    extern exc_MemoryError_type
     lea rdi, [rel exc_MemoryError_type]
     CSTRING rsi, "out of memory normalizing"
     call set_exception

@@ -152,7 +152,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     cmp rsi, 3
     jl .bh_no_sep
     mov rdi, [rdi + 16]
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .bh_fail
     ; A POSITIVE group counts from the right and a negative one from the
@@ -281,7 +280,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     ret
 
 .bh_group_zero:
-    extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "bytes_per_sep must be non-zero"
 .bh_fail:
     xor eax, eax
@@ -422,7 +420,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     shr rax, 1
     inc rax
     mov rdi, rax
-    extern ap_malloc
     call ap_malloc
     test rax, rax
     jz .bfh_nomem
@@ -476,7 +473,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
 .bfh_done:
     ; bytes_new takes the SIZE and allocates; the data is copied in after.
     mov rdi, [rbp - BFH_POS]
-    extern bytes_new
     call bytes_new
     test rax, rax
     jz .bfh_nomem
@@ -485,14 +481,12 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rbp - BFH_OUT]
     mov rdx, [rbp - BFH_POS]
-    extern ap_memcpy
     call ap_memcpy
     add rsp, 8
     pop rax
     push rax
     sub rsp, 8
     mov rdi, [rbp - BFH_OUT]
-    extern ap_free
     call ap_free
     add rsp, 8
     pop rax
@@ -541,14 +535,12 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     lea rdi, [rel bytearray_type]
     lea rsi, [rsp + 8]
     mov edx, 1
-    extern bytearray_type_call
     call bytearray_type_call  ; err: the 0 is tested below, once the bytes are released
     mov rcx, rax
     add rsp, 8
     pop rdi
     push rcx
     sub rsp, 8
-    extern obj_decref
     call obj_decref
     add rsp, 8
     pop rax
@@ -579,7 +571,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
 .bfh_type:
     mov rsi, rdi
     CSTRING rdi, `fromhex() argument must be str, not \x02`
-    extern set_type_error_with_name
     call set_type_error_with_name
     xor eax, eax
     leave
@@ -1211,7 +1202,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     mov rsi, [rbp - BC_SUB]
     CSTRING rdi, \
         `argument should be integer or bytes-like object, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bc_fail
 .bc_type:
@@ -1414,7 +1404,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     mov rsi, rax
     mov rdx, [rbp - BF_SUB]
     mov rcx, r9
-    extern ap_memfind
     call ap_memfind
     test rax, rax
     jz .bf_not_found
@@ -1467,7 +1456,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     mov rsi, [rbp - BF_SUB]
     CSTRING rdi, \
         `argument should be integer or bytes-like object, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bf_fail
 .bf_type:
@@ -1634,7 +1622,6 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
 .bst_arg_type:
     mov rsi, [rbp - BST_CHARS]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bst_fail
 .bst_type:
@@ -1896,7 +1883,6 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
 .bpt_arg_type:
     mov rsi, [rbp - BPT_SEP]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bpt_fail
 .bpt_type:
@@ -1939,7 +1925,6 @@ END_FUNC bytes_method_rpartition
 ;; Scan self for old subsequence, build new PyBytesObject with replacements.
 ;; Fails: 0
 ;; ============================================================================
-extern bytes_new
 extern bytes_from_data
 
 BR_SELF   equ 8
@@ -2029,7 +2014,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, [rbp - BR_COUNT]
     test rdi, rdi
     jz .br_count_unlimited
-    extern obj_as_index         ; hands it
     call obj_as_index
     ERR_M1 .br_fail
     mov [rbp - BR_COUNT], rax
@@ -2240,7 +2224,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rsi, [rbp - BR_NEW]
 .br_arg_type:
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .br_fail
 .br_type:
@@ -2376,7 +2359,6 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     mov rdi, [rbp - BSP_MAXV]
     test rdi, rdi
     jz .bsp_have_max
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .bsp_fail
     mov [rbp - BSP_MAX], rax
@@ -2726,7 +2708,6 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
 .bsp_arg_type:
     mov rsi, [rbp - BSP_SEP]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
     call set_type_error_with_name
     jmp .bsp_fail
 .bsp_dup_kw:
@@ -3206,8 +3187,6 @@ baf_msg_given:   db " given)", 0
 baf_msg_item:    db "a bytes-like object is required, not ", 0
 
 section .bss
-bj_msgbuf: resb 192
-bj_numbuf: resb 32
 
 section .rodata
 empty_str_cstr: db 0
@@ -3229,7 +3208,6 @@ DEF_FUNC bytes_method_getnewargs, BGNA_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
     mov rsi, [rdi + PyBytesObject.ob_size]
     lea rdi, [rdi + PyBytesObject.data]
-    extern bytes_from_data
     call bytes_from_data
     test rax, rax
     jz .bgna_failed

@@ -7,7 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
-%include "gil.inc"
+%include "attach.inc"
 %include "sync.inc"
 
 ASM_INIT
@@ -19,9 +19,8 @@ extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern gil_drop
-extern gil_take
-extern gil_threaded
+extern rt_detach
+extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
@@ -348,8 +347,8 @@ DEF_FUNC posixshmem_module_create, PSM_FRAME
     jz .fail
     mov r12, rax
 
-    MODULE_ADD_FUNC psh_shm_open,   psh_n_shm_open
-    MODULE_ADD_FUNC psh_shm_unlink, psh_n_shm_unlink
+    MODULE_ADD_FUNC_KW psh_shm_open,   psh_n_shm_open
+    MODULE_ADD_FUNC_KW psh_shm_unlink, psh_n_shm_unlink
 
     lea rdi, [rel psh_n_module]
     call str_from_cstr_heap

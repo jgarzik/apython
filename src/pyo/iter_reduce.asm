@@ -1392,7 +1392,7 @@ END_FUNC dictrev_length_hint
 
 ;; ============================================================================
 ;; dlh_count(rdi = the iterator, r8 = the entry stride, r9 = 1 to count
-;;           downward) -> rax = an int Value's payload, edx = its tag
+;;           downward) -> rax = int Value
 ;;
 ;; An entry is occupied when its key is non-zero; a tombstone leaves the hash
 ;; set and the key clear, so one test covers both kinds of hole.
@@ -1630,7 +1630,6 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     push rax
     push rax
     mov rdi, rax
-    extern int_to_i64
     call int_to_i64
     pop rdi
     pop rcx
@@ -1941,7 +1940,6 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     mov [rbp - TIR_KIND], rax
 
     xor edi, edi
-    extern list_new
     call list_new
     test rax, rax
     jz .tir_fail

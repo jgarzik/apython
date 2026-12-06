@@ -14,6 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+%include "posix.inc"
 extern dict_get
 extern dict_set
 extern dict_get_str
@@ -36,7 +37,6 @@ extern module_type
 extern obj_call_n
 extern exc_set_import
 extern set_exception
-extern str_from_cstr_heap
 extern str_intern_cstr
 extern dict_new
 extern list_new

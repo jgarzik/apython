@@ -21,7 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
-%include "src/include/gil.inc"
+%include "attach.inc"
 
 extern dict_set_str
 extern posix_int_arg
@@ -191,8 +191,67 @@ END_FUNC %1
     jmp %4
 %endmacro
 
-POSIXID_INT1 posixid_setuid, SYS_setuid, "setuid"
-POSIXID_INT1 posixid_setgid, SYS_setgid, "setgid"
+;; posixid_setuid(uid) -> None
+;; Fails: 0
+DEF_FUNC posixid_setuid, 16
+    cmp rsi, 1
+    jne .su_argerr
+    mov rdi, [rdi]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .su_fail
+    mov rdi, rax
+    mov eax, SYS_setuid
+    syscall
+    cmp rax, -4095
+    jb .su_ok
+    mov rdi, rax
+    neg rdi
+    xor esi, esi
+    call set_oserror
+.su_fail:
+    xor eax, eax
+    leave
+    ret
+.su_ok:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.su_argerr:
+    PM_MISSING "setuid", "uid", 1, .su_fail
+END_FUNC posixid_setuid
+
+;; posixid_setgid(gid) -> None
+;; Fails: 0
+DEF_FUNC posixid_setgid, 16
+    cmp rsi, 1
+    jne .sg_argerr
+    mov rdi, [rdi]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .sg_fail
+    mov rdi, rax
+    mov eax, SYS_setgid
+    syscall
+    cmp rax, -4095
+    jb .sg_ok
+    mov rdi, rax
+    neg rdi
+    xor esi, esi
+    call set_oserror
+.sg_fail:
+    xor eax, eax
+    leave
+    ret
+.sg_ok:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.sg_argerr:
+    PM_MISSING "setgid", "gid", 1, .sg_fail
+END_FUNC posixid_setgid
 
 ;; ============================================================================
 ;; posixid_setpgid(pid, pgrp) -> None
@@ -742,10 +801,7 @@ POSIXID_INT1 posixid_fchdir, SYS_fchdir, "fchdir"
 
 ;; ============================================================================
 ;; posixid_sendfile(out_fd, in_fd, offset, count) -> how many bytes moved
-;;
-;; The four-argument form only, which is Linux's and the one shutil uses.
-;; An offset of None means "from the descriptor's own position", which is
-;; what a NULL third argument says to the kernel.
+;; Supports positional and keyword arguments (out_fd, in_fd, offset, count).
 ;; Fails: 0
 ;; ============================================================================
 SF_COUNT equ 8
@@ -753,17 +809,138 @@ SF_OFFV  equ 16             ; the offset itself, which the kernel updates
 SF_OFFP  equ 24             ; a pointer to it, or 0 for "the file position"
 SF_IN    equ 32
 SF_OUT   equ 40
-SF_FRAME equ 56             ; + 1 push = 64, 16-aligned
+SF_VOUT  equ 48             ; slot 0: out_fd Value (0 = unset)
+SF_VIN   equ 56             ; slot 1: in_fd Value (0 = unset)
+SF_VOFF  equ 64             ; slot 2: offset Value (0 = unset)
+SF_VCNT  equ 72             ; slot 3: count Value (0 = unset)
+SF_ARGS  equ 80
+SF_NPOS  equ 88
+SF_KWN   equ 96
+SF_FRAME equ 104            ; + 3 pushes = 128, 16-aligned
 DEF_FUNC posixid_sendfile, SF_FRAME
     push rbx
-    cmp rsi, 4
-    jne .sf_args
-    mov rbx, rdi
-    mov rdi, [rbx + 24]
+    push r12
+    push r13
+    mov [rbp - SF_ARGS], rdi
+    mov qword [rbp - SF_VOUT], 0
+    mov qword [rbp - SF_VIN], 0
+    mov qword [rbp - SF_VOFF], 0
+    mov qword [rbp - SF_VCNT], 0
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov r13, rsi                        ; total args
+    test r12, r12
+    jz .sf_no_kw
+    mov rcx, [r12 + PyTupleObject.ob_size]
+    sub r13, rcx                        ; r13 = npos
+.sf_no_kw:
+    mov [rbp - SF_NPOS], r13
+    mov [rbp - SF_KWN], r12
+    cmp r13, 4
+    jg .sf_args
+    ; Fill positional slots 0..npos-1
+    mov rbx, [rbp - SF_ARGS]
+    test r13, r13
+    jz .sf_kw_parse
+    mov rax, [rbx]
+    mov [rbp - SF_VOUT], rax
+    cmp r13, 1
+    jle .sf_kw_parse
+    mov rax, [rbx + 8]
+    mov [rbp - SF_VIN], rax
+    cmp r13, 2
+    jle .sf_kw_parse
+    mov rax, [rbx + 16]
+    mov [rbp - SF_VOFF], rax
+    cmp r13, 3
+    jle .sf_kw_parse
+    mov rax, [rbx + 24]
+    mov [rbp - SF_VCNT], rax
+
+.sf_kw_parse:
+    test r12, r12
+    jz .sf_check_slots
+    xor ebx, ebx                        ; kw index
+.sf_kw_loop:
+    cmp rbx, [r12 + PyTupleObject.ob_size]
+    jge .sf_check_slots
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r13, [rax + rbx*8]              ; kw name str
+    mov rcx, [rbp - SF_NPOS]
+    add rcx, rbx
+    mov rax, [rbp - SF_ARGS]
+    mov rdx, [rax + rcx*8]              ; kw value
+    push rdx
+    sub rsp, 8
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "out_fd"
+    call ap_strcmp
+    test eax, eax
+    jz .sf_kw_out
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "in_fd"
+    call ap_strcmp
+    test eax, eax
+    jz .sf_kw_in
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "offset"
+    call ap_strcmp
+    test eax, eax
+    jz .sf_kw_off
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "count"
+    call ap_strcmp
+    test eax, eax
+    jz .sf_kw_cnt
+    add rsp, 16
+    FAIL exc_TypeError_type, "sendfile() got an unexpected keyword argument", .sf_fail
+.sf_kw_out:
+    add rsp, 8
+    pop rdx
+    cmp qword [rbp - SF_VOUT], 0
+    jne .sf_dup_kw
+    mov [rbp - SF_VOUT], rdx
+    jmp .sf_kw_next
+.sf_kw_in:
+    add rsp, 8
+    pop rdx
+    cmp qword [rbp - SF_VIN], 0
+    jne .sf_dup_kw
+    mov [rbp - SF_VIN], rdx
+    jmp .sf_kw_next
+.sf_kw_off:
+    add rsp, 8
+    pop rdx
+    cmp qword [rbp - SF_VOFF], 0
+    jne .sf_dup_kw
+    mov [rbp - SF_VOFF], rdx
+    jmp .sf_kw_next
+.sf_kw_cnt:
+    add rsp, 8
+    pop rdx
+    cmp qword [rbp - SF_VCNT], 0
+    jne .sf_dup_kw
+    mov [rbp - SF_VCNT], rdx
+.sf_kw_next:
+    inc rbx
+    jmp .sf_kw_loop
+
+.sf_check_slots:
+    cmp qword [rbp - SF_VOUT], 0
+    je .sf_args
+    cmp qword [rbp - SF_VIN], 0
+    je .sf_args
+    cmp qword [rbp - SF_VOFF], 0
+    je .sf_args
+    cmp qword [rbp - SF_VCNT], 0
+    je .sf_args
+
+    mov rdi, [rbp - SF_VCNT]
     call posix_int_arg
     ERR_M1 .sf_fail
     mov [rbp - SF_COUNT], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbp - SF_VOFF]
     lea rcx, [rel none_singleton]
     cmp rdi, rcx
     je .sf_no_offset
@@ -776,11 +953,11 @@ DEF_FUNC posixid_sendfile, SF_FRAME
 .sf_no_offset:
     mov qword [rbp - SF_OFFP], 0
 .sf_have_offset:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbp - SF_VIN]
     call posix_int_arg
     ERR_M1 .sf_fail
     mov [rbp - SF_IN], rax
-    mov rdi, [rbx]
+    mov rdi, [rbp - SF_VOUT]
     call posix_int_arg
     ERR_M1 .sf_fail
     mov [rbp - SF_OUT], rax
@@ -802,13 +979,19 @@ DEF_FUNC posixid_sendfile, SF_FRAME
 .sf_ok:
     mov rdi, rax
     call val_from_i64
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
+.sf_dup_kw:
+    FAIL exc_TypeError_type, "sendfile() got multiple values for argument", .sf_fail
 .sf_args:
     FAIL exc_TypeError_type, "sendfile expected 4 arguments", .sf_fail
 .sf_fail:
     xor eax, eax
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -950,6 +1133,9 @@ times_result_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq tmr_desc                 ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata
@@ -1221,7 +1407,7 @@ DEF_FUNC posixid_register, PIR_FRAME
     MODULE_ADD_FUNC posixid_pread,     pid_n_pread
     MODULE_ADD_FUNC posixid_pwrite,    pid_n_pwrite
     MODULE_ADD_FUNC posixid_fchdir,    pid_n_fchdir
-    MODULE_ADD_FUNC posixid_sendfile,  pid_n_sendfile
+    MODULE_ADD_FUNC_KW posixid_sendfile,  pid_n_sendfile
     MODULE_ADD_FUNC posixid_get_terminal_size, pid_n_get_terminal_size
     MODULE_ADD_FUNC posixid_sysconf,   pid_n_sysconf
     MODULE_ADD_FUNC posixid_getpgid,   pid_n_getpgid
@@ -1456,6 +1642,9 @@ sched_param_type:
     dq 0
     dq 0
     dq 0
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq sp_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .text
@@ -2362,7 +2551,6 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     leave
     ret
 .pesp_ovf:
-    extern exc_OverflowError_type
     SET_EXC exc_OverflowError_type, "signed integer is greater than maximum"
     jmp .pesp_fail
 .pesp_type:

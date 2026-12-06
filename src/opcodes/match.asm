@@ -77,7 +77,6 @@ section .text
 ;; run, and the exception copies it.
 ;; ============================================================================
 section .bss
-ci_msgbuf: resb 64
 section .text
 ;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
 DEF_FUNC_BARE ci_unsupported
@@ -262,7 +261,6 @@ IS_FRAME    equ 96      ; sub rsp, 96 (after push rbp + push rbx = 112 total)
 extern module_type
 extern exc_ImportError_type
 extern str_from_cstr_heap
-extern obj_decref
 
 .ci1_import_star:
     ; Pop module from TOS (r13 = eval value stack)
@@ -398,7 +396,6 @@ extern obj_decref
     V_TEST_PTR rbx, rdx
     ja .is_all_not_seq
 
-    extern list_type
     mov rax, [rbx + PyObject.ob_type]
     lea rdx, [rel list_type]
     cmp rax, rdx
@@ -649,7 +646,6 @@ extern obj_decref
     mov rdi, [rbp - IS_MOD]
     mov rsi, [rbp - IS_SUBNAME]
     xor edx, edx                      ; a get, not a set
-    extern raise_no_attribute
     jmp raise_no_attribute
 
 .is_done:
@@ -892,20 +888,22 @@ DEF_FUNC_LOCAL intrinsic_display, ID_FRAME
     mov [rbp - ID_HOOK], rax
 
     CSTRING rdi, "displayhook"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - ID_NAME], rax
     mov rdi, [rbp - ID_HOOK]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - ID_HOOK], rax
     mov rdi, [rbp - ID_NAME]
-    extern obj_decref
     call obj_decref
     mov rax, [rbp - ID_HOOK]
     test rax, rax
-    jz .id_ok                   ; no displayhook: nothing to echo through
+    jnz .id_call_hook
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .id_raised
+    SET_EXC exc_RuntimeError_type, "lost sys.displayhook"
+    jmp .id_raised
+.id_call_hook:
 
     sub rsp, 16
     mov rax, [rbp - ID_VAL]
@@ -1020,7 +1018,6 @@ DEF_FUNC op_setup_annotations
     jz .sa_done
 
     ; The key first: both arms below need it.
-    extern str_from_cstr_heap
     CSTRING rdi, "__annotations__"
     call str_from_cstr_heap
     mov r13, rax                ; the key, owned
@@ -1041,7 +1038,6 @@ DEF_FUNC op_setup_annotations
     ; Only when it is not already there.  Installing a fresh one unconditionally
     ; discarded whatever an enclosing class body had put in it -- CPython looks
     ; first too.
-    extern dict_get
     mov rdi, rbx
     mov rsi, r13
     call dict_get
@@ -1089,7 +1085,6 @@ DEF_FUNC op_setup_annotations
     mov rdi, [r15 + ThreadState.current_exception]
     test rdi, rdi
     jz .sa_map_make
-    extern exc_isinstance
     extern exc_KeyError_type
     lea rsi, [rel exc_KeyError_type]
     call exc_isinstance     ; err: a static type is never refused
@@ -1170,7 +1165,6 @@ END_FUNC op_load_locals
 ;; ============================================================================
 DEF_FUNC_LOCAL lfd_lookup_mapping
     mov rax, [rdi + PyObject.ob_type]
-    extern dict_type
     lea rcx, [rel dict_type]
     cmp rax, rcx
     jne .llm_generic
@@ -1191,9 +1185,7 @@ DEF_FUNC_LOCAL lfd_lookup_mapping
     test rax, rax
     jz .llm_miss
     mov rdi, [rax + PyObject.ob_type]
-    extern exc_KeyError_type
     lea rsi, [rel exc_KeyError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .llm_miss                ; non-KeyError stays pending
@@ -1387,7 +1379,6 @@ END_FUNC op_load_from_dict_or_deref
 ;; Opcode 31: MATCH_MAPPING
 ;; Push True if TOS is dict/mapping, False otherwise. Don't pop TOS.
 ;; ============================================================================
-extern dict_type
 
 DEF_FUNC_BARE op_match_mapping
     PUBLISH_FRAME
@@ -1409,7 +1400,6 @@ DEF_FUNC_BARE op_match_mapping
     push rdi
     mov rdi, rax
     lea rsi, [rel dict_type]
-    extern type_is_subtype
     call type_is_subtype
     pop rdi
     add rsp, 8
@@ -1558,7 +1548,6 @@ DEF_FUNC op_match_keys, MK_FRAME
     mov rdi, [rbp - MK_VALS]
     call obj_decref
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 END_FUNC op_match_keys
 
@@ -1595,7 +1584,6 @@ MC_BUFLEN    equ 240
 MC_BUF       equ 104 + MC_BUFLEN
 MC_FRAME     equ MC_BUF         ; + 0 pushes = 344, which is 8 mod 16
 
-extern str_type
 
 DEF_FUNC op_match_class, MC_FRAME
     PUBLISH_FRAME
@@ -1632,7 +1620,6 @@ DEF_FUNC op_match_class, MC_FRAME
     mov [rbp - MC_ORIGIN], rdx
     mov rdi, rdx
     mov rsi, [rbp - MC_CLASS]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .mc_isinstance_ok
@@ -1747,7 +1734,6 @@ DEF_FUNC op_match_class, MC_FRAME
     ; Resolve attribute through obj_getattr_opt (supports immediate int/float
     ; subjects as well as heap objects, swallowing AttributeError misses).
     mov rdi, [rbp - MC_SUBJ]
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below with ERR_PENDING_JUMP
     ERR_PENDING_JUMP
     test rax, rax
@@ -1937,8 +1923,6 @@ DEF_FUNC op_match_class, MC_FRAME
     call .mc_release_all
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - MC_BUF]
-    extern exc_TypeError_type
-    extern raise_exception
     call raise_exception
 
 ;; Writes the matched class's name into MC_BUF and answers the NUL after it.
@@ -2129,7 +2113,6 @@ DEF_FUNC_LOCAL typing_call, TYC_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     CSTRING rdi, "_typing"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rax
@@ -2139,7 +2122,6 @@ DEF_FUNC_LOCAL typing_call, TYC_FRAME
     call import_module          ; err: its 0 is tested below, once the name is released
     mov rbx, rax
     pop rdi
-    extern obj_decref
     call obj_decref
 
     pop rax
@@ -2156,7 +2138,6 @@ DEF_FUNC_LOCAL typing_call, TYC_FRAME
     push rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    extern dict_get
     call dict_get
     ERR_DICT_GET_JUMP
     mov [rbp - TYC_FN], rax

@@ -756,7 +756,6 @@ DEF_FUNC module_setattr
     pop rsi
     pop rdi
 .ms_dict_readonly:
-    extern exc_AttributeError_type
     SET_EXC exc_AttributeError_type, "readonly attribute"
     mov rax, -1
     leave
@@ -797,13 +796,136 @@ END_FUNC module_setattr
 ;; Note that __file__ here is the .pyc a module was loaded from, where
 ;; CPython's is the .py -- a difference in that attribute, not in this.
 ;; ============================================================================
-MR_FILE  equ 8
+MR_FILE    equ 8
 MR_BUILTIN equ 16       ; is this name in builtin_module_table?
-MR_FRAME equ 24            ; + 1 push = 32, 16-aligned
+MR_ARG     equ 24       ; 1-element argv for _module_repr(self)
+MR_MOD     equ 32       ; _frozen_importlib module ref
+MR_FN      equ 40       ; _module_repr callable ref
+MR_FRAME   equ 56       ; + 1 push = 64, 16-aligned
 DEF_FUNC module_repr, MR_FRAME
     push rbx
     mov rbx, rdi
     mov qword [rbp - MR_FILE], 0
+
+    ; Delegate to importlib._bootstrap._module_repr(self) when loaded,
+    ; matching CPython's module_repr().  Clear any error and fall back below.
+    extern sys_modules_dict
+    mov rax, [rel sys_modules_dict]
+    test rax, rax
+    jz .mr_fallback
+    CSTRING rdi, "_frozen_importlib"
+    call str_intern_cstr
+    test rax, rax
+    jz .mr_clear_fb
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_get               ; err: cleared on fallback below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_clear_fb
+    test rax, rax
+    jz .mr_fallback
+    V_TEST_PTR rax, rcx
+    ja .mr_fallback
+    mov [rbp - MR_MOD], rax
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel module_type]
+    cmp rcx, rdx
+    jne .mr_drop_mod_fb
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .mr_drop_mod_fb
+    CSTRING rdi, "_module_repr"
+    call str_intern_cstr
+    test rax, rax
+    jz .mr_drop_mod_clear_fb
+    mov rcx, [rbp - MR_MOD]
+    mov rdi, [rcx + PyModuleObject.mod_dict]
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_get               ; err: cleared on fallback below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_drop_mod_clear_fb
+    test rax, rax
+    jz .mr_drop_mod_fb
+    mov [rbp - MR_FN], rax
+    mov [rbp - MR_ARG], rbx
+    mov rdi, rax
+    lea rsi, [rbp - MR_ARG]
+    mov edx, 1
+    call obj_call_n             ; err: cleared on fallback below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MR_FN]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - MR_MOD]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_clear_res_fb
+    test rax, rax
+    jz .mr_fallback
+    V_TEST_PTR rax, rcx
+    ja .mr_fallback
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel str_type]
+    cmp rdi, rsi
+    je .mr_ret_str
+    push rax
+    sub rsp, 8
+    call type_is_subtype
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jnz .mr_ret_str
+    mov rdi, rax
+    call obj_decref
+    jmp .mr_fallback
+.mr_ret_str:
+    pop rbx
+    leave
+    ret
+.mr_drop_mod_clear_fb:
+    mov rdi, [rbp - MR_MOD]
+    call obj_decref
+    jmp .mr_clear_fb
+.mr_drop_mod_fb:
+    mov rdi, [rbp - MR_MOD]
+    test rdi, rdi
+    jz .mr_fallback
+    call obj_decref
+    jmp .mr_fallback
+.mr_clear_res_fb:
+    test rax, rax
+    jz .mr_clear_fb
+    DECREF_V rax, rcx
+.mr_clear_fb:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .mr_fallback
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.mr_fallback:
 
     extern obj_repr_buf
     extern obj_repr_buf_str
@@ -819,7 +941,6 @@ DEF_FUNC module_repr, MR_FRAME
     push rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    extern dict_get
     call dict_get       ; err: tested below, once the name is released
     pop rdi
     push rax
@@ -933,7 +1054,7 @@ END_FUNC module_repr
 
 ;; ============================================================================
 ;; module_repr_from(rdi = a module, rsi = its __file__ str)
-;;   -> rax = "<module 'name' from '/path'>", edx = TAG_PTR
+;;   -> rax = "<module 'name' from '/path'>"
 ;; ============================================================================
 MRF_MOD   equ 8
 MRF_FILE  equ 16
@@ -1089,7 +1210,7 @@ module_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_BASETYPE   ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_BASETYPE | TYPE_FLAG_SHARDED_RC   ; tp_flags
     dq 0                        ; tp_bases
     dq module_traverse                        ; tp_traverse
     dq module_clear_gc                        ; tp_clear
@@ -1099,6 +1220,9 @@ module_type:
     dq PyModuleObject.mod_dict  ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ;; ============================================================================
 ;; (was src/pyo/namespace.asm)
@@ -1106,17 +1230,8 @@ module_type:
 
 section .text
 
-extern obj_incref
-extern obj_decref
-extern dict_new
-extern dict_type
-extern str_type
-extern str_from_cstr
-extern str_from_cstr_heap
 extern str_new_heap
 extern obj_repr
-extern type_type
-extern exc_TypeError_type
 
 section .text
 
@@ -1367,7 +1482,6 @@ DEF_FUNC namespace_setattr, NSS_FRAME
     ret
 
 .nss_delete:
-    extern dict_del_opt
     call dict_del_opt         ; err: the key is an attribute name, a str
     test eax, eax
     js .nss_missing
@@ -1455,7 +1569,6 @@ DEF_FUNC namespace_repr, NR_FRAME
 
 .nr_recursive:
     lea rdi, [rel nr_recursive_str]
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     pop r13
     pop rbx
@@ -1567,8 +1680,7 @@ nr_recursive_str: db "namespace(...)", 0
 section .text
 
 ;; ============================================================================
-;; namespace_richcompare(rdi = left Value, rsi = right Value, edx = op,
-;;                       rcx = left tag, r8 = right tag)
+;; namespace_richcompare(rdi = left Value, rsi = right Value, edx = op)
 ;;   -> rax = Value (True/False), or NULL for NotImplemented
 ;;
 ;; Two namespaces are equal when their contents are, which is what makes
@@ -1577,7 +1689,6 @@ section .text
 ;; requires BOTH to be namespaces -- a subclass counts -- and then asks the
 ;; two dicts.
 ;; ============================================================================
-extern type_is_subtype
 extern dict_richcompare
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC namespace_richcompare, NRC_FRAME
@@ -1657,6 +1768,9 @@ namespace_type:
     dq PySimpleNamespaceObject.ns_dict  ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 
@@ -1721,7 +1835,7 @@ section .text
 
 ;; ============================================================================
 ;; module_type_new(rdi = type, rsi = args, rdx = nargs)
-;;   -> (rax = the new module, rdx = TAG_PTR); (0, 0) with a TypeError
+;;   -> (rax = the new module, rdx = heap ptr); (0, 0) with a TypeError
 ;;      pending on a bad argument
 ;; Fails: 0
 ;;
@@ -1888,7 +2002,6 @@ DEF_FUNC module_method_new, MMN_FRAME
     jz .mmn_not_a_type
     mov [rbp - MMN_TYPE], rdi
     lea rsi, [rel module_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .mmn_not_a_module

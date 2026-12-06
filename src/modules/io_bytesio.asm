@@ -11,6 +11,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+%include "io.inc"
 ASM_INIT
 
 ; --- from io.asm, the half this came out of ---
@@ -78,7 +79,6 @@ extern io_msg_whence2
 extern io_readinto_msg
 extern memoryview_type
 extern mv_format_B
-extern set_exception
 extern type_stamp_methods
 extern im_n_close
 extern im_n_enter
@@ -104,6 +104,14 @@ global im_n_flush
 ;; each, a NASM macro does not cross a file, and a header that only these two
 ;; files would include is the heavier of the two costs.  posixproc.asm's
 ;; POSIX_CHECK is the precedent.
+%macro IO_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -412,7 +420,7 @@ END_FUNC bytesio_init_fn
 
 ;; ============================================================================
 ;; BytesIO.read(size=-1) / read1(size=-1)
-;; bytesio_read_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_read_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 ;;
 ;; read1 is the same thing here: there is no underlying stream to make a
 ;; second call to, so one call always returns everything asked for.
@@ -476,7 +484,7 @@ END_FUNC bytesio_read_fn
 
 ;; ============================================================================
 ;; BytesIO.readline(size=-1) -- up to and including the newline
-;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 ;; ============================================================================
 DEF_FUNC bytesio_readline_fn, BR_FRAME
     test rsi, rsi
@@ -585,7 +593,6 @@ DEF_FUNC bytesio_readinto_fn, BRI_FRAME
     call ap_memcpy
 .bri_rel:
     lea rdi, [rbp - BRI_VIEW]
-    extern PyBuffer_Release
     call PyBuffer_Release
     mov rdx, [rbp - BRI_N]
     V_PACK_I64 rdx, rcx
@@ -626,7 +633,6 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     mov rdi, [rbp - BW_ARG]
     lea rsi, [rbp - BW_VIEW]
     xor edx, edx            ; PyBUF_SIMPLE
-    extern PyObject_GetBuffer
     call PyObject_GetBuffer
     ERR_M1 .fail
     mov r10, [rbp - BW_VIEW + Py_buffer.len]
@@ -905,7 +911,7 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
     ret
 END_FUNC bytesio_truncate_fn
 
-;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC bytesio_getvalue_fn
     test rsi, rsi
     jz .bg_argerr
@@ -952,14 +958,12 @@ DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
 
     mov edi, PyBytesIOBufObject_size
     lea rsi, [rel bytesiobuf_type]
-    extern gc_alloc
     call gc_alloc
     mov [rax + PyBytesIOBufObject.biob_bio], rbx
     push rax
     sub rsp, 8
     INCREF rbx
     mov rdi, [rsp + 8]
-    extern gc_track
     call gc_track
     mov rdi, [rsp + 8]
     extern memoryview_from_object
@@ -983,7 +987,7 @@ DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
 END_FUNC bytesio_getbuffer_fn
 
 ;; ============================================================================
-;; bytesio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 ;; BytesIO.close and the predicates.  close frees the storage, which is what
 ;; makes getvalue() after close a ValueError rather than an empty answer.
 ;; ============================================================================
@@ -1026,7 +1030,7 @@ DEF_FUNC bytesio_close_fn
     ret
 END_FUNC bytesio_close_fn
 
-;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 DEF_FUNC bytesio_closed_get_fn
     test rsi, rsi
     jz .bcg_argerr
@@ -1049,7 +1053,7 @@ DEF_FUNC bytesio_closed_get_fn
     ret
 END_FUNC bytesio_closed_get_fn
 
-;; bytesio_true_fn(rdi = args, rsi = nargs) -> rax = True (rdx = TAG_PTR) or 0
+;; bytesio_true_fn(rdi = args, rsi = nargs) -> rax = True (rdx = heap ptr) or 0
 ;; A BytesIO is readable, writable and seekable whenever it is open, so the
 ;; three predicates differ only in nothing at all -- but each still has to
 ;; raise on a closed buffer, which is why they are not one function.
@@ -1071,7 +1075,7 @@ DEF_FUNC bytesio_true_fn
     ret
 END_FUNC bytesio_true_fn
 
-;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 DEF_FUNC bytesio_enter_fn
     test rsi, rsi
     jz .ben_argerr
@@ -1090,7 +1094,7 @@ DEF_FUNC bytesio_enter_fn
     ret
 END_FUNC bytesio_enter_fn
 
-;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC bytesio_exit_fn
     test rsi, rsi
     jz .bex_argerr
@@ -1107,7 +1111,7 @@ DEF_FUNC bytesio_exit_fn
 END_FUNC bytesio_exit_fn
 
 ;; ============================================================================
-;; bytesio_iter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; bytesio_iter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 ;; Iteration: `for line in BytesIO(...)`.  The object is its own iterator, as
 ;; every file object in Python is.
 ;; ============================================================================
@@ -1129,7 +1133,7 @@ DEF_FUNC bytesio_iter_fn
     ret
 END_FUNC bytesio_iter_fn
 
-;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC bytesio_next_fn
     test rsi, rsi
     jz .bnx_argerr
@@ -1326,6 +1330,9 @@ bytesiobuf_type:
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq bytesiobuf_as_buffer     ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 section .text
 
 
@@ -1649,7 +1656,7 @@ DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
     mov rdi, rbx
     lea rsi, [rel bytesio_new_fn]
     call add_new_staticmethod
-    IO_METHOD im_n_init,       bytesio_init_fn
+    IO_METHOD_KW im_n_init,    bytesio_init_fn
     IO_METHOD im_n_read,       bytesio_read_fn
     IO_METHOD im_n_read1,      bytesio_read_fn
     IO_METHOD im_n_readline,   bytesio_readline_fn

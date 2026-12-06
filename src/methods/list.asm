@@ -410,7 +410,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     mov qword [rbp - LS_NK], 0
 
     ; --- Parse keyword arguments ---
-    extern ap_strcmp
     mov rax, r13
     test rax, rax
     jz .ls_no_kw
@@ -1101,7 +1100,6 @@ DEF_FUNC list_dunder_delitem
     mov rdi, rax
     call list_ass_subscript
     ERR_M1 .lddi_fail
-    extern none_singleton
     RET_NONE
     leave
     ret
@@ -1125,11 +1123,9 @@ DEF_FUNC list_dunder_contains
     ; eax = 0 or 1 → return bool
     test eax, eax
     jz .ldc_false
-    extern bool_true
     lea rax, [rel bool_true]
     jmp .ldc_done
 .ldc_false:
-    extern bool_false
     lea rax, [rel bool_false]
 .ldc_done:
     INCREF rax

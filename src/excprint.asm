@@ -159,7 +159,6 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov rdi, rsi
     test rdi, rdi
     jz .tpu_unknown
-    extern obj_repr
     call obj_repr               ; err: 0 checked below
     V_TEST_PTR rax, rdx
     ja .tpu_failed
@@ -241,17 +240,14 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov qword [rbp - TPH_ARG], 0
 
     ; sys.unraisablehook, if sys is loaded and something replaced it.
-    extern sys_module_obj
     mov rbx, [rel sys_module_obj]
     test rbx, rbx
     jz .tph_default
     CSTRING rdi, "unraisablehook"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     push rax
     mov rdi, rbx
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
     pop rdi
@@ -264,11 +260,9 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     ; The default is this printer wearing a builtin's clothes; calling it
     ; would be a detour through a structseq and back.
     mov rax, [rbx + PyObject.ob_type]
-    extern builtin_func_type
     lea rcx, [rel builtin_func_type]
     cmp rax, rcx
     jne .tph_call_hook
-    extern sys_unraisablehook_func
     mov rax, [rbx + PyBuiltinObject.func_ptr]
     lea rcx, [rel sys_unraisablehook_func]
     cmp rax, rcx
@@ -277,9 +271,6 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 .tph_call_hook:
     mov [rbp - TPH_HOOK], rbx
     ; The five-field structseq CPython passes.
-    extern unraisable_args_type
-    extern structseq_new
-    extern structseq_set
     lea rdi, [rel unraisable_args_type]
     call structseq_new
     test rax, rax
@@ -337,7 +328,6 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rdi, [rbp - TPH_HOOK]
     lea rsi, [rbp - TPH_ARGV]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n             ; err: a hook that raises is reported below
     push rax
     ; A hook that raises is reported against the HOOK, and the exception it
@@ -750,9 +740,6 @@ TPN_TMP   equ 32            ; owned: the name, a str, a repr
 TPN_ITEM  equ 40            ; owned while its str() runs
 TPN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
-extern list_type
-extern obj_repr
-extern type_is_subtype
 
 DEF_FUNC tb_print_notes, TPN_FRAME
     mov [rbp - TPN_EXC], rdi
@@ -1000,6 +987,97 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     test rax, rax
     jz .tp_body
     mov [rbp - TP_TB], rax
+
+    ; Honor sys.tracebacklimit (default 1000; <= 0 suppresses header & frames).
+    mov ebx, 1000
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .tp_apply_limit
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .tp_apply_limit
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "tracebacklimit"
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov rsi, rax
+    add rsp, 8
+    pop rdi                     ; sys.__dict__
+    test rsi, rsi
+    jz .tp_apply_limit
+    push rsi
+    sub rsp, 8
+    call dict_get               ; err: cleared if pending
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tp_lim_clr
+    test rax, rax
+    jz .tp_apply_limit
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern int_is_integer
+    call int_is_integer
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jz .tp_lim_drop
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_to_i64
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tp_lim_clr
+    jmp .tp_apply_limit
+.tp_lim_drop:
+    DECREF_V rax, rcx
+    jmp .tp_apply_limit
+.tp_lim_clr:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tp_apply_limit
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov ebx, 1000
+.tp_apply_limit:
+    test rbx, rbx
+    jle .tp_body                ; limit <= 0: omit header and frames entirely
+    ; Count depth of linked traceback and skip outermost (depth - limit) frames.
+    mov rax, [rbp - TP_TB]
+    xor ecx, ecx
+.tp_cnt_loop:
+    test rax, rax
+    jz .tp_cnt_done
+    inc rcx
+    mov rax, [rax + PyTracebackObject.tb_next]
+    jmp .tp_cnt_loop
+.tp_cnt_done:
+    cmp rcx, rbx
+    jle .tp_lim_ok
+    sub rcx, rbx
+    mov rax, [rbp - TP_TB]
+.tp_skip_loop:
+    test rcx, rcx
+    jz .tp_skip_done
+    mov rax, [rax + PyTracebackObject.tb_next]
+    dec rcx
+    jmp .tp_skip_loop
+.tp_skip_done:
+    mov [rbp - TP_TB], rax
+.tp_lim_ok:
     mov qword [rbp - TP_LASTC], 0
     mov qword [rbp - TP_LASTL], -1
     mov qword [rbp - TP_CNT], 0
@@ -1273,7 +1351,6 @@ twn_get_str:
     mov [rbp - TWN_KEY], rax
     mov rdi, [rbp - TWN_TYPE]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
@@ -1614,7 +1691,6 @@ sh_attr_int:
     push rdx
     push rax
     mov rdi, rax
-    extern int_fits_i64
     call int_fits_i64
     pop rdi
     pop rdx
@@ -1622,7 +1698,6 @@ sh_attr_int:
     jz .shi_bad_obj
     push rdi
     sub rsp, 8
-    extern int_to_i64
     call int_to_i64
     add rsp, 8
     pop rdi

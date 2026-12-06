@@ -79,7 +79,6 @@ section .bss
 ; Set by format_apply_spec_printf and read once, at the top of
 ; format_apply_spec, which zeroes it again immediately -- so a nested format
 ; (a __format__ that formats something of its own) cannot inherit it.
-fs_printf_pending: resq 1
 section .text
 
 ;; ============================================================================
@@ -217,29 +216,23 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jge .fs_after_zero
     cmp byte [r13 + r14], '0'
     jne .fs_after_zero
-    mov qword [rbp - FS_ZERO], 1
-    ; The `0` flag supplies a fill only when none was written.  CPython guards
-    ; this with fill_char_specified, and without it `format(-7, "*^-05d")`
-    ; answered '0-700': the 0 overwrote the '*' that was given two characters
-    ; earlier.
+    ; The `0` flag supplies fill '0' when no fill was given, and marks
+    ; zero-padding (which sets '=' alignment for numeric types only; since
+    ; Python 3.10, '0' on strings pads with '0' using default '<' alignment).
     cmp qword [rbp - FS_FILLGIVEN], 0
     jne .fs_zero_keep_fill
     mov qword [rbp - FS_FILL], '0'
-.fs_zero_keep_fill:
     cmp qword [rbp - FS_ALIGN], 0
-    jne .fs_zero_taken
-    mov qword [rbp - FS_ALIGN], '='
-.fs_zero_taken:
+    jne .fs_zero_keep_fill
+    mov qword [rbp - FS_ZERO], 1
+.fs_zero_keep_fill:
     inc r14
 
 .fs_after_zero:
-    ; Zero padding is not a flag of its own in CPython: it IS fill '0' with
-    ; align '=', which is what the `0` above supplies when nothing else did.
-    ; Deriving it here rather than trusting the flag is what makes an explicit
-    ; fill win -- `format(255, "*=06,")` pads with '*' and has nothing to
-    ; group, where the flag alone zero-padded and then grouped the padding
-    ; into '00,255'.
-    mov qword [rbp - FS_ZERO], 0
+    ; Zero padding applies when '0' flag set FS_ZERO=1 (no explicit fill/align),
+    ; or when the caller explicitly wrote '0=' (fill='0', align='=').
+    cmp qword [rbp - FS_ZERO], 0
+    jne .fs_zero_settled
     cmp qword [rbp - FS_FILL], '0'
     jne .fs_zero_settled
     cmp qword [rbp - FS_ALIGN], '='
@@ -386,7 +379,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_family_done
-    extern bool_type
     mov rdx, [r15 + PyTypeObject.tp_flags]
     ; For any non-exact builtin subclass (bool, int/float/str/complex subclass,
     ; or plain object), an empty format_spec delegates to str(self) in Python 3.12.
@@ -485,7 +477,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rax, [rel float_type]
     cmp r15, rax
     je .fs_body_float
-    extern complex_type
     lea rax, [rel complex_type]
     cmp r15, rax
     je .fs_body_complex
@@ -575,10 +566,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov rdi, rax
     CSTRING rsi, "'"
     call rbt_append_cstr
-    extern exc_ValueError_type
     lea rdi, [rel exc_ValueError_type]
     mov rsi, rsp
-    extern set_exception
     call set_exception
     jmp .fs_fail
 
@@ -614,7 +603,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_typed_not_complex:
     ; A numeric type letter needs a number.
     cmp rcx, 's'
-    je .fs_str_code
+    jne .fs_not_s_code
+    cmp qword [rbp - FS_GROUP], 0
+    jne .fs_bad_group
+    jmp .fs_str_code
+.fs_not_s_code:
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_bad_numeric_type
@@ -721,7 +714,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_body_int
 
 .fs_int_precision:
-    extern exc_ValueError_type
     FAIL exc_ValueError_type, \
           "Precision not allowed in integer format specifier", .fs_fail
 
@@ -747,6 +739,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; straight there before any of these checks existed.
     cmp qword [rbp - FS_TYPE], 's'
     jne .fs_str_typed_ok
+    cmp qword [rbp - FS_GROUP], 0
+    jne .fs_bad_group
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_str_typed_ok
@@ -762,7 +756,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_body_str
 
 .fs_sign_on_str:
+    cmp qword [rbp - FS_SIGN], ' '
+    je .fs_space_on_str
     FAIL exc_ValueError_type, "Sign not allowed in string format specifier", .fs_fail
+.fs_space_on_str:
+    FAIL exc_ValueError_type, "Space not allowed in string format specifier", .fs_fail
 .fs_alt_on_str:
     FAIL exc_ValueError_type, \
           "Alternate form (#) not allowed in string format specifier", .fs_fail
@@ -775,7 +773,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     sub rsp, 64
     mov rdi, rsp
     CSTRING rsi, "Cannot specify '"
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rcx, [rbp - FS_GROUP]
     mov [rax], cl
@@ -813,7 +810,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp qword [rbp - FS_PREC], -1
     jne .fs_char_prec
     mov rdi, [rbp - FS_VALUE]
-    extern obj_as_index
     call obj_as_index
     ERR_M1 .fs_fail
     test rax, rax
@@ -881,12 +877,24 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_pad
 
 .fs_body_float:
+    cmp qword [rbp - FS_ZERO], 0
+    je .fs_bf_go
+    cmp qword [rbp - FS_ALIGN], 0
+    jne .fs_bf_go
+    mov qword [rbp - FS_ALIGN], '='
+.fs_bf_go:
     call format_float_body
     mov [rbp - FS_BODY], rax
     call fs_apply_grouping
     jmp .fs_pad
 
 .fs_body_int:
+    cmp qword [rbp - FS_ZERO], 0
+    je .fs_bi_go
+    cmp qword [rbp - FS_ALIGN], 0
+    jne .fs_bi_go
+    mov qword [rbp - FS_ALIGN], '='
+.fs_bi_go:
     call format_int_body
     ERR_NULL .fs_fail
     mov [rbp - FS_BODY], rax
@@ -980,6 +988,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rcx, [rel str_type]
     mov [r15 + PyObject.ob_type], rcx
     mov qword [r15 + PyStrObject.ob_hash], -1
+    mov qword [r15 + PyStrObject.ob_cp_index], 0
     mov [r15 + PyStrObject.ob_size], r13
     mov [r15 + PyStrObject.ob_length], r13   ; corrected once the bytes are in
 
@@ -1111,7 +1120,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; r15 does not hold the value's type yet: it is assigned after the parse,
     ; and this is reached from inside it.
     mov rdi, [rbp - FS_VALUE]
-    extern value_type
     call value_type
     mov r14, rax                ; the parse is over; r14 is free
 
@@ -1458,7 +1466,6 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     push rcx
     push rsi
     lea rdi, [rcx + 16]
-    extern ap_malloc
     call ap_malloc
     mov [rbp - FIB_HEAP], rax
     mov rbx, rax
@@ -1486,7 +1493,6 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     jmp .fib_assemble
 
 .fib_wide_error:
-    extern exc_OverflowError_type
     FAIL exc_OverflowError_type, "%c arg not in range(0x110000)", .fib_fail
 END_FUNC format_int_body
 
@@ -1809,9 +1815,6 @@ FLB_RLEN   equ 120
 FLB_HASGRP equ 128
 FLB_FRAME  equ 136              ; + 5 pushes (40) = 176, 16-aligned
 extern localeconv
-extern ap_malloc
-extern ap_free
-extern str_new_heap
 
 DEF_FUNC_LOCAL format_locale_body, FLB_FRAME
     push rbx
@@ -2607,6 +2610,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbx + PyStrObject.ob_size]
     lea rdx, [rcx + 2]
     mov [rax + PyStrObject.ob_size], rdx
@@ -2726,6 +2730,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
+    mov qword [rax + PyStrObject.ob_cp_index], 0
     mov rcx, [rbx + PyStrObject.ob_size]
     inc rcx
     mov [rax + PyStrObject.ob_size], rcx
@@ -2785,10 +2790,50 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
 
     mov rax, [r12 - FS_TYPE]
     test rax, rax
-    jz .fcb_repr                        ; an empty spec is repr, exactly
+    jnz .fcb_formatted
+    cmp qword [r12 - FS_PREC], 0
+    jge .fcb_formatted
+    cmp qword [r12 - FS_SIGNGIVEN], 0
+    jne .fcb_formatted
+    cmp qword [r12 - FS_GROUP], 0
+    jne .fcb_formatted
+    cmp qword [r12 - FS_ALT], 0
+    je .fcb_repr                        ; bare empty spec is repr, exactly
 
-    ; ---- build ".<prec><type>" ---------------------------------------------
+.fcb_formatted:
+    ; Empty type with no precision: render shortest repr for each part
+    ; (stripping trailing '.0' unless '#' was given, which strips just '0').
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_build_spec
+    cmp qword [r12 - FS_PREC], 0
+    jge .fcb_build_spec
+    mov rax, [rbp - FCB_SELF]
+    mov rdi, [rax + PyComplexObject.cval_real]
+    V_FROM_F64 rdi, rcx
+    call float_repr
+    mov rdi, rax
+    mov rsi, [r12 - FS_ALT]
+    call fcb_trim_dotzero
+    mov [rbp - FCB_RE], rax
+    mov rax, [rbp - FCB_SELF]
+    mov rdi, [rax + PyComplexObject.cval_imag]
+    V_FROM_F64 rdi, rcx
+    call float_repr
+    mov rdi, rax
+    mov rsi, [r12 - FS_ALT]
+    call fcb_trim_dotzero
+    mov [rbp - FCB_IM], rax
+    jmp .fcb_after_render
+
+.fcb_build_spec:
+    ; ---- build "[#].<prec><type>" ------------------------------------------
     lea rbx, [rbp - FCB_SPEC]
+    xor ecx, ecx
+    cmp qword [r12 - FS_ALT], 0
+    je .fcb_no_alt
+    mov byte [rbx], '#'
+    inc ecx
+.fcb_no_alt:
     mov rax, [r12 - FS_PREC]
     test rax, rax
     jge .fcb_prec_given
@@ -2798,8 +2843,8 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     jle .fcb_prec_ok
     mov eax, 999
 .fcb_prec_ok:
-    mov byte [rbx], '.'
-    mov ecx, 1
+    mov byte [rbx + rcx], '.'
+    inc rcx
     xor r8d, r8d                        ; a digit has been emitted
     mov r9d, 100
     xor edx, edx
@@ -2830,8 +2875,11 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbx + rcx], al
     inc rcx
     mov rax, [r12 - FS_TYPE]
+    test rax, rax
+    jz .fcb_use_g
     cmp al, 'n'
     jne .fcb_put_type
+.fcb_use_g:
     mov al, 'g'
 .fcb_put_type:
     mov [rbx + rcx], al
@@ -2843,7 +2891,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdi, [rax + PyComplexObject.cval_real]
     lea rsi, [rbp - FCB_SPEC]
     mov rdx, [rbp - FCB_SPECLEN]
-    extern float_format_spec
     call float_format_spec
     mov [rbp - FCB_RE], rax
 
@@ -2854,7 +2901,31 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call float_format_spec
     mov [rbp - FCB_IM], rax
 
-    ; Apply locale grouping to both halves when presentation type is 'n'.
+.fcb_after_render:
+
+    ; Apply explicit grouping (',' or '_') or locale grouping ('n') to both halves.
+    cmp qword [r12 - FS_GROUP], 0
+    je .fcb_chk_locale
+    mov rdi, [rbp - FCB_RE]
+    mov rsi, [r12 - FS_GROUP]
+    xor edx, edx
+    xor ecx, ecx
+    call format_group_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_RE]
+    call obj_decref
+    mov [rbp - FCB_RE], rbx
+    mov rdi, [rbp - FCB_IM]
+    mov rsi, [r12 - FS_GROUP]
+    xor edx, edx
+    xor ecx, ecx
+    call format_group_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_IM]
+    call obj_decref
+    mov [rbp - FCB_IM], rbx
+    jmp .fcb_join
+.fcb_chk_locale:
     cmp qword [r12 - FS_TYPE], 'n'
     jne .fcb_join
     mov rdi, [rbp - FCB_RE]
@@ -2862,7 +2933,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call format_locale_body
     mov rbx, rax
     mov rdi, [rbp - FCB_RE]
-    extern obj_decref
     call obj_decref
     mov [rbp - FCB_RE], rbx
     mov rdi, [rbp - FCB_IM]
@@ -2874,18 +2944,35 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbp - FCB_IM], rbx
 
 .fcb_join:
-    ; ---- join: [sign] re [+] im 'j' ----------------------------------------
-    ; Room for both halves, an explicit sign on each, the 'j' and a NUL.
+    ; ---- join: [ '(' ] [sign] re [+] im 'j' [ ')' ] ------------------------
+    ; Empty type code with +0.0 real and no explicit sign omits real & parens.
     mov rdi, [rbp - FCB_RE]
     mov rdi, [rdi + PyStrObject.ob_size]
     mov rax, [rbp - FCB_IM]
     add rdi, [rax + PyStrObject.ob_size]
-    add rdi, 8
-    extern ap_malloc
+    add rdi, 12
     call ap_malloc
     mov [rbp - FCB_OUT], rax
     mov rbx, rax                        ; rbx = write cursor
 
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_emit_real
+    ; Empty type: check if real == +0.0 (all-zero bits) and sign is not '+'/' '.
+    mov rax, [r12 - FS_SIGN]
+    cmp rax, '+'
+    je .fcb_open_paren
+    cmp rax, ' '
+    je .fcb_open_paren
+    mov rax, [rbp - FCB_SELF]
+    cmp qword [rax + PyComplexObject.cval_real], 0
+    jne .fcb_open_paren
+    ; Omit real part and parens; emit imag directly without leading '+'.
+    jmp .fcb_im_signed
+.fcb_open_paren:
+    mov byte [rbx], '('
+    inc rbx
+
+.fcb_emit_real:
     ; The sign flag is the real part's; float_format_spec knows nothing of it.
     mov rax, [rbp - FCB_RE]
     cmp qword [rax + PyStrObject.ob_size], 0
@@ -2906,10 +2993,9 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     lea rsi, [rax + PyStrObject.data]
     mov rdx, [rax + PyStrObject.ob_size]
     add rbx, rdx
-    extern ap_memcpy
     call ap_memcpy
 
-    ; The imaginary part is always signed.
+    ; The imaginary part is always signed when real is shown.
     mov rax, [rbp - FCB_IM]
     cmp qword [rax + PyStrObject.ob_size], 0
     jle .fcb_im_signed
@@ -2926,20 +3012,31 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call ap_memcpy
     mov byte [rbx], 'j'
     inc rbx
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_finish
+    mov rax, [r12 - FS_SIGN]
+    cmp rax, '+'
+    je .fcb_close_paren
+    cmp rax, ' '
+    je .fcb_close_paren
+    mov rax, [rbp - FCB_SELF]
+    cmp qword [rax + PyComplexObject.cval_real], 0
+    je .fcb_finish
+.fcb_close_paren:
+    mov byte [rbx], ')'
+    inc rbx
+.fcb_finish:
 
     ; ---- wrap up -----------------------------------------------------------
     mov rdi, [rbp - FCB_OUT]
     mov rsi, rbx
     sub rsi, rdi                        ; the byte length
-    extern str_new_heap
     call str_new_heap
     mov rbx, rax                        ; the finished body
 
     mov rdi, [rbp - FCB_OUT]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - FCB_RE]
-    extern obj_decref
     call obj_decref
     mov rdi, [rbp - FCB_IM]
     call obj_decref
@@ -2963,6 +3060,39 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     ret
 END_FUNC format_complex_body
 
+;; fcb_trim_dotzero(rdi = owned PyStrObject*, rsi = alt_flag) -> owned PyStrObject*
+;; Strips trailing ".0" (or just "0" when alt_flag != 0) from float_repr output.
+DEF_FUNC_LOCAL fcb_trim_dotzero, 16
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, 2
+    jl .ftd_keep
+    cmp byte [rdi + PyStrObject.data + rcx - 2], '.'
+    jne .ftd_keep
+    cmp byte [rdi + PyStrObject.data + rcx - 1], '0'
+    jne .ftd_keep
+    sub rcx, 2
+    test rsi, rsi
+    jz .ftd_cut
+    inc rcx
+.ftd_cut:
+    push rdi
+    sub rsp, 8
+    lea rdi, [rdi + PyStrObject.data]
+    mov rsi, rcx
+    call str_new_heap
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    mov rax, [rsp]
+    add rsp, 16
+    leave
+    ret
+.ftd_keep:
+    mov rax, rdi
+    leave
+    ret
+END_FUNC fcb_trim_dotzero
+
 
 ;; ############################################################################
 ;;            %-FORMATTING: CHECKING THE ARGUMENT AGAINST THE CONVERSION
@@ -2975,8 +3105,6 @@ END_FUNC format_complex_body
 extern int_is_integer
 extern int_float
 extern float_int
-extern float_type
-extern obj_as_index
 extern dunder_lookup
 extern dunder_call_1
 extern type_is_subtype
@@ -3031,19 +3159,56 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     leave
     ret
 
-;; %d, %i and %u: an integer, a float truncated toward zero, or __index__.
+;; %d, %i and %u: an integer, a float truncated toward zero, __int__, or __index__.
 .fpc_int_like:
     call .fpc_arg_is_int
     test eax, eax
     jnz .fpc_pass
     call .fpc_arg_is_float
     test eax, eax
-    jz .fpc_int_dunder
+    jz .fpc_int_try_dunder_int
     mov rdi, [rbp - FPC_VAL]
     call float_int            ; err: the 0 is this function's own answer
     mov edx, 1
     leave
     ret
+.fpc_int_try_dunder_int:
+    mov rdi, [rbp - FPC_VAL]
+    V_TEST_PTR rdi, rax
+    ja .fpc_int_bad
+    test rdi, rdi
+    jz .fpc_int_bad
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel fpc_name_int]
+    call dunder_exists
+    test eax, eax
+    jz .fpc_int_dunder
+    mov rdi, [rbp - FPC_VAL]
+    lea rsi, [rel fpc_name_int]
+    call dunder_call_1
+    ERR_NULL .fpc_fail
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_is_integer
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .fpc_int_ret_bad
+    mov rax, rdi
+    mov edx, 1
+    leave
+    ret
+.fpc_int_ret_bad:
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, `__int__ returned non-int (type \x01)`
+    mov rsi, [rsp + 8]
+    call set_type_error_with_name
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .fpc_fail
 
 ;; %x, %X, %o and %b: an integer only.  A float is a TypeError, not a
 ;; truncation -- CPython is strict here and lax for %d.
@@ -3187,6 +3352,7 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
 section .rodata
 align 8
 ffb_hundred:     dq 100.0
+fpc_name_int:    db "__int__", 0
 fpc_name_index:  db "__index__", 0
 fpc_name_float:  db "__float__", 0
 fpc_msg_real:    db ` format: a real number is required, not \x01`, 0
@@ -3194,7 +3360,6 @@ fpc_msg_integer: db ` format: an integer is required, not \x01`, 0
 fpc_msg_notreal: db `must be real number, not \x01`, 0
 
 section .bss
-fpc_msgbuf: resb 96
 
 section .text
 END_FUNC fmt_percent_coerce
@@ -3209,7 +3374,6 @@ END_FUNC fmt_percent_coerce
 ;; string out of it.
 ;; ============================================================================
 extern set_type_error_with_name
-extern str_type
 global format_require_str
 DEF_FUNC_BARE format_require_str
     V_TEST_PTR rdi, rcx

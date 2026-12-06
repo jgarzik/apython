@@ -49,7 +49,6 @@ extern sym_scope_of
 extern sym_flags_of
 extern sym_is_function_like
 extern sym_lp_index
-extern sym_scope_of
 
 extern exc_SyntaxError_type
 
@@ -726,7 +725,6 @@ DEF_FUNC cg_annotation, CGA_FRAME
     pop rdi
     push rcx
     sub rsp, 8
-    extern obj_decref
     call obj_decref
     add rsp, 8
     pop rax
@@ -1033,7 +1031,6 @@ DEF_FUNC cg_annotations, CA_FRAME
     CSTRING rdx, "invalid syntax"
     mov ecx, [rbp - CA_LINE]
     xor r8d, r8d
-    extern comp_error
     call comp_error
     mov eax, -1
     add rsp, 8
@@ -1766,7 +1763,6 @@ DEF_FUNC cg_return_none, 16
     push rbx
     push r12
     mov rbx, rdi
-    extern none_singleton
     lea rsi, [rel none_singleton]
     INCREF rsi
     mov rdi, rbx
@@ -1958,6 +1954,15 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov ecx, [rax + AstNode.a]
     test ecx, ecx
     jz .bare
+    ; PEP 525: 'return' with a value inside an async generator is a SyntaxError.
+    test dword [r12 + CompUnit.flags], CO_ASYNC_GENERATOR
+    jz .ret_not_asyncgen
+    mov rdi, rbx
+    mov esi, r13d
+    CSTRING rdx, "'return' with value in async generator"
+    call comp_error_node
+    jmp .fail
+.ret_not_asyncgen:
 
     mov edx, ecx
     mov rdi, rbx
