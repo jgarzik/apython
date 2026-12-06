@@ -883,7 +883,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jne .fs_bf_go
     mov qword [rbp - FS_ALIGN], '='
 .fs_bf_go:
-    call format_float_body
+    call format_float_body      ; err: a 0 body is .fs_pad's error exit
     mov [rbp - FS_BODY], rax
     call fs_apply_grouping
     jmp .fs_pad
@@ -936,10 +936,16 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
     ; ---- pad to width ------------------------------------------------------
 .fs_pad:
+    ; Every body arm lands here, and a body that failed to build is 0 with
+    ; its exception pending: an allocation inside format_float_body, the
+    ; locale or grouping pass, the precision pad, a truncated str's copy.
+    ; This used to read ob_size through the 0.
+    mov rbx, [rbp - FS_BODY]
+    test rbx, rbx
+    jz .fs_fail
     ; A width counts characters.  r12 stays the body's byte length -- it is
     ; what gets copied -- but the comparison and the padding count are in code
     ; points, and the buffer is the body's bytes plus that many ASCII pads.
-    mov rbx, [rbp - FS_BODY]
     mov r12, [rbx + PyStrObject.ob_size]
     mov rax, [rbx + PyStrObject.ob_length]
     mov r13, [rbp - FS_WIDTH]
@@ -1505,6 +1511,8 @@ END_FUNC format_int_body
 ;; about how a zero pad and a separator interact is written once.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL fs_apply_grouping
+    cmp qword [rbp - FS_BODY], 0
+    je .fag_done                ; the body failed; .fs_pad reports it
     cmp qword [rbp - FS_GROUP], 0
     jne .fag_explicit
     cmp qword [rbp - FS_TYPE], 'n'
@@ -2156,6 +2164,7 @@ END_FUNC format_locale_body
 ;; Delegates the digits to float_format_spec, which already knows how to
 ;; render a double to a precision and a type letter, then leaves padding to
 ;; the caller.
+;; Fails: 0
 ;; ============================================================================
 FFB_ADDDOT equ 8         ; 1 when an empty type needs its ".0" put back
 FFB_PCT   equ 16         ; 1 when the type letter was '%'
@@ -2643,6 +2652,8 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; '+0.00' -- and, worse, the add-sign arm fell THROUGH into the coercion,
     ; so `format(0.0, "+z")` had its own '+' read as the sign to strip.
     mov qword [r12 - FS_SIGNCH], 0
+    test rax, rax
+    jz .ffb_done                ; a string failed to build: 0, error pending
     cmp qword [rax + PyStrObject.ob_size], 0
     jle .ffb_done
     cmp byte [rax + PyStrObject.data], '-'
@@ -3433,7 +3444,7 @@ DEF_FUNC_BARE_LOCAL fs_printf_precision
     mov rsi, rdi                ; all ASCII, so bytes and code points agree
     call str_alloc_bytes
     test rax, rax
-    jz .fpp_out
+    jz .fpp_oom
     push rax                    ; the new body, while the copies run
     sub rsp, 8
 
@@ -3477,6 +3488,14 @@ DEF_FUNC_BARE_LOCAL fs_printf_precision
     mov rdi, rbx
     call obj_decref
     mov [rbp - FS_BODY], r13
+    jmp .fpp_out
+.fpp_oom:
+    ; str_alloc_bytes left MemoryError pending.  Returning with the old body
+    ; in place would hand the caller a result AND an exception; drop it, and
+    ; .fs_pad's NULL check takes the error exit.
+    mov rdi, rbx
+    call obj_decref
+    mov qword [rbp - FS_BODY], 0
 .fpp_out:
     pop r13
     pop r12
