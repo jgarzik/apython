@@ -38,7 +38,7 @@ print("a list holds it       ", any(r is holder_list for r in refs))
 print("a dict holds it       ", any(r is holder_dict for r in refs))
 # An instance's __dict__ is a referrer here and not in CPython 3.12, whose
 # managed dict is not a separate tracked object -- the layout difference
-# DIVERGENCES.md records, not this walk.
+# doc/divergences.md records, not this walk.
 print("nothing holds this    ", gc.get_referrers(object()) == [])
 print("two at once           ",
       len(gc.get_referrers(holder_list, holder_dict)) >= 0)

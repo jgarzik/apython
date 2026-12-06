@@ -12,7 +12,7 @@
 # funnel consults it when its own chain misses, so one filled-in slot reaches
 # all forty at once.  array is the first to fill it in.
 #
-# Two deliberate differences, both recorded in DIVERGENCES.md, so this file
+# Two deliberate differences, both recorded in doc/divergences.md, so this file
 # tests only what agrees.  A view obtained through the slot is READ-ONLY, where
 # CPython's over an array is writable; and it is a view of BYTES -- format 'B',
 # itemsize 1 -- where CPython's keeps the array's own format, so len() and

@@ -4,7 +4,8 @@ assembly time and expensive to find at runtime.
 
 All checks run tree-wide over every hand-written .asm file in src/ (plus
 header checks over src/include/*.inc and src/compiler/compiler.inc).
-See STYLE.md for the full list of enforced rules.
+Each check_* function's docstring states the rule it enforces;
+doc/asm-style.md teaches the conventions behind them.
 
 Run standalone, or as part of `make check`.
 """
@@ -43,6 +44,8 @@ def check_no_raw_ob_head(paths):
     return bad
 
 def check_field_widths(files, fields):
+    """A `resd 1` struct field is read into a 32-bit register: a 64-bit load
+    reads the neighbouring field into the upper half."""
     bad = []
     if not fields:
         return bad
@@ -318,6 +321,8 @@ CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
 
 
 def check_alignment(files):
+    """In a call-entered function with a frame, (frame + 8*pushes + extra
+    sub rsp) % 16 == 0, so rsp is 16-byte aligned at every call."""
     # Opcode handlers are reached by `jmp` from the dispatcher, not by `call`,
     # so they are entered 16-byte ALIGNED and want the OPPOSITE parity from an
     # ordinary function.  check_handler_alignment below is what judges them;
@@ -584,7 +589,7 @@ def docblock_debt(path):
 
     A docblock is the heavy separator block immediately above the DEF_FUNC,
     reached past whatever frame-layout `equ` constants sit between the two --
-    STYLE.md puts them there on purpose, so they must not break the
+    doc/asm-style.md puts them there on purpose, so they must not break the
     association.
     """
     lines = open(path).read().split('\n')
@@ -605,7 +610,7 @@ def docblock_debt(path):
         if not re.match(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+\w+', L):
             continue
         j = i - 1
-        # Walk back over the frame-layout constants STYLE.md puts between the
+        # Walk back over the frame-layout constants doc/asm-style.md puts between the
         # docblock and the DEF_FUNC, and over a single-semicolon comment on
         # one of them -- an `equ` that needs explaining is still part of the
         # layout block, not a docblock of its own.
@@ -1139,7 +1144,7 @@ def _enc_lines(path):
     return out
 
 def check_encoding(files):
-    """Four shorter-encoding rules, tree-wide.  See STYLE.md."""
+    """Four shorter-encoding rules, tree-wide.  See doc/asm-style.md."""
     bad = []
     for path in files:
         for n, s, raw in _enc_lines(path):
@@ -2408,20 +2413,6 @@ def check_narrow_exports(files):
     return bad
 
 
-def check_style_table():
-    """Every check main() runs has a row in STYLE.md's rule table, and every
-    row names a check main() runs.  The table is where a reader learns what
-    lint enforces; a check missing from it is a rule nobody can find."""
-    src = open(os.path.abspath(__file__)).read()
-    called = set(re.findall(r'\+?\s*(check_\w+)\(', src[src.index('\ndef main'):]))
-    style = open(os.path.join(ROOT, 'STYLE.md')).read()
-    listed = set(re.findall(r'`(check_\w+)`', style))
-    return ([('STYLE.md', 0, "lint check %s has no row in the rule table" % c,
-              "add a `| rule | `%s` | error |` row" % c) for c in sorted(called - listed)]
-            + [('STYLE.md', 0, "rule table names %s, which lint does not run" % c,
-                "delete the row or wire the check into main()") for c in sorted(listed - called)])
-
-
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2512,7 +2503,6 @@ def main():
                 + check_syscall_numbers(everything + headers)
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)
-                + check_style_table()
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

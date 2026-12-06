@@ -1,0 +1,142 @@
+# Contributing to apython
+
+Thank you for helping build a Python in assembly. Conformance fixes,
+performance work, bug reports with small reproducers, and documentation fixes
+are all welcome.
+
+## Where to start
+
+- [README.md](README.md): install dependencies, build, and run.
+- [DESIGN.md](DESIGN.md): how the runtime fits together and the invariants it
+  rests on.
+- [doc/asm-style.md](doc/asm-style.md): required reading before editing any
+  `.asm` or `.inc` file.
+- [doc/roadmap.md](doc/roadmap.md): open work, ranked. The long tail of
+  failing CPython tests is a good source of first contributions.
+- [doc/divergences.md](doc/divergences.md): check here before reporting a
+  difference from CPython.
+
+## Ground rules
+
+- **Never edit `stdlib/`.** It is CPython's `Lib/`, unmodified. Re-vendor it
+  with `tools/vendor_stdlib.sh`; put any needed difference in `lib/` (see
+  [lib/README.md](lib/README.md)).
+- **Generated tables are committed** so the build never needs Python.
+  Regenerate them with `make regen`, which requires CPython 3.12.
+- **Reproduce a bug with a test first**, then fix it.
+- **Update documentation in the same commit** as the code it describes. State
+  the present; delete fixed defects and finished work instead of marking them
+  done. Docs carry no file counts, line counts, or line numbers.
+
+## Verification gates
+
+The suites use CPython 3.12 as the oracle and diff observable behavior against
+it.
+
+| Command | What it checks | Run when |
+|---------|----------------|----------|
+| `make check` | `tests/test_*.py` diffed against `python3`, `lint.py`, built-in selftests, stack-alignment and ELF-hardening probes, and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes | Always |
+| `make check-cpython` | Curated CPython unit tests in `tests/cpython/`, run from `.pyc` | Always |
+| `make check-source` | The `make check` corpus compiled from `.py` by apython's compiler | Touching `src/compiler/` or bytecode behavior |
+| `make check-cpython-source` | The curated CPython corpus compiled from `.py` by apython's compiler | Same |
+| `make check-stdlib` | Import ratchet over a CPython `Lib/` checkout | Touching import or built-in modules |
+| `make check-pkg` | CPython's package-style test directories (`test_email/`, `test_asyncio/`, ...) | Same |
+| `make check-helgrind` | Helgrind race detection over the threading tests | Touching locks, refcounting, or GC |
+| `make check-re`, `check-dtoa`, `check-round` | Large differential corpora for regex, float `repr`, and `round` | Touching those engines |
+
+`check-stdlib`, `check-pkg`, and `check-re` read CPython's `Lib/` from
+`CPYTHON_LIB` and skip cleanly without it.
+
+Both `-source` targets hand `.py` files to apython's compiler, reaching paths
+that a CPython-compiled `.pyc` hides. `check-source` diffs against `python3`;
+`check-cpython-source` diffs against the same file run from its `.pyc` under
+`./apython`. Neither compares bytecode.
+
+### Adding tests
+
+- Create `tests/test_<feature>.py`; `make check` discovers it. Check that the
+  name is not already taken.
+- A test listed in `tests/known_failures.txt` is an expected failure, and the
+  run fails once it passes. Remove the entry in the commit that fixes it.
+- `tests/*_floor.txt` files are ratchets. Raise a floor in the commit that
+  earns it by running the matching probe script with `--record`.
+- A test with a transcript in `tests/expected/` is compared against that
+  transcript instead of CPython. Use this only where CPython cannot serve as
+  the oracle (it crashes, or its output legitimately differs), and say why in
+  the test header.
+- To test an inline cache, call the operation through one helper function
+  before and after the mutation. A fresh call site is cold and never reaches
+  the specialized handler.
+
+## Diagnostic builds
+
+Each flag builds a separate binary, `./apython-<variant>`, under
+`build/<variant>/` and leaves `./apython` untouched. Point the test runner at
+it:
+
+```bash
+make EXC_STRICT=1 && APYTHON=./apython-exc-strict bash tests/run_tests.sh
+```
+
+| Flag | Binary suffix | Effect | Use when |
+|------|---------------|--------|----------|
+| `EXC_STRICT=1` | `exc-strict` | Traps (`ud2`) when an instruction ends or a frame is entered with a stale pending exception | Changing exception handling |
+| `INT_STRESS=1` | `int-stress-8` | Heap-boxes every integer with `\|n\| >= 8`; fails `check-cpython`, which tests small-int identity | Changing value boxing or integer paths |
+| `NO_INT_FREELIST=1` | `no-int-freelist` | Returns freed heap integers to libc | Running under Valgrind |
+| `NO_POOL=1` | `no-pool` | Compiles out the pool allocator | Isolating allocator bugs |
+| `POOL_TINY=1` | `pool-tiny` | Shrinks the pool to 1 MiB so programs cross into libc | Changing the allocator |
+| `HELGRIND=1` | `helgrind` | Emits Helgrind annotations for futex locks, refcount handoffs, and stop-the-world | Through `make check-helgrind` |
+| `NO_COLD_SPLIT=1`, `NO_STACK_CACHE=1`, `NO_THREADED_IC=1` | | Disable the hot/cold code split, the cached top of stack, or threaded inline caches | A/B measurement |
+
+Combined flags join their suffixes in `Makefile` order. Run
+`./apython --selftest-value` as well after changing value boxing.
+
+## Debugging
+
+```bash
+./apython --dis '1 + 2 * 3'                    # disassemble an expression
+./apython --dis -x 'def f(x): return x + 1'    # disassemble statements
+./apython -t script.py                         # trace dispatched opcodes
+./apython --selftest-value      # NaN-box encode/decode boundaries
+./apython --selftest-compile    # compiler encoders
+./apython --selftest-alloc      # pool allocator
+./apython --selftest-sync       # futex locks, biased refcounts, stop-the-world
+```
+
+- **GDB.** The binary carries DWARF and frame pointers:
+  `gdb --args ./apython script.py` gives function names, backtraces, and
+  `.asm` source stepping.
+- **Valgrind.** Disable both free lists so a freed block returns to libc and a
+  use-after-free is visible:
+
+  ```bash
+  make NO_INT_FREELIST=1
+  APYTHON_MALLOC=libc valgrind ./apython-no-int-freelist script.py
+  ```
+
+  A green `make check` is not evidence of memory safety; Valgrind finds
+  refcount bugs the differential suite cannot see.
+- **Layout-sensitive crashes.** A crash that vanishes under a debugger or a
+  small edit usually depends on heap or data layout. Compare builds from
+  worktree paths of equal length.
+
+## Measuring
+
+Conformance and benchmark figures in [doc/roadmap.md](doc/roadmap.md) come
+from these tools. Re-measure after each phase of work.
+
+- **Conformance.** `make conformance` runs CPython's test files and packages
+  under both interpreters and scores them by matched test ID. Set
+  `CPYTHON_LIB` to a CPython `Lib/` and `CPYTHON_BIN` to a control `python`
+  built from the same release as `stdlib/VENDORED`. Pass module names to
+  `python3 tests/conformance.py` for a focused run and `--output <dir>` to
+  keep logs. `tests/conformance_scope.txt` defines mission scope.
+  `make rc-sweep` and `make rc-sweep-control` run the older aggregate sweep,
+  which counts differently from the matched-ID report.
+- **Benchmarks.** `tests/run_core_bench.sh`, `tests/run_macro_bench.sh`, the
+  per-type `tests/run_<type>_bench.sh` scripts, and
+  `tests/run_thread_bench.sh` time apython against CPython on the same
+  `.pyc`, after checking that both produce the same output.
+- **Measurement traps.** Put hot loops inside a function. Run a padding
+  control before believing a small delta, because data layout alone moves
+  microbenchmarks.

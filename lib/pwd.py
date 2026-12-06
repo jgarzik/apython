@@ -3,7 +3,7 @@
 CPython's is a C module over getpwnam(3), which goes through NSS and so can
 answer from LDAP, SSSD or anything else nsswitch.conf names.  This reads the
 file, which is what NSS resolves to on an ordinary machine and nothing more.
-DIVERGENCES.md records the limit; what it costs is a host whose users are not
+doc/divergences.md records the limit; the cost is a host whose users are not
 in /etc/passwd, where every lookup here is a KeyError and CPython's is not.
 
 What it unblocks is mostly not itself: `getpass`, `shutil.chown`, `tarfile`'s

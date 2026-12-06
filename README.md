@@ -1,87 +1,69 @@
 # apython
 
-A Python 3.12 bytecode interpreter and source compiler written in x86-64 NASM
-assembly for Linux, featuring free-threaded parallel execution (no GIL) and
-fast integer and floating-point performance without a JIT.
+A Python 3.12 interpreter and source compiler written in x86-64 NASM assembly
+for Linux. It runs free-threaded (no GIL) and outperforms CPython without a
+JIT.
 
-## Table of Contents
+## Why apython
 
-- [Why apython?](#why-apython)
-- [Key Highlights](#key-highlights)
-- [Quick Start](#quick-start)
-  - [Dependencies](#dependencies)
-  - [Build and Run](#build-and-run)
-  - [Install](#install)
-- [Testing](#testing)
-- [Debugging](#debugging)
-- [Documentation](#documentation)
-- [License](#license)
+apython executes Python 3.12 with no CPython runtime, no JIT, and no C
+interpreter underneath. The bytecode dispatch loop, value representation, type
+system, cycle collector, regex engine, source compiler, and async event loop
+are hand-written assembly, built to remove interpreter overhead on x86-64.
 
-## Why apython?
+It compiles `.py` source with its own compiler, runs CPython `.pyc` files
+directly, and ships CPython 3.12's standard library unmodified (`stdlib/`).
 
-apython compiles and executes Python 3.12 directly on Linux x86-64: it reads
-`.py` source through an in-tree compiler written in x86-64 assembly, runs
-CPython `.pyc` bytecode directly through a native marshal reader, and ships
-CPython 3.12's own unmodified standard library (`stdlib/`).
+Measured against CPython 3.12, apython runs about 1.8x faster on its core and
+macro benchmark suites and passes about 98% of CPython's own test suite within
+mission scope (about 95% of the full suite). See
+[doc/roadmap.md](doc/roadmap.md) for the current snapshot and remaining gaps.
 
-There is no CPython runtime, no JIT, and no C-level interpreter wrapper. From
-the bytecode dispatch loop and NaN-boxed value representation to the type
-system, cycle-collecting garbage collector, regex engine, and `io_uring`/epoll
-async event loop, the interpreter is built directly in assembly to eliminate
-interpreter overhead and keep hot paths tight on x86-64 hardware.
+### Goals
 
-On current measurements (2026-12-05), apython runs roughly
-**1.7x–1.8x faster than CPython 3.12.9** on macro (**1.72x**) and core
-(**1.78x**) benchmarks (up to **~2.5x–7.5x** on numeric, indexing, and loop
-suites; **3.69x** 4-thread / **6.3x–8.0x** 8-thread free-threaded scaling)
-and passes **97.5%** of CPython 3.12.9's mission-scope matched test
-suite (**41,155 / 42,224**; **95.1%** of the full denominator,
-**41,251 / 43,387**).
-See [ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and
-remaining gaps, and [DIVERGENCES.md](DIVERGENCES.md#permanent-scope-boundaries)
-for permanent scope boundaries.
+- A complete Python 3.12 for Linux x86-64, judged against CPython's own tests.
+- Run CPython's standard library unmodified.
+- Parallel bytecode execution across cores with no GIL.
+- Performance at or above CPython's, with no JIT.
 
-## Key Highlights
+### Non-goals
 
-- **NaN-boxed 64-bit values** ([valuebox.md](valuebox.md)) — one machine word
-  per Python value. Heap pointers are stored raw (zero-cost dereference),
-  floats are offset-encoded into NaN space, and integers in `[-2^50, 2^50)` are
-  unboxed immediates with no heap allocation or refcounting. Larger integers
-  live in immutable inline variable-limb heap blocks behind a read-only
-  `mpz_t` view, with native x86-64 limb arithmetic and `libgmp` for wide
-  multiplication, division, and base conversion.
-- **Direct-threaded bytecode VM** — 256-entry BTB-friendly jump table with
-  guarded inline specializations for arithmetic, comparisons, iteration,
-  attribute lookup, and global loads, backed by a custom size-class pool
-  allocator.
-- **Self-hosted assembly Python 3.12 compiler** — table-driven tokenizer, Pratt
-  parser, symbol table, code generator, and assembler driving `./apython
-  script.py`, `compile()`, `eval()`, `exec()`, and source imports (including
-  PEP 701 f-strings, structural pattern matching, `except*`, and PEP 695
-  syntax).
-- **Vendored CPython 3.12 standard library** — runs CPython's unmodified
-  `Lib/` (`stdlib/`), paired with native assembly builtin modules
-  (`src/modules/`) and thin Python stand-ins (`lib/`) over system libraries
-  for TLS/crypto, compression, XML, SQLite, and FFI (`ctypes`).
-- **Free-threaded runtime (no GIL)** — pthreads execute Python bytecode in
-  parallel across cores (`sys._is_gil_enabled() == False`), with biased
-  reference counting, `rt_threaded`-gated 32-bit futex leaf locks, and an
-  8-shard Stop-The-World (STW) 3-generation cycle collector.
-- **Native `io_uring` / `epoll` async I/O** — pure-assembly `asyncio` event
-  loop and TCP streams, with direct Linux syscalls for core I/O paths.
-- **DWARF debug symbols** — full GDB support with frame-pointer unwinding,
-  function boundaries, and `.asm` source-level stepping.
-- **Runtime diagnostics** — `tracemalloc` tracks allocator blocks and their
-  Python source locations. `faulthandler` writes stack snapshots on fatal
-  signals and watchdog timeouts, including during blocking native calls.
+- The CPython C API and loading native `.so` extension modules. C libraries
+  are reached through `ctypes` or built-in modules.
+- Operating systems or architectures other than Linux x86-64.
+- Matching CPython's internal object layout, bytecode offsets, or build
+  tooling.
 
-## Quick Start
+[doc/divergences.md](doc/divergences.md) lists the scope boundaries and every
+known behavioral difference.
 
-apython targets **Linux x86-64**.
+## Highlights
+
+- **NaN-boxed 64-bit values.** One machine word per Python value: raw heap
+  pointers, offset-encoded floats, and 51-bit immediate integers with no
+  allocation or refcounting. Larger integers use native limb arithmetic and
+  `libgmp`. See [doc/valuebox.md](doc/valuebox.md).
+- **Direct-threaded bytecode VM.** Inline caches, superinstructions, a
+  register-cached top of stack, and a size-class pool allocator.
+- **Self-hosted compiler.** Tokenizer, Pratt parser, symbol table, code
+  generator, and assembler in assembly drive `./apython script.py`,
+  `compile()`, `eval()`, `exec()`, and source imports.
+- **Free-threaded runtime.** pthreads run bytecode in parallel with biased
+  reference counting, futex leaf locks, and a stop-the-world cycle collector.
+- **CPython's standard library.** Unmodified `Lib/`, backed by assembly
+  built-in modules and thin Python stand-ins over system libraries for TLS,
+  compression, XML, SQLite, and FFI. `venv` and `pip` work.
+- **Native async I/O.** An `io_uring`/`epoll` `asyncio` event loop over direct
+  Linux syscalls.
+- **Debuggable.** DWARF symbols and frame pointers give GDB function names,
+  backtraces, and `.asm` source stepping. `tracemalloc`, `faulthandler`,
+  `sys.settrace`, and `sys.monitoring` work.
+
+## Quick start
 
 ### Dependencies
 
-On Debian/Ubuntu:
+On Debian or Ubuntu:
 
 ```bash
 sudo apt-get update
@@ -91,28 +73,18 @@ sudo apt-get install -y nasm gcc libgmp-dev zlib1g-dev libbz2-dev \
   python3.12
 ```
 
-- `nasm` and `gcc` assemble and link the binary.
-- `libgmp-dev`, `zlib1g-dev`, `libbz2-dev`, `liblzma-dev`, `libssl-dev`,
-  `libexpat1-dev`, `libffi-dev`, `libsqlite3-dev`, `libgdbm-dev`,
-  `libgdbm-compat-dev`, `uuid-dev`, `libcrypt-dev`, and `libncurses-dev` back
-  arbitrary-precision integers and standard-library modules (`zlib`, `bz2`,
-  `lzma`, `ssl`/digests, `pyexpat`, `_elementtree`, `ctypes`, `sqlite3`,
-  `dbm.gnu`, `dbm.ndbm`, `_uuid`, `_crypt`, `_curses`, `_curses_panel`). This
-  list matches `LDFLAGS` in
-  [Makefile](Makefile) and [.github/workflows/ci.yml](.github/workflows/ci.yml).
-- `python3.12` is only needed to run the differential test suites (building
-  `./apython` itself does not require Python).
+The libraries match `LDFLAGS` in the [Makefile](Makefile) and the package list
+in [.github/workflows/ci.yml](.github/workflows/ci.yml). Building needs no
+Python; `python3.12` is the oracle for the test suites.
 
-### Build and Run
+### Build and run
 
 ```bash
-make                    # build ./apython and compile stdlib bytecode
-./apython --version     # print version
-
-# Run a Python script, one-liner, module, or interactive session
+make                    # build ./apython and byte-compile the library
 ./apython script.py
 ./apython -c 'print(sum(range(1000)))'
 ./apython -m http.server 8000
+./apython               # interactive session
 
 # Run CPython 3.12 bytecode directly
 python3.12 -m py_compile script.py
@@ -123,87 +95,42 @@ python3.12 -m py_compile script.py
 
 ```bash
 make install                          # installs under /usr/local/apython
-make install PREFIX=$HOME/.local/apy  # or choose a custom prefix
+make install PREFIX=$HOME/.local/apy  # or choose a prefix
+apython -m venv myenv
 ```
 
-`make install` uses CPython's directory layout (`bin/apython`,
-`lib/python3.12/`, `lib/python3.12/lib-dynload/`,
-`lib/python3.12/site-packages/`) so `site`, `sysconfig`, `venv`, and `pip`
-resolve paths normally. The default prefix (`/usr/local/apython`) keeps it
-isolated from any system CPython installation. Once installed,
-`apython -m venv myenv` creates a virtual environment the standard way.
+The install uses CPython's directory layout (`bin/`, `lib/python3.12/`,
+`lib-dynload/`, `site-packages/`), so `site`, `sysconfig`, `venv`, and `pip`
+resolve paths normally. The default prefix keeps it apart from a system
+CPython.
 
-## Testing
+### Develop
 
-The test suites use CPython 3.12 as an oracle and diff outputs against it. The
-`-source` targets hand apython `.py` files instead of `.pyc` files to test the
-in-tree compiler end to end.
+```bash
+make check                        # differential tests, lint, binary probes
+make check-cpython                # curated CPython 3.12 unit tests
+gdb --args ./apython script.py    # symbols, backtraces, .asm stepping
+```
 
-| Command | What it runs |
-|---------|--------------|
-| `make check` | Main differential test suite, assembly linter (`src/compiler/lint.py`), binary-level stack-alignment and ELF-hardening probes (`tests/align_probe.py`, `tests/binary_probe.py`), the lint rule self-test (`tests/lint_selftest.py`), and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes |
-| `make check-cpython` | Curated CPython 3.12 stdlib test corpus (`tests/cpython/`, `.pyc`) |
-| `make check-source` | Main test suite compiled from `.py` by apython's own compiler |
-| `make check-cpython-source` | Curated CPython corpus compiled from `.py` by apython's own compiler |
-| `make check-stdlib` | Import ratchet across a CPython 3.12 `Lib/` checkout (`CPYTHON_LIB=...`) |
-| `make check-pkg` | Package test ratchet (`test_email`, `test_sqlite3`, etc., needs `CPYTHON_LIB`) |
-| `make conformance` | Matched-ID CPython 3.12 conformance report |
-| `make check-helgrind` | Helgrind race-detection probe over `HELGRIND=1` annotated build (`tests/helgrind_probe.sh`) |
-
-## Debugging
-
-- **Inspect compiler output and trace opcodes:**
-  ```bash
-  ./apython --dis '1 + 2 * 3'                       # eval-mode disassembly
-  ./apython --dis -x 'def f(x): return x + 1'       # exec-mode disassembly
-  ./apython -t script.py                            # trace dispatched opcodes
-  ```
-- **Run built-in low-level self-tests:**
-  ```bash
-  ./apython --selftest-value    # NaN-box encode/decode boundary checks
-  ./apython --selftest-compile  # compiler encoder checks
-  ./apython --selftest-alloc    # pool allocator checks
-  ./apython --selftest-sync     # futex lock, BRC, and STW coordinator checks
-  ```
-- **GDB:** Binaries are assembled with `-g -F dwarf` and frame pointers, so
-  `gdb --args ./apython script.py` provides function names, backtraces, and
-  `.asm` source stepping out of the box.
-- **Valgrind:** Disable both internal free lists so freed blocks return
-  immediately to libc and use-after-free bugs are visible:
-  ```bash
-  make NO_INT_FREELIST=1
-  APYTHON_MALLOC=libc valgrind --leak-check=full ./apython script.py
-  ```
-- **Diagnostic build flags** (passed to `make`, full details in
-  [Makefile](Makefile)):
-  - `EXC_STRICT=1` — traps (`ud2`) if an opcode exits or a C entry runs with a
-    stale pending exception.
-  - `INT_STRESS=1` — heap-boxes every integer with `|n| >= 8` to exercise
-    non-immediate integer paths.
-  - `POOL_TINY=1` — shrinks the pool reservation to 1 MiB to stress
-    pool-to-libc fallback crossover.
-  - `NO_POOL=1` — compiles out the pool allocator entirely.
-  - `NO_COLD_SPLIT=1` — keeps refcount slow paths inline instead of in
-    `.text.unlikely` (A/B measurement of the hot/cold layout).
-  - `HELGRIND=1` — emits Valgrind Helgrind client-request annotations for
-    futex locks, BRC/sharded RC handoffs, and STW/QSBR boundaries.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the full gate list, diagnostic
+builds, and debugging.
 
 ## Documentation
 
 | Document | Contents |
 |----------|----------|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Eval loop, free-threaded runtime, slot/dict contracts, source layout, compiler pipeline, and testing oracles |
-| [ROADMAP.md](ROADMAP.md) | Project mission, measured conformance and benchmark numbers, phased work plan, and open defects |
-| [DIVERGENCES.md](DIVERGENCES.md) | Known and intentional differences from CPython 3.12 and the rationale behind them |
-| [valuebox.md](valuebox.md) | Design of the 64-bit NaN-boxed `Value` representation and integer boxing |
-| [STYLE.md](STYLE.md) | x86-64 NASM assembly style guide and enforced `lint.py` rules |
-| [lib/README.md](lib/README.md) | How vendored `stdlib/` and `lib/` C-module stand-ins work, plus license provenance |
-| [Makefile](Makefile) | All build flags, probe/conformance targets, and generated-table rules (`make regen`) |
+| [DESIGN.md](DESIGN.md) | Architecture: eval loop, free-threaded runtime, error and slot contracts, compiler pipeline, invariants |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Developer setup, test gates, diagnostic builds, debugging, measurement |
+| [doc/asm-style.md](doc/asm-style.md) | How to write assembly here: macro API, conventions, and `lint.py` rules |
+| [doc/valuebox.md](doc/valuebox.md) | The 64-bit NaN-boxed `Value` encoding and integer boxing |
+| [doc/divergences.md](doc/divergences.md) | Scope boundaries and differences from CPython 3.12 |
+| [doc/roadmap.md](doc/roadmap.md) | Mission, measured status, and remaining work |
+| [lib/README.md](lib/README.md) | Stand-ins for CPython's C modules and license provenance |
 
 ## License
 
-apython is licensed under the MIT License — see [LICENSE](LICENSE).
+apython is licensed under the MIT License; see [LICENSE](LICENSE).
 
-The vendored CPython 3.12 standard library (`stdlib/`) and CPython-derived
-files in `lib/` are covered by the Python Software Foundation License — see
+The vendored CPython standard library (`stdlib/`) and CPython-derived files in
+`lib/` are covered by the Python Software Foundation License; see
 [lib/LICENSE.python](lib/LICENSE.python) and [lib/README.md](lib/README.md).

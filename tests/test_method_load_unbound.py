@@ -146,7 +146,7 @@ print("after the middle overrides:", lf.m(1))
 print("--- a builtin method is unaffected ---")
 s = "abc"
 # type(s.upper) is `method` here rather than
-# builtin_function_or_method -- DIVERGENCES.md, one builtin callable
+# builtin_function_or_method -- doc/divergences.md, one builtin callable
 # type where CPython has four -- so this asks what is portable.
 print("builtin:", s.upper(), callable(s.upper), s.upper.__self__ == "abc")
 lst = [1]

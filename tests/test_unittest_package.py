@@ -168,7 +168,7 @@ print("asyncio.iscoroutinefunction:", asyncio.iscoroutinefunction(am))
 # creates a loop, runs one coroutine on it and tears it down, with no way to
 # hold one open.  A Runner whose run() started a fresh loop each time would
 # pass a test that shares nothing across those three and fail confusingly for
-# any that does, so there is none; DIVERGENCES.md records it.
+# any that does, so there is none; doc/divergences.md records it.
 print("IsolatedAsyncioTestCase imports:",
       unittest.IsolatedAsyncioTestCase.__name__,
       issubclass(unittest.IsolatedAsyncioTestCase, unittest.TestCase))

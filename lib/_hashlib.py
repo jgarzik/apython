@@ -357,7 +357,7 @@ def _digestmod_name(digestmod):
     type is `builtin_function_or_method`; here it is an ordinary `function`,
     so a caller's `digestmod=lambda: ...` ALSO passes that test and arrives
     here.  Answering UnsupportedDigestmodError is what sends hmac.py down its
-    own Python path, which is the correct outcome -- see DIVERGENCES.md.
+    own Python path, which is the correct outcome -- see doc/divergences.md.
     """
     if isinstance(digestmod, str):
         return digestmod

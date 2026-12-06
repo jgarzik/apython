@@ -11,7 +11,7 @@
 # EVERY invocation of the interpreter.  Only a program that asks pays.
 #
 # Two things this file does NOT compare against CPython, both recorded in
-# DIVERGENCES.md.  The binary half is an _io.FileIO over the same descriptor
+# doc/divergences.md.  The binary half is an _io.FileIO on the same descriptor
 # rather than the BufferedWriter CPython's text layer sits on -- so its type
 # name differs.  And because the two halves here write to one descriptor
 # independently, handing out the binary half turns the text half's buffering
