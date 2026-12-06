@@ -5,6 +5,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "syscall.inc"
 section .text.hot
 
 ; External opcode handlers (defined in opcodes_*.asm files)
@@ -2061,7 +2062,6 @@ section .text.hot
 ;; every opcode writes through gs.
 ;; ============================================================================
 ARCH_SET_GS     equ 0x1001
-SYS_arch_prctl  equ 158
 DEF_FUNC tstate_install
     push rdi
     sub rsp, 8

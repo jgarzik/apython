@@ -123,7 +123,7 @@ DEF_FUNC rt_init
     call mallopt
     call pthread_self
     mov [gs:ThreadState.ts_ident], rax
-    mov eax, SYS_gettid_nr
+    mov eax, SYS_gettid
     syscall
     mov [gs:ThreadState.ts_native_id], rax
     mov rax, [gs:ThreadState.ts_self]
@@ -517,7 +517,6 @@ GF_ERR   equ 152                ; saved -errno on fork failure
 GF_SBUF  equ 160                ; sharded_rc_sync_stw dead buf
 GF_SLEN  equ 168                ; sharded_rc_sync_stw dead len
 GF_FRAME equ 176                ; + 0 pushes = 176, 16-aligned
-SYS_gettid_nr   equ 186
 SIG_SETMASK_HOW equ 2
 DEF_FUNC rt_fork, GF_FRAME
     mov qword [rbp - GF_STW], 0
@@ -589,7 +588,7 @@ DEF_FUNC rt_fork, GF_FRAME
     mov qword [rax + ThreadState.ts_next], 0
     mov qword [rax + ThreadState.ts_prev], 0
     mov dword [rel type_lock], 0
-    mov eax, SYS_gettid_nr
+    mov eax, SYS_gettid
     syscall
     mov [gs:ThreadState.ts_native_id], rax
     ; Run every registered post-fork subsystem reset in table order.
