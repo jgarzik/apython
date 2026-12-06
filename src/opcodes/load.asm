@@ -1573,10 +1573,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern classmethod_bind
     call classmethod_bind      ; err: 0 checked below after decrefs
     push rax
+    push rax                   ; pad: the two releases below call aligned
     mov rdi, [rbp - LA_ATTR]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
+    pop rax
     pop rax
     test rax, rax
     jz .la_propagate
@@ -1605,10 +1607,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rsi, [rbp - LA_CLASS]
     call classmethod_bind      ; err: 0 checked below after decrefs
     push rax
+    push rax                   ; pad: the two releases below call aligned
     mov rdi, [rbp - LA_ATTR]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
+    pop rax
     pop rax
     test rax, rax
     jz .la_propagate
@@ -2409,10 +2413,12 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rsi, [rbp - LSA_BIND]
     call method_new                ; INCREFs both
     push rax                       ; save the bound method
+    push rax                       ; pad: the two releases call aligned
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref
     mov rdi, [rbp - LSA_BIND]
     call obj_decref
+    pop rax
     pop rax
     VPUSH_PTR rax
     jmp .lsa_done

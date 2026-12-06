@@ -1545,7 +1545,7 @@ DEF_FUNC_BARE op_contains_op
     ; __eq__ raised.  Drop the element and the iterator and let the pending
     ; exception through rather than answering False.
     DECREF_V_VM rdi, rsi
-    pop rdi                      ; iterator
+    mov rdi, [rsp]               ; iterator (the unwinder resets rsp)
     call obj_decref
     jmp eval_exception_unwind
 
@@ -1558,17 +1558,18 @@ DEF_FUNC_BARE op_contains_op
     DECREF_V_VM rdi, rsi
 
 .contains_iter_found:
-    ; DECREF iterator
-    pop rdi                      ; iterator
+    ; DECREF iterator: read, not popped, so the call stays aligned
+    mov rdi, [rsp]               ; iterator
     call obj_decref
-    add rsp, 8                   ; the saved exception
+    add rsp, 16                  ; the iterator and the saved exception
     mov eax, 1                   ; found
     jmp .contains_iter_result
 
 .contains_iter_not_found:
-    ; DECREF iterator
-    pop rdi                      ; iterator
+    ; DECREF iterator: read, not popped, so the call stays aligned
+    mov rdi, [rsp]               ; iterator
     call obj_decref
+    add rsp, 8                   ; the iterator
     mov rcx, [r15 + ThreadState.current_exception]
     test rcx, rcx
     jz .contains_iter_nf_done
@@ -2405,19 +2406,21 @@ DEF_FUNC op_dict_merge
 
 .dm_try_mapping:
     ; `keys` is what makes something a mapping here, as it is for dict().
+    ; The frame is odd (see .dm_done), so this block takes one word for
+    ; itself: it aligns every call below, and holds the name meanwhile.
+    sub rsp, 8
     CSTRING rdi, "keys"
     call str_from_cstr_heap
-    push rax
-    push rax                            ; pad
+    mov [rsp], rax                      ; the name
     mov rdi, [rbp - DM_SOURCE]
     mov rsi, rax
     call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref                     ; the name
     test rbx, rbx
     jnz .dm_have_keys
+    add rsp, 8
     cmp qword [r15 + ThreadState.current_exception], 0
     jne .dm_propagate
     jmp .dm_type_error
@@ -2435,7 +2438,7 @@ DEF_FUNC op_dict_merge
     mov rsi, rsp
     mov edx, 1
     call dict_type_call
-    add rsp, 16
+    add rsp, 24                         ; the argument slot and the block's word
     ERR_NULL .dm_propagate
     mov [rbp - DM_TEMP], rax
     mov rsi, rax
@@ -2822,10 +2825,13 @@ DEF_FUNC op_set_update
     push rsi                        ; keep 16-byte aligned (odd frame + 2 pushes)
     mov rdi, [rbp - SU_SOURCE]
     call set_add                    ; err: checked below after dropping pinned key
-    pop rdi                         ; pinned key
-    mov [rsp], rax                  ; preserve set_add result across DECREF_V
+    mov rdi, [rsp]                  ; pinned key
+    mov [rsp], rax                  ; set_add's result, across the DECREF_V,
+                                    ; with both words still held so the
+                                    ; dealloc call it may make is aligned
     DECREF_V_VM rdi, rcx
     pop rax
+    pop rcx                         ; the pad
     cmp rax, -1
     je .su_set_add_err
     jmp .su_set_next

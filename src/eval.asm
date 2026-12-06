@@ -1095,8 +1095,11 @@ DEF_FUNC_BARE eval_exception_unwind
     cmp r13, rdi
     jb .stack_adjusted
     push rdi                 ; save target stack ptr
+    push rdi                 ; pad: with the two words above, keeps the
+                             ; dealloc call XDECREF may make 16-aligned
     mov rdi, [r13]
     XDECREF_V rdi, rsi
+    pop rdi
     pop rdi
     cmp r13, rdi
     ja .pop_stack
@@ -1168,6 +1171,7 @@ DEF_FUNC_BARE eval_exception_unwind
     jmp .sb_zero
 
 .no_interpreter_frame:
+    NORETURN_ALIGN              ; rsp is whatever the raiser left
     lea rdi, [rel eval_no_frame_msg]
     call fatal_error            ; does not return
 
@@ -1180,8 +1184,10 @@ DEF_FUNC_BARE eval_exception_unwind
     jbe .no_handler_done
     sub r13, 8
     push rdi                 ; save stack_base
+    push rdi                 ; pad: keeps XDECREF's dealloc call 16-aligned
     mov rdi, [r13]
     XDECREF_V rdi, rsi
+    pop rdi
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:

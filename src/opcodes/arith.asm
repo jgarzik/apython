@@ -1221,9 +1221,11 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_try_right_dunder
 
     push r9
-    mov rdi, [rsp + 8 + BO_LEFT]
+    sub rsp, 8                 ; 16-byte align (+16 shift)
+    mov rdi, [rsp + 16 + BO_LEFT]
     mov edx, r9d
     call binop_left_wrapper
+    add rsp, 8
     pop r9
     test rax, rax
     jz .binop_dunder_no_wrapper

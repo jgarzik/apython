@@ -56,6 +56,7 @@ BS_ACCUM   equ 16
 BS_BASE    equ 24           ; where the fragments start on the value stack
 BS_BYTES   equ 32           ; their total length in bytes
 BS_CP      equ 40           ; and in code points
+BS_IDX     equ 48           ; the release loop's index, across DECREF_V
 BS_FRAME   equ 56           ; + 2 pushes = 64, 16-byte aligned
 
 ;; Stack layout constants for op_send (DEF_FUNC).
@@ -570,16 +571,16 @@ DEF_FUNC op_build_string, BS_FRAME
     mov qword [rbx + PyStrObject.data + rax], 0
 
     ; --- release the fragments --------------------------------------------
-    xor rcx, rcx
+    mov qword [rbp - BS_IDX], 0
 .bs_decref_loop:
+    mov rcx, [rbp - BS_IDX]
     cmp rcx, [rbp - BS_COUNT]
     jge .bs_push
     mov r9, [rbp - BS_BASE]
     mov rdi, [r9 + rcx*8]
-    push rcx
-    DECREF_V_VM rdi, rsi
-    pop rcx
     inc rcx
+    mov [rbp - BS_IDX], rcx
+    DECREF_V_VM rdi, rsi
     jmp .bs_decref_loop
 
 .bs_push:
