@@ -2136,10 +2136,12 @@ mdo_set_common:
     mov [rsp + 8], rax         ; save ref index for fixup
 .fset_no_reserve:
 
+    sub rsp, 8                 ; 16-align rsp, as for set_new below
     call marshal_read_long     ; eax = count
     mov r13d, eax              ; r13 = count (unsigned)
     mov rdi, r13
     call marshal_count_ok      ; more elements than bytes left is no stream
+    add rsp, 8
     mov r13, rax
 
     ; Allocate set

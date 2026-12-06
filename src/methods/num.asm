@@ -1263,38 +1263,32 @@ DEF_FUNC float_method_hex, FH_FRAME
     inc r12
     neg eax
 .fh_exp_write:
-    ; Convert exponent to decimal string
-    ; eax = absolute exponent value
-    ; Use simple div loop
-    push r12                    ; save start of exponent digits
+    ; eax = |exponent|, at most 1074: count its digits, then write them from
+    ; the end backwards.  Nothing goes on the machine stack, so every call
+    ; below sees the frame's own alignment.  Zero writes one '0'.
+    mov ecx, 1
+    cmp eax, 10
+    jb .fh_exp_len
+    inc ecx
+    cmp eax, 100
+    jb .fh_exp_len
+    inc ecx
+    cmp eax, 1000
+    jb .fh_exp_len
+    inc ecx
+.fh_exp_len:
+    add r12, rcx                ; r12 = past the last digit
+    mov r8, r12
     mov ecx, 10
-    xor r8d, r8d               ; digit count
-    test eax, eax
-    jnz .fh_exp_digits
-    ; Zero exponent
-    mov byte [r12], '0'
-    inc r12
-    jmp .fh_exp_done
-.fh_exp_digits:
-    ; Push digits in reverse
+.fh_exp_digit:
     xor edx, edx
-    div ecx                     ; eax = quotient, edx = remainder
-    push rdx
-    inc r8d
+    div ecx                     ; eax = quotient, edx = the next digit
+    add dl, '0'
+    dec r8
+    mov [r8], dl
     test eax, eax
-    jnz .fh_exp_digits
-    ; Pop digits into buffer
-.fh_exp_pop:
-    test r8d, r8d
-    jz .fh_exp_done
-    pop rax
-    add eax, '0'
-    mov [r12], al
-    inc r12
-    dec r8d
-    jmp .fh_exp_pop
+    jnz .fh_exp_digit
 .fh_exp_done:
-    pop rax                     ; discard saved start pos
 
     ; Create string from buffer
     mov rdi, [rbp - FH_BUF]

@@ -2477,27 +2477,30 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
 
     ;; .ffb_emit_number -- append rax as decimal digits at [rbx + rcx].
 .ffb_emit_number:
-    sub rsp, 8
+    ; rax -> its decimal digits at [rbx + rcx], rcx advanced past them.
+    ; Counted first, then written from the end backwards: nothing goes on
+    ; the machine stack, so the stack depth on every path through the
+    ; caller is fixed.  Clobbers rax, rdx, r8-r11.
     mov r8, rax
     mov r9d, 10
-    xor r10d, r10d
-.ffb_en_split:
-    xor edx, edx
-    mov rax, r8
-    div r9
-    mov r8, rax
-    add rdx, '0'
-    push rdx
+    mov r10, rcx
+.ffb_en_count:
     inc r10
-    test r8, r8
-    jnz .ffb_en_split
-.ffb_en_emit:
-    pop rax
-    mov [rbx + rcx], al
-    inc rcx
-    dec r10
-    jnz .ffb_en_emit
-    add rsp, 8
+    xor edx, edx
+    div r9
+    test rax, rax
+    jnz .ffb_en_count
+    mov rax, r8
+    mov r11, r10                ; r10 = past the last digit
+.ffb_en_write:
+    xor edx, edx
+    div r9                      ; rax = quotient, rdx = the next digit
+    add dl, '0'
+    dec r11
+    mov [rbx + r11], dl
+    test rax, rax
+    jnz .ffb_en_write
+    mov rcx, r10
     ret
 
 .ffb_build_spec:
@@ -2545,25 +2548,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; already refused anything that does not fit a C int.  Three digits used
     ; to be all this could write, and rather than say so it silently used 999
     ; instead: format(1.0, ".5000f") came back one thousand places long.
-    mov r8, rax
-    mov r9d, 10
-    xor r10d, r10d                      ; digits on the machine stack
-.ffb_prec_split:
-    xor edx, edx
-    mov rax, r8
-    div r9                              ; rax = quotient, rdx = digit
-    mov r8, rax
-    add rdx, '0'
-    push rdx
-    inc r10
-    test r8, r8
-    jnz .ffb_prec_split
-.ffb_prec_emit:                         ; least significant went on last
-    pop rax
-    mov [rbx + rcx], al
-    inc rcx
-    dec r10
-    jnz .ffb_prec_emit
+    call .ffb_emit_number
 .ffb_no_prec:
     mov rax, [r12 - FS_TYPE]
     test rax, rax

@@ -117,3 +117,16 @@ class G[U: (int, str)]:
     pass
 print(f(5), f.__type_params__[0].__bound__, G.__type_params__[0].__constraints__)
 """)
+
+# float.hex's exponent digits, format()'s precision digits, and the marshal
+# set arm: rewritten without data-dependent pushes / with the missing pad.
+print(" ".join(x.hex() for x in [0.0, 1.0, 0.1, 1e300, 5e-324, 2.5e-310, 1 / 3]))
+for spec in [".0f", "#.0f", ".1234f", ".3e", "#.0e", ".17g", ".0%", "+.2e"]:
+    print(spec, [format(v, spec)[:30] for v in (1.5, -0.0001, 1e22)])
+import marshal
+for v in [{1, 2, 3}, frozenset({"a", "b"}), set()]:
+    w = marshal.loads(marshal.dumps(v))
+    print(type(w).__name__, sorted(map(repr, w)))
+s = {1}
+r = marshal.loads(marshal.dumps([s, s]))
+print(r[0] is r[1], r)
