@@ -1481,22 +1481,19 @@ DEF_FUNC sre_match, SM_MFRAME
     mov eax, [rbx]             ; group
     mov ecx, [rbx + 4]        ; jump offset (if group not matched)
     add rbx, 8
-    ; Check if group is matched
+    ; Check if group is matched (preserve group*2 in r14d across get_mark)
     shl eax, 1
+    mov r14d, eax
     push rbx
     push rcx
     mov rdi, r12
-    mov esi, eax
+    mov esi, r14d
     call sre_state_get_mark
     cmp rax, -1
     je .gre_not_matched
     ; Also check end mark
-    pop rcx
-    pop rbx
-    push rbx
-    push rcx
     mov rdi, r12
-    lea esi, [eax + 1]
+    lea esi, [r14 + 1]
     call sre_state_get_mark
     cmp rax, -1
     je .gre_not_matched

@@ -381,7 +381,9 @@ DEF_FUNC sre_charset, SM_FRAME
     jmp .cs_loop
 
 .cs_range_uni_ignore:
-    ; Same as range but case-insensitive
+    ; Same as range but case-insensitive: check original char, its Unicode
+    ; lowercase, and its Unicode uppercase (for ranges like [\U00010400-\U00010427]
+    ; whose bounds are uppercase).
     mov eax, [rbx]
     mov ecx, [rbx + 4]
     add rbx, 8
@@ -394,6 +396,14 @@ DEF_FUNC sre_charset, SM_FRAME
     ; Try Unicode-lowercased char
     mov edi, r12d
     call sre_unicode_tolower
+    cmp eax, [rbx - 8]        ; low
+    jb .cs_rui_try_upper
+    cmp eax, [rbx - 4]        ; high
+    jbe .cs_true
+.cs_rui_try_upper:
+    ; Try Unicode-uppercased char (CPython sre_lib.h RANGE_UNI_IGNORE)
+    mov edi, r12d
+    call sre_unicode_toupper
     cmp eax, [rbx - 8]        ; low
     jb .cs_loop
     cmp eax, [rbx - 4]        ; high
@@ -756,6 +766,37 @@ DEF_FUNC_BARE sre_unicode_tolower
 .no_lower:
     ret
 END_FUNC sre_unicode_tolower
+
+;; ============================================================================
+;; sre_unicode_toupper(u32 ch) -> u32
+;; Full Unicode 15.1 single-codepoint uppercase via ucase_find (str_case.asm).
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL sre_unicode_toupper
+    mov eax, edi
+    cmp eax, 128
+    jae .sutu_uni
+    cmp eax, 'a'
+    jb .sutu_ret
+    cmp eax, 'z'
+    ja .sutu_ret
+    sub eax, 32
+    ret
+.sutu_uni:
+    sub rsp, 8
+    call ucase_find
+    add rsp, 8
+    test rax, rax
+    jz .sutu_same
+    cmp dword [rax + 24], -1    ; UC_EXP != -1 => multi-char expansion
+    jne .sutu_same
+    mov eax, [rax + 8]          ; UC_UPPER signed delta
+    add eax, edi
+    ret
+.sutu_same:
+    mov eax, edi
+.sutu_ret:
+    ret
+END_FUNC sre_unicode_toupper
 
 ;; ============================================================================
 ;; sre_uni_isword(u32 codepoint) -> 0/1

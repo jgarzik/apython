@@ -276,6 +276,7 @@ struc SRE_ScannerObject
                           ;      sre_state_init is handed a pointer to the
                           ;      first.  Growing that struct means growing
                           ;      this, and the four must stay adjacent.
+    .buf_view:     resb Py_buffer_size  ; +96: pinned Py_buffer for bytes-like subjects
 endstruc
 
 ; Initial marks array size (number of i64 slots)
