@@ -90,7 +90,8 @@ align 8
 systrace_threads: dq 0
 
 ; Non-zero once opcode_table_real holds the handlers.  Written under
-; systrace_lock, before the first entry of either live table is overwritten.
+; systrace_lock, before eval_hook_mask first becomes non-zero and so before
+; the first entry of either live table is overwritten.
 ehs_real_saved:   db 0
 
 section .rodata
@@ -129,13 +130,18 @@ END_FUNC eval_hooks_set
 ;; dispatch through them.  A thread sees each opcode hooked or not; either is
 ;; a state the pointer swap this replaces also exposed, because the thunk
 ;; forwards to the real handler and re-reads eval_hook_mask itself.
+;;
+;; The order is what a fork from another thread depends on, since the child
+;; inherits whatever instant it was taken at: opcode_table_real is complete
+;; and ehs_real_saved set BEFORE the mask first becomes non-zero, so a
+;; non-zero mask always has a whole copy to restore from.
 ;; ============================================================================
 DEF_FUNC_LOCAL eval_hooks_set_locked
     mov ecx, edi
     mov eax, 1
     shl rax, cl
-    mov rcx, [rel eval_hook_mask]
-    mov rdx, rcx
+    mov r8, [rel eval_hook_mask]    ; r8 = the mask as it was
+    mov rdx, r8
     test esi, esi
     jz .ehs_clear
     or rdx, rax
@@ -144,15 +150,10 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     not rax
     and rdx, rax
 .ehs_apply:
-    cmp rdx, rcx
+    cmp rdx, r8
     je .ehs_done
-    mov [rel eval_hook_mask], rdx
-    test rdx, rdx
-    jz .ehs_restore
-    test rcx, rcx
-    jnz .ehs_done               ; already hooked: only the mask changed
     cmp byte [rel ehs_real_saved], 0
-    jne .ehs_hook
+    jne .ehs_publish
     ; First hook of the process: the live tables still name the handlers.
     lea rsi, [rel opcode_table]
     lea rdi, [rel opcode_table_real]
@@ -163,7 +164,29 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     mov ecx, 256
     rep movsq
     mov byte [rel ehs_real_saved], 1
-.ehs_hook:
+.ehs_publish:
+    mov [rel eval_hook_mask], rdx
+    test r8, r8
+    jz .ehs_sync                ; nothing was hooked: fill
+    test rdx, rdx
+    jnz .ehs_done               ; still hooked: only the mask changed
+.ehs_sync:
+    call ehs_sync_tables
+.ehs_done:
+    leave
+    ret
+END_FUNC eval_hooks_set_locked
+
+;; ============================================================================
+;; ehs_sync_tables() -> nothing; clobbers rax, rcx, rsi, rdi
+;;
+;; Make both dispatch tables match eval_hook_mask: every entry the thunk while
+;; any hook is set, the handlers otherwise.  Idempotent.  The caller holds
+;; systrace_lock, or is the only thread there is.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL ehs_sync_tables
+    cmp qword [rel eval_hook_mask], 0
+    je .est_restore
     lea rax, [rel eval_hook_thunk]
     lea rdi, [rel opcode_table]
     mov ecx, 256
@@ -172,8 +195,10 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     lea rdi, [rel opcode_table_s1]
     mov ecx, 256
     rep stosq
-    jmp .ehs_done
-.ehs_restore:
+    ret
+.est_restore:
+    cmp byte [rel ehs_real_saved], 0
+    je .est_done                ; never hooked: the live tables are the handlers
     lea rsi, [rel opcode_table_real]
     lea rdi, [rel opcode_table]
     mov ecx, 256
@@ -182,16 +207,19 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     lea rdi, [rel opcode_table_s1]
     mov ecx, 256
     rep movsq
-.ehs_done:
-    leave
+.est_done:
     ret
-END_FUNC eval_hooks_set_locked
+END_FUNC ehs_sync_tables
 
 ;; ============================================================================
 ;; systrace_after_fork_child() -> nothing
 ;;
 ;; Only the forking thread survives in the child; reset systrace_threads to
 ;; match its own tracing state so vanished threads do not keep tracing enabled.
+;;
+;; A thread that vanished may have been part-way through rewriting the
+;; dispatch tables, so they are rewritten whole from the mask whether or not
+;; the mask changes here.
 ;; ============================================================================
 global systrace_after_fork_child
 DEF_FUNC systrace_after_fork_child
@@ -203,6 +231,7 @@ DEF_FUNC systrace_after_fork_child
     mov edi, 1
     mov esi, eax
     call eval_hooks_set
+    call ehs_sync_tables
     leave
     ret
 END_FUNC systrace_after_fork_child
