@@ -1458,7 +1458,33 @@ END_FUNC set_update_from_seq
 ;; Like set_contains, but reuses a cached hash (e.g. from another set's entry).
 ;; ============================================================================
 global set_contains_prehashed
-DEF_FUNC set_contains_prehashed, 8      ; + 1 push = 16-aligned
+DEF_FUNC_BARE set_contains_prehashed
+    cmp byte [rel rt_threaded], 0
+    jne set_contains_prehashed_slow
+    mov rax, [rdi + PySetObject.capacity]
+    dec rax
+    and rax, rdx
+    shl rax, 4                  ; SET_ENTRY_SIZE
+    add rax, [rdi + PySetObject.entries]
+    mov rcx, [rax + SET_ENTRY_KEY]
+    test rcx, rcx
+    jz .vacant
+    cmp rcx, rsi
+    jne set_contains_prehashed_slow
+    cmp rdx, [rax + SET_ENTRY_HASH]
+    jne set_contains_prehashed_slow
+    mov eax, 1
+    ret
+.vacant:
+    cmp qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    je set_contains_prehashed_slow
+    xor eax, eax
+    ret
+END_FUNC set_contains_prehashed
+
+;; set_contains_prehashed_slow(rdi = set, rsi = key, rdx = hash) -> 0 or 1
+;; Fails: -1
+DEF_FUNC_LOCAL set_contains_prehashed_slow, 8      ; + 1 push = 16-aligned
     push rbx
     mov rbx, rdi
     call set_find_slot
@@ -1473,7 +1499,7 @@ DEF_FUNC set_contains_prehashed, 8      ; + 1 push = 16-aligned
     pop rbx
     leave
     ret
-END_FUNC set_contains_prehashed
+END_FUNC set_contains_prehashed_slow
 
 ;; ============================================================================
 ;; set_contains(rdi = the set, rsi = the key Value) -> eax = 0 or 1
