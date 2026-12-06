@@ -124,7 +124,9 @@ END_FUNC str_require_str
 ;; ============================================================================
 PT_SELF   equ 8
 PT_SEP    equ 16
-PT_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+PT_PART0  equ 24            ; the tuple's first part, held while the rest are built
+PT_PART1  equ 32            ; its second, when that is built too
+PT_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
 DEF_FUNC str_method_partition, PT_FRAME
     push rbx
     push r12
@@ -160,7 +162,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
     call str_new_heap
-    push rax                 ; save before
+    mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep (reuse original)
     mov r12, [rbp - PT_SEP]
@@ -183,7 +185,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov rbx, rax             ; rbx = tuple
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; before
+    mov rcx, [rbp - PT_PART0]   ; before
     mov [r9], rcx
     mov [r9 + 8], r12
     mov [r9 + 16], r13
@@ -201,13 +203,13 @@ DEF_FUNC str_method_partition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     call str_new_heap
-    push rax                 ; before = self copy
+    mov [rbp - PT_PART0], rax   ; before = self copy
 
     ; Create two empty strings
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax                 ; empty1
+    mov [rbp - PT_PART1], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
@@ -219,8 +221,8 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; empty1
-    pop rax                  ; before
+    mov rcx, [rbp - PT_PART1]   ; empty1
+    mov rax, [rbp - PT_PART0]   ; before
     mov [r9], rax
     mov [r9 + 8], rcx
     mov [r9 + 16], r13
@@ -297,7 +299,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep
     mov r12, [rbp - PT_SEP]
@@ -319,7 +321,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx
+    mov rcx, [rbp - PT_PART0]
     mov [r9], rcx
     mov [r9 + 8], r12
     mov [r9 + 16], r13
@@ -336,12 +338,12 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART0], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART1], rax   ; empty2
 
     mov rbx, [rbp - PT_SELF]
     lea rdi, [rbx + PyStrObject.data]
@@ -354,8 +356,8 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; empty2
-    pop rax                  ; empty1
+    mov rcx, [rbp - PT_PART1]   ; empty2
+    mov rax, [rbp - PT_PART0]   ; empty1
     mov [r9], rax
     mov [r9 + 8], rcx
     mov [r9 + 16], r13
@@ -1296,6 +1298,7 @@ SMT_NARGS equ 24
 SMT_ARGS  equ 32
 SMT_KEY   equ 40            ; the code point being mapped
 SMT_TOPOS equ 48            ; the TO cursor, which advances at its own rate
+SMT_TMP   equ 56            ; a temporary held across a call
 SMT_FRAME equ 56            ; + 3 pushes = 80, 16-byte aligned
 
 DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
@@ -1503,11 +1506,11 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 .smt_key_str:
     cmp qword [rdi + PyStrObject.ob_length], 1
     jne .smt_key_len_pop
-    push rdi
+    mov [rbp - SMT_TMP], rdi
     lea rdi, [rdi + PyStrObject.data]
     mov esi, 4
     call trn_decode_cp
-    pop rdi
+    mov rdi, [rbp - SMT_TMP]
     V_PACK_I64 rax, rcx
     mov rdi, rax
 
@@ -1628,7 +1631,8 @@ END_FUNC smt_is_str
 SRN_ARG   equ 8
 SRN_WHICH equ 16
 SRN_BUF   equ 176
-SRN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
+SRN_TMP   equ 184           ; a temporary held across a call
+SRN_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
 DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov [rbp - SRN_ARG], rdi
     mov [rbp - SRN_WHICH], rsi
@@ -1642,7 +1646,7 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov rdi, rax
     CSTRING rsi, " must be str, not "
     call rbt_append_cstr
-    push rax
+    mov [rbp - SRN_TMP], rax
     mov rdi, [rbp - SRN_ARG]
     extern value_type
     call value_type
@@ -1653,7 +1657,7 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
 .srn_unknown:
     CSTRING rsi, "object"
 .srn_named:
-    pop rdi
+    mov rdi, [rbp - SRN_TMP]
     call rbt_append_cstr
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - SRN_BUF]
@@ -1889,7 +1893,8 @@ SE_ENC   equ 80             ; the encoding argument, for the Python path
 SE_SCAN  equ 88             ; the surrogate scan cursor, across ap_memchr
 SE_KW1   equ 96             ; errors   (out[1])
 SE_KW0   equ 104            ; encoding (out[0], lowest addr)
-SE_FRAME equ 112            ; + 2 pushes = 128, 16-aligned
+SE_TMP   equ 120            ; a temporary held across a call
+SE_FRAME equ 128            ; + 2 pushes = 144, 16-aligned
 DEF_FUNC str_method_encode, SE_FRAME
     push rbx
     push r12
@@ -2025,13 +2030,13 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rdi, r12
     extern bytes_new
     call bytes_new
-    push rax
+    mov [rbp - SE_TMP], rax
     lea rdi, [rax + PyBytesObject.data]
     mov rbx, [rbp - SE_SELF]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - SE_TMP]
     pop r12
     pop rbx
     leave

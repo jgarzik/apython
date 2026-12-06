@@ -213,6 +213,7 @@ SDA_BUF   equ 16
 SDA_OUT   equ 24
 SDA_POS   equ 32
 SDA_LEN   equ 40
+SDA_TMP   equ 48            ; a temporary held across a call
 SDA_FRAME equ 56            ; + 1 push = 64, 16-aligned
 
 global str_decimal_ascii
@@ -246,22 +247,22 @@ DEF_FUNC str_decimal_ascii, SDA_FRAME
     cmp eax, 0x80
     jb .sda_copy_raw                ; ASCII: as it is
 
-    push rax
+    mov [rbp - SDA_TMP], rax
     mov edi, eax
     call udecimal_value
     mov edx, eax
-    pop rax
+    mov rax, [rbp - SDA_TMP]
     test edx, edx
     jl .sda_maybe_space
     add dl, '0'
     jmp .sda_emit_byte
 
 .sda_maybe_space:
-    push rax
+    mov [rbp - SDA_TMP], rax
     mov edi, eax
     call uflags_of
     test eax, UF_SPACE
-    pop rax
+    mov rax, [rbp - SDA_TMP]
     jz .sda_copy_raw
     mov dl, ' '
 

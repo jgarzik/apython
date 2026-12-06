@@ -590,6 +590,7 @@ SPB_LEFT  equ 16
 SPB_RIGHT equ 24
 SPB_FILL  equ 32
 SPB_OUT   equ 40
+SPB_TMP   equ 48            ; a temporary held across a call
 SPB_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC str_pad_build, SPB_FRAME
     push rbx
@@ -629,14 +630,14 @@ DEF_FUNC str_pad_build, SPB_FRAME
 .spb_left_loop:
     test rsi, rsi
     jz .spb_left_done
-    push rsi
+    mov [rbp - SPB_TMP], rsi
     mov rdi, rbx
     mov rcx, [rbp - SPB_FILL]
     lea rsi, [rcx + PyStrObject.data]
     mov rdx, [rcx + PyStrObject.ob_size]
     add rbx, rdx
     call ap_memcpy
-    pop rsi
+    mov rsi, [rbp - SPB_TMP]
     dec rsi
     jmp .spb_left_loop
 .spb_left_done:
@@ -652,14 +653,14 @@ DEF_FUNC str_pad_build, SPB_FRAME
 .spb_right_loop:
     test rsi, rsi
     jz .spb_right_done
-    push rsi
+    mov [rbp - SPB_TMP], rsi
     mov rdi, rbx
     mov rcx, [rbp - SPB_FILL]
     lea rsi, [rcx + PyStrObject.data]
     mov rdx, [rcx + PyStrObject.ob_size]
     add rbx, rdx
     call ap_memcpy
-    pop rsi
+    mov rsi, [rbp - SPB_TMP]
     dec rsi
     jmp .spb_right_loop
 .spb_right_done:
@@ -933,10 +934,9 @@ DEF_FUNC str_method_zfill, PA_FRAME
     mov rdi, rbx
     mov rsi, r13
     call str_new_heap
-    push rax
+    mov r13, rax
     mov rdi, rbx
     call ap_free
-    pop r13
 
     ; Copy self at end
     mov rbx, [rbp - PA_SELF]
