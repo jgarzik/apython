@@ -31,6 +31,12 @@ extern obj_decref
 extern sre_new_slice
 extern str_type
 extern bytes_type
+extern bytearray_type
+extern bool_false
+extern str_method_isidentifier
+extern exc_TypeError_type
+extern ap_strcmp
+extern sp_arg_i64
 extern list_new
 extern list_append
 extern str_method_join
@@ -307,6 +313,9 @@ DEF_FUNC sre_template_parse, TP_FRAME
     ; both.
     xor ecx, ecx
     mov rax, [rdi + PyObject.ob_type]
+    lea rdx, [rel bytearray_type]
+    cmp rax, rdx
+    je .tp_kind_bytearray
     lea rdx, [rel bytes_type]
     cmp rax, rdx
     je .tp_kind_bytes
@@ -320,12 +329,20 @@ DEF_FUNC sre_template_parse, TP_FRAME
     jz .tp_str_data
     lea rax, [rdi + PyBytesObject.data]
     jmp .tp_have_data
+.tp_kind_bytearray:
+    mov qword [rbp - TP_ISBYTES], 1
+    mov rax, [rdi + PyByteArrayObject.ob_bytes]
+    mov [rbp - TP_DATA], rax
+    mov rax, [rdi + PyByteArrayObject.ob_size]
+    mov [rbp - TP_LEN], rax
+    jmp .tp_alloc_buf
 .tp_str_data:
     lea rax, [rdi + PyStrObject.data]
 .tp_have_data:
     mov [rbp - TP_DATA], rax
     mov rax, [rdi + PyStrObject.ob_size]
     mov [rbp - TP_LEN], rax
+.tp_alloc_buf:
 
     ; A literal is never longer than its source, except that an octal escape
     ; can name a code point above 127 and so take two UTF-8 bytes where it
@@ -523,6 +540,8 @@ DEF_FUNC sre_template_parse, TP_FRAME
     shl edx, 3
     or  ecx, edx
     or  ecx, eax
+    cmp ecx, 0o377
+    ja .tp_octal_overflow
     mov eax, ecx
     call .tp_emit_cp
     inc qword [rbp - TP_POS]
@@ -641,16 +660,9 @@ DEF_FUNC sre_template_parse, TP_FRAME
     jmp .tp_name_scan
 .tp_name_ok:
 
-    ; Look the name up in the pattern's groupindex.
-    mov rdi, [rbp - TP_PAT]
-    mov rdi, [rdi + SRE_PatternObject.groupindex]
-    test rdi, rdi
-    jz .tp_unknown_name
-    mov [rbp - TP_SCRATCH], rdi
-    ; The key is a str even for a bytes pattern: groupindex is built by
-    ; lib/re, whose names are str whatever the pattern is made of.  Slicing
-    ; it as bytes made `re.sub(b'(?P<a>a)', rb'[\g<a>]', b'a')` an
-    ; IndexError for a group that was right there.
+    ; Build the group name str and validate with str.isidentifier() so
+    ; non-ASCII non-identifier characters (e.g. '©') raise re.error rather
+    ; than IndexError.
     mov rdi, [rbp - TP_DATA]
     add rdi, r9
     mov rsi, r10
@@ -658,8 +670,23 @@ DEF_FUNC sre_template_parse, TP_FRAME
     call sre_new_slice
     test rax, rax
     jz .tp_oom
-    mov rsi, rax                ; the name, ours
-    mov rdi, [rbp - TP_SCRATCH]
+    mov [rbp - TP_SCRATCH], rax ; save name str
+    sub rsp, 16
+    mov [rsp], rax
+    mov rdi, rsp
+    mov esi, 1
+    call str_method_isidentifier
+    add rsp, 16
+    lea rcx, [rel bool_false]
+    cmp rax, rcx
+    je .tp_bad_ident
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - TP_PAT]
+    mov rdi, [rdi + SRE_PatternObject.groupindex]
+    test rdi, rdi
+    jz .tp_unknown_name_drop
+    mov rsi, [rbp - TP_SCRATCH] ; the name, ours
     push rsi
     sub rsp, 8
     call dict_get       ; err: tested at .tp_name_miss, once the name is released
@@ -799,6 +826,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     call tp_set_error
     jmp .tp_fail
 
+.tp_bad_ident:
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - TP_SCRATCH]
+    call obj_decref
 .tp_bad_char:
     call .tp_release
     CSTRING rdi, "bad character in group name"
@@ -811,6 +843,41 @@ DEF_FUNC sre_template_parse, TP_FRAME
     call tp_set_error
     jmp .tp_fail
 
+.tp_octal_overflow:
+    ; Build "octal escape value \XYZ outside of range 0-0o377" on the stack.
+    ; TP_ERRPOS points to the first digit (right after '\').
+    sub rsp, 64
+    mov rdi, rsp
+    lea rsi, [rel tp_oct_pfx]
+    mov ecx, 20
+    rep movsb
+    mov rdx, [rbp - TP_DATA]
+    mov rcx, [rbp - TP_ERRPOS]
+    mov al, [rdx + rcx]
+    mov [rdi], al
+    mov al, [rdx + rcx + 1]
+    mov [rdi + 1], al
+    mov al, [rdx + rcx + 2]
+    mov [rdi + 2], al
+    add rdi, 3
+    lea rsi, [rel tp_oct_sfx]
+    mov ecx, 26                 ; " outside of range 0-0o377\0"
+    rep movsb
+    call .tp_release
+    mov rdi, rsp
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    mov r8, [rbp - TP_TMPL]
+    mov r9, [rbp - TP_ERRPOS]
+    dec r9                      ; position of '\'
+    call tp_set_error
+    add rsp, 64
+    jmp .tp_fail
+
+.tp_unknown_name_drop:
+    mov rdi, [rbp - TP_SCRATCH]
+    call obj_decref
 .tp_unknown_name:
     ; The one CPython leaves as an IndexError, and the one with no position.
     call .tp_release
@@ -1060,5 +1127,448 @@ DEF_FUNC sre_template_expand, TE_FRAME
 
 section .rodata
 te_nothing: db 0
+tp_oct_pfx: db "octal escape value \"
+tp_oct_sfx: db " outside of range 0-0o377", 0
 section .text
 END_FUNC sre_template_expand
+
+;; ============================================================================
+;; sp_parse_spe(rdi = user_args, rsi = user_nargs, rdx = &out_pos,
+;;              rcx = &out_endpos) -> rax = string Value (or 0 on error)
+;;
+;; Parses (string, pos=0, endpos=sys.maxsize) positionally or by keyword for
+;; Pattern.{match,search,fullmatch,findall,finditer,scanner}.
+;; Fails: 0
+;; ============================================================================
+SPE_ARGS   equ 8
+SPE_NPOS   equ 16
+SPE_OUTP   equ 24
+SPE_OUTE   equ 32
+SPE_STR    equ 40
+SPE_POS    equ 48
+SPE_END    equ 56
+SPE_HAVE   equ 64
+SPE_I      equ 72
+SPE_FRAME  equ 80           ; + 2 pushes (rbx, r12) = 96, 16-aligned
+global sp_parse_spe
+DEF_FUNC sp_parse_spe, SPE_FRAME
+    push rbx
+    push r12
+    mov [rbp - SPE_ARGS], rdi
+    mov [rbp - SPE_NPOS], rsi
+    mov [rbp - SPE_OUTP], rdx
+    mov [rbp - SPE_OUTE], rcx
+    mov qword [rbp - SPE_HAVE], 0
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test r12, r12
+    jz .spe_pos
+    mov rax, [r12 + PyTupleObject.ob_size]
+    sub [rbp - SPE_NPOS], rax
+
+.spe_pos:
+    mov rax, [rbp - SPE_NPOS]
+    cmp rax, 3
+    ja .spe_toomany
+    mov rbx, [rbp - SPE_ARGS]
+    test rax, rax
+    jz .spe_kw
+    mov rcx, [rbx]
+    mov [rbp - SPE_STR], rcx
+    or qword [rbp - SPE_HAVE], 1
+    cmp rax, 2
+    jb .spe_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - SPE_POS], rcx
+    or qword [rbp - SPE_HAVE], 2
+    cmp rax, 3
+    jb .spe_kw
+    mov rcx, [rbx + 16]
+    mov [rbp - SPE_END], rcx
+    or qword [rbp - SPE_HAVE], 4
+
+.spe_kw:
+    test r12, r12
+    jz .spe_finish
+    mov qword [rbp - SPE_I], 0
+.spe_kw_loop:
+    mov rcx, [rbp - SPE_I]
+    cmp rcx, [r12 + PyTupleObject.ob_size]
+    jae .spe_finish
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "string"
+    call ap_strcmp
+    mov rcx, [rbp - SPE_I]
+    test eax, eax
+    jz .spe_kw_str
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "pos"
+    call ap_strcmp
+    mov rcx, [rbp - SPE_I]
+    test eax, eax
+    jz .spe_kw_pos
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "endpos"
+    call ap_strcmp
+    mov rcx, [rbp - SPE_I]
+    test eax, eax
+    jnz .spe_badkw
+    test qword [rbp - SPE_HAVE], 4
+    jnz .spe_dup
+    mov rdx, [rbp - SPE_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPE_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPE_END], rax
+    or qword [rbp - SPE_HAVE], 4
+    jmp .spe_kw_next
+.spe_kw_str:
+    test qword [rbp - SPE_HAVE], 1
+    jnz .spe_dup
+    mov rdx, [rbp - SPE_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPE_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPE_STR], rax
+    or qword [rbp - SPE_HAVE], 1
+    jmp .spe_kw_next
+.spe_kw_pos:
+    test qword [rbp - SPE_HAVE], 2
+    jnz .spe_dup
+    mov rdx, [rbp - SPE_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPE_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPE_POS], rax
+    or qword [rbp - SPE_HAVE], 2
+.spe_kw_next:
+    inc qword [rbp - SPE_I]
+    jmp .spe_kw_loop
+
+.spe_finish:
+    test qword [rbp - SPE_HAVE], 1
+    jz .spe_missing
+    xor eax, eax
+    test qword [rbp - SPE_HAVE], 2
+    jz .spe_store_pos
+    mov rdi, [rbp - SPE_POS]
+    call sp_arg_i64
+    ERR_M1 .spe_fail
+.spe_store_pos:
+    mov rdx, [rbp - SPE_OUTP]
+    mov [rdx], rax
+    mov rax, 0x7fffffffffffffff
+    test qword [rbp - SPE_HAVE], 4
+    jz .spe_store_end
+    mov rdi, [rbp - SPE_END]
+    call sp_arg_i64
+    ERR_M1 .spe_fail
+.spe_store_end:
+    mov rdx, [rbp - SPE_OUTE]
+    mov [rdx], rax
+    mov rax, [rbp - SPE_STR]
+    pop r12
+    pop rbx
+    leave
+    ret
+.spe_toomany:
+    FAIL exc_TypeError_type, "takes at most 3 arguments", .spe_fail
+.spe_missing:
+    FAIL exc_TypeError_type, "missing required argument 'string'", .spe_fail
+.spe_badkw:
+    FAIL exc_TypeError_type, "got an unexpected keyword argument", .spe_fail
+.spe_dup:
+    FAIL exc_TypeError_type, "got multiple values for argument", .spe_fail
+.spe_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sp_parse_spe
+
+;; ============================================================================
+;; sp_parse_split(rdi = user_args, rsi = user_nargs, rdx = &out_maxsplit)
+;;   -> rax = string Value (or 0 on error)
+;; Fails: 0
+;; ============================================================================
+SPS_ARGS   equ 8
+SPS_NPOS   equ 16
+SPS_OUTM   equ 24
+SPS_STR    equ 32
+SPS_MAX    equ 40
+SPS_HAVE   equ 48
+SPS_I      equ 56
+SPS_FRAME  equ 64           ; + 2 pushes = 80, 16-aligned
+global sp_parse_split
+DEF_FUNC sp_parse_split, SPS_FRAME
+    push rbx
+    push r12
+    mov [rbp - SPS_ARGS], rdi
+    mov [rbp - SPS_NPOS], rsi
+    mov [rbp - SPS_OUTM], rdx
+    mov qword [rbp - SPS_HAVE], 0
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test r12, r12
+    jz .sps_pos
+    mov rax, [r12 + PyTupleObject.ob_size]
+    sub [rbp - SPS_NPOS], rax
+
+.sps_pos:
+    mov rax, [rbp - SPS_NPOS]
+    cmp rax, 2
+    ja .sps_toomany
+    mov rbx, [rbp - SPS_ARGS]
+    test rax, rax
+    jz .sps_kw
+    mov rcx, [rbx]
+    mov [rbp - SPS_STR], rcx
+    or qword [rbp - SPS_HAVE], 1
+    cmp rax, 2
+    jb .sps_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - SPS_MAX], rcx
+    or qword [rbp - SPS_HAVE], 2
+
+.sps_kw:
+    test r12, r12
+    jz .sps_finish
+    mov qword [rbp - SPS_I], 0
+.sps_kw_loop:
+    mov rcx, [rbp - SPS_I]
+    cmp rcx, [r12 + PyTupleObject.ob_size]
+    jae .sps_finish
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "string"
+    call ap_strcmp
+    mov rcx, [rbp - SPS_I]
+    test eax, eax
+    jz .sps_kw_str
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "maxsplit"
+    call ap_strcmp
+    mov rcx, [rbp - SPS_I]
+    test eax, eax
+    jnz .sps_badkw
+    test qword [rbp - SPS_HAVE], 2
+    jnz .sps_dup
+    mov rdx, [rbp - SPS_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPS_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPS_MAX], rax
+    or qword [rbp - SPS_HAVE], 2
+    jmp .sps_kw_next
+.sps_kw_str:
+    test qword [rbp - SPS_HAVE], 1
+    jnz .sps_dup
+    mov rdx, [rbp - SPS_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPS_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPS_STR], rax
+    or qword [rbp - SPS_HAVE], 1
+.sps_kw_next:
+    inc qword [rbp - SPS_I]
+    jmp .sps_kw_loop
+
+.sps_finish:
+    test qword [rbp - SPS_HAVE], 1
+    jz .sps_missing
+    xor eax, eax
+    test qword [rbp - SPS_HAVE], 2
+    jz .sps_store_max
+    mov rdi, [rbp - SPS_MAX]
+    call sp_arg_i64
+    ERR_M1 .sps_fail
+.sps_store_max:
+    mov rdx, [rbp - SPS_OUTM]
+    mov [rdx], rax
+    mov rax, [rbp - SPS_STR]
+    pop r12
+    pop rbx
+    leave
+    ret
+.sps_toomany:
+    FAIL exc_TypeError_type, "split() takes at most 2 arguments", .sps_fail
+.sps_missing:
+    FAIL exc_TypeError_type, "split() missing required argument 'string'", .sps_fail
+.sps_badkw:
+    FAIL exc_TypeError_type, "split() got an unexpected keyword argument", .sps_fail
+.sps_dup:
+    FAIL exc_TypeError_type, "split() got multiple values for argument", .sps_fail
+.sps_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sp_parse_split
+
+;; ============================================================================
+;; sp_parse_sub(rdi = user_args, rsi = user_nargs, rdx = &out_string,
+;;              rcx = &out_count) -> rax = repl Value (or 0 on error)
+;; Fails: 0
+;; ============================================================================
+SPB_ARGS   equ 8
+SPB_NPOS   equ 16
+SPB_OUTS   equ 24
+SPB_OUTC   equ 32
+SPB_REPL   equ 40
+SPB_STR    equ 48
+SPB_CNT    equ 56
+SPB_HAVE   equ 64
+SPB_I      equ 72
+SPB_FRAME  equ 80           ; + 2 pushes = 96, 16-aligned
+global sp_parse_sub
+DEF_FUNC sp_parse_sub, SPB_FRAME
+    push rbx
+    push r12
+    mov [rbp - SPB_ARGS], rdi
+    mov [rbp - SPB_NPOS], rsi
+    mov [rbp - SPB_OUTS], rdx
+    mov [rbp - SPB_OUTC], rcx
+    mov qword [rbp - SPB_HAVE], 0
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test r12, r12
+    jz .spb_pos
+    mov rax, [r12 + PyTupleObject.ob_size]
+    sub [rbp - SPB_NPOS], rax
+
+.spb_pos:
+    mov rax, [rbp - SPB_NPOS]
+    cmp rax, 3
+    ja .spb_toomany
+    mov rbx, [rbp - SPB_ARGS]
+    test rax, rax
+    jz .spb_kw
+    mov rcx, [rbx]
+    mov [rbp - SPB_REPL], rcx
+    or qword [rbp - SPB_HAVE], 1
+    cmp rax, 2
+    jb .spb_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - SPB_STR], rcx
+    or qword [rbp - SPB_HAVE], 2
+    cmp rax, 3
+    jb .spb_kw
+    mov rcx, [rbx + 16]
+    mov [rbp - SPB_CNT], rcx
+    or qword [rbp - SPB_HAVE], 4
+
+.spb_kw:
+    test r12, r12
+    jz .spb_finish
+    mov qword [rbp - SPB_I], 0
+.spb_kw_loop:
+    mov rcx, [rbp - SPB_I]
+    cmp rcx, [r12 + PyTupleObject.ob_size]
+    jae .spb_finish
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "repl"
+    call ap_strcmp
+    mov rcx, [rbp - SPB_I]
+    test eax, eax
+    jz .spb_kw_repl
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "string"
+    call ap_strcmp
+    mov rcx, [rbp - SPB_I]
+    test eax, eax
+    jz .spb_kw_str
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    add rdi, PyStrObject.data
+    CSTRING rsi, "count"
+    call ap_strcmp
+    mov rcx, [rbp - SPB_I]
+    test eax, eax
+    jnz .spb_badkw
+    test qword [rbp - SPB_HAVE], 4
+    jnz .spb_dup
+    mov rdx, [rbp - SPB_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPB_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPB_CNT], rax
+    or qword [rbp - SPB_HAVE], 4
+    jmp .spb_kw_next
+.spb_kw_repl:
+    test qword [rbp - SPB_HAVE], 1
+    jnz .spb_dup
+    mov rdx, [rbp - SPB_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPB_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPB_REPL], rax
+    or qword [rbp - SPB_HAVE], 1
+    jmp .spb_kw_next
+.spb_kw_str:
+    test qword [rbp - SPB_HAVE], 2
+    jnz .spb_dup
+    mov rdx, [rbp - SPB_NPOS]
+    add rdx, rcx
+    mov rbx, [rbp - SPB_ARGS]
+    mov rax, [rbx + rdx*8]
+    mov [rbp - SPB_STR], rax
+    or qword [rbp - SPB_HAVE], 2
+.spb_kw_next:
+    inc qword [rbp - SPB_I]
+    jmp .spb_kw_loop
+
+.spb_finish:
+    test qword [rbp - SPB_HAVE], 1
+    jz .spb_missing
+    test qword [rbp - SPB_HAVE], 2
+    jz .spb_missing
+    xor eax, eax
+    test qword [rbp - SPB_HAVE], 4
+    jz .spb_store_cnt
+    mov rdi, [rbp - SPB_CNT]
+    call sp_arg_i64
+    ERR_M1 .spb_fail
+.spb_store_cnt:
+    mov rdx, [rbp - SPB_OUTC]
+    mov [rdx], rax
+    mov rax, [rbp - SPB_STR]
+    mov rdx, [rbp - SPB_OUTS]
+    mov [rdx], rax
+    mov rax, [rbp - SPB_REPL]
+    pop r12
+    pop rbx
+    leave
+    ret
+.spb_toomany:
+    FAIL exc_TypeError_type, "sub() takes at most 3 arguments", .spb_fail
+.spb_missing:
+    FAIL exc_TypeError_type, "sub() missing required argument", .spb_fail
+.spb_badkw:
+    FAIL exc_TypeError_type, "sub() got an unexpected keyword argument", .spb_fail
+.spb_dup:
+    FAIL exc_TypeError_type, "sub() got multiple values for argument", .spb_fail
+.spb_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sp_parse_sub

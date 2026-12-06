@@ -608,6 +608,38 @@ DEF_FUNC sre_match_resolve_group_idx
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .rgi_heap_int
 
+    ; Str (or str subclass) -> groupindex lookup; any other object tries
+    ; __index__ (mapping TypeError to IndexError("no such group")).
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .rgi_str_lookup
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .rgi_str_lookup
+
+    mov rdi, rsi
+    extern obj_as_index
+    call obj_as_index           ; err: checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rgi_idx_err
+    mov rsi, rax
+    jmp .rgi_done
+.rgi_idx_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_TypeError_type]
+    extern exc_isinstance
+    call exc_isinstance         ; err: static exception type
+    test eax, eax
+    jz .rgi_prop_err
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .rgi_type_error
+.rgi_prop_err:
+    mov rax, -1
+    leave
+    ret
+
+.rgi_str_lookup:
     push rdi                    ; save self
     sub rsp, 8                  ; 16-align across dict_get / val_to_i64 / DECREF_V
     mov rdi, [rdi + SRE_MatchObject.pattern]
@@ -1248,85 +1280,22 @@ END_FUNC sre_match_copy_method
 ;; sre_match_subscript(self, key, key_tag) -> (rax, edx)
 ;; __getitem__ for match[group] indexing.
 ;; ============================================================================
-DEF_FUNC sre_match_subscript
-    ; rdi = self, rsi = key Value
+DEF_FUNC sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-aligned
     push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; key Value
-
-    ; Int immediate = direct group index
-    V_IS_INT r12, rdx
-    jae .ms_int_imm
-
-    ; Pointer = heap int or named group lookup
-    V_TEST_PTR r12, rdx
-    ja .ms_type_error
-
-    mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
-    je .ms_heap_int
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
-    jnz .ms_heap_int
-
-    ; String key: look up in pattern->groupindex
-    mov rdi, [rbx + SRE_MatchObject.pattern]
-    mov rdi, [rdi + SRE_PatternObject.groupindex]
-    test rdi, rdi
-    jz .ms_no_such_group
-
-    ; dict_get(groupindex, key Value) -> owned Value or 0
-    mov rsi, r12               ; key Value
-    call dict_get       ; err: tested at .ms_group_miss
-    test rax, rax
-    jz .ms_group_miss
-
-    ; group_idx = int Value (immediate or boxed)
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call val_to_i64
-    mov r12, rax               ; group index
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    jmp .ms_int_key
-
-.ms_heap_int:
-    mov rdi, r12
-    call int_to_i64
-    mov r12, rax
-    jmp .ms_int_key
-
-.ms_int_imm:
-    V_TO_I64 r12
-.ms_int_key:
+    mov rbx, rdi
+    call sre_match_resolve_group_idx
+    ERR_M1 .ms_fail
     mov rdi, rbx               ; self
-    mov rsi, r12               ; group index
+    ; rsi already = resolved group index
     call sre_match_get_group_str    ; err: its 0 is this slot's own
-
-    pop r12
     pop rbx
     leave
     ret
-
-.ms_no_such_group:
-    FAIL exc_IndexError_type, "no such group", .ms_fail
-
-.ms_type_error:
-    SET_EXC exc_TypeError_type, "group index must be int or string"
 .ms_fail:
     xor eax, eax
-    pop r12
     pop rbx
     leave
     ret
-.ms_group_miss:
-    cmp qword [gs:ThreadState.current_exception], 0
-    je .ms_no_such_group
-    jmp .ms_fail
 END_FUNC sre_match_subscript
 
 ;; ============================================================================

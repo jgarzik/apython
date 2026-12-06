@@ -1149,6 +1149,8 @@ extern simplequeue_type
     dq simplequeue_type
 extern et_element_type
     dq et_element_type
+extern sre_pattern_type
+    dq sre_pattern_type
 extern generic_alias_type
     dq generic_alias_type
 extern picklebuf_type

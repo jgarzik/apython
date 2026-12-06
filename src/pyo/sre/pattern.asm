@@ -25,6 +25,12 @@ extern exc_TypeError_type
 extern type_type
 extern str_type
 extern builtin_func_new
+extern builtin_func_new_kw
+extern bytearray_type
+extern mappingproxy_new
+extern sp_parse_spe
+extern sp_parse_split
+extern sp_parse_sub
 extern method_new
 extern func_type
 extern method_type
@@ -502,7 +508,7 @@ END_FUNC sre_pattern_do_match
 ;; ============================================================================
 extern int_unwrap
 extern int_to_i64
-DEF_FUNC_LOCAL sp_arg_i64
+DEF_FUNC sp_arg_i64
     ; Preserves every register except rax; the callers keep the pattern,
     ; the string and the argument count live across these calls.
     push rcx
@@ -540,61 +546,29 @@ DEF_FUNC_LOCAL sp_arg_i64
 END_FUNC sp_arg_i64
 
 ;; sre_pattern_match_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
-DEF_FUNC sre_pattern_match_method
-    ; rdi = args (fat array), rsi = nargs
-    ; args[0] = self (pattern), args[1..] = user args
+SPM_POS   equ 8
+SPM_END   equ 16
+SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
+DEF_FUNC sre_pattern_match_method, SPM_FRAME
     push rbx
-    push r12
-    mov rbx, [rdi]             ; pattern = args[0] payload
-    lea r12, [rdi + 8]         ; user args start at args[1]
-    lea rdx, [rsi - 1]         ; user nargs
-
-    ; Get string arg
-    test rdx, rdx
-    je .match_error
-    mov rsi, [r12]             ; string payload
-
-    ; Save user nargs for endpos check
-    mov r8, rdx                ; r8 = user nargs
-
-    ; pos (default 0)
-    xor ecx, ecx
-    cmp r8, 2
-    jb .match_no_pos
-    mov rdi, [r12 + 8]
-    call sp_arg_i64
-    ERR_M1 .match_fail
-    mov rcx, rax               ; pos
-.match_no_pos:
-    mov rdx, rcx               ; rdx = pos
-
-    ; endpos (default large)
-    mov rcx, 0x7fffffffffffffff
-    cmp r8, 3
-    jb .match_no_endpos
-    mov rdi, [r12 + 16]
-    call sp_arg_i64
-    ERR_M1 .match_fail
-    mov rcx, rax               ; endpos
-.match_no_endpos:
-
-    mov rdi, rbx               ; pattern
-    ; rsi already = string
-    ; rdx = pos
-    ; rcx = endpos
+    mov rbx, [rdi]             ; pattern = args[0]
+    lea rdi, [rdi + 8]         ; user args
+    dec rsi                    ; user nargs
+    lea rdx, [rbp - SPM_POS]
+    lea rcx, [rbp - SPM_END]
+    call sp_parse_spe
+    ERR_NULL .match_fail
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - SPM_POS]
+    mov rcx, [rbp - SPM_END]
     xor r8d, r8d               ; mode = 0 (match)
     call sre_pattern_do_match   ; err: its 0 is this method's own
-
-    pop r12
     pop rbx
     leave
     ret
-
-.match_error:
-    SET_EXC exc_TypeError_type, "match() requires a string argument"
 .match_fail:
     xor eax, eax
-    pop r12
     pop rbx
     leave
     ret
@@ -603,55 +577,26 @@ END_FUNC sre_pattern_match_method
 ;; ============================================================================
 ;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_search_method, 8            ; 3 pushes, so rsp is 16-aligned
-    ; rdi = args (fat array), rsi = nargs
+DEF_FUNC sre_pattern_search_method, SPM_FRAME
     push rbx
-    push r12
-    push r13
-    mov rbx, [rdi]             ; pattern = args[0] payload
-    lea r12, [rdi + 8]         ; user args
-    lea r13, [rsi - 1]         ; user nargs
-
-    test r13, r13
-    je .search_error
-    mov rsi, [r12]             ; string payload
-
-    ; pos (default 0)
-    xor edx, edx
-    cmp r13, 2
-    jb .search_no_pos
-    mov rdi, [r12 + 8]
-    call sp_arg_i64
-    ERR_M1 .search_fail
-    mov rdx, rax               ; pos
-.search_no_pos:
-
-    ; endpos (default max)
-    mov rcx, 0x7fffffffffffffff
-    cmp r13, 3
-    jb .search_no_endpos
-    mov rdi, [r12 + 16]
-    call sp_arg_i64
-    ERR_M1 .search_fail
-    mov rcx, rax               ; endpos
-.search_no_endpos:
-
+    mov rbx, [rdi]             ; pattern = args[0]
+    lea rdi, [rdi + 8]
+    dec rsi
+    lea rdx, [rbp - SPM_POS]
+    lea rcx, [rbp - SPM_END]
+    call sp_parse_spe
+    ERR_NULL .search_fail
     mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - SPM_POS]
+    mov rcx, [rbp - SPM_END]
     mov r8d, 1                 ; mode = search
     call sre_pattern_do_match   ; err: its 0 is this method's own
-
-    pop r13
-    pop r12
     pop rbx
     leave
     ret
-
-.search_error:
-    SET_EXC exc_TypeError_type, "search() requires a string argument"
 .search_fail:
     xor eax, eax
-    pop r13
-    pop r12
     pop rbx
     leave
     ret
@@ -660,55 +605,26 @@ END_FUNC sre_pattern_search_method
 ;; ============================================================================
 ;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_fullmatch_method, 8            ; 3 pushes, so rsp is 16-aligned
-    ; rdi = args (fat array), rsi = nargs
+DEF_FUNC sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
-    push r12
-    push r13
-    mov rbx, [rdi]             ; pattern = args[0] payload
-    lea r12, [rdi + 8]         ; user args
-    lea r13, [rsi - 1]         ; user nargs
-
-    test r13, r13
-    je .fm_error
-    mov rsi, [r12]             ; string payload
-
-    ; pos (default 0)
-    xor edx, edx
-    cmp r13, 2
-    jb .fm_no_pos
-    mov rdi, [r12 + 8]
-    call sp_arg_i64
-    ERR_M1 .fm_fail
-    mov rdx, rax               ; pos
-.fm_no_pos:
-
-    ; endpos (default max)
-    mov rcx, 0x7fffffffffffffff
-    cmp r13, 3
-    jb .fm_no_endpos
-    mov rdi, [r12 + 16]
-    call sp_arg_i64
-    ERR_M1 .fm_fail
-    mov rcx, rax               ; endpos
-.fm_no_endpos:
-
+    mov rbx, [rdi]             ; pattern = args[0]
+    lea rdi, [rdi + 8]
+    dec rsi
+    lea rdx, [rbp - SPM_POS]
+    lea rcx, [rbp - SPM_END]
+    call sp_parse_spe
+    ERR_NULL .fm_fail
     mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - SPM_POS]
+    mov rcx, [rbp - SPM_END]
     mov r8d, 2                 ; mode = fullmatch
     call sre_pattern_do_match   ; err: its 0 is this method's own
-
-    pop r13
-    pop r12
     pop rbx
     leave
     ret
-
-.fm_error:
-    SET_EXC exc_TypeError_type, "fullmatch() requires a string argument"
 .fm_fail:
     xor eax, eax
-    pop r13
-    pop r12
     pop rbx
     leave
     ret
@@ -899,38 +815,14 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - FA_PAT], rax
-    lea rdx, [rsi - 1]         ; user nargs
-    test rdx, rdx
-    je .fa_error
-
-    mov rax, [rdi + 8]       ; string = args[1] payload
+    sub rsp, 16                ; [rsp] = pos, [rsp+8] = endpos
+    lea rdi, [rdi + 8]
+    dec rsi
+    mov rdx, rsp
+    lea rcx, [rsp + 8]
+    call sp_parse_spe
+    ERR_NULL .fa_fail_early
     mov [rbp - FA_STR], rax
-
-    ; pos (default 0)
-    xor ecx, ecx
-    cmp rdx, 2
-    jb .fa_no_pos
-    push rdi
-    mov rdi, [rdi + 16]
-    call sp_arg_i64
-    ERR_M1 .fa_fail_early
-    pop rdi
-    mov rcx, rax               ; args[2] = pos
-.fa_no_pos:
-    push rcx                   ; save pos
-
-    ; endpos (default max)
-    mov r8, 0x7fffffffffffffff
-    cmp rdx, 3
-    jb .fa_no_endpos
-    push rdi
-    mov rdi, [rdi + 24]
-    call sp_arg_i64
-    ERR_M1 .fa_fail_early
-    pop rdi
-    mov r8, rax                ; args[3] = endpos
-.fa_no_endpos:
-    push r8                    ; save endpos
 
     ; Create result list
     xor edi, edi
@@ -939,8 +831,8 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     mov r14, rax               ; r14 = result list
 
     ; Init state
-    pop r8                     ; endpos
     pop rcx                    ; pos
+    pop r8                     ; endpos
     lea rdi, [rbp - FA_STATE]
     mov rsi, [rbp - FA_PAT]
     mov rdx, [rbp - FA_STR]
@@ -1177,15 +1069,13 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - SUB_PAT], rax
-    lea rdx, [rsi - 1]         ; user nargs
-    cmp rdx, 2
-    jb .sub_error
-
-    ; repl = user_args[0], string = user_args[1]
-    mov rax, [rdi + 8]       ; args[1] = repl (Value)
+    lea rdi, [rdi + 8]
+    dec rsi
+    lea rdx, [rbp - SUB_STR]
+    lea rcx, [rbp - SUB_COUNT]
+    call sp_parse_sub
+    ERR_NULL .sub_abort_out
     mov [rbp - SUB_REPL], rax
-    mov rax, [rdi + 16]       ; args[2] = string
-    mov [rbp - SUB_STR], rax
 
     ; Check if repl is callable by type whitelist
     ; (tp_call check alone fails because add_builtin_type patches tp_call
@@ -1217,17 +1107,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov [rbp - SUB_CALLABLE], rax
 .sub_repl_not_callable:
 
-    ; count = user_args[2] if user_nargs >= 3, else 0
-    xor eax, eax
-    cmp rdx, 3
-    jb .sub_no_count
-    push rdi
-    mov rdi, [rdi + 24]       ; args[3] = count
-    call sp_arg_i64
-    pop rdi
-    ERR_M1 .sub_abort_out
-.sub_no_count:
-    mov [rbp - SUB_COUNT], rax
     mov qword [rbp - SUB_NSUBS], 0
     mov qword [rbp - SUB_LASTEND], 0
     mov qword [rbp - SUB_NPIECES], 0
@@ -1265,6 +1144,9 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; comes back untouched; tabulate relies on exactly that.
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel bytes_type]
+    cmp rcx, rdx
+    je .sub_repl_ok
+    lea rdx, [rel bytearray_type]
     cmp rcx, rdx
     je .sub_repl_ok
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
@@ -1767,14 +1649,13 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 
     mov rax, [rdi]
     mov [rbp - SN_PAT], rax
-    lea rdx, [rsi - 1]
-    cmp rdx, 2
-    jb .subn_error
-
-    mov rax, [rdi + 8]
+    lea rdi, [rdi + 8]
+    dec rsi
+    lea rdx, [rbp - SN_STR]
+    lea rcx, [rbp - SN_COUNT]
+    call sp_parse_sub
+    ERR_NULL .subn_abort_out
     mov [rbp - SN_REPL], rax
-    mov rax, [rdi + 16]
-    mov [rbp - SN_STR], rax
 
     ; Check if repl is callable by type whitelist
     mov qword [rbp - SN_CALLABLE], 0
@@ -1802,16 +1683,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov [rbp - SN_CALLABLE], rax
 .subn_repl_not_callable:
 
-    xor eax, eax
-    cmp rdx, 3
-    jb .subn_no_count
-    push rdi
-    mov rdi, [rdi + 24]
-    call sp_arg_i64
-    pop rdi
-    ERR_M1 .subn_abort_out
-.subn_no_count:
-    mov [rbp - SN_COUNT], rax
     mov qword [rbp - SN_NSUBS], 0
     mov qword [rbp - SN_LASTEND], 0
     mov qword [rbp - SN_NPIECES], 0
@@ -1845,6 +1716,9 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     ; comes back untouched; tabulate relies on exactly that.
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel bytes_type]
+    cmp rcx, rdx
+    je .subn_repl_ok
+    lea rdx, [rel bytearray_type]
     cmp rcx, rdx
     je .subn_repl_ok
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
@@ -2336,24 +2210,12 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - SP_PAT], rax
-    lea rdx, [rsi - 1]         ; user nargs
-    test rdx, rdx
-    je .split_error
-
-    mov rax, [rdi + 8]       ; string = args[1] payload
+    lea rdi, [rdi + 8]
+    dec rsi
+    lea rdx, [rbp - SP_MAX]
+    call sp_parse_split
+    ERR_NULL .split_fail_early
     mov [rbp - SP_STR], rax
-
-    ; maxsplit
-    xor eax, eax
-    cmp rdx, 2
-    jb .split_no_max
-    push rdi
-    mov rdi, [rdi + 16]       ; args[2] = maxsplit
-    call sp_arg_i64
-    pop rdi
-    ERR_M1 .split_fail_early
-.split_no_max:
-    mov [rbp - SP_MAX], rax
     mov qword [rbp - SP_NSPLIT], 0
     mov qword [rbp - SP_LASTEND], 0
 
@@ -2628,47 +2490,47 @@ DEF_FUNC sre_pattern_getattr
 .ga_match:
     lea rdi, [rel sre_pattern_match_method]
     lea rsi, [rel sp_match_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_search:
     lea rdi, [rel sre_pattern_search_method]
     lea rsi, [rel sp_search_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_fullmatch:
     lea rdi, [rel sre_pattern_fullmatch_method]
     lea rsi, [rel sp_fullmatch_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_findall:
     lea rdi, [rel sre_pattern_findall_method]
     lea rsi, [rel sp_findall_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_sub:
     lea rdi, [rel sre_pattern_sub_method]
     lea rsi, [rel sp_sub_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_subn:
     lea rdi, [rel sre_pattern_subn_method]
     lea rsi, [rel sp_subn_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_split:
     lea rdi, [rel sre_pattern_split_method]
     lea rsi, [rel sp_split_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_finditer:
     lea rdi, [rel sre_pattern_finditer_method]
     lea rsi, [rel sp_finditer_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_scanner:
     lea rdi, [rel sre_pattern_finditer_method]
     lea rsi, [rel sp_scanner_str]
-    call builtin_func_new
+    call builtin_func_new_kw
     jmp .ga_bind
 .ga_copy:
     lea rdi, [rel sre_pattern_copy_method]
@@ -2719,16 +2581,28 @@ DEF_FUNC sre_pattern_getattr
     ret
 
 .ga_groupindex:
-    mov rax, [rbx + SRE_PatternObject.groupindex]
-    test rax, rax
+    mov rdi, [rbx + SRE_PatternObject.groupindex]
+    test rdi, rdi
     jz .ga_empty_dict
-    INCREF rax
+    call mappingproxy_new
     pop r12
     pop rbx
     leave
     ret
 .ga_empty_dict:
     call dict_new
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call mappingproxy_new
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
     pop r12
     pop rbx
     leave
@@ -2905,66 +2779,34 @@ END_FUNC sre_pattern_richcompare
 ;; Pattern.finditer(string, pos=0, endpos=sys.maxsize)
 ;; Returns an SRE_Scanner iterator.
 ;; ============================================================================
-FIT_BASE equ 32             ; rsp after the prologue: 8 + 3 pushes
-DEF_FUNC sre_pattern_finditer_method, 8            ; 3 pushes, so rsp is 16-aligned
-    ; rdi = args (fat array), rsi = nargs
+FIT_POS   equ 8
+FIT_END   equ 16
+FIT_STR   equ 24
+FIT_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
+FIT_BASE  equ 48
+DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
     push rbx
     push r12
     push r13
 
     mov rbx, [rdi]             ; self = pattern
-    lea r12, [rdi + 8]         ; user args
-    lea r13, [rsi - 1]         ; user nargs
+    lea rdi, [rdi + 8]         ; user args
+    dec rsi                    ; user nargs
+    lea rdx, [rbp - FIT_POS]
+    lea rcx, [rbp - FIT_END]
+    call sp_parse_spe
+    ERR_NULL .fi_fail
+    mov [rbp - FIT_STR], rax
 
-    test r13, r13
-    je .fi_error
-
-    ; string = user_args[0]
-    mov rsi, [r12]             ; string payload
-
-    ; pos (default 0)
-    xor edx, edx
-    cmp r13, 2
-    jb .fi_no_pos
-    mov rdi, [r12 + 8]
-    call sp_arg_i64
-    ERR_M1 .fi_fail
-    mov rdx, rax               ; pos
-.fi_no_pos:
-
-    ; endpos (default large)
-    mov rcx, 0x7fffffffffffffff
-    cmp r13, 3
-    jb .fi_no_endpos
-    mov rdi, [r12 + 16]
-    call sp_arg_i64
-    ERR_M1 .fi_fail
-    mov rcx, rax               ; endpos
-.fi_no_endpos:
-
-    ; finditer does not build a state -- it builds a scanner and walks it
-    ; later -- so it is the one entry point sre_state_init's check does not
-    ; cover.  Without this, p.finditer(5) stored the int in the scanner and
-    ; the crash arrived somewhere else entirely.
-    push rdx
-    push rcx
-    push rsi
-    sub rsp, 8
-    mov rdi, [r12]              ; the subject, read from the arguments again
-    mov rsi, rbx                ; the pattern, so the kinds are checked
+    mov rdi, rax
+    mov rsi, rbx
     extern sre_require_subject
     call sre_require_subject
     ERR_M1 .fi_fail
-    add rsp, 8
-    pop rsi
-    pop rcx
-    pop rdx
-
-    ; scanner_new(pattern, string, pos, endpos)
     mov rdi, rbx               ; pattern
-    ; rsi = string (already set)
-    ; rdx = pos
-    ; rcx = endpos
+    mov rsi, [rbp - FIT_STR]
+    mov rdx, [rbp - FIT_POS]
+    mov rcx, [rbp - FIT_END]
     call sre_scanner_new
 
 

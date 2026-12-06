@@ -1435,6 +1435,18 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
+    ;; --- re.Match type dict (__copy__, __deepcopy__) ---
+    call dict_new
+    mov rbx, rax
+    extern sre_match_copy_method
+    ADD_FN mn___copy__, sre_match_copy_method
+    ADD_FN mn___deepcopy__, sre_match_copy_method
+    extern sre_match_type
+    lea rax, [rel sre_match_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
     ;; A coroutine is awaited rather than iterated, so it gets the same
     ;; three methods and the cr_* spellings of the same fields.
     call dict_new
