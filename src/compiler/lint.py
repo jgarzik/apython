@@ -47,7 +47,8 @@ def check_field_widths(files, fields):
     if not fields:
         return bad
     line_re = re.compile(
-        r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64)
+        r'\s*(?:mov|add|sub|or|and|xor|cmp|test|adc|sbb|imul|cmov[a-z]+)\s+(%s)\s*,'
+        r'\s*(?:qword\s+)?\[([^\]]+)\]' % R64)
     field_re = re.compile(
         r'\b(?:' + '|'.join(re.escape(f) for f in sorted(fields)) + r')\b')
     for path in files:
@@ -190,6 +191,15 @@ def check_bss_align(files):
     return bad
 
 CALLEE_SAVED = ('rbx', 'r12', 'r13', 'r14', 'r15')
+# Every name that writes a callee-saved register: a 32-bit write zero-extends
+# into the whole register, and an 8/16-bit one changes part of it.
+SAVED_CANON = {a: r for r, al in (('rbx', ('rbx', 'ebx', 'bx', 'bl', 'bh')),
+                                  ('r12', ('r12', 'r12d', 'r12w', 'r12b')),
+                                  ('r13', ('r13', 'r13d', 'r13w', 'r13b')),
+                                  ('r14', ('r14', 'r14d', 'r14w', 'r14b')),
+                                  ('r15', ('r15', 'r15d', 'r15w', 'r15b')))
+               for a in al}
+SAVED_ALIAS = '|'.join(sorted(SAVED_CANON, key=len, reverse=True))
 
 def check_callee_saved(files):
     """A return path that does not restore every callee-saved register.
@@ -280,9 +290,11 @@ def check_saved_writes(files):
             saved |= set(re.findall(r'^\s*mov\s+\[rbp\s*-[^\]]+\]\s*,\s*(%s)\s*$'
                                     % '|'.join(CALLEE_SAVED), stripped, re.M))
             for wm in re.finditer(
-                    r'^\s*(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsxd|imul|shl|shr|pop|not|neg)'
-                    r'\s+(%s)\s*(?:,|$)' % '|'.join(CALLEE_SAVED), stripped, re.M):
-                reg = wm.group(1)
+                    r'^\s*(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsx|movsxd|imul|'
+                    r'shl|shr|sar|rol|ror|adc|sbb|bswap|pop|not|neg|cmov[a-z]+|set[a-z]+|'
+                    r'xchg)\s+(%s)\s*(?:,|$)|^\s*xchg\s+\w+\s*,\s*(%s)\s*$'
+                    % (SAVED_ALIAS, SAVED_ALIAS), stripped, re.M):
+                reg = SAVED_CANON[wm.group(1) or wm.group(2)]
                 if reg not in saved:
                     bad.append((path, 0,
                                 "%s writes %s without saving it" % (name, reg),
@@ -418,7 +430,7 @@ def check_rel(files):
     keeps it that way.
     """
     bad = []
-    pat = re.compile(r'\[\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\]')
+    pat = re.compile(r'\[\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:[-+][^\]]*)?\]')
     # A usage string may well contain "[option]"; strings are not operands.
     lit = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
     for path in files:
@@ -445,7 +457,10 @@ def check_exports(files):
     bad = []
     for path in files:
         src = open(path).read()
-        exported = re.findall(r'^\s*global\s+(\w+)\s*$', src, re.M)
+        exported = [n.strip().split(':')[0]
+                    for lst in re.findall(r'^\s*global\s+([^;\n]+)', src, re.M)
+                    for n in lst.split(',') if n.strip()]
+        exported = [n for n in exported if re.fullmatch(r'\w+', n)]
         if not exported:
             continue
         defined = set(re.findall(r'^(\w+):', src, re.M))
@@ -466,7 +481,7 @@ def check_frame_offsets(files):
     """
     bad = []
     lit = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
-    pat = re.compile(r'\[\s*rbp\s*[-+]\s*\d+\s*\]')
+    pat = re.compile(r'\[\s*rbp\s*[-+]\s*(?:0x[0-9a-fA-F]+|\d+)\s*\]')
     for path in files:
         for n, line in enumerate(open(path), 1):
             code = lit.sub('', line).split(';')[0]

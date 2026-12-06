@@ -1,5 +1,4 @@
 ; rel fixture: a bare `[symbol + 8]`, absolute with a displacement
-; selftest: xfail the pattern only matches `[symbol]` alone; `[symbol + N]` is just as absolute
 
 %include "macros.inc"
 

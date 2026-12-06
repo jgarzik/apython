@@ -1,5 +1,5 @@
 ; alignment fixture: a DEF_FUNC_BARE that calls with no push (rsp 8 mod 16)
-; selftest: xfail check_alignment only reads DEF_FUNC / DEF_FUNC_LOCAL; a bare function entered by `call` is never judged
+; selftest: xfail by design: check_alignment judges only DEF_FUNC / DEF_FUNC_LOCAL prologues; a bare function pushes and subs mid-body, so tests/align_probe.py judges it from the binary (a prologue rule gave 103 false positives)
 
 %include "macros.inc"
 

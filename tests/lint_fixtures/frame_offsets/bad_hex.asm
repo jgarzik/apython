@@ -1,5 +1,4 @@
 ; frame_offsets fixture: a raw frame offset written in hex, `[rbp - 0x10]`
-; selftest: xfail the offset pattern is `\d+`; a hex literal is not seen
 
 %include "macros.inc"
 

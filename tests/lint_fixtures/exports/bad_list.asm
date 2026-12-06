@@ -1,5 +1,4 @@
 ; exports fixture: a comma-separated `global` naming an undefined symbol
-; selftest: xfail the regex reads only `global NAME` alone on its line; NASM accepts a list and silently emits nothing for the missing name
 
 %include "macros.inc"
 

@@ -1,5 +1,4 @@
 ; field_widths fixture: the 64-bit read spelled with an explicit `qword` size keyword
-; selftest: xfail the operand regex wants `[` right after the comma, so `qword [...]` is never examined
 
 %include "macros.inc"
 %include "object.inc"

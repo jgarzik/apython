@@ -1,5 +1,4 @@
 ; saved_writes fixture: rbx written through its 32-bit name, `mov ebx, edi`
-; selftest: xfail the write regex names only the 64-bit registers; `mov ebx, ...` zero-extends into rbx unseen
 
 %include "macros.inc"
 
