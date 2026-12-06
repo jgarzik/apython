@@ -1954,6 +1954,15 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov ecx, [rax + AstNode.a]
     test ecx, ecx
     jz .bare
+    ; PEP 525: 'return' with a value inside an async generator is a SyntaxError.
+    test dword [r12 + CompUnit.flags], CO_ASYNC_GENERATOR
+    jz .ret_not_asyncgen
+    mov rdi, rbx
+    mov esi, r13d
+    CSTRING rdx, "'return' with value in async generator"
+    call comp_error_node
+    jmp .fail
+.ret_not_asyncgen:
 
     mov edx, ecx
     mov rdi, rbx

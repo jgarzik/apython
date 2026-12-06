@@ -833,6 +833,8 @@ struc PyGenObject
     ; never run, and instr_ptr cannot tell them apart: it is non-zero for
     ; both and zero only once the generator is finished.
     .gi_started: resq 1      ; +80
+    .gi_qualname: resq 1     ; +88: writable __qualname__ override (owned str or 0)
+    .ag_running_async: resq 1 ; +96: 1 while an async gen awaitable is active
 endstruc
 
 ; File object (for sys.stdout, sys.stderr, sys.stdin)

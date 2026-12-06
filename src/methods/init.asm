@@ -1327,8 +1327,8 @@ DEF_FUNC methods_init
     extern _gen_close_impl
     ADD_FN mn_close, _gen_close_impl
 
-    GEN_GETSET gs___name__,     gen_get_name
-    GEN_GETSET gs___qualname__, gen_get_qualname
+    GEN_GETSET_RW gs___name__,     gen_get_name,     gen_set_name
+    GEN_GETSET_RW gs___qualname__, gen_get_qualname, gen_set_qualname
     ; gi_frame goes through frameobj_for, which returns an owned frame object
     ; for a live pooled PyFrame -- the same representation sys._getframe
     ; returns, enabling frame.clear() on a suspended generator.
@@ -1458,8 +1458,8 @@ DEF_FUNC methods_init
     ADD_FN mn_throw, _gen_throw_impl
     ADD_FN mn_close, _gen_close_impl
 
-    GEN_GETSET gs___name__,     gen_get_name
-    GEN_GETSET gs___qualname__, gen_get_qualname
+    GEN_GETSET_RW gs___name__,     gen_get_name,     gen_set_name
+    GEN_GETSET_RW gs___qualname__, gen_get_qualname, gen_set_qualname
     GEN_GETSET gs_cr_frame,     gen_get_frame
     GEN_GETSET gs_cr_code,      gen_get_code
     GEN_GETSET gs_cr_running,   gen_get_running
@@ -1513,8 +1513,8 @@ DEF_FUNC methods_init
     ;; this with the cr_* spellings.  Without them inspect, asyncio's
     ;; shutdown_asyncgens and every debugger saw an object with no name, no
     ;; frame and no code.
-    GEN_GETSET gs___name__,      gen_get_name
-    GEN_GETSET gs___qualname__,  gen_get_name
+    GEN_GETSET_RW gs___name__,      gen_get_name,     gen_set_name
+    GEN_GETSET_RW gs___qualname__,  gen_get_qualname, gen_set_qualname
     GEN_GETSET gs_ag_frame,      gen_get_frame
     GEN_GETSET gs_ag_code,       gen_get_code
     GEN_GETSET gs_ag_running,    gen_get_running

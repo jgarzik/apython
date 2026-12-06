@@ -172,4 +172,14 @@
     call dict_add_getset
 %endmacro
 
+%macro GEN_GETSET_RW 3          ; %1 = name, %2 = getter, %3 = setter
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    extern %2
+    lea rdx, [rel %2]
+    extern %3
+    lea rcx, [rel %3]
+    call dict_add_getset
+%endmacro
+
 %endif ; METHODINIT_INC

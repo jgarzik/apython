@@ -96,6 +96,8 @@ DEF_FUNC gen_new
     ; owned pointer the moment they started consulting the field.
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -150,6 +152,8 @@ DEF_FUNC coro_new
     mov qword [r12 + PyGenObject.gi_return_value], 0
     mov qword [r12 + PyGenObject.ag_hooks_done], 0   ; see gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -202,6 +206,8 @@ DEF_FUNC async_gen_new
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_started], 0
+    mov qword [r12 + PyGenObject.gi_qualname], 0
+    mov qword [r12 + PyGenObject.ag_running_async], 0
 
     mov rdi, r12
     call gc_track
@@ -868,6 +874,20 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; DECREF code object
     mov rdi, [rbx + PyGenObject.gi_code]
     call obj_decref
+
+    ; DECREF gi_name and gi_qualname if set
+    mov rdi, [rbx + PyGenObject.gi_name]
+    test rdi, rdi
+    jz .gd_no_name
+    mov qword [rbx + PyGenObject.gi_name], 0
+    call obj_decref
+.gd_no_name:
+    mov rdi, [rbx + PyGenObject.gi_qualname]
+    test rdi, rdi
+    jz .gd_no_qualname
+    mov qword [rbx + PyGenObject.gi_qualname], 0
+    call obj_decref
+.gd_no_qualname:
 
     ; The snapshotted finalizer, if it was never handed over -- a generator
     ; that ran to the end keeps one and is freed without ever consulting it.
@@ -2442,8 +2462,9 @@ gen_type:
     dq gen_repr                 ; tp_str
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
+    extern gen_setattr
     dq gen_getattr              ; tp_getattr (.send, .close, .throw)
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq gen_iter_self            ; tp_iter (return self)
     dq gen_iternext             ; tp_iternext
@@ -2480,7 +2501,7 @@ coro_type:
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
     dq coro_getattr             ; tp_getattr
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq 0                        ; tp_iter (coroutines are awaitable, not iterable)
     dq 0                        ; tp_iternext
@@ -2517,7 +2538,7 @@ async_gen_type:
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
     dq async_gen_getattr        ; tp_getattr
-    dq 0                        ; tp_setattr
+    dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq gen_iter_self            ; tp_iter (return self)
     dq async_gen_iternext       ; tp_iternext
@@ -2884,6 +2905,13 @@ END_FUNC gen_get_suspended
 ;; one too.
 ;; ============================================================================
 DEF_FUNC gen_get_qualname, 16       ; + 0 pushes = 16, 16-aligned
+    mov rax, [rdi + PyGenObject.gi_qualname]
+    test rax, rax
+    jz .ggq_from_code
+    INCREF rax
+    leave
+    ret
+.ggq_from_code:
     mov rax, [rdi + PyGenObject.gi_code]
     test rax, rax
     jz .ggq_fallback
