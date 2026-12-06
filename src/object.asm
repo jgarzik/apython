@@ -161,7 +161,10 @@ DEF_FUNC_BARE obj_dealloc
     mov dword [rbx + PyObject.ob_ref_shared], REF_MERGED_BIT
 
     ; PEP 442: run __del__ before weakrefs are cleared or fields released.
-    ; TYPE_FLAG_HAS_DEL is maintained down every subclass on heaptypes only.
+    ; Skip Python finalizers once post-finalization C teardown has begun.
+    extern rt_shutdown_done
+    cmp byte [rel rt_shutdown_done], 0
+    jne .no_finalizer
     mov rax, [rbx + PyObject.ob_type]
     test rax, rax
     jz .no_finalizer

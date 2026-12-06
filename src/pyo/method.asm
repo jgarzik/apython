@@ -45,10 +45,12 @@ section .text
 ;; Routes CPython's three bound-callable types:
 ;;   wrapper_descriptor  -> method-wrapper (method_wrapper_type)
 ;;   method_descriptor / builtin_function_or_method -> builtin_function_or_method (bound)
-;;   anything else (Python function, etc.) -> method (method_type)
-;; rdi = func (callable), rsi = self (instance Value)
+;;   anything else (Python function, arbitrary Value, etc.) -> method (method_type)
+;; rdi = func (Value), rsi = self (instance Value)
 ;; ============================================================================
 DEF_FUNC_BARE method_new
+    V_TEST_PTR rdi, rax
+    ja method_new_exact
     mov rax, [rdi + PyObject.ob_type]
     extern wrapper_descriptor_type
     lea rcx, [rel wrapper_descriptor_type]
@@ -87,13 +89,11 @@ DEF_FUNC_LOCAL method_new_exact, MNE_FRAME
     mov [rax + PyMethodObject.im_func], rbx
     mov [rax + PyMethodObject.im_self], r12
 
-    ; INCREF func and self.  im_self is a Value, not necessarily a pointer:
-    ; binding a builtin method to an immediate int is what `getattr(5,
-    ; "bit_length")` asks for, and an unguarded incref would treat the encoded
-    ; number as an address.
+    ; INCREF func and self. Both im_func and im_self are Values, not
+    ; necessarily pointers: classmethod(5) binds an immediate int as im_func,
+    ; and getattr(5, "bit_length") binds an immediate int as im_self.
     mov [rbp - MNE_RES], rax
-    mov rdi, rbx
-    call obj_incref
+    INCREF_V rbx, rax
     INCREF_V r12, rax
 
     ; Track in GC
@@ -345,7 +345,7 @@ DEF_FUNC_LOCAL method_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rdi
 
     mov rdi, [rbx + PyMethodObject.im_func]
-    call obj_decref
+    XDECREF_V rdi, rsi
     mov rdi, [rbx + PyMethodObject.im_self]
     XDECREF_V rdi, rsi
     mov rdi, rbx
@@ -397,25 +397,55 @@ DEF_FUNC method_getattr, MG_FRAME
     test eax, eax
     jz .mg_no_attr
 
-    ; Everything else belongs to the underlying callable, dispatched via its own
-    ; tp_getattr slot.  types.MethodType accepts any callable (e.g.
-    ; `classmethod(types.GenericAlias)` for __class_getitem__, or inspect.unwrap
-    ; probing __wrapped__ on arbitrary callables), so dispatching through
-    ; im_func's tp_getattr handles functions, builtins, types, and user callables
-    ; uniformly.
-    ;
-    ; The receiver passed to tp_getattr must be im_func, never the method
-    ; wrapper itself (PyMethodObject is 40 bytes with im_func at +24 and
-    ; im_self at +32, matching the offsets where PyGenericAliasObject stores
-    ; ga_origin and ga_args).
+    ; Attributes defined on method_type (or object) take precedence over
+    ; im_func's own attributes, matching CPython's method_getattro.
+    ; Getset descriptors whose gs_get is method_getattr itself (__name__,
+    ; __qualname__, __doc__, __module__) forward here, so those delegate.
+    lea rdi, [rel method_type]
+    mov rsi, [rbp - MG_NAME]
+    extern type_lookup_cached
+    call type_lookup_cached
+    test rax, rax
+    jz .mg_delegate
+    V_TEST_PTR rax, rcx
+    ja .mg_on_type_drop
+    extern getset_descr_type
+    lea rcx, [rel getset_descr_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .mg_on_type_drop
+    lea rcx, [rel method_getattr]
+    cmp [rax + PyGetSetDescrObject.gs_get], rcx
+    jne .mg_on_type_drop
+    mov rdi, rax
+    call obj_decref
+    jmp .mg_delegate
+.mg_on_type_drop:
+    DECREF_V rax, rcx
+    jmp .mg_no_attr
+
+.mg_delegate:
+    ; Everything else belongs to im_func (which may be any Value, including an
+    ; immediate int or float), resolved via obj_getattr_opt.  If im_func lacks
+    ; the attribute, report AttributeError on im_func with attr_error_pending
+    ; so callers neither re-dispatch forwarding getset descriptors (__name__,
+    ; __qualname__, __doc__, __module__) nor misreport the receiver.
     mov rdi, [rbp - MG_SELF]
     mov rdi, [rdi + PyMethodObject.im_func]
-    mov rsi, [rbp - MG_NAME]    ; the comparison above clobbered it
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_getattr]
+    mov rsi, [rbp - MG_NAME]
+    call obj_getattr_opt        ; err: 0 with or without pending error checked below
     test rax, rax
-    jz .mg_no_attr
-    call rax                    ; every tp_getattr returns a Value, or 0
+    jnz .mg_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mg_ret
+    mov rdi, [rbp - MG_SELF]
+    mov rdi, [rdi + PyMethodObject.im_func]
+    mov rsi, [rbp - MG_NAME]
+    xor edx, edx
+    extern set_attribute_error
+    call set_attribute_error
+    mov qword [gs:ThreadState.attr_error_pending], 1
+    xor eax, eax
+.mg_ret:
     leave
     ret
 
@@ -439,13 +469,7 @@ DEF_FUNC method_getattr, MG_FRAME
 .mg_func:
     mov rax, [rbp - MG_SELF]
     mov rax, [rax + PyMethodObject.im_func]
-    test rax, rax
-    jz .mg_no_func
-    mov rdi, rax
-    push rax
-    call obj_incref
-    pop rax
-.mg_no_func:
+    INCREF_V rax, rcx
     leave
     ret
 END_FUNC method_getattr
@@ -471,14 +495,6 @@ DEF_FUNC method_repr, MR_FRAME
     lea rbx, [rbp - MR_BUF]
     xor r12d, r12d
 
-    ; A builtin bound to a CLASS is CPython's fourth descriptor form:
-    ; "<built-in method from_bytes of type object at 0x...>".  int.from_bytes
-    ; and its three siblings are builtins wrapped in a classmethod object,
-    ; and binding one produces a bound method here where CPython produces a
-    ; builtin_function_or_method -- which is a divergence of its own, and one
-    ; doc/divergences.md records; the repr is not.
-    mov rax, [rdi + PyMethodObject.im_func]
-.mr_ordinary:
     CSTRING rsi, "<bound method "
 .mr_pre:
     movzx eax, byte [rsi]
@@ -495,6 +511,8 @@ DEF_FUNC method_repr, MR_FRAME
     mov rax, [rax + PyMethodObject.im_func]
     test rax, rax
     jz .mr_of
+    V_TEST_PTR rax, rcx
+    ja .mr_unknown_name
     ; A qualified name is what CPython shows; the code object carries one,
     ; and a builtin has only its own name field.
     mov rcx, [rax + PyObject.ob_type]
@@ -1108,7 +1126,7 @@ DEF_FUNC_LOCAL method_traverse, 8        ; rsp 16-aligned at the call the macros
     mov rbx, rdi
 
     mov rdi, [rbx + PyMethodObject.im_func]
-    VISIT_PTR rdi
+    VISIT_V rdi, rsi            ; a Value: classmethod(5) binds an immediate
     mov rdi, [rbx + PyMethodObject.im_self]
     VISIT_V rdi, rsi            ; a Value: an immediate self is not an address
 
@@ -1126,14 +1144,10 @@ DEF_FUNC_LOCAL method_clear, 8            ; 1 pushes, so rsp is 16-aligned
 
     mov rdi, [rbx + PyMethodObject.im_func]
     mov qword [rbx + PyMethodObject.im_func], 0
-    test rdi, rdi
-    jz .no_func
-    call obj_decref
-.no_func:
+    XDECREF_V rdi, rsi
     mov rdi, [rbx + PyMethodObject.im_self]
     mov qword [rbx + PyMethodObject.im_self], 0
     XDECREF_V rdi, rsi
-.no_self:
 
     pop rbx
     leave

@@ -974,12 +974,13 @@ ZP_ARGS    equ 8
 ZP_NARGS   equ 16
 ZP_NPOS    equ 24
 ZP_STRICT  equ 32
-ZP_S1     equ 40            ; spill slots, by nesting depth
-ZP_S2     equ 48
-ZP_S3     equ 56
-ZP_S4     equ 64
-ZP_FRAME  equ 64            ; 32 + 32 slots, + 4 pushes = 96, 16-aligned
-DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
+ZP_TYPE    equ 40
+ZP_S1      equ 48            ; spill slots, by nesting depth
+ZP_S2      equ 56
+ZP_S3      equ 64
+ZP_S4      equ 72
+ZP_FRAME   equ 80            ; 40 + 32 slots + 8 pad, + 4 pushes = 112, 16-aligned
+DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     push rbx
     push r12
     push r13
@@ -987,6 +988,7 @@ DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
 
     mov [rbp - ZP_ARGS], rdi     ; save args
     mov [rbp - ZP_NARGS], rsi    ; save nargs
+    mov [rbp - ZP_TYPE], rdx     ; save target class
     mov qword [rbp - ZP_STRICT], 0
 
     ; Check for strict= kwarg
@@ -1097,21 +1099,26 @@ DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
     jmp .zip_iter_loop
 
 .zip_create:
-    ; Allocate ZipIterObject (40 bytes for strict flag)
-    mov edi, ZIP_OBJ_SIZE
+    ; Allocate ZipIterObject (exact or subclass via descr_alloc)
+    mov rdi, [rbp - ZP_TYPE]
     lea rsi, [rel zip_iter_type]
-    call gc_alloc
+    mov edx, ZIP_OBJ_SIZE
+    call descr_alloc
 
     mov [rax + IT_FIELD1], r13       ; it_iters (array ptr)
     mov [rax + IT_FIELD2], r12       ; it_count
     mov rcx, [rbp - ZP_STRICT]
     mov [rax + ZIP_STRICT], rcx      ; strict flag
-    ; gc_track only after every field is set: it can trigger a
-    ; collection, and the traverse would walk uninitialised words.
+    ; Exact zip_iter_type needs gc_track here; builtin_sub_alloc already
+    ; tracked subclass instances.
+    lea rcx, [rel zip_iter_type]
+    cmp [rbp - ZP_TYPE], rcx
+    jne .zip_create_tracked
     mov [rbp - ZP_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - ZP_S1]
+.zip_create_tracked:
 
     pop r14
     pop r13
@@ -1146,19 +1153,22 @@ DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
 
 .zip_zero:
     ; Create a zip with 0 iterators (will immediately exhaust)
-    mov edi, ZIP_OBJ_SIZE
+    mov rdi, [rbp - ZP_TYPE]
     lea rsi, [rel zip_iter_type]
-    call gc_alloc
+    mov edx, ZIP_OBJ_SIZE
+    call descr_alloc
 
     mov qword [rax + IT_FIELD1], 0   ; NULL iters array
     mov qword [rax + IT_FIELD2], 0   ; 0 iterators
     mov qword [rax + ZIP_STRICT], 0  ; not strict
-    ; gc_track only after every field is set: it can trigger a
-    ; collection, and the traverse would walk uninitialised words.
+    lea rcx, [rel zip_iter_type]
+    cmp [rbp - ZP_TYPE], rcx
+    jne .zip_zero_tracked
     mov [rbp - ZP_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - ZP_S1]
+.zip_zero_tracked:
 
     pop r14
     pop r13
@@ -1166,7 +1176,7 @@ DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
     pop rbx
     leave
     ret
-END_FUNC builtin_zip
+END_FUNC builtin_zip_for_type
 
 ZN_SAVED_EXC equ 8
 ZN_S1     equ 16            ; spill slots, by nesting depth
@@ -1398,22 +1408,32 @@ END_FUNC zip_dealloc
 ;; MAP
 ;; ============================================================================
 
-;; builtin_map(args, nargs) -> MapIterObject*
+;; builtin_map_for_type(rdi = args, rsi = nargs, rdx = cls) -> MapIterObject*
 ;; Fails: 0
 ;; nargs>=2: map(func, iterable1, ..., iterableN)
-BM_S1     equ 8             ; spill slots, by nesting depth
-BM_S2     equ 16
-BM_FRAME  equ 16            ; 0 + 16 slots, + 4 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL builtin_map, BM_FRAME
+BM_TYPE   equ 8
+BM_S1     equ 16            ; spill slots, by nesting depth
+BM_S2     equ 24
+BM_FRAME  equ 32            ; 8 + 16 slots + 8 pad, + 4 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL builtin_map_for_type, BM_FRAME
     push rbx
     push r12
     push r13
     push r14
 
-    NO_KEYWORDS_RET "map() takes no keyword arguments", .map_fail
-
+    mov [rbp - BM_TYPE], rdx
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
+
+    ; Reject keywords unless a subclass overrides __init__.
+    mov rax, rdx
+    NO_KEYWORDS_TP_INIT_RET map_iter_type, "map() takes no keyword arguments", .map_fail
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .map_no_kw
+    sub r12, [rax + PyTupleObject.ob_size]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+.map_no_kw:
 
     cmp r12, 2
     jl .map_error
@@ -1454,20 +1474,23 @@ DEF_FUNC_LOCAL builtin_map, BM_FRAME
 .map_create:
     mov rbx, [rbp - BM_S1] ; rbx = iters array ptr
 
-    ; Allocate MapIterObject (40 bytes)
-    mov edi, MAP_OBJ_SIZE
+    ; Allocate MapIterObject (exact or subclass via descr_alloc)
+    mov rdi, [rbp - BM_TYPE]
     lea rsi, [rel map_iter_type]
-    call gc_alloc
+    mov edx, MAP_OBJ_SIZE
+    call descr_alloc
 
     mov [rax + MAP_FUNC], r13        ; it_func
     mov [rax + MAP_ITERS], rbx       ; it_iters (array ptr)
     mov [rax + MAP_COUNT], r14       ; it_count
-    ; gc_track only after every field is set: it can trigger a
-    ; collection, and the traverse would walk uninitialised words.
+    lea rcx, [rel map_iter_type]
+    cmp [rbp - BM_TYPE], rcx
+    jne .map_tracked
     mov [rbp - BM_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - BM_S1]
+.map_tracked:
 
     pop r14
     pop r13
@@ -1505,7 +1528,7 @@ DEF_FUNC_LOCAL builtin_map, BM_FRAME
     pop rbx
     leave
     ret
-END_FUNC builtin_map
+END_FUNC builtin_map_for_type
 
 ;; map_iternext(self) -> rax = Value or NULL
 ;; Supports multiple iterables: calls func(next(it1), next(it2), ...)
@@ -1680,20 +1703,30 @@ END_FUNC map_dealloc
 ;; FILTER
 ;; ============================================================================
 
-;; builtin_filter(args, nargs) -> FilterIterObject*
+;; builtin_filter_for_type(rdi = args, rsi = nargs, rdx = cls) -> FilterIterObject*
 ;; Fails: 0
 ;; nargs=2: filter(func_or_none, iterable)
+BF_TYPE   equ 8
 BF_S1     equ 16            ; spill slots, by nesting depth
 BF_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL builtin_filter, BF_FRAME
+DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
     push rbx
     push r12
     push r13
 
-    NO_KEYWORDS_RET "filter() takes no keyword arguments", .filter_fail
-
+    mov [rbp - BF_TYPE], rdx
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
+
+    ; Reject keywords unless a subclass overrides __init__.
+    mov rax, rdx
+    NO_KEYWORDS_TP_INIT_RET filter_iter_type, "filter() takes no keyword arguments", .filter_fail
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .filter_no_kw
+    sub r12, [rax + PyTupleObject.ob_size]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+.filter_no_kw:
 
     cmp r12, 2
     jne .filter_error
@@ -1721,19 +1754,22 @@ DEF_FUNC_LOCAL builtin_filter, BF_FRAME
     ERR_NULL .filter_iter_failed
     mov rbx, rax             ; rbx = underlying iterator
 
-    ; Allocate FilterIterObject
-    mov edi, ITER_OBJ_SIZE
+    ; Allocate FilterIterObject (exact or subclass via descr_alloc)
+    mov rdi, [rbp - BF_TYPE]
     lea rsi, [rel filter_iter_type]
-    call gc_alloc
+    mov edx, ITER_OBJ_SIZE
+    call descr_alloc
 
     mov [rax + IT_FIELD1], r13       ; it_func (or NULL)
     mov [rax + IT_FIELD2], rbx       ; it_iter
-    ; gc_track only after every field is set: it can trigger a
-    ; collection, and the traverse would walk uninitialised words.
+    lea rcx, [rel filter_iter_type]
+    cmp [rbp - BF_TYPE], rcx
+    jne .filter_tracked
     mov [rbp - BF_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - BF_S1]
+.filter_tracked:
 
     pop r13
     pop r12
@@ -1743,6 +1779,7 @@ DEF_FUNC_LOCAL builtin_filter, BF_FRAME
 
 .filter_error:
     CSTRING rdi, "filter expected 2 arguments, got "
+    mov rsi, r12
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted
@@ -1756,7 +1793,7 @@ DEF_FUNC_LOCAL builtin_filter, BF_FRAME
     pop rbx
     leave
     ret
-END_FUNC builtin_filter
+END_FUNC builtin_filter_for_type
 
 ;; filter_iternext(self) -> rax = Value or NULL
 ;; IMPORTANT: Do not clobber r12 before calling tp_call, because func_call
@@ -2405,24 +2442,72 @@ END_FUNC range_type_call
 
 ;; zip_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ZipIterObject* or 0
 DEF_FUNC_BARE zip_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_zip
+    mov rax, rdi                ; cls
+    mov rdi, rsi                ; args
+    mov rsi, rdx                ; nargs
+    mov rdx, rax                ; cls
+    jmp builtin_zip_for_type
 END_FUNC zip_type_call
 
 ;; map_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = MapIterObject* or 0
 DEF_FUNC_BARE map_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_map
+    mov rax, rdi                ; cls
+    mov rdi, rsi                ; args
+    mov rsi, rdx                ; nargs
+    mov rdx, rax                ; cls
+    jmp builtin_map_for_type
 END_FUNC map_type_call
 
 ;; filter_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = FilterIterObject* or 0
 DEF_FUNC_BARE filter_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_filter
+    mov rax, rdi                ; cls
+    mov rdi, rsi                ; args
+    mov rsi, rdx                ; nargs
+    mov rdx, rax                ; cls
+    jmp builtin_filter_for_type
 END_FUNC filter_type_call
+
+extern new_from_slot
+
+;; enumerate_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC enumerate_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel enumerate_iter_type]
+    call new_from_slot          ; err: 0 returned directly to caller
+    leave
+    ret
+END_FUNC enumerate_dunder_new
+
+;; zip_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC zip_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel zip_iter_type]
+    call new_from_slot          ; err: 0 returned directly to caller
+    leave
+    ret
+END_FUNC zip_dunder_new
+
+;; map_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC map_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel map_iter_type]
+    call new_from_slot          ; err: 0 returned directly to caller
+    leave
+    ret
+END_FUNC map_dunder_new
+
+;; filter_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC filter_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel filter_iter_type]
+    call new_from_slot          ; err: 0 returned directly to caller
+    leave
+    ret
+END_FUNC filter_dunder_new
 
 ;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call

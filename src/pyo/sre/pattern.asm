@@ -2742,7 +2742,7 @@ DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
     mov rsi, [rbp - FIT_STR]
     mov rdx, [rbp - FIT_POS]
     mov rcx, [rbp - FIT_END]
-    call sre_scanner_new
+    call sre_scanner_new        ; err: 0 returned directly to caller
 
 
     pop r13
@@ -2767,8 +2767,10 @@ END_FUNC sre_pattern_finditer_method
 ;; ============================================================================
 
 ;; ============================================================================
-;; sre_scanner_new(rdi=pattern, rsi=string, rdx=pos, rcx=endpos) -> rax
-;; Allocates and initializes an SRE_ScannerObject.
+;; sre_scanner_new(rdi=pattern, rsi=string, rdx=pos, rcx=endpos) -> rax or 0
+;; Fails: 0
+;; Allocates and initializes an SRE_ScannerObject, pinning a PEP 688 buffer
+;; export on bytes-like subjects for the scanner's lifetime.
 ;; ============================================================================
 DEF_FUNC_LOCAL sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
@@ -2805,9 +2807,37 @@ DEF_FUNC_LOCAL sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov qword [rbx + SRE_ScannerObject.cp_len], 0
     mov qword [rbx + SRE_ScannerObject.cp_subject], 0
     mov qword [rbx + SRE_ScannerObject.cp_borrows], 0
+    mov qword [rbx + SRE_ScannerObject.buf_view + Py_buffer.obj], 0
 
+    cmp qword [r12 + SRE_PatternObject.is_bytes], 0
+    je .ssn_ok
+    mov rdi, r13
+    lea rsi, [rbx + SRE_ScannerObject.buf_view]
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: negative checked below
+    test eax, eax
+    js .ssn_fail
+
+.ssn_ok:
     mov rax, rbx
 
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ssn_fail:
+    mov rdi, r12
+    call obj_decref
+    mov rdi, r13
+    call obj_decref
+    mov rdi, rbx
+    call ap_free
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2823,6 +2853,13 @@ END_FUNC sre_scanner_new
 DEF_FUNC_LOCAL sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
+
+    cmp qword [rbx + SRE_ScannerObject.buf_view + Py_buffer.obj], 0
+    je .ssd_no_buf
+    lea rdi, [rbx + SRE_ScannerObject.buf_view]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+.ssd_no_buf:
 
     mov rdi, [rbx + SRE_ScannerObject.pattern]
     call obj_decref

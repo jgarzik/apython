@@ -108,6 +108,35 @@ DEF_FUNC iter_types_init, ITI_FRAME
     mov rdi, [rax + PyTypeObject.tp_dict]
     extern add_class_getitem
     call add_class_getitem
+
+    ; Expose __new__ on the subclassable builtin iterator types so
+    ; super().__new__(cls, *args) reaches tp_new instead of object.__new__.
+    extern add_new_staticmethod
+    extern enumerate_dunder_new
+    extern zip_dunder_new
+    extern map_dunder_new
+    extern filter_dunder_new
+
+    lea rax, [rel enumerate_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel enumerate_dunder_new]
+    call add_new_staticmethod
+
+    lea rax, [rel zip_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel zip_dunder_new]
+    call add_new_staticmethod
+
+    lea rax, [rel map_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel map_dunder_new]
+    call add_new_staticmethod
+
+    lea rax, [rel filter_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel filter_dunder_new]
+    call add_new_staticmethod
+
     pop rbx
     leave
     ret

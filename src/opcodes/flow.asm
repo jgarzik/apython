@@ -724,9 +724,10 @@ DEF_FUNC_BARE op_return_generator
     ; Save current execution state in frame for later resumption
     mov [r12 + PyFrame.instr_ptr], rbx
     mov [r12 + PyFrame.stack_ptr], r13
-    ; And drop the caller link, for the reason op_yield_value gives: this
-    ; frame is about to leave the call stack and outlive the call that built
-    ; it.  A generator that is never started has to answer None here too.
+    ; Save caller frame for coro_new's origin capture before dropping the
+    ; caller link: this frame is about to leave the call stack and outlive the
+    ; call that built it, so a generator that is never started answers None.
+    mov rsi, [r12 + PyFrame.prev_frame]
     mov qword [r12 + PyFrame.prev_frame], 0
 
     ; Check co_flags to decide which object type to create

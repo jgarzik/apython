@@ -153,12 +153,20 @@ del sys.modules["zz_number_module"]
 
 
 # --- staticmethod / classmethod wrapping a number.
+import gc
+
 print(staticmethod(5).__get__(5), staticmethod(1.5).__get__(None, int))
 class K:
     s = staticmethod(5)
+    cm = classmethod(5)
+    cmf = classmethod(1.5)
 class L(K):
     def through_super(self):
         return super().s
+    def cm_through_super(self):
+        return super().cm
+    def cm_call_through_super(self):
+        return super().cm()
 print(K.s, K().s, L().through_super())
 for call in (lambda: K.s(), lambda: K().s()):
     try:
@@ -166,9 +174,65 @@ for call in (lambda: K.s(), lambda: K().s()):
         print("no error")
     except TypeError as e:
         print("staticmethod(5)():", e)
+
+# Bound method over an immediate int or float via classmethod.
+print("K.cm:", repr(K.cm), K.cm.__func__, K.cm.__self__)
+print("K().cm:", repr(K().cm), K().cm.__func__, K().cm.__self__)
+print("K.cmf:", repr(K.cmf), K.cmf.__func__, K.cmf.__self__)
+print("super().cm:", repr(L().cm_through_super()), L().cm_through_super().__func__)
+print("cm eq/hash:", K.cm == K.cm, K.cm == classmethod(5.0).__get__(None, K),
+      K.cm != K.cmf, hash(K.cm) == hash(K.cm))
+print("cm attrs:", K.cm.bit_length(), K.cm.real, K.cmf.is_integer(),
+      K.cm.__doc__ == int.__doc__, hasattr(K.cm, "nope"))
+print("cm dir has __func__:", "__func__" in dir(K.cm))
+print("cm.__get__:", repr(classmethod(5).__get__(K)),
+      repr(classmethod(5).__get__(0)),
+      repr(classmethod(5).__get__(0, 5)))
+print("cm(f).__get__(0, 5):", repr(classmethod(f).__get__(0, 5)),
+      classmethod(lambda x: x).__get__(0, 5)())
+
+for label, call in (
+    ("K.cm()", lambda: K.cm()),
+    ("K().cm()", lambda: K().cm()),
+    ("K.cmf()", lambda: K.cmf()),
+    ("super().cm()", lambda: L().cm_call_through_super()),
+    ("classmethod(5).__get__(K)()", lambda: classmethod(5).__get__(K)()),
+):
+    try:
+        call()
+        print("no error")
+    except TypeError as e:
+        print(label + ":", e)
+
+# Exercise profile hook and GC traverse/clear on a bound method over a number.
+sys.setprofile(lambda *a: None)
 try:
-    classmethod(5).__get__(K)()
+    K.cm()
 except TypeError as e:
-    print("classmethod(5):", e)
+    print("profiled K.cm():", e)
+sys.setprofile(None)
+tmp_m = K.cm
+del tmp_m
+gc.collect()
+
+# Delegated getset miss (__name__ on im_func=5) and descriptor attribute via getattr().
+import types
+print("cm nested repr:", repr(types.MethodType(K.cm, 1)))
+print("cm hasattr __name__:", hasattr(K.cm, "__name__"),
+      getattr(K.cm, "__name__", "missing"))
+try:
+    _ = K.cm.__name__
+    print("no error")
+except AttributeError as e:
+    print("K.cm.__name__:", e)
+
+class _FuncWithProp:
+    def __call__(self):
+        pass
+_fp = _FuncWithProp()
+_fp.p = property(lambda self: 99)
+_mp = types.MethodType(_fp, 1)
+print("method_getattr_prop_same:", type(_mp.p) is property,
+      type(getattr(_mp, "p")) is property)
 
 print("done")

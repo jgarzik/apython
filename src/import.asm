@@ -1637,13 +1637,12 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     ; sys.modules holds the module; the caller takes a borrowed reference.
     mov [rbp - ISA_T2], rax
     mov rdi, rax
-    call obj_decref
+    DECREF_V rdi, rcx
     mov rax, [rbp - ISA_T2]
     leave
     ret
 .isa_absent:
-    mov rdi, rax
-    call obj_decref
+    DECREF_V rax, rcx
     xor eax, eax
 .isa_out_raw:
     leave

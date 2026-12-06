@@ -672,10 +672,57 @@ DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
     call PyBuffer_Release
 .no_buf:
 
+    mov rdi, [rbx + SRE_State.stack_base]
+    test rdi, rdi
+    jz .no_stack
+    call ap_free
+    mov qword [rbx + SRE_State.stack_base], 0
+.no_stack:
+
     pop rbx
     leave
     ret
 END_FUNC sre_state_fini
+
+;; ============================================================================
+;; sre_stack_push(rdi = SRE_State*) -> rax = SRE_MatchFrame*
+;; Push a 64-byte continuation frame onto the state's growable heap stack.
+;; ============================================================================
+DEF_FUNC_LOCAL sre_stack_push, 8        ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov ecx, [rbx + SRE_State.stack_sp]
+    cmp ecx, [rbx + SRE_State.stack_cap]
+    jb .ssp_fast
+    mov eax, [rbx + SRE_State.stack_cap]
+    test eax, eax
+    jnz .ssp_double
+    mov eax, 64
+    jmp .ssp_grow
+.ssp_double:
+    shl rax, 1
+.ssp_grow:
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx + SRE_State.stack_base]
+    mov rsi, rax
+    shl rsi, 6                  ; * SRE_MatchFrame_size (64)
+    call ap_realloc
+    add rsp, 8
+    pop rdx                     ; new_cap
+    mov [rbx + SRE_State.stack_base], rax
+    mov [rbx + SRE_State.stack_cap], edx
+    mov ecx, [rbx + SRE_State.stack_sp]
+.ssp_fast:
+    lea eax, [rcx + 1]
+    mov [rbx + SRE_State.stack_sp], eax
+    shl rcx, 6                  ; * 64
+    mov rax, [rbx + SRE_State.stack_base]
+    add rax, rcx
+    pop rbx
+    leave
+    ret
+END_FUNC sre_stack_push
 
 ;; ============================================================================
 ;; sre_state_reset_marks(rdi = SRE_State* state) -> nothing
@@ -862,9 +909,12 @@ SM_PR_MAX    equ 64     ; position it started from -- all live across
 SM_PR_COUNT  equ 72     ; a body sub-match
 SM_PR_MARKS  equ 80
 SM_PR_START  equ 88
-SM_SAVED_MRK equ 96
-SM_VERDICT   equ 112    ; the verdict, across the RepeatContext frees
-SM_MFRAME    equ 120            ; + 5 pushes = 160, 16-aligned
+SM_SAVED_MRK    equ 96
+SM_BASE_SP      equ 104    ; state->stack_sp on entry to this sre_match call
+SM_VERDICT      equ 112    ; the verdict, across the RepeatContext frees
+SM_CUR_INIT_R15 equ 120    ; RepeatContext fence for the current continuation
+SM_FRAME_TMP    equ 128    ; scratch across sre_stack_push / ap_free
+SM_MFRAME       equ 136    ; + 5 pushes = 176, 16-aligned
 
 DEF_FUNC sre_match, SM_MFRAME
     push rbx
@@ -880,6 +930,9 @@ DEF_FUNC sre_match, SM_MFRAME
     mov rbx, rsi               ; rbx = pc (pattern pointer)
     mov r13, [rdi + SRE_State.str_pos]  ; r13 = current pos
     mov r15, [rdi + SRE_State.repeat_ctx]  ; r15 = repeat ctx
+    mov eax, [rdi + SRE_State.stack_sp]
+    mov [rbp - SM_BASE_SP], rax
+    mov [rbp - SM_CUR_INIT_R15], r15
 
     ; Once the match has raised, nothing is tried again: see SRE_State.error.
     cmp dword [r12 + SRE_State.error], 0
@@ -1331,50 +1384,45 @@ DEF_FUNC sre_match, SM_MFRAME
     test eax, eax
     jz .op_failure             ; no more branches
 
-    ; Save state for backtracking
-    push r13                   ; save position
-    push r14                   ; save branch pointer
-    ; Save marks
+    ; Save marks and push a heap continuation frame for this branch.
     mov rdi, r12
     call sre_save_marks
-    push rax                   ; saved marks ptr
+    mov [rbp - SM_SAVED_MRK], rax
 
-    ; Try this branch
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    lea rsi, [r14 + 4]        ; pattern after offset
-    mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
-                                   ; inherits whether this one is the top
-    call sre_match
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_BRANCH
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_rbx], r14
+    mov [rax + SRE_MatchFrame.saved_r13], r13
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_SAVED_MRK]
+    mov [rax + SRE_MatchFrame.saved_marks], rcx
 
+    mov [rbp - SM_CUR_INIT_R15], r15
+    lea rbx, [r14 + 4]         ; pattern after offset
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_branch_resume:
     test eax, eax
-    jnz .branch_success
-
-    ; Restore marks and try next branch
-    pop rdi                    ; saved marks
-    push rdi
+    jnz .smf_marks_ok
+    ; Restore marks and try next branch (unless an error aborted matching).
+    mov r14, [rcx + SRE_MatchFrame.saved_rbx]
+    mov r13, [rcx + SRE_MatchFrame.saved_r13]
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    mov [rbp - SM_SAVED_MRK], rdi
     mov rsi, r12
     call sre_restore_marks
-    pop rdi
-    call ap_free               ; free saved marks
-
-    pop r14                    ; restore branch ptr
-    pop r13                    ; restore position
-
-    ; Advance to next branch
-    mov eax, [r14]
-    lea r14, [r14 + rax*4]    ; next branch offset
-    jmp .branch_loop
-
-.branch_success:
-    ; Clean up saved state
-    pop rdi                    ; saved marks (already used by match)
+    mov rdi, [rbp - SM_SAVED_MRK]
     call ap_free
-    pop r14
-    pop r13
-    mov r13, [r12 + SRE_State.str_pos]  ; update position from state
-    mov eax, 1
-    jmp .return
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+    mov eax, [r14]
+    lea r14, [r14 + rax*4]     ; next branch offset
+    jmp .branch_loop
 
 .op_category:
     ; CATEGORY code — match char against category
@@ -1481,22 +1529,19 @@ DEF_FUNC sre_match, SM_MFRAME
     mov eax, [rbx]             ; group
     mov ecx, [rbx + 4]        ; jump offset (if group not matched)
     add rbx, 8
-    ; Check if group is matched
+    ; Check if group is matched (preserve group*2 in r14d across get_mark)
     shl eax, 1
+    mov r14d, eax
     push rbx
     push rcx
     mov rdi, r12
-    mov esi, eax
+    mov esi, r14d
     call sre_state_get_mark
     cmp rax, -1
     je .gre_not_matched
     ; Also check end mark
-    pop rcx
-    pop rbx
-    push rbx
-    push rcx
     mov rdi, r12
-    lea esi, [eax + 1]
+    lea esi, [r14 + 1]
     call sre_state_get_mark
     cmp rax, -1
     je .gre_not_matched
@@ -1548,19 +1593,12 @@ DEF_FUNC sre_match, SM_MFRAME
     mov r8d, [rbx + 8]        ; max, likewise
     add rbx, 12                ; past skip/min/max, pointing at body pattern
 
-    ; Save state
-    push r13                   ; save start pos
-
     ; First, match minimum required repetitions
     mov r9, rcx                ; remaining minimum
     test r9, r9
     jz .ro_min_done
 
 .ro_min_loop:
-    ; Save and try body match.  rcx holds min and is caller-saved, so it goes
-    ; on the stack with the rest: op_min_repeat_one already knew this and
-    ; re-read min from memory afterwards; this one never did, and the stale
-    ; register is half of the back-off bug above.
     mov [r12 + SRE_State.str_pos], r13
     push r9
     push r8
@@ -1575,7 +1613,7 @@ DEF_FUNC sre_match, SM_MFRAME
     pop r8
     pop r9
     test eax, eax
-    jz .ro_min_fail
+    jz .op_failure
     mov r13, [r12 + SRE_State.str_pos]
     dec r9
     test r9, r9
@@ -1583,13 +1621,12 @@ DEF_FUNC sre_match, SM_MFRAME
 .ro_min_done:
 
     ; Now greedily match up to max
-    ; Count successful body matches
     mov r9, rcx                ; current count = min
     cmp r9, r8
     jge .ro_greedy_done
 
 .ro_greedy_loop:
-    push r13                   ; save pos before body try
+    mov [rbp - SM_FRAME_TMP], r13
     mov [r12 + SRE_State.str_pos], r13
     push r9
     push r8
@@ -1606,79 +1643,76 @@ DEF_FUNC sre_match, SM_MFRAME
     test eax, eax
     jz .ro_greedy_body_fail
     mov r13, [r12 + SRE_State.str_pos]
-    add rsp, 8                 ; discard saved pos (body succeeded)
     inc r9
     cmp r9, r8
     jl .ro_greedy_loop
     jmp .ro_greedy_done
 
 .ro_greedy_body_fail:
-    pop r13                    ; restore pos (body failed)
+    mov r13, [rbp - SM_FRAME_TMP]
 .ro_greedy_done:
-    ; Now try tail (pattern after REPEAT_ONE body)
-    ; Tail starts at skip_word_addr + skip*4
-    ; rbx = skip_word_addr + 12 (past skip/min/max)
-    ; CPython: ctx->pattern += ctx->pattern[0] from skip_word_addr
-    ; rcx holds min and must survive: the back-off below compares against it.
-    ; Computing the tail address through rcx destroyed it, so the very first
-    ; back-off compared the count against a pattern ADDRESS and gave up --
-    ; which is why the greedy match worked and no shorter one was ever found.
     lea rdx, [rbx - 12]       ; skip_word_addr
     mov eax, r14d              ; skip
     lea r14, [rdx + rax*4]    ; tail pattern
 
     ; Try tail from current position, back off on failure (greedy backtracking)
 .ro_tail_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r13
-    push r9
-    push rcx
-    push rcx                   ; align rsp before sre_save_marks
+    cmp r9, rcx
+    je .ro_tail_direct         ; at minimum: no shorter match to try on failure
+
+    mov [rbp - SM_COUNT], r9
+    mov [rbp - SM_LASTPOS], rcx
     mov rdi, r12
     call sre_save_marks
-    mov [rsp], rax             ; save marks buffer in slot
+    mov [rbp - SM_SAVED_MRK], rax
+
     mov rdi, r12
-    mov rsi, r14               ; tail pattern
-    mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
-                                   ; inherits whether this one is the top
-    call sre_match
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_RO_TAIL
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_rbx], r14
+    mov [rax + SRE_MatchFrame.saved_r13], r13
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_SAVED_MRK]
+    mov [rax + SRE_MatchFrame.saved_marks], rcx
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
+    mov rcx, [rbp - SM_LASTPOS]
+    mov [rax + SRE_MatchFrame.saved_lastpos], rcx
+
+    mov [rbp - SM_CUR_INIT_R15], r15
+.ro_tail_direct:
+    mov rbx, r14               ; tail pattern
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_ro_tail_resume:
     test eax, eax
-    jnz .ro_tail_success
-    mov rdi, [rsp]
+    jnz .smf_marks_ok
+    mov r14, [rcx + SRE_MatchFrame.saved_rbx]
+    mov r13, [rcx + SRE_MatchFrame.saved_r13]
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov r9, [rcx + SRE_MatchFrame.saved_count]
+    mov rax, [rcx + SRE_MatchFrame.saved_lastpos]
+    mov [rbp - SM_LASTPOS], rax
+    mov [rbp - SM_COUNT], r9
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    mov [rbp - SM_SAVED_MRK], rdi
     mov rsi, r12
     call sre_restore_marks
-    pop rdi
+    mov rdi, [rbp - SM_SAVED_MRK]
     call ap_free
-    pop rcx
-    pop r9
-    pop r13                    ; restore pos
-    ; Back off one body match.  64-bit and SIGNED: min is never negative, so
-    ; the count reaching -1 is what ends the loop.
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+    mov r9, [rbp - SM_COUNT]
+    mov rcx, [rbp - SM_LASTPOS]
+    ; Back off one single-character body match.
     dec r9
     cmp r9, rcx
-    jl .ro_fail                ; below minimum, fail
-    ; The body is a single character, so undoing one match is one position.
+    jl .op_failure
     dec r13
     jmp .ro_tail_loop
-
-.ro_tail_success:
-    pop rdi                    ; discard saved marks buffer
-    call ap_free
-    pop rcx
-    pop r9
-    pop r13                    ; discard saved pos
-    mov r13, [r12 + SRE_State.str_pos]
-    add rsp, 8                 ; discard initial saved pos
-    mov eax, 1
-    jmp .return
-
-.ro_min_fail:
-    pop r13                    ; restore start pos
-    jmp .op_failure
-
-.ro_fail:
-    pop r13                    ; restore start pos
-    jmp .op_failure
 
 .op_min_repeat_one:
     ; MIN_REPEAT_ONE skip min max [pattern] — non-greedy repeat
@@ -1686,8 +1720,6 @@ DEF_FUNC sre_match, SM_MFRAME
     mov ecx, [rbx + 4]        ; min
     mov r8d, [rbx + 8]        ; max
     add rbx, 12
-
-    push r13                   ; save start pos
 
     ; Match minimum
     mov r9d, ecx
@@ -1708,15 +1740,14 @@ DEF_FUNC sre_match, SM_MFRAME
     pop r8
     pop r9
     test eax, eax
-    jz .mro_fail
+    jz .op_failure
     mov r13, [r12 + SRE_State.str_pos]
     dec r9d
     test r9d, r9d
     jnz .mro_min_loop
 .mro_min_done:
 
-    ; Calculate tail
-    ; rbx = skip_word_addr + 12
+    ; Calculate tail: skip_word_addr + skip*4
     mov eax, r14d
     lea r14, [rbx - 12]          ; skip_word_addr
     lea r14, [r14 + rax*4]       ; skip_word_addr + skip*4
@@ -1724,36 +1755,52 @@ DEF_FUNC sre_match, SM_MFRAME
     ; Non-greedy: try tail first, then extend
     mov r9d, [rbx - 8]        ; re-read min (ecx may be clobbered)
 .mro_tail_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r13
-    push r9
-    push r14
+    mov [rbp - SM_COUNT], r9
     mov rdi, r12
     call sre_save_marks
     mov [rbp - SM_SAVED_MRK], rax
+
     mov rdi, r12
-    mov rsi, r14
-    mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
-                                   ; inherits whether this one is the top
-    call sre_match
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MRO_TAIL
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_rbx], rbx
+    mov [rax + SRE_MatchFrame.saved_r13], r13
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_SAVED_MRK]
+    mov [rax + SRE_MatchFrame.saved_marks], rcx
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
+    mov [rax + SRE_MatchFrame.saved_lastpos], r14
+
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov rbx, r14
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_mro_tail_resume:
     test eax, eax
-    jnz .mro_success_free
-    mov rdi, [rbp - SM_SAVED_MRK]
+    jnz .smf_marks_ok
+    mov rbx, [rcx + SRE_MatchFrame.saved_rbx]
+    mov r13, [rcx + SRE_MatchFrame.saved_r13]
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov r14, [rcx + SRE_MatchFrame.saved_lastpos]
+    mov rax, [rcx + SRE_MatchFrame.saved_count]
+    mov [rbp - SM_COUNT], rax
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    mov [rbp - SM_SAVED_MRK], rdi
     mov rsi, r12
     call sre_restore_marks
     mov rdi, [rbp - SM_SAVED_MRK]
     call ap_free
-    pop r14
-    pop r9
-    pop r13
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
     ; Try one more body match
-    ; 64-bit and signed: MAXREPEAT is 0xFFFFFFFF, which as an int32 is -1,
-    ; so a 32-bit `jge` here read "count >= max" as true at once and the
-    ; loop never ran.  See op_repeat_one for the whole story.
-    mov rdx, [rbx - 4]
-    mov edx, edx                ; zero-extend the u32 max
+    mov r9, [rbp - SM_COUNT]
+    mov edx, [rbx - 4]          ; zero-extended u32 max
     cmp r9, rdx
-    jge .mro_fail
+    jge .op_failure
     mov [r12 + SRE_State.str_pos], r13
     push r9
     push r14
@@ -1764,26 +1811,10 @@ DEF_FUNC sre_match, SM_MFRAME
     pop r14
     pop r9
     test eax, eax
-    jz .mro_fail
+    jz .op_failure
     mov r13, [r12 + SRE_State.str_pos]
-    inc r9d
+    inc r9
     jmp .mro_tail_loop
-
-.mro_success_free:
-    mov rdi, [rbp - SM_SAVED_MRK]
-    call ap_free
-    pop r14
-    pop r9
-.mro_success:
-    pop r13
-    mov r13, [r12 + SRE_State.str_pos]
-    add rsp, 8                 ; discard initial saved pos
-    mov eax, 1
-    jmp .return
-
-.mro_fail:
-    pop r13
-    jmp .op_failure
 
 .op_repeat:
     ; REPEAT skip min max — general repeat (body may be multi-char)
@@ -1859,71 +1890,80 @@ DEF_FUNC sre_match, SM_MFRAME
     je .mu_try_tail
 
     mov [r15 + SRE_RepeatContext.count], rax
-    ; last_pos is saved across the attempt and put back after it, whether it
-    ; succeeds or fails: CPython's DATA_PUSH/DATA_POP pair.
+    ; last_pos is saved across the attempt and put back on failure.
     mov rdx, [r15 + SRE_RepeatContext.last_pos]
     mov [rbp - SM_LASTPOS], rdx
     mov [r15 + SRE_RepeatContext.last_pos], r13
 
-    push r13
     mov rdi, r12
     call sre_save_marks
-    push rax
+    mov [rbp - SM_SAVED_MRK], rax
 
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, [r15 + SRE_RepeatContext.pattern]
-    mov edx, [rbp - SM_TOPLEVEL]   ; the body's continuation IS the tail --
-                                   ; MAX_UNTIL follows it -- so the SUCCESS it
-                                   ; eventually reaches is the pattern's own
-    call sre_match
-    test eax, eax
-    jnz .mu_body_success
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MU_GREEDY
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_rbx], rbx
+    mov [rax + SRE_MatchFrame.saved_r13], r13
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_SAVED_MRK]
+    mov [rax + SRE_MatchFrame.saved_marks], rcx
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
+    mov rcx, [rbp - SM_LASTPOS]
+    mov [rax + SRE_MatchFrame.saved_lastpos], rcx
 
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov rbx, [r15 + SRE_RepeatContext.pattern]
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_mu_greedy_resume:
+    test eax, eax
+    jnz .smf_marks_ok
     ; Body failed: marks, last_pos, count and position all go back.
-    pop rdi
-    push rdi
-    mov rsi, r12
-    call sre_restore_marks
-    pop rdi
-    call ap_free
-    pop r13
-    mov rdx, [rbp - SM_LASTPOS]
+    mov rbx, [rcx + SRE_MatchFrame.saved_rbx]
+    mov r13, [rcx + SRE_MatchFrame.saved_r13]
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov rdx, [rcx + SRE_MatchFrame.saved_lastpos]
     mov [r15 + SRE_RepeatContext.last_pos], rdx
-    mov rax, [rbp - SM_COUNT]
+    mov rax, [rcx + SRE_MatchFrame.saved_count]
+    mov [rbp - SM_COUNT], rax
     dec rax
     mov [r15 + SRE_RepeatContext.count], rax
-    jmp .mu_try_tail
-
-.mu_body_success:
-    ; CPython's DATA_POP puts last_ptr back here too, and can: its repeat
-    ; context is a stack frame.  Ours is heap-allocated and .mu_tail_success
-    ; frees it, so on the way out through a successful body the context this
-    ; r15 names may already be gone -- writing to it is a use-after-free that
-    ; valgrind sees immediately.  Nothing reads it after a success anyway.
-    pop rdi                    ; free saved marks
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    mov [rbp - SM_SAVED_MRK], rdi
+    mov rsi, r12
+    call sre_restore_marks
+    mov rdi, [rbp - SM_SAVED_MRK]
     call ap_free
-    pop r13
-    mov r13, [r12 + SRE_State.str_pos]
-    mov eax, 1
-    jmp .return
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+    jmp .mu_try_tail
 
 .mu_try_body:
     ; count < min: the body is not optional here.
     mov [r15 + SRE_RepeatContext.count], rax
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, [r15 + SRE_RepeatContext.pattern]
-    mov edx, [rbp - SM_TOPLEVEL]
-    call sre_match
-    test eax, eax
-    jz .mu_body_required_fail
-    mov r13, [r12 + SRE_State.str_pos]
-    mov eax, 1
-    jmp .return
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MU_REQ
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
 
-.mu_body_required_fail:
-    mov rax, [rbp - SM_COUNT]
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov rbx, [r15 + SRE_RepeatContext.pattern]
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_req_resume:
+    test eax, eax
+    jnz .smf_plain_ok
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov rax, [rcx + SRE_MatchFrame.saved_count]
     dec rax
     mov [r15 + SRE_RepeatContext.count], rax
     jmp .op_failure
@@ -1931,42 +1971,34 @@ DEF_FUNC sre_match, SM_MFRAME
 .mu_try_tail:
     ; Pop the repeat context and try the tail.  rep->count is already what it
     ; was on entry, whichever way control reached here.
-    mov rax, [r15 + SRE_RepeatContext.prev]
-    push r15                   ; save for potential restore
-    mov r15, rax
+    mov [rbp - SM_FRAME_TMP], r15
+    mov r15, [r15 + SRE_RepeatContext.prev]
     mov [r12 + SRE_State.repeat_ctx], r15
 
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, rbx               ; tail = code after MAX_UNTIL
-    mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
-                                   ; inherits whether this one is the top
-    call sre_match
-    test eax, eax
-    jnz .mu_tail_success
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MU_TAIL
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov rcx, [rbp - SM_FRAME_TMP]
+    mov [rax + SRE_MatchFrame.saved_r15], rcx
 
-    ; Restore repeat context
-    pop r15
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_mu_tail_resume:
+    test eax, eax
+    jnz .smf_tail_ok
+    ; Restore repeat context.
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
     mov [r12 + SRE_State.repeat_ctx], r15
     jmp .op_failure
 
-.mu_tail_success:
-    ; Free repeat context
-    pop rdi                    ; old r15
-    call ap_free
-    mov r13, [r12 + SRE_State.str_pos]
-    mov eax, 1
-    jmp .return
-
 .op_min_until:
     ; MIN_UNTIL -- non-greedy repeat body iteration.
-    ;
-    ; sre_lib.h's order, which is not the mirror image of MAX_UNTIL's: the
-    ; tail is tried FIRST, and only when it fails are the bound and the
-    ; zero-width guard consulted and the body attempted.  Ours applied the
-    ; zero-width guard to the count < min path as well, where CPython does
-    ; not, and kept rep->count with an increment on the way in and a
-    ; decrement on each way out -- the same shape that made MAX_UNTIL loop.
+    ; The tail is tried first; only when it fails are the bound and the
+    ; zero-width guard consulted and the body attempted.
     test r15, r15
     jz .op_failure
 
@@ -1980,28 +2012,40 @@ DEF_FUNC sre_match, SM_MFRAME
     jb .miu_required_body
 
     ; See if the tail matches.
-    push r13
-    mov rax, [r15 + SRE_RepeatContext.prev]
-    push r15
-    mov r15, rax
+    mov [rbp - SM_FRAME_TMP], r15
+    mov r15, [r15 + SRE_RepeatContext.prev]
     mov [r12 + SRE_State.repeat_ctx], r15
 
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, rbx
-    mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
-                                   ; inherits whether this one is the top
-    call sre_match
-    test eax, eax
-    jnz .miu_tail_success
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MIU_TAIL
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_rbx], rbx
+    mov [rax + SRE_MatchFrame.saved_r13], r13
+    mov rcx, [rbp - SM_FRAME_TMP]
+    mov [rax + SRE_MatchFrame.saved_r15], rcx
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
 
-    ; Restore the repeat context and the position.
-    pop r15
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_miu_tail_resume:
+    test eax, eax
+    jnz .smf_tail_ok
+    ; Restore the repeat context, pc, count, and position.
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
     mov [r12 + SRE_State.repeat_ctx], r15
-    pop r13
+    mov r13, [rcx + SRE_MatchFrame.saved_r13]
+    mov rbx, [rcx + SRE_MatchFrame.saved_rbx]
+    mov rax, [rcx + SRE_MatchFrame.saved_count]
+    mov [rbp - SM_COUNT], rax
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
 
     ; Out of iterations, or the last one matched empty: no body attempt.
-    mov rax, [rbp - SM_COUNT]
     mov rcx, [r15 + SRE_RepeatContext.pattern]
     mov r9d, [rcx - 4]        ; max
     cmp r9d, SRE_MAXREPEAT
@@ -2012,12 +2056,7 @@ DEF_FUNC sre_match, SM_MFRAME
     cmp r13, [r15 + SRE_RepeatContext.last_pos]
     je .op_failure
 
-    ; One more iteration of the body, with last_pos AND the group marks saved
-    ; across it -- CPython's MIN_UNTIL_3 does LASTMARK_SAVE/LASTMARK_RESTORE,
-    ; and MAX_UNTIL here already does.  Without the marks a failed lazy
-    ; iteration left half-written ones behind, so a group could end up with
-    ; start > end: `(a)(a?)+?a+?` on 'aab' reported span(2) == (2, 1), and
-    ; group(2) then asked for a slice of length -1.
+    ; One more iteration of the body, with last_pos and group marks saved.
     mov [r15 + SRE_RepeatContext.count], rax
     mov rdx, [r15 + SRE_RepeatContext.last_pos]
     mov [rbp - SM_LASTPOS], rdx
@@ -2025,61 +2064,71 @@ DEF_FUNC sre_match, SM_MFRAME
 
     mov rdi, r12
     call sre_save_marks
-    push rax
-    sub rsp, 8
+    mov [rbp - SM_SAVED_MRK], rax
 
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, [r15 + SRE_RepeatContext.pattern]
-    mov edx, [rbp - SM_TOPLEVEL]   ; as in MAX_UNTIL: the body's continuation
-                                   ; is MIN_UNTIL and so the tail, which makes
-                                   ; the SUCCESS it reaches the pattern's own
-    call sre_match
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MIU_BODY
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_SAVED_MRK]
+    mov [rax + SRE_MatchFrame.saved_marks], rcx
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
+    mov rcx, [rbp - SM_LASTPOS]
+    mov [rax + SRE_MatchFrame.saved_lastpos], rcx
+
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov rbx, [r15 + SRE_RepeatContext.pattern]
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_miu_body_resume:
     test eax, eax
-    jnz .miu_body_matched       ; see .mu_body_success: no write on this path
-    add rsp, 8
-    pop rdi
-    push rdi
-    mov rsi, r12
-    call sre_restore_marks
-    pop rdi
-    call ap_free
-    mov rdx, [rbp - SM_LASTPOS]
+    jnz .smf_marks_ok
+    mov r15, [rcx + SRE_MatchFrame.saved_r15]
+    mov rdx, [rcx + SRE_MatchFrame.saved_lastpos]
     mov [r15 + SRE_RepeatContext.last_pos], rdx
-    mov rax, [rbp - SM_COUNT]
+    mov rax, [rcx + SRE_MatchFrame.saved_count]
     dec rax
     mov [r15 + SRE_RepeatContext.count], rax
-    jmp .op_failure
-.miu_body_matched:
-    add rsp, 8
-    pop rdi
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    mov [rbp - SM_SAVED_MRK], rdi
+    mov rsi, r12
+    call sre_restore_marks
+    mov rdi, [rbp - SM_SAVED_MRK]
     call ap_free
-    jmp .miu_body_ok
+    jmp .op_failure
 
 .miu_required_body:
     ; count < min: the body is not optional here, and no guard applies.
     mov [r15 + SRE_RepeatContext.count], rax
-    mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
-    mov rsi, [r15 + SRE_RepeatContext.pattern]
-    mov edx, [rbp - SM_TOPLEVEL]
-    call sre_match
-    test eax, eax
-    jnz .miu_body_ok
-    mov rax, [rbp - SM_COUNT]
-    dec rax
-    mov [r15 + SRE_RepeatContext.count], rax
-    jmp .op_failure
+    call sre_stack_push
+    mov qword [rax + SRE_MatchFrame.kind], SMF_MIU_REQ
+    mov rcx, [rbp - SM_CUR_INIT_R15]
+    mov [rax + SRE_MatchFrame.prev_init_r15], rcx
+    mov [rax + SRE_MatchFrame.saved_r15], r15
+    mov rcx, [rbp - SM_COUNT]
+    mov [rax + SRE_MatchFrame.saved_count], rcx
 
-.miu_body_ok:
+    mov [rbp - SM_CUR_INIT_R15], r15
+    mov rbx, [r15 + SRE_RepeatContext.pattern]
+    mov [r12 + SRE_State.str_pos], r13
+    jmp .dispatch
+
+.smf_marks_ok:
+    mov rdi, [rcx + SRE_MatchFrame.saved_marks]
+    call ap_free
+.smf_plain_ok:
     mov r13, [r12 + SRE_State.str_pos]
     mov eax, 1
     jmp .return
 
-.miu_tail_success:
-    pop rdi                    ; old r15
+.smf_tail_ok:
+    mov rdi, [rcx + SRE_MatchFrame.saved_r15]
     call ap_free
-    pop r13
     mov r13, [r12 + SRE_State.str_pos]
     mov eax, 1
     jmp .return
@@ -2463,12 +2512,12 @@ DEF_FUNC sre_match, SM_MFRAME
     je .return_verdict
     xor eax, eax
 .return_verdict:
-    ; On failure, free any RepeatContexts allocated during this invocation
+    ; On failure, free any RepeatContexts allocated during this continuation.
     test eax, eax
-    jnz .return_ok
-    ; Walk r15 chain and free until we reach the initial r15 (saved on stack)
+    jnz .return_check_stack
+    ; Walk r15 chain and free until we reach SM_CUR_INIT_R15.
 .free_repeat_loop:
-    cmp r15, [rsp]             ; compare with saved initial r15
+    cmp r15, [rbp - SM_CUR_INIT_R15]
     je .return_cleanup_done
     test r15, r15
     jz .return_cleanup_done    ; safety: NULL chain end
@@ -2479,8 +2528,34 @@ DEF_FUNC sre_match, SM_MFRAME
     mov rax, [rbp - SM_VERDICT]
     jmp .free_repeat_loop
 .return_cleanup_done:
-    ; Restore state.repeat_ctx to initial value
+    ; Restore state.repeat_ctx to this continuation's fence
     mov [r12 + SRE_State.repeat_ctx], r15
+.return_check_stack:
+    mov ecx, [r12 + SRE_State.stack_sp]
+    cmp rcx, [rbp - SM_BASE_SP]
+    jbe .return_ok
+    dec ecx
+    mov [r12 + SRE_State.stack_sp], ecx
+    shl rcx, 6                  ; * SRE_MatchFrame_size (64)
+    add rcx, [r12 + SRE_State.stack_base]
+    mov rdx, [rcx + SRE_MatchFrame.prev_init_r15]
+    mov [rbp - SM_CUR_INIT_R15], rdx
+    mov rdx, [rcx + SRE_MatchFrame.kind]
+    lea r8, [rel .smf_resume_table]
+    jmp [r8 + rdx*8]
+
+align 8
+.smf_resume_table:
+    dq .smf_branch_resume       ; 0 SMF_BRANCH
+    dq .smf_mu_greedy_resume    ; 1 SMF_MU_GREEDY
+    dq .smf_req_resume          ; 2 SMF_MU_REQ
+    dq .smf_mu_tail_resume      ; 3 SMF_MU_TAIL
+    dq .smf_miu_tail_resume     ; 4 SMF_MIU_TAIL
+    dq .smf_miu_body_resume     ; 5 SMF_MIU_BODY
+    dq .smf_req_resume          ; 6 SMF_MIU_REQ
+    dq .smf_ro_tail_resume      ; 7 SMF_RO_TAIL
+    dq .smf_mro_tail_resume     ; 8 SMF_MRO_TAIL
+
 .return_ok:
     dec dword [r12 + SRE_State.match_depth]
     pop r15

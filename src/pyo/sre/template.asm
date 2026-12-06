@@ -85,7 +85,7 @@ TPE_DIGITS equ 56            ; 24 bytes, for the decimal of mode 1
 TPE_TMP   equ 64             ; a temporary held across a call
 TPE_RE    equ 72             ; the owned `re` module
 TPE_ARGS  equ 96             ; three Values
-TPE_BUF   equ 96 + 256
+TPE_BUF   equ 96 + 384
 TPE_FRAME equ TPE_BUF + 8     ; + 1 push = TPE_BUF + 16
 
 DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
@@ -150,6 +150,60 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     jbe .tpe_quote_len_ok
     mov edx, 40
 .tpe_quote_len_ok:
+    ; Bytes templates format non-ASCII / control bytes with \xHH escapes
+    ; (matching Python's %a in re._parser), while str templates copy UTF-8.
+    mov rax, [rbp - TPE_TMPL]
+    test rax, rax
+    jz .tpe_quote_str
+    mov rax, [rax + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .tpe_quote_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .tpe_quote_str
+
+    xor eax, eax
+    lea r9, [rel tpe_hex_digits]
+.tpe_quote_bytes:
+    cmp rax, rdx
+    jge .tpe_quote_bytes_done
+    movzx ecx, byte [rsi + rax]
+    cmp ecx, 0x20
+    jb .tpe_qb_hex
+    cmp ecx, 0x7f
+    jae .tpe_qb_hex
+    cmp ecx, 92                 ; backslash
+    je .tpe_qb_esc
+    cmp ecx, 39                 ; single quote
+    je .tpe_qb_esc
+    mov [rbx], cl
+    inc rbx
+    jmp .tpe_qb_next
+.tpe_qb_esc:
+    mov byte [rbx], 92
+    mov [rbx + 1], cl
+    add rbx, 2
+    jmp .tpe_qb_next
+.tpe_qb_hex:
+    mov byte [rbx], 92          ; backslash
+    mov byte [rbx + 1], 'x'
+    mov r10d, ecx
+    shr r10d, 4
+    mov r10b, [r9 + r10]
+    mov [rbx + 2], r10b
+    and ecx, 0x0f
+    mov cl, [r9 + rcx]
+    mov [rbx + 3], cl
+    add rbx, 4
+.tpe_qb_next:
+    inc rax
+    jmp .tpe_quote_bytes
+.tpe_quote_bytes_done:
+    mov byte [rbx], 39
+    inc rbx
+    jmp .tpe_finish
+
+.tpe_quote_str:
     xor eax, eax
 .tpe_quote_copy:
     cmp rax, rdx
@@ -1146,6 +1200,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ret
 
 section .rodata
+tpe_hex_digits: db "0123456789abcdef"
 te_nothing: db 0
 tp_oct_pfx: db "octal escape value \"
 tp_oct_sfx: db " outside of range 0-0o377", 0

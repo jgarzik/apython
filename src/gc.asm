@@ -196,7 +196,10 @@ DEF_FUNC_BARE gc_list_append_shard
     ; old_tail = sentinel->gc_prev & GC_PREV_MASK
     mov rax, [rsi + PyGC_Head.gc_prev]
     and rax, GC_PREV_MASK
-    mov [rdi + PyGC_Head.gc_prev], rax
+    mov rcx, [rdi + PyGC_Head.gc_prev]
+    and rcx, GC_PREV_MASK_FINALIZED
+    or rcx, rax
+    mov [rdi + PyGC_Head.gc_prev], rcx
     ; old_tail->gc_next = node | shard_tag
     mov rcx, rdi
     or rcx, rdx
@@ -214,7 +217,10 @@ DEF_FUNC_BARE gc_list_append
     mov [rdi + PyGC_Head.gc_next], rsi
     mov rax, [rsi + PyGC_Head.gc_prev]
     and rax, GC_PREV_MASK
-    mov [rdi + PyGC_Head.gc_prev], rax
+    mov rcx, [rdi + PyGC_Head.gc_prev]
+    and rcx, GC_PREV_MASK_FINALIZED
+    or rcx, rax
+    mov [rdi + PyGC_Head.gc_prev], rcx
     mov [rax + PyGC_Head.gc_next], rdi
     mov [rsi + PyGC_Head.gc_prev], rdi
     ret
@@ -341,7 +347,10 @@ DEF_FUNC_BARE gc_track
     mov [rax + PyGC_Head.gc_next], r8   ; node->gc_next = sentinel | s
     mov r9, [rsi + PyGC_Head.gc_prev]
     and r9, GC_PREV_MASK                ; r9 = old_tail
-    mov [rax + PyGC_Head.gc_prev], r9   ; node->gc_prev = old_tail
+    mov r8, [rax + PyGC_Head.gc_prev]
+    and r8, GC_PREV_MASK_FINALIZED
+    or r8, r9
+    mov [rax + PyGC_Head.gc_prev], r8   ; node->gc_prev = old_tail | finalized
     mov r8, rax
     or r8, rcx
     mov [r9 + PyGC_Head.gc_next], r8    ; old_tail->gc_next = node | s

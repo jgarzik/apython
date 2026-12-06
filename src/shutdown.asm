@@ -496,3 +496,5 @@ section .bss
 alignb 8
 global interp_imports_disabled
 interp_imports_disabled: resq 1
+global rt_shutdown_done
+rt_shutdown_done: resb 1

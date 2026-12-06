@@ -26,6 +26,7 @@ extern builtin_func_new
 extern bool_true
 extern bool_false
 extern set_exception
+extern value_type
 
 section .data
 align 8
@@ -951,6 +952,7 @@ END_FUNC descr_wraps_copy
 ;; ============================================================================
 CMB_CALL  equ 8
 CMB_CLS   equ 16
+CMB_GET   equ 24
 CMB_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
 global classmethod_bind
 DEF_FUNC classmethod_bind, CMB_FRAME
@@ -962,8 +964,13 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     mov rax, [rcx + PyTypeObject.tp_descr_get]
     test rax, rax
     jz .cmb_method
-    mov rdx, [rsi + PyObject.ob_type]
-    call rax                    ; err: 0 returned directly to caller
+    mov [rbp - CMB_GET], rax
+    mov rdi, rsi
+    call value_type
+    mov rdx, rax
+    mov rdi, [rbp - CMB_CALL]
+    mov rsi, [rbp - CMB_CLS]
+    call [rbp - CMB_GET]        ; err: 0 returned directly to caller
     leave
     ret
 
@@ -1060,7 +1067,6 @@ DEF_FUNC classmethod_tp_descr_get, CMTDG_FRAME
     test rsi, rsi
     jz .cmtdg_none_none
     mov rdi, rsi
-    extern value_type
     call value_type
     mov rdx, rax
     test rdx, rdx

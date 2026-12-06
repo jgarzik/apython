@@ -1738,6 +1738,7 @@ DEF_FUNC getset_descr_get, GDG_FRAME
     jnz .gdg_out
     cmp qword [gs:ThreadState.current_exception], 0
     je .gdg_unreadable
+    CLEAR_ATTR_ERROR_PENDING
 .gdg_out:
     leave
     ret
@@ -2464,12 +2465,6 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rbx + PyClassMethodObject.cm_callable]
     test rbx, rbx
     jz .cmg_none
-    ; classmethod() takes anything, callable or not -- CPython's own test_descr
-    ; builds classmethod(1) on purpose -- and a non-pointer cannot be bound:
-    ; method_new would INCREF an immediate.  Hand it back as it is; calling
-    ; what comes out is the same TypeError either way.
-    V_TEST_PTR rbx, rax
-    ja .cmg_plain
 
     ; With neither an instance nor an owner there is nothing to bind to, and
     ; the __get__ wrapper says so before the descriptor's own code runs --
@@ -2516,10 +2511,6 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
 .cmg_have_owner:
     test rdx, rdx
     jz .cmg_plain
-    ; And the owner has to be a pointer for the same reason: `__get__(0, 5)`
-    ; would otherwise hand method_new an immediate to hold.
-    V_TEST_PTR rdx, rax
-    ja .cmg_plain
     mov rdi, rbx
     mov rsi, rdx
     extern classmethod_bind

@@ -69,11 +69,9 @@ Suites with the largest remaining mission gaps, by failing tests:
 - **Test files.** `test_buffer` 75, `test_dis` 55, `test_array` 39,
   `test_decimal` 34, `test_pickle` 28, `test_sys` 24, `test_datetime` 20,
   `test_threading` 16, `test_time` 13, `test_math` 13 (`gamma`, `lgamma`,
-  and n-ary `hypot` round differently), `test_itertools` 12, `test_io` 12,
-  `test_re` 12, `test_exceptions` 11, `test_sys_settrace` 10,
-  `test_subprocess` 10, `test_coroutines` 8.
-- **Packages.** `test_import` 25, `test_importlib` 23, `test_warnings` 19,
-  `test_ctypes` 16.
+  and n-ary `hypot` round differently), `test_io` 12, `test_exceptions` 11,
+  `test_sys_settrace` 10, `test_subprocess` 10.
+- **Packages.** `test_importlib` 23, `test_warnings` 19, `test_ctypes` 16.
 
 Work these by clustering failure messages across modules, not module by
 module. "TypeError not raised" and "AssertionError: ... != ..." span dozens
@@ -86,17 +84,12 @@ baseline, and re-open any divergence that a sweep shows costing tests.
 ## Performance
 
 Every suite aggregate is above CPython. Individual microbenchmarks below
-parity at the snapshot commit:
+0.80x across the per-type suites:
 
-- **Unpacking and call-ex.** `d_starstar` 0.60x, `d_callex` 0.64x,
-  `st_starstar` 0.70x.
-- **Set algebra.** `st_union_m` 0.55x, `st_symdiff` 0.56x, `st_issuperset`
-  0.60x, `st_inter` and `st_ior` 0.67x, `st_union` 0.71x.
-- **Container construction and equality.** `l_from_range` 0.58x, `l_eq`
-  0.70x.
-
-Set, dict, list, and tuple fast paths have landed since the snapshot;
-re-measure with the per-type bench scripts before working any of these.
+- **Dicts.** `d_update` 0.67x, `d_copy` 0.67x, `d_sorted` 0.68x,
+  `d_from_kwargs` 0.79x, `d_kwargs` 0.79x.
+- **Sets.** `st_sorted` 0.50x, `st_isub` 0.69x, `st_diff` 0.71x,
+  `st_from_gen` 0.72x, `st_frozen_new` 0.78x.
 
 Known but unmeasured: `bytearray`'s read-only methods copy into a temporary
 `bytes` on each call, because the shared method bodies expect inline data.
@@ -129,9 +122,6 @@ Each item is mechanical but wide.
   `multiprocessing`, and `posixshmem` report "C ssize_t" where CPython says
   "C long", and `socket.socket(fileno=-N)` raises `ValueError` where CPython
   raises `OSError`.
-- **A bound method over a number.** `classmethod(5)` as a class attribute
-  crashes when looked up: `method_new` and the readers of `im_func` assume a
-  pointer. Check every reader, then let `method_new` take any Value.
 - **Stale doc references in comments.** Some source and test comments cite
   `CLAUDE.md`, this file, or `divergences.md` for content those files no
   longer carry. Fix each comment to state its own invariant.

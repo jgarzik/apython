@@ -207,6 +207,9 @@ struc SRE_State
                             ;       or 0.  sre_state_fini releases the borrow
                             ;       so the cache knows when it may evict.
     .buf_view:      resb Py_buffer_size  ; +168: active Py_buffer for PEP 688 subjects (96 bytes)
+    .stack_base:    resq 1  ; +264: SRE_MatchFrame* heap continuation stack
+    .stack_sp:      resd 1  ; +272: active continuation frame count
+    .stack_cap:     resd 1  ; +276: allocated capacity in frames (keeps size 8 mod 16)
 endstruc
 
 ; ============================================================================
@@ -252,6 +255,32 @@ struc SRE_RepeatContext
 endstruc
 
 ; ============================================================================
+; SRE_MatchFrame (64 bytes) — heap continuation frame for BRANCH, MAX_UNTIL,
+; and MIN_UNTIL so deep repeats never consume native stack or hit
+; SRE_MAX_RECURSION.
+; ============================================================================
+struc SRE_MatchFrame
+    .kind:          resq 1  ; +0: SMF_* continuation tag
+    .prev_init_r15: resq 1  ; +8: caller's SM_CUR_INIT_R15
+    .saved_rbx:     resq 1  ; +16: saved pattern pc (or branch ptr r14)
+    .saved_r13:     resq 1  ; +24: saved str_pos
+    .saved_r15:     resq 1  ; +32: saved repeat_ctx
+    .saved_marks:   resq 1  ; +40: saved marks ptr (or 0)
+    .saved_count:   resq 1  ; +48: saved SM_COUNT
+    .saved_lastpos: resq 1  ; +56: saved SM_LASTPOS
+endstruc
+
+SMF_BRANCH    equ 0
+SMF_MU_GREEDY equ 1
+SMF_MU_REQ    equ 2
+SMF_MU_TAIL   equ 3
+SMF_MIU_TAIL  equ 4
+SMF_MIU_BODY  equ 5
+SMF_MIU_REQ   equ 6
+SMF_RO_TAIL   equ 7
+SMF_MRO_TAIL  equ 8
+
+; ============================================================================
 ; SRE_ScannerObject layout
 ; Used by Pattern.finditer() and Pattern.scanner().
 ; ============================================================================
@@ -276,6 +305,7 @@ struc SRE_ScannerObject
                           ;      sre_state_init is handed a pointer to the
                           ;      first.  Growing that struct means growing
                           ;      this, and the four must stay adjacent.
+    .buf_view:     resb Py_buffer_size  ; +96: pinned Py_buffer for bytes-like subjects
 endstruc
 
 ; Initial marks array size (number of i64 slots)
