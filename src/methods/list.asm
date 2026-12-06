@@ -1185,7 +1185,9 @@ extern tuple_sub_fill
 extern set_sub_fill
 extern frozenset_type
 extern type_is_subtype
-DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
+CDN_INST  equ 8             ; the new instance, until it is returned
+CDN_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC container_dunder_new, CDN_FRAME
     push rbx
     push r12
     push r13
@@ -1201,23 +1203,22 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
 
     mov rdi, rbx
     call instance_new
-    push rax
+    mov [rbp - CDN_INST], rax
     mov rdi, rax
     call builtin_sub_init_base
-    pop rax
+    mov rax, [rbp - CDN_INST]
 
     ; tuple is immutable, so its contents arrive here rather than through
     ; __init__.
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_TUPLE_SUBCLASS
     jz .cdn_check_frozen
-    push rax
     mov rdi, rax
     lea rsi, [r12 + 8]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call tuple_sub_fill
     ERR_M1 .cdn_fill_failed
-    pop rax
+    mov rax, [rbp - CDN_INST]
     jmp .cdn_done
 
 .cdn_check_frozen:
@@ -1228,19 +1229,18 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_SET_SUBCLASS
     jz .cdn_done
-    push rax
     mov rdi, rbx
     lea rsi, [rel frozenset_type]
     call type_is_subtype
     test eax, eax
     jz .cdn_not_frozen
-    mov rdi, [rsp]
+    mov rdi, [rbp - CDN_INST]
     lea rsi, [r12 + 8]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call set_sub_fill
     ERR_M1 .cdn_fill_failed
 .cdn_not_frozen:
-    pop rax
+    mov rax, [rbp - CDN_INST]
 
 .cdn_done:
     pop r13
@@ -1253,7 +1253,7 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     SET_EXC exc_TypeError_type, "__new__() takes a class argument"
     jmp .cdn_fail
 .cdn_fill_failed:
-    pop rdi                     ; the instance, which nothing else holds
+    mov rdi, [rbp - CDN_INST]   ; the instance, which nothing else holds
     call obj_decref
 .cdn_fail:
     xor eax, eax
@@ -1724,11 +1724,11 @@ DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
     dec rcx                   ; it_index = ob_size - 1
     mov [rax + PyListIterObject.it_index], rcx
 
-    push rax
+    mov rbx, rax                ; self is not needed past here
     mov rdi, rax
     extern gc_track
     call gc_track
-    pop rax
+    mov rax, rbx
 
     pop rbx
     leave

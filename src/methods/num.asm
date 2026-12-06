@@ -917,9 +917,11 @@ END_FUNC float_self_bits
 
 ;; float_method_conjugate(rdi = args, rsi = nargs) -> rax = float Value
 DEF_FUNC_BARE float_method_conjugate
+    sub rsp, 8                  ; a bare function: realign for the call
     mov rdi, [rdi]              ; args[0] = self
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
+    add rsp, 8
     V_FROM_F64 rax, rdx         ; builtins return one Value
     ret
 END_FUNC float_method_conjugate
@@ -1145,6 +1147,7 @@ END_FUNC float_method_as_integer_ratio
 ;; ============================================================================
 FH_BUF    equ 8
 FH_EXP    equ 16            ; the unbiased exponent, across the digit loop
+FH_TMP    equ 24            ; a temporary held across a call
 FH_FRAME  equ 32            ; + 2 pushes: rsp is 16-aligned at every call
 
 DEF_FUNC float_method_hex, FH_FRAME
@@ -1220,12 +1223,12 @@ DEF_FUNC float_method_hex, FH_FRAME
 .fh_hex_loop:
     test ecx, ecx
     jz .fh_hex_done
-    push rcx
+    mov [rbp - FH_TMP], rcx
     mov cl, r8b
     mov rdx, rax
     shr rdx, cl
     and edx, 0x0f
-    pop rcx
+    mov rcx, [rbp - FH_TMP]
     cmp edx, 10
     jb .fh_digit
     add edx, ('a' - 10)
@@ -1298,12 +1301,12 @@ DEF_FUNC float_method_hex, FH_FRAME
     mov rsi, r12
     sub rsi, rdi                ; length
     call str_new_heap
-    push rax
+    mov [rbp - FH_TMP], rax
 
     mov rdi, [rbp - FH_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - FH_TMP]
     pop r12
     pop rbx
     leave
@@ -1340,12 +1343,12 @@ DEF_FUNC float_method_hex, FH_FRAME
     mov rsi, r12
     sub rsi, rdi
     call str_new_heap
-    push rax
+    mov [rbp - FH_TMP], rax
 
     mov rdi, [rbp - FH_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - FH_TMP]
     pop r12
     pop rbx
     leave

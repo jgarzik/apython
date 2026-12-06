@@ -52,7 +52,9 @@ section .text
 ;; dict_method_get(args, nargs) -> value or None
 ;; args[0]=self, args[1]=key, optionally args[2]=default
 ;; ============================================================================
-DEF_FUNC dict_method_get
+DMG_ARGS  equ 8
+DMG_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC dict_method_get, DMG_FRAME
     push rbx
     push r12
 
@@ -65,7 +67,7 @@ DEF_FUNC dict_method_get
     mov rax, rdi            ; args
     mov rbx, [rax]          ; self (dict)
     mov r12, rsi            ; nargs
-    push rax
+    mov [rbp - DMG_ARGS], rax
 
     ; dict_get(self, key)
     mov rdi, rbx
@@ -76,7 +78,7 @@ DEF_FUNC dict_method_get
     jnz .dg_found
 
     ; Not found - return default or None
-    pop rcx                 ; args
+    mov rcx, [rbp - DMG_ARGS]
     cmp r12, 3
     jl .dg_ret_none
     mov rax, [rcx + 16]     ; args[2], the default
@@ -93,8 +95,7 @@ DEF_FUNC dict_method_get
     leave
     ret
 
-.dg_found:
-    add rsp, 8              ; discard saved args (dict_get already returned owned Value)
+.dg_found:                  ; dict_get already returned an owned Value
     pop r12
     pop rbx
     leave
@@ -114,7 +115,6 @@ DEF_FUNC dict_method_get
     call set_type_error_counted
     jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
-    add rsp, 8              ; discard saved args
 .dg_fail_bare:
     xor eax, eax
     pop r12
