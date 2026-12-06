@@ -372,11 +372,14 @@
     pop rbx
 %endmacro
 
-; Create a C string in .rodata and load its address
+; Create a C string in .rodata and load its address.  The bracketed
+; [section] primitive leaves __?SECT?__ alone, so expanding __?SECT?__
+; afterwards returns to whatever section the caller was in (.text,
+; .text.hot, a cold section) rather than forcing .text.
 %macro CSTRING 2  ; %1 = register, %2 = string
-    section .rodata
+    [section .rodata]
     %%str: db %2, 0
-    section .text
+    __?SECT?__
     lea %1, [rel %%str]
 %endmacro
 
@@ -388,9 +391,9 @@
 ; under from the name the macro was invoked with.
 %macro CSTRING_DUNDER 2
     %defstr CSTRING_DUNDER_STR %2
-    section .rodata
+    [section .rodata]
     %%str: db "__", CSTRING_DUNDER_STR, "__", 0
-    section .text
+    __?SECT?__
     lea %1, [rel %%str]
 %endmacro
 
