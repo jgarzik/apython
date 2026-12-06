@@ -25,7 +25,6 @@ extern dict_get_mro
 extern dict_get
 extern dict_set
 extern async_gen_wrap_value
-extern none_singleton
 extern bool_true
 extern bool_false
 extern int_type
@@ -1535,7 +1534,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     mov rdi, [rbp - MK_VALS]
     call obj_decref
     ; Push None on top to indicate failure (stack: subject, keys, None)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax
 
@@ -1837,7 +1836,7 @@ DEF_FUNC op_match_class, MC_FRAME
     DECREF_REG_VM rdi
 
     ; Push None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax
     leave

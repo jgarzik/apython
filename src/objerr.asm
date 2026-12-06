@@ -1054,7 +1054,6 @@ extern exc_from_cstr
 extern exc_setattr
 extern str_intern_cstr
 extern dict_get
-extern none_singleton
 ;; ============================================================================
 ;; set_attribute_error(rdi = the object as a Value, rsi = the attribute name,
 ;;                     edx = 1 for a store or a delete, 0 for a read)
@@ -1135,7 +1134,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; AttributeError's constructor writes name=None and obj=None whether or
     ; not the keywords were given (exc_store_named), so "absent" here is None
     ; as well as missing -- CPython's members are NULL in both cases.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .rna_pending_fill
     DECREF_V rax, rcx
@@ -1351,7 +1350,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     mov rdx, [rbp - RSA_VAL]
     test rdx, rdx
     jnz .rsa_have
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .rsa_have:
     mov rdi, rbx
     mov rsi, rax
@@ -1833,7 +1832,7 @@ DEF_FUNC exc_store_named, ESN_FRAME
     mov rdx, [rbp - ESN_V1]
     test rdx, rdx
     jnz .esn_have1
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .esn_have1:
     xor ecx, ecx
     call exc_setattr            ; err: `name` is no field name
@@ -1860,7 +1859,7 @@ DEF_FUNC exc_store_named, ESN_FRAME
     mov rdx, [rbp - ESN_V2]
     test rdx, rdx
     jnz .esn_have2
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .esn_have2:
     xor ecx, ecx
     call exc_setattr            ; err: nor is `path` or `obj`
@@ -1880,7 +1879,7 @@ DEF_FUNC exc_store_named, ESN_FRAME
     mov rdx, [rbp - ESN_V3]
     test rdx, rdx
     jnz .esn_have3
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .esn_have3:
     xor ecx, ecx
     call exc_setattr            ; err: nor is `name_from`

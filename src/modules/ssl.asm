@@ -69,7 +69,6 @@ extern bytes_from_data
 extern bytes_type
 extern bytearray_type
 extern str_type
-extern none_singleton
 extern ap_malloc
 extern ap_realloc
 extern ap_free
@@ -311,7 +310,7 @@ DEF_FUNC_LOCAL ssl_val_handle, VH_FRAME
 .vh_bad:
     SET_EXC exc_ValueError_type, "_sslcore: invalid handle"
 .vh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC ssl_val_handle
@@ -496,7 +495,7 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
     call SSL_CTX_get_cert_store wrt ..plt
     jmp .sc_put
 .sc_z:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .sc_put_zero
 .sc_s:
@@ -804,7 +803,7 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
 .sc_fail:
     ; Nothing is held here: the buffer does not exist until every argument
     ; has converted, and .sc_nomem_after has already freed it.
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -895,7 +894,7 @@ DEF_FUNC ssl_set_password, SP_FRAME
     cmp rsi, 1
     jne .sp_nargs
     mov rdi, [rdi]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .sp_clear
     call ssl_val_data

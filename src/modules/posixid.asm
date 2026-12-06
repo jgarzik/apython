@@ -205,11 +205,11 @@ DEF_FUNC posixid_setuid, 16
     xor esi, esi
     call set_oserror
 .su_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .su_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -236,11 +236,11 @@ DEF_FUNC posixid_setgid, 16
     xor esi, esi
     call set_oserror
 .sg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sg_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -278,7 +278,7 @@ DEF_FUNC posixid_setpgid, SPG_FRAME
     call set_oserror
     jmp .spg_fail
 .spg_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -286,7 +286,7 @@ DEF_FUNC posixid_setpgid, SPG_FRAME
 .spg_args:
     FAIL exc_TypeError_type, "setpgid expected 2 arguments", .spg_fail
 .spg_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -725,7 +725,7 @@ DEF_FUNC posixid_pwrite, PW_FRAME
 .pw_args:
     FAIL exc_TypeError_type, "pwrite expected 3 arguments", .pw_fail
 .pw_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -909,7 +909,7 @@ DEF_FUNC posixid_sendfile, SF_FRAME
     ERR_M1 .sf_fail
     mov [rbp - SF_COUNT], rax
     mov rdi, [rbp - SF_VOFF]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .sf_no_offset
     call posix_int_arg
@@ -957,7 +957,7 @@ DEF_FUNC posixid_sendfile, SF_FRAME
 .sf_args:
     FAIL exc_TypeError_type, "sendfile expected 4 arguments", .sf_fail
 .sf_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1683,7 +1683,7 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .gpi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getpgid
@@ -1713,7 +1713,7 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .gsi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getsid
@@ -1731,7 +1731,7 @@ DEF_FUNC_LOCAL posixid_setpgrp, 16
     syscall
     test rax, rax
     js .spg_oserr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1740,14 +1740,14 @@ DEF_FUNC_LOCAL posixid_setpgrp, 16
     mov rdi, rax
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .spg_argerr:
     CSTRING rdi, "setpgrp() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_setpgrp
@@ -1767,7 +1767,7 @@ DEF_FUNC_LOCAL posixid_seteuid, 16
     call seteuid
     test eax, eax
     js .seu_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1780,7 +1780,7 @@ DEF_FUNC_LOCAL posixid_seteuid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .seu_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_seteuid
@@ -1798,7 +1798,7 @@ DEF_FUNC_LOCAL posixid_setegid, 16
     call setegid
     test eax, eax
     js .seg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1811,7 +1811,7 @@ DEF_FUNC_LOCAL posixid_setegid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .seg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_setegid
@@ -1840,7 +1840,7 @@ DEF_FUNC_LOCAL posixid_setreuid, 16
     call setreuid
     test eax, eax
     js .sru_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1857,7 +1857,7 @@ DEF_FUNC_LOCAL posixid_setreuid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sru_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1886,7 +1886,7 @@ DEF_FUNC_LOCAL posixid_setregid, 16
     call setregid
     test eax, eax
     js .srg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1903,7 +1903,7 @@ DEF_FUNC_LOCAL posixid_setregid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srg_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1937,7 +1937,7 @@ DEF_FUNC_LOCAL posixid_getresuid, GRU_FRAME
     CSTRING rdi, "getresuid() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getresuid
@@ -1962,7 +1962,7 @@ DEF_FUNC_LOCAL posixid_getresgid, GRU_FRAME
     CSTRING rdi, "getresgid() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getresgid
@@ -1993,7 +1993,7 @@ pid_build_res_tuple:
     leave
     ret
 .pbrt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -2030,7 +2030,7 @@ DEF_FUNC_LOCAL posixid_setresuid, SRES_FRAME
     call setresuid
     test eax, eax
     js .srsu_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2047,7 +2047,7 @@ DEF_FUNC_LOCAL posixid_setresuid, SRES_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srsu_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2082,7 +2082,7 @@ DEF_FUNC_LOCAL posixid_setresgid, SRES_FRAME
     call setresgid
     test eax, eax
     js .srsg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2099,7 +2099,7 @@ DEF_FUNC_LOCAL posixid_setresgid, SRES_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srsg_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2203,7 +2203,7 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     pop rax
     test eax, eax
     js .sgr_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2231,7 +2231,7 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2264,7 +2264,7 @@ DEF_FUNC_LOCAL posixid_initgroups, 16
     call initgroups
     test eax, eax
     js .ig_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2284,7 +2284,7 @@ DEF_FUNC_LOCAL posixid_initgroups, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ig_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2401,7 +2401,7 @@ DEF_FUNC_LOCAL posixid_getgrouplist, GGL_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ggl_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2492,7 +2492,7 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
 .spn_argerr:
     SET_EXC exc_TypeError_type, "sched_param() takes exactly 1 argument"
 .spn_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2537,7 +2537,7 @@ DEF_FUNC_LOCAL posixid_sched_yield, 16
     call sched_yield
     test eax, eax
     js .sy_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2549,7 +2549,7 @@ DEF_FUNC_LOCAL posixid_sched_yield, 16
     CSTRING rdi, "sched_yield() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_yield
@@ -2579,7 +2579,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .spmin_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_get_priority_min
@@ -2609,7 +2609,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .spmax_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_get_priority_max
@@ -2639,7 +2639,7 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_getscheduler
@@ -2675,7 +2675,7 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     call sched_setscheduler
     test eax, eax
     js .sss_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2692,7 +2692,7 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sss_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2743,7 +2743,7 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2774,7 +2774,7 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     call sched_setparam
     test eax, eax
     js .ssp_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2791,7 +2791,7 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ssp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2831,7 +2831,7 @@ DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srri_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_rr_get_interval
@@ -2901,7 +2901,7 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     call sched_setaffinity
     test eax, eax
     js .ssa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2927,7 +2927,7 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ssa_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

@@ -145,7 +145,7 @@ DEF_FUNC union_type_or, UTO_FRAME
 .uto_add_operand:
     ; None stands for NoneType inside a union, which is what makes
     ; (None | int) == (int | type(None)) true, as it is in CPython.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     jne .uto_ao_typed
     extern none_type
@@ -303,8 +303,7 @@ DEF_FUNC_BARE union_operand_ok
     mov rax, [rax + PyTypeObject.tp_base]
     test rax, rax
     jnz .uok_ga
-    extern none_singleton
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .uok_yes
 .uok_no:
@@ -499,15 +498,13 @@ DEF_FUNC union_richcompare, URC_FRAME
     cmp dword [rbp - URC_OP], PY_EQ
     je .ur_ret_false
 .ur_ret_true:
-    extern bool_true
-    lea rax, [rel bool_true]
+    RET_TRUE
     pop r12
     pop rbx
     leave
     ret
 .ur_ret_false:
-    extern bool_false
-    lea rax, [rel bool_false]
+    RET_FALSE
     pop r12
     pop rbx
     leave
@@ -675,7 +672,7 @@ DEF_FUNC union_subscript, USUB_FRAME
     mov rdi, [rbp - USUB_SUB]
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC union_subscript

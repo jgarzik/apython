@@ -26,7 +26,6 @@ extern list_append_steal
 extern list_append_slow
 extern list_type
 extern tuple_type
-extern none_singleton
 extern bool_true
 extern bool_false
 extern obj_richcompare_bool
@@ -89,7 +88,7 @@ DEF_FUNC_LOCAL list_method_append_slow
     leave
     ret
 .lmas_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC list_method_append_slow
@@ -180,7 +179,7 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 .pop_sorting:
     call set_list_sorting_error
 .pop_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -281,7 +280,7 @@ DEF_FUNC list_method_insert
 .ins_fail_pop:
     add rsp, 16                 ; align pad + saved args pointer
 .ins_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -498,7 +497,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     ; Extract key function value
     mov r10, [rdi + r11]           ; the key Value (a callable, so a pointer)
     ; key=None means no key function
-    lea r14, [rel none_singleton]
+    LOAD_NONE r14
     cmp r10, r14
     je .ls_kw_next
     mov [rbp - LS_KEY], r10
@@ -912,7 +911,7 @@ DEF_FUNC list_method_index, LI_FRAME
     ret
 
 .index_error:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1001,7 +1000,7 @@ DEF_FUNC list_method_count, LC_FRAME
     ret
 
 .count_error:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1067,7 +1066,7 @@ DEF_FUNC list_dunder_setitem
     mov rdi, rax
     call list_ass_subscript
     ERR_M1 .ldsi_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1244,7 +1243,7 @@ DEF_FUNC container_dunder_new, CDN_FRAME
     mov rdi, [rbp - CDN_INST]   ; the instance, which nothing else holds
     call obj_decref
 .cdn_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1338,7 +1337,7 @@ DEF_FUNC list_dunder_init, LDI_FRAME
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
 .ldi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1547,7 +1546,7 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 .extend_iter_raised:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     pop r13
     pop r12
     pop rbx
@@ -1667,7 +1666,7 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     ret
 
 .lremove_error:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13

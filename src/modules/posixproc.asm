@@ -29,7 +29,6 @@ extern posix_path_arg
 extern posix_embedded_nul
 extern posix_set_missing
 extern set_oserror
-extern none_singleton
 extern list_append
 extern list_type
 extern dict_type
@@ -331,7 +330,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     jmp .prf_loop
 
 .prf_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -405,7 +404,7 @@ DEF_FUNC posix_kill, PK_FRAME
     mov rdi, [rbp - PK_ARG]
     call sys_kill
     POSIX_CHECK_RET rax, 0, .pk_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -454,7 +453,7 @@ DEF_FUNC posix_close_range, PCR_FRAME
     xor edx, edx
     call sys_close_range
 .pcr_empty:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -769,7 +768,7 @@ DEF_FUNC_LOCAL pxv_string_vector, 40    ; + 1 push = 48, 16-aligned
 .psv_nul:
     FAIL exc_ValueError_type, "embedded null byte", .psv_fail
 .psv_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -979,7 +978,7 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 .pev_fail_pop2:
     add rsp, 16                 ; the key and the value, parked for the scan
 .pev_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1006,7 +1005,7 @@ pev_append:
     mov eax, 1
     ret
 .pea_full:
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC pxv_env_vector
 
@@ -1459,7 +1458,7 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     cmp r12, 4
     jb .prl_call
     mov rax, [rbx + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .prl_call
     mov rdi, rax
@@ -1789,7 +1788,7 @@ DEF_FUNC posix_getpriority, PGP_FRAME
 .pgp_arity:
     FAIL exc_TypeError_type, "getpriority() takes exactly 2 arguments", .pgp_fail
 .pgp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1838,7 +1837,7 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
     mov eax, 141                ; SYS_setpriority
     syscall
     POSIX_CHECK_RET rax, 0, .psp2_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1849,7 +1848,7 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
 .psp2_arity:
     FAIL exc_TypeError_type, "setpriority() takes exactly 3 arguments", .psp2_fail
 .psp2_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1876,7 +1875,7 @@ DEF_FUNC posix_unshare, 16
     mov eax, 272                ; SYS_unshare
     syscall
     POSIX_CHECK_RET rax, 0, .punsh_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1885,7 +1884,7 @@ DEF_FUNC posix_unshare, 16
 .punsh_arity:
     FAIL exc_TypeError_type, "unshare() takes exactly 1 argument", .punsh_fail
 .punsh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_unshare
@@ -1923,7 +1922,7 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     call tcsetpgrp wrt ..plt
     test eax, eax
     js .pts_errno
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1941,7 +1940,7 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
 .pts_arity:
     FAIL exc_TypeError_type, "tcsetpgrp() takes exactly 2 arguments", .pts_fail
 .pts_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1988,7 +1987,7 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov eax, 308                ; SYS_setns
     syscall
     POSIX_CHECK_RET rax, 0, .psns_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1999,7 +1998,7 @@ DEF_FUNC posix_setns, PSNS_FRAME
 .psns_arity:
     FAIL exc_TypeError_type, "setns() takes 1 or 2 arguments", .psns_fail
 .psns_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

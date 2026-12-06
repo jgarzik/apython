@@ -892,8 +892,7 @@ DEF_FUNC dict_view_get_mapping
     leave
     ret
 .dvgm_none:
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

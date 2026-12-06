@@ -5,7 +5,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 extern set_exception
-extern none_singleton
 global range_new_v
 extern obj_richcompare_bool
 
@@ -16,8 +15,6 @@ extern obj_decref
 extern list_type
 extern tuple_type
 extern type_type
-extern bool_true
-extern bool_false
 extern int_type
 extern bool_type
 extern exc_ValueError_type
@@ -894,7 +891,7 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     leave
     ret
 .rms_pending:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1655,7 +1652,7 @@ DEF_FUNC range_method_index, RMI_FRAME
 .rmi_arity:
     SET_EXC exc_TypeError_type, "index() takes exactly one argument"
 .rmi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1752,7 +1749,7 @@ DEF_FUNC range_method_count, RMC_FRAME
 .rmc_arity:
     SET_EXC exc_TypeError_type, "count() takes exactly one argument"
 .rmc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2028,7 +2025,7 @@ DEF_FUNC_LOCAL range_wide_item, RWI_FRAME
     XDECREF_V rdi, rcx
     mov rdi, [rbp - RWI_LEN]
     XDECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC range_wide_item
@@ -2569,7 +2566,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     pop rax
     ret
 .rws_item_fail:
-    xor eax, eax
+    RET_NULL
     ret
 
 .rws_zero_step:
@@ -2590,7 +2587,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     XDECREF_V rdi, rcx
     mov rdi, [rbp - RWS_STOP]
     XDECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC range_wide_slice
@@ -2620,14 +2617,12 @@ DEF_FUNC_LOCAL range_repr_wide, RRW_FRAME
     mov rdi, [rdi + PyRangeObject.vstart]
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .rrw_fail
+    ERR_NULL .rrw_fail
     mov [rbp - RRW_A], rax
     mov rdi, [rbp - RRW_SELF]
     mov rdi, [rdi + PyRangeObject.vstop]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .rrw_fail
+    ERR_NULL .rrw_fail
     mov [rbp - RRW_B], rax
 
     ; The step is printed only when it is not 1, as the narrow repr does.
@@ -2638,8 +2633,7 @@ DEF_FUNC_LOCAL range_repr_wide, RRW_FRAME
     je .rrw_sized
     mov rdi, rax
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .rrw_fail
+    ERR_NULL .rrw_fail
     mov [rbp - RRW_C], rax
 
 .rrw_sized:

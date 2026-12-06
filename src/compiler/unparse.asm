@@ -100,7 +100,7 @@ DEF_FUNC ast_unparse_expr, AUE_FRAME
 .aue_fail:
     lea rdi, [rbx + UNP_BUF]
     call buf_free
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -298,8 +298,7 @@ DEF_FUNC_LOCAL unp_const_val, UCV_FRAME
 .ucv_repr:
     mov rdi, [rbp - UCV_VAL]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .ucv_fail
+    ERR_NULL .ucv_fail
     mov rbx, rax
     mov rdi, [rbp - UCV_CTX]
     mov rsi, rbx

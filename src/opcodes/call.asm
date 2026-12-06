@@ -731,8 +731,7 @@ DEF_FUNC op_call_function_ex
     lea rsi, [rbp - CFX_ARGS]
     mov edx, 1
     call tuple_type_call      ; err: the 0 is tested just below
-    test rax, rax
-    jz .cfex_args_raised
+    ERR_NULL .cfex_args_raised
     mov rdi, [rbp - CFX_ARGS]       ; the original iterable, still owned
     mov [rbp - CFX_ARGS], rax
     ; Keep the popped value-stack slot in sync with CFX_ARGS: DISPATCH recorded
@@ -1457,7 +1456,6 @@ section .text
 ;; prepends self automatically).
 ;; Push result of __exit__ call.
 ;; ============================================================================
-extern none_singleton
 
 DEF_FUNC op_with_except_start, WES_FRAME
     PUBLISH_FRAME
@@ -1501,12 +1499,12 @@ DEF_FUNC op_with_except_start, WES_FRAME
     mov rdx, [rcx + PyExceptionObject.exc_tb]
     test rdx, rdx
     jnz .wes_have_tb
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .wes_have_tb:
     mov [rsp + 16], rdx
     jmp .wes_call
 .wes_none_exc:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov [rsp], rdx                   ; exc_type = None
     mov [rsp + 8], rdx               ; exc_val = None
     mov [rsp + 16], rdx              ; exc_tb = None

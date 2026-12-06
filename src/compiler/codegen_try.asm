@@ -31,7 +31,6 @@ extern cg_store
 extern cg_error
 
 extern buf_push_ptr
-extern none_singleton
 extern cg_const
 
 extern ap_free
@@ -1096,7 +1095,7 @@ DEF_FUNC cg_clear_exc_name, CE2_FRAME
     mov [rbp - CE2_NAME], rdx
     mov [rbp - CE2_LINE], rcx
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1510,7 +1509,7 @@ DEF_FUNC cg_call_exit_none, CX_FRAME
     mov [rbp - CX_ASYNC], rcx
     mov qword [rbp - CX_I], 3
 .loop:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const
@@ -2066,7 +2065,7 @@ DEF_FUNC cg_await_value, AV_FRAME
     mov rcx, [rbp - AV_LINE]
     call cg_emit
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const
@@ -2195,7 +2194,7 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     xor edx, edx
     mov rcx, [rbp - AF_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const

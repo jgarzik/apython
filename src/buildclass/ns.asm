@@ -317,8 +317,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     jz .tah_no_hash
 
     ; Present in the body: only None means unhashable.
-    extern none_singleton
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tah_unhashable_slot
     DECREF_V rax, rcx
@@ -346,7 +345,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     call dunder_lookup
     test rax, rax
     jz .tah_done
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tah_unhashable_slot
     DECREF_V rax, rcx
@@ -375,7 +374,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     sub rsp, 8
     mov rdi, [rbp - TAH_DICT]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     extern dict_set
     call dict_set               ; err: tested once the key is released
     add rsp, 8

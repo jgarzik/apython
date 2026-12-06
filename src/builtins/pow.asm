@@ -194,8 +194,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     jne .pow_error
     ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
     mov rax, [rdi + 16]
-    extern none_singleton
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .pow_two
     jmp .pow_three
@@ -245,7 +244,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ret
 
 .pow_propagate:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     pop r13
     pop r12
     pop rbx

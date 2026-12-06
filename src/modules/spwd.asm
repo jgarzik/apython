@@ -21,7 +21,6 @@ extern exc_ValueError_type
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_decref
 extern set_exception
 extern set_oserror
@@ -181,7 +180,7 @@ DEF_FUNC_LOCAL spwd_mkspent, MKS_FRAME
     mov rdi, rbx
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -198,7 +197,7 @@ DEF_FUNC_LOCAL spwd_cstr_or_none, 0
     leave
     ret
 .none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

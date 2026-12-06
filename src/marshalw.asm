@@ -63,7 +63,6 @@ extern ap_memcpy
 extern obj_decref
 extern bytes_from_data
 extern str_is_interned
-extern none_singleton
 extern bool_true
 extern bool_false
 extern ellipsis_singleton
@@ -463,7 +462,7 @@ DEF_FUNC mw_object, MWO_FRAME
     mov rbx, rdi
 
     ; The singletons, which are identities rather than types.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .mwo_none
     lea rax, [rel bool_true]
@@ -878,8 +877,7 @@ DEF_FUNC mw_object, MWO_FRAME
     mov rdi, rbx
     extern memoryview_as_bytes
     call memoryview_as_bytes    ; err: 0 on released memoryview, recorded below
-    test rax, rax
-    jz .mwo_exc_pending
+    ERR_NULL .mwo_exc_pending
     mov [rbp - MWO_OBJ], rax    ; temp PyBytesObject* (ours)
     mov rdi, rbx
     mov esi, MARSHAL_TYPE_STRING
@@ -1530,7 +1528,7 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     ; this has to go through the Value-aware decref rather than a raw one.
     mov rdi, rax
     DECREF_V rdi, rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

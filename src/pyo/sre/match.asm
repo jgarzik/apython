@@ -17,7 +17,6 @@ extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
 extern tuple_new
-extern none_singleton
 extern exc_TypeError_type
 extern exc_IndexError_type
 extern str_type
@@ -289,8 +288,7 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     mov rdi, rax
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .mrp_no_text
+    ERR_NULL .mrp_no_text
     mov [rbp - MRP_REPR], rax
 
     ; Fifty CODE POINTS of it, which for anything non-ASCII is more bytes.
@@ -509,7 +507,7 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     leave
     ret
 .group_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12

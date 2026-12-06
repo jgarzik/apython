@@ -46,7 +46,6 @@ extern bytes_utf8_check
 extern ap_malloc
 extern ap_free
 
-extern none_singleton
 extern bool_true
 extern bool_type
 extern int_type
@@ -299,7 +298,7 @@ DEF_FUNC_LOCAL sq_cb_call_args, CCA_FRAME
     DECREF_V rdi, rcx
 .not_callable:
     SET_EXC exc_TypeError_type, "object is not callable"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -356,7 +355,7 @@ DEF_FUNC_LOCAL sq_cb_build_args, CBA_FRAME
     cmp eax, SQLITE_BLOB
     je .val_blob
     ; SQLITE_NULL (or unknown)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     jmp .store
 
@@ -513,7 +512,7 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     mov [rbp - CSR_VAL], rsi
 
     ; None -> NULL
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .res_null
 
@@ -1497,7 +1496,7 @@ DEF_FUNC_LOCAL sq_cb_cstr_or_none
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

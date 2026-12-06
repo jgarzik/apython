@@ -418,7 +418,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
 .divmod_fail:
     ; Release the quotient when the remainder computation fails.
     XDECREF_V r15, rsi
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -625,7 +625,7 @@ DEF_FUNC float_type_call, FTC_FRAME
     leave
     ret
 .ftc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC float_type_call
@@ -941,7 +941,7 @@ DEF_FUNC builtin_chr, BC_FRAME
     CSTRING rdi, "chr() takes exactly one argument ("
     call set_type_error_counted
 .chr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_chr
@@ -1038,7 +1038,7 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     CSTRING rdi, "hex() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1267,8 +1267,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ret
 
 .rnd_two_arg:
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp [rdi + 8], rax
     je .rnd_one_arg
     mov rbx, rdi                ; args array
@@ -1406,7 +1405,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 .rnd_type_error:
     SET_EXC exc_TypeError_type, "type cannot be rounded"
 .rnd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1677,7 +1676,7 @@ DEF_FUNC builtin_bin, BINB_FRAME
     CSTRING rdi, "bin() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1778,7 +1777,7 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     CSTRING rdi, "oct() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

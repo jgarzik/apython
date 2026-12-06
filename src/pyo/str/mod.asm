@@ -1348,8 +1348,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
 .sm_sc_repr:
     mov rdi, [rbp-SM_VALUE]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .sm_conv_failed
+    ERR_NULL .sm_conv_failed
     mov [rbp-SM_VALUE], rax
     mov qword [rbp-SM_OWNVAL], 1
     jmp .sm_sc_format

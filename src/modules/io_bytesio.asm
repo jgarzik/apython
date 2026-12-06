@@ -39,7 +39,6 @@ extern int_is_integer
 extern obj_decref
 extern obj_incref
 extern str_from_cstr_heap
-extern none_singleton
 extern bool_true
 extern bool_false
 extern exc_ValueError_type
@@ -268,7 +267,7 @@ DEF_FUNC_LOCAL bytesio_new_fn, 8        ; + 1 push (rbx) = 16, 16-aligned
 .bn_argerr:
     SET_EXC exc_TypeError_type, "BytesIO.__new__(): not enough arguments"
 .bn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1445,7 +1444,7 @@ DEF_FUNC_LOCAL bytesio_getstate_fn, BGS_FRAME
 .bgs_arity:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
 .bgs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytesio_getstate_fn
@@ -1621,7 +1620,7 @@ DEF_FUNC_LOCAL bytesio_setstate_fn, BSS_FRAME
 .bss_arity:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .bss_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytesio_setstate_fn

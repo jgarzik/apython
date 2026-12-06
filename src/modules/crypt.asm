@@ -65,7 +65,7 @@ DEF_FUNC_LOCAL crypt_check_str, 8
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

@@ -46,7 +46,6 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 
-extern none_singleton
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_MemoryError_type
@@ -109,7 +108,7 @@ DEF_FUNC_LOCAL sq_cb_alloc, SCA_FRAME
     lea rdi, [rel exc_MemoryError_type]
     lea rsi, [rel sq_e_oom]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_cb_alloc
@@ -127,7 +126,7 @@ DEF_FUNC sq_set_cb_tracebacks
     call sq_arg_int
     ERR_M1 .fail
     mov [rel sq_callback_tracebacks], rax
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -193,7 +192,7 @@ DEF_FUNC sq_create_function, SCF_FRAME
     mov rax, [rbp - SCF_ARGS]
     mov rdi, [rax + 32]
     mov [rbp - SCF_FN], rdi
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_fn
 
@@ -291,7 +290,7 @@ DEF_FUNC sq_create_aggregate, SCAG_FRAME
 
     mov rax, [rbp - SCAG_ARGS]
     mov rdi, [rax + 24]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_agg
 
@@ -393,7 +392,7 @@ DEF_FUNC sq_create_window, SCW_FRAME
 
     mov rax, [rbp - SCW_ARGS]
     mov rdi, [rax + 24]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_win
 
@@ -493,7 +492,7 @@ DEF_FUNC sq_create_collation, SCC_FRAME
 
     mov rax, [rbp - SCC_ARGS]
     mov rdi, [rax + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_coll
 
@@ -574,7 +573,7 @@ DEF_FUNC sq_set_authorizer, SSA_FRAME
 
     mov rax, [rbp - SSA_ARGS]
     mov rdi, [rax + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_auth
 
@@ -671,7 +670,7 @@ DEF_FUNC sq_set_progress, SSP_FRAME
 
     mov rax, [rbp - SSP_ARGS]
     mov rdi, [rax + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_prog
 
@@ -708,7 +707,7 @@ DEF_FUNC sq_set_progress, SSP_FRAME
     call sq_cb_free_if_set
 
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -750,7 +749,7 @@ DEF_FUNC sq_set_trace, SSTC_FRAME
 
     mov rax, [rbp - SSTC_ARGS]
     mov rdi, [rax + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_trace
 
@@ -787,7 +786,7 @@ DEF_FUNC sq_set_trace, SSTC_FRAME
     call sq_cb_free_if_set
 
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -992,7 +991,7 @@ DEF_FUNC sq_serialize, SSER_FRAME
     ret
 
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1181,7 +1180,7 @@ DEF_FUNC sq_load_ext, SLE_FRAME
 
     mov rax, [rbp - SLE_ARGS]
     mov rdi, [rax + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .no_entry
     call sq_arg_exact_bytes
@@ -1210,7 +1209,7 @@ DEF_FUNC sq_load_ext, SLE_FRAME
     call sqlite3_free wrt ..plt
     jmp .build_tup
 .err_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - SLE_MSG], rax
 .build_tup:
@@ -1537,7 +1536,7 @@ DEF_FUNC sq_blob_read, SBR_FRAME
 .read_err:
     mov rdi, [rbp - SBR_BUF]
     call ap_free
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - SBR_OBJ], rax
 

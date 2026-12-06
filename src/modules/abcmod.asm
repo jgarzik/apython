@@ -251,7 +251,7 @@ DEF_FUNC_LOCAL abc_require_class, ARC_FRAME
     call set_no_attribute
     mov rdi, [rbp - ARC_NAME]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_require_class
@@ -298,7 +298,7 @@ DEF_FUNC_LOCAL abc_class_arg, ACA_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .aca_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_class_arg
@@ -606,14 +606,14 @@ DEF_FUNC abc_init_func, AI_FRAME
     call abc_compute_abstracts
     ERR_M1 .ai_fail
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .bad:
     SET_EXC exc_TypeError_type, "_abc_init() requires a class"
 .ai_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_init_func
@@ -1083,7 +1083,7 @@ DEF_FUNC abc_subclasscheck_func, SCF_FRAME
     leave
     ret
 .propagate:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1371,7 +1371,7 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     call obj_decref
 .propagate:
     call .ic_release_declared
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .ic_release_declared:
@@ -1462,7 +1462,7 @@ DEF_FUNC abc_register_func, RG_FRAME
     call obj_decref
     mov rdi, [rbp - RG_REG]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .not_a_class:
@@ -1526,7 +1526,7 @@ DEF_FUNC abc_get_dump_func, GD_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_get_dump_func
@@ -1544,12 +1544,12 @@ DEF_FUNC abc_reset_registry_func
     CSTRING rsi, "_abc_registry"
     call abc_fresh_set
     ERR_NULL .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_reset_registry_func
@@ -1574,12 +1574,12 @@ DEF_FUNC abc_reset_caches_func, RC_FRAME
     CSTRING rsi, "_abc_negative_cache"
     call abc_fresh_set
     ERR_NULL .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_reset_caches_func

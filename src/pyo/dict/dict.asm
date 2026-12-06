@@ -1646,7 +1646,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     ret
 
 .dsd_raised:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1792,7 +1792,7 @@ DEF_FUNC dict_subscript, DSUB_FRAME
     ret
 
 .ds_missing_raised:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

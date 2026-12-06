@@ -29,7 +29,6 @@ extern list_append
 extern list_new
 extern list_type
 extern math_bind_kw_named
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -71,7 +70,7 @@ DEF_FUNC_LOCAL et_m_clear, EC_FRAME
     mov rax, [rcx + PyElementObject.el_children]
     mov [rbp - EC_CHILD], rax
 
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov [rcx + PyElementObject.el_text], rdx
     INCREF rdx
@@ -88,7 +87,7 @@ DEF_FUNC_LOCAL et_m_clear, EC_FRAME
     mov rax, [rbp - EC_CHILD]
     XDECREF_V rax, rcx
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -141,7 +140,7 @@ DEF_FUNC_LOCAL et_m_get, EG_FRAME
     je .missing
     cmp qword [rbp - EG_KW1], 0
     jne .have_def
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - EG_KW1], rax
 .have_def:
     mov rcx, [rbp - EG_SELF]
@@ -210,7 +209,7 @@ DEF_FUNC_LOCAL et_m_set, ES_FRAME
     mov rdx, [rbp - ES_VAL]
     call dict_set
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -369,7 +368,7 @@ DEF_FUNC_LOCAL et_m_append, EA_FRAME
     mov rsi, [rbp - EA_SUB]
     call list_append
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -433,7 +432,7 @@ DEF_FUNC_LOCAL et_m_extend, EX_FRAME
 .done_iter:
     mov rax, [rbp - EX_ITER]
     DECREF_V rax, rcx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -462,7 +461,7 @@ DEF_FUNC_LOCAL et_m_extend, EX_FRAME
     inc rdx
     jmp .se_loop
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -668,7 +667,7 @@ DEF_FUNC_LOCAL et_m_iter, EIT_FRAME
     mov rsi, [rbp - EIT_KW0]
     test rsi, rsi
     jz .match_all
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .match_all
     ; Wildcard "*" also matches all tags
@@ -753,7 +752,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     jne .fail_str
     ; Not yet imported: import_module(str, None, 0) then re-fetch from sys.modules
     mov rdi, [rbp - ECP_STR]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     xor edx, edx
     call import_module
     ERR_NULL .fail_str
@@ -809,7 +808,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC et_call_elementpath
@@ -1004,7 +1003,7 @@ DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
     call str_from_cstr_heap
     mov [rbp - EDC_STR], rax
     mov rdi, rax
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     xor edx, edx
     call import_module                  ; err: checked via ERR_NULL after decref
     push rax
@@ -1324,7 +1323,7 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     jne .bad_state
 
     ; Defaults: tag=None, text=None, tail=None, attrib=0, children=0
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
     mov [rbp - ESS_TAG], rcx
     INCREF rcx
@@ -1412,7 +1411,7 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     pop rax
     test rax, rax
     jz .chk_ch
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .drop_none_attr
     V_TEST_PTR rax, rcx
@@ -1442,7 +1441,7 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     pop rax
     test rax, rax
     jz .commit
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .drop_none_ch
     mov [rbp - ESS_ITEM], rax           ; iterable of children
@@ -1529,7 +1528,7 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     mov rax, [rbp - ESS_CH]
     XDECREF_V rax, rcx
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

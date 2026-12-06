@@ -17,8 +17,6 @@ extern ap_memcpy
 extern obj_decref
 extern set_exception
 extern exc_IndexError_type
-extern bool_true
-extern bool_false
 extern slice_type
 extern slice_indices_live
 extern type_type
@@ -666,7 +664,7 @@ DEF_FUNC list_subscript, 8
 .ls_sorting:
     call set_list_sorting_error
 .ls_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

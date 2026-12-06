@@ -30,7 +30,6 @@
 %include "attach.inc"
 
 
-extern none_singleton
 extern dict_new
 extern module_new
 extern str_from_cstr_heap
@@ -434,7 +433,7 @@ DEF_FUNC_LOCAL lc_slot, LS_FRAME
     RT_UNLOCK_GATED lc_handle_lock
 .ls_oom:
     SET_EXC exc_ValueError_type, "Out of memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -536,7 +535,7 @@ DEF_FUNC_LOCAL lc_fill_options, LFO_FRAME
 .lfo_bad_preset:
     SET_EXC exc_ValueError_type, "Invalid compression preset"
 .lfo_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

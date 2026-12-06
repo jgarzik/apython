@@ -27,9 +27,6 @@ extern builtin_func_new
 extern list_new
 extern tuple_new
 extern obj_as_index
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -335,7 +332,7 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     cmp rsi, 1
     ja .ggo_args
     mov qword [rbp - GGO_GEN], -1       ; all of them
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - GGO_ARG], rax
     test rsi, rsi
     jz .ggo_have_gen

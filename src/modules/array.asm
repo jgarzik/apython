@@ -38,7 +38,6 @@ extern list_new
 extern list_append
 extern tuple_new
 extern obj_as_index
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -265,7 +264,7 @@ DEF_FUNC array_reserve, AR_FRAME
     leave
     ret
 .arr_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .arr_nomem:
@@ -1037,7 +1036,7 @@ DEF_FUNC array_extend_iterable, AEI_FRAME
     mov rdi, [rbp - AEI_ITER]
     call obj_decref
 .aei_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1251,7 +1250,7 @@ DEF_FUNC array_tolist, ATL_FRAME
     mov rdi, [rbp - ATL_LIST]
     call obj_decref
 .atl_null:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC array_tolist
@@ -1320,8 +1319,7 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, rax
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .arp_drop
+    ERR_NULL .arp_drop
     mov [rbp - ARP_INNER], rax
 
     ; "<short_type_name>('X', " + inner + ")"
@@ -1689,7 +1687,7 @@ DEF_FUNC array_no_exports
 .anx_exporting:
     extern exc_BufferError_type
     SET_EXC exc_BufferError_type, "cannot resize an array that is exporting buffers"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC array_no_exports
@@ -1970,7 +1968,7 @@ DEF_FUNC array_frombytes_raw, AFB_FRAME
     lea rdi, [rbp - AFB_VIEW]
     call PyBuffer_Release
 .afb_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2122,7 +2120,7 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     mov rdi, [rbp - AFU_ARR]
     OBJ_UNLOCK rdi
 .afu_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2312,7 +2310,7 @@ DEF_FUNC array_tounicode_str, ATU_FRAME
     FAIL exc_ValueError_type, \
          "tounicode() may only be called on unicode type arrays", .atu_fail
 .atu_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

@@ -371,7 +371,7 @@ DEF_FUNC sq_tbl_get
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel sq_e_handle]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_tbl_get
@@ -404,7 +404,7 @@ DEF_FUNC sq_tbl_pop
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel sq_e_handle]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_tbl_pop
@@ -524,7 +524,7 @@ DEF_FUNC sq_arg_exact_bytes
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sq_e_exact_bytes]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_arg_exact_bytes
@@ -560,7 +560,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sq_e_bytes]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .is_buf:
@@ -586,7 +586,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     leave
     ret
 .buf_err:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .is_bytes:
@@ -614,7 +614,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     ret
 .non_contig:
     SET_EXC exc_BufferError_type, "underlying buffer is not C-contiguous"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_arg_bytes_like
@@ -844,8 +844,7 @@ DEF_FUNC sq_close, SC_FRAME
     mov rsi, [rbp - SC_H]
     mov rdx, SQ_DB_MAGIC
     call sq_tbl_pop             ; err: already validated above
-    test rax, rax
-    jz .ret_rc
+    ERR_NULL .ret_rc
     mov [rbp - SC_NODE], rax
     mov qword [rax + SqlDb.magic], 0
 
@@ -964,7 +963,7 @@ DEF_FUNC sq_interrupt
     ERR_NULL .fail
     mov rdi, [rax + SqlDb.db]
     call sqlite3_interrupt wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1570,7 +1569,7 @@ DEF_FUNC sq_column_blob, SCB_FRAME
 .check_null:
     ; CPython treats sqlite3_column_blob() == NULL (both SQL NULL and 0-byte
     ; blobs) as None when running converters.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1697,7 +1696,7 @@ DEF_FUNC sq_fetch_row, FR_FRAME
     jmp .store_val
 
 .col_null:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     jmp .store_val
 
@@ -2100,7 +2099,7 @@ DEF_FUNC sq_set_data_error_type
     jz .ret_none
     DECREF_V rcx, rdx
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

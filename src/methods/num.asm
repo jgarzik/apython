@@ -26,8 +26,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_type
 extern bytes_type
-extern bool_false
-extern bool_true
 
 ; Set entry layout constants (must match set.asm)
 
@@ -162,7 +160,7 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     mov rsi, rax
     CSTRING rdi, `descriptor 'bit_length' for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .ibl_use_mpz:
@@ -248,7 +246,7 @@ DEF_FUNC int_method_bit_count, IBC_FRAME
     leave
     ret
 .ibc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -282,7 +280,7 @@ DEF_FUNC int_method_conjugate
     mov rsi, rdi
     CSTRING rdi, `descriptor 'conjugate' for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC int_method_conjugate
@@ -802,7 +800,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov qword [rbp - IFB_OWNED], 0
     call obj_decref
 .ifb_failed_ret:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1125,7 +1123,7 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
 .fir_nan:
     SET_EXC exc_ValueError_type, "cannot convert NaN to integer ratio"
 .fir_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1761,7 +1759,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 .ffh_bad_raise:
     SET_EXC exc_ValueError_type, "invalid hexadecimal floating-point string"
 .ffh_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1789,8 +1787,7 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
     ; tp_name, so the \x01 composer -- which always answers tp_name, and is
     ; right to, since "'NoneType' object is not callable" is CPython's own
     ; wording elsewhere -- is one case short here.
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .fgf_none
     CSTRING rsi, `__getformat__() argument must be str, not \x01`
@@ -1824,7 +1821,7 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
 .fgf_bad:
     SET_EXC exc_ValueError_type, "__getformat__() argument 1 must be 'double' or 'float'"
 .fgf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

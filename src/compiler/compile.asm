@@ -59,7 +59,6 @@ extern comp_failed
 extern ast_obj_at
 extern cg_const
 extern cg_emit
-extern none_singleton
 extern cg_expr
 extern cg_unit_free
 extern cg_unit_init
@@ -1436,7 +1435,7 @@ DEF_FUNC cs_return_none, 8
     ; No INCREF: cg_const stores a borrowed reference and
     ; asm_tuple_from_values takes co_consts' own, so incrementing here just
     ; leaked one per module compiled.  None outlives everything regardless.
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     mov rdi, rbx
     call cg_const
     mov r9, rax
@@ -2314,7 +2313,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     cmp rsi, 2
     jb .defaults
     mov rax, [rdi + 8]
-    lea rcx, [rel none_singleton]       ; a pointer is its own Value
+    LOAD_NONE rcx    ; a pointer is its own Value
     cmp rax, rcx
     je .check_locals
     mov [rbp - NS_GLOB], rax
@@ -2323,7 +2322,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     jb .defaults
     mov rdi, [rbp - NS_ARGS]
     mov rax, [rdi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .defaults
     mov [rbp - NS_LOC], rax
@@ -2410,7 +2409,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
 .ns_fail:
     ; Neither arm is reached with ev_locals_owned set: a locals dict is only
     ; built from the calling frame, whose globals are a dict.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2490,7 +2489,7 @@ DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
 .eib_fail:
     mov rdi, r12                ; the name
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

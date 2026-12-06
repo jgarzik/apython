@@ -40,7 +40,6 @@ extern lru_cache_type
 extern lru_init_type
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -406,7 +405,7 @@ DEF_FUNC_LOCAL keywrapper_get_obj
     mov rax, [rdi + PyKeyWrapperObject.kw_obj]
     test rax, rax
     jnz .have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .have:
     INCREF_V rax, rcx
     leave
@@ -1061,7 +1060,7 @@ DEF_FUNC_LOCAL partial_call, PCL_FRAME
     mov rdi, [rbp - PCL_MERGED]
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1420,7 +1419,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
 .no_buf_err:
     call repr_pop
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1559,7 +1558,7 @@ DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
     mov rcx, [rbx + PyPartialObject.p_kw]
     cmp qword [rcx + PyDictObject.ob_size], 0
     jne .have_kw
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .have_kw:
     INCREF rcx
     mov [r8 + 16], rcx
@@ -1570,7 +1569,7 @@ DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
     cmp qword [rcx + PyDictObject.ob_size], 0
     jne .have_dict
 .no_dict:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .have_dict:
     INCREF rcx
     mov [r8 + 24], rcx
@@ -1677,7 +1676,7 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
 .chk_kw:
     ; Validate kwds is None or dict (or subclass) -> copy to exact dict
     mov rdi, [rbp - PST_KW]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .kw_empty
     V_TEST_PTR rdi, rax
@@ -1709,7 +1708,7 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
 
     ; Validate namespace is None or dict (or subclass)
     mov rdi, [rbp - PST_DICT]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .dict_none
     V_TEST_PTR rdi, rax
@@ -1839,7 +1838,7 @@ DEF_FUNC functools_module_create, FMC_FRAME
     mov [rbp - FMC_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rbp - FMC_KEY]
     call obj_decref

@@ -15,7 +15,6 @@ extern float_from_f64
 extern dict_new
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -334,7 +333,7 @@ DEF_FUNC time_clock_gettime_func, TCG_FRAME
 .tcg_args:
     SET_EXC exc_TypeError_type, "clock_gettime() takes exactly 1 argument"
 .tcg_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -376,7 +375,7 @@ DEF_FUNC time_clock_gettime_ns_func, TCG_FRAME
 .tcgn_args:
     SET_EXC exc_TypeError_type, "clock_gettime_ns() takes exactly 1 argument"
 .tcgn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -420,7 +419,7 @@ DEF_FUNC time_clock_getres_func, TCG_FRAME
 .tcr_args:
     SET_EXC exc_TypeError_type, "clock_getres() takes exactly 1 argument"
 .tcr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -644,7 +643,7 @@ DEF_FUNC time_get_clock_info_func, TCI_FRAME
     ; type; the shared \x01 helper spells every type the same way, and it has
     ; fifty-odd other callers whose wording this must not move.
     mov rsi, [rbp - TCI_ARGS]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .gci_not_str_none
     CSTRING rdi, `get_clock_info() argument 1 must be str, not \x01`
@@ -786,7 +785,7 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     jnz .sleep_again
 
 .sleep_finished:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1061,7 +1060,7 @@ DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
 .tzs_none:
     pop r12
     pop r12
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1072,7 +1071,7 @@ DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
 .tzs_fail:
     pop r12
     pop r12
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_tzset_func
@@ -1804,7 +1803,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
 .trs_bad:
     SET_EXC exc_TypeError_type, "Tuple or struct_time argument required"
 .trs_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1921,7 +1920,7 @@ DEF_FUNC time_mktime_func, TMK_FRAME
 .tmk_args:
     SET_EXC exc_TypeError_type, "mktime() takes exactly one argument"
 .tmk_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_mktime_func
@@ -2056,7 +2055,7 @@ DEF_FUNC time_strftime_func, TSF_FRAME
 .tsf_args:
     SET_EXC exc_TypeError_type, "strftime() takes at least 1 argument"
 .tsf_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_strftime_func
@@ -2119,7 +2118,7 @@ DEF_FUNC time_asctime_func, TAC_FRAME
     leave
     ret
 .tac_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_asctime_func
@@ -2159,7 +2158,7 @@ DEF_FUNC time_ctime_func, TAC_FRAME
     leave
     ret
 .tct_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_ctime_func
@@ -2268,7 +2267,7 @@ DEF_FUNC time_clock_settime_func, TCS_FRAME
 .tcs_arity:
     SET_EXC exc_TypeError_type, "clock_settime() takes exactly 2 arguments"
 .tcs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_clock_settime_func
@@ -2319,7 +2318,7 @@ DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
 .tcsn_arity:
     SET_EXC exc_TypeError_type, "clock_settime_ns() takes exactly 2 arguments"
 .tcsn_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_clock_settime_ns_func
@@ -2363,7 +2362,7 @@ DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
 .tpg_arity:
     SET_EXC exc_TypeError_type, "pthread_getcpuclockid() takes exactly 1 argument"
 .tpg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_pthread_getcpuclockid_func

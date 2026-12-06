@@ -1134,9 +1134,9 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
 .bt_literal:
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    extern none_singleton, bool_true, bool_false, ellipsis_singleton
+    extern bool_true, bool_false, ellipsis_singleton
     call ast_obj_at
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .bt_none
     lea rcx, [rel bool_true]

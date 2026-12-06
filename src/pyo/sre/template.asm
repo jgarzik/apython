@@ -42,7 +42,6 @@ extern list_new
 extern list_append
 extern str_method_join
 extern sre_match_get_group_str
-extern none_singleton
 extern obj_as_index
 extern exc_IndexError_type
 extern exc_ValueError_type
@@ -979,7 +978,7 @@ DEF_FUNC sre_template_parse, TP_FRAME
     lea rdi, [rbp - TP_VIEW]
     call PyBuffer_Release
 .tp_fail_ret:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .tp_raised:
@@ -1070,7 +1069,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ERR_NULL .te_fail
     ; None is an ordinary singleton and so arrives with heap ptr like any other
     ; pointer -- the tag says nothing about which object it is.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .te_group_have
     mov rdi, rax
@@ -1142,7 +1141,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     jz .te_fail_out
     call obj_decref
 .te_fail_out:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1308,7 +1307,7 @@ DEF_FUNC sp_parse_spe, SPE_FRAME
 .spe_dup:
     FAIL exc_TypeError_type, "got multiple values for argument", .spe_fail
 .spe_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1432,7 +1431,7 @@ DEF_FUNC sp_parse_split, SPS_FRAME
 .sps_dup:
     FAIL exc_TypeError_type, "split() got multiple values for argument", .sps_fail
 .sps_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1587,7 +1586,7 @@ DEF_FUNC sp_parse_sub, SPB_FRAME
 .spb_dup:
     FAIL exc_TypeError_type, "sub() got multiple values for argument", .spb_fail
 .spb_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

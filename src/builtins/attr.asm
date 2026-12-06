@@ -17,7 +17,6 @@ extern str_type
 extern exc_AttributeError_type
 extern type_is_subtype
 extern obj_decref
-extern none_singleton
 extern bool_true
 extern bool_false
 extern instance_setattr
@@ -498,13 +497,13 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     EXC_RAISED_SINCE [rbp - DA2_EXC], rcx, .da2_raised
 
     ; Return None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 
 .da2_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 

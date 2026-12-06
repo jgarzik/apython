@@ -50,7 +50,6 @@ extern exc_MemoryError_type
 extern tuple_new
 extern bool_true
 extern bool_false
-extern none_singleton
 extern str_type
 extern ap_strcmp
 extern type_is_subtype
@@ -787,7 +786,7 @@ DEF_FUNC hc_update, 40
     jz .failed
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1219,7 +1218,7 @@ DEF_FUNC hc_free, 40
 .done:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1818,7 +1817,7 @@ DEF_FUNC hc_hmac_update, 40
     jz .failed
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

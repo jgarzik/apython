@@ -360,8 +360,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rdi, rsp
     mov esi, 2
     call builtin_isinstance             ; err: checked via test rax, rax below
-    test rax, rax
-    jz .isinstance_tuple_fail
+    ERR_NULL .isinstance_tuple_fail
     add rsp, 16
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -430,7 +429,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     ; registers before anything is popped.
     lea rsp, [rbp - ISI_FRAME - 16]
     call .isi_release_declared
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -611,8 +610,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     mov rdi, rsp
     mov esi, 2
     call builtin_issubclass             ; err: checked via test rax, rax below
-    test rax, rax
-    jz .issubclass_tuple_fail
+    ERR_NULL .issubclass_tuple_fail
     add rsp, 16
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -668,7 +666,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
 .issubclass_fail:
     ; As isinstance's: the tuple loop arrives with its pushes outstanding.
     lea rsp, [rbp - ISC_FRAME - 24]
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

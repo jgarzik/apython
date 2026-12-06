@@ -69,8 +69,6 @@ extern sys_lstat
 extern sys_open
 extern sys_stat
 extern ap_strcmp
-extern none_singleton
-extern bool_true
 extern bool_false
 extern obj_as_index
 extern sys_dup
@@ -348,8 +346,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     xor esi, esi
     xor edx, edx
     call posix_path_arg         ; err: 0 -> ENOENT fallback (de_path is always str/bytes)
-    test rax, rax
-    jz .dsb_einval
+    ERR_NULL .dsb_einval
     mov [rbp - DSB_OWNED], rdx
     mov rdi, rax
     mov rsi, [rbp - DSB_BUF]
@@ -366,8 +363,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     xor esi, esi
     xor edx, edx
     call posix_path_arg         ; err: 0 -> EINVAL fallback
-    test rax, rax
-    jz .dsb_einval
+    ERR_NULL .dsb_einval
     mov [rbp - DSB_OWNED], rdx
     mov rdi, [rbp - DSB_DIRFD]
     mov rsi, rax
@@ -609,7 +605,7 @@ DEF_FUNC direntry_m_stat, DMS_FRAME
     leave
     ret
 .dms_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC direntry_m_stat
@@ -721,7 +717,7 @@ DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
     mov qword [rbx + PyScandirIterObject.sd_list], 0
     call obj_decref
 .sic_out:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1054,7 +1050,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     call obj_decref
 .psd_fail:
     call posixdir_cleanup
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

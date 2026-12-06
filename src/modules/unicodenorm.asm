@@ -1061,7 +1061,7 @@ DEF_FUNC udn_normalize_body
     ret
 
 .propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bad_name:
@@ -1165,7 +1165,7 @@ DEF_FUNC udn_is_normalized_body, INZ_FRAME
     ret
 
 .inz_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .inz_arity:
@@ -1362,7 +1362,7 @@ DEF_FUNC udn_decomposition_body, UDD_FRAME
 .arity:
     SET_EXC exc_TypeError_type, "decomposition() takes exactly 1 argument"
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

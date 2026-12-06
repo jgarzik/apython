@@ -34,7 +34,6 @@ extern staticmethod_type
 extern classmethod_type
 extern property_type
 extern property_descr_get
-extern none_singleton
 extern int_type
 extern float_type
 extern opcode_dispatch_table

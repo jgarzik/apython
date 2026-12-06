@@ -134,7 +134,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rbp - MNO_TMP]
     call obj_decref
@@ -1150,7 +1150,7 @@ DEF_FUNC_LOCAL mrf_append, MRA_FRAME
     jz .mra_fail_out
     call obj_decref
 .mra_fail_out:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mrf_append
@@ -2026,7 +2026,7 @@ DEF_FUNC module_method_new, MMN_FRAME
 .mmn_not_a_module:
     SET_EXC exc_TypeError_type, "module.__new__(X): X is not a subtype of module"
 .mmn_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC module_method_new
@@ -2106,7 +2106,7 @@ DEF_FUNC module_method_init, MMI_FRAME
     MMI_SET_NONE mtn_package_key
     MMI_SET_NONE mtn_spec_key
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2121,7 +2121,7 @@ DEF_FUNC module_method_init, MMI_FRAME
 .mmi_arity:
     SET_EXC exc_TypeError_type, "module.__init__() takes at most 2 arguments"
 .mmi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC module_method_init
@@ -2176,7 +2176,7 @@ DEF_FUNC namespace_method_reduce, 16    ; + 2 pushes = 32, 16-aligned
     mov rcx, [rbx + PySimpleNamespaceObject.ns_dict]
     test rcx, rcx
     jnz .nmr_have_dict
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .nmr_have_dict:
     INCREF rcx
     mov [rdx + 16], rcx         ; tuple[2] = self.__dict__
@@ -2191,7 +2191,7 @@ DEF_FUNC namespace_method_reduce, 16    ; + 2 pushes = 32, 16-aligned
 .nmr_arity:
     SET_EXC exc_TypeError_type, "SimpleNamespace.__reduce__() takes no arguments"
 .nmr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

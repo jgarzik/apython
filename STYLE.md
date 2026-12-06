@@ -56,6 +56,7 @@ runs inside `make check`.
 | Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
 | Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
 | No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
+| `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL` are written as macros, not their expansions | `check_hand_inlined` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -665,10 +666,11 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
   `sync.inc`), but NOT `object.inc`.** Any file using struct offsets
   (`INCREF`/`DECREF`, `REQUIRE_*`, `OBJ_LOCK`, `FRAME_PUSH_*`) must `%include
   "object.inc"`.
-- **Singletons are not auto-externed.** Files using `VPUSH_NONE`, `RET_NONE`,
-  `LOAD_NONE`, `IS_NONE`, `RET_TRUE`/`FALSE`, or `VPUSH_BOOL` must declare
-  `extern none_singleton` / `bool_true` / `bool_false`.
-- **Never hand-inline a macro's expansion.**
+- **Macros declare their own externs.** `VPUSH_NONE`, `RET_NONE`, `LOAD_NONE`,
+  `IS_NONE`, `RET_TRUE`/`FALSE`, `VPUSH_BOOL`, `SET_EXC` and the rest carry
+  the `extern` for the symbol they name; the including file adds none.
+- **Never hand-inline a macro's expansion.** `check_hand_inlined` enforces it
+  for `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL`.
 
 ## Addressing Idioms
 

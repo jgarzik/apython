@@ -18,7 +18,6 @@ extern gc_track_pooled
 extern gc_dealloc
 extern obj_decref
 extern str_from_cstr
-extern none_singleton
 extern bool_type
 extern exc_ValueError_type
 extern type_type
@@ -281,8 +280,7 @@ DEF_FUNC slice_repr, SR_FRAME
     mov rdi, rbx
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .sr_fail
+    ERR_NULL .sr_fail
     mov r12, rax                    ; "(start, stop, step)"
 
     lea rdi, [rel slice_repr_str]
@@ -333,7 +331,7 @@ DEF_FUNC_BARE pyobj_to_i64
     ; rdi = Value
     V_IS_INT rdi, rax
     jae .smallint_val
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .is_none
     V_TEST_PTR rdi, rax
@@ -809,7 +807,7 @@ DEF_FUNC_LOCAL smi_bound_index
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel slice_index_msg]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC smi_bound_index
@@ -986,7 +984,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     CSTRING rdx, " given)"
     extern set_type_error_counted
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .smi_failed:
@@ -1002,7 +1000,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     XDECREF_V rdi, rcx
     mov rdi, [rbp - SMI_UPPER]
     XDECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1051,9 +1049,9 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 
 .stc_one:
     ; slice(stop) → slice(None, stop, None)
-    lea rdi, [rel none_singleton]  ; start = None
+    LOAD_NONE rdi    ; start = None
     mov rsi, [rbx]                 ; args[0] = stop Value
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
 
@@ -1061,7 +1059,7 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
     ; slice(start, stop) → slice(start, stop, None)
     mov rdi, [rbx]             ; args[0] = start Value
     mov rsi, [rbx + 8]         ; args[1] = stop Value
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
 

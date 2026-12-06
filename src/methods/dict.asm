@@ -21,7 +21,6 @@ extern dict_new
 extern obj_getattr_opt
 extern obj_call_n
 extern dict_del
-extern none_singleton
 extern set_exception
 extern set_key_error
 extern exc_TypeError_type
@@ -221,7 +220,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     mov rdi, [r14 + 8]         ; the key Value, still in the argument array
     call set_key_error
 .dpop2_fail:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -866,7 +865,7 @@ DEF_FUNC_BARE dict_method_setdefault
     mov rdx, [rax + 16]     ; default Value
     jmp dict_setdefault
 .dms_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     jmp dict_setdefault
 END_FUNC dict_method_setdefault
 
@@ -903,7 +902,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov [rbp - DFK_CLS], rax
 
     ; Default value = None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - DFK_VAL], rax
 
     ; If nargs >= 3, use args[2] as value
@@ -1333,7 +1332,7 @@ DEF_FUNC dict_method_popitem
 .dpopitem_empty:
     SET_EXC exc_KeyError_type, "popitem(): dictionary is empty"
 .dpopitem_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1396,7 +1395,7 @@ DEF_FUNC dict_dunder_setitem
     mov rdi, rax
     call dict_set
     ERR_M1 .dds_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1424,7 +1423,7 @@ DEF_FUNC dict_dunder_delitem
     mov rdi, rax
     call dict_del
     ERR_M1 .ddd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1455,8 +1454,6 @@ DEF_FUNC dict_dunder_contains
     mov rsi, [rdi + 8]
     mov rdi, rax
     extern dict_contains
-    extern bool_true
-    extern bool_false
     call dict_contains
     movsxd rax, eax
     ERR_M1 .ddc_fail
@@ -1472,7 +1469,7 @@ DEF_FUNC dict_dunder_contains
 .ddc_error:
     SET_EXC exc_TypeError_type, "descriptor '__contains__' requires a 'dict' object"
 .ddc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC dict_dunder_contains

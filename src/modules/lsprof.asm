@@ -40,7 +40,6 @@ extern mon_missing_obj
 extern mon_register_callback_fn
 extern mon_set_events_fn
 extern mon_use_tool_id_fn
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_raw
@@ -1113,7 +1112,7 @@ DEF_FUNC_LOCAL lsprof_m_pystart, LCB_ERRBUF
     mov rdi, rax
     mov rsi, rdx
     call lsprof_enter_call
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1146,7 +1145,7 @@ DEF_FUNC_LOCAL lsprof_m_pyreturn, LCB_ERRBUF
     mov rsi, [rdi + 8]                  ; code
     mov rdi, rax
     call lsprof_leave_call
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1190,7 +1189,7 @@ DEF_FUNC_LOCAL lsprof_m_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     ; rdx = userObj
     call lsprof_enter_call
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1237,7 +1236,7 @@ DEF_FUNC_LOCAL lsprof_m_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     mov rsi, rax
     call lsprof_leave_call
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1289,13 +1288,12 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     shl eax, cl
     V_PACK_I64 rax, rdx
     mov [rbp - LMD_ARGS + 8], rax
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - LMD_ARGS + 16], rax
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 3
     call mon_register_callback_fn       ; err: 0 checked below -> .lmd_fail
-    test rax, rax
-    jz .lmd_fail
+    ERR_NULL .lmd_fail
     DECREF_V rax, rdx
     inc r12
     jmp .lmd_unreg
@@ -1309,8 +1307,7 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 2
     call mon_set_events_fn              ; err: 0 checked below -> .lmd_fail
-    test rax, rax
-    jz .lmd_fail
+    ERR_NULL .lmd_fail
     DECREF_V rax, rdx
 
     mov rax, [rbx + PyProfilerObject.tool_id]
@@ -1319,8 +1316,7 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 1
     call mon_free_tool_id_fn            ; err: 0 checked below -> .lmd_fail
-    test rax, rax
-    jz .lmd_fail
+    ERR_NULL .lmd_fail
     DECREF_V rax, rdx
 
     xor eax, eax
@@ -1487,12 +1483,11 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     lea rdi, [rbp - LEN_ARGS]
     mov esi, 2
     call mon_set_events_fn              ; err: 0 checked below -> .len_fail
-    test rax, rax
-    jz .len_fail
+    ERR_NULL .len_fail
     DECREF_V rax, rdx
 
     or qword [rbx + PyProfilerObject.flags], POF_ENABLED
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1545,7 +1540,7 @@ DEF_FUNC_LOCAL lsprof_m_disable, 8      ; + 1 push = 16, 16-aligned
     mov rdi, rbx
     call lsprof_pending_exc
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1570,7 +1565,7 @@ DEF_FUNC_LOCAL lsprof_m_clear, 8        ; + 1 push = 16, 16-aligned
     jnz .ext_err
     mov rdi, rbx
     call lsprof_clear_entries
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1688,7 +1683,7 @@ DEF_FUNC_LOCAL lsprof_stats_entry_cb, 8 ; + 3 pushes = 32, 16-aligned
     jmp .lse_make_entry
 
 .lse_no_calls:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [r12 + StatsCollector.sublist], rax
 
@@ -1948,7 +1943,7 @@ DEF_FUNC_LOCAL lsprof_m_init
     mov rsi, rcx
     call lsprof_init_impl
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

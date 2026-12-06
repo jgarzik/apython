@@ -9,7 +9,6 @@ extern gc_dealloc
 extern ap_free
 extern obj_decref
 extern set_exception
-extern none_singleton
 extern dict_get_mro
 extern str_from_cstr_heap
 extern type_getattr
@@ -1301,7 +1300,7 @@ DEF_FUNC type_call
 .type_three_bad_ns:
     SET_EXC exc_TypeError_type, "type() argument 3 must be dict"
 .type_three_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1836,7 +1835,7 @@ DEF_FUNC type_call
     ; __init__ must return None, and CPython says so rather than dropping
     ; whatever it got: a __init__ with a stray `return self` is a common
     ; mistake and answering silently hides it.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .init_bad_return
 

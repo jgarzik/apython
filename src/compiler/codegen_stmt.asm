@@ -57,7 +57,6 @@ extern cg_s_return
 extern cg_error
 
 extern comp_empty_string
-extern none_singleton
 extern str_from_cstr_heap
 extern tuple_new
 
@@ -714,7 +713,7 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     mov rcx, [rbp - CTA_LINE]
     call cg_emit
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1971,7 +1970,7 @@ DEF_FUNC cg_load_none, 16          ; + 2 pushes = 32
     push r12
     mov rbx, rdi
     mov r12, rsi
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const

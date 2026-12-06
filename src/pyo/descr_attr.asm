@@ -143,29 +143,28 @@ DEF_FUNC property_getattr
     test rax, rax
     jnz .pga_incref_ret
     ; Return None if NULL
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .pga_incref_ret
 
 .pga_fset:
     mov rax, [rbx + PyPropertyObject.prop_set]
     test rax, rax
     jnz .pga_incref_ret
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .pga_incref_ret
 
 .pga_fdel:
     mov rax, [rbx + PyPropertyObject.prop_del]
     test rax, rax
     jnz .pga_incref_ret
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .pga_incref_ret
 
 .pga_doc:
     mov rax, [rbx + PyPropertyObject.prop_doc]
     test rax, rax
     jnz .pga_incref_ret
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .pga_incref_ret
 
 .pga_incref_ret:
@@ -260,7 +259,7 @@ DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
     push r12
     mov rbx, rdi
     mov [rbp - PCOPY_OLD], rdi
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
 
     ; get
     test rsi, rsi
@@ -321,8 +320,7 @@ DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
     mov edx, 4
     extern obj_call_n
     call obj_call_n             ; err: 0 checked below
-    test rax, rax
-    jz .pc_out
+    ERR_NULL .pc_out
     mov r12, rax
     ; If new is a property (or subclass) and old had prop_name, copy it.
     mov rbx, [rbp - PCOPY_OLD]
@@ -376,7 +374,7 @@ DEF_FUNC _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
     leave
     ret
 .psi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -402,7 +400,7 @@ DEF_FUNC _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
     leave
     ret
 .pgi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -428,7 +426,7 @@ DEF_FUNC _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
     leave
     ret
 .pdi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1045,7 +1043,7 @@ DEF_FUNC staticmethod_tp_descr_get
 .smtdg_uninit:
     extern exc_RuntimeError_type
     SET_EXC exc_RuntimeError_type, "uninitialized staticmethod object"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC staticmethod_tp_descr_get
@@ -1080,12 +1078,12 @@ DEF_FUNC classmethod_tp_descr_get, CMTDG_FRAME
     ret
 .cmtdg_uninit:
     SET_EXC exc_RuntimeError_type, "uninitialized classmethod object"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .cmtdg_none_none:
     SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC classmethod_tp_descr_get

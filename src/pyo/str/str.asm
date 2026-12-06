@@ -5,7 +5,6 @@
 %include "object.inc"
 
 extern dict_get
-extern none_singleton
 
 ;; ============================================================================
 ;; CP_ADVANCE base, size, cursor, scratch1, scratch2, scratch3
@@ -73,8 +72,6 @@ extern ap_strlen
 extern ap_memcmp
 extern ap_memcpy
 extern ap_strcmp
-extern bool_true
-extern bool_false
 extern exc_IndexError_type
 extern exc_TypeError_type
 extern obj_as_index_seq
@@ -1132,7 +1129,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     mov rax, [rbp - CVP_ERR]
     test rax, rax
     jz .cvp_default_err
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cvp_default_err
     mov [rbp - CVP_ARGS + 16], rax
@@ -2838,7 +2835,7 @@ DEF_FUNC str_subscript, 8
     ret
 
 .ss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

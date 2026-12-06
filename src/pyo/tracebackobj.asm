@@ -21,7 +21,6 @@ extern str_from_cstr
 extern ap_strcmp
 extern type_type
 extern frame_object_type
-extern none_singleton
 extern set_exception
 extern set_type_error_with_name
 extern exc_AttributeError_type
@@ -148,7 +147,7 @@ DEF_FUNC traceback_setattr, TBS_FRAME
     test eax, eax
     jnz .tbs_no_attr
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .tbs_clear
     V_TEST_PTR rdx, rax
@@ -333,7 +332,7 @@ DEF_FUNC traceback_getattr
     ret
 
 .tb_return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -468,7 +467,7 @@ DEF_FUNC traceback_tp_new, TBN_FRAME
 
     ; Validate tb_next: None or traceback
     mov rbx, [rbp - TBN_V0]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rbx, rcx
     je .tbn_next_none
     V_TEST_PTR rbx, rax
@@ -601,7 +600,7 @@ DEF_FUNC traceback_method_dir, TBD_FRAME
     ret
 .tbd_nargs:
     SET_EXC exc_TypeError_type, "traceback.__dir__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

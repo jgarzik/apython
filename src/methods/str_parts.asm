@@ -33,9 +33,6 @@ extern str_type
 extern list_new
 extern tuple_new
 extern dict_new
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern rbt_append_cstr
 extern exc_TypeError_type
@@ -109,7 +106,7 @@ DEF_FUNC str_require_str, SRS_FRAME
     mov rsi, [rbp - SRS_ARG]
     mov rdi, [rbp - SRS_MSG]
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_require_str
@@ -233,7 +230,7 @@ DEF_FUNC str_method_partition, PT_FRAME
 .part_empty_sep:
     SET_EXC exc_ValueError_type, "empty separator"
 .part_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -368,7 +365,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
 .rpart_empty_sep:
     SET_EXC exc_ValueError_type, "empty separator"
 .rpart_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -549,7 +546,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
 .et_too_many:
     SET_EXC exc_TypeError_type, "expandtabs() takes at most 1 argument"
 .et_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -774,7 +771,7 @@ DEF_FUNC str_method_splitlines, SL_FRAME
 .sl_too_many:
     SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
 .sl_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1592,7 +1589,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 .smt_len_error:
     SET_EXC exc_ValueError_type, "the first two maketrans arguments must have equal length"
 .smt_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1764,7 +1761,7 @@ DEF_FUNC str_method_removeprefix
     CSTRING rdi, `removeprefix() argument must be str, not \x02`
     call set_type_error_with_name
 .rp_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1860,7 +1857,7 @@ DEF_FUNC str_method_removesuffix
     CSTRING rdi, `removesuffix() argument must be str, not \x02`
     call set_type_error_with_name
 .rs_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1956,7 +1953,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     jnz .se_errs_ok
 .se_bad_errtype:
     mov rsi, [rbp - SE_ERRS]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .se_bad_errtype_none     ; the clinic says "None", not "NoneType"
     CSTRING rdi, `encode() argument 'errors' must be str, not \x01`
@@ -2155,7 +2152,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     leave
     ret
 .se_python_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2258,7 +2255,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     ; "not None" where the tp_name is "NoneType": CPython's argument clinic
     ; words it that way, and it is the clinic's wording a program greps for.
     mov rsi, rax
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .se_bad_enc_none
     CSTRING rdi, `encode() argument 'encoding' must be str, not \x01`
@@ -2279,7 +2276,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     extern exc_UnicodeEncodeError_type
     SET_EXC exc_UnicodeEncodeError_type, "character not in range for this encoding"
 .se_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

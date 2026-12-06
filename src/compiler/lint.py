@@ -240,7 +240,7 @@ def check_callee_saved(files):
                         got.append(rm.group(1))
                     elif prev == 'leave' or re.match(
                             r'(?:mov|add|sub|xor|lea|test|cmp|movzx|movsxd|or|and|'
-                            r'V_PACK_I64|RET_NULL|RET_NONE|INCREF)\b', prev):
+                            r'V_PACK_I64|RET_NULL|RET_NONE|RET_TRUE|RET_FALSE|LOAD_NONE|INCREF)\b', prev):
                         pass                    # result setup or frame teardown
                     else:
                         break
@@ -2154,6 +2154,75 @@ def check_asm_init(files):
     return bad
 
 
+HAND_EPILOGUE = re.compile(r'^(?:pop\s+\w+|leave|ret)$')
+HAND_SINGLETON = re.compile(
+    r'^lea\s+(\w+),\s*\[rel (none_singleton|bool_true|bool_false)\]$')
+
+
+def check_hand_inlined(files):
+    """Idioms that a macro spells must be spelled with the macro.
+
+      lea REG, [rel none_singleton]             -> LOAD_NONE REG
+      lea rax, [rel bool_true|bool_false|none_singleton] then an epilogue
+                                                -> RET_TRUE / RET_FALSE / RET_NONE
+      call F / test rax, rax / jz L, F has `Fails: 0`   -> ERR_NULL L
+      xor eax, eax then an epilogue, in a `Fails: 0` function -> RET_NULL
+
+    The macros expand to exactly these bytes; the names say WHY: an error
+    exit, a None, a NULL return.  src/pyo/singleton.asm, which defines the
+    singletons, is exempt.
+    """
+    _, funcs, _ = _raise_map()
+    fails0 = {n for n, f in funcs.items()
+              if f.fails is not None and str(f.fails).strip() == '0'}
+    bad = []
+    for p in files:
+        if p.endswith('src/pyo/singleton.asm'):
+            continue
+        lines = open(p).read().split('\n')
+        code = [l.split(';', 1)[0].strip() for l in lines]
+        cur = None
+        in_macro = False
+        for i, c in enumerate(code):
+            if c.startswith('%macro'):
+                in_macro = True
+            elif c.startswith('%endmacro'):
+                in_macro = False
+            m = re.match(r'^DEF_FUNC\w*\s+([A-Za-z_]\w*)', lines[i])
+            if m:
+                cur = m.group(1)
+            if in_macro or not c:
+                continue
+            # the next instruction, skipping blank lines but not a comment
+            # line: a comment between the two says they are not one idiom
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            epi = j < len(code) and bool(HAND_EPILOGUE.match(code[j]))
+            m = HAND_SINGLETON.match(c)
+            if m:
+                reg, sym = m.groups()
+                if reg == 'rax' and epi:
+                    want = {'none_singleton': 'RET_NONE', 'bool_true': 'RET_TRUE',
+                            'bool_false': 'RET_FALSE'}[sym]
+                elif sym == 'none_singleton':
+                    want = 'LOAD_NONE %s' % reg
+                else:
+                    continue
+                bad.append((p, i + 1, "hand-inlined `%s`" % c, "write %s" % want))
+            elif c == 'xor eax, eax' and cur in fails0 and epi:
+                bad.append((p, i + 1, "hand-inlined NULL return in %s" % cur,
+                            "write RET_NULL"))
+            else:
+                mc = re.match(r'^call\s+([A-Za-z_]\w*)$', c)
+                if mc and mc.group(1) in fails0 and i + 2 < len(code) \
+                        and code[i + 1] == 'test rax, rax' \
+                        and re.match(r'^jz\s+\S+$', code[i + 2]):
+                    bad.append((p, i + 2, "hand-inlined error check after `call %s`"
+                                % mc.group(1), "write ERR_NULL"))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2239,6 +2308,7 @@ def main():
                 + check_returns_contract(everything)
                 + check_unused_macros(everything, headers)
                 + check_asm_init(everything)
+                + check_hand_inlined(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

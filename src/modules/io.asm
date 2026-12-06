@@ -41,7 +41,6 @@ extern obj_decref
 extern obj_incref
 extern tuple_new
 extern type_from_parts
-extern none_singleton
 extern set_exception
 extern posix_path_arg
 extern exc_TypeError_type
@@ -1626,7 +1625,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
 .fra_nomem:
     SET_EXC exc_OSError_type, "out of memory"
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC fileio_readall_impl
@@ -2071,8 +2070,7 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
     ; Build "unclosed file " + repr(source).
     mov rdi, [rbp - FDW_SRC]
     call obj_repr               ; err: 0 goes to .fdw_clear_and_restore
-    test rax, rax
-    jz .fdw_clear_and_restore
+    ERR_NULL .fdw_clear_and_restore
     mov [rbp - FDW_REPR], rax
 
     lea rdi, [rel im_rw_prefix]

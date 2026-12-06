@@ -24,7 +24,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -116,7 +115,7 @@ DEF_FUNC_LOCAL rc_state_arg, RSA_FRAME
 .rsa_bad:
     SET_EXC exc_ValueError_type, "invalid _randomcore handle"
 .rsa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC rc_state_arg

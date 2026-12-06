@@ -64,7 +64,6 @@ extern dict_set
 extern tuple_new
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern bool_true
 extern bool_false
 extern type_type
@@ -2179,7 +2178,7 @@ DEF_FUNC posix_utime, PUT_FRAME
     cmp r8, 2
     jl .put_have_times
     mov rdi, [rbx + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .put_have_times
     ; A two-element sequence of seconds.  Fractional seconds are accepted and

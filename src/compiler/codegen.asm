@@ -38,7 +38,6 @@ extern cg_nameop
 extern comp_error
 
 extern ap_memcmp
-extern none_singleton
 extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---
@@ -3076,7 +3075,7 @@ DEF_FUNC_LOCAL cg_e_slice, CSL_FRAME
     add rsp, 8
     ret
 .piece_none:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const

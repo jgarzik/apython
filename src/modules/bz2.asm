@@ -28,7 +28,6 @@
 %include "attach.inc"
 
 
-extern none_singleton
 extern dict_new
 extern module_new
 extern str_from_cstr_heap
@@ -325,7 +324,7 @@ DEF_FUNC_LOCAL bc_slot, BS_FRAME
     RT_UNLOCK_GATED bc_handle_lock
 .bs_oom:
     SET_EXC exc_ValueError_type, "Out of memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

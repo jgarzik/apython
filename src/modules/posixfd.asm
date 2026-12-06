@@ -49,7 +49,6 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
-extern none_singleton
 extern bool_false
 extern bool_true
 
@@ -161,7 +160,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     xor esi, esi
     call set_oserror
 .pfc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -233,7 +232,7 @@ DEF_FUNC posix_set_blocking, PSB_FRAME
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_set_blocking
@@ -268,7 +267,7 @@ DEF_FUNC posix_get_blocking
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_get_blocking
@@ -302,7 +301,7 @@ DEF_FUNC posix_flock, PFL_FRAME
     BLOCKING_CALL sys_flock
     test rax, rax
     js .pfl_failed
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -315,7 +314,7 @@ DEF_FUNC posix_flock, PFL_FRAME
 .pfl_argerr:
     SET_EXC exc_TypeError_type, "flock() takes exactly 2 arguments"
 .pfl_fail:
-    xor eax, eax                    ; leave drops whatever was pushed
+    RET_NULL    ; leave drops whatever was pushed
     leave
     ret
 END_FUNC posix_flock
@@ -518,7 +517,7 @@ DEF_FUNC posix_dup, 16
 .pdp_argerr:
     FAIL exc_TypeError_type, "dup() takes exactly one argument", .pdp_fail
 .pdp_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_dup
@@ -693,7 +692,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
 .pd2_dup:
     FAIL exc_TypeError_type, "dup2() got multiple values for argument", .pd2_fail
 .pd2_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

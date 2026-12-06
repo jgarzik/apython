@@ -166,8 +166,7 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rdi, rsi
     mov rsi, rdx
     call builtin_str_fn         ; err: .ssn_failed, below
-    test rax, rax
-    jz .ssn_failed
+    ERR_NULL .ssn_failed
     mov [rbp - SSN_SRC], rax
     mov rbx, rax
     mov r12, [rbx + PyStrObject.ob_size]

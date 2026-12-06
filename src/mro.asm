@@ -529,7 +529,7 @@ DEF_FUNC mro_compute, MC_FRAME
 
 .mc_dup_base:
     call mro_duplicate_base_error
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -539,7 +539,7 @@ DEF_FUNC mro_compute, MC_FRAME
     ret
 .mc_incomplete:
     SET_EXC exc_TypeError_type, "Cannot extend an incomplete type"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -557,7 +557,7 @@ DEF_FUNC mro_compute, MC_FRAME
     call ap_free
     mov rdi, [rbp - MC_OUT]
     call ap_free
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -836,7 +836,7 @@ DEF_FUNC mro_internal, MI_FRAME
     call obj_decref
     SET_EXC exc_TypeError_type, "mro() returned base with unsuitable layout"
 .mi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

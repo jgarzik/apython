@@ -1666,7 +1666,7 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     call obj_decref
     jmp .sgs_default
 .sgs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1700,7 +1700,7 @@ END_FUNC sys_getsizeof_func
 DEF_FUNC sys_clear_type_cache_func
     extern type_cache_clear
     call type_cache_clear
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1781,7 +1781,7 @@ DEF_FUNC sys_exit_func
     cmp rsi, 1
     jne .se_raise
     mov rdx, [rdi]              ; args[0], already a Value
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .se_none
     ; CPython PyErr_SetObject(PyExc_SystemExit, arg) unpacks tuple args via *arg.
@@ -1800,12 +1800,11 @@ DEF_FUNC sys_exit_func
     mov rsi, [rdx + PyTupleObject.ob_item]
     mov rdx, [rdx + PyTupleObject.ob_size]
     call obj_call_n             ; err: 0 checked below
-    test rax, rax
-    jz .se_fail
+    ERR_NULL .se_fail
     mov rdi, rax
     extern exc_install
     call exc_install
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .se_none:
@@ -1818,13 +1817,13 @@ DEF_FUNC sys_exit_func
     call exc_new
     mov rdi, rax
     call exc_install            ; takes the reference
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .se_too_many:
     SET_EXC exc_TypeError_type, "exit expected at most 1 argument"
 .se_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_exit_func
@@ -1930,7 +1929,7 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .set_imsd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_set_int_max_str_digits_func
@@ -1997,7 +1996,7 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     leave
     ret
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_set_coroutine_origin_tracking_depth_func
@@ -2426,7 +2425,7 @@ DEF_FUNC sys_getallocatedblocks_func
     ret
 .sgab_args:
     SET_EXC exc_TypeError_type, "sys.getallocatedblocks() takes no arguments (1 given)"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_getallocatedblocks_func
@@ -2494,7 +2493,7 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
     mov rbx, [gs:ThreadState.asyncgen_firstiter_hook]
     test rbx, rbx
     jnz .gah_have_first
-    lea rbx, [rel none_singleton]
+    LOAD_NONE rbx
 .gah_have_first:
     mov rdi, rbx
     call obj_incref             ; structseq_set takes over a reference
@@ -2506,7 +2505,7 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
     mov rbx, [gs:ThreadState.asyncgen_finalizer_hook]
     test rbx, rbx
     jnz .gah_have_final
-    lea rbx, [rel none_singleton]
+    LOAD_NONE rbx
 .gah_have_final:
     mov rdi, rbx
     call obj_incref
@@ -2522,7 +2521,7 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
 .gah_args:
     SET_EXC exc_TypeError_type, "get_asyncgen_hooks() takes no arguments"
 .gah_nomem:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2623,7 +2622,7 @@ DEF_FUNC sys_set_asyncgen_hooks_func, SAH_FRAME
     jmp .sah_kw_loop
 
 .sah_done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2637,7 +2636,7 @@ DEF_FUNC sys_set_asyncgen_hooks_func, SAH_FRAME
 .sah_bad:
     ; The error exit, with the pushes of whichever loop it left still out.
     lea rsp, [rbp - SAH_FRAME - 8]
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2659,7 +2658,7 @@ DEF_FUNC_LOCAL sah_store, SAHS_FRAME
     mov [rbp - SAHS_VAL], rdi
     mov [rbp - SAHS_WHICH], rsi
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .sahs_clear
     V_TEST_PTR rdi, rax
@@ -2816,7 +2815,7 @@ DEF_FUNC sys_getdlopenflags_func
 .gdf_arity:
     SET_EXC exc_TypeError_type, "getdlopenflags() takes no arguments"
 .gdf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_getdlopenflags_func
@@ -2849,7 +2848,7 @@ DEF_FUNC sys_setdlopenflags_func
     leave
     ret
 .sdf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_setdlopenflags_func

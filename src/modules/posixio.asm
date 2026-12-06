@@ -19,7 +19,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern none_singleton
 extern set_oserror
 extern set_exception
 extern exc_TypeError_type
@@ -328,7 +327,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     mov edi, ebx
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -337,7 +336,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     SET_EXC exc_TypeError_type, "invalid number of arguments"
 .iov_fail:
     call .iov_cleanup
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -559,7 +558,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_OSRC_V]
     test rdi, rdi
     jz .zc_no_osrc
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_osrc
     call obj_as_index
@@ -572,7 +571,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_ODST_V]
     test rdi, rdi
     jz .zc_no_odst
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_odst
     call obj_as_index
@@ -644,7 +643,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 .zc_argerr:
     SET_EXC exc_TypeError_type, "invalid number of arguments"
 .zc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1007,7 +1006,7 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
 .sxa_c2:
     test ebx, ebx
     js .sxa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1106,7 +1105,7 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
 .rxa_c2:
     test ebx, ebx
     js .rxa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1163,7 +1162,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     jz .lxa_dot
     mov rcx, [rbp - XA_ARGS]
     mov rdi, [rcx]
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp rdi, r8
     je .lxa_dot
     mov [rbp - XA_FLAGS], rdi

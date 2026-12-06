@@ -59,7 +59,6 @@ extern type_apply_hash_rule
 extern type_wrap_implicit_classmethods
 
 ; Used for the __doc__ default.
-extern none_singleton
 
 section .text
 
@@ -1174,7 +1173,7 @@ TFP_RSP   equ 40 + TFP_SUB
 .bc_fill_doc:
     mov rdi, r15
     mov rsi, [rbp - TFP_S1]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set
     ERR_M1 .tfp_fail_type_key
     or qword [rbp - TFP_FILLED], TFP_FILLED_DOC

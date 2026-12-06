@@ -12,8 +12,6 @@ extern obj_decref
 extern str_from_cstr
 extern str_from_cstr_heap
 extern str_type
-extern none_singleton
-extern bool_true
 extern bool_false
 extern type_type
 extern sys_write
@@ -451,7 +449,7 @@ FFO_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL fileobj_flush_one, FFO_FRAME
     test rdi, rdi
     jz .ffo_ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .ffo_ok
     V_TEST_PTR rdi, rax
@@ -1092,7 +1090,7 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     call obj_decref
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fwl_raised
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

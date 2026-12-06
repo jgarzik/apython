@@ -266,7 +266,7 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
 .cmr_overflow:
     SET_EXC exc_OverflowError_type, "math range error"
 .cmr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cm_ret
@@ -351,7 +351,7 @@ DEF_FUNC cmath_acosh, CM_FRAME
     leave
     ret
 .cah_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_acosh
@@ -395,7 +395,7 @@ DEF_FUNC cmath_tanh, CM_FRAME
     leave
     ret
 .cth_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_tanh
@@ -439,7 +439,7 @@ DEF_FUNC cmath_tan, CM_FRAME
     leave
     ret
 .ct_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_tan
@@ -851,10 +851,10 @@ DEF_FUNC_BARE cm_isnan_test
     jp .cint_yes
     ucomisd xmm1, xmm1
     jp .cint_yes
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 .cint_yes:
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 END_FUNC cm_isnan_test
 
@@ -873,10 +873,10 @@ DEF_FUNC_BARE cm_isinf_test
     btr rax, 63
     cmp rax, rcx
     je .ciit_yes
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 .ciit_yes:
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 END_FUNC cm_isinf_test
 
@@ -896,10 +896,10 @@ DEF_FUNC_BARE cm_isfinite_test
     btr rax, 63
     cmp rax, rcx
     jae .cift_no
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 .cift_no:
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 END_FUNC cm_isfinite_test
 

@@ -25,9 +25,7 @@ extern list_new
 extern obj_as_index
 extern list_type
 extern tuple_type
-extern none_singleton
 extern bool_true
-extern bool_false
 extern set_exception
 extern set_type_error_with_name
 extern exc_TypeError_type
@@ -460,7 +458,7 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     mov rsi, rsp
     call set_exception
     add rsp, 128
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -525,7 +523,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     mov rsi, [rsi + 8]
     mov rdi, [rbp - SAD_NAME]
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sad_have_tuple:
@@ -587,7 +585,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     leave
     ret
 .sad_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_affix_dispatch
@@ -693,7 +691,7 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     CSTRING rdi, `tuple for startswith must only contain str, not \x01`
     call set_type_error_with_name
 .sw_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -806,7 +804,7 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     CSTRING rdi, `tuple for endswith must only contain str, not \x01`
     call set_type_error_with_name
 .ew_fail:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -910,7 +908,7 @@ DEF_FUNC str_find_impl, FND_FRAME
 
 .find_missing:
     SET_EXC exc_ValueError_type, "substring not found"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -920,7 +918,7 @@ DEF_FUNC str_find_impl, FND_FRAME
     CSTRING rdi, `must be str, not \x01`
     call set_type_error_with_name
 .find_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_find_impl
@@ -1772,7 +1770,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rax, [rbp - SPI_SEPV]
     test rax, rax
     jz .spi_check_max
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .spi_check_max
     V_TEST_PTR rax, rcx
@@ -2079,7 +2077,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_fail_pop:
     add rsp, 8                  ; the argument pointer, parked across the conversion
 .spi_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -2542,7 +2540,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_fail:
     mov rdi, [rbp - SF_STATE]   ; the output buffer
     call ap_free
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2750,7 +2748,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     mov rdi, rbx
     call obj_decref
 .rf_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2992,7 +2990,7 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
 .frf_fail:
     DECREF_V rbx, rcx           ; the object so far, which this owned
 .frf_fail_out:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -3292,7 +3290,7 @@ DEF_FUNC str_method_format_map
     ret
 .fmap_error:
     SET_EXC exc_TypeError_type, "format_map() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_method_format_map

@@ -29,7 +29,6 @@ extern str_from_cstr_heap
 extern dict_new
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -136,7 +135,7 @@ DEF_FUNC asyncio_run_func, AR_FRAME
 .ar_reentrant:
     SET_EXC exc_RuntimeError_type, "asyncio.run() cannot be called from a running event loop"
 .ar_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -217,7 +216,7 @@ DEF_FUNC asyncio_sleep_func, ASF_FRAME
 .as_type_error:
     SET_EXC exc_TypeError_type, "asyncio.sleep() delay must be a number"
 .as_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -332,7 +331,7 @@ DEF_FUNC asyncio_wait_fd_func, AWFF_FRAME
 .awf_value_error:
     SET_EXC exc_ValueError_type, "wait_fd() fd must not be negative"
 .awf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -806,12 +805,12 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
 
 .ag_failed:
     call .ag_release
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .ag_nomem:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1117,7 +1116,7 @@ DEF_FUNC asyncio_get_running_loop_func
     jne .grl_error
 
     ; Return None as a placeholder for the loop object
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov rdi, rax
     push rax
     call obj_incref

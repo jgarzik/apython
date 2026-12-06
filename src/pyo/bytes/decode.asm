@@ -28,7 +28,6 @@ extern exc_TypeError_type
 extern exc_MemoryError_type
 extern set_exception
 extern obj_decref
-extern none_singleton
 extern str_type
 extern ap_malloc
 extern ap_memcpy
@@ -897,7 +896,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     leave
     ret
 .bd_python_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

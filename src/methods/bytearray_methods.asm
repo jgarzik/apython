@@ -29,7 +29,6 @@ extern bytes_method_split
 extern bytes_method_startswith
 extern bytes_method_strip
 extern exc_MemoryError_type
-extern none_singleton
 extern bytes_type
 extern bytearray_type
 extern exc_TypeError_type
@@ -418,7 +417,7 @@ DEF_FUNC bytearray_dunder_len
     ret
 .badl_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_len
@@ -438,7 +437,7 @@ DEF_FUNC bytearray_dunder_iter
     ret
 .badi_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_iter
@@ -459,7 +458,7 @@ DEF_FUNC bytearray_dunder_getitem
     ret
 .badg_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_getitem
@@ -484,7 +483,7 @@ DEF_FUNC bytearray_dunder_setitem
 .bads_bad:
     SET_EXC exc_TypeError_type, "expected exactly two arguments"
 .bads_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_setitem
@@ -509,7 +508,7 @@ DEF_FUNC bytearray_dunder_delitem
 .badd_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
 .badd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_delitem
@@ -540,7 +539,7 @@ DEF_FUNC bytearray_dunder_contains
 .badc_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
 .badc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_contains

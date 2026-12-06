@@ -31,7 +31,6 @@ extern obj_decref
 extern str_new_heap
 extern ast_at
 extern ast_span_at
-extern none_singleton
 extern rbt_append_cstr
 extern msg_append_i64
 extern type_is_subtype
@@ -77,7 +76,7 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rcx, [rbx + Comp.filename]
     test rcx, rcx
     jnz .have_file
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .have_file:
     INCREF rcx
     mov [rdx], rcx
@@ -97,7 +96,7 @@ DEF_FUNC comp_attach_location, AL_FRAME
     test rax, rax
     jnz .have_text
     ; A slot in a tuple must hold a real Value: None, not NULL.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have_text:
     mov rdx, [rbp - AL_INNER]
@@ -1236,7 +1235,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rcx, [rbp - CDS_FILE]
     test rcx, rcx
     jnz .cds_nul_have_fn
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .cds_nul_have_fn:
     INCREF rcx
     mov [rdx], rcx
@@ -1249,7 +1248,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop rax                             ; text or 0
     test rax, rax
     jnz .cds_nul_have_txt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .cds_nul_have_txt:
     mov [rdx + 24], rax
@@ -1281,7 +1280,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop rdi
     extern exc_install
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1301,7 +1300,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     lea rdi, [rel exc_SyntaxError_type]
     CSTRING rsi, "source code cannot contain null bytes"
     call set_exception
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1532,7 +1531,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
 .cds_fail_restore:
     mov rcx, [rbp - CDS_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1564,7 +1563,7 @@ DEF_FUNC comp_check_nul_str, 8
     lea rdi, [rel exc_SyntaxError_type]
     CSTRING rsi, "source code string cannot contain null bytes"
     call set_exception
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1770,7 +1769,7 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     CSTRING rsi, "compile() arg 2 must be a string, bytes or os.PathLike object"
     call set_exception
 .cdf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

@@ -25,7 +25,6 @@ extern set_exception
 extern dunder_name_obj
 extern obj_getattr_opt
 extern exc_new
-extern none_singleton
 
 extern float_type
 extern str_type
@@ -34,8 +33,6 @@ extern bytearray_type
 extern set_type_error_counted
 extern ap_strcmp
 extern set_type_error_with_name
-extern bool_true
-extern bool_false
 
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -102,7 +99,7 @@ DEF_FUNC builtin_hash_fn
     leave
     ret
 .hash_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -374,7 +371,7 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; args is (), so str(e) is "" and the traceback says "StopIteration" and
     ; not "StopIteration: None".  gi_return_value holds the None singleton
     ; for such a generator, which is not the same as holding nothing.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .next_stop_with_val
     xor esi, esi
@@ -964,7 +961,7 @@ DEF_FUNC builtin_sum, SM_FRAME
     mov rdi, [rbp - SM_ACC]
     DECREF_V rdi, rdx
 .sum_ret0:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1273,7 +1270,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, [rbp - MM_CANDKEY]
     DECREF_V rdi, rdx
 .mm_ret0:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1725,7 +1722,7 @@ DEF_FUNC dir_default, DD_FRAME
 .dd_fail:
     mov rdi, rbx                ; the list so far
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1961,7 +1958,7 @@ DEF_FUNC builtin_dir, BD_FRAME
     jz .bd_list_failed
     jmp .bd_sort
 .bd_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2064,7 +2061,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDIN]
     test rax, rax
     jz .inp_lost_stdin
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_lost_stdin
 
@@ -2110,7 +2107,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDOUT]
     test rax, rax
     jz .inp_drop_prompt
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_drop_prompt
 
@@ -2148,7 +2145,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDOUT]
     test rax, rax
     jz .inp_read
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_read
 
@@ -2287,7 +2284,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
 .inp_fail:
     call .inp_cleanup
 .inp_fail_bare:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_input_fn
@@ -2404,7 +2401,7 @@ DEF_FUNC builtin_open_fn, BO_FRAME
     jne .bo_fail                ; _io's dict could not be searched: that is the error
     SET_EXC exc_ImportError_type, "_io.open is missing"
 .bo_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2436,8 +2433,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Get repr(obj)
     mov rdi, [rdi]            ; args[0]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .aa_repr_failed        ; a raising __repr__, not a wrong arity
+    ERR_NULL .aa_repr_failed    ; a raising __repr__, not a wrong arity
 
     ; Check if all chars are ASCII (fast path)
     mov [rbp - AA_REPR], rax
@@ -2861,7 +2857,7 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     call obj_decref
     jmp .vars_no_dict
 .vars_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -3040,7 +3036,7 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     ret
 
 .an_reraise:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -3260,7 +3256,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
 .imp_nargs_error:
     SET_EXC exc_TypeError_type, "__import__() missing required argument 'name' (pos 1)"
 .imp_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_import_fn

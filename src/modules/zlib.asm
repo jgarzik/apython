@@ -46,7 +46,6 @@ extern rbt_append_cstr
 extern tuple_new
 extern bool_true
 extern bool_false
-extern none_singleton
 
 extern crc32
 extern adler32

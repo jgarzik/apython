@@ -236,7 +236,7 @@ DEF_FUNC tuple_method_index, TMI_FRAME
     SET_EXC exc_ValueError_type, "tuple.index(x): x not in tuple"
     jmp .tindex_error
 .tindex_error:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -297,7 +297,7 @@ DEF_FUNC tuple_method_count, TCT_FRAME
     ret
 
 .tcount_error:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

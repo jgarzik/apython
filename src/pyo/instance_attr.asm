@@ -14,7 +14,6 @@ extern dict_get
 extern dict_set
 extern obj_decref
 extern set_exception
-extern none_singleton
 extern obj_incref
 extern dict_new
 extern ap_strcmp
@@ -976,7 +975,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     OBJ_UNLOCK rbx
     cmp qword [r13 + PyMemberDescrObject.md_nullable], 0
     je .slot_not_set
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .found_slot_ret
 .found_slot_double:
     mov rax, [rbx + rcx]
@@ -2027,7 +2026,7 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     jz .ocsn_not_handled
 
     ; None -> explicitly no slots
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .ocsn_none
 

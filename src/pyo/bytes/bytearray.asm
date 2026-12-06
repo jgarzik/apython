@@ -25,7 +25,6 @@ extern exc_ValueError_type
 extern hash_not_implemented
 extern int_is_integer
 extern memoryview_iter_next
-extern none_singleton
 extern obj_as_index
 extern obj_as_index_seq
 extern set_exception
@@ -352,7 +351,7 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
     jz .bia_fail
     call ap_free
 .bia_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -380,7 +379,7 @@ DEF_FUNC bytearray_dunder_init
     call bytearray_init_from_args       ; err: returns 0 on error, checked below
     test eax, eax
     jz .bdi_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -388,7 +387,7 @@ DEF_FUNC bytearray_dunder_init
     mov qword [gs:ThreadState.kw_names_pending], 0
     SET_EXC exc_TypeError_type, "descriptor '__init__' requires a 'bytearray' object"
 .bdi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_init
@@ -565,7 +564,7 @@ DEF_FUNC_BARE bytearray_getitem
     sub rsp, 8                  ; no frame here: align the call
     SET_EXC exc_IndexError_type, "bytearray index out of range"
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC bytearray_getitem
 
@@ -778,7 +777,7 @@ DEF_FUNC bytearray_subscript, BSU_FRAME
     mov rcx, [rbp - BSU_SELF]
     OBJ_UNLOCK rcx
 .bsu_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bsu_unlock_range:
@@ -1550,7 +1549,7 @@ DEF_FUNC bytearray_extend_from, BAM_FRAME
     jz .bef_fail_out
     call ap_free
 .bef_fail_out:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_extend_from
@@ -1651,7 +1650,7 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
 .bin_argerr:
     FAIL exc_TypeError_type, "insert() takes exactly 2 arguments", .idx_fail
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_method_insert

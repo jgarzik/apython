@@ -30,7 +30,6 @@ extern mv_format_H
 extern mv_format_I
 extern mv_format_L
 extern mv_format_Q
-extern none_singleton
 extern obj_as_index
 extern PyBuffer_IsContiguous
 extern PyObject_CheckBuffer
@@ -388,13 +387,13 @@ DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     call gc_dealloc
 .mas_released:
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .mas_restricted:
     SET_EXC exc_ValueError_type, "cannot create new view on restricted memoryview"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -448,7 +447,7 @@ DEF_FUNC memoryview_from_object, MFO_MV_FRAME
     extern set_type_error_with_name
     call set_type_error_with_name
 .mfo_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -465,8 +464,7 @@ DEF_FUNC memoryview_from_buffer_restricted, 8 ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rbx
     call memoryview_from_mbuf   ; err: checked via test rax, rax below
-    test rax, rax
-    jz .mfr_drop
+    ERR_NULL .mfr_drop
     or qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_RESTRICTED
 .mfr_drop:
     push rax
@@ -937,11 +935,11 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     movzx eax, byte [rax]
     test eax, eax
     jz .miv_false
-    lea rax, [rel bool_true]
+    RET_TRUE
     leave
     ret
 .miv_false:
-    lea rax, [rel bool_false]
+    RET_FALSE
     leave
     ret
 
@@ -1411,7 +1409,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     mov sil, 'C'
     test rcx, rcx
     jz .mvt_order_ok
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     je .mvt_order_ok
     V_TEST_PTR rcx, rax
@@ -1664,7 +1662,7 @@ DEF_FUNC memoryview_method_tolist
     ret
 .mvtl_argerr:
     SET_EXC exc_TypeError_type, "tolist() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_method_tolist
@@ -1698,13 +1696,13 @@ DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 .mvi_0d:
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .mvi_nd:
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2573,7 +2571,7 @@ DEF_FUNC memoryview_dunder_getitem
     ret
 .mdg_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_getitem
@@ -2595,7 +2593,7 @@ DEF_FUNC memoryview_dunder_setitem
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected exactly two arguments"
 .mds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_setitem
@@ -2617,7 +2615,7 @@ DEF_FUNC memoryview_dunder_len
 .mdl_bad:
     SET_EXC exc_TypeError_type, "__len__() takes no arguments"
 .mdl_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_len
@@ -2669,13 +2667,13 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
 .msqi_unlock_0d:
     OBJ_UNLOCK rdi
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_nd:
     OBJ_UNLOCK rdi
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_range:
@@ -2683,7 +2681,7 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     OBJ_UNLOCK rdi
 .msqi_range:
     SET_EXC exc_IndexError_type, "index out of bounds"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_released:

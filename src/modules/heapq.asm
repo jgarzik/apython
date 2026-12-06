@@ -29,7 +29,6 @@ extern exc_TypeError_type
 extern list_append
 extern list_type
 extern module_new
-extern none_singleton
 extern obj_decref
 extern obj_richcompare_bool
 extern set_exception
@@ -68,7 +67,7 @@ DEF_FUNC_LOCAL hq_check_list, HQCL_FRAME
 .bad:
     FAIL exc_TypeError_type, "heap argument must be a list", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC hq_check_list
@@ -312,7 +311,7 @@ DEF_FUNC_LOCAL hq_heappush_fn, HPU_FRAME
     call hq_siftdown
     ERR_M1 .fail
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -601,7 +600,7 @@ DEF_FUNC_LOCAL hq_heapify_common, HY_FRAME
     jmp .loop
 
 .done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

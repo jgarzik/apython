@@ -33,7 +33,6 @@ extern gen_yf
 extern exc_StopIteration_type
 extern exc_isinstance
 extern exc_new
-extern none_singleton
 extern async_gen_type
 extern dunder_call_1
 extern dunder_aiter
@@ -853,7 +852,7 @@ DEF_FUNC_BARE op_cleanup_throw
     INCREF_V_VM r8, r9
     jmp .ct_si_got_val
 .ct_si_none:
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     INCREF_VM r8
 .ct_si_got_val:
     ; Save extracted value across DECREFs (twice for 16-byte alignment)

@@ -772,8 +772,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
 
 .geo_repr:
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .geo_done
+    ERR_NULL .geo_done
     push rax
     mov r8, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
@@ -1013,7 +1012,7 @@ DEF_FUNC generic_alias_dunder_repr
 .gadr_type:
     FAIL exc_TypeError_type, "descriptor '__repr__' for 'types.GenericAlias' objects doesn't apply to this object", .gadr_fail
 .gadr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_alias_dunder_repr
@@ -1086,7 +1085,7 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     jnz .gac_clear_exc
     mov rdi, [rbp - GAC_RES]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gac_clear_exc:
@@ -1102,7 +1101,7 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     CSTRING rsi, "generic alias is not callable"
     call set_exception
 .gac_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_alias_call
@@ -1203,8 +1202,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     jne .gag_uta_none
     jmp .gag_args
 .gag_uta_none:
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

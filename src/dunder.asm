@@ -23,7 +23,6 @@
 %endmacro
 
 extern dict_get_mro
-extern none_singleton
 extern str_intern_cstr
 extern obj_decref
 extern exc_TypeError_type

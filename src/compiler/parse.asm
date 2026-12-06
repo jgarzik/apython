@@ -57,7 +57,6 @@ extern strtod
 extern bool_false
 extern ellipsis_singleton
 extern bool_true
-extern none_singleton
 
 extern exc_SyntaxError_type
 
@@ -1328,7 +1327,7 @@ DEF_FUNC pf_const, PFN_FRAME
     mov [rbp - PFN_LINE], rcx
     movzx edx, word [rax + Token.kind]
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     cmp edx, TOK_TRUE
     jne .not_true
     lea rsi, [rel bool_true]

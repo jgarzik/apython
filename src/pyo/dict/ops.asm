@@ -15,8 +15,6 @@ extern dict_get
 extern dict_method_update
 extern obj_decref
 extern obj_richcompare_bool
-extern bool_true
-extern bool_false
 extern set_exception
 extern recursion_limit
 extern exc_RecursionError_type

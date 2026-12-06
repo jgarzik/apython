@@ -22,7 +22,6 @@ extern gc_untrack
 extern memoryview_from_object
 extern module_new
 extern mv_format_B
-extern none_singleton
 extern obj_decref
 extern PyBuffer_IsContiguous
 extern PyBuffer_Release
@@ -66,7 +65,7 @@ DEF_FUNC_LOCAL picklebuf_create, PBC_FRAME
 .pbc_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -87,7 +86,7 @@ DEF_FUNC_LOCAL picklebuf_tp_new
 .pbt_arity:
     SET_EXC exc_TypeError_type, "PickleBuffer() takes exactly one argument"
 .pbt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC picklebuf_tp_new
@@ -193,7 +192,7 @@ DEF_FUNC_LOCAL picklebuf_m_raw, PBR_FRAME
 .pbr_noncontig:
     SET_EXC exc_BufferError_type, "cannot extract raw buffer from non-contiguous buffer"
 .pbr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -217,7 +216,7 @@ DEF_FUNC_LOCAL picklebuf_m_release
 .pbrel_arity:
     SET_EXC exc_TypeError_type, "release() takes no arguments"
 .pbrel_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC picklebuf_m_release

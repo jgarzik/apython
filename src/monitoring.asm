@@ -30,7 +30,6 @@ extern dict_set_str
 extern module_new
 extern namespace_new
 extern add_method_to_dict_checked
-extern none_singleton
 extern set_exception
 extern exc_ValueError_type
 extern exc_TypeError_type
@@ -939,7 +938,7 @@ DEF_FUNC mon_eval_branch, MEB_FSIZE
 .meb_none:
     mov rcx, [rbp - MEB_FRAME]
     mov [rcx + PyFrame.disp_sp], r12
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     xor edx, edx
     cmp rbx, rax
     sete dl
@@ -952,7 +951,7 @@ DEF_FUNC mon_eval_branch, MEB_FSIZE
 .meb_not_none:
     mov rcx, [rbp - MEB_FRAME]
     mov [rcx + PyFrame.disp_sp], r12
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     xor edx, edx
     cmp rbx, rax
     setne dl
@@ -1270,7 +1269,7 @@ DEF_FUNC mon_load_super_obj, MLSO_FSIZE
     mov rdi, rbx
     call obj_decref
 .mlso_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1460,7 +1459,7 @@ DEF_FUNC mon_use_tool_id_fn, MUTI_FRAME
     INCREF_V rax, rdx
     mov [rcx + r12*8], rax
     RT_UNLOCK mon_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1473,7 +1472,7 @@ DEF_FUNC mon_use_tool_id_fn, MUTI_FRAME
 .muti_not_str:
     SET_EXC exc_ValueError_type, "tool name must be a str"
 .muti_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1500,13 +1499,13 @@ DEF_FUNC mon_free_tool_id_fn, 8         ; + 1 push = 16-aligned
     mov rdi, rbx
     call obj_decref
 .mfti_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .mfti_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1534,13 +1533,13 @@ DEF_FUNC_LOCAL mon_get_tool_fn, 8       ; + 1 push = 16-aligned
     ret
 .mgt_none:
     RT_UNLOCK mon_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .mgt_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1586,7 +1585,7 @@ DEF_FUNC mon_register_callback_fn, MRC_FRAME
     ERR_M1 .mrc_fail
 
     mov r12, [rbp - MRC_FUNC]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r12, rax
     jne .mrc_have_cb
     xor r12d, r12d
@@ -1605,7 +1604,7 @@ DEF_FUNC mon_register_callback_fn, MRC_FRAME
 
     test rbx, rbx
     jnz .mrc_ret_old
-    lea rbx, [rel none_singleton]
+    LOAD_NONE rbx
     INCREF rbx
 .mrc_ret_old:
     mov rax, rbx
@@ -1619,7 +1618,7 @@ DEF_FUNC mon_register_callback_fn, MRC_FRAME
 .mrc_bad_event:
     SET_EXC exc_ValueError_type, "invalid event"
 .mrc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1656,7 +1655,7 @@ DEF_FUNC_LOCAL mon_get_events_fn, 8     ; + 1 push = 16-aligned
     leave
     ret
 .mge_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1749,7 +1748,7 @@ DEF_FUNC mon_set_events_fn, MSE_FRAME
     call mon_update_hook_locked
     RT_UNLOCK mon_lock
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1762,7 +1761,7 @@ DEF_FUNC mon_set_events_fn, MSE_FRAME
 .mse_bad_set:
     SET_EXC exc_ValueError_type, "invalid event set"
 .mse_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1816,7 +1815,7 @@ DEF_FUNC_LOCAL mon_get_local_events_fn, 0   ; + 2 pushes = 16-aligned
 .mgle_not_code:
     SET_EXC exc_TypeError_type, "code must be a code object"
 .mgle_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1912,7 +1911,7 @@ DEF_FUNC_LOCAL mon_set_local_events_fn, MSLE_FRAME
     call mon_update_hook_locked
 .msle_unlock:
     RT_UNLOCK mon_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1928,7 +1927,7 @@ DEF_FUNC_LOCAL mon_set_local_events_fn, MSLE_FRAME
 .msle_bad_set:
     SET_EXC exc_ValueError_type, "invalid local event set"
 .msle_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1942,7 +1941,7 @@ DEF_FUNC_LOCAL mon_restart_events_fn
     RT_LOCK mon_lock
     inc qword [rel mon_restart_gen]
     RT_UNLOCK mon_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2039,19 +2038,19 @@ DEF_FUNC monitoring_module_init, 8      ; + 3 pushes = 32 (16-aligned)
 
     ; Standard module attributes matching CPython
     lea rsi, [rel mon_n_doc]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov rdi, rbx
     call mon_set_dict_val
     lea rsi, [rel mon_n_package]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov rdi, rbx
     call mon_set_dict_val
     lea rsi, [rel mon_n_loader]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov rdi, rbx
     call mon_set_dict_val
     lea rsi, [rel mon_n_spec]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov rdi, rbx
     call mon_set_dict_val
 

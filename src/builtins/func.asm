@@ -37,7 +37,6 @@ extern builtin_func_type
 extern method_descriptor_type
 extern wrapper_descriptor_type
 extern exc_TypeError_type
-extern none_singleton
 extern obj_decref
 extern set_exception
 extern str_from_cstr
@@ -146,7 +145,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .bfg_doc_table
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .bfg_ret_rax
     mov rdi, rax
@@ -174,7 +173,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .bfg_sig_table
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .bfg_ret_rax
     mov rdi, rax
@@ -376,7 +375,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1094,7 +1093,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
 .tsm_doc_none:
     ; Static types with no docstring still carry __doc__ = None in tp_dict so
     ; instances (e.g. None) do not inherit object.__doc__.
-    lea r12, [rel none_singleton]
+    LOAD_NONE r12
     INCREF r12
 .tsm_doc_store:
     mov rdi, rbx
@@ -1247,7 +1246,7 @@ DEF_FUNC method_descr_tp_descr_get, MDDG_FRAME
     leave
     ret
 .mddg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC method_descr_tp_descr_get

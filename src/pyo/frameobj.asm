@@ -42,7 +42,6 @@ extern dict_new
 extern frame_fast_to_locals
 extern str_from_cstr_heap
 extern ap_strcmp
-extern none_singleton
 extern bool_true
 extern bool_false
 extern exc_ValueError_type

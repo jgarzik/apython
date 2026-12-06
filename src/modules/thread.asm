@@ -35,7 +35,6 @@
 %include "sync.inc"
 
 
-extern none_singleton
 extern bool_true
 extern bool_false
 extern ap_malloc
@@ -537,7 +536,7 @@ DEF_FUNC tc_start, TS_FRAME
     mov rdi, rbx
     call ap_free
     SET_EXC exc_RuntimeError_type, "can't start new thread"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -917,7 +916,7 @@ DEF_FUNC thread_info_version, TIV_FRAME
     leave
     ret
 .tiv_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1020,7 +1019,7 @@ DEF_FUNC tc_owned_lock_new, OLN_FRAME
     ret
 .oln_bad_arg:
     SET_EXC exc_TypeError_type, "owned_lock_new() expects one str argument"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1096,7 +1095,7 @@ DEF_FUNC ol_enter, OLE_FRAME
     call signal_run_pending
     test eax, eax
     jz .ole_wait
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1133,7 +1132,7 @@ DEF_FUNC ol_enter, OLE_FRAME
     call obj_decref
     mov rdi, r12
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1141,7 +1140,7 @@ DEF_FUNC ol_enter, OLE_FRAME
 .ole_reent_fail:
     mov rdi, r12
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1192,7 +1191,7 @@ DEF_FUNC ol_exit, OLX_FRAME
     lea rdi, [rbx + PyOwnedLockObject.guard]
     call rt_mutex_unlock
     SET_EXC exc_RuntimeError_type, "release unlocked lock"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1263,7 +1262,7 @@ DEF_FUNC tc_internal_lock_new, ILN_FRAME
     ret
 .iln_bad_arg:
     SET_EXC exc_TypeError_type, "internal_lock_new() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1317,7 +1316,7 @@ DEF_FUNC il_enter, ILE_FRAME
     call signal_run_pending
     test eax, eax
     jz .ile_wait
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1354,7 +1353,7 @@ DEF_FUNC il_exit, ILX_FRAME
     lea rdi, [rbx + PyInternalLockObject.guard]
     call rt_mutex_unlock
     SET_EXC exc_RuntimeError_type, "release unlocked lock"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

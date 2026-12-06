@@ -60,7 +60,7 @@ DEF_FUNC int_true_divide, ITD_FRAME
     call int_binop_unpack       ; rdi/edx = left, rsi/ecx = right, both ints
     test eax, eax
     jnz .itd_operands_ok
-    xor eax, eax                ; NULL Value = NotImplemented
+    RET_NULL    ; NULL Value = NotImplemented
     pop r13
     pop r12
     pop rbx

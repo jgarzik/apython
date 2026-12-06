@@ -24,7 +24,6 @@
 %include "value.inc"
 
 extern obj_decref
-extern none_singleton
 extern exc_TypeError_type
 extern set_exception
 extern property_type
@@ -64,7 +63,7 @@ DEF_FUNC staticmethod_method_init
 .smi_bad:
     SET_EXC exc_TypeError_type, "staticmethod expected 1 argument"
 .smi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -100,7 +99,7 @@ DEF_FUNC classmethod_method_init
 .cmi_bad:
     SET_EXC exc_TypeError_type, "classmethod expected 1 argument"
 .cmi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -169,7 +168,7 @@ DEF_FUNC property_method_init, PMI_FRAME
     mov r13, [rbx + PyPropertyObject.prop_doc]
     test r13, r13
     jnz .pmi_have_doc
-    lea r13, [rel none_singleton]
+    LOAD_NONE r13
 .pmi_have_doc:
     lea rdi, [rel pmi_doc_name]
     extern dunder_name_obj
@@ -221,7 +220,7 @@ DEF_FUNC property_method_init, PMI_FRAME
 .pmi_bad:
     SET_EXC exc_TypeError_type, "property.__init__() needs an instance"
 .pmi_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -302,8 +301,7 @@ DEF_FUNC mappingproxy_contains_generic, MPCG_FRAME
     jne .mpcg_err
     mov rdi, [rbp - MPCG_MAP]
     call get_iterator           ; err: 0 branches to .mpcg_err
-    test rax, rax
-    jz .mpcg_err
+    ERR_NULL .mpcg_err
     mov [rbp - MPCG_ITER], rax
 .mpcg_iter_loop:
     mov rdi, [rbp - MPCG_ITER]
@@ -472,17 +470,17 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
 .mpc0_drop_name:
     mov rdi, [rbp - MPC0_NAME]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mpc0_bad_self:
     SET_EXC exc_TypeError_type, "descriptor requires a 'mappingproxy' object"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mpc0_arity:
     SET_EXC exc_TypeError_type, "mappingproxy method takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mp_call_method_0
@@ -553,7 +551,7 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov [rbp - MPGT_MAP], rcx
     mov rcx, [rdi + 8]
     mov [rbp - MPGT_ARGS], rcx          ; key
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, 3
     jne .mpgt_def_set
     mov rcx, [rdi + 16]
@@ -593,17 +591,17 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
 .mpgt_drop_name:
     mov rdi, [rbp - MPGT_NAME]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mpgt_bad_self:
     SET_EXC exc_TypeError_type, "descriptor 'get' requires a 'mappingproxy' object"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mpgt_arity:
     SET_EXC exc_TypeError_type, "get expected at least 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_method_get
@@ -626,7 +624,7 @@ DEF_FUNC_BARE mappingproxy_dunder_getitem
     sub rsp, 8
     SET_EXC exc_TypeError_type, "expected 1 argument"
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC mappingproxy_dunder_getitem
 
@@ -648,7 +646,7 @@ DEF_FUNC mappingproxy_dunder_len
 .mpdl_err:
     SET_EXC exc_TypeError_type, "expected 0 arguments"
 .mpdl_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_dunder_len
@@ -666,7 +664,7 @@ DEF_FUNC_BARE mappingproxy_dunder_iter
     sub rsp, 8
     SET_EXC exc_TypeError_type, "expected 0 arguments"
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC mappingproxy_dunder_iter
 
@@ -702,7 +700,7 @@ DEF_FUNC mappingproxy_dunder_or, MPDO_FRAME
     ret
 .mpdo_err:
     SET_EXC exc_TypeError_type, "expected 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_dunder_or
@@ -736,7 +734,7 @@ DEF_FUNC mappingproxy_dunder_ror, MPDO_FRAME
     ret
 .mpdr_err:
     SET_EXC exc_TypeError_type, "expected 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_dunder_ror
@@ -755,7 +753,7 @@ DEF_FUNC mappingproxy_dunder_ior
     ret
 .mpdio_err:
     SET_EXC exc_TypeError_type, "expected 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_dunder_ior
@@ -777,7 +775,7 @@ DEF_FUNC object_get_class
     leave
     ret
 .ogc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_get_class
@@ -1082,7 +1080,7 @@ DEF_FUNC classmethod_descr_getattr, CDG_FRAME
     ret
 
 .cdg_miss:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1166,7 +1164,7 @@ DEF_FUNC classmethod_descr_call, CDC_FRAME
     mov esi, 2
     call cmd_set_type_error
 .cdc_err:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1194,7 +1192,7 @@ DEF_FUNC classmethod_descr_dunder_call
 .cddc_bad:
     mov qword [gs:ThreadState.kw_names_pending], 0
     SET_EXC exc_TypeError_type, "descriptor '__call__' needs an argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC classmethod_descr_dunder_call
@@ -1218,7 +1216,7 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     jz .cdget_arity
 
     ; Resolve owner class: args[2] if provided and not None, else value_type(args[1]).
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, 3
     jl .cdget_from_obj
     mov rdx, [rdi + 16]
@@ -1283,7 +1281,7 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
 .cdget_arity:
     SET_EXC exc_TypeError_type, "__get__ expected 1 or 2 arguments"
 .cdget_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1347,7 +1345,7 @@ DEF_FUNC classmethod_descr_tp_descr_get, CMDDG_FRAME
     mov esi, 2
     call cmd_set_type_error
 .cmddg_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

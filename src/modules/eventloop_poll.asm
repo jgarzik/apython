@@ -11,7 +11,6 @@
 
 extern ap_realloc
 extern ready_enqueue
-extern none_singleton
 extern obj_incref
 extern obj_decref
 extern task_set_send_value
@@ -561,7 +560,7 @@ DEF_FUNC poll_wait_and_drain, PWAD_FRAME
     ; Enqueue the expired task and let go of the heap's reference: the entry
     ; is gone, and ready_enqueue has taken one of its own.
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, rbx
     call ready_enqueue
@@ -595,7 +594,7 @@ DEF_FUNC poll_wait_and_drain, PWAD_FRAME
 
     ; Set send_value to None (fd ready notification)
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
 
     ; Remove this fd entry (swap with last, decrement)

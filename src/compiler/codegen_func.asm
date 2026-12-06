@@ -708,8 +708,7 @@ DEF_FUNC cg_annotation, CGA_FRAME
     mov esi, [rbp - CGA_NODE]
     extern ast_unparse_expr
     call ast_unparse_expr       ; err: 0 falls back or fails below
-    test rax, rax
-    jz .cga_fail
+    ERR_NULL .cga_fail
     push rax
     sub rsp, 8
     lea rsi, [rax + PyStrObject.data]
@@ -1316,8 +1315,7 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     ret
 
 .csd_none:
-    extern none_singleton
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .csd_emit:
     mov rdi, [rbp - CSD_UNIT]
     call cg_const
@@ -1761,7 +1759,7 @@ DEF_FUNC cg_return_none, 16
     push rbx
     push r12
     mov rbx, rdi
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const
@@ -2025,7 +2023,7 @@ DEF_FUNC cg_s_return, CSF_FRAME
     call cg_unwind_finallys
     test eax, eax
     jz .fail
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const

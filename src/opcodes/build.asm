@@ -32,7 +32,6 @@ extern ap_memcpy
 extern list_append_steal
 extern dict_new
 extern slice_new
-extern none_singleton
 extern str_from_cstr_heap
 extern range_iter_type
 extern list_iter_type
@@ -1698,7 +1697,7 @@ DEF_FUNC_BARE op_build_slice
     VPOP rdi                   ; start Value
     push rdi                   ; save start
     push rsi                   ; save stop (2 pushes = 16-aligned)
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     push rax
     sub rsp, 8                 ; 16-align across DECREF_V
@@ -1761,7 +1760,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rdi, [r13 - 16]
     V_IS_INT rdi, rcx
     jae .bslc_start_int
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     jne .bslc_slow
     xor edi, edi
@@ -1784,7 +1783,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rsi, [r13 - 8]
     V_IS_INT rsi, rcx
     jae .bslc_stop_int
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .bslc_slow
     mov rsi, r8
@@ -1875,7 +1874,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov [rbp - BSLC_OBJ], rax
 
     ; Create slice(start, stop, None)
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call slice_new
     mov [rbp - BSLC_SLICE], rax
 
@@ -1949,7 +1948,7 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     mov [rbp - SSLC_VAL], rax
 
     ; Create slice(start, stop, None)
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call slice_new
     mov [rbp - SSLC_SLICE], rax
 

@@ -388,8 +388,7 @@ DEF_FUNC tuple_repr, RB_FRAME3
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + r12 * 8]       ; the element Value
     call obj_repr                  ; err: 0 checked below (obj_repr decodes it itself)
-    test rax, rax
-    jz .tr_elem_failed
+    ERR_NULL .tr_elem_failed
 
     mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]

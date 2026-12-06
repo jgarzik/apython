@@ -37,7 +37,6 @@
 %include "attach.inc"
 
 
-extern none_singleton
 extern dict_new
 extern module_new
 extern str_from_cstr_heap
@@ -149,7 +148,7 @@ END_FUNC cx_ret_int
 ;; cx_ret_none() -> rax = None, a new reference
 ;; ============================================================================
 DEF_FUNC_BARE cx_ret_none
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     ret
 END_FUNC cx_ret_none
@@ -203,7 +202,7 @@ DEF_FUNC cx_dlopen, DO_FRAME
     mov [rbp - DO_MODE], rax
     mov rax, [rbp - DO_ARGS]
     mov rdi, [rax]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_null
     call cx_buffer

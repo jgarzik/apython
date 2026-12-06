@@ -18,7 +18,6 @@ extern ready_enqueue
 extern obj_incref
 extern obj_decref
 extern task_set_send_value
-extern none_singleton
 
 ; mmap constants
 PROT_READ      equ 1
@@ -521,7 +520,7 @@ DEF_FUNC uring_wait_and_drain, UWAD_FRAME
     ; completion is the end of it.
     mov [rbp - UWAD_S1], rbx
     mov [rbp - UWAD_S2], rdi
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, [rbp - UWAD_S2]
     call ready_enqueue

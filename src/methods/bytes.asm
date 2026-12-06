@@ -18,7 +18,6 @@ extern bytes_like_ptr_len
 extern int_is_integer
 extern obj_as_index
 extern obj_as_index_clamped
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -37,8 +36,6 @@ extern tuple_type_call
 extern PyObject_CheckBuffer
 extern PyObject_GetBuffer
 extern PyBuffer_Release
-extern bool_false
-extern bool_true
 
 ; Set entry layout constants (must match set.asm)
 
@@ -275,7 +272,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
 .bh_group_zero:
     SET_EXC exc_ValueError_type, "bytes_per_sep must be non-zero"
 .bh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_hex
@@ -559,19 +556,19 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov rsi, [rbp - BFH_I]
     call bfh_set_position
 .bfh_nomem:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bfh_type:
     mov rsi, rdi
     CSTRING rdi, `fromhex() argument must be str, not \x02`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bfh_args:
     SET_EXC exc_TypeError_type, "fromhex() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_fromhex_impl
@@ -749,7 +746,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .baf_start_clamped
     call obj_as_index_clamped
@@ -770,7 +767,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .baf_window
     mov [rbp - BAF_TMP], r11
@@ -918,7 +915,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     call set_exception
     jmp .baf_fail
 .baf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_affix
@@ -1061,7 +1058,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bc_start_ok
     push r8
@@ -1083,7 +1080,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bc_have_range
     push r8
@@ -1212,7 +1209,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     lea rsp, [rbp - BC_FRAME]
     lea rdi, [rbp - BC_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_count
@@ -1295,7 +1292,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bf_start_ok
     call obj_as_index_clamped
@@ -1312,7 +1309,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bf_have_range
     mov [rbp - BF_TMP], r11
@@ -1464,7 +1461,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rsp, [rbp - BF_FRAME]
     lea rdi, [rbp - BF_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_find_impl
@@ -1628,7 +1625,7 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
 .bst_fail:
     lea rdi, [rbp - BST_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_strip_impl
@@ -1892,7 +1889,7 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     lea rsp, [rbp - BPT_FRAME - 8]      ; whatever a site still had pushed
     lea rdi, [rbp - BPT_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2236,7 +2233,7 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     call PyBuffer_Release
     lea rdi, [rbp - BR_OVIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2368,7 +2365,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     mov rax, [rbp - BSP_SEPV]
     test rax, rax
     jz .bsp_no_sep
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .bsp_no_sep
 
@@ -2675,7 +2672,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     cmp al, 13
     jbe .bsp_is_space_yes
 .bsp_is_space_no:
-    xor eax, eax
+    RET_NULL
     ret
 .bsp_is_space_yes:
     mov eax, 1
@@ -2724,7 +2721,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     lea rsp, [rbp - BSP_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BSP_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13

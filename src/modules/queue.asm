@@ -37,7 +37,6 @@ extern gc_untrack
 extern math_bind_kw_named
 extern math_to_double
 extern module_new
-extern none_singleton
 extern obj_decref
 extern obj_is_true
 extern rt_threaded
@@ -526,7 +525,7 @@ DEF_FUNC_LOCAL sq_m_put, SMP_FRAME
     call sq_push_item
     test eax, eax
     jnz .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -579,7 +578,7 @@ DEF_FUNC_LOCAL sq_m_put_nowait, SPN_FRAME
     call sq_push_item
     test eax, eax
     jnz .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -653,7 +652,7 @@ DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
     mov rdi, [rbp - SMG_KW1]
     test rdi, rdi
     jz .try_fast
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .try_fast
 

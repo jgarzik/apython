@@ -378,7 +378,7 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     test rsi, rsi
     jz .sr_failed
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .sr_drop_result
 
@@ -575,7 +575,7 @@ DEF_FUNC systrace_call, STC_FRAME
 .stc_not_birth:
 
     lea rdi, [rel ev_call]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_profile
     test eax, eax
     js .stc_out
@@ -620,7 +620,7 @@ DEF_FUNC systrace_call, STC_FRAME
     mov rdi, [gs:ThreadState.sys_tracefunc]
     mov rsi, rax
     lea rdx, [rel ev_call]
-    lea rcx, [rel none_singleton]   ; the arg is borrowed; invoke never drops it
+    LOAD_NONE rcx    ; the arg is borrowed; invoke never drops it
     call systrace_invoke
     mov rsi, rax
     mov rdi, [rbp - STC_OBJ]
@@ -710,7 +710,7 @@ global systrace_return
 DEF_FUNC systrace_return, STR_FRAME
     test rdi, rdi
     jnz .str_have
-    lea rdi, [rel none_singleton]
+    LOAD_NONE rdi
 .str_have:
     mov [rbp - STR_VAL], rdi
     ; The position the frame reached, while its IP is still readable: after
@@ -826,7 +826,7 @@ DEF_FUNC systrace_line, STLN_FRAME
 
 .sln_fire:
     lea rdi, [rel ev_line]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_local
     test eax, eax
     js .sln_ret
@@ -844,7 +844,7 @@ DEF_FUNC systrace_line, STLN_FRAME
     cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
     je .sln_none
     lea rdi, [rel ev_opcode]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_local
 .sln_ret:
     leave
@@ -910,7 +910,7 @@ DEF_FUNC systrace_exception, STE_FRAME
     mov rcx, [rbx + PyExceptionObject.exc_tb]
     test rcx, rcx
     jnz .ste_have_tb
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .ste_have_tb:
     mov [rdx + 16], rcx
     INCREF rcx
@@ -1009,7 +1009,7 @@ DEF_FUNC systrace_stop_iteration, STSI_FSIZE
 
 .stsi_is_gen:
     mov rax, [rdx + PyGenObject.gi_return_value]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .stsi_ret_ready
     xor eax, eax                ; None -> StopIteration() with empty args
@@ -1181,7 +1181,7 @@ DEF_FUNC_BARE systrace_hook_arg
     test rsi, rsi
     jz .sha_done
     mov rax, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sha_keep
     xor eax, eax
@@ -1205,7 +1205,7 @@ DEF_FUNC sys_settrace_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1270,7 +1270,7 @@ DEF_FUNC sys_gettrace_func
     mov rax, [gs:ThreadState.sys_tracefunc]
     test rax, rax
     jnz .sgt_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sgt_have:
     INCREF rax
     leave
@@ -1291,7 +1291,7 @@ DEF_FUNC sys_setprofile_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call sysprofile_install
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1306,7 +1306,7 @@ DEF_FUNC sys_getprofile_func
     mov rax, [gs:ThreadState.sys_profilefunc]
     test rax, rax
     jnz .sgp_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sgp_have:
     INCREF rax
     leave
@@ -1474,7 +1474,7 @@ DEF_FUNC_LOCAL systrace_locals_to_fast, SLF_FRAME
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]
     test rdi, rdi
     jz .slf_next
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [r12 + PyFrame.localsplus + rcx*8], rax
     XDECREF_V rdi, rdx
 

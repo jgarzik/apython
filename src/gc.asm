@@ -2284,8 +2284,7 @@ DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
     lea rsi, [rbp - GIC_ARGS]
     mov edx, 2
     call obj_call_n             ; err: 0 reported via traceback_print_unraisable
-    test rax, rax
-    jz .gic_cb_err
+    ERR_NULL .gic_cb_err
     DECREF_V rax, rcx
     jmp .gic_cb_next
 .gic_unlock_drop:

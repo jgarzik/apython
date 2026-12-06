@@ -18,7 +18,6 @@ extern obj_decref
 extern obj_is_true
 extern exc_TypeError_type
 extern exc_StopIteration_type
-extern none_singleton
 extern tuple_new
 extern list_new
 extern obj_richcompare_bool
@@ -1050,7 +1049,7 @@ DEF_FUNC builtin_zip, ZP_FRAME
 .zip_bad_kw:
     mov qword [gs:ThreadState.kw_names_pending], 0
     SET_EXC exc_TypeError_type, "zip() got an unexpected keyword argument"
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1703,7 +1702,7 @@ DEF_FUNC builtin_filter, BF_FRAME
 
     ; Check if func is None
     mov r13, [rbx]          ; r13 = func_or_none
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     je .filter_none_func
 
@@ -1753,7 +1752,7 @@ DEF_FUNC builtin_filter, BF_FRAME
 .filter_iter_failed:
     XDECREF_V r13, rcx          ; the function, or 0 for filter(None, ...)
 .filter_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2070,7 +2069,7 @@ section .text
     CSTRING rdi, `'\x01' object is not reversible`
     call set_type_error_with_name
 .rev_fail:
-    xor eax, eax                ; nothing is owned: the sequence is the caller's
+    RET_NULL    ; nothing is owned: the sequence is the caller's
     pop r13
     pop r12
     pop rbx

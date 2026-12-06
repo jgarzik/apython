@@ -23,8 +23,6 @@ extern ap_free
 extern ap_memcpy
 extern ap_memset
 extern str_new_heap
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern str_type
@@ -217,7 +215,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     extern set_type_error_with_name
     call set_type_error_with_name
 .count_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -511,13 +509,13 @@ DEF_FUNC str_fill_char, SFC_FRAME
     mov rsi, [rbp - SFC_ARG]
     CSTRING rdi, `The fill character must be a unicode character, not \x01`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sfc_bad_length:
     SET_EXC exc_TypeError_type, \
           "The fill character must be exactly one character long"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_fill_char

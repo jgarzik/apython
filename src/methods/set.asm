@@ -13,9 +13,6 @@
 extern frozenset_type
 extern obj_decref
 extern tuple_type
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_KeyError_type
@@ -57,13 +54,13 @@ DEF_FUNC set_method_add
     ret
 
 .sma_fail:
-    xor eax, eax                ; hashing or comparing the element raised
+    RET_NULL    ; hashing or comparing the element raised
     leave
     ret
 
 .sma_error:
     SET_EXC exc_TypeError_type, "add() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC set_method_add
@@ -96,20 +93,20 @@ DEF_FUNC set_method_remove, 8           ; + 1 push = 16-aligned
     mov rdi, rbx
     extern set_key_error
     call set_key_error
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 
 .smr_fail:
-    xor eax, eax                ; hashing or comparing the element raised
+    RET_NULL    ; hashing or comparing the element raised
     pop rbx
     leave
     ret
 
 .smr_error:
     SET_EXC exc_TypeError_type, "remove() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -136,13 +133,13 @@ DEF_FUNC set_method_discard
     ret
 
 .smd_fail:
-    xor eax, eax                ; hashing or comparing the element raised
+    RET_NULL    ; hashing or comparing the element raised
     leave
     ret
 
 .smd_error:
     SET_EXC exc_TypeError_type, "discard() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC set_method_discard
@@ -212,7 +209,7 @@ DEF_FUNC set_method_pop, SMP_FRAME
     OBJ_UNLOCK rbx
 .smpop_empty:
     SET_EXC exc_KeyError_type, "pop from an empty set"
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -221,7 +218,7 @@ DEF_FUNC set_method_pop, SMP_FRAME
 
 .smpop_error:
     SET_EXC exc_TypeError_type, "pop() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -258,7 +255,7 @@ DEF_FUNC set_method_clear, SMCL_FRAME
 
 .smc_error:
     SET_EXC exc_TypeError_type, "clear() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -325,7 +322,7 @@ DEF_FUNC set_method_copy
     ; Unreachable now that copy is registered with its arity: the shared
     ; path names the type, "set.copy() takes no arguments (1 given)".
     SET_EXC exc_TypeError_type, "copy() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -362,8 +359,7 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     ; occupied, and answered s unchanged.
     mov rdi, [rdi + 8]
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smu_fail
+    ERR_NULL .smu_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
     ; Copy self → new set.  entries and capacity are read INSIDE the loop:
@@ -461,7 +457,7 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
 
 .smu_error:
     SET_EXC exc_TypeError_type, "union() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -710,8 +706,7 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     ; occupied, and answered s unchanged.
     mov rdi, [rdi + 8]
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smi_fail
+    ERR_NULL .smi_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
     ; The result takes the left operand's kind: a frozenset operator or method
@@ -814,7 +809,7 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
 
 .smi_error:
     SET_EXC exc_TypeError_type, "intersection() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -850,8 +845,7 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     ; occupied, and answered s unchanged.
     mov rdi, [rdi + 8]
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smdf_fail
+    ERR_NULL .smdf_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
     ; The result takes the left operand's kind: a frozenset operator or method
@@ -948,7 +942,7 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
 
 .smdf_error:
     SET_EXC exc_TypeError_type, "difference() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1034,7 +1028,7 @@ DEF_FUNC_LOCAL set_fold, SF_FRAME
     mov rdi, [rbp - SF_ACC]
     call obj_decref
 .sf_fail:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     leave
     ret
 
@@ -1045,7 +1039,7 @@ DEF_FUNC_LOCAL set_fold, SF_FRAME
 
 .sf_arity:
     SET_EXC exc_TypeError_type, "descriptor requires a set argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC set_fold
@@ -1087,7 +1081,7 @@ DEF_FUNC_BARE set_method_union
     NO_KEYWORDS_RET "set.union() takes no keyword arguments", .fail
 .fail:
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC set_method_union
 
@@ -1103,7 +1097,7 @@ DEF_FUNC_BARE set_method_intersection
     NO_KEYWORDS_RET "set.intersection() takes no keyword arguments", .fail
 .fail:
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC set_method_intersection
 
@@ -1119,7 +1113,7 @@ DEF_FUNC_BARE set_method_difference
     NO_KEYWORDS_RET "set.difference() takes no keyword arguments", .fail
 .fail:
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC set_method_difference
 
@@ -1164,7 +1158,7 @@ DEF_FUNC set_method_update, SUV_FRAME
     leave
     ret
 .suv_fail:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     leave
     ret
 END_FUNC set_method_update
@@ -1203,7 +1197,7 @@ DEF_FUNC set_dunder_init, SDI_FRAME
 .sdi_arity:
     SET_EXC exc_TypeError_type, "set expected at most 1 argument"
 .sdi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC set_dunder_init
@@ -1362,8 +1356,7 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     ; occupied, and answered s unchanged.
     mov rdi, [rdi + 8]
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smsd_fail
+    ERR_NULL .smsd_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
     ; The result takes the left operand's kind: a frozenset operator or method
@@ -1543,8 +1536,7 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     ; full", which is a fatal_error and not an exception.
     mov rdi, [rdi + 8]
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smss_fail
+    ERR_NULL .smss_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
     mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
@@ -1633,7 +1625,7 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
 
 .smss_error:
     SET_EXC exc_TypeError_type, "issubset() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1667,8 +1659,7 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     mov r15, [rdi]          ; self (check contains)
     mov rdi, [rdi + 8]     ; other (iterate this); see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smis_fail
+    ERR_NULL .smis_fail
     mov r14, rax            ; owned
 
     mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
@@ -1757,7 +1748,7 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
 
 .smis_error:
     SET_EXC exc_TypeError_type, "issuperset() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1791,8 +1782,7 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     mov r14, [rdi]          ; self
     mov rdi, [rdi + 8]     ; other; see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
-    test rax, rax
-    jz .smdj_fail
+    ERR_NULL .smdj_fail
     mov r15, rax            ; owned
 
     ; Disjointness is symmetric, so walk the smaller side, exactly as
@@ -1893,7 +1883,7 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
 
 .smdj_error:
     SET_EXC exc_TypeError_type, "isdisjoint() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1933,7 +1923,7 @@ DEF_FUNC frozenset_dunder_hash
     ret
 .fdh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC frozenset_dunder_hash

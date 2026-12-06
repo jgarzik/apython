@@ -53,7 +53,6 @@ extern float_int
 extern dunder_operand_is_real
 extern bool_true
 extern bool_false
-extern none_singleton
 extern tuple_new
 extern dunder_call_1
 extern v_int_bias
@@ -1322,7 +1321,7 @@ DEF_FUNC math_perm, MPM_FRAME
     mov rdi, [rsp + 8]
     mov rdi, [rdi + 8]
     ; perm(n, None) is n! as well.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .mpm_k_is_n
     call math_index
@@ -1921,8 +1920,7 @@ DEF_FUNC math_dist, MDS_FRAME
     mov edx, 1
     lea rdi, [rel tuple_type]
     call tuple_type_call        ; materialise p; raises for a non-iterable -- err: the 0 is tested just below
-    test rax, rax
-    jz .mds_failed_args
+    ERR_NULL .mds_failed_args
     mov [rbp - MDS_P], rax
     mov rsi, [rsp + 8]
     add rsi, 8                  ; &args[1]
@@ -2812,7 +2810,7 @@ DEF_FUNC math_hypot, MHY_FRAME
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
 .mhy_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC math_hypot

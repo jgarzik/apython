@@ -18,7 +18,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern none_singleton
 extern set_oserror
 extern set_exception
 extern exc_TypeError_type
@@ -289,7 +288,7 @@ DEF_FUNC_LOCAL psp_build_argv, PBA_FRAME
 .pba_fail:
     mov rdi, [rbp - PBA_VEC]
     call psp_free_strvec
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -531,7 +530,7 @@ DEF_FUNC psp_build_env, PBE_FRAME
 .pbe_f_no_items:
     mov rdi, [rbp - PBE_VEC]
     call psp_free_strvec
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -901,7 +900,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     mov rdi, [rbp - PSC_KW_FA]
     test rdi, rdi
     jz .psc_no_fa
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .psc_no_fa
     lea rdi, [rbp - PSC_FA]
@@ -948,7 +947,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     mov rdi, [rbp - PSC_KW_PG]
     test rdi, rdi
     jz .psc_no_pg
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .psc_no_pg
     call obj_as_index
@@ -995,7 +994,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     mov rdi, [rbp - PSC_KW_SCH]
     test rdi, rdi
     jz .psc_no_sch
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .psc_no_sch
     V_TEST_PTR rdi, rcx
@@ -1028,7 +1027,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     or qword [rbp - PSC_FLAGS], C_SPAWN_SETSCHEDPARAM
     ; policy = rbx[0]
     mov rdi, [rbx]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .psc_no_sch
     call obj_as_index
@@ -1106,7 +1105,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     SET_EXC exc_TypeError_type, "posix_spawn() takes 3 positional arguments"
 .psc_cleanup_fail:
     call .psc_cleanup_res
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

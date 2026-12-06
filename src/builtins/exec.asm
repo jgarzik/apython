@@ -30,7 +30,6 @@ extern str_from_cstr_heap
 extern code_type
 extern tuple_type
 extern cell_type
-extern none_singleton
 
 section .text
 

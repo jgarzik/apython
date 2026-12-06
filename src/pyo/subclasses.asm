@@ -650,7 +650,7 @@ DEF_FUNC type_method_subclasses, TMS_FRAME
 .tms_type:
     SET_EXC exc_TypeError_type, "__subclasses__() requires a type"
 .tms_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

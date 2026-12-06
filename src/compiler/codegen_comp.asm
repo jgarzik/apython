@@ -54,7 +54,6 @@ extern cg_send_loop
 extern cg_await_value
 extern cg_push_handler
 extern cg_pop_handler
-extern none_singleton
 extern tuple_type
 
 
@@ -418,7 +417,7 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     call cg_emit
     jmp .assemble
 .gen_return:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -746,7 +745,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     xor edx, edx
     mov rcx, [rbp - CC5_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1045,7 +1044,7 @@ DEF_FUNC cg_e_yield, CY_FRAME
     jz .fail
     jmp .emit
 .bare:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1122,7 +1121,7 @@ DEF_FUNC cg_e_yieldfrom, CY_FRAME
     xor edx, edx
     mov rcx, [rbp - CY_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const

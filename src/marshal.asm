@@ -54,7 +54,6 @@ PYC_MAGIC_3_12    equ 0x0a0d0dcb  ; 3531 in little-endian with \r\n
 PYC_HEADER_SIZE   equ 16          ; magic(4) + flags(4) + timestamp/size(8)
 extern dict_set_str
 extern str_intern_bytes
-extern none_singleton
 extern bool_true
 extern bool_false
 extern str_new_heap
@@ -174,8 +173,7 @@ DEF_FUNC_LOCAL marshal_stream_fill, MSF_FRAME
     mov edx, 1
     extern obj_call_n
     call obj_call_n             ; err: 0 checked below after releasing ba
-    test rax, rax
-    jz .msf_ri_exc
+    ERR_NULL .msf_ri_exc
     mov [rbp - MSF_RES], rax
     mov rdi, rax
     extern obj_as_index
@@ -854,7 +852,7 @@ mfinish:
 ; TYPE_NONE handler
 ;--------------------------------------------------------------------------
 mdo_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp mfinish
 
 mdo_stopiter:
@@ -2433,7 +2431,7 @@ DEF_FUNC marshal_loads_fn, MLW_FRAME
     leave
     ret
 .ml_audit_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC marshal_loads_fn
@@ -2620,7 +2618,7 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
 .mlf_fail:
     ; The reader's per-thread state is already the caller's again, and what
     ; it built has been released; the two argument refusals never touched it.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2794,7 +2792,7 @@ DEF_FUNC marshal_load_stream, ML_FRAME
 .mls_eof_obj:
     FAIL exc_EOFError_type, "EOF read where object expected", .mls_fail
 .mls_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

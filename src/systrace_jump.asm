@@ -16,7 +16,6 @@ extern op_meta
 extern opc_stack_effect_raw
 extern int_type
 extern int_to_i64
-extern none_singleton
 extern obj_decref
 extern rbt_append_cstr
 extern runtime_warn
@@ -896,7 +895,7 @@ DEF_FUNC_LOCAL systrace_fill_unbound_locals, SFU_FRAME
 .sfu_have_n2:
     lea r8, [r8 + PyBytesObject.data]
     xor r9d, r9d
-    lea r11, [rel none_singleton]
+    LOAD_NONE r11
 .sfu_fill:
     cmp r9, rcx
     jae .sfu_ok
@@ -1183,7 +1182,7 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     call obj_decref
 .ssl_uw_stage:
     mov qword [gs:ThreadState.ts_jump_exc_dirty], 1
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rbx, rdx
     je .ssl_uw_exc_null
     mov [gs:ThreadState.ts_jump_new_exc], rbx

@@ -14,7 +14,6 @@ extern str_new_heap
 extern dict_new
 extern list_new
 extern tuple_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern type_type
@@ -28,8 +27,6 @@ extern sp_parse_sub
 extern method_new
 extern func_type
 extern method_type
-extern bool_true
-extern bool_false
 ; SRE engine functions
 extern sre_match
 extern sre_template_parse
@@ -1375,7 +1372,7 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     pop rsi                    ; the replacement Value
     push rsi                   ; save for DECREF
     push rsi                   ; alignment
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .sub_repl_none
     inc qword [rbp - SUB_NPIECES]
@@ -1924,7 +1921,7 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     pop rsi                    ; the replacement Value
     push rsi                   ; save for DECREF
     push rsi                   ; alignment
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .subn_repl_none
     inc qword [rbp - SN_NPIECES]

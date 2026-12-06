@@ -25,7 +25,6 @@ extern get_iterator
 extern ir_reduce_tuple
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_decref
 extern set_exception
@@ -265,7 +264,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 .isn_bad_step:
     SET_EXC exc_ValueError_type, "Step for islice() must be a positive integer or None."
 .isn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -572,7 +571,7 @@ DEF_FUNC_LOCAL islice_reduce, IR_FRAME
 .ir_arity:
     SET_EXC exc_TypeError_type, "__reduce__() takes no arguments"
 .ir_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -611,7 +610,7 @@ DEF_FUNC_LOCAL islice_setstate, ISS_FRAME
 .iss_arity:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .iss_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC islice_setstate

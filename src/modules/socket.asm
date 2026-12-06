@@ -46,10 +46,7 @@ extern exc_OverflowError_type
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern none_singleton
 extern list_type
-extern bool_true
-extern bool_false
 
 extern sys_socket
 extern sys_bind
@@ -617,7 +614,7 @@ DEF_FUNC_LOCAL sock_name_like, SGN_FRAME
     leave
     ret
 .snl_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -817,7 +814,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     extern exc_MemoryError_type
     FAIL exc_MemoryError_type, "", .src_fail
 .src_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -923,7 +920,7 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
 .smg_iov_done:
     ; Optional control bytes (None -> NULL, 0)
     mov rdi, [rbx + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .smg_no_ctrl
     call sk_bytes_arg               ; rax = data, r10 = length
@@ -942,7 +939,7 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
 
     ; Optional address bytes (None -> NULL, 0)
     mov rdi, [rbx + 32]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .smg_no_addr
     call sk_bytes_arg               ; rax = data, r10 = length
@@ -1756,11 +1753,11 @@ DEF_FUNC sock_get_blocking_fn, 16
     SOCK_CHECK_RET rax, .gbk_fail
     test rax, O_NONBLOCK
     jnz .gbk_false
-    lea rax, [rel bool_true]
+    RET_TRUE
     leave
     ret
 .gbk_false:
-    lea rax, [rel bool_false]
+    RET_FALSE
     leave
     ret
 .gbk_args:
@@ -2063,7 +2060,7 @@ DEF_FUNC sock_epoll_ctl_fn, SEC_FRAME
     call sys_epoll_ctl
     SOCK_CHECK_RET rax, .sctl_fail
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

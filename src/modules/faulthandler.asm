@@ -12,7 +12,7 @@ extern sigaction, __errno_location, sigfillset, pthread_sigmask
 extern pthread_create, pthread_join, sys_exit_now, ap_memcpy
 extern bytes_type, obj_as_index
 extern posix_int32_arg, obj_is_true, set_oserror, set_exception
-extern bool_true, bool_false, none_singleton
+extern bool_true, bool_false
 extern exc_TypeError_type, exc_ValueError_type, exc_RuntimeError_type
 extern sys_mmap
 extern dict_new, builtin_func_new, str_from_cstr_heap, module_new, obj_decref

@@ -433,7 +433,7 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
 
 .itbn_neg_err:
     SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -445,7 +445,7 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
     mov rsi, [rbp - ITBN_OUT]
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -455,7 +455,7 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
 
 .itbn_overflow:
     SET_EXC exc_OverflowError_type, "int too big to convert"
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12

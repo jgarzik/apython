@@ -31,7 +31,6 @@ extern tuple_new
 
 extern exc_RuntimeError_type
 extern exc_TypeError_type
-extern none_singleton
 
 section .bss
 alignb 8
@@ -67,7 +66,7 @@ DEF_FUNC_LOCAL async_get_running_loop
 .arity:
     FAIL exc_TypeError_type, "_get_running_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_running_loop
@@ -89,7 +88,7 @@ DEF_FUNC_LOCAL async_require_running_loop
 .arity:
     FAIL exc_TypeError_type, "get_running_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_require_running_loop
@@ -101,7 +100,7 @@ DEF_FUNC_LOCAL async_set_running_loop
     cmp rsi, 1
     jne .arity
     mov rax, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     xor edx, edx
     cmp rax, rcx
     cmove rax, rdx
@@ -115,7 +114,7 @@ DEF_FUNC_LOCAL async_set_running_loop
 .arity:
     FAIL exc_TypeError_type, "_set_running_loop() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_set_running_loop
@@ -147,7 +146,7 @@ DEF_FUNC async_get_event_loop_internal
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_event_loop_internal
@@ -164,7 +163,7 @@ DEF_FUNC_LOCAL async_get_event_loop
 .arity:
     FAIL exc_TypeError_type, "get_event_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_event_loop
@@ -235,7 +234,7 @@ DEF_FUNC async_import_attr, AIA_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_import_attr
@@ -288,7 +287,7 @@ DEF_FUNC async_call_method_kw, ACN_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_call_method_kw
@@ -428,7 +427,7 @@ DEF_FUNC_LOCAL async_get_cached_attr, AGCA_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_cached_attr

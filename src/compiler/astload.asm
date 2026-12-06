@@ -45,7 +45,6 @@ extern compile_source_ex
 extern tuple_type
 extern list_type
 extern str_type
-extern none_singleton
 extern bool_true
 extern exc_ValueError_type
 extern obj_call_n
@@ -92,7 +91,7 @@ DEF_FUNC_LOCAL al_obj, ALO_FRAME
     mov [rbp - ALO_VAL], rsi
     mov [rbp - ALO_MODE], rdx
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .alo_present
     cmp edx, ALO_IDENT
@@ -180,7 +179,7 @@ DEF_FUNC_LOCAL al_field
     leave
     ret
 .alf_int:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .alf_zero
     AL_INT rax, rsi, .alf_fail
@@ -228,7 +227,7 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     push r12
     mov rbx, rdi                ; rbx = Comp*
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .aln_none
     V_TEST_PTR rsi, rax
@@ -336,7 +335,7 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     jmp .aln_tp
 
 .aln_list:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .aln_tp
     V_TEST_PTR rsi, rax

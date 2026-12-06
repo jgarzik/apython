@@ -12,7 +12,6 @@
 extern dict_get
 extern dict_set
 extern dict_set_str
-extern none_singleton
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
@@ -1264,7 +1263,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; stores None the way CPython's does rather than restoring the default.
     test r13, r13
     jnz .smod_have
-    lea r13, [rel none_singleton]
+    LOAD_NONE r13
 .smod_have:
     INCREF_V r13, rax
     OBJ_LOCK rbx
@@ -1332,7 +1331,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; and with no setter at all a list was accepted in silence.
     test r13, r13
     jz .set_defaults_clear
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     je .set_defaults_clear
     ; An int or float immediate is not a tuple either, and dereferencing one
@@ -1379,7 +1378,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; NULL (mapping both NULL and None to "no kw-only defaults", matching CPython).
     test r13, r13
     jz .set_kwd_clear
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     je .set_kwd_clear
     ; An int or float immediate has no ob_type to read.
@@ -1731,7 +1730,7 @@ DEF_FUNC func_getattr
 .return_or_none:
     test rax, rax
     jnz .return_ptr_attr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .return_ptr_attr:
     INCREF rax
 .return_owned_val:
@@ -1793,7 +1792,7 @@ DEF_FUNC func_getattr
     jne .doc_none
     jmp .return_ptr_attr
 .doc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .return_ptr_attr
 
 .return_module:
@@ -2391,7 +2390,7 @@ DEF_FUNC func_construct, FCN_FRAME
     cmp [rax + PyObject.ob_type], rcx
     jne .fcn_bad_globals
     ; None is "not given" for the four optional ones.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     lea rdx, [rbp - FCN_NAME]           ; name, argdefs, closure
     lea rsi, [rbp - FCN_SPARE]
 .fcn_unnone:

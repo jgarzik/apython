@@ -14,8 +14,6 @@
 
 extern set_exception
 extern str_from_cstr
-extern bool_true
-extern bool_false
 extern int_type
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type

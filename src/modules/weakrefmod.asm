@@ -69,7 +69,6 @@ extern exc_TypeError_type
 extern exc_ReferenceError_type
 extern bool_true
 extern bool_false
-extern none_singleton
 extern v_int_bias
 extern obj_try_incref
 
@@ -249,7 +248,7 @@ DEF_FUNC weakref_slot_get, WSG_FRAME
 .wsg_none_unlock:
     WR_UNLOCK
 .wsg_none:
-    lea rax, [rel none_singleton]
+    RET_NONE
     pop rbx
     leave
     ret
@@ -1102,7 +1101,7 @@ DEF_FUNC weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
     lea rdi, [rel wcr_message]
     extern set_type_error_with_typename
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1299,7 +1298,7 @@ DEF_FUNC ref_construct, WRC_FRAME
     cmp rdx, 2
     jl .no_cb
     mov rcx, [rsi + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rcx, rax
     jne .have_cb
     xor ecx, ecx
@@ -1496,7 +1495,7 @@ DEF_FUNC_LOCAL proxy_referent, 8        ; + 1 push = 16, 16-aligned
 .dead_unlock:
     WR_UNLOCK
     SET_EXC exc_ReferenceError_type, "weakly-referenced object no longer exists"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1708,7 +1707,7 @@ DEF_FUNC wr_proxy_func, WPF_FRAME
     cmp rsi, 2
     jl .no_cb
     mov rcx, [rbx + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rcx, rax
     jne .no_cb
     xor ecx, ecx
@@ -1992,7 +1991,7 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
     xor edx, edx                ; rsi is still the count
     call set_type_error_counted
 .wrd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2259,7 +2258,7 @@ DEF_FUNC_LOCAL ref_getattr, 8
     mov rax, [rbx + PyWeakRefObject.wr_callback]
     test rax, rax
     jnz .rg_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .rg_have:
     INCREF_V rax, rcx
     RT_UNLOCK_GATED weakref_lock
@@ -2361,7 +2360,7 @@ DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
     leave
     ret
 .psub_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2505,8 +2504,7 @@ DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
     mov esi, 1
     extern builtin_iter_fn
     call builtin_iter_fn        ; err: 0 checked below
-    test rax, rax
-    jz .pcon_err
+    ERR_NULL .pcon_err
     mov [rbp - PCON_ITER], rax
 .pcon_iter_loop:
     mov rdi, [rbp - PCON_ITER]
@@ -2602,7 +2600,7 @@ DEF_FUNC_LOCAL proxy_iter, PI_FRAME
     leave
     ret
 .pit_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2686,7 +2684,7 @@ DEF_FUNC_LOCAL proxy_dunder_reversed, PDR_FRAME
 .pdr_arity:
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
 .pdr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -3023,7 +3021,7 @@ DEF_FUNC_LOCAL ref_dunder_eq
     ret
 .rde_arity:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC ref_dunder_eq
@@ -3049,7 +3047,7 @@ DEF_FUNC_LOCAL ref_dunder_ne
     ret
 .rdn_arity:
     SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC ref_dunder_ne
@@ -3092,7 +3090,7 @@ DEF_FUNC_LOCAL proxy_dunder_index, 8
 .pdi_arity:
     SET_EXC exc_TypeError_type, "__index__() takes no arguments"
 .pdi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -3128,7 +3126,7 @@ DEF_FUNC_LOCAL proxy_dunder_bytes, PDB_FRAME
 .pdb_arity:
     SET_EXC exc_TypeError_type, "__bytes__() takes no arguments"
 .pdb_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -3157,7 +3155,7 @@ DEF_FUNC_LOCAL proxy_populate_dict, 8
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rsp + 8]
     call obj_decref

@@ -507,7 +507,7 @@ DEF_FUNC_LOCAL tm_start
     mov rdi, rax
 .start:
     call tracemalloc_start
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .arity:
@@ -656,7 +656,7 @@ DEF_FUNC_LOCAL tm_traceback_of, 8
     jmp .done
 .unlock_missing:
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .done
 .oom:
     FAIL exc_MemoryError_type, "cannot copy allocation trace", .fail
@@ -685,7 +685,7 @@ DEF_FUNC_LOCAL tm_get_object
     leave
     ret
 .missing:
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .fail:
@@ -757,7 +757,7 @@ DEF_FUNC_LOCAL tm_track, TK_FRAME
     mov rdx, [rbp - TK_DOMAIN]
     call tm_capture_locked
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .stopped:
@@ -793,7 +793,7 @@ DEF_FUNC_LOCAL tm_untrack, TU_FRAME
     mov rsi, [rbp - TU_DOMAIN]
     call tm_forget_locked
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .stopped:
@@ -845,7 +845,7 @@ DEF_FUNC_LOCAL tm_check_alloc0
     call ap_realloc                     ; realloc(p, 0)
     mov rdi, rax
     call ap_free
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .fail:

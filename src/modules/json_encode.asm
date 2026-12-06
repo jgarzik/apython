@@ -44,7 +44,6 @@ extern int_repr
 extern list_append
 extern list_new
 extern math_bind_kw_named
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -732,7 +731,7 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
 
     ; arg 0: markers must be dict or None
     mov rdi, [rbx]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .chk_seps
     V_TEST_PTR rdi, rax
@@ -1015,7 +1014,7 @@ EMA_KEY   equ 24
 EMA_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL enc_marker_add, EMA_FRAME
     mov rax, [rdi + PyJsonEncoderObject.je_markers]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .no_markers
     mov [rbp - EMA_MK], rax
@@ -1101,7 +1100,7 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     mov [rbp - EWO_OBJ], rdx
 
     ; Check None, True, False first (exact pointer identity)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .do_null
     lea rax, [rel bool_true]
@@ -1239,8 +1238,7 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     lea rsi, [rbp - EWO_OBJ]
     mov edx, 1
     call obj_call_n                     ; err: checked via test rax, rax below
-    test rax, rax
-    jz .def_fail_mk
+    ERR_NULL .def_fail_mk
     mov [rbp - EWO_NEW], rax
 
     mov rdi, [rbp - EWO_ENC]
@@ -1453,7 +1451,7 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     lea rax, [rel bool_false]
     cmp rdx, rax
     je .k_false
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .k_null
 
@@ -1768,7 +1766,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
 .fail_list:
     mov rdi, [rbp - ECD_LIST]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC enc_collect_dict_items

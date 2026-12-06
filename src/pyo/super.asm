@@ -29,7 +29,6 @@ extern set_exception
 extern str_from_cstr_heap
 extern exc_TypeError_type
 extern exc_RuntimeError_type
-extern none_singleton
 extern value_type
 extern exc_AttributeError_type
 
@@ -587,7 +586,7 @@ DEF_FUNC super_construct, SN_FRAME
     mov rax, [rbp - SN_OBJ]
     test rax, rax
     jz .sn_alloc                ; super(B): no object, no __self_class__
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .sn_none_obj
     mov rdi, [rbp - SN_TYPE]
@@ -747,7 +746,7 @@ DEF_FUNC super_method_init, SMI_FRAME
     mov rax, [rbp - SMI_OBJ]
     test rax, rax
     jz .smi_install
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .smi_none_obj
     mov rdi, [rbp - SMI_TYPE]
@@ -820,7 +819,7 @@ DEF_FUNC super_method_init, SMI_FRAME
     lea rsi, [rel sup_msg_argtype]
     call sup_error
 .smi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC super_method_init
@@ -901,7 +900,7 @@ DEF_FUNC super_own_attr, SOA_FRAME
     lea rax, [rel super_type]
     jmp .soa_one
 .soa_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .soa_one:
     INCREF_V rax, rcx           ; __self__ may be an immediate
     leave
@@ -997,7 +996,7 @@ DEF_FUNC super_getattr, SG_FRAME
     mov rax, [rax + PyObject.ob_type]
     jmp .sg_one
 .sg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sg_one:
     INCREF rax
     leave
@@ -1059,7 +1058,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     mov rcx, [rdi + 8]          ; the instance
     test rcx, rcx
     jz .sdg_as_is
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     je .sdg_as_is
     cmp qword [rax + PySuperObject.su_obj], 0
@@ -1159,8 +1158,7 @@ DEF_FUNC super_shadowed_attr, SSA_FRAME
     xor edx, edx
 .ssa_docall:
     call obj_call_n             ; err: 0 returned directly to caller
-    test rax, rax
-    jz .ssa_fail
+    ERR_NULL .ssa_fail
     mov [rbp - SSA_RES], rax
 
     DUNDER_EXC_SAVE [rbp - SSA_EXC]
@@ -1189,7 +1187,7 @@ DEF_FUNC super_shadowed_attr, SSA_FRAME
     mov rdi, [rbp - SSA_RES]
     DECREF_V rdi, rcx
 .ssa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC super_shadowed_attr

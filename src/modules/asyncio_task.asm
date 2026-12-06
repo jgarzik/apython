@@ -63,7 +63,6 @@ extern gc_dealloc
 extern gc_track
 extern gen_iternext
 extern gen_type
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_is_true
@@ -312,7 +311,7 @@ DEF_FUNC_LOCAL task_step_wrapper_call
 .arity:
     FAIL exc_TypeError_type, "function takes no positional arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_step_wrapper_call
@@ -406,7 +405,7 @@ DEF_FUNC_LOCAL task_wakeup_call
 .arity:
     FAIL exc_TypeError_type, "task_wakeup() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_wakeup_call
@@ -499,7 +498,7 @@ DEF_FUNC_LOCAL task_concat_repr, TCR_FRAME
 .fail_lhs:
     mov rdi, [rbp - TCR_LHS]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_concat_repr
@@ -534,7 +533,7 @@ DEF_FUNC_LOCAL task_schedule_runtime_error, TSRE_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_schedule_runtime_error
@@ -618,7 +617,7 @@ DEF_FUNC_LOCAL task_get_future_loop, TGFL_FRAME
     lea rdi, [rel tn_get_loop]
     call str_from_cstr_heap
     mov [rbp - TGFL_KEY], rax
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov [rbp - TGFL_DEF], rcx
     lea rdi, [rbp - TGFL_OBJ]
     mov esi, 3
@@ -630,7 +629,7 @@ DEF_FUNC_LOCAL task_get_future_loop, TGFL_FRAME
     add rsp, 8
     pop rax
     ERR_NULL .failed
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .try_attr_loop
     ; Call get_loop()
@@ -668,7 +667,7 @@ DEF_FUNC_LOCAL task_get_future_loop, TGFL_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_get_future_loop
@@ -716,7 +715,7 @@ DEF_FUNC_LOCAL async_task_step, TS_FRAME
 .leave_failed:
     mov rdi, [rbp - TS_RES]
     DECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -731,7 +730,7 @@ DEF_FUNC_LOCAL async_task_step, TS_FRAME
     DECREF_V rax, rcx
     mov rdi, [rbp - TS_SAVED]
     call exc_restore
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .leave_also_failed:
@@ -739,7 +738,7 @@ DEF_FUNC_LOCAL async_task_step, TS_FRAME
     mov rdi, [rbp - TS_SAVED]
     call exc_restore
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_task_step
@@ -877,7 +876,7 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
     mov rsi, [rbp - TSI_EXC]
     test rsi, rsi
     jnz .generic_throw
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov [rbp - TSI_A0], rcx
     lea rsi, [rel tn_send]
     lea rdx, [rbp - TSI_A0]
@@ -996,7 +995,7 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
 .reraise_base:
     mov rdi, [rbp - TSI_RETVAL]
     call exc_install
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1021,7 +1020,7 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
     mov rsi, [rbp - TSI_EXC]
     test rsi, rsi
     jnz .done_have_exc
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .done_have_exc:
     call task_concat_repr
     ERR_NULL .failed
@@ -1050,7 +1049,7 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
 .failed:
     mov rdi, [rbp - TSI_OWNEXC]
     XDECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_task_step_impl
@@ -1119,7 +1118,7 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     jmp .propagate_cancel
 
 .check_none:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .check_blocking_attr
     xor esi, esi
@@ -1136,7 +1135,7 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     lea rdi, [rel tn_future_blocking]
     call str_from_cstr_heap
     mov [rbp - TSHR_A1], rax
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov [rbp - TSHR_A2], rcx
     lea rdi, [rbp - TSHR_A0]
     mov esi, 3
@@ -1149,7 +1148,7 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     pop rax
     ERR_NULL .fail_res
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .not_future_compat
 
@@ -1253,7 +1252,7 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     mov rcx, [rdi + PyTaskObject.fut_cancel_msg]
     test rcx, rcx
     jnz .have_cmsg
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .have_cmsg:
     mov [rbp - TSHR_MSG], rcx
     INCREF_V rcx, rdx
@@ -1393,7 +1392,7 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     mov rdi, [rbp - TSHR_RES]
     XDECREF_V rdi, rcx
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_step_handle_result
@@ -1591,8 +1590,7 @@ DEF_FUNC_LOCAL async_task_wakeup, TW_FRAME
 .fast:
     mov rdi, rsi
     call future_get_result_impl ; err: 0 means exception is pending
-    test rax, rax
-    jz .fetch_and_step
+    ERR_NULL .fetch_and_step
     test edx, edx
     jnz .step_with_exc_val
     DECREF_V rax, rcx
@@ -1609,8 +1607,7 @@ DEF_FUNC_LOCAL async_task_wakeup, TW_FRAME
     xor edx, edx
     xor ecx, ecx
     call async_call_method      ; err: 0 means exception is pending
-    test rax, rax
-    jz .fetch_and_step
+    ERR_NULL .fetch_and_step
     DECREF_V rax, rcx
     mov rdi, [rbp - TW_TASK]
     xor esi, esi
@@ -1709,8 +1706,7 @@ DEF_FUNC_LOCAL task_finalize_impl, TFIN_FRAME
     lea rdx, [rbp - TFIN_CTX]
     mov ecx, 1
     call async_call_method      ; err: print unraisable if handler fails
-    test rax, rax
-    jz .unraisable
+    ERR_NULL .unraisable
     DECREF_V rax, rcx
     jmp .cleanup
 .unraisable:
@@ -1899,7 +1895,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     mov rax, [rbp - TI_CTX]
     test rax, rax
     jz .copy_ctx
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .copy_ctx
     INCREF_V rax, rcx
@@ -1937,7 +1933,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     mov rax, [rbp - TI_NAME]
     test rax, rax
     jz .auto_name
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .auto_name
     V_TEST_PTR rax, rcx
@@ -2039,7 +2035,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "Task.__init__() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_init
@@ -2058,7 +2054,7 @@ DEF_FUNC_LOCAL task_method_del
 .arity:
     FAIL exc_TypeError_type, "__del__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_del
@@ -2084,7 +2080,7 @@ DEF_FUNC_LOCAL task_method_repr, TR_FRAME
 .arity:
     FAIL exc_TypeError_type, "__repr__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_repr
@@ -2099,7 +2095,7 @@ DEF_FUNC_LOCAL task_method_set_result
 .arity:
     FAIL exc_TypeError_type, "set_result() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_set_result
@@ -2114,7 +2110,7 @@ DEF_FUNC_LOCAL task_method_set_exception
 .arity:
     FAIL exc_TypeError_type, "set_exception() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_set_exception
@@ -2129,7 +2125,7 @@ DEF_FUNC_LOCAL task_method_cancel, TC_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov r8, [rdi]
     mov [rbp - TC_SELF], r8
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     mov [rbp - TC_MSG], r9
 
     test rax, rax
@@ -2217,7 +2213,7 @@ DEF_FUNC_LOCAL task_method_cancel, TC_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "cancel() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_cancel
@@ -2236,7 +2232,7 @@ DEF_FUNC_LOCAL task_method_cancelling
 .arity:
     FAIL exc_TypeError_type, "cancelling() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_cancelling
@@ -2261,7 +2257,7 @@ DEF_FUNC_LOCAL task_method_uncancel
 .arity:
     FAIL exc_TypeError_type, "uncancel() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_uncancel
@@ -2286,7 +2282,7 @@ DEF_FUNC_LOCAL task_method_get_coro
 .arity:
     FAIL exc_TypeError_type, "get_coro() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_get_coro
@@ -2311,7 +2307,7 @@ DEF_FUNC_LOCAL task_method_get_context
 .arity:
     FAIL exc_TypeError_type, "get_context() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_get_context
@@ -2381,7 +2377,7 @@ DEF_FUNC_LOCAL task_method_get_name, TGN_FRAME
 .arity:
     FAIL exc_TypeError_type, "get_name() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_get_name
@@ -2422,7 +2418,7 @@ DEF_FUNC_LOCAL task_method_set_name, TSN_FRAME
 .arity:
     FAIL exc_TypeError_type, "set_name() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_set_name
@@ -2437,7 +2433,7 @@ DEF_FUNC_LOCAL task_method_get_stack, TGS_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov r8, [rdi]
     mov [rbp - TGS_A0], r8
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     mov [rbp - TGS_A1], r9
 
     test rax, rax
@@ -2476,7 +2472,7 @@ DEF_FUNC_LOCAL task_method_get_stack, TGS_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "get_stack() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_get_stack
@@ -2499,7 +2495,7 @@ DEF_FUNC_LOCAL task_method_print_stack, TPS_FRAME
     mov [rbp - TPS_KW], rax
     mov r8, [rdi]
     mov [rbp - TPS_A0], r8
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     mov [rbp - TPS_A1], r9
     mov [rbp - TPS_A2], r9
     mov qword [rbp - TPS_NKW], 0
@@ -2565,7 +2561,7 @@ DEF_FUNC_LOCAL task_method_print_stack, TPS_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "print_stack() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_print_stack
@@ -2583,7 +2579,7 @@ DEF_FUNC_LOCAL task_method_make_cancelled_error
 .arity:
     FAIL exc_TypeError_type, "_make_cancelled_error() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC task_method_make_cancelled_error

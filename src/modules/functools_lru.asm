@@ -37,7 +37,6 @@ extern int_is_integer
 extern int_type
 extern math_bind_kw_named
 extern method_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -799,7 +798,7 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -878,7 +877,7 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
 
     ; 2. Validate maxsize (None or integer)
     mov rdi, [rbp - LCN_KW2]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .maxsz_none
     call int_is_integer
@@ -1012,7 +1011,7 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     mov [rbp - LCI_A2], rax
     jmp .do_curr
 .maxsz_is_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - LCI_A2], rax
 
@@ -1097,7 +1096,7 @@ END_FUNC lru_m_cache_clear
 DEF_FUNC_LOCAL lru_m_get
     NO_KEYWORDS_RET "__get__() takes no keyword arguments", .fail
     mov rax, [rdi + 8]                  ; obj
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .unbound
     test rax, rax

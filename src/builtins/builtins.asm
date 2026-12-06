@@ -17,7 +17,6 @@ extern builtin_isinstance
 extern builtin_issubclass
 extern bool_true
 extern bool_false
-extern none_singleton
 extern str_type
 extern bool_type
 extern float_type
@@ -713,7 +712,7 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     ; through to the write attempt, which is what names the type: CPython
     ; answers `sys.stdout = 5; print(x)` with "'int' object has no attribute
     ; 'write'", where producing nothing silently loses the output.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .psr_is_none
     leave
@@ -1080,7 +1079,7 @@ DEF_FUNC builtin_print, PR_FRAME
     ; file kwarg: store the sink object itself (supports any object with a
     ; write() method, such as StringIO).  None means sys.stdout (slot stays 0).
     mov rax, [rbp - PR_KW_FILE]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .print_no_kw
     mov [rbp - PR_SINK], rax
@@ -1379,7 +1378,7 @@ align 16
     PRINT_DROP_SINK
 
     ; Return None (with INCREF)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 
     pop r15
@@ -1405,7 +1404,7 @@ DEF_FUNC_LOCAL print_str_or_none, PSN_FRAME
     xor eax, eax
     test rdi, rdi
     jz .psn_ret                 ; not given
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .psn_ret                 ; None: the default
     V_TEST_PTR rdi, rcx
@@ -1899,7 +1898,7 @@ DEF_FUNC builtin_float, BF_FRAME
     ; A NULL is "it raised" and nothing else.  Untested, it fell through to
     ; the generic path -- which reads ob_type off rdi, and rdi was the NULL's
     ; own payload, so the exception became a SIGSEGV.
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1955,7 +1954,7 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_dunder_warn_raised:
     mov rdi, [rbp - BF_RET]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 

@@ -1144,7 +1144,7 @@ DEF_FUNC type_method_mro, TMM_FRAME
     mov rdi, [rbp - TMM_TUPLE]
     call obj_decref
 .tmm_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2032,8 +2032,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     lea rax, [rel object_type]
     cmp rax, [rbp - TGA_ORIGIN]
     jne .tga_return_object
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .tga_return_object:
     mov rdi, rax
     push rax
@@ -2745,7 +2744,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; through to builtin_doc_lookup for its CPython docstring.
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ret_owned
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .tga_ret_owned
     mov rdi, rax
@@ -2766,7 +2765,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_ret_owned
 
 .tga_ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .tga_ret_owned:
     pop r12
@@ -2900,7 +2899,7 @@ DEF_FUNC type_dunder_setattr
     mov rdi, rax
     call type_setattr
     ERR_M1 .tds_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2913,7 +2912,7 @@ DEF_FUNC type_dunder_setattr
 .tds_not_str:
     SET_EXC exc_TypeError_type, "attribute name must be string"
 .tds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC type_dunder_setattr
@@ -2943,7 +2942,7 @@ DEF_FUNC type_dunder_delattr
     mov rdi, rax
     call type_setattr
     ERR_M1 .tdd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2956,7 +2955,7 @@ DEF_FUNC type_dunder_delattr
 .tdd_not_str:
     SET_EXC exc_TypeError_type, "attribute name must be string"
 .tdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC type_dunder_delattr

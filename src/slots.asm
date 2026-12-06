@@ -43,7 +43,6 @@ endstruc
 
 extern obj_is_true
 extern object_type
-extern none_singleton
 extern dunder_lookup
 extern dunder_lookup_owner
 extern dunder_call_1
@@ -1707,11 +1706,11 @@ global slot_tp_descr_get
 DEF_FUNC_BARE slot_tp_descr_get
     test rsi, rsi
     jnz .stdg_have_obj
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .stdg_have_obj:
     test rdx, rdx
     jnz .stdg_have_owner
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .stdg_have_owner:
     lea rcx, [rel sl_get_name]
     jmp dunder_call_3

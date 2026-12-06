@@ -39,7 +39,6 @@ extern exc_isinstance
 
 extern exc_TypeError_type
 
-extern none_singleton
 
 
 extern obj_decref
@@ -85,7 +84,7 @@ DEF_FUNC_BARE op_push_exc_info
 
     mov dword [r12 + PyFrame.exc_depth], 1
     mov rcx, [r15 + ThreadState.handled_exception]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF_VM rdx
     VPUSH_PTR rdx            ; push None (sentinel for caller's exc)
     INCREF_VM rax
@@ -107,7 +106,7 @@ DEF_FUNC_BARE op_push_exc_info
     mov rdx, [r15 + ThreadState.handled_exception]
     test rdx, rdx
     jnz .have_prev
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF_VM rdx
 .have_prev:
     VPUSH_PTR rdx            ; push prev_exc
@@ -133,7 +132,7 @@ DEF_FUNC_BARE op_pop_except
     ; Install the restored exception FIRST, and only then release the one it
     ; replaces.
     mov rcx, [r15 + ThreadState.handled_exception]    ; the one being taken down
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     je .pe_none
     mov [r15 + ThreadState.handled_exception], rax    ; the stack's reference moves into it
@@ -267,7 +266,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     ; Check if exc_value is None → no match
     mov rdi, [rbp - CEM_EXC]
     mov rsi, [rbp - CEM_MTYPE]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .cem_no_match
 
@@ -329,7 +328,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     VPOP rdi                 ; pop exc_value
     call obj_decref
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax            ; push rest = None
 
@@ -365,7 +364,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     mov rax, [rbp - CEM_REST]
     test rax, rax
     jnz .cem_push_rest
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
 .cem_push_rest:
     VPUSH_PTR rax
@@ -379,7 +378,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     mov rax, [rbp - CEM_MATCH]
     jmp .cem_push_match
 .cem_push_none_match:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
 .cem_push_match:
     VPUSH_PTR rax
@@ -420,7 +419,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     mov rax, [rbp - CEM_REST]
     test rax, rax
     jnz .cem_split_push_rest
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
 .cem_split_push_rest:
     VPUSH_PTR rax
@@ -449,7 +448,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 
 .cem_no_match:
     ; No match — keep exc_value on stack, push None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax
 
@@ -608,7 +607,7 @@ DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov rax, [rcx]              ; match
     mov rdx, [rcx + 8]          ; rest
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp rax, r8
     jne .cds_inc_m
     xor eax, eax
@@ -936,7 +935,7 @@ DEF_FUNC_LOCAL raise_coerce_cause, RCC_FRAME
     mov rbx, rdi
 
     ; None is a singleton, so identity is the whole test.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .rcc_none
 

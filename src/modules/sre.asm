@@ -6,8 +6,6 @@ extern val_to_i64
 %include "object.inc"
 %include "sre.inc"
 
-extern bool_true
-extern bool_false
 extern ap_malloc
 extern ap_free
 extern obj_decref
@@ -16,7 +14,6 @@ extern dict_new
 extern dict_set
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern exc_TypeError_type
 
 ; From sre_pattern.asm

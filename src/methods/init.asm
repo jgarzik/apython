@@ -62,7 +62,6 @@ extern list_type
 extern tuple_type
 extern dict_new
 extern dict_type
-extern none_singleton
 extern builtin_func_new
 extern set_type
 extern object_type
@@ -315,7 +314,7 @@ DEF_FUNC_LOCAL dict_add_none, DAN_FRAME
     sub rsp, 8
     mov rdi, [rbp - DAN_DICT]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     add rsp, 8
     pop rdi
@@ -1957,7 +1956,7 @@ DEF_FUNC methods_init, MI_FRAME
     mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rbp - MI_KEY]
     call obj_decref

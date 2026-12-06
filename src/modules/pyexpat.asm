@@ -53,7 +53,6 @@ extern exc_ValueError_type
 extern exc_MemoryError_type
 extern exc_OverflowError_type
 extern tuple_new
-extern none_singleton
 extern bool_true
 extern bool_false
 extern str_type
@@ -341,7 +340,7 @@ PAS_VALUE equ 16
 PAS_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL px_arg_str_or_none, PAS_FRAME
     mov [rbp - PAS_MSG], rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .none
     V_TEST_PTR rdi, rax
@@ -406,7 +405,7 @@ DEF_FUNC px_parser_new, PN_FRAME
     cmp rsi, 4
     jne .nargs
     mov rax, [rdi + 24]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .encoding
     mov [rbp - PN_MAPPER], rax
@@ -451,7 +450,7 @@ DEF_FUNC px_parser_new, PN_FRAME
     ; intern: a dict or None.
     mov rdi, [rbp - PN_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .no_intern
     V_TEST_PTR rdi, rax
@@ -726,7 +725,7 @@ DEF_FUNC px_parser_child, EC_FRAME
     jne .bad_list
     mov rcx, [rcx + PyListObject.ob_item]
     mov [rbp - EC_LIST], rcx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     xor edx, edx
 .check_list:
     cmp [rcx + rdx*8], rax
@@ -888,7 +887,7 @@ DEF_FUNC px_parser_free, PF_FRAME
 .done:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1042,7 +1041,7 @@ DEF_FUNC px_error_string, ES_FRAME
 .none:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1169,7 +1168,7 @@ DEF_FUNC px_set_handler, 56
 
     mov rdi, [rbp - SH_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .clearing
     mov [rbp - SH_FN], rdi
@@ -1233,7 +1232,7 @@ DEF_FUNC px_set_handler, 56
 .done:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1614,7 +1613,7 @@ DEF_FUNC px_set_flag, SF_FRAME
     call XML_SetReturnNSTriplet wrt ..plt
 .done:
     mov rsp, [rbp - SF_SAVED]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1730,7 +1729,7 @@ DEF_FUNC px_parser_base, PB_FRAME
     jz .oom
     jmp .done
 .none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .done:
     mov rsp, [rbp - PB_SAVED]

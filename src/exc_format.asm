@@ -472,8 +472,7 @@ DEF_FUNC str_vformat, SVF_FRAME
     mov rdi, [r13]
     add r13, 8
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .svf_fail
+    ERR_NULL .svf_fail
     mov r14, rax
     lea rdi, [rbp - SVF_SB]
     lea rsi, [r14 + PyStrObject.data]
@@ -504,7 +503,7 @@ DEF_FUNC str_vformat, SVF_FRAME
 .svf_fail:
     lea rdi, [rbp - SVF_SB]
     call sb_free
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -530,8 +529,7 @@ DEF_FUNC exc_format, EXF_FRAME
     mov rdi, rsi
     lea rsi, [rbp - EXF_ARGS]
     call str_vformat            ; err: 0 means %R raised, let it stand
-    test rax, rax
-    jz .exf_done
+    ERR_NULL .exf_done
     push rax
     sub rsp, 8
     mov rdi, [rbp - EXF_TYPE]

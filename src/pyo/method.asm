@@ -29,7 +29,6 @@ extern str_new_heap
 extern func_type
 extern builtin_func_type
 extern type_type
-extern none_singleton
 extern exc_TypeError_type
 extern set_exception
 extern set_type_error_counted
@@ -194,7 +193,7 @@ DEF_FUNC method_construct, MTN_FRAME
     mov rsi, [rbx + 8]
     test rsi, rsi
     jz .mtn_none
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .mtn_none
 

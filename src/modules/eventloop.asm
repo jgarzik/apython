@@ -17,8 +17,6 @@
 %include "asyncio.inc"
 %include "eventloop.inc"
 
-extern bool_true
-extern bool_false
 extern coro_type
 extern gen_type
 extern exc_TypeError_type
@@ -32,7 +30,6 @@ extern obj_incref
 extern obj_decref
 extern gen_send
 extern gen_throw
-extern none_singleton
 extern str_from_cstr
 extern type_type
 extern ap_strcmp
@@ -241,7 +238,7 @@ DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
     ; send_value starts as None, and is OWNED from here on: task_step stores
     ; into it with an INCREF, and task_dealloc releases it.  Storing the
     ; singleton without taking a reference made that release one too many.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov [rax + AsyncTask.send_value], rcx
     INCREF rcx
     mov dword [rax + AsyncTask.done], 0
@@ -686,7 +683,7 @@ DEF_FUNC task_step, TS_FRAME
     ; When waiter resumes, SEND calls task_iternext which detects the
     ; awaited task's exception and raises it via eval_exception_unwind.
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, rbx
     call ready_enqueue
@@ -727,7 +724,7 @@ DEF_FUNC task_step, TS_FRAME
     ; Inner task already done — fast path: set send_value, re-enqueue
     ; Set None as send_value (wfa iternext will check inner task result)
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, rbx
     call ready_enqueue
@@ -878,7 +875,7 @@ DEF_FUNC task_wake_waiters, TWW_FRAME
     ; Task had exception — set send_value = None and enqueue waiter.
     ; When waiter is resumed, SEND calls task_iternext which will detect
     ; the awaited task's exception and raise it via eval_exception_unwind.
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
 
 .tw_enqueue:
@@ -1261,7 +1258,7 @@ DEF_FUNC _task_result_impl
     mov rdi, rcx
     INCREF rdi                 ; borrowed from AsyncTask; exc_install takes ownership
     call exc_install
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC _task_result_impl

@@ -9,7 +9,6 @@ extern ap_free
 extern str_from_cstr
 extern dict_new
 extern ap_strcmp
-extern none_singleton
 extern str_type
 extern bool_false
 extern bool_true
@@ -311,7 +310,7 @@ DEF_FUNC obj_repr
     ret
 
 .null_obj:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC obj_repr
@@ -846,7 +845,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     call set_type_error_with_name
     mov rdi, [rbp - OAO_GOT]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .oao_bad_nonptr:
@@ -859,7 +858,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     leave
     ret
 .oao_zero:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .oao_refuse:
@@ -2560,7 +2559,7 @@ DEF_FUNC_BARE obj_is_true
     mov rbx, rdi
 
     ; None is false (legacy — heap ptr none_singleton)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .false
 
@@ -2636,7 +2635,7 @@ DEF_FUNC_BARE obj_is_true
     jz .check_dunder_len       ; not found (NULL Value) → try __len__
 
     ; Check if __bool__ is None → TypeError
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .dunder_bool_none_error
     DECREF_V rax, rcx

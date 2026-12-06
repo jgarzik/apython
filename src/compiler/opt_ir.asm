@@ -33,7 +33,6 @@ extern buf_reserve
 extern cg_label_new
 extern opt_const_truthy
 extern op_meta
-extern none_singleton
 
 section .text
 
@@ -595,13 +594,13 @@ DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     xor eax, 1                          ; IF_FALSE
     jmp .lcp_decide
 .lcp_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rdi, rdx
     sete al
     movzx eax, al
     jmp .lcp_decide
 .lcp_not_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rdi, rdx
     setne al
     movzx eax, al

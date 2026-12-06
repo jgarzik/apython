@@ -30,7 +30,6 @@ extern obj_decref
 extern str_from_cstr_heap
 extern str_type
 extern code_type
-extern none_singleton
 extern builtin_func_new
 extern dict_set
 extern ap_memcmp
@@ -141,7 +140,7 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     DUNDER_RAISED [rbp - ICB_EXC], .icb_propagate
     SET_EXC exc_ImportError_type, "no built-in module by that name"
 .icb_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .icb_arity:
@@ -285,7 +284,7 @@ DEF_FUNC impcore_fix_co_filename, IFC_FRAME
     mov rdi, [rbp - IFC_OLD]
     call obj_decref
 .ifc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -325,7 +324,7 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     cmp rsi, 2
     jb .iwc_make
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .iwc_make
     V_TEST_PTR rdx, rcx

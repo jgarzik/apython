@@ -214,7 +214,7 @@ DEF_FUNC curses_win_new, CWN_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -582,7 +582,7 @@ DEF_FUNC_LOCAL cwm_timeout, 8
     mov rdi, rbx
     mov esi, eax
     call wtimeout wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -886,7 +886,7 @@ DEF_FUNC_LOCAL cwm_bkgdset, 24          ; + 1 push = 32, 16-aligned
     mov rdi, [rax + CURSES_WIN_PTR]
     mov esi, dword [rbp - CF_S8]
     call wbkgdset wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2549,7 +2549,7 @@ DEF_FUNC_LOCAL cwm_putwin, CPW_FRAME
     test rax, rax
     jz .fail
     DECREF_V rax, rcx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

@@ -50,7 +50,6 @@ extern obj_decref
 extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_MemoryError_type
@@ -554,7 +553,7 @@ DEF_FUNC px_intern, 40
     leave
     ret
 .null_name:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -738,7 +737,7 @@ DEF_FUNC px_cb_start_element, 120
     jz .drop_key
     jmp .have_value
 .value_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have_value:
     cmp qword [rbp - SE_ISLIST], 0
@@ -1004,7 +1003,7 @@ DEF_FUNC px_marshal, PM_FRAME
     call str_from_cstr_heap
     jmp .stored
 .as_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .stored:
     test rax, rax
@@ -1235,7 +1234,7 @@ DEF_FUNC px_cb_entity_decl, CB_FRAME
     call str_new_heap
     jmp .value
 .no_value:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .value:
     mov [rbp - CB_ARGS + 16], rax
@@ -1302,7 +1301,7 @@ DEF_FUNC_LOCAL px_content_model, CM_FRAME
     jz .drop
     jmp .name
 .no_name:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .name:
     mov rcx, [rbp - CM_ITEMS]

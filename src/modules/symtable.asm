@@ -771,7 +771,7 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov rdi, [rbp - SBT_STE]
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

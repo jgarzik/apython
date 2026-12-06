@@ -9,7 +9,6 @@ extern exc_IndexError_type
 extern exc_ValueError_type
 extern exc_SystemError_type
 extern set_exception
-extern none_singleton
 extern bool_true
 extern bool_false
 extern ap_free
@@ -555,7 +554,7 @@ DEF_FUNC code_getattr, CGA_FRAME
     leave
     ret
 .cg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -837,7 +836,7 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     mov rdi, [rbp - CPO_LIST]
     call obj_decref
 .cpo_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .cpo_args:
@@ -1273,7 +1272,7 @@ DEF_FUNC_LOCAL code_build_localsplus, CBLP_FRAME
     ret
 
 .cbl_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2462,7 +2461,7 @@ DEF_FUNC code_method_replace, CR_FRAME
 .cr_positional:
     SET_EXC exc_TypeError_type, "replace() takes no positional arguments"
 .cr_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2771,7 +2770,7 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     mov rbx, [rcx + rax*8]              ; the (start, end, line) tuple
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov rdx, [rcx + 16]                 ; the line
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .cbl_next
     V_TO_I64 rdx
@@ -2940,7 +2939,7 @@ DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
 .vfo_argerr:
     SET_EXC exc_TypeError_type, "_varname_from_oparg() takes exactly 1 argument"
 .vfo_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

@@ -32,7 +32,6 @@ extern binop_is_count
 extern seq_repeat_count
 extern slice_type
 extern slice_indices_live
-extern none_singleton
 extern bool_true
 extern bool_false
 extern set_exception
@@ -1900,13 +1899,13 @@ DEF_FUNC array_float_arg, AFA_FRAME
     mov rdi, [rbp - AFA_TMP]
     DECREF_V rdi, rcx
     SET_EXC exc_TypeError_type, "__float__ returned non-float"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .afa_bad_type:
     SET_EXC exc_TypeError_type, "must be real number"
 .afa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC array_float_arg

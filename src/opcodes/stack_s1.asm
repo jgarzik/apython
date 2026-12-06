@@ -34,7 +34,6 @@ extern opcode_dispatch_table_s1
 extern eval_return
 extern bool_true
 extern bool_false
-extern none_singleton
 extern op_load_fast_check
 extern op_pop_jump_if_false
 extern op_pop_jump_if_true
@@ -248,7 +247,7 @@ END_FUNC op_pop_jump_if_true_s1
 ;; op_pop_jump_if_none_s1 (129) -> DISPATCH (tests r14 == None; S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_none_s1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r14, rax
     je .pjin_s1_jump
     DECREF_V_LEAF r14, rdx
@@ -262,7 +261,7 @@ END_FUNC op_pop_jump_if_none_s1
 ;; op_pop_jump_if_not_none_s1 (128) -> DISPATCH (tests r14 != None; S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_not_none_s1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r14, rax
     je .pjinn_s1_stay
     mov rdi, r14

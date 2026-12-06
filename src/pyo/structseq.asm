@@ -37,7 +37,6 @@
 %include "object.inc"
 
 
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_strcmp
@@ -308,8 +307,7 @@ DEF_FUNC structseq_repr, SSR_FRAME
     mov rdi, [rdi + PyTupleObject.ob_item]
     mov rdi, [rdi + rbx*8]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .ssr_fail
+    ERR_NULL .ssr_fail
     mov rsi, rax
     mov rdi, [rbp - SSR_ACC]
     call ssr_append_obj         ; takes over the reference obj_repr returned
@@ -861,7 +859,7 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     mov rax, [r8 + rdx*8]
     test rax, rax
     jnz .ssr_seq_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ssr_seq_have:
     INCREF_V rax, r9
     mov [r12 + rdx*8], rax
@@ -891,7 +889,7 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     mov rax, [rbx + PyTupleObject_size + r8*8]
     test rax, rax
     jnz .ssr_tail_val
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ssr_tail_val:
     push rax
     sub rsp, 8

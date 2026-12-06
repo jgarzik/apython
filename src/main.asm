@@ -28,7 +28,6 @@ extern code_from_path
 extern fatal_error
 extern obj_decref
 extern str_from_cstr_heap
-extern none_singleton
 extern module_new
 extern sys_modules_dict
 extern sys_module_obj
@@ -776,7 +775,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -809,7 +808,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -821,7 +820,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -832,7 +831,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -973,7 +972,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, r14
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -1115,7 +1114,7 @@ DEF_FUNC main, 8
     jz .se_zero
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rax, [rcx]                 ; args[0] as a Value
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .se_zero
     V_IS_INT rax, rcx
@@ -1146,8 +1145,7 @@ DEF_FUNC main, 8
     mov qword [gs:ThreadState.current_exception], 0
     extern obj_str
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .se_print_err_clear
+    ERR_NULL .se_print_err_clear
     push rax                        ; save str obj (rsp aligned: 3 pushes? wait: +16 above = aligned)
     sub rsp, 8
     mov rdi, rax
@@ -2490,7 +2488,7 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     mov rax, [rbp - MWSL_ERR]
     test rax, rax
     jz .mwsl_fd2
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .mwsl_drop_fd2
     ; Look up stderr.write
@@ -2517,8 +2515,7 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     mov edx, 1
     extern obj_call_n
     call obj_call_n             ; err: tested immediately below
-    test rax, rax
-    jz .mwsl_py_err
+    ERR_NULL .mwsl_py_err
     DECREF_V rax, rcx
     ; Write newline
     lea rdi, [rel main_nl_str]
@@ -2626,7 +2623,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov rcx, [rax + PyExceptionObject.exc_tb]
     test rcx, rcx
     jnz .mre_have_tb
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .mre_have_tb:
     mov [rbp - MRE_ARGS + 16], rcx
     mov rdi, rcx
@@ -2638,7 +2635,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov rsi, [rbp - MRE_HOOK]
     test rsi, rsi
     jnz .mre_audit_go
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .mre_audit_go:
     mov rdx, [rbp - MRE_ARGS]
     mov rcx, [rbp - MRE_ARGS + 8]
@@ -2683,8 +2680,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     lea rsi, [rbp - MRE_ARGS]
     mov edx, 3
     call obj_call_n             ; err: if hook raises, report it + original exc
-    test rax, rax
-    jz .mre_hook_err
+    ERR_NULL .mre_hook_err
     DECREF_V rax, rcx
     jmp .mre_cleanup
 .mre_hook_err:

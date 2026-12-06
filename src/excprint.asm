@@ -29,7 +29,6 @@ extern exc_restore
 extern int_fits_i64
 extern int_to_i64
 extern list_type
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -123,7 +122,7 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov rax, [rbp - TPU_OBJ]
     test rax, rax
     jz .message_line
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .message_line
     CSTRING rdi, " "
@@ -838,8 +837,7 @@ DEF_FUNC tb_print_notes, TPN_FRAME
     call tb_write_margin
     mov rdi, [rbp - TPN_NOTES]
     call obj_repr               ; err: reported below
-    test rax, rax
-    jz .tpn_repr_failed
+    ERR_NULL .tpn_repr_failed
     mov [rbp - TPN_TMP], rax
     mov rdi, rax
     call tb_write_str
@@ -1197,7 +1195,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     test rdi, rdi
     jz .tp_str_exc
     ; A message of None prints nothing after the type (print_exception_message).
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .tp_msg_done
     call obj_str                ; err: 0 checked below
@@ -1412,7 +1410,7 @@ DEF_FUNC tb_syntax_header, SH_FRAME
     call sh_attr
     test rax, rax
     jz .sh_fail
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sh_have_file
     mov rdi, rax
@@ -1457,7 +1455,7 @@ DEF_FUNC tb_syntax_header, SH_FRAME
     call sh_attr
     test rax, rax
     jz .sh_fail
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sh_have_text
     mov rdi, rax
@@ -1664,7 +1662,7 @@ sh_attr_int:
     pop rdx
     test rax, rax
     jz .shi_missing
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .shi_none
     V_IS_INT rax, rcx
@@ -1730,8 +1728,7 @@ TWO_TMP   equ 8
 TWO_FRAME equ 16
 DEF_FUNC tb_write_obj_str, TWO_FRAME
     call obj_str                ; err: dropped below
-    test rax, rax
-    jz .two_fail
+    ERR_NULL .two_fail
     mov [rbp - TWO_TMP], rax
     mov rdi, rax
     call tb_write_str

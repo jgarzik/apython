@@ -28,7 +28,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_BufferError_type
 extern exc_OverflowError_type
-extern none_singleton
 extern type_type
 extern memoryview_type
 extern memoryview_from_mbuf
@@ -695,7 +694,7 @@ DEF_FUNC mbuf_from_object, MFO_FRAME
 .mfo_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -734,7 +733,7 @@ DEF_FUNC mbuf_from_buffer_proc, MFP_FRAME
 .mfp_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1064,8 +1063,7 @@ DEF_FUNC_LOCAL releasebuffer_call_python, RCP_FRAME
     mov qword [rbp - RCP_ISBW], 0
     mov rdi, [rbp - RCP_VIEW]
     call memoryview_from_buffer_restricted ; err: checked via test rax, rax below
-    test rax, rax
-    jz .rcp_unraisable_no_mv
+    ERR_NULL .rcp_unraisable_no_mv
     mov [rbp - RCP_MV], rax
 
 .rcp_invoke:
@@ -1251,7 +1249,7 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
 .wbc_overflow:
     SET_EXC exc_OverflowError_type, "buffer flags out of range"
 .wbc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1354,7 +1352,7 @@ DEF_FUNC wrap_releasebuffer, WRB_FRAME
 .wrb_already_released:
     SET_EXC exc_ValueError_type, "memoryview's buffer has already been released"
 .wrb_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC wrap_releasebuffer

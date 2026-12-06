@@ -853,8 +853,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_body_str:
     mov rdi, [rbp - FS_VALUE]
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .fs_failed
+    ERR_NULL .fs_failed
     mov [rbp - FS_BODY], rax
     ; A precision truncates a string, and it counts characters: cutting at a
     ; byte offset would split a multi-byte one in half.
@@ -1189,7 +1188,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     je .fs_align_yes
     cmp cl, '='
     je .fs_align_yes
-    xor eax, eax
+    RET_NULL
     ret
 .fs_align_yes:
     mov eax, 1

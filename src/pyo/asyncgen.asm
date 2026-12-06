@@ -24,7 +24,6 @@
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern none_singleton
 extern type_type
 extern set_exception
 extern exc_install
@@ -98,7 +97,7 @@ DEF_FUNC ags_iternext
     mov rax, [rbx + AsyncGenASend.ags_sendval]
     test rax, rax
     jz .agsi_claim_async
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .agsi_claim_async
     mov dword [rbx + AsyncGenASend.ags_state], 2
@@ -209,7 +208,7 @@ DEF_FUNC ags_iternext
     leave
     ret
 .agsi_aclose_return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbx + AsyncGenASend.gi_return_value], rax
     RET_NULL
@@ -516,7 +515,7 @@ DEF_FUNC agt_iternext, AGT_FRAME
     jz .agt_close
 
     ; Deferred validation for athrow(None)
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .agt_throw_valid
     mov rdi, rsi
@@ -633,7 +632,7 @@ DEF_FUNC agt_iternext, AGT_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .agt_close_ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbx + AsyncGenASend.gi_return_value], rax
     jmp .agt_null
@@ -769,7 +768,7 @@ DEF_FUNC_LOCAL _agen_athrow_impl, AAT_FRAME
     cmp rsi, 1
     jne .aat_validate
     mov rax, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .aat_validate
     mov rdi, [rbp - AAT_RECV]
@@ -846,7 +845,7 @@ DEF_FUNC throw_args_exc, TA_FRAME
     jz .raised                  ; a filter made it an error
     mov rdi, [rbp - TA_ARGS]
     mov rax, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .no_value                ; None is no value at all
     mov [rbp - TA_VAL], rax
@@ -854,7 +853,7 @@ DEF_FUNC throw_args_exc, TA_FRAME
     cmp qword [rbp - TA_N], 3
     jl .classify
     mov rax, [rdi + 16]         ; the traceback: None, or one
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .classify
     V_TEST_PTR rax, rcx
@@ -948,7 +947,7 @@ DEF_FUNC throw_args_exc, TA_FRAME
 
 .raised:
     ; The warning filter or the type refused; its exception is the caller's.
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1134,7 +1133,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     cmp rsi, 2
     jne .agss_go
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
     cmp dword [rax + AsyncGenASend.ags_started], 0
@@ -1148,7 +1147,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     cmp rsi, 2
     jne .agss_go
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
 
@@ -1196,7 +1195,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     jz .agss_no_val
     ; A bare StopIteration for None, as a generator returning None raises,
     ; so str(e) is "" rather than "None".
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .agss_have_val
 .agss_no_val:
@@ -1216,7 +1215,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     call exc_install
 
 .agss_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1373,7 +1372,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     lea rdi, [rel exc_StopIteration_type]
     test rsi, rsi
     jz .agtt_bare
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .agtt_have_val
 .agtt_bare:
@@ -1385,7 +1384,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     call exc_install
 
 .agtt_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1494,7 +1493,7 @@ DEF_FUNC_LOCAL _agen_asend_impl
     mov rdi, rbx
     call async_gen_iternext     ; the wrapper, with ags_sendval clear
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp r12, rcx
     je .done                    ; None is what the wrapper already resumes with
     INCREF_V r12, rcx
@@ -1698,7 +1697,7 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     INCREF_V rax, rcx
     jmp .aai_fin_store
 .aai_fin_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .aai_fin_store:
     mov [rbx + AnextAwaitable.aa_return_val], rax
@@ -1802,7 +1801,7 @@ DEF_FUNC aa_dunder_iter
     ret
 .aadi_arity:
     SET_EXC exc_TypeError_type, "__await__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC aa_dunder_iter
@@ -1833,7 +1832,7 @@ DEF_FUNC aa_dunder_next, AADN_FRAME
     lea rdi, [rel exc_StopIteration_type]
     test rsi, rsi
     jz .aadn_no_val
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .aadn_have_val
 .aadn_no_val:
@@ -1853,7 +1852,7 @@ DEF_FUNC aa_dunder_next, AADN_FRAME
     ret
 .aadn_arity:
     SET_EXC exc_TypeError_type, "__next__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC aa_dunder_next
@@ -1879,7 +1878,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     mov [rbp - AAMS_VAL], r12
 
     ; send(None) is identical to __next__()
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r12, rax
     jne .aams_non_none
     lea rdi, [rbp - AAMS_SELF]
@@ -1952,7 +1951,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     mov qword [rbx + AnextAwaitable.aa_done], 1
     mov rsi, [rbx + AnextAwaitable.aa_default]
     lea rdi, [rel exc_StopIteration_type]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .aams_si_val
     xor esi, esi
@@ -2042,13 +2041,13 @@ DEF_FUNC aa_method_close, 8     ; + 1 push = 16, 16-aligned
     jz .aamc_none
     call obj_decref
 .aamc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .aamc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2127,7 +2126,7 @@ DEF_FUNC aa_method_throw, 56
     mov qword [rbx + AnextAwaitable.aa_done], 1
     mov rsi, [rbx + AnextAwaitable.aa_default]
     lea rdi, [rel exc_StopIteration_type]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .aamt_si_val
     xor esi, esi
@@ -2135,7 +2134,7 @@ DEF_FUNC aa_method_throw, 56
     call exc_new
     mov rdi, rax
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2147,7 +2146,7 @@ DEF_FUNC aa_method_throw, 56
     jz .aamt_ret0
     call obj_decref
 .aamt_ret0:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2161,7 +2160,7 @@ DEF_FUNC aa_method_throw, 56
     call exc_new
     mov rdi, rax
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2195,26 +2194,26 @@ DEF_FUNC aa_method_throw, 56
     jz .aamt_ret0
     mov rdi, rax
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .aamt_inst:
     INCREF rdi
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .aamt_bad_exc:
     SET_EXC exc_TypeError_type, "exceptions must be classes or instances deriving from BaseException"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .aamt_arity:
     SET_EXC exc_TypeError_type, "throw() takes from 1 to 3 arguments"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

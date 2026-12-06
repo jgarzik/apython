@@ -25,7 +25,6 @@ extern eval_return
 extern obj_is_true
 extern bool_true
 extern bool_false
-extern none_singleton
 extern cell_new
 extern gen_new
 extern coro_new
@@ -189,7 +188,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
     VPOP rax                    ; rax = Value
 
     ; Check for None
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     jne .not_none
 
@@ -217,7 +216,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
     VPOP rax                    ; rax = Value
 
     ; Check for None
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     je .is_none
 
@@ -856,7 +855,7 @@ DEF_FUNC op_send, SND_FRAME
 
     ; Check if sent value is None — use iternext, otherwise send
     mov rsi, [rbp - SND_SENT]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .send_non_none
     mov rax, [rdi + PyObject.ob_type]
@@ -964,7 +963,7 @@ DEF_FUNC op_send, SND_FRAME
     jnz .send_duck_si_push
     cmp qword [gs:ThreadState.current_exception], 0
     jne .send_propagate
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
 .send_duck_si_push:
     VPUSH rax

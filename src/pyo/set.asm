@@ -1666,7 +1666,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_true:
     extern bool_true
-    lea rax, [rel bool_true]
+    RET_TRUE
     pop r13
     pop r12
     pop rbx
@@ -1674,8 +1674,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     ret
 
 .src_false:
-    extern bool_false
-    lea rax, [rel bool_false]
+    RET_FALSE
     pop r13
     pop r12
     pop rbx

@@ -18,7 +18,6 @@ extern obj_incref
 extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
-extern none_singleton
 extern module_type
 extern obj_call_n
 extern exc_set_import
@@ -282,7 +281,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
 .irr_no_package:
     SET_EXC exc_ImportError_type, "attempted relative import with no known parent package"
 .irr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -705,7 +704,7 @@ DEF_FUNC_LOCAL import_parent_is_package, IPP_FRAME
     jz .ipp_no
     V_TEST_PTR rbx, rax
     ja .ipp_yes                 ; an immediate is not a module; be lenient
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .ipp_no
     mov rax, [rbx + PyObject.ob_type]
@@ -894,7 +893,7 @@ DEF_FUNC import_module_level, IML_FRAME
     ERR_PENDING .iml_fail
     test rax, rax
     jz .iml_load
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .iml_cached_none
 
@@ -936,7 +935,7 @@ DEF_FUNC import_module_level, IML_FRAME
     pop rax
     test rax, rax
     jz .iml_load
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .iml_cached_ready
     mov qword [rbp - IML_MOD], 0
@@ -992,7 +991,7 @@ DEF_FUNC import_module_level, IML_FRAME
     mov rax, [rbp - IML_FROMLIST]
     test rax, rax
     jz .iml_no_from
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .iml_no_from
     mov rdi, rax
@@ -1144,7 +1143,7 @@ DEF_FUNC import_module_level, IML_FRAME
     jz .iml_ret_zero
     call obj_decref
 .iml_ret_zero:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1364,7 +1363,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; Check if fromlist is None (inline None has payload=0, pointer form has none_singleton)
     test rax, rax
     jz .return_top
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .return_top
     ; Check tuple size (fromlist is always None or tuple)
@@ -1412,7 +1411,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; to be tested before the want-top rewrite below, which would otherwise
     ; read PyStrObject fields off the None while looking for the first
     ; component.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cached_blocked
 
@@ -1458,7 +1457,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     mov rax, [rbp - IF_TMP]
     test rax, rax
     jz .not_cached
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cached_blocked
     jmp .cached_ready
@@ -1486,7 +1485,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     mov rdx, [rbp - IF_FROMLIST]
     test rdx, rdx
     jz .cached_want_top
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .cached_want_top
     cmp qword [rdx + PyTupleObject.ob_size], 0
@@ -1633,7 +1632,7 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     add rsp, 8
     pop rax
     ERR_NULL .isa_out_raw          ; it raised: 0 with the exception pending
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .isa_absent
     ; sys.modules holds the module; the caller takes a borrowed reference.
@@ -2104,7 +2103,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
 
 .found_in_sysmod:
     ; A None here is a BLOCK, not a module; see import_set_halted.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .fis_real
     mov rdi, [rbp - FL_NAME]
@@ -2358,7 +2357,7 @@ DEF_FUNC import_load_module, IF_FRAME
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rbp - IF_TMP]
     call obj_decref
@@ -2369,7 +2368,7 @@ DEF_FUNC import_load_module, IF_FRAME
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rbp - IF_TMP]
     call obj_decref

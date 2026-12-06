@@ -7,7 +7,6 @@ extern dict_get
 extern import_module_level
 extern builtin_import_key
 extern builtin_import_obj
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref

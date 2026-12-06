@@ -29,8 +29,6 @@ extern async_get_event_loop_internal
 extern async_get_extract_stack
 extern async_get_future_repr
 extern async_get_invalid_state_error
-extern bool_false
-extern bool_true
 extern deprecation_warn
 extern dict_new
 extern dict_set_str
@@ -47,7 +45,6 @@ extern instance_clear
 extern instance_dealloc
 extern list_append
 extern list_new
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_is_true
@@ -374,7 +371,7 @@ DEF_FUNC future_init_impl, FII_FRAME
     mov rax, [rbp - FII_LOOP]
     test rax, rax
     jz .default_loop
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .default_loop
     INCREF_V rax, rcx
@@ -455,7 +452,7 @@ DEF_FUNC future_create_cancelled_error, FCCE_FRAME
     mov rcx, [rdi + PyFutureObject.fut_cancel_msg]
     test rcx, rcx
     jz .no_msg
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     je .no_msg
     mov [rbp - FCCE_ARG], rcx
@@ -473,7 +470,7 @@ DEF_FUNC future_create_cancelled_error, FCCE_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_create_cancelled_error
@@ -516,7 +513,7 @@ DEF_FUNC future_get_result_impl, FGRI_FRAME
     ; Restore saved traceback on the exception and clear fut_exception_tb.
     mov rcx, [rdi + PyFutureObject.fut_exception_tb]
     mov qword [rdi + PyFutureObject.fut_exception_tb], 0
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     jne .tb_ready
     push rax
@@ -947,8 +944,7 @@ DEF_FUNC future_finalize_impl, FFIN_FRAME
     lea rdx, [rbp - FFIN_CTX]
     mov ecx, 1
     call async_call_method      ; err: report unraisable on failure
-    test rax, rax
-    jz .unraisable
+    ERR_NULL .unraisable
     DECREF_V rax, rcx
     jmp .cleanup
 .unraisable:
@@ -1024,7 +1020,7 @@ DEF_FUNC_LOCAL future_method_init, FI_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "Future.__init__() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_init
@@ -1043,7 +1039,7 @@ DEF_FUNC_LOCAL future_method_del
 .arity:
     FAIL exc_TypeError_type, "__del__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_del
@@ -1073,7 +1069,7 @@ DEF_FUNC_LOCAL future_method_repr, FR_FRAME
 .arity:
     FAIL exc_TypeError_type, "__repr__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_repr
@@ -1104,7 +1100,7 @@ DEF_FUNC_LOCAL future_method_result
 .arity:
     FAIL exc_TypeError_type, "result() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_result
@@ -1136,25 +1132,25 @@ DEF_FUNC_LOCAL future_method_exception
     ret
 .cancelled:
     call future_set_cancelled_error
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .not_set:
     lea rdi, [rel fmsg_exc_not_set]
     call future_set_invalid_state
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .uninit:
     lea rdi, [rel fmsg_not_init]
     call future_set_invalid_state
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .arity:
     FAIL exc_TypeError_type, "exception() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_exception
@@ -1175,7 +1171,7 @@ DEF_FUNC_LOCAL future_method_set_result
 .arity:
     FAIL exc_TypeError_type, "set_result() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_set_result
@@ -1196,7 +1192,7 @@ DEF_FUNC_LOCAL future_method_set_exception
 .arity:
     FAIL exc_TypeError_type, "set_exception() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_set_exception
@@ -1211,7 +1207,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov r8, [rdi]
     mov [rbp - FC_SELF], r8
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     mov [rbp - FC_MSG], r9
 
     test rax, rax
@@ -1261,7 +1257,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "cancel() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_cancel
@@ -1287,7 +1283,7 @@ DEF_FUNC_LOCAL future_method_cancelled
 .arity:
     FAIL exc_TypeError_type, "cancelled() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_cancelled
@@ -1313,7 +1309,7 @@ DEF_FUNC_LOCAL future_method_done
 .arity:
     FAIL exc_TypeError_type, "done() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_done
@@ -1336,7 +1332,7 @@ DEF_FUNC_LOCAL future_method_get_loop
 .arity:
     FAIL exc_TypeError_type, "get_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_get_loop
@@ -1354,7 +1350,7 @@ DEF_FUNC_LOCAL future_method_make_cancelled_error
 .arity:
     FAIL exc_TypeError_type, "_make_cancelled_error() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_make_cancelled_error
@@ -1437,7 +1433,7 @@ DEF_FUNC_LOCAL future_method_add_done_callback, FMA_FRAME
 .bad_kw:
     FAIL exc_TypeError_type, "add_done_callback() got an unexpected keyword argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_add_done_callback
@@ -1616,7 +1612,7 @@ DEF_FUNC_LOCAL future_method_remove_done_callback, FMR_FRAME
 .arity:
     FAIL exc_TypeError_type, "remove_done_callback() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_remove_done_callback
@@ -1652,7 +1648,7 @@ DEF_FUNC_LOCAL future_get_state
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_get_state
@@ -1717,7 +1713,7 @@ DEF_FUNC_LOCAL future_get_log_tb
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_get_log_tb
@@ -1840,7 +1836,7 @@ DEF_FUNC_LOCAL future_get_callbacks, FGC_FRAME
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_get_callbacks
@@ -1863,7 +1859,7 @@ DEF_FUNC_LOCAL future_get_result_attr
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_get_result_attr
@@ -1886,7 +1882,7 @@ DEF_FUNC_LOCAL future_get_exception_attr
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_get_exception_attr
@@ -1973,7 +1969,7 @@ DEF_FUNC future_new_iter, 8
 .uninit:
     FAIL exc_RuntimeError_type, "Future object is not initialized.", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1992,7 +1988,7 @@ DEF_FUNC_LOCAL future_method_await
 .arity:
     FAIL exc_TypeError_type, "__await__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_method_await
@@ -2131,7 +2127,7 @@ DEF_FUNC_LOCAL future_iter_raise_stop
     mov rsi, [rdi + PyFutureIterObject.gi_return_value]
     test rsi, rsi
     jz .bare
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .with_val
 .bare:
@@ -2168,7 +2164,7 @@ DEF_FUNC_LOCAL future_iter_method_send, FIS_FRAME
 .arity:
     FAIL exc_TypeError_type, "send() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_iter_method_send
@@ -2193,7 +2189,7 @@ DEF_FUNC_LOCAL future_iter_method_next, FIS_FRAME
 .arity:
     FAIL exc_TypeError_type, "__next__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_iter_method_next
@@ -2211,7 +2207,7 @@ DEF_FUNC_LOCAL future_iter_method_iter
 .arity:
     FAIL exc_TypeError_type, "__iter__() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_iter_method_iter
@@ -2230,7 +2226,7 @@ DEF_FUNC_LOCAL future_iter_method_close
 .arity:
     FAIL exc_TypeError_type, "close() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_iter_method_close
@@ -2259,7 +2255,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     cmp rsi, 3
     jb .args_read
     mov rax, [rdi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .check_tb
     mov [rbp - FIT_VAL], rax
@@ -2267,7 +2263,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     cmp rsi, 4
     jb .warn_throw
     mov rax, [rdi + 24]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .warn_throw
     mov [rbp - FIT_TB], rax
@@ -2366,7 +2362,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     call future_iter_clear
     mov rdi, [rbp - FIT_EXC]
     call exc_install
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -2379,7 +2375,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
 .arity:
     FAIL exc_TypeError_type, "throw() takes from 1 to 3 positional arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC future_iter_method_throw

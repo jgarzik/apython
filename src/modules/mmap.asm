@@ -23,7 +23,6 @@
 %include "object.inc"
 %include "attach.inc"
 
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -154,7 +153,7 @@ DEF_FUNC_LOCAL mc_state_arg, MSA_FRAME
 .msa_bad:
     SET_EXC exc_ValueError_type, "mmap closed or invalid"
 .msa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mc_state_arg

@@ -35,7 +35,6 @@ extern exc_ValueError_type
 extern list_append
 extern list_new
 extern list_type
-extern none_singleton
 extern obj_decref
 extern obj_incref
 extern set_exception
@@ -124,7 +123,7 @@ DEF_FUNC eg_new, EGN_FRAME
     jmp .args_set_excs
 .args_no_msg:
     ; Push None for msg if NULL
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov [r8], rdx
 .args_set_excs:
@@ -135,7 +134,7 @@ DEF_FUNC eg_new, EGN_FRAME
     mov [r8 + 8], r13
     jmp .args_done
 .args_no_excs:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov [r8 + 8], rdx
 .args_done:
@@ -279,8 +278,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov edx, 1
     extern tuple_type_call
     call tuple_type_call      ; err: the 0 is tested just below
-    test rax, rax
-    jz .egc_propagate
+    ERR_NULL .egc_propagate
     mov r12, rax
     jmp .check_nonempty
 
@@ -603,8 +601,7 @@ DEF_FUNC eg_str, EST_FRAME
     mov rdi, [rbx + PyExceptionGroupObject.exc_value]
     extern obj_str
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .est_failed
+    ERR_NULL .est_failed
     mov [rbp - EST_MSG], rax
 
     ; The message, then at most " (18446744073709551615 sub-exceptions)".
@@ -775,7 +772,7 @@ DEF_FUNC eg_getattr
     ret
 
 .return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -909,8 +906,7 @@ DEF_FUNC_LOCAL eg_match_one, EMO_FRAME
     lea rsi, [rbp - EMO_ARG]
     mov edx, 1
     call obj_call_n             ; err: 0 checked below
-    test rax, rax
-    jz .emo_err
+    ERR_NULL .emo_err
     push rax
     push rax
     mov rdi, rax
@@ -1489,7 +1485,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     call obj_decref                 ; the name
     mov rdi, [rbp - EGDV_NEW]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1503,7 +1499,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     mov rdi, [rbp - EGDV_NEW]
     DECREF_V rdi, rcx
 .egd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1579,14 +1575,14 @@ DEF_FUNC_LOCAL eg_method_split, EMS_FRAME
     mov rcx, [rbp - EMS_MATCH]
     test rcx, rcx
     jnz .ems_have_match
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
 .ems_have_match:
     mov [r8], rcx
     mov rcx, [rbp - EMS_REST]
     test rcx, rcx
     jnz .ems_have_rest
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
 .ems_have_rest:
     mov [r8 + 8], rcx
@@ -1647,7 +1643,7 @@ DEF_FUNC_LOCAL eg_method_subgroup, ESG_FRAME
 .esg_have:
     test rax, rax
     jnz .esg_out
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .esg_out:
     leave
@@ -1772,7 +1768,7 @@ DEF_FUNC_LOCAL eg_collect_leaves, ECL_FRAME
     push r12
     mov [rbp - ECL_EXC], rdi
     mov [rbp - ECL_LIST], rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .ecl_done
     call eg_is_base_exception_group
@@ -1945,7 +1941,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     mov rcx, [rax + PyListObject.ob_size]
     mov rsi, [rax + PyListObject.ob_item]
     xor edx, edx
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
 .prs_naked_scan:
     cmp rdx, rcx
     jge .prs_all_none
@@ -1972,7 +1968,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     jge .prs_split_done
     mov rsi, [rax + PyListObject.ob_item]
     mov r13, [rsi + r12*8]
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp r13, r8
     je .prs_split_next
 
@@ -2120,7 +2116,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     jmp .prs_cleanup
 
 .prs_all_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - PRS_RES], rax
 

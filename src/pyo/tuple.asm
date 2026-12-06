@@ -5,8 +5,6 @@
 %include "object.inc"
 
 extern exc_TypeError_type
-extern bool_true
-extern bool_false
 extern gc_alloc
 extern gc_track
 extern gc_track_pooled
@@ -297,7 +295,7 @@ DEF_FUNC tuple_subscript, 8
     ret
 
 .ts_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

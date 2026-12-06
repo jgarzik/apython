@@ -22,7 +22,6 @@ extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_decref
 extern set_exception
@@ -71,7 +70,7 @@ DEF_FUNC_LOCAL psh_str_arg, 8           ; + 1 push = 16-aligned
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

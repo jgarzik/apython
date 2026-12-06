@@ -632,8 +632,7 @@ DEF_FUNC_BARE eval_hook_thunk
     mov r8, r13                 ; sp
     extern mon_eval_branch
     call mon_eval_branch        ; err: 0 checked below -> .eht_raised
-    test rax, rax
-    jz .eht_raised
+    ERR_NULL .eht_raised
     mov rbx, rax
     mov r13, rdx
     cmp [r15 + ThreadState.ts_jump_pending], r12

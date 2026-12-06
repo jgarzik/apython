@@ -23,7 +23,6 @@ extern obj_decref
 extern obj_repr
 extern obj_str
 extern str_type
-extern none_singleton
 extern bool_true
 extern bool_false
 extern set_exception
@@ -167,7 +166,7 @@ DEF_FUNC scalar_dunder_new
 
 .sdn_bad:
     SET_EXC exc_TypeError_type, "__new__() argument 1 must be a subclass of int or str"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -206,12 +205,12 @@ DEF_FUNC builtin_method_format
     ret
 .bmf_bad:
     SET_EXC exc_TypeError_type, "__format__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bmf_bad_spec:
     SET_EXC exc_TypeError_type, "__format__() argument must be str"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_method_format
@@ -244,12 +243,12 @@ DEF_FUNC object_method_format
     ret
 .omf_bad:
     SET_EXC exc_TypeError_type, "__format__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omf_bad_spec:
     SET_EXC exc_TypeError_type, "__format__() argument must be str"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omf_unsupported:
@@ -259,7 +258,7 @@ DEF_FUNC object_method_format
     CSTRING rdi, `unsupported format string passed to \x01.__format__`
     extern set_type_error_with_typename
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_format
@@ -344,13 +343,13 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     jne .or_bad_nargs
     mov rax, [rdi]
     mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = None sentinel (skip override check)
     jmp object_method_reduce_ex.orx_dispatch
 .or_bad_nargs:
     SET_EXC exc_TypeError_type, "object.__reduce__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_reduce
@@ -407,7 +406,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
 .orx_nargs:
     SET_EXC exc_TypeError_type, "object.__reduce_ex__() takes exactly one argument"
 .orx_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_reduce_ex
@@ -520,7 +519,7 @@ DEF_FUNC object_method_init, OMI_FRAME
 .omi_own_init:
     SET_EXC exc_TypeError_type, \
           "object.__init__() takes exactly one argument (the instance to initialize)"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omi_no_args:
@@ -528,7 +527,7 @@ DEF_FUNC object_method_init, OMI_FRAME
     CSTRING rdi, \
         `\x01.__init__() takes exactly one argument (the instance to initialize)`
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_init
@@ -547,7 +546,7 @@ DEF_FUNC object_method_str
     ret
 .oms_bad:
     SET_EXC exc_TypeError_type, "__str__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_str
@@ -594,7 +593,7 @@ DEF_FUNC object_method_repr, 16
 
 .omr_bad:
     SET_EXC exc_TypeError_type, "__repr__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_repr
@@ -609,13 +608,13 @@ END_FUNC object_method_repr
 DEF_FUNC object_method_init_subclass
     cmp rsi, 2
     jge .omis_bad
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .omis_bad:
     SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_init_subclass
@@ -1010,7 +1009,7 @@ DEF_FUNC bytes_dunder_bytes
     xor edi, edi
     xor edx, edx
     call set_wrapper_arity
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_dunder_bytes
@@ -1932,7 +1931,7 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov rcx, [rbp - OGS_DICT]
     test rcx, rcx
     jnz .ogs_pair_dict
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .ogs_pair_dict:
     INCREF rcx
     mov [rdx], rcx
@@ -1942,14 +1941,14 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     leave
     ret
 .ogs_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .ogs_bad:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
 .ogs_err:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_getstate
@@ -2204,7 +2203,7 @@ DEF_FUNC int_dunder_bool
     xor edx, edx                ; check_num_args' wording, with no gap
     extern set_wrapper_arity
     call set_wrapper_arity
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC int_dunder_bool
@@ -2354,7 +2353,7 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     leave
     ret
 .ome_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2379,7 +2378,7 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     ret
 .ome_error:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2452,13 +2451,13 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     leave
     ret
 .omn_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .omn_error:
     SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2499,7 +2498,7 @@ DEF_FUNC object_method_hash
     ret
 .omh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_hash
@@ -2534,12 +2533,12 @@ DEF_FUNC generic_method_hash
     leave
     ret
 .gmh_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gmh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_method_hash
@@ -2741,7 +2740,7 @@ DEF_FUNC generic_method_contains
     leave
     ret
 .gmc_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gmc_false:
@@ -2750,7 +2749,7 @@ DEF_FUNC generic_method_contains
     ret
 .gmc_error:
     SET_EXC exc_TypeError_type, "__contains__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_method_contains
@@ -2895,7 +2894,7 @@ DEF_FUNC new_check_class, NCC_FRAME
     call set_new_bad_class
     jmp .ncc_fail
 .ncc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2949,7 +2948,7 @@ DEF_FUNC new_from_slot, 8               ; 3 pushes, so rsp is 16-aligned
     mov edx, 2
     call set_new_bad_class
 .nfs_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

@@ -28,7 +28,6 @@ extern rt_detach_if_threaded
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -211,7 +210,7 @@ DEF_FUNC_LOCAL rl_expect_opt_path, ROP_FRAME
     mov qword [rsi], 0
     test rdi, rdi
     jz .rop_null
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .rop_null
     V_TEST_PTR rdi, rax
@@ -345,7 +344,7 @@ DEF_FUNC_LOCAL rl_set_hook_slot, RSH_FRAME
     test rdx, rdx
     jz .rsh_clear
     mov rax, [rsi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .rsh_clear
     ; Check callable (type has tp_call or is a type/callable)
@@ -426,8 +425,7 @@ DEF_FUNC_LOCAL rl_invoke_py_hook, RIPH_FRAME
     xor edx, edx
     mov qword [gs:ThreadState.kw_names_pending], 0
     call obj_call_n             ; err: cleared below (C callback cannot propagate)
-    test rax, rax
-    jz .riph_err
+    ERR_NULL .riph_err
     DECREF_V rax, rcx
     jmp .riph_drop_hook
 .riph_err:
@@ -501,7 +499,7 @@ DEF_FUNC_LOCAL rl_cb_on_completion, ROC_FRAME
     call obj_decref
     test r12, r12
     jz .roc_clear_err
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp r12, rcx
     je .roc_drop_null
     V_TEST_PTR r12, rax
@@ -667,8 +665,7 @@ DEF_FUNC_LOCAL rl_cb_display_matches, RDM_FRAME
     mov edx, 3
     mov qword [gs:ThreadState.kw_names_pending], 0
     call obj_call_n             ; err: cleared below
-    test rax, rax
-    jz .rdm_err
+    ERR_NULL .rdm_err
     DECREF_V rax, rcx
     jmp .rdm_cleanup
 .rdm_err:
@@ -1882,7 +1879,7 @@ DEF_FUNC readline_module_create, RLM_FRAME
 
 .rlm_not_found:
     SET_EXC exc_ModuleNotFoundError_type, "No module named 'readline'"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1890,7 +1887,7 @@ DEF_FUNC readline_module_create, RLM_FRAME
 .rlm_bad_sym:
     mov qword [rel rl_handle], 0
     SET_EXC exc_ImportError_type, "libreadline is missing a required symbol"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

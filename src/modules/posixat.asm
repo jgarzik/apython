@@ -24,7 +24,6 @@ extern obj_as_index
 extern obj_is_true
 extern float_binop_accepts
 extern float_to_f64
-extern none_singleton
 extern bool_true
 extern bool_false
 extern set_oserror
@@ -146,7 +145,7 @@ END_FUNC pat_is_int
 DEF_FUNC_LOCAL pat_dirfd_arg, 16
     test rdi, rdi
     jz .pda_none
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .pda_none
     push rdi
@@ -386,7 +385,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
 .po_argerr:
     SET_EXC exc_TypeError_type, "open() missing required arguments"
 .po_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -545,7 +544,7 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
 .ps_argerr:
     SET_EXC exc_TypeError_type, "stat() takes 1 positional argument"
 .ps_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -639,7 +638,7 @@ DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
     jz .pu_no_own
     call obj_decref
 .pu_no_own:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -656,7 +655,7 @@ DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
 .pu_argerr:
     SET_EXC exc_TypeError_type, "unlink/rmdir() takes 1 positional argument"
 .pu_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -761,7 +760,7 @@ DEF_FUNC_LOCAL pat_mkdir, PM_FRAME
     jz .pm_no_own
     call obj_decref
 .pm_no_own:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -778,7 +777,7 @@ DEF_FUNC_LOCAL pat_mkdir, PM_FRAME
 .pm_argerr:
     SET_EXC exc_TypeError_type, "mkdir() takes 1 or 2 positional arguments"
 .pm_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -951,7 +950,7 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     jz .prn_no_so
     call obj_decref
 .prn_no_so:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -992,7 +991,7 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     mov edx, 1
     call posix_set_missing      ; err: returns 0 with exc pending
 .prn_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1101,7 +1100,7 @@ DEF_FUNC_LOCAL pat_symlink, PRN_FRAME
     jz .psym_no_so
     call obj_decref
 .psym_no_so:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1126,7 +1125,7 @@ DEF_FUNC_LOCAL pat_symlink, PRN_FRAME
 .psym_argerr:
     SET_EXC exc_TypeError_type, "symlink() takes at least 2 arguments"
 .psym_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1273,7 +1272,7 @@ DEF_FUNC_LOCAL pat_readlink, PRL_FRAME
 .prl_argerr:
     SET_EXC exc_TypeError_type, "readlink() takes 1 positional argument"
 .prl_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1404,7 +1403,7 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     jz .pch_ok
     call obj_decref
 .pch_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1427,7 +1426,7 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
 .pch_argerr:
     SET_EXC exc_TypeError_type, "chmod() takes 2 positional arguments"
 .pch_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1570,7 +1569,7 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     jz .pcw_ok
     call obj_decref
 .pcw_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1607,7 +1606,7 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov edx, 1
     call posix_set_missing      ; err: returns 0 with exc pending
 .pcw_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1741,7 +1740,7 @@ DEF_FUNC_LOCAL pat_access, PCH_FRAME
 .pac_argerr:
     SET_EXC exc_TypeError_type, "access() takes 2 positional arguments"
 .pac_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1827,7 +1826,7 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     inc qword [rbp - PTP_IDX]
     jmp .ptp_loop
 .ptp_ok:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1910,7 +1909,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     call pat_find_kw
     test rax, rax
     jz .put_no_ns
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .put_no_ns
     mov [rbp - PUT_NSV], rax
@@ -1928,7 +1927,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     mov rcx, [rbp - PUT_ARGS]
     mov rax, [rcx + 8]
 .put_chk_tv:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .put_no_tv
     mov [rbp - PUT_TV], rax
@@ -2014,7 +2013,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     jz .put_ok
     call obj_decref
 .put_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2031,7 +2030,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     mov edi, ebx
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2045,7 +2044,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
 .put_argerr:
     SET_EXC exc_TypeError_type, "utime() missing required argument 'path'"
 .put_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2185,7 +2184,7 @@ DEF_FUNC_LOCAL pat_listdir, PLD_FRAME
     jz .pld_f3
     call obj_decref
 .pld_f3:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2241,7 +2240,7 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     jz .pcd_ok
     call obj_decref
 .pcd_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2261,7 +2260,7 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     mov edx, 1
     call posix_set_missing      ; err: returns 0 with exc pending
 .pcd_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2320,7 +2319,7 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     jz .ptr_ok
     call obj_decref
 .ptr_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2347,7 +2346,7 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     mov edx, 1
     call posix_set_missing      ; err: returns 0 with exc pending
 .ptr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

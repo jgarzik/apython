@@ -36,7 +36,6 @@ extern sys_read
 extern sys_close
 extern str_type
 extern obj_decref
-extern none_singleton
 extern ap_memcpy
 extern traceback_type
 extern gc_alloc
@@ -622,7 +621,7 @@ TWS_SINK  equ 24
 TWS_EXC   equ 32
 TWS_FRAME equ 32
 DEF_FUNC_LOCAL tb_write_stream, TWS_FRAME
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tws_done
     mov [rbp - TWS_BUF], rdi

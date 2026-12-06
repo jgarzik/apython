@@ -178,7 +178,6 @@ SS_BLEN  equ 64
 SS_BUF   equ 72             ; the assembly buffer, ap_malloc'd
 SS_FRAME equ 80             ; + 0 pushes = 80, 16-aligned
 extern obj_getattr_opt
-extern none_singleton
 global exc_syntax_str
 DEF_FUNC exc_syntax_str, SS_FRAME
     mov [rbp - SS_EXC], rdi
@@ -193,7 +192,7 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     call ss_attr
     test rax, rax
     jnz .ss_have_msg
-    lea rax, [rel none_singleton]   ; borrowed; str(None) is "None"
+    LOAD_NONE rax    ; borrowed; str(None) is "None"
     mov rdi, rax
     call obj_str                ; err: 0 propagates
     jmp .ss_msg_str
@@ -461,8 +460,7 @@ DEF_FUNC exc_str, ES_FRAME
     jz .es_not_syntax
     mov rdi, rbx
     call exc_syntax_str          ; err: 0 with the error pending, to .es_raised
-    test rax, rax
-    jz .es_raised
+    ERR_NULL .es_raised
     pop rbx
     leave
     ret
@@ -674,8 +672,7 @@ DEF_FUNC unicode_error_str, UES_FRAME
     jz .ues_no
     mov rdi, rax
     call obj_str                ; err: checked below
-    test rax, rax
-    jz .ues_no
+    ERR_NULL .ues_no
     mov [rbp - UES_ENC_STR], rax
 
 .ues_get_obj:
@@ -763,8 +760,7 @@ DEF_FUNC unicode_error_str, UES_FRAME
     jz .ues_no
     mov rdi, rax
     call obj_str                ; err: checked below
-    test rax, rax
-    jz .ues_no
+    ERR_NULL .ues_no
     mov [rbp - UES_RSN_STR], rax
 
     ; Allocate heap buffer: enc_len + rsn_len + 160
@@ -1023,7 +1019,7 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     mov rax, [rdi]
     mov [rbp - ESS_SELF], rax
     mov rbx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rbx, rcx
     je .ess_none
     V_TEST_PTR rbx, rax
@@ -1496,7 +1492,7 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     mov rsi, [rax + PyTypeObject.tp_name]
     call exc_set_bad_keyword
 .eki_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

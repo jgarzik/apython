@@ -24,7 +24,6 @@ extern ap_memcmp
 extern obj_decref
 extern str_from_cstr_heap
 extern str_new_heap
-extern none_singleton
 extern dict_new
 extern list_new
 extern list_append
@@ -1162,13 +1161,13 @@ DEF_FUNC_LOCAL import_make_namespace, IMN_FRAME
     ; absent for __file__: CPython leaves the name bound, and code that asks
     ; whether a module has a file reads None rather than catching.
     lea rdi, [rel im_dunder_file]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call .imn_set
     lea rdi, [rel im_dunder_loader]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call .imn_set
     lea rdi, [rel im_dunder_spec]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call .imn_set
     lea rdi, [rel im_dunder_builtins]
     mov rsi, [rel builtins_dict_global]

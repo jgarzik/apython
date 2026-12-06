@@ -408,7 +408,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov r14, [rsp + 8]          ; fset
     test r13, r13
     jnz .pc_alloc
-    lea r13, [rel none_singleton]   ; property() with no getter is legal
+    LOAD_NONE r13    ; property() with no getter is legal
 
 .pc_alloc:
     ; doc and fdel, kept on the stack because rbx is about to become the new
@@ -425,7 +425,7 @@ DEF_FUNC property_construct, PC_FRAME
     ; called None: "TypeError: 'NoneType' object is not callable" where
     ; CPython raises AttributeError.  Doing it at the constructor fixes every
     ; reader at once, and .pga_fget already maps NULL back to None.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     jne .pc_get_ok
     xor r13d, r13d
@@ -444,7 +444,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov [rbx + PyPropertyObject.prop_set], r14
     pop rax                     ; fdel
     push rcx
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .pc_del_ok
     xor eax, eax
@@ -481,7 +481,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov rdi, [rbx + PyPropertyObject.prop_doc]
     test rdi, rdi
     jz .pc_doc_from_fget
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .pc_doc_clear_none
     INCREF_V rdi, rax
@@ -504,7 +504,7 @@ DEF_FUNC property_construct, PC_FRAME
     call obj_getattr_opt        ; err: checked below via current_exception
     test rax, rax
     jz .pc_doc_check_exc
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .pc_doc_drop_none
     ; obj_getattr_opt hands back a new reference; the property keeps it.
@@ -814,7 +814,7 @@ DEF_FUNC property_descr_get
     mov rsi, r12
     lea rdx, [rel prop_msg_getter]
     call property_set_no_accessor
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1129,7 +1129,7 @@ DEF_FUNC_BARE mappingproxy_subscript
     sub rsp, 8
     SET_EXC exc_TypeError_type, "object is not subscriptable"
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC mappingproxy_subscript
 
@@ -1221,8 +1221,7 @@ MPR_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
 DEF_FUNC mappingproxy_repr, MPR_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .mpr_fail
+    ERR_NULL .mpr_fail
     mov [rbp - MPR_INNER], rax
 
     CSTRING rdi, "mappingproxy("
@@ -1271,7 +1270,7 @@ DEF_FUNC mappingproxy_repr, MPR_FRAME
     mov rdi, [rbp - MPR_INNER]
     call obj_decref
 .mpr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_repr
@@ -1312,7 +1311,7 @@ END_FUNC mappingproxy_nb_or
 global mappingproxy_nb_ior
 DEF_FUNC mappingproxy_nb_ior
     SET_EXC exc_TypeError_type, "'|=' is not supported by mappingproxy; use '|' instead"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_nb_ior
@@ -1507,7 +1506,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     leave
     ret
 .gda_doc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1590,8 +1589,7 @@ DEF_FUNC getset_descr_dunder_set
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gds_fail
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1618,14 +1616,14 @@ DEF_FUNC getset_descr_dunder_delete
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gdd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .gdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
 .gdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC getset_descr_dunder_delete
@@ -2231,7 +2229,7 @@ DEF_FUNC member_descr_dunder_set
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
 .mds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC member_descr_dunder_set
@@ -2259,7 +2257,7 @@ DEF_FUNC member_descr_dunder_delete
 .mdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
 .mdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC member_descr_dunder_delete
@@ -2435,7 +2433,7 @@ DEF_FUNC func_dunder_get
     cmp rsi, 2
     jl .fdg_plain
     mov rdx, [rdi + 8]                  ; the instance
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .fdg_plain                       ; unbound access through the class
     test rdx, rdx
@@ -2461,7 +2459,7 @@ DEF_FUNC staticmethod_dunder_get
     leave
     ret
 .smg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2487,7 +2485,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 2
     jl .cmg_pair_ok             ; no instance argument at all
     mov rax, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .cmg_pair_ok
     cmp rsi, 3
@@ -2502,7 +2500,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 3
     jl .cmg_from_inst
     mov rdx, [rdi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     jne .cmg_have_owner
     xor edx, edx
@@ -2510,7 +2508,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 2
     jl .cmg_plain
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .cmg_plain
     test rdx, rdx
@@ -2549,7 +2547,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     leave
     ret
 .cmg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2567,7 +2565,7 @@ DEF_FUNC property_dunder_get
     cmp rsi, 2
     jl .pdg2_self
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .pdg2_self                       ; reached through the class
     test rdx, rdx
@@ -2595,7 +2593,7 @@ DEF_FUNC property_dunder_set, PDS2_FRAME
     mov rdi, rax
     call property_descr_set
     ERR_M1 .pds2_raised
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2627,7 +2625,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     add rsp, 16
     ERR_NULL .pdd_failed
     DECREF_V rax, rdx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

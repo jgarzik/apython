@@ -16,7 +16,6 @@ extern obj_decref
 extern obj_incref
 extern eval_frame
 extern frame_free
-extern none_singleton
 extern str_from_cstr
 extern type_type
 extern ap_strcmp
@@ -1028,7 +1027,7 @@ DEF_FUNC gen_send
     ; Sending non-None to a just-started generator or coroutine is a TypeError.
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gs_started_ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     jne .gs_just_started_err
 .gs_started_ok:
@@ -1388,7 +1387,7 @@ DEF_FUNC gen_throw, GT_FRAME
     mov rcx, [rbp - GT_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rcx
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     pop r13
     pop r12
     pop rbx
@@ -1762,10 +1761,10 @@ DEF_FUNC gen_close, GCW_FRAME
     call gen_close_impl
     test eax, eax
     jnz .gcw_propagate
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov rdi, rax
     call obj_incref
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .gcw_propagate:
@@ -2255,7 +2254,7 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     jz .gsi_no_val
     ; A generator that returns None raises a bare StopIteration in CPython,
     ; so str(e) is "" rather than "None".
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .gsi_have_val
 .gsi_no_val:
@@ -2266,7 +2265,7 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     call exc_install
 
 .gsi_propagate:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2344,7 +2343,7 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     ; args is (), so str(e) is "" and the traceback says "StopIteration" and
     ; not "StopIteration: None".  gi_return_value holds the None singleton
     ; for such a generator, which is not the same as holding nothing.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .gti_have_val
     xor esi, esi
@@ -2364,7 +2363,7 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
 .gti_propagate:
     ; The generator did not handle it, so the exception leaves throw(): it
     ; is pending, and the 0 says so.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2846,7 +2845,7 @@ DEF_FUNC gen_get_yieldfrom, 16        ; + 0 pushes = 16, 16-aligned
     call gen_yf
     test rax, rax
     jnz .ggy_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ggy_have:
     INCREF rax
     leave
@@ -2963,7 +2962,7 @@ DEF_FUNC coro_dunder_await
 .cda_arity:
     FAIL exc_TypeError_type, "__await__() takes no arguments", .cda_fail
 .cda_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_dunder_await
@@ -3061,7 +3060,7 @@ DEF_FUNC coro_wrapper_send, CWS_FRAME
 .cws_bad:
     FAIL exc_TypeError_type, "send() takes exactly one argument", .cws_fail
 .cws_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_send
@@ -3099,7 +3098,7 @@ DEF_FUNC coro_wrapper_throw, CWT_FRAME
 .cwt_bad:
     FAIL exc_TypeError_type, "throw() takes from 1 to 3 positional arguments", .cwt_fail
 .cwt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_throw
@@ -3121,7 +3120,7 @@ DEF_FUNC coro_wrapper_close, CWC_FRAME
 .cwc_bad:
     FAIL exc_TypeError_type, "close() takes no arguments", .cwc_fail
 .cwc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_close
@@ -3139,7 +3138,7 @@ DEF_FUNC coro_wrapper_dunder_iter
 .cwdi_bad:
     FAIL exc_TypeError_type, "__iter__() takes no arguments", .cwdi_fail
 .cwdi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_dunder_iter

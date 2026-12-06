@@ -39,7 +39,6 @@ extern str_type
 extern type_getattr
 extern type_repr
 extern type_type
-extern none_singleton
 extern tuple_new
 extern tuple_type
 extern ap_strcmp
@@ -1113,7 +1112,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jmp .found_in_dict
 
 .return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r14
     pop r13
@@ -1355,8 +1354,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     lea rsi, [rbp - ESA_VAL]        ; a one-Value argument array
     mov edx, 1
     call tuple_type_call      ; err: the 0 is tested just below
-    test rax, rax
-    jz .esa_fail                    ; an iterable that raised part way
+    ERR_NULL .esa_fail    ; an iterable that raised part way
     mov rdi, [rbx + PyExceptionObject.exc_args]
     mov [rbx + PyExceptionObject.exc_args], rax     ; the new tuple is owned
     test rdi, rdi
@@ -1389,7 +1387,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov qword [rbp - ESA_ISTB], 0
 .esa_field_typed:
     mov rdx, [rbp - ESA_VAL]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     jne .esa_field_check
     xor edx, edx            ; None clears it
@@ -1737,7 +1735,7 @@ DEF_FUNC exc_method_with_traceback, EWT_FRAME
     mov [rbp - EWT_SELF], rax
     mov rdx, [rdi + 8]              ; the traceback, as a Value
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .ewt_clear
     ; Only a traceback or None.  An immediate is neither, and reading ob_type

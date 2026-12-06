@@ -39,8 +39,6 @@ extern ap_strcmp
 extern ap_memcpy
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
-extern bool_true
-extern bool_false
 extern type_type
 extern hypot
 extern pow
@@ -1436,11 +1434,11 @@ DEF_FUNC complex_compare, CC_FRAME
     cmp dword [rbp - CC_OP], PY_EQ
     je .cc_ret_false
 .cc_ret_true:
-    lea rax, [rel bool_true]
+    RET_TRUE
     leave
     ret
 .cc_ret_false:
-    lea rax, [rel bool_false]
+    RET_FALSE
     leave
     ret
 .cc_decline:

@@ -40,7 +40,6 @@ extern int_is_integer
 extern math_bind_kw_named
 extern math_to_double
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_decref
 extern obj_is_true
@@ -119,7 +118,7 @@ DEF_FUNC_LOCAL mp_str_arg, 8            ; + 1 push = 16-aligned
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -184,7 +183,7 @@ DEF_FUNC_LOCAL mp_check_self, 8         ; + 1 push = 16-aligned
 .bad:
     FAIL exc_TypeError_type, "descriptor requires a '_multiprocessing.SemLock' object", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -261,7 +260,7 @@ DEF_FUNC_LOCAL semlock_alloc, SAL_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC semlock_alloc
@@ -574,7 +573,7 @@ DEF_FUNC_LOCAL semlock_m_rebuild, SLR_FRAME
 
     ; name: str or None
     mov rdi, [rbx + 32]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .name_none
     call mp_str_arg
@@ -726,7 +725,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     mov rdi, [rbp - SLA_KW1]
     test rdi, rdi
     jz .try_fast
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .try_fast
 
@@ -954,7 +953,7 @@ DEF_FUNC_LOCAL semlock_release_impl, SRL_FRAME
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

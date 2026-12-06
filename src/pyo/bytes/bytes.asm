@@ -844,8 +844,6 @@ END_FUNC bytes_iter_self
 ;; bytes_compare(PyObject *a, PyObject *b, int op) -> PyObject*
 ;; Rich comparison for bytes (supports == and !=)
 ;; ============================================================================
-extern bool_true
-extern bool_false
 
 ;; ============================================================================
 ;; bytes_like_ptr_len(rdi = a Value) -> rax = data, r10 = length, ecx = 1
