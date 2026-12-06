@@ -997,6 +997,9 @@ DEF_FUNC gen_dealloc, GD_FRAME
     push r12
 
     mov rbx, rdi
+    extern rt_shutdown_done
+    cmp byte [rel rt_shutdown_done], 0
+    jne .gd_just_free
     test qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
     jnz .gd_just_free
 

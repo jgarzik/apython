@@ -1287,11 +1287,11 @@ DEF_FUNC main, 8
     mov ebx, 120
 .no_flush_failure:
 
-    ; Break sys.modules cycle, now that no more Python can run: sys_modules_dict -> sys module -> sys_dict
-    ;   -> "modules" entry -> sys_modules_dict
-    ; NULL out sys_module.mod_dict and DECREF the old dict twice:
-    ;   once for creation ref, once for module_new INCREF
-    ;   (module_dealloc won't DECREF since we NULLed mod_dict)
+    ; Break sys.modules cycle, now that no more Python can run: disable Python
+    ; __del__ / generator finalizers before tearing down sys.__dict__ so user
+    ; data stashed on sys (e.g. sys.x = obj) does not run after sys is cleared.
+    extern rt_shutdown_done
+    mov byte [rel rt_shutdown_done], 1
     mov rax, [rel sys_module_obj]
     test rax, rax
     jz .no_sys_module

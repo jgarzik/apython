@@ -1033,8 +1033,24 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    call int_to_i64
-    mov rbx, rax
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    je .tp_lim_i64
+    cmp edx, INT_KIND_GMP
+    jne .tp_lim_done
+    ; Overflow past i64: positive clamps to INT64_MAX (unlimited), negative to 0.
+    mov eax, [rdi + PyIntObject.size]
+    test eax, eax
+    js .tp_lim_neg
+    mov rbx, 0x7fffffffffffffff
+    jmp .tp_lim_done
+.tp_lim_neg:
+    xor ebx, ebx
+    jmp .tp_lim_done
+.tp_lim_i64:
+    mov rbx, rdi
+.tp_lim_done:
     add rsp, 8
     pop rdi
     DECREF_V rdi, rcx
