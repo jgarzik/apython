@@ -749,9 +749,9 @@ END_FUNC cg_e_namedexpr
 ;; separate opcodes, which is why the compiler's comparison enum is wider than
 ;; CPython's CMP_* codes.
 ;;
-;; COMPARE_OP's oparg is (index << 4) | mask.  apython ignores the low nibble
-;; (op_compare_op does `shr ecx, 4`), but CPython's exact values are emitted so
-;; that disassembling our output against CPython's stays a clean diff.
+;; COMPARE_OP's oparg is (index << 4) | mask, CPython's exact values.  The
+;; generic op_compare_op reads the index; the specialized int and float
+;; handlers test the mask (INT_CMP_BIT in macros.inc).
 ;; ============================================================================
 CC_OP    equ 16
 CC_LINE  equ 24
@@ -3101,8 +3101,8 @@ END_FUNC cg_e_slice
 
 section .rodata
 
-;; COMPARE_OP oparg = (index << 4) | mask.  apython reads only the high nibble,
-;; but CPython's exact bytes are emitted so a disassembly diff stays clean.
+;; COMPARE_OP oparg = (index << 4) | mask.  The mask has one bit per outcome
+;; the operator calls true: 1 unordered, 2 less, 4 greater, 8 equal.
 align 8
 cmp_oparg_table:
     db 2        ; <

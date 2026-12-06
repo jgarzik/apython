@@ -1347,6 +1347,33 @@ ASM_INIT
 %endmacro
 
 ;; ============================================================================
+;; INT_CMP_BIT / FLOAT_CMP_BIT -- eax = the outcome of the compare just made
+;;
+;; COMPARE_OP's oparg is (op << 4) | mask, where the mask has one bit per
+;; outcome the operator calls true: 1 unordered, 2 less, 4 greater, 8 equal.
+;; These leave the outcome's bit in eax, so `test eax, ecx` against the oparg
+;; answers all six operators with no table and no decode of the operator.
+;;
+;; INT_CMP_BIT follows `cmp left, right` on two biased int immediates, whose
+;; unsigned order is the integers' order.  FLOAT_CMP_BIT follows
+;; `ucomisd left, right`, which reports unordered as CF = ZF = PF = 1.
+;; mov and cmov leave the flags alone.  Clobbers edx.
+;; ============================================================================
+%macro INT_CMP_BIT 0
+    mov eax, 8
+    mov edx, 2
+    cmovb eax, edx
+    mov edx, 4
+    cmova eax, edx
+%endmacro
+
+%macro FLOAT_CMP_BIT 0
+    INT_CMP_BIT
+    mov edx, 1
+    cmovp eax, edx
+%endmacro
+
+;; ============================================================================
 ;; VREPLACE2 value -- drop two stack slots and store one Value in their place
 ;;
 ;; The counterpart to reading with INT_PAIR_OR_DEOPT rather than popping.

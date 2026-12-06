@@ -24,7 +24,6 @@ section .text.hot
 
 extern opcode_table
 extern opcode_table_s1
-extern int_cmp_result
 extern bool_true
 extern bool_false
 extern list_type
@@ -464,17 +463,10 @@ END_FUNC op_binary_op_truediv_float_s1
 ;; op_compare_op_int_s1 (58) -> DISPATCH_S1 (result bool in r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int_s1
-    shr ecx, 4
     INT_PAIR_S1_OR_DEOPT .cmp_int_s1_deopt
     cmp rdx, rax
-    setae al
-    setbe dl
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    cmp byte [rdx + rax], 0
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     lea r14, [rel bool_false]
     lea rax, [rel bool_true]
     cmovne r14, rax
@@ -491,20 +483,12 @@ END_FUNC op_compare_op_int_s1
 ;; op_compare_op_int_jump_false_s1 (210) -> DISPATCH (S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int_jump_false_s1
-    shr ecx, 4
     INT_PAIR_S1_OR_DEOPT .cijf_s1_deopt
     cmp rdx, rax
-    setae al
-    setbe dl
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jnz .cijf_s1_no_jump
     lea rbx, [rbx + rdx * 2]
 .cijf_s1_no_jump:
@@ -521,20 +505,12 @@ END_FUNC op_compare_op_int_jump_false_s1
 ;; op_compare_op_int_jump_true_s1 (211) -> DISPATCH (S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int_jump_true_s1
-    shr ecx, 4
     INT_PAIR_S1_OR_DEOPT .cijt_s1_deopt
     cmp rdx, rax
-    setae al
-    setbe dl
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jz .cijt_s1_no_jump
     lea rbx, [rbx + rdx * 2]
 .cijt_s1_no_jump:
@@ -551,19 +527,10 @@ END_FUNC op_compare_op_int_jump_true_s1
 ;; op_compare_op_float_s1 (57) -> DISPATCH_S1 (result bool in r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float_s1
-    shr ecx, 4
     FLOAT_PAIR_S1_OR_DEOPT .cf_s1_deopt
     ucomisd xmm0, xmm1
-    setae al
-    setbe dl
-    setnp r8b
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    cmp byte [rdx + rax], 0
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     lea r14, [rel bool_false]
     lea rax, [rel bool_true]
     cmovne r14, rax
@@ -580,22 +547,12 @@ END_FUNC op_compare_op_float_s1
 ;; op_compare_op_float_jump_false_s1 (212) -> DISPATCH (S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float_jump_false_s1
-    shr ecx, 4
     FLOAT_PAIR_S1_OR_DEOPT .cfjf_s1_deopt
     ucomisd xmm0, xmm1
-    setae al
-    setbe dl
-    setnp r8b
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jnz .cfjf_s1_no_jump
     lea rbx, [rbx + rdx * 2]
 .cfjf_s1_no_jump:
@@ -612,22 +569,12 @@ END_FUNC op_compare_op_float_jump_false_s1
 ;; op_compare_op_float_jump_true_s1 (213) -> DISPATCH (S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float_jump_true_s1
-    shr ecx, 4
     FLOAT_PAIR_S1_OR_DEOPT .cfjt_s1_deopt
     ucomisd xmm0, xmm1
-    setae al
-    setbe dl
-    setnp r8b
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax * 2]
-    lea eax, [rax + rcx * 4]
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jz .cfjt_s1_no_jump
     lea rbx, [rbx + rdx * 2]
 .cfjt_s1_no_jump:

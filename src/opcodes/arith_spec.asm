@@ -339,7 +339,7 @@ END_FUNC op_binary_op_floordiv_int
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt (tag-based).
 ;; On guard failure: deopt back to COMPARE_OP (107).
-;; ecx = arg (comparison op = arg >> 4)
+;; ecx = arg, (op << 4) | mask of true outcomes
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 
@@ -353,10 +353,11 @@ END_FUNC op_binary_op_floordiv_int
 ;; with no tag unpacking needed.
 ;;
 ;; The answer is then taken branchlessly, after CPython's COMPARISON_BIT
-;; (Include/internal/pycore_code.h).  `2*(x>=y) + (x<=y)` is 1 for less, 2 for
-;; greater and 3 for equal -- 0 means unordered, which only floats produce --
-;; so one byte table indexed by `op*4 + that` answers all six operators with a
-;; single load, no branch, and no indirect-jump BTB entry.
+;; (Include/internal/pycore_code.h).  The oparg's low nibble is a mask with
+;; one bit per outcome the operator calls true -- 1 unordered, 2 less,
+;; 4 greater, 8 equal -- so INT_CMP_BIT turns the flags into the outcome's bit
+;; and `test eax, ecx` answers all six operators with no decode of the
+;; operator, no table load, no branch, and no indirect-jump BTB entry.
 ;;
 ;; The bool is selected with cmov for the same reason: an `i < 1000` whose
 ;; answer changes once in a loop should not cost a mispredict where a cmov
@@ -364,9 +365,10 @@ END_FUNC op_binary_op_floordiv_int
 ;; ============================================================================
 section .rodata
 align 16
+;; The table form of the same answer, for the paths that hold the operator
+;; index and not the oparg (generic COMPARE_OP, int's richcompare):
 ;; op*4 + (2*(x>=y) + (x<=y)).  Column 0 is the unordered case, which only a
-;; NaN produces, so the integer forms never index it and the float forms
-;; always do when either operand is a NaN.
+;; NaN produces.
 global int_cmp_result
 int_cmp_result:
     db 0, 1, 0, 0               ; PY_LT = 0
@@ -382,22 +384,15 @@ section .text.hot
 ;; ============================================================================
 ;; op_compare_op_int (58) -> nothing; replaces the pair with a bool
 ;;
-;; ecx = arg (comparison op = arg >> 4).  Followed by 1 CACHE entry.
+;; ecx = arg, (op << 4) | mask of true outcomes.  Followed by 1 CACHE entry.
 ;; On guard failure: deopt back to COMPARE_OP (107).
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int
-    shr ecx, 4                  ; ecx = comparison op (0-5)
     INT_PAIR_OR_DEOPT .cmp_int_deopt
     ; cmp on the biased Values, read unsigned, is the signed comparison
     cmp rdx, rax
-    setae al                    ; x >= y
-    setbe dl                    ; x <= y
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
+    and eax, ecx                ; the oparg carries the mask of true outcomes
     VREPLACE2_BOOL rax, rdx
     DISPATCH_SKIP 1
 .cmp_int_deopt:
@@ -665,19 +660,10 @@ END_FUNC op_binary_op_truediv_int
 ;; `setp` for the one that must become true.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float
-    shr ecx, 4                  ; ecx = PY_LT/LE/EQ/NE/GT/GE (0-5)
     FLOAT_PAIR_OR_DEOPT_M .cf_deopt
     ucomisd xmm0, xmm1
-    setae al                    ; x >= y -- already false when unordered
-    setbe dl                    ; x <= y -- wrongly TRUE when unordered, so
-    setnp r8b                   ;   mask it with "the pair was ordered"
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 0 = unordered, 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
+    and eax, ecx                ; the oparg carries the mask of true outcomes
     VREPLACE2_BOOL rax, rdx
     DISPATCH_SKIP 1
 .cf_deopt:
@@ -694,23 +680,13 @@ END_FUNC op_compare_op_float
 ;; object is built at all: the flags decide the branch directly.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float_jump_false
-    shr ecx, 4
     FLOAT_PAIR_OR_DEOPT_M .cfjf_deopt
     ucomisd xmm0, xmm1
-    setae al                    ; x >= y -- already false when unordered
-    setbe dl                    ; x <= y -- wrongly TRUE when unordered, so
-    setnp r8b                   ;   mask it with "the pair was ordered"
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 0 = unordered, 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
     ; Skip CACHE (2) + POP_JUMP_IF_FALSE (2) = 4 bytes; its arg is at rbx+3.
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jnz .cfjf_no_jump              ; truthy -> do not jump
     lea rbx, [rbx + rdx*2]
 .cfjf_no_jump:
@@ -729,23 +705,13 @@ END_FUNC op_compare_op_float_jump_false
 ;; comparison holds rather than when it does not.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_float_jump_true
-    shr ecx, 4
     FLOAT_PAIR_OR_DEOPT_M .cfjt_deopt
     ucomisd xmm0, xmm1
-    setae al                    ; x >= y -- already false when unordered
-    setbe dl                    ; x <= y -- wrongly TRUE when unordered, so
-    setnp r8b                   ;   mask it with "the pair was ordered"
-    and dl, r8b
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 0 = unordered, 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
     ; Skip CACHE (2) + POP_JUMP_IF_TRUE (2) = 4 bytes; its arg is at rbx+3.
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jz .cfjt_no_jump              ; falsy -> do not jump
     lea rbx, [rbx + rdx*2]
 .cfjt_no_jump:
@@ -762,26 +728,18 @@ END_FUNC op_compare_op_float_jump_true
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt.
 ;; On guard failure: deopt back to COMPARE_OP (107).
-;; ecx = arg (comparison op = arg >> 4).
+;; ecx = arg, (op << 4) | mask of true outcomes.
 ;; Followed by 1 CACHE entry (2 bytes), then POP_JUMP_IF_FALSE (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int_jump_false
-    shr ecx, 4                  ; ecx = comparison op (0-5)
     INT_PAIR_OR_DEOPT .cijf_deopt
     ; cmp on the biased Values, read unsigned, is the signed comparison
     cmp rdx, rax
-    setae al                    ; x >= y
-    setbe dl                    ; x <= y
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
     ; Skip CACHE (2) + POP_JUMP_IF_FALSE (2) = 4 bytes; its arg is at rbx+3.
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jnz .cijf_no_jump           ; truthy -> do not jump
     lea rbx, [rbx + rdx*2]
 .cijf_no_jump:
@@ -799,21 +757,13 @@ END_FUNC op_compare_op_int_jump_false
 ;; Same as above but jumps when comparison is TRUE.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op_int_jump_true
-    shr ecx, 4                  ; ecx = comparison op (0-5)
     INT_PAIR_OR_DEOPT .cijt_deopt
     ; cmp on the biased Values, read unsigned, is the signed comparison
     cmp rdx, rax
-    setae al                    ; x >= y
-    setbe dl                    ; x <= y
-    movzx eax, al
-    movzx edx, dl
-    lea eax, [rdx + rax*2]      ; 1 = less, 2 = greater, 3 = equal
-    lea eax, [rax + rcx*4]      ; + op*4
-    lea rdx, [rel int_cmp_result]
-    movzx eax, byte [rdx + rax]
+    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
     movzx edx, byte [rbx + 3]
     add rbx, 4
-    test al, al
+    test eax, ecx               ; the oparg carries the mask of true outcomes
     jz .cijt_no_jump            ; falsy -> do not jump
     lea rbx, [rbx + rdx*2]
 .cijt_no_jump:
