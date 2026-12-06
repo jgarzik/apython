@@ -1274,7 +1274,7 @@ PY_GE equ 5
 ; Execution frame layout
 struc PyFrame
     .prev_frame:    resq 1  ; +0:  ptr to previous frame
-    .code:          resq 1  ; +8:  ptr to code object
+    .code:          resq 1  ; +8:  owned code object for this invocation
     .globals:       resq 1  ; +16: ptr to globals dict
     .builtins:      resq 1  ; +24: ptr to builtins dict
     .locals:        resq 1  ; +32: ptr to locals dict (or NULL for fast locals)

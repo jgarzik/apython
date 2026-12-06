@@ -863,7 +863,7 @@ DEF_FUNC set_missing_arguments, RMA_FRAME
     push r14
     mov rbx, rdi                        ; the function
     mov r12, rsi                        ; its frame
-    mov r13, [rbx + PyFuncObject.func_code]
+    mov r13, [r12 + PyFrame.code]
     mov rcx, [r13 + PyCodeObject.co_localsplusnames]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rbp - RMA_NAMES], rcx
@@ -1505,7 +1505,8 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     mov rsi, [rax + PyFuncObject.func_qualname]
     test rsi, rsi
     jnz .ruk_have_qualname
-    mov rcx, [rax + PyFuncObject.func_code]
+    mov rcx, [rbp - RUK_FRAME_P]
+    mov rcx, [rcx + PyFrame.code]
     mov rsi, [rcx + PyCodeObject.co_qualname]
     test rsi, rsi
     jnz .ruk_have_qualname
@@ -1527,8 +1528,8 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     mov r12, [rbp - RUK_KWNAMES]
     test r12, r12
     jz .ruk_plain_unexpected
-    mov rax, [rbp - RUK_FUNC]
-    mov rax, [rax + PyFuncObject.func_code]
+    mov rax, [rbp - RUK_FRAME_P]
+    mov rax, [rax + PyFrame.code]
     mov r13d, [rax + PyCodeObject.co_posonlyargcount]
     test r13d, r13d
     jz .ruk_plain_unexpected
@@ -1674,7 +1675,8 @@ DEF_FUNC set_multiple_values, RUK_FRAME
     mov rsi, [rax + PyFuncObject.func_qualname]
     test rsi, rsi
     jnz .rmv_have_qualname
-    mov rcx, [rax + PyFuncObject.func_code]
+    mov rcx, [rbp - RUK_FRAME_P]
+    mov rcx, [rcx + PyFrame.code]
     mov rsi, [rcx + PyCodeObject.co_qualname]
     test rsi, rsi
     jnz .rmv_have_qualname

@@ -402,6 +402,7 @@ test_format
 test_format_spec_families
 test_format_spec
 test_frame_cell_detach
+test_frame_code_replacement
 test_frame_clear_generator
 test_frame_clear
 test_frame_lineno

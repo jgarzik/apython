@@ -503,21 +503,12 @@ DEF_FUNC method_repr, MR_FRAME
     lea rdx, [rel func_type]
     cmp rcx, rdx
     jne .mr_builtin_name
-    mov rdi, [rax + PyFuncObject.func_qualname]
-    test rdi, rdi
-    jnz .mr_copy_name
-    mov rdi, [rax + PyFuncObject.func_code]
-    test rdi, rdi
+    extern func_qualname_owned
+    mov rdi, rax
+    call func_qualname_owned
+    test rax, rax
     jz .mr_of
-    mov rdi, [rdi + PyCodeObject.co_qualname]
-    test rdi, rdi
-    jnz .mr_copy_name
-    mov rax, [rbp - MR_SELF]
-    mov rax, [rax + PyMethodObject.im_func]
-    mov rdi, [rax + PyFuncObject.func_name]
-    test rdi, rdi
-    jz .mr_of
-    jmp .mr_copy_name
+    jmp .mr_name_owned
 .mr_builtin_name:
     ; Not a Python function, and builtin_func_type was routed away above -- so
     ; this is some OTHER callable, and reading PyBuiltinObject.func_name off it
@@ -560,8 +551,7 @@ DEF_FUNC method_repr, MR_FRAME
     jmp .mr_name_loop
 
 .mr_of:
-    ; The name from the generic lookup is owned; every other road here holds a
-    ; borrowed one and left this slot at 0.
+    ; Release the name pinned by either name lookup.
     mov rdi, [rbp - MR_NAME]
     test rdi, rdi
     jz .mr_of_open

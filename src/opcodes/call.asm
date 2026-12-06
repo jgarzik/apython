@@ -142,16 +142,19 @@ DEF_FUNC op_call, CL_FRAME
     lea rax, [rel func_type]
     cmp [r9 + PyObject.ob_type], rax
     jne .cl_spec_try_builtin
+    OBJ_LOCK r9
     mov rax, [r9 + PyFuncObject.func_code]
     cmp r10d, [rax + PyCodeObject.co_argcount]
-    jne .cl_no_spec
+    jne .cl_spec_func_unlock
     cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
-    jne .cl_no_spec
+    jne .cl_spec_func_unlock
     test dword [rax + PyCodeObject.co_flags], \
          CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
          CO_ASYNC_GENERATOR
-    jnz .cl_no_spec
+    jnz .cl_spec_func_unlock
     mov byte [rbx - 2], OP_CALL_PY_EXACT_ARGS
+.cl_spec_func_unlock:
+    OBJ_UNLOCK r9
     jmp .cl_no_spec
 .cl_spec_try_builtin:
     extern builtin_func_type

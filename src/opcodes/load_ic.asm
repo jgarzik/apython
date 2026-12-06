@@ -490,6 +490,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; CPython's _PyFrame_PushUnspecialized does the same.
     mov [rbp - LAP_FN], rsi
     INCREF_OBJ_VM rsi, rdx
+    INCREF_OBJ_VM rax, rdx
 
 .lap_after_incref:
     ; The frame, built here rather than by frame_new -- the code object, its
@@ -632,6 +633,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 
     IC_GUARD_PROPERTY_GETTER .lap_mt_rcu_deopt
     INCREF_OBJ_VM rsi, rdx
+    INCREF_OBJ_VM rax, rdx
     IC_READ_UNLOCK_VM
 
     PUBLISH_FRAME

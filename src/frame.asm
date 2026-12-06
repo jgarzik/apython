@@ -223,6 +223,7 @@ END_FUNC frame_pool_put
 
 ;; ============================================================================
 ;; frame_new(PyCodeObject *code, PyObject *globals, PyObject *builtins, PyObject *locals) -> PyFrame*
+;; Takes its own reference to code. The other header arguments are borrowed.
 ;; Allocates and initializes a new execution frame.
 ;; rdi = code, rsi = globals, rdx = builtins, rcx = locals
 ;; ============================================================================
@@ -264,6 +265,7 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
 
     ; Fill frame header fields
     mov qword [r11 + PyFrame.prev_frame], 0
+    INCREF_OBJ rbx, rax
     mov [r11 + PyFrame.code], rbx
     mov [r11 + PyFrame.globals], r12
     mov [r11 + PyFrame.builtins], r13
@@ -409,6 +411,7 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     mov qword [rbx + PyFrame.exc_state], 0
     call obj_decref
 .no_exc_state:
+    mov r13, [rbx + PyFrame.code]
     mov rcx, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
 
     ; A datastack frame goes back by moving the top, and that is correct
@@ -421,18 +424,13 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     cmp rbx, [rcx + ThreadState.frame_datastack_end]
     jae .ff_pool
     mov [rcx + ThreadState.frame_datastack_top], rbx
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp .ff_release_code
 
 .ff_pool:
     ; Calculate frame size for pool return using the same 64-bit arithmetic as
     ; frame_new so the block returns to its original size class.
-    mov rdi, [rbx + PyFrame.code]
-    mov eax, [rdi + PyCodeObject.co_nlocalsplus]
-    mov ecx, [rdi + PyCodeObject.co_stacksize]
+    mov eax, [r13 + PyCodeObject.co_nlocalsplus]
+    mov ecx, [r13 + PyCodeObject.co_stacksize]
     add rax, rcx
     shl rax, 3
     add rax, FRAME_HEADER_SIZE
@@ -441,6 +439,9 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     mov rsi, rax            ; size
     call frame_pool_put
 
+.ff_release_code:
+    ; Drop the frame's code reference after its last use and after recycling.
+    DECREF_OBJ r13, rsi
     pop r13
     pop r12
     pop rbx
