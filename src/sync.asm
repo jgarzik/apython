@@ -6,6 +6,7 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "syscall.inc"
 %include "helgrind.inc"
 
 
@@ -32,10 +33,8 @@ extern ap_free
 extern alloc_thread_flush
 extern sre_cpcache_clear_thread
 
-SYS_arch_prctl  equ 158
 ARCH_SET_GS     equ 0x1001
 ARCH_GET_GS     equ 0x1004
-SYS_gettid_sync equ 186
 TSTATE_ALLOC_SZ equ (ThreadState_size + 63) & ~63
 
 extern rt_threaded
@@ -2099,7 +2098,7 @@ DEF_FUNC rt_foreign_enter
     call brc_register_thread
     call pthread_self wrt ..plt
     mov [rbx + ThreadState.ts_ident], rax
-    mov eax, SYS_gettid_sync
+    mov eax, SYS_gettid
     syscall
     mov [rbx + ThreadState.ts_native_id], rax
     extern tstate_link_started

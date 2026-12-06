@@ -33,6 +33,7 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "syscall.inc"
 
 
 extern bool_true
@@ -96,7 +97,6 @@ extern confstr
 extern rt_switch_interval_ns
 extern __errno_location
 
-SYS_gettid              equ 186
 PTHREAD_CREATE_DETACHED equ 1
 SIG_SETMASK             equ 2
 CLOCK_MONOTONIC         equ 1

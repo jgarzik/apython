@@ -23,6 +23,7 @@
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"
+%include "syscall.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -76,7 +77,6 @@ extern sys_lseek
 
 PD_AT_FDCWD           equ -100
 PD_AT_SYMLINK_NOFOLLOW equ 0x100
-PD_SYS_NEWFSTATAT     equ 262
 
 global direntry_type
 global scandir_iter_type
@@ -372,7 +372,7 @@ DEF_FUNC_LOCAL direntry_statbuf, DSB_FRAME
     jnz .dsb_at_sys
     mov r10d, PD_AT_SYMLINK_NOFOLLOW
 .dsb_at_sys:
-    mov eax, PD_SYS_NEWFSTATAT
+    mov eax, SYS_newfstatat
     syscall
 
 .dsb_check:

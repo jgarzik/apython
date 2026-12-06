@@ -13,6 +13,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "value.inc"
+%include "syscall.inc"
 
 extern sys_execve
 extern sys_exit_now
@@ -603,7 +604,7 @@ DEF_FUNC posix_execv, PXV_FRAME
     CSTRING rsi, ""
     lea rdx, [rbp - PXV_VEC]            ; argv
     mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, 322                        ; SYS_execveat
+    mov eax, SYS_execveat
     syscall
 .pxv_map_done:
     pop r8
@@ -634,7 +635,7 @@ DEF_FUNC posix_execv, PXV_FRAME
     CSTRING rsi, ""
     lea rdx, [rbp - PXV_VEC]            ; argv
     mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, 322                        ; SYS_execveat
+    mov eax, SYS_execveat
     syscall
 .pxv_after_exec:
     ; Only ever reached on failure.
@@ -1772,7 +1773,7 @@ DEF_FUNC posix_getpriority, PGP_FRAME
     jne .pgp_ovf
     mov rsi, rax
     mov rdi, [rbp - PGP_WHICH]
-    mov eax, 140                ; SYS_getpriority
+    mov eax, SYS_getpriority
     syscall
     POSIX_CHECK_RET rax, 0, .pgp_fail
     mov edi, 20
@@ -1834,7 +1835,7 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
     mov rdx, rax
     mov rdi, [rbp - PSP2_WHICH]
     mov rsi, [rbp - PSP2_WHO]
-    mov eax, 141                ; SYS_setpriority
+    mov eax, SYS_setpriority
     syscall
     POSIX_CHECK_RET rax, 0, .psp2_fail
     LOAD_NONE rax
@@ -1872,7 +1873,7 @@ DEF_FUNC posix_unshare, 16
     cmp rax, rcx
     jne .punsh_ovf
     mov rdi, rax
-    mov eax, 272                ; SYS_unshare
+    mov eax, SYS_unshare
     syscall
     POSIX_CHECK_RET rax, 0, .punsh_fail
     LOAD_NONE rax
@@ -1984,7 +1985,7 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rsi, rax
 .psns_call:
     mov rdi, [rbp - PSNS_FD]
-    mov eax, 308                ; SYS_setns
+    mov eax, SYS_setns
     syscall
     POSIX_CHECK_RET rax, 0, .psns_fail
     LOAD_NONE rax

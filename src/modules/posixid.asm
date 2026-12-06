@@ -22,6 +22,7 @@
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"
+%include "syscall.inc"
 
 extern dict_set_str
 extern posix_int_arg
@@ -81,31 +82,6 @@ extern sched_getparam
 extern sched_setparam
 extern sched_rr_get_interval
 extern sched_setaffinity
-
-;; The syscalls this file is the only user of.  runtime.asm holds the ones
-;; more than one module wants; these are spelled here, beside the functions
-;; that make them, rather than at a distance from their only caller.
-SYS_getpid          equ 39
-SYS_times           equ 100
-SYS_getuid          equ 102
-SYS_getgid          equ 104
-SYS_setuid          equ 105
-SYS_setgid          equ 106
-SYS_geteuid         equ 107
-SYS_getegid         equ 108
-SYS_setpgid         equ 109
-SYS_getppid         equ 110
-SYS_getpgrp         equ 111
-SYS_getgroups       equ 115
-SYS_getpriority     equ 140
-SYS_setpriority     equ 141
-SYS_sched_getaffinity equ 204
-SYS_pread64         equ 17
-SYS_pwrite64        equ 18
-SYS_sendfile        equ 40
-SYS_fchdir          equ 81
-SYS_mknod           equ 133
-SYS_statfs          equ 137
 
 section .text
 

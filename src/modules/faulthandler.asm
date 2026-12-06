@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "attach.inc"
+%include "syscall.inc"
 
 
 extern faultdump_dump, faultdump_refresh, faultdump_write
@@ -24,10 +25,8 @@ FH_SA_ONSTACK equ 0x08000000
 FH_SA_NODEFER equ 0x40000000
 FH_SA_SIGINFO equ 4
 FH_NSIG equ 65
-FH_FUTEX equ 202
 FH_FUTEX_WAKE_PRIVATE equ 129
 FH_FUTEX_WAIT_BITSET_PRIVATE equ 137
-FH_CLOCK_GETTIME equ 228
 FH_CLOCK_MONOTONIC equ 1
 FH_ETIMEDOUT equ 110
 FH_WATCH_TEXT_MAX equ 96
@@ -36,11 +35,6 @@ FH_SIGABRT equ 6
 FH_SIGBUS equ 7
 FH_SIGFPE equ 8
 FH_SIGSEGV equ 11
-FH_GETPID equ 39
-FH_GETTID equ 186
-FH_TGKILL equ 234
-FH_MUNMAP equ 11
-FH_SIGALTSTACK equ 131
 FH_SS_DISABLE equ 2
 FH_ALTSTACK_SIZE equ 65536     ; 64 KiB alternate signal stack per thread
 
@@ -141,13 +135,13 @@ END_FUNC fh_update_hooks_locked
 ;; fh_reraise(edi = signal) -> nothing, signal-safe
 DEF_FUNC_BARE_LOCAL fh_reraise
     mov edx, edi
-    mov eax, FH_GETPID
+    mov eax, SYS_getpid
     syscall
     mov edi, eax
-    mov eax, FH_GETTID
+    mov eax, SYS_gettid
     syscall
     mov esi, eax
-    mov eax, FH_TGKILL
+    mov eax, SYS_tgkill
     syscall
     ret
 END_FUNC fh_reraise
@@ -181,7 +175,7 @@ DEF_FUNC_LOCAL fh_fatal_signal
     mov rsi, [r12 + FatalSignal.message]
     mov rdx, [r12 + FatalSignal.length]
     call faultdump_write
-    mov eax, FH_GETTID
+    mov eax, SYS_gettid
     syscall
     mov edx, eax
     mov edi, r14d
@@ -321,7 +315,7 @@ DEF_FUNC faulthandler_install_altstack, FHAS_FRAME
     mov [rbp - FHAS_SS], rbx            ; ss_sp
     mov qword [rbp - FHAS_SS + 8], 0    ; ss_flags = 0
     mov qword [rbp - FHAS_SS + 16], FH_ALTSTACK_SIZE ; ss_size
-    mov eax, FH_SIGALTSTACK
+    mov eax, SYS_sigaltstack
     lea rdi, [rbp - FHAS_SS]
     xor esi, esi
     syscall
@@ -330,7 +324,7 @@ DEF_FUNC faulthandler_install_altstack, FHAS_FRAME
     mov [gs:ThreadState.ts_altstack], rbx
     jmp .fhas_done
 .fhas_unmap:
-    mov eax, FH_MUNMAP
+    mov eax, SYS_munmap
     mov rdi, rbx
     mov esi, FH_ALTSTACK_SIZE
     syscall
@@ -354,11 +348,11 @@ DEF_FUNC faulthandler_free_altstack, FHAF_FRAME
     mov qword [rbp - FHAF_SS], 0
     mov qword [rbp - FHAF_SS + 8], FH_SS_DISABLE
     mov qword [rbp - FHAF_SS + 16], 0
-    mov eax, FH_SIGALTSTACK
+    mov eax, SYS_sigaltstack
     lea rdi, [rbp - FHAF_SS]
     xor esi, esi
     syscall
-    mov eax, FH_MUNMAP
+    mov eax, SYS_munmap
     mov rdi, rbx
     mov esi, FH_ALTSTACK_SIZE
     syscall
@@ -623,7 +617,7 @@ DEF_FUNC_LOCAL fh_user_signal, 24
     mov [rbp - FUS_PREVIOUS], rax
     cmp r13, [r12 + UserSignal.config]
     jne .done
-    mov eax, FH_GETTID
+    mov eax, SYS_gettid
     syscall
     mov edx, eax
     mov edi, r13d
@@ -817,7 +811,7 @@ END_FUNC fh_unregister
 FWT_DEADLINE equ 16
 DEF_FUNC_LOCAL fh_watch_thread, 16
 .next_deadline:
-    mov eax, FH_CLOCK_GETTIME
+    mov eax, SYS_clock_gettime
     mov edi, FH_CLOCK_MONOTONIC
     lea rsi, [rbp - FWT_DEADLINE]
     syscall
@@ -840,7 +834,7 @@ DEF_FUNC_LOCAL fh_watch_thread, 16
     lea r10, [rbp - FWT_DEADLINE]
     xor r8d, r8d
     mov r9d, -1
-    mov eax, FH_FUTEX
+    mov eax, SYS_futex
     syscall
     cmp eax, -4                 ; EINTR
     je .wait
@@ -886,7 +880,7 @@ DEF_FUNC_LOCAL fh_cancel_locked
     lea rdi, [rel fh_watch_cancel]
     mov esi, FH_FUTEX_WAKE_PRIVATE
     mov edx, 1
-    mov eax, FH_FUTEX
+    mov eax, SYS_futex
     syscall
     mov rdi, [rel fh_watch_thread_id]
     xor esi, esi

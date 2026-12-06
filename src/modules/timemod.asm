@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "attach.inc"
+%include "syscall.inc"
 
 extern dict_get
 extern dict_set
@@ -134,9 +135,6 @@ CLOCK_BOOTTIME           equ 7
 CLOCK_REALTIME_ALARM     equ 8
 CLOCK_BOOTTIME_ALARM     equ 9
 CLOCK_TAI                equ 11
-SYS_clock_gettime        equ 228
-SYS_clock_settime        equ 227
-SYS_clock_getres         equ 229
 
 ;; ============================================================================
 ;; time_process_time_func(PyObject **args, int64_t nargs) -> rax = Value
@@ -152,7 +150,7 @@ DEF_FUNC_LOCAL time_process_time_func, 16
 
     ; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &timespec)
     ; timespec is at [rbp - TS_SEC]: tv_sec at [rbp - TS_SEC], tv_nsec at [rbp - TS_NSEC]
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_PROCESS_CPUTIME_ID
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -184,7 +182,7 @@ DEF_FUNC_LOCAL time_monotonic_func, 16
     test rsi, rsi
     jne .mono_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_MONOTONIC
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -218,7 +216,7 @@ DEF_FUNC_LOCAL time_perf_counter_func, 16
     test rsi, rsi
     jne .perf_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_MONOTONIC
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -256,7 +254,7 @@ DEF_FUNC %1, 16
     test rsi, rsi
     jne %%bad
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, %2
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -669,7 +667,7 @@ DEF_FUNC_LOCAL time_time_func, 16
     test rsi, rsi
     jne .time_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_REALTIME
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -764,7 +762,7 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     ; The GIL is given up for the sleep: other threads run while this one
     ; waits.  Everything the syscall touches is in this frame.
     ALLOW_THREADS_BEGIN
-    mov eax, 35                 ; __NR_nanosleep
+    mov eax, SYS_nanosleep
     lea rdi, [rbp - TSL_SEC]
     lea rsi, [rbp - TSL_REM]
     syscall
@@ -1876,7 +1874,7 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     ret
 .tsa_now:
     ; clock_gettime(CLOCK_REALTIME, &ts); only the seconds are wanted.
-    mov eax, 228
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_REALTIME
     lea rsi, [rbp - TSA_FRAME]
     syscall

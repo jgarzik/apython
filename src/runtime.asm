@@ -10,6 +10,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "syscall.inc"
 
 
 ;; ============================================================================
@@ -20,86 +21,6 @@
 section .text
 
 ; Eliminates libc stdio dependency for all I/O paths
-
-; Syscall numbers (x86-64)
-SYS_read            equ 0
-SYS_write           equ 1
-SYS_open            equ 2
-SYS_close           equ 3
-SYS_fstat           equ 5
-SYS_mmap            equ 9
-SYS_munmap          equ 11
-SYS_madvise         equ 28
-SYS_msync           equ 26
-SYS_mremap          equ 25
-SYS_socket          equ 41
-SYS_connect         equ 42
-SYS_accept4         equ 288
-SYS_sendto          equ 44
-SYS_recvfrom        equ 45
-SYS_sendmsg         equ 46
-SYS_recvmsg         equ 47
-SYS_poll            equ 7
-SYS_bind            equ 49
-SYS_listen          equ 50
-SYS_getsockname     equ 51
-SYS_getpeername     equ 52
-SYS_socketpair      equ 53
-SYS_setsockopt      equ 54
-SYS_getsockopt      equ 55
-SYS_shutdown        equ 48
-SYS_fcntl           equ 72
-SYS_ioctl           equ 16
-SYS_flock           equ 73
-SYS_getrusage       equ 98
-SYS_prlimit64       equ 302
-SYS_io_uring_setup  equ 425
-SYS_io_uring_enter  equ 426
-SYS_lseek           equ 8
-SYS_stat            equ 4
-SYS_lstat           equ 6
-SYS_dup             equ 32
-SYS_getpid          equ 39
-SYS_wait4           equ 61
-SYS_rename          equ 82
-SYS_symlink equ 88
-SYS_mkdir           equ 83
-SYS_rmdir           equ 84
-SYS_unlink          equ 87
-SYS_readlink        equ 89
-SYS_chmod           equ 90
-SYS_getcwd          equ 79
-SYS_getdents64      equ 217
-SYS_pipe2           equ 293
-SYS_epoll_create1   equ 291
-SYS_epoll_ctl       equ 233
-SYS_epoll_wait      equ 232
-SYS_getrandom       equ 318
-SYS_ftruncate       equ 77
-SYS_uname           equ 63
-SYS_access          equ 21
-SYS_umask           equ 95
-SYS_exit_group      equ 231
-SYS_chdir           equ 80
-SYS_truncate        equ 76
-SYS_link            equ 86
-SYS_chown           equ 92
-SYS_fchmod          equ 91
-SYS_fsync           equ 74
-SYS_dup2            equ 33
-SYS_dup3            equ 292
-SYS_utimensat       equ 280
-SYS_fork            equ 57
-SYS_execve          equ 59
-SYS_exit            equ 60
-SYS_kill            equ 62
-SYS_setsid          equ 112
-SYS_close_range     equ 436
-SYS_pidfd_open      equ 434
-SYS_rt_sigaction    equ 13
-SYS_rt_sigprocmask  equ 14
-SYS_alarm           equ 37
-SYS_pause           equ 34
 
 ;; ============================================================================
 ;; EINTR, and why these funnels retry it themselves.

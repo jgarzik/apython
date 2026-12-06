@@ -22,6 +22,7 @@
 %include "attach.inc"
 %include "threadstate.inc"
 %include "value.inc"
+%include "syscall.inc"
 
 
 extern dict_set_str
@@ -69,7 +70,6 @@ SIG_SETMASK   equ 2
 SIG_RTMIN     equ 34
 SIG_RTMAX     equ 64
 SIG_CLOCK_MONOTONIC equ 1
-SYS_PIDFD_SEND_SIGNAL equ 424
 
 ;; The kernel signal numbers run 1..NSIG-1; glibc's NSIG is 65 here.
 SIG_NSIG      equ 65
@@ -1214,7 +1214,7 @@ DEF_FUNC_LOCAL signal_method_setitimer, SSI_FRAME
     mov rdi, rax
     add rsp, 16
 
-    mov eax, 38                 ; __NR_setitimer
+    mov eax, SYS_setitimer
     lea rsi, [rbp - SSI_NEW]
     lea rdx, [rbp - SSI_OLD]
     syscall
@@ -1267,7 +1267,7 @@ DEF_FUNC_LOCAL signal_method_getitimer, SGI_FRAME
     call obj_as_index
     ERR_M1 .idx_fail
     mov rdi, rax
-    mov eax, 36                 ; __NR_getitimer
+    mov eax, SYS_getitimer
     lea rsi, [rbp - SGI_CUR]
     syscall
     test rax, rax
@@ -2019,7 +2019,7 @@ DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     mov [rbp - PFS_FLAGS], rax
 
 .pfs_do:
-    mov eax, SYS_PIDFD_SEND_SIGNAL
+    mov eax, SYS_pidfd_send_signal
     mov rdi, [rbp - PFS_PIDFD]
     mov rsi, [rbp - PFS_SIG]
     xor edx, edx                ; siginfo = NULL
