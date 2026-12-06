@@ -47,17 +47,17 @@ extern set_exception
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -69,17 +69,17 @@ extern set_exception
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -96,26 +96,26 @@ extern set_exception
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
     lea rdi, [rel %3]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -123,26 +123,26 @@ extern set_exception
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
     lea rdi, [rel %3]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -153,17 +153,17 @@ extern set_exception
 %macro SYS_ADD_INT 2
     mov rdi, %2
     call val_from_i64
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     DECREF_V rdi, rcx
 %endmacro
 
@@ -171,14 +171,12 @@ extern set_exception
 %macro SYS_ADD_OBJ 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; pad
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     lea rdx, [rel %2]
     call dict_set
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -188,14 +186,12 @@ extern set_exception
 %macro SYS_ALIAS_SLOT 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; pad
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rel %2]
     call dict_set
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 %endmacro
 
@@ -258,6 +254,11 @@ END_FUNC sm_sort_names
 SMI_ARGC  equ 8
 SMI_ARGV  equ 16
 SMI_TMP   equ 24            ; whichever object is being installed just now
+SMI_S1    equ 32            ; S1..S4: short-lived temporaries (key strings,
+SMI_S2    equ 40            ;   values being installed, argv loop state),
+SMI_S3    equ 48            ;   indexed by nesting depth
+SMI_S4    equ 56
+SMI_FRAME equ 56            ; + 5 pushes = 96, 16-aligned
 
 
 ;; ============================================================================
@@ -421,7 +422,7 @@ DEF_FUNC_LOCAL sm_add_owned, SAO_FRAME
 END_FUNC sm_add_owned
 
 ;; sys_module_init(rdi = argc, rsi = argv) -> void
-DEF_FUNC sys_module_init, 40
+DEF_FUNC sys_module_init, SMI_FRAME
     push rbx
     push r12
     push r13
@@ -446,12 +447,12 @@ DEF_FUNC sys_module_init, 40
     ; --- sys.modules ---
     lea rdi, [rel sm_modules]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, r14
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.path ---
@@ -470,23 +471,23 @@ DEF_FUNC sys_module_init, 40
     jne .path_no_placeholder
     lea rdi, [rel sm_empty]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r12
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 .path_no_placeholder:
 
     ; Store sys.path
     lea rdi, [rel sm_path]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, r12            ; DECREF sys.path (dict_set INCREF'd)
     call obj_decref
@@ -507,34 +508,34 @@ DEF_FUNC sys_module_init, 40
 .argv_loop:
     cmp rbx, rcx
     jge .argv_done
-    push rcx
-    push rdx
-    push rbx
+    mov [rbp - SMI_S1], rcx
+    mov [rbp - SMI_S2], rdx
+    mov [rbp - SMI_S3], rbx
 
     mov rdi, [rdx + rbx * 8]  ; argv[i]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S4], rax
     mov rdi, r13
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - SMI_S4]
     call obj_decref
 
-    pop rbx
-    pop rdx
-    pop rcx
+    mov rbx, [rbp - SMI_S3]
+    mov rdx, [rbp - SMI_S2]
+    mov rcx, [rbp - SMI_S1]
     inc rbx
     jmp .argv_loop
 .argv_done:
 
     lea rdi, [rel sm_argv]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, r13
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, r13            ; DECREF sys.argv (dict_set INCREF'd)
     call obj_decref
@@ -559,20 +560,20 @@ DEF_FUNC sys_module_init, 40
 .oargv_loop:
     cmp rbx, rcx
     jge .oargv_done
-    push rcx
-    push rdx
-    push rbx
+    mov [rbp - SMI_S1], rcx
+    mov [rbp - SMI_S2], rdx
+    mov [rbp - SMI_S3], rbx
     mov rdi, [rdx + rbx * 8]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S4], rax
     mov rdi, r13
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - SMI_S4]
     call obj_decref
-    pop rbx
-    pop rdx
-    pop rcx
+    mov rbx, [rbp - SMI_S3]
+    mov rdx, [rbp - SMI_S2]
+    mov rcx, [rbp - SMI_S1]
     inc rbx
     jmp .oargv_loop
 .oargv_done:
@@ -584,49 +585,49 @@ DEF_FUNC sys_module_init, 40
     ; --- sys.maxsize ---
     mov rdi, 0x7fffffffffffffff
     call val_from_i64
-    push rax                   ; save value
+    mov [rbp - SMI_S1], rax ; save value
     lea rdi, [rel sm_maxsize]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax               ; key = "maxsize" (str)
-    mov rdx, [rsp + 8]         ; value (Value)
+    mov rdx, [rbp - SMI_S1]         ; value (Value)
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref            ; DECREF key string
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     DECREF_V rdi, rcx          ; DECREF boxed PyIntObject (0x7fffffffffffffff > 2^50)
 
     ; --- sys.platform ---
     lea rdi, [rel sm_linux]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_platform]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.version ---
     lea rdi, [rel sm_version_val]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_version]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.version_info (a struct sequence) ---
@@ -683,12 +684,12 @@ DEF_FUNC sys_module_init, 40
 
     lea rdi, [rel sm_version_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -739,17 +740,17 @@ DEF_FUNC sys_module_init, 40
     lea rdx, [rel sm_mode_w]
     call fileobj_new
     mov [rel sys_stdout_obj], rax
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_stdout]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; sys.__stdout__ IS sys.stdout in CPython, and code checks the pair the way
@@ -761,29 +762,27 @@ DEF_FUNC sys_module_init, 40
     lea rsi, [rel sm_stderr_name]
     lea rdx, [rel sm_mode_w]
     call fileobj_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_stderr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
     ; the same object under its __ name, as CPython does
     lea rdi, [rel sm_dunder_stderr]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; pad
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 16]         ; the file object, still on the stack below
+    mov rdx, [rbp - SMI_S1]     ; the file object, installed above
     call dict_set_str
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.stdin (fd=0) ---
@@ -791,116 +790,110 @@ DEF_FUNC sys_module_init, 40
     lea rsi, [rel sm_stdin_name]
     lea rdx, [rel sm_mode_r]
     call fileobj_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_stdin]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
     ; the same object under its __ name, as CPython does
     lea rdi, [rel sm_dunder_stdin]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; pad
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 16]         ; the file object, still on the stack below
+    mov rdx, [rbp - SMI_S1]     ; the file object, installed above
     call dict_set_str
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.exit function ---
     lea rdi, [rel sys_exit_func]
     lea rsi, [rel sm_exit]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_exit]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.getrecursionlimit / sys.setrecursionlimit ---
     lea rdi, [rel sys_getrecursionlimit_func]
     lea rsi, [rel sm_getrecursionlimit]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_getrecursionlimit]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     lea rdi, [rel sys_setrecursionlimit_func]
     lea rsi, [rel sm_setrecursionlimit]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_setrecursionlimit]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.getdlopenflags / sys.setdlopenflags ---
     lea rdi, [rel sys_getdlopenflags_func]
     CSTRING rsi, "getdlopenflags"
     call builtin_func_new
-    push rax
-    sub rsp, 8
+    mov [rbp - SMI_S1], rax
     CSTRING rdi, "getdlopenflags"
     call str_from_cstr_heap
-    mov [rsp], rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    mov rdi, [rsp + 8]
-    add rsp, 16
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     lea rdi, [rel sys_setdlopenflags_func]
     CSTRING rsi, "setdlopenflags"
     call builtin_func_new
-    push rax
-    sub rsp, 8
+    mov [rbp - SMI_S1], rax
     CSTRING rdi, "setdlopenflags"
     call str_from_cstr_heap
-    mov [rsp], rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    mov rdi, [rsp + 8]
-    add rsp, 16
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.implementation ---
@@ -918,47 +911,43 @@ DEF_FUNC sys_module_init, 40
 
     lea rdi, [rel sm_apython_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_name]
     mov rdx, rax
     call namespace_set
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     lea rdi, [rel sm_cache_tag_val]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_cache_tag]
     mov rdx, rax
     call namespace_set
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; version comes back out of the sys dict rather than a stale register
     lea rdi, [rel sm_version_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     call dict_get_str
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - SMI_S1]
+    mov [rbp - SMI_S1], rax
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SMI_S1]
     test rax, rax
     jz .no_impl_version
-    push rax
-    sub rsp, 8
+    mov [rbp - SMI_S1], rax
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_version]
     mov rdx, rax
     call namespace_set
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     DECREF_V rdi, rdx
 .no_impl_version:
 
@@ -969,12 +958,12 @@ DEF_FUNC sys_module_init, 40
 
     lea rdi, [rel sm_implementation]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rbp - SMI_TMP]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, [rbp - SMI_TMP]
     call obj_decref
@@ -985,12 +974,12 @@ DEF_FUNC sys_module_init, 40
     mov [rbp - SMI_TMP], rax
     lea rdi, [rel sm_warnoptions]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rbp - SMI_TMP]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, [rbp - SMI_TMP]
     call obj_decref
@@ -1051,12 +1040,12 @@ DEF_FUNC sys_module_init, 40
 
     lea rdi, [rel sm_builtin_module_names]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rbp - SMI_TMP]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, [rbp - SMI_TMP]
     call obj_decref
@@ -1064,17 +1053,17 @@ DEF_FUNC sys_module_init, 40
     ; --- sys.byteorder ---
     lea rdi, [rel sm_little]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_byteorder]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.flags ---
@@ -1121,12 +1110,12 @@ DEF_FUNC sys_module_init, 40
     call structseq_set
     lea rdi, [rel sm_flags]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -1161,12 +1150,12 @@ DEF_FUNC sys_module_init, 40
     SS_SET 10, V_INT(1)
     lea rdi, [rel sm_float_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -1185,12 +1174,12 @@ DEF_FUNC sys_module_init, 40
     SS_SET 3, V_INT(640)
     lea rdi, [rel sm_int_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -1225,12 +1214,12 @@ DEF_FUNC sys_module_init, 40
     SS_SET 8, V_INT(0)
     lea rdi, [rel sm_hash_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -1265,12 +1254,12 @@ DEF_FUNC sys_module_init, 40
     call structseq_set
     lea rdi, [rel sm_thread_info]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -1279,17 +1268,17 @@ DEF_FUNC sys_module_init, 40
     lea rdi, [rel sys_getdefaultencoding_func]
     lea rsi, [rel sm_getdefaultencoding]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_getdefaultencoding]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.getfilesystemencoding function ---
@@ -1300,17 +1289,17 @@ DEF_FUNC sys_module_init, 40
     lea rdi, [rel sys_getfsencoding_func]
     lea rsi, [rel sm_getfsencoding]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_getfsencoding]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.getfilesystemencodeerrors function ---
@@ -1320,17 +1309,17 @@ DEF_FUNC sys_module_init, 40
     lea rdi, [rel sys_getfsencodeerrors_func]
     lea rsi, [rel sm_getfsencodeerrors]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_getfsencodeerrors]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.excepthook / sys.__excepthook__ / sys.unraisablehook ---
@@ -1454,34 +1443,34 @@ DEF_FUNC sys_module_init, 40
     lea rdi, [rel sys_intern_func]
     lea rsi, [rel sm_intern]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_intern]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.get_int_max_str_digits function ---
     lea rdi, [rel sys_get_int_max_str_digits_func]
     lea rsi, [rel sm_get_int_max_str_digits]
     call builtin_func_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_get_int_max_str_digits]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S2], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - SMI_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     ; --- sys.set_int_max_str_digits function ---
@@ -1518,23 +1507,23 @@ DEF_FUNC sys_module_init, 40
     ; which is the shape and the only honest content.
     mov edi, 3
     call tuple_new
-    push rax
+    mov [rbp - SMI_S1], rax
     lea rdi, [rel sm_apython]
     call str_from_cstr_heap
-    mov rcx, [rsp]
+    mov rcx, [rbp - SMI_S1]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     lea rdi, [rel sm_empty]
     call str_from_cstr_heap
-    mov rcx, [rsp]
+    mov rcx, [rbp - SMI_S1]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     lea rdi, [rel sm_empty]
     call str_from_cstr_heap
-    mov rcx, [rsp]
+    mov rcx, [rbp - SMI_S1]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
-    pop rsi
+    mov rsi, [rbp - SMI_S1]
     lea rdi, [rel sm_git]
     mov rdx, r15
     call sm_add_owned
@@ -1575,12 +1564,12 @@ DEF_FUNC sys_module_init, 40
     ; Register sys in sys.modules
     lea rdi, [rel sm_sys]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMI_S1], rax
     mov rdi, r14                ; sys.modules dict
     mov rsi, rax
     mov rdx, [rel sys_module_obj]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - SMI_S1]
     call obj_decref
 
     pop r15
@@ -1647,14 +1636,11 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
     jz .sgs_ret
-    push rax
     mov rdi, rax
     call int_to_i64
     add rax, GC_HEAD_SIZE
     mov rdi, rax
     call val_from_i64
-    mov [rsp], rax
-    pop rax
 .sgs_ret:
     leave
     ret                         ; already a Value
@@ -2133,10 +2119,11 @@ END_FUNC sys_getfsencoding_func
 
 ;; sys_intern_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC sys_intern_func
+SI_FRAME  equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC sys_intern_func, SI_FRAME
+    push rbx
     cmp rsi, 1
     jne .si_error               ; exactly one argument, as CPython requires
-    push rbx
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .si_not_str
@@ -2156,14 +2143,15 @@ DEF_FUNC sys_intern_func
     ret
 .si_not_str:
     mov rsi, rbx
-    pop rbx
     extern set_type_error_with_name
     CSTRING rdi, `intern() argument must be str, not \x01`
     call set_type_error_with_name
+    pop rbx
     leave
     ret
 .si_error:
     SET_EXC exc_TypeError_type, "sys.intern() takes exactly one argument"
+    pop rbx
     leave
     ret
 END_FUNC sys_intern_func

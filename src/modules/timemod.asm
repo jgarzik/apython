@@ -50,7 +50,8 @@ extern tuple_new
 TAI_VAL   equ 8
 TAI_NAME  equ 16
 TAI_OBJ   equ 24
-TAI_FRAME equ 32            ; + 0 pushes = 32
+TAI_S1    equ 32            ; the name string, across dict_set
+TAI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     mov [rbp - TAI_VAL], rdi
     mov [rbp - TAI_NAME], rsi
@@ -58,13 +59,13 @@ DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     mov [rbp - TAI_OBJ], rax
     mov rdi, [rbp - TAI_NAME]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TAI_S1], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, [rbp - TAI_OBJ]
     call dict_set       ; err: returned to the caller, once the name and the int are released
     mov [rbp - TAI_VAL], rax    ; dict_set's answer, across the releases
-    pop rdi
+    mov rdi, [rbp - TAI_S1]
     call obj_decref
     mov rdi, [rbp - TAI_OBJ]
     DECREF_V rdi, rsi
@@ -87,17 +88,17 @@ extern daylight
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 %endmacro
 
@@ -975,35 +976,38 @@ section .text
 ;; file needs the dict after import.
 ;; ============================================================================
 PTZ_RC    equ 8
-DEF_FUNC_LOCAL tm_publish_tz, 16      ; + 0 pushes = 16, 16-aligned
+PTZ_S1    equ 16            ; S1/S2: the strings and tuple being built
+PTZ_S2    equ 24
+PTZ_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL tm_publish_tz, PTZ_FRAME
     call tzset
     lea rax, [rel tzname]
     mov rdi, [rax]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S1], rax
     lea rax, [rel tzname]
     mov rdi, [rax + 8]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S2], rax
     mov edi, 2
     call tuple_new
     mov rcx, [rax + PyTupleObject.ob_item]
-    pop rdx
+    mov rdx, [rbp - PTZ_S2]
     mov [rcx + 8], rdx
-    pop rdx
+    mov rdx, [rbp - PTZ_S1]
     mov [rcx], rdx
-    push rax
+    mov [rbp - PTZ_S1], rax
     lea rdi, [rel tm_tzname]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - PTZ_S1]
     call dict_set       ; err: tested once the name and the tuple are released
     mov [rbp - PTZ_RC], rax     ; dict_set's answer, across the releases
-    pop rdi
+    mov rdi, [rbp - PTZ_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - PTZ_S1]
     call obj_decref
     cmp qword [rbp - PTZ_RC], 0
     jne .ptz_fail
@@ -1086,7 +1090,10 @@ section .text
 ;; time_module_create() -> PyObject*
 ;; Creates and returns the time module
 ;; ============================================================================
-DEF_FUNC time_module_create
+TMC_S1    equ 8             ; S1/S2: the object and name being installed
+TMC_S2    equ 16
+TMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC time_module_create, TMC_FRAME
     push rbx
     push r12
 
@@ -1098,17 +1105,17 @@ DEF_FUNC time_module_create
     lea rdi, [rel time_process_time_func]
     lea rsi, [rel tm_process_time]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_process_time]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; --- localtime / gmtime / mktime / strftime, and struct_time ---
@@ -1143,17 +1150,17 @@ DEF_FUNC time_module_create
     call structseq_init_type
     lea rax, [rel struct_time_type]
     INCREF rax
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_struct_time]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; --- the integer-nanosecond clocks, and _STRUCT_TM_ITEMS ---
@@ -1214,78 +1221,78 @@ DEF_FUNC time_module_create
     lea rdi, [rel time_time_func]
     lea rsi, [rel tm_time_name]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_time_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     lea rdi, [rel time_sleep_func]
     lea rsi, [rel tm_sleep]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_sleep]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Add monotonic function
     lea rdi, [rel time_monotonic_func]
     lea rsi, [rel tm_monotonic]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_monotonic]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Add perf_counter function
     lea rdi, [rel time_perf_counter_func]
     lea rsi, [rel tm_perf_counter]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_perf_counter]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Create module object
     lea rdi, [rel tm_time]
     call str_from_cstr_heap
-    push rax                ; save name for DECREF
+    mov [rbp - TMC_S1], rax ; save name for DECREF
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax            ; save module
-    pop rdi                 ; DECREF name (module_new INCREF'd)
+    mov rdi, [rbp - TMC_S1] ; DECREF name (module_new INCREF'd)
     call obj_decref
     mov rdi, r12            ; DECREF dict (module_new INCREF'd)
     call obj_decref
