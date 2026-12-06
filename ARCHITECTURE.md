@@ -32,7 +32,7 @@ Key design points:
   State 1 (`opcode_table_s1`, `src/opcodes/stack_s1.asm`, `stack_s1_spec.asm`)
   keeps TOS live in `r14` (`DISPATCH_S1`) across hot loads, stores, unary/binary
   ops, compare-jumps, subscripts, and attribute ICs. Unhandled opcodes spill
-  via `eval_s1_spill_dispatch`; tracing toggles `opcode_dispatch_table_s1` to
+  through a per-opcode `S1_SPILL` stub (a monomorphic jump via `opcode_table`); tracing toggles `opcode_dispatch_table_s1` to
   `opcode_trace_table_s1` (`eval_s1_hook_thunk`); cold deallocs, calls, and
   raises materialize `r14` with `PUBLISH_FRAME` first so GC, tracebacks, and
   unwinding always observe canonical State 0. Disable for A/B testing with

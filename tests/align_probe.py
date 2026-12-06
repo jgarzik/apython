@@ -74,7 +74,6 @@ def find_handlers():
         "eval_dispatch",
         "eval_hook_thunk",
         "eval_exception_unwind",
-        "eval_s1_spill_dispatch",
         "eval_s1_hook_thunk",
     }
     for tbl in ("opcode_table", "opcode_table_s1"):

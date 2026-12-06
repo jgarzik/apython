@@ -1615,17 +1615,6 @@ op_load_assertion_error:
     DISPATCH
 
 ;; ============================================================================
-;; eval_s1_spill_dispatch(rax = op, ecx = arg, r14 = cached TOS) -> State-0 handler
-;; Default entry in opcode_table_s1: materializes cached TOS onto [r13] and
-;; transfers control to the canonical State-0 handler.
-;; ============================================================================
-DEF_FUNC_BARE eval_s1_spill_dispatch
-    VPUSH r14
-    mov rdx, [rel opcode_dispatch_table]
-    jmp [rdx + rax*8]
-END_FUNC eval_s1_spill_dispatch
-
-;; ============================================================================
 ;; eval_s1_hook_thunk(rax = op, ecx = arg, r14 = cached TOS) -> eval_hook_thunk
 ;; State-1 tracing entry: spills cached TOS so trace/profile/fault hooks always
 ;; observe the canonical State-0 stack.
@@ -1964,66 +1953,95 @@ opcode_table:
     dq op_unimplemented      ; 254
     dq op_unimplemented      ; 255
 
+; S1_SPILL first[, last] -- State-1 table entries for opcodes with no State-1
+; handler.  Each gets its own stub, op_s1_spill_<n>, laid down in .text beside
+; the table entry that names it: spill the cached TOS onto [r13], then jump
+; through opcode_table[n] to the State-0 handler.  One stub per opcode makes
+; every such jump monomorphic -- the one shared stub this replaces fanned out
+; to some two hundred targets from a single indirect jump -- and opcode_table
+; stays the only place a handler is named.
+;
+; The stubs need not consult opcode_dispatch_table: while a trace hook is
+; set, opcode_dispatch_table_s1 is opcode_trace_table_s1 and no stub runs.
+%macro S1_SPILL 1-2
+%if %0 == 2
+  %assign %%last %2
+%else
+  %assign %%last %1
+%endif
+%assign %%n %1
+%rep %%last - %1 + 1
+    [section .text]
+    global op_s1_spill_%[%%n]:function (op_s1_spill_%[%%n].end - op_s1_spill_%[%%n])
+op_s1_spill_%[%%n]:
+    VPUSH r14
+    jmp [rel opcode_table + %%n * 8]
+op_s1_spill_%[%%n].end:
+    __?SECT?__
+    dq op_s1_spill_%[%%n]
+%assign %%n %%n + 1
+%endrep
+%endmacro
+
 ; State-1 (TOS cached in r14) 256-entry dispatch table.  Opcodes without a
-; dedicated S1 handler point to eval_s1_spill_dispatch, which spills r14 onto
-; [r13] and jumps into opcode_dispatch_table[rax].
+; dedicated S1 handler get an S1_SPILL stub.
 align 64
 global opcode_table_s1
 opcode_table_s1:
     dq op_cache_s1               ; 0   = CACHE
     dq op_pop_top_s1             ; 1   = POP_TOP
-    times 4 dq eval_s1_spill_dispatch     ; 2..5
+    S1_SPILL 2, 5
     dq op_binary_op_add_float_s1 ; 6   = BINARY_OP_ADD_FLOAT
     dq op_binary_op_add_int_s1   ; 7   = BINARY_OP_ADD_INT
-    dq eval_s1_spill_dispatch    ; 8
+    S1_SPILL 8
     dq op_nop_s1                 ; 9   = NOP
-    dq eval_s1_spill_dispatch    ; 10
+    S1_SPILL 10
     dq op_unary_negative_s1      ; 11  = UNARY_NEGATIVE
     dq op_unary_not_s1           ; 12  = UNARY_NOT
     dq op_binary_op_multiply_float_s1 ; 13 = BINARY_OP_MULTIPLY_FLOAT
     dq op_binary_op_multiply_int_s1   ; 14 = BINARY_OP_MULTIPLY_INT
     dq op_unary_invert_s1        ; 15  = UNARY_INVERT
     dq op_binary_op_subtract_float_s1 ; 16 = BINARY_OP_SUBTRACT_FLOAT
-    dq eval_s1_spill_dispatch    ; 17
+    S1_SPILL 17
     dq op_binary_op_subtract_int_s1   ; 18 = BINARY_OP_SUBTRACT_INT
-    times 2 dq eval_s1_spill_dispatch     ; 19..20
+    S1_SPILL 19, 20
     dq op_binary_subscr_list_int_s1   ; 21 = BINARY_SUBSCR_LIST_INT
     dq op_binary_subscr_tuple_int_s1  ; 22 = BINARY_SUBSCR_TUPLE_INT
-    times 34 dq eval_s1_spill_dispatch    ; 23..56
+    S1_SPILL 23, 56
     dq op_compare_op_float_s1    ; 57  = COMPARE_OP_FLOAT
     dq op_compare_op_int_s1      ; 58  = COMPARE_OP_INT
-    times 14 dq eval_s1_spill_dispatch    ; 59..72
+    S1_SPILL 59, 72
     dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
-    times 7 dq eval_s1_spill_dispatch     ; 74..80
+    S1_SPILL 74, 80
     dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
-    dq eval_s1_spill_dispatch    ; 82
+    S1_SPILL 82
     dq op_return_value_s1        ; 83  = RETURN_VALUE
-    times 15 dq eval_s1_spill_dispatch    ; 84..98
+    S1_SPILL 84, 98
     dq op_swap_s1                ; 99  = SWAP
     dq op_load_const_s1          ; 100 = LOAD_CONST
-    times 9 dq eval_s1_spill_dispatch     ; 101..109
+    S1_SPILL 101, 109
     dq op_jump_forward_s1        ; 110 = JUMP_FORWARD
     dq op_load_global_builtin_s1 ; 111 = LOAD_GLOBAL_BUILTIN
     dq op_load_global_module_s1  ; 112 = LOAD_GLOBAL_MODULE
-    dq eval_s1_spill_dispatch    ; 113
+    S1_SPILL 113
     dq op_pop_jump_if_false_s1   ; 114 = POP_JUMP_IF_FALSE
     dq op_pop_jump_if_true_s1    ; 115 = POP_JUMP_IF_TRUE
-    dq eval_s1_spill_dispatch    ; 116
+    S1_SPILL 116
     dq op_is_op_s1               ; 117 = IS_OP
-    times 2 dq eval_s1_spill_dispatch     ; 118..119
+    S1_SPILL 118, 119
     dq op_copy_s1                ; 120 = COPY
-    times 3 dq eval_s1_spill_dispatch     ; 121..123
+    S1_SPILL 121, 123
     dq op_load_fast_s1           ; 124 = LOAD_FAST
     dq op_store_fast_s1          ; 125 = STORE_FAST
-    dq eval_s1_spill_dispatch    ; 126
+    S1_SPILL 126
     dq op_load_fast_check_s1     ; 127 = LOAD_FAST_CHECK
     dq op_pop_jump_if_not_none_s1 ; 128 = POP_JUMP_IF_NOT_NONE
     dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
-    times 14 dq eval_s1_spill_dispatch    ; 130..143
+    S1_SPILL 130, 143
     dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
-    times 15 dq eval_s1_spill_dispatch    ; 145..159
+    S1_SPILL 145, 159
     dq op_store_subscr_list_int_s1    ; 160 = STORE_SUBSCR_LIST_INT
-    times 39 dq eval_s1_spill_dispatch    ; 161..199
+    S1_SPILL 161, 199
     dq op_binary_op_truediv_float_s1  ; 200 = BINARY_OP_TRUEDIV_FLOAT
     dq op_binary_op_floordiv_int_s1   ; 201 = BINARY_OP_FLOORDIV_INT
     dq op_binary_op_and_int_s1        ; 202 = BINARY_OP_AND_INT
@@ -2032,7 +2050,7 @@ opcode_table_s1:
     dq op_binary_op_remainder_int_s1  ; 205 = BINARY_OP_REMAINDER_INT
     dq op_binary_op_lshift_int_s1     ; 206 = BINARY_OP_LSHIFT_INT
     dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
-    dq eval_s1_spill_dispatch         ; 208
+    S1_SPILL 208
     dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
     dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
     dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
@@ -2042,12 +2060,12 @@ opcode_table_s1:
     dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
     dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
     dq op_store_fast_jump_backward_s1    ; 217 = STORE_FAST_JUMP_BACKWARD
-    dq eval_s1_spill_dispatch            ; 218
+    S1_SPILL 218
     dq op_binary_op_add_int_store_fast_s1      ; 219 = BINARY_OP_ADD_INT_STORE_FAST
     dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
-    dq eval_s1_spill_dispatch                  ; 221 = FOR_ITER_RANGE_STORE_FAST
+    S1_SPILL 221              ; FOR_ITER_RANGE_STORE_FAST
     dq op_call_list_append_pop_s1              ; 222 = CALL_LIST_APPEND_POP
-    times 33 dq eval_s1_spill_dispatch         ; 223..255
+    S1_SPILL 223, 255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
