@@ -641,6 +641,11 @@ DEF_FUNC itertoolscore_module_create, ITC_FRAME
     lea rdx, [rel islice_setstate]
     call dict_add_builtin_func
 
+    mov rdi, rbx
+    lea rsi, [rel islice_dunder_new]
+    extern add_new_staticmethod
+    call add_new_staticmethod
+
     lea rdi, [rel is_doc_str]
     call str_from_cstr_heap
     push rax
@@ -698,6 +703,19 @@ DEF_FUNC itertoolscore_module_create, ITC_FRAME
     leave
     ret
 END_FUNC itertoolscore_module_create
+
+;; ============================================================================
+;; islice_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+;; ============================================================================
+extern new_from_slot
+DEF_FUNC_LOCAL islice_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel islice_type]
+    call new_from_slot          ; err: 0 returned directly to caller
+    leave
+    ret
+END_FUNC islice_dunder_new
 
 section .rodata
 is_tp_name: db "itertools.islice", 0
