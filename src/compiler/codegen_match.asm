@@ -844,7 +844,8 @@ PK2_I     equ 48
 PK2_N     equ 56
 PK2_NPOS  equ 64
 PK2_DONE  equ 72
-PK2_LABS  equ 80 + PAT_MAX_ITEMS * 8
+PK2_TMP   equ 80            ; a temporary held across a call
+PK2_LABS  equ 88 + PAT_MAX_ITEMS * 8
 PK2_FRAME equ ((PK2_LABS + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     push rbx
@@ -942,7 +943,7 @@ DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     mov rdi, rbx
     call ast_child
     ; A keyword sub-pattern wraps the pattern proper; unwrap it.
-    push rax
+    mov [rbp - PK2_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call ast_at
@@ -950,9 +951,9 @@ DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     cmp ecx, AST_PAT_KEYWORD
     jne .have_sub
     mov ecx, [rax + AstNode.b]
-    mov [rsp], rcx
+    mov [rbp - PK2_TMP], rcx
 .have_sub:
-    pop rdx
+    mov rdx, [rbp - PK2_TMP]
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - PK2_N]

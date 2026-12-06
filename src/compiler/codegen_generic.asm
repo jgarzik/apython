@@ -603,6 +603,7 @@ CTP_BOUND equ 48
 CTP_KIND  equ 56
 CTP_CODE  equ 64
 CTP_SCOPE equ 72            ; the bound thunk's scope, for its closure
+CTP_TMP   equ 80            ; a temporary held across a call
 CTP_UNIT2 equ 96 + CompUnit_size
 CTP_FRAME equ ((CTP_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
@@ -686,7 +687,7 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     call cg_closure_tuple
     cmp rax, -1
     je .ctp_fail
-    push rax
+    mov [rbp - CTP_TMP], rax
     mov rdi, r12
     mov rsi, [rbp - CTP_CODE]
     call cg_const
@@ -695,7 +696,7 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     mov esi, OP_LOAD_CONST
     mov rcx, [rbp - CTP_LINE]
     call cg_emit
-    pop rdx
+    mov rdx, [rbp - CTP_TMP]
     mov rdi, r12
     mov esi, OP_MAKE_FUNCTION
     mov rcx, [rbp - CTP_LINE]

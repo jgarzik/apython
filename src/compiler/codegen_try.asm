@@ -189,6 +189,7 @@ UF_BLK   equ 112          ; the finally block's node, across the save
 UF_RES   equ 120          ; cg_block's result, across the restore
 UF_WNODE equ 128          ; a with statement's node, then its line
 UF_WLOC  equ 144          ; 16 bytes: the location to put back after it
+UF_TMP   equ 152          ; a temporary held across a call
 UF_FRAME equ 152          ; + 3 pushes = 176, 16-aligned
 DEF_FUNC cg_unwind_finallys, UF_FRAME
     push rbx
@@ -288,12 +289,12 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     ; to pop the exception state and unbind the name, or the exception stays
     ; "being handled" for the rest of the process -- which the interpreter
     ; reports as an unhandled exception at exit, long after the return.
-    push rdx
+    mov [rbp - UF_TMP], rdx
     mov rdi, rbx
     mov rsi, rdx
     call ast_at
     movzx ecx, byte [rax + AstNode.kind]
-    pop rdx
+    mov rdx, [rbp - UF_TMP]
     cmp ecx, AST_HANDLER
     je .an_except
     jmp .a_finally
@@ -506,10 +507,10 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     mov eax, 1
 .fail:
     ; The caller carries on emitting inside the blocks it has not left.
-    push rax
+    mov [rbp - UF_TMP], rax
     mov rax, [rbp - UF_SAVE]
     mov [r12 + CompUnit.cur_handler], eax
-    pop rax
+    mov rax, [rbp - UF_TMP]
     pop r13
     pop r12
     pop rbx
@@ -909,6 +910,7 @@ OE_NEXT  equ 40
 OE_LINE  equ 48
 OE_NAME  equ 56
 OE_DEL   equ 64
+OE_RES   equ 72           ; cg_body's answer, across the pop
 OE_FRAME equ 72           ; + 3 pushes = 96
 DEF_FUNC cg_one_except, OE_FRAME
     push rbx
@@ -1003,10 +1005,10 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov rsi, r12
     mov rdx, r13
     call cg_body
-    push rax
+    mov [rbp - OE_RES], rax
     mov rdi, r12
     call cg_finally_pop
-    pop rax
+    mov rax, [rbp - OE_RES]
     test eax, eax
     jz .fail
 
@@ -1210,6 +1212,7 @@ WI_N     equ 80
 WI_ASYNC equ 88
 WI_TGT   equ 96           ; the `as` target, across the region open
 WI_CTX   equ 104          ; context_expr node (single-line span for __exit__)
+WI_TMP   equ 112          ; the pop loop's counter, across cg_emit
 WI_FRAME equ 120          ; + 3 pushes = 144, 16-aligned
 DEF_FUNC cg_with_item, WI_FRAME
     push rbx
@@ -1445,17 +1448,17 @@ DEF_FUNC cg_with_item, WI_FRAME
     ; values BEFORE_WITH left behind.
     mov ecx, 4
 .pop_loop:
-    push rcx
+    mov [rbp - WI_TMP], rcx
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
     mov rcx, [rbp - WI_LINE]
-    cmp qword [rsp], 3
+    cmp qword [rbp - WI_TMP], 3
     jne .plain_pop
     mov esi, OP_POP_EXCEPT
 .plain_pop:
     call cg_emit
-    pop rcx
+    mov rcx, [rbp - WI_TMP]
     dec ecx
     jnz .pop_loop
 
@@ -1743,6 +1746,7 @@ OS_NAME  equ 48
 OS_NEXT  equ 56
 OS_AFTER equ 64
 OS_RAISE equ 72
+OS_RES   equ 80           ; cg_body's answer, across the pop
 OS_FRAME equ 88           ; + 3 pushes = 112
 DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     push rbx
@@ -1840,10 +1844,10 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov rsi, r12
     mov rdx, r13
     call cg_body
-    push rax
+    mov [rbp - OS_RES], rax
     mov rdi, r12
     call cg_finally_pop
-    pop rax
+    mov rax, [rbp - OS_RES]
     test eax, eax
     jz .fail
     mov rdi, r12
@@ -2142,6 +2146,7 @@ AF_LINE  equ 32
 AF_TOP   equ 40
 AF_EXC   equ 48
 AF_END   equ 56
+AF_RES   equ 64           ; cg_block's answer, across the pop
 AF_FRAME equ 72           ; + 3 pushes = 96
 DEF_FUNC cg_s_asyncfor, AF_FRAME
     push rbx
@@ -2233,10 +2238,10 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     mov rdi, rbx
     mov rsi, r12
     call cg_block
-    push rax
+    mov [rbp - AF_RES], rax
     mov rdi, r12
     call cg_loop_pop
-    pop rax
+    mov rax, [rbp - AF_RES]
     test eax, eax
     jz .fail
 

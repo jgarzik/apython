@@ -1143,7 +1143,8 @@ CB_I       equ 56
 CB_SKIPDOC equ 64
 CB_NAME    equ 72
 CB_ARGS   equ 80
-CB_FRAME  equ 88          ; + 3 pushes = 112
+CB_RES    equ 96          ; asm_assemble's answer, across the teardown
+CB_FRAME  equ 104         ; + 3 pushes = 128, 16-aligned
 ;; ============================================================================
 ;; cg_docstring(Comp *c, CompUnit *u, uint32_t body) -> rax = 1 ok, 0 error
 ;;
@@ -1612,12 +1613,12 @@ DEF_FUNC cg_compile_body, CB_FRAME
     mov rsi, r12
     call asm_assemble
     mov [rbp - CB_I], rax
-    push rax
+    mov [rbp - CB_RES], rax
     mov rdi, r12
     call cg_unit_free
     mov rdi, [rbp - CB_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CB_RES]
     jmp .ret
 .fail:
     mov rdi, r12

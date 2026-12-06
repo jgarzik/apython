@@ -75,6 +75,7 @@ CST_SEND  equ 76          ; the emitter this statement dispatches to
 CST_SCOL  equ 80
 CST_SECOL equ 84
 CST_FN    equ 96
+CST_SPILL equ 104         ; a temporary held across a call
 CST_FRAME equ 104         ; + 3 pushes = 128
 
 section .text
@@ -634,6 +635,7 @@ CTA_LINE  equ 32
 CTA_SCOPE equ 40
 CTA_CODE  equ 48
 CTA_NAME  equ 56
+CTA_TMP   equ 64            ; a temporary held across a call
 CTA_UNIT2 equ 80 + CompUnit_size
 CTA_FRAME equ ((CTA_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
@@ -731,7 +733,7 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     call cg_closure_tuple
     cmp rax, -1
     je .cta_fail
-    push rax
+    mov [rbp - CTA_TMP], rax
     mov rdi, r12
     mov rsi, [rbp - CTA_CODE]
     call cg_const
@@ -740,7 +742,7 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     mov esi, OP_LOAD_CONST
     mov rcx, [rbp - CTA_LINE]
     call cg_emit
-    pop rdx
+    mov rdx, [rbp - CTA_TMP]
     mov rdi, r12
     mov esi, OP_MAKE_FUNCTION
     mov rcx, [rbp - CTA_LINE]
@@ -789,6 +791,7 @@ END_FUNC cg_s_typealias
 CTF_LINE  equ 32
 CTF_SCOPE equ 40
 CTF_CODE  equ 48
+CTF_TMP   equ 56            ; a temporary held across a call
 CTF_UNIT2 equ 72 + CompUnit_size
 CTF_FRAME equ ((CTF_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 global cg_typealias_func
@@ -838,7 +841,7 @@ DEF_FUNC cg_typealias_func, CTF_FRAME
     call cg_closure_tuple
     cmp rax, -1
     je .ctf_fail
-    push rax
+    mov [rbp - CTF_TMP], rax
     mov rdi, r12
     mov rsi, [rbp - CTF_CODE]
     call cg_const
@@ -847,7 +850,7 @@ DEF_FUNC cg_typealias_func, CTF_FRAME
     mov esi, OP_LOAD_CONST
     mov rcx, [rbp - CTF_LINE]
     call cg_emit
-    pop rdx
+    mov rdx, [rbp - CTF_TMP]
     mov rdi, r12
     mov esi, OP_MAKE_FUNCTION
     mov rcx, [rbp - CTF_LINE]
@@ -1480,9 +1483,9 @@ DEF_FUNC_LOCAL cg_s_annassign, CST_FRAME
     mov edx, [rax + AstNode.a]
     mov rdi, rbx
     mov rsi, rdx
-    push rdx
+    mov [rbp - CST_SPILL], rdx
     call ast_at
-    pop rdx
+    mov rdx, [rbp - CST_SPILL]
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_NAME
     jne .ann_discard
@@ -2004,6 +2007,7 @@ CIM_N     equ 48
 CIM_ALIAS equ 56
 CIM_TARGET equ 64         ; the `as` name's object index
 CIM_J     equ 72          ; which dotted component the walk is on
+CIM_TMP   equ 80          ; a temporary held across a call
 CIM_FRAME equ 88          ; + 3 pushes = 112
 DEF_FUNC_LOCAL cg_s_import, CIM_FRAME
     push rbx
@@ -2103,7 +2107,7 @@ DEF_FUNC_LOCAL cg_s_import, CIM_FRAME
     call cg_name_component
     cmp rax, -1
     je .from_done
-    push rax
+    mov [rbp - CIM_TMP], rax
     ; Everything but the first walk step leaves the previous module behind.
     cmp qword [rbp - CIM_J], 1
     je .no_shift
@@ -2118,7 +2122,7 @@ DEF_FUNC_LOCAL cg_s_import, CIM_FRAME
     mov rcx, [rbp - CIM_LINE]
     call cg_emit
 .no_shift:
-    pop rdx
+    mov rdx, [rbp - CIM_TMP]
     mov rdi, r12
     mov esi, OP_IMPORT_FROM
     mov rcx, [rbp - CIM_LINE]
@@ -2722,10 +2726,10 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     mov rdi, rbx
     mov rsi, r12
     call cg_block
-    push rax
+    mov [rbp - CST_SPILL], rax
     mov rdi, r12
     call cg_loop_pop
-    pop rax
+    mov rax, [rbp - CST_SPILL]
     test eax, eax
     jz .fail
 
@@ -2856,10 +2860,10 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
     mov rdi, rbx
     mov rsi, r12
     call cg_block
-    push rax
+    mov [rbp - CST_SPILL], rax
     mov rdi, r12
     call cg_loop_pop
-    pop rax
+    mov rax, [rbp - CST_SPILL]
     test eax, eax
     jz .fail
 

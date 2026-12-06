@@ -943,6 +943,7 @@ CA_EXTRA equ 88          ; the PEP 695 base, counted apart from CA_N -- which
                          ; is the LOOP BOUND, so adding to it walks one child
                          ; past the end and hands cg_expr a node that is not
                          ; one
+CA_TMP   equ 96          ; a temporary held across a call
 CA_FRAME equ 104         ; + 3 pushes = 128
 DEF_FUNC cg_call_args_only, CA_FRAME
     push rbx
@@ -976,12 +977,12 @@ DEF_FUNC cg_call_args_only, CA_FRAME
     call ast_child
     mov r13, r13
     mov rdx, rax
-    push rdx
+    mov [rbp - CA_TMP], rdx
     mov rdi, rbx
     mov rsi, rax
     call ast_at
     movzx eax, byte [rax + AstNode.kind]
-    pop rdx
+    mov rdx, [rbp - CA_TMP]
     cmp eax, AST_KEYWORD
     je .keyword
     cmp eax, AST_STARRED
