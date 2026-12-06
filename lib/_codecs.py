@@ -15,14 +15,20 @@ _error_registry = {}
 
 
 def _normalize(encoding):
-    """CPython's normalizestring: spaces to underscores, lowercased."""
+    """CPython's normalizestring: ASCII alnum and '.' kept (lowercased);
+    any other char run collapses to one '_' (stripped at ends)."""
     out = []
-    last_was_punct = False
+    punct = False
     for ch in encoding:
-        if ch in " -":
-            ch = "_"
-        out.append(ch)
-    return "".join(out).lower()
+        o = ord(ch)
+        if (65 <= o <= 90) or (97 <= o <= 122) or (48 <= o <= 57) or o == 46:
+            if punct and out:
+                out.append("_")
+            punct = False
+            out.append(chr(o + 32) if 65 <= o <= 90 else ch)
+        else:
+            punct = True
+    return "".join(out)
 
 
 def register(search_function):
@@ -585,7 +591,15 @@ def _utf_8_encode_handled(s, errors):
             out.extend(s[i:j].encode("utf-8", "strict"))
             i = j
             continue
+        if errors == "surrogateescape":
+            o = ord(s[i])
+            if 0xDC80 <= o <= 0xDCFF:
+                out.append(o & 0xFF)
+                i += 1
+                continue
         while j < n and 0xD800 <= ord(s[j]) <= 0xDFFF:
+            if errors == "surrogateescape" and 0xDC80 <= ord(s[j]) <= 0xDCFF:
+                break
             j += 1
         if handler is None:
             # Looked up only once something has actually failed, which is
@@ -599,9 +613,11 @@ def _utf_8_encode_handled(s, errors):
         if isinstance(replacement, bytes):
             out.extend(replacement)
         else:
-            # A str replacement is encoded in turn, strictly: a handler may
-            # not smuggle a surrogate back in through its own answer.
-            out.extend(replacement.encode("utf-8", "strict"))
+            for ch in replacement:
+                rcp = ord(ch)
+                if rcp >= 128:
+                    raise UnicodeEncodeError("utf-8", s, i, j, "surrogates not allowed")
+                out.append(rcp)
         i = resume
     return bytes(out)
 
@@ -743,9 +759,7 @@ def _decode_charset(codec, data, errors, limit, reason):
             out.append(chr(b[i]))
             i += 1
             continue
-        j = i
-        while j < n and b[j] >= limit:
-            j += 1
+        j = i + 1
         if handler is None:
             handler = lookup_error(errors)
         exc = UnicodeDecodeError(codec, b, i, j, reason)
@@ -934,12 +948,21 @@ def readbuffer_encode(data, errors=None):
     return (b, len(b))
 
 
+def _warn_escape_deprecation(msg):
+    import warnings
+    warnings.warn(msg, DeprecationWarning, stacklevel=3)
+
+
 def escape_encode(data, errors=None):
-    b = _as_bytes(data)
+    if not isinstance(data, bytes):
+        raise TypeError("escape_encode() argument 1 must be bytes, not %s"
+                        % (type(data).__name__,))
     out = []
-    for byte in b:
+    for byte in data:
         if byte == 92:
             out.append("\\\\")
+        elif byte == 39:
+            out.append("\\'")
         elif byte == 10:
             out.append("\\n")
         elif byte == 13:
@@ -950,7 +973,24 @@ def escape_encode(data, errors=None):
             out.append("\\x%02x" % byte)
         else:
             out.append(chr(byte))
-    return ("".join(out).encode(), len(b))
+    return ("".join(out).encode(), len(data))
+
+
+_HEX_BYTES = frozenset(b"0123456789abcdefABCDEF")
+
+_BYTES_SIMPLE_ESCAPES = {
+    ord("\n"): None,
+    ord("\\"): 92,
+    ord("'"): 39,
+    ord('"'): 34,
+    ord("a"): 7,
+    ord("b"): 8,
+    ord("f"): 12,
+    ord("n"): 10,
+    ord("r"): 13,
+    ord("t"): 9,
+    ord("v"): 11,
+}
 
 
 def escape_decode(data, errors=None):
@@ -958,6 +998,8 @@ def escape_decode(data, errors=None):
         b = data.encode()
     else:
         b = _as_bytes(data)
+    if errors is None:
+        errors = "strict"
     out = bytearray()
     i = 0
     n = len(b)
@@ -969,22 +1011,43 @@ def escape_decode(data, errors=None):
             continue
         i += 1
         if i >= n:
-            out.append(92)
-            break
+            raise ValueError("Trailing \\ in string")
         c = b[i]
         i += 1
-        if c == 110:
-            out.append(10)
-        elif c == 114:
-            out.append(13)
-        elif c == 116:
-            out.append(9)
-        elif c == 92:
-            out.append(92)
-        elif c == 120 and i + 1 < n:
-            out.append(int(chr(b[i]) + chr(b[i + 1]), 16))
-            i += 2
+        if c in _BYTES_SIMPLE_ESCAPES:
+            v = _BYTES_SIMPLE_ESCAPES[c]
+            if v is not None:
+                out.append(v)
+        elif 48 <= c <= 55:
+            val = c - 48
+            for _ in range(2):
+                if i < n and 48 <= b[i] <= 55:
+                    val = val * 8 + (b[i] - 48)
+                    i += 1
+                else:
+                    break
+            if val > 0o377:
+                _warn_escape_deprecation(
+                    "invalid octal escape sequence '\\%o'" % val)
+            out.append(val & 0o377)
+        elif c == 120:
+            if i + 1 < n and b[i] in _HEX_BYTES and b[i + 1] in _HEX_BYTES:
+                out.append(int(chr(b[i]) + chr(b[i + 1]), 16))
+                i += 2
+            else:
+                if i < n and b[i] in _HEX_BYTES:
+                    i += 1
+                if errors == "strict":
+                    raise ValueError("invalid \\x escape at position %d" % (i - 2))
+                elif errors == "replace":
+                    out.append(ord("?"))
+                elif errors == "ignore":
+                    pass
+                else:
+                    raise ValueError("decoding error; unknown error handling code: "
+                                     + errors)
         else:
+            _warn_escape_deprecation("invalid escape sequence '\\%c'" % c)
             out.append(92)
             out.append(c)
     return (bytes(out), n)
@@ -1053,45 +1116,71 @@ _SIMPLE_ESCAPES = {
 }
 
 
-def _escape_hex(b, i, width, out):
-    """Read `width` hex digits at i and append the character.  Returns i."""
-    digits = b[i:i + width]
-    if len(digits) < width:
-        raise UnicodeDecodeError("unicodeescape", bytes(b), i - 2, len(b),
-                                 "truncated \\xXX escape")
-    try:
-        out.append(chr(int(digits.decode("ascii"), 16)))
-    except ValueError:
-        raise UnicodeDecodeError("unicodeescape", bytes(b), i - 2, i + width,
-                                 "truncated \\xXX escape") from None
-    return i + width
+_HEX_REASONS = {
+    2: "truncated \\xXX escape",
+    4: "truncated \\uXXXX escape",
+    8: "truncated \\UXXXXXXXX escape",
+}
+
+
+def _escape_input_bytes(data):
+    if isinstance(data, str):
+        return data.encode("utf-8")
+    return _as_bytes(data)
 
 
 def unicode_escape_decode(data, errors=None, final=True):
-    b = _as_bytes(data)
+    b = _escape_input_bytes(data)
+    errors = errors or "strict"
     out = []
     i = 0
     n = len(b)
+    handler = None
+
+    def fail(start, end, reason):
+        nonlocal b, n, handler
+        if handler is None:
+            handler = lookup_error(errors)
+        exc = UnicodeDecodeError("unicodeescape", b, start, end, reason)
+        replacement, resume, new_b = _call_error_handler(handler, exc, n)
+        if new_b is not b:
+            b = new_b
+            n = len(b)
+        out.append(replacement)
+        return resume
+
     while i < n:
         c = b[i]
         if c != 92:                     # not a backslash
             out.append(chr(c))          # latin-1
             i += 1
             continue
-        i += 1
-        if i >= n:
-            out.append("\\")
-            break
-        e = b[i]
-        i += 1
+        esc_start = i
+        if i + 1 >= n:
+            if not final:
+                return ("".join(out), esc_start)
+            i = fail(esc_start, n, "\\ at end of string")
+            continue
+        e = b[i + 1]
+        i += 2
         if e in _SIMPLE_ESCAPES:
             out.append(_SIMPLE_ESCAPES[e])
-        elif e == ord("x"):
-            i = _escape_hex(b, i, 2, out)
-        elif e == ord("u"):
-            i = _escape_hex(b, i, 4, out)
-        elif e == ord("U"):
-            i = _escape_hex(b, i, 8, out)
+        elif e == ord("x") or e == ord("u") or e == ord("U"):
+            width = 2 if e == ord("x") else (4 if e == ord("u") else 8)
+            k = 0
+            while k < width and i + k < n and b[i + k] in _HEX_BYTES:
+                k += 1
+            if k < width:
+                if i + k == n and not final:
+                    return ("".join(out), esc_start)
+                i = fail(esc_start, i + k, _HEX_REASONS[width])
+                continue
+            val = int(b[i:i + width].decode("ascii"), 16)
+            if val > 0x10FFFF:
+                i = fail(esc_start, i + width, "illegal Unicode character")
+                continue
+            out.append(chr(val))
+            i += width
         elif 48 <= e <= 55:             # up to three octal digits
             val = e - 48
             for _ in range(2):
@@ -1100,45 +1189,98 @@ def unicode_escape_decode(data, errors=None, final=True):
                     i += 1
                 else:
                     break
+            if val > 0o377:
+                _warn_escape_deprecation(
+                    "invalid octal escape sequence '\\%o'" % val)
             out.append(chr(val))
         elif e == ord("N"):
-            if i < n and b[i] == ord("{"):
-                end = b.find(b"}", i)
-                if end < 0:
-                    raise UnicodeDecodeError(
-                        "unicodeescape", bytes(b), i - 2, n,
-                        "malformed \\N character escape")
-                import unicodedata
-                out.append(unicodedata.lookup(
-                    b[i + 1:end].decode("ascii")))
-                i = end + 1
-            else:
-                raise UnicodeDecodeError("unicodeescape", bytes(b), i - 2, n,
-                                         "malformed \\N character escape")
+            if i >= n:
+                if not final:
+                    return ("".join(out), esc_start)
+                i = fail(esc_start, n, "malformed \\N character escape")
+                continue
+            if b[i] != ord("{"):
+                i = fail(esc_start, i, "malformed \\N character escape")
+                continue
+            end = b.find(b"}", i + 1)
+            if end < 0:
+                if not final:
+                    return ("".join(out), esc_start)
+                i = fail(esc_start, n, "malformed \\N character escape")
+                continue
+            import unicodedata
+            try:
+                name_str = b[i + 1:end].decode("ascii")
+                ch = unicodedata.lookup(name_str)
+            except (UnicodeDecodeError, KeyError):
+                i = fail(esc_start, end + 1, "unknown Unicode character name")
+                continue
+            out.append(ch)
+            i = end + 1
         else:
-            # An unknown escape keeps the backslash, as CPython's does.
+            _warn_escape_deprecation("invalid escape sequence '\\%c'" % e)
             out.append("\\")
             out.append(chr(e))
     return ("".join(out), n)
 
 
 def raw_unicode_escape_decode(data, errors=None, final=True):
-    b = _as_bytes(data)
+    b = _escape_input_bytes(data)
+    errors = errors or "strict"
     out = []
     i = 0
     n = len(b)
+    handler = None
+
+    def fail(start, end, reason):
+        nonlocal b, n, handler
+        if handler is None:
+            handler = lookup_error(errors)
+        exc = UnicodeDecodeError("rawunicodeescape", b, start, end, reason)
+        replacement, resume, new_b = _call_error_handler(handler, exc, n)
+        if new_b is not b:
+            b = new_b
+            n = len(b)
+        out.append(replacement)
+        return resume
+
     while i < n:
         c = b[i]
         if c != 92:
             out.append(chr(c))
             i += 1
             continue
-        if i + 1 < n and b[i + 1] == ord("u"):
-            i = _escape_hex(b, i + 2, 4, out)
-        elif i + 1 < n and b[i + 1] == ord("U"):
-            i = _escape_hex(b, i + 2, 8, out)
+        if i + 1 < n and b[i + 1] == 92:
+            out.append("\\\\")
+            i += 2
+            continue
+        esc_start = i
+        if i + 1 >= n:
+            if not final:
+                return ("".join(out), esc_start)
+            out.append("\\")
+            i += 1
+            break
+        e = b[i + 1]
+        if e == ord("u") or e == ord("U"):
+            width = 4 if e == ord("u") else 8
+            i += 2
+            k = 0
+            while k < width and i + k < n and b[i + k] in _HEX_BYTES:
+                k += 1
+            if k < width:
+                if i + k == n and not final:
+                    return ("".join(out), esc_start)
+                i = fail(esc_start, i + k, _HEX_REASONS[width])
+                continue
+            val = int(b[i:i + width].decode("ascii"), 16)
+            if val > 0x10FFFF:
+                i = fail(esc_start, i + width, "illegal Unicode character")
+                continue
+            out.append(chr(val))
+            i += width
         else:
-            out.append("\\")          # every other backslash stands
+            out.append("\\")
             i += 1
     return ("".join(out), n)
 
@@ -1628,11 +1770,13 @@ def _utf_n_encode(s, errors, width, big, codec=None):
                 s = new_s
                 n = len(s)
             if isinstance(replacement, bytes):
+                if len(replacement) % width != 0:
+                    raise UnicodeEncodeError(codec, s, i, j, "surrogates not allowed")
                 out.extend(replacement)
             else:
                 for ch in replacement:
                     rcp = ord(ch)
-                    if 0xD800 <= rcp <= 0xDFFF:
+                    if rcp >= 128:
                         raise UnicodeEncodeError(codec, s, i, j, "surrogates not allowed")
                     _utf_n_emit_char(out, rcp, width, big)
             i = resume
@@ -1707,7 +1851,7 @@ def _utf_n_decode(data, errors, width, big, codec, offset=0,
                 if i + 4 > n:
                     if not final:
                         break
-                    replacement, i = fail(i, i + 2, "unexpected end of data")
+                    replacement, i = fail(i, n, "unexpected end of data")
                     out.append(replacement)
                     continue
                 nxt = b[i + 2:i + 4]

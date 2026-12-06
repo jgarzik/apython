@@ -1110,6 +1110,28 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
 END_FUNC exc_method_setstate
 
 ;; ============================================================================
+;; evca_is_str(rdi = Value) -> eax 1 if str or str subclass, else 0
+;; ============================================================================
+DEF_FUNC_BARE evca_is_str
+    V_TEST_PTR rdi, rax
+    ja .eis_no
+    test rdi, rdi
+    jz .eis_no
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .eis_yes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .eis_yes
+.eis_no:
+    xor eax, eax
+    ret
+.eis_yes:
+    mov eax, 1
+    ret
+END_FUNC evca_is_str
+
+;; ============================================================================
 ;; exc_validate_ctor_args(rdi = PyTypeObject*, rsi = args, rdx = nargs)
 ;;   -> rax = 0 (ok), -1 (TypeError pending), or owned PyBytesObject* to replace
 ;;      args[1] for UnicodeDecodeError(encoding, bytearray, ...)
@@ -1127,11 +1149,11 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     mov [rbp - EVCA_NARGS], rdx
 
     cmp rdx, 2
-    jne .evca_chk_ude
+    jne .evca_chk_uni
     lea rsi, [rel exc_SyntaxError_type]
     call type_is_subtype
     test eax, eax
-    jz .evca_ok
+    jz .evca_chk_uni
     mov rax, [rbp - EVCA_ARGS]
     mov rbx, [rax + 8]                  ; args[1] = info sequence
     V_TEST_PTR rbx, rcx
@@ -1171,15 +1193,119 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     leave
     ret
 
-.evca_chk_ude:
-    cmp rdx, 5
-    jne .evca_ok
+.evca_chk_uni:
+    ; Check UnicodeEncodeError / UnicodeDecodeError / UnicodeTranslateError.
+    mov rdi, [rbp - EVCA_TYPE]
     lea rsi, [rel exc_UnicodeDecodeError_type]
     call type_is_subtype
     test eax, eax
-    jz .evca_ok
-    mov rax, [rbp - EVCA_ARGS]
-    mov rbx, [rax + 8]                  ; args[1] = object
+    jnz .evca_ude
+    mov rdi, [rbp - EVCA_TYPE]
+    lea rsi, [rel exc_UnicodeEncodeError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .evca_uee
+    mov rdi, [rbp - EVCA_TYPE]
+    lea rsi, [rel exc_UnicodeTranslateError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .evca_ute
+    jmp .evca_ok
+
+.evca_uee:
+    mov rdi, [rbp - EVCA_TYPE]
+    extern exc_user_init
+    call exc_user_init
+    test rax, rax
+    jz .evca_uee_chk
+    mov rdi, rax
+    call obj_decref
+    jmp .evca_ok
+.evca_uee_chk:
+    cmp qword [rbp - EVCA_NARGS], 5
+    jne .evca_uni_arity
+    mov rbx, [rbp - EVCA_ARGS]
+    mov rdi, [rbx]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 8]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 16]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 24]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 32]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    jmp .evca_ok
+
+.evca_ute:
+    mov rdi, [rbp - EVCA_TYPE]
+    call exc_user_init
+    test rax, rax
+    jz .evca_ute_chk
+    mov rdi, rax
+    call obj_decref
+    jmp .evca_ok
+.evca_ute_chk:
+    cmp qword [rbp - EVCA_NARGS], 4
+    jne .evca_uni_arity
+    mov rbx, [rbp - EVCA_ARGS]
+    mov rdi, [rbx]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 8]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 16]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 24]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    jmp .evca_ok
+
+.evca_ude:
+    mov rdi, [rbp - EVCA_TYPE]
+    call exc_user_init
+    test rax, rax
+    jz .evca_ude_chk
+    mov rdi, rax
+    call obj_decref
+    jmp .evca_ok
+.evca_ude_chk:
+    cmp qword [rbp - EVCA_NARGS], 5
+    jne .evca_uni_arity
+    mov rbx, [rbp - EVCA_ARGS]
+    mov rdi, [rbx]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 16]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 24]
+    call int_is_integer
+    test eax, eax
+    jz .evca_uni_type
+    mov rdi, [rbx + 32]
+    call evca_is_str
+    test eax, eax
+    jz .evca_uni_type
+    mov rbx, [rbx + 8]                  ; args[1] = object
     V_TEST_PTR rbx, rcx
     ja .evca_ude_bad
     mov rax, [rbx + PyObject.ob_type]
@@ -1205,6 +1331,12 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     ret
 .evca_ude_bad:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
+    jmp .evca_err
+.evca_uni_arity:
+    SET_EXC exc_TypeError_type, "function takes exactly 5 arguments"
+    jmp .evca_err
+.evca_uni_type:
+    SET_EXC exc_TypeError_type, "invalid argument type for UnicodeError"
     jmp .evca_err
 
 .evca_ok:
