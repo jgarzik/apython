@@ -2266,6 +2266,9 @@ extern sys_read
 ; struct stat offsets (x86-64 Linux)
 STAT_SIZE       equ 144         ; sizeof(struct stat)
 STAT_ST_SIZE    equ 48          ; offset of st_size
+; Bytes read so far, kept in memory across sys_read: the stat buffer's first
+; qword, dead once st_size has been read out of it.
+PRF_TOTAL       equ STAT_SIZE + 24
 
 ; open flags
 O_RDONLY        equ 0
@@ -2311,18 +2314,22 @@ DEF_FUNC pyc_read_file
     call ap_malloc
     mov rbx, rax             ; rbx = buffer
 
-    ; Read entire file: sys_read loop for partial reads
-    xor r8d, r8d            ; r8 = total bytes read
+    ; Read entire file: sys_read loop for partial reads.  The running total
+    ; lives in the frame: r8 is caller-saved, and held it across the call
+    ; only because sys_read happens not to touch it today.
+    mov qword [rbp - PRF_TOTAL], 0
 .read_loop:
     mov rdi, r12            ; fd
-    lea rsi, [rbx + r8]    ; buf + offset
+    mov rsi, rbx
+    add rsi, [rbp - PRF_TOTAL]          ; buf + offset
     mov rdx, r13
-    sub rdx, r8             ; remaining bytes
+    sub rdx, [rbp - PRF_TOTAL]          ; remaining bytes
     call sys_read
     test rax, rax
     jle .read_failed     ; 0 = EOF too early, negative = error
-    add r8, rax
-    cmp r8, r13
+    add rax, [rbp - PRF_TOTAL]
+    mov [rbp - PRF_TOTAL], rax
+    cmp rax, r13
     jl .read_loop
 
     ; sys_close(fd)
