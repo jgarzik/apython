@@ -681,6 +681,117 @@ DEF_FUNC_LOCAL marshal_count_ok
     ret
 END_FUNC marshal_count_ok
 
+;--------------------------------------------------------------------------
+; marshal_require_{str,bytes,tuple,strtuple}(rdi = a field just read)
+;
+; A .pyc is a file on disk, and often not one written by the program running
+; it.  The reader checked offsets and lengths and never types, so a crafted
+; stream could hand co_names a tuple of ints and eval_frame would dereference
+; one as a PyStrObject, or hand co_code an int and the dispatcher would jump
+; through it.  Every field the interpreter later reads without asking is
+; checked here instead.
+;
+; fatal_error rather than an exception, as the unknown-type arm above does:
+; this runs before any interpreter frame exists, so there is nothing to raise
+; into.
+;--------------------------------------------------------------------------
+;; marshal_require_str(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_str
+    V_TEST_PTR rdi, rax
+    ja .mrs_bad
+    test rdi, rdi
+    jz .mrs_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .mrs_bad
+    leave
+    ret
+.mrs_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_str
+
+;; marshal_require_bytes(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_bytes
+    V_TEST_PTR rdi, rax
+    ja .mrb_bad
+    test rdi, rdi
+    jz .mrb_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    jne .mrb_bad
+    leave
+    ret
+.mrb_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_bytes
+
+;; marshal_require_tuple(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_tuple
+    V_TEST_PTR rdi, rax
+    ja .mrt_bad
+    test rdi, rdi
+    jz .mrt_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .mrt_bad
+    leave
+    ret
+.mrt_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_tuple
+
+;; marshal_require_strtuple(rdi = Value) -> nothing (or fatal_error)
+;; A tuple, and every item in it a str: co_names and co_localsplusnames are
+;; indexed by the opcodes and read as strings without a check.
+DEF_FUNC_LOCAL marshal_require_strtuple
+    push rbx
+    push r12
+    mov rbx, rdi
+    call marshal_require_tuple
+    mov r12, [rbx + PyTupleObject.ob_size]
+    mov rbx, [rbx + PyTupleObject.ob_item]
+.mrst_loop:
+    test r12, r12
+    jz .mrst_done
+    mov rdi, [rbx]
+    call marshal_require_str
+    add rbx, 8
+    dec r12
+    jmp .mrst_loop
+.mrst_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC marshal_require_strtuple
+
+;; ============================================================================
+;; marshal_note_exc() -> nothing
+;; A container arm's insert failed (an unhashable key or element, or no
+;; memory) and left a Python exception pending.  Under marshal.loads/load
+;; (marshal_soft), record MARSHAL_ERR_EXC unless an earlier refusal is already
+;; recorded, so the loops stop reading and the caller hands back that
+;; exception instead of the object.  A .pyc read records nothing: its reader
+;; never resets marshal_error, and the exception is left pending as it was.
+;; Touches only r11 and the flags.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL marshal_note_exc
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_soft], 0
+    je .mne_done
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
+    jne .mne_done
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_EXC
+.mne_done:
+    ret
+END_FUNC marshal_note_exc
+
 ;; ============================================================================
 ;; marshal_read_object() -> rax = Value
 ;; Main marshal deserialization dispatcher.
@@ -1831,97 +1942,6 @@ mdo_code:
     pop rbx
     leave
     ret
-END_FUNC marshal_read_object
-
-;--------------------------------------------------------------------------
-; marshal_require_{str,bytes,tuple,strtuple}(rdi = a field just read)
-;
-; A .pyc is a file on disk, and often not one written by the program running
-; it.  The reader checked offsets and lengths and never types, so a crafted
-; stream could hand co_names a tuple of ints and eval_frame would dereference
-; one as a PyStrObject, or hand co_code an int and the dispatcher would jump
-; through it.  Every field the interpreter later reads without asking is
-; checked here instead.
-;
-; fatal_error rather than an exception, as the unknown-type arm above does:
-; this runs before any interpreter frame exists, so there is nothing to raise
-; into.
-;--------------------------------------------------------------------------
-;; marshal_require_str(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_str
-    V_TEST_PTR rdi, rax
-    ja .mrs_bad
-    test rdi, rdi
-    jz .mrs_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .mrs_bad
-    leave
-    ret
-.mrs_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_str
-
-;; marshal_require_bytes(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_bytes
-    V_TEST_PTR rdi, rax
-    ja .mrb_bad
-    test rdi, rdi
-    jz .mrb_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    jne .mrb_bad
-    leave
-    ret
-.mrb_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_bytes
-
-;; marshal_require_tuple(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_tuple
-    V_TEST_PTR rdi, rax
-    ja .mrt_bad
-    test rdi, rdi
-    jz .mrt_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    jne .mrt_bad
-    leave
-    ret
-.mrt_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_tuple
-
-;; marshal_require_strtuple(rdi = Value) -> nothing (or fatal_error)
-;; A tuple, and every item in it a str: co_names and co_localsplusnames are
-;; indexed by the opcodes and read as strings without a check.
-DEF_FUNC_LOCAL marshal_require_strtuple
-    push rbx
-    push r12
-    mov rbx, rdi
-    call marshal_require_tuple
-    mov r12, [rbx + PyTupleObject.ob_size]
-    mov rbx, [rbx + PyTupleObject.ob_item]
-.mrst_loop:
-    test r12, r12
-    jz .mrst_done
-    mov rdi, [rbx]
-    call marshal_require_str
-    add rbx, 8
-    dec r12
-    jmp .mrst_loop
-.mrst_done:
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC marshal_require_strtuple
 
 ;--------------------------------------------------------------------------
 ; TYPE_FROZENSET / TYPE_SET handler: 4-byte count, then N objects
@@ -1996,11 +2016,16 @@ mdo_list:
     mov rsi, rax
     extern list_append
     call list_append
+    ERR_M1 .mlist_append_failed
+.mlist_appended:
     mov rdi, [rsp + 8]
     DECREF_V rdi, rsi          ; list_append took its own reference
     add rsp, 16
     inc r15
     jmp .mlist_loop
+.mlist_append_failed:
+    call marshal_note_exc
+    jmp .mlist_appended
 
 .mlist_done:
     mov rax, r14
@@ -2078,6 +2103,8 @@ mdo_dict:
     mov rdx, r13
     extern dict_set
     call dict_set
+    ERR_M1 .mdict_set_failed
+.mdict_stored:
     mov rdi, r15
     DECREF_V rdi, rcx          ; dict_set took its own references
     mov rdi, r13
@@ -2085,6 +2112,9 @@ mdo_dict:
     pop r14
     pop r13
     jmp .mdict_loop
+.mdict_set_failed:
+    call marshal_note_exc
+    jmp .mdict_stored
 .mdict_pair_drop_key:
     mov rdi, r15
     DECREF_V rdi, rcx
@@ -2161,12 +2191,17 @@ mdo_set_common:
     mov rdi, r14               ; set
     mov rsi, rax               ; element Value
     call set_add
+    ERR_M1 .fset_add_failed
+.fset_added:
     mov rdi, [rsp]             ; element Value
     DECREF_V rdi, rsi          ; compensate for set_add's INCREF
     add rsp, 8
 
     inc r15
     jmp .fset_loop
+.fset_add_failed:
+    call marshal_note_exc
+    jmp .fset_added
 
 .fset_done:
     ; Fix up reserved ref slot with the actual set
@@ -2196,6 +2231,7 @@ mdo_set_common:
     add rsp, 8                 ; pop flag
     xor r12d, r12d             ; clear FLAG_REF -- we handled it ourselves
     jmp mfinish
+END_FUNC marshal_read_object
 
 ;--------------------------------------------------------------------------
 ; The reader's state (buffer, position, ref table, soft-refusal flag, and
@@ -2594,6 +2630,8 @@ DEF_FUNC_LOCAL marshal_loads_noaudit, ML_FRAME
     XDECREF_V rbx, rax
 
     ; Map recorded soft-refusal codes to CPython's EOFError / ValueError.
+    cmp qword [rbp - ML_DATA], MARSHAL_ERR_EXC
+    je .mlf_fail                ; Python exception already pending
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_EOF
     je .mlf_eof
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_OBJ
