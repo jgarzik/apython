@@ -137,6 +137,8 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
     mov rax, [rsi + Py_buffer.itemsize]
     test rax, rax
     jnz .mfm_isize_ok
+    cmp qword [rsi + Py_buffer.format], 0
+    jne .mfm_isize_ok
     mov eax, 1
 .mfm_isize_ok:
     mov [rbx + PyMemoryViewObject.mv_itemsize], rax
@@ -211,9 +213,13 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
     mov rcx, [rax]
     jmp .mfm_d1_have_shape
 .mfm_d1_calc_shape:
+    xor ecx, ecx
+    mov r8, [rbx + PyMemoryViewObject.mv_itemsize]
+    test r8, r8
+    jz .mfm_d1_have_shape
     mov rax, [rbx + PyMemoryViewObject.mv_len]
     xor edx, edx
-    div qword [rbx + PyMemoryViewObject.mv_itemsize]
+    div r8
     mov rcx, rax
 .mfm_d1_have_shape:
     mov [rbx + PyMemoryViewObject.mv_small_shape], rcx
@@ -233,9 +239,14 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
     mov [rbx + PyMemoryViewObject.mv_strides], rax
 
     ; Compute 1D item stride = strides[0] / itemsize
+    mov eax, 1
+    mov r8, [rbx + PyMemoryViewObject.mv_itemsize]
+    test r8, r8
+    jz .mfm_d1_stride_ok
     mov rax, rcx
     cqo
-    idiv qword [rbx + PyMemoryViewObject.mv_itemsize]
+    idiv r8
+.mfm_d1_stride_ok:
     mov [rbx + PyMemoryViewObject.mv_stride], rax
 
 .mfm_attach:
@@ -271,9 +282,11 @@ END_FUNC memoryview_from_mbuf
 ;; Creates a new memoryview sharing src's PyManagedBufferObject and metadata.
 ;; Refuses restricted or released views.
 ;; ============================================================================
-MAS_SRC   equ 8
-MAS_NEW   equ 16
-MAS_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+MAS_SRC      equ 8
+MAS_NEW      equ 16
+MAS_OWNS_FMT equ 24
+MAS_FMT_LEN  equ 32
+MAS_FRAME    equ 40             ; + 1 push (rbx) = 48, 16-aligned
 global memoryview_alloc_shared
 DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     push rbx
@@ -312,7 +325,10 @@ DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     mov rax, [rdi + PyMemoryViewObject.mv_ndim]
     mov [rbx + PyMemoryViewObject.mv_ndim], rax
     mov rax, [rdi + PyMemoryViewObject.mv_flags]
-    and rax, ~(MV_FLAG_RESTRICTED | MV_FLAG_OWNS_ARRAYS)
+    mov rdx, rax
+    and rdx, MV_FLAG_OWNS_FORMAT
+    mov [rbp - MAS_OWNS_FMT], rdx
+    and rax, ~(MV_FLAG_RESTRICTED | MV_FLAG_OWNS_ARRAYS | MV_FLAG_OWNS_FORMAT)
     mov [rbx + PyMemoryViewObject.mv_flags], rax
     mov [rbx + PyMemoryViewObject.mv_mbuf], rcx
     INCREF rcx
@@ -366,6 +382,24 @@ DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     shl rdx, 3
     call ap_memcpy
 .mas_track:
+    cmp qword [rbp - MAS_OWNS_FMT], 0
+    je .mas_do_track
+    mov rdi, [rbx + PyMemoryViewObject.mv_format]
+    test rdi, rdi
+    jz .mas_do_track
+    extern ap_strlen
+    call ap_strlen
+    inc rax
+    mov [rbp - MAS_FMT_LEN], rax
+    mov rdi, rax
+    call ap_malloc
+    mov rsi, [rbx + PyMemoryViewObject.mv_format]
+    mov [rbx + PyMemoryViewObject.mv_format], rax
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_FORMAT
+    mov rdi, rax
+    mov rdx, [rbp - MAS_FMT_LEN]
+    call ap_memcpy
+.mas_do_track:
     mov rdi, rbx
     call gc_track
     mov rax, rbx
@@ -789,12 +823,20 @@ DEF_FUNC memoryview_dealloc_proper, 8 ; + 1 push = 16, 16-aligned
     mov rdi, rbx
     call memoryview_release_internal ; err: dealloc refcount==0 has no exports
     test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
-    jz .mvd_free
+    jz .mvd_free_fmt
     mov rdi, [rbx + PyMemoryViewObject.mv_shape]
     test rdi, rdi
-    jz .mvd_free
+    jz .mvd_free_fmt
     mov qword [rbx + PyMemoryViewObject.mv_shape], 0
     mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+    call ap_free
+.mvd_free_fmt:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_FORMAT
+    jz .mvd_free
+    mov rdi, [rbx + PyMemoryViewObject.mv_format]
+    test rdi, rdi
+    jz .mvd_free
+    mov qword [rbx + PyMemoryViewObject.mv_format], 0
     call ap_free
 .mvd_free:
     mov rdi, rbx

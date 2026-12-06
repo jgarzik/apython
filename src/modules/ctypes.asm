@@ -46,7 +46,15 @@ extern bytes_from_data
 extern bytes_type
 extern bytearray_type
 extern memoryview_type
+extern str_type
+extern tuple_type
+extern ap_malloc
+extern ap_free
 extern ap_memcpy
+extern memoryview_alloc_shared
+extern memoryview_compute_contig
+extern PyBuffer_FillContiguousStrides
+extern exc_ValueError_type
 extern obj_as_index
 extern obj_call_n
 extern set_exception
@@ -699,6 +707,184 @@ DEF_FUNC_LOCAL cx_errno_swap
 END_FUNC cx_errno_swap
 
 ;; ============================================================================
+;; cx_make_view(rdi = args, rsi = nargs) -> rax = PyMemoryViewObject* or 0
+;; Fails: 0
+;; _ctypescore.make_view(mv, fmt, itemsize, shape): clone a 1-D byte memoryview
+;; with PEP 3118 format string, itemsize, and C-contiguous shape tuple.
+;; ============================================================================
+MV_ARGS  equ 8
+MV_FMT   equ 16
+MV_ISIZE equ 24
+MV_NDIM  equ 32
+MV_DIMS  equ 544            ; 64 qwords [rbp - MV_DIMS .. rbp - 32)
+MV_FRAME equ 560            ; + 2 pushes (rbx, r12) = 576, 16-aligned
+DEF_FUNC_LOCAL cx_make_view, MV_FRAME
+    push rbx
+    push r12
+    cmp rsi, 4
+    jne .mv_nargs
+    mov [rbp - MV_ARGS], rdi
+
+    ; args[0] must be memoryview
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .mv_type
+    lea rcx, [rel memoryview_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .mv_type
+
+    ; args[1] must be str
+    mov rax, [rdi + 8]
+    V_TEST_PTR rax, rcx
+    ja .mv_type
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .mv_type
+    mov [rbp - MV_FMT], rax
+
+    ; args[2] = itemsize (>= 0)
+    mov rdi, [rdi + 16]
+    call obj_as_index
+    ERR_M1 .mv_fail
+    test rax, rax
+    js .mv_bad_val
+    mov [rbp - MV_ISIZE], rax
+
+    ; args[3] must be tuple of non-negative ints (ndim <= 64)
+    mov rdi, [rbp - MV_ARGS]
+    mov rbx, [rdi + 24]
+    V_TEST_PTR rbx, rcx
+    ja .mv_type
+    lea rcx, [rel tuple_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .mv_type
+    mov r12, [rbx + PyTupleObject.ob_size]
+    cmp r12, 64
+    ja .mv_bad_val
+    mov [rbp - MV_NDIM], r12
+    mov rbx, [rbx + PyTupleObject.ob_item]
+    xor r12d, r12d
+.mv_dim_loop:
+    cmp r12, [rbp - MV_NDIM]
+    jge .mv_dims_done
+    mov rdi, [rbx + r12*8]
+    call obj_as_index
+    ERR_M1 .mv_fail
+    test rax, rax
+    js .mv_bad_val
+    mov [rbp - MV_DIMS + r12*8], rax
+    inc r12
+    jmp .mv_dim_loop
+
+.mv_dims_done:
+    mov rdi, [rbp - MV_ARGS]
+    mov rdi, [rdi]
+    call memoryview_alloc_shared
+    ERR_NULL .mv_fail
+    mov rbx, rax
+
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    jz .mv_chk_fmt
+    and qword [rbx + PyMemoryViewObject.mv_flags], ~MV_FLAG_OWNS_ARRAYS
+    mov rdi, [rbx + PyMemoryViewObject.mv_shape]
+    mov qword [rbx + PyMemoryViewObject.mv_shape], 0
+    mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+    call ap_free
+.mv_chk_fmt:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_FORMAT
+    jz .mv_copy_fmt
+    and qword [rbx + PyMemoryViewObject.mv_flags], ~MV_FLAG_OWNS_FORMAT
+    mov rdi, [rbx + PyMemoryViewObject.mv_format]
+    mov qword [rbx + PyMemoryViewObject.mv_format], 0
+    call ap_free
+.mv_copy_fmt:
+    mov r12, [rbp - MV_FMT]
+    mov rdi, [r12 + PyStrObject.ob_size]
+    inc rdi
+    call ap_malloc
+    mov [rbx + PyMemoryViewObject.mv_format], rax
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_FORMAT
+    mov rdi, rax
+    lea rsi, [r12 + PyStrObject.data]
+    mov rdx, [r12 + PyStrObject.ob_size]
+    inc rdx                         ; include NUL terminator
+    call ap_memcpy
+
+    mov rax, [rbp - MV_ISIZE]
+    mov [rbx + PyMemoryViewObject.mv_itemsize], rax
+    mov r12, [rbp - MV_NDIM]
+    mov [rbx + PyMemoryViewObject.mv_ndim], r12
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 1
+
+    test r12, r12
+    jz .mv_0d
+    cmp r12, 1
+    je .mv_1d
+
+    ; ndim > 1: allocate 2 * ndim * 8 bytes for shape + strides
+    mov rdi, r12
+    shl rdi, 4
+    call ap_malloc
+    mov [rbx + PyMemoryViewObject.mv_shape], rax
+    lea rdx, [rax + r12*8]
+    mov [rbx + PyMemoryViewObject.mv_strides], rdx
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    mov rdi, rax
+    lea rsi, [rbp - MV_DIMS]
+    mov rdx, r12
+    shl rdx, 3
+    call ap_memcpy
+    mov edi, r12d
+    mov rsi, [rbx + PyMemoryViewObject.mv_shape]
+    mov rdx, [rbx + PyMemoryViewObject.mv_strides]
+    mov rcx, [rbx + PyMemoryViewObject.mv_itemsize]
+    mov r8b, 'C'
+    call PyBuffer_FillContiguousStrides
+    mov rdi, rbx
+    call memoryview_compute_contig
+    mov rax, rbx
+    jmp .mv_done
+
+.mv_0d:
+    mov qword [rbx + PyMemoryViewObject.mv_shape], 0
+    mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+    or qword [rbx + PyMemoryViewObject.mv_flags], \
+        MV_FLAG_C_CONTIG | MV_FLAG_F_CONTIG | MV_FLAG_ANY_CONTIG
+    mov rax, rbx
+    jmp .mv_done
+
+.mv_1d:
+    mov rax, [rbp - MV_DIMS]
+    mov [rbx + PyMemoryViewObject.mv_small_shape], rax
+    lea rcx, [rbx + PyMemoryViewObject.mv_small_shape]
+    mov [rbx + PyMemoryViewObject.mv_shape], rcx
+    mov rax, [rbx + PyMemoryViewObject.mv_itemsize]
+    mov [rbx + PyMemoryViewObject.mv_small_stride], rax
+    lea rcx, [rbx + PyMemoryViewObject.mv_small_stride]
+    mov [rbx + PyMemoryViewObject.mv_strides], rcx
+    or qword [rbx + PyMemoryViewObject.mv_flags], \
+        MV_FLAG_C_CONTIG | MV_FLAG_F_CONTIG | MV_FLAG_ANY_CONTIG
+    mov rax, rbx
+    jmp .mv_done
+
+.mv_nargs:
+    SET_EXC exc_TypeError_type, "wrong number of arguments"
+    jmp .mv_fail
+.mv_type:
+    SET_EXC exc_TypeError_type, "invalid argument type"
+    jmp .mv_fail
+.mv_bad_val:
+    SET_EXC exc_ValueError_type, "invalid memoryview shape or itemsize"
+.mv_fail:
+    RET_NULL
+.mv_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cx_make_view
+
+;; ============================================================================
 ;; ctypes_module_create() -> rax = the module object
 ;; ============================================================================
 CMC_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
@@ -725,6 +911,7 @@ DEF_FUNC ctypes_module_create, CMC_FRAME
     MODULE_ADD_FUNC cx_errno_get,    cn_errno_get
     MODULE_ADD_FUNC cx_errno_set,    cn_errno_set
     MODULE_ADD_FUNC cx_errno_swap,   cn_errno_swap
+    MODULE_ADD_FUNC cx_make_view,    cn_make_view
 
     lea rdi, [rel cn_name]
     call str_from_cstr_heap
@@ -761,4 +948,5 @@ cn_closure_free: db "closure_free", 0
 cn_errno_get:    db "errno_get", 0
 cn_errno_set:    db "errno_set", 0
 cn_errno_swap:   db "errno_swap", 0
+cn_make_view:    db "make_view", 0
 cx_e_buffer:     db `a bytes-like object is required, not '\x01'`, 0

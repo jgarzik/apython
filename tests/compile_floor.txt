@@ -251,6 +251,7 @@ test_crash_regressions
 test_csv_edges
 test_csv
 test_ctypes_basic
+test_ctypes_pep3118_cb
 test_data_descriptor_precedence
 test_datetime_pickle
 test_dbm
