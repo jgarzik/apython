@@ -24,7 +24,9 @@ extern builtin_func_new
 ;; ============================================================================
 ;; fileobj_new(int fd, const char *name_cstr, const char *mode_cstr) -> PyFileObject*
 ;; ============================================================================
-DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
+FN_OBJ   equ 8              ; the new file object
+FN_FRAME equ 8              ; + 3 pushes = 32, 16-aligned
+DEF_FUNC fileobj_new, FN_FRAME
     push rbx
     push r12
     push r13
@@ -37,7 +39,7 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov edi, PyFileObject_size
     call ap_malloc
     mov rdi, rax
-    push rdi                    ; save obj
+    mov [rbp - FN_OBJ], rdi     ; save obj
 
     ; Fill header
     INIT_OBJ_RC rdi
@@ -58,10 +60,9 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov qword [rdi + PyFileObject.file_buffered], 0
     cmp rbx, 1
     jne .fn_unbuffered
-    push rdi
     mov rdi, rbx
     call fileobj_fd_isatty
-    pop rdi
+    mov rdi, [rbp - FN_OBJ]
     test eax, eax
     jnz .fn_unbuffered
     mov qword [rdi + PyFileObject.file_buffered], 1
@@ -70,16 +71,16 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     ; Create name string (heap — stored in single-qword struct field)
     mov rdi, r12
     call str_from_cstr_heap
-    mov rdi, [rsp]
+    mov rdi, [rbp - FN_OBJ]
     mov [rdi + PyFileObject.file_name], rax
 
     ; Create mode string (heap — stored in single-qword struct field)
     mov rdi, r13
     call str_from_cstr_heap
-    mov rdi, [rsp]
+    mov rdi, [rbp - FN_OBJ]
     mov [rdi + PyFileObject.file_mode], rax
 
-    pop rax                     ; return obj
+    mov rax, [rbp - FN_OBJ]     ; return obj
     pop r13
     pop r12
     pop rbx
@@ -171,9 +172,11 @@ DEF_FUNC fileobj_write
     mov r8, [rsi + PyStrObject.ob_size]
 
     push r8                     ; save length for return
+    sub rsp, 8                  ; one push: keep the call aligned
     mov rsi, rdx                ; buf
     mov rdx, r8                 ; len
     call fileobj_emit           ; rdi = self, rsi = buf, rdx = len
+    add rsp, 8
     pop rdi                     ; length
     test rax, rax
     js .write_failed
@@ -1010,28 +1013,21 @@ END_FUNC fileobj_read
 ;; fileobj_readline(PyObject **args, int64_t nargs) -> str
 ;; Read one line from file
 ;; ============================================================================
-FRL_FRAME equ 8208          ; + 2 pushes at entry = 8224, 16-aligned
+FRL_FRAME equ 8200          ; + 3 pushes = 8224, 16-aligned
 DEF_FUNC fileobj_readline, FRL_FRAME
-    push rdi
-    push rsi
-    mov rdi, [rdi]
-    call fileobj_check_open
-    ERR_M1 .closed
-    pop rsi
-    pop rdi
-    ; Anything waiting on stdout goes out before anything is read: a prompt
-    ; written with print() and then read against has to be visible first,
-    ; which is why CPython flushes stdout at the same point.
-    push rdi
-    push rsi
-    call fileobj_flush_std
-    pop rsi
-    pop rdi
     push rbx
     push r12
     push r13
+    mov rbx, rdi                ; args
+    mov rdi, [rdi]
+    call fileobj_check_open
+    ERR_M1 .closed
+    ; Anything waiting on stdout goes out before anything is read: a prompt
+    ; written with print() and then read against has to be visible first,
+    ; which is why CPython flushes stdout at the same point.
+    call fileobj_flush_std
 
-    mov rbx, [rdi]              ; self
+    mov rbx, [rbx]              ; self
     mov r12, [rbx + PyFileObject.file_fd]  ; fd
     xor r13d, r13d              ; bytes read so far
 
@@ -1071,6 +1067,9 @@ DEF_FUNC fileobj_readline, FRL_FRAME
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC fileobj_readline
@@ -1547,12 +1546,13 @@ DEF_FUNC fileobj_getattr
 .bind_method:
     ; Create bound method: method_new(func, self)
     push rax                    ; save func
+    push rax                    ; the method's slot, keeping rsp aligned
     extern method_new
     mov rdi, rax                ; func
     mov rsi, rbx                ; self
     call method_new
     ; DECREF the unbound func
-    push rax
+    mov [rsp], rax
     mov rdi, [rsp + 8]
     call obj_decref
     pop rax

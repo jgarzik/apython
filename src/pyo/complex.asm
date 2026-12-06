@@ -922,7 +922,8 @@ CPW_PR    equ 64             ; running power of the base
 CPW_PI    equ 56
 CPW_N     equ 72             ; the integer exponent
 CPW_RSAVE equ 80
-CPW_FRAME equ 80             ; + 0 pushes = 80, 16-aligned for libc
+CPW_LOOP  equ 88             ; the remaining exponent bits, across the multiplies
+CPW_FRAME equ 96             ; + 0 pushes = 96, 16-aligned for libc
 DEF_FUNC complex_pow, CPW_FRAME
     mov [rbp - CPW_RSAVE], rsi
     lea rsi, [rbp - CPW_A]
@@ -974,7 +975,7 @@ DEF_FUNC complex_pow, CPW_FRAME
     test rax, 1
     jz .cpw_square_only
     ; r = r * p
-    push rax
+    mov [rbp - CPW_LOOP], rax
     movsd xmm0, [rbp - CPW_RR]
     movsd xmm1, [rbp - CPW_RI]
     movsd xmm2, [rbp - CPW_PR]
@@ -982,9 +983,9 @@ DEF_FUNC complex_pow, CPW_FRAME
     call complex_cmul_raw
     movsd [rbp - CPW_RR], xmm0
     movsd [rbp - CPW_RI], xmm1
-    pop rax
+    mov rax, [rbp - CPW_LOOP]
 .cpw_square_only:
-    push rax
+    mov [rbp - CPW_LOOP], rax
     movsd xmm0, [rbp - CPW_PR]
     movsd xmm1, [rbp - CPW_PI]
     movapd xmm2, xmm0
@@ -992,7 +993,7 @@ DEF_FUNC complex_pow, CPW_FRAME
     call complex_cmul_raw
     movsd [rbp - CPW_PR], xmm0
     movsd [rbp - CPW_PI], xmm1
-    pop rax
+    mov rax, [rbp - CPW_LOOP]
     shr rax, 1
     jmp .cpw_squaring
 

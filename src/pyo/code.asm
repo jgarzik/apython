@@ -474,7 +474,9 @@ END_FUNC code_names_of_kind
 ;; object; and everything else is a straight field read through
 ;; code_attr_table.
 ;; ============================================================================
-DEF_FUNC code_getattr
+CGA_TMP   equ 8             ; a table cursor or a result, across a call
+CGA_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC code_getattr, CGA_FRAME
     push rbx
     push r12
 
@@ -570,10 +572,10 @@ DEF_FUNC code_getattr
     mov rdi, [r8]                   ; name cstr, 0 terminates the table
     test rdi, rdi
     jz .cg_not_found
-    push r8
+    mov [rbp - CGA_TMP], r8
     lea rsi, [r12 + PyStrObject.data]
     call ap_strcmp
-    pop r8
+    mov r8, [rbp - CGA_TMP]
     test eax, eax
     jz .cg_found
     add r8, 24
@@ -650,11 +652,11 @@ DEF_FUNC code_getattr
     mov esi, [rbx + PyCodeObject.co_code_len]
     extern bytes_from_data
     call bytes_from_data
-    push rax
+    mov [rbp - CGA_TMP], rax
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rax + PyBytesObject.ob_size]
     call code_despecialize_buf
-    pop rax
+    mov rax, [rbp - CGA_TMP]
     pop r12
     pop rbx
     leave
@@ -1827,6 +1829,7 @@ CTN_FREE  equ 24                ; temp empty tuple if omitted
 CTN_CELL  equ 32                ; temp empty tuple if omitted
 CTN_EXCTB equ 40                ; temp empty bytes if omitted
 CTN_KINDS equ 48
+CTN_RES   equ 56                ; the new code object, across its sanitize
 CTN_SPEC  equ 56 + CodeSpec_size
 CTN_FRAME equ ((CTN_SPEC + 15) / 16) * 16 + 8   ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL code_type_new, CTN_FRAME
@@ -2054,10 +2057,10 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
 .ctn_build:
     mov rdi, r12
     call code_new
-    push rax
+    mov [rbp - CTN_RES], rax
     mov rdi, rax
     call code_sanitize_user_code
-    pop rax
+    mov rax, [rbp - CTN_RES]
     pop r13
     pop r12
     pop rbx
@@ -2115,6 +2118,7 @@ CR_TMP_VAR   equ 88          ; owned temp varnames tuple if extracted from src
 CR_TMP_CELL  equ 96          ; owned temp cellvars tuple if extracted from src
 CR_TMP_FREE  equ 104         ; owned temp freevars tuple if extracted from src
 CR_NEW_KINDS equ 112         ; out param for code_build_localsplus
+CR_TMP       equ 120         ; scratch across a call: table cursor, a result
 CR_SPEC      equ 120 + CodeSpec_size
 CR_FRAME     equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 global code_method_replace
@@ -2222,10 +2226,10 @@ DEF_FUNC code_method_replace, CR_FRAME
     mov rdi, [r8]
     test rdi, rdi
     jz .cr_unknown_kw
-    push r8
+    mov [rbp - CR_TMP], r8
     lea rsi, [r13 + PyStrObject.data]
     call ap_strcmp
-    pop r8
+    mov r8, [rbp - CR_TMP]
     test eax, eax
     jz .cr_apply
     add r8, CR_ROW
@@ -2410,13 +2414,13 @@ DEF_FUNC code_method_replace, CR_FRAME
     ERR_NULL .cr_fail_spec
 
     ; Swap rebuilt localsplusnames and localspluskinds into CodeSpec
-    push rax
+    mov [rbp - CR_TMP], rax
     mov rdi, [r12 + CodeSpec.localsplusnames]
     test rdi, rdi
     jz .cr_no_old_lpn
     call obj_decref
 .cr_no_old_lpn:
-    pop rax
+    mov rax, [rbp - CR_TMP]
     mov [r12 + CodeSpec.localsplusnames], rax
     mov rdi, [r12 + CodeSpec.localspluskinds]
     test rdi, rdi
@@ -2456,17 +2460,17 @@ DEF_FUNC code_method_replace, CR_FRAME
     lea r12, [rbp - CR_SPEC]
     cmp [r12 + CodeSpec.code_bytes], rdx
     jne .cr_sanitize_user_code
-    push rax
+    mov [rbp - CR_TMP], rax
     lea rdi, [rax + PyCodeObject.co_code]
     mov esi, [rax + PyCodeObject.co_code_len]
     call code_despecialize_buf
-    pop rax
+    mov rax, [rbp - CR_TMP]
     jmp .cr_ret
 .cr_sanitize_user_code:
-    push rax
+    mov [rbp - CR_TMP], rax
     mov rdi, rax
     call code_sanitize_user_code
-    pop rax
+    mov rax, [rbp - CR_TMP]
 .cr_ret:
     pop r13
     pop r12

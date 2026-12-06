@@ -1336,11 +1336,9 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     xor ecx, ecx
     test rsi, rsi
     jz .sgm_have_depth
-    push rcx
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .sgm_fail
-    pop rcx
     mov rcx, rax
 .sgm_have_depth:
     mov rbx, rcx
@@ -1405,8 +1403,7 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     pop rbx
     leave
     ret
-.sgm_fail:                      ; the depth was refused, and that is pending
-    add rsp, 8                  ; the rcx pushed around obj_as_index
+.sgm_fail:                      ; the depth or the audit hook refused; pending
     xor eax, eax
     pop rbx
     leave

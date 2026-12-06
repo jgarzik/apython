@@ -1312,6 +1312,7 @@ END_FUNC generic_alias_getattr
 GAP_SELF  equ 8
 GAP_OUT   equ 16
 GAP_N     equ 24
+GAP_RES   equ 32            ; the trimmed tuple, across the old one's release
 GAP_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC generic_alias_parameters, GAP_FRAME
     push rbx
@@ -1380,10 +1381,10 @@ DEF_FUNC generic_alias_parameters, GAP_FRAME
     inc rcx
     jmp .gap_trim
 .gap_trimmed:
-    push rax
+    mov [rbp - GAP_RES], rax
     mov rdi, [rbp - GAP_OUT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GAP_RES]
     pop r12
     pop rbx
     leave
@@ -2350,21 +2351,22 @@ END_FUNC gas_subst_nested
 ;;   owned, or 0 with nothing pending
 ;; ============================================================================
 GGA_NAME  equ 8
-GGA_FRAME equ 24            ; + 1 push = 32, 16-aligned
+GGA_TMP   equ 16            ; the object, then the attribute, across a call
+GGA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gas_getattr, GGA_FRAME
-    push rdi
+    mov [rbp - GGA_TMP], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov [rbp - GGA_NAME], rax
-    pop rdi
+    mov rdi, [rbp - GGA_TMP]
     test rax, rax
     jz .gga_no
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
+    mov [rbp - GGA_TMP], rax
     mov rdi, [rbp - GGA_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GGA_TMP]
     test rax, rax
     jz .gga_no
     V_TEST_PTR rax, rcx
@@ -2547,21 +2549,22 @@ END_FUNC gap_take
 ;; a miss and may leave one for a raise, and a probe must not.
 ;; ============================================================================
 GHA_NAME  equ 8
-GHA_FRAME equ 24            ; + 1 push = 32, 16-aligned
+GHA_TMP   equ 16            ; the object, then the attribute, across a call
+GHA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gap_has_attr, GHA_FRAME
-    push rdi
+    mov [rbp - GHA_TMP], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov [rbp - GHA_NAME], rax
-    pop rdi
+    mov rdi, [rbp - GHA_TMP]
     test rax, rax
     jz .gha_no
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
+    mov [rbp - GHA_TMP], rax
     mov rdi, [rbp - GHA_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GHA_TMP]
     test rax, rax
     jz .gha_clear
     mov rdi, rax

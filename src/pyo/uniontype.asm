@@ -32,6 +32,7 @@ section .text
 UTO_LIST  equ 8         ; the member list being accumulated
 UTO_LEFT  equ 16
 UTO_RIGHT equ 24
+UTO_RES   equ 32        ; the union, across the args tuple's release
 UTO_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
 
 DEF_FUNC union_type_or, UTO_FRAME
@@ -105,10 +106,10 @@ DEF_FUNC union_type_or, UTO_FRAME
     call generic_alias_new
     lea rcx, [rel union_type]
     mov [rax + PyObject.ob_type], rcx
-    push rax
+    mov [rbp - UTO_RES], rax
     mov rdi, r12
     call obj_decref             ; generic_alias_new took its own ref
-    pop rax
+    mov rax, [rbp - UTO_RES]
 
 .uto_return:
     pop r14
@@ -530,6 +531,7 @@ UAS_BSIZE  equ 16
 UAS_AITEMS equ 24
 UAS_ASIZE  equ 32
 UAS_I      equ 40
+UAS_J      equ 48           ; the inner index, across the compare
 UAS_FRAME  equ 48           ; + 0 pushes = 48
 DEF_FUNC_LOCAL union_args_subset, UAS_FRAME
     mov rax, [rdi + PyGenericAliasObject.ga_args]
@@ -555,7 +557,7 @@ DEF_FUNC_LOCAL union_args_subset, UAS_FRAME
 .uas_inner:
     cmp rcx, [rbp - UAS_BSIZE]
     jae .uas_no
-    push rcx
+    mov [rbp - UAS_J], rcx
     mov rax, [rbp - UAS_AITEMS]
     mov r8, [rbp - UAS_I]
     mov rdi, [rax + r8*8]
@@ -564,7 +566,7 @@ DEF_FUNC_LOCAL union_args_subset, UAS_FRAME
     mov edx, PY_EQ
     extern obj_richcompare_bool
     call obj_richcompare_bool   ; err: -1 handled by caller
-    pop rcx
+    mov rcx, [rbp - UAS_J]
     ; -1 is "the comparison raised".  There is no way to report that through
     ; tp_richcompare here -- a NULL Value means NotImplemented, not failure --
     ; but the scan must at least stop, or the next comparison runs more Python

@@ -77,7 +77,9 @@ DEF_FUNC_BARE float_to_f64
     test rcx, TYPE_FLAG_INT_SUBCLASS
     jz .ret_zero
     extern int_unwrap
+    sub rsp, 8                  ; no frame: keep the call aligned
     call int_unwrap
+    add rsp, 8
     cmp edx, INT_KIND_I64
     je .from_raw_i64
     cmp edx, INT_KIND_GMP
