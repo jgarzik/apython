@@ -183,6 +183,8 @@ in-tree compiler end to end.
   - `POOL_TINY=1` — shrinks the pool reservation to 1 MiB to stress
     pool-to-libc fallback crossover.
   - `NO_POOL=1` — compiles out the pool allocator entirely.
+  - `NO_COLD_SPLIT=1` — keeps refcount slow paths inline instead of in
+    `.text.unlikely` (A/B measurement of the hot/cold layout).
   - `HELGRIND=1` — emits Valgrind Helgrind client-request annotations for
     futex locks, BRC/sharded RC handoffs, and STW/QSBR boundaries.
 

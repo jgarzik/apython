@@ -281,6 +281,132 @@ INT_KIND_GMP  equ 2
 %define RCF_KEEPRDI 4
 %define RCF_LEAF    8
 
+; disp_ip publication for RCF_LEAF (internal to _RC_DEC).
+%macro _RC_LEAF_PUBLISH 2       ; %1 scratch, %2 RCF_*
+%if (%2) & RCF_LEAF
+%if (%2) & RCF_SAVED
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+%else
+    lea %1, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], %1
+%endif
+%endif
+%endmacro
+
+; COLD_BEGIN / COLD_END bracket code that runs rarely: it is laid down in
+; .text.unlikely (declared by ASM_INIT; ld gathers every object's copy into
+; one run ahead of .text), and COLD_END returns to the caller's section.
+; Branch from the hot path into it with a jcc and jump back explicitly --
+; nothing falls through across either boundary.
+%macro COLD_BEGIN 0
+    [section .text.unlikely]
+%endmacro
+
+%macro COLD_END 0
+    __?SECT?__
+%endmacro
+
+%ifndef NO_COLD_SPLIT
+; Hot path: owner and immortal objects never leave the caller's code; the
+; remote and sharded arms and the dealloc calls live in .text.unlikely.
+%macro _RC_INC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
+%if (%5) & RCF_VALUE
+    lea %2, [%1 - 1]
+    cmp %2, [rel v_ptr_max_m1]
+    ja %%done
+%endif
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    test _R32_%+%2, _R32_%+%2
+    jz %%done                   ; immortal
+    cmp _R32_%+%2, [%3]
+    jne %%nonlocal
+    inc dword [%1 + PyObject.ob_ref_local]
+    COLD_BEGIN
+%%nonlocal:
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
+    HG_DISABLE_CHECKING %1, 12
+    lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    jmp %%done
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    inc dword [%4 + %2*4]
+    jmp %%done
+    COLD_END
+%%done:
+%endmacro
+
+%macro _RC_DEC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
+%ifidni %1, %2
+    %error "refcount macro: object and scratch registers must differ"
+%endif
+%if (%5) & RCF_VALUE
+    lea %2, [%1 - 1]
+    cmp %2, [rel v_ptr_max_m1]
+    ja %%skip
+%endif
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    test _R32_%+%2, _R32_%+%2
+%if (%5) & RCF_SAVED
+    jz %%pop_skip               ; immortal
+%else
+    jz %%skip                   ; immortal
+%endif
+    cmp _R32_%+%2, [%3]
+    jne %%nonlocal
+%if (%5) & RCF_SAVED
+    pop %2
+%endif
+    dec dword [%1 + PyObject.ob_ref_local]
+    jz %%zero
+    COLD_BEGIN
+%%zero:
+    _RC_LEAF_PUBLISH %2, %5
+%if (%5) & RCF_KEEPRDI
+    push rdi
+    push rdi
+%endif
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+%if (%5) & RCF_KEEPRDI
+    pop rdi
+    pop rdi
+%endif
+    jmp %%skip
+%%nonlocal:
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
+%if (%5) & RCF_SAVED
+    pop %2
+%endif
+    _RC_LEAF_PUBLISH %2, %5
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + %2*4]
+%if (%5) & RCF_SAVED
+%%pop_skip:
+    pop %2
+%endif
+    jmp %%skip
+    COLD_END
+%%skip:
+%endmacro
+
+%else ; NO_COLD_SPLIT: every arm inline, for A/B measurement
 %macro _RC_INC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
 %if (%5) & RCF_VALUE
     lea %2, [%1 - 1]
@@ -304,19 +430,6 @@ INT_KIND_GMP  equ 2
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
     inc dword [%4 + %2*4]
 %%done:
-%endmacro
-
-; disp_ip publication for RCF_LEAF (internal to _RC_DEC).
-%macro _RC_LEAF_PUBLISH 2       ; %1 scratch, %2 RCF_*
-%if (%2) & RCF_LEAF
-%if (%2) & RCF_SAVED
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-%else
-    lea %1, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], %1
-%endif
-%endif
 %endmacro
 
 %macro _RC_DEC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
@@ -383,6 +496,7 @@ INT_KIND_GMP  equ 2
 %endif
 %%skip:
 %endmacro
+%endif ; NO_COLD_SPLIT
 
 %macro INCREF_V 2               ; %1 = value, %2 = scratch (clobbered)
     _RC_INC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, RCF_VALUE

@@ -50,6 +50,10 @@ Key design points:
   `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE` (enforced statically by
   `check_lazy_publish` in `lint.py`). The unwinder reads `disp_ip`/`disp_sp`
   from the frame named by `ThreadState.eval_saved_r12`.
+- **Hot/cold code layout:** the refcount macros keep only the owner and
+  immortal paths inline; remote, sharded and dealloc arms live in
+  `.text.unlikely` (`COLD_BEGIN`/`COLD_END`), so a handler's fast path is
+  straight-line with no taken branch (`make NO_COLD_SPLIT=1` to compare).
 - **Hot global cache-line layout:** Read-mostly dispatch globals
   (`opcode_dispatch_table`, `opcode_dispatch_table_s1`, `eval_hook_mask`,
   `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are co-located on

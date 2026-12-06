@@ -605,6 +605,28 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
   its slow path, clobbering all caller-saved registers.
 - **Guard redundant `mov rdi, rdi` in macros** using `%ifnidni %1, rdi` when
   writing new macros that pass an operand in `rdi`.
+- **One state machine.** Every form above is a wrapper over `_RC_INC` /
+  `_RC_DEC` in `value.inc` (flags `RCF_VALUE`, `RCF_SAVED`, `RCF_KEEPRDI`,
+  `RCF_LEAF`). Change refcounting there, never in a wrapper, and never
+  open-code the owner/immortal/remote/sharded arms.
+- **Cold arms are out of line.** The owner and immortal paths stay in the
+  caller's code; the remote and sharded arms and both dealloc calls are laid
+  down in `.text.unlikely` (`make NO_COLD_SPLIT=1` keeps them inline for A/B
+  measurement).
+
+## Hot and Cold Code
+
+- `COLD_BEGIN` / `COLD_END` (`value.inc`) bracket rarely-run code: it goes to
+  `.text.unlikely`, which `ASM_INIT` declares executable and `ld` gathers
+  into one run ahead of `.text`. Enter it with a `jcc` from the hot path and
+  leave it with an explicit `jmp` back; nothing may fall through either
+  boundary.
+- Macros that switch sections internally (`CSTRING`, `COLD_*`) use the
+  bracketed `[section ...]` primitive and return with `__?SECT?__`, so they
+  work in any code section. Never hard-code `section .text` in a macro.
+- A cold fragment belongs to no function symbol: GDB shows its `..@N.label`
+  name, and `tests/align_probe.py` walks it as part of the function that
+  jumped there.
 
 ## Other Common Macros
 

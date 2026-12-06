@@ -89,6 +89,7 @@
 ; File initialization (GNU-stack + text section reset)
 %macro ASM_INIT 0
     section .note.GNU-stack noalloc noexec nowrite progbits
+    section .text.unlikely progbits alloc exec nowrite align=16
     section .text
 %endmacro
 

@@ -143,33 +143,59 @@ def disassemble(binary):
 
 
 def scan(binary):
+    """Walk every function's CFG over global instruction indices.
+
+    A jump may leave the function's own [start, end) range for code that
+    belongs to NO function: the cold fragments COLD_BEGIN lays down in
+    .text.unlikely.  Those are walked as part of the function that jumped
+    there, at the rsp parity it had, so a call on a cold path is checked
+    like any other.  A jump into another function is a tail call and ends
+    the path.
+    """
     handlers = find_handlers()
     syms = read_funcs(binary)
     all_insns = disassemble(binary)
     addrs = [a for a, _ in all_insns]
+    addr2g = {a: i for i, a in enumerate(addrs)}
+    starts = [s for s, _, _ in syms]
+
+    def owner(addr):
+        k = bisect.bisect_right(starts, addr) - 1
+        return k if k >= 0 and addr < syms[k][1] else None
 
     plt_bad = []
     indirect_bad = []
     internal_bad = {}
     checked_calls = 0
 
-    for start, end, name in syms:
+    for k, (start, end, name) in enumerate(syms):
         lo = bisect.bisect_left(addrs, start)
         hi = bisect.bisect_left(addrs, end)
-        insns = all_insns[lo:hi]
-        if not insns:
+        if lo >= hi:
             continue
-        addr2idx = {a: i for i, (a, _) in enumerate(insns)}
         init_p = 0 if name in handlers else 8
+
+        def walkable(gi):
+            if lo <= gi < hi:
+                return True
+            return gi < len(addrs) and owner(addrs[gi]) is None
+
+        def target(ins):
+            mm = re.search(r"\s([0-9a-f]+)\s+<", ins)
+            if not mm:
+                return None
+            gi = addr2g.get(int(mm.group(1), 16))
+            return gi if gi is not None and walkable(gi) else None
+
         seen = {}
-        q = deque([(0, init_p)])
+        q = deque([(lo, init_p)])
 
         while q:
             i, p = q.popleft()
-            if i >= len(insns) or i in seen:
+            if i >= len(addrs) or i in seen or not walkable(i):
                 continue
             seen[i] = p
-            addr, ins = insns[i]
+            addr, ins = all_insns[i]
             op = ins.split()[0]
             np = p
 
@@ -196,9 +222,11 @@ def scan(binary):
                     continue
             elif op in ("call", "callq"):
                 mm = re.search(r"callq?\s+([0-9a-f]+)\s+<([^>]+)>", ins)
-                if mm and int(mm.group(1), 16) in addr2idx:
-                    q.append((i + 1, np))
-                    continue
+                if mm:
+                    gi = addr2g.get(int(mm.group(1), 16))
+                    if gi is not None and lo <= gi < hi:
+                        q.append((i + 1, np))   # local subroutine
+                        continue
                 checked_calls += 1
                 if p != 0:
                     if not mm:
@@ -215,14 +243,14 @@ def scan(binary):
             if op in ("ret", "retq", "ud2", "hlt"):
                 continue
             if op in ("jmp", "jmpq"):
-                mm = re.search(r"jmpq?\s+([0-9a-f]+)\s+<", ins)
-                if mm and int(mm.group(1), 16) in addr2idx:
-                    q.append((addr2idx[int(mm.group(1), 16)], np))
+                gi = target(ins)
+                if gi is not None:
+                    q.append((gi, np))
                 continue
             if op.startswith("j"):
-                mm = re.search(r"\s+([0-9a-f]+)\s+<", ins)
-                if mm and int(mm.group(1), 16) in addr2idx:
-                    q.append((addr2idx[int(mm.group(1), 16)], np))
+                gi = target(ins)
+                if gi is not None:
+                    q.append((gi, np))
                 q.append((i + 1, np))
                 continue
             q.append((i + 1, np))

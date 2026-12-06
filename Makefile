@@ -70,6 +70,14 @@ NASMFLAGS += -DAP_SPAN_TINY
 VARIANT_PARTS += pool-tiny
 endif
 
+# NO_COLD_SPLIT=1 keeps the refcount macros' rare arms (remote, sharded,
+# dealloc call) inline instead of in .text.unlikely, for A/B measurement of
+# the hot/cold code layout.
+ifdef NO_COLD_SPLIT
+NASMFLAGS += -DNO_COLD_SPLIT
+VARIANT_PARTS += no-cold-split
+endif
+
 # NO_STACK_CACHE=1 disables the 1-slot register-cached operand stack (r14 /
 # State-1 dispatch table), materializing TOS onto the memory stack at every
 # DISPATCH_S1 for clean A/B benchmarking and regression isolation.

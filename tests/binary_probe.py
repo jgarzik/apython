@@ -8,7 +8,8 @@ breaks it is one object among 276 -- or the linker's default:
   is enough for ld to mark the whole process stack RWE (src/dtoa_tables.asm,
   a generated file that never included macros.inc, did exactly that).
 - Every object in the build directory carries .note.GNU-stack, so the above
-  cannot come back through a new generated or hand-written file.
+  cannot come back through a new generated or hand-written file, and every
+  .text* section in it (.text.unlikely included) is executable.
 - No text relocations (DT_TEXTREL / FLAGS TEXTREL).
 - A GNU_RELRO segment exists.
 - Every DEF_FUNC / DEF_FUNC_BARE in src/ became a sized STT_FUNC symbol:
@@ -60,8 +61,17 @@ def check_objects(errors):
                 continue
             n += 1
             path = os.path.join(dirpath, fn)
-            if ".note.GNU-stack" not in readelf("-S", path):
+            secs = readelf("-S", path)
+            if ".note.GNU-stack" not in secs:
                 errors.append("no .note.GNU-stack: " + os.path.relpath(path, ROOT))
+            # A code section NASM was never told about (one used before
+            # ASM_INIT declared it) assembles as non-executable data, and
+            # the first branch into it faults.
+            for line in secs.splitlines():
+                m = re.search(r"\]\s+(\.text\S*)\s+PROGBITS\s+\S+\s+\S+\s+\S+\s+\S+\s+(\S+)", line)
+                if m and "X" not in m.group(2):
+                    errors.append(f"{m.group(1)} is not executable: "
+                                  + os.path.relpath(path, ROOT))
     return n
 
 
