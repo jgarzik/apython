@@ -682,6 +682,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern func_getattr
     lea rdx, [rel func_getattr]
     cmp rax, rdx
+    je .la_getattr_as_is
+    extern method_getattr
+    lea rdx, [rel method_getattr]
+    cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
@@ -1269,25 +1273,18 @@ DEF_FUNC op_load_attr, LA_FRAME
     DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - LA_ATTR]    ; bound method
-    ; INCREF im_func and im_self (we're creating new refs on the value stack)
+    ; INCREF im_func and im_self (both are Values; we're creating new refs on
+    ; the value stack).
     mov rdi, [rax + PyMethodObject.im_func]
-    push rax
-    push rax                    ; twice: rsp stays 16-byte aligned
-    call obj_incref
-    pop rax
-    pop rax
+    INCREF_V_VM rdi, rcx
     mov rdi, [rax + PyMethodObject.im_self]
-    push rax
-    push rax
-    call obj_incref
-    pop rax
-    pop rax
+    INCREF_V_VM rdi, rcx
 
     ; Push [im_func, im_self] then DECREF the method wrapper
     mov rcx, [rax + PyMethodObject.im_func]
-    VPUSH_PTR rcx                    ; func (deeper)
+    VPUSH rcx                       ; func (deeper)
     mov rcx, [rax + PyMethodObject.im_self]
-    VPUSH_PTR rcx                    ; self (TOS)
+    VPUSH rcx                       ; self (TOS)
 
     ; DECREF the method wrapper
     mov rdi, rax
@@ -1507,19 +1504,17 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_done
 
 .la_handle_classmethod:
-    ; Unwrap: extract cm_callable from wrapper
+    ; Unwrap: extract cm_callable (a Value) from wrapper
     mov rdi, [rax + PyClassMethodObject.cm_callable]
-    push rdi                   ; save unwrapped func
-    push rdi                   ; twice: rsp stays 16-byte aligned
-    call obj_incref            ; INCREF unwrapped func
+    INCREF_V_VM rdi, rcx        ; INCREF unwrapped func
+    mov [rbp - LA_SAVE], rdi    ; save across wrapper decref
 
     ; DECREF wrapper
     mov rdi, [rbp - LA_ATTR]
     call obj_decref
 
     ; Update attr to unwrapped func
-    pop rax
-    pop rax
+    mov rax, [rbp - LA_SAVE]
     mov [rbp - LA_ATTR], rax
 
     ; Bind to obj itself only when found on obj's own MRO; a classmethod
@@ -2362,14 +2357,12 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jmp .lsa_done
 
 .lsa_classmethod:
-    ; Unwrap cm_callable and bind it to the derived class, not to self:
-    ; super().cm() must pass type(self), matching .la_handle_classmethod.
+    ; Unwrap cm_callable (a Value) and bind it to the derived class, not to
+    ; self: super().cm() must pass type(self), matching .la_handle_classmethod.
     mov rcx, [rax + PyClassMethodObject.cm_callable]
     mov [rbp - LSA_ATTR], rcx
-    push rax                       ; save the wrapper
-    mov rdi, rcx
-    call obj_incref                ; we now own the callable
-    pop rdi                        ; the wrapper
+    INCREF_V_VM rcx, rdx           ; we now own the callable
+    mov rdi, rax                   ; the wrapper
     call obj_decref
 
     ; class = self when self is already a type, else type(self).  self is a
@@ -2401,7 +2394,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     push rax                       ; save the bound method
     push rax                       ; pad: the two releases call aligned
     mov rdi, [rbp - LSA_ATTR]
-    call obj_decref
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LSA_BIND]
     call obj_decref
     pop rax
@@ -2412,7 +2405,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_cm_flag1:
     ; Method mode: func deeper, the class as self on top
     mov rax, [rbp - LSA_ATTR]
-    VPUSH_PTR rax
+    VPUSH rax
     mov rax, [rbp - LSA_BIND]
     VPUSH_PTR rax
 
