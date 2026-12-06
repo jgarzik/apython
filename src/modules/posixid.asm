@@ -401,7 +401,8 @@ SGA_MASK  equ 128
 SGA_SET   equ SGA_MASK + 8
 SGA_I     equ SGA_MASK + 16
 SGA_BITS  equ SGA_MASK + 24     ; how many bits the kernel actually wrote
-SGA_FRAME equ SGA_MASK + 32     ; + 1 push = 168... 160 + 8 = 168, 8 mod 16
+SGA_S1    equ 168           ; spill slots, by nesting depth
+SGA_FRAME equ 184           ; 160 + 16 slots + 8 pad, + 1 push = 192, 16-aligned
 extern set_new
 extern set_add
 DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
@@ -454,11 +455,9 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
     call val_from_i64
     mov rdi, [rbp - SGA_SET]
     mov rsi, rax
-    push rsi
-    push rsi
+    mov [rbp - SGA_S1], rsi
     call set_add              ; err: the key is an int built just above
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SGA_S1]
     DECREF_V rdi, rdx
 .sga_next:
     inc qword [rbp - SGA_I]

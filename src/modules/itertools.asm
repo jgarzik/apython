@@ -831,7 +831,9 @@ DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the m
 END_FUNC iters_array_traverse
 
 ;; iters_array_clear(rdi = self) -> nothing
-DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
+IAC_S1    equ 16            ; spill slots, by nesting depth
+IAC_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL iters_array_clear, IAC_FRAME
     push rbx
     push r12
     push r13
@@ -847,10 +849,10 @@ DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
 .iac_loop:
     cmp rcx, r13
     jge .iac_free
-    push rcx
+    mov [rbp - IAC_S1], rcx
     mov rdi, [r12 + rcx * 8]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - IAC_S1]
     inc rcx
     jmp .iac_loop
 .iac_free:
@@ -896,7 +898,9 @@ DEF_FUNC_LOCAL map_traverse      ; + 4 pushes = 32, 16-aligned at every VISIT ca
 END_FUNC map_traverse
 
 ;; map_clear(rdi = self) -> nothing
-DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
+MC_S1     equ 16            ; spill slots, by nesting depth
+MC_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL map_clear, MC_FRAME
     push rbx
     push r12
     push r13
@@ -917,10 +921,10 @@ DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
 .mc_loop:
     cmp rcx, r13
     jge .mc_free
-    push rcx
+    mov [rbp - MC_S1], rcx
     mov rdi, [r12 + rcx * 8]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - MC_S1]
     inc rcx
     jmp .mc_loop
 .mc_free:
@@ -1176,7 +1180,8 @@ DEF_FUNC builtin_zip, ZP_FRAME
 END_FUNC builtin_zip
 
 ZN_SAVED_EXC equ 8
-ZN_FRAME     equ 8
+ZN_S1     equ 16            ; spill slots, by nesting depth
+ZN_FRAME  equ 24            ; 8 + 16 slots, + 5 pushes = 64, 16-aligned
 
 ;; zip_iternext(self) -> PyObject* (tuple) or NULL
 DEF_FUNC_LOCAL zip_iternext, ZN_FRAME     ; 5 pushes, so rsp is 16-aligned
@@ -1277,11 +1282,9 @@ DEF_FUNC_LOCAL zip_iternext, ZN_FRAME     ; 5 pushes, so rsp is 16-aligned
 .zip_strict_decref_err:
     ; DECREF the extra value we got from the longer iterator
     mov rdi, rax
-    push r14
-    sub rsp, 8
+    mov [rbp - ZN_S1], r14
     DECREF_V rdi, rsi
-    add rsp, 8
-    pop r14
+    mov r14, [rbp - ZN_S1]
     mov r15, r14                ; the index of the LONGER one
     mov r14d, 1
     jmp .zip_strict_build
@@ -1334,13 +1337,13 @@ DEF_FUNC_LOCAL zip_iternext, ZN_FRAME     ; 5 pushes, so rsp is 16-aligned
     TS_LEA rsi, ts_errbuf
     call exc_from_cstr
     ; rax = exception object
-    push rax
+    mov [rbp - ZN_S1], rax
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
     jz .zip_strict_no_prev
     call obj_decref
 .zip_strict_no_prev:
-    pop rax
+    mov rax, [rbp - ZN_S1]
     mov [gs:ThreadState.current_exception], rax
     ; Fall through to .zip_exhausted which returns NULL
 
@@ -1361,7 +1364,9 @@ section .bss
 section .text
 
 ;; zip_dealloc(rdi = self) -> nothing
-DEF_FUNC_LOCAL zip_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+ZD_S1     equ 16            ; spill slots, by nesting depth
+ZD_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL zip_dealloc, ZD_FRAME
     push rbx
     push r12
     push r13
@@ -1378,10 +1383,10 @@ DEF_FUNC_LOCAL zip_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 .zip_dealloc_loop:
     cmp rcx, r12
     jge .zip_free_array
-    push rcx
+    mov [rbp - ZD_S1], rcx
     mov rdi, [r13 + rcx * 8]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - ZD_S1]
     inc rcx
     jmp .zip_dealloc_loop
 
@@ -1634,7 +1639,9 @@ DEF_FUNC_LOCAL map_iternext, MI_FRAME
 END_FUNC map_iternext
 
 ;; map_dealloc(rdi = self) -> nothing
-DEF_FUNC_LOCAL map_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+MD_S1     equ 16            ; spill slots, by nesting depth
+MD_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL map_dealloc, MD_FRAME
     push rbx
     push r12
     push r13
@@ -1655,10 +1662,10 @@ DEF_FUNC_LOCAL map_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 .map_dealloc_loop:
     cmp rcx, r12
     jge .map_free_array
-    push rcx
+    mov [rbp - MD_S1], rcx
     mov rdi, [r13 + rcx * 8]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - MD_S1]
     inc rcx
     jmp .map_dealloc_loop
 
@@ -1684,7 +1691,9 @@ END_FUNC map_dealloc
 ;; builtin_filter(args, nargs) -> FilterIterObject*
 ;; Fails: 0
 ;; nargs=2: filter(func_or_none, iterable)
-DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
+BF_S1     equ 16            ; spill slots, by nesting depth
+BF_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC builtin_filter, BF_FRAME
     push rbx
     push r12
     push r13
@@ -1729,10 +1738,10 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + IT_FIELD2], rbx       ; it_iter
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
-    push rax
+    mov [rbp - BF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - BF_S1]
 
     pop r13
     pop r12
@@ -1892,7 +1901,9 @@ END_FUNC filter_dealloc
 ;; Fails: 0
 ;; nargs=1: reversed(sequence)
 
-DEF_FUNC builtin_reversed, 8            ; 3 pushes, so rsp is 16-aligned
+BR_S1     equ 16            ; spill slots, by nesting depth
+BR_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC builtin_reversed, BR_FRAME
     push rbx
     push r12
     push r13
@@ -1994,13 +2005,13 @@ section .text
     jz .rev_try_ob_size
 
     ; Check __len__ exists
-    push rax                ; save type
+    mov [rbp - BR_S1], rax ; save type
     mov rdi, rax            ; type
     extern dunder_len
     lea rsi, [rel dunder_len]
     call dunder_exists
     test eax, eax
-    pop rcx                 ; restore type
+    mov rcx, [rbp - BR_S1] ; restore type
     jz .rev_type_error      ; no __len__
 
     ; Check __getitem__ exists
@@ -2042,10 +2053,10 @@ section .text
     mov [rax + IT_FIELD2], r13       ; it_index
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
-    push rax
+    mov [rbp - BR_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - BR_S1]
 
     pop r13
     pop r12
@@ -2436,7 +2447,9 @@ END_FUNC reversed_type_call
 ;; seq_iter_new(rdi=obj) -> seq_iter_type instance
 ;; obj must be INCREFed by caller (we take ownership)
 global seq_iter_new
-DEF_FUNC seq_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
+SIN_S1    equ 16            ; spill slots, by nesting depth
+SIN_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC seq_iter_new, SIN_FRAME
     push rbx
     mov rbx, rdi                   ; save obj
 
@@ -2448,10 +2461,10 @@ DEF_FUNC seq_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
     INCREF rbx
     mov [rax + IT_FIELD1], rbx     ; it_obj
     mov qword [rax + IT_FIELD2], 0 ; it_index = 0
-    push rax
+    mov [rbp - SIN_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - SIN_S1]
 
     pop rbx
     leave
@@ -2470,7 +2483,9 @@ CI_CALL equ IT_FIELD1
 CI_SENT equ IT_FIELD2
 
 ;; callable_iter_new(rdi = the callable, rsi = the sentinel Value) -> the iterator
-DEF_FUNC callable_iter_new
+CIN2_S1   equ 8             ; spill slots, by nesting depth
+CIN2_FRAME equ 16           ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC callable_iter_new, CIN2_FRAME
     push rbx
     push r12
     mov rbx, rdi
@@ -2483,10 +2498,10 @@ DEF_FUNC callable_iter_new
     mov rdi, r12
     INCREF_V rdi, rcx
     mov [rax + CI_SENT], r12
-    push rax
+    mov [rbp - CIN2_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - CIN2_S1]
     pop r12
     pop rbx
     leave

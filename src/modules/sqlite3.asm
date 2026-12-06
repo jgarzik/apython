@@ -299,7 +299,9 @@ section .text
 ;; ============================================================================
 STA_TBL     equ 8
 STA_ELEM    equ 16
-STA_FRAME   equ 16              ; + 0 pushes = 16
+STA_S1    equ 24            ; spill slots, by nesting depth
+STA_S2    equ 32
+STA_FRAME equ 32            ; 16 + 16 slots, + 0 pushes = 32, 16-aligned
 DEF_FUNC sq_tbl_alloc, STA_FRAME
     mov [rbp - STA_TBL], rdi
     mov [rbp - STA_ELEM], rsi
@@ -334,11 +336,11 @@ DEF_FUNC sq_tbl_alloc, STA_FRAME
 .do_realloc:
     mov rdi, [rdi + SqTable.arr]
     lea rsi, [r9*8]
-    push rdx
-    push r9
+    mov [rbp - STA_S1], rdx
+    mov [rbp - STA_S2], r9
     call ap_realloc
-    pop r9
-    pop rdx
+    mov r9, [rbp - STA_S2]
+    mov rdx, [rbp - STA_S1]
     test rax, rax
     jz .unlock_oom
     mov rdi, [rbp - STA_TBL]
@@ -346,14 +348,14 @@ DEF_FUNC sq_tbl_alloc, STA_FRAME
     mov [rdi + SqTable.arr], rax
     mov [rdi + SqTable.cap], r9
     ; Zero newly added tail slots [r8 .. r9).
-    push rdx
+    mov [rbp - STA_S1], rdx
     lea rdi, [rax + r8*8]
     xor esi, esi
     mov rdx, r9
     sub rdx, r8
     shl rdx, 3
     call ap_memset
-    pop rdx
+    mov rdx, [rbp - STA_S1]
     mov rdi, [rbp - STA_TBL]
     mov rax, [rdi + SqTable.arr]
 .bump_n:

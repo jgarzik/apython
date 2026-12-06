@@ -159,7 +159,8 @@ END_FUNC direntry_dealloc
 ;; ============================================================================
 DER_SELF  equ 8
 DER_PART  equ 16
-DER_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DER_S1    equ 40            ; spill slots, by nesting depth
+DER_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 DEF_FUNC direntry_repr, DER_FRAME
     mov [rbp - DER_SELF], rdi
 
@@ -186,15 +187,15 @@ DEF_FUNC direntry_repr, DER_FRAME
 .drp_have_name:
     test rax, rax
     jz .drp_fail_part
-    push rax
+    mov [rbp - DER_S1], rax
     mov rdi, [rbp - DER_PART]
     mov rsi, rax
     call str_concat           ; err: str_repr / bytes_repr answered a str
     mov [rbp - DER_PART], rax
-    pop rdi
-    push rax
+    mov rdi, [rbp - DER_S1]
+    mov [rbp - DER_S1], rax
     call obj_decref             ; the quoted name
-    pop rax
+    mov rax, [rbp - DER_S1]
     test rax, rax
     jz .drp_out
 
@@ -202,15 +203,15 @@ DEF_FUNC direntry_repr, DER_FRAME
     call str_from_cstr_heap
     test rax, rax
     jz .drp_fail_part
-    push rax
+    mov [rbp - DER_S1], rax
     mov rdi, [rbp - DER_PART]
     mov rsi, rax
     call str_concat           ; err: both strs were built from C strings just above
     mov [rbp - DER_PART], rax
-    pop rdi
-    push rax
+    mov rdi, [rbp - DER_S1]
+    mov [rbp - DER_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - DER_S1]
     mov rax, [rbp - DER_PART]
 
 .drp_out:
@@ -792,7 +793,9 @@ PSD_ITER   equ 80
 ; and .path, which os.walk(b'.') and the bytes half of glob propagate.
 PSD_ISBYTES equ 88
 PSD_DIRFD  equ 96
-PSD_FRAME  equ 112          ; + 2 pushes = 128, 16-aligned
+PSD_S1    equ 120           ; spill slots, by nesting depth
+PSD_S2    equ 128
+PSD_FRAME equ 128           ; 112 + 16 slots, + 2 pushes = 144, 16-aligned
 
 DEF_FUNC posix_scandir, PSD_FRAME
     push rbx
@@ -888,7 +891,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     cmp byte [rax + PyBytesObject.data + rcx - 1], '/'
     je .psd_open
 .psd_prefix_add_sep:
-    push rax
+    mov [rbp - PSD_S1], rax
     CSTRING rdi, "/"
     mov esi, [rbp - PSD_ISBYTES]
     call posix_name_object
@@ -896,13 +899,13 @@ DEF_FUNC posix_scandir, PSD_FRAME
     jz .psd_fail_pop
     mov rsi, rax
     mov rdi, [rbp - PSD_PREFIX]
-    push rsi
+    mov [rbp - PSD_S2], rsi
     call psd_join
-    pop rsi
+    mov rsi, [rbp - PSD_S2]
     mov r12, rax
     mov rdi, rsi
     call obj_decref                 ; the separator
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     call obj_decref                 ; the old prefix
     mov [rbp - PSD_PREFIX], r12
     test r12, r12
@@ -978,36 +981,36 @@ DEF_FUNC posix_scandir, PSD_FRAME
     call posix_name_object
     test rax, rax
     jz .psd_fail
-    push rax                        ; the name
+    mov [rbp - PSD_S1], rax ; the name
     mov rdi, [rbp - PSD_PREFIX]
     mov rsi, rax
     call psd_join
     test rax, rax
     jz .psd_fail_pop
-    push rax                        ; the path
-    mov rdi, [rsp + 8]              ; name
+    mov [rbp - PSD_S2], rax ; the path
+    mov rdi, [rbp - PSD_S1]              ; name
     mov rsi, rax                    ; path
     movzx edx, byte [rbx + LinuxDirent64.d_type]
     mov rcx, [rbx + LinuxDirent64.d_ino]
     call direntry_new
     mov rcx, rax
-    pop rdi
-    push rcx
+    mov rdi, [rbp - PSD_S2]
+    mov [rbp - PSD_S2], rcx
     call obj_decref                 ; the path; direntry_new took its own
-    pop rcx
-    pop rdi
-    push rcx
+    mov rcx, [rbp - PSD_S2]
+    mov rdi, [rbp - PSD_S1]
+    mov [rbp - PSD_S1], rcx
     call obj_decref                 ; the name, likewise
-    pop rcx
+    mov rcx, [rbp - PSD_S1]
     test rcx, rcx
     jz .psd_fail
     mov rdx, [rbp - PSD_DIRFD]
     mov [rcx + PyDirEntryObject.de_dirfd], rdx
     mov rdi, [rbp - PSD_LIST]
     mov rsi, rcx
-    push rcx
+    mov [rbp - PSD_S1], rcx
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     call obj_decref                 ; the list took its own
 
 .psd_next:
@@ -1048,7 +1051,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     ret
 
 .psd_fail_pop:
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     test rdi, rdi
     jz .psd_fail
     call obj_decref

@@ -1278,8 +1278,10 @@ END_FUNC posix_open
 ;; raw bits, and posix.close("x") read PyStrObject.ob_length as the number --
 ;; 1 for a one-character string -- and closed stdout, silently.
 ;; ============================================================================
-DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
-    push rdi
+PIA_S1    equ 16            ; spill slots, by nesting depth
+PIA_FRAME equ 16            ; 8 + 8 slots, + 0 pushes = 16, 16-aligned
+DEF_FUNC posix_int_arg, PIA_FRAME
+    mov [rbp - PIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .pia_bad
@@ -1287,18 +1289,18 @@ DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     ; and posix.close() closed someone else's file; obj_as_index refuses such
     ; a value itself now, but it words the refusal for an index -- and a
     ; descriptor is a C int, which is how CPython words this one.
-    mov rdi, [rsp]
+    mov rdi, [rbp - PIA_S1]
     call int_fits_i64
     test eax, eax
     jz .pia_range
-    mov rdi, [rsp]
+    mov rdi, [rbp - PIA_S1]
     call obj_as_index           ; err: its -1 and its exception are ours
     leave                       ; which also drops the parked argument
     ret
 .pia_range:
     FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pia_fail
 .pia_bad:
-    pop rdi
+    mov rdi, [rbp - PIA_S1]
     lea rsi, [rel pm_int_required]
     mov rdx, rdi
     lea rdi, [rel exc_TypeError_type]

@@ -282,22 +282,23 @@ END_FUNC posix_get_blocking
 ;; uses one has to keep using it.  lockf() is the fcntl family and is built on
 ;; posix.fcntl in lib/fcntl.py, where `struct flock` can be packed.
 ;; ============================================================================
-PFL_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+PFL_S1    equ 24            ; spill slots, by nesting depth
+PFL_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 global posix_flock
 DEF_FUNC posix_flock, PFL_FRAME
     cmp rsi, 2
     jne .pfl_argerr
-    push rdi
+    mov [rbp - PFL_S1], rdi
     mov rdi, [rdi]
     call posix_int_arg
     ERR_M1 .pfl_fail
-    pop rdi
-    push rax
+    mov rdi, [rbp - PFL_S1]
+    mov [rbp - PFL_S1], rax
     mov rdi, [rdi + 8]
     call posix_int_arg
     ERR_M1 .pfl_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - PFL_S1]
     BLOCKING_CALL sys_flock
     test rax, rax
     js .pfl_failed

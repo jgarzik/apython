@@ -309,7 +309,8 @@ SRP_FN    equ 16            ; the handler being called
 ; itself as the frame, and the None meant for the frame went one word past
 ; the array.
 SRP_ARGS  equ 32
-SRP_FRAME equ 40            ; + 1 push = 48, 16-aligned
+SRP_S1    equ 48            ; spill slots, by nesting depth
+SRP_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
 global signal_run_pending
 DEF_FUNC signal_run_pending, SRP_FRAME
     push rbx
@@ -378,14 +379,14 @@ DEF_FUNC signal_run_pending, SRP_FRAME
     lea rsi, [rbp - SRP_ARGS]
     mov edx, 2
     call obj_call_n             ; err: .srp_raised, below
-    push rax
+    mov [rbp - SRP_S1], rax
     mov rax, [rbp - SRP_ARGS]
     DECREF_V rax, rcx
     mov rdi, [rbp - SRP_ARGS + 8]
     call obj_decref
     mov rdi, [rbp - SRP_FN]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SRP_S1]
     test rax, rax
     jz .srp_raised
     DECREF_V rax, rcx
@@ -446,7 +447,9 @@ SS_NUM   equ 8
 SS_OLD   equ 16
 SS_FRAME equ 32             ; + 1 push = 40... pad to land right
 global signal_method_signal
-DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
+SMS_S1    equ 32            ; spill slots, by nesting depth
+SMS_FRAME equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
+DEF_FUNC signal_method_signal, SMS_FRAME
     push rbx
     cmp rsi, 2
     jne .ss_argerr
@@ -514,9 +517,9 @@ DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
     mov rdi, [rbp - SS_NUM]
     lea rsi, [rel signal_trampoline]
 .ss_install:
-    push rdi
+    mov [rbp - SMS_S1], rdi
     call signal_install
-    pop rdi
+    mov rdi, [rbp - SMS_S1]
     test eax, eax
     js .ss_oserror
 
@@ -762,16 +765,18 @@ END_FUNC signal_method_default_int_handler
 ;; Fails: 0
 ;; ============================================================================
 global signal_method_raise_signal
-DEF_FUNC signal_method_raise_signal, 16
+SMRS_S1   equ 24            ; spill slots, by nesting depth
+SMRS_FRAME equ 32           ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC signal_method_raise_signal, SMRS_FRAME
     cmp rsi, 1
     jne .sr_argerr
     mov rdi, [rdi]
     call signal_arg
     ERR_NULL .sr_fail
-    push rax
+    mov [rbp - SMRS_S1], rax
     extern sys_getpid
     call sys_getpid
-    pop rsi
+    mov rsi, [rbp - SMRS_S1]
     mov rdi, rax
     extern sys_kill
     call sys_kill
@@ -968,7 +973,8 @@ END_FUNC signal_default_ignore
 SM_DICT  equ 8
 SM_ENT   equ 16
 SM_NAME  equ 24
-SM_FRAME equ 32             ; + 2 pushes = 48
+SM_S1     equ 40            ; spill slots, by nesting depth
+SM_FRAME  equ 48            ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
 global signal_module_create
 DEF_FUNC signal_module_create, SM_FRAME
     push rbx
@@ -1050,10 +1056,10 @@ DEF_FUNC signal_module_create, SM_FRAME
     mov rdi, rbx
     mov rsi, [rbp - SM_DICT]
     call module_new
-    push rax
+    mov [rbp - SM_S1], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - SM_S1]
     pop r12
     pop rbx
     leave

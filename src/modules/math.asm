@@ -1121,23 +1121,23 @@ MCB_OWNN  equ 16
 MCB_K     equ 24
 MCB_OWNK  equ 32
 MCB_RES   equ 40
-MCB_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+MCB_S1    equ 56            ; spill slots, by nesting depth
+MCB_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC math_comb, MCB_FRAME
     cmp rsi, 2
     jne .mcb_args
-    push rdi
+    mov [rbp - MCB_S1], rdi
     mov rdi, [rdi]
     call math_index
     test rax, rax
     jz .mcb_type_n
     mov [rbp - MCB_N], rax
     mov [rbp - MCB_OWNN], rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - MCB_S1]
     mov rdi, [rdi + 8]
     call math_index
     test rax, rax
     jz .mcb_type_k
-    add rsp, 8
     mov [rbp - MCB_K], rax
     mov [rbp - MCB_OWNK], rcx
 
@@ -1275,7 +1275,6 @@ DEF_FUNC math_comb, MCB_FRAME
     leave
     ret
 .mcb_type_n:
-    add rsp, 8
     xor eax, eax
     leave
     ret
@@ -1283,7 +1282,6 @@ DEF_FUNC math_comb, MCB_FRAME
     mov rdi, [rbp - MCB_N]
     mov rsi, [rbp - MCB_OWNN]
     call math_drop_temp
-    add rsp, 8
     xor eax, eax
     leave
     ret
@@ -2429,7 +2427,8 @@ FSM_LO    equ 56
 FSM_I     equ 64
 FSM_SPEC  equ 72             ; a running inf/nan special, or 0.0
 FSM_INF   equ 80             ; running sum of +-inf inputs only
-FSM_FRAME equ 96            ; + 0 pushes = 96, 16-aligned
+FSM_S1    equ 104           ; spill slots, by nesting depth
+FSM_FRAME equ 112           ; 96 + 8 slots + 8 pad, + 0 pushes = 112, 16-aligned
 FSUM_INITIAL equ 16
 DEF_FUNC math_fsum, FSM_FRAME
     cmp rsi, 1
@@ -2453,10 +2452,10 @@ DEF_FUNC math_fsum, FSM_FRAME
     call call_iternext          ; err: .fsm_end checks current_exception
     test rax, rax
     jz .fsm_end
-    push rax
+    mov [rbp - FSM_S1], rax
     mov rdi, rax
     call math_to_double
-    pop rdi
+    mov rdi, [rbp - FSM_S1]
     ERR_M1 .fsm_item_raised
     test eax, eax
     jz .fsm_type_item           ; the item is still ours, for the message
@@ -2530,9 +2529,9 @@ DEF_FUNC math_fsum, FSM_FRAME
     mov [rbp - FSM_CAP], rcx
     mov rdi, [rbp - FSM_P]
     lea rsi, [rcx * 8]
-    push r8
+    mov [rbp - FSM_S1], r8
     call ap_realloc
-    pop r8
+    mov r8, [rbp - FSM_S1]
     mov [rbp - FSM_P], rax
 .fsm_room:
     mov rdx, [rbp - FSM_P]
@@ -3328,7 +3327,8 @@ MATH_PREDICATE finite
 %endmacro
 
 ;; math_module_create() -> rax=PyModuleObject*
-MMC_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+MMC_S1    equ 16            ; spill slots, by nesting depth
+MMC_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
 DEF_FUNC math_module_create, MMC_FRAME
     push rbx
     push r12
@@ -3402,12 +3402,12 @@ DEF_FUNC math_module_create, MMC_FRAME
 
     lea rdi, [rel mm_n_math]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMC_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - MMC_S1]
     call obj_decref             ; module_new took its own
     mov rdi, r12
     call obj_decref

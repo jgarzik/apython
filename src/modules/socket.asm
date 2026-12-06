@@ -2304,7 +2304,8 @@ END_FUNC spl_monotonic_ns
 SMC_DICT  equ 8
 SMC_ENT   equ 16
 SMC_NAME  equ 24
-SMC_FRAME equ 32            ; + 2 pushes = 48
+SMC_S1    equ 40            ; spill slots, by nesting depth
+SMC_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
 DEF_FUNC socket_module_create, SMC_FRAME
     push rbx
     push r12
@@ -2379,12 +2380,12 @@ DEF_FUNC socket_module_create, SMC_FRAME
     mov rdi, rax
     mov rsi, [rbp - SMC_DICT]
     call module_new             ; takes a reference of its own
-    push rax
+    mov [rbp - SMC_S1], rax
     mov rdi, rbx
     call obj_decref
     mov rdi, [rbp - SMC_DICT]
     call obj_decref             ; ours, now that the module holds one
-    pop rax
+    mov rax, [rbp - SMC_S1]
     pop r12
     pop rbx
     leave
