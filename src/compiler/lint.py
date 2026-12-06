@@ -1143,10 +1143,39 @@ def _enc_lines(path):
             out.append((n, s, raw))
     return out
 
+def _check_null_after_ptr(path, lines, bad):
+    """`V_TEST_PTR r, s` / `ja L` already sends NULL to L: 0 - 1 wraps above
+    the pointer range.  A `test r, r` / `jz` AFTER it never branches: to the
+    same label it is dead, and to another it is a NULL arm nothing reaches.
+
+    A NULL test BEFORE it is left alone.  It is the cheaper test, and where
+    NULL is the common answer -- a lookup that found nothing -- it is the
+    fast path.
+    """
+    for k in range(len(lines) - 3):
+        (_, a, _), (_, b, _), (n2, c, _), (_, d, _) = lines[k:k + 4]
+        m = re.match(r'^V_TEST_PTR\s+(\S+)\s*,', a)
+        j = re.match(r'^ja\s+(\S+)$', b)
+        t = re.match(r'^test\s+(\S+)\s*,\s*(\S+)$', c)
+        z = re.match(r'^(?:jz|je)\s+(\S+)$', d)
+        if m and j and t and z and t.group(1) == t.group(2) == m.group(1):
+            if z.group(1) == j.group(1):
+                bad.append((path, n2, "NULL test after V_TEST_PTR %s is dead"
+                            % m.group(1),
+                            "delete it: `ja %s` already takes NULL" % j.group(1)))
+            else:
+                bad.append((path, n2, "NULL test after V_TEST_PTR %s never "
+                            "branches: `ja %s` already took NULL"
+                            % (m.group(1), j.group(1)),
+                            "test for NULL before V_TEST_PTR"))
+            continue
+
+
 def check_encoding(files):
-    """Four shorter-encoding rules, tree-wide.  See doc/asm-style.md."""
+    """Shorter-encoding rules, tree-wide.  See doc/asm-style.md."""
     bad = []
     for path in files:
+        _check_null_after_ptr(path, _enc_lines(path), bad)
         for n, s, raw in _enc_lines(path):
             if 'lint: flags' in raw:
                 continue

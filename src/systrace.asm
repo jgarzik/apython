@@ -1371,8 +1371,6 @@ DEF_FUNC sys_call_tracing_func, SCT_FRAME
     mov [rbp - SCT_ARG2], rdx
     V_TEST_PTR rdx, rax
     ja .sct_not_tuple
-    test rdx, rdx
-    jz .sct_not_tuple
     mov rcx, [rdx + PyObject.ob_type]
     extern tuple_type
     lea rax, [rel tuple_type]

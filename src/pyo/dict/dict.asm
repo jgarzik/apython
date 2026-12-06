@@ -739,8 +739,6 @@ DEF_FUNC dict_lookup, DL_FRAME
     jae .dl_int_key
     V_TEST_PTR rsi, rax
     ja .dl_hash_generic         ; a float immediate has no cached hash
-    test rsi, rsi
-    jz .dl_hash_generic
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1337,8 +1335,6 @@ DEF_FUNC_BARE_LOCAL dict_value_trackable
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .dvt_no                  ; an immediate is not an object
-    test rdi, rdi
-    jz .dvt_no
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
     jz .dvt_no                  ; a str, a bytes, None, a bool

@@ -161,8 +161,6 @@ DEF_FUNC comp_audit_compile, CAC_FRAME
     mov qword [rbp - CAC_TMP], 0
     V_TEST_PTR rbx, rax
     ja .cac_emit
-    test rbx, rbx
-    jz .cac_emit
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

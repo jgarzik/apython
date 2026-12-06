@@ -431,8 +431,6 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     mov [rbp - DVS_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .dvs_build
-    test rdi, rdi
-    jz .dvs_build
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel set_type]
     cmp rax, rcx
@@ -642,8 +640,6 @@ DEF_FUNC_LOCAL dict_view_richcompare, DVC_FRAME
     ; NotImplemented, which for == falls back to identity.
     V_TEST_PTR rsi, rax
     ja .dvc_notimpl
-    test rsi, rsi
-    jz .dvc_notimpl
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel set_type]
     cmp rax, rcx

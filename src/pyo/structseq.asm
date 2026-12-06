@@ -501,8 +501,6 @@ DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
     mov rax, [rsi + 8]
     V_TEST_PTR rax, rcx
     ja .ssc_bad_dict
-    test rax, rax
-    jz .ssc_bad_dict
     extern dict_type
     extern type_is_subtype
     push rdi

@@ -89,8 +89,6 @@ DEF_FUNC str_require_str, SRS_FRAME
     mov [rbp - SRS_MSG], rsi
     V_TEST_PTR rdi, rax
     ja .srs_bad
-    test rdi, rdi
-    jz .srs_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1441,8 +1439,6 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .smt_one_not_dict
-    test rbx, rbx
-    jz .smt_one_not_dict
     ; CPython takes an exact dict here, not a subclass of one.
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel dict_type]
@@ -1598,8 +1594,6 @@ END_FUNC str_staticmethod_maketrans
 DEF_FUNC_BARE_LOCAL smt_is_str
     V_TEST_PTR rdi, rax
     ja .sis_no
-    test rdi, rdi
-    jz .sis_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

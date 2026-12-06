@@ -1592,8 +1592,6 @@ DEF_FUNC_LOCAL range_arg_value, RAV_FRAME
     jae .rav_keep
     V_TEST_PTR rdi, rax
     ja .rav_index               ; a float: __index__ will refuse it by name
-    test rdi, rdi
-    jz .rav_index
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -1920,8 +1918,6 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, [rbp - BF_RET]
     V_TEST_PTR rdi, rcx
     ja .float_wrong_msg
-    test rdi, rdi
-    jz .float_wrong_msg
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jz .float_wrong_msg

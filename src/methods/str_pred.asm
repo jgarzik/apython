@@ -489,8 +489,6 @@ DEF_FUNC_LOCAL str_fill_char, SFC_FRAME
     mov [rbp - SFC_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .sfc_not_str
-    test rdi, rdi
-    jz .sfc_not_str
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

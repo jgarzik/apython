@@ -175,8 +175,6 @@ DEF_FUNC builtin_iter_fn
     mov rdi, [rdi]                     ; the callable
     V_TEST_PTR rdi, rax
     ja .iter_not_callable
-    test rdi, rdi
-    jz .iter_not_callable
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .iter_not_callable
@@ -1592,8 +1590,6 @@ DEF_FUNC dir_default, DD_FRAME
     mov rax, [rax + PyMethodObject.im_func]
     V_TEST_PTR rax, rdx
     ja .dd_have_type
-    test rax, rax
-    jz .dd_have_type
     lea rdx, [rel func_type]
     cmp [rax + PyObject.ob_type], rdx
     jne .dd_have_type
@@ -1811,8 +1807,6 @@ DEF_FUNC builtin_dir, BD_FRAME
     ; A non-pointer has no object to ask; it goes straight to the default.
     V_TEST_PTR rax, rcx
     ja .bd_default
-    test rax, rax
-    jz .bd_default
 
     mov rdi, rax
     lea rsi, [rel dunder_dir_name]
@@ -2622,8 +2616,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     ; argument and the type it got.
     V_TEST_PTR rax, rcx
     ja .fmt_spec_error
-    test rax, rax
-    jz .fmt_spec_error
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2888,8 +2880,6 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     ; Must be a heap pointer
     V_TEST_PTR rdi, rsi
     ja .aiter_type_error
-    test rdi, rdi
-    jz .aiter_type_error
 
     ; Builtin async_generator uses tp_iter (no __aiter__ in tp_dict);
     ; user async iterables define __aiter__ as a Python method.
@@ -2964,8 +2954,6 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     mov [rbp - AN_ITER], rax
     V_TEST_PTR rax, rcx
     ja .an_type_error
-    test rax, rax
-    jz .an_type_error
 
     ; Save default if present
     cmp rsi, 2

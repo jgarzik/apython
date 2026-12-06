@@ -521,8 +521,6 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rax, [rbx + PyClassMethodObject.cm_callable]
     V_TEST_PTR rax, rcx
     ja .none
-    test rax, rax
-    jz .none
     mov rdi, rax
     mov rsi, [rbp - DF_NAME]
     extern obj_getattr_opt
@@ -961,8 +959,6 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     mov [rbp - CMB_CLS], rsi
     V_TEST_PTR rdi, rax
     ja .cmb_method
-    test rdi, rdi
-    jz .cmb_method
     mov rcx, [rdi + PyObject.ob_type]
     mov rax, [rcx + PyTypeObject.tp_descr_get]
     test rax, rax

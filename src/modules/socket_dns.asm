@@ -152,8 +152,6 @@ DEF_FUNC_LOCAL sd_opt_cstr, 8
     je .is_none
     V_TEST_PTR rbx, rax
     ja .bad_type
-    test rbx, rbx
-    jz .bad_type
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

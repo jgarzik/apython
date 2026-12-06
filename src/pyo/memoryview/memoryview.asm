@@ -402,8 +402,6 @@ DEF_FUNC memoryview_from_object, MFO_MV_FRAME
     mov [rbp - MFO_MV_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .mfo_not_buf
-    test rdi, rdi
-    jz .mfo_not_buf
     lea rcx, [rel memoryview_type]
     cmp [rdi + PyObject.ob_type], rcx
     je .mfo_from_mv
@@ -1138,8 +1136,6 @@ END_FUNC memoryview_richcompare
 DEF_FUNC_LOCAL mrc_substitute
     V_TEST_PTR rdi, rcx
     ja .mrs_no
-    test rdi, rdi
-    jz .mrs_no
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel memoryview_type]
     cmp rcx, rdx
@@ -2252,8 +2248,6 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     mov rax, [rbp - MSP_VAL]
     V_TEST_PTR rax, rcx
     ja .msp_value_type
-    test rax, rax
-    jz .msp_value_type
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel bytes_type]
     cmp rcx, rdx

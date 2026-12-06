@@ -615,8 +615,6 @@ DEF_FUNC future_set_exception_impl, FSEI_FRAME
     ; If rsi is an exception class, instantiate it.
     V_TEST_PTR rsi, rax
     ja .bad_exc
-    test rsi, rsi
-    jz .bad_exc
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel type_type]
     cmp rax, rcx
@@ -649,8 +647,6 @@ DEF_FUNC future_set_exception_impl, FSEI_FRAME
     mov rax, [rbp - FSEI_EXC]
     V_TEST_PTR rax, rcx
     ja .bad_exc_owned
-    test rax, rax
-    jz .bad_exc_owned
     mov rdi, [rax + PyObject.ob_type]
     call type_is_exc_subclass
     test eax, eax
@@ -2285,8 +2281,6 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     mov rax, [rbp - FIT_TYPE]
     V_TEST_PTR rax, rcx
     ja .bad_exc_type
-    test rax, rax
-    jz .bad_exc_type
 
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel type_type]

@@ -959,8 +959,6 @@ DEF_FUNC obj_call_n, OCN_FRAME
 
     V_TEST_PTR rbx, rax
     ja .not_callable
-    test rbx, rbx
-    jz .not_callable
 
     mov rax, [rbx + PyObject.ob_type]
     mov rcx, [rax + PyTypeObject.tp_call]
@@ -1269,8 +1267,6 @@ BSB_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC builtin_should_bind, BSB_FRAME
     V_TEST_PTR rdi, rax
     ja .bsb_no                      ; an immediate is not a descriptor
-    test rdi, rdi
-    jz .bsb_no
     mov [rbp - BSB_FN], rdi
     mov [rbp - BSB_RECV], rsi
     mov rax, [rdi + PyObject.ob_type]

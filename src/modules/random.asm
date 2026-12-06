@@ -644,8 +644,6 @@ DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .rs_type
-    test rax, rax
-    jz .rs_type
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel list_type]
     cmp rcx, rdx
@@ -837,8 +835,6 @@ DEF_FUNC_LOCAL rc_setstate, RT_FRAME
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .rss_type
-    test rax, rax
-    jz .rss_type
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel bytes_type]
     cmp rcx, rdx

@@ -158,8 +158,6 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     ; through the number.
     V_TEST_PTR rax, rcx
     ja .ppa_classify
-    test rax, rax
-    jz .ppa_classify
     mov [rbp - PPA_OWNED], rax  ; the object itself, so the raise paths and
                                 ; the caller release the same thing
     jmp .ppa_classify

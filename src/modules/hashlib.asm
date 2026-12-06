@@ -389,8 +389,6 @@ DEF_FUNC_LOCAL hc_buffer, HB_FRAME
     mov [rbp - HB_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .bad
-    test rdi, rdi
-    jz .bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx
@@ -620,8 +618,6 @@ DEF_FUNC_LOCAL hc_new, 56
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .bad_name
-    test rdi, rdi
-    jz .bad_name
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

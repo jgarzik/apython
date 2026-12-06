@@ -251,8 +251,6 @@ END_FUNC lc_item_int
 DEF_FUNC_BARE_LOCAL lc_seq_info
     V_TEST_PTR rdi, rax
     ja .lsi_no
-    test rdi, rdi
-    jz .lsi_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx
@@ -287,8 +285,6 @@ END_FUNC lc_seq_info
 DEF_FUNC_BARE_LOCAL lc_buffer
     V_TEST_PTR rdi, rax
     ja .lb_no
-    test rdi, rdi
-    jz .lb_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

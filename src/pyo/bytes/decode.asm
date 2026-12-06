@@ -174,10 +174,10 @@ END_FUNC bytes_set_decode_error
 ;; an immediate int and None arrive as a Value that has none to read.
 ;; ============================================================================
 DEF_FUNC_LOCAL bd_append_typename   ; (rdi = dest, rsi = a Value) -> rax
-    V_TEST_PTR rsi, rax
-    ja .bdt_immediate
     test rsi, rsi
     jz .bdt_int
+    V_TEST_PTR rsi, rax
+    ja .bdt_immediate
     LOAD_NONE rax
     cmp rsi, rax
     je .bdt_none                ; CPython prints "not None", not "not NoneType"

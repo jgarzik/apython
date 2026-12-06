@@ -710,8 +710,6 @@ END_FUNC posixid_pwrite
 DEF_FUNC_LOCAL posixid_buffer_arg, 16
     V_TEST_PTR rdi, rcx
     ja .pba_bad
-    test rdi, rdi
-    jz .pba_bad
     mov rcx, [rdi + PyObject.ob_type]
     lea rax, [rel bytes_type]
     cmp rcx, rax
@@ -1249,8 +1247,6 @@ DEF_FUNC_LOCAL posixid_sysconf, 16
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .psc_int
-    test rbx, rbx
-    jz .psc_int
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

@@ -98,8 +98,6 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     mov rdi, [rbx + 16]
     V_TEST_PTR rdi, rax
     ja .pfc_int_arg                 ; an immediate: an integer argument
-    test rdi, rdi
-    jz .pfc_int_arg
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

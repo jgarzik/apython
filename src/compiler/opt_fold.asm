@@ -148,8 +148,6 @@ DEF_FUNC_BARE_LOCAL opt_is_int_like
     jae .yes
     V_TEST_PTR rdi, rcx
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -174,8 +172,6 @@ DEF_FUNC_LOCAL opt_val_to_i64, 16
     jae .small
     V_TEST_PTR rdi, rcx
     ja .fail
-    test rdi, rdi
-    jz .fail
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bool_type]
     cmp rax, rcx
@@ -239,8 +235,6 @@ DEF_FUNC_BARE_LOCAL opt_int_within_cap
     jae .ok
     V_TEST_PTR rdi, rcx
     ja .ok
-    test rdi, rdi
-    jz .ok
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -565,8 +559,6 @@ END_FUNC opt_fold_unaryop
 DEF_FUNC_BARE_LOCAL opt_seq_kind
     V_TEST_PTR rdi, rcx
     ja .none
-    test rdi, rdi
-    jz .none
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

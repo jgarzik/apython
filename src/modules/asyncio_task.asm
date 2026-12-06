@@ -545,8 +545,6 @@ TIC_FRAME equ 16
 DEF_FUNC_LOCAL task_is_coroutine, TIC_FRAME
     V_TEST_PTR rdi, rax
     ja .slow
-    test rdi, rdi
-    jz .slow
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel coro_type]
     cmp rax, rcx
@@ -594,8 +592,6 @@ DEF_FUNC_LOCAL task_get_future_loop, TGFL_FRAME
     mov [rbp - TGFL_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .lookup
-    test rdi, rdi
-    jz .lookup
     mov rax, [rdi + PyObject.ob_type]
     cmp rax, [rel future_type]
     je .fast
@@ -1076,8 +1072,6 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     ; Fast path: exact Future or exact Task
     V_TEST_PTR rsi, rax
     ja .check_blocking_attr
-    test rsi, rsi
-    jz .check_blocking_attr
     mov rax, [rsi + PyObject.ob_type]
     cmp rax, [rel future_type]
     je .fast_future
@@ -1298,8 +1292,6 @@ DEF_FUNC_LOCAL task_step_handle_result, TSHR_FRAME
     mov rsi, [rbp - TSHR_RES]
     V_TEST_PTR rsi, rax
     ja .bad_yield
-    test rsi, rsi
-    jz .bad_yield
     mov rdi, [rsi + PyObject.ob_type]
     lea rsi, [rel gen_type]
     call type_is_subtype
@@ -1580,8 +1572,6 @@ DEF_FUNC_LOCAL async_task_wakeup, TW_FRAME
     mov [rbp - TW_TASK], rdi
     V_TEST_PTR rsi, rax
     ja .generic
-    test rsi, rsi
-    jz .generic
     mov rax, [rsi + PyObject.ob_type]
     cmp rax, [rel future_type]
     je .fast
@@ -2395,8 +2385,6 @@ DEF_FUNC_LOCAL task_method_set_name, TSN_FRAME
     mov rax, [rdi + 8]
     V_TEST_PTR rax, rcx
     ja .conv
-    test rax, rax
-    jz .conv
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx

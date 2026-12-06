@@ -195,8 +195,6 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     mov rax, [rbp - SC_PATTERN]
     V_TEST_PTR rax, rcx
     ja .pattern_kind_done
-    test rax, rax
-    jz .pattern_kind_done
     mov rcx, [rax + PyObject.ob_type]
     extern bytes_type
     lea rdx, [rel bytes_type]

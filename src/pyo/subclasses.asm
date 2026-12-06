@@ -233,8 +233,6 @@ DEF_FUNC subclass_register_builtins, SRBU_FRAME
     mov rbx, [rdx + rcx + DictEntry.value]
     V_TEST_PTR rbx, rax
     ja .srbu_loop
-    test rbx, rbx
-    jz .srbu_loop
     mov rax, [rbx + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .srbu_loop
@@ -308,8 +306,6 @@ DEF_FUNC subclass_register, SR_FRAME
     inc qword [rbp - SR_IDX]
     V_TEST_PTR rbx, rax
     ja .sr_loop
-    test rbx, rbx
-    jz .sr_loop
     mov rdi, rbx
     mov rsi, [rbp - SR_TYPE]
     call sub_list_add
@@ -359,8 +355,6 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
     mov rdi, [rax + rcx*8]
     V_TEST_PTR rdi, rax
     ja .srb_old_loop
-    test rdi, rdi
-    jz .srb_old_loop
     call sub_list_for_type
     test rax, rax
     jz .srb_old_loop
@@ -402,8 +396,6 @@ DEF_FUNC subclass_rebind_bases, SRB_FSIZE
     mov rbx, [rax + rcx*8]
     V_TEST_PTR rbx, rax
     ja .srb_new_loop
-    test rbx, rbx
-    jz .srb_new_loop
     mov rdi, rbx
     call sub_list_for_type
     test rax, rax

@@ -1090,8 +1090,6 @@ DEF_FUNC_LOCAL tm_dict_get_version
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .dgv_type
-    test rdi, rdi
-    jz .dgv_type
     mov rax, [rdi + PyObject.ob_type]
     extern dict_type
     lea rcx, [rel dict_type]

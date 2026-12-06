@@ -1387,12 +1387,8 @@ ASM_INIT
 %macro STR_PAIR_OR_DEOPT 3      ; %1 = left, %2 = right, %3 = deopt label
     V_TEST_PTR %1, r10
     ja %3
-    test %1, %1
-    jz %3
     V_TEST_PTR %2, r10
     ja %3
-    test %2, %2
-    jz %3
     lea r10, [rel str_type]
     cmp [%1 + PyObject.ob_type], r10
     jne %3

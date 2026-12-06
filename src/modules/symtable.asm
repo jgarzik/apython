@@ -953,8 +953,6 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov rdi, [rbx]
     V_TEST_PTR rdi, rax
     ja .bad_src
-    test rdi, rdi
-    jz .bad_src
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1011,8 +1009,6 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov rdi, [rbx + 8]
     V_TEST_PTR rdi, rax
     ja .bad_fname
-    test rdi, rdi
-    jz .bad_fname
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1037,8 +1033,6 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov rdi, [rbx + 16]
     V_TEST_PTR rdi, rax
     ja .bad_mode_type
-    test rdi, rdi
-    jz .bad_mode_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

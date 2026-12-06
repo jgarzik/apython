@@ -897,8 +897,6 @@ DEF_FUNC bytes_like_ptr_len, BPL_FRAME
     ; tp_richcompare are both called with whatever the other operand was.
     V_TEST_PTR rdi, rax
     ja .bpl_no
-    test rdi, rdi
-    jz .bpl_no
     mov rbx, rdi
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
@@ -1251,8 +1249,6 @@ DEF_FUNC_BARE bytes_mod_is_byteslike
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .bmi_out
-    test rdi, rdi
-    jz .bmi_out
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel bytes_type]
     cmp rcx, rdx
@@ -1328,8 +1324,6 @@ global bytes_mod_as_str
 DEF_FUNC bytes_mod_as_str
     V_TEST_PTR rdi, rax
     ja .bma_no
-    test rdi, rdi
-    jz .bma_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx
@@ -1365,8 +1359,6 @@ DEF_FUNC_LOCAL bytes_mod_release_args
     je .bmr_out
     V_TEST_PTR rdi, rax
     ja .bmr_out
-    test rdi, rdi
-    jz .bmr_out
     call obj_decref
 .bmr_out:
     leave
@@ -2015,8 +2007,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
 .bls_not_smallint:
     V_TEST_PTR rdi, rax
     ja .bls_bad_type
-    test rdi, rdi
-    jz .bls_bad_type
 
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
@@ -2386,16 +2376,12 @@ DEF_FUNC byteslike_source, BLS_FRAME
     mov rax, [rdi + 8]
     V_TEST_PTR rax, rcx
     ja .bls_enc_bad_encoding
-    test rax, rax
-    jz .bls_enc_bad_encoding
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bls_enc_bad_encoding
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .bls_enc_no_str
-    test rdi, rdi
-    jz .bls_enc_no_str
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

@@ -189,8 +189,6 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     mov rax, [rax + DictEntry.value]
     V_TEST_PTR rax, r9
     ja .next
-    test rax, rax
-    jz .next
     lea r9, [rel builtin_func_type]
     cmp [rax + PyObject.ob_type], r9
     jne .next
@@ -1853,8 +1851,6 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     mov rdi, [rsi]              ; args[0], the name, as a Value
     V_TEST_PTR rdi, rax
     ja .mtn_bad_name
-    test rdi, rdi
-    jz .mtn_bad_name
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1988,8 +1984,6 @@ DEF_FUNC module_method_new, MMN_FRAME
     mov rdi, [rdi]              ; args[0], the class
     V_TEST_PTR rdi, rax
     ja .mmn_not_a_type
-    test rdi, rdi
-    jz .mmn_not_a_type
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .mmn_not_a_type
@@ -2047,8 +2041,6 @@ DEF_FUNC module_method_init, MMI_FRAME
     mov rdi, [rdi]              ; args[0], self
     V_TEST_PTR rdi, rax
     ja .mmi_bad_self
-    test rdi, rdi
-    jz .mmi_bad_self
     mov rax, [rdi + PyObject.ob_type]
     push rdi
     push rdi
@@ -2066,8 +2058,6 @@ DEF_FUNC module_method_init, MMI_FRAME
     mov rdx, [rdi + 8]          ; args[1], the name
     V_TEST_PTR rdx, rax
     ja .mmi_bad_name
-    test rdx, rdx
-    jz .mmi_bad_name
     mov rax, [rdx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

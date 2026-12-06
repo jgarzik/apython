@@ -75,8 +75,6 @@ section .text
 DEF_FUNC_LOCAL ud_one_codepoint
     V_TEST_PTR rdi, rax
     ja .udoc_no
-    test rdi, rdi
-    jz .udoc_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -113,8 +111,6 @@ DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .udl_type
-    test rdi, rdi
-    jz .udl_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

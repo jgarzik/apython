@@ -392,6 +392,11 @@ operands must be distinct registers.
 Every int64 that becomes a `Value` goes through `V_PACK_I64`, `VPUSH_INT`, or
 `val_from_i64`. Use `V_INT(n)` for a compile-time constant.
 
+`V_TEST_PTR` takes NULL to its `ja` label along with every immediate, so a
+`test v, v` / `jz` after it never branches; lint rejects one. When NULL
+belongs at a different label, or is the common answer, test for it before
+`V_TEST_PTR`.
+
 ### Reference counting
 
 | Macro | Use when |

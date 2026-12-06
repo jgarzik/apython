@@ -1637,8 +1637,6 @@ DEF_FUNC_BARE binop_is_count
     jae .bic_yes
     V_TEST_PTR rdi, rcx
     ja .bic_no
-    test rdi, rdi
-    jz .bic_no
     mov rcx, [rdi + PyObject.ob_type]
     test rcx, rcx
     jz .bic_no
@@ -1682,8 +1680,6 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
     jae .src_have_int
     V_TEST_PTR rsi, rax
     ja .src_bad
-    test rsi, rsi
-    jz .src_bad
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -1824,8 +1820,6 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
     mov rdi, [rbp - OGA_OBJ]
     V_TEST_PTR rdi, rax
     ja .oga_none
-    test rdi, rdi
-    jz .oga_none
     ; A __slots__ class has none, whatever its tp_dictoffset says.  Its dict
     ; word is still in the layout, but nothing may put a dict there -- and
     ; this arm CREATED one on first read, which is how `__slots__` classes

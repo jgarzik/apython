@@ -853,8 +853,6 @@ DEF_FUNC %1, SB_FRAME
 
     V_TEST_PTR rdi, rax
     ja %%try_other              ; an immediate holds no slot of its own
-    test rdi, rdi
-    jz %%try_other
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax

@@ -224,8 +224,6 @@ END_FUNC instance_getattr
 DEF_FUNC_BARE attr_is_data_descr
     V_TEST_PTR rdi, rax
     ja .aidd_no                 ; an immediate is not a descriptor
-    test rdi, rdi
-    jz .aidd_no
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .aidd_no
@@ -247,8 +245,6 @@ global attr_is_get_data_descr
 DEF_FUNC_BARE attr_is_get_data_descr
     V_TEST_PTR rdi, rax
     ja .aigdd_no
-    test rdi, rdi
-    jz .aigdd_no
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .aigdd_no
@@ -297,8 +293,6 @@ DEF_FUNC attr_may_be_data_descr, 8   ; 1 push below, so rsp stays 16-aligned
     push rbx
     V_TEST_PTR rdi, rax
     ja .amdd_no                 ; an immediate is not a descriptor
-    test rdi, rdi
-    jz .amdd_no
     mov rbx, [rdi + PyObject.ob_type]
     test rbx, rbx
     jz .amdd_no
@@ -343,10 +337,10 @@ DEF_FUNC_LOCAL dict_has_data_descr
     test r12, r12
     jz .dhdd_unlock_next
     mov rdi, [rax + DictEntry.value]
-    V_TEST_PTR rdi, rcx
-    ja .dhdd_ask
     test rdi, rdi
     jz .dhdd_unlock_next
+    V_TEST_PTR rdi, rcx
+    ja .dhdd_ask
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel getset_descr_type]
     cmp rcx, rdx
@@ -1296,8 +1290,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     ; Only a real object has a type to ask.
     V_TEST_PTR rdi, rax
     ja .agh_no
-    test rdi, rdi
-    jz .agh_no
 
     mov rbx, [gs:ThreadState.current_exception]
     test rbx, rbx
@@ -1765,8 +1757,6 @@ DEF_FUNC_LOCAL isc_count_slots, ICS_FRAME
     mov rax, [rax + rdx + DictEntry.value]
     V_TEST_PTR rax, rcx
     ja .ics_loop
-    test rax, rax
-    jz .ics_loop
     lea rcx, [rel member_descr_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .ics_loop
@@ -1782,8 +1772,6 @@ DEF_FUNC_LOCAL isc_count_slots, ICS_FRAME
     call dict_get_mro
     V_TEST_PTR rax, rcx
     ja .ics_mismatch
-    test rax, rax
-    jz .ics_mismatch
     lea rcx, [rel member_descr_type]
     cmp [rax + PyObject.ob_type], rcx
     sete bl

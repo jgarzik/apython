@@ -112,8 +112,6 @@ global et_is_element
 DEF_FUNC et_is_element
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel et_element_type]
     cmp rax, rcx
@@ -547,8 +545,6 @@ DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     mov rdi, [rbp - EMA_ATTR]
     V_TEST_PTR rdi, rax
     ja .bad_attrib
-    test rdi, rdi
-    jz .bad_attrib
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .bad_attrib
@@ -604,8 +600,6 @@ DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     jb .ba_flt
     V_TEST_PTR rax, rdx
     ja .ba_fmt
-    test rax, rax
-    jz .ba_fmt
     mov rdx, [rax + PyObject.ob_type]
     mov rcx, [rdx + PyTypeObject.tp_name]
     jmp .ba_fmt
@@ -954,8 +948,6 @@ DEF_FUNC_LOCAL et_elem_ass_subscript, EEAS_FRAME
     ; Slice assignment vs single-index assignment
     V_TEST_PTR rsi, rax
     ja .single_val
-    test rsi, rsi
-    jz .single_val
     lea rcx, [rel slice_type]
     cmp [rsi + PyObject.ob_type], rcx
     je .slice_val
@@ -1567,8 +1559,6 @@ DEF_FUNC_LOCAL et_subelement_fn, SE_FRAME
     mov r8, [rbp - SE_PARENT]
     V_TEST_PTR r8, rax
     ja .slow_parent
-    test r8, r8
-    jz .slow_parent
     lea rcx, [rel et_element_type]
     cmp [r8 + PyObject.ob_type], rcx
     jne .slow_parent

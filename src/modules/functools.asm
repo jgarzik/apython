@@ -83,8 +83,6 @@ section .text
 DEF_FUNC_LOCAL ft_is_callable
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .no
@@ -342,8 +340,6 @@ DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     mov [rbp - KWR_OP], rdx
     V_TEST_PTR rsi, rax
     ja .decline
-    test rsi, rsi
-    jz .decline
     lea rcx, [rel keywrapper_type]
     cmp [rsi + PyObject.ob_type], rcx
     jne .decline
@@ -1611,8 +1607,6 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    test rsi, rsi
-    jz .bad_state
     lea rcx, [rel tuple_type]
     cmp [rsi + PyObject.ob_type], rcx
     jne .bad_state
@@ -1639,8 +1633,6 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
     mov rdi, [rbp - PST_ARGS]
     V_TEST_PTR rdi, rax
     ja .bad_state_obj
-    test rdi, rdi
-    jz .bad_state_obj
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -1681,8 +1673,6 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
     je .kw_empty
     V_TEST_PTR rdi, rax
     ja .bad_kw_free_args
-    test rdi, rdi
-    jz .bad_kw_free_args
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel dict_type]
     cmp rax, rcx
@@ -1713,8 +1703,6 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
     je .dict_none
     V_TEST_PTR rdi, rax
     ja .bad_dict_free
-    test rdi, rdi
-    jz .bad_dict_free
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel dict_type]
     cmp rax, rcx

@@ -127,8 +127,6 @@ DEF_FUNC_BARE_LOCAL pat_is_int
     jae .pii_yes
     V_TEST_PTR rdi, rax
     ja .pii_no
-    test rdi, rdi
-    jz .pii_no
     mov rax, [rdi + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .pii_yes

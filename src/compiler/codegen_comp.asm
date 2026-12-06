@@ -579,8 +579,6 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call ast_obj_at
     V_TEST_PTR rax, rcx
     ja .inner_iter_loop
-    test rax, rax
-    jz .inner_iter_loop
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx

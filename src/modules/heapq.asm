@@ -48,8 +48,6 @@ DEF_FUNC_LOCAL hq_check_list, HQCL_FRAME
     mov [rbp - HQCL_VAL], rdi
     V_TEST_PTR rdi, rax
     ja .bad
-    test rdi, rdi
-    jz .bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx

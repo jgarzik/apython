@@ -76,8 +76,6 @@ DEF_FUNC async_awaitable_iter, AAI_FRAME
     mov [rbp - AAI_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .aai_no
-    test rdi, rdi
-    jz .aai_no
 
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel coro_type]

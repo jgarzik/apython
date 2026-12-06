@@ -1610,8 +1610,6 @@ DEF_FUNC_LOCAL sys_getsizeof_func, SGS_FRAME
     ; of the PyIntObject or PyFloatObject it would have needed on the heap.
     V_TEST_PTR rdi, rcx
     ja .sgs_immediate
-    test rdi, rdi
-    jz .sgs_immediate
     CSTRING rsi, "__sizeof__"
     call dunder_call_1
     ERR_PENDING .sgs_raised
@@ -2146,8 +2144,6 @@ DEF_FUNC_LOCAL sys_intern_func, SI_FRAME
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .si_not_str
-    test rbx, rbx
-    jz .si_not_str
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -2401,8 +2397,6 @@ DEF_FUNC_LOCAL sys_getrefcount_func
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .sgr_immortal
-    test rdi, rdi
-    jz .sgr_immortal
     extern obj_get_refcount
     call obj_get_refcount
     V_PACK_I64 rax, rcx

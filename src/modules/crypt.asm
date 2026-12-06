@@ -42,8 +42,6 @@ DEF_FUNC_LOCAL crypt_check_str, 8
     push rbx
     V_TEST_PTR rdi, rax
     ja .bad_type
-    test rdi, rdi
-    jz .bad_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

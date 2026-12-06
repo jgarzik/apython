@@ -3173,8 +3173,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     mov rdi, [rbp - FPC_VAL]
     V_TEST_PTR rdi, rax
     ja .fpc_int_bad
-    test rdi, rdi
-    jz .fpc_int_bad
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel fpc_name_int]
     call dunder_exists
@@ -3218,8 +3216,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     mov rdi, [rbp - FPC_VAL]
     V_TEST_PTR rdi, rax
     ja .fpc_int_bad
-    test rdi, rdi
-    jz .fpc_int_bad
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel fpc_name_index]
     extern dunder_exists
@@ -3253,8 +3249,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     mov rdi, [rbp - FPC_VAL]
     V_TEST_PTR rdi, rax
     ja .fpc_float_bad
-    test rdi, rdi
-    jz .fpc_float_bad
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel fpc_name_float]
     call dunder_exists
@@ -3284,8 +3278,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     jb .fpc_aif_yes             ; CF=1 is the float immediate
     V_TEST_PTR rdi, rax
     ja .fpc_aif_no
-    test rdi, rdi
-    jz .fpc_aif_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel float_type]
     cmp rax, rcx

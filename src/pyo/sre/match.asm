@@ -1248,8 +1248,6 @@ DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
 
     V_TEST_PTR rax, rcx
     ja .ex_type
-    test rax, rax
-    jz .ex_type                 ; V_TEST_PTR lets a NULL Value through
     ; A str SUBCLASS is a str.  An exact-type compare here refused
     ; m.expand(S(template)) for `class S(str)`, where CPython expands it and
     ; hands back a plain str -- and a template is exactly the sort of thing a

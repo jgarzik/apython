@@ -373,8 +373,6 @@ DEF_FUNC_LOCAL code_dump_all, DA_FRAME
     ; Only a pointer can be a code object; an immediate int or float is not.
     V_TEST_PTR rax, r8
     ja .next
-    test rax, rax
-    jz .next
     mov rdx, [rax + PyObject.ob_type]
     lea rcx, [rel code_type]
     cmp rdx, rcx

@@ -471,12 +471,12 @@ DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
 
     ; The new one.  SIG_DFL and SIG_IGN arrive as the ints 0 and 1.
     mov rdi, [rbx + 8]
+    test rdi, rdi
+    jz .ss_typeerr
     V_TEST_PTR rdi, rax
     ja .ss_maybe_sentinel
     ; A pointer is only a handler if it is callable; CPython's check is the
     ; same one, tp_call being non-NULL, and a str got that far here.
-    test rdi, rdi
-    jz .ss_typeerr
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .ss_typeerr

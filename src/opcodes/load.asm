@@ -1742,8 +1742,6 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     mov rax, [rax + rcx*8]
     V_TEST_PTR rax, rdx
     ja .ulr_no_name
-    test rax, rax
-    jz .ulr_no_name
     mov [rbp - ULR_NAME], rax
     lea rsi, [rax + PyStrObject.data]
     jmp .ulr_have_name
@@ -2515,10 +2513,10 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov qword [rbp - GA_FROMINST], 0
 
     ; The type to look in, and whether the object is a real pointer.
-    V_TEST_PTR rdi, rax
-    ja .ga_immediate
     test rdi, rdi
     jz .ga_none
+    V_TEST_PTR rdi, rax
+    ja .ga_immediate
     mov rax, [rdi + PyObject.ob_type]
     mov [rbp - GA_TYPE], rax
     jmp .ga_try_getattr

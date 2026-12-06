@@ -193,8 +193,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     mov rdi, [rbp - MTD_VAL]
     V_TEST_PTR rdi, rax
     ja .mtd_no
-    test rdi, rdi
-    jz .mtd_no
 
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
@@ -623,8 +621,6 @@ DEF_FUNC math_%1, MRD_FRAME
     mov rdi, [rbp - MRD_VAL]
     V_TEST_PTR rdi, rax
     ja %%coerce
-    test rdi, rdi
-    jz %%coerce
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel %3]
     extern dunder_exists
@@ -711,8 +707,6 @@ DEF_FUNC_LOCAL math_trunc, MTR_FRAME
     mov rdi, [rbp - MTR_VAL]
     V_TEST_PTR rdi, rax
     ja .mtr_type
-    test rdi, rdi
-    jz .mtr_type
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel mm_d_trunc]
     call dunder_exists

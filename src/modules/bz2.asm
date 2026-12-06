@@ -175,8 +175,6 @@ END_FUNC bc_arg_int
 DEF_FUNC_BARE_LOCAL bc_buffer
     V_TEST_PTR rdi, rax
     ja .bb_no
-    test rdi, rdi
-    jz .bb_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

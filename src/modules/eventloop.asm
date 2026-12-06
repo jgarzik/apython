@@ -163,8 +163,6 @@ DEF_FUNC task_is_generator
     ; and reading ob_type off one dereferences the number.
     V_TEST_PTR rdi, rcx
     ja .tig_no
-    test rdi, rdi
-    jz .tig_no
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel coro_type]
     cmp rcx, rdx
@@ -203,8 +201,6 @@ DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
     ; the whole reason that field is where it is.
     V_TEST_PTR rdi, rax
     ja .tn_not_awaitable
-    test rdi, rdi
-    jz .tn_not_awaitable
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel coro_type]
     cmp rax, rcx

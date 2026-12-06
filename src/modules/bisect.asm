@@ -112,8 +112,6 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
 
     V_TEST_PTR rdi, rax
     ja .not_indexable
-    test rdi, rdi
-    jz .not_indexable
     mov rcx, [rdi + PyObject.ob_type]
 
     ; Fast path: exact list
@@ -194,8 +192,6 @@ END_FUNC bs_getitem
 DEF_FUNC_LOCAL bs_check_seq
     V_TEST_PTR rdi, rax
     ja .bad
-    test rdi, rdi
-    jz .bad
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel dict_type]
     cmp rcx, rdx

@@ -343,8 +343,6 @@ DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
     jae .eps_smallint
     V_TEST_PTR rdi, rax
     ja .eps_not_int
-    test rdi, rdi
-    jz .eps_not_int
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel int_type]

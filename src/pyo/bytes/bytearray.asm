@@ -196,8 +196,6 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
     mov rdi, [rsi]
     V_TEST_PTR rdi, rax
     ja .bia_via_source
-    test rdi, rdi
-    jz .bia_via_source
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], \
         TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \
@@ -989,8 +987,6 @@ DEF_FUNC bytearray_ass_subscript, BAS_FRAME
     mov [rbp - BAS_VAL], rdi
     V_TEST_PTR rdi, rax
     ja .bas_call_bls
-    test rdi, rdi
-    jz .bas_call_bls
     mov rax, [rdi + PyObject.ob_type]
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx

@@ -61,8 +61,6 @@ DEF_FUNC_LOCAL impcore_create_builtin, ICB_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .icb_type
-    test rdi, rdi
-    jz .icb_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -220,8 +218,6 @@ DEF_FUNC_LOCAL icf_update, ICU_FRAME
     inc qword [rbp - ICU_I]
     V_TEST_PTR rdi, rax
     ja .icu_const
-    test rdi, rdi
-    jz .icu_const
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel code_type]
     cmp rax, rcx
@@ -251,16 +247,12 @@ DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .ifc_type
-    test rax, rax
-    jz .ifc_type
     lea rcx, [rel code_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .ifc_type
     mov rsi, [rdi + 8]
     V_TEST_PTR rsi, rcx
     ja .ifc_type
-    test rsi, rsi
-    jz .ifc_type
     lea rcx, [rel str_type]
     cmp [rsi + PyObject.ob_type], rcx
     jne .ifc_type
@@ -314,8 +306,6 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     mov rax, [rdi]                      ; args[0] = callable
     V_TEST_PTR rax, rcx
     ja .iwc_not_call
-    test rax, rax
-    jz .iwc_not_call
     mov rcx, [rax + PyObject.ob_type]
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .iwc_not_call
@@ -329,8 +319,6 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     je .iwc_make
     V_TEST_PTR rdx, rcx
     ja .iwc_bad_mod
-    test rdx, rdx
-    jz .iwc_bad_mod
     mov rcx, [rdx + PyObject.ob_type]
     lea r9, [rel str_type]
     cmp rcx, r9

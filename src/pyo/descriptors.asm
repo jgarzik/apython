@@ -149,8 +149,6 @@ DEF_FUNC_LOCAL staticmethod_call, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rdi + PyStaticMethodObject.sm_callable]
     V_TEST_PTR rbx, rax
     ja .smc_not_callable
-    test rbx, rbx
-    jz .smc_not_callable
     mov rax, [rbx + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
@@ -706,8 +704,6 @@ DEF_FUNC_LOCAL property_set_no_accessor, PRN_FRAME
 .prn_append_qualname:
     V_TEST_PTR rsi, rcx
     ja .prn_aq_fallback
-    test rsi, rsi
-    jz .prn_aq_fallback
     mov rcx, [rsi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .prn_aq_fallback
@@ -1043,8 +1039,6 @@ DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
     mov [rbp - MPC_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .mpc_error
-    test rdi, rdi
-    jz .mpc_error
     mov rax, [rdi + PyObject.ob_type]
     ; Match CPython Objects/descrobject.c:mappingproxy_check_mapping:
     ; PyMapping_Check(m) && !PyList_Check(m) && !PyTuple_Check(m)

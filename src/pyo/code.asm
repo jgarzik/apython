@@ -1041,8 +1041,6 @@ DEF_FUNC_LOCAL code_tuple_all_str
     mov rax, [rdx + rsi*8]
     V_TEST_PTR rax, r9
     ja .ctas_bad
-    test rax, rax
-    jz .ctas_bad
     mov r9, [rax + PyObject.ob_type]
     cmp r9, r8
     je .ctas_next
@@ -1619,8 +1617,6 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
 .crc_op_ok:
     V_TEST_PTR rsi, rax
     ja .crc_notimpl
-    test rsi, rsi
-    jz .crc_notimpl
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel code_type]
     cmp rax, rcx
@@ -2205,8 +2201,6 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
     mov rdi, rbx
     V_TEST_PTR rdi, rax
     ja .cr_bad_type
-    test rdi, rdi
-    jz .cr_bad_type
     mov rax, [rdi + PyObject.ob_type]
     cmp r10, CRK_TUPLE
     jne .cr_chk_str
@@ -2246,8 +2240,6 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
     mov rdi, rbx
     V_TEST_PTR rdi, rax
     ja .cr_bad_type
-    test rdi, rdi
-    jz .cr_bad_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx
@@ -2283,8 +2275,6 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_varnames:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    test rbx, rbx
-    jz .cr_bad_type
     lea rcx, [rel tuple_type]
     cmp [rbx + PyObject.ob_type], rcx
     jne .cr_bad_type
@@ -2294,8 +2284,6 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_freevars:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    test rbx, rbx
-    jz .cr_bad_type
     lea rcx, [rel tuple_type]
     cmp [rbx + PyObject.ob_type], rcx
     jne .cr_bad_type
@@ -2305,8 +2293,6 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_cellvars:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    test rbx, rbx
-    jz .cr_bad_type
     lea rcx, [rel tuple_type]
     cmp [rbx + PyObject.ob_type], rcx
     jne .cr_bad_type

@@ -61,8 +61,6 @@ section .text
 DEF_FUNC_LOCAL ucd32_one_codepoint
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

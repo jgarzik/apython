@@ -1119,8 +1119,6 @@ DEF_FUNC classmethod_descr_call, CDC_FRAME
     mov rdi, [rsi]
     V_TEST_PTR rdi, rcx
     ja .cdc_need_type
-    test rdi, rdi
-    jz .cdc_need_type
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .cdc_need_type
@@ -1238,8 +1236,6 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     ; Owner must be a type object
     V_TEST_PTR rdx, rax
     ja .cdget_bad_type
-    test rdx, rdx
-    jz .cdget_bad_type
     mov rax, [rdx + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .cdget_bad_type

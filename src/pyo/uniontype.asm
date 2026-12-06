@@ -286,8 +286,6 @@ END_FUNC union_getattr
 DEF_FUNC_BARE union_operand_ok
     V_TEST_PTR rdi, rax
     ja .uok_no
-    test rdi, rdi
-    jz .uok_no
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .uok_yes

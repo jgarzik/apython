@@ -868,8 +868,6 @@ DEF_FUNC_LOCAL range_obj_mp_subscript, RMS_FRAME
     mov rax, rsi
     V_TEST_PTR rax, rcx
     ja .rms_int                     ; an immediate can only be an index
-    test rax, rax
-    jz .rms_int
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel slice_type]
     cmp rcx, rdx
@@ -1147,8 +1145,6 @@ DEF_FUNC_LOCAL range_obj_richcompare, RRC_FRAME
 .rrc_eq:
     V_TEST_PTR r12, rax
     ja .rrc_notimpl
-    test r12, r12
-    jz .rrc_notimpl
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel range_obj_type]
     cmp rax, rcx
@@ -1357,8 +1353,6 @@ DEF_FUNC_BARE_LOCAL range_is_exact_int_or_bool
     jae .rie_yes
     V_TEST_PTR rdi, rax
     ja .rie_no
-    test rdi, rdi
-    jz .rie_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -1392,8 +1386,6 @@ DEF_FUNC_LOCAL range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
 .rai_not_immediate:
     V_TEST_PTR rdi, rax
     ja .rai_no
-    test rdi, rdi
-    jz .rai_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx

@@ -41,8 +41,6 @@ DEF_FUNC_LOCAL attr_require_name, ARN_FRAME
     mov [rbp - ARN_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .arn_bad
-    test rdi, rdi
-    jz .arn_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

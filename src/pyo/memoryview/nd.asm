@@ -679,8 +679,6 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     mov r10, [r8 + rax*8]
     V_TEST_PTR r10, rdx
     ja .mrtp_chk_slice_next
-    test r10, r10
-    jz .mrtp_chk_slice_next
     cmp [r10 + PyObject.ob_type], r9
     jne .mrtp_chk_slice_next
     inc r11

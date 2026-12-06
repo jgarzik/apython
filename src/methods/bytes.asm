@@ -292,8 +292,6 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     ; one is "sep must be length 1.".
     V_TEST_PTR rdi, rax
     ja .bsc_no_len
-    test rdi, rdi
-    jz .bsc_no_len
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -390,8 +388,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bfh_type
-    test rdi, rdi
-    jz .bfh_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -489,8 +485,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     je .bfh_as_bytearray
     V_TEST_PTR rcx, rdx
     ja .bfh_return
-    test rcx, rcx
-    jz .bfh_return
     mov rdx, [rcx + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .bfh_as_subclass
@@ -798,8 +792,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     mov rdi, [rbp - BAF_ARG]
     V_TEST_PTR rdi, rax
     ja .baf_single
-    test rdi, rdi
-    jz .baf_single
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -2815,8 +2807,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bj_not_iterable_pop
-    test rdi, rdi
-    jz .bj_not_iterable_pop
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .bj_fail        ; the argument's __iter__ raised
@@ -2859,8 +2849,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov [rax + r8 * 8], r9
     V_TEST_PTR r9, r10
     ja .bj_snap_next
-    test r9, r9
-    jz .bj_snap_next
     INCREF r9
 .bj_snap_next:
     inc r8
@@ -3006,8 +2994,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov rdi, [r12 + r13 * 8]
     V_TEST_PTR rdi, rax
     ja .bj_cl_inext
-    test rdi, rdi
-    jz .bj_cl_inext
     call obj_decref
 .bj_cl_inext:
     inc r13

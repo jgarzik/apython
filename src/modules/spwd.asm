@@ -217,8 +217,6 @@ DEF_FUNC_LOCAL spwd_getspnam_fn, GSN_FRAME
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .bad_type
-    test rbx, rbx
-    jz .bad_type
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

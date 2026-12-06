@@ -2584,8 +2584,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rdi, [r12]
     V_TEST_PTR rdi, rax
     ja .ltc_make_list
-    test rdi, rdi
-    jz .ltc_make_list
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx
@@ -2751,8 +2749,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rdi, [r12]
     V_TEST_PTR rdi, rax
     ja .ltc_no_length
-    test rdi, rdi
-    jz .ltc_no_length
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
