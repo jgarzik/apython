@@ -588,17 +588,22 @@ END_FUNC sre_match_get_group_str
 ;; sre_match_resolve_group_idx(rdi=self, rsi=group_arg Value)
 ;;   -> rsi = int_idx, rax = 0
 ;; Fails: -1
-;; Resolve a group argument: int immediate passes through, string does dict lookup.
-;; No such group is IndexError.
+;; Resolve a group argument: int or __index__ converts to index; otherwise
+;; looks up in pattern.groupindex (propagating unhashable/hash errors, and
+;; raising IndexError("no such group") on miss).
 ;; ============================================================================
-DEF_FUNC sre_match_resolve_group_idx
+RGI_SELF  equ 8
+RGI_ARG   equ 16
+RGI_EXC   equ 24
+RGI_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC sre_match_resolve_group_idx, RGI_FRAME
     ; Int immediate → decode and return
     V_IS_INT rsi, rdx
     jae .rgi_int
 
-    ; Pointer → may be a heap int (boxed/large/bool) or a string name
+    ; Non-pointer immediate (None/float/etc.) -> groupindex lookup
     V_TEST_PTR rsi, rdx
-    ja .rgi_type_error
+    ja .rgi_str_lookup
 
     mov rax, [rsi + PyObject.ob_type]
     extern int_type
@@ -608,32 +613,71 @@ DEF_FUNC sre_match_resolve_group_idx
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .rgi_heap_int
 
-    ; Str (or str subclass) -> groupindex lookup; any other object tries
-    ; __index__ (mapping TypeError to IndexError("no such group")).
+    ; Str (or str subclass) -> groupindex lookup directly (skip __index__).
     lea rcx, [rel str_type]
     cmp rax, rcx
     je .rgi_str_lookup
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .rgi_str_lookup
 
+    ; Any other heap object: try __index__; if absent, fall through to
+    ; groupindex dict lookup so unhashable keys (e.g. m[[]]) raise TypeError
+    ; and custom __hash__ errors propagate as in CPython.
+    mov [rbp - RGI_SELF], rdi
+    mov [rbp - RGI_ARG], rsi
     mov rdi, rsi
-    extern obj_as_index
-    call obj_as_index           ; err: checked below
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .rgi_idx_err
+    CSTRING rsi, "__index__"
+    DUNDER_EXC_SAVE [rbp - RGI_EXC]
+    extern dunder_call_1
+    call dunder_call_1          ; err: 0 = absent or raised, checked below
+    test rax, rax
+    jnz .rgi_got_index
+    DUNDER_RAISED [rbp - RGI_EXC], .rgi_prop_err
+    mov rdi, [rbp - RGI_SELF]
+    mov rsi, [rbp - RGI_ARG]
+    jmp .rgi_str_lookup
+.rgi_got_index:
+    V_IS_INT rax, rdx
+    jae .rgi_idx_imm
+    V_TEST_PTR rax, rdx
+    ja .rgi_idx_bad
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .rgi_idx_heap
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jz .rgi_idx_bad_decref
+.rgi_idx_heap:
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern int_fits_i64
+    call int_fits_i64
+    test eax, eax
+    jz .rgi_idx_ovf
+    mov rdi, [rsp + 8]
+    extern int_to_i64
+    call int_to_i64
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    mov rsi, [rsp]
+    add rsp, 16
+    jmp .rgi_done
+.rgi_idx_imm:
+    V_TO_I64 rax
     mov rsi, rax
     jmp .rgi_done
-.rgi_idx_err:
-    mov rdi, [gs:ThreadState.current_exception]
-    lea rsi, [rel exc_TypeError_type]
-    extern exc_isinstance
-    call exc_isinstance         ; err: static exception type
-    test eax, eax
-    jz .rgi_prop_err
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
+.rgi_idx_ovf:
+    mov rdi, [rsp + 8]
     call obj_decref
+    add rsp, 16
     jmp .rgi_type_error
+.rgi_idx_bad_decref:
+    mov rdi, rax
+    call obj_decref
+.rgi_idx_bad:
+    SET_EXC exc_TypeError_type, "__index__ returned non-int"
 .rgi_prop_err:
     mov rax, -1
     leave
@@ -671,12 +715,10 @@ DEF_FUNC sre_match_resolve_group_idx
     jmp .rgi_done
 .rgi_heap_int:
     mov rdi, rsi
-    extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .rgi_type_error
     mov rdi, rsi
-    extern int_to_i64
     call int_to_i64
     mov rsi, rax
     jmp .rgi_done
