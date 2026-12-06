@@ -3235,28 +3235,6 @@ DEF_FUNC iobase_exit_fn
     ret
 END_FUNC iobase_exit_fn
 
-%macro IO_METHOD_KW 2
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    extern dict_add_builtin_func_kw
-    call dict_add_builtin_func_kw
-%endmacro
-
-%macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_method
-%endmacro
-
-%macro IO_PROPERTY 2            ; %1 = name symbol, %2 = the getter
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_property
-%endmacro
-
 ;; ============================================================================
 ;; io_add_property(rdi = namespace, rsi = name cstr, rdx = getter) -> void
 ;;

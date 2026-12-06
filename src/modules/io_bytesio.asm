@@ -86,32 +86,6 @@ global bytesio_check
 global im_n_BytesIO
 global im_n_flush
 
-;; The two registration macros, copied rather than shared: they are five lines
-;; each, a NASM macro does not cross a file, and a header that only these two
-;; files would include is the heavier of the two costs.  posixproc.asm's
-;; POSIX_CHECK is the precedent.
-%macro IO_METHOD_KW 2
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    extern dict_add_builtin_func_kw
-    call dict_add_builtin_func_kw
-%endmacro
-
-%macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_method
-%endmacro
-
-%macro IO_PROPERTY 2            ; %1 = name symbol, %2 = the getter
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_property
-%endmacro
-
 
 ;; ============================================================================
 ;; _io.BytesIO -- a file whose storage is memory.
