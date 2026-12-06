@@ -193,7 +193,6 @@ END_FUNC import_module_dict
 ;; If attr not found on module, tries importing <pkg_name>.<attr_name>
 ;; as a submodule (CPython submodule fallback).
 ;; ============================================================================
-extern obj_incref
 
 IF_ATTR  equ 8
 IF2_MOD  equ 16
