@@ -8,11 +8,17 @@ INCLUDE_RE = re.compile(r'^\s*%include\s+"([^"]+)"', re.MULTILINE)
 INC_DIRS = ("src/include", "src/compiler")
 
 
-def resolve(name):
+def resolve(name, from_path=None):
+    if os.path.isfile(name):
+        return os.path.normpath(name)
+    if from_path is not None:
+        p = os.path.join(os.path.dirname(from_path), name)
+        if os.path.isfile(p):
+            return os.path.normpath(p)
     for d in INC_DIRS:
         p = os.path.join(d, name)
         if os.path.isfile(p):
-            return p
+            return os.path.normpath(p)
     return None
 
 
@@ -41,7 +47,7 @@ def main():
         except OSError:
             return ()
         for m in INCLUDE_RE.finditer(text):
-            inc = resolve(m.group(1))
+            inc = resolve(m.group(1), path)
             if inc and inc not in seen:
                 seen.add(inc)
                 found.append(inc)

@@ -1764,7 +1764,7 @@ DEF_FUNC methods_init
     ; set() has no __init__, so a subclass had nothing to fill it from.
     ; update() already takes (self, iterable) and returns None.
     extern set_dunder_init
-    ADD_FN_N mn___init__, set_dunder_init, 1, -1
+    ADD_FN_NK mn___init__, set_dunder_init, 1, -1
 
     mov rdi, rbx
     lea rsi, [rel set_dunder_new]
