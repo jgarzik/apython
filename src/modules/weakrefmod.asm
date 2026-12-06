@@ -1959,14 +1959,23 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
 .wrd_is_ref:
     cmp qword [rax + PyWeakRefObject.wr_object], 0
     jne .none_pop_drop
-    push rdi
-    push rsi
-    mov rdi, rax
-    call obj_decref             ; drop owned ref from dict_get
-    pop rsi
+    ; Keep our owned ref to rax across dict_del_if_val so its address cannot
+    ; be reused (ABA) while verifying the slot still points to this dead ref.
+    push rax
+    sub rsp, 8
+    mov rdx, rax
+    extern dict_del_if_val
+    call dict_del_if_val
+    mov rcx, rax
+    add rsp, 8
     pop rdi
-    call dict_del
-    ERR_M1 .wrd_fail
+    push rcx
+    sub rsp, 8
+    call obj_decref             ; drop owned ref from dict_get
+    add rsp, 8
+    pop rcx
+    test rcx, rcx
+    js .wrd_fail
     jmp .none_pop
 .none_pop_drop:
     mov rdi, rax
