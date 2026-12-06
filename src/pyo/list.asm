@@ -2987,16 +2987,32 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     mov r8, [rbp - LRC_LEFT]
     mov r9, [rbp - LRC_RIGHT]
     OBJ_LOCK2 r8, r9
-    cmp rax, [r8 + PyListObject.ob_size]
-    jge .lrc_unlock_ran_out
-    cmp rax, [r9 + PyListObject.ob_size]
+    mov r10, [r8 + PyListObject.ob_size]
+    cmp r10, [r9 + PyListObject.ob_size]
+    cmovg r10, [r9 + PyListObject.ob_size]
+    cmp rax, r10
     jge .lrc_unlock_ran_out
 
-    mov rcx, [r8 + PyListObject.ob_item]
-    mov rdi, [rcx + rax * 8]
+    ; Keep both arrays pinned while scanning an identical prefix. Stop at
+    ; the first mismatch so any Python comparison still runs unlocked.
+    mov r11, [r8 + PyListObject.ob_item]
     mov rcx, [r9 + PyListObject.ob_item]
+.lrc_scan:
+    mov rdi, [r11 + rax * 8]
     mov rsi, [rcx + rax * 8]
-    VALUE_EQ_FAST rdi, rsi, rdx, .lrc_unlock_next, .lrc_unlock_differ
+    cmp rdi, rsi
+    jne .lrc_mismatch
+    inc rax
+    cmp rax, r10
+    jl .lrc_scan
+    jmp .lrc_unlock_ran_out
+
+.lrc_mismatch:
+    mov [rbp - LRC_IDX], rax
+    mov rdx, rdi
+    and rdx, rsi
+    cmp rdx, [rel v_int_lo]
+    jae .lrc_unlock_differ
     INCREF_V rdi, rdx
     INCREF_V rsi, rdx
     OBJ_UNLOCK2 r8, r9
@@ -3018,8 +3034,6 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     jz .lrc_differ
     jmp .lrc_next
 
-.lrc_unlock_next:
-    OBJ_UNLOCK2 r8, r9
 .lrc_next:
     inc qword [rbp - LRC_IDX]
     jmp .lrc_elem_loop
