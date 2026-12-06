@@ -862,6 +862,9 @@ DEF_FUNC op_send, SND_FRAME
     cmp rsi, rcx
     jne .send_non_none
     mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .send_use_iternext
     cmp qword [rax + PyTypeObject.tp_iternext], 0
     je .send_error
     jmp .send_use_iternext
@@ -1008,8 +1011,12 @@ DEF_FUNC op_send, SND_FRAME
     cmp rax, rcx
     jne .send_do_iternext
     cmp qword [rdi + PyGenObject.gi_frame], 0
-    jne .send_do_iternext
+    jne .send_coro_iternext
     xor eax, eax
+    jmp .send_check_result
+.send_coro_iternext:
+    extern gen_iternext
+    call gen_iternext
     jmp .send_check_result
 .send_do_iternext:
     mov rax, [rax + PyTypeObject.tp_iternext]
@@ -1151,7 +1158,14 @@ DEF_FUNC_BARE op_get_yield_from_iter
     je .gyfi_done              ; already a generator, leave on stack
     lea rcx, [rel coro_type]
     cmp rax, rcx
-    je .gyfi_done              ; already a coroutine, leave on stack
+    jne .gyfi_call_iter
+    ; Coroutine objects may only be yielded-from inside a coroutine or
+    ; @types.coroutine generator.
+    mov rax, [r12 + PyFrame.code]
+    mov eax, [rax + PyCodeObject.co_flags]
+    test eax, CO_COROUTINE | CO_ITERABLE_COROUTINE
+    jnz .gyfi_done
+    RAISE exc_TypeError_type, "cannot 'yield from' a coroutine object in a non-coroutine generator"
 
 .gyfi_call_iter:
     ; Not a generator — call tp_iter to get an iterator

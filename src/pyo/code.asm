@@ -627,8 +627,19 @@ DEF_FUNC code_getattr
     ret
 
 .return_lnotab:
+    CSTRING rdi, "co_lnotab is deprecated, use co_lines instead."
+    extern deprecation_warn
+    call deprecation_warn
+    test eax, eax
+    jz .return_lnotab_err
     mov rdi, rbx
     call code_build_lnotab
+    pop r12
+    pop rbx
+    leave
+    ret
+.return_lnotab_err:
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -772,6 +783,14 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     mov qword [rbp - CPO_CUR], 0
     mov qword [rbp - CPO_CUR + 8], 0
     mov qword [rbp - CPO_CUR + 16], 0
+
+    ; Empty co_linetable yields no position entries (matches CPython).
+    mov rax, [rbp - CPO_CODE]
+    mov rax, [rax + PyCodeObject.co_linetable]
+    test rax, rax
+    jz .cpo_done
+    cmp qword [rax + PyBytesObject.ob_size], 0
+    je .cpo_done
 
 .cpo_loop:
     mov rax, [rbp - CPO_I]
@@ -2634,6 +2653,14 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     mov qword [rbp - COL_CUR], 0
     mov qword [rbp - COL_CUR + 8], 0
     mov qword [rbp - COL_CUR + 16], 0
+
+    ; Empty co_linetable yields no line runs (matches CPython).
+    mov rax, [rbp - COL_CODE]
+    mov rax, [rax + PyCodeObject.co_linetable]
+    test rax, rax
+    jz .col_done
+    cmp qword [rax + PyBytesObject.ob_size], 0
+    je .col_done
 
 .col_loop:
     mov rax, [rbp - COL_I]

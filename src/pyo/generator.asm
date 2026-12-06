@@ -1532,6 +1532,20 @@ DEF_FUNC gen_throw, GT_FRAME
     ret
 
 .gt_exhausted:
+    ; An already-exhausted coroutine rejects throw() with RuntimeError just
+    ; like send(), rather than re-raising the thrown exception.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    jne .gt_exh_not_coro
+    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.gt_exh_not_coro:
     ; Generator is exhausted -- re-raise the exception.
     ;
     ; throw() takes a class OR an already-built instance, and this arm used
@@ -2468,8 +2482,8 @@ coro_type:
     dq coro_getattr             ; tp_getattr
     dq 0                        ; tp_setattr
     dq 0                        ; tp_richcompare
-    dq gen_iter_self            ; tp_iter (return self)
-    dq gen_iternext             ; tp_iternext
+    dq 0                        ; tp_iter (coroutines are awaitable, not iterable)
+    dq 0                        ; tp_iternext
     dq 0                        ; tp_init
     dq 0                        ; tp_new
     dq 0                        ; tp_as_number
