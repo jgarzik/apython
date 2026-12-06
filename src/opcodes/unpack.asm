@@ -18,7 +18,7 @@ section .text.hot
 
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
 extern eval_exception_unwind
 extern exc_ValueError_type
 extern get_iterator_opt

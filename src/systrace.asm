@@ -7,14 +7,13 @@
 ; way through 3.11 and inverted it only to serve monitoring, which nothing
 ; here asks for.
 ;
-; WHAT IT COSTS WHEN IT IS OFF: nothing.  DISPATCH already jumps through
-; opcode_dispatch_table -- a pointer, not the table -- because `-t` needed
-; somewhere to interpose, and 222 expansions of the macro already pay for the
-; load.  Turning tracing on stores opcode_trace_table there; turning it off
-; stores opcode_table back.  A `cmp [rel tracing]` inside DISPATCH would have
-; been strictly worse: a second conditional branch at each of those 222 sites,
-; against a design that deliberately spends one BTB entry per site on the
-; indirect jump so each predicts its own successor.
+; WHAT IT COSTS WHEN IT IS OFF: nothing.  DISPATCH indexes opcode_table, and
+; turning tracing on rewrites every entry of that table to eval_hook_thunk;
+; turning it off copies the handlers back from opcode_table_real.  A
+; `cmp [rel tracing]` inside DISPATCH would have been strictly worse: a second
+; conditional branch at each expansion of the macro, against a design that
+; deliberately spends one BTB entry per site on the indirect jump so each
+; predicts its own successor.
 ;
 ; THE EVENTS, and where each is raised from:
 ;
@@ -57,12 +56,12 @@ extern obj_decref
 extern none_singleton
 extern frameobj_for
 extern frameobj_refresh_pos
-extern opcode_dispatch_table
-extern opcode_dispatch_table_s1
-extern opcode_trace_table
-extern opcode_trace_table_s1
 extern opcode_table
 extern opcode_table_s1
+extern opcode_table_real
+extern opcode_table_s1_real
+extern eval_hook_thunk
+extern eval_s1_hook_thunk
 
 ; Per thread, as CPython's are, so in ThreadState (src/include/threadstate.inc):
 ;   sys_tracefunc, sys_profilefunc  the trace and profile functions, as
@@ -75,8 +74,8 @@ extern opcode_table_s1
 ;                                   tracing being off is a single
 ;                                   predictable, never-taken branch
 ;
-; eval_hook_mask and the dispatch table it selects stay global: DISPATCH reads
-; one table for every thread.
+; eval_hook_mask and the dispatch tables it rewrites stay global: DISPATCH
+; reads one table for every thread.
 
 extern eval_hook_mask
 
@@ -89,6 +88,10 @@ align 8
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
 ; is tracing (one thread's settrace(None) must not disable tracing for others).
 systrace_threads: dq 0
+
+; Non-zero once opcode_table_real holds the handlers.  Written under
+; systrace_lock, before the first entry of either live table is overwritten.
+ehs_real_saved:   db 0
 
 section .rodata
 ev_call:      db "call", 0
@@ -104,10 +107,10 @@ section .text
 
 ;; ============================================================================
 ;; eval_hooks_set(edi = which bit, esi = 1 to set / 0 to clear)
-;;   -> nothing (opcode_dispatch_table repointed to match)
+;;   -> nothing (opcode_table and opcode_table_s1 rewritten to match)
 ;;
-;; The dispatch table is shared by `-t` and by sys.settrace, so it is the OR
-;; of the two that decides which table DISPATCH jumps through.
+;; The dispatch tables are shared by `-t` and by sys.settrace, so it is the OR
+;; of the two that decides whether DISPATCH reaches the handlers or the thunk.
 ;; ============================================================================
 global eval_hooks_set
 DEF_FUNC eval_hooks_set
@@ -118,7 +121,15 @@ DEF_FUNC eval_hooks_set
     ret
 END_FUNC eval_hooks_set
 
-;; eval_hooks_set_locked(edi = bit, esi = 1/0) -> nothing (caller holds systrace_lock)
+;; ============================================================================
+;; eval_hooks_set_locked(edi = bit, esi = 1/0) -> nothing
+;; The caller holds systrace_lock.
+;;
+;; Entries are rewritten one aligned qword at a time while other threads
+;; dispatch through them.  A thread sees each opcode hooked or not; either is
+;; a state the pointer swap this replaces also exposed, because the thunk
+;; forwards to the real handler and re-reads eval_hook_mask itself.
+;; ============================================================================
 DEF_FUNC_LOCAL eval_hooks_set_locked
     mov ecx, edi
     mov eax, 1
@@ -136,15 +147,41 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     cmp rdx, rcx
     je .ehs_done
     mov [rel eval_hook_mask], rdx
-    lea rax, [rel opcode_table]
-    lea rcx, [rel opcode_table_s1]
     test rdx, rdx
-    jz .ehs_store
-    lea rax, [rel opcode_trace_table]
-    lea rcx, [rel opcode_trace_table_s1]
-.ehs_store:
-    mov [rel opcode_dispatch_table], rax
-    mov [rel opcode_dispatch_table_s1], rcx
+    jz .ehs_restore
+    test rcx, rcx
+    jnz .ehs_done               ; already hooked: only the mask changed
+    cmp byte [rel ehs_real_saved], 0
+    jne .ehs_hook
+    ; First hook of the process: the live tables still name the handlers.
+    lea rsi, [rel opcode_table]
+    lea rdi, [rel opcode_table_real]
+    mov ecx, 256
+    rep movsq
+    lea rsi, [rel opcode_table_s1]
+    lea rdi, [rel opcode_table_s1_real]
+    mov ecx, 256
+    rep movsq
+    mov byte [rel ehs_real_saved], 1
+.ehs_hook:
+    lea rax, [rel eval_hook_thunk]
+    lea rdi, [rel opcode_table]
+    mov ecx, 256
+    rep stosq
+    lea rax, [rel eval_s1_hook_thunk]
+    lea rdi, [rel opcode_table_s1]
+    mov ecx, 256
+    rep stosq
+    jmp .ehs_done
+.ehs_restore:
+    lea rsi, [rel opcode_table_real]
+    lea rdi, [rel opcode_table]
+    mov ecx, 256
+    rep movsq
+    lea rsi, [rel opcode_table_s1_real]
+    lea rdi, [rel opcode_table_s1]
+    mov ecx, 256
+    rep movsq
 .ehs_done:
     leave
     ret

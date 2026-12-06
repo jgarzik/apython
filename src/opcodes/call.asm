@@ -26,7 +26,7 @@ extern func_type
 extern ap_malloc
 extern ap_free
 extern tuple_new
-extern opcode_dispatch_table
+extern opcode_table
 
 ; --- Named frame-layout constants ---
 

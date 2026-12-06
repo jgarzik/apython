@@ -33,7 +33,8 @@ section .text.hot
 extern rt_threaded
 extern dict_type
 
-extern opcode_dispatch_table
+extern opcode_table
+extern opcode_table_s1
 extern obj_decref
 extern op_load_attr
 extern op_load_global

@@ -214,10 +214,20 @@
 ; Opcode dispatch - inline decode + jump (direct threading)
 ; Each DISPATCH site gets its own BTB entry for better branch prediction.
 ;
-; The jump goes through opcode_dispatch_table (a pointer) rather than directly
-; to opcode_table so `-t` / sys.settrace / -X dev hooks can swap it for a
-; 256-entry table targeting eval_hook_thunk with no branch in the dispatch
-; sequence.
+; The jump indexes opcode_table itself, by absolute address: the image is
+; linked -no-pie, so the table base is a 32-bit displacement and the dispatch
+; makes one load, not two.  `-t` / sys.settrace / -X dev hooks interpose by
+; rewriting the 256 entries in place (eval_hooks_set, src/systrace.asm), so
+; there is still no branch in the dispatch sequence.  These two macros are
+; the only absolute memory references in the tree; lint's check_rel keeps
+; every .asm file rip-relative.
+%macro _DISPATCH_JMP 0          ; rax = opcode -> State-0 handler
+    jmp [opcode_table + rax*8]
+%endmacro
+
+%macro _DISPATCH_JMP_S1 0       ; rax = opcode -> State-1 handler (r14 = TOS)
+    jmp [opcode_table_s1 + rax*8]
+%endmacro
 ;
 ; Lazy state publication: DISPATCH does NOT store PyFrame.disp_ip / .disp_sp.
 ; Pure leaf handlers and specialized fast paths skip both stores completely;
@@ -240,8 +250,7 @@
     movzx eax, byte [rbx + %1]    ; load opcode
     movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
     add rbx, %1 + 2                ; advance past CACHE and instruction word
-    mov rdx, [rel opcode_dispatch_table]
-    jmp [rdx + rax*8]             ; dispatch to handler
+    _DISPATCH_JMP
 %endmacro
 
 %macro DISPATCH 0
@@ -255,8 +264,8 @@
 
 ; State-1 opcode dispatch (TOS cached in r14; memory stack holds deeper slots).
 ; When NO_STACK_CACHE is defined, spills r14 and dispatches in State 0 for A/B
-; comparison.  When tracing hooks are active, opcode_dispatch_table_s1 points
-; to opcode_trace_table_s1 (eval_s1_hook_thunk spills r14 before eval_hook_thunk).
+; comparison.  When tracing hooks are active, every opcode_table_s1 entry is
+; eval_s1_hook_thunk, which spills r14 before eval_hook_thunk.
 %macro _DISPATCH_S1_AT 1
 %ifdef NO_STACK_CACHE
     VPUSH r14
@@ -271,9 +280,7 @@
     movzx eax, byte [rbx + %1]    ; load opcode
     movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
     add rbx, %1 + 2                ; advance past CACHE and instruction word
-    extern opcode_dispatch_table_s1
-    mov rdx, [rel opcode_dispatch_table_s1]
-    jmp [rdx + rax*8]             ; dispatch to State-1 handler (r14 = TOS)
+    _DISPATCH_JMP_S1
 %endif
 %endmacro
 

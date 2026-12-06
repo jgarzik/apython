@@ -21,7 +21,7 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
 
 
 extern eg_is_base_exception_group

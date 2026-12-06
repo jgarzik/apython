@@ -39,7 +39,7 @@ extern dunder_call_1
 extern dunder_aiter
 extern dunder_anext
 extern eval_exception_unwind
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; ============================================================================
 ;; async_awaitable_iter(rdi = the object) -> rax = an owned awaitable, or 0

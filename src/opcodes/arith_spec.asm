@@ -21,7 +21,8 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
+extern opcode_table_s1
 extern str_type
 extern ap_realloc
 extern ap_memcpy

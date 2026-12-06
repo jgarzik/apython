@@ -22,8 +22,8 @@
 %include "ic_guards.inc"
 section .text.hot
 
-extern opcode_dispatch_table
-extern opcode_dispatch_table_s1
+extern opcode_table
+extern opcode_table_s1
 extern int_cmp_result
 extern bool_true
 extern bool_false

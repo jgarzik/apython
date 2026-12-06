@@ -33,7 +33,7 @@ extern float_number_methods
 extern raise_exception
 extern exc_TypeError_type
 extern obj_decref
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
 ;; After 4 pushes (32 bytes, 16-byte aligned):

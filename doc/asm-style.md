@@ -301,6 +301,10 @@ lea rdi, [rel exc_TypeError_type]
 cmp byte [rel rt_threaded], 0
 ```
 
+The one exception is the dispatch jump inside `DISPATCH`, which indexes
+`opcode_table` by absolute address. Lint rejects an absolute reference in any
+`.asm` file.
+
 Address per-thread state through `gs`, or through `r15` in a handler:
 
 ```nasm
@@ -468,7 +472,7 @@ These load `rax` only; write the epilogue and `ret` yourself.
 
 | Macro | Purpose |
 |-------|---------|
-| `DISPATCH`, `DISPATCH_S1` | Decode and jump to the next handler in State 0, or State 1 with the top of stack in `r14`. Clobbers `rax`, `rcx`, `rdx` |
+| `DISPATCH`, `DISPATCH_S1` | Decode and jump to the next handler in State 0, or State 1 with the top of stack in `r14`. Clobbers `rax`, `rcx` |
 | `DISPATCH_SKIP n`, `DISPATCH_S1_SKIP n` | The same, skipping `n` inline `CACHE` words |
 | `LOAD_CO_NAMES reg` | Load the running code object's `co_names` |
 | `FLOAT_PAIR_OR_DEOPT lbl`, `INT_PAIR_OR_DEOPT lbl`, `STR_PAIR_OR_DEOPT l, r, lbl` | Guard both operands of a specialized binary handler; branch to deopt otherwise |

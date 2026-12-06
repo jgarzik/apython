@@ -41,7 +41,7 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
 extern eval_frame
 extern eval_inline_ret_bug
 extern eval_exception_unwind

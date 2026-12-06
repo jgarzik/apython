@@ -34,7 +34,7 @@ extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
 extern obj_decref
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
 ;; After 4 pushes: right, right_tag, left, left_tag

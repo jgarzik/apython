@@ -30,7 +30,8 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
+extern opcode_table_s1
 extern obj_decref
 extern list_iter_type
 extern range_iter_type

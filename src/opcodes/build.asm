@@ -39,7 +39,7 @@ extern list_iter_type
 extern dict_type
 extern list_type
 extern tuple_type
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack/frame layout constants for handlers.
 

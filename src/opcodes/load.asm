@@ -37,8 +37,8 @@ extern property_type
 extern property_descr_get
 extern int_type
 extern float_type
-extern opcode_dispatch_table
-
+extern opcode_table
+extern opcode_table_s1
 ; --- Named frame-layout constants ---
 
 ; op_load_attr frame layout (DEF_FUNC op_load_attr, LA_FRAME)

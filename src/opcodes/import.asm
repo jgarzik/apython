@@ -15,7 +15,7 @@ extern set_exception
 extern exc_ImportError_type
 extern str_from_cstr_heap
 extern str_type
-extern opcode_dispatch_table
+extern opcode_table
 extern eval_exception_unwind
 
 ;; ============================================================================

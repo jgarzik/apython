@@ -30,8 +30,8 @@ section .text.hot
 
 extern rt_threaded
 
-extern opcode_dispatch_table
-extern opcode_dispatch_table_s1
+extern opcode_table
+extern opcode_table_s1
 extern eval_return
 extern bool_true
 extern bool_false
