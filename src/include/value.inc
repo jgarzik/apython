@@ -199,9 +199,14 @@ INT_KIND_GMP  equ 2
     sar %2, V_INT_SHIFT
     inc %2
     cmp %2, 2
-    jb %%fits
-    ; Outside the immediate range: box it.  val_from_i64_p preserves every
-    ; register except rax, so this cold path cannot disturb the caller.
+    jae %%box
+    add %1, [rel v_int_bias]
+%%done:
+    ; Outside the immediate range: box it, out of line so the common case
+    ; falls through.  val_from_i64_p preserves every register except rax, so
+    ; this cold path cannot disturb the caller.
+    COLD_BEGIN
+%%box:
     push rax
     push rdi
 %ifnidni %1, rdi
@@ -213,9 +218,7 @@ INT_KIND_GMP  equ 2
     pop rax
     mov %1, %2
     jmp %%done
-%%fits:
-    add %1, [rel v_int_bias]
-%%done:
+    COLD_END
 %endmacro
 
 ; ---------------------------------------------------------------------------

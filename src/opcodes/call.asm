@@ -300,8 +300,6 @@ DEF_FUNC op_call, CL_FRAME
 .cl_no_mon_pre:
     ; Get tp_call from the callable's type
     mov rdi, [rbp - CL_CALLABLE]              ; callable
-    test rdi, rdi
-    jz .not_callable               ; NULL check
     ; V_TEST_PTR rejects NULL and every immediate in a single check.
     V_TEST_PTR rdi, rax
     ja .not_callable

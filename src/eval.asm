@@ -270,16 +270,11 @@ DEF_FUNC eval_frame
     ; Check for generator resume (instr_ptr != 0 means resume)
     mov rbx, [r12 + PyFrame.instr_ptr]
     test rbx, rbx
-    jnz .eval_resume
+    jnz .eval_resume            ; out of line, below the dispatch
 
     ; Normal entry: start from co_code beginning
     lea rbx, [rax + PyCodeObject.co_code]
     mov r13, [r12 + PyFrame.stack_base]
-    jmp .eval_setup_consts
-
-.eval_resume:
-    ; Generator resume: use saved IP and stack pointer
-    mov r13, [r12 + PyFrame.stack_ptr]
 
 .eval_setup_consts:
     ; Derive the co_consts / co_names item pointers
@@ -401,7 +396,36 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     cmp byte [r15 + ThreadState.throw_pending], 0
-    je .no_throw
+    jne .throw_resume           ; out of line, below the dispatch
+
+%ifdef EXC_STRICT
+    ; A frame entered from C starts with nothing pending, or "0 AND an
+    ; exception pending" cannot be read as a failure anywhere beneath it.
+    cmp qword [r15 + ThreadState.current_exception], 0
+    je .exc_strict_ok
+    ud2
+.exc_strict_ok:
+%endif
+    ; The 'call' event.  Here rather than earlier because the frame's globals
+    ; and eval_base_rsp are in place by now, so a raise from the trace
+    ; function unwinds through this frame and sys._getframe() inside the
+    ; tracer sees it.  systrace_call is a load and a branch when nothing is
+    ; set.
+    cmp qword [r15 + ThreadState.systrace_any], 0
+    je .no_trace_call
+    extern systrace_call
+    call systrace_call
+    test eax, eax
+    js .trace_call_raised
+.no_trace_call:
+    ; Its own dispatch, as every handler has: falling into eval_dispatch ran
+    ; that function's alignment padding on every frame entry.
+    DISPATCH
+
+.eval_resume:
+    ; Generator resume: use saved IP and stack pointer
+    mov r13, [r12 + PyFrame.stack_ptr]
+    jmp .eval_setup_consts
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
@@ -437,8 +461,6 @@ DEF_FUNC eval_frame
     jmp eval_exception_unwind
 
 .eval_recursion_error:
-    ; Out of line: this must not sit between the throw_pending test and
-    ; .throw_resume, or every generator throw falls into it.
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     ; CPython refuses the call before the frame exists, so its traceback ends
@@ -453,29 +475,6 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     jmp eval_exception_unwind
-
-.no_throw:
-%ifdef EXC_STRICT
-    ; A frame entered from C starts with nothing pending, or "0 AND an
-    ; exception pending" cannot be read as a failure anywhere beneath it.
-    cmp qword [r15 + ThreadState.current_exception], 0
-    je .exc_strict_ok
-    ud2
-.exc_strict_ok:
-%endif
-    ; The 'call' event.  Here rather than earlier because the frame's globals
-    ; and eval_base_rsp are in place by now, so a raise from the trace
-    ; function unwinds through this frame and sys._getframe() inside the
-    ; tracer sees it.  systrace_call is a load and a branch when nothing is
-    ; set.
-    cmp qword [r15 + ThreadState.systrace_any], 0
-    je .no_trace_call
-    extern systrace_call
-    call systrace_call
-    test eax, eax
-    js .trace_call_raised
-.no_trace_call:
-    ; Fall through to eval_dispatch
 END_FUNC eval_frame
 
 ;; ============================================================================
@@ -707,12 +706,9 @@ DEF_FUNC_BARE eval_return
     mov [r15 + ThreadState.handled_exception], rcx
     mov qword [rsp + 8], 0      ; the pad, standing in for "nothing to release"
     cmp dword [r12 + PyFrame.exc_depth], 0
-    jne .er_exc_own
+    jne .er_exc_own             ; out of line, past the function's exits
     mov qword [r12 + PyFrame.exc_state], 0
     mov [rsp + 8], r11          ; the count this frame's entry took, given back
-    jmp .er_exc_done            ; below, once the caller's state is whole
-.er_exc_own:
-    mov [r12 + PyFrame.exc_state], r11
 .er_exc_done:
 
     pop rcx
@@ -774,6 +770,12 @@ DEF_FUNC_BARE eval_return
     add rsp, 8                  ; the poisoned return slot the handler pushed
     extern eval_inline_resume
     jmp eval_inline_resume
+
+.er_exc_own:
+    ; The frame owns an exception-state slot (a generator's): the count
+    ; stays with it, and the pad keeps the 0 written above.
+    mov [r12 + PyFrame.exc_state], r11
+    jmp .er_exc_done
 END_FUNC eval_return
 
 ;; ============================================================================
