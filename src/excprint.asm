@@ -153,6 +153,7 @@ END_FUNC traceback_unraisable_default_msg
 ;; name, or 0) -> nothing -- writes "<repr>\n", or a stand-in when there is no
 ;; repr to be had.  The exception is only there to be put back: a repr can raise.
 TUN_EXC   equ 8
+TUN_REPR  equ 16
 TUN_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov [rbp - TUN_EXC], rdi
@@ -166,10 +167,10 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .tpu_failed_ref
-    push rax
+    mov [rbp - TUN_REPR], rax
     mov rdi, rax
     call tb_write_str
-    pop rdi
+    mov rdi, [rbp - TUN_REPR]
     call obj_decref
     jmp .tpu_newline
 
@@ -222,6 +223,8 @@ TPH_ARG   equ 32
 TPH_SAVED equ 40
 TPH_MSG   equ 48
 TPH_ARGV  equ 56            ; one Value
+TPH_TMP   equ 64            ; a temporary held across a call
+TPH_HEXC  equ 72            ; the exception the hook raised
 TPH_FRAME equ 72            ; + 1 push = 80, 16-aligned
 
 global traceback_print_unraisable
@@ -245,12 +248,12 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     jz .tph_default
     CSTRING rdi, "unraisablehook"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TPH_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - TPH_TMP]
     call obj_decref
     test rbx, rbx
     jz .tph_default
@@ -329,7 +332,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     lea rsi, [rbp - TPH_ARGV]
     mov edx, 1
     call obj_call_n             ; err: a hook that raises is reported below
-    push rax
+    mov [rbp - TPH_TMP], rax
     ; A hook that raises is reported against the HOOK, and the exception it
     ; was given is dropped -- CPython says "Exception ignored in
     ; sys.unraisablehook: <the hook>" and does not fall back to printing the
@@ -338,25 +341,23 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     test rdi, rdi
     jz .tph_no_exc
     mov qword [gs:ThreadState.current_exception], 0
-    push rdi
+    mov [rbp - TPH_HEXC], rdi
     CSTRING rdi, "Exception ignored in sys.unraisablehook: "
     call tb_write_cstr
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TPH_HEXC]
     mov rsi, [rbp - TPH_HOOK]
     call tb_unraisable_name
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TPH_HEXC]
     ; One exception, no chain -- the same rule as the default hook below.
     mov qword [gs:ThreadState.tb_chain_suppress], 1
     call traceback_print
     mov qword [gs:ThreadState.tb_chain_suppress], 0
-    pop rdi
+    mov rdi, [rbp - TPH_HEXC]
     call obj_decref
 .tph_no_exc:
     mov rax, [rbp - TPH_SAVED]
     mov [gs:ThreadState.current_exception], rax
-    pop rax
+    mov rax, [rbp - TPH_TMP]
     XDECREF_V rax, rdx
 .tph_hook_done:
     mov rdi, [rbp - TPH_ARG]
@@ -1122,9 +1123,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     mov rdi, [rbp - TP_CNT]
     cmp rdi, TB_RECURSIVE_CUTOFF
     jle .tp_run_reset
-    push rbx
     call tb_print_repeated
-    pop rbx
 .tp_run_reset:
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov [rbp - TP_LASTC], rax
@@ -1136,39 +1135,25 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     cmp qword [rbp - TP_CNT], TB_RECURSIVE_CUTOFF
     jg .tp_next
 
-    push rbx
     call tb_write_margin
     CSTRING rdi, `  File "`
     call tb_write_cstr
-    pop rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     test rax, rax
     jz .tp_noname
-    push rbx
     mov rdi, [rax + PyCodeObject.co_filename]
     call tb_write_str
-    pop rbx
-    push rbx
     CSTRING rdi, `", line `
     call tb_write_cstr
-    pop rbx
-    push rbx
     mov rdi, [rbx + PyTracebackObject.tb_lineno]
     call tb_write_dec
-    pop rbx
-    push rbx
     CSTRING rdi, ", in "
     call tb_write_cstr
-    pop rbx
-    push rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov rdi, [rax + PyCodeObject.co_name]
     call tb_write_str
-    pop rbx
-    push rbx
     CSTRING rdi, `\n`
     call tb_write_cstr
-    pop rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov rdi, [rax + PyCodeObject.co_filename]
     mov rsi, [rbx + PyTracebackObject.tb_lineno]
@@ -1178,15 +1163,11 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     js .tp_neg_lasti
     sar rcx, 1                      ; byte offset -> code units
 .tp_neg_lasti:
-    push rbx
     call tb_write_source
-    pop rbx
     jmp .tp_next
 .tp_noname:
-    push rbx
     CSTRING rdi, `?", line ?\n`
     call tb_write_cstr
-    pop rbx
 .tp_next:
     mov rax, [rbx + PyTracebackObject.tb_next]
     mov [rbp - TP_TB], rax

@@ -153,7 +153,8 @@ END_FUNC sd_pyc_ok
 PIS_FD    equ 8
 PIS_HDR   equ 24            ; the 16-byte header
 PIS_STAT  equ 24 + 144      ; STAT_SIZE
-PIS_FRAME equ ((PIS_STAT + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
+PIS_TMP   equ PIS_STAT + 8  ; a temporary held across a call
+PIS_FRAME equ ((PIS_TMP + 15) / 16) * 16 + 8    ; + 1 push = 16-aligned
 DEF_FUNC_LOCAL pyc_is_stale, PIS_FRAME
     push rbx
     mov [rbp - PIS_FD], rdi
@@ -175,13 +176,13 @@ DEF_FUNC_LOCAL pyc_is_stale, PIS_FRAME
     lea rsi, [rbp - PIS_HDR]
     mov edx, 16
     call sys_read
-    push rax
+    mov [rbp - PIS_TMP], rax
     mov rdi, [rbp - PIS_FD]
     xor esi, esi
     xor edx, edx
     extern sys_lseek
     call sys_lseek              ; back to the start, for the real reader
-    pop rax
+    mov rax, [rbp - PIS_TMP]
     cmp rax, 16
     jne .pis_fresh
 
@@ -224,12 +225,14 @@ END_FUNC pyc_is_stale
 ;; The answer is written into a buffer of its own: the caller's path is the
 ;; one the code object was loaded from and is still needed.
 ;; ============================================================================
+ISP_TMP   equ 8             ; a temporary held across a call
+ISP_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 global import_source_path
-DEF_FUNC import_source_path
+DEF_FUNC import_source_path, ISP_FRAME
     push rbx
     push r12
     push r13
-    push r14                    ; four pushes keep rsp 16-aligned at the call
+    push r14
     mov rbx, rdi
 
     ; It has to end in one of the two cache tags.
@@ -262,12 +265,10 @@ DEF_FUNC import_source_path
     lea rax, [r13 + 13]
     cmp rax, r12
     ja .isp_scanned
-    push r13
     lea rdi, [rbx + r13]
     lea rsi, [rel isp_marker]
     mov edx, 13
     call ap_memcmp
-    pop r13
     test eax, eax
     jnz .isp_scan_next
     mov r14, r13
@@ -304,9 +305,9 @@ DEF_FUNC import_source_path
     inc rdi
     lea rsi, [rbx + rax]
     mov rdx, rcx
-    push rcx
+    mov [rbp - ISP_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - ISP_TMP]
     lea rdi, [r13 + r14]
     add rdi, rcx
     inc rdi
@@ -808,11 +809,9 @@ DEF_FUNC import_search_syspath, SS_FRAME
     mov rdi, r12
     add rdi, r13
     mov rsi, [rbp - SS_FULL]
-    push r13                    ; save dir offset
     mov rdi, rsi                ; strlen(full)
     call ap_strlen
     mov r15, rax                ; r15 = full component length
-    pop r13
     ; The dotted component can be longer than the leaf checked above.
     mov rax, r13
     add rax, r15
@@ -1264,6 +1263,7 @@ END_FUNC import_make_namespace
 ;; no such segment and the comparison is textual.
 ;; ============================================================================
 IAP_PATH  equ 8
+IAP_TMP   equ 16            ; a temporary held across a call
 IAP_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global import_abspath
 DEF_FUNC import_abspath, IAP_FRAME
@@ -1297,10 +1297,10 @@ DEF_FUNC import_abspath, IAP_FRAME
     jne .iap_copy
     add rsi, 2
 .iap_copy:
-    push rsi
+    mov [rbp - IAP_TMP], rsi
     mov rdi, rsi
     call ap_strlen
-    pop rsi
+    mov rsi, [rbp - IAP_TMP]
     lea rcx, [rbx + rax]
     cmp rcx, IAP_BUFSZ - 1
     jae .iap_asis

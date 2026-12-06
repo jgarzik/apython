@@ -70,6 +70,7 @@ FS_PRINTF equ 160        ; 1 when the caller is str_mod rather than format().
                          ; refuses one, printf zero-pads the digits to it.
 FS_ZCOERCE equ 152       ; PEP 682's `z`: a result that rounds to zero loses
                          ; its sign.  Only a float presentation takes it.
+FS_TMP    equ 168        ; a temporary held across a call
 FS_FRAME  equ 184           ; + 5 pushes = 224, 16-aligned
 
 ; The widest field this will build.  See .fs_after_width.
@@ -862,17 +863,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jl .fs_pad
     cmp rcx, [rax + PyStrObject.ob_length]
     jge .fs_pad
-    push rax
+    mov [rbp - FS_TMP], rax
     mov rdi, rax
     mov rsi, rcx
     extern str_cp_offset
     call str_cp_offset
     mov rsi, rax
-    mov rdi, [rsp]
+    mov rdi, [rbp - FS_TMP]
     add rdi, PyStrObject.data
     call str_new_heap
     mov [rbp - FS_BODY], rax
-    pop rdi
+    mov rdi, [rbp - FS_TMP]
     call obj_decref
     jmp .fs_pad
 
@@ -1025,18 +1026,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_pad_center:
     mov rax, r14
     shr rax, 1                          ; left half, rounded down
-    push rax
+    mov [rbp - FS_TMP], rax
     lea rdi, [r15 + PyStrObject.data]
     mov rsi, rax
     call .fs_fill_run
-    pop rax
-    push rax
+    mov rax, [rbp - FS_TMP]
     lea rdi, [r15 + PyStrObject.data]
     add rdi, rax
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FS_TMP]
     lea rdi, [r15 + PyStrObject.data]
     add rdi, rax
     add rdi, r12
@@ -1213,6 +1213,7 @@ FIB_LEN   equ 144
 FIB_NEG   equ 152
 FIB_HEAP  equ 160        ; heap digit buffer to free, or 0 (wide values)
 FIB_OUTSZ equ 168        ; bytes reserved for the assembled output
+FIB_TMP   equ 176        ; a temporary held across a call
 FIB_FRAME equ 200            ; + 5 pushes = 240, 16-aligned
 
 DEF_FUNC_LOCAL format_int_body, FIB_FRAME
@@ -1394,10 +1395,10 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     mov rcx, [rbp - FIB_HEAP]
     test rcx, rcx
     jz .fib_no_heap
-    push rax
+    mov [rbp - FIB_TMP], rax
     mov rdi, rcx
     call ap_free
-    pop rax
+    mov rax, [rbp - FIB_TMP]
     jmp .fib_no_heap
 .fib_fail:
     ; Both refusals come before a heap digit buffer exists.
@@ -1485,11 +1486,11 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     jmp .fib_wb_rev_loop
 .fib_wb_reversed:
     mov [rbp - FIB_LEN], rcx
-    push rcx
+    mov [rbp - FIB_TMP], rcx
     mov rdi, r12
     extern ap_free
     call ap_free
-    pop rcx
+    mov rcx, [rbp - FIB_TMP]
     jmp .fib_assemble
 
 .fib_wide_error:
@@ -2165,6 +2166,8 @@ FFB_GPREC equ 72         ; the 'g' digit count for an empty type
 FFB_EPREC equ 80         ; the 'e' probe's digit count, one lower
 FFB_EBUF  equ 88         ; that probe's result, which is also the answer when
                          ; the exponent form wins
+FFB_TMP   equ 56         ; a temporary held across a call
+FFB_PROBE equ 64         ; the untrimmed 'e' render, across the trim
 FFB_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC_LOCAL format_float_body, FFB_FRAME
@@ -2266,10 +2269,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     add rsp, 128
     test rax, rax
     jz .ffb_alt_none
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     jmp .ffb_have_string
 .ffb_alt_none:
     mov rax, rbx
@@ -2312,11 +2315,11 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     call .ffb_emit_number
     mov byte [rbx + rcx], 'e'
     inc rcx
-    push rdi                            ; the raw double bits
+    mov [rbp - FFB_TMP], rdi  ; the raw double bits
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    pop rdi
+    mov rdi, [rbp - FFB_TMP]
     test rax, rax
     jz .ffb_ewp_fixed
     mov [rbp - FFB_EBUF], rax
@@ -2376,9 +2379,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
 
 .ffb_ewp_fixed_rel:
     mov rdi, [rbp - FFB_EBUF]
-    push rdi
+    mov [rbp - FFB_TMP], rdi
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - FFB_TMP]
 .ffb_ewp_fixed:
     ; The ordinary 'g' path below, with ADD_DOT_0 still set.
     mov rdi, [r12 - FS_VALUE]
@@ -2395,7 +2398,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; what alternate formatting means here.
     cmp qword [r12 - FS_ALT], 0
     jne .ffb_ewp_no_trim
-    push rax
+    mov [rbp - FFB_PROBE], rax
     sub rsp, 128
     mov rsi, rsp                        ; the trimmed copy
     mov r8, [rax + PyStrObject.ob_size]
@@ -2458,16 +2461,16 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     extern str_from_cstr_heap
     call str_from_cstr_heap
     add rsp, 128
-    mov rdi, [rsp]
-    mov [rsp], rax
+    mov rdi, [rbp - FFB_PROBE]
+    mov [rbp - FFB_PROBE], rax
     call obj_decref                     ; the untrimmed probe
-    pop rax
+    mov rax, [rbp - FFB_PROBE]
     test rax, rax
     jz .ffb_ewp_no_trim
     jmp .ffb_ewp_trimmed
 .ffb_trim_give_up:
     add rsp, 128
-    pop rax
+    mov rax, [rbp - FFB_PROBE]
 .ffb_ewp_no_trim:
 .ffb_ewp_trimmed:
     jmp .ffb_have_string
@@ -2615,20 +2618,20 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rcx + 2]
     mov [rax + PyStrObject.ob_size], rdx
     mov [rax + PyStrObject.ob_length], rdx
-    push rax
+    mov [rbp - FFB_TMP], rax
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, rcx
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov rcx, [rbx + PyStrObject.ob_size]
     mov byte [rax + PyStrObject.data + rcx], '.'
     mov byte [rax + PyStrObject.data + rcx + 1], '0'
     mov byte [rax + PyStrObject.data + rcx + 2], 0
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
 
     jmp .ffb_have_string
 
@@ -2642,10 +2645,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rcx + 1]
     call str_new_heap
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
 
 .ffb_have_string:
     ; The sign, in the order PEP 682 needs: a leading '-' may be COERCED away
@@ -2702,10 +2705,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     call str_from_cstr_heap
     test rax, rax
     jz .ffb_z_kept
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     jmp .ffb_no_minus
 .ffb_z_kept:
     mov rax, rbx
@@ -2737,18 +2740,18 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov [rax + PyStrObject.ob_length], rcx
     mov rcx, [r12 - FS_SIGN]
     mov [rax + PyStrObject.data], cl
-    push rax
+    mov [rbp - FFB_TMP], rax
     lea rdi, [rax + PyStrObject.data + 1]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, [rbx + PyStrObject.ob_size]
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov rcx, [rax + PyStrObject.ob_size]
     mov qword [rax + PyStrObject.data + rcx], 0
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov qword [r12 - FS_SIGNCH], 1
 
 .ffb_done:
