@@ -54,10 +54,11 @@ extern type_type
 ;; Common: iter_self(self) -> self with INCREF
 ;; tp_iter for all our iterator types: return self
 ;; ============================================================================
-itertools_iter_self:
+DEF_FUNC_BARE_LOCAL itertools_iter_self
     INCREF rdi
     mov rax, rdi
     ret
+END_FUNC itertools_iter_self
 
 ;; ============================================================================
 ;; Helper: call_iternext(rdi=iterator) -> rax = Value or NULL

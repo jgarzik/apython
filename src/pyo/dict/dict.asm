@@ -1720,8 +1720,7 @@ END_FUNC dict_dealloc
 ;; dict_len(PyObject *self) -> int64_t
 ;; Returns ob_size (number of items)
 ;; ============================================================================
-global dict_len
-dict_len:
+DEF_FUNC_BARE dict_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyDictObject.ob_size]
@@ -1730,6 +1729,7 @@ dict_len:
     mov rax, [rdi + PyDictObject.ob_size]
 %endif
     ret
+END_FUNC dict_len
 
 ;; ============================================================================
 ;; dict_subscript(rdi = dict, rsi = key Value) -> rax = the value, as a Value
@@ -2131,10 +2131,11 @@ END_FUNC dict_iter_dealloc
 ;; ============================================================================
 ;; dict_iter_self(PyObject *self) -> self with INCREF
 ;; ============================================================================
-dict_iter_self:
+DEF_FUNC_BARE_LOCAL dict_iter_self
     INCREF rdi
     mov rax, rdi
     ret
+END_FUNC dict_iter_self
 
 ;; ============================================================================
 ;; dict_contains(rdi=dict, rsi=key, edx=key_tag) -> int (0 or 1)
