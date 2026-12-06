@@ -64,6 +64,10 @@ def main():
         fh.write("; by, each normalised to %d significant bits and stored as a 128-bit\n"
                  % POW5_BITCOUNT)
         fh.write("; value, low qword first.  Regenerate with `make regen`.\n")
+        # This file includes nothing, so macros.inc's ASM_INIT never runs:
+        # emit the non-executable-stack note here, or ld marks the whole
+        # process stack executable for want of it.
+        fh.write("\nsection .note.GNU-stack noalloc noexec nowrite progbits\n")
         fh.write("\nsection .rodata\n")
         emit(fh, "dtoa_pow5_split",
              [compute_pow5(i) for i in range(POW5_MAX_I + 1)],

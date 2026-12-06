@@ -12,13 +12,10 @@ extern builtin_func_type
 extern dict_get
 extern dict_set
 extern dict_set_str
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern set_exception
 extern exc_TypeError_type
 extern obj_incref
@@ -33,7 +30,6 @@ extern obj_call_n
 extern exc_AttributeError_type
 extern type_is_subtype
 extern dir_default
-global module_dunder_dir
 
 ;; ============================================================================
 ;; module_new(PyObject *name_str, PyObject *dict) -> PyModuleObject*
@@ -55,9 +51,10 @@ END_FUNC module_new
 ;;               ecx = 1 to write __name__ and __doc__) -> PyModuleObject*
 ;; ============================================================================
 MNO_FILL  equ 8
+MNO_RES   equ 16            ; the new module
+MNO_TMP   equ 24            ; its size, then a key str, across calls
 MNO_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-global module_new_of
-DEF_FUNC module_new_of, MNO_FRAME
+DEF_FUNC_LOCAL module_new_of, MNO_FRAME
     push rbx
     push r12
     push r13
@@ -87,10 +84,10 @@ DEF_FUNC module_new_of, MNO_FRAME
     jae .alloc_size_ok
     mov rdi, PyModuleObject_size
 .alloc_size_ok:
-    push rdi
+    mov [rbp - MNO_TMP], rdi
     mov rsi, r13
     call gc_alloc
-    pop rcx
+    mov rcx, [rbp - MNO_TMP]
     ; ob_ref_local=1, ob_type set by gc_alloc
     mov rdx, PyModuleObject_size
 .alloc_zero:
@@ -102,10 +99,10 @@ DEF_FUNC module_new_of, MNO_FRAME
 .alloc_zeroed:
 
     ; INCREF name
-    push rax
+    mov [rbp - MNO_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
+    mov rax, [rbp - MNO_RES]
 
     ; Fill module fields
     mov [rax + PyModuleObject.mod_name], rbx
@@ -117,47 +114,40 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; nowhere else, so every builtin module answered AttributeError for it --
     ; and reading a module's own __name__ is ordinary code, not introspection.
     ; CPython's module init writes it into the dict for the same reason.
-    push rax
     lea rdi, [rel mod_name_key]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MNO_TMP]
     call obj_decref
-    pop rax
 
     ; __doc__ = None, which is what a module without a docstring has.  It was
     ; simply absent, so reading __doc__ at module level was a NameError -- and
     ; the module body's own STORE_NAME overwrites this when there is one.
-    push rax
     lea rdi, [rel mod_doc_key]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MNO_TMP]
     call obj_decref
-    pop rax
 
     ; Stamp __module__ on every module-level builtin function in this dict
     ; that does not already carry one (so time.sleep, math.sin, posix.getpid,
     ; etc. report their owning module and pickle by reference).
-    push rax
     mov rdi, r12
     mov rsi, rbx
     call module_stamp_builtins
-    pop rax
 
 .mn_tracked:
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - MNO_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - MNO_RES]
 
     pop r13
     pop r12
@@ -339,7 +329,7 @@ MDD_DICT  equ 24             ; self.__dict__ (owned)
 MDD_IDX   equ 32             ; entry scan index
 MDD_LIST  equ 40             ; result list
 MDD_FRAME equ 48             ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL module_dunder_dir, MDD_FRAME
+DEF_FUNC module_dunder_dir, MDD_FRAME
     push rbx
     push r12
     mov rbx, [rdi]              ; args[0] = self
@@ -801,7 +791,10 @@ MR_BUILTIN equ 16       ; is this name in builtin_module_table?
 MR_ARG     equ 24       ; 1-element argv for _module_repr(self)
 MR_MOD     equ 32       ; _frozen_importlib module ref
 MR_FN      equ 40       ; _module_repr callable ref
-MR_FRAME   equ 56       ; + 1 push = 64, 16-aligned
+MR_TMP     equ 48       ; scratch across a call: a key str, a table row
+MR_TMP2    equ 56       ; ...a lookup result, the rows left
+MR_TMP3    equ 64       ; ...the name being compared
+MR_FRAME   equ 72       ; + 1 push = 80, 16-aligned
 DEF_FUNC module_repr, MR_FRAME
     push rbx
     mov rbx, rdi
@@ -938,14 +931,14 @@ DEF_FUNC module_repr, MR_FRAME
     mov rdi, rax
     lea rdi, [rel mod_file_key]
     call str_from_cstr
-    push rax
+    mov [rbp - MR_TMP], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get       ; err: tested below, once the name is released
-    pop rdi
-    push rax
+    mov [rbp - MR_TMP2], rax
+    mov rdi, [rbp - MR_TMP]
     call obj_decref
-    pop rax
+    mov rax, [rbp - MR_TMP2]
     ERR_PENDING .mr_fail
     test rax, rax
     jz .mr_no_file
@@ -983,13 +976,13 @@ DEF_FUNC module_repr, MR_FRAME
     test r9, r9
     jz .mr_not_builtin
     mov rdi, [r8]                   ; the row's name, a C string
-    push r8
-    push r9
-    push rsi
+    mov [rbp - MR_TMP], r8
+    mov [rbp - MR_TMP2], r9
+    mov [rbp - MR_TMP3], rsi
     call ap_strcmp
-    pop rsi
-    pop r9
-    pop r8
+    mov rsi, [rbp - MR_TMP3]
+    mov r9, [rbp - MR_TMP2]
+    mov r8, [rbp - MR_TMP]
     test eax, eax
     jz .mr_is_builtin
     add r8, BuiltinModule_size
@@ -1155,7 +1148,7 @@ DEF_FUNC_LOCAL mrf_append, MRA_FRAME
     jz .mra_fail_out
     call obj_decref
 .mra_fail_out:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mrf_append
@@ -1172,11 +1165,9 @@ mod_repr_open:    db "<module '", 0
 mod_repr_unknown: db "?", 0
 mod_repr_builtin: db "' (built-in)>", 0
 mod_repr_plain:   db "'>", 0
-mod_repr_from:    db "' from '", 0
 mod_repr_open_r:  db "<module ", 0
 mod_repr_from_r:  db " from ", 0
 mod_repr_close_r: db ">", 0
-mod_repr_close:   db "'>", 0
 module_type_name: db "module", 0
 ma_dunder_dict: db "__dict__", 0
 mg_dunder_getattr: db "__getattr__", 0
@@ -1300,7 +1291,7 @@ NTC_NARGS equ 32
 NTC_KW    equ 40
 NTC_I     equ 48
 NTC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC namespace_type_call, NTC_FRAME
+DEF_FUNC_LOCAL namespace_type_call, NTC_FRAME
     mov [rbp - NTC_TYPE], rdi
     mov [rbp - NTC_ARGS], rsi
     mov [rbp - NTC_NARGS], rdx
@@ -1369,19 +1360,21 @@ END_FUNC namespace_type_call
 
 ;; namespace_set(rdi = ns, rsi = name cstr, rdx = value Value) -> void
 ;; Helper for building one from assembly; steals nothing, INCREFs via dict_set.
-DEF_FUNC namespace_set
+NSET_KEY   equ 8             ; the name str, released after the store
+NSET_FRAME equ 16           ; + 2 pushes = 32, 16-aligned
+DEF_FUNC namespace_set, NSET_FRAME
     push rbx
     push r12
     mov rbx, [rdi + PySimpleNamespaceObject.ns_dict]
     mov r12, rdx
     mov rdi, rsi
     call str_from_cstr_heap
-    push rax
+    mov [rbp - NSET_KEY], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - NSET_KEY]
     call obj_decref
     pop r12
     pop rbx
@@ -1420,7 +1413,7 @@ END_FUNC namespace_dealloc
 ;; namespace_getattr(rdi = self, rsi = name) -> Value or NULL
 NSG_NAME  equ 8
 NSG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC namespace_getattr, NSG_FRAME
+DEF_FUNC_LOCAL namespace_getattr, NSG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - NSG_NAME], rsi
@@ -1466,7 +1459,7 @@ END_FUNC namespace_getattr
 NSS_SELF  equ 8
 NSS_NAME  equ 16
 NSS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC namespace_setattr, NSS_FRAME
+DEF_FUNC_LOCAL namespace_setattr, NSS_FRAME
     mov [rbp - NSS_SELF], rdi
     mov [rbp - NSS_NAME], rsi
     mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
@@ -1510,9 +1503,10 @@ NR_DICT  equ 16
 NR_IDX   equ 24
 NR_COUNT equ 32
 NR_CAP   equ 40
+NR_VAL   equ 48             ; a value, then its repr, across the calls
 NR_BUF   equ 1080        ; 1024 bytes, [rbp-1080, rbp-56)
 NR_FRAME equ 1088           ; + 2 pushes = 1104
-DEF_FUNC namespace_repr, NR_FRAME
+DEF_FUNC_LOCAL namespace_repr, NR_FRAME
     push rbx
     push r13
     mov [rbp - NR_SELF], rdi
@@ -1627,13 +1621,12 @@ DEF_FUNC namespace_repr, NR_FRAME
     mov rdi, [rax + rdx + DictEntry.value]
     INCREF_V rdi, rcx
     OBJ_UNLOCK r10
-    push rdi
-    push rdi                        ; 16-byte align
+    mov [rbp - NR_VAL], rdi
     call obj_repr               ; err: 0 checked below
-    pop rdi                         ; pinned value
-    mov [rsp], rax                  ; preserve repr across DECREF_V
+    mov rdi, [rbp - NR_VAL]         ; pinned value
+    mov [rbp - NR_VAL], rax         ; preserve repr across DECREF_V
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - NR_VAL]
     test rax, rax
     jz .nr_next
     mov r8, [rax + PyStrObject.ob_size]
@@ -1691,7 +1684,7 @@ section .text
 ;; ============================================================================
 extern dict_richcompare
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC namespace_richcompare, NRC_FRAME
+DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
     cmp edx, 2                  ; PY_EQ
     je .nrc_op_ok
     cmp edx, 3                  ; PY_NE
@@ -1782,7 +1775,7 @@ section .text
 ;; ============================================================================
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1799,7 +1792,7 @@ END_FUNC module_traverse
 ;; ============================================================================
 ;; module_clear_gc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1848,7 +1841,7 @@ section .text
 MTN_MOD   equ 8
 MTN_TYPE  equ 16
 MTN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC module_type_new, MTN_FRAME
+DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     mov [rbp - MTN_TYPE], rdi
     cmp rdx, 1
     jl .mtn_arity
@@ -1870,7 +1863,6 @@ DEF_FUNC module_type_new, MTN_FRAME
     mov rdx, [rbp - MTN_TYPE]   ; the class that was called, not module_type
     xor esi, esi                ; a dict of its own
     mov ecx, 1
-    extern module_new_of
     call module_new_of
     mov [rbp - MTN_MOD], rax
 
@@ -1988,6 +1980,7 @@ END_FUNC module_type_new
 ;; Fails: 0
 ;; ============================================================================
 MMN_TYPE  equ 8
+MMN_TMP   equ 16            ; the name, then the module, across a call
 MMN_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC module_method_new, MMN_FRAME
     test rsi, rsi
@@ -2010,16 +2003,16 @@ DEF_FUNC module_method_new, MMN_FRAME
     ; both read the field, and __init__ overwrites it a moment later.
     lea rdi, [rel mod_empty_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMN_TMP], rax
     mov rdi, rax
     xor esi, esi                ; a dict of its own
     mov rdx, [rbp - MMN_TYPE]
     xor ecx, ecx                ; and an EMPTY one, as CPython's is
     call module_new_of
-    pop rdi
-    push rax
+    mov rdi, [rbp - MMN_TMP]
+    mov [rbp - MMN_TMP], rax
     call obj_decref             ; the module holds the name now
-    pop rax
+    mov rax, [rbp - MMN_TMP]
     leave
     ret
 
@@ -2030,7 +2023,7 @@ DEF_FUNC module_method_new, MMN_FRAME
 .mmn_not_a_module:
     SET_EXC exc_TypeError_type, "module.__new__(X): X is not a subtype of module"
 .mmn_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC module_method_new
@@ -2110,7 +2103,7 @@ DEF_FUNC module_method_init, MMI_FRAME
     MMI_SET_NONE mtn_package_key
     MMI_SET_NONE mtn_spec_key
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2125,7 +2118,7 @@ DEF_FUNC module_method_init, MMI_FRAME
 .mmi_arity:
     SET_EXC exc_TypeError_type, "module.__init__() takes at most 2 arguments"
 .mmi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC module_method_init
@@ -2180,7 +2173,7 @@ DEF_FUNC namespace_method_reduce, 16    ; + 2 pushes = 32, 16-aligned
     mov rcx, [rbx + PySimpleNamespaceObject.ns_dict]
     test rcx, rcx
     jnz .nmr_have_dict
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .nmr_have_dict:
     INCREF rcx
     mov [rdx + 16], rcx         ; tuple[2] = self.__dict__
@@ -2195,7 +2188,7 @@ DEF_FUNC namespace_method_reduce, 16    ; + 2 pushes = 32, 16-aligned
 .nmr_arity:
     SET_EXC exc_TypeError_type, "SimpleNamespace.__reduce__() takes no arguments"
 .nmr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

@@ -22,7 +22,6 @@ extern gc_untrack
 extern memoryview_from_object
 extern module_new
 extern mv_format_B
-extern none_singleton
 extern obj_decref
 extern PyBuffer_IsContiguous
 extern PyBuffer_Release
@@ -66,7 +65,7 @@ DEF_FUNC_LOCAL picklebuf_create, PBC_FRAME
 .pbc_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -87,7 +86,7 @@ DEF_FUNC_LOCAL picklebuf_tp_new
 .pbt_arity:
     SET_EXC exc_TypeError_type, "PickleBuffer() takes exactly one argument"
 .pbt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC picklebuf_tp_new
@@ -97,8 +96,7 @@ END_FUNC picklebuf_tp_new
 ;;   -> rax = 0 ok, -1 err
 ;; Fails: -1
 ;; ============================================================================
-global picklebuf_bf_getbuffer
-DEF_FUNC picklebuf_bf_getbuffer
+DEF_FUNC_LOCAL picklebuf_bf_getbuffer
     mov rcx, [rdi + PyPickleBufferObject.pb_view + Py_buffer.obj]
     test rcx, rcx
     jz .pbg_released
@@ -116,7 +114,7 @@ END_FUNC picklebuf_bf_getbuffer
 ;; ============================================================================
 ;; picklebuf_bf_releasebuffer(rdi = self, rsi = Py_buffer*) -> void
 ;; ============================================================================
-DEF_FUNC_BARE picklebuf_bf_releasebuffer
+DEF_FUNC_BARE_LOCAL picklebuf_bf_releasebuffer
     ret
 END_FUNC picklebuf_bf_releasebuffer
 
@@ -124,7 +122,7 @@ END_FUNC picklebuf_bf_releasebuffer
 ;; picklebuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE picklebuf_dunder_buffer
+DEF_FUNC_BARE_LOCAL picklebuf_dunder_buffer
     lea rdx, [rel picklebuf_bf_getbuffer]
     jmp wrap_buffer_common
 END_FUNC picklebuf_dunder_buffer
@@ -193,7 +191,7 @@ DEF_FUNC_LOCAL picklebuf_m_raw, PBR_FRAME
 .pbr_noncontig:
     SET_EXC exc_BufferError_type, "cannot extract raw buffer from non-contiguous buffer"
 .pbr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -217,7 +215,7 @@ DEF_FUNC_LOCAL picklebuf_m_release
 .pbrel_arity:
     SET_EXC exc_TypeError_type, "release() takes no arguments"
 .pbrel_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC picklebuf_m_release

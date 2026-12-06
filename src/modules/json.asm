@@ -9,7 +9,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern ap_free
 extern ap_malloc
@@ -43,7 +42,6 @@ extern json_encoder_type
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -84,7 +82,7 @@ section .text
 ;; ============================================================================
 ;; js_is_str(rdi = Value) -> eax = 1 if str/subclass, 0 otherwise
 ;; ============================================================================
-DEF_FUNC_BARE js_is_str
+DEF_FUNC_BARE_LOCAL js_is_str
     V_TEST_PTR rdi, rax
     ja .no
     test rdi, rdi
@@ -359,7 +357,7 @@ DEF_FUNC_LOCAL sbuf_append_utf8, SBU_FRAME
 END_FUNC sbuf_append_utf8
 
 ;; js_parse_hex4(rdi = char* ptr) -> eax = 0..0xFFFF, or -1 if invalid hex
-DEF_FUNC_BARE js_parse_hex4
+DEF_FUNC_BARE_LOCAL js_parse_hex4
     xor eax, eax
     xor ecx, ecx
 .loop:
@@ -732,7 +730,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     mov rdi, [rbp - SSR_BUF + ScanBuf.data]
     call ap_free
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1005,7 +1003,7 @@ DEF_FUNC_LOCAL js_get_req_attr, JGA_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC js_get_req_attr
@@ -1123,7 +1121,7 @@ END_FUNC scanner_type_new
 ;; js_skip_ws(rdi = base, rsi = off, rdx = len) -> rax = new_off
 ;; Skips JSON whitespace (' ', '\t', '\n', '\r').
 ;; ============================================================================
-DEF_FUNC_BARE js_skip_ws
+DEF_FUNC_BARE_LOCAL js_skip_ws
     mov rax, rsi
 .loop:
     cmp rax, rdx
@@ -1249,7 +1247,7 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
     cmp dword [r8 + rdx], 'null'
     jne .stop_here
     mov [rcx], rax
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1469,7 +1467,7 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
 .rec_err:
     FAIL exc_RecursionError_type, "maximum recursion depth exceeded", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC js_scan_once
@@ -1523,8 +1521,7 @@ DEF_FUNC_LOCAL js_parse_array, JPA_FRAME
     mov rdx, [rbp - JPA_OFF]
     lea rcx, [rbp - JPA_NEXT]
     call js_scan_once                   ; err: StopIteration converted at .check_stop
-    test rax, rax
-    jz .check_stop
+    ERR_NULL .check_stop
     mov [rbp - JPA_VAL], rax
 
     mov rdi, [rbp - JPA_LIST]
@@ -1603,7 +1600,7 @@ DEF_FUNC_LOCAL js_parse_array, JPA_FRAME
 .fail_list:
     mov rdi, [rbp - JPA_LIST]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC js_parse_array
@@ -1638,7 +1635,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
     mov [rbp - JPO_LEN], r9
 
     ; Check whether object_pairs_hook is active (!= None)
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov rax, [rdi + PyJsonScannerObject.js_pairs_hook]
     cmp rax, rcx
     je .use_dict
@@ -1729,8 +1726,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
     mov rdx, rax
     lea rcx, [rbp - JPO_NEXT]
     call js_scan_once                   ; err: StopIteration converted at .check_stop_val
-    test rax, rax
-    jz .check_stop_val
+    ERR_NULL .check_stop_val
     mov [rbp - JPO_VAL], rax
 
     ; Store (key, val) in pairs list or dict
@@ -1804,7 +1800,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
     jne .run_pairs_hook
     mov r8, [rbp - JPO_SCN]
     mov rdi, [r8 + PyJsonScannerObject.js_object_hook]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .ret_acc
     jmp .call_hook
@@ -1888,7 +1884,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
 .fail_acc:
     mov rdi, [rbp - JPO_ACC]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC js_parse_object

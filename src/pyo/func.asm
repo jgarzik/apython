@@ -12,14 +12,11 @@
 extern dict_get
 extern dict_set
 extern dict_set_str
-extern none_singleton
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr
 extern eval_frame
 extern frame_new
@@ -138,8 +135,9 @@ DEF_FUNC func_call
     ;   [rsp+8]  = positional_count
     ;   [rsp+16] = return value from eval_frame
     ;   [rsp+24] = kwargs_dict ptr (or NULL)
-    ;   [rsp+32] = (scratch)
-    ;   [rsp+40] = (scratch)
+    ;   [rsp+32] = pinned kwdefaults dict (Phase 6)
+    ;   [rsp+40] = *args slot index (Phase 3); Phase 6 loop index (dword),
+    ;   [rsp+44] = Phase 6 loop end (dword)
 
     mov rbx, rdi            ; rbx = function object
     mov r14, rsi            ; r14 = args_ptr
@@ -337,10 +335,10 @@ DEF_FUNC func_call
     jmp .varargs_done
 
 .empty_varargs:
-    push rax                    ; save slot index
+    mov [rsp+40], rax           ; save slot index
     xor edi, edi
     call tuple_new
-    pop rdx                     ; rdx = slot index
+    mov rdx, [rsp+40]           ; rdx = slot index
     mov r11, rdx
     shl rdx, 3                 ; localsplus 8 bytes/slot
     mov [r12 + PyFrame.localsplus + rdx], rax   ; a tuple pointer is its own Value
@@ -473,8 +471,7 @@ DEF_FUNC func_call
     jz .kw_defaults_unlock_done
     INCREF rax
     OBJ_UNLOCK rbx
-    push rax                ; pin kwdefaults dict across Phase 6 (and pad)
-    push rax
+    mov [rsp+32], rax       ; pin kwdefaults dict across Phase 6
 
     mov rdi, [rbx + PyFuncObject.func_code]
     mov ecx, [rdi + PyCodeObject.co_argcount]       ; ecx = co_argcount
@@ -496,9 +493,8 @@ DEF_FUNC func_call
     jne .kw_defaults_next
 
     ; Slot is NULL - look up param name in kwdefaults dict
-    push rax
-    push rdx
-    push rsi
+    mov [rsp+40], esi
+    mov [rsp+44], edx
 
     mov rdi, [rbx + PyFuncObject.func_code]
     mov rdi, [rdi + PyCodeObject.co_localsplusnames]
@@ -511,9 +507,9 @@ DEF_FUNC func_call
     call dict_get       ; err: tested at .kw_default_miss, once the loop registers are back
 
     mov r8, rax             ; r8 = value Value (or NULL)
-    pop rsi
-    pop rdx
-    pop rax                 ; rax = kwdefaults dict
+    mov esi, [rsp+40]
+    mov edx, [rsp+44]
+    mov rax, [rsp+32]       ; rax = kwdefaults dict
 
     test r8, r8
     jz .kw_default_miss     ; not in kwdefaults, skip (would be error)
@@ -532,8 +528,7 @@ DEF_FUNC func_call
     OBJ_UNLOCK rbx
     jmp .kw_defaults_done
 .kw_defaults_drop:
-    pop rdi
-    pop rax
+    mov rdi, [rsp+32]
     call obj_decref
 
 .kw_defaults_done:
@@ -597,8 +592,7 @@ DEF_FUNC func_call
     ; searched.  The frame goes back as it does for any other refusal.
     cmp qword [gs:ThreadState.current_exception], 0
     je .kw_defaults_next
-    pop rdi                 ; drop pinned kwdefaults dict
-    pop rax
+    mov rdi, [rsp+32]       ; drop pinned kwdefaults dict
     call obj_decref
     mov rdi, r12
     call frame_free
@@ -618,7 +612,7 @@ END_FUNC func_call
 ;;      unexpected keyword's message is worded from it
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC func_bind_kwargs
+DEF_FUNC_LOCAL func_bind_kwargs
     push rbx
     push r12
     push r13
@@ -784,7 +778,7 @@ END_FUNC func_bind_kwargs
 ;; func_dealloc(rdi = PyFuncObject*) -> void
 ;; Releases references to internal objects and frees the function.
 ;; ============================================================================
-DEF_FUNC func_dealloc
+DEF_FUNC_LOCAL func_dealloc
     push rbx
     push r12                ; alignment padding (3 pushes = RSP aligned)
 
@@ -1269,7 +1263,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; stores None the way CPython's does rather than restoring the default.
     test r13, r13
     jnz .smod_have
-    lea r13, [rel none_singleton]
+    LOAD_NONE r13
 .smod_have:
     INCREF_V r13, rax
     OBJ_LOCK rbx
@@ -1337,7 +1331,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; and with no setter at all a list was accepted in silence.
     test r13, r13
     jz .set_defaults_clear
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     je .set_defaults_clear
     ; An int or float immediate is not a tuple either, and dereferencing one
@@ -1384,7 +1378,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; NULL (mapping both NULL and None to "no kw-only defaults", matching CPython).
     test r13, r13
     jz .set_kwd_clear
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     je .set_kwd_clear
     ; An int or float immediate has no ob_type to read.
@@ -1661,6 +1655,7 @@ DEF_FUNC func_getattr
     push r13
     push r14
     push r15
+    sub rsp, 8                  ; three pushes: keep the calls aligned
     mov r13, rax                ; the tuple
     call dict_new
     test rax, rax
@@ -1684,11 +1679,13 @@ DEF_FUNC func_getattr
     mov rdi, r13
     call obj_decref             ; the tuple, replaced by the dict
     mov rax, r14
+    add rsp, 8
     pop r15
     pop r14
     pop r13
     jmp .return_ptr_attr
 .fa_failed:
+    add rsp, 8
     pop r15
     pop r14
     pop r13
@@ -1733,7 +1730,7 @@ DEF_FUNC func_getattr
 .return_or_none:
     test rax, rax
     jnz .return_ptr_attr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .return_ptr_attr:
     INCREF rax
 .return_owned_val:
@@ -1795,7 +1792,7 @@ DEF_FUNC func_getattr
     jne .doc_none
     jmp .return_ptr_attr
 .doc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .return_ptr_attr
 
 .return_module:
@@ -1816,9 +1813,11 @@ DEF_FUNC func_getattr
     lea rdi, [rel fn_dunder_name_key]
     call str_from_cstr_heap
     push rax
+    sub rsp, 8
     mov rdi, [rbx + PyFuncObject.func_globals]
     mov rsi, rax
     call dict_get       ; err: tested at .fg_module_miss, once the name is released
+    add rsp, 8
     pop rdi
     push rax
     sub rsp, 8
@@ -1939,7 +1938,7 @@ END_FUNC func_getattr
 ;; `C.m`, and `<lambda>`).
 ;; rdi = function object
 ;; ============================================================================
-DEF_FUNC func_repr, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL func_repr, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyFuncObject.func_qualname]
@@ -1982,7 +1981,7 @@ RTMP_BUF      equ 320
 RTMP_SINGULAR equ RTMP_BUF + 8
 RTMP_KWONLY   equ RTMP_BUF + 16
 RTMP_FRAME    equ RTMP_BUF + 32
-DEF_FUNC set_too_many_positional, RTMP_FRAME
+DEF_FUNC_LOCAL set_too_many_positional, RTMP_FRAME
     push rbx
     push r12
     mov rbx, rdi               ; func
@@ -2309,10 +2308,10 @@ DEF_FUNC cell_new
     mov [rax + PyCellObject.ob_ref], rbx
 
     ; Track in GC
-    push rax
+    mov r12, rax               ; the cell, across gc_track
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, r12
 
 .done:
     pop r12
@@ -2343,7 +2342,7 @@ FCN_ARGS  equ 56
 FCN_NPOS  equ 64
 FCN_FUNC  equ 72
 FCN_FRAME equ 80
-DEF_FUNC func_construct, FCN_FRAME
+DEF_FUNC_LOCAL func_construct, FCN_FRAME
     mov [rbp - FCN_ARGS], rsi
     xor eax, eax
     mov [rbp - FCN_CODE], rax
@@ -2391,7 +2390,7 @@ DEF_FUNC func_construct, FCN_FRAME
     cmp [rax + PyObject.ob_type], rcx
     jne .fcn_bad_globals
     ; None is "not given" for the four optional ones.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     lea rdx, [rbp - FCN_NAME]           ; name, argdefs, closure
     lea rsi, [rbp - FCN_SPARE]
 .fcn_unnone:
@@ -2504,7 +2503,7 @@ section .text
 ;; which is how code builds a closure by hand for types.FunctionType.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cell_construct
+DEF_FUNC_LOCAL cell_construct
     xor edi, edi
     test rdx, rdx
     jz .cc_make
@@ -2527,7 +2526,7 @@ END_FUNC cell_construct
 ;; ============================================================================
 ;; cell_dealloc(rdi = PyCellObject*) -> void
 ;; ============================================================================
-DEF_FUNC cell_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL cell_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2546,7 +2545,7 @@ END_FUNC cell_dealloc
 ;; ============================================================================
 ;; cell_repr(PyCellObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC_BARE cell_repr
+DEF_FUNC_BARE_LOCAL cell_repr
     lea rdi, [rel cell_repr_str]
     jmp str_from_cstr
 END_FUNC cell_repr
@@ -2615,7 +2614,7 @@ CSA_CELL  equ 8
 CSA_NAME  equ 16
 CSA_VAL   equ 24
 CSA_FRAME equ 32
-DEF_FUNC cell_setattr, CSA_FRAME
+DEF_FUNC_LOCAL cell_setattr, CSA_FRAME
     mov [rbp - CSA_CELL], rdi
     mov [rbp - CSA_NAME], rsi
     mov [rbp - CSA_VAL], rdx
@@ -2801,7 +2800,7 @@ section .text
 ;; ============================================================================
 ;; func_traverse(rdi = PyFuncObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC func_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL func_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -2914,7 +2913,7 @@ END_FUNC func_clear
 ;; ============================================================================
 ;; cell_traverse(rdi = PyCellObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC cell_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL cell_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -2929,7 +2928,7 @@ END_FUNC cell_traverse
 ;; ============================================================================
 ;; cell_clear(rdi = PyCellObject*) -> void
 ;; ============================================================================
-DEF_FUNC cell_clear, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL cell_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

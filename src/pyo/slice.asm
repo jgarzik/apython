@@ -12,21 +12,14 @@
 %include "object.inc"
 
 extern set_exception
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_track_pooled
 extern gc_dealloc
-extern gc_untrack
-extern ap_free
-extern obj_incref
-extern obj_dealloc
 extern obj_decref
 extern str_from_cstr
-extern none_singleton
 extern bool_type
 extern exc_ValueError_type
-extern int_type
 extern type_type
 extern exc_TypeError_type
 extern obj_as_index_clamped_msg
@@ -104,7 +97,7 @@ END_FUNC slice_new
 ;; ============================================================================
 SLICE_POOL_MAX equ 16
 
-DEF_FUNC slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -176,7 +169,7 @@ SLC_T2    equ 16
 SLC_OP    equ 24
 SLC_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC slice_richcompare, SLC_FRAME
+DEF_FUNC_LOCAL slice_richcompare, SLC_FRAME
     push rbx
     mov [rbp - SLC_OP], rdx
 
@@ -250,16 +243,19 @@ END_FUNC slice_richcompare
 ;; A slice has been hashable since 3.12, and hashes as its (start, stop, step)
 ;; tuple does -- which is also what it compares as, so equal slices hash equal.
 ;; ============================================================================
-DEF_FUNC slice_hash
+SH_TUP   equ 8
+SH_HASH  equ 16
+SH_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL slice_hash, SH_FRAME
     call slice_richcompare.slc_make_tuple
-    push rax
+    mov [rbp - SH_TUP], rax
     mov rdi, rax
     extern obj_hash
     call obj_hash               ; err: the tuple's -1, with the exception, is the slice's
-    pop rdi
-    push rax
+    mov [rbp - SH_HASH], rax
+    mov rdi, [rbp - SH_TUP]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SH_HASH]
     leave
     ret
 END_FUNC slice_hash
@@ -267,7 +263,9 @@ END_FUNC slice_hash
 ;; ============================================================================
 ;; slice_repr(PySliceObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
+SR_RES   equ 8
+SR_FRAME equ 8                  ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL slice_repr, SR_FRAME
     push rbx
     push r12
     push r13
@@ -282,8 +280,7 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rbx
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .sr_fail
+    ERR_NULL .sr_fail
     mov r12, rax                    ; "(start, stop, step)"
 
     lea rdi, [rel slice_repr_str]
@@ -295,14 +292,14 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     extern str_concat
     call str_concat           ; err: the repr of a tuple is a str
 
-    push rax
+    mov [rbp - SR_RES], rax
     mov rdi, r13
     call obj_decref
     mov rdi, r12
     call obj_decref
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - SR_RES]
 
     ; obj_str hands its caller (rax, rdx), and builtin_print reads that tag to
     ; decide whether there is anything to print.  The decrefs above are calls,
@@ -334,7 +331,7 @@ DEF_FUNC_BARE pyobj_to_i64
     ; rdi = Value
     V_IS_INT rdi, rax
     jae .smallint_val
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .is_none
     V_TEST_PTR rdi, rax
@@ -620,7 +617,8 @@ sli_body:
 END_FUNC slice_indices_live
 
 ;; ============================================================================
-;; slice_getattr(PySliceObject *self, PyObject *name) -> (rax, edx) fat value
+;; slice_getattr(PySliceObject *self, PyObject *name) -> rax = owned Value, or 0
+;;   when the name is not one of the three (nothing raised)
 ;; Returns start, stop, step attributes.
 ;; rdi = self, rsi = name (PyStrObject*)
 ;; ============================================================================
@@ -809,7 +807,7 @@ DEF_FUNC_LOCAL smi_bound_index
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel slice_index_msg]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC smi_bound_index
@@ -986,7 +984,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     CSTRING rdx, " given)"
     extern set_type_error_counted
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .smi_failed:
@@ -1002,7 +1000,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     XDECREF_V rdi, rcx
     mov rdi, [rbp - SMI_UPPER]
     XDECREF_V rdi, rcx
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1051,9 +1049,9 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 
 .stc_one:
     ; slice(stop) → slice(None, stop, None)
-    lea rdi, [rel none_singleton]  ; start = None
+    LOAD_NONE rdi    ; start = None
     mov rsi, [rbx]                 ; args[0] = stop Value
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
 
@@ -1061,7 +1059,7 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
     ; slice(start, stop) → slice(start, stop, None)
     mov rdi, [rbx]             ; args[0] = start Value
     mov rsi, [rbx + 8]         ; args[1] = stop Value
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
 
@@ -1151,7 +1149,7 @@ section .text
 ;; ---- slice_traverse / slice_clear ----
 ;; slice_traverse(rdi = PySliceObject *self, r14 = visit) -> void
 ;; ============================================================================
-DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1168,7 +1166,7 @@ DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below 
 END_FUNC slice_traverse
 
 ;; slice_clear_gc(rdi = PySliceObject *self) -> void
-DEF_FUNC slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

@@ -16,25 +16,20 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
-extern bool_false
-extern bool_true
 extern dict_del_opt
 extern dict_get
 extern dict_new
 extern dict_set
-extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_fits_i64
@@ -42,10 +37,8 @@ extern int_is_integer
 extern int_type
 extern math_bind_kw_named
 extern method_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
 extern obj_hash
 extern obj_is_true
@@ -53,7 +46,6 @@ extern set_exception
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
-extern type_is_subtype
 extern type_stamp_methods
 extern type_type
 
@@ -112,7 +104,7 @@ END_FUNC lru_elem_dealloc
 ;; Clears le_prev = 0 on every node and terminates the le_next chain with 0 so
 ;; the caller can release the ring's owned refs outside OBJ_LOCK.
 ;; ============================================================================
-DEF_FUNC_BARE lru_detach_ring_locked
+DEF_FUNC_BARE_LOCAL lru_detach_ring_locked
     mov rax, [rdi + PyLruCacheObject.lc_root_next]
     test rax, rax
     jz .empty
@@ -806,7 +798,7 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -885,7 +877,7 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
 
     ; 2. Validate maxsize (None or integer)
     mov rdi, [rbp - LCN_KW2]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .maxsz_none
     call int_is_integer
@@ -982,7 +974,11 @@ LCI_A2    equ 16                        ; args[2] = maxsize or None
 LCI_A1    equ 24                        ; args[1] = misses
 LCI_A0    equ 32                        ; args[0] = hits (at lowest addr rbp - 32)
 LCI_RES   equ 40
-LCI_FRAME equ 40                        ; + 1 push = 48, 16-aligned
+LCI_S1    equ 48            ; spill slots, by nesting depth
+LCI_S2    equ 56
+LCI_S3    equ 64
+LCI_S4    equ 72
+LCI_FRAME equ 72            ; 40 + 32 slots, + 1 push = 80, 16-aligned
 DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     push rbx
     NO_KEYWORDS_RET "cache_info() takes no keyword arguments", .fail
@@ -994,33 +990,33 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     mov rdx, [rbx + PyLruCacheObject.lc_maxsize]
     mov rax, [rbx + PyLruCacheObject.lc_cache]
     mov rcx, [rax + PyDictObject.ob_size]
-    push rcx
-    push rdx
-    push rsi
-    push rdi
+    mov [rbp - LCI_S1], rcx
+    mov [rbp - LCI_S2], rdx
+    mov [rbp - LCI_S3], rsi
+    mov [rbp - LCI_S4], rdi
     OBJ_UNLOCK rbx
 
-    pop rdi
+    mov rdi, [rbp - LCI_S4]
     call val_from_i64
     mov [rbp - LCI_A0], rax
 
-    pop rdi
+    mov rdi, [rbp - LCI_S3]
     call val_from_i64
     mov [rbp - LCI_A1], rax
 
-    pop rdi
+    mov rdi, [rbp - LCI_S2]
     test rdi, rdi
     js .maxsz_is_none
     call val_from_i64
     mov [rbp - LCI_A2], rax
     jmp .do_curr
 .maxsz_is_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - LCI_A2], rax
 
 .do_curr:
-    pop rdi
+    mov rdi, [rbp - LCI_S1]
     call val_from_i64
     mov [rbp - LCI_A3], rax
 
@@ -1100,7 +1096,7 @@ END_FUNC lru_m_cache_clear
 DEF_FUNC_LOCAL lru_m_get
     NO_KEYWORDS_RET "__get__() takes no keyword arguments", .fail
     mov rax, [rdi + 8]                  ; obj
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .unbound
     test rax, rax
@@ -1124,7 +1120,7 @@ END_FUNC lru_m_get
 ;; ============================================================================
 ;; lru_tp_descr_get(rdi = lru, rsi = obj_or_0, rdx = owner) -> rax Value
 ;; ============================================================================
-DEF_FUNC_BARE lru_tp_descr_get
+DEF_FUNC_BARE_LOCAL lru_tp_descr_get
     test rsi, rsi
     jz .ltdg_self
     jmp method_new

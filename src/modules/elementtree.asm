@@ -10,7 +10,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern add_method_to_dict_checked
 extern add_new_staticmethod
@@ -18,22 +17,18 @@ extern ap_strcmp
 extern snprintf
 extern bool_false
 extern bool_true
-extern builtin_func_new
 extern builtin_func_new_checked
 extern call_iternext
 extern deprecation_warn
 extern dict_copy_shallow
-extern dict_get
 extern dict_new
 extern dict_set
 extern dict_set_str
-extern dict_type
 extern et_init_element_methods
 extern et_init_parser_types
 extern et_treebuilder_type
 extern et_xmlparser_type
 extern exc_AttributeError_type
-extern exc_IndexError_type
 extern exc_RecursionError_type
 extern exc_SyntaxError_type
 extern exc_TypeError_type
@@ -53,9 +48,7 @@ extern list_ass_subscript
 extern list_new
 extern list_subscript
 extern list_tp_iter
-extern list_type
 extern module_new
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -66,8 +59,6 @@ extern set_exception
 extern slice_type
 extern str_concat
 extern str_from_cstr_heap
-extern str_new_heap
-extern str_type
 extern tuple_new
 extern type_call
 extern type_from_parts
@@ -176,7 +167,7 @@ DEF_FUNC et_element_alloc, EEA_FRAME
     jmp .z_loop
 
 .init_fields:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
     mov [rax + PyElementObject.el_tag], rcx
     INCREF rcx
@@ -198,7 +189,7 @@ DEF_FUNC et_element_alloc, EEA_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC et_element_alloc
@@ -425,7 +416,7 @@ DEF_FUNC_LOCAL et_element_repr, ER_FRAME
     mov rdi, [rdi + PyElementObject.el_tag]
     test rdi, rdi
     jnz .have_tag
-    lea rdi, [rel none_singleton]
+    LOAD_NONE rdi
 .have_tag:
     INCREF_V rdi, rcx
     mov [rbp - ER_TAG], rdi
@@ -477,7 +468,7 @@ DEF_FUNC_LOCAL et_element_repr, ER_FRAME
 .rec_err:
     FAIL exc_RecursionError_type, "maximum recursion depth exceeded while getting the repr of an object", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC et_element_repr
@@ -517,8 +508,7 @@ EMA_NKW   equ 48
 EMA_SKIP  equ 56                        ; kw index consumed as `attrib=`, or -1
 EMA_BUF   equ 176                       ; 120-byte error message buffer
 EMA_FRAME equ 176                       ; + 0 pushes = 176, 16-aligned
-global et_merge_attrib
-DEF_FUNC et_merge_attrib, EMA_FRAME
+DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     mov [rbp - EMA_ATTR], rdi
     mov [rbp - EMA_KWN], rsi
     mov [rbp - EMA_KWV], rdx
@@ -643,7 +633,7 @@ DEF_FUNC et_merge_attrib, EMA_FRAME
     pop rdi
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC et_merge_attrib
@@ -713,7 +703,7 @@ DEF_FUNC_LOCAL et_element_m_init, EI_FRAME
     mov [rcx + PyElementObject.el_attrib], rdx
     XDECREF_V rax, r8
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -736,7 +726,7 @@ DEF_FUNC_LOCAL et_get_tag
     mov rax, [rdi + PyElementObject.el_tag]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rcx
     leave
@@ -767,7 +757,7 @@ DEF_FUNC_LOCAL et_get_text
     mov rax, [rdi + PyElementObject.el_text]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rcx
     leave
@@ -798,7 +788,7 @@ DEF_FUNC_LOCAL et_get_tail
     mov rax, [rdi + PyElementObject.el_tail]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rcx
     leave
@@ -1089,7 +1079,7 @@ DEF_FUNC_LOCAL et_m_setitem
     mov rdi, rcx
     call et_elem_ass_subscript
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1108,7 +1098,7 @@ DEF_FUNC_LOCAL et_m_delitem
     mov rdi, rcx
     call et_elem_ass_subscript
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1233,7 +1223,7 @@ DEF_FUNC et_iter_new, EIN_FRAME
 .fail_stk:
     mov rdi, [rbp - EIN_STK]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC et_iter_new
@@ -1411,7 +1401,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     mov rsi, [rax + PyElementObject.el_tail]
     test rsi, rsi
     jz .mt_chk_tag
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .mt_chk_tag
     mov rdi, [rbp - EITN_SELF]
@@ -1432,7 +1422,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     mov rsi, [rax + PyElementObject.el_tag]
     test rsi, rsi
     jz .push_ch1_start
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .push_ch1_start
     V_TEST_PTR rsi, rcx
@@ -1476,7 +1466,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     mov rsi, [rax + PyElementObject.el_text]
     test rsi, rsi
     jz .drop_elem
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .drop_elem
     ; Hold strong ref on text across obj_is_true (test_lost_text)
@@ -1722,7 +1712,7 @@ DEF_FUNC_LOCAL et_set_factories_fn, SF_FRAME
     mov [rel et_comment_factory], r8
     test rax, rax
     jnz .have0
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have0:
     mov [rbp - SF_OLD0], rax
@@ -1731,7 +1721,7 @@ DEF_FUNC_LOCAL et_set_factories_fn, SF_FRAME
     mov [rel et_pi_factory], r9
     test rax, rax
     jnz .have1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have1:
     mov [rbp - SF_OLD1], rax

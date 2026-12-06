@@ -31,7 +31,6 @@
 %include "opcodes.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern dict_new
 extern dict_set
@@ -39,8 +38,6 @@ extern module_new
 extern str_from_cstr_heap
 extern builtin_func_new
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern set_type_error_counted
 extern value_type
 extern type_name_message
@@ -56,9 +53,7 @@ extern float_int
 extern dunder_operand_is_real
 extern bool_true
 extern bool_false
-extern none_singleton
 extern tuple_new
-extern dunder_lookup
 extern dunder_call_1
 extern v_int_bias
 
@@ -115,10 +110,8 @@ extern int_dealloc
 extern smallint_to_pyint
 extern int_type
 extern ap_malloc
-extern __gmpz_init
 extern __gmpz_gcd
 extern __gmpz_set_si
-extern __gmpz_addmul
 extern __gmpz_lcm
 extern __gmpz_sqrt
 extern __gmpz_cmp_si
@@ -255,7 +248,7 @@ MA1_NAME  equ 8
 MA1_VAL   equ 16
 MA1_N     equ 24
 MA1_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_arg1_double, MA1_FRAME
+DEF_FUNC_LOCAL math_arg1_double, MA1_FRAME
     mov [rbp - MA1_NAME], rdx
     mov [rbp - MA1_N], rsi
     cmp rsi, 1
@@ -326,7 +319,7 @@ END_FUNC math_set_arity
 ;; math_set_arity2(rdi = the name, rsi = nargs) -> rax = 0; the two-argument
 ;;   wording
 ;; ============================================================================
-DEF_FUNC_LOCAL math_set_arity2, MRA_FRAME
+DEF_FUNC math_set_arity2, MRA_FRAME
     mov [rbp - MRA_NAME], rdi
     mov [rbp - MRA_N], rsi
     lea rdi, [rbp - MRA_BUF]
@@ -492,6 +485,7 @@ MB_X     equ 8
 MB_Y     equ 16
 MB_NAME  equ 24
 MB_N     equ 32
+MB_ARGS  equ 40             ; the argument array, across the first conversion
 MB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 %macro MATH_BINARY 2
 DEF_FUNC math_%1, MB_FRAME
@@ -500,20 +494,19 @@ DEF_FUNC math_%1, MB_FRAME
     mov [rbp - MB_N], rsi
     cmp rsi, 2
     jne %%args
-    push rdi
+    mov [rbp - MB_ARGS], rdi
     mov rdi, [rdi]
     call math_to_double
-    ERR_M1 %%fail               ; leave drops what was pushed
+    ERR_M1 %%fail
     test eax, eax
     jz %%type0
     movsd [rbp - MB_X], xmm0
-    mov rdi, [rsp]
+    mov rdi, [rbp - MB_ARGS]
     mov rdi, [rdi + 8]
     call math_to_double
-    ERR_M1 %%fail               ; leave drops what was pushed
+    ERR_M1 %%fail
     test eax, eax
     jz %%type1
-    add rsp, 8
     movsd [rbp - MB_Y], xmm0
     movsd xmm0, [rbp - MB_X]
     movsd xmm1, [rbp - MB_Y]
@@ -525,11 +518,11 @@ DEF_FUNC math_%1, MB_FRAME
     leave
     ret
 %%type0:
-    pop rsi
+    mov rsi, [rbp - MB_ARGS]
     mov rsi, [rsi]
     jmp %%type
 %%type1:
-    pop rsi
+    mov rsi, [rbp - MB_ARGS]
     mov rsi, [rsi + 8]
 %%type:
     CSTRING rdi, `must be real number, not \x01`
@@ -689,7 +682,7 @@ MATH_ROUNDER ceil,  ceil,  mm_d_ceil
 ;; nor defines it, rather than coercing.
 MTR_VAL   equ 8
 MTR_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC math_trunc, MTR_FRAME
+DEF_FUNC_LOCAL math_trunc, MTR_FRAME
     cmp rsi, 1
     jne .mtr_args
     mov rdi, [rdi]
@@ -766,7 +759,7 @@ MMF_INT   equ 8
 MMF_X     equ 16
 MMF_TUP   equ 24
 MMF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_modf, MMF_FRAME
+DEF_FUNC_LOCAL math_modf, MMF_FRAME
     lea rdx, [rel mm_n_modf]
     call math_arg1_double
     ERR_M1 .mmf_fail
@@ -985,7 +978,7 @@ MIS_N     equ 8
 MIS_OWN   equ 16
 MIS_RES   equ 24
 MIS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_isqrt, MIS_FRAME
+DEF_FUNC_LOCAL math_isqrt, MIS_FRAME
     cmp rsi, 1
     jne .mis_args
     mov rdi, [rdi]
@@ -1046,7 +1039,7 @@ MFA_OWN   equ 16
 MFA_ARG   equ 24
 MFA_K     equ 32            ; the count, across math_new_mpz's call
 MFA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC math_factorial, MFA_FRAME
+DEF_FUNC_LOCAL math_factorial, MFA_FRAME
     cmp rsi, 1
     jne .mfa_args
     mov rdi, [rdi]
@@ -1121,23 +1114,23 @@ MCB_OWNN  equ 16
 MCB_K     equ 24
 MCB_OWNK  equ 32
 MCB_RES   equ 40
-MCB_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC math_comb, MCB_FRAME
+MCB_S1    equ 56            ; spill slots, by nesting depth
+MCB_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL math_comb, MCB_FRAME
     cmp rsi, 2
     jne .mcb_args
-    push rdi
+    mov [rbp - MCB_S1], rdi
     mov rdi, [rdi]
     call math_index
     test rax, rax
     jz .mcb_type_n
     mov [rbp - MCB_N], rax
     mov [rbp - MCB_OWNN], rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - MCB_S1]
     mov rdi, [rdi + 8]
     call math_index
     test rax, rax
     jz .mcb_type_k
-    add rsp, 8
     mov [rbp - MCB_K], rax
     mov [rbp - MCB_OWNK], rcx
 
@@ -1275,7 +1268,6 @@ DEF_FUNC math_comb, MCB_FRAME
     leave
     ret
 .mcb_type_n:
-    add rsp, 8
     xor eax, eax
     leave
     ret
@@ -1283,7 +1275,6 @@ DEF_FUNC math_comb, MCB_FRAME
     mov rdi, [rbp - MCB_N]
     mov rsi, [rbp - MCB_OWNN]
     call math_drop_temp
-    add rsp, 8
     xor eax, eax
     leave
     ret
@@ -1310,7 +1301,7 @@ MPM_RES   equ 40
 MPM_TMP   equ 48
 MPM_KUI   equ 56
 MPM_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC math_perm, MPM_FRAME
+DEF_FUNC_LOCAL math_perm, MPM_FRAME
     cmp rsi, 1
     jl .mpm_args
     cmp rsi, 2
@@ -1330,7 +1321,7 @@ DEF_FUNC math_perm, MPM_FRAME
     mov rdi, [rsp + 8]
     mov rdi, [rdi + 8]
     ; perm(n, None) is n! as well.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .mpm_k_is_n
     call math_index
@@ -1458,7 +1449,7 @@ END_FUNC math_perm
 MUL_X     equ 8
 MUL_OBJ   equ 16            ; the argument, for the type error
 MUL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_ulp, MUL_FRAME
+DEF_FUNC_LOCAL math_ulp, MUL_FRAME
     cmp rsi, 1
     jne .mul_args
     mov rdi, [rdi]
@@ -1654,7 +1645,7 @@ MPR_NEW   equ 32
 MPR_EXC   equ 40
 MPR_KWOUT equ 48            ; one slot: start
 MPR_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
-DEF_FUNC math_prod, MPR_FRAME
+DEF_FUNC_LOCAL math_prod, MPR_FRAME
     push rbx
     push r12
     mov rbx, rdi                    ; args, before math_bind_kw clobbers rdi
@@ -1770,7 +1761,7 @@ MIC_KWOUT equ 32            ; two slots: rel_tol and abs_tol, at -32 and -24
 MIC_REL   equ 40            ; both tolerances, converted
 MIC_ABS   equ 48
 MIC_FRAME equ 64            ; + 0 pushes = 64
-DEF_FUNC math_isclose, MIC_FRAME
+DEF_FUNC_LOCAL math_isclose, MIC_FRAME
     mov qword [rbp - MIC_KWOUT], 0
     mov qword [rbp - MIC_KWOUT + 8], 0
     lea rdx, [rel mm_isclose_kwnames]
@@ -1914,7 +1905,7 @@ MDS_BUF   equ 24
 MDS_N     equ 32
 MDS_I     equ 40
 MDS_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC math_dist, MDS_FRAME
+DEF_FUNC_LOCAL math_dist, MDS_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1929,8 +1920,7 @@ DEF_FUNC math_dist, MDS_FRAME
     mov edx, 1
     lea rdi, [rel tuple_type]
     call tuple_type_call        ; materialise p; raises for a non-iterable -- err: the 0 is tested just below
-    test rax, rax
-    jz .mds_failed_args
+    ERR_NULL .mds_failed_args
     mov [rbp - MDS_P], rax
     mov rsi, [rsp + 8]
     add rsi, 8                  ; &args[1]
@@ -2252,7 +2242,7 @@ DEF_FUNC_LOCAL mlg_natural_log, MNL_FRAME
 END_FUNC mlg_natural_log
 
 ;; math_log(rdi=args, rsi=nargs) -> rax=float Value (0 on error)
-DEF_FUNC math_log, MLG_FRAME
+DEF_FUNC_LOCAL math_log, MLG_FRAME
     cmp rsi, 1
     je .mlg_one
     cmp rsi, 2
@@ -2262,21 +2252,20 @@ DEF_FUNC math_log, MLG_FRAME
     ; going wrong.  This path took none of them: math.log(0, 10) answered
     ; -inf, math.log(-1, 2) answered nan and math.log(10, 1) answered inf,
     ; where CPython raises ValueError, ValueError and ZeroDivisionError.
-    push rdi
+    mov [rbp - MLG_ARGS], rdi
     mov rdi, [rdi]
     call mlg_natural_log
-    ERR_M1 .mlg_fail            ; leave drops what was pushed
+    ERR_M1 .mlg_fail
     test eax, eax
     jz .mlg_type0
     movsd [rbp - MLG_X], xmm0
 
-    mov rdi, [rsp]
+    mov rdi, [rbp - MLG_ARGS]
     mov rdi, [rdi + 8]
     call mlg_natural_log
-    ERR_M1 .mlg_fail            ; leave drops what was pushed
+    ERR_M1 .mlg_fail
     test eax, eax
     jz .mlg_type1
-    add rsp, 8
 
     ; base 1.0 gives log(base) == 0 exactly, which is CPython's
     ; ZeroDivisionError rather than an infinity.
@@ -2323,11 +2312,11 @@ DEF_FUNC math_log, MLG_FRAME
     ret
 
 .mlg_type0:
-    pop rsi
+    mov rsi, [rbp - MLG_ARGS]
     mov rsi, [rsi]
     jmp .mlg_type
 .mlg_type1:
-    pop rsi
+    mov rsi, [rbp - MLG_ARGS]
     mov rsi, [rsi + 8]
 .mlg_type:
     CSTRING rdi, `must be real number, not \x01`
@@ -2348,7 +2337,6 @@ extern math_ldexp
 global math_to_double
 global math_ret_1
 global math_ret_2
-global math_set_arity2
 global mm_absmask
 global mm_signbit
 global mm_inf
@@ -2364,7 +2352,7 @@ MFR_E     equ 8
 MFR_M     equ 16
 MFR_TUP   equ 24
 MFR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_frexp, MFR_FRAME
+DEF_FUNC_LOCAL math_frexp, MFR_FRAME
     lea rdx, [rel mm_n_frexp]
     call math_arg1_double
     ERR_M1 .mfr_fail
@@ -2429,9 +2417,10 @@ FSM_LO    equ 56
 FSM_I     equ 64
 FSM_SPEC  equ 72             ; a running inf/nan special, or 0.0
 FSM_INF   equ 80             ; running sum of +-inf inputs only
-FSM_FRAME equ 96            ; + 0 pushes = 96, 16-aligned
+FSM_S1    equ 104           ; spill slots, by nesting depth
+FSM_FRAME equ 112           ; 96 + 8 slots + 8 pad, + 0 pushes = 112, 16-aligned
 FSUM_INITIAL equ 16
-DEF_FUNC math_fsum, FSM_FRAME
+DEF_FUNC_LOCAL math_fsum, FSM_FRAME
     cmp rsi, 1
     jne .fsm_args
     mov rdi, [rdi]
@@ -2453,10 +2442,10 @@ DEF_FUNC math_fsum, FSM_FRAME
     call call_iternext          ; err: .fsm_end checks current_exception
     test rax, rax
     jz .fsm_end
-    push rax
+    mov [rbp - FSM_S1], rax
     mov rdi, rax
     call math_to_double
-    pop rdi
+    mov rdi, [rbp - FSM_S1]
     ERR_M1 .fsm_item_raised
     test eax, eax
     jz .fsm_type_item           ; the item is still ours, for the message
@@ -2530,9 +2519,9 @@ DEF_FUNC math_fsum, FSM_FRAME
     mov [rbp - FSM_CAP], rcx
     mov rdi, [rbp - FSM_P]
     lea rsi, [rcx * 8]
-    push r8
+    mov [rbp - FSM_S1], r8
     call ap_realloc
-    pop r8
+    mov r8, [rbp - FSM_S1]
     mov [rbp - FSM_P], rax
 .fsm_room:
     mov rdx, [rbp - FSM_P]
@@ -2695,7 +2684,7 @@ MHY_N     equ 32
 MHY_I     equ 40
 MHY_NAN   equ 48
 MHY_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC math_hypot, MHY_FRAME
+DEF_FUNC_LOCAL math_hypot, MHY_FRAME
     NO_KEYWORDS_RET "math.hypot() takes no keyword arguments", .mhy_fail
     mov [rbp - MHY_ARGS], rdi
     mov [rbp - MHY_N], rsi
@@ -2704,20 +2693,18 @@ DEF_FUNC math_hypot, MHY_FRAME
     jne .mhy_general
 
     ; The two-argument case is glibc's, bit for bit.
-    push rdi
     mov rdi, [rdi]
     call math_to_double
-    ERR_M1 .mhy_fail            ; leave drops what was pushed
+    ERR_M1 .mhy_fail
     test eax, eax
     jz .mhy_type0
     movsd [rbp - MHY_MAX], xmm0
-    mov rdi, [rsp]
+    mov rdi, [rbp - MHY_ARGS]
     mov rdi, [rdi + 8]
     call math_to_double
-    ERR_M1 .mhy_fail            ; leave drops what was pushed
+    ERR_M1 .mhy_fail
     test eax, eax
     jz .mhy_type1
-    add rsp, 8
     movsd xmm1, xmm0
     movsd xmm0, [rbp - MHY_MAX]
     and rsp, -16
@@ -2812,17 +2799,17 @@ DEF_FUNC math_hypot, MHY_FRAME
     mov rsi, [rax + rcx*8]
     jmp .mhy_type
 .mhy_type0:
-    pop rsi
+    mov rsi, [rbp - MHY_ARGS]
     mov rsi, [rsi]
     jmp .mhy_type
 .mhy_type1:
-    pop rsi
+    mov rsi, [rbp - MHY_ARGS]
     mov rsi, [rsi + 8]
 .mhy_type:
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
 .mhy_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC math_hypot
@@ -3015,7 +3002,7 @@ MSP_Y     equ 120
 MSP_Z     equ 128
 MSP_KIND  equ 136
 MSP_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
-DEF_FUNC math_sumprod, MSP_FRAME
+DEF_FUNC_LOCAL math_sumprod, MSP_FRAME
     cmp rsi, 2
     jne .msp_args
     mov [rbp - MSP_ARGS], rdi
@@ -3317,18 +3304,19 @@ MATH_PREDICATE finite
 %macro MATH_ADD_FLOAT 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMC_S1], rax
     mov rdx, [rel %2]
     V_FROM_F64 rdx, rcx
     mov rdi, r12
-    mov rsi, [rsp]
+    mov rsi, [rbp - MMC_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - MMC_S1]
     call obj_decref
 %endmacro
 
 ;; math_module_create() -> rax=PyModuleObject*
-MMC_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+MMC_S1    equ 16            ; spill slots, by nesting depth
+MMC_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
 DEF_FUNC math_module_create, MMC_FRAME
     push rbx
     push r12
@@ -3402,12 +3390,12 @@ DEF_FUNC math_module_create, MMC_FRAME
 
     lea rdi, [rel mm_n_math]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMC_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - MMC_S1]
     call obj_decref             ; module_new took its own
     mov rdi, r12
     call obj_decref

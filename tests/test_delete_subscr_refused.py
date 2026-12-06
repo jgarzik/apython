@@ -1,7 +1,7 @@
 # A refused `del obj[key]` must not release its operands twice.
 #
 # op_delete_subscr's error arm jumped into eval_exception_unwind without
-# republishing eval_saved_r13 -- and DISPATCH saved the stack top from BEFORE
+# republishing PyFrame.disp_sp -- and DISPATCH saved the stack top from BEFORE
 # the two operands came off it, so the unwinder released both a second time.
 # `del a[99]` on an array printed `array('[', [1675724320, 32139, 3])`: the
 # array's own type-name field had been freed and reused.

@@ -11,10 +11,12 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "posix.inc"
 %include "attach.inc"
 %include "value.inc"
+%include "syscall.inc"
+%include "errno.inc"
 
-extern sys_fork
 extern sys_execve
 extern sys_exit_now
 extern sys_kill
@@ -30,9 +32,6 @@ extern posix_path_arg
 extern posix_embedded_nul
 extern posix_set_missing
 extern set_oserror
-extern obj_dealloc
-extern none_singleton
-extern list_new
 extern list_append
 extern list_type
 extern dict_type
@@ -60,29 +59,6 @@ global posix_register_at_fork
 global pm_atfork_before
 global pm_atfork_parent
 global pm_atfork_child
-
-;; POSIX_CHECK_RET result, filename, exit -- a negative errno becomes a
-;; pending OSError and control goes to the caller's error exit.
-%macro POSIX_CHECK_RET 3        ; %1 = the result register, %2 = filename Value,
-                                ; %3 = the error exit
-    cmp %1, -4095
-    jb %%ok
-    mov rdi, %1
-    neg rdi
-    mov rsi, %2
-    call set_oserror
-    jmp %3
-%%ok:
-%endmacro
-
-;; PM_MISSING func, arg, pos -- the three-argument form of the arity error.
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
-%endmacro
 
 section .bss
 ; The PEP 3143 fork hooks, one list each.  They are module state rather than
@@ -334,7 +310,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     jmp .prf_loop
 
 .prf_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -390,40 +366,33 @@ END_FUNC posix_exit_now
 ;; ============================================================================
 ;; posix.kill(pid, sig) -> None
 ;; ============================================================================
-DEF_FUNC posix_kill, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PK_ARG    equ 8             ; the first argument, across the second's conversion
+PK_FRAME  equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC posix_kill, PK_FRAME
+    push rbx
     cmp rsi, 2
     jl .pk_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pk_fail
-    push rax
-    push rax
+    mov [rbp - PK_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pk_fail2
+    ERR_M1 .pk_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PK_ARG]
     call sys_kill
     POSIX_CHECK_RET rax, 0, .pk_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .pk_argerr:
-    PM_MISSING "kill", "sig", 2, .pk_fail0
-.pk_fail2:
-    add rsp, 16                 ; the first argument, parked twice
+    PM_MISSING "kill", "sig", 2, .pk_fail
 .pk_fail:
     pop rbx
-.pk_fail0:
     xor eax, eax
     leave
     ret
@@ -442,44 +411,37 @@ END_FUNC posix_kill
 ;; Errors are swallowed, as CPython's is: closing a descriptor that was never
 ;; open is the ordinary case, not a failure.
 ;; ============================================================================
-DEF_FUNC posix_close_range, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PCR_ARG   equ 8             ; the first argument, across the second's conversion
+PCR_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC posix_close_range, PCR_FRAME
+    push rbx
     cmp rsi, 2
     jl .pcr_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pcr_fail
-    push rax
-    push rax
+    mov [rbp - PCR_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pcr_fail2
+    ERR_M1 .pcr_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PCR_ARG]
     dec rsi                             ; CPython's top is exclusive
     cmp rsi, rdi
     jl .pcr_empty
     xor edx, edx
     call sys_close_range
 .pcr_empty:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .pcr_argerr:
-    PM_MISSING "closerange", "fd_high", 2, .pcr_fail0
-.pcr_fail2:
-    add rsp, 16                 ; the first argument, parked twice
+    PM_MISSING "closerange", "fd_high", 2, .pcr_fail
 .pcr_fail:
     pop rbx
-.pcr_fail0:
     xor eax, eax
     leave
     ret
@@ -621,7 +583,7 @@ DEF_FUNC posix_execv, PXV_FRAME
     CSTRING rsi, ""
     lea rdx, [rbp - PXV_VEC]            ; argv
     mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, 322                        ; SYS_execveat
+    mov eax, SYS_execveat
     syscall
 .pxv_map_done:
     pop r8
@@ -652,7 +614,7 @@ DEF_FUNC posix_execv, PXV_FRAME
     CSTRING rsi, ""
     lea rdx, [rbp - PXV_VEC]            ; argv
     mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, 322                        ; SYS_execveat
+    mov eax, SYS_execveat
     syscall
 .pxv_after_exec:
     ; Only ever reached on failure.
@@ -685,7 +647,7 @@ DEF_FUNC posix_execv, PXV_FRAME
 END_FUNC posix_execv
 
 ;; pxv_str_or_bytes_data(rdi = Value) -> rax = cstr ptr (0 if not str/bytes), rdx = byte len
-DEF_FUNC_BARE pxv_str_or_bytes_data
+DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
     V_TEST_PTR rdi, rax
     ja .psbd_no
     test rdi, rdi
@@ -786,7 +748,7 @@ DEF_FUNC_LOCAL pxv_string_vector, 40    ; + 1 push = 48, 16-aligned
 .psv_nul:
     FAIL exc_ValueError_type, "embedded null byte", .psv_fail
 .psv_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -991,12 +953,10 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 .pev_nul:
     SET_EXC exc_ValueError_type, "embedded null byte"
     jmp .pev_fail_pop2
-.pev_badname:
-    SET_EXC exc_ValueError_type, "illegal environment variable name"
 .pev_fail_pop2:
     add rsp, 16                 ; the key and the value, parked for the scan
 .pev_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1004,7 +964,6 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 
 ; Local: append a NUL-terminated string to the scratch buffer, advancing
 ; PEV_POS in this frame.  eax = 0 when it would not fit.
-.pev_append_body:
 pev_append:
     mov rcx, [rbp - PEV_POS]
     mov rdx, [rbp - PEV_BUF]
@@ -1023,7 +982,7 @@ pev_append:
     mov eax, 1
     ret
 .pea_full:
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC pxv_env_vector
 
@@ -1066,8 +1025,6 @@ extern obj_decref
 extern setenv
 extern unsetenv
 extern builtin_func_new
-extern str_from_cstr_heap
-extern dict_set
 
 ;; posix_putenv(rdi = args, rsi = nargs) -> rax = Value (None)
 ;; Fails: 0
@@ -1077,7 +1034,7 @@ PPE_ON    equ 24            ; the object holding the name's bytes
 PPE_OV    equ 32            ; and the value's
 PPE_RC    equ 40            ; setenv's answer, across the releases
 PPE_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC posix_putenv, PPE_FRAME
+DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     push rbx
     mov qword [rbp - PPE_ON], 0
     mov qword [rbp - PPE_OV], 0
@@ -1131,7 +1088,7 @@ DEF_FUNC posix_putenv, PPE_FRAME
 .ppe_failed_set:
     ; setenv refuses an empty name with EINVAL, and has nothing else to fail
     ; on once the name has been checked.
-    mov edi, 22                     ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
     jmp .ppe_fail
@@ -1157,7 +1114,7 @@ END_FUNC posix_putenv
 PUE_NAME  equ 8
 PUE_ON    equ 16
 PUE_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC posix_unsetenv, PUE_FRAME
+DEF_FUNC_LOCAL posix_unsetenv, PUE_FRAME
     push rbx
     mov qword [rbp - PUE_ON], 0
     cmp rsi, 1
@@ -1235,39 +1192,32 @@ section .text
 ;; ============================================================================
 PWP_STATUS equ 8
 PWP_TUP    equ 16
-; 24 and not 32: the `push rbx` below is a push, wherever it sits.  It comes
-; after the arity test rather than before it, and lint's alignment check counts
-; only the pushes BEFORE the first non-push instruction -- so it read this frame
-; as pushless and passed it, while every call in the body was made eight out.
+PWP_PID    equ 24           ; the pid, across a conversion and tuple_new
 PWP_FRAME  equ 24           ; + 1 push = 32, 16-aligned
 
-DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
+DEF_FUNC posix_waitpid, PWP_FRAME
+    push rbx
     cmp rsi, 2
     jl .pwp_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pwp_fail
-    push rax
-    push rax
+    mov [rbp - PWP_PID], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pwp_fail2
+    ERR_M1 .pwp_fail
     mov rdx, rax                    ; options
-    pop rdi
-    pop rdi                         ; pid
+    mov rdi, [rbp - PWP_PID]        ; pid
     lea rsi, [rbp - PWP_STATUS]
     mov qword [rbp - PWP_STATUS], 0
     xor ecx, ecx                    ; no rusage
     BLOCKING_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pwp_fail
-    push rax
-    push rax
+    mov [rbp - PWP_PID], rax
     mov edi, 2
     call tuple_new
-    pop rdi
-    pop rdi                         ; the pid wait4 reported
+    mov rdi, [rbp - PWP_PID]        ; the pid wait4 reported
     test rax, rax
     jz .pwp_fail
     mov [rbp - PWP_TUP], rax
@@ -1293,11 +1243,9 @@ DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
     ret
 .pwp_argerr:
     SET_EXC exc_TypeError_type, "waitpid() takes exactly 2 arguments"
-    leave                           ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.pwp_fail2:
-    add rsp, 16                     ; the pid, parked twice
-    jmp .pwp_fail
 END_FUNC posix_waitpid
 
 ;; The status readers.  Each takes the status word and answers an int or a
@@ -1319,11 +1267,20 @@ DEF_FUNC %1, 16
 END_FUNC %1
 %endmacro
 
-;; Shared tails.  Each expects the status in rax and leaves through the
-;; caller's frame, so each is entered with `jmp` from a wrapper that has one.
-; Plain labels, not functions: each wrapper reaches them with `jmp` after
-; setting up its own frame, and the `leave` here pops that one.  A prologue
-; would push a second rbp that nothing ever pops.
+;; ============================================================================
+;; pw_status_exits -- the status readers' two shared exits:
+;;   pw_ret_int(rax = int64) -> rax = int Value to the jumper's caller, or 0
+;;   pw_ret_bool(eax = 0 or nonzero) -> rax = bool Value to the jumper's caller
+;; Fails: 0
+;;
+;; The status readers' bodies below and posix_waitstatus_to_exitcode are
+;; JUMPED here, never call: a POSIX_WSTATUS wrapper sets up its DEF_FUNC frame
+;; (nothing pushed), converts the argument and jumps to its body with the
+;; status in rax; the body jumps to one of these entries, whose `leave` pops
+;; the jumper's frame and whose `ret` answers the jumper's caller.  Bare: a
+;; prologue would push a second rbp that nothing ever pops.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_status_exits
 pw_ret_int:
     mov rdi, rax
     call val_from_i64
@@ -1341,31 +1298,60 @@ pw_ret_bool:
     INCREF rax
     leave
     ret
+END_FUNC pw_status_exits
 
-pw_exitstatus:
+;; ============================================================================
+;; pw_exitstatus(rax = status) -> WEXITSTATUS, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_exitstatus
     shr rax, 8
     and rax, 0xff
     jmp pw_ret_int
-pw_termsig:
+END_FUNC pw_exitstatus
+
+;; ============================================================================
+;; pw_termsig(rax = status) -> WTERMSIG, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_termsig
     and rax, 0x7f
     jmp pw_ret_int
-pw_stopsig:
+END_FUNC pw_termsig
+
+;; ============================================================================
+;; pw_stopsig(rax = status) -> WSTOPSIG, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_stopsig
     shr rax, 8
     and rax, 0xff
     jmp pw_ret_int
-pw_ifexited:
+END_FUNC pw_stopsig
+
+;; ============================================================================
+;; pw_ifexited(rax = status) -> WIFEXITED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifexited
     and eax, 0x7f
     test eax, eax
     setz al
     movzx eax, al
     jmp pw_ret_bool
-pw_ifstopped:
+END_FUNC pw_ifexited
+
+;; ============================================================================
+;; pw_ifstopped(rax = status) -> WIFSTOPPED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifstopped
     and eax, 0xff
     cmp eax, 0x7f
     sete al
     movzx eax, al
     jmp pw_ret_bool
-pw_ifsignaled:
+END_FUNC pw_ifstopped
+
+;; ============================================================================
+;; pw_ifsignaled(rax = status) -> WIFSIGNALED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifsignaled
     ; glibc: ((signed char) (((status) & 0x7f) + 1) >> 1) > 0
     ;
     ; The signed-char cast is the whole macro.  0x7f + 1 is 128, which as a
@@ -1381,14 +1367,25 @@ pw_ifsignaled:
     test ecx, ecx
     setg al                     ; signed, not setnz
     jmp pw_ret_bool
-pw_ifcontinued:
+END_FUNC pw_ifsignaled
+
+;; ============================================================================
+;; pw_ifcontinued(rax = status) -> WIFCONTINUED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifcontinued
     cmp eax, 0xffff
     sete al
     movzx eax, al
     jmp pw_ret_bool
-pw_coredump:
+END_FUNC pw_ifcontinued
+
+;; ============================================================================
+;; pw_coredump(rax = status) -> WCOREDUMP, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_coredump
     and eax, 0x80
     jmp pw_ret_bool
+END_FUNC pw_coredump
 
 POSIX_WSTATUS posix_wexitstatus, pw_exitstatus, "WEXITSTATUS() takes exactly 1 argument"
 POSIX_WSTATUS posix_wtermsig,    pw_termsig,    "WTERMSIG() takes exactly 1 argument"
@@ -1487,7 +1484,7 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     cmp r12, 4
     jb .prl_call
     mov rax, [rbx + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .prl_call
     mov rdi, rax
@@ -1801,7 +1798,7 @@ DEF_FUNC posix_getpriority, PGP_FRAME
     jne .pgp_ovf
     mov rsi, rax
     mov rdi, [rbp - PGP_WHICH]
-    mov eax, 140                ; SYS_getpriority
+    mov eax, SYS_getpriority
     syscall
     POSIX_CHECK_RET rax, 0, .pgp_fail
     mov edi, 20
@@ -1817,7 +1814,7 @@ DEF_FUNC posix_getpriority, PGP_FRAME
 .pgp_arity:
     FAIL exc_TypeError_type, "getpriority() takes exactly 2 arguments", .pgp_fail
 .pgp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1863,10 +1860,10 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
     mov rdx, rax
     mov rdi, [rbp - PSP2_WHICH]
     mov rsi, [rbp - PSP2_WHO]
-    mov eax, 141                ; SYS_setpriority
+    mov eax, SYS_setpriority
     syscall
     POSIX_CHECK_RET rax, 0, .psp2_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1877,7 +1874,7 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
 .psp2_arity:
     FAIL exc_TypeError_type, "setpriority() takes exactly 3 arguments", .psp2_fail
 .psp2_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1901,10 +1898,10 @@ DEF_FUNC posix_unshare, 16
     cmp rax, rcx
     jne .punsh_ovf
     mov rdi, rax
-    mov eax, 272                ; SYS_unshare
+    mov eax, SYS_unshare
     syscall
     POSIX_CHECK_RET rax, 0, .punsh_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1913,7 +1910,7 @@ DEF_FUNC posix_unshare, 16
 .punsh_arity:
     FAIL exc_TypeError_type, "unshare() takes exactly 1 argument", .punsh_fail
 .punsh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_unshare
@@ -1951,7 +1948,7 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     call tcsetpgrp wrt ..plt
     test eax, eax
     js .pts_errno
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1969,7 +1966,7 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
 .pts_arity:
     FAIL exc_TypeError_type, "tcsetpgrp() takes exactly 2 arguments", .pts_fail
 .pts_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2013,10 +2010,10 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rsi, rax
 .psns_call:
     mov rdi, [rbp - PSNS_FD]
-    mov eax, 308                ; SYS_setns
+    mov eax, SYS_setns
     syscall
     POSIX_CHECK_RET rax, 0, .psns_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2027,7 +2024,7 @@ DEF_FUNC posix_setns, PSNS_FRAME
 .psns_arity:
     FAIL exc_TypeError_type, "setns() takes 1 or 2 arguments", .psns_fail
 .psns_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

@@ -7,11 +7,8 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern bool_false
-extern bool_true
 extern dict_new
 extern exc_TypeError_type
-extern none_singleton
 extern obj_declared_class
 extern obj_decref
 extern obj_incref
@@ -182,7 +179,7 @@ DEF_FUNC type_method_new, TMN_FRAME
     lea rsi, [rbp - TMN_BUF]
     call set_exception
 .tmn_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -456,7 +453,7 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
 .tic_error:
     SET_EXC exc_TypeError_type, "__instancecheck__() takes exactly one argument"
 .tic_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -502,7 +499,7 @@ DEF_FUNC type_method_subclasscheck, TIC_FRAME
 .tsc_error:
     SET_EXC exc_TypeError_type, "__subclasscheck__() takes exactly one argument"
 .tsc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

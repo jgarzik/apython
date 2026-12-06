@@ -8,15 +8,13 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
+%include "syscall.inc"
 
-ASM_INIT
 
 extern pthread_create
 extern pthread_join
 extern free
 extern sys_write
-extern rt_mutex_lock
-extern rt_mutex_unlock
 extern rt_mutex_lock_p
 extern rt_mutex_unlock_p
 extern rt_mutex_lock2_p
@@ -41,7 +39,6 @@ ST_ITERS     equ 100000
 ST_ITERS2    equ 50000
 ST_STW_REQ   equ 2000
 ST_STW_MUT   equ 20000
-SYS_arch_prctl equ 158
 ARCH_SET_GS  equ 0x1001
 
 section .bss

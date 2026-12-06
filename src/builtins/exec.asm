@@ -30,7 +30,6 @@ extern str_from_cstr_heap
 extern code_type
 extern tuple_type
 extern cell_type
-extern none_singleton
 
 section .text
 
@@ -345,4 +344,3 @@ DEF_FUNC load_build_class_lookup, LBC_FRAME
     ret
 END_FUNC load_build_class_lookup
 
-ASM_INIT

@@ -20,6 +20,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
@@ -30,7 +31,7 @@ extern list_type
 extern tuple_type
 extern op_load_attr
 
-section .text
+section .text.hot
 
 ; Check that left=[r13 - 8] (rdx) and right=r14 (rax) are both SmallInts.
 %macro INT_PAIR_S1_OR_DEOPT 1
@@ -87,8 +88,7 @@ DEF_FUNC_BARE op_binary_op_add_int_s1
     jb .add_int_s1_box
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .add_int_s1_box:
     VPUSH r14
     PUBLISH_FRAME
@@ -97,8 +97,7 @@ DEF_FUNC_BARE op_binary_op_add_int_s1
     extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 .add_int_s1_deopt:
     VPUSH r14
     extern op_binop_add_int_heap
@@ -116,8 +115,7 @@ DEF_FUNC_BARE op_binary_op_subtract_int_s1
     jb .sub_int_s1_box
     sub r13, 8
     mov r14, rdx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .sub_int_s1_box:
     VPUSH r14
     PUBLISH_FRAME rax
@@ -125,8 +123,7 @@ DEF_FUNC_BARE op_binary_op_subtract_int_s1
     mov rdi, rdx
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 .sub_int_s1_deopt:
     VPUSH r14
     extern op_binop_sub_int_heap
@@ -145,16 +142,14 @@ DEF_FUNC_BARE op_binary_op_multiply_int_s1
     V_FROM_I64 rax, rdx, .mul_int_s1_box
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .mul_int_s1_box:
     VPUSH r14
     PUBLISH_FRAME
     mov rdi, rax
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 .mul_int_s1_deopt:
     VPUSH r14
     extern op_binop_mul_int_heap
@@ -182,8 +177,7 @@ DEF_FUNC_BARE op_binary_op_floordiv_int_s1
     V_FROM_I64 rax, rdx, .fdiv_int_s1_deopt
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .fdiv_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -203,8 +197,7 @@ DEF_FUNC_BARE op_binary_op_and_int_s1
     add rax, rcx
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .and_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -224,8 +217,7 @@ DEF_FUNC_BARE op_binary_op_or_int_s1
     add rax, rcx
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .or_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -242,8 +234,7 @@ DEF_FUNC_BARE op_binary_op_xor_int_s1
     xor rax, [rel v_int_bias]
     sub r13, 8
     mov r14, rax
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .xor_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -273,8 +264,7 @@ DEF_FUNC_BARE op_binary_op_remainder_int_s1
     add rdx, [rel v_int_bias]
     sub r13, 8
     mov r14, rdx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .mod_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -301,8 +291,7 @@ DEF_FUNC_BARE op_binary_op_lshift_int_s1
     V_FROM_I64 rdx, rax, .lsh_int_s1_deopt
     sub r13, 8
     mov r14, rdx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .lsh_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -324,8 +313,7 @@ DEF_FUNC_BARE op_binary_op_rshift_int_s1
     add rdx, [rel v_int_bias]
     sub r13, 8
     mov r14, rdx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .rsh_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -347,8 +335,7 @@ DEF_FUNC_BARE op_binary_op_truediv_int_s1
     movq r14, xmm0
     V_FROM_F64 r14, rdx
     sub r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .tdiv_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -438,8 +425,7 @@ DEF_FUNC_BARE %1
     movq r14, xmm0
     V_FROM_F64 r14, rdx
     sub r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 %%deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -466,8 +452,7 @@ DEF_FUNC_BARE op_binary_op_truediv_float_s1
     movq r14, xmm0
     V_FROM_F64 r14, rdx
     sub r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .tdiv_f_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 122
@@ -494,8 +479,7 @@ DEF_FUNC_BARE op_compare_op_int_s1
     lea rax, [rel bool_true]
     cmovne r14, rax
     sub r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .cmp_int_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 107
@@ -584,8 +568,7 @@ DEF_FUNC_BARE op_compare_op_float_s1
     lea rax, [rel bool_true]
     cmovne r14, rax
     sub r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .cf_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 107
@@ -700,17 +683,13 @@ DEF_FUNC_BARE %1
     jne %%cold_nonlocal
     dec dword [rdi + PyObject.ob_ref_local]
     jz %%cold_zero
-    add rbx, 2
-    DISPATCH_S1
-
+    DISPATCH_S1_SKIP 1
 %%cold_zero:
     VPUSH r14
     PUBLISH_FRAME r11
     extern obj_decref_local_zero
     call obj_decref_local_zero
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 %%cold_nonlocal:
     test edx, edx
     jz %%immortal
@@ -718,13 +697,9 @@ DEF_FUNC_BARE %1
     PUBLISH_FRAME r11
     extern obj_decref_shared_p
     call obj_decref_shared_p
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 %%immortal:
-    add rbx, 2
-    DISPATCH_S1
-
+    DISPATCH_S1_SKIP 1
 %%unlock_deopt:
 %if %3
     OBJ_UNLOCK rdi
@@ -775,9 +750,7 @@ DEF_FUNC_BARE op_store_subscr_list_int_s1
     mov r14, rdi                    ; hold container in r14 across first decref
     DECREF_V_LEAF rax, rdx
     DECREF_OBJ_LEAF r14, rdx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .ssl_s1_unlock_deopt:
     OBJ_UNLOCK rdi
 .ssl_s1_deopt:
@@ -821,9 +794,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     jne .lai_s1_nonlocal
     dec dword [rdi + PyObject.ob_ref_local]
     jz .lai_s1_zero
-    add rbx, 18
-    DISPATCH_S1
-
+    DISPATCH_S1_SKIP 9
 %ifndef NO_THREADED_IC
 .lai_s1_mt:
     mov rdi, r14
@@ -865,9 +836,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     PUBLISH_FRAME r11
     extern obj_decref_local_zero
     call obj_decref_local_zero
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lai_s1_nonlocal:
     test edx, edx
     jz .lai_s1_immortal
@@ -875,13 +844,9 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     PUBLISH_FRAME r11
     extern obj_decref_shared_p
     call obj_decref_shared_p
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lai_s1_immortal:
-    add rbx, 18
-    DISPATCH_S1
-
+    DISPATCH_S1_SKIP 9
 .lai_s1_deopt:
     mov dword [rbx], 0
 .lai_s1_deopt_mt:
@@ -907,9 +872,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
     mov [r13], rax                  ; method (deeper)
     mov [r13 + 8], r14              ; self (TOS)
     add r13, 16
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lamnd_s1_deopt:
     VPUSH r14
     cmp byte [rel rt_threaded], 0

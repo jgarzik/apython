@@ -9,12 +9,11 @@
 %include "object.inc"
 %include "attach.inc"
 %include "value.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern bytes_type
 extern bytes_from_data
@@ -37,7 +36,6 @@ extern ap_malloc
 extern ap_free
 extern ap_memset
 extern ap_strlen
-extern none_singleton
 
 ; --- libc resolver / network / interface functions ---
 extern __errno_location
@@ -63,8 +61,6 @@ extern sethostname
 AF_INET_VAL      equ 2
 AF_INET6_VAL     equ 10
 EAI_SYSTEM_VAL   equ -11
-ERANGE_VAL       equ 34
-EAFNOSUPPORT_VAL equ 97
 NI_MAXHOST_VAL   equ 1025
 NI_MAXSERV_VAL   equ 32
 INET6_ADDRSTRLEN equ 46
@@ -151,7 +147,7 @@ END_FUNC sd_int_arg
 DEF_FUNC_LOCAL sd_opt_cstr, 8
     push rbx
     mov rbx, rdi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .is_none
     V_TEST_PTR rbx, rax
@@ -211,7 +207,7 @@ END_FUNC sd_opt_cstr
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL sd_req_cstr, 0
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bad_type
     call sd_opt_cstr
@@ -222,7 +218,7 @@ DEF_FUNC_LOCAL sd_req_cstr, 0
 .bad_type:
     FAIL exc_TypeError_type, "expecting str or bytes", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sd_req_cstr
@@ -256,7 +252,7 @@ DEF_FUNC_LOCAL sd_make_pair, SMP_FRAME
     DECREF_V rax, rcx
     mov rax, [rbp - SMP_V1]
     DECREF_V rax, rcx
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -275,7 +271,7 @@ DEF_FUNC_LOCAL sd_gai_err_pair, SGE_FRAME
     mov edi, esi
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .non_sys:
@@ -301,7 +297,7 @@ DEF_FUNC_LOCAL sd_gai_err_pair, SGE_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sd_gai_err_pair
@@ -423,7 +419,7 @@ DEF_FUNC_LOCAL sd_hostent_to_tuple, SHT_FRAME
     jz .f3
     call obj_decref
 .f3:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -695,8 +691,7 @@ DEF_FUNC_LOCAL sock_getnameinfo_fn, GNI_FRAME
     mov rdi, r12
     mov rsi, rax
     call sd_make_pair                   ; err: checked via test rax, rax below
-    test rax, rax
-    jz .fail
+    ERR_NULL .fail
     mov r12, rax
     xor edi, edi
     call val_from_i64
@@ -767,7 +762,7 @@ DEF_FUNC_LOCAL sock_gethostbyname_ex_fn, GHN_FRAME
     mov [rbp - GHN_RC], rax
     ALLOW_THREADS_END
 
-    cmp dword [rbp - GHN_RC], ERANGE_VAL
+    cmp dword [rbp - GHN_RC], ERANGE
     jne .done_call
     mov rdi, [rbp - GHN_BUF]
     call ap_free
@@ -901,7 +896,7 @@ DEF_FUNC_LOCAL sock_gethostbyaddr_fn, GHA_FRAME
     mov [rbp - GHA_RC], rax
     ALLOW_THREADS_END
 
-    cmp dword [rbp - GHA_RC], ERANGE_VAL
+    cmp dword [rbp - GHA_RC], ERANGE
     jne .done_call
     mov rdi, [rbp - GHA_BUF]
     call ap_free
@@ -1022,7 +1017,7 @@ DEF_FUNC_LOCAL sock_getservbyname_fn, GSN_FRAME
     leave
     ret
 .not_found:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1090,7 +1085,7 @@ DEF_FUNC_LOCAL sock_getservbyport_fn, GSP_FRAME
     leave
     ret
 .not_found:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1138,7 +1133,7 @@ DEF_FUNC_LOCAL sock_getprotobyname_fn, GPB_FRAME
     leave
     ret
 .not_found:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1322,8 +1317,7 @@ DEF_FUNC_LOCAL sock_if_nameindex_fn, IFNI_FRAME
     mov rdi, r12
     mov rsi, rax
     call sd_make_pair                   ; err: checked via test rax, rax below
-    test rax, rax
-    jz .free_fail
+    ERR_NULL .free_fail
     mov r12, rax
     mov rdi, [rbp - IFNI_LIST]
     mov rsi, r12
@@ -1456,7 +1450,7 @@ DEF_FUNC_LOCAL sock_sethostname_fn, 0
     call sethostname wrt ..plt
     test eax, eax
     jnz .os_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

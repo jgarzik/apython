@@ -14,9 +14,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
-extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
@@ -34,8 +32,6 @@ extern exc_RecursionError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern float_repr
-extern float_to_f64
-extern float_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
@@ -45,26 +41,20 @@ extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_repr
-extern int_type
 extern list_append
 extern list_new
-extern list_type
 extern math_bind_kw_named
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
-extern obj_repr
 extern recursion_limit
 extern set_exception
 extern set_type_error_with_typename
 extern str_from_cstr_heap
 extern str_new_heap
-extern str_type
 extern tuple_new
-extern tuple_type
 extern type_stamp_methods
 extern type_type
 
@@ -248,7 +238,7 @@ END_FUNC jbuf_append_u4
 ;; ============================================================================
 ;; je_is_str(rdi = Value) -> eax = 1 if str or str subclass, 0 otherwise
 ;; ============================================================================
-DEF_FUNC_BARE je_is_str
+DEF_FUNC_BARE_LOCAL je_is_str
     V_TEST_PTR rdi, rax
     ja .no
     test rdi, rdi
@@ -741,7 +731,7 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
 
     ; arg 0: markers must be dict or None
     mov rdi, [rbx]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .chk_seps
     V_TEST_PTR rdi, rax
@@ -1024,7 +1014,7 @@ EMA_KEY   equ 24
 EMA_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL enc_marker_add, EMA_FRAME
     mov rax, [rdi + PyJsonEncoderObject.je_markers]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .no_markers
     mov [rbp - EMA_MK], rax
@@ -1110,7 +1100,7 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     mov [rbp - EWO_OBJ], rdx
 
     ; Check None, True, False first (exact pointer identity)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .do_null
     lea rax, [rel bool_true]
@@ -1248,8 +1238,7 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     lea rsi, [rbp - EWO_OBJ]
     mov edx, 1
     call obj_call_n                     ; err: checked via test rax, rax below
-    test rax, rax
-    jz .def_fail_mk
+    ERR_NULL .def_fail_mk
     mov [rbp - EWO_NEW], rax
 
     mov rdi, [rbp - EWO_ENC]
@@ -1462,7 +1451,7 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     lea rax, [rel bool_false]
     cmp rdx, rax
     je .k_false
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .k_null
 
@@ -1777,7 +1766,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
 .fail_list:
     mov rdi, [rbp - ECD_LIST]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC enc_collect_dict_items

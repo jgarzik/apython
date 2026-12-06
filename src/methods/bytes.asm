@@ -18,15 +18,6 @@ extern bytes_like_ptr_len
 extern int_is_integer
 extern obj_as_index
 extern obj_as_index_clamped
-extern bytearray_data
-extern bytearray_new
-extern bytearray_tp_iter
-extern bytearray_subscript
-extern bytearray_ass_subscript
-extern bytearray_contains
-extern exc_MemoryError_type
-extern none_singleton
-extern _bytes_decode_impl
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -45,8 +36,6 @@ extern tuple_type_call
 extern PyObject_CheckBuffer
 extern PyObject_GetBuffer
 extern PyBuffer_Release
-extern bool_false
-extern bool_true
 
 ; Set entry layout constants (must match set.asm)
 
@@ -130,6 +119,7 @@ BH_HEXLEN equ 24
 BH_SEP    equ 32            ; the separator character, or -1 for none
 BH_GROUP  equ 40            ; bytes per separator, always positive
 BH_FROMRIGHT equ 48         ; 1 when the grouping counts from the right
+BH_TMP    equ 56            ; a temporary held across a call
 BH_FRAME  equ 64            ; + 0 pushes = 64, 16-aligned
 
 DEF_FUNC bytes_method_hex, BH_FRAME
@@ -261,13 +251,13 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     sub rsi, [rbp - BH_BUF]
     mov rdi, [rbp - BH_BUF]
     call str_new_heap
-    push rax                    ; save result
+    mov [rbp - BH_TMP], rax  ; save result
 
     ; Free temp buffer
     mov rdi, [rbp - BH_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - BH_TMP]
     leave
     ret
 
@@ -279,10 +269,8 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     leave
     ret
 
-.bh_group_zero:
-    SET_EXC exc_ValueError_type, "bytes_per_sep must be non-zero"
 .bh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_hex
@@ -390,6 +378,7 @@ BFH_N     equ 24
 BFH_I     equ 32
 BFH_POS   equ 40
 BFH_TYPE  equ 48
+BFH_TMP   equ 56            ; a temporary held across a call
 BFH_FRAME equ 64            ; + 0 pushes = 64
 
 DEF_FUNC bytes_fromhex_impl, BFH_FRAME
@@ -453,9 +442,9 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     jge .bfh_odd
     mov rdx, [rbp - BFH_SRC]
     movzx eax, byte [rdx + PyStrObject.data + rcx]
-    push r8
+    mov [rbp - BFH_TMP], r8
     call bfh_digit
-    pop r8
+    mov r8, [rbp - BFH_TMP]
     cmp eax, -1
     je .bfh_bad
     or r8d, eax
@@ -565,25 +554,25 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov rsi, [rbp - BFH_I]
     call bfh_set_position
 .bfh_nomem:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bfh_type:
     mov rsi, rdi
     CSTRING rdi, `fromhex() argument must be str, not \x02`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bfh_args:
     SET_EXC exc_TypeError_type, "fromhex() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_fromhex_impl
 
 ;; bfh_digit(eax = a character) -> eax = its value, or -1
-DEF_FUNC_BARE bfh_digit
+DEF_FUNC_BARE_LOCAL bfh_digit
     cmp al, '0'
     jb .bd_no
     cmp al, '9'
@@ -718,6 +707,7 @@ BAF_N     equ 56
 BAF_BAD   equ 64            ; the element the message names, for a tuple
 BAF_ARGS  equ 72
 BAF_NARGS equ 80
+BAF_TMP   equ 88            ; a temporary held across a call
 BAF_FRAME equ 96            ; + 0 pushes = 96, 16-aligned
 
 DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
@@ -754,7 +744,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .baf_start_clamped
     call obj_as_index_clamped
@@ -775,13 +765,13 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .baf_window
-    push r11
+    mov [rbp - BAF_TMP], r11
     call obj_as_index_clamped
     ERR_M1 .baf_fail
-    pop r11
+    mov r11, [rbp - BAF_TMP]
     mov rcx, [rbp - BAF_SLEN]
     test rax, rax
     jns .baf_end_ok
@@ -923,7 +913,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     call set_exception
     jmp .baf_fail
 .baf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_affix
@@ -1066,7 +1056,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bc_start_ok
     push r8
@@ -1088,7 +1078,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bc_have_range
     push r8
@@ -1217,7 +1207,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     lea rsp, [rbp - BC_FRAME]
     lea rdi, [rbp - BC_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_count
@@ -1232,6 +1222,7 @@ BF_SELF   equ 8
 BF_SUB    equ 16
 BF_ARGS   equ 24
 BF_NARGS  equ 32
+BF_TMP    equ 40            ; a temporary held across a call
 BF_ONE    equ 80            ; a one-byte bytes header (33B), for an int needle
 ; Derived, not picked: the fabricated header above runs from rbp-BF_ONE
 ; upward, so a hand-chosen 48 landed on its data byte and the int-needle
@@ -1253,7 +1244,7 @@ BF_FRAME  equ 208           ; + 0 pushes = 208, 16-aligned
 ;; four and neither of the others.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_find_impl, BF_FRAME
+DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     mov qword [rbp - BF_VIEW + Py_buffer.obj], 0
     mov [rbp - BF_RIGHT], rdx
     mov [rbp - BF_MISS], rcx
@@ -1299,7 +1290,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bf_start_ok
     call obj_as_index_clamped
@@ -1316,13 +1307,13 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 24]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .bf_have_range
-    push r11
+    mov [rbp - BF_TMP], r11
     call obj_as_index_clamped
     ERR_M1 .bf_fail
-    pop r11
+    mov r11, [rbp - BF_TMP]
     mov rcx, [rbp - BF_SLEN]
     test rax, rax
     jns .bf_end_ok
@@ -1421,13 +1412,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     leave
     ret
 
-.bf_found_zero:
-    lea rdi, [rbp - BF_VIEW]
-    call PyBuffer_Release
-    mov rax, V_INT(0)
-    leave
-    ret
-
 .bf_not_found:
     cmp qword [rbp - BF_MISS], 0
     jne .bf_miss_error
@@ -1468,7 +1452,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rsp, [rbp - BF_FRAME]
     lea rdi, [rbp - BF_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_find_impl
@@ -1533,7 +1517,7 @@ BST_RES   equ 48
 BST_VIEW  equ BST_RES + Py_buffer_size ; 144
 BST_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
-DEF_FUNC bytes_strip_impl, BST_FRAME
+DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
     mov qword [rbp - BST_VIEW + Py_buffer.obj], 0
     mov [rbp - BST_MODE], rdx
     cmp rsi, 1
@@ -1632,7 +1616,7 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
 .bst_fail:
     lea rdi, [rbp - BST_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_strip_impl
@@ -1640,7 +1624,7 @@ END_FUNC bytes_strip_impl
 ;; bst_in_set(edi = a byte) -> eax = 1 when it is to be stripped.  Reads the
 ;; caller's BST_CHARS/BST_CLEN through rbp, which is why it is not a
 ;; standalone function.
-DEF_FUNC_BARE bst_in_set
+DEF_FUNC_BARE_LOCAL bst_in_set
     push rcx
     push rdx
     mov rcx, [rbp - BST_CHARS]
@@ -1722,10 +1706,11 @@ BPT_NLEN  equ 32
 BPT_RIGHT equ 40
 BPT_POS   equ 48
 BPT_VIEW  equ BPT_POS + Py_buffer_size  ; 144
+BPT_TMP   equ 152           ; a temporary held across a call
 BPT_FRAME equ 152           ; + 1 push = 160, 16-aligned
 
 extern tuple_new
-DEF_FUNC bytes_partition_impl, BPT_FRAME
+DEF_FUNC_LOCAL bytes_partition_impl, BPT_FRAME
     push rbx
     mov qword [rbp - BPT_VIEW + Py_buffer.obj], 0
     mov [rbp - BPT_RIGHT], rdx
@@ -1855,18 +1840,18 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     mov [rcx + 16], rax
     xor r8d, r8d
 .bpt_missing_fill:
-    push r8
+    mov [rbp - BPT_TMP], r8
     xor edi, edi
     xor esi, esi
     call bytes_from_data
-    pop r8
+    mov r8, [rbp - BPT_TMP]
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + r8], rax
-    push r8
+    mov [rbp - BPT_TMP], r8
     xor edi, edi
     xor esi, esi
     call bytes_from_data
-    pop r8
+    mov r8, [rbp - BPT_TMP]
     mov rcx, [rbx + PyTupleObject.ob_item]
     add r8, 8
     mov [rcx + r8], rax
@@ -1895,7 +1880,7 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     lea rsp, [rbp - BPT_FRAME - 8]      ; whatever a site still had pushed
     lea rdi, [rbp - BPT_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1939,6 +1924,7 @@ BR_COUNT  equ 64            ; replacements still allowed; -1 is "no limit", and
                             ; raw Value, with 0 meaning it was not given
 BR_OVIEW  equ BR_COUNT + Py_buffer_size ; 160
 BR_NVIEW  equ BR_OVIEW + Py_buffer_size ; 256
+BR_TMP    equ 264           ; a temporary held across a call
 BR_FRAME  equ 264           ; + 5 pushes = 304, 16-aligned
 
 DEF_FUNC bytes_method_replace, BR_FRAME
@@ -2044,13 +2030,13 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     jl .br_copy_tail
 
     ; memcmp at scan position
-    push rcx
+    mov [rbp - BR_TMP], rcx
     mov rdi, [rbp - BR_SELF]
     add rdi, rcx
     mov rsi, [rbp - BR_OLD]
     mov rdx, r15
     call ap_memcmp
-    pop rcx
+    mov rcx, [rbp - BR_TMP]
     test eax, eax
     jnz .br_no_match
 
@@ -2062,12 +2048,12 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     jl .br_space_ok
     shl rax, 1
     mov [rbp - BR_BUFSZ], rax
-    push rcx
+    mov [rbp - BR_TMP], rcx
     mov rdi, [rbp - BR_BUF]
     mov rsi, rax
     call ap_realloc
     mov [rbp - BR_BUF], rax
-    pop rcx
+    mov rcx, [rbp - BR_TMP]
 .br_space_ok:
 
     ; Copy new_str into buffer
@@ -2238,7 +2224,7 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     call PyBuffer_Release
     lea rdi, [rbp - BR_OVIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2264,9 +2250,12 @@ BSP_SEP    equ 32           ; the separator object, for the refusal
 BSP_SEPV   equ 40           ; resolved sep Value (0 = omitted/None)
 BSP_MAXV   equ 48           ; resolved maxsplit Value (0 = omitted)
 BSP_VIEW   equ BSP_MAXV + Py_buffer_size ; 144
-BSP_FRAME  equ 152          ; + 5 pushes = 192, 16-aligned
+BSP_ITEM   equ 152          ; a piece, owned, across list_append
+BSP_CUR    equ 160          ; the scan cursor, across the calls
+BSP_SEG    equ 168          ; the segment start, likewise
+BSP_FRAME  equ 168          ; + 5 pushes = 208, 16-aligned
 
-DEF_FUNC bytes_split_impl, BSP_FRAME
+DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     push rbx
     push r12
     push r13
@@ -2367,7 +2356,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     mov rax, [rbp - BSP_SEPV]
     test rax, rax
     jz .bsp_no_sep
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .bsp_no_sep
 
@@ -2434,7 +2423,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     jmp .bsp_ws_wordscan
 
 .bsp_ws_wordend:
-    push rcx
+    mov [rbp - BSP_CUR], rcx
     mov rdi, rbx
     add rdi, r15
     mov rsi, rcx
@@ -2442,11 +2431,11 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    push rax
+    mov [rbp - BSP_ITEM], rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - BSP_ITEM]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - BSP_CUR]
     cmp qword [rbp - BSP_MAX], 0
     jl .bsp_ws_scan             ; negative: no limit, never counts down
     dec qword [rbp - BSP_MAX]
@@ -2502,8 +2491,8 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     jnz .bsp_sep_nomatch
 
     ; Found separator at rcx — extract segment [r11..rcx)
-    push rcx
-    push r11
+    mov [rbp - BSP_CUR], rcx
+    mov [rbp - BSP_SEG], r11
     mov rdi, rbx
     add rdi, r11
     mov rsi, rcx
@@ -2511,12 +2500,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    push rax
+    mov [rbp - BSP_ITEM], rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - BSP_ITEM]
     call obj_decref
-    pop r11
-    pop rcx
+    mov r11, [rbp - BSP_SEG]
+    mov rcx, [rbp - BSP_CUR]
 
     ; Advance past separator
     add rcx, r14
@@ -2539,9 +2528,9 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    push rax
+    mov [rbp - BSP_ITEM], rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - BSP_ITEM]
     call obj_decref
 
     lea rdi, [rbp - BSP_VIEW]
@@ -2674,7 +2663,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     cmp al, 13
     jbe .bsp_is_space_yes
 .bsp_is_space_no:
-    xor eax, eax
+    RET_NULL
     ret
 .bsp_is_space_yes:
     mov eax, 1
@@ -2723,7 +2712,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     lea rsp, [rbp - BSP_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BSP_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2766,6 +2755,7 @@ BJ_COUNT  equ 64        ; item count
 BJ_ACQ    equ 72        ; number of acquired Py_buffers in BJ_VIEWS
 BJ_BADTYP equ 80        ; type name cstr for .bj_bad_item
 BJ_SVIEW  equ 80 + Py_buffer_size ; 176 (Py_buffer for separator)
+BJ_ARGS   equ 184       ; the args pointer, across the iterability probe
 BJ_FRAME  equ 184       ; + 5 pushes = 224, 16-aligned
 
 ; Release the sequence bytes.join() materialised for itself, if it made one.
@@ -2821,7 +2811,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ; CPython's own wording for a non-iterable here is "can only join an
     ; iterable", not the generic one tuple() would raise, so the question is
     ; asked before the tuple is built.
-    push rdi
+    mov [rbp - BJ_ARGS], rdi
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bj_not_iterable_pop
@@ -2834,8 +2824,8 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     jz .bj_not_iterable_pop
     mov rdi, rax
     call obj_decref
-    pop rdi
-    lea rsi, [rdi + 8]          ; &args[1]; rdi is still the args pointer
+    mov rdi, [rbp - BJ_ARGS]
+    lea rsi, [rdi + 8]          ; &args[1]
     lea rdi, [rel tuple_type]
     mov edx, 1
     call tuple_type_call        ; raises for a non-iterable, as CPython does -- err: the 0 is tested just below

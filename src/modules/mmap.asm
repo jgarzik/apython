@@ -23,14 +23,11 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
 extern dict_new
-extern dict_set
 extern module_new
 extern obj_decref
 extern str_from_cstr_heap
@@ -100,7 +97,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE mc_handle_at
+DEF_FUNC_BARE_LOCAL mc_handle_at
     xor eax, eax
     test rdi, rdi
     js .mha_no
@@ -130,7 +127,7 @@ END_FUNC mc_handle_at
 ;; mc_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE mc_arg_int
+DEF_FUNC_BARE_LOCAL mc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 is handed on as it is
@@ -156,7 +153,7 @@ DEF_FUNC_LOCAL mc_state_arg, MSA_FRAME
 .msa_bad:
     SET_EXC exc_ValueError_type, "mmap closed or invalid"
 .msa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mc_state_arg
@@ -165,7 +162,7 @@ END_FUNC mc_state_arg
 ;; mc_buffer(rdi = a Value) -> rax = data pointer, rdx = length, rax = 0 when
 ;;   it is neither bytes nor bytearray
 ;; ============================================================================
-DEF_FUNC_BARE mc_buffer
+DEF_FUNC_BARE_LOCAL mc_buffer
     V_TEST_PTR rdi, rax
     ja .mb_no
     test rdi, rdi
@@ -264,7 +261,7 @@ MM_FD    equ 40                 ; in the frame, not in registers: an argument
 MM_PROT  equ 48                 ; with __index__ runs Python, and nothing in
 MM_FLAGS equ 56                 ; r8-r10 survives that
 MM_FRAME equ 64                 ; + 0 pushes = 64, 16-aligned
-DEF_FUNC mc_map, MM_FRAME
+DEF_FUNC_LOCAL mc_map, MM_FRAME
     cmp rsi, 5
     jne .mm_nargs
     mov [rbp - MM_ARGS], rdi
@@ -340,7 +337,7 @@ END_FUNC mc_map
 ;; ============================================================================
 MU_IDX   equ 8
 MU_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
-DEF_FUNC mc_unmap, MU_FRAME
+DEF_FUNC_LOCAL mc_unmap, MU_FRAME
     cmp rsi, 1
     jne .mu_nargs
     xor esi, esi
@@ -396,7 +393,7 @@ END_FUNC mc_unmap
 ;; _mmapcore.size(handle) -> the mapping's length in bytes
 ;; ============================================================================
 MZ_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
-DEF_FUNC mc_size, MZ_FRAME
+DEF_FUNC_LOCAL mc_size, MZ_FRAME
     cmp rsi, 1
     jne .mz_nargs
     xor esi, esi
@@ -424,7 +421,7 @@ MR_H     equ 8
 MR_START equ 16
 MR_N     equ 24
 MR_FRAME equ 40                 ; + 1 push = 48, 16-aligned
-DEF_FUNC mc_read, MR_FRAME
+DEF_FUNC_LOCAL mc_read, MR_FRAME
     push rbx
     cmp rsi, 3
     jne .mr_nargs
@@ -501,7 +498,7 @@ MW_START equ 16
 MW_SRC   equ 24
 MW_N     equ 32
 MW_FRAME equ 56                 ; + 1 push = 64, 16-aligned
-DEF_FUNC mc_write, MW_FRAME
+DEF_FUNC_LOCAL mc_write, MW_FRAME
     push rbx
     cmp rsi, 3
     jne .mw_nargs
@@ -577,7 +574,7 @@ MF_START equ 32
 MF_END   equ 40
 MF_REV   equ 48
 MF_FRAME equ 56                 ; + 1 push = 64, 16-aligned
-DEF_FUNC mc_find, MF_FRAME
+DEF_FUNC_LOCAL mc_find, MF_FRAME
     push rbx
     cmp rsi, 5
     jne .mf_nargs
@@ -700,7 +697,7 @@ END_FUNC mc_find
 ;; call's register shuffling.  rcx, rdx and r8 are the caller's loop state and
 ;; are preserved.
 ;; ============================================================================
-DEF_FUNC_BARE mc_match_at
+DEF_FUNC_BARE_LOCAL mc_match_at
     push rcx
     push rsi
     push rdi
@@ -743,7 +740,7 @@ MQ_H     equ 8
 MQ_OFF   equ 16
 MQ_SIZE  equ 24
 MQ_FRAME equ 40                 ; + 1 push = 48, 16-aligned
-DEF_FUNC mc_flush, MQ_FRAME
+DEF_FUNC_LOCAL mc_flush, MQ_FRAME
     push rbx
     cmp rsi, 3
     jne .mq_nargs
@@ -812,7 +809,7 @@ MREMAP_MAYMOVE equ 1
 MX_H     equ 8
 MX_NEW   equ 16
 MX_FRAME equ 40                 ; + 1 push = 48, 16-aligned
-DEF_FUNC mc_resize, MX_FRAME
+DEF_FUNC_LOCAL mc_resize, MX_FRAME
     push rbx
     cmp rsi, 2
     jne .mx_nargs
@@ -877,7 +874,7 @@ MV_DEST  equ 16
 MV_SRC   equ 24
 MV_N     equ 32
 MV_FRAME equ 56                 ; + 1 push = 64, 16-aligned
-DEF_FUNC mc_move, MV_FRAME
+DEF_FUNC_LOCAL mc_move, MV_FRAME
     push rbx
     cmp rsi, 4
     jne .mv_nargs
@@ -973,7 +970,7 @@ MA_OPT   equ 16
 MA_START equ 24
 MA_LEN   equ 32
 MA_FRAME equ 56                 ; + 1 push = 64, 16-aligned
-DEF_FUNC mc_advise, MA_FRAME
+DEF_FUNC_LOCAL mc_advise, MA_FRAME
     push rbx
     cmp rsi, 4
     jne .ma_nargs
@@ -1053,8 +1050,7 @@ MBG_OBJ   equ 8
 MBG_VIEW  equ 16
 MBG_FLAGS equ 24
 MBG_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global mmapbuf_bf_getbuffer
-DEF_FUNC mmapbuf_bf_getbuffer, MBG_FRAME
+DEF_FUNC_LOCAL mmapbuf_bf_getbuffer, MBG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - MBG_OBJ], rdi
@@ -1124,8 +1120,7 @@ END_FUNC mmapbuf_bf_getbuffer
 ;; ============================================================================
 ;; mmapbuf_bf_releasebuffer(rdi = PyMmapBufObject*, rsi = Py_buffer*) -> void
 ;; ============================================================================
-global mmapbuf_bf_releasebuffer
-DEF_FUNC mmapbuf_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL mmapbuf_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyMmapBufObject.mb_handle]
@@ -1165,7 +1160,7 @@ section .text
 MAB_H     equ 8
 MAB_WR    equ 16
 MAB_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC mc_as_buffer, MAB_FRAME
+DEF_FUNC_LOCAL mc_as_buffer, MAB_FRAME
     push rbx
     cmp rsi, 2
     jne .mab_nargs
@@ -1287,7 +1282,6 @@ mmapbuf_type:
 
 section .rodata
 mb_tp_name:    db "_mmapcore.MmapBuffer", 0
-mb_fmt_B:      db "B", 0
 mc_name:       db "_mmapcore", 0
 mc_n_map:      db "map", 0
 mc_n_unmap:    db "unmap", 0

@@ -9,8 +9,6 @@
 %include "object.inc"
 
 extern str_from_cstr
-extern __gmpz_init
-extern __gmpz_set_si
 extern int_add
 extern int_sub
 extern int_mul
@@ -33,7 +31,7 @@ extern type_type
 ;; bool_repr(PyObject *self) -> PyObject*
 ;; Returns "True" or "False" string
 ;; ============================================================================
-DEF_FUNC bool_repr
+DEF_FUNC_LOCAL bool_repr
     ; Check if this is True or False
     lea rax, [rel bool_true]
     cmp rdi, rax
@@ -53,7 +51,7 @@ END_FUNC bool_repr
 ;; bool_hash(PyObject *self) -> int64
 ;; True -> 1, False -> 0
 ;; ============================================================================
-DEF_FUNC_BARE bool_hash
+DEF_FUNC_BARE_LOCAL bool_hash
     lea rax, [rel bool_true]
     cmp rdi, rax
     je .hash_true
@@ -68,7 +66,7 @@ END_FUNC bool_hash
 ;; bool_bool(PyObject *self) -> int
 ;; True -> 1, False -> 0
 ;; ============================================================================
-DEF_FUNC_BARE bool_bool
+DEF_FUNC_BARE_LOCAL bool_bool
     lea rax, [rel bool_true]
     cmp rdi, rax
     je .ret_true
@@ -83,7 +81,7 @@ END_FUNC bool_bool
 ;; bool_from_int(int value) -> PyObject*
 ;; Returns True if value != 0, else False
 ;; ============================================================================
-DEF_FUNC_BARE bool_from_int
+DEF_FUNC_BARE_LOCAL bool_from_int
     test edi, edi
     jnz .true
     lea rax, [rel bool_false]
@@ -110,6 +108,8 @@ END_FUNC bool_from_int
 ;;
 ;; CPython never compiles `True & False` as a runtime operation (its folder
 ;; settles it), so nothing running from a .pyc had reached this.
+
+BB_FRAME equ 8                  ; + 1 push = 16, 16-aligned
 
 ; %1 = the int_* implementation to delegate to
 %macro BOOL_BITWISE_BODY 1
@@ -143,19 +143,19 @@ END_FUNC bool_from_int
 
 ;; bool_and(rdi = left, rsi = right) -> Value
 global bool_and
-DEF_FUNC bool_and
+DEF_FUNC bool_and, BB_FRAME
     BOOL_BITWISE_BODY int_and
 END_FUNC bool_and
 
 ;; bool_or(rdi = left, rsi = right) -> Value
 global bool_or
-DEF_FUNC bool_or
+DEF_FUNC bool_or, BB_FRAME
     BOOL_BITWISE_BODY int_or
 END_FUNC bool_or
 
 ;; bool_xor(rdi = left, rsi = right) -> Value
 global bool_xor
-DEF_FUNC bool_xor
+DEF_FUNC bool_xor, BB_FRAME
     BOOL_BITWISE_BODY int_xor
 END_FUNC bool_xor
 
@@ -171,7 +171,7 @@ END_FUNC bool_xor
 ;; True and False are heap singletons, so rdi is a PyObject* (bool_true or
 ;; bool_false), not a 0/1 integer payload.
 ;; ============================================================================
-DEF_FUNC_BARE bool_positive
+DEF_FUNC_BARE_LOCAL bool_positive
     lea rcx, [rel bool_true]
     xor eax, eax
     cmp rdi, rcx
@@ -183,7 +183,7 @@ END_FUNC bool_positive
 ;; ============================================================================
 ;; bool_absolute: abs(False) -> 0, abs(True) -> 1
 ;; ============================================================================
-DEF_FUNC_BARE bool_absolute
+DEF_FUNC_BARE_LOCAL bool_absolute
     lea rcx, [rel bool_true]
     xor eax, eax
     cmp rdi, rcx
@@ -198,7 +198,7 @@ END_FUNC bool_absolute
 ;; rdi = self (either bool payload 0/1, or heap ptr bool singleton ptr)
 ;; rsi = name string
 ;; ============================================================================
-DEF_FUNC bool_getattr
+DEF_FUNC_LOCAL bool_getattr
     push rbx
     push r12
     mov rbx, rdi           ; self (payload or ptr)
@@ -419,7 +419,7 @@ section .text
 ;; none_repr(PyObject *self) -> PyObject*
 ;; Returns a new string "None"
 ;; ============================================================================
-DEF_FUNC_BARE none_repr
+DEF_FUNC_BARE_LOCAL none_repr
     lea rdi, [rel none_str]
     jmp str_from_cstr
 END_FUNC none_repr
@@ -428,7 +428,7 @@ END_FUNC none_repr
 ;; none_hash(PyObject *self) -> int64
 ;; Returns a fixed hash value for None
 ;; ============================================================================
-DEF_FUNC_BARE none_hash
+DEF_FUNC_BARE_LOCAL none_hash
     mov eax, 0x48fa9b36             ; arbitrary fixed hash
     ret
 END_FUNC none_hash
@@ -437,7 +437,7 @@ END_FUNC none_hash
 ;; none_bool(PyObject *self) -> int
 ;; None is always falsy
 ;; ============================================================================
-DEF_FUNC_BARE none_bool
+DEF_FUNC_BARE_LOCAL none_bool
     xor eax, eax
     ret
 END_FUNC none_bool
@@ -458,7 +458,7 @@ END_FUNC none_bool
 ;; nothing ever freed it; and its type carries no tp_flags, no tp_dict and no
 ;; tp_basicsize beyond the header, so the heap fell over at shutdown.
 ;; ============================================================================
-DEF_FUNC singleton_type_call
+DEF_FUNC_LOCAL singleton_type_call
     ; The message is spelled out per type rather than taken from tp_name,
     ; because CPython's is: ellipsis_new says "EllipsisType" where the type
     ; itself is called "ellipsis".
@@ -597,7 +597,7 @@ section .text
 ;; ============================================================================
 ;; notimpl_repr(PyObject *self) -> PyObject*
 ;; ============================================================================
-DEF_FUNC_BARE notimpl_repr
+DEF_FUNC_BARE_LOCAL notimpl_repr
     lea rdi, [rel notimpl_repr_str]
     jmp str_from_cstr
 END_FUNC notimpl_repr
@@ -723,7 +723,7 @@ section .text
 ;; ============================================================================
 ;; ellipsis_repr(PyObject *self) -> PyObject*
 ;; ============================================================================
-DEF_FUNC_BARE ellipsis_repr
+DEF_FUNC_BARE_LOCAL ellipsis_repr
     lea rdi, [rel ellipsis_repr_str]
     jmp str_from_cstr
 END_FUNC ellipsis_repr

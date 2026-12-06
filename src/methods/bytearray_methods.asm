@@ -29,29 +29,18 @@ extern bytes_method_split
 extern bytes_method_startswith
 extern bytes_method_strip
 extern exc_MemoryError_type
-extern none_singleton
 extern bytes_type
 extern bytearray_type
-extern str_type
 extern exc_TypeError_type
-extern exc_ValueError_type
-extern exc_IndexError_type
 extern set_exception
 extern obj_decref
-extern obj_incref
 extern bytearray_new
 extern bytearray_data
 extern bytes_from_data
-extern bytearray_from_data
 extern bytearray_subscript
 extern bytearray_ass_subscript
 extern bytearray_contains
 extern bytearray_tp_iter
-extern bytes_from_bytes_like
-extern list_type
-extern list_new
-extern list_append
-extern tuple_type
 
 section .text
 
@@ -75,13 +64,15 @@ BSC_NARGS equ 16
 BSC_TMP   equ 24            ; the temporary bytes standing in for self
 BSC_COPY  equ 32            ; the argument array with args[0] replaced
 BSC_RES   equ 40
-BSC_FRAME equ 64            ; + 1 push = 72... see the DEF_FUNC below
+BSC_SELF  equ 48            ; self, across the copy out of it
+BSC_LEN   equ 56            ; its length, likewise
+BSC_FRAME equ 72            ; + 1 push = 80, 16-aligned
 
 ;; bytearray_shared_call(rdi = args, rsi = nargs, rdx = the bytes body,
 ;;                       ecx = 0 raw / 1 wrap a bytes-like / 2 wrap a list)
 ;;   -> the body's Value
 ;; Fails: 0
-DEF_FUNC bytearray_shared_call, 72
+DEF_FUNC_LOCAL bytearray_shared_call, BSC_FRAME
     push rbx
     mov [rbp - BSC_ARGS], rdi
     mov [rbp - BSC_NARGS], rsi
@@ -94,14 +85,13 @@ DEF_FUNC bytearray_shared_call, 72
     OBJ_LOCK rdi
     inc qword [rdi + PyByteArrayObject.ob_exports]
     mov r8, [rdi + PyByteArrayObject.ob_size]
-    push rdi
-    push r8
+    mov [rbp - BSC_SELF], rdi
+    mov [rbp - BSC_LEN], r8
     call bytearray_data
-    pop r8
     mov rdi, rax
-    mov rsi, r8
+    mov rsi, [rbp - BSC_LEN]
     call bytes_from_data
-    pop rdi
+    mov rdi, [rbp - BSC_SELF]
     test rax, rax
     jnz .bsc_have_tmp
     dec qword [rdi + PyByteArrayObject.ob_exports]
@@ -228,7 +218,7 @@ DEF_FUNC bytearray_shared_call, 72
 END_FUNC bytearray_shared_call
 
 ;; bytearray_from_bytes(rdi = a bytes, borrowed) -> rax = a new bytearray
-DEF_FUNC bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     V_TEST_PTR rdi, rax
@@ -427,7 +417,7 @@ DEF_FUNC bytearray_dunder_len
     ret
 .badl_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_len
@@ -447,7 +437,7 @@ DEF_FUNC bytearray_dunder_iter
     ret
 .badi_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_iter
@@ -468,7 +458,7 @@ DEF_FUNC bytearray_dunder_getitem
     ret
 .badg_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_getitem
@@ -493,7 +483,7 @@ DEF_FUNC bytearray_dunder_setitem
 .bads_bad:
     SET_EXC exc_TypeError_type, "expected exactly two arguments"
 .bads_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_setitem
@@ -518,7 +508,7 @@ DEF_FUNC bytearray_dunder_delitem
 .badd_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
 .badd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_delitem
@@ -549,7 +539,7 @@ DEF_FUNC bytearray_dunder_contains
 .badc_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
 .badc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_dunder_contains

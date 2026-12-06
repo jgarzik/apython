@@ -21,6 +21,8 @@
 %ifndef SYNC_INC
 %define SYNC_INC
 
+%include "syscall.inc"
+
 ; Register-width helper: map a 64-bit GPR token to its 32-bit sub-register
 ; via NASM token pasting (`_R32_%+%2`).
 %define _R32_rax eax
@@ -38,10 +40,7 @@
 %define _R32_r14 r14d
 %define _R32_r15 r15d
 
-; Linux futex / membarrier / sched_yield ABI
-SYS_sched_yield    equ 24
-SYS_futex          equ 202
-SYS_membarrier     equ 324
+; Linux futex / membarrier ABI (syscall numbers in syscall.inc)
 FUTEX_WAIT_PRIVATE equ 128
 FUTEX_WAKE_PRIVATE equ 129
 MEMBARRIER_CMD_PRIVATE_EXPEDITED          equ 8

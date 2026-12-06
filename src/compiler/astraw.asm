@@ -44,8 +44,6 @@ extern tuple_new
 extern list_new
 extern list_append
 extern obj_decref
-extern none_singleton
-extern obj_dealloc
 
 ;; How a u32 field is to be read.
 AF_NONE equ 0               ; not a field: emit None
@@ -282,6 +280,7 @@ ARN_IDX   equ 16
 ARN_TUP   equ 24
 ARN_KIND  equ 32
 ARN_SPAN  equ 40
+ARN_TAB   equ 48            ; the field-kind row, across ar_field
 ARN_FRAME equ 48            ; + 2 pushes = 64
 
 global ar_node
@@ -354,23 +353,23 @@ DEF_FUNC ar_node, ARN_FRAME
     mov rdi, [rbp - ARN_COMP]
     mov esi, [rbx + AstNode.a]
     movzx edx, byte [rcx]
-    push rcx
+    mov [rbp - ARN_TAB], rcx
     call ar_field
-    pop rcx
+    mov rcx, [rbp - ARN_TAB]
     mov [r12 + 48], rax
     mov rdi, [rbp - ARN_COMP]
     mov esi, [rbx + AstNode.b]
     movzx edx, byte [rcx + 1]
-    push rcx
+    mov [rbp - ARN_TAB], rcx
     call ar_field
-    pop rcx
+    mov rcx, [rbp - ARN_TAB]
     mov [r12 + 56], rax
     mov rdi, [rbp - ARN_COMP]
     mov esi, [rbx + AstNode.c]
     movzx edx, byte [rcx + 2]
-    push rcx
+    mov [rbp - ARN_TAB], rcx
     call ar_field
-    pop rcx
+    mov rcx, [rbp - ARN_TAB]
     mov [r12 + 64], rax
 
     ; 9 children

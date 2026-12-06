@@ -12,41 +12,19 @@
 %include "helgrind.inc"
 extern dict_get
 extern dict_set
-extern type_number_methods
-extern gc_alloc
-extern gc_track
-extern gc_dealloc
-extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern set_exception
-extern none_singleton
 extern obj_incref
 extern dict_new
-extern str_from_cstr
-extern str_from_cstr_heap
 extern ap_strcmp
-extern type_repr
 extern exc_AttributeError_type
 extern exc_TypeError_type
-extern func_type
-extern type_type
-extern sub_list_for_type
 extern object_method_getattribute
 extern dunder_lookup
 extern dunder_call_2
-extern builtin_func_type
 extern dict_type
-extern tuple_type
-extern int_type
-extern str_type
 extern staticmethod_type
 extern method_new
-extern instance_new
-extern int_sub_new
-extern str_sub_new
-extern tuple_sub_fill
-extern builtin_sub_init_base
 extern classmethod_type
 extern property_type
 extern member_descr_type
@@ -55,7 +33,6 @@ extern dunder_exists
 
 ; Kept in class.asm, which also uses them
 extern base_slot
-extern type_install_slots
 
 section .text
 
@@ -348,7 +325,7 @@ END_FUNC attr_may_be_data_descr
 ;;
 ;; The dense entries array, holes skipped -- the same walk dict.copy() makes.
 ;; ============================================================================
-DEF_FUNC dict_has_data_descr
+DEF_FUNC_LOCAL dict_has_data_descr
     push rbx
     push r12
     push r13
@@ -752,6 +729,7 @@ IG_UNBOUND equ 40       ; 1 when the caller will take a method unbound
 ; A reference to what the MRO walk found, held across the instance-dict lookup
 ; and released at every exit.  See .ft_beaten_by_inst.
 IG_HELD   equ 48
+IG_FUNC   equ 56        ; the base's builtin __getattr__, across method_new
 IG_FRAME  equ 56            ; + 3 pushes = 80, 16-aligned
 global instance_getattr_default
 DEF_FUNC instance_getattr_default, IG_FRAME
@@ -997,7 +975,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     OBJ_UNLOCK rbx
     cmp qword [r13 + PyMemberDescrObject.md_nullable], 0
     je .slot_not_set
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .found_slot_ret
 .found_slot_double:
     mov rax, [rbx + rcx]
@@ -1135,12 +1113,10 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .getattr_unwind
-    push rax
     mov rdi, [rax + PyObject.ob_type]
     lea rsi, [rel exc_AttributeError_type]
     extern type_is_subtype
     call type_is_subtype
-    pop rcx
     test eax, eax
     jz .getattr_unwind
     mov qword [gs:ThreadState.attr_error_pending], 1
@@ -1199,10 +1175,10 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     jz .base_getattr_done
     mov rdi, rax
     mov rsi, rbx
-    push rax
+    mov [rbp - IG_FUNC], rax
     call method_new
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - IG_FUNC]
     call obj_decref
     mov rax, r13
 .base_getattr_done:
@@ -1387,7 +1363,9 @@ END_FUNC attr_getattr_hook
 ;; has one and it has not been made yet.  A value of 0 means DELETE_ATTR.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC instance_setattr
+ISA_R14   equ 8             ; what r14 holds once a lazily made dict is in place
+ISA_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
+DEF_FUNC instance_setattr, ISA_FRAME
     push rbx
     push r12
     push r13
@@ -1510,10 +1488,10 @@ DEF_FUNC instance_setattr
     test rax, TYPE_FLAG_HAS_SLOTS
     jnz .sa_no_dict_error
 
-    ; Regular class without __slots__ — create private dict on the fly (locked publish)
-    push r12
-    push r13
-    push r14
+    ; Regular class without __slots__ — create private dict on the fly (locked
+    ; publish).  ISA_R14 is what r14 is left holding afterwards: unchanged,
+    ; or the dict pinned by the threaded publish.
+    mov [rbp - ISA_R14], r14
     call dict_new
     mov r14, rax
     or dword [r14 + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
@@ -1527,7 +1505,7 @@ DEF_FUNC instance_setattr
     INCREF_OBJ r14, rcx
     OBJ_UNLOCK rbx
     mov rdi, r14
-    mov [rsp], r14                      ; pop r14 below keeps pinned ref
+    mov [rbp - ISA_R14], r14            ; r14 below keeps the pinned ref
     jmp .sa_dict_ready
 .sa_dict_pub_st:
     OBJ_UNLOCK rbx
@@ -1537,7 +1515,7 @@ DEF_FUNC instance_setattr
     cmp byte [rel rt_threaded], 0
     je .sa_dict_race_st
     INCREF_OBJ rdi, rcx
-    mov [rsp], rdi                      ; pop r14 below keeps pinned ref
+    mov [rbp - ISA_R14], rdi            ; r14 below keeps the pinned ref
 .sa_dict_race_st:
     OBJ_UNLOCK rbx
     push rdi
@@ -1547,17 +1525,13 @@ DEF_FUNC instance_setattr
     pop rdi
     pop rax
 .sa_dict_ready:
-    pop r14
-    pop r13
-    pop r12
+    mov r14, [rbp - ISA_R14]
     jmp .sa_dict_set
 .sa_unlock_no_dict:
     OBJ_UNLOCK rbx
     mov rdi, r14
     call obj_decref
-    pop r14
-    pop r13
-    pop r12
+    mov r14, [rbp - ISA_R14]
     jmp .sa_no_dict_slot
 
 .sa_have_dict:
@@ -2052,7 +2026,7 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     jz .ocsn_not_handled
 
     ; None -> explicitly no slots
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .ocsn_none
 
@@ -2208,4 +2182,3 @@ section .bss
 type_version_counter: resd 1
 
 section .rodata
-ia_dunder_delete: db "__delete__", 0

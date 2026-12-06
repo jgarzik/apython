@@ -17,7 +17,6 @@ extern gc_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern obj_incref
 extern obj_decref
 extern obj_as_index
 extern obj_call_n
@@ -29,17 +28,13 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_BufferError_type
 extern exc_OverflowError_type
-extern none_singleton
 extern type_type
-extern bytes_type
-extern bytearray_type
 extern memoryview_type
 extern memoryview_from_mbuf
 extern memoryview_from_buffer_restricted
 extern memoryview_release_internal
 extern memoryview_bf_getbuffer
 extern array_bf_getbuffer
-extern mmapbuf_bf_getbuffer
 
 section .text
 
@@ -535,8 +530,7 @@ END_FUNC buffer_copy_bytes
 ;;   -> eax = 0 ok, -1 err
 ;; Fails: -1
 ;; ============================================================================
-global bytes_bf_getbuffer
-DEF_FUNC bytes_bf_getbuffer
+DEF_FUNC_LOCAL bytes_bf_getbuffer
     mov r9d, edx                ; flags
     mov rcx, [rdi + PyBytesObject.ob_size]
     lea rdx, [rdi + PyBytesObject.data]
@@ -556,8 +550,7 @@ BAB_OBJ   equ 8
 BAB_VIEW  equ 16
 BAB_FLAGS equ 24
 BAB_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global bytearray_bf_getbuffer
-DEF_FUNC bytearray_bf_getbuffer, BAB_FRAME
+DEF_FUNC_LOCAL bytearray_bf_getbuffer, BAB_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - BAB_OBJ], rdi
@@ -586,8 +579,7 @@ END_FUNC bytearray_bf_getbuffer
 ;; ============================================================================
 ;; bytearray_bf_releasebuffer(rdi = PyByteArrayObject*, rsi = Py_buffer*) -> void
 ;; ============================================================================
-global bytearray_bf_releasebuffer
-DEF_FUNC bytearray_bf_releasebuffer, 8  ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL bytearray_bf_releasebuffer, 8  ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     OBJ_LOCK rbx
@@ -699,7 +691,7 @@ DEF_FUNC mbuf_from_object, MFO_FRAME
 .mfo_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -714,8 +706,7 @@ MFP_OBJ   equ 8
 MFP_FLAGS equ 16
 MFP_PROC  equ 24
 MFP_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global mbuf_from_buffer_proc
-DEF_FUNC mbuf_from_buffer_proc, MFP_FRAME
+DEF_FUNC_LOCAL mbuf_from_buffer_proc, MFP_FRAME
     push rbx
     mov [rbp - MFP_OBJ], rdi
     mov [rbp - MFP_FLAGS], esi
@@ -738,7 +729,7 @@ DEF_FUNC mbuf_from_buffer_proc, MFP_FRAME
 .mfp_fail:
     mov rdi, rbx
     call gc_dealloc
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1068,8 +1059,7 @@ DEF_FUNC_LOCAL releasebuffer_call_python, RCP_FRAME
     mov qword [rbp - RCP_ISBW], 0
     mov rdi, [rbp - RCP_VIEW]
     call memoryview_from_buffer_restricted ; err: checked via test rax, rax below
-    test rax, rax
-    jz .rcp_unraisable_no_mv
+    ERR_NULL .rcp_unraisable_no_mv
     mov [rbp - RCP_MV], rax
 
 .rcp_invoke:
@@ -1255,7 +1245,7 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
 .wbc_overflow:
     SET_EXC exc_OverflowError_type, "buffer flags out of range"
 .wbc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1292,14 +1282,6 @@ DEF_FUNC_BARE array_dunder_buffer
     lea rdx, [rel array_bf_getbuffer]
     jmp wrap_buffer_common
 END_FUNC array_dunder_buffer
-
-;; mmapbuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
-;; Fails: 0
-global mmapbuf_dunder_buffer
-DEF_FUNC_BARE mmapbuf_dunder_buffer
-    lea rdx, [rel mmapbuf_bf_getbuffer]
-    jmp wrap_buffer_common
-END_FUNC mmapbuf_dunder_buffer
 
 ;; ============================================================================
 ;; wrap_releasebuffer(rdi = args, rsi = nargs) -> None or 0
@@ -1366,7 +1348,7 @@ DEF_FUNC wrap_releasebuffer, WRB_FRAME
 .wrb_already_released:
     SET_EXC exc_ValueError_type, "memoryview's buffer has already been released"
 .wrb_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC wrap_releasebuffer

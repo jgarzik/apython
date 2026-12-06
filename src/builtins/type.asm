@@ -16,15 +16,12 @@
 
 ; --- objects and refcounting ---
 extern obj_decref
-extern obj_dealloc
 extern obj_getattr_opt
 extern dunder_name_obj
 
 ; --- types this asks about by identity ---
-extern bool_type
 extern float_type
 extern int_type
-extern none_type
 extern tuple_type
 extern union_type
 extern generic_alias_type
@@ -40,7 +37,6 @@ extern bool_false
 extern exc_RecursionError_type
 extern exc_TypeError_type
 extern obj_richcompare_bool
-extern recursion_limit
 extern set_exception
 
 section .text
@@ -73,7 +69,8 @@ ISI_FRAME equ 16            ; + 2 pushes = 32
 ;; ============================================================================
 ODC_OBJ   equ 8
 ODC_TYPE  equ 16
-ODC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+ODC_S1    equ 24            ; spill slots, by nesting depth
+ODC_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 DEF_FUNC obj_declared_class, ODC_FRAME
     mov [rbp - ODC_OBJ], rdi
     V_TEST_PTR rdi, rax
@@ -100,10 +97,10 @@ DEF_FUNC obj_declared_class, ODC_FRAME
     V_TEST_PTR rax, rcx
     ja .odc_drop_value
 
-    push rax
+    mov [rbp - ODC_S1], rax
     mov rdi, rax
     call type_check_is_class
-    pop rdi
+    mov rdi, [rbp - ODC_S1]
     test eax, eax
     jz .odc_drop
     cmp rdi, [rbp - ODC_TYPE]
@@ -170,10 +167,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rdx, [rax + PyObject.ob_type]
     jmp .isinstance_got_type
 
-.isinstance_none:
-    lea rdx, [rel none_type]
-    jmp .isinstance_got_type
-
 .isinstance_smallint:
     lea rdx, [rel int_type]
     jmp .isinstance_got_type
@@ -181,9 +174,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 .isinstance_float:
     lea rdx, [rel float_type]
     jmp .isinstance_got_type
-
-.isinstance_bool:
-    lea rdx, [rel bool_type]
 
 .isinstance_got_type:
     ; rdx = obj's type, rcx = type_to_check Value (may be tuple)
@@ -361,8 +351,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rdi, rsp
     mov esi, 2
     call builtin_isinstance             ; err: checked via test rax, rax below
-    test rax, rax
-    jz .isinstance_tuple_fail
+    ERR_NULL .isinstance_tuple_fail
     add rsp, 16
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -431,7 +420,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     ; registers before anything is popped.
     lea rsp, [rbp - ISI_FRAME - 16]
     call .isi_release_declared
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -612,8 +601,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     mov rdi, rsp
     mov esi, 2
     call builtin_issubclass             ; err: checked via test rax, rax below
-    test rax, rax
-    jz .issubclass_tuple_fail
+    ERR_NULL .issubclass_tuple_fail
     add rsp, 16
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -669,7 +657,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
 .issubclass_fail:
     ; As isinstance's: the tuple loop arrives with its pushes outstanding.
     lea rsp, [rbp - ISC_FRAME - 24]
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

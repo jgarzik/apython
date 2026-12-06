@@ -18,25 +18,21 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern str_type
 extern int_is_integer
-extern eval_dispatch
 extern obj_is_true
 extern bool_true
 extern bool_false
 extern int_type
 extern float_type
-extern bool_type
 extern float_number_methods
 extern raise_exception
 extern exc_TypeError_type
 extern obj_decref
-extern none_singleton
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
@@ -125,9 +121,8 @@ CO_SIZE  equ 32
 ;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
 
 ; --- moved to a sibling file by the split ---
-extern op_send
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_binary_op - Perform a binary operation
@@ -433,7 +428,7 @@ align 4
 ; own reflected arm uses, hoisted so both can name it.
 cmp_swap_table_shared:
     dd PY_GT, PY_GE, PY_EQ, PY_NE, PY_LT, PY_LE
-section .text
+section .text.hot
 
 ;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
@@ -541,9 +536,7 @@ DEF_FUNC_BARE op_binary_op
     and rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_AND_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_or:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -556,9 +549,7 @@ DEF_FUNC_BARE op_binary_op
     or rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_OR_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_xor:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -571,9 +562,7 @@ DEF_FUNC_BARE op_binary_op
     xor rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_XOR_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_mod:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -600,9 +589,7 @@ DEF_FUNC_BARE op_binary_op
     mov rax, rdx
     mov byte [rbx - 2], OP_BINARY_OP_REMAINDER_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 ;; ============================================================================
 ;; The shift and power arms of op_binary_op.
 ;;
@@ -639,9 +626,7 @@ DEF_FUNC_BARE op_binary_op
     jae .binop_generic         ; fits an int64 but not an immediate
     mov byte [rbx - 2], OP_BINARY_OP_LSHIFT_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_rshift:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -661,9 +646,7 @@ DEF_FUNC_BARE op_binary_op
     ; |result| <= |left| < 2^50, so it is always an immediate.
     mov byte [rbx - 2], OP_BINARY_OP_RSHIFT_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_pow:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -700,9 +683,7 @@ DEF_FUNC_BARE op_binary_op
     jae .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_POWER_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_truediv:
     ; Reached only from .binop_try_float_truediv, which has already
     ; established that both operands are integer immediates.
@@ -718,9 +699,7 @@ DEF_FUNC_BARE op_binary_op
     movq rax, xmm0
     mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_INT
     VPUSH_FLOAT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_generic:
     ; Save operands (Values) for DECREF after call (32 bytes, 16-byte aligned)
     push rcx                   ; [rsp + BO_OP] = op index
@@ -1055,11 +1034,7 @@ DEF_FUNC_BARE op_binary_op
 
     ; Push result
     VPUSH rax
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_seq_fallback:
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -1221,9 +1196,11 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_try_right_dunder
 
     push r9
-    mov rdi, [rsp + 8 + BO_LEFT]
+    sub rsp, 8                 ; 16-byte align (+16 shift)
+    mov rdi, [rsp + 16 + BO_LEFT]
     mov edx, r9d
     call binop_left_wrapper
+    add rsp, 8
     pop r9
     test rax, rax
     jz .binop_dunder_no_wrapper
@@ -1418,18 +1395,14 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
 .binop_add_int_push:
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_float_add:
     FLOAT_PAIR_OR_DEOPT .binop_try_str_add
     mov byte [rbx - 2], OP_BINARY_OP_ADD_FLOAT
     addsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_str_add:
     V_TEST_PTR rdi, rax
     ja .binop_try_heapint_add
@@ -1486,18 +1459,14 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
 .binop_sub_int_push:
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_float_sub:
     FLOAT_PAIR_OR_DEOPT .binop_try_heapint_sub
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_FLOAT
     subsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_heapint_sub:
     V_IS_INT rdi, r10
     jae .bhs_l_ok
@@ -1532,18 +1501,14 @@ DEF_FUNC_BARE op_binary_op
     jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_float_mul:
     FLOAT_PAIR_OR_DEOPT .binop_try_heapint_mul
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_FLOAT
     mulsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_heapint_mul:
     V_IS_INT rdi, r10
     jae .bhm_l_ok
@@ -1580,9 +1545,7 @@ DEF_FUNC_BARE op_binary_op
     divsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .binop_try_smallint_fdiv:
     V_IS_INT rdi, r10
     jb .binop_generic
@@ -1607,8 +1570,7 @@ DEF_FUNC_BARE op_binary_op
 .fdiv_exact:
     mov byte [rbx - 2], OP_BINARY_OP_FLOORDIV_INT
     VPUSH_INT rax, rcx
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 END_FUNC op_binary_op
 
 ;; ============================================================================
@@ -1663,9 +1625,7 @@ DEF_FUNC_BARE op_compare_op
     lea rdx, [rel int_cmp_result]
     movzx eax, byte [rdx + rax]
     VPUSH_BOOL rax             ; immortal singletons, no INCREF
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .cmp_slow_path:
     ; Float / mixed float+int immediate specialization:
     V_IS_FLOAT rdi, rax
@@ -1903,11 +1863,7 @@ DEF_FUNC_BARE op_compare_op
     add rsp, CO_SIZE
 
     VPUSH rax
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .cmp_left_declines:
     push rcx
     sub rsp, 8
@@ -2003,7 +1959,7 @@ align 4
     dd 3                       ; PY_NE(3) → PY_NE(3)
     dd 0                       ; PY_GT(4) → PY_LT(0)
     dd 1                       ; PY_GE(5) → PY_LE(1)
-section .text
+section .text.hot
 
 .cmp_identity:
     cmp ecx, PY_EQ
@@ -2062,8 +2018,7 @@ section .text
     lea rax, [rel bool_false]
     INCREF_VM rax
     VPUSH_PTR rax
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 .cmp_id_true:
     mov rdi, [rsp + BO_LEFT]
     DECREF_V_VM rdi, rsi
@@ -2073,8 +2028,7 @@ section .text
     lea rax, [rel bool_true]
     INCREF_VM rax
     VPUSH_PTR rax
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 END_FUNC op_compare_op
 
 ;; ============================================================================
@@ -2338,7 +2292,6 @@ bops_irshift:   db ">>=", 0
 bops_isub:      db "-=", 0
 bops_itruediv:  db "/=", 0
 bops_ixor:      db "^=", 0
-bops_unknown:   db "?", 0
 cmp_msg_quote:  db "'", 0
 cmp_msg_tail:   db "' not supported between instances", 0
 global binop_msg_prefix
@@ -2347,4 +2300,4 @@ global cmp_msg_open
 cmp_msg_open:     db " of '", 0
 section .data
 
-section .text
+section .text.hot

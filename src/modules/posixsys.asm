@@ -9,6 +9,7 @@
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "posixpath.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern dict_new
@@ -19,7 +20,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern int_from_sm2
-extern none_singleton
 extern set_oserror
 extern set_exception
 extern set_type_error_counted
@@ -70,7 +70,6 @@ extern pathconf
 PS_F_SETFD         equ 2
 PS_FD_CLOEXEC      equ 1
 PS_AT_FDCWD        equ -100
-PS_EINTR           equ 4
 PS_EFD_SEMAPHORE   equ 1
 PS_EFD_CLOEXEC     equ 0o2000000
 PS_EFD_NONBLOCK    equ 0o4000
@@ -213,7 +212,7 @@ DEF_FUNC_LOCAL psys_openpty, OPT_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .opt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_openpty
@@ -318,7 +317,7 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .fpt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_forkpty
@@ -335,7 +334,7 @@ DEF_FUNC_LOCAL psys_login_tty, 16
     call login_tty
     test eax, eax
     js .lt_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -348,7 +347,7 @@ DEF_FUNC_LOCAL psys_login_tty, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .lt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_login_tty
@@ -357,13 +356,13 @@ END_FUNC psys_login_tty
 ;; system(command) -> int exit status
 ;; Fails: 0
 ;; ============================================================================
-SYS_CMD   equ 8
-SYS_OWN   equ 16
-SYS_FRAME equ 16            ; + 2 pushes = 32
-DEF_FUNC_LOCAL psys_system, SYS_FRAME
+PSYSTEM_CMD   equ 8
+PSYSTEM_OWN   equ 16
+PSYSTEM_FRAME equ 16            ; + 2 pushes = 32
+DEF_FUNC_LOCAL psys_system, PSYSTEM_FRAME
     push rbx
     push r12
-    mov qword [rbp - SYS_OWN], 0
+    mov qword [rbp - PSYSTEM_OWN], 0
     cmp rsi, 1
     jne .sy_argerr
     mov rdi, [rdi]
@@ -371,16 +370,16 @@ DEF_FUNC_LOCAL psys_system, SYS_FRAME
     mov edx, -1
     call posix_path_arg
     ERR_NULL .sy_fail
-    mov [rbp - SYS_CMD], rax
-    mov [rbp - SYS_OWN], rdx
+    mov [rbp - PSYSTEM_CMD], rax
+    mov [rbp - PSYSTEM_OWN], rdx
 
     ALLOW_THREADS_BEGIN
-    mov rdi, [rbp - SYS_CMD]
+    mov rdi, [rbp - PSYSTEM_CMD]
     call system
     mov ebx, eax
     ALLOW_THREADS_END
 
-    mov rdi, [rbp - SYS_OWN]
+    mov rdi, [rbp - PSYSTEM_OWN]
     test rdi, rdi
     jz .sy_no_own
     call obj_decref
@@ -396,7 +395,7 @@ DEF_FUNC_LOCAL psys_system, SYS_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sy_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -450,7 +449,7 @@ DEF_FUNC_LOCAL psys_pipe2, P2_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .p2_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_pipe2
@@ -534,7 +533,7 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
 
     test r12, r12
     jns .gr_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .gr_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -575,7 +574,7 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
 .gr_argerr:
     SET_EXC exc_TypeError_type, "getrandom() expected 1 or 2 arguments"
 .gr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -667,7 +666,7 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
 .efd_argerr:
     SET_EXC exc_TypeError_type, "eventfd() takes 1 or 2 arguments"
 .efd_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -727,7 +726,7 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .efr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -816,7 +815,7 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     call set_oserror
     jmp .efw_fail
 .efw_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -830,7 +829,7 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .efw_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -903,7 +902,7 @@ DEF_FUNC_LOCAL psys_memfd_create, MFC_FRAME
 .mfc_argerr:
     SET_EXC exc_TypeError_type, "memfd_create() takes 1 or 2 arguments"
 .mfc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -937,7 +936,7 @@ DEF_FUNC_LOCAL psys_wait3, W34_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .w3_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -966,14 +965,16 @@ DEF_FUNC_LOCAL psys_wait4, W34_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .w4_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
     ret
-END_FUNC psys_wait4
 
-; Shared tail for wait3/wait4 (same frame layout W34_*)
+;; psys_wait34_common: the wait itself and the (pid, status, rusage) answer,
+;; once W34_PID and W34_OPT are filled in.  psys_wait3 jumps here too: its
+;; frame is W34_FRAME with rbx and r12 pushed, the same as this function's,
+;; so every exit below is right for either.
 psys_wait34_common:
     mov dword [rbp - W34_ST], 0
 .w34_retry:
@@ -994,7 +995,7 @@ psys_wait34_common:
 
     test r12d, r12d
     jns .w34_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .w34_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1039,11 +1040,12 @@ psys_wait34_common:
     xor esi, esi
     call set_oserror
 .w34_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
     ret
+END_FUNC psys_wait4
 
 ;; ============================================================================
 ;; waitid(idtype, id, options) -> waitid_result or None
@@ -1102,7 +1104,7 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
 
     test r12d, r12d
     jns .wid_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .wid_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1161,7 +1163,7 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
     leave
     ret
 .wid_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1177,7 +1179,7 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .wid_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1222,7 +1224,7 @@ DEF_FUNC_LOCAL psys_posix_fadvise, PF_FRAME
     call posix_fadvise
     test eax, eax
     jnz .pfa_oserr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1238,7 +1240,7 @@ DEF_FUNC_LOCAL psys_posix_fadvise, PF_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .pfa_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1274,7 +1276,7 @@ DEF_FUNC_LOCAL psys_posix_fallocate, PF_FRAME
     ALLOW_THREADS_END
     test ebx, ebx
     jnz .pfo_oserr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1290,7 +1292,7 @@ DEF_FUNC_LOCAL psys_posix_fallocate, PF_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .pfo_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1333,14 +1335,14 @@ DEF_FUNC_LOCAL psys_lockf, PF_FRAME
     ALLOW_THREADS_END
     test r12d, r12d
     jns .lf_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .lf_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
     jne .lf_fail
     jmp .lf_retry
 .lf_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1356,7 +1358,7 @@ DEF_FUNC_LOCAL psys_lockf, PF_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .lf_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1439,7 +1441,7 @@ DEF_FUNC_LOCAL psys_makedev, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .md_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1480,7 +1482,7 @@ DEF_FUNC_LOCAL psys_major, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .maj_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_major
@@ -1518,7 +1520,7 @@ DEF_FUNC_LOCAL psys_minor, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .min_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC psys_minor
@@ -1571,7 +1573,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     pop rax
     test ecx, ecx
     jnz .mf_kw_mode
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp r9, rcx
     je .mf_kw_next
     push rax
@@ -1670,7 +1672,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
 .mf_no_own:
     test ebx, ebx
     js .mf_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1694,7 +1696,7 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
 .mf_argerr:
     SET_EXC exc_TypeError_type, "mkfifo() takes 1 or 2 positional arguments"
 .mf_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1741,7 +1743,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     pop rax
     test ecx, ecx
     jnz .mn_kw_mode
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp r9, rcx
     je .mn_kw_next
     push rax
@@ -1872,7 +1874,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
 .mn_no_own:
     test ebx, ebx
     js .mn_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1896,7 +1898,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
 .mn_argerr:
     SET_EXC exc_TypeError_type, "mknod() takes 1 to 3 positional arguments"
 .mn_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1930,7 +1932,7 @@ DEF_FUNC_LOCAL psys_fchown, FC_FRAME
     call fchown
     test eax, eax
     js .fc_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1947,7 +1949,7 @@ DEF_FUNC_LOCAL psys_fchown, FC_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .fc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1992,7 +1994,7 @@ DEF_FUNC_LOCAL psys_lchown, LC_FRAME
 .lc_no_own:
     test r12d, r12d
     js .lc_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2015,7 +2017,7 @@ DEF_FUNC_LOCAL psys_lchown, LC_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .lc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2051,7 +2053,7 @@ DEF_FUNC_LOCAL psys_chroot, CH_FRAME
 .ch_no_own:
     test r12d, r12d
     js .ch_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2068,7 +2070,7 @@ DEF_FUNC_LOCAL psys_chroot, CH_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ch_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2186,7 +2188,7 @@ DEF_FUNC_LOCAL psys_confstr, CS_FRAME
     mov edi, [rax]
     test edi, edi
     jnz .cs_oserr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2201,7 +2203,7 @@ DEF_FUNC_LOCAL psys_confstr, CS_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .cs_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2254,7 +2256,7 @@ DEF_FUNC_LOCAL psys_fpathconf, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .fpc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2356,7 +2358,7 @@ DEF_FUNC_LOCAL psys_pathconf, PPC_FRAME
     jz .ppc_ret0
     call obj_decref
 .ppc_ret0:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

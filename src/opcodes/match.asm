@@ -18,16 +18,14 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern dict_get_mro
 extern dict_get
 extern dict_set
-extern eval_dispatch
-extern fatal_error
 extern async_gen_wrap_value
-extern none_singleton
 extern bool_true
 extern bool_false
 extern int_type
@@ -42,8 +40,6 @@ extern obj_decref
 extern prep_reraise_star
 extern tuple_new
 extern list_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
@@ -63,9 +59,8 @@ MK_I       equ 40           ; loop index (in frame; 40 is the 16-byte aligned si
 MK_FRAME   equ 40
 
 ; --- moved to a sibling file by the split ---
-extern op_send
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; ci_unsupported(const char *prefix, uint32_t sel) -- raise
@@ -77,9 +72,9 @@ section .text
 ;; run, and the exception copies it.
 ;; ============================================================================
 section .bss
-section .text
+section .text.hot
 ;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
-DEF_FUNC_BARE ci_unsupported
+DEF_FUNC_BARE_LOCAL ci_unsupported
     TS_LEA r9, ts_errbuf
 .cu_copy:
     mov al, [rdi]
@@ -1237,9 +1232,12 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     test rax, rax               ; dict_get answers with a Value; 0 is the miss
     jnz .lfdg_found
 
-    ; DECREF dict (owned ref from TOS) before builtins lookup
-    pop rdi                     ; saved dict
+    ; DECREF dict (owned ref from TOS) before builtins lookup.  Read, not
+    ; popped: with the name under it the slot keeps the DECREF's dealloc call
+    ; aligned.
+    mov rdi, [rsp]              ; saved dict
     DECREF_VM rdi
+    add rsp, 8                  ; the dict's slot
     ; The dict's slot is gone now, and the stack published on entry still
     ; counts it: a raise from here on -- the builtins lookup, or the
     ; NameError below -- would have the unwinder release the dict a second
@@ -1537,7 +1535,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     mov rdi, [rbp - MK_VALS]
     call obj_decref
     ; Push None on top to indicate failure (stack: subject, keys, None)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax
 
@@ -1839,7 +1837,7 @@ DEF_FUNC op_match_class, MC_FRAME
     DECREF_REG_VM rdi
 
     ; Push None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
     VPUSH_PTR rax
     leave
@@ -1992,7 +1990,7 @@ DEF_FUNC op_match_class, MC_FRAME
 
 section .rodata
 .mc_matchargs_cstr: db "__match_args__", 0
-section .text
+section .text.hot
 
 END_FUNC op_match_class
 
@@ -2045,15 +2043,17 @@ DEF_FUNC_BARE op_call_intrinsic_2
     pop rsi
     test rax, rax
     jz .ci2_typing_failed
-    push rax
+    ; Both operands go now.  rdx is caller-saved, so the second is held on
+    ; the stack across the first release, beside the result: two words, and
+    ; each release's dealloc call stays aligned.
+    push rdx                    ; the second operand
+    push rax                    ; the result
     mov rdi, rsi
     DECREF_V_VM rdi, rcx
-    mov rdi, [rsp]
-    pop rax
-    push rax
-    mov rdi, rdx
+    mov rdi, [rsp + 8]
     DECREF_V_VM rdi, rcx
     pop rax
+    add rsp, 8
     VPUSH rax
     DISPATCH
 .ci2_typing_failed:
@@ -2096,7 +2096,9 @@ TYC_NAME  equ 8
 TYC_A     equ 16
 TYC_B     equ 24
 TYC_FN    equ 32
+TYC_KW    equ 40            ; kw_names_pending, set aside across the import
 TYC_ARGS  equ 56            ; two Values, the tp_call argument array
+TYC_STR   equ 64            ; a name built for a lookup, until released
 TYC_FRAME equ 72            ; + 1 push = 80, 16-aligned
 DEF_FUNC_LOCAL typing_call, TYC_FRAME
     push rbx
@@ -2109,22 +2111,22 @@ DEF_FUNC_LOCAL typing_call, TYC_FRAME
     jnz .tyc_have_module
 
     mov rax, [gs:ThreadState.kw_names_pending]
-    push rax
+    mov [rbp - TYC_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     CSTRING rdi, "_typing"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TYC_STR], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     extern import_module
     call import_module          ; err: its 0 is tested below, once the name is released
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - TYC_STR]
     call obj_decref
 
-    pop rax
+    mov rax, [rbp - TYC_KW]
     mov [gs:ThreadState.kw_names_pending], rax
     test rbx, rbx
     jz .tyc_failed
@@ -2135,13 +2137,13 @@ DEF_FUNC_LOCAL typing_call, TYC_FRAME
     call str_from_cstr_heap
     test rax, rax
     jz .tyc_failed
-    push rax
+    mov [rbp - TYC_STR], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get
     ERR_DICT_GET_JUMP
     mov [rbp - TYC_FN], rax
-    pop rdi
+    mov rdi, [rbp - TYC_STR]
     call obj_decref
     cmp qword [rbp - TYC_FN], 0
     je .tyc_missing
@@ -2186,4 +2188,4 @@ END_FUNC typing_call
 section .data
 ; The _typing module, imported on the first PEP 695 intrinsic and kept.
 typing_module: dq 0
-section .text
+section .text.hot

@@ -41,19 +41,15 @@
 %include "object.inc"
 %include "pyexpat.inc"
 
-ASM_INIT
 
 extern dict_get
 extern dict_set
 extern dict_set_str
 extern obj_call_n
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_MemoryError_type
@@ -65,22 +61,8 @@ extern ap_memcpy
 
 extern XML_StopParser
 extern XML_FreeContentModel
-extern XML_SetCharacterDataHandler
 extern px_installers
 extern XML_GetSpecifiedAttributeCount
-extern XML_SetProcessingInstructionHandler
-extern XML_SetCommentHandler
-extern XML_SetStartCdataSectionHandler
-extern XML_SetEndCdataSectionHandler
-extern XML_SetUnparsedEntityDeclHandler
-extern XML_SetNotationDeclHandler
-extern XML_SetStartNamespaceDeclHandler
-extern XML_SetEndNamespaceDeclHandler
-extern XML_SetStartDoctypeDeclHandler
-extern XML_SetEndDoctypeDeclHandler
-extern XML_SetXmlDeclHandler
-extern XML_SetAttlistDeclHandler
-extern XML_SetSkippedEntityHandler
 extern list_new_filled
 
 section .text
@@ -336,7 +318,7 @@ PC_ARGS   equ 16
 PC_NARGS  equ 24
 PC_FN     equ 32
 PC_INCALL equ 40
-DEF_FUNC px_call, 56
+DEF_FUNC_LOCAL px_call, 56
     push rbx
     mov [rbp - PC_H], rdi
     mov [rbp - PC_ARGS], rdx
@@ -417,7 +399,7 @@ END_FUNC px_call
 PST_H     equ 8
 PST_I     equ 16
 PST_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC px_stop, PST_FRAME
+DEF_FUNC_LOCAL px_stop, PST_FRAME
     mov [rbp - PST_H], rdi
     mov qword [rdi + PxHandle.raised], 1
     mov rdi, [rdi + PxHandle.parser]
@@ -520,7 +502,7 @@ END_FUNC px_cb_noop_chardata
 PI_H      equ 8
 PI_STR    equ 16
 PI_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC px_intern, 40
+DEF_FUNC_LOCAL px_intern, 40
     push rbx
     mov [rbp - PI_H], rdi
     test rsi, rsi
@@ -571,7 +553,7 @@ DEF_FUNC px_intern, 40
     leave
     ret
 .null_name:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -755,7 +737,7 @@ DEF_FUNC px_cb_start_element, 120
     jz .drop_key
     jmp .have_value
 .value_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have_value:
     cmp qword [rbp - SE_ISLIST], 0
@@ -994,7 +976,7 @@ PM_MASK   equ 32
 PM_OUT    equ 40
 PM_I      equ 48
 PM_FRAME  equ 64                ; + 0 pushes = 64, 16-aligned
-DEF_FUNC px_marshal, PM_FRAME
+DEF_FUNC_LOCAL px_marshal, PM_FRAME
     mov [rbp - PM_H], rdi
     mov [rbp - PM_RAW], rsi
     mov [rbp - PM_N], rdx
@@ -1021,7 +1003,7 @@ DEF_FUNC px_marshal, PM_FRAME
     call str_from_cstr_heap
     jmp .stored
 .as_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .stored:
     test rax, rax
@@ -1056,7 +1038,7 @@ PR_ARR   equ 8
 PR_N     equ 16
 PR_I     equ 24
 PR_FRAME equ 32                 ; + 0 pushes = 32, 16-aligned
-DEF_FUNC px_release, PR_FRAME
+DEF_FUNC_LOCAL px_release, PR_FRAME
     mov [rbp - PR_ARR], rdi
     mov [rbp - PR_N], rsi
     mov qword [rbp - PR_I], 0
@@ -1252,7 +1234,7 @@ DEF_FUNC px_cb_entity_decl, CB_FRAME
     call str_new_heap
     jmp .value
 .no_value:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .value:
     mov [rbp - CB_ARGS + 16], rax
@@ -1319,7 +1301,7 @@ DEF_FUNC_LOCAL px_content_model, CM_FRAME
     jz .drop
     jmp .name
 .no_name:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .name:
     mov rcx, [rbp - CM_ITEMS]

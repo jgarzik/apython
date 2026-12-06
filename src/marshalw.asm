@@ -61,17 +61,14 @@ extern ap_realloc
 extern ap_free
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
 extern bytes_from_data
 extern str_is_interned
-extern none_singleton
 extern bool_true
 extern bool_false
 extern ellipsis_singleton
 extern int_type
 extern str_type
 extern bytes_type
-extern bytearray_type
 extern tuple_type
 extern list_type
 extern dict_type
@@ -83,8 +80,6 @@ extern code_type
 extern exc_ValueError_type
 extern exc_TypeError_type
 extern set_exception
-extern int_to_i64
-extern int_is_compact
 extern __gmpz_sizeinbase
 extern __gmpz_getlimbn
 
@@ -428,8 +423,7 @@ MWO_DIGITS equ 40           ; the big-int fields, which need four more slots
 MWO_ACC   equ 48
 MWO_BIT   equ 56
 MWO_FRAME equ 72            ; + 1 push = 80, 16-aligned
-global mw_object
-DEF_FUNC mw_object, MWO_FRAME
+DEF_FUNC_LOCAL mw_object, MWO_FRAME
     push rbx
     mov [rbp - MWO_VAL], rdi
     mov r11, [gs:ThreadState.ts_marshal]
@@ -467,7 +461,7 @@ DEF_FUNC mw_object, MWO_FRAME
     mov rbx, rdi
 
     ; The singletons, which are identities rather than types.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .mwo_none
     lea rax, [rel bool_true]
@@ -882,8 +876,7 @@ DEF_FUNC mw_object, MWO_FRAME
     mov rdi, rbx
     extern memoryview_as_bytes
     call memoryview_as_bytes    ; err: 0 on released memoryview, recorded below
-    test rax, rax
-    jz .mwo_exc_pending
+    ERR_NULL .mwo_exc_pending
     mov [rbp - MWO_OBJ], rax    ; temp PyBytesObject* (ours)
     mov rdi, rbx
     mov esi, MARSHAL_TYPE_STRING
@@ -1267,11 +1260,6 @@ DEF_FUNC_LOCAL mw_code_fields, MCF_FRAME
     call mw_object
     leave
     ret
-.mcf_oom:
-    mov r11, [gs:ThreadState.ts_marshal]
-    mov qword [r11 + MarshalState.ts_mw_error], 1
-    leave
-    ret
 END_FUNC mw_code_fields
 
 ;; ============================================================================
@@ -1436,8 +1424,6 @@ END_FUNC marshal_dumps_fn
 ;; object declines -- and the only kind this has.
 ;; ============================================================================
 extern obj_getattr_opt
-extern obj_dealloc
-extern str_from_cstr_heap
 extern obj_call_n
 extern set_no_attribute
 extern str_intern_cstr
@@ -1536,7 +1522,7 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     ; this has to go through the Value-aware decref rather than a raw one.
     mov rdi, rax
     DECREF_V rdi, rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1729,6 +1715,7 @@ END_FUNC marshal_load_fn
 PCP_SRC   equ 8
 PCP_LEN   equ 16
 PCP_STEM  equ 24
+PCP_TMP   equ 32            ; a temporary held across a call
 PCP_FRAME equ 40            ; + 1 push = 48, 16-aligned
 global pyc_cache_path
 DEF_FUNC pyc_cache_path, PCP_FRAME
@@ -1793,9 +1780,9 @@ DEF_FUNC pyc_cache_path, PCP_FRAME
     add rdi, rbx
     mov rsi, [rbp - PCP_SRC]
     add rsi, [rbp - PCP_STEM]
-    push rdx
+    mov [rbp - PCP_TMP], rdx
     call ap_memcpy
-    pop rdx
+    mov rdx, [rbp - PCP_TMP]
     add rbx, rdx
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYCW]
@@ -1844,7 +1831,6 @@ extern sys_unlink
 extern sys_rename
 extern sys_getpid
 extern ap_strlen
-extern ap_memset
 extern sys_module_obj
 
 PYCW_MAGIC       equ 0x0a0d0dcb
@@ -1856,6 +1842,7 @@ PYCW_PATHMAX     equ 4000
 
 PW_SRC    equ 8
 PW_CODE   equ 16
+PW_TMP    equ 24            ; a temporary held across a call
 PW_CLEN   equ 48            ; the cache path's full length
 PW_BYTES  equ 56            ; the marshalled code, as a bytes object
 PW_FD     equ 64
@@ -1863,8 +1850,8 @@ PW_STAT   equ 64 + PYCW_STAT_SIZE
 PW_FRAME  equ PW_STAT + 8   ; + 1 push = 224, 16-aligned
 global pyc_write_cache
 DEF_FUNC pyc_write_cache, PW_FRAME
-    ENSURE_MARSHAL
     push rbx
+    ENSURE_MARSHAL
     mov [rbp - PW_SRC], rdi
     mov [rbp - PW_CODE], rsi
     test rdi, rdi
@@ -1881,10 +1868,10 @@ DEF_FUNC pyc_write_cache, PW_FRAME
     test rdi, rdi
     jz .pw_out
     CSTRING rsi, "dont_write_bytecode"
-    push rdi
+    mov [rbp - PW_TMP], rdi
     mov rdi, rsi
     call str_intern_cstr
-    pop rdi
+    mov rdi, [rbp - PW_TMP]
     test rax, rax
     jz .pw_out
     mov rsi, rax

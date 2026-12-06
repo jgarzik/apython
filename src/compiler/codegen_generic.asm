@@ -18,38 +18,23 @@ extern ast_at
 extern ast_child
 extern ast_obj
 extern ast_obj_at
-extern cg_body
-extern cg_call_args_only
 extern cg_cell_prologue
 extern cg_class_value
 extern cg_closure_tuple
 extern cg_const
 extern cg_emit
-extern cg_error
 extern cg_expr
 extern cg_function
 extern cg_name
 extern cg_nameop
-extern cg_set_loc
 extern cg_unit_free
 extern cg_unit_init
-extern cg_unwind_finallys
-extern comp_error
 extern comp_intern_cstr
-extern comp_keep
-extern exc_SyntaxError_type
 extern obj_decref
 extern obj_incref
 extern str_from_cstr_heap
-extern str_type
-extern sym_at
 extern sym_finalize
-extern sym_flags_of
-extern sym_is_function_like
-extern sym_lp_index
-extern sym_scope_of
 
-ASM_INIT
 section .text
 
 ;; ============================================================================
@@ -603,6 +588,7 @@ CTP_BOUND equ 48
 CTP_KIND  equ 56
 CTP_CODE  equ 64
 CTP_SCOPE equ 72            ; the bound thunk's scope, for its closure
+CTP_TMP   equ 80            ; a temporary held across a call
 CTP_UNIT2 equ 96 + CompUnit_size
 CTP_FRAME equ ((CTP_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
@@ -686,7 +672,7 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     call cg_closure_tuple
     cmp rax, -1
     je .ctp_fail
-    push rax
+    mov [rbp - CTP_TMP], rax
     mov rdi, r12
     mov rsi, [rbp - CTP_CODE]
     call cg_const
@@ -695,7 +681,7 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     mov esi, OP_LOAD_CONST
     mov rcx, [rbp - CTP_LINE]
     call cg_emit
-    pop rdx
+    mov rdx, [rbp - CTP_TMP]
     mov rdi, r12
     mov esi, OP_MAKE_FUNCTION
     mov rcx, [rbp - CTP_LINE]

@@ -33,7 +33,6 @@ extern buf_reserve
 extern cg_label_new
 extern opt_const_truthy
 extern op_meta
-extern none_singleton
 
 section .text
 
@@ -41,7 +40,7 @@ section .text
 ;; opt_next_real(rdi = Instr *arr, rsi = uint64_t n, rdx = uint64_t idx)
 ;;   -> rax = first index >= idx that is not a removable (no-line) OP_NOP, or n
 ;; ============================================================================
-DEF_FUNC_BARE opt_next_real
+DEF_FUNC_BARE_LOCAL opt_next_real
     mov rax, rdx
 .loop:
     cmp rax, rsi
@@ -65,7 +64,7 @@ END_FUNC opt_next_real
 ;; opt_is_uncond_jump(edi = opcode) -> eax = 1 if JUMP_FORWARD / JUMP_BACKWARD
 ;;   / JUMP_BACKWARD_NO_INTERRUPT, else 0
 ;; ============================================================================
-DEF_FUNC_BARE opt_is_uncond_jump
+DEF_FUNC_BARE_LOCAL opt_is_uncond_jump
     cmp edi, OP_JUMP_FORWARD
     je .yes
     cmp edi, OP_JUMP_BACKWARD
@@ -82,7 +81,7 @@ END_FUNC opt_is_uncond_jump
 ;; ============================================================================
 ;; opt_is_pop_jump(edi = opcode) -> eax = 1 if POP_JUMP_IF_{FALSE,TRUE,NONE,NOT_NONE}
 ;; ============================================================================
-DEF_FUNC_BARE opt_is_pop_jump
+DEF_FUNC_BARE_LOCAL opt_is_pop_jump
     cmp edi, OP_POP_JUMP_IF_FALSE
     je .yes
     cmp edi, OP_POP_JUMP_IF_TRUE
@@ -104,7 +103,7 @@ END_FUNC opt_is_pop_jump
 ;; Explicit source-level NOPs (from `pass` or `try:`) carry a real line number
 ;; without IF_NOLINE and are preserved so sys.settrace keeps their line events.
 ;; ============================================================================
-DEF_FUNC_BARE opt_make_nop
+DEF_FUNC_BARE_LOCAL opt_make_nop
     mov byte [rdi + Instr.opcode], OP_NOP
     mov byte [rdi + Instr.flags], IF_NOLINE
     mov dword [rdi + Instr.oparg], 0
@@ -118,7 +117,7 @@ END_FUNC opt_make_nop
 ;; metadata and handler stamp, so sys.settrace keeps its line event unless a
 ;; neighbouring instruction on the same line makes the NOP redundant.
 ;; ============================================================================
-DEF_FUNC_BARE opt_make_line_nop
+DEF_FUNC_BARE_LOCAL opt_make_line_nop
     mov byte [rdi + Instr.opcode], OP_NOP
     and byte [rdi + Instr.flags], ~(IF_LABELARG | IF_JREL_FWD | IF_JREL_BACK | IF_NOFALL)
     mov dword [rdi + Instr.oparg], 0
@@ -267,7 +266,7 @@ END_FUNC opt_insert_jump_back
 ;; Marks is_target[idx] = 1 for entry (0), every target of a live IF_LABELARG
 ;; instruction, and every handler target.
 ;; ============================================================================
-DEF_FUNC_BARE opt_build_targets
+DEF_FUNC_BARE_LOCAL opt_build_targets
     ; Zero is_target[0..n]
     xor ecx, ecx
 .zero:
@@ -595,13 +594,13 @@ DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     xor eax, 1                          ; IF_FALSE
     jmp .lcp_decide
 .lcp_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rdi, rdx
     sete al
     movzx eax, al
     jmp .lcp_decide
 .lcp_not_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rdi, rdx
     setne al
     movzx eax, al
@@ -2200,4 +2199,3 @@ DEF_FUNC_LOCAL opt_locals, OL_FRAME
     ret
 END_FUNC opt_locals
 
-ASM_INIT

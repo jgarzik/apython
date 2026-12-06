@@ -29,15 +29,11 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 
-extern none_singleton
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -187,7 +183,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE lc_handle_at
+DEF_FUNC_BARE_LOCAL lc_handle_at
     xor eax, eax
     test rdi, rdi
     js .lha_no
@@ -217,7 +213,7 @@ END_FUNC lc_handle_at
 ;; lc_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE lc_arg_int
+DEF_FUNC_BARE_LOCAL lc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -231,7 +227,7 @@ END_FUNC lc_arg_int
 ;;
 ;; The same, reading out of a sequence rather than out of the argument array.
 ;; ============================================================================
-DEF_FUNC_BARE lc_item_int
+DEF_FUNC_BARE_LOCAL lc_item_int
     mov rax, [rdi + PyListObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx
@@ -252,7 +248,7 @@ END_FUNC lc_item_int
 ;; lc_seq_info(rdi = a Value) -> rax = the item array, rdx = the length, or
 ;;   rax = 0 when it is neither a list nor a tuple
 ;; ============================================================================
-DEF_FUNC_BARE lc_seq_info
+DEF_FUNC_BARE_LOCAL lc_seq_info
     V_TEST_PTR rdi, rax
     ja .lsi_no
     test rdi, rdi
@@ -288,7 +284,7 @@ END_FUNC lc_seq_info
 ;; bytes, bytearray and a CONTIGUOUS memoryview -- LZMAFile.write hands one
 ;; on rather than copying what it was given.
 ;; ============================================================================
-DEF_FUNC_BARE lc_buffer
+DEF_FUNC_BARE_LOCAL lc_buffer
     V_TEST_PTR rdi, rax
     ja .lb_no
     test rdi, rdi
@@ -337,7 +333,7 @@ END_FUNC lc_buffer
 ;; MemoryError for the one code CPython reports that way; the mapping is by
 ;; exact text and both halves say so.
 ;; ============================================================================
-DEF_FUNC lc_set_lz
+DEF_FUNC_LOCAL lc_set_lz
     cmp edi, 3
     je .lrz_check
     cmp edi, 5
@@ -437,7 +433,7 @@ DEF_FUNC_LOCAL lc_slot, LS_FRAME
     RT_UNLOCK_GATED lc_handle_lock
 .ls_oom:
     SET_EXC exc_ValueError_type, "Out of memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -539,7 +535,7 @@ DEF_FUNC_LOCAL lc_fill_options, LFO_FRAME
 .lfo_bad_preset:
     SET_EXC exc_ValueError_type, "Invalid compression preset"
 .lfo_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -717,7 +713,7 @@ LE_PRESET equ 32
 LE_FILTER equ 40            ; the built array, or 0
 LE_ARGS   equ 48
 LE_FRAME  equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC lc_encoder, LE_FRAME
+DEF_FUNC_LOCAL lc_encoder, LE_FRAME
     cmp rsi, 4
     jne .le_nargs
     mov [rbp - LE_ARGS], rdi
@@ -860,7 +856,7 @@ LD_MEM    equ 24
 LD_FILTER equ 32
 LD_ARGS   equ 40
 LD_FRAME  equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC lc_decoder, LD_FRAME
+DEF_FUNC_LOCAL lc_decoder, LD_FRAME
     cmp rsi, 3
     jne .ld_nargs
     mov [rbp - LD_ARGS], rdi
@@ -983,7 +979,7 @@ LF_OUTLEN equ 64
 LF_RES    equ 72
 LF_CODE   equ 80
 LF_FRAME  equ 96            ; + 2 pushes = 112, 16-aligned
-DEF_FUNC lc_stream_feed, LF_FRAME
+DEF_FUNC_LOCAL lc_stream_feed, LF_FRAME
     push rbx
     push r12
     mov r12, rsp
@@ -1342,7 +1338,7 @@ END_FUNC lc_stream_feed
 LT_H     equ 8
 LT_TUP   equ 16
 LT_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC lc_stream_state, LT_FRAME
+DEF_FUNC_LOCAL lc_stream_state, LT_FRAME
     cmp rsi, 1
     jne .lt_nargs
     xor esi, esi
@@ -1451,7 +1447,7 @@ END_FUNC lc_bytes_or_empty
 LR_H     equ 8
 LR_IDX   equ 16
 LR_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC lc_stream_free, LR_FRAME
+DEF_FUNC_LOCAL lc_stream_free, LR_FRAME
     cmp rsi, 1
     jne .lr_nargs
     xor esi, esi
@@ -1509,7 +1505,7 @@ END_FUNC lc_stream_free
 ;; _lzmacore.check_is_supported(check_id) -> bool
 ;; ============================================================================
 LK_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC lc_check_is_supported, LK_FRAME
+DEF_FUNC_LOCAL lc_check_is_supported, LK_FRAME
     cmp rsi, 1
     jne .lk_nargs
     xor esi, esi
@@ -1549,7 +1545,7 @@ LP_FILT  equ 48                     ; an LzFilter, 16 bytes
 LP_OPTS  equ 48 + LC_OPTS_SIZE      ; an LzOptions under it
 LP_BUF   equ LP_OPTS + 64           ; the encoded properties
 LP_FRAME equ LP_BUF                 ; + 0 pushes; 224, 16-aligned
-DEF_FUNC lc_encode_filter_props, LP_FRAME
+DEF_FUNC_LOCAL lc_encode_filter_props, LP_FRAME
     cmp rsi, 1
     jne .lp_nargs
     mov rdi, [rdi]
@@ -1635,7 +1631,10 @@ LQ_LEN   equ 24
 LQ_TUP   equ 32
 LQ_FILT  equ 56                     ; an LzFilter, 16 bytes
 LQ_FRAME equ 64                     ; + 1 push = 72... padded to 72 below
-DEF_FUNC lc_decode_filter_props, 72
+LDFP_S1   equ 80            ; spill slots, by nesting depth
+LDFP_S2   equ 88
+LDFP_FRAME equ 104          ; 72 + 24 slots + 8 pad, + 1 push = 112, 16-aligned
+DEF_FUNC_LOCAL lc_decode_filter_props, LDFP_FRAME
     push rbx
     cmp rsi, 2
     jne .lq_nargs
@@ -1676,14 +1675,12 @@ DEF_FUNC lc_decode_filter_props, 72
     mov rdx, [rax + PyTupleObject.ob_item]
     mov ecx, 6
 .lq_fill:
-    push rdx
-    push rcx
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rdx
+    mov [rbp - LDFP_S2], rcx
     mov rdi, -1
     call val_from_i64
-    add rsp, 8
-    pop rcx
-    pop rdx
+    mov rcx, [rbp - LDFP_S2]
+    mov rdx, [rbp - LDFP_S1]
     mov [rdx], rax
     add rdx, 8
     dec rcx
@@ -1764,21 +1761,17 @@ DEF_FUNC lc_decode_filter_props, 72
 ;; One slot of the answer, written from the caller's frame.  A local label
 ;; rather than a function, for the reason lc_release_buffers is one.
 lq_set:
-    push rsi
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rsi
     call val_from_i64
-    add rsp, 8
-    pop rsi
+    mov rsi, [rbp - LDFP_S1]
     mov rdx, [rbp - LQ_TUP]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov rcx, [rdx + rsi*8]
     mov [rdx + rsi*8], rax
-    push rax
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rax
     mov rdi, rcx
     DECREF_V rdi, rax
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - LDFP_S1]
     ret
 END_FUNC lc_decode_filter_props
 

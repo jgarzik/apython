@@ -31,7 +31,6 @@ extern obj_decref
 extern sre_new_slice
 extern str_type
 extern bytes_type
-extern bytearray_type
 extern bool_false
 extern str_method_isidentifier
 extern exc_TypeError_type
@@ -43,13 +42,11 @@ extern list_new
 extern list_append
 extern str_method_join
 extern sre_match_get_group_str
-extern none_singleton
 extern obj_as_index
 extern exc_IndexError_type
 extern exc_ValueError_type
 extern exc_MemoryError_type
 extern exc_new
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_getattr_opt
 extern obj_call_n
@@ -85,6 +82,8 @@ TPE_TMPL  equ 16
 TPE_POS   equ 24
 TPE_MSG   equ 32
 TPE_DIGITS equ 56            ; 24 bytes, for the decimal of mode 1
+TPE_TMP   equ 64             ; a temporary held across a call
+TPE_RE    equ 72             ; the owned `re` module
 TPE_ARGS  equ 96             ; three Values
 TPE_BUF   equ 96 + 256
 TPE_FRAME equ TPE_BUF + 8     ; + 1 push = TPE_BUF + 16
@@ -185,31 +184,27 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     jz .tpe_plain
     CSTRING rdi, "re"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
     call dict_get_quiet
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     call obj_decref
     V_TEST_PTR rbx, rdx
     ja .tpe_plain
 
-    push rbx                    ; save owned `re` module
-    sub rsp, 8
+    mov [rbp - TPE_RE], rbx     ; save owned `re` module
     CSTRING rdi, "error"
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    mov [rbp - TPE_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     call obj_decref             ; drop "error" str
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TPE_RE]
     call obj_decref             ; drop owned `re` module
     test rbx, rbx
     jz .tpe_plain
@@ -228,26 +223,25 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     lea rsi, [rbp - TPE_ARGS]
     mov edx, 3
     call obj_call_n             ; err: .tpe_plain, below
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, rbx
     call obj_decref             ; the error class
-    pop rax
+    mov rax, [rbp - TPE_TMP]
     V_TEST_PTR rax, rdx
     ja .tpe_plain
-    push rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     jmp .tpe_install
 
 .tpe_index:
     lea rdi, [rel exc_IndexError_type]
     mov rsi, [rbp - TPE_MSG]
     call exc_new
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     jmp .tpe_install
 
 .tpe_plain:
@@ -255,10 +249,10 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - TPE_MSG]
     call exc_new
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
 .tpe_install:                   ; rdi = the exception, owned
     extern exc_install
     call exc_install
@@ -984,7 +978,7 @@ DEF_FUNC sre_template_parse, TP_FRAME
     lea rdi, [rbp - TP_VIEW]
     call PyBuffer_Release
 .tp_fail_ret:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .tp_raised:
@@ -1075,7 +1069,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ERR_NULL .te_fail
     ; None is an ordinary singleton and so arrives with heap ptr like any other
     ; pointer -- the tag says nothing about which object it is.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .te_group_have
     mov rdi, rax
@@ -1147,7 +1141,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     jz .te_fail_out
     call obj_decref
 .te_fail_out:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1313,7 +1307,7 @@ DEF_FUNC sp_parse_spe, SPE_FRAME
 .spe_dup:
     FAIL exc_TypeError_type, "got multiple values for argument", .spe_fail
 .spe_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1437,7 +1431,7 @@ DEF_FUNC sp_parse_split, SPS_FRAME
 .sps_dup:
     FAIL exc_TypeError_type, "split() got multiple values for argument", .sps_fail
 .sps_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1592,7 +1586,7 @@ DEF_FUNC sp_parse_sub, SPB_FRAME
 .spb_dup:
     FAIL exc_TypeError_type, "sub() got multiple values for argument", .spb_fail
 .spb_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

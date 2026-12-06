@@ -9,10 +9,7 @@
 %include "object.inc"
 %include "value.inc"
 
-ASM_INIT
 
-extern ap_malloc
-extern ap_free
 extern gc_alloc
 extern gc_track
 extern gc_untrack
@@ -22,16 +19,13 @@ extern obj_incref
 extern obj_as_index
 extern str_from_cstr
 extern ap_strcmp
-extern str_type
 extern type_type
 extern frame_object_type
-extern none_singleton
 extern set_exception
 extern set_type_error_with_name
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern obj_dealloc
 
 section .text
 
@@ -40,33 +34,10 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; traceback_new() -> PyTracebackObject*
-;; Allocates a new GC-tracked traceback with all fields zeroed.
-;; ============================================================================
-DEF_FUNC traceback_new, 8            ; + 1 push = 16, 16-aligned
-    push rbx
-    mov edi, PyTracebackObject_size
-    lea rsi, [rel traceback_type]
-    call gc_alloc
-    mov rbx, rax
-    mov qword [rbx + PyTracebackObject.tb_next], 0
-    mov qword [rbx + PyTracebackObject.tb_lineno], 0
-    mov qword [rbx + PyTracebackObject.tb_code], 0
-    mov qword [rbx + PyTracebackObject.tb_lasti], 0
-    mov qword [rbx + PyTracebackObject.tb_frame], 0
-    mov rdi, rbx
-    call gc_track
-    mov rax, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC traceback_new
-
-;; ============================================================================
 ;; traceback_dealloc(PyTracebackObject *tb) -> void
 ;; Untrack, release tb_code, tb_frame, iteratively walk tb_next, gc_dealloc.
 ;; ============================================================================
-DEF_FUNC traceback_dealloc
+DEF_FUNC_LOCAL traceback_dealloc
     push rbx
     push r12
     mov rbx, rdi
@@ -111,7 +82,7 @@ END_FUNC traceback_dealloc
 ;; ============================================================================
 ;; traceback_traverse(rdi = PyTracebackObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC traceback_traverse, 8       ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL traceback_traverse, 8       ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyTracebackObject.tb_next]
@@ -126,7 +97,7 @@ END_FUNC traceback_traverse
 ;; ============================================================================
 ;; traceback_clear(rdi = PyTracebackObject*) -> void
 ;; ============================================================================
-DEF_FUNC traceback_clear, 8          ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL traceback_clear, 8          ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyTracebackObject.tb_next]
@@ -148,7 +119,7 @@ END_FUNC traceback_clear
 
 
 ;; ============================================================================
-;; traceback_setattr(rdi = tb, rsi = name str, rdx = value Value, ecx = tag)
+;; traceback_setattr(rdi = tb, rsi = name str, rdx = value Value)
 ;;   -> rax = 0 on success; raises and does not return otherwise
 ;;
 ;; Only tb_next, and only a traceback or None -- which is all CPython's setter
@@ -163,7 +134,7 @@ END_FUNC traceback_clear
 TBS_SELF  equ 8
 TBS_NAME  equ 16
 TBS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC traceback_setattr, TBS_FRAME
+DEF_FUNC_LOCAL traceback_setattr, TBS_FRAME
     mov [rbp - TBS_SELF], rdi
     mov [rbp - TBS_NAME], rsi
     push rdx
@@ -176,7 +147,7 @@ DEF_FUNC traceback_setattr, TBS_FRAME
     test eax, eax
     jnz .tbs_no_attr
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .tbs_clear
     V_TEST_PTR rdx, rax
@@ -361,7 +332,7 @@ DEF_FUNC traceback_getattr
     ret
 
 .tb_return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -384,7 +355,7 @@ TBN_V3     equ 64               ; tb_lineno
 TBN_LASTI  equ 72
 TBN_LINENO equ 80
 TBN_FRAME  equ 96               ; + 4 pushes (32) = 128, 16-aligned
-DEF_FUNC traceback_tp_new, TBN_FRAME
+DEF_FUNC_LOCAL traceback_tp_new, TBN_FRAME
     push rbx
     push r12
     push r13
@@ -496,7 +467,7 @@ DEF_FUNC traceback_tp_new, TBN_FRAME
 
     ; Validate tb_next: None or traceback
     mov rbx, [rbp - TBN_V0]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rbx, rcx
     je .tbn_next_none
     V_TEST_PTR rbx, rax
@@ -629,7 +600,7 @@ DEF_FUNC traceback_method_dir, TBD_FRAME
     ret
 .tbd_nargs:
     SET_EXC exc_TypeError_type, "traceback.__dir__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

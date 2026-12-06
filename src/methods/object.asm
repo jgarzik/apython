@@ -23,9 +23,6 @@ extern obj_decref
 extern obj_repr
 extern obj_str
 extern str_type
-extern dict_set
-extern dict_del
-extern none_singleton
 extern bool_true
 extern bool_false
 extern set_exception
@@ -35,7 +32,6 @@ extern obj_is_true
 extern notimpl_singleton
 extern dict_type
 extern list_type
-extern obj_dealloc
 extern tuple_type
 
 ; Set entry layout constants (must match set.asm)
@@ -170,7 +166,7 @@ DEF_FUNC scalar_dunder_new
 
 .sdn_bad:
     SET_EXC exc_TypeError_type, "__new__() argument 1 must be a subclass of int or str"
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -209,12 +205,12 @@ DEF_FUNC builtin_method_format
     ret
 .bmf_bad:
     SET_EXC exc_TypeError_type, "__format__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bmf_bad_spec:
     SET_EXC exc_TypeError_type, "__format__() argument must be str"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_method_format
@@ -247,12 +243,12 @@ DEF_FUNC object_method_format
     ret
 .omf_bad:
     SET_EXC exc_TypeError_type, "__format__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omf_bad_spec:
     SET_EXC exc_TypeError_type, "__format__() argument must be str"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omf_unsupported:
@@ -262,7 +258,7 @@ DEF_FUNC object_method_format
     CSTRING rdi, `unsupported format string passed to \x01.__format__`
     extern set_type_error_with_typename
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_format
@@ -347,13 +343,13 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     jne .or_bad_nargs
     mov rax, [rdi]
     mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = None sentinel (skip override check)
     jmp object_method_reduce_ex.orx_dispatch
 .or_bad_nargs:
     SET_EXC exc_TypeError_type, "object.__reduce__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_reduce
@@ -410,7 +406,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
 .orx_nargs:
     SET_EXC exc_TypeError_type, "object.__reduce_ex__() takes exactly one argument"
 .orx_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_reduce_ex
@@ -432,6 +428,7 @@ section .text
 ;; object_reduce_impl() -> rax = _reduce.object_reduce_ex (borrowed) or 0
 ORI_KEY   equ 8
 ORI_MOD   equ 16
+ORI_VAL   equ 24
 ORI_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rax, [rel omr_cached]
@@ -462,12 +459,12 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rsi, rax
     extern dict_get
     call dict_get           ; err: a 0 goes to .ori_fail either way, with whatever is pending
-    push rax
+    mov [rbp - ORI_VAL], rax
     mov rdi, [rbp - ORI_KEY]
     call obj_decref
     mov rdi, [rbp - ORI_MOD]
     call obj_decref             ; sys.modules keeps the module alive
-    pop rax
+    mov rax, [rbp - ORI_VAL]
     V_TEST_PTR rax, rdx
     ja .ori_fail
     mov [rel omr_cached], rax       ; cache owns ref from dict_get
@@ -522,7 +519,7 @@ DEF_FUNC object_method_init, OMI_FRAME
 .omi_own_init:
     SET_EXC exc_TypeError_type, \
           "object.__init__() takes exactly one argument (the instance to initialize)"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .omi_no_args:
@@ -530,7 +527,7 @@ DEF_FUNC object_method_init, OMI_FRAME
     CSTRING rdi, \
         `\x01.__init__() takes exactly one argument (the instance to initialize)`
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_init
@@ -549,7 +546,7 @@ DEF_FUNC object_method_str
     ret
 .oms_bad:
     SET_EXC exc_TypeError_type, "__str__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_str
@@ -596,7 +593,7 @@ DEF_FUNC object_method_repr, 16
 
 .omr_bad:
     SET_EXC exc_TypeError_type, "__repr__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_repr
@@ -611,13 +608,13 @@ END_FUNC object_method_repr
 DEF_FUNC object_method_init_subclass
     cmp rsi, 2
     jge .omis_bad
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .omis_bad:
     SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_init_subclass
@@ -1012,7 +1009,7 @@ DEF_FUNC bytes_dunder_bytes
     xor edi, edi
     xor edx, edx
     call set_wrapper_arity
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_dunder_bytes
@@ -1269,7 +1266,7 @@ END_FUNC %1_dunder_%2
 ;; dunder_operand_is_str(rdi = Value) -> eax = 1 if str or subclass, else 0
 ;; What str and bytes accept on the other side of their reflected `%`.
 global dunder_operand_is_str
-DEF_FUNC_BARE dunder_operand_is_str
+DEF_FUNC_BARE dunder_operand_is_str    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .dois_no
     test rdi, rdi
@@ -1290,7 +1287,7 @@ END_FUNC dunder_operand_is_str
 
 ;; dunder_operand_is_bytes(rdi = Value) -> eax = 1 if bytes/bytearray/subclass, else 0
 global dunder_operand_is_bytes
-DEF_FUNC_BARE dunder_operand_is_bytes
+DEF_FUNC_BARE dunder_operand_is_bytes    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .doib_no
     test rdi, rdi
@@ -1317,7 +1314,7 @@ END_FUNC dunder_operand_is_bytes
 ;; and decline a pair they do not want with a NULL Value, which
 ;; DEF_DUNDER_BINARY already turns into NotImplemented.
 global dunder_operand_any
-DEF_FUNC_BARE dunder_operand_any
+DEF_FUNC_BARE dunder_operand_any    ; lint: exported (a DEF_DUNDER_* macro externs it)
     mov eax, 1
     ret
 END_FUNC dunder_operand_any
@@ -1393,7 +1390,7 @@ END_FUNC dunder_operand_is_real
 ;; name.
 ;; ============================================================================
 global dunder_operand_is_complex
-DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned; lint: exported (a DEF_DUNDER_* macro externs it)
     push rbx
     mov rbx, rdi
     V_TEST_PTR rdi, rax
@@ -1432,6 +1429,7 @@ DB_RHS   equ 16     ; the right operand, parked across the receiver check
 DB_A0    equ 40
 DB_A1    equ 32
 DB_A2    equ 24
+DB_ARGV  equ 48             ; the three-argument form's args, across the operand check
 DB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 
 ;; %7, when given, is a three-argument form: pow() takes a modulus, and
@@ -1535,10 +1533,10 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     ; modulus, so the dunder answers NotImplemented -- but float's checks the
     ; modulus first and raises, which is why only one of them tests here.
     ; The other operand is args[1] on both sides; self is args[0] either way.
-    push rdi
+    mov [rbp - DB_ARGV], rdi
     mov rdi, [rdi + 8]
     call %5
-    pop rdi
+    mov rdi, [rbp - DB_ARGV]
     test eax, eax
     jz %%notimpl
 %endif
@@ -1933,7 +1931,7 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov rcx, [rbp - OGS_DICT]
     test rcx, rcx
     jnz .ogs_pair_dict
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .ogs_pair_dict:
     INCREF rcx
     mov [rdx], rcx
@@ -1943,14 +1941,14 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     leave
     ret
 .ogs_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .ogs_bad:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
 .ogs_err:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_getstate
@@ -2205,7 +2203,7 @@ DEF_FUNC int_dunder_bool
     xor edx, edx                ; check_num_args' wording, with no gap
     extern set_wrapper_arity
     call set_wrapper_arity
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC int_dunder_bool
@@ -2355,7 +2353,7 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     leave
     ret
 .ome_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2380,7 +2378,7 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     ret
 .ome_error:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2453,13 +2451,13 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     leave
     ret
 .omn_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .omn_error:
     SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2500,7 +2498,7 @@ DEF_FUNC object_method_hash
     ret
 .omh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC object_method_hash
@@ -2516,7 +2514,6 @@ END_FUNC object_method_hash
 ;; into unbounded recursion.  `dict.__setitem__` means dict's, exactly as it
 ;; does in CPython, where it is a slot wrapper bound to dict.
 ;; ============================================================================
-extern dict_subscript
 
 
 
@@ -2536,12 +2533,12 @@ DEF_FUNC generic_method_hash
     leave
     ret
 .gmh_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gmh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_method_hash
@@ -2743,7 +2740,7 @@ DEF_FUNC generic_method_contains
     leave
     ret
 .gmc_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gmc_false:
@@ -2752,7 +2749,7 @@ DEF_FUNC generic_method_contains
     ret
 .gmc_error:
     SET_EXC exc_TypeError_type, "__contains__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_method_contains
@@ -2897,7 +2894,7 @@ DEF_FUNC new_check_class, NCC_FRAME
     call set_new_bad_class
     jmp .ncc_fail
 .ncc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2951,7 +2948,7 @@ DEF_FUNC new_from_slot, 8               ; 3 pushes, so rsp is 16-aligned
     mov edx, 2
     call set_new_bad_class
 .nfs_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

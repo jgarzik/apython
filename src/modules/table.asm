@@ -13,7 +13,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
 extern array_module_create
 extern impcore_module_create

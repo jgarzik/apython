@@ -230,7 +230,7 @@ END_FUNC lmb_cmp
 ;; lmb_mul_1(rdi = rp, rsi = ap, rdx = n, rcx = b) -> rax = the high limb
 ;; rp[0..n) = low limbs of ap[0..n) * b.  n > 0.
 ;; ============================================================================
-DEF_FUNC_BARE lmb_mul_1
+DEF_FUNC_BARE_LOCAL lmb_mul_1
     mov r8, rdx
     xor r9d, r9d                ; carry limb
     xor r10d, r10d
@@ -252,7 +252,7 @@ END_FUNC lmb_mul_1
 ;; lmb_addmul_1(rdi = rp, rsi = ap, rdx = n, rcx = b) -> rax = the carry limb
 ;; rp[0..n) += ap[0..n) * b.  n > 0.
 ;; ============================================================================
-DEF_FUNC_BARE lmb_addmul_1
+DEF_FUNC_BARE_LOCAL lmb_addmul_1
     mov r8, rdx
     xor r9d, r9d
     xor r10d, r10d

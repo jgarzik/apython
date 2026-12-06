@@ -19,8 +19,6 @@
 extern ap_malloc
 extern ap_free
 extern str_from_cstr
-extern int_new_compact
-extern int_alloc_raw
 extern int_unwrap
 extern int_type
 extern exc_ValueError_type
@@ -28,15 +26,11 @@ extern strlen
 extern str_from_cstr_heap
 
 ; GMP
-extern __gmpz_init
 extern __gmpz_clear
 extern __gmpz_set_str
 extern __gmpz_get_str
 extern __gmpz_neg
 extern __gmpz_sizeinbase
-extern __gmpz_fits_slong_p
-extern __gmpz_get_si
-extern __gmpz_cmp_si
 
 section .text
 

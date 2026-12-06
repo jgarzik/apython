@@ -548,8 +548,6 @@ DEF_FUNC cg_e_call, CC2_FRAME
     call ast_child
     ret
 
-.ret_ok:
-    mov eax, 1
 .ret:
     pop r13
     pop r12
@@ -805,7 +803,7 @@ section .text
 ;; ============================================================================
 ; DEF_FUNC_BARE, not DEF_FUNC: this tail-jumps into another function that sets
 ; up its own frame, so pushing rbp here would leak it.
-DEF_FUNC_BARE cg_call_has_keyword
+DEF_FUNC_BARE_LOCAL cg_call_has_keyword
     mov edx, AST_KEYWORD
     jmp cg_has_star
 END_FUNC cg_call_has_keyword
@@ -822,7 +820,7 @@ KT_I     equ 32
 KT_N     equ 40
 KT_K     equ 48
 KT_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC cg_kwnames_tuple, KT_FRAME
+DEF_FUNC_LOCAL cg_kwnames_tuple, KT_FRAME
     push rbx
     push r12
     push r13
@@ -943,6 +941,7 @@ CA_EXTRA equ 88          ; the PEP 695 base, counted apart from CA_N -- which
                          ; is the LOOP BOUND, so adding to it walks one child
                          ; past the end and hands cg_expr a node that is not
                          ; one
+CA_TMP   equ 96          ; a temporary held across a call
 CA_FRAME equ 104         ; + 3 pushes = 128
 DEF_FUNC cg_call_args_only, CA_FRAME
     push rbx
@@ -976,12 +975,12 @@ DEF_FUNC cg_call_args_only, CA_FRAME
     call ast_child
     mov r13, r13
     mov rdx, rax
-    push rdx
+    mov [rbp - CA_TMP], rdx
     mov rdi, rbx
     mov rsi, rax
     call ast_at
     movzx eax, byte [rax + AstNode.kind]
-    pop rdx
+    mov rdx, [rbp - CA_TMP]
     cmp eax, AST_KEYWORD
     je .keyword
     cmp eax, AST_STARRED
@@ -1076,4 +1075,3 @@ DEF_FUNC cg_call_args_only, CA_FRAME
     ret
 END_FUNC cg_call_args_only
 
-ASM_INIT

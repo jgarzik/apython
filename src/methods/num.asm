@@ -17,7 +17,6 @@ extern ap_strcmp
 extern str_from_cstr
 extern str_require_str
 extern obj_decref
-extern obj_dealloc
 extern str_new_heap
 extern tuple_new
 extern obj_call_n
@@ -26,10 +25,7 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_type
-extern bytes_new
 extern bytes_type
-extern bool_false
-extern bool_true
 
 ; Set entry layout constants (must match set.asm)
 
@@ -92,7 +88,7 @@ END_FUNC int_method_self_to_i64
 ;; Preserves full arbitrary-precision width so methods like bit_count() and
 ;; to_bytes() do not truncate integers wider than 64 bits.
 ;; ============================================================================
-DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rsi                ; the destination mpz_t
 
@@ -164,7 +160,7 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     mov rsi, rax
     CSTRING rdi, `descriptor 'bit_length' for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .ibl_use_mpz:
@@ -250,7 +246,7 @@ DEF_FUNC int_method_bit_count, IBC_FRAME
     leave
     ret
 .ibc_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -284,7 +280,7 @@ DEF_FUNC int_method_conjugate
     mov rsi, rdi
     CSTRING rdi, `descriptor 'conjugate' for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC int_method_conjugate
@@ -804,7 +800,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov qword [rbp - IFB_OWNED], 0
     call obj_decref
 .ifb_failed_ret:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -890,7 +886,7 @@ END_FUNC float_method_is_integer
 ;; produced a number whose bits happen to be a NaN -- which is why F(2.5).hex()
 ;; answered '-nan' rather than raising anything.
 ;; ============================================================================
-DEF_FUNC_BARE float_self_bits
+DEF_FUNC_BARE_LOCAL float_self_bits
     V_IS_FLOAT rdi, rax
     ja .fsb_not_immediate
     mov rax, rdi
@@ -917,9 +913,11 @@ END_FUNC float_self_bits
 
 ;; float_method_conjugate(rdi = args, rsi = nargs) -> rax = float Value
 DEF_FUNC_BARE float_method_conjugate
+    sub rsp, 8                  ; a bare function: realign for the call
     mov rdi, [rdi]              ; args[0] = self
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
+    add rsp, 8
     V_FROM_F64 rax, rdx         ; builtins return one Value
     ret
 END_FUNC float_method_conjugate
@@ -937,7 +935,6 @@ END_FUNC float_method_conjugate
 ;; 0.5 is (1, 2) -- and anything wider goes through GMP and comes back through
 ;; int_shrink, exactly as every other operator that can overflow does.
 ;; ============================================================================
-extern int_new_compact
 extern int_shrink
 extern __gmpz_set_si
 extern __gmpz_mul_2exp
@@ -1126,7 +1123,7 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
 .fir_nan:
     SET_EXC exc_ValueError_type, "cannot convert NaN to integer ratio"
 .fir_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1145,6 +1142,7 @@ END_FUNC float_method_as_integer_ratio
 ;; ============================================================================
 FH_BUF    equ 8
 FH_EXP    equ 16            ; the unbiased exponent, across the digit loop
+FH_TMP    equ 24            ; a temporary held across a call
 FH_FRAME  equ 32            ; + 2 pushes: rsp is 16-aligned at every call
 
 DEF_FUNC float_method_hex, FH_FRAME
@@ -1220,12 +1218,12 @@ DEF_FUNC float_method_hex, FH_FRAME
 .fh_hex_loop:
     test ecx, ecx
     jz .fh_hex_done
-    push rcx
+    mov [rbp - FH_TMP], rcx
     mov cl, r8b
     mov rdx, rax
     shr rdx, cl
     and edx, 0x0f
-    pop rcx
+    mov rcx, [rbp - FH_TMP]
     cmp edx, 10
     jb .fh_digit
     add edx, ('a' - 10)
@@ -1260,50 +1258,44 @@ DEF_FUNC float_method_hex, FH_FRAME
     inc r12
     neg eax
 .fh_exp_write:
-    ; Convert exponent to decimal string
-    ; eax = absolute exponent value
-    ; Use simple div loop
-    push r12                    ; save start of exponent digits
+    ; eax = |exponent|, at most 1074: count its digits, then write them from
+    ; the end backwards.  Nothing goes on the machine stack, so every call
+    ; below sees the frame's own alignment.  Zero writes one '0'.
+    mov ecx, 1
+    cmp eax, 10
+    jb .fh_exp_len
+    inc ecx
+    cmp eax, 100
+    jb .fh_exp_len
+    inc ecx
+    cmp eax, 1000
+    jb .fh_exp_len
+    inc ecx
+.fh_exp_len:
+    add r12, rcx                ; r12 = past the last digit
+    mov r8, r12
     mov ecx, 10
-    xor r8d, r8d               ; digit count
-    test eax, eax
-    jnz .fh_exp_digits
-    ; Zero exponent
-    mov byte [r12], '0'
-    inc r12
-    jmp .fh_exp_done
-.fh_exp_digits:
-    ; Push digits in reverse
+.fh_exp_digit:
     xor edx, edx
-    div ecx                     ; eax = quotient, edx = remainder
-    push rdx
-    inc r8d
+    div ecx                     ; eax = quotient, edx = the next digit
+    add dl, '0'
+    dec r8
+    mov [r8], dl
     test eax, eax
-    jnz .fh_exp_digits
-    ; Pop digits into buffer
-.fh_exp_pop:
-    test r8d, r8d
-    jz .fh_exp_done
-    pop rax
-    add eax, '0'
-    mov [r12], al
-    inc r12
-    dec r8d
-    jmp .fh_exp_pop
+    jnz .fh_exp_digit
 .fh_exp_done:
-    pop rax                     ; discard saved start pos
 
     ; Create string from buffer
     mov rdi, [rbp - FH_BUF]
     mov rsi, r12
     sub rsi, rdi                ; length
     call str_new_heap
-    push rax
+    mov [rbp - FH_TMP], rax
 
     mov rdi, [rbp - FH_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - FH_TMP]
     pop r12
     pop rbx
     leave
@@ -1340,12 +1332,12 @@ DEF_FUNC float_method_hex, FH_FRAME
     mov rsi, r12
     sub rsi, rdi
     call str_new_heap
-    push rax
+    mov [rbp - FH_TMP], rax
 
     mov rdi, [rbp - FH_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - FH_TMP]
     pop r12
     pop rbx
     leave
@@ -1358,7 +1350,7 @@ END_FUNC float_method_hex
 ;; Py_ISSPACE's set, which is what float.fromhex skips at both ends: space and
 ;; \t \n \v \f \r.  Not the Unicode set -- CPython's is ASCII here too.
 ;; ============================================================================
-DEF_FUNC_BARE ffh_isspace
+DEF_FUNC_BARE_LOCAL ffh_isspace
     mov eax, 1
     cmp cl, ' '
     je .yes
@@ -1373,7 +1365,7 @@ END_FUNC ffh_isspace
 ;; ============================================================================
 ;; ffh_ishex(ecx = one byte) -> eax = 1 when it is a hex digit, else 0
 ;; ============================================================================
-DEF_FUNC_BARE ffh_ishex
+DEF_FUNC_BARE_LOCAL ffh_ishex
     mov eax, 1
     lea edx, [rcx - '0']
     cmp edx, 9
@@ -1767,7 +1759,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 .ffh_bad_raise:
     SET_EXC exc_ValueError_type, "invalid hexadecimal floating-point string"
 .ffh_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1795,8 +1787,7 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
     ; tp_name, so the \x01 composer -- which always answers tp_name, and is
     ; right to, since "'NoneType' object is not callable" is CPython's own
     ; wording elsewhere -- is one case short here.
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .fgf_none
     CSTRING rsi, `__getformat__() argument must be str, not \x01`
@@ -1830,7 +1821,7 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
 .fgf_bad:
     SET_EXC exc_ValueError_type, "__getformat__() argument 1 must be 'double' or 'float'"
 .fgf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2042,6 +2033,7 @@ DEF_FUNC float_method_floor
     call float_self_bits
     movq xmm0, rax
     roundsd xmm0, xmm0, 1       ; toward -inf
+    leave
     jmp float_method_to_int
 END_FUNC float_method_floor
 
@@ -2052,18 +2044,20 @@ DEF_FUNC float_method_ceil
     call float_self_bits
     movq xmm0, rax
     roundsd xmm0, xmm0, 2       ; toward +inf
+    leave
     jmp float_method_to_int
 END_FUNC float_method_ceil
 
-;; The tail both share.  Not a DEF_FUNC: it inherits its caller's frame and
-;; returns through its caller's leave.
-float_method_to_int:
+;; float_method_to_int(xmm0 = rounded double) -> rax = int Value, or 0 on error
+;; Fails: 0
+;; The tail floor and ceil share: they take their frame down and jump here,
+;; and this boxes the double and tail-jumps to float_int.
+DEF_FUNC_BARE_LOCAL float_method_to_int
     movq rdi, xmm0
     V_FROM_F64 rdi, rax
     extern float_int
-    call float_int
-    leave
-    ret
+    jmp float_int
+END_FUNC float_method_to_int
 
 
 section .rodata

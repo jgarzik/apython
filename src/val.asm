@@ -8,12 +8,7 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern none_singleton
-extern bool_true
-extern bool_false
-extern obj_incref
 extern int_new_compact
-extern int_from_i64_gmp
 
 ;; ============================================================================
 ;; Runtime constant pool

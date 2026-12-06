@@ -23,9 +23,7 @@ extern getset_descr_new
 extern import_module
 extern module_new
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern set_exception
 extern str_from_cstr_heap
 extern sys_modules_dict
@@ -33,7 +31,6 @@ extern tuple_new
 
 extern exc_RuntimeError_type
 extern exc_TypeError_type
-extern none_singleton
 
 section .bss
 alignb 8
@@ -47,7 +44,6 @@ async_cache_task_getstack: resq 1
 async_cache_task_prtstack: resq 1
 async_cache_iscoroutine:   resq 1
 async_cache_ctx_kwnames:   resq 1
-async_cache_msg_kwnames:   resq 1
 
 section .text
 
@@ -70,7 +66,7 @@ DEF_FUNC_LOCAL async_get_running_loop
 .arity:
     FAIL exc_TypeError_type, "_get_running_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_running_loop
@@ -92,7 +88,7 @@ DEF_FUNC_LOCAL async_require_running_loop
 .arity:
     FAIL exc_TypeError_type, "get_running_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_require_running_loop
@@ -104,7 +100,7 @@ DEF_FUNC_LOCAL async_set_running_loop
     cmp rsi, 1
     jne .arity
     mov rax, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     xor edx, edx
     cmp rax, rcx
     cmove rax, rdx
@@ -118,7 +114,7 @@ DEF_FUNC_LOCAL async_set_running_loop
 .arity:
     FAIL exc_TypeError_type, "_set_running_loop() takes exactly one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_set_running_loop
@@ -150,7 +146,7 @@ DEF_FUNC async_get_event_loop_internal
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_event_loop_internal
@@ -167,7 +163,7 @@ DEF_FUNC_LOCAL async_get_event_loop
 .arity:
     FAIL exc_TypeError_type, "get_event_loop() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_event_loop
@@ -238,7 +234,7 @@ DEF_FUNC async_import_attr, AIA_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_import_attr
@@ -291,7 +287,7 @@ DEF_FUNC async_call_method_kw, ACN_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_call_method_kw
@@ -342,16 +338,6 @@ DEF_FUNC async_get_context_kwnames
     leave
     ret
 END_FUNC async_get_context_kwnames
-
-;; async_get_msg_kwnames() -> borrowed 1-tuple ("msg",)
-;; Fails: 0
-DEF_FUNC async_get_msg_kwnames
-    lea rdi, [rel async_cache_msg_kwnames]
-    lea rsi, [rel async_kw_msg_name]
-    call async_get_kwnames_1    ; err: propagate
-    leave
-    ret
-END_FUNC async_get_msg_kwnames
 
 ;; async_call_soon(rdi = loop (borrowed), rsi = func (borrowed),
 ;;                 rdx = arg (borrowed or 0), rcx = ctx (borrowed or 0)) -> 0 / -1
@@ -441,7 +427,7 @@ DEF_FUNC_LOCAL async_get_cached_attr, AGCA_FRAME
     leave
     ret
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_get_cached_attr
@@ -661,7 +647,6 @@ async_package_name: db "asyncio", 0
 async_policy_name: db "get_event_loop_policy", 0
 async_call_soon_name: db "call_soon", 0
 async_kw_context_name: db "context", 0
-async_kw_msg_name: db "msg", 0
 async_mod_exceptions: db "asyncio.exceptions", 0
 async_attr_invalid_state: db "InvalidStateError", 0
 async_attr_cancelled_err: db "CancelledError", 0

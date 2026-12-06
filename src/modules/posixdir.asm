@@ -23,6 +23,8 @@
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"
+%include "syscall.inc"
+%include "errno.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -46,13 +48,11 @@ extern dict_set_str
 extern ap_malloc
 extern ap_free
 extern builtin_func_new
-extern dict_set
 extern dict_new
 extern dict_add_builtin_func
 extern exc_TypeError_type
 extern list_append
 extern list_new
-extern method_new
 extern obj_decref
 extern obj_is_true
 extern posix_path_arg
@@ -65,15 +65,12 @@ extern str_from_cstr_heap
 extern posix_name_object
 extern bytes_concat
 extern bytes_repr
-extern bytes_from_data
 extern sys_close
 extern sys_getdents64
 extern sys_lstat
 extern sys_open
 extern sys_stat
 extern ap_strcmp
-extern none_singleton
-extern bool_true
 extern bool_false
 extern obj_as_index
 extern sys_dup
@@ -81,11 +78,9 @@ extern sys_lseek
 
 PD_AT_FDCWD           equ -100
 PD_AT_SYMLINK_NOFOLLOW equ 0x100
-PD_SYS_NEWFSTATAT     equ 262
 
 global direntry_type
 global scandir_iter_type
-global posix_scandir
 global posixdir_register
 
 ;; ============================================================================
@@ -99,7 +94,7 @@ DEN_PATH  equ 16
 DEN_TYPE  equ 24
 DEN_INO   equ 32
 DEN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC direntry_new, DEN_FRAME
+DEF_FUNC_LOCAL direntry_new, DEN_FRAME
     mov [rbp - DEN_NAME], rdi
     mov [rbp - DEN_PATH], rsi
     mov [rbp - DEN_TYPE], rdx
@@ -133,7 +128,7 @@ END_FUNC direntry_new
 ;; ============================================================================
 ;; direntry_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC direntry_dealloc, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_dealloc, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyDirEntryObject.de_name]
@@ -159,8 +154,9 @@ END_FUNC direntry_dealloc
 ;; ============================================================================
 DER_SELF  equ 8
 DER_PART  equ 16
-DER_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC direntry_repr, DER_FRAME
+DER_S1    equ 40            ; spill slots, by nesting depth
+DER_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL direntry_repr, DER_FRAME
     mov [rbp - DER_SELF], rdi
 
     CSTRING rdi, "<DirEntry "
@@ -186,15 +182,15 @@ DEF_FUNC direntry_repr, DER_FRAME
 .drp_have_name:
     test rax, rax
     jz .drp_fail_part
-    push rax
+    mov [rbp - DER_S1], rax
     mov rdi, [rbp - DER_PART]
     mov rsi, rax
     call str_concat           ; err: str_repr / bytes_repr answered a str
     mov [rbp - DER_PART], rax
-    pop rdi
-    push rax
+    mov rdi, [rbp - DER_S1]
+    mov [rbp - DER_S1], rax
     call obj_decref             ; the quoted name
-    pop rax
+    mov rax, [rbp - DER_S1]
     test rax, rax
     jz .drp_out
 
@@ -202,15 +198,15 @@ DEF_FUNC direntry_repr, DER_FRAME
     call str_from_cstr_heap
     test rax, rax
     jz .drp_fail_part
-    push rax
+    mov [rbp - DER_S1], rax
     mov rdi, [rbp - DER_PART]
     mov rsi, rax
     call str_concat           ; err: both strs were built from C strings just above
     mov [rbp - DER_PART], rax
-    pop rdi
-    push rax
+    mov rdi, [rbp - DER_S1]
+    mov [rbp - DER_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - DER_S1]
     mov rax, [rbp - DER_PART]
 
 .drp_out:
@@ -248,7 +244,7 @@ PFA_NARGS equ 16
 PFA_NPOS  equ 24
 PFA_RES   equ 32
 PFA_FRAME equ 48            ; + 1 push = 56 ... see the push below
-DEF_FUNC posixdir_follow_arg, PFA_FRAME
+DEF_FUNC_LOCAL posixdir_follow_arg, PFA_FRAME
     push rbx
     sub rsp, 8                  ; pad: 48 + 8 + 8 = 64, so the calls are aligned
     mov [rbp - PFA_ARGS], rdi
@@ -337,7 +333,7 @@ DSB_FOLLOW equ 16
 DSB_BUF    equ 24
 DSB_OWNED  equ 32
 DSB_FRAME  equ 48               ; + 0 pushes = 48, 16-aligned
-DEF_FUNC direntry_statbuf, DSB_FRAME
+DEF_FUNC_LOCAL direntry_statbuf, DSB_FRAME
     mov rax, [rdi + PyDirEntryObject.de_dirfd]
     mov [rbp - DSB_DIRFD], rax
     mov [rbp - DSB_FOLLOW], rsi
@@ -350,8 +346,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     xor esi, esi
     xor edx, edx
     call posix_path_arg         ; err: 0 -> ENOENT fallback (de_path is always str/bytes)
-    test rax, rax
-    jz .dsb_einval
+    ERR_NULL .dsb_einval
     mov [rbp - DSB_OWNED], rdx
     mov rdi, rax
     mov rsi, [rbp - DSB_BUF]
@@ -368,8 +363,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     xor esi, esi
     xor edx, edx
     call posix_path_arg         ; err: 0 -> EINVAL fallback
-    test rax, rax
-    jz .dsb_einval
+    ERR_NULL .dsb_einval
     mov [rbp - DSB_OWNED], rdx
     mov rdi, [rbp - DSB_DIRFD]
     mov rsi, rax
@@ -379,7 +373,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     jnz .dsb_at_sys
     mov r10d, PD_AT_SYMLINK_NOFOLLOW
 .dsb_at_sys:
-    mov eax, PD_SYS_NEWFSTATAT
+    mov eax, SYS_newfstatat
     syscall
 
 .dsb_check:
@@ -398,7 +392,7 @@ DEF_FUNC direntry_statbuf, DSB_FRAME
     leave
     ret
 .dsb_einval:
-    mov eax, 22                 ; EINVAL
+    mov eax, EINVAL
     leave
     ret
 .dsb_ok:
@@ -421,7 +415,7 @@ DK_FOLLOW equ 16
 DK_WANT   equ 24
 DK_BUF    equ 32 + StatBuf_size
 DK_FRAME  equ 32 + StatBuf_size      ; derived, so the buffer cannot overlap
-DEF_FUNC direntry_kind, DK_FRAME
+DEF_FUNC_LOCAL direntry_kind, DK_FRAME
     mov [rbp - DK_SELF], rdi
     mov [rbp - DK_FOLLOW], esi
     mov [rbp - DK_WANT], edx
@@ -489,7 +483,7 @@ END_FUNC direntry_kind
 ;; ============================================================================
 
 ;; direntry_m_is_dir(rdi = args, rsi = nargs) -> rax = Value, True or False
-DEF_FUNC direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -510,7 +504,7 @@ DEF_FUNC direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
 END_FUNC direntry_m_is_dir
 
 ;; direntry_m_is_file(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -531,7 +525,7 @@ DEF_FUNC direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
 END_FUNC direntry_m_is_file
 
 ;; direntry_m_is_symlink(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, rbx
@@ -548,7 +542,7 @@ END_FUNC direntry_m_is_symlink
 ;; A junction is an NTFS reparse point.  CPython gives DirEntry the method on
 ;; every platform and answers False off Windows, and os.walk calls it beside
 ;; is_dir() on every entry it sees.
-DEF_FUNC direntry_m_is_junction
+DEF_FUNC_LOCAL direntry_m_is_junction
     lea rax, [rel bool_false]
     INCREF rax
     leave
@@ -556,7 +550,7 @@ DEF_FUNC direntry_m_is_junction
 END_FUNC direntry_m_is_junction
 
 ;; direntry_m_inode(rdi = args, rsi = nargs) -> Value (int)
-DEF_FUNC direntry_m_inode
+DEF_FUNC_LOCAL direntry_m_inode
     mov rdi, [rdi]
     mov rdi, [rdi + PyDirEntryObject.de_ino]
     call val_from_i64
@@ -565,7 +559,7 @@ DEF_FUNC direntry_m_inode
 END_FUNC direntry_m_inode
 
 ;; direntry_m_fspath(rdi = args, rsi = nargs) -> Value (the path str)
-DEF_FUNC direntry_m_fspath
+DEF_FUNC_LOCAL direntry_m_fspath
     mov rdi, [rdi]
     mov rax, [rdi + PyDirEntryObject.de_path]
     INCREF rax
@@ -588,7 +582,7 @@ END_FUNC direntry_m_reduce
 DMS_SELF  equ 8
 DMS_BUF   equ 16 + StatBuf_size
 DMS_FRAME equ 16 + StatBuf_size
-DEF_FUNC direntry_m_stat, DMS_FRAME
+DEF_FUNC_LOCAL direntry_m_stat, DMS_FRAME
     mov rax, [rdi]                  ; self -- rdi is still the argument array,
     mov [rbp - DMS_SELF], rax       ; which is what reads the keyword below
     call posixdir_follow_arg
@@ -611,7 +605,7 @@ DEF_FUNC direntry_m_stat, DMS_FRAME
     leave
     ret
 .dms_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC direntry_m_stat
@@ -620,7 +614,7 @@ END_FUNC direntry_m_stat
 ;; direntry_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
 ;; ============================================================================
 
-DEF_FUNC direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -664,7 +658,7 @@ END_FUNC direntry_getattr
 ;; A DirEntry only ever comes from scandir(), as CPython's does.  A tp_new
 ;; answers a fat pair that type_call packs, so the tag is cleared with it.
 ;; ============================================================================
-DEF_FUNC direntry_new_refused
+DEF_FUNC_LOCAL direntry_new_refused
     SET_EXC exc_TypeError_type, "cannot create 'posix.DirEntry' instances"
     xor eax, eax
     xor edx, edx
@@ -675,7 +669,7 @@ END_FUNC direntry_new_refused
 ;; ============================================================================
 ;; scandir_iter_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC scandir_iter_dealloc, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_dealloc, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyScandirIterObject.sd_list]
@@ -694,7 +688,7 @@ END_FUNC scandir_iter_dealloc
 ;; ============================================================================
 ;; scandir_iter_next(rdi = self) -> rax = the next DirEntry, or 0 when done
 ;; ============================================================================
-DEF_FUNC_BARE scandir_iter_next
+DEF_FUNC_BARE_LOCAL scandir_iter_next
     mov rax, [rdi + PyScandirIterObject.sd_list]
     test rax, rax
     jz .sin_done                    ; closed, or already exhausted
@@ -714,7 +708,7 @@ END_FUNC scandir_iter_next
 ;; scandir_iter_m_close(rdi = args, rsi = nargs) -> Value (None)
 ;; Drops the entries.  Closing twice, and closing an exhausted iterator, are
 ;; both fine -- shutil and pathlib do both.
-DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, [rbx + PyScandirIterObject.sd_list]
@@ -723,7 +717,7 @@ DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
     mov qword [rbx + PyScandirIterObject.sd_list], 0
     call obj_decref
 .sic_out:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -731,7 +725,7 @@ DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
 END_FUNC scandir_iter_m_close
 
 ;; scandir_iter_m_enter(rdi = args, rsi = nargs) -> Value (self)
-DEF_FUNC scandir_iter_m_enter
+DEF_FUNC_LOCAL scandir_iter_m_enter
     mov rax, [rdi]
     INCREF rax
     leave
@@ -739,7 +733,7 @@ DEF_FUNC scandir_iter_m_enter
 END_FUNC scandir_iter_m_enter
 
 ;; scandir_iter_m_exit(rdi = args, rsi = nargs) -> Value (None)
-DEF_FUNC scandir_iter_m_exit, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_m_exit, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov esi, 1
@@ -753,7 +747,7 @@ END_FUNC scandir_iter_m_exit
 ;; scandir_iter_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
 ;; ============================================================================
 
-DEF_FUNC scandir_iter_getattr, 16       ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_getattr, 16       ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -792,9 +786,11 @@ PSD_ITER   equ 80
 ; and .path, which os.walk(b'.') and the bytes half of glob propagate.
 PSD_ISBYTES equ 88
 PSD_DIRFD  equ 96
-PSD_FRAME  equ 112          ; + 2 pushes = 128, 16-aligned
+PSD_S1    equ 120           ; spill slots, by nesting depth
+PSD_S2    equ 128
+PSD_FRAME equ 128           ; 112 + 16 slots, + 2 pushes = 144, 16-aligned
 
-DEF_FUNC posix_scandir, PSD_FRAME
+DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     push rbx
     push r12
     mov qword [rbp - PSD_BUF], 0
@@ -888,7 +884,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     cmp byte [rax + PyBytesObject.data + rcx - 1], '/'
     je .psd_open
 .psd_prefix_add_sep:
-    push rax
+    mov [rbp - PSD_S1], rax
     CSTRING rdi, "/"
     mov esi, [rbp - PSD_ISBYTES]
     call posix_name_object
@@ -896,13 +892,13 @@ DEF_FUNC posix_scandir, PSD_FRAME
     jz .psd_fail_pop
     mov rsi, rax
     mov rdi, [rbp - PSD_PREFIX]
-    push rsi
+    mov [rbp - PSD_S2], rsi
     call psd_join
-    pop rsi
+    mov rsi, [rbp - PSD_S2]
     mov r12, rax
     mov rdi, rsi
     call obj_decref                 ; the separator
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     call obj_decref                 ; the old prefix
     mov [rbp - PSD_PREFIX], r12
     test r12, r12
@@ -978,36 +974,36 @@ DEF_FUNC posix_scandir, PSD_FRAME
     call posix_name_object
     test rax, rax
     jz .psd_fail
-    push rax                        ; the name
+    mov [rbp - PSD_S1], rax ; the name
     mov rdi, [rbp - PSD_PREFIX]
     mov rsi, rax
     call psd_join
     test rax, rax
     jz .psd_fail_pop
-    push rax                        ; the path
-    mov rdi, [rsp + 8]              ; name
+    mov [rbp - PSD_S2], rax ; the path
+    mov rdi, [rbp - PSD_S1]              ; name
     mov rsi, rax                    ; path
     movzx edx, byte [rbx + LinuxDirent64.d_type]
     mov rcx, [rbx + LinuxDirent64.d_ino]
     call direntry_new
     mov rcx, rax
-    pop rdi
-    push rcx
+    mov rdi, [rbp - PSD_S2]
+    mov [rbp - PSD_S2], rcx
     call obj_decref                 ; the path; direntry_new took its own
-    pop rcx
-    pop rdi
-    push rcx
+    mov rcx, [rbp - PSD_S2]
+    mov rdi, [rbp - PSD_S1]
+    mov [rbp - PSD_S1], rcx
     call obj_decref                 ; the name, likewise
-    pop rcx
+    mov rcx, [rbp - PSD_S1]
     test rcx, rcx
     jz .psd_fail
     mov rdx, [rbp - PSD_DIRFD]
     mov [rcx + PyDirEntryObject.de_dirfd], rdx
     mov rdi, [rbp - PSD_LIST]
     mov rsi, rcx
-    push rcx
+    mov [rbp - PSD_S1], rcx
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     call obj_decref                 ; the list took its own
 
 .psd_next:
@@ -1048,13 +1044,13 @@ DEF_FUNC posix_scandir, PSD_FRAME
     ret
 
 .psd_fail_pop:
-    pop rdi
+    mov rdi, [rbp - PSD_S1]
     test rdi, rdi
     jz .psd_fail
     call obj_decref
 .psd_fail:
     call posixdir_cleanup
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

@@ -21,15 +21,13 @@
 %include "attach.inc"
 %include "value.inc"
 %include "eventloop.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
-extern str_new_heap
 extern builtin_func_new
 extern obj_decref
 extern int_is_integer
@@ -37,7 +35,6 @@ extern int_fits_i64
 extern obj_as_index
 extern bytes_from_data
 extern bytes_like_ptr_len
-extern bytearray_type
 extern memoryview_type
 extern list_new
 extern list_append
@@ -50,12 +47,7 @@ extern exc_OverflowError_type
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern ap_strlen
-extern none_singleton
-extern obj_dealloc
 extern list_type
-extern bool_true
-extern bool_false
 
 extern sys_socket
 extern sys_bind
@@ -120,23 +112,23 @@ section .text
 ;; reads a float's payload as a pointer, so a descriptor of 0.5 would be
 ;; whatever those bits point at.
 ;; ============================================================================
-DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
-    push rdi
+SIA_S1    equ 16            ; spill slots, by nesting depth
+SIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sk_int_arg, SIA_FRAME
+    mov [rbp - SIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .sia_bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - SIA_S1]
+    mov [rbp - SIA_S1], rdi
     call obj_as_index
     ERR_M1 .sia_fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - SIA_S1]
+    mov [rbp - SIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .sia_range
-    pop rax
+    mov rax, [rbp - SIA_S1]
     leave
     ret
 .sia_range:
@@ -225,11 +217,13 @@ END_FUNC sk_ret_int
 ;; ============================================================================
 ;; _socketcore.socket(family, type, proto) -> fd
 ;; ============================================================================
-DEF_FUNC sock_socket_fn, 16
-    cmp rsi, 3
-    jl .ss_args
+SSF_S1    equ 24            ; spill slots, by nesting depth
+SSF_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL sock_socket_fn, SSF_FRAME
     push rbx
     push r12
+    cmp rsi, 3
+    jl .ss_args
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
@@ -238,12 +232,12 @@ DEF_FUNC sock_socket_fn, 16
     mov rdi, [rbx + 8]
     call sk_int_arg
     ERR_M1 .ss_fail
-    push rax
+    mov [rbp - SSF_S1], rax
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ss_fail1
+    ERR_M1 .ss_fail
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - SSF_S1]
     mov rdi, r12
     call sys_socket
     SOCK_CHECK_RET rax, .ss_fail
@@ -254,10 +248,10 @@ DEF_FUNC sock_socket_fn, 16
     jmp sk_ret_int
 .ss_args:
     SET_EXC exc_TypeError_type, "socket() takes exactly 3 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop r12
+    pop rbx
+    leave
     ret
-.ss_fail1:
-    pop rcx                     ; the type, parked across the conversion
 .ss_fail:
     xor eax, eax
     pop r12
@@ -270,7 +264,7 @@ END_FUNC sock_socket_fn
 ;; sock_close_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; _socketcore.close(fd) / dup(fd)
 ;; ============================================================================
-DEF_FUNC sock_close_fn, 16
+DEF_FUNC_LOCAL sock_close_fn, 16
     test rsi, rsi
     jz .sc_args
     mov rdi, [rdi]
@@ -291,7 +285,7 @@ DEF_FUNC sock_close_fn, 16
 END_FUNC sock_close_fn
 
 ;; sock_dup_fn(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
-DEF_FUNC sock_dup_fn, 16
+DEF_FUNC_LOCAL sock_dup_fn, 16
     test rsi, rsi
     jz .sd_args
     mov rdi, [rdi]
@@ -311,25 +305,7 @@ DEF_FUNC sock_dup_fn, 16
     ret
 END_FUNC sock_dup_fn
 
-;; ============================================================================
-;; sock_addr_setup() -> void (unused stub)
-;; bind(fd, addr) / connect(fd, addr) / connect_ex(fd, addr)
-;;
-;; connect_ex answers the errno rather than raising it: that is the whole
-;; difference between the two, and non-blocking connect() reports EINPROGRESS
-;; through it.
-;; ============================================================================
-SKA_FD    equ 8
-SKA_LEN   equ 16
 SKA_BUF   equ 16 + SOCKADDR_MAX
-SKA_FRAME equ ((SKA_BUF + 15) / 16) * 16
-
-DEF_FUNC_LOCAL sock_addr_setup, SKA_FRAME
-    ; rdi = args, returns rax = fd, rsi = &buf, rdx = len -- but the buffer is
-    ; the CALLER's frame, so this is spelled out at each call site instead.
-    leave
-    ret
-END_FUNC sock_addr_setup
 
 ;; sock_bind_like(rdi = args, rsi = nargs, rdx = the syscall) -> rax = result
 ;; The result is the kernel's, -errno included; a refused ARGUMENT is -1 with
@@ -386,7 +362,7 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
 END_FUNC sock_bind_like
 
 ;; sock_bind_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_bind_fn, 16
+DEF_FUNC_LOCAL sock_bind_fn, 16
     cmp rsi, 2
     jl .sb_args
     lea rdx, [rel sys_bind]
@@ -405,7 +381,7 @@ DEF_FUNC sock_bind_fn, 16
 END_FUNC sock_bind_fn
 
 ;; sock_connect_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_connect_fn, 16
+DEF_FUNC_LOCAL sock_connect_fn, 16
     cmp rsi, 2
     jl .sn_args
     lea rdx, [rel sys_connect]
@@ -424,7 +400,7 @@ DEF_FUNC sock_connect_fn, 16
 END_FUNC sock_connect_fn
 
 ;; sock_connect_ex_fn(rdi=args, rsi=nargs) -> rax=int errno Value (0 on error)
-DEF_FUNC sock_connect_ex_fn, 16
+DEF_FUNC_LOCAL sock_connect_ex_fn, 16
     cmp rsi, 2
     jl .sx_args
     lea rdx, [rel sys_connect]
@@ -450,24 +426,22 @@ END_FUNC sock_connect_ex_fn
 ;; sock_listen_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; listen(fd, backlog) / shutdown(fd, how)
 ;; ============================================================================
-DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+SLF_S1    equ 16            ; spill slots, by nesting depth
+SLF_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL sock_listen_fn, SLF_FRAME
+    push rbx
     cmp rsi, 2
     jl .sl_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .sl_fail
-    push rax
+    mov [rbp - SLF_S1], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .sl_fail1
+    ERR_M1 .sl_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - SLF_S1]
     call sys_listen
     SOCK_CHECK_RET rax, .sl_fail
     LOAD_NONE rax
@@ -476,10 +450,9 @@ DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits
     ret
 .sl_args:
     SET_EXC exc_TypeError_type, "listen() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sl_fail1:
-    pop rcx                     ; the descriptor, parked across the conversion
 .sl_fail:
     xor eax, eax
     pop rbx
@@ -488,24 +461,22 @@ DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits
 END_FUNC sock_listen_fn
 
 ;; sock_shutdown_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_shutdown_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+SSH_S1   equ 16            ; spill slots, by nesting depth
+SSH_FRAME equ 24           ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL sock_shutdown_fn, SSH_FRAME
+    push rbx
     cmp rsi, 2
     jl .sh_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .sh_fail
-    push rax
+    mov [rbp - SSH_S1], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .sh_fail1
+    ERR_M1 .sh_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - SSH_S1]
     call sys_shutdown
     SOCK_CHECK_RET rax, .sh_fail
     LOAD_NONE rax
@@ -514,10 +485,9 @@ DEF_FUNC sock_shutdown_fn, 8         ; lint: pushes=1 -- the `push rbx` below si
     ret
 .sh_args:
     SET_EXC exc_TypeError_type, "shutdown() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sh_fail1:
-    pop rcx                     ; the descriptor, parked across the conversion
 .sh_fail:
     xor eax, eax
     pop rbx
@@ -533,7 +503,7 @@ SAC_FD    equ 16
 SAC_TUP   equ 24
 SAC_BUF   equ 32 + SOCKADDR_MAX
 SAC_FRAME equ ((SAC_BUF + 15) / 16) * 16           ; + 2 pushes = 16-aligned
-DEF_FUNC sock_accept_fn, SAC_FRAME
+DEF_FUNC_LOCAL sock_accept_fn, SAC_FRAME
     push rbx
     push r12
     test rsi, rsi
@@ -645,14 +615,14 @@ DEF_FUNC_LOCAL sock_name_like, SGN_FRAME
     leave
     ret
 .snl_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 END_FUNC sock_name_like
 
 ;; sock_getsockname_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
-DEF_FUNC sock_getsockname_fn, 16
+DEF_FUNC_LOCAL sock_getsockname_fn, 16
     test rsi, rsi
     jz .sgn_args
     lea rdx, [rel sys_getsockname]
@@ -666,7 +636,7 @@ DEF_FUNC sock_getsockname_fn, 16
 END_FUNC sock_getsockname_fn
 
 ;; sock_getpeername_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
-DEF_FUNC sock_getpeername_fn, 16
+DEF_FUNC_LOCAL sock_getpeername_fn, 16
     test rsi, rsi
     jz .sgp_args
     lea rdx, [rel sys_getpeername]
@@ -689,27 +659,27 @@ SSD_LEN   equ 32
 SSD_ALEN  equ 40
 SSD_BUF   equ 48 + SOCKADDR_MAX
 SSD_FRAME equ ((SSD_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
-DEF_FUNC sock_send_fn, SSD_FRAME
+SSD_NARGS equ SSD_FRAME     ; the argument count, in the pad word below SSD_BUF
+DEF_FUNC_LOCAL sock_send_fn, SSD_FRAME
     push rbx
     cmp rsi, 3
     jl .ssd_args
     mov rbx, rdi
-    mov r10, rsi                    ; nargs
-    push r10
+    mov [rbp - SSD_NARGS], rsi
     mov rdi, [rbx]
     call sk_int_arg
-    ERR_M1 .ssd_fail1
+    ERR_M1 .ssd_fail
     mov [rbp - SSD_FD], rax
     mov rdi, [rbx + 8]
     call sk_bytes_arg
-    ERR_PENDING .ssd_fail1
+    ERR_PENDING .ssd_fail
     mov [rbp - SSD_DATA], rax
     mov [rbp - SSD_LEN], r10
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ssd_fail1
+    ERR_M1 .ssd_fail
     mov [rbp - SSD_FLAGS], rax
-    pop r10
+    mov r10, [rbp - SSD_NARGS]
     xor r8d, r8d                    ; no destination
     xor r9d, r9d
     cmp r10, 4
@@ -743,8 +713,6 @@ DEF_FUNC sock_send_fn, SSD_FRAME
     FAIL exc_ValueError_type, "address too long", .ssd_fail
 .ssd_args:
     FAIL exc_TypeError_type, "send() takes at least 3 arguments", .ssd_fail
-.ssd_fail1:
-    pop rcx                     ; the argument count, parked across the conversions
 .ssd_fail:
     xor eax, eax
     pop rbx
@@ -847,14 +815,14 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     extern exc_MemoryError_type
     FAIL exc_MemoryError_type, "", .src_fail
 .src_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 END_FUNC sock_recv_common
 
 ;; sock_recv_fn(rdi=args, rsi=nargs) -> rax=bytes (0 on error)
-DEF_FUNC sock_recv_fn, 16
+DEF_FUNC_LOCAL sock_recv_fn, 16
     cmp rsi, 3
     jl .sr_args
     xor edx, edx
@@ -883,7 +851,7 @@ SMG_LIST  equ 48
 SMG_MSG   equ 112                   ; 56-byte struct msghdr at [rbp-112..-57]
 SMG_ADDR  equ 112 + SOCKADDR_MAX    ; 128-byte sockaddr copy
 SMG_FRAME equ ((SMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
-DEF_FUNC sock_sendmsg_fn, SMG_FRAME
+DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     push rbx
     cmp rsi, 5
     jl .smg_args
@@ -953,7 +921,7 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
 .smg_iov_done:
     ; Optional control bytes (None -> NULL, 0)
     mov rdi, [rbx + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .smg_no_ctrl
     call sk_bytes_arg               ; rax = data, r10 = length
@@ -972,7 +940,7 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
 
     ; Optional address bytes (None -> NULL, 0)
     mov rdi, [rbx + 32]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .smg_no_addr
     call sk_bytes_arg               ; rax = data, r10 = length
@@ -1056,7 +1024,7 @@ RMG_BUFS  equ 120                   ; Py_buffer[n] array
 RMG_MSG   equ 176                   ; 56-byte struct msghdr at [rbp-176..-121]
 RMG_ADDR  equ 176 + SOCKADDR_MAX    ; 128-byte sockaddr buffer
 RMG_FRAME equ ((RMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
-DEF_FUNC sock_recvmsg_fn, RMG_FRAME
+DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     push rbx
     cmp rsi, 4
     jl .rmg_args
@@ -1350,7 +1318,7 @@ SRF_TUP   equ 48
 SRF_DATA  equ 56
 SRF_FROM  equ 64 + SOCKADDR_MAX
 SRF_FRAME equ ((SRF_FROM + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
-DEF_FUNC sock_recvfrom_fn, SRF_FRAME
+DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     push rbx
     cmp rsi, 3
     jl .srf_args
@@ -1464,7 +1432,7 @@ SRI_N     equ 32
 SRI_BUF   equ 40
 SRI_VIEW  equ 136           ; Py_buffer (96 bytes) at [rbp-136..rbp-40]
 SRI_FRAME equ 136           ; + 1 push = 144, 16-aligned
-DEF_FUNC sock_recv_into_fn, SRI_FRAME
+DEF_FUNC_LOCAL sock_recv_into_fn, SRI_FRAME
     push rbx
     cmp rsi, 4
     jl .sri_args
@@ -1542,7 +1510,7 @@ SSO_NAME  equ 24
 SSO_LEN   equ 32
 SSO_BUF   equ 40 + 256
 SSO_FRAME equ ((SSO_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
-DEF_FUNC sock_setsockopt_fn, SSO_FRAME
+DEF_FUNC_LOCAL sock_setsockopt_fn, SSO_FRAME
     push rbx
     cmp rsi, 4
     jl .sso_args
@@ -1600,7 +1568,7 @@ SGO_NAME  equ 24
 SGO_LEN   equ 32
 SGO_BUF   equ 40 + 256
 SGO_FRAME equ ((SGO_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
-DEF_FUNC sock_getsockopt_fn, SGO_FRAME
+DEF_FUNC_LOCAL sock_getsockopt_fn, SGO_FRAME
     push rbx
     cmp rsi, 4
     jl .sgo_args
@@ -1657,8 +1625,10 @@ END_FUNC sock_getsockopt_fn
 ;; ============================================================================
 SSP_FDS   equ 8
 SSP_TUP   equ 16
-SSP_FRAME equ 32            ; + 1 push = 40... padded to 24 below
-DEF_FUNC sock_socketpair_fn, 24
+SSP_FAM   equ 24            ; family and type, held across the conversions
+SSP_TYPE  equ 32
+SSP_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL sock_socketpair_fn, SSP_FRAME
     push rbx
     cmp rsi, 3
     jl .ssp_args
@@ -1666,17 +1636,17 @@ DEF_FUNC sock_socketpair_fn, 24
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .ssp_fail
-    push rax
+    mov [rbp - SSP_FAM], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .ssp_fail1
-    push rax
+    ERR_M1 .ssp_fail
+    mov [rbp - SSP_TYPE], rax
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ssp_fail2
+    ERR_M1 .ssp_fail
     mov rdx, rax
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - SSP_TYPE]
+    mov rdi, [rbp - SSP_FAM]
     mov rcx, rbp
     sub rcx, SSP_FDS
     call sys_socketpair
@@ -1710,11 +1680,6 @@ DEF_FUNC sock_socketpair_fn, 24
     ret
 .ssp_args:
     FAIL exc_TypeError_type, "socketpair() takes exactly 3 arguments", .ssp_fail
-.ssp_fail2:
-    pop rcx                     ; the type
-.ssp_fail1:
-    pop rcx                     ; the family
-    jmp .ssp_fail
 END_FUNC sock_socketpair_fn
 
 ;; ============================================================================
@@ -1722,11 +1687,13 @@ END_FUNC sock_socketpair_fn
 ;; set_blocking(fd, flag) / get_blocking(fd) -- O_NONBLOCK through fcntl,
 ;; which is where a socket's blocking mode actually lives.
 ;; ============================================================================
-DEF_FUNC sock_set_blocking_fn, 32
-    cmp rsi, 2
-    jl .sbk_args
+SSBF_S1   equ 40            ; spill slots, by nesting depth
+SSBF_FRAME equ 48           ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL sock_set_blocking_fn, SSBF_FRAME
     push rbx
     push r12
+    cmp rsi, 2
+    jl .sbk_args
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
@@ -1735,13 +1702,13 @@ DEF_FUNC sock_set_blocking_fn, 32
     mov rdi, [rbx + 8]
     call sk_int_arg
     ERR_M1 .sbk_fail
-    push rax
+    mov [rbp - SSBF_S1], rax
     mov rdi, r12
     mov esi, F_GETFL
     xor edx, edx
     call sys_fcntl
-    SOCK_CHECK_RET rax, .sbk_fail1
-    pop rcx                         ; the requested blocking flag
+    SOCK_CHECK_RET rax, .sbk_fail
+    mov rcx, [rbp - SSBF_S1] ; the requested blocking flag
     test rcx, rcx
     jz .sbk_nonblock
     and rax, ~O_NONBLOCK
@@ -1761,10 +1728,10 @@ DEF_FUNC sock_set_blocking_fn, 32
     ret
 .sbk_args:
     SET_EXC exc_TypeError_type, "set_blocking() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop r12
+    pop rbx
+    leave
     ret
-.sbk_fail1:
-    pop rcx                     ; the requested flag
 .sbk_fail:
     xor eax, eax
     pop r12
@@ -1774,7 +1741,7 @@ DEF_FUNC sock_set_blocking_fn, 32
 END_FUNC sock_set_blocking_fn
 
 ;; sock_get_blocking_fn(rdi=args, rsi=nargs) -> rax=bool Value (0 on error)
-DEF_FUNC sock_get_blocking_fn, 16
+DEF_FUNC_LOCAL sock_get_blocking_fn, 16
     test rsi, rsi
     jz .gbk_args
     mov rdi, [rdi]
@@ -1787,11 +1754,11 @@ DEF_FUNC sock_get_blocking_fn, 16
     SOCK_CHECK_RET rax, .gbk_fail
     test rax, O_NONBLOCK
     jnz .gbk_false
-    lea rax, [rel bool_true]
+    RET_TRUE
     leave
     ret
 .gbk_false:
-    lea rax, [rel bool_false]
+    RET_FALSE
     leave
     ret
 .gbk_args:
@@ -1807,7 +1774,7 @@ END_FUNC sock_get_blocking_fn
 ;; ============================================================================
 SGH_BUF   equ 400
 SGH_FRAME equ 400
-DEF_FUNC sock_gethostname_fn, SGH_FRAME
+DEF_FUNC_LOCAL sock_gethostname_fn, SGH_FRAME
     mov rdi, rbp
     sub rdi, SGH_BUF
     call sys_uname
@@ -1840,8 +1807,7 @@ SPL_TMO   equ 32
 SPL_OUT   equ 40
 SPL_I     equ 48
 SPL_DEADLINE equ 56         ; monotonic ns at which the wait expires, or -1
-SPL_FRAME equ 64            ; + 1 push = 72... see the pad below
-DEF_FUNC sock_poll_fn, 56
+DEF_FUNC_LOCAL sock_poll_fn, 56
     push rbx
     cmp rsi, 2
     jl .spl_args
@@ -1942,7 +1908,7 @@ DEF_FUNC sock_poll_fn, 56
     ; funnel would start the whole timeout again and run no handler at all --
     ; an unkillable wait.  CPython's select_poll_poll keeps a deadline for
     ; exactly this.
-    cmp rax, -4
+    cmp rax, -EINTR
     jne .spl_failed
     test qword [rel eval_breaker], EB_SIGNAL
     jz .spl_remaining
@@ -2031,7 +1997,7 @@ END_FUNC sock_poll_fn
 extern sys_epoll_create1
 extern sys_epoll_ctl
 extern sys_epoll_wait
-DEF_FUNC sock_epoll_create_fn, 16       ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL sock_epoll_create_fn, 16       ; + 0 pushes = 16, 16-aligned
     test rsi, rsi
     jz .sec_noflags
     mov rdi, [rdi]
@@ -2066,11 +2032,12 @@ END_FUNC sock_epoll_create_fn
 ;; it, and every event comes back for descriptor zero.
 ;; ============================================================================
 SEC_EV    equ 16            ; the twelve-byte event, padded to the slot
-SEC_FRAME equ 24            ; + 0 pushes = 24... padded to 16 below
-DEF_FUNC sock_epoll_ctl_fn, 32
+SEC_OP    equ 24            ; the op, held across the epfd conversion
+SEC_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL sock_epoll_ctl_fn, SEC_FRAME
+    push rbx
     cmp rsi, 4
     jne .sctl_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx + 24]                 ; events
     call sk_int_arg
@@ -2083,27 +2050,26 @@ DEF_FUNC sock_epoll_ctl_fn, 32
     mov rdi, [rbx + 8]                  ; op
     call sk_int_arg
     ERR_M1 .sctl_fail
-    push rax
+    mov [rbp - SEC_OP], rax
     mov rdi, [rbx]                      ; epfd
     call sk_int_arg
-    ERR_M1 .sctl_fail1
-    pop rsi
+    ERR_M1 .sctl_fail
+    mov rsi, [rbp - SEC_OP]
     mov rdi, rax
     mov rdx, [rbp - SEC_EV + 4]         ; fd, again
     lea rcx, [rbp - SEC_EV]
     call sys_epoll_ctl
     SOCK_CHECK_RET rax, .sctl_fail
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .sctl_args:
     SET_EXC exc_TypeError_type, "epoll_ctl() takes exactly 4 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sctl_fail1:
-    pop rcx                     ; the op, parked across the conversion
 .sctl_fail:
     xor eax, eax
     pop rbx
@@ -2130,7 +2096,7 @@ SEW_N     equ 48
 SEW_DEADLINE equ 56
 SEW_EPFD  equ 64
 SEW_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
+DEF_FUNC_LOCAL sock_epoll_wait_fn, SEW_FRAME
     push rbx
     cmp rsi, 3
     jne .sew_args
@@ -2182,7 +2148,7 @@ DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
     BLOCKING_CALL sys_epoll_wait
     cmp rax, -4095
     jb .sew_waited
-    cmp rax, -4
+    cmp rax, -EINTR
     jne .sew_failed
     test qword [rel eval_breaker], EB_SIGNAL
     jz .sew_remaining
@@ -2304,7 +2270,8 @@ END_FUNC spl_monotonic_ns
 SMC_DICT  equ 8
 SMC_ENT   equ 16
 SMC_NAME  equ 24
-SMC_FRAME equ 32            ; + 2 pushes = 48
+SMC_S1    equ 40            ; spill slots, by nesting depth
+SMC_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
 DEF_FUNC socket_module_create, SMC_FRAME
     push rbx
     push r12
@@ -2379,12 +2346,12 @@ DEF_FUNC socket_module_create, SMC_FRAME
     mov rdi, rax
     mov rsi, [rbp - SMC_DICT]
     call module_new             ; takes a reference of its own
-    push rax
+    mov [rbp - SMC_S1], rax
     mov rdi, rbx
     call obj_decref
     mov rdi, [rbp - SMC_DICT]
     call obj_decref             ; ours, now that the module holds one
-    pop rax
+    mov rax, [rbp - SMC_S1]
     pop r12
     pop rbx
     leave

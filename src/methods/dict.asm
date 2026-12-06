@@ -21,15 +21,12 @@ extern dict_new
 extern obj_getattr_opt
 extern obj_call_n
 extern dict_del
-extern none_singleton
 extern set_exception
 extern set_key_error
 extern exc_TypeError_type
-extern exc_ValueError_type
 extern exc_KeyError_type
 extern tuple_type_call
 extern dict_type
-extern obj_dealloc
 extern ap_malloc
 extern ap_memcpy
 extern dict_release_tables
@@ -52,7 +49,9 @@ section .text
 ;; dict_method_get(args, nargs) -> value or None
 ;; args[0]=self, args[1]=key, optionally args[2]=default
 ;; ============================================================================
-DEF_FUNC dict_method_get
+DMG_ARGS  equ 8
+DMG_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC dict_method_get, DMG_FRAME
     push rbx
     push r12
 
@@ -65,7 +64,7 @@ DEF_FUNC dict_method_get
     mov rax, rdi            ; args
     mov rbx, [rax]          ; self (dict)
     mov r12, rsi            ; nargs
-    push rax
+    mov [rbp - DMG_ARGS], rax
 
     ; dict_get(self, key)
     mov rdi, rbx
@@ -76,7 +75,7 @@ DEF_FUNC dict_method_get
     jnz .dg_found
 
     ; Not found - return default or None
-    pop rcx                 ; args
+    mov rcx, [rbp - DMG_ARGS]
     cmp r12, 3
     jl .dg_ret_none
     mov rax, [rcx + 16]     ; args[2], the default
@@ -93,8 +92,7 @@ DEF_FUNC dict_method_get
     leave
     ret
 
-.dg_found:
-    add rsp, 8              ; discard saved args (dict_get already returned owned Value)
+.dg_found:                  ; dict_get already returned an owned Value
     pop r12
     pop rbx
     leave
@@ -114,7 +112,6 @@ DEF_FUNC dict_method_get
     call set_type_error_counted
     jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
-    add rsp, 8              ; discard saved args
 .dg_fail_bare:
     xor eax, eax
     pop r12
@@ -223,7 +220,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     mov rdi, [r14 + 8]         ; the key Value, still in the argument array
     call set_key_error
 .dpop2_fail:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -273,7 +270,7 @@ END_FUNC dict_method_clear
 ;; ============================================================================
 DAS_ARG   equ 8                         ; also the one-Value argument array
 DAS_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC du_as_sequence, DAS_FRAME
+DEF_FUNC_LOCAL du_as_sequence, DAS_FRAME
     mov [rbp - DAS_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .das_build
@@ -868,7 +865,7 @@ DEF_FUNC_BARE dict_method_setdefault
     mov rdx, [rax + 16]     ; default Value
     jmp dict_setdefault
 .dms_none:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     jmp dict_setdefault
 END_FUNC dict_method_setdefault
 
@@ -905,7 +902,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov [rbp - DFK_CLS], rax
 
     ; Default value = None
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - DFK_VAL], rax
 
     ; If nargs >= 3, use args[2] as value
@@ -1335,7 +1332,7 @@ DEF_FUNC dict_method_popitem
 .dpopitem_empty:
     SET_EXC exc_KeyError_type, "popitem(): dictionary is empty"
 .dpopitem_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1398,7 +1395,7 @@ DEF_FUNC dict_dunder_setitem
     mov rdi, rax
     call dict_set
     ERR_M1 .dds_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1426,7 +1423,7 @@ DEF_FUNC dict_dunder_delitem
     mov rdi, rax
     call dict_del
     ERR_M1 .ddd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1457,8 +1454,6 @@ DEF_FUNC dict_dunder_contains
     mov rsi, [rdi + 8]
     mov rdi, rax
     extern dict_contains
-    extern bool_true
-    extern bool_false
     call dict_contains
     movsxd rax, eax
     ERR_M1 .ddc_fail
@@ -1474,7 +1469,7 @@ DEF_FUNC dict_dunder_contains
 .ddc_error:
     SET_EXC exc_TypeError_type, "descriptor '__contains__' requires a 'dict' object"
 .ddc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC dict_dunder_contains

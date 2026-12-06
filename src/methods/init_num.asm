@@ -11,7 +11,6 @@
 extern dict_set_str
 extern add_method_to_dict_checked
 extern add_new_staticmethod
-extern builtin_func_new
 extern builtin_func_new_checked
 extern builtin_method_format
 extern classmethod_descriptor_type
@@ -21,10 +20,8 @@ extern complex_method_complex
 extern complex_method_conjugate
 extern complex_method_getnewargs
 extern complex_type
-extern dict_add_builtin_func
 extern dict_add_getset
 extern dict_new
-extern dict_set
 extern float_classmethod_fromhex
 extern float_classmethod_getformat
 extern float_dunder_new
@@ -121,7 +118,10 @@ section .text
 ;; methods_init during builtin type setup.
 ;; ============================================================================
 global init_num_types
-DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
+INN_KEY   equ 8             ; a key str, held across a call
+INN_VAL   equ 16            ; a value, held across a call
+INN_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC init_num_types, INN_FRAME
     push rbx
 
     ;; --- int_type methods ---
@@ -170,37 +170,35 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     lea rsi, [rel mn_from_bytes]
     extern builtin_func_new_kw
     call builtin_func_new_kw
-    push rax                    ; save builtin_func
+    mov [rbp - INN_VAL], rax    ; save builtin_func
 
     ; Wrap in PyClassMethodObject (GC-tracked)
     mov edi, PyClassMethodObject_size
     lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
-    pop rcx                     ; builtin_func
+    mov rcx, [rbp - INN_VAL]    ; builtin_func
     mov [rax + PyClassMethodObject.cm_callable], rcx
     mov qword [rax + PyClassMethodObject.cm_dict], 0
-    push rax                    ; save classmethod wrapper
+    mov [rbp - INN_VAL], rax    ; save classmethod wrapper
     mov rdi, rax
     call gc_track
-    pop rax
-    push rax                    ; re-save
 
     ; Create key string
     lea rdi, [rel mn_from_bytes]
     call str_intern_cstr
-    push rax                    ; save key
+    mov [rbp - INN_KEY], rax    ; save key
 
     ; dict_set(dict, key, classmethod_wrapper)
     mov rdi, rbx
     mov rsi, rax                ; key
-    mov rdx, [rsp + 8]         ; classmethod wrapper
+    mov rdx, [rbp - INN_VAL]    ; classmethod wrapper
     call dict_set_str
 
     ; DECREF key
-    pop rdi
+    mov rdi, [rbp - INN_KEY]
     call obj_decref
     ; DECREF classmethod wrapper (dict_set did INCREF)
-    pop rdi
+    mov rdi, [rbp - INN_VAL]
     call obj_decref
 
     ;; The unary operators, by name.  Without these an MRO lookup for

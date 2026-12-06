@@ -487,7 +487,9 @@ END_FUNC sre_charset
 ;; Check position assertion (^, $, \b, etc.)
 ;; ============================================================================
 SA_CAT   equ 8              ; which word category \b and \B ask about
-SA_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
+SA_S1     equ 24            ; spill slots, by nesting depth
+SA_S2     equ 32
+SA_FRAME  equ 32            ; 16 + 16 slots, + 0 pushes = 32, 16-aligned
 DEF_FUNC sre_at, SA_FRAME
     ; rdi = state, rsi = pos, edx = at_code
     mov r8, rdi                ; r8 = state
@@ -607,8 +609,8 @@ DEF_FUNC sre_at, SA_FRAME
 .wb_empty_done:
     test rax, rax
     jz .at_false
-    push r8
-    push r9
+    mov [rbp - SA_S1], r8
+    mov [rbp - SA_S2], r9
     ; Get "is word" for pos-1
     xor r10d, r10d             ; left_is_word = 0
     test r9, r9
@@ -621,8 +623,8 @@ DEF_FUNC sre_at, SA_FRAME
     call sre_category
     mov r10d, eax
 .wb_check_right:
-    pop r9
-    pop r8
+    mov r9, [rbp - SA_S2]
+    mov r8, [rbp - SA_S1]
     ; Get "is word" for pos
     xor r11d, r11d             ; right_is_word = 0
     ; Get string length
@@ -630,7 +632,7 @@ DEF_FUNC sre_at, SA_FRAME
 .wb_right_check:
     cmp r9, rax
     jge .wb_compare
-    push r10
+    mov [rbp - SA_S1], r10
     mov rdi, r8
     mov rsi, r9
     call sre_getchar
@@ -638,7 +640,7 @@ DEF_FUNC sre_at, SA_FRAME
     mov esi, eax
     call sre_category
     mov r11d, eax
-    pop r10
+    mov r10, [rbp - SA_S1]
 .wb_compare:
     cmp r10d, r11d
     jne .at_true
@@ -654,8 +656,8 @@ DEF_FUNC sre_at, SA_FRAME
 .nb_empty_done:
     test rax, rax
     jz .at_false
-    push r8
-    push r9
+    mov [rbp - SA_S1], r8
+    mov [rbp - SA_S2], r9
     xor r10d, r10d
     test r9, r9
     jz .nb_check_right
@@ -667,14 +669,14 @@ DEF_FUNC sre_at, SA_FRAME
     call sre_category
     mov r10d, eax
 .nb_check_right:
-    pop r9
-    pop r8
+    mov r9, [rbp - SA_S2]
+    mov r8, [rbp - SA_S1]
     xor r11d, r11d
     SRE_SUBJECT_LEN r8
 .nb_right_check:
     cmp r9, rax
     jge .nb_compare
-    push r10
+    mov [rbp - SA_S1], r10
     mov rdi, r8
     mov rsi, r9
     call sre_getchar
@@ -682,7 +684,7 @@ DEF_FUNC sre_at, SA_FRAME
     mov esi, eax
     call sre_category
     mov r11d, eax
-    pop r10
+    mov r10, [rbp - SA_S1]
 .nb_compare:
     cmp r10d, r11d
     je .at_true

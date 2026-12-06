@@ -9,7 +9,6 @@
 %include "listsort.inc"
 extern str_type
 extern str_char_table
-extern ap_memcmp
 extern obj_as_index
 extern obj_as_slice_index
 %include "opcodes.inc"
@@ -20,30 +19,22 @@ extern ap_malloc
 extern ap_free
 extern list_clear
 extern list_grow_items
-extern ap_realloc
-extern ap_memcpy
 extern ap_memmove
 extern ap_strcmp
 extern obj_decref
-extern list_new
-extern list_append
 extern list_append_steal
 extern list_append_slow
 extern list_type
 extern tuple_type
-extern none_singleton
 extern bool_true
 extern bool_false
 extern obj_richcompare_bool
-extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
-extern int_type
 extern set_list_sorting_error
 extern list_reverse_values
-extern obj_dealloc
 
 ; Set entry layout constants (must match set.asm)
 
@@ -97,7 +88,7 @@ DEF_FUNC_LOCAL list_method_append_slow
     leave
     ret
 .lmas_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC list_method_append_slow
@@ -188,7 +179,7 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 .pop_sorting:
     call set_list_sorting_error
 .pop_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -289,7 +280,7 @@ DEF_FUNC list_method_insert
 .ins_fail_pop:
     add rsp, 16                 ; align pad + saved args pointer
 .ins_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -506,7 +497,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     ; Extract key function value
     mov r10, [rdi + r11]           ; the key Value (a callable, so a pointer)
     ; key=None means no key function
-    lea r14, [rel none_singleton]
+    LOAD_NONE r14
     cmp r10, r14
     je .ls_kw_next
     mov [rbp - LS_KEY], r10
@@ -920,7 +911,7 @@ DEF_FUNC list_method_index, LI_FRAME
     ret
 
 .index_error:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1009,7 +1000,7 @@ DEF_FUNC list_method_count, LC_FRAME
     ret
 
 .count_error:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1048,14 +1039,10 @@ extern list_subscript
 ;; hasattr((1,), '__getitem__') was False and the operators worked solely
 ;; through the type slots -- which is what CPython's seq_tests probes.
 ;; ============================================================================
-extern tuple_subscript
-
-extern tuple_contains
 
 
-extern tuple_concat
 
-extern tuple_repeat
+
 
 
 ;; list_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
@@ -1079,7 +1066,7 @@ DEF_FUNC list_dunder_setitem
     mov rdi, rax
     call list_ass_subscript
     ERR_M1 .ldsi_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1185,7 +1172,9 @@ extern tuple_sub_fill
 extern set_sub_fill
 extern frozenset_type
 extern type_is_subtype
-DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
+CDN_INST  equ 8             ; the new instance, until it is returned
+CDN_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC container_dunder_new, CDN_FRAME
     push rbx
     push r12
     push r13
@@ -1201,23 +1190,22 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
 
     mov rdi, rbx
     call instance_new
-    push rax
+    mov [rbp - CDN_INST], rax
     mov rdi, rax
     call builtin_sub_init_base
-    pop rax
+    mov rax, [rbp - CDN_INST]
 
     ; tuple is immutable, so its contents arrive here rather than through
     ; __init__.
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_TUPLE_SUBCLASS
     jz .cdn_check_frozen
-    push rax
     mov rdi, rax
     lea rsi, [r12 + 8]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call tuple_sub_fill
     ERR_M1 .cdn_fill_failed
-    pop rax
+    mov rax, [rbp - CDN_INST]
     jmp .cdn_done
 
 .cdn_check_frozen:
@@ -1228,19 +1216,18 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_SET_SUBCLASS
     jz .cdn_done
-    push rax
     mov rdi, rbx
     lea rsi, [rel frozenset_type]
     call type_is_subtype
     test eax, eax
     jz .cdn_not_frozen
-    mov rdi, [rsp]
+    mov rdi, [rbp - CDN_INST]
     lea rsi, [r12 + 8]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call set_sub_fill
     ERR_M1 .cdn_fill_failed
 .cdn_not_frozen:
-    pop rax
+    mov rax, [rbp - CDN_INST]
 
 .cdn_done:
     pop r13
@@ -1253,10 +1240,10 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     SET_EXC exc_TypeError_type, "__new__() takes a class argument"
     jmp .cdn_fail
 .cdn_fill_failed:
-    pop rdi                     ; the instance, which nothing else holds
+    mov rdi, [rbp - CDN_INST]   ; the instance, which nothing else holds
     call obj_decref
 .cdn_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1350,7 +1337,7 @@ DEF_FUNC list_dunder_init, LDI_FRAME
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
 .ldi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1559,7 +1546,7 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 .extend_iter_raised:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     pop r13
     pop r12
     pop rbx
@@ -1679,7 +1666,7 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     ret
 
 .lremove_error:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1724,11 +1711,11 @@ DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
     dec rcx                   ; it_index = ob_size - 1
     mov [rax + PyListIterObject.it_index], rcx
 
-    push rax
+    mov rbx, rax                ; self is not needed past here
     mov rdi, rax
     extern gc_track
     call gc_track
-    pop rax
+    mov rax, rbx
 
     pop rbx
     leave

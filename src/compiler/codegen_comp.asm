@@ -35,7 +35,6 @@ extern cg_nameop
 extern cg_store
 extern cg_unit_free
 extern cg_unit_init
-extern comp_error
 extern comp_intern_cstr
 extern obj_decref
 extern str_from_cstr_heap
@@ -55,7 +54,6 @@ extern cg_send_loop
 extern cg_await_value
 extern cg_push_handler
 extern cg_pop_handler
-extern none_singleton
 extern tuple_type
 
 
@@ -264,7 +262,7 @@ CB2_NAME  equ 56
 CB2_CODE  equ 64
 CB2_ASYNC equ 72
 CB2_FRAME equ 88          ; + 3 pushes = 112
-DEF_FUNC cg_comp_body, CB2_FRAME
+DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     push rbx
     push r12
     push r13
@@ -419,7 +417,7 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     call cg_emit
     jmp .assemble
 .gen_return:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -490,7 +488,7 @@ CC5_ASYNC equ 104
 CC5_STACK equ 112         ; is the outermost iterator already on the stack?
 CC5_DEPTH equ 120         ; live iterators on the stack above accumulator
 CC5_FRAME equ 136         ; + 3 pushes = 160
-DEF_FUNC cg_comp_clause, CC5_FRAME
+DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     push rbx
     push r12
     push r13
@@ -747,7 +745,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     xor edx, edx
     mov rcx, [rbp - CC5_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -869,7 +867,7 @@ CE4_DEPTH equ 32
 CE4_LINE  equ 40
 CE4_KIND  equ 48
 CE4_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC cg_comp_element, CE4_FRAME
+DEF_FUNC_LOCAL cg_comp_element, CE4_FRAME
     push rbx
     push r12
     push r13
@@ -1046,7 +1044,7 @@ DEF_FUNC cg_e_yield, CY_FRAME
     jz .fail
     jmp .emit
 .bare:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1123,7 +1121,7 @@ DEF_FUNC cg_e_yieldfrom, CY_FRAME
     xor edx, edx
     mov rcx, [rbp - CY_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1308,7 +1306,7 @@ section .text
 ;; ============================================================================
 ;; cm_is_dot_zero(rdi = PyStrObject *s) -> eax = 1 if s == ".0", else 0
 ;; ============================================================================
-DEF_FUNC_BARE cm_is_dot_zero
+DEF_FUNC_BARE_LOCAL cm_is_dot_zero
     cmp qword [rdi + PyStrObject.ob_size], 2
     jne .no
     cmp byte [rdi + PyStrObject.data], '.'
@@ -2140,7 +2138,6 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     ret
 END_FUNC cg_e_comp_inlined
 
-ASM_INIT
 
 section .text
 

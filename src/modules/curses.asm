@@ -9,7 +9,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 CF_S8 equ 8
 CF_S16 equ 16
@@ -21,10 +20,6 @@ CF_S56 equ 56
 CF_S64 equ 64
 
 ; --- runtime / objects ---
-extern ap_free
-extern ap_malloc
-extern ap_memcpy
-extern ap_strcmp
 extern ap_strlen
 extern bool_false
 extern bool_true
@@ -37,13 +32,11 @@ extern exc_Exception_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern fdopen
 extern fclose
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -51,7 +44,6 @@ extern obj_getattr_opt
 extern obj_is_true
 extern set_exception
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern structseq_dealloc
 extern structseq_getattr
@@ -198,7 +190,7 @@ DEF_FUNC curses_raise_err, 0
     mov rsi, rdi
     mov rdi, [rel curses_error_type]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC curses_raise_err
@@ -212,7 +204,7 @@ global curses_check_err
 DEF_FUNC curses_check_err, 0
     cmp edi, ERR_VAL
     je .err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -227,8 +219,7 @@ END_FUNC curses_check_err
 ;; curses_req_init() -> eax = 1 ok, 0 with _curses.error pending
 ;; Fails: 0
 ;; ============================================================================
-global curses_req_init
-DEF_FUNC curses_req_init, 0
+DEF_FUNC_LOCAL curses_req_init, 0
     cmp dword [rel curses_initialised], 0
     jne .ok
     CSTRING rdi, "must call initscr() first"
@@ -718,7 +709,7 @@ DEF_FUNC_LOCAL cur_setupterm, CST_FRAME
     mov rdi, [rbp - CST_KW0]
     test rdi, rdi
     jz .have_term
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .have_term
     call curses_bytes_or_str
@@ -743,7 +734,7 @@ DEF_FUNC_LOCAL cur_setupterm, CST_FRAME
     cmp eax, ERR_VAL
     je .st_err
     mov dword [rel curses_initialised_setupterm], 1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -777,7 +768,7 @@ END_FUNC cur_setupterm
 DEF_FUNC_LOCAL cur_update_lines_cols, 0
     NO_KEYWORDS_RET "update_lines_cols() takes no keyword arguments", .fail
     call curses_update_lines_cols_impl
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -903,7 +894,7 @@ DEF_FUNC_LOCAL cur_start_color, 0
     CSTRING rsi, "COLOR_PAIRS"
     movsxd rdx, dword [rel COLOR_PAIRS]
     call curses_set_dict_int
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1183,7 +1174,7 @@ DEF_FUNC_LOCAL cur_noqiflush, 8
 .on:
     call qiflush wrt ..plt
 .ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1199,7 +1190,7 @@ END_FUNC cur_noqiflush
 DEF_FUNC_LOCAL cur_filter, 0
     NO_KEYWORDS_RET "filter() takes no keyword arguments", .fail
     call filter wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1217,7 +1208,7 @@ DEF_FUNC_LOCAL cur_use_env, 0
     ERR_M1 .fail
     mov edi, eax
     call use_env wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1860,7 +1851,7 @@ DEF_FUNC_LOCAL cur_setsyx, 24           ; + 1 push = 32, 16-aligned
     extern wmove
     call wmove wrt ..plt
 .done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1900,7 +1891,7 @@ DEF_FUNC_LOCAL cur_resizeterm, 24       ; + 1 push = 32, 16-aligned
     cmp eax, ERR_VAL
     je .err
     call curses_update_lines_cols_impl
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1945,7 +1936,7 @@ DEF_FUNC_LOCAL cur_resize_term, 24      ; + 1 push = 32, 16-aligned
     cmp eax, ERR_VAL
     je .err
     call curses_update_lines_cols_impl
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2073,7 +2064,7 @@ DEF_FUNC_LOCAL cur_tigetstr, 8
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

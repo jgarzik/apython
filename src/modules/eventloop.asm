@@ -17,8 +17,6 @@
 %include "asyncio.inc"
 %include "eventloop.inc"
 
-extern bool_true
-extern bool_false
 extern coro_type
 extern gen_type
 extern exc_TypeError_type
@@ -30,10 +28,8 @@ extern gc_dealloc
 extern ap_free
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern gen_send
 extern gen_throw
-extern none_singleton
 extern str_from_cstr
 extern type_type
 extern ap_strcmp
@@ -242,7 +238,7 @@ DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
     ; send_value starts as None, and is OWNED from here on: task_step stores
     ; into it with an INCREF, and task_dealloc releases it.  Storing the
     ; singleton without taking a reference made that release one too many.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     mov [rax + AsyncTask.send_value], rcx
     INCREF rcx
     mov dword [rax + AsyncTask.done], 0
@@ -281,7 +277,9 @@ END_FUNC task_new
 ;; ============================================================================
 ;; task_dealloc(rdi=AsyncTask *self) -> void
 ;; ============================================================================
-DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+TD_S1     equ 16            ; spill slots, by nesting depth
+TD_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC task_dealloc, TD_FRAME
     push rbx
     mov rbx, rdi
 
@@ -313,9 +311,9 @@ DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 .td_waiter_loop:
     mov rax, [rbx + AsyncTask.waiters]
     mov rdi, [rax + rcx*8 - 8]
-    push rcx
+    mov [rbp - TD_S1], rcx
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - TD_S1]
     dec ecx
     jnz .td_waiter_loop
 .td_free_waiters:
@@ -509,7 +507,7 @@ END_FUNC ready_enqueue
 ;; ready_dequeue() -> AsyncTask* or NULL
 ;; O(1) pop from ready queue head.
 ;; ============================================================================
-DEF_FUNC_BARE ready_dequeue
+DEF_FUNC_BARE_LOCAL ready_dequeue
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rax, [r11 + EventLoopState.eventloop + EventLoop.ready_head]
     test rax, rax
@@ -533,7 +531,9 @@ END_FUNC ready_dequeue
 
 ;; ============================================================================
 ;; task_step(rdi=AsyncTask *task) -> void
-;; Resume the task's coroutine via gen_send. Dispatch on result tag.
+;; Resume the task's coroutine via gen_send and dispatch on what it yields:
+;; a sleep or io-wait sentinel Value, a task or wait_for object, or NULL when
+;; the coroutine has finished.
 ;; ============================================================================
 TS_TASK  equ 8
 TS_EXC   equ 16             ; current_exception before the step
@@ -683,7 +683,7 @@ DEF_FUNC task_step, TS_FRAME
     ; When waiter resumes, SEND calls task_iternext which detects the
     ; awaited task's exception and raises it via eval_exception_unwind.
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, rbx
     call ready_enqueue
@@ -724,7 +724,7 @@ DEF_FUNC task_step, TS_FRAME
     ; Inner task already done — fast path: set send_value, re-enqueue
     ; Set None as send_value (wfa iternext will check inner task result)
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
     mov rdi, rbx
     call ready_enqueue
@@ -836,7 +836,10 @@ END_FUNC task_step
 ;; task_wake_waiters(rdi=AsyncTask *task) -> void
 ;; Iterate waiters, set their send_value to task's result, enqueue them.
 ;; ============================================================================
-DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
+TWW_S1    equ 16            ; spill slots, by nesting depth
+TWW_S2    equ 24
+TWW_FRAME equ 24            ; 8 + 16 slots, + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL task_wake_waiters, TWW_FRAME
     push rbx
     push r12
     push r13
@@ -854,9 +857,9 @@ DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
     cmp ecx, r12d
     jge .tw_done
 
-    push rcx
+    mov [rbp - TWW_S1], rcx
     mov rdi, [r13 + rcx*8]    ; waiter task
-    push rdi
+    mov [rbp - TWW_S2], rdi
 
     ; Check if completed task has an exception
     mov rax, [rbx + AsyncTask.exception]
@@ -872,18 +875,18 @@ DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
     ; Task had exception — set send_value = None and enqueue waiter.
     ; When waiter is resumed, SEND calls task_iternext which will detect
     ; the awaited task's exception and raise it via eval_exception_unwind.
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call task_set_send_value
 
 .tw_enqueue:
     ; Enqueue the waiter, and let go of the array's own reference: the
     ; waiters array holds one per entry, and this is where they end.
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TWW_S2]
+    mov [rbp - TWW_S2], rdi
     call ready_enqueue
-    pop rdi
+    mov rdi, [rbp - TWW_S2]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - TWW_S1]
     inc ecx
     jmp .tw_loop
 
@@ -903,7 +906,9 @@ END_FUNC task_wake_waiters
 ;; Add waiter to awaited's waiters array, growing if needed.
 ;; rdi = awaited task, rsi = waiter task
 ;; ============================================================================
-DEF_FUNC task_add_waiter
+TAW_S1    equ 8             ; spill slots, by nesting depth
+TAW_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL task_add_waiter, TAW_FRAME
     push rbx
     push r12
 
@@ -927,9 +932,9 @@ DEF_FUNC task_add_waiter
     mov [rbx + AsyncTask.waiters_cap], ecx
     ; Allocate new array
     lea edi, [ecx * 8]
-    push rcx
+    mov [rbp - TAW_S1], rcx
     call ap_malloc
-    pop rcx
+    mov rcx, [rbp - TAW_S1]
     ; Copy old entries
     mov rsi, [rbx + AsyncTask.waiters]
     test rsi, rsi
@@ -937,7 +942,7 @@ DEF_FUNC task_add_waiter
     mov rdi, rax
     mov edx, [rbx + AsyncTask.n_waiters]
     shl edx, 3
-    push rax
+    mov [rbp - TAW_S1], rax
     xor ecx, ecx
 .taw_copy_loop:
     cmp ecx, edx
@@ -950,7 +955,7 @@ DEF_FUNC task_add_waiter
     ; Free old array
     mov rdi, rsi
     call ap_free
-    pop rax
+    mov rax, [rbp - TAW_S1]
 .taw_no_copy:
     mov [rbx + AsyncTask.waiters], rax
 
@@ -1076,7 +1081,7 @@ END_FUNC eventloop_run
 ;; task_getattr(rdi=AsyncTask *self, rsi=PyStrObject *name) -> rax = Value or 0
 ;; Supports: done, result, cancel, cancelled
 ;; ============================================================================
-DEF_FUNC task_getattr
+DEF_FUNC_LOCAL task_getattr
     push rbx
     push r12
 
@@ -1153,7 +1158,7 @@ END_FUNC task_getattr
 ;; ============================================================================
 ;; task_iter_self(rdi=AsyncTask *self) -> rax = AsyncTask* (self, new ref)
 ;; ============================================================================
-DEF_FUNC_BARE task_iter_self
+DEF_FUNC_BARE_LOCAL task_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -1184,7 +1189,9 @@ DEF_FUNC_BARE task_iternext
     ; owned slot needs its own reference, even from the same task's result:
     ; both are released.
     mov rsi, [rdi + AsyncTask.result]
+    sub rsp, 8                  ; a bare function: align the call
     call task_set_send_value
+    add rsp, 8
     ; Return NULL to signal completion
     RET_NULL
     ret
@@ -1208,7 +1215,7 @@ END_FUNC task_iternext
 ;; ============================================================================
 ;; task_repr(rdi=AsyncTask *self) -> rax = PyStrObject* ("<Task>")
 ;; ============================================================================
-DEF_FUNC_BARE task_repr
+DEF_FUNC_BARE_LOCAL task_repr
     lea rdi, [rel task_repr_str]
     jmp str_from_cstr
 END_FUNC task_repr
@@ -1218,7 +1225,7 @@ END_FUNC task_repr
 ;; ============================================================================
 
 ;; task.done() -> bool
-DEF_FUNC _task_done_impl
+DEF_FUNC_LOCAL _task_done_impl
     mov rax, [rdi]             ; self = args[0]
     mov eax, [rax + AsyncTask.done]
     RET_BOOL_RAX
@@ -1228,7 +1235,7 @@ END_FUNC _task_done_impl
 
 ;; task.result() -> value
 ;; Fails: 0
-DEF_FUNC _task_result_impl
+DEF_FUNC_LOCAL _task_result_impl
     mov rax, [rdi]
     cmp dword [rax + AsyncTask.done], 0
     je .tr_not_done
@@ -1251,13 +1258,13 @@ DEF_FUNC _task_result_impl
     mov rdi, rcx
     INCREF rdi                 ; borrowed from AsyncTask; exc_install takes ownership
     call exc_install
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC _task_result_impl
 
 ;; task.cancel() -> True
-DEF_FUNC _task_cancel_impl
+DEF_FUNC_LOCAL _task_cancel_impl
     mov rax, [rdi]
     mov dword [rax + AsyncTask.cancelling], 1
     mov eax, 1
@@ -1267,7 +1274,7 @@ DEF_FUNC _task_cancel_impl
 END_FUNC _task_cancel_impl
 
 ;; task.cancelled() -> bool
-DEF_FUNC _task_cancelled_impl
+DEF_FUNC_LOCAL _task_cancelled_impl
     mov rax, [rdi]
     mov eax, [rax + AsyncTask.cancelling]
     RET_BOOL_RAX

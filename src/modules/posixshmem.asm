@@ -9,8 +9,8 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern ap_strlen
 extern builtin_func_new
@@ -19,15 +19,11 @@ extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern set_oserror
@@ -39,7 +35,6 @@ extern shm_open
 extern shm_unlink
 extern __errno_location
 
-EINTR_ERRNO equ 4
 
 section .text
 
@@ -75,7 +70,7 @@ DEF_FUNC_LOCAL psh_str_arg, 8           ; + 1 push = 16-aligned
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -85,23 +80,23 @@ END_FUNC psh_str_arg
 ;; psh_int_arg(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL psh_int_arg, 8           ; + 1 push = 16-aligned
-    push rdi
+PIA_S1    equ 16            ; spill slots, by nesting depth
+PIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL psh_int_arg, PIA_FRAME
+    mov [rbp - PIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - PIA_S1]
+    mov [rbp - PIA_S1], rdi
     call obj_as_index
     ERR_M1 .fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - PIA_S1]
+    mov [rbp - PIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .range
-    pop rax
+    mov rax, [rbp - PIA_S1]
     leave
     ret
 .range:
@@ -210,7 +205,7 @@ DEF_FUNC_LOCAL psh_shm_open, PSO_FRAME
     mov eax, dword [rbp - PSO_FD]
     test eax, eax
     jns .open_ok
-    cmp dword [rbp - PSO_ERR], EINTR_ERRNO
+    cmp dword [rbp - PSO_ERR], EINTR
     jne .open_oserr
     call signal_run_pending
     test eax, eax
@@ -300,7 +295,7 @@ DEF_FUNC_LOCAL psh_shm_unlink, PSU_FRAME
     mov eax, dword [rbp - PSU_RV]
     test eax, eax
     jns .unlink_ok
-    cmp dword [rbp - PSU_ERR], EINTR_ERRNO
+    cmp dword [rbp - PSU_ERR], EINTR
     jne .unlink_oserr
     call signal_run_pending
     test eax, eax

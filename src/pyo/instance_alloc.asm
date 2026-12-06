@@ -24,7 +24,6 @@ extern exc_TypeError_type
 extern set_exception
 extern str_from_cstr_heap
 extern type_call
-extern dict_get
 extern set_type_error_with_typename
 extern set_type_error_with_name
 extern dunder_lookup_owner
@@ -38,8 +37,6 @@ extern gc_track
 extern gc_dealloc
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
-extern dict_new
 extern dict_alloc_tables
 extern str_set_length
 extern builtin_int_fn
@@ -149,7 +146,8 @@ END_FUNC int_sub_new
 ;; ============================================================================
 SSN_TYPE  equ 8
 SSN_SRC   equ 16
-SSN_FRAME equ 32            ; + 2 pushes = 48
+SSN_RES   equ 24            ; the new str subclass instance
+SSN_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 
 DEF_FUNC str_sub_new, SSN_FRAME
     push rbx
@@ -168,8 +166,7 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rdi, rsi
     mov rsi, rdx
     call builtin_str_fn         ; err: .ssn_failed, below
-    test rax, rax
-    jz .ssn_failed
+    ERR_NULL .ssn_failed
     mov [rbp - SSN_SRC], rax
     mov rbx, rax
     mov r12, [rbx + PyStrObject.ob_size]
@@ -211,16 +208,16 @@ DEF_FUNC str_sub_new, SSN_FRAME
 
     test rbx, rbx
     jz .ssn_no_copy
-    push rax
+    mov [rbp - SSN_RES], rax
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
-    mov rdi, [rsp]
+    mov rdi, [rbp - SSN_RES]
     call str_set_length
     mov rdi, [rbp - SSN_SRC]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SSN_RES]
 
 .ssn_no_copy:
     ; The tail __dict__ starts NULL (zeroed by .ssn_zero_tail) and is created
@@ -230,14 +227,12 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rax, [rbp - SSN_SRC]
 
     ; gc_alloc does not INCREF the type it stamps into ob_type.
-    push rax
+    mov [rbp - SSN_RES], rax
     mov rdi, [rbp - SSN_TYPE]
     call obj_incref
-    pop rax
-    mov rdi, rax
-    push rax
+    mov rdi, [rbp - SSN_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - SSN_RES]
     pop r12
     pop rbx
     leave
@@ -543,13 +538,12 @@ DEF_FUNC instance_new
 
     ; Allocate using tp_basicsize (GC-tracked, supports __slots__)
     mov rdi, [rbx + PyTypeObject.tp_basicsize]
-    push rdi                    ; save size for zero-fill
     mov rsi, rbx                ; type
     call gc_alloc
     mov r12, rax                ; r12 = instance (ob_ref_local=1, ob_tid and ob_type set)
 
     ; Zero-fill body past header (handles slot init to NULL Value)
-    pop rcx                     ; size in bytes
+    mov rcx, [rbx + PyTypeObject.tp_basicsize]  ; size in bytes
     sub rcx, OBJ_HEADER_SIZE
     jle .skip_zero
     lea rdi, [r12 + OBJ_HEADER_SIZE]
@@ -595,19 +589,22 @@ END_FUNC instance_new
 ;; Dealloc for heap-type subclasses of builtin types (bytes, bytearray, etc.)
 ;; These don't have inst_dict — just DECREF the type and free.
 ;; ============================================================================
-DEF_FUNC builtin_sub_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+BSD_TYPE  equ 8             ; the type, released after the object is freed
+BSD_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC builtin_sub_dealloc, BSD_FRAME
     push rbx
     mov rbx, rdi
 
     ; Save ob_type before freeing (gc_dealloc reads ob_type)
-    push qword [rbx + PyObject.ob_type]
+    mov rax, [rbx + PyObject.ob_type]
+    mov [rbp - BSD_TYPE], rax
 
     ; Free the object (may be GC-tracked) — must happen before type DECREF
     mov rdi, rbx
     call gc_dealloc
 
     ; DECREF ob_type (the class) AFTER freeing the object
-    pop rdi
+    mov rdi, [rbp - BSD_TYPE]
     call obj_decref
 
     pop rbx
@@ -768,7 +765,7 @@ END_FUNC type_defines_dunder
 ;; ============================================================================
 ONS_OWNER equ 8
 ONS_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC object_new_staticbase, ONS_FRAME
+DEF_FUNC_LOCAL object_new_staticbase, ONS_FRAME
     push rbx
     mov rbx, rdi
 .ons_walk:
@@ -807,7 +804,7 @@ END_FUNC object_new_staticbase
 ;; -- type_from_parts picks it the way CPython's best_base does -- so a
 ;; multiple-inheritance class follows the one that decided its storage.
 ;; ============================================================================
-DEF_FUNC_BARE object_new_is_safe
+DEF_FUNC_BARE_LOCAL object_new_is_safe
     mov rax, rsi
 .onis_walk:
     test rax, rax

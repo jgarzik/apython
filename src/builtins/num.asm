@@ -19,22 +19,16 @@ extern int_to_i64
 extern obj_as_index
 extern int_base_str
 extern int_is_integer
-extern __gmpz_fits_slong_p
 extern int_neg
-extern int_from_cstr_base
 extern float_from_f64
 extern float_int
 extern ap_malloc
 extern ap_free
-extern ap_memcpy
-extern strlen
 extern str_new
 extern str_from_cstr
 extern str_from_cstr_heap
-extern obj_repr
 extern obj_decref
 extern set_exception
-extern exc_new
 
 extern int_type
 extern float_type
@@ -43,11 +37,9 @@ extern builtin_float
 extern str_type
 extern bool_type
 extern bool_true
-extern bool_false
 
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern dunder_lookup
 extern builtin_int_fn
 extern ap_strcmp
 
@@ -150,15 +142,6 @@ DEF_FUNC builtin_abs
     jns .abs_si_pos
     neg rax
 .abs_si_pos:
-    V_PACK_I64 rax, rdx
-    add rsp, 8
-    pop rbx
-    leave
-    ret
-
-.abs_bool_tag:
-    ; bool: payload is 0 or 1, already non-negative → return as SmallInt
-    mov rax, rbx
     V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
@@ -426,7 +409,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
 .divmod_fail:
     ; Release the quotient when the remainder computation fails.
     XDECREF_V r15, rsi
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -633,7 +616,7 @@ DEF_FUNC float_type_call, FTC_FRAME
     leave
     ret
 .ftc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC float_type_call
@@ -809,7 +792,9 @@ END_FUNC builtin_ord
 ;; Fails: 0
 ;; ============================================================================
 BC_BUF    equ 16            ; up to four UTF-8 bytes, then a NUL
-DEF_FUNC builtin_chr, 16
+BC_S1     equ 24            ; spill slots, by nesting depth
+BC_FRAME  equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC builtin_chr, BC_FRAME
 
     cmp rsi, 1
     jne .chr_nargs_error
@@ -833,10 +818,10 @@ DEF_FUNC builtin_chr, 16
     lea rcx, [rel int_type]
     cmp rax, rcx
     jne .chr_have_value
-    push rdi
+    mov [rbp - BC_S1], rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdi
+    mov rdi, [rbp - BC_S1]
     test eax, eax
     jz .chr_too_wide
 .chr_have_value:
@@ -947,7 +932,7 @@ DEF_FUNC builtin_chr, 16
     CSTRING rdi, "chr() takes exactly one argument ("
     call set_type_error_counted
 .chr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_chr
@@ -1044,7 +1029,7 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     CSTRING rdi, "hex() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1073,15 +1058,10 @@ extern __gmpz_ui_pow_ui
 extern __gmpz_tdiv_qr
 extern __gmpz_mul
 extern __gmpz_add
-extern __gmpz_sub
-extern __gmpz_cmp
 extern __gmpz_cmpabs
 extern __gmpz_mul_2exp
 extern __gmpz_cmp_si
 extern __gmpz_set
-extern __gmpz_powm
-extern __gmpz_invert
-extern __gmpz_neg
 extern __gmpz_clear
 extern __gmpz_tdiv_q_ui
 
@@ -1278,8 +1258,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ret
 
 .rnd_two_arg:
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp [rdi + 8], rax
     je .rnd_one_arg
     mov rbx, rdi                ; args array
@@ -1417,7 +1396,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 .rnd_type_error:
     SET_EXC exc_TypeError_type, "type cannot be rounded"
 .rnd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1688,7 +1667,7 @@ DEF_FUNC builtin_bin, BINB_FRAME
     CSTRING rdi, "bin() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1789,7 +1768,7 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     CSTRING rdi, "oct() takes exactly one argument ("
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1798,11 +1777,6 @@ END_FUNC builtin_oct
 
 ; const_one is read by round() and pow(); it lived in a .rodata block shared
 ; with format()'s name string, which is now in builtins_obj.asm.
-section .rodata
-
-align 8
-const_one: dq 0x3ff0000000000000   ; 1.0 in IEEE 754
-
 section .text
 
 ;; ============================================================================
@@ -1997,7 +1971,6 @@ BCC_EXC   equ 24
 BCC_DUN   equ 32            ; whether __complex__ may be tried
 BCC_FRAME equ 32            ; + 0 pushes = 32
 
-extern obj_dealloc
 
 DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov [rbp - BCC_OUT], rsi

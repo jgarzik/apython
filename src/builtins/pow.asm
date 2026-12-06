@@ -21,7 +21,6 @@ extern complex_type
 extern dunder_lookup
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern float_type
 extern int_is_integer
 extern int_shrink
 extern int_type
@@ -37,7 +36,7 @@ section .text
 ;; int_is_integer accepts a subclass, which is right for arithmetic and wrong
 ;; for deciding whether the operator protocol can be skipped.
 ;; ============================================================================
-DEF_FUNC_BARE pow_is_plain_int
+DEF_FUNC_BARE_LOCAL pow_is_plain_int
     mov eax, 1
     V_IS_INT rdi, rcx
     jae .pipi_done
@@ -75,7 +74,11 @@ POW_MEXP equ 96
 POW_MMOD equ 112
 POW_MRES equ 128
 POW_KWV  equ 160            ; 3 Values [base, exp, mod] at -160..-144
-POW_FRAME equ 168           ; + 3 pushes = 8 + 168 + 24 = 200 (wait: 168+24=192, 16-aligned)
+POW_S1    equ 176           ; spill slots, by nesting depth
+POW_S2    equ 184
+POW_S3    equ 192
+POW_S4    equ 200
+POW_FRAME equ 200           ; 168 + 32 slots, + 3 pushes = 224, 16-aligned
 DEF_FUNC builtin_pow_fn, POW_FRAME
     push rbx
     push r12
@@ -118,18 +121,18 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     mov r9, r8
     add r9, rcx
     mov r9, [rbx + r9*8]        ; kw value
-    push rax
-    push rcx
-    push r8
-    push r9
+    mov [rbp - POW_S1], rax
+    mov [rbp - POW_S2], rcx
+    mov [rbp - POW_S3], r8
+    mov [rbp - POW_S4], r9
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "base"
     extern ap_strcmp
     call ap_strcmp
     test eax, eax
     jz .pow_kw_s0
-    mov rax, [rsp + 24]
-    mov rcx, [rsp + 16]
+    mov rax, [rbp - POW_S1]
+    mov rcx, [rbp - POW_S2]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx + rcx*8]
     lea rdi, [rdx + PyStrObject.data]
@@ -137,8 +140,8 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call ap_strcmp
     test eax, eax
     jz .pow_kw_s1
-    mov rax, [rsp + 24]
-    mov rcx, [rsp + 16]
+    mov rax, [rbp - POW_S1]
+    mov rcx, [rbp - POW_S2]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx + rcx*8]
     lea rdi, [rdx + PyStrObject.data]
@@ -154,17 +157,16 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 .pow_kw_s1:
     mov edx, 1
 .pow_kw_store:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
+    mov r9, [rbp - POW_S4]
+    mov r8, [rbp - POW_S3]
+    mov rcx, [rbp - POW_S2]
+    mov rax, [rbp - POW_S1]
     cmp qword [rbp - POW_KWV + rdx*8], 0
     jne .pow_kw_dup
     mov [rbp - POW_KWV + rdx*8], r9
     inc rcx
     jmp .pow_kw_loop
 .pow_kw_bad:
-    add rsp, 32
     SET_EXC exc_TypeError_type, "pow() got an unexpected keyword argument"
     jmp .pow_propagate
 .pow_kw_dup:
@@ -192,8 +194,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     jne .pow_error
     ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
     mov rax, [rdi + 16]
-    extern none_singleton
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .pow_two
     jmp .pow_three
@@ -243,7 +244,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ret
 
 .pow_propagate:
-    xor eax, eax                ; a NULL Value, with the exception pending
+    RET_NULL    ; a NULL Value, with the exception pending
     pop r13
     pop r12
     pop rbx
@@ -418,11 +419,11 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     lea rcx, [rel complex_type]
     cmp rdi, rcx
     je .pow_complex_modulo
-    push rdi
+    mov [rbp - POW_S1], rdi
     lea rsi, [rel complex_type]
     extern type_is_subtype
     call type_is_subtype
-    pop rdi
+    mov rdi, [rbp - POW_S1]
     test eax, eax
     jnz .pow_complex_modulo
 
@@ -462,12 +463,10 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     mov rsi, r13                ; original args[0..2] Value array
     mov edx, 3
     call rax
-    push rax
-    sub rsp, 8
+    mov [rbp - POW_S1], rax
     mov rdi, r12
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - POW_S1]
     test rax, rax
     jz .pow_propagate
     ; NotImplemented from a by-name call means the type declined; if all three

@@ -17,7 +17,6 @@
 extern ap_malloc
 extern ap_free
 extern tuple_new
-extern obj_dealloc
 extern obj_incref
 extern obj_decref
 extern object_type
@@ -28,6 +27,8 @@ section .text
 
 ;; ============================================================================
 ;; type_mro_next(rdi = origin type, rsi = current type) -> rax = next or NULL
+;; ABI: preserve
+;; Clobbers: rax, rcx, rdx, r8, r9
 ;;
 ;; The origin's tp_mro is authoritative when it exists; otherwise the answer is
 ;; the current type's tp_base, which is what single inheritance always gave.
@@ -169,8 +170,6 @@ DEF_FUNC type_custom_check, TCI_FRAME
     leave
     ret
 
-.tcc_raised:                    ; the hook raised: -1 again, but with it pending
-    add rsp, 16
 .tcc_none:
     mov rax, -1
     pop rbx
@@ -528,7 +527,7 @@ DEF_FUNC mro_compute, MC_FRAME
 
 .mc_dup_base:
     call mro_duplicate_base_error
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -538,7 +537,7 @@ DEF_FUNC mro_compute, MC_FRAME
     ret
 .mc_incomplete:
     SET_EXC exc_TypeError_type, "Cannot extend an incomplete type"
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -556,7 +555,7 @@ DEF_FUNC mro_compute, MC_FRAME
     call ap_free
     mov rdi, [rbp - MC_OUT]
     call ap_free
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -835,7 +834,7 @@ DEF_FUNC mro_internal, MI_FRAME
     call obj_decref
     SET_EXC exc_TypeError_type, "mro() returned base with unsuitable layout"
 .mi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

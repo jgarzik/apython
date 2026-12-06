@@ -32,16 +32,14 @@
 extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern ap_strlen
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern set_exception
 extern set_oserror
 extern set_oserror_owned
@@ -57,7 +55,6 @@ extern bytes_from_data
 extern bytes_type
 extern bytearray_type
 extern float_from_f64
-extern val_to_i64
 extern int_is_integer
 extern exc_OverflowError_type
 extern int_fits_i64
@@ -68,7 +65,6 @@ extern dict_set
 extern tuple_new
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern bool_true
 extern bool_false
 extern type_type
@@ -79,7 +75,6 @@ extern structseq_repr
 extern structseq_getattr
 extern structseq_dealloc
 extern dunder_call_1
-extern value_type
 extern strerror
 extern posix_statvfs
 extern posix_fstatvfs
@@ -90,8 +85,6 @@ extern sys_lstat
 extern sys_fstat
 extern sys_open
 extern sys_close
-extern sys_read
-extern sys_write
 extern sys_lseek
 extern posix_dup
 extern posix_dup2
@@ -108,7 +101,6 @@ extern sys_umask
 extern sys_pipe2
 extern sys_getdents64
 extern sys_getrandom
-extern sys_wait4
 extern obj_as_index
 extern obj_is_true
 extern ap_strcmp
@@ -144,12 +136,6 @@ extern posix_register_at_fork
 extern pm_atfork_before
 extern pm_atfork_parent
 extern pm_atfork_child
-extern list_type
-extern sys_fork
-extern sys_execve
-extern sys_exit_now
-extern sys_kill
-extern sys_setsid
 extern sys_utimensat
 extern tuple_type
 extern sys_fcntl
@@ -159,24 +145,6 @@ extern environ
 
 section .text
 
-;; ============================================================================
-;; POSIX_CHECK_RET reg, filename_value, exit
-;;
-;; The kernel returns -errno in [-4095, -1] and the result otherwise.  As an
-;; unsigned compare that is "at or above -4095", which is the standard test
-;; and needs no sign handling.
-;; ============================================================================
-%macro POSIX_CHECK_RET 3        ; %1 = the result register, %2 = filename Value,
-                                ; %3 = the caller's error exit
-    cmp %1, -4095
-    jb %%ok
-    mov rdi, %1
-    neg rdi
-    mov rsi, %2
-    call set_oserror
-    jmp %3
-%%ok:
-%endmacro
 
 
 
@@ -219,8 +187,7 @@ END_FUNC posix_name_object
 ;; what readlink(2) writes.
 ;; ============================================================================
 PSO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-global posix_sized_object
-DEF_FUNC posix_sized_object, PSO_FRAME
+DEF_FUNC_LOCAL posix_sized_object, PSO_FRAME
     test rdx, rdx
     jnz .pso_bytes
     call posix_fs_decode_bytes  ; err: returns 0 directly to caller
@@ -366,7 +333,7 @@ PST_BUF   equ 32 + StatBuf_size
 PST_FRAME equ 32 + StatBuf_size      ; derived, not hand-picked: a struct in a
                                      ; frame outgrows a guessed offset silently
 
-DEF_FUNC posix_stat, PST_FRAME
+DEF_FUNC_LOCAL posix_stat, PST_FRAME
     test rsi, rsi
     jz .pst_argerr
     ; follow_symlinks=False makes this lstat.  The keyword was accepted and
@@ -467,7 +434,7 @@ DEF_FUNC posix_stat, PST_FRAME
 END_FUNC posix_stat
 
 ;; posix_lstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
-DEF_FUNC posix_lstat, PST_FRAME
+DEF_FUNC_LOCAL posix_lstat, PST_FRAME
     test rsi, rsi
     jz .plst_argerr
     mov rdi, [rdi]
@@ -494,7 +461,7 @@ DEF_FUNC posix_lstat, PST_FRAME
 END_FUNC posix_lstat
 
 ;; posix_fstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
-DEF_FUNC posix_fstat, PST_FRAME
+DEF_FUNC_LOCAL posix_fstat, PST_FRAME
     test rsi, rsi
     jz .pfst_argerr
     mov rdi, [rdi]
@@ -688,7 +655,7 @@ PCW_BUF   equ 8
 PCW_SIZE  equ 16
 PCW_FRAME equ 32            ; + 1 push = 40, padded to keep rsp aligned
 
-DEF_FUNC posix_getcwd_impl, 40
+DEF_FUNC_LOCAL posix_getcwd_impl, 40
     push rbx
     test rsi, rsi
     jnz .pcw_arity
@@ -703,14 +670,14 @@ DEF_FUNC posix_getcwd_impl, 40
     mov rdi, rax
     mov rsi, [rbp - PCW_SIZE]
     call sys_getcwd
-    cmp rax, -34                ; -ERANGE: the buffer was too small
+    cmp rax, -ERANGE            ; the buffer was too small
     jne .pcw_have
     mov rdi, [rbp - PCW_BUF]
     call ap_free
     shl qword [rbp - PCW_SIZE], 1
     cmp qword [rbp - PCW_SIZE], 1 << 20
     jb .pcw_try
-    mov edi, 36                 ; ENAMETOOLONG
+    mov edi, ENAMETOOLONG
     xor esi, esi
     call set_oserror
     jmp .pcw_fail
@@ -761,13 +728,13 @@ DEF_FUNC posix_getcwd_impl, 40
 END_FUNC posix_getcwd_impl
 
 ;; posix_getcwd() -> rax=str Value (0 on error)
-DEF_FUNC_BARE posix_getcwd
+DEF_FUNC_BARE_LOCAL posix_getcwd
     xor edi, edi
     jmp posix_getcwd_impl
 END_FUNC posix_getcwd
 
 ;; posix_getcwdb() -> rax=bytes Value (0 on error)
-DEF_FUNC_BARE posix_getcwdb
+DEF_FUNC_BARE_LOCAL posix_getcwdb
     mov edi, 1
     jmp posix_getcwd_impl
 END_FUNC posix_getcwdb
@@ -831,15 +798,6 @@ DEF_FUNC posix_set_missing, PRM_FRAME
     ret
 END_FUNC posix_set_missing
 
-;; PM_MISSING func, arg, pos -- the three-argument form, spelled once.
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
-%endmacro
-
 %macro POSIX_ONE_PATH 4         ; %1 = name, %2 = the syscall,
                                 ; %3 = the function's name for the arity
                                 ; message, %4 = the "<func>: path" prefix
@@ -874,7 +832,7 @@ POSIX_ONE_PATH posix_rmdir,  sys_rmdir,  "rmdir",  "rmdir: path"
 POSIX_ONE_PATH posix_chdir,  sys_chdir,  "chdir",  "chdir: path"
 
 ;; posix_mkdir(rdi=args, rsi=nargs) -> rax=None (0 on error); mkdir(path, mode=0o777)
-DEF_FUNC posix_mkdir, P1_FRAME
+DEF_FUNC_LOCAL posix_mkdir, P1_FRAME
     test rsi, rsi
     jz .pmk_argerr
     push rbx
@@ -925,7 +883,7 @@ DEF_FUNC posix_mkdir, P1_FRAME
 END_FUNC posix_mkdir
 
 ;; posix_chmod(rdi=args, rsi=nargs) -> rax=None (0 on error); chmod(path, mode)
-DEF_FUNC posix_chmod, P1_FRAME
+DEF_FUNC_LOCAL posix_chmod, P1_FRAME
     cmp rsi, 2
     jl .pch_argerr
     push rbx
@@ -978,7 +936,7 @@ PRN_SOWN  equ 32            ; what each posix_path_arg asked us to release
 PRN_DOWN  equ 40
 PRN_FRAME equ 56            ; + 1 push = 64, 16-aligned
 
-DEF_FUNC posix_rename, PRN_FRAME
+DEF_FUNC_LOCAL posix_rename, PRN_FRAME
     push rbx
     cmp rsi, 2
     jl .prn_argerr
@@ -1054,7 +1012,7 @@ PSL_SOWN  equ 32
 PSL_DOWN  equ 40
 PSL_FRAME equ 56            ; + 1 push = 64, 16-aligned
 
-DEF_FUNC posix_symlink, PSL_FRAME
+DEF_FUNC_LOCAL posix_symlink, PSL_FRAME
     push rbx
     cmp rsi, 2
     jl .psl_argerr
@@ -1121,7 +1079,7 @@ PRL_OWNED equ 40            ; what posix_path_arg asked us to release
 PRL_ISBYTES equ 48          ; the argument's kind: the answer is built of it
 PRL_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 
-DEF_FUNC posix_readlink, PRL_FRAME
+DEF_FUNC_LOCAL posix_readlink, PRL_FRAME
     test rsi, rsi
     jz .prl_argerr
     mov rdi, [rdi]
@@ -1161,7 +1119,7 @@ DEF_FUNC posix_readlink, PRL_FRAME
     cmp qword [rbp - PRL_SIZE], 1 << 20
     jb .prl_try
     POSIX_PATH_DONE [rbp - PRL_OWNED]
-    mov edi, 36                     ; ENAMETOOLONG
+    mov edi, ENAMETOOLONG
     mov rsi, [rbp - PRL_PATH]
     call set_oserror
     jmp .prl_fail
@@ -1213,7 +1171,7 @@ POP_FLAGS equ 32            ; both converted before the path is resolved
 POP_MODE  equ 40
 POP_FRAME equ 48            ; + 2 pushes = 64
 
-DEF_FUNC posix_open, POP_FRAME
+DEF_FUNC_LOCAL posix_open, POP_FRAME
     cmp rsi, 2
     jl .pop_argerr
     push rbx
@@ -1278,8 +1236,10 @@ END_FUNC posix_open
 ;; raw bits, and posix.close("x") read PyStrObject.ob_length as the number --
 ;; 1 for a one-character string -- and closed stdout, silently.
 ;; ============================================================================
-DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
-    push rdi
+PIA_S1    equ 16            ; spill slots, by nesting depth
+PIA_FRAME equ 16            ; 8 + 8 slots, + 0 pushes = 16, 16-aligned
+DEF_FUNC posix_int_arg, PIA_FRAME
+    mov [rbp - PIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .pia_bad
@@ -1287,18 +1247,18 @@ DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     ; and posix.close() closed someone else's file; obj_as_index refuses such
     ; a value itself now, but it words the refusal for an index -- and a
     ; descriptor is a C int, which is how CPython words this one.
-    mov rdi, [rsp]
+    mov rdi, [rbp - PIA_S1]
     call int_fits_i64
     test eax, eax
     jz .pia_range
-    mov rdi, [rsp]
+    mov rdi, [rbp - PIA_S1]
     call obj_as_index           ; err: its -1 and its exception are ours
     leave                       ; which also drops the parked argument
     ret
 .pia_range:
     FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pia_fail
 .pia_bad:
-    pop rdi
+    mov rdi, [rbp - PIA_S1]
     lea rsi, [rel pm_int_required]
     mov rdx, rdi
     lea rdi, [rel exc_TypeError_type]
@@ -1312,7 +1272,7 @@ END_FUNC posix_int_arg
 ;; posix_set_typename(rdi = type, rsi = prefix cstr, rdx = the object)
 ;;   -> rax = 0, the exception pending
 ;; Builds "<prefix> <typename> ..." the way CPython words it.
-DEF_FUNC posix_set_typename, 16     ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL posix_set_typename, 16     ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -1400,7 +1360,7 @@ DEF_FUNC posix_copy_bounded
 END_FUNC posix_copy_bounded
 
 ;; posix_close(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC posix_close, 16
+DEF_FUNC_LOCAL posix_close, 16
     test rsi, rsi
     jz .pcl_argerr
     mov rdi, [rdi]
@@ -1424,7 +1384,7 @@ END_FUNC posix_close
 PRD_BUF   equ 8
 PRD_FRAME equ 16            ; + 2 pushes = 32
 
-DEF_FUNC posix_read, PRD_FRAME
+DEF_FUNC_LOCAL posix_read, PRD_FRAME
     cmp rsi, 2
     jl .prd_argerr
     push rbx
@@ -1457,7 +1417,7 @@ DEF_FUNC posix_read, PRD_FRAME
     ; os.read, so CPython's test_io hangs on this one too.
     extern io_read_retry
     call io_read_retry
-    cmp rax, -4
+    cmp rax, -EINTR
     je .prd_handler_raised
     cmp rax, -4095
     jb .prd_ok
@@ -1510,7 +1470,7 @@ END_FUNC posix_read
 ;; the frame plus that push left rsp eight out for the whole body.  That was
 ;; harmless while the only call was a leaf syscall; io_write_retry reaches
 ;; signal_run_pending and from there arbitrary Python.
-DEF_FUNC posix_write, 24
+DEF_FUNC_LOCAL posix_write, 24
     ; The push comes BEFORE the arity branch: after it, lint's push counter --
     ; which stops at the first non-push instruction -- could not see it, and
     ; the frame that satisfies the real parity looked wrong to the gate.
@@ -1541,7 +1501,7 @@ DEF_FUNC posix_write, 24
     pop rdi
     extern io_write_retry
     call io_write_retry
-    cmp rax, -4
+    cmp rax, -EINTR
     je .pwr_handler_raised
     POSIX_CHECK_RET rax, 0, .pwr_fail
     mov rdi, rax
@@ -1568,7 +1528,7 @@ DEF_FUNC posix_write, 24
 END_FUNC posix_write
 
 ;; posix.lseek(fd, pos, whence) -> int
-DEF_FUNC posix_lseek, 16
+DEF_FUNC_LOCAL posix_lseek, 16
     cmp rsi, 3
     jl .pls_argerr
     push rbx
@@ -1618,7 +1578,7 @@ PAC_OWNED equ 8
 PAC_MODE  equ 16
 PAC_FRAME equ 32            ; + 2 pushes = 48
 
-DEF_FUNC posix_access, PAC_FRAME
+DEF_FUNC_LOCAL posix_access, PAC_FRAME
     cmp rsi, 2
     jl .pac_argerr
     push rbx
@@ -1671,7 +1631,7 @@ PPI_FDS   equ 8             ; two ints
 PPI_TUP   equ 16
 PPI_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC posix_pipe, PPI_FRAME
+DEF_FUNC_LOCAL posix_pipe, PPI_FRAME
     lea rdi, [rbp - PPI_FDS]
     mov esi, O_CLOEXEC
     call sys_pipe2
@@ -1704,7 +1664,7 @@ DEF_FUNC posix_pipe, PPI_FRAME
 END_FUNC posix_pipe
 
 ;; posix.getpid() -> int
-DEF_FUNC posix_getpid, 16
+DEF_FUNC_LOCAL posix_getpid, 16
     test rsi, rsi
     jnz .pgpid_arity
     call sys_getpid
@@ -1720,7 +1680,7 @@ DEF_FUNC posix_getpid, 16
 END_FUNC posix_getpid
 
 ;; posix.umask(mask) -> int
-DEF_FUNC posix_umask, 16
+DEF_FUNC_LOCAL posix_umask, 16
     test rsi, rsi
     jz .pum_argerr
     mov rdi, [rdi]
@@ -1760,7 +1720,7 @@ PIO_REQ   equ 288
 PIO_FRAME equ 304           ; + 2 pushes = 320, 16-aligned
 PIO_MAX   equ 256
 
-DEF_FUNC posix_ioctl, PIO_FRAME
+DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     cmp rsi, 2
     jb .pio_argerr
     cmp rsi, 3
@@ -1870,7 +1830,7 @@ END_FUNC posix_ioctl
 PIT_BUF   equ 80            ; struct termios is 60 bytes
 PIT_FRAME equ 80            ; + 0 pushes = 80
 
-DEF_FUNC posix_isatty, PIT_FRAME
+DEF_FUNC_LOCAL posix_isatty, PIT_FRAME
     test rsi, rsi
     jz .pit_argerr
     mov rdi, [rdi]
@@ -1901,26 +1861,22 @@ END_FUNC posix_isatty
 ;; ============================================================================
 ;; posix_ftruncate(rdi=args, rsi=nargs) -> rax=None (0 on error); ftruncate(fd, length)
 ;; ============================================================================
-DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PFT_ARG   equ 8             ; the first argument, across the second's conversion
+PFT_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL posix_ftruncate, PFT_FRAME
+    push rbx
     cmp rsi, 2
     jl .pft_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pft_fail
-    push rax
-    push rax
+    mov [rbp - PFT_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pft_fail2
+    ERR_M1 .pft_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PFT_ARG]
     call sys_ftruncate
     POSIX_CHECK_RET rax, 0, .pft_fail
     LOAD_NONE rax
@@ -1928,12 +1884,9 @@ DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sit
     leave
     ret
 .pft_argerr:
-    FAIL exc_TypeError_type, "ftruncate() takes exactly 2 arguments", .pft_fail0
-.pft_fail2:
-    add rsp, 16                 ; the descriptor, parked twice
+    FAIL exc_TypeError_type, "ftruncate() takes exactly 2 arguments", .pft_fail
 .pft_fail:
     pop rbx
-.pft_fail0:
     xor eax, eax
     leave
     ret
@@ -1949,7 +1902,7 @@ PTR_PATH  equ 8
 PTR_OWNED equ 16
 PTR_LEN   equ 24
 PTR_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC posix_truncate, PTR_FRAME
+DEF_FUNC_LOCAL posix_truncate, PTR_FRAME
     push rbx
     cmp rsi, 2
     jl .ptr_argerr
@@ -1992,7 +1945,7 @@ PLK_SPTR  equ 24
 PLK_DST   equ 32
 PLK_DOWN  equ 40
 PLK_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC posix_link, PLK_FRAME
+DEF_FUNC_LOCAL posix_link, PLK_FRAME
     push rbx
     cmp rsi, 2
     jl .plk_argerr
@@ -2066,7 +2019,7 @@ PCH_OWNED equ 16
 PCH_UID   equ 24
 PCH_GID   equ 32
 PCH_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC posix_chown, PCH_FRAME
+DEF_FUNC_LOCAL posix_chown, PCH_FRAME
     push rbx
     cmp rsi, 3
     jl .pch_argerr
@@ -2131,24 +2084,24 @@ END_FUNC %1
 POSIX_FD_ONLY posix_fsync, sys_fsync, "fsync", "fd", 1
 
 ;; The two that take a descriptor and one more integer.
+PFI_FD    equ 8             ; the descriptor, across the second conversion
+PFI_FRAME equ 8             ; + 1 push = 16, 16-aligned
 %macro POSIX_FD_INT 5           ; %1 = name, %2 = the syscall,
                                 ; %3/%4/%5 = the clinic message's three parts
-DEF_FUNC %1, 16
+DEF_FUNC %1, PFI_FRAME
+    push rbx
     cmp rsi, 2
     jl %%argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 %%fail
-    push rax
-    push rax
+    mov [rbp - PFI_FD], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 %%fail2
+    ERR_M1 %%fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PFI_FD]
     call %2
     POSIX_CHECK_RET rax, 0, %%fail
     LOAD_NONE rax
@@ -2156,12 +2109,9 @@ DEF_FUNC %1, 16
     leave
     ret
 %%argerr:
-    PM_MISSING %3, %4, %5, %%fail0
-%%fail2:
-    add rsp, 16                 ; the descriptor, parked twice
+    PM_MISSING %3, %4, %5, %%fail
 %%fail:
     pop rbx
-%%fail0:
     xor eax, eax
     leave
     ret
@@ -2187,8 +2137,9 @@ POSIX_FD_INT posix_fchmod, sys_fchmod, "fchmod", "mode", 2
 PUT_PATH  equ 8
 PUT_OWNED equ 16
 PUT_TIMES equ 48            ; two struct timespec, 16 bytes each
-PUT_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC posix_utime, PUT_FRAME
+PUT_S1    equ 80            ; spill slots, by nesting depth
+PUT_FRAME equ 88            ; 72 + 8 slots + 8 pad, + 1 push = 96, 16-aligned
+DEF_FUNC_LOCAL posix_utime, PUT_FRAME
     push rbx
     test rsi, rsi
     jz .put_argerr
@@ -2200,7 +2151,7 @@ DEF_FUNC posix_utime, PUT_FRAME
     cmp r8, 2
     jl .put_have_times
     mov rdi, [rbx + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .put_have_times
     ; A two-element sequence of seconds.  Fractional seconds are accepted and
@@ -2214,20 +2165,20 @@ DEF_FUNC posix_utime, PUT_FRAME
     cmp qword [rdi + PyTupleObject.ob_size], 2
     jne .put_bad_times
     mov rax, [rdi + PyTupleObject.ob_item]
-    push rax
+    mov [rbp - PUT_S1], rax
     mov rdi, [rax]
     call posix_time_seconds
     ERR_M1 .put_fail1
     mov [rbp - PUT_TIMES], rax
     mov qword [rbp - PUT_TIMES + 8], 0
-    pop rax
-    push rax
+    mov rax, [rbp - PUT_S1]
+    mov [rbp - PUT_S1], rax
     mov rdi, [rax + 8]
     call posix_time_seconds
     ERR_M1 .put_fail1
     mov [rbp - PUT_TIMES + 16], rax
     mov qword [rbp - PUT_TIMES + 24], 0
-    pop rax
+    mov rax, [rbp - PUT_S1]
     lea r9, [rbp - PUT_TIMES]
 
 .put_have_times:
@@ -2247,14 +2198,14 @@ DEF_FUNC posix_utime, PUT_FRAME
     call sys_utimensat
     ; CPython's utime does not put the filename in the OSError, unlike every
     ; other path call here, so neither does this.
-    push rax
+    mov [rbp - PUT_S1], rax
     mov rdi, [rbp - PUT_OWNED]
     test rdi, rdi
     jz .put_no_release
     mov qword [rbp - PUT_OWNED], 0
     call obj_decref
 .put_no_release:
-    pop rax
+    mov rax, [rbp - PUT_S1]
     POSIX_CHECK_RET rax, 0, .put_fail
     LOAD_NONE rax
     pop rbx
@@ -2267,7 +2218,7 @@ DEF_FUNC posix_utime, PUT_FRAME
     leave
     ret
 .put_fail1:
-    pop rcx                     ; the times tuple's items, parked
+    mov rcx, [rbp - PUT_S1] ; the times tuple's items, parked
     jmp .put_fail
 .put_bad_times:
     FAIL exc_TypeError_type, "utime: 'times' must be either a tuple of two ints or None", .put_fail
@@ -2299,7 +2250,7 @@ END_FUNC posix_time_seconds
 ;; where the negation below comes from.  FileIO's constructor calls
 ;; set_inheritable(fd, False) on every descriptor it opens.
 ;; ============================================================================
-DEF_FUNC posix_get_inheritable, 16
+DEF_FUNC_LOCAL posix_get_inheritable, 16
     test rsi, rsi
     jz .pgi_argerr
     mov rdi, [rdi]
@@ -2333,7 +2284,7 @@ PSI_FD    equ 8
 PSI_WANT  equ 16
 PSI_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC posix_set_inheritable, PSI_FRAME
+DEF_FUNC_LOCAL posix_set_inheritable, PSI_FRAME
     cmp rsi, 2
     jl .psi_argerr
     mov rsi, [rdi + 8]
@@ -2386,7 +2337,7 @@ END_FUNC posix_set_inheritable
 ;; ============================================================================
 extern isatty
 extern nl_langinfo
-DEF_FUNC posix_device_encoding, 16
+DEF_FUNC_LOCAL posix_device_encoding, 16
     cmp rsi, 1
     jne .pde_argerr
     mov rdi, [rdi]
@@ -2431,8 +2382,8 @@ PUN_OBJ   equ UTSNAME_SIZE + 24
 ; Rounded up to a multiple of 16 as well as derived: UTSNAME_SIZE is 390, so
 ; UTSNAME_SIZE + 32 left rsp two bytes off any alignment at all across the
 ; five calls below, and glibc's SSE paths want sixteen.
-PUN_FRAME equ ((UTSNAME_SIZE + 32 + 15) / 16) * 16
-DEF_FUNC posix_uname, PUN_FRAME
+PUN_FRAME equ ((UTSNAME_SIZE + 32 + 15) / 16) * 16 + 8  ; + 1 push = 16-aligned
+DEF_FUNC_LOCAL posix_uname, PUN_FRAME
     push rbx
     test rsi, rsi
     jnz .pun_arity
@@ -2480,7 +2431,7 @@ DEF_FUNC posix_uname, PUN_FRAME
 END_FUNC posix_uname
 
 ;; posix.strerror(errno) -> str
-DEF_FUNC posix_strerror, 16
+DEF_FUNC_LOCAL posix_strerror, 16
     test rsi, rsi
     jz .pse_argerr
     mov rdi, [rdi]
@@ -2505,7 +2456,7 @@ PUR_BUF   equ 8
 PUR_N     equ 16
 PUR_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC posix_urandom, PUR_FRAME
+DEF_FUNC_LOCAL posix_urandom, PUR_FRAME
     test rsi, rsi
     jz .pur_argerr
     mov rdi, [rdi]
@@ -2579,7 +2530,7 @@ PFS_OBJ   equ 8             ; the argument, kept for the message
 PFS_EXC   equ 16            ; current_exception before __fspath__ ran
 PFS_FRAME equ 16            ; + 0 pushes = 16
 
-DEF_FUNC posix_fspath, PFS_FRAME
+DEF_FUNC_LOCAL posix_fspath, PFS_FRAME
     test rsi, rsi
     jz .pfs_argerr
     mov rdi, [rdi]
@@ -2688,7 +2639,7 @@ PEN_KEY   equ 24
 PEN_VAL   equ 32
 PEN_FRAME equ 32            ; + 1 push = 40
 
-DEF_FUNC posix_environ_new, 40
+DEF_FUNC_LOCAL posix_environ_new, 40
     push rbx
     call dict_new
     test rax, rax
@@ -3130,7 +3081,6 @@ pm_n_environ:    db "environ", 0
 pm_n_error:      db "error", 0
 pm_n_stat_result: db "stat_result", 0
 pm_n_terminal_size: db "terminal_size", 0
-pm_n_have_functions: db "_have_functions", 0
 
 pm_n_O_RDONLY:    db "O_RDONLY", 0
 pm_n_O_WRONLY:    db "O_WRONLY", 0

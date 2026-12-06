@@ -21,15 +21,6 @@ extern dict_get_mro
 extern type_type
 extern type_is_subtype
 extern type_mro_next
-extern dict_get
-extern method_new
-extern property_descr_get
-extern property_type
-extern staticmethod_type
-extern classmethod_type
-extern func_type
-extern builtin_func_type
-extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_incref
@@ -38,9 +29,7 @@ extern set_exception
 extern str_from_cstr_heap
 extern exc_TypeError_type
 extern exc_RuntimeError_type
-extern none_singleton
 extern value_type
-extern obj_dealloc
 extern exc_AttributeError_type
 
 ; Room for a message plus a type name; a tp_name is a literal in an assembled
@@ -279,9 +268,9 @@ END_FUNC super_check
 ;; ============================================================================
 SF_ORIGIN equ 8
 SF_NAME   equ 16
-SF_FRAME  equ 32                ; 16 used + 16 pad = 32, 16-aligned
-global super_find
-DEF_FUNC super_find, SF_FRAME
+SF_TYPE   equ 24                ; the type being searched, across dict_get_mro
+SF_FRAME  equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL super_find, SF_FRAME
     mov [rbp - SF_ORIGIN], rdi
     mov [rbp - SF_NAME], rdx
     call type_mro_next          ; rdi = origin, rsi = the class
@@ -296,10 +285,10 @@ DEF_FUNC super_find, SF_FRAME
     test rdi, rdi
     jz .sf_next
 
-    push rax
+    mov [rbp - SF_TYPE], rax
     mov rsi, [rbp - SF_NAME]
     call dict_get_mro
-    pop rcx
+    mov rcx, [rbp - SF_TYPE]
     test rax, rax
     jnz .sf_done
 
@@ -596,7 +585,7 @@ DEF_FUNC super_construct, SN_FRAME
     mov rax, [rbp - SN_OBJ]
     test rax, rax
     jz .sn_alloc                ; super(B): no object, no __self_class__
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .sn_none_obj
     mov rdi, [rbp - SN_TYPE]
@@ -756,7 +745,7 @@ DEF_FUNC super_method_init, SMI_FRAME
     mov rax, [rbp - SMI_OBJ]
     test rax, rax
     jz .smi_install
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .smi_none_obj
     mov rdi, [rbp - SMI_TYPE]
@@ -829,7 +818,7 @@ DEF_FUNC super_method_init, SMI_FRAME
     lea rsi, [rel sup_msg_argtype]
     call sup_error
 .smi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC super_method_init
@@ -910,7 +899,7 @@ DEF_FUNC super_own_attr, SOA_FRAME
     lea rax, [rel super_type]
     jmp .soa_one
 .soa_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .soa_one:
     INCREF_V rax, rcx           ; __self__ may be an immediate
     leave
@@ -935,8 +924,7 @@ SG_SELF  equ 8
 SG_NAME  equ 16
 SG_ABS   equ 24
 SG_FRAME equ 32                 ; 24 used + 8 pad = 32, 16-aligned
-global super_getattr
-DEF_FUNC super_getattr, SG_FRAME
+DEF_FUNC_LOCAL super_getattr, SG_FRAME
     mov [rbp - SG_SELF], rdi
     mov [rbp - SG_NAME], rsi
 
@@ -1006,7 +994,7 @@ DEF_FUNC super_getattr, SG_FRAME
     mov rax, [rax + PyObject.ob_type]
     jmp .sg_one
 .sg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sg_one:
     INCREF rax
     leave
@@ -1068,7 +1056,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     mov rcx, [rdi + 8]          ; the instance
     test rcx, rcx
     jz .sdg_as_is
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     je .sdg_as_is
     cmp qword [rax + PySuperObject.su_obj], 0
@@ -1107,8 +1095,7 @@ END_FUNC super_dunder_get
 ;; ============================================================================
 STDG_ARGS  equ 16
 STDG_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
-global super_tp_descr_get
-DEF_FUNC super_tp_descr_get, STDG_FRAME
+DEF_FUNC_LOCAL super_tp_descr_get, STDG_FRAME
     mov rax, rdi
     test rsi, rsi
     jz .stdg_as_is
@@ -1168,8 +1155,7 @@ DEF_FUNC super_shadowed_attr, SSA_FRAME
     xor edx, edx
 .ssa_docall:
     call obj_call_n             ; err: 0 returned directly to caller
-    test rax, rax
-    jz .ssa_fail
+    ERR_NULL .ssa_fail
     mov [rbp - SSA_RES], rax
 
     DUNDER_EXC_SAVE [rbp - SSA_EXC]
@@ -1198,7 +1184,7 @@ DEF_FUNC super_shadowed_attr, SSA_FRAME
     mov rdi, [rbp - SSA_RES]
     DECREF_V rdi, rcx
 .ssa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC super_shadowed_attr
@@ -1316,8 +1302,7 @@ DEF_FUNC_LOCAL super_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC super_dealloc
 
 ;; super_traverse(rdi = PySuperObject *self, rsi = arg, r14 = visit) -> void
-global super_traverse
-DEF_FUNC super_traverse
+DEF_FUNC_LOCAL super_traverse
     push rbx
     push r12
     mov rbx, rdi
@@ -1335,8 +1320,7 @@ DEF_FUNC super_traverse
 END_FUNC super_traverse
 
 ;; super_clear(rdi = PySuperObject *self) -> void
-global super_clear
-DEF_FUNC super_clear
+DEF_FUNC_LOCAL super_clear
     push rbx
     push r12
     mov rbx, rdi

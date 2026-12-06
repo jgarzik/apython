@@ -33,15 +33,11 @@ extern cg_e_yieldfrom
 extern cg_e_lambda
 extern cg_e_call
 extern cg_super_attr
-extern comp_intern_cstr
 extern sym_at
-extern sym_str_eq
 extern cg_nameop
 extern comp_error
 
 extern ap_memcmp
-extern none_singleton
-extern tuple_new
 extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---
@@ -50,7 +46,10 @@ CE_SLINE equ 40          ; cg_expr only: the caller's location, saved field by
 CE_SEND  equ 44          ; field across the emitter it dispatches to
 CE_SCOL  equ 48
 CE_SECOL equ 52
-CE_FRAME equ 56          ; + 3 pushes = 80
+CE_ULINE equ 64          ; cg_expr's unsupported-node error: line, column
+CE_UCOL  equ 72          ; and kind, across ast_span_at
+CE_UKIND equ 80
+CE_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 
 section .text
 
@@ -75,7 +74,9 @@ SQ_ACC    equ 24
 SQ_DEPTH  equ 32
 SQ_I      equ 40
 SQ_CHAIN  equ 40 + 16 * 8   ; the enclosing scope indices, innermost first
-SQ_FRAME  equ SQ_CHAIN      ; + 0 pushes, 16-aligned
+SQ_TMP    equ SQ_CHAIN + 8  ; temporaries held across a call
+SQ_TMP2   equ SQ_CHAIN + 16
+SQ_FRAME  equ SQ_CHAIN + 24 ; 192 + 0 pushes, 16-aligned
 SQ_MAX    equ 16
 global cg_set_qualname
 DEF_FUNC cg_set_qualname, SQ_FRAME
@@ -174,18 +175,14 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     mov rsi, [rax + Scope.name]
     test rsi, rsi
     jz .sq_drop                         ; unnamed: give up rather than guess
-    push rax
-    push rax
     mov rdi, [rbp - SQ_ACC]
     extern str_concat
     call str_concat           ; err: a scope's name is a str
-    pop rcx
-    pop rcx
-    push rax
+    mov [rbp - SQ_TMP], rax
     mov rdi, [rbp - SQ_ACC]
     extern obj_decref
     call obj_decref
-    pop rax
+    mov rax, [rbp - SQ_TMP]
     mov [rbp - SQ_ACC], rax
     test rax, rax
     jz .sq_done
@@ -204,17 +201,16 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     lea rdi, [rel cg_qn_dot]
 .sq_sep:
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SQ_TMP], rax
     mov rdi, [rbp - SQ_ACC]
     mov rsi, rax
     call str_concat           ; err: both strs were built from C strings just above
-    mov rcx, rax
-    pop rdi
-    push rcx
+    mov [rbp - SQ_TMP2], rax
+    mov rdi, [rbp - SQ_TMP]
     call obj_decref
     mov rdi, [rbp - SQ_ACC]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SQ_TMP2]
     mov [rbp - SQ_ACC], rax
     test rax, rax
     jz .sq_done
@@ -225,10 +221,10 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     mov rdx, [rbp - SQ_UNIT]
     mov rsi, [rdx + CompUnit.name]
     call str_concat           ; err: a scope's name is a str
-    push rax
+    mov [rbp - SQ_TMP], rax
     mov rdi, [rbp - SQ_ACC]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SQ_TMP]
     test rax, rax
     jz .sq_done
     mov [rbp - SQ_ACC], rax
@@ -514,7 +510,7 @@ END_FUNC cg_name
 ;; A local alias so this file does not pull in the whole arena interface just
 ;; for one append.
 ;; ============================================================================
-DEF_FUNC_BARE buf_push_ptr_local
+DEF_FUNC_BARE_LOCAL buf_push_ptr_local
     extern buf_push_ptr
     jmp buf_push_ptr
 END_FUNC buf_push_ptr_local
@@ -1288,16 +1284,16 @@ DEF_FUNC cg_expr, CE_FRAME
     call ast_at
     mov ecx, [rax + AstNode.lineno]
     mov r8d, [rax + AstNode.col]
-    push rcx
-    push r8
+    mov [rbp - CE_ULINE], rcx
+    mov [rbp - CE_UCOL], r8
     movzx eax, byte [rax + AstNode.kind]
-    push rax
+    mov [rbp - CE_UKIND], rax
     mov rdi, rbx
     mov esi, r13d
     call ast_span_at
-    pop rdx                             ; the kind
-    pop r8
-    pop rcx
+    mov rdx, [rbp - CE_UKIND]           ; the kind
+    mov r8, [rbp - CE_UCOL]
+    mov rcx, [rbp - CE_ULINE]
     mov r9d, ecx
     lea r10d, [r8d + 1]
     test rax, rax
@@ -1791,6 +1787,8 @@ CCC_LINE  equ 24
 CCC_LEFT  equ 32
 CCC_I     equ 40
 CCC_N     equ 48
+CCC_OP    equ 56            ; the current operator
+CCC_RIGHT equ 64            ; and its right operand
 CCC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL cg_check_compare, CCC_FRAME
     mov [rbp - CCC_C], rdi
@@ -1814,7 +1812,7 @@ DEF_FUNC_LOCAL cg_check_compare, CCC_FRAME
     shl rdx, 1
     mov rdi, [rbp - CCC_C]
     call ast_child
-    push rax                            ; the operator
+    mov [rbp - CCC_OP], rax             ; the operator
     mov rdi, [rbp - CCC_C]
     mov rsi, [rbp - CCC_NODE]
     call ast_at
@@ -1824,9 +1822,8 @@ DEF_FUNC_LOCAL cg_check_compare, CCC_FRAME
     inc rdx
     mov rdi, [rbp - CCC_C]
     call ast_child
-    pop rcx
-    push rax                            ; the right operand
-    push rcx                            ; the operator
+    mov [rbp - CCC_RIGHT], rax          ; the right operand
+    mov rcx, [rbp - CCC_OP]
     cmp rcx, CMPOP_IS
     je .ccc_is
     cmp rcx, CMPOP_ISNOT
@@ -1838,22 +1835,19 @@ DEF_FUNC_LOCAL cg_check_compare, CCC_FRAME
     mov rcx, [rbp - CCC_LINE]
     call cg_warn_is_literal
     test eax, eax
-    jnz .ccc_stop
+    jnz .ccc_done
     mov rdi, [rbp - CCC_C]
-    mov rsi, [rsp]                      ; the operator
-    mov rdx, [rsp + 8]                  ; the right operand
+    mov rsi, [rbp - CCC_OP]             ; the operator
+    mov rdx, [rbp - CCC_RIGHT]          ; the right operand
     mov rcx, [rbp - CCC_LINE]
     call cg_warn_is_literal
     test eax, eax
-    jnz .ccc_stop
+    jnz .ccc_done
 .ccc_next:
-    pop rcx
-    pop rax
+    mov rax, [rbp - CCC_RIGHT]
     mov [rbp - CCC_LEFT], rax
     inc qword [rbp - CCC_I]
     jmp .ccc_loop
-.ccc_stop:
-    add rsp, 16
 .ccc_done:
     leave
     ret
@@ -2150,6 +2144,7 @@ CWIL_OP    equ 16
 CWIL_LINE  equ 24
 CWIL_NODE  equ 32
 CWIL_I     equ 40
+CWIL_J     equ 48           ; the tuple element index, across the calls
 CWIL_FRAME equ 56           ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL cg_warn_is_literal, CWIL_FRAME
     push rbx
@@ -2198,18 +2193,18 @@ DEF_FUNC_LOCAL cg_warn_is_literal, CWIL_FRAME
 .cwil_tuple_loop:
     cmp rdx, [rbp - CWIL_I]
     jae .cwil_tuple_ok
-    push rdx
+    mov [rbp - CWIL_J], rdx
     mov rdi, [rbp - CWIL_C]
     mov rsi, [rbp - CWIL_NODE]
     call ast_at
     mov rsi, rax
-    mov rdx, [rsp]
+    mov rdx, [rbp - CWIL_J]
     mov rdi, [rbp - CWIL_C]
     call ast_child
     mov rsi, rax
     mov rdi, [rbp - CWIL_C]
     call ast_at
-    pop rdx
+    mov rdx, [rbp - CWIL_J]
     cmp byte [rax + AstNode.kind], AST_CONST
     jne .cwil_no
     inc rdx
@@ -2475,7 +2470,7 @@ END_FUNC cg_e_compare
 CH_I     equ 32
 CH_N     equ 40
 CH_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_children, CH_FRAME
+DEF_FUNC_LOCAL cg_children, CH_FRAME
     push rbx
     push r12
     push r13
@@ -3080,7 +3075,7 @@ DEF_FUNC_LOCAL cg_e_slice, CSL_FRAME
     add rsp, 8
     ret
 .piece_none:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -3154,7 +3149,7 @@ cg_expr_table:
     dq 0                ; 30 AST_COMPREHENSION
     times (AST_COUNT - 31) dq 0
 
-ASM_INIT
+section .text
 
 section .rodata
 cg_qn_empty:  db "", 0

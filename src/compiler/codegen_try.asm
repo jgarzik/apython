@@ -28,18 +28,15 @@ extern cg_nameop
 extern cg_pop_handler
 extern cg_push_handler
 extern cg_store
-extern comp_error
 extern cg_error
 
 extern buf_push_ptr
-extern none_singleton
 extern cg_const
 
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
 
-extern exc_SyntaxError_type
 extern cg_set_loc
 
 ; The finally stack holds AST node indices.  A `with` statement that is open
@@ -86,7 +83,7 @@ section .text
 ;; Push onto the stack of finally bodies a `return`, `break` or `continue` has
 ;; to run on its way out.
 ;; ============================================================================
-DEF_FUNC cg_finally_push, 16
+DEF_FUNC_LOCAL cg_finally_push, 16
     ; Each entry also carries the handler that was current when the block was
     ; entered.  Leaving the block early has to emit its cleanup *outside* its
     ; own protected region -- that is what leaving it means -- and without a
@@ -113,7 +110,7 @@ END_FUNC cg_finally_push
 ;; cg_finally_pop(rdi = CompUnit *u) -> nothing
 ;; Pop the top entry from u->finallys.
 ;; ============================================================================
-DEF_FUNC_BARE cg_finally_pop
+DEF_FUNC_BARE_LOCAL cg_finally_pop
     dec qword [rdi + CompUnit.finallys + Buf.len]
     ret
 END_FUNC cg_finally_pop
@@ -152,7 +149,7 @@ END_FUNC cg_in_except_star
 ;; finally body it is already emitting under the enclosing handler, so taking
 ;; the parent again would put the two instructions one region too far out.
 ;; ============================================================================
-DEF_FUNC cg_finally_push_here, 16
+DEF_FUNC_LOCAL cg_finally_push_here, 16
     mov edx, [rdi + CompUnit.cur_handler]
     shl rdx, 32
     or rsi, rdx
@@ -189,6 +186,7 @@ UF_BLK   equ 112          ; the finally block's node, across the save
 UF_RES   equ 120          ; cg_block's result, across the restore
 UF_WNODE equ 128          ; a with statement's node, then its line
 UF_WLOC  equ 144          ; 16 bytes: the location to put back after it
+UF_TMP   equ 152          ; a temporary held across a call
 UF_FRAME equ 152          ; + 3 pushes = 176, 16-aligned
 DEF_FUNC cg_unwind_finallys, UF_FRAME
     push rbx
@@ -288,12 +286,12 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     ; to pop the exception state and unbind the name, or the exception stays
     ; "being handled" for the rest of the process -- which the interpreter
     ; reports as an unhandled exception at exit, long after the return.
-    push rdx
+    mov [rbp - UF_TMP], rdx
     mov rdi, rbx
     mov rsi, rdx
     call ast_at
     movzx ecx, byte [rax + AstNode.kind]
-    pop rdx
+    mov rdx, [rbp - UF_TMP]
     cmp ecx, AST_HANDLER
     je .an_except
     jmp .a_finally
@@ -506,10 +504,10 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     mov eax, 1
 .fail:
     ; The caller carries on emitting inside the blocks it has not left.
-    push rax
+    mov [rbp - UF_TMP], rax
     mov rax, [rbp - UF_SAVE]
     mov [r12 + CompUnit.cur_handler], eax
-    pop rax
+    mov rax, [rbp - UF_TMP]
     pop r13
     pop r12
     pop rbx
@@ -751,7 +749,7 @@ END_FUNC cg_s_try
 XC_LABEL equ 16
 XC_LINE  equ 24
 XC_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC cg_exc_cleanup, XC_FRAME
+DEF_FUNC_LOCAL cg_exc_cleanup, XC_FRAME
     push rbx
     push r12
     mov rbx, rsi
@@ -790,7 +788,7 @@ END_FUNC cg_exc_cleanup
 ;; either handles it or falls through to the next; falling off the end
 ;; re-raises, which is what makes an unmatched exception propagate.
 ;; ============================================================================
-DEF_FUNC cg_except_clauses, CT2_FRAME
+DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     push rbx
     push r12
     push r13
@@ -909,8 +907,9 @@ OE_NEXT  equ 40
 OE_LINE  equ 48
 OE_NAME  equ 56
 OE_DEL   equ 64
+OE_RES   equ 72           ; cg_body's answer, across the pop
 OE_FRAME equ 72           ; + 3 pushes = 96
-DEF_FUNC cg_one_except, OE_FRAME
+DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     push rbx
     push r12
     push r13
@@ -1003,10 +1002,10 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov rsi, r12
     mov rdx, r13
     call cg_body
-    push rax
+    mov [rbp - OE_RES], rax
     mov rdi, r12
     call cg_finally_pop
-    pop rax
+    mov rax, [rbp - OE_RES]
     test eax, eax
     jz .fail
 
@@ -1087,7 +1086,7 @@ CE2_OLDL  equ 8
 CE2_NAME  equ 24
 CE2_LINE  equ 32
 CE2_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_clear_exc_name, CE2_FRAME
+DEF_FUNC_LOCAL cg_clear_exc_name, CE2_FRAME
     push rbx
     push r12
     push r13
@@ -1096,7 +1095,7 @@ DEF_FUNC cg_clear_exc_name, CE2_FRAME
     mov [rbp - CE2_NAME], rdx
     mov [rbp - CE2_LINE], rcx
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -1210,8 +1209,9 @@ WI_N     equ 80
 WI_ASYNC equ 88
 WI_TGT   equ 96           ; the `as` target, across the region open
 WI_CTX   equ 104          ; context_expr node (single-line span for __exit__)
+WI_TMP   equ 112          ; the pop loop's counter, across cg_emit
 WI_FRAME equ 120          ; + 3 pushes = 144, 16-aligned
-DEF_FUNC cg_with_item, WI_FRAME
+DEF_FUNC_LOCAL cg_with_item, WI_FRAME
     push rbx
     push r12
     push r13
@@ -1445,17 +1445,17 @@ DEF_FUNC cg_with_item, WI_FRAME
     ; values BEFORE_WITH left behind.
     mov ecx, 4
 .pop_loop:
-    push rcx
+    mov [rbp - WI_TMP], rcx
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
     mov rcx, [rbp - WI_LINE]
-    cmp qword [rsp], 3
+    cmp qword [rbp - WI_TMP], 3
     jne .plain_pop
     mov esi, OP_POP_EXCEPT
 .plain_pop:
     call cg_emit
-    pop rcx
+    mov rcx, [rbp - WI_TMP]
     dec ecx
     jnz .pop_loop
 
@@ -1501,7 +1501,7 @@ CX_LINE  equ 16
 CX_I     equ 24
 CX_ASYNC equ 32
 CX_FRAME equ 48           ; + 2 pushes = 64
-DEF_FUNC cg_call_exit_none, CX_FRAME
+DEF_FUNC_LOCAL cg_call_exit_none, CX_FRAME
     push rbx
     push r12
     mov rbx, rsi
@@ -1509,7 +1509,7 @@ DEF_FUNC cg_call_exit_none, CX_FRAME
     mov [rbp - CX_ASYNC], rcx
     mov qword [rbp - CX_I], 3
 .loop:
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const
@@ -1554,7 +1554,6 @@ END_FUNC cg_call_exit_none
 section .text
 
 
-global cg_except_star_clauses
 
 ; --- cg_except_star_clauses ---
 ES_END   equ 32
@@ -1572,7 +1571,7 @@ section .text
 ;; cg_except_star_clauses(Comp *c, CompUnit *u, uint32_t try, uint64_t end)
 ;;   -> 1 ok, 0 error
 ;; ============================================================================
-DEF_FUNC cg_except_star_clauses, ES_FRAME
+DEF_FUNC_LOCAL cg_except_star_clauses, ES_FRAME
     push rbx
     push r12
     push r13
@@ -1743,6 +1742,7 @@ OS_NAME  equ 48
 OS_NEXT  equ 56
 OS_AFTER equ 64
 OS_RAISE equ 72
+OS_RES   equ 80           ; cg_body's answer, across the pop
 OS_FRAME equ 88           ; + 3 pushes = 112
 DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     push rbx
@@ -1840,10 +1840,10 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov rsi, r12
     mov rdx, r13
     call cg_body
-    push rax
+    mov [rbp - OS_RES], rax
     mov rdi, r12
     call cg_finally_pop
-    pop rax
+    mov rax, [rbp - OS_RES]
     test eax, eax
     jz .fail
     mov rdi, r12
@@ -1923,7 +1923,7 @@ END_FUNC cg_one_star_except
 ;;   -> eax = 1 ok, 0 error
 ;; The name unbinding, skipped when the clause did not bind one.
 ;; ============================================================================
-DEF_FUNC_BARE cg_clear_star_name
+DEF_FUNC_BARE_LOCAL cg_clear_star_name
     test edx, edx
     jnz cg_clear_exc_name
     mov eax, 1
@@ -2064,7 +2064,7 @@ DEF_FUNC cg_await_value, AV_FRAME
     mov rcx, [rbp - AV_LINE]
     call cg_emit
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, rbx
     call cg_const
@@ -2142,6 +2142,7 @@ AF_LINE  equ 32
 AF_TOP   equ 40
 AF_EXC   equ 48
 AF_END   equ 56
+AF_RES   equ 64           ; cg_block's answer, across the pop
 AF_FRAME equ 72           ; + 3 pushes = 96
 DEF_FUNC cg_s_asyncfor, AF_FRAME
     push rbx
@@ -2192,7 +2193,7 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     xor edx, edx
     mov rcx, [rbp - AF_LINE]
     call cg_emit
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     INCREF rsi
     mov rdi, r12
     call cg_const
@@ -2233,10 +2234,10 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     mov rdi, rbx
     mov rsi, r12
     call cg_block
-    push rax
+    mov [rbp - AF_RES], rax
     mov rdi, r12
     call cg_loop_pop
-    pop rax
+    mov rax, [rbp - AF_RES]
     test eax, eax
     jz .fail
 
@@ -2277,4 +2278,3 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     ret
 END_FUNC cg_s_asyncfor
 
-ASM_INIT

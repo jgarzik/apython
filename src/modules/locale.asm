@@ -15,7 +15,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 ; --- runtime / objects ---
 extern ap_free
@@ -27,7 +26,6 @@ extern bytes_from_data
 extern dict_new
 extern dict_set_str
 extern exc_Exception_type
-extern exc_OSError_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -36,9 +34,7 @@ extern int_is_integer
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern set_oserror
@@ -159,7 +155,7 @@ DEF_FUNC_LOCAL loc_str_from_cstr, LSC_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC loc_str_from_cstr
@@ -224,7 +220,7 @@ DEF_FUNC_LOCAL loc_copy_grouping, LCG_FRAME
     mov rdi, [rbp - LCG_LIST]
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -265,7 +261,7 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
     cmp qword [rbp - LSL_NARGS], 2
     jl .do_call
     mov rdi, [rbx + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .do_call
 
@@ -689,7 +685,7 @@ DEF_FUNC_LOCAL loc_check_str_nonul, 8
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -795,7 +791,7 @@ DEF_FUNC_LOCAL loc_str_to_wcs, LSW_FRAME
     call ap_free
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -904,7 +900,7 @@ DEF_FUNC_LOCAL loc_wcs_to_str, LWS_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC loc_wcs_to_str
@@ -1149,7 +1145,7 @@ DEF_FUNC_LOCAL loc_decode_nul_strings, LDN_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1309,7 +1305,7 @@ DEF_FUNC_LOCAL loc_dgettext_fn, LDGT_FRAME
     mov rbx, rdi
     mov qword [rbp - LDGT_DOM], 0
     mov rdi, [rbx]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .have_dom
     call loc_check_str_nonul
@@ -1347,7 +1343,7 @@ DEF_FUNC_LOCAL loc_dcgettext_fn, LDC_FRAME
     mov rbx, rdi
     mov qword [rbp - LDC_DOM], 0
     mov rdi, [rbx]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .have_dom
     call loc_check_str_nonul
@@ -1394,7 +1390,7 @@ DEF_FUNC_LOCAL loc_textdomain_fn, 16
     test rsi, rsi
     jz .do_call
     mov rdi, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_call
     call loc_check_str_nonul
@@ -1410,7 +1406,7 @@ DEF_FUNC_LOCAL loc_textdomain_fn, 16
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1445,7 +1441,7 @@ DEF_FUNC_LOCAL loc_bindtextdomain_fn, LBT_FRAME
     cmp rsi, 2
     jl .do_call
     mov rdi, [rbx + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_call
     call loc_check_str_nonul
@@ -1464,7 +1460,7 @@ DEF_FUNC_LOCAL loc_bindtextdomain_fn, LBT_FRAME
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1501,7 +1497,7 @@ DEF_FUNC_LOCAL loc_bind_textdomain_codeset_fn, LBC_FRAME
     cmp rsi, 2
     jl .do_call
     mov rdi, [rbx + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_call
     call loc_check_str_nonul
@@ -1520,7 +1516,7 @@ DEF_FUNC_LOCAL loc_bind_textdomain_codeset_fn, LBC_FRAME
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

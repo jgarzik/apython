@@ -44,13 +44,6 @@ extern snprintf
 extern tuple_new
 extern tuple_type
 
-%macro MV_LIVE_OR 2
-    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz %2
-    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
-    je %2
-%endmacro
-
 section .text
 
 ;; ============================================================================
@@ -114,7 +107,7 @@ DEF_FUNC memoryview_from_flags_fn, MFF_FRAME
 .mff_overflow:
     SET_EXC exc_OverflowError_type, "buffer flags out of range"
 .mff_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -124,7 +117,7 @@ END_FUNC memoryview_from_flags_fn
 ;; mv_is_byte_format(rdi = format cstr) -> eax = 1 if 'b'/'B'/'c', else 0
 ;; ABI: leaf
 ;; ============================================================================
-DEF_FUNC_BARE mv_is_byte_format
+DEF_FUNC_BARE_LOCAL mv_is_byte_format
     movzx ecx, byte [rdi]
     cmp cl, '@'
     jne .mbf_chk
@@ -389,7 +382,7 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
 .mndc_released:
     call memoryview_set_released
 .mndc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -455,19 +448,19 @@ DEF_FUNC memoryview_nd_tobytes, MNTB_FRAME
     OBJ_UNLOCK rdi
     mov rdi, [rbp - MNTB_OUT]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mntb_unlock_released:
     OBJ_UNLOCK rdi
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mntb_unlock_fail:
     mov rdi, [rbp - MNTB_SELF]
     OBJ_UNLOCK rdi
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_nd_tobytes
@@ -516,7 +509,7 @@ DEF_FUNC_LOCAL mv_i64_array_tuple, MNST_FRAME
     leave
     ret
 .mat_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -533,7 +526,7 @@ DEF_FUNC memoryview_nd_shape_tuple
     ret
 .mnsh_rel:
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_nd_shape_tuple
@@ -549,7 +542,7 @@ DEF_FUNC memoryview_nd_strides_tuple
     ret
 .mnst_rel:
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_nd_strides_tuple
@@ -627,7 +620,7 @@ DEF_FUNC_LOCAL mv_nd_tolist_rec, MNLR_FRAME
     mov rdi, [rbp - MNLR_OUT]
     call obj_decref
 .mnlr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -645,7 +638,7 @@ DEF_FUNC memoryview_nd_tolist
     ret
 .mntl_rel:
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_nd_tolist
@@ -799,7 +792,7 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
 .mrtp_released:
     call memoryview_set_released
 .mrtp_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -911,7 +904,7 @@ DEF_FUNC_LOCAL mv_nd_slice_dim0, MNS0_FRAME
     mov rdi, [rbp - MNS0_NEW]
     call obj_decref
 .mns0_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -989,7 +982,7 @@ DEF_FUNC memoryview_nd_subscr_get, MNSG_FRAME
 .mnsg_rel:
     call memoryview_set_released
 .mnsg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_nd_subscr_get
@@ -1262,7 +1255,7 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     mov rdi, [rbp - MNEQ_LV]
     DECREF_V rdi, rcx
 .mneq_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12

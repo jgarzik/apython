@@ -59,7 +59,7 @@ section .text
 ;; double can produce, which is why the high half of that sum only feeds the
 ;; shift and is never returned.
 ;; ============================================================================
-DEF_FUNC_BARE dtoa_mulshift
+DEF_FUNC_BARE_LOCAL dtoa_mulshift
     mov ecx, edx
     sub ecx, 64                     ; the shift, 0..63
     mov r8, [rsi]                   ; the entry's low qword
@@ -81,7 +81,7 @@ END_FUNC dtoa_mulshift
 ;; Only reached on the rare trailing-zero arms, where q <= 21, so the loop is
 ;; short and a plain division is the right shape.
 ;; ============================================================================
-DEF_FUNC_BARE dtoa_pow5factor
+DEF_FUNC_BARE_LOCAL dtoa_pow5factor
     xor r8d, r8d
     test rdi, rdi
     jz .pf_done
@@ -479,7 +479,7 @@ END_FUNC dtoa_shortest
 ;; The low bound's numerator, read out of dtoa_shortest's frame.  Only called
 ;; from there, and only from the arms that need it twice.
 ;; ============================================================================
-DEF_FUNC_BARE dtoa_mm_value
+DEF_FUNC_BARE_LOCAL dtoa_mm_value
     mov rax, [rbp - DT_M2]
     shl rax, 2
     dec rax
@@ -494,7 +494,7 @@ END_FUNC dtoa_mm_value
 ;; dtoa_shortest parked in its frame.  Split out because both exponent arms
 ;; do exactly this and differ only in which table they picked.
 ;; ============================================================================
-DEF_FUNC_BARE dtoa_bounds       ; lint: callee-saved (returns vr/vp/vm in r12-r14)
+DEF_FUNC_BARE_LOCAL dtoa_bounds       ; lint: callee-saved (returns vr/vp/vm in r12-r14)
     push rbx
     mov rbx, [rbp - DT_M2]
 
@@ -726,7 +726,7 @@ END_FUNC dtoa_format
 ;; Write every digit, most significant first, out of the reversed scratch.
 ;; Reads dtoa_format's frame through rbp and is only callable from it.
 ;; ============================================================================
-DEF_FUNC_BARE df_emit_digits
+DEF_FUNC_BARE_LOCAL df_emit_digits
     mov r10, [rbp - DF_NDIG]
     ; fall through
 END_FUNC df_emit_digits
@@ -736,7 +736,7 @@ END_FUNC df_emit_digits
 ;;
 ;; The first r10 digits, most significant first.
 ;; ============================================================================
-DEF_FUNC_BARE df_emit_n
+DEF_FUNC_BARE_LOCAL df_emit_n
     lea r9, [rbp - DF_SCRATCH]
     mov rcx, [rbp - DF_NDIG]
 .den_loop:
@@ -757,7 +757,7 @@ END_FUNC df_emit_n
 ;;
 ;; The LAST r10 digits, most significant first -- what follows the point.
 ;; ============================================================================
-DEF_FUNC_BARE df_emit_rest
+DEF_FUNC_BARE_LOCAL df_emit_rest
     lea r9, [rbp - DF_SCRATCH]
     mov rcx, r10
 .der_loop:

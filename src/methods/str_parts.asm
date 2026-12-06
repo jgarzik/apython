@@ -31,16 +31,10 @@ extern obj_as_index
 extern int_is_integer
 extern str_type
 extern list_new
-extern list_append
 extern tuple_new
 extern dict_new
-extern none_singleton
-extern bool_true
-extern bool_false
-extern int_to_i64
 extern set_exception
 extern rbt_append_cstr
-extern str_byte_to_cp
 extern exc_TypeError_type
 extern exc_ValueError_type
 
@@ -112,7 +106,7 @@ DEF_FUNC str_require_str, SRS_FRAME
     mov rsi, [rbp - SRS_ARG]
     mov rdi, [rbp - SRS_MSG]
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_require_str
@@ -124,7 +118,9 @@ END_FUNC str_require_str
 ;; ============================================================================
 PT_SELF   equ 8
 PT_SEP    equ 16
-PT_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+PT_PART0  equ 24            ; the tuple's first part, held while the rest are built
+PT_PART1  equ 32            ; its second, when that is built too
+PT_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
 DEF_FUNC str_method_partition, PT_FRAME
     push rbx
     push r12
@@ -160,7 +156,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
     call str_new_heap
-    push rax                 ; save before
+    mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep (reuse original)
     mov r12, [rbp - PT_SEP]
@@ -183,7 +179,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov rbx, rax             ; rbx = tuple
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; before
+    mov rcx, [rbp - PT_PART0]   ; before
     mov [r9], rcx
     mov [r9 + 8], r12
     mov [r9 + 16], r13
@@ -201,13 +197,13 @@ DEF_FUNC str_method_partition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     call str_new_heap
-    push rax                 ; before = self copy
+    mov [rbp - PT_PART0], rax   ; before = self copy
 
     ; Create two empty strings
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax                 ; empty1
+    mov [rbp - PT_PART1], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
@@ -219,8 +215,8 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; empty1
-    pop rax                  ; before
+    mov rcx, [rbp - PT_PART1]   ; empty1
+    mov rax, [rbp - PT_PART0]   ; before
     mov [r9], rax
     mov [r9 + 8], rcx
     mov [r9 + 16], r13
@@ -234,7 +230,7 @@ DEF_FUNC str_method_partition, PT_FRAME
 .part_empty_sep:
     SET_EXC exc_ValueError_type, "empty separator"
 .part_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -297,7 +293,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep
     mov r12, [rbp - PT_SEP]
@@ -319,7 +315,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx
+    mov rcx, [rbp - PT_PART0]
     mov [r9], rcx
     mov [r9 + 8], r12
     mov [r9 + 16], r13
@@ -336,12 +332,12 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART0], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
     call str_new_heap
-    push rax
+    mov [rbp - PT_PART1], rax   ; empty2
 
     mov rbx, [rbp - PT_SELF]
     lea rdi, [rbx + PyStrObject.data]
@@ -354,8 +350,8 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov rbx, rax
 
     mov r9, [rbx + PyTupleObject.ob_item]
-    pop rcx                  ; empty2
-    pop rax                  ; empty1
+    mov rcx, [rbp - PT_PART1]   ; empty2
+    mov rax, [rbp - PT_PART0]   ; empty1
     mov [r9], rax
     mov [r9 + 8], rcx
     mov [r9 + 16], r13
@@ -369,7 +365,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
 .rpart_empty_sep:
     SET_EXC exc_ValueError_type, "empty separator"
 .rpart_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -550,7 +546,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
 .et_too_many:
     SET_EXC exc_TypeError_type, "expandtabs() takes at most 1 argument"
 .et_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -775,7 +771,7 @@ DEF_FUNC str_method_splitlines, SL_FRAME
 .sl_too_many:
     SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
 .sl_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -802,7 +798,7 @@ END_FUNC str_method_splitlines
 ;;   rdx = its length in bytes
 ;; A malformed byte is passed through as itself, one byte wide: this is
 ;; decoding a str that is already valid, so the fallback is only a guard.
-DEF_FUNC_BARE trn_decode_cp
+DEF_FUNC_BARE_LOCAL trn_decode_cp
     movzx eax, byte [rdi]
     mov edx, 1
     cmp al, 0x80
@@ -864,7 +860,7 @@ END_FUNC trn_decode_cp
 
 ;; trn_encode_cp(rdi = code point, rsi = a buffer of at least 5 bytes)
 ;;   -> rax = how many bytes it wrote, NUL-terminated
-DEF_FUNC_BARE trn_encode_cp
+DEF_FUNC_BARE_LOCAL trn_encode_cp
     cmp rdi, 0x80
     jb .tec_one
     cmp rdi, 0x800
@@ -951,9 +947,7 @@ extern bytearray_type
 extern bytes_type
 extern list_type
 extern tuple_type
-extern type_is_subtype
 extern dunder_call_2
-extern obj_dealloc
 extern set_type_error_with_name
 
 DEF_FUNC str_method_translate, TRN_FRAME
@@ -1296,6 +1290,7 @@ SMT_NARGS equ 24
 SMT_ARGS  equ 32
 SMT_KEY   equ 40            ; the code point being mapped
 SMT_TOPOS equ 48            ; the TO cursor, which advances at its own rate
+SMT_TMP   equ 56            ; a temporary held across a call
 SMT_FRAME equ 56            ; + 3 pushes = 80, 16-byte aligned
 
 DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
@@ -1503,11 +1498,11 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 .smt_key_str:
     cmp qword [rdi + PyStrObject.ob_length], 1
     jne .smt_key_len_pop
-    push rdi
+    mov [rbp - SMT_TMP], rdi
     lea rdi, [rdi + PyStrObject.data]
     mov esi, 4
     call trn_decode_cp
-    pop rdi
+    mov rdi, [rbp - SMT_TMP]
     V_PACK_I64 rax, rcx
     mov rdi, rax
 
@@ -1583,9 +1578,6 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     mov rdi, [rdi + rsi*8 - 8]
     call smt_set_not_str
     jmp .smt_fail
-.smt_error:
-    SET_EXC exc_TypeError_type, "maketrans requires 2 or 3 string arguments"
-    jmp .smt_fail
 .smt_too_many:
     mov rsi, [rbp - SMT_NARGS]
     call smt_set_too_many
@@ -1594,7 +1586,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 .smt_len_error:
     SET_EXC exc_ValueError_type, "the first two maketrans arguments must have equal length"
 .smt_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1603,7 +1595,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 END_FUNC str_staticmethod_maketrans
 
 ;; smt_is_str(rdi = a Value) -> eax = 1 when it is a str
-DEF_FUNC_BARE smt_is_str
+DEF_FUNC_BARE_LOCAL smt_is_str
     V_TEST_PTR rdi, rax
     ja .sis_no
     test rdi, rdi
@@ -1628,7 +1620,8 @@ END_FUNC smt_is_str
 SRN_ARG   equ 8
 SRN_WHICH equ 16
 SRN_BUF   equ 176
-SRN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
+SRN_TMP   equ 184           ; a temporary held across a call
+SRN_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
 DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov [rbp - SRN_ARG], rdi
     mov [rbp - SRN_WHICH], rsi
@@ -1642,7 +1635,7 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
     mov rdi, rax
     CSTRING rsi, " must be str, not "
     call rbt_append_cstr
-    push rax
+    mov [rbp - SRN_TMP], rax
     mov rdi, [rbp - SRN_ARG]
     extern value_type
     call value_type
@@ -1653,7 +1646,7 @@ DEF_FUNC_LOCAL smt_set_not_str, SRN_FRAME
 .srn_unknown:
     CSTRING rsi, "object"
 .srn_named:
-    pop rdi
+    mov rdi, [rbp - SRN_TMP]
     call rbt_append_cstr
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - SRN_BUF]
@@ -1765,7 +1758,7 @@ DEF_FUNC str_method_removeprefix
     CSTRING rdi, `removeprefix() argument must be str, not \x02`
     call set_type_error_with_name
 .rp_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1861,7 +1854,7 @@ DEF_FUNC str_method_removesuffix
     CSTRING rdi, `removesuffix() argument must be str, not \x02`
     call set_type_error_with_name
 .rs_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -1883,13 +1876,13 @@ SE_POS   equ 32
 SE_ERRS  equ 40
 SE_EID   equ 48             ; 0 strict, 1 ignore, 2 replace
 SE_ARGS  equ 56
-SE_NARGS equ 64
 SE_CURSOR equ 72            ; the source cursor, across codec_error_id
 SE_ENC   equ 80             ; the encoding argument, for the Python path
 SE_SCAN  equ 88             ; the surrogate scan cursor, across ap_memchr
 SE_KW1   equ 96             ; errors   (out[1])
 SE_KW0   equ 104            ; encoding (out[0], lowest addr)
-SE_FRAME equ 112            ; + 2 pushes = 128, 16-aligned
+SE_TMP   equ 120            ; a temporary held across a call
+SE_FRAME equ 128            ; + 2 pushes = 144, 16-aligned
 DEF_FUNC str_method_encode, SE_FRAME
     push rbx
     push r12
@@ -1957,7 +1950,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     jnz .se_errs_ok
 .se_bad_errtype:
     mov rsi, [rbp - SE_ERRS]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .se_bad_errtype_none     ; the clinic says "None", not "NoneType"
     CSTRING rdi, `encode() argument 'errors' must be str, not \x01`
@@ -2025,13 +2018,13 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rdi, r12
     extern bytes_new
     call bytes_new
-    push rax
+    mov [rbp - SE_TMP], rax
     lea rdi, [rax + PyBytesObject.data]
     mov rbx, [rbp - SE_SELF]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - SE_TMP]
     pop r12
     pop rbx
     leave
@@ -2156,7 +2149,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     leave
     ret
 .se_python_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2259,7 +2252,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     ; "not None" where the tp_name is "NoneType": CPython's argument clinic
     ; words it that way, and it is the clinic's wording a program greps for.
     mov rsi, rax
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .se_bad_enc_none
     CSTRING rdi, `encode() argument 'encoding' must be str, not \x01`
@@ -2276,370 +2269,15 @@ DEF_FUNC str_method_encode, SE_FRAME
     SET_EXC exc_TypeError_type, "encode() takes at most 2 arguments"
     jmp .se_fail
 
-.se_not_encodable:
-    extern exc_UnicodeEncodeError_type
-    SET_EXC exc_UnicodeEncodeError_type, "character not in range for this encoding"
 .se_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
     ret
 END_FUNC str_method_encode
 
-;; ============================================================================
-;; str_set_encode_error(rdi = the code point, rsi = its code-point position,
-;;                        rdx = the codec's name, ecx = the range limit)
-;;   -> rax = 0 (sets UnicodeEncodeError)
-;;
-;; "'latin-1' codec can't encode character 'ሴ' in position 1: ordinal not
-;; in range(256)" -- CPython's wording, built here for the same reason
-;; bytes_raise_decode_error builds the decode side's: str() of a
-;; UnicodeEncodeError renders its five fields, but raising a five-argument
-;; exception from asm needs something exc_new does not offer, so the text is
-;; composed instead.  Without it the message named neither the character nor
-;; the position.
-;;
-;; The escape follows CPython's: \xHH below U+0100, \uHHHH below U+10000,
-;; \UHHHHHHHH above it.
-;; ============================================================================
-SRE_CP    equ 8
-SRE_POS   equ 16
-SRE_NAME  equ 24
-SRE_LIMIT equ 32
-SRE_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL str_set_encode_error, SRE_FRAME
-    push rbx
-    mov [rbp - SRE_CP], rdi
-    mov [rbp - SRE_POS], rsi
-    mov [rbp - SRE_NAME], rdx
-    mov [rbp - SRE_LIMIT], rcx
-
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel see_quote]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRE_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel see_cant]
-    call rbt_append_cstr
-    mov rbx, rax
-
-    ; The escape and its digit count.
-    mov rax, [rbp - SRE_CP]
-    cmp rax, 0x100
-    jb .sre_x
-    cmp rax, 0x10000
-    jb .sre_u
-    mov rdi, rbx
-    lea rsi, [rel see_bigu]
-    call rbt_append_cstr
-    mov rbx, rax
-    mov ecx, 8
-    jmp .sre_digits
-.sre_u:
-    mov rdi, rbx
-    lea rsi, [rel see_smallu]
-    call rbt_append_cstr
-    mov rbx, rax
-    mov ecx, 4
-    jmp .sre_digits
-.sre_x:
-    mov rdi, rbx
-    lea rsi, [rel see_smallx]
-    call rbt_append_cstr
-    mov rbx, rax
-    mov ecx, 2
-
-.sre_digits:
-    ; Most significant nibble first.
-    mov rax, [rbp - SRE_CP]
-    lea r8, [rel see_hexdigits]
-.sre_digit_loop:
-    dec ecx
-    js .sre_digits_done
-    mov rdx, rax
-    mov r9d, ecx
-    shl r9d, 2
-    mov r10, rcx
-    mov ecx, r9d
-    shr rdx, cl
-    mov rcx, r10
-    and edx, 0x0f
-    movzx edx, byte [r8 + rdx]
-    mov [rbx], dl
-    inc rbx
-    jmp .sre_digit_loop
-.sre_digits_done:
-    mov byte [rbx], 0
-
-    mov rdi, rbx
-    lea rsi, [rel see_inpos]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRE_POS]
-    call see_append_u64
-    mov rdi, rax
-    lea rsi, [rel see_ordinal]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRE_LIMIT]
-    call see_append_u64
-    mov rdi, rax
-    lea rsi, [rel see_close]
-    call rbt_append_cstr
-
-    lea rdi, [rel exc_UnicodeEncodeError_type]
-    TS_LEA rsi, ts_errbuf
-    call set_exception
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC str_set_encode_error
-
-;; ============================================================================
-;; se_report_unencodable(rdi = the str, rsi = the byte offset of the lead
-;;                       byte, rdx = the range limit, rcx = the codec's name)
-;;   -> rax = 0 (sets UnicodeEncodeError)
-;;
-;; CPython hands its error handler a SPAN of consecutive unencodable
-;; characters and words the strict message from it: one character is
-;; "character 'ሴ' in position 1", several are "characters in position
-;; 0-3".  Positions are counted in characters, not bytes.
-;; Fails: 0
-;; ============================================================================
-SRU_STR   equ 8
-SRU_OFF   equ 16
-SRU_LIMIT equ 24
-SRU_NAME  equ 32
-SRU_CP    equ 40
-SRU_SPAN  equ 48
-SRU_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC_LOCAL se_report_unencodable, SRU_FRAME
-    push rbx
-    mov [rbp - SRU_STR], rdi
-    mov [rbp - SRU_OFF], rsi
-    mov [rbp - SRU_LIMIT], rdx
-    mov [rbp - SRU_NAME], rcx
-    mov qword [rbp - SRU_SPAN], 0
-
-    mov rbx, rsi                ; the walking byte offset
-.sru_span_loop:
-    cmp rbx, [rdi + PyStrObject.ob_size]
-    jge .sru_span_done
-    mov rdi, [rbp - SRU_STR]
-    mov rsi, rbx
-    call se_decode_at           ; -> rax = code point, rdx = byte length
-    cmp rax, [rbp - SRU_LIMIT]
-    jb .sru_span_done
-    cmp qword [rbp - SRU_SPAN], 0
-    jne .sru_span_next
-    mov [rbp - SRU_CP], rax     ; the first one, which the message names
-.sru_span_next:
-    inc qword [rbp - SRU_SPAN]
-    add rbx, rdx
-    mov rdi, [rbp - SRU_STR]
-    jmp .sru_span_loop
-.sru_span_done:
-
-    ; The start position, in code points.
-    mov rdi, [rbp - SRU_STR]
-    mov rsi, [rbp - SRU_OFF]
-    call str_byte_to_cp
-    mov rbx, rax
-
-    cmp qword [rbp - SRU_SPAN], 1
-    jg .sru_range
-
-    mov rdi, [rbp - SRU_CP]
-    mov rsi, rbx
-    mov rdx, [rbp - SRU_NAME]
-    mov rcx, [rbp - SRU_LIMIT]
-    call str_set_encode_error   ; err: its 0 is this function's own
-    pop rbx
-    leave
-    ret
-
-.sru_range:
-    mov rdi, rbx                ; the first position
-    mov rsi, rbx
-    add rsi, [rbp - SRU_SPAN]
-    dec rsi                     ; the last
-    mov rdx, [rbp - SRU_NAME]
-    mov rcx, [rbp - SRU_LIMIT]
-    call str_set_encode_range   ; err: its 0 is this function's own
-    pop rbx
-    leave
-    ret
-END_FUNC se_report_unencodable
-
-;; ============================================================================
-;; se_decode_at(rdi = the str, rsi = a byte offset) -> rax = the code point,
-;;                                                     rdx = its byte length
-;; ============================================================================
-DEF_FUNC_LOCAL se_decode_at
-    lea r8, [rdi + PyStrObject.data]
-    add r8, rsi
-    movzx eax, byte [r8]
-    mov ecx, eax
-    and ecx, 0x80
-    jz .sda_one
-    mov ecx, eax
-    and ecx, 0xe0
-    cmp ecx, 0xc0
-    je .sda_two
-    mov ecx, eax
-    and ecx, 0xf0
-    cmp ecx, 0xe0
-    je .sda_three
-    mov ecx, eax
-    and ecx, 0xf8
-    cmp ecx, 0xf0
-    je .sda_four
-.sda_one:
-    mov edx, 1
-    leave
-    ret
-.sda_two:
-    and eax, 0x1f
-    shl eax, 6
-    movzx ecx, byte [r8 + 1]
-    and ecx, 0x3f
-    or eax, ecx
-    mov edx, 2
-    leave
-    ret
-.sda_three:
-    and eax, 0x0f
-    shl eax, 12
-    movzx ecx, byte [r8 + 1]
-    and ecx, 0x3f
-    shl ecx, 6
-    or eax, ecx
-    movzx ecx, byte [r8 + 2]
-    and ecx, 0x3f
-    or eax, ecx
-    mov edx, 3
-    leave
-    ret
-.sda_four:
-    and eax, 0x07
-    shl eax, 18
-    movzx ecx, byte [r8 + 1]
-    and ecx, 0x3f
-    shl ecx, 12
-    or eax, ecx
-    movzx ecx, byte [r8 + 2]
-    and ecx, 0x3f
-    shl ecx, 6
-    or eax, ecx
-    movzx ecx, byte [r8 + 3]
-    and ecx, 0x3f
-    or eax, ecx
-    mov edx, 4
-    leave
-    ret
-END_FUNC se_decode_at
-
-;; ============================================================================
-;; str_set_encode_range(rdi = first position, rsi = last position,
-;;                        rdx = the codec's name, rcx = the range limit)
-;;   -> rax = 0 (sets UnicodeEncodeError)
-;;
-;; "'ascii' codec can't encode characters in position 0-3: ordinal not in
-;; range(128)" -- the plural form, for a run of more than one.
-;; ============================================================================
-SRR_FIRST equ 8
-SRR_LAST  equ 16
-SRR_NAME  equ 24
-SRR_LIMIT equ 32
-SRR_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC_LOCAL str_set_encode_range, SRR_FRAME
-    mov [rbp - SRR_FIRST], rdi
-    mov [rbp - SRR_LAST], rsi
-    mov [rbp - SRR_NAME], rdx
-    mov [rbp - SRR_LIMIT], rcx
-
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel see_quote]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRR_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel see_cants]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRR_FIRST]
-    call see_append_u64
-    mov rdi, rax
-    lea rsi, [rel see_dash]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRR_LAST]
-    call see_append_u64
-    mov rdi, rax
-    lea rsi, [rel see_ordinal]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRR_LIMIT]
-    call see_append_u64
-    mov rdi, rax
-    lea rsi, [rel see_close]
-    call rbt_append_cstr
-
-    lea rdi, [rel exc_UnicodeEncodeError_type]
-    TS_LEA rsi, ts_errbuf
-    call set_exception
-    xor eax, eax
-    leave
-    ret
-END_FUNC str_set_encode_range
-
-;; see_append_u64(rdi = dest, rsi = the value) -> rax = the new NUL
-DEF_FUNC_LOCAL see_append_u64
-    mov rax, rsi
-    mov r8, rdi
-    mov r9, rsp
-    sub rsp, 32
-    mov rcx, rsp
-    add rcx, 24
-    mov byte [rcx], 0
-    mov r10d, 10
-.sau_loop:
-    xor edx, edx
-    div r10
-    add edx, '0'
-    dec rcx
-    mov [rcx], dl
-    test rax, rax
-    jnz .sau_loop
-    mov rdi, r8
-    mov rsi, rcx
-    call rbt_append_cstr
-    mov rsp, r9
-    leave
-    ret
-END_FUNC see_append_u64
-
 section .rodata
-see_hexdigits: db "0123456789abcdef"
-see_quote:     db "'", 0
-see_cant:      db "' codec can't encode character '", 0
-; NASM processes no escapes in a double-quoted string, so one backslash here
-; is one backslash in the message.
-see_smallx:    db "\x", 0
-see_smallu:    db "\u", 0
-see_bigu:      db "\U", 0
-see_inpos:     db "' in position ", 0
-see_cants:     db "' codec can't encode characters in position ", 0
-see_dash:      db "-", 0
-see_ordinal:   db ": ordinal not in range(", 0
-see_close:     db ")", 0
-see_latin1_name: db "latin-1", 0
-see_ascii_name:  db "ascii", 0
 sp_fn_encode:     db "encode", 0
 sp_fn_splitlines: db "splitlines", 0
 sp_fn_expandtabs: db "expandtabs", 0

@@ -15,37 +15,28 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern dict_get_index
 extern dict_get_mro
 extern dict_get
 extern exc_TypeError_type
 
-section .text
+section .text.hot
 
-extern eval_dispatch
-extern instance_setattr
 extern raise_exception
 extern obj_incref
 extern obj_decref
 extern func_type
 extern exc_NameError_type
-extern exc_AttributeError_type
 extern method_new
 extern method_type
 extern staticmethod_type
 extern classmethod_type
 extern property_type
 extern property_descr_get
-extern none_singleton
-extern dunder_get
-extern dunder_call_3
-extern dunder_lookup
 extern int_type
 extern float_type
-extern none_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ; --- Named frame-layout constants ---
@@ -200,8 +191,7 @@ DEF_FUNC_BARE op_load_global
 .lg_threaded_found:
     add rsp, 16
     VPUSH rax
-    add rbx, 8
-    DISPATCH
+    DISPATCH_SKIP 4
 %else
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]
@@ -287,8 +277,7 @@ DEF_FUNC_BARE op_load_global
 .lg_mt_push:
     add rsp, 16
     mov r14, rax
-    add rbx, 8
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 4
 %endif
 .lg_threaded_exc:
     add rsp, 16
@@ -308,9 +297,7 @@ DEF_FUNC_BARE op_load_global
 .lg_custom_found:
     add rsp, 16
     VPUSH rax
-    add rbx, 8
-    DISPATCH
-
+    DISPATCH_SKIP 4
 .try_builtins:
     ; Try builtins: dict_get_index(builtins, name) -> slot or -1
     mov rdi, [r12 + PyFrame.builtins]
@@ -366,9 +353,7 @@ DEF_FUNC_BARE op_load_global
     ; rax is the Value straight out of the dict entry; bump refcount and push.
     INCREF_V_VM rax, rdx
     VPUSH rax
-    ; Skip 4 CACHE entries = 8 bytes
-    add rbx, 8
-    DISPATCH
+    DISPATCH_SKIP 4
 END_FUNC op_load_global
 
 
@@ -462,7 +447,6 @@ END_FUNC op_load_name
 ;; Opcode 71: LOAD_BUILD_CLASS
 ;; Pushes the __build_class__ function from the global build_class_obj.
 ;; ============================================================================
-extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
     PUBLISH_FRAME
@@ -1573,10 +1557,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern classmethod_bind
     call classmethod_bind      ; err: 0 checked below after decrefs
     push rax
+    push rax                   ; pad: the two releases below call aligned
     mov rdi, [rbp - LA_ATTR]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
+    pop rax
     pop rax
     test rax, rax
     jz .la_propagate
@@ -1605,10 +1591,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rsi, [rbp - LA_CLASS]
     call classmethod_bind      ; err: 0 checked below after decrefs
     push rax
+    push rax                   ; pad: the two releases below call aligned
     mov rdi, [rbp - LA_ATTR]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
+    pop rax
     pop rax
     test rax, rax
     jz .la_propagate
@@ -1703,6 +1691,7 @@ ULR_SLOT  equ 280
 ULR_NAME  equ 288           ; PyStrObject* name (for NameError.name), or 0
 ULR_FRAME equ 288           ; + 0 pushes = 288
 DEF_FUNC unbound_local_raise, ULR_FRAME
+    NORETURN_ALIGN
     mov [rbp - ULR_SLOT], rdi
     mov qword [rbp - ULR_FREE], 0
     mov qword [rbp - ULR_NAME], 0
@@ -1786,7 +1775,7 @@ ulr_close:     db "' where it is not associated with a value", 0
 ulr_free_open: db "cannot access free variable '", 0
 ulr_free_close: db "' where it is not associated with a value in enclosing scope", 0
 ulr_unknown:   db "?", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_load_fast_and_clear(ecx = slot, stack: -> old_val) -> DISPATCH
@@ -2408,10 +2397,12 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rsi, [rbp - LSA_BIND]
     call method_new                ; INCREFs both
     push rax                       ; save the bound method
+    push rax                       ; pad: the two releases call aligned
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref
     mov rdi, [rbp - LSA_BIND]
     call obj_decref
+    pop rax
     pop rax
     VPUSH_PTR rax
     jmp .lsa_done

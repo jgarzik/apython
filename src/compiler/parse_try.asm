@@ -68,6 +68,7 @@ PT2_STAR  equ 88
 PT2_HLINE equ 120         ; where THIS handler's `except` is, not the `try`
 PT2_LAST  equ 128         ; the body's last statement, to blame a missing clause
 PT2_BARE  equ 136         ; packed TOK_POS of a bare `except:`, or 0 if none
+PT2_TMP   equ 144         ; a temporary held across a call
 PT2_FRAME equ 152         ; + 1 push = 160, 16-byte aligned
 DEF_FUNC ps_try, PT2_FRAME
     push rbx
@@ -520,11 +521,11 @@ DEF_FUNC ps_with, PT2_FRAME
     mov rdx, [rbp - PT2_LINE]
     mov rcx, [rbp - PT2_MARK]
     call par_finish_list
-    push rax
+    mov [rbp - PT2_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call ast_claim_typecomment
-    pop rax
+    mov rax, [rbp - PT2_TMP]
     test rax, rax
     jz .fail
     mov [rbp - PT2_NODE], rax

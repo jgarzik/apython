@@ -49,16 +49,12 @@ extern builtins_dict_global
 extern str_byte_to_cp
 extern str_cp_offset
 extern str_iter_type
-extern str_type
-extern none_singleton
 extern exc_TypeError_type
 extern set_exception
 extern range_new
 extern range_new_v
 extern range_obj_type
 extern slice_type
-extern range_iter_type
-extern longrange_iter_type
 
 section .text
 
@@ -241,7 +237,7 @@ SRC_EMPTY equ 16
 SRC_BYTES equ 24
 SRC_ARGS  equ 32
 SRC_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC seqiter_reduce_core, SRC_FRAME
+DEF_FUNC_LOCAL seqiter_reduce_core, SRC_FRAME
     push rbx
     mov [rbp - SRC_SELF], rdi
     mov [rbp - SRC_EMPTY], rsi
@@ -428,7 +424,7 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
 .sss_store:
     mov [rbx + PyListIterObject.it_index], rax
 .sss_done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -436,7 +432,7 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
 .sss_args:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .sss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -510,7 +506,7 @@ END_FUNC seqiter_length_hint
 IGB_DICT  equ 8
 IGB_NAME  equ 16
 IGB_FRAME equ 16            ; 0 pushes, 16-aligned
-DEF_FUNC ir_getattr_builtin, IGB_FRAME
+DEF_FUNC_LOCAL ir_getattr_builtin, IGB_FRAME
     mov rax, [rel ir_getattr_cached]
     test rax, rax
     jnz .igb_done
@@ -548,7 +544,7 @@ IBR_SELF  equ 8
 IBR_NAME  equ 16
 IBR_ARGS  equ 24
 IBR_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC ir_bound_reduce, IBR_FRAME
+DEF_FUNC_LOCAL ir_bound_reduce, IBR_FRAME
     push rbx
     mov [rbp - IBR_SELF], rdi
     mov [rbp - IBR_NAME], rsi
@@ -729,7 +725,7 @@ IT3_A     equ 8
 IT3_B     equ 16
 IT3_C     equ 24
 IT3_FRAME equ 32            ; 0 pushes, 16-aligned
-DEF_FUNC ir_three_tuple, IT3_FRAME
+DEF_FUNC_LOCAL ir_three_tuple, IT3_FRAME
     mov [rbp - IT3_A], rdi
     mov [rbp - IT3_B], rsi
     mov [rbp - IT3_C], rdx
@@ -785,7 +781,7 @@ DEF_FUNC range_reduce, RGR_FRAME
     leave
     ret
 .rgr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -828,7 +824,7 @@ DEF_FUNC slice_reduce, SLR_FRAME
     leave
     ret
 .slr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -846,7 +842,7 @@ END_FUNC slice_reduce
 ;; up in the module the object came from", which for Ellipsis and
 ;; NotImplemented is builtins.
 ;; ============================================================================
-DEF_FUNC ir_name_reduce
+DEF_FUNC_LOCAL ir_name_reduce
     call str_from_cstr_heap
     leave
     ret
@@ -925,14 +921,14 @@ DEF_FUNC range_iter_reduce, RIR_FRAME
 
     mov rdi, rdx                ; the `iter` builtin
     mov rsi, rax                ; (range,)
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov ecx, 1                  ; there IS a state, and it is None
     call ir_reduce_tuple
     pop rbx
     leave
     ret
 .rir_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1088,7 +1084,7 @@ DEF_FUNC range_iter_setstate, RIS_FRAME
 .ris_args:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .ris_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1157,7 +1153,7 @@ DEF_FUNC longrange_iter_reduce, LRIR_FRAME
 
     mov rdi, [rbp - LRIR_ITER]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     mov ecx, 1
     call ir_reduce_tuple
     pop r13
@@ -1173,7 +1169,7 @@ DEF_FUNC longrange_iter_reduce, LRIR_FRAME
 .lrir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
 .lrir_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1284,7 +1280,7 @@ DEF_FUNC longrange_iter_setstate, LRIS_FRAME
 .lris_args:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .lris_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1455,7 +1451,7 @@ END_FUNC dlh_count
 ;; ============================================================================
 ;; ir_reversed_builtin() -> rax = the `reversed` builtin object, borrowed, or 0
 ;; ============================================================================
-DEF_FUNC ir_reversed_builtin, IIB_FRAME
+DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
     mov rax, [rel ir_reversed_cached]
     test rax, rax
     jnz .irb_done
@@ -1560,7 +1556,7 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
 .revr_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
 .revr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1588,7 +1584,7 @@ DEF_FUNC reversed_iter_setstate, SSS_FRAME
 .riss_store:
     mov [rbx + PyListIterObject.it_index], rax
 .riss_done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1596,7 +1592,7 @@ DEF_FUNC reversed_iter_setstate, SSS_FRAME
 .riss_args:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .riss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1625,8 +1621,7 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     mov esi, 1
     extern builtin_len
     call builtin_len            ; err: 0 propagates __len__ exceptions
-    test rax, rax
-    jz .rlh_fail
+    ERR_NULL .rlh_fail
     push rax
     push rax
     mov rdi, rax
@@ -1656,7 +1651,7 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
 .rlh_args:
     SET_EXC exc_TypeError_type, "__length_hint__() takes exactly one argument"
 .rlh_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC reversed_length_hint
@@ -1682,7 +1677,7 @@ DEF_FUNC enumerate_iter_reduce, EIR_FRAME
     mov rdx, [rcx + PyObject_size]          ; it_iter
     test rdx, rdx
     jnz .eir_have_it
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .eir_have_it:
     INCREF rdx
     mov [r11], rdx
@@ -1706,7 +1701,7 @@ DEF_FUNC enumerate_iter_reduce, EIR_FRAME
     ret
 .eir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC enumerate_iter_reduce
@@ -1732,14 +1727,14 @@ DEF_FUNC filter_iter_reduce, FIR_FRAME
     mov rdx, [rcx + PyObject_size]          ; it_func (Value or 0 -> None)
     test rdx, rdx
     jnz .fir_have_fn
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .fir_have_fn:
     INCREF_V rdx, r8
     mov [r11], rdx
     mov rdx, [rcx + PyObject_size + 8]      ; it_iter
     test rdx, rdx
     jnz .fir_have_it
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .fir_have_it:
     INCREF rdx
     mov [r11 + 8], rdx
@@ -1756,7 +1751,7 @@ DEF_FUNC filter_iter_reduce, FIR_FRAME
     ret
 .fir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC filter_iter_reduce
@@ -1808,7 +1803,7 @@ DEF_FUNC map_iter_reduce, MIR_FRAME
     ret
 .mir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC map_iter_reduce
@@ -1869,7 +1864,7 @@ DEF_FUNC zip_iter_reduce, ZIR_FRAME
     ret
 .zir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC zip_iter_reduce
@@ -1889,7 +1884,7 @@ DEF_FUNC zip_iter_setstate, 8
     call obj_is_true
     ERR_M1 .ziss_fail
     mov [rbx + PyObject_size + 16], rax     ; ZIP_STRICT
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1897,7 +1892,7 @@ DEF_FUNC zip_iter_setstate, 8
 .ziss_args:
     SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
 .ziss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2079,7 +2074,7 @@ DEF_FUNC setiter_reduce
     ret
 .sir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC setiter_reduce
@@ -2100,7 +2095,7 @@ DEF_FUNC dictiter_reduce
     ret
 .dir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC dictiter_reduce
@@ -2121,7 +2116,7 @@ DEF_FUNC dictrev_reduce
     ret
 .drr_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC dictrev_reduce

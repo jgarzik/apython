@@ -5,10 +5,10 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "errno.inc"
 
 ; --- objects ---
 extern obj_decref
-extern obj_dealloc
 extern int_to_i64
 extern int_is_integer
 extern str_from_cstr_heap
@@ -17,7 +17,6 @@ extern tuple_new
 ; --- exceptions ---
 extern exc_new
 extern exc_OSError_type
-extern none_singleton
 
 ; --- the subclasses the errno table maps to ---
 extern exc_BlockingIOError_type
@@ -75,7 +74,7 @@ DEF_FUNC oserror_str, OSF_FRAME
     mov rax, [rbx + PyOSErrorObject.errno + rcx*8]
     test rax, rax
     jnz .store
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .store:
     INCREF_V rax, rdx
     mov [r8 + rcx*8], rax
@@ -355,7 +354,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     jl .allocate
     mov rax, [rbp - ONW_ARGS]
     mov r12, [rax + 16]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     cmp r12, rsi
     je .allocate
     lea rcx, [rel exc_BlockingIOError_type]
@@ -378,7 +377,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     jne .trim
     mov rax, [rbp - ONW_ARGS]
     mov rcx, [rax + 32]         ; args[3] is the Windows-only winerror
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     cmp rcx, rsi
     je .trim
     mov [rbp - ONW_FNAME2], rcx
@@ -713,7 +712,7 @@ DEF_FUNC_LOCAL oserror_written_set, 8
 END_FUNC oserror_written_set
 
 ;; oserror_written_missing() -> 0 with AttributeError pending
-DEF_FUNC_BARE oserror_written_missing
+DEF_FUNC_BARE_LOCAL oserror_written_missing
     extern exc_AttributeError_type
     lea rdi, [rel exc_AttributeError_type]
     lea rsi, [rel oserror_n_written]
@@ -768,7 +767,8 @@ END_FUNC oserror_is_field
 ;; ============================================================================
 RO_ARGS  equ 40             ; five Values: errno, strerror, filename,
                             ; winerror, filename2 -- CPython's full form
-RO_FRAME equ 48             ; + 0 pushes = 48
+RO_ERRNO equ 48             ; oserror_build: the errno, across val_from_i64
+RO_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 ;; set_oserror_owned(rdi = errno, rsi = the caller's path Value,
 ;;                   rdx = a resolved path the caller owns, or 0)
 ;;   -> rax = 0, always, with the OSError pending
@@ -876,10 +876,10 @@ DEF_FUNC oserror_build, RO_FRAME
     mov [rbp - RO_ARGS + 16], rsi   ; args[2] = filename, or NULL for now
     mov [rbp - RO_ARGS + 24], rdx   ; args[3] = winerror; overwritten below
     mov [rbp - RO_ARGS + 32], rdx   ; args[4] = filename2, or NULL
-    push rdi
+    mov [rbp - RO_ERRNO], rdi
     call val_from_i64
     mov [rbp - RO_ARGS], rax        ; args[0] = errno
-    pop rdi
+    mov rdi, [rbp - RO_ERRNO]
     call strerror wrt ..plt
     mov rdi, rax
     call str_from_cstr_heap
@@ -892,7 +892,7 @@ DEF_FUNC oserror_build, RO_FRAME
     cmp qword [rbp - RO_ARGS + 32], 0
     je .ro_call
     ; The five-argument form.  args[3] is Windows-only and is None here.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - RO_ARGS + 24], rax
     mov edx, 5
 .ro_call:
@@ -921,24 +921,24 @@ align 8
 ; Objects/exceptions.c).  Terminated by a zero errno; errno 0 never maps.
 align 8
 oserror_errnomap:
-    dq 11,  exc_BlockingIOError_type        ; EAGAIN (and EWOULDBLOCK)
-    dq 114, exc_BlockingIOError_type        ; EALREADY
-    dq 115, exc_BlockingIOError_type        ; EINPROGRESS
-    dq 32,  exc_BrokenPipeError_type        ; EPIPE
-    dq 108, exc_BrokenPipeError_type        ; ESHUTDOWN
-    dq 10,  exc_ChildProcessError_type      ; ECHILD
-    dq 103, exc_ConnectionAbortedError_type ; ECONNABORTED
-    dq 111, exc_ConnectionRefusedError_type ; ECONNREFUSED
-    dq 104, exc_ConnectionResetError_type   ; ECONNRESET
-    dq 17,  exc_FileExistsError_type        ; EEXIST
-    dq 2,   exc_FileNotFoundError_type      ; ENOENT
-    dq 21,  exc_IsADirectoryError_type      ; EISDIR
-    dq 20,  exc_NotADirectoryError_type     ; ENOTDIR
-    dq 4,   exc_InterruptedError_type       ; EINTR
-    dq 13,  exc_PermissionError_type        ; EACCES
-    dq 1,   exc_PermissionError_type        ; EPERM
-    dq 3,   exc_ProcessLookupError_type     ; ESRCH
-    dq 110, exc_TimeoutError_type           ; ETIMEDOUT
+    dq EAGAIN,       exc_BlockingIOError_type ; (and EWOULDBLOCK)
+    dq EALREADY,     exc_BlockingIOError_type
+    dq EINPROGRESS,  exc_BlockingIOError_type
+    dq EPIPE,        exc_BrokenPipeError_type
+    dq ESHUTDOWN,    exc_BrokenPipeError_type
+    dq ECHILD,       exc_ChildProcessError_type
+    dq ECONNABORTED, exc_ConnectionAbortedError_type
+    dq ECONNREFUSED, exc_ConnectionRefusedError_type
+    dq ECONNRESET,   exc_ConnectionResetError_type
+    dq EEXIST,       exc_FileExistsError_type
+    dq ENOENT,       exc_FileNotFoundError_type
+    dq EISDIR,       exc_IsADirectoryError_type
+    dq ENOTDIR,      exc_NotADirectoryError_type
+    dq EINTR,        exc_InterruptedError_type
+    dq EACCES,       exc_PermissionError_type
+    dq EPERM,        exc_PermissionError_type
+    dq ESRCH,        exc_ProcessLookupError_type
+    dq ETIMEDOUT,    exc_TimeoutError_type
     dq 0,   0
 
 align 8
@@ -1022,7 +1022,7 @@ DEF_FUNC oserror_reduce, ORD_FRAME
     mov [r12 + 16], rcx
     cmp qword [rbp - ORD_FNAME2], 0
     je .ord_args_built
-    lea rcx, [rel none_singleton]       ; winerror, so filename2 lands at 4
+    LOAD_NONE rcx    ; winerror, so filename2 lands at 4
     INCREF rcx
     mov [r12 + 24], rcx
     mov rcx, [rbp - ORD_FNAME2]

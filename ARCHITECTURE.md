@@ -32,7 +32,7 @@ Key design points:
   State 1 (`opcode_table_s1`, `src/opcodes/stack_s1.asm`, `stack_s1_spec.asm`)
   keeps TOS live in `r14` (`DISPATCH_S1`) across hot loads, stores, unary/binary
   ops, compare-jumps, subscripts, and attribute ICs. Unhandled opcodes spill
-  via `eval_s1_spill_dispatch`; tracing toggles `opcode_dispatch_table_s1` to
+  through a per-opcode `S1_SPILL` stub (a monomorphic jump via `opcode_table`); tracing toggles `opcode_dispatch_table_s1` to
   `opcode_trace_table_s1` (`eval_s1_hook_thunk`); cold deallocs, calls, and
   raises materialize `r14` with `PUBLISH_FRAME` first so GC, tracebacks, and
   unwinding always observe canonical State 0. Disable for A/B testing with
@@ -44,12 +44,19 @@ Key design points:
   forms.
 - **Lazy state publication:** `DISPATCH` does **not** store `PyFrame.disp_ip`
   or `disp_sp` on every bytecode. Pure-leaf handlers and specialized fast paths
-  skip both stores, using `DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF`
-  so cold refcount-zero deallocs still publish `disp_ip = rbx - 2`.
+  skip both stores, using `DECREF_V_LEAF` / `DECREF_OBJ_LEAF` so
+  cold refcount-zero deallocs still publish `disp_ip = rbx - 2`.
   `eval_hook_thunk`, `CHECK_EVAL_SIGNALS`, and non-leaf handlers execute
   `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE` (enforced statically by
   `check_lazy_publish` in `lint.py`). The unwinder reads `disp_ip`/`disp_sp`
   from the frame named by `ThreadState.eval_saved_r12`.
+- **Hot/cold code layout:** the refcount macros keep only the owner and
+  immortal paths inline; remote, sharded and dealloc arms live in
+  `.text.unlikely` (`COLD_BEGIN`/`COLD_END`), so a handler's fast path is
+  straight-line with no taken branch (`make NO_COLD_SPLIT=1` to compare).
+  `src/eval.asm` and every `src/opcodes/*.asm` live in `.text.hot`, which
+  `ld` gathers into one run, so the dispatch loop and the handlers share
+  pages and iTLB entries instead of sitting a megabyte apart.
 - **Hot global cache-line layout:** Read-mostly dispatch globals
   (`opcode_dispatch_table`, `opcode_dispatch_table_s1`, `eval_hook_mask`,
   `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are co-located on
@@ -188,10 +195,10 @@ for `Fails:` docblocks, `ERR_*` macros, and `check_raise_wall`).
 `python3 src/compiler/raisemap.py` maps handler jump targets,
 `tests/raise_probe.sh` verifies error-path leak counts against
 `tests/raise_leak_floor.txt`, and `tests/align_probe.py` walks the
-disassembled CFG of every `STT_FUNC` symbol to verify SysV 16-byte `rsp`
-alignment (`0` misaligned `@plt`/indirect calls allowed; internal calls
-ratcheted in `tests/align_floor.txt`, with `;; ABI: preserve` helpers
-auto-discovered from `src/`). Internal frameless (`;; ABI: leaf`) and
+disassembled CFG of every function, cold fragments included, to verify
+SysV 16-byte `rsp` alignment at every call, with no floor (`;; ABI:
+preserve` helpers are auto-discovered from `src/`; entry parity follows tail
+jumps, so a helper a handler jumps to is checked at handler parity). Internal frameless (`;; ABI: leaf`) and
 register-preserving (`;; ABI: preserve`) calling conventions are verified
 statically by `check_abi_contracts` in `src/compiler/lint.py`. Hot container
 mutators expose steal-on-success entry points (`list_append_steal`,
@@ -273,7 +280,7 @@ All heap objects begin with the 24-byte `PyObject` header (`ob_ref_local` +0,
 
 ## Source Layout
 
-No hand-written `.asm` file exceeds 100 KB (`check_file_size` in `lint.py`);
+No hand-written `.asm` file exceeds 128 KB (`check_file_size` in `lint.py`);
 only generated tables may.
 
 - **`src/main.asm`** — CLI parsing, startup sequence, `-t`/`--dis` modes.

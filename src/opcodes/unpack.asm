@@ -14,15 +14,12 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
-extern obj_dealloc
 extern opcode_dispatch_table
-extern dict_type
-extern eval_dispatch
 extern eval_exception_unwind
-extern exc_TypeError_type
 extern exc_ValueError_type
 extern get_iterator_opt
 extern list_append
@@ -30,7 +27,6 @@ extern list_new
 extern list_type
 extern obj_decref
 extern raise_exception
-extern set_type
 extern str_new
 extern str_type
 extern tuple_type
@@ -245,11 +241,7 @@ DEF_FUNC_BARE op_unpack_sequence
     pop rdi                    ; sequence Value
     pop rsi                    ; discard pad
     DECREF_V_VM rdi, rsi
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .unpack_count_error:
     ; Count mismatch: rcx expected, r8 actually there.  The two directions get
     ; different messages, and both carry the counts.
@@ -347,7 +339,7 @@ END_FUNC op_unpack_sequence
 RUC_BUF   equ 128
 RUC_STAR  equ 136
 RUC_FRAME equ RUC_BUF + 32
-DEF_FUNC raise_unpack_count, RUC_FRAME
+DEF_FUNC_LOCAL raise_unpack_count, RUC_FRAME
     push rbx
     push r12
     mov [rbp - RUC_STAR], rdx
@@ -716,7 +708,6 @@ DEF_FUNC op_unpack_ex
     mov rsi, rax
     mov edx, 1                  ; the target list has a star in it
     PUBLISH_SP_VM
-    extern raise_unpack_count
     call raise_unpack_count
     ud2
 
@@ -750,6 +741,7 @@ END_FUNC op_unpack_ex
 ;; took it from, and eval_exception_unwind is what gives that reference back.
 ;; ============================================================================
 DEF_FUNC_BARE unpack_bad_type
+    NORETURN_ALIGN
     V_TEST_PTR rdi, rax
     ja .ubt_imm
     mov rsi, [rdi + PyObject.ob_type]

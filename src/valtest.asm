@@ -19,7 +19,6 @@ extern val_from_i64
 extern val_from_i64_p
 extern val_to_i64
 extern bool_true
-extern none_singleton
 
 section .rodata
 
@@ -76,7 +75,7 @@ section .text
 ;; ============================================================================
 ;; value_selftest() -> rax: 0 on success, else the failing case id
 ;; ============================================================================
-DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -372,7 +371,7 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     jne .prim_fail
     cmp rdi, 1
     jne .prim_fail
-    lea rdi, [rel none_singleton]
+    LOAD_NONE rdi
     mov r13, rdi
     call int_unwrap
     cmp edx, INT_KIND_NONE

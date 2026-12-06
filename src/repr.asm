@@ -17,11 +17,9 @@ SET_ENTRY_KEY     equ 8
 extern ap_malloc
 extern ap_free
 extern ap_realloc
-extern obj_dealloc
 extern obj_repr
 extern obj_decref
 extern str_from_cstr_heap
-extern str_type
 
 ; Recursion detection for container repr: the objects currently being repr'd,
 ; so that a container holding itself prints "..." instead of recursing.
@@ -36,7 +34,6 @@ extern str_type
 ; is BELOW where the unwind lands, which are the reprs whose frames it just
 ; discarded.  One the unwind landed inside is still running, still needs its
 ; entry to recognise a cycle, and still pops on its way out.
-RS_ENTRY equ 16
 RS_PTR   equ 0
 RS_RSP   equ 8
 
@@ -55,13 +52,12 @@ extern recursion_limit
 %%have_exc:
 %endmacro
 
-; Check if ptr is in repr_stack. Returns 1 in eax if found, 0 if not.
-; Does NOT clobber rdi.
-;
-; These three are global because the container reprs are not all in this
-; file: dict's views live with dict, and a view can reach itself.
-global repr_check_active
-repr_check_active:
+;; repr_check_active(rdi = ptr) -> eax = 1 if ptr is in repr_stack, else 0
+;; Does NOT clobber rdi.
+;;
+;; These three are global because the container reprs are not all in this
+;; file: dict's views live with dict, and a view can reach itself.
+DEF_FUNC_BARE repr_check_active
     mov rcx, [gs:ThreadState.repr_depth]
     test rcx, rcx
     jz .rca_not_found
@@ -80,6 +76,7 @@ repr_check_active:
 .rca_found:
     mov eax, 1
     ret
+END_FUNC repr_check_active
 
 ;; repr_push(rdi = the container) -> rax = 0
 ;; Push ptr onto repr_stack.  Grows it as needed; RecursionError only at the
@@ -99,6 +96,7 @@ DEF_FUNC_BARE repr_push
     ; Grow the repr guard stack (initial capacity 64, doubling thereafter).
     push rdi
     push rsi
+    sub rsp, 8                  ; a bare function: realign for the call
     mov rsi, [gs:ThreadState.repr_stack_cap]
     test rsi, rsi
     jnz .rp_double
@@ -112,6 +110,7 @@ DEF_FUNC_BARE repr_push
     mov rdi, [gs:ThreadState.repr_stack]
     call ap_realloc
     mov [gs:ThreadState.repr_stack], rax
+    add rsp, 8
     pop rsi
     pop rdi
     mov rax, [gs:ThreadState.repr_depth]
@@ -135,22 +134,22 @@ extern exc_TypeError_type
     ret
 END_FUNC repr_push
 
-; Pop from repr_stack, with a floor at zero.
-;
-; eval_exception_unwind drops exactly the entries whose reprs it abandoned
-; (see the top of this file), so a repr that is still running finds its own
-; entry on top and the count balances.  The floor is belt and braces: a
-; counter that went negative once sent repr_check_active's loop backwards out
-; of the array, and CPython's test_wsgiref segfaulted in tuple_repr.
-;
-; It touches no register: callers pop with the finished repr in rax.
-global repr_pop
-repr_pop:
+;; repr_pop() -> nothing (pops repr_stack, with a floor at zero)
+;;
+;; eval_exception_unwind drops exactly the entries whose reprs it abandoned
+;; (see the top of this file), so a repr that is still running finds its own
+;; entry on top and the count balances.  The floor is belt and braces: a
+;; counter that went negative once sent repr_check_active's loop backwards out
+;; of the array, and CPython's test_wsgiref segfaulted in tuple_repr.
+;;
+;; It touches no register: callers pop with the finished repr in rax.
+DEF_FUNC_BARE repr_pop
     cmp qword [gs:ThreadState.repr_depth], 0
     je .rp_floor
     dec qword [gs:ThreadState.repr_depth]
 .rp_floor:
     ret
+END_FUNC repr_pop
 
 ; The growable buffer every container repr builds into, as three frame slots.
 ; All four reprs and the BUF_* macros share this layout, which is why it is
@@ -160,7 +159,8 @@ RB_PTR   equ 8              ; the buffer
 RB_USED  equ 16             ; bytes of content written
 RB_CAP   equ 24             ; bytes allocated
 RB_HELD  equ 32             ; dict: the value, held across its key's repr
-RB_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
+RB_STR   equ 40             ; an element's repr str, or the result, across a call
+RB_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
 ; list and tuple keep one callee-saved register fewer than dict and set.
 RB_FRAME3 equ 40           ; + 3 pushes = 64, 16-aligned
 
@@ -195,29 +195,6 @@ RB_FRAME3 equ 40           ; + 3 pushes = 64, 16-aligned
     inc qword [rbp - RB_USED]
 %endmacro
 
-;; ============================================================================
-;; repr_held(rdi = Value) -> rax = its repr, or NULL
-;;
-;; obj_repr with the element held for the duration.  A container hands its
-;; elements over borrowed, and a __repr__ is arbitrary Python: one that
-;; deleted its own neighbour from the list left the loop calling the repr of
-;; freed memory.  CPython's list_repr and dict_repr take a reference for the
-;; same reason.  The loops also re-read the container's size on every pass.
-;; ============================================================================
-RH_RESULT equ 8
-DEF_FUNC repr_held, 8               ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    INCREF_V rbx, rax
-    mov rdi, rbx
-    call obj_repr               ; err: 0 returned after cleanup
-    mov [rbp - RH_RESULT], rax
-    DECREF_V rbx, rax
-    mov rax, [rbp - RH_RESULT]
-    pop rbx
-    leave
-    ret
-END_FUNC repr_held
 
 ;; ============================================================================
 ;; list_repr(PyListObject *self) -> PyStrObject*
@@ -277,31 +254,29 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     ; Call obj_repr on pinned item, then release pin
     mov rdi, r13
     call obj_repr               ; err: 0 checked below
-    push rax
-    push rax
+    mov [rbp - RB_STR], rax
     DECREF_V r13, rcx
-    pop rax
-    pop rax
+    mov rax, [rbp - RB_STR]
     test rax, rax
     jz .lr_elem_failed
 
     ; Append repr string to buffer
-    push rax                   ; save repr str for DECREF
+    mov [rbp - RB_STR], rax  ; save repr str for DECREF
     mov rcx, [rax + PyStrObject.ob_size]
     BUF_ENSURE rcx
     ; Copy repr data into buffer
-    mov rsi, [rsp]             ; repr str
+    mov rsi, [rbp - RB_STR]             ; repr str
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
     add rdi, [rbp - RB_USED]          ; buf + used
-    mov rcx, [rsp]
+    mov rcx, [rbp - RB_STR]
     mov rcx, [rcx + PyStrObject.ob_size]
     add [rbp - RB_USED], rcx          ; used += len
     ; memcpy
     rep movsb
 
     ; DECREF repr str
-    pop rdi
+    mov rdi, [rbp - RB_STR]
     call obj_decref
 
 .lr_next:
@@ -321,13 +296,13 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     ; Convert to PyStrObject
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
-    push rax                   ; save result
+    mov [rbp - RB_STR], rax  ; save result
 
     ; Free buffer
     mov rdi, [rbp - RB_PTR]
     call ap_free
 
-    pop rax                    ; return str
+    mov rax, [rbp - RB_STR]  ; return str
 
     ; Pop from repr stack
     call repr_pop
@@ -413,22 +388,21 @@ DEF_FUNC tuple_repr, RB_FRAME3
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + r12 * 8]       ; the element Value
     call obj_repr                  ; err: 0 checked below (obj_repr decodes it itself)
-    test rax, rax
-    jz .tr_elem_failed
+    ERR_NULL .tr_elem_failed
 
-    push rax
+    mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
     BUF_ENSURE rcx
-    mov rsi, [rsp]
+    mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
     add rdi, [rbp - RB_USED]
-    mov rcx, [rsp]
+    mov rcx, [rbp - RB_STR]
     mov rcx, [rcx + PyStrObject.ob_size]
     add [rbp - RB_USED], rcx
     rep movsb
 
-    pop rdi
+    mov rdi, [rbp - RB_STR]
     call obj_decref                ; DECREF repr string
 
 .tr_next:
@@ -451,12 +425,12 @@ DEF_FUNC tuple_repr, RB_FRAME3
 
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - RB_STR], rax
 
     mov rdi, [rbp - RB_PTR]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - RB_STR]
     call repr_pop
     pop r13
     pop r12
@@ -549,29 +523,26 @@ DEF_FUNC dict_repr, RB_FRAME
     BUF_BYTE ' '
 .dr_no_comma:
 
-    push r12                   ; save entry index across calls
     mov rdi, r13
     call obj_repr               ; err: 0 checked below
-    push rax
-    push rax                   ; keep rsp 16-aligned across DECREF_V
+    mov [rbp - RB_STR], rax
     DECREF_V r13, rcx
-    pop rax
-    pop rax
+    mov rax, [rbp - RB_STR]
     test rax, rax
     jz .dr_key_failed
 
-    push rax
+    mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
     BUF_ENSURE rcx
-    mov rsi, [rsp]
+    mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
     add rdi, [rbp - RB_USED]
-    mov rcx, [rsp]
+    mov rcx, [rbp - RB_STR]
     mov rcx, [rcx + PyStrObject.ob_size]
     add [rbp - RB_USED], rcx
     rep movsb
-    pop rdi
+    mov rdi, [rbp - RB_STR]
     call obj_decref
 
 .dr_after_key:
@@ -583,31 +554,28 @@ DEF_FUNC dict_repr, RB_FRAME
     ; repr(value)
     mov rdi, [rbp - RB_HELD]
     call obj_repr              ; err: 0 checked below (held since before the key's repr)
-    push rax
-    push rax                   ; twice: rsp keeps its alignment
+    mov [rbp - RB_STR], rax
     mov rdi, [rbp - RB_HELD]
     DECREF_V rdi, rax
-    pop rax
-    pop rax
+    mov rax, [rbp - RB_STR]
     test rax, rax
     jz .dr_elem_failed
 
-    push rax
+    mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
     BUF_ENSURE rcx
-    mov rsi, [rsp]
+    mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
     add rdi, [rbp - RB_USED]
-    mov rcx, [rsp]
+    mov rcx, [rbp - RB_STR]
     mov rcx, [rcx + PyStrObject.ob_size]
     add [rbp - RB_USED], rcx
     rep movsb
-    pop rdi
+    mov rdi, [rbp - RB_STR]
     call obj_decref
 
 .dr_after_val:
-    pop r12                    ; restore entry index
     inc r14                    ; items printed++
     jmp .dr_next_entry
 
@@ -628,12 +596,12 @@ DEF_FUNC dict_repr, RB_FRAME
 
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - RB_STR], rax
 
     mov rdi, [rbp - RB_PTR]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - RB_STR]
     call repr_pop
     pop r14
     pop r13
@@ -646,12 +614,6 @@ DEF_FUNC dict_repr, RB_FRAME
     mov rdi, [rbp - RB_HELD]
     DECREF_V rdi, rax
 .dr_elem_failed:
-    ; The entry index is on the machine stack: both arms above push it across
-    ; obj_repr and pop it once that repr comes back, and neither gets there
-    ; when it fails.  Without this pop the four register restores below take
-    ; each saved register off by one slot -- and one of them is r13, the
-    ; interpreter's value stack pointer.
-    pop r12
     mov rdi, [rbp - RB_PTR]
     call ap_free
     call repr_pop
@@ -797,33 +759,29 @@ DEF_FUNC set_repr, RB_FRAME
     BUF_BYTE ' '
 .sr_no_comma:
 
-    push r12
     mov rdi, r13
     call obj_repr               ; err: 0 checked below
-    push rax
-    push rax
+    mov [rbp - RB_STR], rax
     DECREF_V r13, rcx
-    pop rax
-    pop rax
+    mov rax, [rbp - RB_STR]
     test rax, rax
     jz .sr_elem_failed
 
-    push rax
+    mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
     BUF_ENSURE rcx
-    mov rsi, [rsp]
+    mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
     add rdi, [rbp - RB_USED]
-    mov rcx, [rsp]
+    mov rcx, [rbp - RB_STR]
     mov rcx, [rcx + PyStrObject.ob_size]
     add [rbp - RB_USED], rcx
     rep movsb
-    pop rdi
+    mov rdi, [rbp - RB_STR]
     call obj_decref
 
 .sr_after_elem:
-    pop r12
     inc r14
     jmp .sr_next
 
@@ -850,12 +808,12 @@ DEF_FUNC set_repr, RB_FRAME
 
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - RB_STR], rax
 
     mov rdi, [rbp - RB_PTR]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - RB_STR]
     call repr_pop
     pop r14
     pop r13
@@ -865,7 +823,6 @@ DEF_FUNC set_repr, RB_FRAME
     ret
 
 .sr_elem_failed:
-    pop r12                    ; the entry index, as in dict_repr
     mov rdi, [rbp - RB_PTR]
     call ap_free
     call repr_pop

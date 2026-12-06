@@ -8,25 +8,18 @@
 extern bytes_type
 extern ap_malloc
 extern ap_free
-extern ap_realloc
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
-extern str_from_cstr_heap
 extern str_new_heap
-extern str_concat
 extern dict_new
 extern list_new
-extern list_append
 extern tuple_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern type_type
 extern str_type
 extern builtin_func_new
 extern builtin_func_new_kw
-extern bytearray_type
 extern mappingproxy_new
 extern sp_parse_spe
 extern sp_parse_split
@@ -34,9 +27,6 @@ extern sp_parse_sub
 extern method_new
 extern func_type
 extern method_type
-extern builtin_func_type
-extern bool_true
-extern bool_false
 ; SRE engine functions
 extern sre_match
 extern sre_template_parse
@@ -58,7 +48,7 @@ extern sre_match_new
 ;; ============================================================================
 ;; sre_pattern_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -101,7 +91,6 @@ END_FUNC sre_pattern_dealloc
 
 section .rodata
 spr_prefix:     db "re.compile(", 0
-spr_comma:      db ", ", 0
 spr_f_ignore:   db "re.IGNORECASE", 0
 spr_f_locale:   db "re.LOCALE", 0
 spr_f_multi:    db "re.MULTILINE", 0
@@ -136,7 +125,7 @@ SPR_BUF   equ 24                ; malloc'd output buffer
 SPR_FLAGS equ 32                ; masked flags uint64
 SPR_ANY   equ 40                ; 1 once at least one flag token written
 SPR_FRAME equ 48                ; + 3 pushes? make 56 -> + 3 pushes = 80
-DEF_FUNC sre_pattern_repr, 56
+DEF_FUNC_LOCAL sre_pattern_repr, 56
     push rbx
     push r12
     push r13
@@ -393,7 +382,7 @@ PM_MODE     equ 40
 PM_STATE    equ 40 + SRE_State_size  ; state base at BOTTOM of frame
 PM_FRAME    equ 40 + SRE_State_size
 
-DEF_FUNC sre_pattern_do_match, PM_FRAME
+DEF_FUNC_LOCAL sre_pattern_do_match, PM_FRAME
     push rbx
     push r12
     push r13
@@ -549,7 +538,7 @@ END_FUNC sp_arg_i64
 SPM_POS   equ 8
 SPM_END   equ 16
 SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC sre_pattern_match_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_match_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]         ; user args
@@ -577,7 +566,7 @@ END_FUNC sre_pattern_match_method
 ;; ============================================================================
 ;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_search_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_search_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]
@@ -605,7 +594,7 @@ END_FUNC sre_pattern_search_method
 ;; ============================================================================
 ;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_fullmatch_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]
@@ -639,7 +628,7 @@ END_FUNC sre_pattern_fullmatch_method
 ;; one a caller wants is not a detail: findall gives '' for a group that did
 ;; not match, split gives None, and they read the same marks to do it.
 ;; ============================================================================
-DEF_FUNC sre_substr_from_state_empty
+DEF_FUNC_LOCAL sre_substr_from_state_empty
     cmp rsi, -1
     je .sse_empty
     cmp rdx, -1
@@ -708,7 +697,7 @@ END_FUNC sre_cpcache_clear_thread
 ;; Extracts substring handling both ASCII and codepoint modes.
 ;; Returns (0, None) if start or end is -1.
 ;; ============================================================================
-DEF_FUNC sre_substr_from_state
+DEF_FUNC_LOCAL sre_substr_from_state
     ; Check for unmatched group
     cmp rsi, -1
     je .ss_none
@@ -802,10 +791,12 @@ FA_PAT      equ 8
 FA_STR      equ 16
 FA_LIST     equ 24
 FA_STATE    equ 24 + SRE_State_size   ; state base at BOTTOM of frame
-FA_FRAME    equ 24 + SRE_State_size
-FA_BASE     equ FA_FRAME + 40         ; rsp after the prologue's five pushes
+FA_POS      equ FA_STATE + 8          ; sp_parse_spe's pos out-parameter
+FA_ENDPOS   equ FA_STATE + 16         ; ...and its endpos
+FA_I        equ FA_STATE + 24         ; group index / position across calls
+FA_FRAME    equ FA_STATE + 24         ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 
-DEF_FUNC sre_pattern_findall_method, FA_FRAME
+DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -815,11 +806,10 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - FA_PAT], rax
-    sub rsp, 16                ; [rsp] = pos, [rsp+8] = endpos
     lea rdi, [rdi + 8]
     dec rsi
-    mov rdx, rsp
-    lea rcx, [rsp + 8]
+    lea rdx, [rbp - FA_POS]
+    lea rcx, [rbp - FA_ENDPOS]
     call sp_parse_spe
     ERR_NULL .fa_fail_early
     mov [rbp - FA_STR], rax
@@ -831,8 +821,8 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     mov r14, rax               ; r14 = result list
 
     ; Init state
-    pop rcx                    ; pos
-    pop r8                     ; endpos
+    mov rcx, [rbp - FA_POS]
+    mov r8, [rbp - FA_ENDPOS]
     lea rdi, [rbp - FA_STATE]
     mov rsi, [rbp - FA_PAT]
     mov rdx, [rbp - FA_STR]
@@ -908,16 +898,14 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 .fa_multi_groups:
     ; Create tuple of group(1)..group(N) strings
     mov edi, r15d              ; N groups
-    push r15
     call tuple_new
-    pop r15
     mov rbx, rax               ; rbx = tuple
 
     mov ecx, 1                 ; group index (1-based)
 .fa_mg_loop:
     cmp ecx, r15d
     ja .fa_mg_done
-    push rcx
+    mov [rbp - FA_I], rcx
 
     ; Get marks for group ecx: state marks[2*(ecx-1)] and marks[2*(ecx-1)+1]
     ; State marks are 0-based: MARK 0/1 = group 1, MARK 2/3 = group 2, etc.
@@ -947,14 +935,12 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; Set tuple[group-1] = (rax, edx)
     ; Fresh strings from sre_substr_from_state have refcount=1;
     ; tuple takes ownership without INCREF. None has no RC_BIT.
-    pop rcx
-    push rcx
+    mov rcx, [rbp - FA_I]
     lea esi, [ecx - 1]
     movsx rsi, esi
     mov r8, [rbx + PyTupleObject.ob_item]
     mov [r8 + rsi * 8], rax
 
-    pop rcx
     inc ecx
     jmp .fa_mg_loop
 
@@ -988,10 +974,10 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     mov [rdi + SRE_State.str_start], rcx
 
     ; Check if past end
-    push rcx
+    mov [rbp - FA_I], rcx
     lea rdi, [rbp - FA_STATE]
     call sre_string_len
-    pop rcx
+    mov rcx, [rbp - FA_I]
     cmp rcx, rax
     ja .fa_done
 
@@ -1018,11 +1004,7 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     lea rdi, [rbp - FA_STATE]
     call sre_state_fini
     jmp .fa_fail_early
-.fa_error:
-    SET_EXC exc_TypeError_type, "findall() requires a string argument"
 .fa_fail_early:
-    ; Reached with an argument still pushed, so rsp is set rather than popped.
-    lea rsp, [rbp - FA_BASE]
     xor eax, eax
     pop r15
     pop r14
@@ -1056,10 +1038,12 @@ SUB_LITERAL  equ 88
 SUB_NPIECES  equ 96
 SUB_BADIDX   equ 104
 SUB_STATE    equ 104 + SRE_State_size
-SUB_FRAME    equ 112 + SRE_State_size ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
+SUB_TMP      equ SUB_STATE + 8     ; a piece being appended, owned
+SUB_TMP2     equ SUB_STATE + 16    ; sre_concat's answer, across the decrefs
+SUB_FRAME    equ SUB_STATE + 24    ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SUB_BASE     equ SUB_FRAME + 40       ; rsp after the prologue's five pushes
 
-DEF_FUNC sre_pattern_sub_method, SUB_FRAME
+DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1236,21 +1220,17 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; Concat with result
     mov rdi, [rbp - SUB_RESULT]
     mov rsi, rax
-    push rax                   ; save for DECREF
-    push rdi
-    push rsi
+    mov [rbp - SUB_TMP], rax    ; the piece, released below
     mov rax, [rbp - SUB_PAT]
     mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
     extern sre_concat
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    push rax                   ; save new result
+    mov [rbp - SUB_TMP2], rax
     mov rdi, [rbp - SUB_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SUB_TMP2]
     mov [rbp - SUB_RESULT], rax
-    pop rdi
+    mov rdi, [rbp - SUB_TMP]
     call obj_decref
     cmp qword [rbp - SUB_RESULT], 0
     je .sub_abort
@@ -1332,10 +1312,10 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     pop r12
 
 .sub_repl_concated:
-    push rax
+    mov [rbp - SUB_TMP2], rax
     mov rdi, [rbp - SUB_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SUB_TMP2]
     mov [rbp - SUB_RESULT], rax
     test rax, rax
     jz .sub_abort
@@ -1390,7 +1370,7 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     pop rsi                    ; the replacement Value
     push rsi                   ; save for DECREF
     push rsi                   ; alignment
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .sub_repl_none
     inc qword [rbp - SUB_NPIECES]
@@ -1440,10 +1420,8 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov [rdi + SRE_State.str_start], r13
 
     ; Check if past end
-    push r13
     lea rdi, [rbp - SUB_STATE]
-    call sre_string_len
-    pop r13
+    call sre_string_len         ; r13 survives it
     cmp r13, rax
     ja .sub_finish
 
@@ -1475,20 +1453,16 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SUB_RESULT]
     mov rsi, rax
-    push rax
-    push rdi
-    push rsi
+    mov [rbp - SUB_TMP], rax    ; the piece, released below
     mov rax, [rbp - SUB_PAT]
     mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
     call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    push rax
+    mov [rbp - SUB_TMP2], rax
     mov rdi, [rbp - SUB_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SUB_TMP2]
     mov [rbp - SUB_RESULT], rax
-    pop rdi
+    mov rdi, [rbp - SUB_TMP]
     call obj_decref
     cmp qword [rbp - SUB_RESULT], 0
     je .sub_abort
@@ -1605,9 +1579,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     leave
     ret
 
-.sub_error:
-    SET_EXC exc_TypeError_type, "sub() requires repl and string arguments"
-    jmp .sub_abort_out
 END_FUNC sre_pattern_sub_method
 
 ;; ============================================================================
@@ -1631,10 +1602,12 @@ SN_LITERAL  equ 88
 SN_NPIECES  equ 96
 SN_BADIDX   equ 104
 SN_STATE    equ 104 + SRE_State_size
-SN_FRAME    equ 112 + SRE_State_size  ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
+SN_TMP      equ SN_STATE + 8      ; a piece being appended, owned
+SN_TMP2     equ SN_STATE + 16     ; sre_concat's answer, across the decrefs
+SN_FRAME    equ SN_STATE + 24     ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SN_BASE     equ SN_FRAME + 40         ; rsp after the prologue's five pushes
 
-DEF_FUNC sre_pattern_subn_method, SN_FRAME
+DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
     push rbx
     push r12
     push r13
@@ -1795,20 +1768,16 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SN_RESULT]
     mov rsi, rax
-    push rax
-    push rdi
-    push rsi
+    mov [rbp - SN_TMP], rax    ; the piece, released below
     mov rax, [rbp - SN_PAT]
     mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    push rax
+    mov [rbp - SN_TMP2], rax
     mov rdi, [rbp - SN_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SN_TMP2]
     mov [rbp - SN_RESULT], rax
-    pop rdi
+    mov rdi, [rbp - SN_TMP]
     call obj_decref
     cmp qword [rbp - SN_RESULT], 0
     je .subn_abort
@@ -1890,10 +1859,10 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     pop r12
 
 .subn_repl_concated:
-    push rax
+    mov [rbp - SN_TMP2], rax
     mov rdi, [rbp - SN_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SN_TMP2]
     mov [rbp - SN_RESULT], rax
     test rax, rax
     jz .subn_abort
@@ -1947,7 +1916,7 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     pop rsi                    ; the replacement Value
     push rsi                   ; save for DECREF
     push rsi                   ; alignment
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .subn_repl_none
     inc qword [rbp - SN_NPIECES]
@@ -1993,10 +1962,8 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     mov [rdi + SRE_State.str_pos], r13
     mov [rdi + SRE_State.str_start], r13
 
-    push r13
     lea rdi, [rbp - SN_STATE]
-    call sre_string_len
-    pop r13
+    call sre_string_len         ; r13 survives it
     cmp r13, rax
     ja .subn_finish
 
@@ -2027,20 +1994,16 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SN_RESULT]
     mov rsi, rax
-    push rax
-    push rdi
-    push rsi
+    mov [rbp - SN_TMP], rax    ; the piece, released below
     mov rax, [rbp - SN_PAT]
     mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
     call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    push rax
+    mov [rbp - SN_TMP2], rax
     mov rdi, [rbp - SN_RESULT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SN_TMP2]
     mov [rbp - SN_RESULT], rax
-    pop rdi
+    mov rdi, [rbp - SN_TMP]
     call obj_decref
     cmp qword [rbp - SN_RESULT], 0
     je .subn_abort
@@ -2171,9 +2134,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     leave
     ret
 
-.subn_error:
-    SET_EXC exc_TypeError_type, "subn() requires repl and string arguments"
-    jmp .subn_abort_out
 END_FUNC sre_pattern_subn_method
 
 ;; ============================================================================
@@ -2188,7 +2148,7 @@ SP_LASTEND  equ 48
 SP_STATE    equ 48 + SRE_State_size  ; state base at BOTTOM of frame
 SP_FRAME    equ 48 + SRE_State_size
 
-DEF_FUNC sre_pattern_split_method, SP_FRAME
+DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -2265,7 +2225,6 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
 .split_cap_loop:
     cmp ebx, r15d
     ja .split_no_captures
-    push rbx
     ; Get marks for group ebx: state marks[2*(ebx-1)] and marks[2*(ebx-1)+1]
     lea rdi, [rbp - SP_STATE]
     mov rax, [rdi + SRE_State.marks]
@@ -2291,8 +2250,7 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     mov rsi, rax
     call list_append_steal    ; err: a list built here is not being sorted
 
-    pop rbx
-    inc ebx
+    inc ebx                    ; rbx is callee-saved: it survives both calls
     jmp .split_cap_loop
 
 .split_no_captures:
@@ -2311,10 +2269,8 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     mov [rdi + SRE_State.str_pos], r13
     mov [rdi + SRE_State.str_start], r13
 
-    push r13
     lea rdi, [rbp - SP_STATE]
-    call sre_string_len
-    pop r13
+    call sre_string_len         ; r13 survives it
     cmp r13, rax
     ja .split_finish
     jmp .split_loop
@@ -2352,8 +2308,6 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini
     jmp .split_fail_early
-.split_error:
-    SET_EXC exc_TypeError_type, "split() requires a string argument"
 .split_fail_early:
     xor eax, eax
     pop r15
@@ -2527,16 +2481,16 @@ DEF_FUNC sre_pattern_getattr
     jmp .ga_bind
 
 .ga_bind:
-    ; rax = builtin func from builtin_func_new
-    push rax                    ; save func
+    ; rax = builtin func from builtin_func_new.  The name (r12) and self
+    ; (rbx) are not needed past method_new, so they carry the two results.
+    mov r12, rax                ; save func
     mov rdi, rax                ; func
     mov rsi, rbx                ; self (pattern)
     call method_new
-    push rax
-    mov rdi, [rsp + 8]         ; DECREF unbound func
+    mov rbx, rax
+    mov rdi, r12                ; DECREF unbound func
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, rbx
     pop r12
     pop rbx
     leave
@@ -2639,7 +2593,6 @@ END_FUNC sre_pattern_copy_method
 ;; sre_pattern_hash(PyObject* self) -> i64
 ;; hash(pattern_str) XOR flags XOR (groups << 16)
 ;; ============================================================================
-extern str_hash
 
 DEF_FUNC sre_pattern_hash, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2682,7 +2635,6 @@ END_FUNC sre_pattern_hash
 ;;   -> rax = Value
 ;; Supports PY_EQ and PY_NE only. Compares type, flags, groups, pattern string.
 ;; ============================================================================
-extern str_compare
 
 DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
     push rbx
@@ -2772,7 +2724,7 @@ FIT_END   equ 16
 FIT_STR   equ 24
 FIT_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
 FIT_BASE  equ 48
-DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
+DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
     push rbx
     push r12
     push r13
@@ -2804,8 +2756,6 @@ DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
     leave
     ret
 
-.fi_error:
-    SET_EXC exc_TypeError_type, "finditer() requires a string argument"
 .fi_fail:
     ; Reached with the arguments still pushed, so rsp is set, not popped.
     lea rsp, [rbp - FIT_BASE]
@@ -2825,7 +2775,7 @@ END_FUNC sre_pattern_finditer_method
 ;; sre_scanner_new(rdi=pattern, rsi=string, rdx=pos, rcx=endpos) -> rax
 ;; Allocates and initializes an SRE_ScannerObject.
 ;; ============================================================================
-DEF_FUNC sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -2875,7 +2825,7 @@ END_FUNC sre_scanner_new
 ;; ============================================================================
 ;; sre_scanner_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2912,22 +2862,23 @@ END_FUNC sre_scanner_dealloc
 ;; ============================================================================
 ;; sre_scanner_iter_self(rdi=self) -> rax (no edx, tp_iter convention)
 ;; ============================================================================
-DEF_FUNC_BARE sre_scanner_iter_self
+DEF_FUNC_BARE_LOCAL sre_scanner_iter_self
     INCREF rdi
     mov rax, rdi
     ret
 END_FUNC sre_scanner_iter_self
 
 ;; ============================================================================
-;; sre_scanner_iternext(rdi=self) -> (rax, edx) fat value
+;; sre_scanner_iternext(rdi=self) -> rax = a match object, or 0
 ;; Fails: 0?
 ;; Returns next match via sre_search, or NULL on exhaustion.
 ;; ============================================================================
 SI_SELF    equ 8
 SI_STATE   equ 8 + SRE_State_size
-SI_FRAME   equ 8 + SRE_State_size
+SI_MATCH   equ SI_STATE + 8     ; the new match object, across sre_state_fini
+SI_FRAME   equ SI_STATE + 8     ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC sre_scanner_iternext, SI_FRAME
+DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
     push rbx
     push r12
     push r13
@@ -2975,7 +2926,7 @@ DEF_FUNC sre_scanner_iternext, SI_FRAME
     mov rsi, [rbx + SRE_ScannerObject.pattern]
     mov rdx, [rbx + SRE_ScannerObject.string]
     call sre_match_new
-    push rax                   ; save match object
+    mov [rbp - SI_MATCH], rax  ; save match object
 
     ; Clean up state
     lea rdi, [rbp - SI_STATE]
@@ -2993,7 +2944,7 @@ DEF_FUNC sre_scanner_iternext, SI_FRAME
 .si_advance_ok:
     mov [rbx + SRE_ScannerObject.pos], rax
 
-    pop rax                    ; match object
+    mov rax, [rbp - SI_MATCH]  ; match object
                                ; caller V_PACKs (rax, rdx), so scanner.search()
                                ; handed back whatever edx happened to hold.
                                ; With the ordinary allocator that looked like a
@@ -3041,7 +2992,7 @@ END_FUNC sre_scanner_iternext
 ;; sre_scanner_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.search() — same as iternext but returns None instead of NULL
 ;; ============================================================================
-DEF_FUNC sre_scanner_search_method
+DEF_FUNC_LOCAL sre_scanner_search_method
     mov rdi, [rdi]             ; self = args[0] payload
     call sre_scanner_iternext
     ERR_PENDING .ssm_done
@@ -3060,9 +3011,10 @@ END_FUNC sre_scanner_search_method
 ;; ============================================================================
 SM2_SELF   equ 8
 SM2_STATE  equ 8 + SRE_State_size
-SM2_FRAME  equ 8 + SRE_State_size
+SM2_MATCH  equ SM2_STATE + 8    ; the new match object, across sre_state_fini
+SM2_FRAME  equ SM2_STATE + 8    ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC sre_scanner_match_method, SM2_FRAME
+DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
     push rbx
     push r12
     push r13
@@ -3117,7 +3069,7 @@ DEF_FUNC sre_scanner_match_method, SM2_FRAME
     mov rsi, [rbx + SRE_ScannerObject.pattern]
     mov rdx, [rbx + SRE_ScannerObject.string]
     call sre_match_new
-    push rax
+    mov [rbp - SM2_MATCH], rax
 
     lea rdi, [rbp - SM2_STATE]
     call sre_state_fini
@@ -3132,7 +3084,7 @@ DEF_FUNC sre_scanner_match_method, SM2_FRAME
 .sm2_adv_ok:
     mov [rbx + SRE_ScannerObject.pos], rax
 
-    pop rax
+    mov rax, [rbp - SM2_MATCH]
 
     pop r13
     pop r12
@@ -3171,7 +3123,7 @@ END_FUNC sre_scanner_match_method
 ;; ============================================================================
 ;; sre_scanner_getattr(rdi=self, rsi=name) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_scanner_getattr
+DEF_FUNC_LOCAL sre_scanner_getattr
     push rbx
     push r12
 
@@ -3215,15 +3167,16 @@ DEF_FUNC sre_scanner_getattr
     jmp .sga_bind
 
 .sga_bind:
-    push rax
+    ; The name (r12) and self (rbx) are not needed past method_new, so they
+    ; carry the two results.
+    mov r12, rax
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    push rax
-    mov rdi, [rsp + 8]
+    mov rbx, rax
+    mov rdi, r12
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, rbx
     pop r12
     pop rbx
     leave

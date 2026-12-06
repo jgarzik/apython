@@ -15,14 +15,12 @@ extern gc_dealloc
 extern ap_free
 extern obj_hash
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern str_type
 extern str_char_table
 extern obj_richcompare_bool
 extern ap_memcpy
 extern ap_memset
-extern fatal_error
 extern type_type
 
 ; Set entry layout constants
@@ -144,39 +142,6 @@ set_empty_entries:
     times SET_ENTRY_SIZE / 8 dq 0
 
 section .text
-
-;; ============================================================================
-;; set_release_table(rdi = set) -> void
-;;
-;; Give the table back and point the set at the shared empty one.  What
-;; clear() means: the alternative is to keep a table whose every slot is now
-;; dead, which leaves a set that held a million elements holding a million
-;; slots.  CPython's set_clear does the same -- it calls set_table_resize
-;; down to PySet_MINSIZE -- and dict_release_tables is this function for
-;; dicts.
-;;
-;; The keys are the CALLER's to release; this only touches storage.
-;; ============================================================================
-global set_release_table
-DEF_FUNC set_release_table, 8           ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx + PySetObject.entries]
-    lea rax, [rel set_empty_entries]
-    cmp rdi, rax
-    je .srt_done                        ; already shared; nothing to release
-    call ap_free
-    lea rax, [rel set_empty_entries]
-    mov [rbx + PySetObject.entries], rax
-    mov qword [rbx + PySetObject.capacity], SET_EMPTY_CAP
-    mov qword [rbx + PySetObject.dk_tombstones], 0
-    mov qword [rbx + PySetObject.set_finger], 0
-    mov qword [rbx + PySetObject.set_hash], -1
-.srt_done:
-    pop rbx
-    leave
-    ret
-END_FUNC set_release_table
 
 ;; ============================================================================
 ;; set_result_type(rdi = a set or frozenset) -> rax = the type a derived set
@@ -700,7 +665,7 @@ END_FUNC set_resize_to
 ;; tombstone-heavy table (add/discard churn with flat ob_size, e.g. n-queens)
 ;; reclaims tombstones without unbounded growth.
 ;; ============================================================================
-DEF_FUNC_BARE set_resize
+DEF_FUNC_BARE_LOCAL set_resize
     mov rsi, [rdi + PySetObject.ob_size]
     mov rax, rsi
     add rsi, rsi                ; used * 2
@@ -1366,6 +1331,7 @@ END_FUNC set_contains_prehashed
 ;; ============================================================================
 SCT_TMP   equ 8             ; the frozenset standing in for a set key, or 0
 SCT_KEY   equ 16            ; the key Value being looked up
+SCT_RES   equ 24            ; the answer, across the frozenset's release
 SCT_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
 DEF_FUNC set_contains, SCT_FRAME
     push rbx
@@ -1394,12 +1360,12 @@ DEF_FUNC set_contains, SCT_FRAME
     jne .sct_not_set
 .sct_unhashable:
     mov [rbp - SCT_KEY], rsi
-    push rdi
+    mov rbx, rdi                ; the set, across the call
     lea rsi, [rbp - SCT_KEY]
     lea rdi, [rel frozenset_type]
     mov edx, 1
-    call frozenset_type_call    ; err: tested below, after the pop
-    pop rdi
+    call frozenset_type_call    ; err: tested below
+    mov rdi, rbx
     test rax, rax
     jz .sct_failed
     mov [rbp - SCT_TMP], rax
@@ -1427,9 +1393,9 @@ DEF_FUNC set_contains, SCT_FRAME
     mov rdi, [rbp - SCT_TMP]
     test rdi, rdi
     jz .sct_out
-    push rax
+    mov [rbp - SCT_RES], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - SCT_RES]
 .sct_out:
     pop r14
     pop r13
@@ -1700,7 +1666,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_true:
     extern bool_true
-    lea rax, [rel bool_true]
+    RET_TRUE
     pop r13
     pop r12
     pop rbx
@@ -1708,8 +1674,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     ret
 
 .src_false:
-    extern bool_false
-    lea rax, [rel bool_false]
+    RET_FALSE
     pop r13
     pop r12
     pop rbx
@@ -1733,7 +1698,7 @@ END_FUNC set_richcompare
 ;; set_contains_sq(self, key) -> int (0/1)
 ;; sq_contains wrapper for the sequence methods (for "in" operator)
 ;; ============================================================================
-DEF_FUNC_BARE set_contains_sq
+DEF_FUNC_BARE_LOCAL set_contains_sq
     jmp set_contains
 END_FUNC set_contains_sq
 
@@ -1773,12 +1738,12 @@ DEF_FUNC set_remove, SRM_FRAME
     jne .sr_not_set
 .sr_unhashable:
     mov [rbp - SRM_KEY], rsi
-    push rdi
+    mov rbx, rdi                ; the set, across the call
     lea rsi, [rbp - SRM_KEY]
     lea rdi, [rel frozenset_type]
     mov edx, 1
-    call frozenset_type_call    ; err: tested below, after pop
-    pop rdi
+    call frozenset_type_call    ; err: tested below
+    mov rdi, rbx
     test rax, rax
     jz .sr_not_found
     mov [rbp - SRM_TMP], rax
@@ -1900,6 +1865,7 @@ END_FUNC set_dealloc
 ;; ============================================================================
 extern exc_TypeError_type
 
+STC_KEY   equ 8             ; the element, until set_add_steal takes it
 STC_EXC   equ 16            ; current_exception before the iteration started
 STC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 DEF_FUNC set_type_call, STC_FRAME
@@ -2015,10 +1981,9 @@ DEF_FUNC set_type_call, STC_FRAME
     ; Add to set (steal-on-success; on -1, .stc_add_raised releases it)
     mov rdi, rbx            ; set
     mov rsi, rax            ; key Value
-    push rax                ; save key Value (1 push = odd, matches ABI)
+    mov [rbp - STC_KEY], rax
     call set_add_steal
     ERR_M1 .stc_add_raised
-    add rsp, 8
     jmp .stc_iter_loop
 
 .stc_iter_done:
@@ -2044,7 +2009,7 @@ DEF_FUNC set_type_call, STC_FRAME
     ret
 
 .stc_add_raised:
-    pop rdi
+    mov rdi, [rbp - STC_KEY]
     DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
@@ -2095,7 +2060,7 @@ extern set_repr
 ;; set_len(PyObject *self) -> int64_t
 ;; Returns ob_size (number of items)
 ;; ============================================================================
-DEF_FUNC_BARE set_len
+DEF_FUNC_BARE_LOCAL set_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PySetObject.ob_size]
@@ -2111,7 +2076,7 @@ END_FUNC set_len
 ;; Create a new set iterator.
 ;; rdi = set
 ;; ============================================================================
-DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save set
@@ -2157,7 +2122,7 @@ END_FUNC set_tp_iter
 ;; rdi = iterator
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC_BARE set_iter_next
+DEF_FUNC_BARE_LOCAL set_iter_next
     mov r11, [rdi + PyDictIterObject.it_dict]      ; set
     test r11, r11
     jz .si_done                 ; already dropped, or cleared by the collector
@@ -2275,7 +2240,7 @@ END_FUNC set_iter_clear
 ;; ============================================================================
 ;; set_iter_self(PyObject *self) -> self with INCREF
 ;; ============================================================================
-DEF_FUNC_BARE set_iter_self
+DEF_FUNC_BARE_LOCAL set_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -2288,6 +2253,7 @@ END_FUNC set_iter_self
 ;; Fails: 0
 ;; ============================================================================
 global frozenset_type_call
+FTC_KEY   equ 8             ; the element, until set_add_steal takes it
 FTC_EXC   equ 16            ; current_exception before the iteration started
 FTC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 DEF_FUNC frozenset_type_call, FTC_FRAME
@@ -2403,10 +2369,9 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
 
     mov rdi, rbx
     mov rsi, rax
-    push rax
+    mov [rbp - FTC_KEY], rax
     call set_add_steal
     ERR_M1 .ftc_add_raised
-    add rsp, 8
     jmp .ftc_iter_loop
 
 .ftc_iter_done:
@@ -2436,7 +2401,7 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ret
 
 .ftc_add_raised:
-    pop rdi
+    mov rdi, [rbp - FTC_KEY]
     DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
@@ -2517,7 +2482,7 @@ SNB_RIGHT equ 24
 %%ok:
 %endmacro
 ;; set_nb_or(rdi = left, rsi = right) -> rax = new set Value (union) or 0
-DEF_FUNC set_nb_or, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_or, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2529,7 +2494,7 @@ DEF_FUNC set_nb_or, SNB_FRAME
 END_FUNC set_nb_or
 
 ;; set_nb_and(left, right, ltag, rtag) -> new set (intersection)
-DEF_FUNC set_nb_and, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_and, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2659,7 +2624,7 @@ DEF_FUNC set_swap_storage, 8        ; rsp 16-aligned at the call the macros belo
 END_FUNC set_swap_storage
 
 ;; set_nb_sub(left, right, ltag, rtag) -> new set (difference)
-DEF_FUNC set_nb_sub, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_sub, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2671,7 +2636,7 @@ DEF_FUNC set_nb_sub, SNB_FRAME
 END_FUNC set_nb_sub
 
 ;; set_nb_xor(left, right, ltag, rtag) -> new set (symmetric_difference)
-DEF_FUNC set_nb_xor, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_xor, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2875,7 +2840,7 @@ section .text
 ;; ============================================================================
 SET_ENTRY_KEY_GC     equ 8
 
-DEF_FUNC set_traverse, 16       ; + 4 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL set_traverse, 16       ; + 4 pushes = 48, 16-aligned
     push rbx
     push r12
     push r13

@@ -19,23 +19,19 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern str_type
-extern obj_dealloc
 extern ap_realloc
 extern ap_memcpy
-extern bool_true
-extern bool_false
-extern op_binary_op
-extern op_compare_op
 extern int_type
 extern int_add
 extern int_sub
 extern int_mul
 extern eval_exception_unwind
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_binary_op_add_int (7) -> nothing; pushes the sum and dispatches
@@ -54,8 +50,7 @@ DEF_FUNC_BARE op_binary_op_add_int
     cmp rax, [rel v_int_lo]
     jb .add_int_box
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .add_int_box:
     ; Two SmallInts whose sum overflows 51 bits always fit signed int64; box
     ; inline instead of deoptimizing back to BINARY_OP (122).
@@ -65,9 +60,7 @@ DEF_FUNC_BARE op_binary_op_add_int
     extern val_from_i64
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
-
+    DISPATCH_SKIP 1
 global op_binop_add_int_heap
 op_binop_add_int_heap:
     mov rdi, [r13 - 16]
@@ -96,8 +89,7 @@ op_binop_add_int_heap:
     DECREF_V_VM rdi, rcx
     VPOP rdi
     DECREF_V_VM rdi, rcx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .aih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -118,8 +110,7 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     cmp rdx, [rel v_int_lo]
     jb .sub_int_box
     VREPLACE2 rdx
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .sub_int_box:
     ; Two SmallInts whose difference overflows 51 bits always fit signed int64;
     ; box inline instead of deoptimizing back to BINARY_OP (122).
@@ -128,9 +119,7 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     mov rdi, rdx
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
-
+    DISPATCH_SKIP 1
 global op_binop_sub_int_heap
 op_binop_sub_int_heap:
     mov rdi, [r13 - 16]
@@ -159,8 +148,7 @@ op_binop_sub_int_heap:
     DECREF_V_VM rdi, rcx
     VPOP rdi
     DECREF_V_VM rdi, rcx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .sih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -180,8 +168,7 @@ DEF_FUNC_BARE op_binary_op_add_float
     movq rax, xmm0
     V_FROM_F64 rax, rdx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .add_float_deopt:
     ; Nothing was popped, so there is nothing to put back.
     mov byte [rbx - 2], 122
@@ -198,8 +185,7 @@ DEF_FUNC_BARE op_binary_op_subtract_float
     movq rax, xmm0
     V_FROM_F64 rax, rdx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .sub_float_deopt:
     ; Nothing was popped, so there is nothing to put back.
     mov byte [rbx - 2], 122
@@ -216,8 +202,7 @@ DEF_FUNC_BARE op_binary_op_multiply_float
     movq rax, xmm0
     V_FROM_F64 rax, rdx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .mul_float_deopt:
     ; Nothing was popped, so there is nothing to put back.
     mov byte [rbx - 2], 122
@@ -242,8 +227,7 @@ DEF_FUNC_BARE op_binary_op_truediv_float
     movq rax, xmm0
     V_FROM_F64 rax, rdx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .truediv_float_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -273,16 +257,13 @@ DEF_FUNC_BARE op_binary_op_multiply_int
     ; next iteration and ping-pong on every loop step.
     V_FROM_I64 rax, rdx, .mul_int_box
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .mul_int_box:
     PUBLISH_FRAME
     mov rdi, rax
     call val_from_i64
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
-
+    DISPATCH_SKIP 1
 global op_binop_mul_int_heap
 op_binop_mul_int_heap:
     mov rdi, [r13 - 16]
@@ -311,8 +292,7 @@ op_binop_mul_int_heap:
     DECREF_V_VM rdi, rcx
     VPOP rdi
     DECREF_V_VM rdi, rcx
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .mih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -346,8 +326,7 @@ DEF_FUNC_BARE op_binary_op_floordiv_int
     ; -2^50 // -1 is 2^50, one past the immediate range: still range-checked.
     V_FROM_I64 rax, rdx, .fdiv_int_deopt
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .fdiv_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -397,7 +376,7 @@ int_cmp_result:
                                 ;   comparison a NaN answers True
     db 0, 0, 1, 0               ; PY_GT = 4
     db 0, 0, 1, 1               ; PY_GE = 5
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_compare_op_int (58) -> nothing; replaces the pair with a bool
@@ -419,8 +398,7 @@ DEF_FUNC_BARE op_compare_op_int
     lea rdx, [rel int_cmp_result]
     movzx eax, byte [rdx + rax]
     VREPLACE2_BOOL rax, rdx
-    add rbx, 2                  ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .cmp_int_deopt:
     ; Rewrite back to COMPARE_OP (107) and re-execute; the operands are
     ; untouched, because nothing was popped.
@@ -444,8 +422,7 @@ DEF_FUNC_BARE op_binary_op_and_int
     and rax, rdx
     add rax, rcx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .and_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -467,8 +444,7 @@ DEF_FUNC_BARE op_binary_op_or_int
     or rax, rdx
     add rax, rcx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .or_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -487,8 +463,7 @@ DEF_FUNC_BARE op_binary_op_xor_int
     xor rax, rdx
     xor rax, [rel v_int_bias]
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .xor_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -528,8 +503,7 @@ DEF_FUNC_BARE op_binary_op_remainder_int
     ; |result| < |divisor| <= 2^50, so the answer is always an immediate.
     add rdx, [rel v_int_bias]
     VREPLACE2 rdx
-    add rbx, 2
-    DISPATCH
+    DISPATCH_SKIP 1
 .mod_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -563,8 +537,7 @@ DEF_FUNC_BARE op_binary_op_lshift_int
     jne .lsh_int_deopt          ; bits fell off the top
     V_FROM_I64 rdx, rax, .lsh_int_deopt
     VREPLACE2 rdx
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .lsh_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -588,8 +561,7 @@ DEF_FUNC_BARE op_binary_op_rshift_int
     sar rdx, cl
     add rdx, [rel v_int_bias]
     VREPLACE2 rdx
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .rsh_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -633,8 +605,7 @@ DEF_FUNC_BARE op_binary_op_power_int
 .pow_int_fits:
     V_FROM_I64 rax, rdx, .pow_int_deopt
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .pow_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -662,8 +633,7 @@ DEF_FUNC_BARE op_binary_op_truediv_int
     movq rax, xmm0
     V_FROM_F64 rax, rdx
     VREPLACE2 rax
-    add rbx, 2                 ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .tdiv_int_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
@@ -708,8 +678,7 @@ DEF_FUNC_BARE op_compare_op_float
     lea rdx, [rel int_cmp_result]
     movzx eax, byte [rdx + rax]
     VREPLACE2_BOOL rax, rdx
-    add rbx, 2                  ; skip CACHE
-    DISPATCH
+    DISPATCH_SKIP 1
 .cf_deopt:
     ; Nothing was popped, so there is nothing to put back.
     mov byte [rbx - 2], 107     ; COMPARE_OP
@@ -937,8 +906,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
 
     sub r13, 16                 ; both operands leave the stack
     DECREF_V_VM r14, rcx
-    add rbx, 4                  ; the CACHE, and the STORE_FAST just performed
-    DISPATCH
+    DISPATCH_SKIP 2         ; the CACHE, and the STORE_FAST just performed
 
 .biau_deopt:
     ; Rewrite to BINARY_OP (122) and re-execute.  Nothing has been popped and

@@ -50,18 +50,13 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 
 extern obj_call_n
-extern builtin_func_type
 extern method_type
 extern obj_decref
 extern none_singleton
-extern bool_true
-extern bool_false
 extern frameobj_for
 extern frameobj_refresh_pos
-extern code_addr2line
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
 extern opcode_trace_table
@@ -178,7 +173,7 @@ END_FUNC systrace_after_fork_child
 ;; ============================================================================
 ;; systrace_recount() -> nothing (systrace_any updated)
 ;; ============================================================================
-DEF_FUNC_BARE systrace_recount
+DEF_FUNC_BARE_LOCAL systrace_recount
     xor eax, eax
     cmp qword [gs:ThreadState.sys_tracefunc], 0
     jne .src_on
@@ -197,7 +192,7 @@ END_FUNC systrace_recount
 ;; A trace function is set, and we are not already inside one.  Everything
 ;; below opens with this, because the answer is the same for all five events.
 ;; ============================================================================
-DEF_FUNC_BARE systrace_active
+DEF_FUNC_BARE_LOCAL systrace_active
     xor eax, eax
     cmp qword [gs:ThreadState.tracing_depth], 0
     jne .sta_no
@@ -226,6 +221,7 @@ SI_KW_NAMES equ 56
 SI_PREV_EV   equ 64
 SI_PREV_FR   equ 72
 SI_PREV_FLOC equ 80
+SI_RES       equ 88         ; the callback's result, across the epilogue's calls
 SI_FRAME     equ 96
 DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov [rbp - SI_FN], rdi
@@ -313,21 +309,18 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     jz .si_no_sync
     cmp qword [gs:ThreadState.ts_trace_flocals], 0
     je .si_no_sync
-    push rax
-    sub rsp, 8
+    mov [rbp - SI_RES], rax
     mov rdi, [rbp - SI_ARGS]
     call systrace_locals_to_fast
     test eax, eax
     jnz .si_sync_ok
     ; Warning escalated to error (e.g. -Werror): drop callback result.
-    pop rcx
-    pop rdi
+    mov rdi, [rbp - SI_RES]
     XDECREF_V rdi, rdx
     xor eax, eax
     jmp .si_no_sync
 .si_sync_ok:
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SI_RES]
 .si_no_sync:
     dec qword [gs:ThreadState.tracing_depth]
     mov rcx, [rbp - SI_PREV_FLOC]
@@ -337,8 +330,7 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov rcx, [rbp - SI_PREV_EV]
     mov [gs:ThreadState.ts_trace_event], rcx
 
-    push rax
-    sub rsp, 8
+    mov [rbp - SI_RES], rax
     mov rsi, [rbp - SI_SAVED]
     test rsi, rsi
     jz .si_exc_settled
@@ -353,14 +345,13 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov rdi, [rbp - SI_SAVED]
     call obj_decref
 .si_exc_settled:
-    add rsp, 8
     mov rdi, [rbp - SI_ARGS + 8]
     call obj_decref
     mov rdi, [rbp - SI_ARGS]
     call obj_decref
     mov rax, [rbp - SI_KW_NAMES]
     mov [gs:ThreadState.kw_names_pending], rax
-    pop rax
+    mov rax, [rbp - SI_RES]
     leave
     ret
 .si_fail:
@@ -387,7 +378,7 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     test rsi, rsi
     jz .sr_failed
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .sr_drop_result
 
@@ -442,8 +433,7 @@ SPR_EVENT equ 8
 SPR_ARG   equ 16
 SPR_OBJ   equ 24
 SPR_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
-global systrace_profile
-DEF_FUNC systrace_profile, 48
+DEF_FUNC_LOCAL systrace_profile, 48
     mov [rbp - SPR_EVENT], rdi
     mov [rbp - SPR_ARG], rsi
     cmp qword [gs:ThreadState.tracing_depth], 0
@@ -565,9 +555,10 @@ END_FUNC systrace_c_event
 ;; it is why a frame entered while tracing is off is never traced.
 ;; ============================================================================
 STC_OBJ   equ 8
-STC_FRAME equ 24            ; + 0 pushes = 24; padded to 32 below
+STC_TMP   equ 16            ; a temporary held across a call
+STC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global systrace_call
-DEF_FUNC systrace_call, 32
+DEF_FUNC systrace_call, STC_FRAME
     ; A generator function's first pass through eval_frame exists only to run
     ; RETURN_GENERATOR and hand back the generator object; CPython reports
     ; nothing for it, and the 'call' its caller sees comes from the first
@@ -583,7 +574,7 @@ DEF_FUNC systrace_call, 32
 .stc_not_birth:
 
     lea rdi, [rel ev_call]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_profile
     test eax, eax
     js .stc_out
@@ -628,15 +619,15 @@ DEF_FUNC systrace_call, 32
     mov rdi, [gs:ThreadState.sys_tracefunc]
     mov rsi, rax
     lea rdx, [rel ev_call]
-    lea rcx, [rel none_singleton]   ; the arg is borrowed; invoke never drops it
+    LOAD_NONE rcx    ; the arg is borrowed; invoke never drops it
     call systrace_invoke
     mov rsi, rax
     mov rdi, [rbp - STC_OBJ]
     call systrace_result
-    push rax
+    mov [rbp - STC_TMP], rax
     mov rdi, [rbp - STC_OBJ]
     call obj_decref
-    pop rax
+    mov rax, [rbp - STC_TMP]
     leave
     ret
 .stc_none:
@@ -658,9 +649,9 @@ END_FUNC systrace_call
 STL_EVENT equ 8
 STL_ARG   equ 16
 STL_OBJ   equ 24
-STL_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
-global systrace_local
-DEF_FUNC systrace_local, 48
+STL_TMP   equ 32            ; a temporary held across a call
+STL_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL systrace_local, STL_FRAME
     mov [rbp - STL_EVENT], rdi
     mov [rbp - STL_ARG], rsi
 
@@ -690,10 +681,10 @@ DEF_FUNC systrace_local, 48
     mov rsi, rax
     mov rdi, [rbp - STL_OBJ]
     call systrace_result
-    push rax
+    mov [rbp - STL_TMP], rax
     mov rdi, [rbp - STL_OBJ]
     call obj_decref
-    pop rax
+    mov rax, [rbp - STL_TMP]
     leave
     ret
 .stl_none:
@@ -717,7 +708,7 @@ global systrace_return
 DEF_FUNC systrace_return, STR_FRAME
     test rdi, rdi
     jnz .str_have
-    lea rdi, [rel none_singleton]
+    LOAD_NONE rdi
 .str_have:
     mov [rbp - STR_VAL], rdi
     ; The position the frame reached, while its IP is still readable: after
@@ -833,7 +824,7 @@ DEF_FUNC systrace_line, STLN_FRAME
 
 .sln_fire:
     lea rdi, [rel ev_line]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_local
     test eax, eax
     js .sln_ret
@@ -851,7 +842,7 @@ DEF_FUNC systrace_line, STLN_FRAME
     cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
     je .sln_none
     lea rdi, [rel ev_opcode]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     call systrace_local
 .sln_ret:
     leave
@@ -917,7 +908,7 @@ DEF_FUNC systrace_exception, STE_FRAME
     mov rcx, [rbx + PyExceptionObject.exc_tb]
     test rcx, rcx
     jnz .ste_have_tb
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .ste_have_tb:
     mov [rdx + 16], rcx
     INCREF rcx
@@ -1016,7 +1007,7 @@ DEF_FUNC systrace_stop_iteration, STSI_FSIZE
 
 .stsi_is_gen:
     mov rax, [rdx + PyGenObject.gi_return_value]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .stsi_ret_ready
     xor eax, eax                ; None -> StopIteration() with empty args
@@ -1183,12 +1174,12 @@ END_FUNC sysprofile_install
 ;; systrace_hook_arg(rdi = args, rsi = nargs) -> rax = the function, with a
 ;;   new reference, or 0 for None and for no argument
 ;; ============================================================================
-DEF_FUNC_BARE systrace_hook_arg
+DEF_FUNC_BARE_LOCAL systrace_hook_arg
     xor eax, eax
     test rsi, rsi
     jz .sha_done
     mov rax, [rdi]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sha_keep
     xor eax, eax
@@ -1212,7 +1203,7 @@ DEF_FUNC sys_settrace_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1277,7 +1268,7 @@ DEF_FUNC sys_gettrace_func
     mov rax, [gs:ThreadState.sys_tracefunc]
     test rax, rax
     jnz .sgt_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sgt_have:
     INCREF rax
     leave
@@ -1298,7 +1289,7 @@ DEF_FUNC sys_setprofile_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call sysprofile_install
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1313,7 +1304,7 @@ DEF_FUNC sys_getprofile_func
     mov rax, [gs:ThreadState.sys_profilefunc]
     test rax, rax
     jnz .sgp_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .sgp_have:
     INCREF rax
     leave
@@ -1481,7 +1472,7 @@ DEF_FUNC_LOCAL systrace_locals_to_fast, SLF_FRAME
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]
     test rdi, rdi
     jz .slf_next
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [r12 + PyFrame.localsplus + rcx*8], rax
     XDECREF_V rdi, rdx
 

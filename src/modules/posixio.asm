@@ -9,6 +9,7 @@
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern list_new
@@ -19,10 +20,8 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern none_singleton
 extern set_oserror
 extern set_exception
-extern set_type_error_counted
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern ap_strcmp
@@ -55,8 +54,6 @@ extern listxattr
 extern llistxattr
 extern flistxattr
 
-PIO_EINTR          equ 4
-PIO_ERANGE         equ 34
 PIO_IOV_MAX        equ 1024
 PIO_SPLICE_MOVE    equ 1
 PIO_SPLICE_NONBLK  equ 2
@@ -255,9 +252,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_grow_fail1:
     add rsp, 16
     jmp .iov_item_fail
-.iov_not_bytes:
-    SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    jmp .iov_item_fail
 .iov_too_many:
     SET_EXC exc_ValueError_type, "too many buffers"
 .iov_item_fail:
@@ -309,7 +303,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 
     test r12, r12
     jns .iov_ok
-    cmp ebx, PIO_EINTR
+    cmp ebx, EINTR
     jne .iov_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -329,7 +323,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     mov edi, ebx
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -338,7 +332,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     SET_EXC exc_TypeError_type, "invalid number of arguments"
 .iov_fail:
     call .iov_cleanup
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -386,25 +380,25 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 END_FUNC pio_iov_common
 
 ;; pio_readv(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_readv
+DEF_FUNC_BARE_LOCAL pio_readv
     xor edx, edx
     jmp pio_iov_common
 END_FUNC pio_readv
 
 ;; pio_writev(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_writev
+DEF_FUNC_BARE_LOCAL pio_writev
     mov edx, 1
     jmp pio_iov_common
 END_FUNC pio_writev
 
 ;; pio_preadv(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_preadv
+DEF_FUNC_BARE_LOCAL pio_preadv
     mov edx, 2
     jmp pio_iov_common
 END_FUNC pio_preadv
 
 ;; pio_pwritev(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_pwritev
+DEF_FUNC_BARE_LOCAL pio_pwritev
     mov edx, 3
     jmp pio_iov_common
 END_FUNC pio_pwritev
@@ -560,7 +554,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_OSRC_V]
     test rdi, rdi
     jz .zc_no_osrc
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_osrc
     call obj_as_index
@@ -573,7 +567,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_ODST_V]
     test rdi, rdi
     jz .zc_no_odst
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_odst
     call obj_as_index
@@ -617,7 +611,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 
     test r12, r12
     jns .zc_ok
-    cmp ebx, PIO_EINTR
+    cmp ebx, EINTR
     jne .zc_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -645,7 +639,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 .zc_argerr:
     SET_EXC exc_TypeError_type, "invalid number of arguments"
 .zc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -653,13 +647,13 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 END_FUNC pio_zerocopy_common
 
 ;; pio_splice(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_splice
+DEF_FUNC_BARE_LOCAL pio_splice
     xor edx, edx
     jmp pio_zerocopy_common
 END_FUNC pio_splice
 
 ;; pio_copy_file_range(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_copy_file_range
+DEF_FUNC_BARE_LOCAL pio_copy_file_range
     mov edx, 1
     jmp pio_zerocopy_common
 END_FUNC pio_copy_file_range
@@ -872,7 +866,7 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
 .gxa_err:
     call __errno_location
     mov ebx, [rax]
-    cmp ebx, PIO_ERANGE
+    cmp ebx, ERANGE
     jne .gxa_oserr
     cmp qword [rbp - XA_BUF], 0
     je .gxa_oserr
@@ -1008,7 +1002,7 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
 .sxa_c2:
     test ebx, ebx
     js .sxa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1107,7 +1101,7 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
 .rxa_c2:
     test ebx, ebx
     js .rxa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1164,7 +1158,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     jz .lxa_dot
     mov rcx, [rbp - XA_ARGS]
     mov rdi, [rcx]
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp rdi, r8
     je .lxa_dot
     mov [rbp - XA_FLAGS], rdi
@@ -1270,7 +1264,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
 .lxa_err:
     call __errno_location
     mov ebx, [rax]
-    cmp ebx, PIO_ERANGE
+    cmp ebx, ERANGE
     jne .lxa_oserr
     cmp qword [rbp - XA_BUF], 0
     je .lxa_oserr

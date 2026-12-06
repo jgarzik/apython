@@ -25,13 +25,10 @@ extern gc_dealloc
 extern ap_free
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern dict_new
-extern dict_set
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -138,7 +135,7 @@ DEF_FUNC asyncio_run_func, AR_FRAME
 .ar_reentrant:
     SET_EXC exc_RuntimeError_type, "asyncio.run() cannot be called from a running event loop"
 .ar_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -150,7 +147,9 @@ END_FUNC asyncio_run_func
 ;; Fails: 0
 ;; Returns a SleepAwaitable.
 ;; ============================================================================
-DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
+ASF_S1    equ 16            ; spill slots, by nesting depth
+ASF_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC asyncio_sleep_func, ASF_FRAME
     push rbx
 
     cmp rsi, 1
@@ -161,11 +160,11 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
     ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
-    push rdi
+    mov [rbp - ASF_S1], rdi
     mov rdi, rax
     call int_unwrap
     mov rax, rdi
-    pop rdi
+    mov rdi, [rbp - ASF_S1]
 
     ; Convert to nanoseconds
     ; Supports: float (seconds), int (seconds)
@@ -202,10 +201,10 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
     ; gc_track only once the fields are written, for the reason code_new
     ; gives: tracking can trigger a collection, and a traverse would walk
     ; whatever the allocator left behind.
-    push rax
+    mov [rbp - ASF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - ASF_S1]
 
     pop rbx
     leave
@@ -217,7 +216,7 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 .as_type_error:
     SET_EXC exc_TypeError_type, "asyncio.sleep() delay must be a number"
 .as_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -225,7 +224,7 @@ END_FUNC asyncio_sleep_func
 
 ;; ============================================================================
 ;; sleep_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
-DEF_FUNC_BARE sleep_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL sleep_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -234,7 +233,7 @@ END_FUNC sleep_awaitable_iter_self
 ;; sleep_awaitable_iternext(rdi=self) -> rax = SLEEP sentinel Value or 0
 ;; First call: yield (delay_ns, TAG_SLEEP). Second call: return NULL (done).
 ;; ============================================================================
-DEF_FUNC_BARE sleep_awaitable_iternext
+DEF_FUNC_BARE_LOCAL sleep_awaitable_iternext
     ; rdi = SleepAwaitable*
     cmp dword [rdi + SleepAwaitable.yielded], 0
     jne .sai_done
@@ -254,7 +253,7 @@ END_FUNC sleep_awaitable_iternext
 ;; ============================================================================
 ;; sleep_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE sleep_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL sleep_awaitable_dealloc
     ; No references to release, but it is GC-tracked, so it comes off the
     ; collector's list before its memory goes back.
     jmp gc_dealloc             ; tail call
@@ -263,7 +262,7 @@ END_FUNC sleep_awaitable_dealloc
 ;; sleep_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
 ;; A tracked type must have a traverse, even when there is nothing to visit:
 ;; the collector calls it on every object it holds.
-DEF_FUNC_BARE sleep_awaitable_traverse
+DEF_FUNC_BARE_LOCAL sleep_awaitable_traverse
     xor eax, eax
     ret
 END_FUNC sleep_awaitable_traverse
@@ -283,7 +282,9 @@ END_FUNC sleep_awaitable_traverse
 ;; ============================================================================
 AWF_ARGS  equ 24            ; the args array, across the two conversions
 AWF_FRAME equ 32            ; + 1 push = 40... one word more to land right
-DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
+AWFF_S1   equ 48            ; spill slots, by nesting depth
+AWFF_FRAME equ 56           ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+DEF_FUNC asyncio_wait_fd_func, AWFF_FRAME
     push rbx
     cmp rsi, 2
     jne .awf_error
@@ -316,10 +317,10 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + IOWaitAwaitable.fd_events], rbx
     mov dword [rax + IOWaitAwaitable.yielded], 0
-    push rax
+    mov [rbp - AWFF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - AWFF_S1]
 
     pop rbx
     leave
@@ -330,14 +331,14 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
 .awf_value_error:
     SET_EXC exc_ValueError_type, "wait_fd() fd must not be negative"
 .awf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 END_FUNC asyncio_wait_fd_func
 
 ;; io_wait_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
-DEF_FUNC_BARE io_wait_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -347,7 +348,7 @@ END_FUNC io_wait_awaitable_iter_self
 ;; First call: yield the IO_WAIT sentinel, which suspends the task on the
 ;; descriptor.  Second: exhausted, with None as the value -- readiness is the
 ;; whole answer, and what to do about it is the caller's business.
-DEF_FUNC_BARE io_wait_awaitable_iternext
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_iternext
     cmp dword [rdi + IOWaitAwaitable.yielded], 0
     jne .iwa_done
     mov dword [rdi + IOWaitAwaitable.yielded], 1
@@ -360,12 +361,12 @@ DEF_FUNC_BARE io_wait_awaitable_iternext
 END_FUNC io_wait_awaitable_iternext
 
 ;; io_wait_awaitable_dealloc(rdi=self) -> void
-DEF_FUNC_BARE io_wait_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_dealloc
     jmp gc_dealloc              ; tail call; nothing to release
 END_FUNC io_wait_awaitable_dealloc
 
 ;; io_wait_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
-DEF_FUNC_BARE io_wait_awaitable_traverse
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_traverse
     xor eax, eax
     ret
 END_FUNC io_wait_awaitable_traverse
@@ -377,7 +378,8 @@ END_FUNC io_wait_awaitable_traverse
 ;; ============================================================================
 WF_INNER equ 8
 WF_DELAY equ 16
-WF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+WF_S1     equ 32            ; spill slots, by nesting depth
+WF_FRAME  equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
 DEF_FUNC asyncio_wait_for_func, WF_FRAME
     push rbx
 
@@ -385,7 +387,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     jne .wf_error
 
     ; args[0] = coro, args[1] = timeout
-    push rdi                   ; save args
+    mov [rbp - WF_S1], rdi ; save args
 
     ; Create inner task from coro
     mov rdi, [rdi]             ; coro = args[0] payload
@@ -399,16 +401,16 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     call ready_enqueue
 
     ; Convert timeout (args[1]) to nanoseconds
-    pop rdi                    ; restore args
+    mov rdi, [rbp - WF_S1] ; restore args
     mov rax, [rdi + 8]       ; args[1] payload
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
     ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     extern int_unwrap
-    push rdi
+    mov [rbp - WF_S1], rdi
     mov rdi, rax
     call int_unwrap
     mov rax, rdi
-    pop rdi
+    mov rdi, [rbp - WF_S1]
 
     cmp edx, INT_KIND_I64
     je .wf_int_timeout
@@ -444,23 +446,18 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     mov dword [rax + WaitForAwaitable.state], 0
     mov qword [rax + WaitForAwaitable.unused], 0
     mov qword [rax + WaitForAwaitable.gi_return_value], 0
-    push rax
+    mov [rbp - WF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - WF_S1]
 
     pop rbx
     leave
     ret
 
 .wf_failed:
-    ; task_new recorded the TypeError; the saved args are still on the stack.
-    add rsp, 8
-    pop rbx
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
+    ; task_new recorded the TypeError.
+    jmp .wf_fail
 
 .wf_error:
     FAIL exc_TypeError_type, "asyncio.wait_for() takes exactly 2 arguments", .wf_fail
@@ -482,7 +479,7 @@ END_FUNC asyncio_wait_for_func
 ;; ============================================================================
 ;; wait_for_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -495,7 +492,7 @@ END_FUNC wait_for_awaitable_iter_self
 ;; State 1: resumed — check inner task, return result or raise TimeoutError.
 ;; State 2+: exhausted.
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_iternext
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_iternext
     ; rdi = WaitForAwaitable*
     mov eax, [rdi + WaitForAwaitable.state]
 
@@ -566,7 +563,7 @@ END_FUNC wait_for_awaitable_iternext
 ;; ============================================================================
 ;; wait_for_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_dealloc
     push rdi                   ; save self
     ; DECREF inner_task
     mov rdi, [rdi + WaitForAwaitable.inner_task]
@@ -587,7 +584,7 @@ END_FUNC wait_for_awaitable_dealloc
 ;; wait_for_awaitable_traverse / _clear -- the inner task and the result.  A
 ;; coroutine's frame can hold the wait_for that is holding its task, which is
 ;; the cycle this makes visible.
-DEF_FUNC wait_for_awaitable_traverse
+DEF_FUNC_LOCAL wait_for_awaitable_traverse
     push rbx
     push r12
     mov rbx, rdi
@@ -603,7 +600,7 @@ DEF_FUNC wait_for_awaitable_traverse
 END_FUNC wait_for_awaitable_traverse
 
 ;; wait_for_awaitable_clear(rdi=self) -> void
-DEF_FUNC wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + WaitForAwaitable.inner_task]
@@ -625,7 +622,8 @@ END_FUNC wait_for_awaitable_clear
 ;; Fails: 0
 ;; ============================================================================
 ACT_TASK equ 8
-ACT_FRAME equ 16            ; + 0 pushes = 16
+ACT_S1    equ 24            ; spill slots, by nesting depth
+ACT_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 DEF_FUNC asyncio_create_task_func, ACT_FRAME
     cmp rsi, 1
     jne .act_error
@@ -634,10 +632,10 @@ DEF_FUNC asyncio_create_task_func, ACT_FRAME
     ; anything else with this wording, and task_new is broader than that
     ; because gather needs it to be.
     mov rdi, [rdi]             ; coro = args[0]
-    push rdi
+    mov [rbp - ACT_S1], rdi
     extern task_is_generator
     call task_is_generator
-    pop rdi
+    mov rdi, [rbp - ACT_S1]
     test eax, eax
     jz .act_not_coro
     call task_new
@@ -686,7 +684,10 @@ AGF_ARGS  equ 16
 AGF_NARGS equ 24
 AGF_RETEX equ 32
 AGF_IDX   equ 40
-AGF_FRAME equ 56            ; + 1 push = 64, 16-aligned
+AGF_S1    equ 64            ; spill slots, by nesting depth
+AGF_S2    equ 72
+AGF_S3    equ 80
+AGF_FRAME equ 88            ; 56 + 32 slots, + 1 push = 96, 16-aligned
 DEF_FUNC asyncio_gather_func, AGF_FRAME
     push rbx
     mov [rbp - AGF_ARGS], rdi
@@ -710,26 +711,24 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     add rcx, rdx
     mov r9, [rbp - AGF_ARGS]
     mov r9, [r9 + rcx*8]
-    push rax
-    push rdx
-    push r9
-    sub rsp, 8
+    mov [rbp - AGF_S1], rax
+    mov [rbp - AGF_S2], rdx
+    mov [rbp - AGF_S3], r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "return_exceptions"
     call ap_strcmp
     mov r10d, eax               ; the verdict, before the pops overwrite rax
-    add rsp, 8
-    pop r9
-    pop rdx
-    pop rax
+    mov r9, [rbp - AGF_S3]
+    mov rdx, [rbp - AGF_S2]
+    mov rax, [rbp - AGF_S1]
     test r10d, r10d
     jnz .ag_bad_kw
     mov rdi, r9
-    push rax
-    push rdx
+    mov [rbp - AGF_S1], rax
+    mov [rbp - AGF_S2], rdx
     call obj_is_true
-    pop rdx
-    pop rcx
+    mov rdx, [rbp - AGF_S2]
+    mov rcx, [rbp - AGF_S1]
     ERR_M1 .ag_nomem            ; return_exceptions= could not be asked
     mov [rbp - AGF_RETEX], rax
     mov rax, rcx
@@ -775,12 +774,10 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     jz .ag_failed
     mov rcx, [rbp - AGF_IDX]
     mov [rbx + rcx*8], rax      ; the array takes over the reference
-    push rax
-    sub rsp, 8
+    mov [rbp - AGF_S1], rax
     mov rdi, rax
     call ready_enqueue
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - AGF_S1]
     inc qword [rbp - AGF_IDX]
     jmp .ag_loop
 
@@ -798,38 +795,40 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov [rax + GatherAwaitable.ga_flags], rcx
     mov qword [rax + GatherAwaitable.ga_state], 0
     mov qword [rax + GatherAwaitable.gi_return_value], 0
-    push rax
+    mov [rbp - AGF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - AGF_S1]
     pop rbx
     leave
     ret
 
 .ag_failed:
     call .ag_release
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .ag_nomem:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .ag_release:
     ; Whatever tasks were built before the failure.
+    sub rsp, 8                  ; entered by `call`: realign for obj_decref
     xor ecx, ecx
 .ag_rel_loop:
     cmp rcx, [rbp - AGF_IDX]
     jge .ag_rel_done
-    push rcx
+    mov [rbp - AGF_S1], rcx
     mov rdi, [rbx + rcx*8]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - AGF_S1]
     inc rcx
     jmp .ag_rel_loop
 .ag_rel_done:
+    add rsp, 8
     mov rdi, rbx
     jmp ap_free
 .ag_type_error:
@@ -1117,7 +1116,7 @@ DEF_FUNC asyncio_get_running_loop_func
     jne .grl_error
 
     ; Return None as a placeholder for the loop object
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov rdi, rax
     push rax
     call obj_incref
@@ -1135,7 +1134,10 @@ END_FUNC asyncio_get_running_loop_func
 ;; asyncio_module_create() -> PyObject*
 ;; Creates and returns the asyncio module.
 ;; ============================================================================
-DEF_FUNC asyncio_module_create
+AMC_S1    equ 8             ; spill slots, by nesting depth
+AMC_S2    equ 16
+AMC_FRAME equ 16            ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
+DEF_FUNC asyncio_module_create, AMC_FRAME
     push rbx
     push r12
 
@@ -1150,51 +1152,51 @@ DEF_FUNC asyncio_module_create
     lea rdi, [rel asyncio_run_func]
     lea rsi, [rel am_run]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_run]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.sleep
     lea rdi, [rel asyncio_sleep_func]
     lea rsi, [rel am_sleep]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_sleep]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.create_task
     lea rdi, [rel asyncio_create_task_func]
     lea rsi, [rel am_create_task]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_create_task]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.gather
@@ -1202,51 +1204,51 @@ DEF_FUNC asyncio_module_create
     lea rsi, [rel am_gather]
     extern builtin_func_new_kw
     call builtin_func_new_kw
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_gather]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.wait_for
     lea rdi, [rel asyncio_wait_for_func]
     lea rsi, [rel am_wait_for]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_wait_for]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.get_running_loop
     lea rdi, [rel asyncio_get_running_loop_func]
     lea rsi, [rel am_get_running_loop]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_get_running_loop]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; _asynciocore.wait_fd -- the one primitive lib/asyncio.py's stream layer
@@ -1254,17 +1256,17 @@ DEF_FUNC asyncio_module_create
     lea rdi, [rel asyncio_wait_fd_func]
     lea rsi, [rel am_wait_fd]
     call builtin_func_new
-    push rax
+    mov [rbp - AMC_S1], rax
     lea rdi, [rel am_wait_fd]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - AMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.CancelledError and asyncio.TimeoutError.  They are what a caller
@@ -1274,44 +1276,44 @@ DEF_FUNC asyncio_module_create
     ; builtins, aliased here exactly as CPython's asyncio aliases them.
     lea rdi, [rel am_cancelled_error]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S1], rax
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel exc_CancelledError_type]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     lea rdi, [rel am_timeout_error]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S1], rax
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel exc_TimeoutError_type]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; asyncio.Task (type), so isinstance(t, asyncio.Task) can be asked
     lea rdi, [rel am_task]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - AMC_S1], rax
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel task_type]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - AMC_S1]
     call obj_decref
 
     ; Create module object
     lea rdi, [rel am_asyncio]
     call str_from_cstr_heap
-    push rax                ; save name for DECREF
+    mov [rbp - AMC_S1], rax ; save name for DECREF
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax            ; save module
-    pop rdi                 ; DECREF name (module_new INCREF'd)
+    mov rdi, [rbp - AMC_S1] ; DECREF name (module_new INCREF'd)
     call obj_decref
     mov rdi, r12            ; DECREF dict (module_new INCREF'd)
     call obj_decref

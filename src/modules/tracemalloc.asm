@@ -7,7 +7,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 
 extern ap_malloc_raw, ap_free_raw, ap_realloc_raw
 extern ap_memcpy
@@ -100,7 +99,7 @@ section .text
 ;; bucket/link whose value is the matching Trace*, or NULL. Caller holds
 ;; tm_lock. The allocator's own blocks are domain 0; PyTraceMalloc_Track's
 ;; callers name others.
-DEF_FUNC_BARE tm_find_link
+DEF_FUNC_BARE_LOCAL tm_find_link
     mov rax, rdi
     shr rax, 4
     mov rcx, rax
@@ -508,7 +507,7 @@ DEF_FUNC_LOCAL tm_start
     mov rdi, rax
 .start:
     call tracemalloc_start
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .arity:
@@ -657,7 +656,7 @@ DEF_FUNC_LOCAL tm_traceback_of, 8
     jmp .done
 .unlock_missing:
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp .done
 .oom:
     FAIL exc_MemoryError_type, "cannot copy allocation trace", .fail
@@ -686,7 +685,7 @@ DEF_FUNC_LOCAL tm_get_object
     leave
     ret
 .missing:
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .fail:
@@ -758,7 +757,7 @@ DEF_FUNC_LOCAL tm_track, TK_FRAME
     mov rdx, [rbp - TK_DOMAIN]
     call tm_capture_locked
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .stopped:
@@ -794,7 +793,7 @@ DEF_FUNC_LOCAL tm_untrack, TU_FRAME
     mov rsi, [rbp - TU_DOMAIN]
     call tm_forget_locked
     RT_UNLOCK tm_lock
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .stopped:
@@ -846,7 +845,7 @@ DEF_FUNC_LOCAL tm_check_alloc0
     call ap_realloc                     ; realloc(p, 0)
     mov rdi, rax
     call ap_free
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .fail:

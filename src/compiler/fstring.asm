@@ -18,7 +18,6 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-extern ast_commit
 extern ast_make
 extern ast_mark
 extern ast_obj
@@ -26,7 +25,6 @@ extern ast_push
 extern buf_free
 extern buf_init
 extern buf_push_u8
-extern comp_error
 extern comp_intern
 extern comp_lex_span
 
@@ -63,8 +61,10 @@ section .text
 ;; parser has is the whole string.  So the pieces are placed from their source
 ;; pointers instead, against the line start the caller carries down.
 ;; ============================================================================
-DEF_FUNC_BARE fs_pos
+DEF_FUNC_BARE_LOCAL fs_pos
+    sub rsp, 8                  ; entry 8 + 8: 16-aligned call
     call fs_walk                ; rsi = line delta, rdx = the line's start
+    add rsp, 8
     mov rax, rcx
     sub rax, rdx
     shl rax, 32
@@ -82,7 +82,7 @@ END_FUNC fs_pos
 ;; A triple-quoted f-string spans lines, and every piece of it is on the line
 ;; its own newlines put it on.  Both halves of a position need the same walk.
 ;; ============================================================================
-DEF_FUNC_BARE fs_walk
+DEF_FUNC_BARE_LOCAL fs_walk
     mov rcx, rsi
     mov rsi, rdx                ; scan cursor
     xor eax, eax                ; newlines seen
@@ -412,10 +412,6 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     CSTRING rdx, "f-string: single '}' is not allowed"
     call comp_error_span
     jmp .fail
-.bad:
-    mov rdi, rbx
-    CSTRING rsi, "malformed f-string"
-    call par_syntax_error
 .fail:
     lea rdi, [rbp - FS2_BUF]
     call buf_free
@@ -464,7 +460,7 @@ FF_UNTERM equ 176        ; 1 if checking an unclosed field before reporting '}'
 FF_OLDTC equ 184         ; Comp.tok_count before comp_lex_span
 FF_SKIP  equ 232         ; an FsSkip, at [rbp-232, rbp-192)
 FF_FRAME equ 248         ; + 3 pushes = 272, 16-aligned
-DEF_FUNC par_fstring_field, FF_FRAME
+DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     push rbx
     push r12
     push r13
@@ -1310,7 +1306,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
 END_FUNC par_fstring_field
 
 ;; Helper: fs_is_ident_start(eax = byte) -> eax = 1/0
-DEF_FUNC_BARE fs_is_ident_start
+DEF_FUNC_BARE_LOCAL fs_is_ident_start
     cmp al, 0x80
     jae .yes
     cmp al, '_'
@@ -1329,7 +1325,7 @@ DEF_FUNC_BARE fs_is_ident_start
 END_FUNC fs_is_ident_start
 
 ;; Helper: fs_is_ident_cont(eax = byte) -> eax = 1/0
-DEF_FUNC_BARE fs_is_ident_cont
+DEF_FUNC_BARE_LOCAL fs_is_ident_cont
     cmp al, '0'
     jb .chk_start
     cmp al, '9'
@@ -1342,7 +1338,7 @@ DEF_FUNC_BARE fs_is_ident_cont
 END_FUNC fs_is_ident_cont
 
 ;; Helper: fs_span_is_empty(rdi = start, rsi = end) -> eax = 1 if only ws/comments
-DEF_FUNC_BARE fs_span_is_empty
+DEF_FUNC_BARE_LOCAL fs_span_is_empty
 .loop:
     cmp rdi, rsi
     jae .yes
@@ -1394,7 +1390,7 @@ FSP_NODE  equ 64
 FSP_FORCE equ 72          ; emit the trailing literal even when it is empty
 FSP_BUF   equ 104
 FSP_FRAME equ 104         ; + 3 pushes = 128
-DEF_FUNC par_fstring_spec, FSP_FRAME
+DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     push rbx
     push r12
     push r13
@@ -1557,7 +1553,7 @@ FD_WSEND equ 40           ; end of the spaces after the `=`
 FD_LBASE equ 48           ; where the f-string's line begins
 FD_NODE  equ 56
 FD_BUF   equ 96           ; a Buf lives here, so it comes last
-DEF_FUNC par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
+DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     push rbx
     push r12
     mov rbx, rdi
@@ -1651,4 +1647,3 @@ DEF_FUNC par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     ret
 END_FUNC par_fstring_debug_text
 
-ASM_INIT

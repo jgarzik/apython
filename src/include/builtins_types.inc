@@ -15,6 +15,9 @@ builtin_func_name_str: db "builtin_function_or_method", 0
 method_descriptor_name_str: db "method_descriptor", 0
 wrapper_descriptor_name_str: db "wrapper_descriptor", 0
 
+extern builtin_func_dealloc
+extern builtin_func_repr
+extern builtin_func_getattr
 extern builtin_func_hash
 extern builtin_func_richcompare
 extern builtin_func_traverse

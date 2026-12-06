@@ -12,7 +12,6 @@
 ; External symbols used
 extern dict_get
 extern get_iterator_opt
-extern int_add
 extern ap_malloc
 extern ap_free
 extern str_from_cstr
@@ -20,32 +19,20 @@ extern str_from_cstr_heap
 extern obj_str
 extern obj_repr
 extern obj_is_true
-extern obj_incref
 extern obj_decref
 extern type_is_subtype
 extern set_exception
 extern dunder_name_obj
 extern obj_getattr_opt
 extern exc_new
-extern none_singleton
-extern obj_dealloc
 
 extern float_type
 extern str_type
 extern bytes_type
 extern bytearray_type
-extern memoryview_type
-extern bytes_type_call
-extern rbt_append_cstr
-extern msg_append_i64
-extern value_type
 extern set_type_error_counted
-extern _bytes_decode_impl
-extern ba_shared_decode
 extern ap_strcmp
 extern set_type_error_with_name
-extern bool_true
-extern bool_false
 
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -56,9 +43,6 @@ extern list_new
 extern list_append
 extern list_contains
 extern dict_tp_iter
-extern type_type
-extern user_type_metatype
-extern dict_new
 
 ; --- builtin_abs and the str() constructor moved to sibling files by the
 ; --- two splits this file has had.
@@ -115,7 +99,7 @@ DEF_FUNC builtin_hash_fn
     leave
     ret
 .hash_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -234,7 +218,8 @@ NX_EXC   equ 8              ; current_exception before __next__ ran
 ; args[0] as it arrived, for the refusal: CPython names the type, and this
 ; said only "object is not an iterator".
 NX_ARG   equ 16
-NX_FRAME equ 24            ; + 1 push = 32, 16-aligned
+NX_DEF   equ 24             ; next(it, default): the default Value
+NX_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC builtin_next_fn, NX_FRAME
     push rbx
@@ -253,9 +238,8 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; next(iterator, default) — return default on StopIteration
     mov rax, [rdi]
     mov [rbp - NX_ARG], rax        ; the refusal below names its type
-    push qword [rdi + 8]           ; save the default Value
-    push qword [rdi + 8]           ; keep rsp 16-byte aligned
-    ; Fall through to same iterator logic, but with default on stack
+    mov rcx, [rdi + 8]
+    mov [rbp - NX_DEF], rcx        ; the default Value
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .next_two_type_error
     mov rdi, [rdi]                 ; args[0] = iterator
@@ -266,8 +250,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     call rax
     test rax, rax
     jz .next_two_default           ; exhausted → return default
-    ; Got value — discard saved default
-    add rsp, 16
     pop rbx
     leave
     ret
@@ -284,24 +266,19 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .next_two_raised
-    push rdi
     mov rdi, rax
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
-    pop rdi
 .next_two_ret_default:
-    pop rax                        ; the default Value
-    add rsp, 8                     ; drop the alignment copy
+    mov rax, [rbp - NX_DEF]        ; the default Value
     INCREF_V rax, rdx
     pop rbx
     leave
     ret
 .next_two_raised:
-    add rsp, 16                    ; discard saved default
     jmp .next_got_val_null
 
 .next_two_type_error:
-    add rsp, 16                    ; discard saved default
     jmp .next_type_error
 
 .next_one_arg:
@@ -394,7 +371,7 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; args is (), so str(e) is "" and the traceback says "StopIteration" and
     ; not "StopIteration: None".  gi_return_value holds the None singleton
     ; for such a generator, which is not the same as holding nothing.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .next_stop_with_val
     xor esi, esi
@@ -984,7 +961,7 @@ DEF_FUNC builtin_sum, SM_FRAME
     mov rdi, [rbp - SM_ACC]
     DECREF_V rdi, rdx
 .sum_ret0:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1293,7 +1270,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, [rbp - MM_CANDKEY]
     DECREF_V rdi, rdx
 .mm_ret0:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1455,7 +1432,6 @@ END_FUNC minmax_impl
 ;; ============================================================================
 ;; 17. builtin_getattr(args, nargs) - getattr(obj, name[, default])
 ;; ============================================================================
-GA_EXC    equ 8              ; current_exception before the lookup
 
 ;; ============================================================================
 ;; builtin_globals(rdi = args, rsi = nargs) - globals()
@@ -1746,7 +1722,7 @@ DEF_FUNC dir_default, DD_FRAME
 .dd_fail:
     mov rdi, rbx                ; the list so far
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1813,15 +1789,13 @@ END_FUNC dir_default
 BD_OBJ    equ 8       ; the object, as a Value
 BD_SORT   equ 24      ; END of the two-Value args buffer for extend and sort
 BD_EXC    equ 32      ; current_exception before __dir__ was called
-; 40 and not 48: the `push rbx` below is a push even though DUNDER_EXC_SAVE --
-; whose own push and pop balance -- stands above it.  lint counts only the
-; pushes before the first non-push instruction and so read this frame as
-; pushless, while every call in the body was made eight out.
-BD_FRAME  equ 40            ; + 1 push = 48, 16-aligned
+BD_S1     equ 48            ; spill slots, by nesting depth
+BD_S2     equ 56
+BD_FRAME  equ 56            ; 40 + 16 slots, + 1 push = 64, 16-aligned
 
-DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
-    DUNDER_EXC_SAVE [rbp - BD_EXC]
+DEF_FUNC builtin_dir, BD_FRAME
     push rbx
+    DUNDER_EXC_SAVE [rbp - BD_EXC]
 
     ; dir() with no argument is the names in the current scope, which is
     ; sorted(locals()) -- CPython's own rule.  It was a TypeError here, and
@@ -1873,9 +1847,9 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     mov esi, 2
     extern list_method_extend
     call list_method_extend     ; err: tested below, once the argument is released
-    push rax
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx           ; the iterable __dir__ handed us
-    pop rax
+    mov rax, [rbp - BD_S1]
     mov rbx, [rbp - BD_SORT]
     test rax, rax
     jz .bd_list_failed          ; iterating what __dir__ answered raised
@@ -1937,35 +1911,29 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     ; Non-exact dict locals: call locals.keys()
     CSTRING rdi, "keys"
     call str_from_cstr
-    push rax
-    sub rsp, 8
+    mov [rbp - BD_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: tested after releasing name & locals
-    mov [rsp], rax
-    mov rdi, [rsp + 8]
+    mov [rbp - BD_S2], rax
+    mov rdi, [rbp - BD_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - BD_S2]
     test rax, rax
     jz .bd_no_args_keys_miss
-    push rax
-    sub rsp, 8
+    mov [rbp - BD_S1], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     extern obj_call_n
     call obj_call_n             ; err: tested after releasing bound keys method
-    mov [rsp], rax
-    mov rdi, [rsp + 8]
+    mov [rbp - BD_S2], rax
+    mov rdi, [rbp - BD_S1]
     DECREF_V rdi, rcx
-    pop rax
-    add rsp, 8
-    push rax
-    sub rsp, 8
+    mov rax, [rbp - BD_S2]
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx
-    pop rbx
-    add rsp, 8
+    mov rbx, [rbp - BD_S2]
     test rbx, rbx
     jz .bd_propagate
     jmp .bd_no_args_extend
@@ -1982,15 +1950,15 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     lea rdi, [rbp - BD_SORT]
     mov esi, 2
     call list_method_extend     ; err: tested below, once the argument is released
-    push rax
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx           ; the mapping/keys handed us
-    pop rax
+    mov rax, [rbp - BD_S1]
     mov rbx, [rbp - BD_SORT]
     test rax, rax
     jz .bd_list_failed
     jmp .bd_sort
 .bd_failed:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2023,8 +1991,6 @@ section .text
 ;; 1 arg:  write str(prompt) to sys.stdout, flush, and read a line from sys.stdin
 ;; Fails: 0
 ;; ============================================================================
-extern sys_write
-extern sys_read
 extern sys_module_obj
 extern str_new_heap
 extern fileobj_flush_std
@@ -2095,7 +2061,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDIN]
     test rax, rax
     jz .inp_lost_stdin
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_lost_stdin
 
@@ -2141,7 +2107,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDOUT]
     test rax, rax
     jz .inp_drop_prompt
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_drop_prompt
 
@@ -2179,7 +2145,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     mov rax, [rbp - INP_STDOUT]
     test rax, rax
     jz .inp_read
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .inp_read
 
@@ -2318,7 +2284,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
 .inp_fail:
     call .inp_cleanup
 .inp_fail_bare:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_input_fn
@@ -2328,53 +2294,10 @@ END_FUNC builtin_input_fn
 ;; 1 arg: open for reading ('r')
 ;; 2 args: open with specified mode
 ;; ============================================================================
-extern sys_open
-extern sys_close
-extern file_type
 
 global builtin_open_fn
-BO_SAVED  equ 24            ; builtin_open_fn's three saved registers
 
-;; ============================================================================
-;; open_reject_dir(rdi = fd, rsi = filename str)
-;;   -> rax = 0
-;; Fails: -1
-;; The failure is IsADirectoryError.
-;;
-;; Linux lets open(2) succeed on a directory (failing only later on read(2)
-;; with EISDIR).  Match CPython by fstat'ing the fd and raising
-;; IsADirectoryError immediately when S_ISDIR is set.
-;; ============================================================================
-ORD_FD    equ 8
-ORD_NAME  equ 16
 ORD_STAT  equ 16 + 144      ; struct stat; only st_mode, at byte 24, is read
-ORD_FRAME equ ORD_STAT      ; + 0 pushes = 160
-DEF_FUNC_LOCAL open_reject_dir, ORD_FRAME
-    mov [rbp - ORD_FD], rdi
-    mov [rbp - ORD_NAME], rsi
-    lea rsi, [rbp - ORD_STAT]
-    extern sys_fstat
-    call sys_fstat
-    test rax, rax
-    js .ord_ok                          ; fstat failed: let the read report it
-    mov eax, [rbp - ORD_STAT + 24]      ; st_mode is a 4-byte field
-    and eax, 0o170000                   ; S_IFMT
-    cmp eax, 0o40000                    ; S_IFDIR
-    jne .ord_ok
-    mov rdi, [rbp - ORD_FD]
-    call sys_close
-    mov edi, 21                         ; EISDIR
-    mov rsi, [rbp - ORD_NAME]
-    extern set_oserror
-    call set_oserror
-    mov rax, -1
-    leave
-    ret
-.ord_ok:
-    xor eax, eax
-    leave
-    ret
-END_FUNC open_reject_dir
 
 section .data
 align 8
@@ -2405,11 +2328,13 @@ section .text
 ;; exactly what the callee expects -- so this must NOT consume the global.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC builtin_open_fn
+BO_KW     equ 8             ; the parked kw_names_pending, across the import
+BO_NAME   equ 16            ; a name string, across the call that uses it
+BO_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC builtin_open_fn, BO_FRAME
     push rbx
     push r12
     push r13
-    sub rsp, 8                  ; 3 pushes + 8, so rsp is 16-aligned at calls
     mov rbx, rdi
     mov r12, rsi
 
@@ -2420,36 +2345,36 @@ DEF_FUNC builtin_open_fn
     ; The pending keyword names belong to the open() call, not to the import
     ; that is about to run a module body; park them across it.
     mov rax, [gs:ThreadState.kw_names_pending]
-    push rax
+    mov [rbp - BO_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     lea rdi, [rel bo_mod_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - BO_NAME], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     call import_module          ; err: tested as r13 below, once the name is released
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - BO_NAME]
     call obj_decref
     test r13, r13
     jz .bo_import_failed
 
     lea rdi, [rel bo_attr_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - BO_NAME], rax
     mov rdi, [r13 + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get           ; err: tested at .bo_missing, once the name is released
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - BO_NAME]
     call obj_decref
     test r13, r13
     jz .bo_missing
     mov [rel builtin_open_impl], r13    ; cache owns ref from dict_get
 
-    pop rax
+    mov rax, [rbp - BO_KW]
     mov [gs:ThreadState.kw_names_pending], rax
 
 .bo_have:
@@ -2461,7 +2386,6 @@ DEF_FUNC builtin_open_fn
     mov rsi, rbx
     mov rdx, r12
     call rcx
-    add rsp, 8
     pop r13
     pop r12
     pop rbx
@@ -2477,9 +2401,7 @@ DEF_FUNC builtin_open_fn
     jne .bo_fail                ; _io's dict could not be searched: that is the error
     SET_EXC exc_ImportError_type, "_io.open is missing"
 .bo_fail:
-    ; The parked keyword names may still be on the stack.
-    lea rsp, [rbp - BO_SAVED]
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2495,8 +2417,15 @@ END_FUNC builtin_open_fn
 ;; ============================================================================
 global builtin_ascii_fn
 AA_REPR   equ 8
-AA_FRAME  equ 16            ; + 0 pushes = 16
+AA_IDX    equ 16            ; the escape loop's input index, output cursor
+AA_IN     equ 24            ;   and input base, across ucase_utf8_get
+AA_OUT    equ 32
+AA_RES    equ 40            ; the result string, across the releases
+AA_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
 DEF_FUNC builtin_ascii_fn, AA_FRAME
+    push rbx
+    push r12
+    push r13
 
     cmp rsi, 1
     jne .aa_nargs_error
@@ -2504,8 +2433,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Get repr(obj)
     mov rdi, [rdi]            ; args[0]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .aa_repr_failed        ; a raising __repr__, not a wrong arity
+    ERR_NULL .aa_repr_failed    ; a raising __repr__, not a wrong arity
 
     ; Check if all chars are ASCII (fast path)
     mov [rbp - AA_REPR], rax
@@ -2524,15 +2452,15 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
 .aa_all_ascii:
     ; Repr is all ASCII — just return it
     mov rax, [rbp - AA_REPR]
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 
 .aa_need_escape:
     ; We need to build a new string with non-ASCII chars escaped
     ; For simplicity, allocate a buffer big enough (4x original + 1)
-    push rbx
-    push r12
-    push r13
 
     mov rbx, [rbp - AA_REPR]  ; rbx = repr str
     mov r12, [rbx + PyStrObject.ob_size]  ; r12 = original length
@@ -2560,20 +2488,18 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; A CODEPOINT, not a byte.  This escaped each UTF-8 byte on its own, so
     ; ascii("\u4e2d") answered '\xe4\xb8\xad' rather than '\u4e2d' -- three
     ; escapes for one character, and not something eval() reads back.
-    push rcx
-    push rsi
-    push rdi
-    push r12
+    mov [rbp - AA_IDX], rcx
+    mov [rbp - AA_IN], rsi
+    mov [rbp - AA_OUT], rdi
     mov rdi, rsi
     mov rsi, rcx
     extern ucase_utf8_get
     call ucase_utf8_get         ; eax = codepoint, ecx = its width
     mov r8d, eax
     mov r9d, ecx
-    pop r12
-    pop rdi
-    pop rsi
-    pop rcx
+    mov rdi, [rbp - AA_OUT]
+    mov rsi, [rbp - AA_IN]
+    mov rcx, [rbp - AA_IDX]
 
     lea r11, [rel aa_hexdigits]
     mov byte [rdi], '\'
@@ -2620,8 +2546,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Create string from buffer
     mov rdi, r13
     call str_from_cstr
-    push rax
-    sub rsp, 8
+    mov [rbp - AA_RES], rax
 
     ; Free buffer
     mov rdi, r13
@@ -2631,8 +2556,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     mov rdi, rbx
     call obj_decref
 
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - AA_RES]
     pop r13
     pop r12
     pop rbx
@@ -2646,6 +2570,9 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; argument (184 given)".
     xor eax, eax
     xor edx, edx
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 
@@ -2784,19 +2711,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     pop rax
     jmp .fmt_done
 
-.fmt_use_str:
-    ; Just call str(value) — simple fallback
-    mov rdi, [rbp - FMT_OBJ]    ; already a Value
-    call obj_str                ; err: 0 returned after cleanup
-    ; If we allocated an empty spec, DECREF it
-    cmp rbx, 2
-    jge .fmt_done
-    push rax
-    push rax
-    mov rdi, [rbp - FMT_SPEC]
-    call obj_decref
-    pop rax
-    pop rax
 .fmt_done:
     pop rbx
     leave
@@ -2930,7 +2844,7 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     call obj_decref
     jmp .vars_no_dict
 .vars_propagate:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -2959,7 +2873,8 @@ section .text
 ;; ============================================================================
 AIT_ARG   equ 8             ; the argument, for the message
 AIT_NARGS equ 16
-AIT_FRAME equ 32            ; + 0 pushes = 32
+AIT_S1    equ 40            ; spill slots, by nesting depth
+AIT_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_aiter_fn, AIT_FRAME
     mov [rbp - AIT_NARGS], rsi
 
@@ -2984,12 +2899,12 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     cmp rax, rcx
     je .aiter_slot
 
-    push rdi
+    mov [rbp - AIT_S1], rdi
     extern dunder_exists
     mov rdi, rax
     CSTRING rsi, "__aiter__"
     call dunder_exists
-    pop rdi
+    mov rdi, [rbp - AIT_S1]
     test eax, eax
     jz .aiter_type_error
 
@@ -3032,7 +2947,6 @@ END_FUNC builtin_aiter_fn
 global builtin_anext_fn
 AN_ITER    equ 8
 AN_DEFAULT equ 16
-AN_DEFTAG  equ 24
 AN_NARGS   equ 32
 AN_FRAME   equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_anext_fn, AN_FRAME
@@ -3109,7 +3023,7 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     ret
 
 .an_reraise:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -3152,11 +3066,7 @@ END_FUNC builtin_anext_fn
 ;; import, and level > 0 is rejected below rather than silently mishandled.
 ;; Fails: 0
 ;; ============================================================================
-extern sys_modules_dict
 extern obj_as_index
-extern exc_NotImplementedError_type
-extern tuple_type
-extern tuple_new
 extern list_type
 extern import_module
 extern import_module_level
@@ -3168,7 +3078,11 @@ BIM_LEVEL    equ 24
 BIM_NAME     equ 32
 BIM_NPOS     equ 40
 BIM_GLOBALS  equ 48         ; 0 = omitted (NULL), non-zero = explicit Value
-BIM_FRAME    equ 64         ; + 0 pushes = 64
+BIM_S1    equ 72            ; spill slots, by nesting depth
+BIM_S2    equ 80
+BIM_S3    equ 88
+BIM_S5    equ 104
+BIM_FRAME equ 112           ; 64 + 40 slots + 8 pad, + 0 pushes = 112, 16-aligned
 
 DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_ARGS], rdi
@@ -3193,10 +3107,9 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
 .imp_kw_loop:
     cmp r9, rcx
     jge .imp_have_pos
-    push rcx
-    push rax
-    push r9
-    sub rsp, 8                          ; align for ap_strcmp
+    mov [rbp - BIM_S1], rcx
+    mov [rbp - BIM_S2], rax
+    mov [rbp - BIM_S3], r9
 
     mov r10, [rax + PyTupleObject.ob_item]
     mov r10, [r10 + r9*8]               ; the keyword's name
@@ -3205,43 +3118,43 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov rdi, [rbp - BIM_ARGS]
     mov r11, [rdi + r11*8]              ; its value
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "fromlist"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_fromlist
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "level"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_level
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "globals"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_globals
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "locals"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_next
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "name"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jnz .imp_kw_bad
     mov [rbp - BIM_NAME], r11
@@ -3255,10 +3168,9 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
 .imp_kw_level:
     mov [rbp - BIM_LEVEL], r11
 .imp_kw_next:
-    add rsp, 8
-    pop r9
-    pop rax
-    pop rcx
+    mov r9, [rbp - BIM_S3]
+    mov rax, [rbp - BIM_S2]
+    mov rcx, [rbp - BIM_S1]
     inc r9
     jmp .imp_kw_loop
 
@@ -3322,17 +3234,16 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     ret
 
 .imp_kw_bad:
-    add rsp, 8
-    pop r9
-    pop rax
-    pop rcx
+    mov r9, [rbp - BIM_S3]
+    mov rax, [rbp - BIM_S2]
+    mov rcx, [rbp - BIM_S1]
     FAIL exc_TypeError_type, "__import__() got an unexpected keyword argument", .imp_fail
 .imp_too_many:
     FAIL exc_TypeError_type, "__import__() takes at most 5 arguments", .imp_fail
 .imp_nargs_error:
     SET_EXC exc_TypeError_type, "__import__() missing required argument 'name' (pos 1)"
 .imp_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC builtin_import_fn

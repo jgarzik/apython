@@ -26,6 +26,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+section .text.hot
 
 extern rt_threaded
 
@@ -34,7 +35,6 @@ extern opcode_dispatch_table_s1
 extern eval_return
 extern bool_true
 extern bool_false
-extern none_singleton
 extern op_load_fast_check
 extern op_pop_jump_if_false
 extern op_pop_jump_if_true
@@ -43,7 +43,7 @@ extern op_unary_not
 extern op_unary_invert
 extern op_load_global
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_cache_s1 (0) / op_nop_s1 (9) -> DISPATCH_S1 (preserves r14 = TOS)
@@ -135,8 +135,7 @@ DEF_FUNC_BARE op_load_fast_load_fast_s1
     INCREF_V_VM r14, r8
     mov [r13 + 8], rax
     add r13, 16
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_fast_s1
 
 ;; ============================================================================
@@ -152,8 +151,7 @@ DEF_FUNC_BARE op_load_fast_load_const_s1
     INCREF_V_VM r14, r8
     mov [r13 + 8], rax
     add r13, 16
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_const_s1
 
 ;; ============================================================================
@@ -168,8 +166,7 @@ DEF_FUNC_BARE op_store_fast_load_fast_s1
     movzx edx, byte [rbx + 1]
     mov r14, [r12 + PyFrame.localsplus + rdx * 8]
     INCREF_V_VM r14, r9
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_store_fast_load_fast_s1
 
 ;; ============================================================================
@@ -251,7 +248,7 @@ END_FUNC op_pop_jump_if_true_s1
 ;; op_pop_jump_if_none_s1 (129) -> DISPATCH (tests r14 == None; S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_none_s1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r14, rax
     je .pjin_s1_jump
     DECREF_V_LEAF r14, rdx
@@ -265,7 +262,7 @@ END_FUNC op_pop_jump_if_none_s1
 ;; op_pop_jump_if_not_none_s1 (128) -> DISPATCH (tests r14 != None; S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_not_none_s1
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r14, rax
     je .pjinn_s1_stay
     mov rdi, r14

@@ -17,6 +17,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+section .text.hot
 
 extern eval_exception_unwind
 extern set_type_error_with_name
@@ -26,15 +27,15 @@ extern set_binop_type_error_ex
 extern set_typed_message
 extern set_callable_arg
 extern set_attribute_error
-extern exc_set_import
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; raise_type_error_with_name(rdi = a message with one \x01, rsi = a Value)
 ;;   -> does not return: set_type_error_with_name, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_type_error_with_name
+    NORETURN_ALIGN
     call set_type_error_with_name
     leave
     jmp eval_exception_unwind
@@ -45,6 +46,7 @@ END_FUNC raise_type_error_with_name
 ;;   -> does not return: set_type_error_with_typename, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_type_error_with_typename
+    NORETURN_ALIGN
     call set_type_error_with_typename
     leave
     jmp eval_exception_unwind
@@ -55,6 +57,7 @@ END_FUNC raise_type_error_with_typename
 ;;   -> does not return: the twin, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_binop_type_error
+    NORETURN_ALIGN
     call set_binop_type_error
     leave
     jmp eval_exception_unwind
@@ -65,6 +68,7 @@ END_FUNC raise_binop_type_error
 ;;   -> does not return: the twin, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_binop_type_error_ex
+    NORETURN_ALIGN
     call set_binop_type_error_ex
     leave
     jmp eval_exception_unwind
@@ -75,6 +79,7 @@ END_FUNC raise_binop_type_error_ex
 ;;   -> does not return: the twin, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_typed_message
+    NORETURN_ALIGN
     call set_typed_message
     leave
     jmp eval_exception_unwind
@@ -85,6 +90,7 @@ END_FUNC raise_typed_message
 ;;   -> does not return: the twin, then the unwind
 ;; ============================================================================
 DEF_FUNC raise_callable_arg
+    NORETURN_ALIGN
     call set_callable_arg
     leave
     jmp eval_exception_unwind
@@ -99,20 +105,11 @@ END_FUNC raise_callable_arg
 ;; hook already raised, completed.
 ;; ============================================================================
 DEF_FUNC raise_no_attribute
+    NORETURN_ALIGN
     call set_attribute_error
     leave
     jmp eval_exception_unwind
 END_FUNC raise_no_attribute
-
-;; ============================================================================
-;; exc_raise_import(exc_set_import's arguments)
-;;   -> does not return: the twin, then the unwind
-;; ============================================================================
-DEF_FUNC exc_raise_import
-    call exc_set_import
-    leave
-    jmp eval_exception_unwind
-END_FUNC exc_raise_import
 
 ;; ============================================================================
 ;; exc_raise_import_from(exc_set_import_from's arguments) -> does not return
@@ -120,6 +117,7 @@ END_FUNC exc_raise_import
 global exc_raise_import_from
 extern exc_set_import_from
 DEF_FUNC exc_raise_import_from
+    NORETURN_ALIGN
     call exc_set_import_from
     leave
     jmp eval_exception_unwind
@@ -131,6 +129,7 @@ END_FUNC exc_raise_import_from
 global exc_raise_name_error
 extern exc_set_name_error
 DEF_FUNC exc_raise_name_error
+    NORETURN_ALIGN
     call exc_set_name_error
     leave
     jmp eval_exception_unwind

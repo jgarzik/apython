@@ -6,21 +6,17 @@
 
 %include "macros.inc"
 %include "object.inc"
-extern dict_get_mro
 extern str_type
 extern generic_alias_dealloc
 
 extern descr_alloc
-extern prop_new_of
 extern ap_strcmp
 extern ap_malloc
-extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern ap_free
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern type_type
 extern set_exception
 extern rbt_typename
@@ -29,7 +25,6 @@ extern exc_TypeError_type
 extern exc_AttributeError_type
 extern obj_call_n
 extern method_new
-extern builtin_func_new
 extern property_getattr
 extern descr_func_attr
 
@@ -41,7 +36,9 @@ extern descr_func_attr
 ;; tp_new for staticmethod_type.  The class is NOT always staticmethod: see
 ;; descr_alloc above.
 ;; ============================================================================
-DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
+SMC_RES   equ 8             ; the new descriptor, across the calls
+SMC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC staticmethod_construct, SMC_FRAME
     push rbx
 
     ; A SUBCLASS's arguments belong to its __init__, and CPython's __new__
@@ -73,15 +70,15 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov qword [rax + PyStaticMethodObject.sm_dict], 0
 
     ; A VALUE, as classmethod's is: `staticmethod(0)` is an ordinary call.
-    push rax
+    mov [rbp - SMC_RES], rax
     mov rax, rbx
     INCREF_V rax, rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMC_RES]
     call gc_track
     ; Copy wrapper metadata (__module__, __name__, __qualname__, __doc__,
     ; __annotations__) into sm_dict on exact staticmethod() construction
     ; (subclasses populate it via staticmethod.__init__).
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMC_RES]
     lea rax, [rel staticmethod_type]
     cmp [rdi + PyObject.ob_type], rax
     jne .sm_ret_ok
@@ -90,13 +87,13 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_wraps_copy
     ERR_M1 .sm_wraps_fail
 .sm_ret_ok:
-    pop rax
+    mov rax, [rbp - SMC_RES]
 
     pop rbx
     leave
     ret
 .sm_wraps_fail:
-    pop rdi
+    mov rdi, [rbp - SMC_RES]
     call obj_decref
     jmp .sm_kw_fail
 
@@ -146,7 +143,7 @@ END_FUNC staticmethod_dealloc
 ;; condition, with the same helper.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC staticmethod_call, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL staticmethod_call, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
     mov rbx, [rdi + PyStaticMethodObject.sm_callable]
@@ -185,7 +182,9 @@ END_FUNC staticmethod_call
 ;; descr_alloc above.
 ;; ============================================================================
 global classmethod_construct
-DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
+CMC_RES   equ 8             ; the new descriptor, across the calls
+CMC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC classmethod_construct, CMC_FRAME
     push rbx
 
     ; A SUBCLASS's arguments belong to its __init__, and CPython's __new__
@@ -218,14 +217,14 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; A VALUE, not a pointer: `classmethod(0)` is an ordinary call and
     ; obj_incref on a small integer's Value writes through the number.
-    push rax
+    mov [rbp - CMC_RES], rax
     mov rax, rbx
     INCREF_V rax, rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - CMC_RES]
     call gc_track
     ; Copy wrapper metadata on exact classmethod() construction
     ; (subclasses populate it via classmethod.__init__).
-    mov rdi, [rsp]
+    mov rdi, [rbp - CMC_RES]
     lea rax, [rel classmethod_type]
     cmp [rdi + PyObject.ob_type], rax
     jne .cm_ret_ok
@@ -233,13 +232,13 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_wraps_copy
     ERR_M1 .cm_wraps_fail
 .cm_ret_ok:
-    pop rax
+    mov rax, [rbp - CMC_RES]
 
     pop rbx
     leave
     ret
 .cm_wraps_fail:
-    pop rdi
+    mov rdi, [rbp - CMC_RES]
     call obj_decref
     jmp .cm_kw_fail
 
@@ -409,7 +408,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov r14, [rsp + 8]          ; fset
     test r13, r13
     jnz .pc_alloc
-    lea r13, [rel none_singleton]   ; property() with no getter is legal
+    LOAD_NONE r13    ; property() with no getter is legal
 
 .pc_alloc:
     ; doc and fdel, kept on the stack because rbx is about to become the new
@@ -426,7 +425,7 @@ DEF_FUNC property_construct, PC_FRAME
     ; called None: "TypeError: 'NoneType' object is not callable" where
     ; CPython raises AttributeError.  Doing it at the constructor fixes every
     ; reader at once, and .pga_fget already maps NULL back to None.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     jne .pc_get_ok
     xor r13d, r13d
@@ -445,7 +444,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov [rbx + PyPropertyObject.prop_set], r14
     pop rax                     ; fdel
     push rcx
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .pc_del_ok
     xor eax, eax
@@ -482,7 +481,7 @@ DEF_FUNC property_construct, PC_FRAME
     mov rdi, [rbx + PyPropertyObject.prop_doc]
     test rdi, rdi
     jz .pc_doc_from_fget
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .pc_doc_clear_none
     INCREF_V rdi, rax
@@ -505,7 +504,7 @@ DEF_FUNC property_construct, PC_FRAME
     call obj_getattr_opt        ; err: checked below via current_exception
     test rax, rax
     jz .pc_doc_check_exc
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .pc_doc_drop_none
     ; obj_getattr_opt hands back a new reference; the property keeps it.
@@ -659,7 +658,7 @@ END_FUNC property_dunder_set_name
 PRN_RECV equ 8
 PRN_WHAT equ 16
 PRN_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC property_set_no_accessor, PRN_FRAME
+DEF_FUNC_LOCAL property_set_no_accessor, PRN_FRAME
     push rbx
     mov [rbp - PRN_RECV], rsi
     mov [rbp - PRN_WHAT], rdx
@@ -815,7 +814,7 @@ DEF_FUNC property_descr_get
     mov rsi, r12
     lea rdx, [rel prop_msg_getter]
     call property_set_no_accessor
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -829,7 +828,7 @@ END_FUNC property_descr_get
 ;; Invokes prop.fset(obj, value), or fdel(obj) for a NULL value.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC property_descr_set
+DEF_FUNC_LOCAL property_descr_set
     push rbx
     push r12
     push r13
@@ -989,7 +988,7 @@ DEF_FUNC_LOCAL member_descr_repr, MDR_FRAME
 END_FUNC member_descr_repr
 
 ;; member_descr_dealloc(rdi=PyMemberDescrObject *self) -> void
-DEF_FUNC member_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL member_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1020,8 +1019,6 @@ END_FUNC member_descr_dealloc
 ;; distinct from dict before anything downstream of types.py can import.
 ;; Reads delegate to the wrapped dict; there is no write path.
 ;; ============================================================================
-extern dict_get
-extern str_new_heap
 extern str_from_cstr_heap
 extern obj_repr
 ;; ============================================================================
@@ -1039,7 +1036,7 @@ extern obj_repr
 ;; ============================================================================
 MPC_ARG   equ 8
 MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC mappingproxy_construct, MPC_FRAME
+DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
     cmp rdx, 1
     jne .mpc_arity
     mov rdi, [rsi]                  ; the mapping
@@ -1132,7 +1129,7 @@ DEF_FUNC_BARE mappingproxy_subscript
     sub rsp, 8
     SET_EXC exc_TypeError_type, "object is not subscriptable"
     add rsp, 8
-    xor eax, eax
+    RET_NULL
     ret
 END_FUNC mappingproxy_subscript
 
@@ -1171,8 +1168,7 @@ END_FUNC mappingproxy_len
 
 ;; mappingproxy_contains(rdi=proxy, rsi=key Value) -> rax = 1, 0, or -1
 ;; Fails: -1
-global mappingproxy_contains
-DEF_FUNC_BARE mappingproxy_contains
+DEF_FUNC_BARE_LOCAL mappingproxy_contains
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel dict_type]
@@ -1199,7 +1195,7 @@ END_FUNC mappingproxy_iter
 
 ;; mappingproxy_hash(rdi=proxy) -> rax = hash int64_t, or -1 on TypeError
 ;; Fails: -1
-DEF_FUNC_BARE mappingproxy_hash
+DEF_FUNC_BARE_LOCAL mappingproxy_hash
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_hash
     jmp obj_hash
@@ -1207,7 +1203,7 @@ END_FUNC mappingproxy_hash
 
 ;; mappingproxy_str(rdi=proxy) -> rax = PyStrObject*
 ;; Fails: 0
-DEF_FUNC_BARE mappingproxy_str
+DEF_FUNC_BARE_LOCAL mappingproxy_str
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_str
     jmp obj_str
@@ -1221,11 +1217,10 @@ MPR_PRE   equ 16
 MPR_MID   equ 24
 MPR_SUF   equ 32
 MPR_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
-DEF_FUNC mappingproxy_repr, MPR_FRAME
+DEF_FUNC_LOCAL mappingproxy_repr, MPR_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .mpr_fail
+    ERR_NULL .mpr_fail
     mov [rbp - MPR_INNER], rax
 
     CSTRING rdi, "mappingproxy("
@@ -1274,7 +1269,7 @@ DEF_FUNC mappingproxy_repr, MPR_FRAME
     mov rdi, [rbp - MPR_INNER]
     call obj_decref
 .mpr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_repr
@@ -1282,7 +1277,7 @@ END_FUNC mappingproxy_repr
 ;; mappingproxy_richcompare(rdi=proxy, rsi=other, edx=op) -> rax = Value
 ;; Delegates to PyObject_RichCompare(proxy->mp_mapping, other, op).
 ;; Fails: 0?
-DEF_FUNC_BARE mappingproxy_richcompare
+DEF_FUNC_BARE_LOCAL mappingproxy_richcompare
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_richcompare
     jmp obj_richcompare
@@ -1315,7 +1310,7 @@ END_FUNC mappingproxy_nb_or
 global mappingproxy_nb_ior
 DEF_FUNC mappingproxy_nb_ior
     SET_EXC exc_TypeError_type, "'|=' is not supported by mappingproxy; use '|' instead"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC mappingproxy_nb_ior
@@ -1510,16 +1505,13 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     leave
     ret
 .gda_doc_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 END_FUNC getset_descr_getattr
 
 section .bss
-extern bool_false
-extern bool_true
-extern none_type
 extern union_getattr
 extern union_hash
 extern union_repr
@@ -1596,8 +1588,7 @@ DEF_FUNC getset_descr_dunder_set
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gds_fail
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1624,14 +1615,14 @@ DEF_FUNC getset_descr_dunder_delete
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gdd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .gdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
 .gdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC getset_descr_dunder_delete
@@ -1996,8 +1987,7 @@ MDS_SELF  equ 8
 MDS_RECV  equ 16
 MDS_VAL   equ 24
 MDS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-global member_descr_set
-DEF_FUNC member_descr_set, MDS_FRAME
+DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     mov [rbp - MDS_SELF], rdi
     mov [rbp - MDS_RECV], rsi
     mov [rbp - MDS_VAL], rdx
@@ -2063,6 +2053,7 @@ END_FUNC member_descr_set
 ;; over the sibling type; the fields differ, so the two cannot be shared.
 ;; ============================================================================
 MDA_SELF  equ 8
+MDA_NAME  equ 16            ; the name str, across ap_strcmp
 MDA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     mov [rbp - MDA_SELF], rdi
@@ -2074,26 +2065,26 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     jne .mda_miss
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__name__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_name
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__qualname__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_qualname
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__objclass__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_objclass
 
@@ -2236,7 +2227,7 @@ DEF_FUNC member_descr_dunder_set
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
 .mds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC member_descr_dunder_set
@@ -2264,7 +2255,7 @@ DEF_FUNC member_descr_dunder_delete
 .mdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
 .mdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC member_descr_dunder_delete
@@ -2440,7 +2431,7 @@ DEF_FUNC func_dunder_get
     cmp rsi, 2
     jl .fdg_plain
     mov rdx, [rdi + 8]                  ; the instance
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .fdg_plain                       ; unbound access through the class
     test rdx, rdx
@@ -2466,7 +2457,7 @@ DEF_FUNC staticmethod_dunder_get
     leave
     ret
 .smg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2492,7 +2483,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 2
     jl .cmg_pair_ok             ; no instance argument at all
     mov rax, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .cmg_pair_ok
     cmp rsi, 3
@@ -2507,7 +2498,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 3
     jl .cmg_from_inst
     mov rdx, [rdi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     jne .cmg_have_owner
     xor edx, edx
@@ -2515,7 +2506,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     cmp rsi, 2
     jl .cmg_plain
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .cmg_plain
     test rdx, rdx
@@ -2554,7 +2545,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     leave
     ret
 .cmg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2572,7 +2563,7 @@ DEF_FUNC property_dunder_get
     cmp rsi, 2
     jl .pdg2_self
     mov rdx, [rdi + 8]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .pdg2_self                       ; reached through the class
     test rdx, rdx
@@ -2600,7 +2591,7 @@ DEF_FUNC property_dunder_set, PDS2_FRAME
     mov rdi, rax
     call property_descr_set
     ERR_M1 .pds2_raised
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2632,7 +2623,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     add rsp, 16
     ERR_NULL .pdd_failed
     DECREF_V rax, rdx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -3102,7 +3093,7 @@ section .text
 ;; ============================================================================
 ;; staticmethod_traverse(rdi=PyStaticMethodObject *self) -> void
 ;; ============================================================================
-DEF_FUNC staticmethod_traverse, 8
+DEF_FUNC_LOCAL staticmethod_traverse, 8
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
@@ -3118,7 +3109,7 @@ DEF_FUNC staticmethod_traverse, 8
 END_FUNC staticmethod_traverse
 
 ;; staticmethod_clear(rdi=PyStaticMethodObject *self) -> void
-DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
@@ -3136,7 +3127,7 @@ DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC staticmethod_clear
 
 ;; classmethod_traverse(rdi=PyClassMethodObject *self) -> void
-DEF_FUNC classmethod_traverse, 8
+DEF_FUNC_LOCAL classmethod_traverse, 8
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
@@ -3152,7 +3143,7 @@ DEF_FUNC classmethod_traverse, 8
 END_FUNC classmethod_traverse
 
 ;; classmethod_clear(rdi=PyClassMethodObject *self) -> void
-DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
@@ -3168,7 +3159,7 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC classmethod_clear
 
 ;; property_traverse(rdi=PyPropertyObject *self) -> void
-DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL property_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyPropertyObject.prop_get]
@@ -3185,7 +3176,7 @@ DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros bel
 END_FUNC property_traverse
 
 ;; property_clear(rdi=PyPropertyObject *self) -> void
-DEF_FUNC property_clear, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL property_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

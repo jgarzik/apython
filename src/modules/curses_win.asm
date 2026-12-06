@@ -8,7 +8,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 CF_S8 equ 8
 CF_S16 equ 16
@@ -28,7 +27,6 @@ extern bool_false
 extern bool_true
 extern builtin_func_new_checked
 extern bytes_from_data
-extern bytes_type
 extern dict_new
 extern dict_set_str
 extern exc_AttributeError_type
@@ -216,7 +214,7 @@ DEF_FUNC curses_win_new, CWN_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -584,7 +582,7 @@ DEF_FUNC_LOCAL cwm_timeout, 8
     mov rdi, rbx
     mov esi, eax
     call wtimeout wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -888,7 +886,7 @@ DEF_FUNC_LOCAL cwm_bkgdset, 24          ; + 1 push = 32, 16-aligned
     mov rdi, [rax + CURSES_WIN_PTR]
     mov esi, dword [rbp - CF_S8]
     call wbkgdset wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -2551,7 +2549,7 @@ DEF_FUNC_LOCAL cwm_putwin, CPW_FRAME
     test rax, rax
     jz .fail
     DECREF_V rax, rcx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

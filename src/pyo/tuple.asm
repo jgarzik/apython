@@ -5,39 +5,24 @@
 %include "object.inc"
 
 extern exc_TypeError_type
-extern bool_true
-extern bool_false
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_track_pooled
 extern gc_dealloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
-extern int_to_i64
-extern fatal_error
 extern exc_IndexError_type
-extern obj_incref
 extern slice_type
 extern slice_indices
 extern ap_memcpy
 extern type_type
-extern gc_untrack
-extern obj_is_true
-extern int_type
 extern obj_richcompare_bool
-extern obj_as_index
 extern obj_as_index_seq
 extern recursion_limit
 extern exc_RecursionError_type
-extern int_fits_i64
 extern exc_OverflowError_type
 extern exc_MemoryError_type
-extern str_type
-extern bool_type
-extern none_type
 
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*
@@ -247,11 +232,11 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
 END_FUNC tuple_new_from_stack
 
 ;; ============================================================================
-;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> (rax=payload, rdx=tag)
+;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> rax = owned Value, or 0
 ;; sq_item: Return tuple element Value with bounds check and INCREF_V
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE tuple_getitem
+DEF_FUNC_BARE_LOCAL tuple_getitem
     ; Handle negative index
     test rsi, rsi
     jns .positive
@@ -310,7 +295,7 @@ DEF_FUNC tuple_subscript, 8
     ret
 
 .ts_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -333,7 +318,7 @@ section .text
 ;; tuple_len(PyTupleObject *tuple) -> int64_t
 ;; Return tuple->ob_size
 ;; ============================================================================
-DEF_FUNC_BARE tuple_len
+DEF_FUNC_BARE_LOCAL tuple_len
     mov rax, [rdi + PyTupleObject.ob_size]
     ret
 END_FUNC tuple_len
@@ -438,7 +423,7 @@ TUPLE_XXPRIME_2 equ 0xc2b2ae3d27d4eb4f
 TUPLE_XXPRIME_5 equ 0x27d4eb2f165667c5
 TUPLE_XXLEN_XOR equ 0x27d4eb2f1663b4b6  ; XXPRIME_5 ^ 3527539
 
-DEF_FUNC tuple_hash
+DEF_FUNC_LOCAL tuple_hash
     push rbx
     push r12
     push r13
@@ -512,7 +497,7 @@ END_FUNC tuple_hash
 ;; ============================================================================
 TGS_NEW   equ 48            ; the tuple being built
 TGS_LEN   equ 56            ; its length
-DEF_FUNC tuple_getslice
+DEF_FUNC_LOCAL tuple_getslice
     push rbx
     push r12
     push r13
@@ -802,10 +787,10 @@ DEF_FUNC tuple_repeat
     ; Non-count right operand: decline rather than raise so op_binary_op can
     ; try the right operand's __rmul__ before reporting a TypeError.
     mov rdi, rsi
-    push rsi
+    mov r12, rsi            ; the count operand, across the call
     extern binop_is_count
     call binop_is_count
-    pop rsi
+    mov rsi, r12
     test eax, eax
     jz .trep_decline
     extern seq_repeat_count
@@ -1408,7 +1393,7 @@ section .text
 ;; ---- tuple_traverse ----
 ;; tuple_traverse(rdi = PyTupleObject *self, r14 = visit) -> void
 ;; ============================================================================
-DEF_FUNC tuple_traverse
+DEF_FUNC_LOCAL tuple_traverse
     push rbx
     push r12
     push r13

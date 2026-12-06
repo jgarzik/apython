@@ -47,7 +47,8 @@ def check_field_widths(files, fields):
     if not fields:
         return bad
     line_re = re.compile(
-        r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64)
+        r'\s*(?:mov|add|sub|or|and|xor|cmp|test|adc|sbb|imul|cmov[a-z]+)\s+(%s)\s*,'
+        r'\s*(?:qword\s+)?\[([^\]]+)\]' % R64)
     field_re = re.compile(
         r'\b(?:' + '|'.join(re.escape(f) for f in sorted(fields)) + r')\b')
     for path in files:
@@ -73,7 +74,7 @@ def check_tailjumps(files):
     for p in files:
         s = open(p).read()
         srcs[p] = s
-        all_defs.update(re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)\b', s, re.M))
+        all_defs.update(re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)\b', s, re.M))
     bad = []
     for path in files:
         src = srcs[path]
@@ -104,7 +105,7 @@ def check_tailjumps(files):
                 if code == 'leave':
                     saw_leave = True
                     continue
-                if re.match(r'^(?:ret|DISPATCH)\b', code):
+                if re.match(r'^(?:ret|DISPATCH(?:_SKIP)?)\b', code):
                     saw_leave = False
                     continue
                 jm = re.match(r'^jmp\s+([a-z_][a-z0-9_]*)$', code)
@@ -150,7 +151,7 @@ def check_section(files):
             if m:
                 section = m.group(1)
                 continue
-            if re.match(r'(DEF_FUNC|DEF_FUNC_BARE|DEF_FUNC_LOCAL)\b', code) \
+            if re.match(r'(DEF_FUNC|DEF_FUNC_BARE|DEF_FUNC_LOCAL|DEF_FUNC_BARE_LOCAL)\b', code) \
                and section != 'text':
                 bad.append((path, n,
                             "function defined while section .%s is current" % section,
@@ -190,6 +191,15 @@ def check_bss_align(files):
     return bad
 
 CALLEE_SAVED = ('rbx', 'r12', 'r13', 'r14', 'r15')
+# Every name that writes a callee-saved register: a 32-bit write zero-extends
+# into the whole register, and an 8/16-bit one changes part of it.
+SAVED_CANON = {a: r for r, al in (('rbx', ('rbx', 'ebx', 'bx', 'bl', 'bh')),
+                                  ('r12', ('r12', 'r12d', 'r12w', 'r12b')),
+                                  ('r13', ('r13', 'r13d', 'r13w', 'r13b')),
+                                  ('r14', ('r14', 'r14d', 'r14w', 'r14b')),
+                                  ('r15', ('r15', 'r15d', 'r15w', 'r15b')))
+               for a in al}
+SAVED_ALIAS = '|'.join(sorted(SAVED_CANON, key=len, reverse=True))
 
 def check_callee_saved(files):
     """A return path that does not restore every callee-saved register.
@@ -203,7 +213,7 @@ def check_callee_saved(files):
     bad = []
     for path in files:
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
             if 'lint: callee-saved' in hdr_rest:
@@ -240,7 +250,7 @@ def check_callee_saved(files):
                         got.append(rm.group(1))
                     elif prev == 'leave' or re.match(
                             r'(?:mov|add|sub|xor|lea|test|cmp|movzx|movsxd|or|and|'
-                            r'V_PACK_I64|RET_NULL|RET_NONE|INCREF)\b', prev):
+                            r'V_PACK_I64|RET_NULL|RET_NONE|RET_TRUE|RET_FALSE|LOAD_NONE|INCREF)\b', prev):
                         pass                    # result setup or frame teardown
                     else:
                         break
@@ -269,7 +279,7 @@ def check_saved_writes(files):
         if path == 'src/eval.asm':
             continue
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
             if name in handlers or 'lint: callee-saved' in hdr_rest:
@@ -280,9 +290,11 @@ def check_saved_writes(files):
             saved |= set(re.findall(r'^\s*mov\s+\[rbp\s*-[^\]]+\]\s*,\s*(%s)\s*$'
                                     % '|'.join(CALLEE_SAVED), stripped, re.M))
             for wm in re.finditer(
-                    r'^\s*(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsxd|imul|shl|shr|pop|not|neg)'
-                    r'\s+(%s)\s*(?:,|$)' % '|'.join(CALLEE_SAVED), stripped, re.M):
-                reg = wm.group(1)
+                    r'^\s*(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsx|movsxd|imul|'
+                    r'shl|shr|sar|rol|ror|adc|sbb|bswap|pop|not|neg|cmov[a-z]+|set[a-z]+|'
+                    r'xchg)\s+(%s)\s*(?:,|$)|^\s*xchg\s+\w+\s*,\s*(%s)\s*$'
+                    % (SAVED_ALIAS, SAVED_ALIAS), stripped, re.M):
+                reg = SAVED_CANON[wm.group(1) or wm.group(2)]
                 if reg not in saved:
                     bad.append((path, 0,
                                 "%s writes %s without saving it" % (name, reg),
@@ -418,7 +430,7 @@ def check_rel(files):
     keeps it that way.
     """
     bad = []
-    pat = re.compile(r'\[\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*\]')
+    pat = re.compile(r'\[\s*([a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:[-+][^\]]*)?\]')
     # A usage string may well contain "[option]"; strings are not operands.
     lit = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
     for path in files:
@@ -445,11 +457,14 @@ def check_exports(files):
     bad = []
     for path in files:
         src = open(path).read()
-        exported = re.findall(r'^\s*global\s+(\w+)\s*$', src, re.M)
+        exported = [n.strip().split(':')[0]
+                    for lst in re.findall(r'^\s*global\s+([^;\n]+)', src, re.M)
+                    for n in lst.split(',') if n.strip()]
+        exported = [n for n in exported if re.fullmatch(r'\w+', n)]
         if not exported:
             continue
         defined = set(re.findall(r'^(\w+):', src, re.M))
-        defined |= set(re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)', src, re.M))
+        defined |= set(re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', src, re.M))
         defined |= set(re.findall(r'^(\w+)\s+equ\s', src, re.M))
         for g in sorted(set(exported) - defined):
             bad.append((path, 0, "global %s, but %s is never defined here" % (g, g),
@@ -466,7 +481,7 @@ def check_frame_offsets(files):
     """
     bad = []
     lit = re.compile(r'"[^"]*"|\'[^\']*\'|`[^`]*`')
-    pat = re.compile(r'\[\s*rbp\s*[-+]\s*\d+\s*\]')
+    pat = re.compile(r'\[\s*rbp\s*[-+]\s*(?:0x[0-9a-fA-F]+|\d+)\s*\]')
     for path in files:
         for n, line in enumerate(open(path), 1):
             code = lit.sub('', line).split(';')[0]
@@ -492,7 +507,7 @@ GENERATED = {
     'src/stdlib_names.asm',
 }
 
-SIZE_CAP = 100 * 1024
+SIZE_CAP = 128 * 1024
 
 
 def check_file_size(files):
@@ -587,7 +602,7 @@ def docblock_debt(path):
             in_macro = False
         if in_macro:
             continue
-        if not re.match(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+\w+', L):
+        if not re.match(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+\w+', L):
             continue
         j = i - 1
         # Walk back over the frame-layout constants STYLE.md puts between the
@@ -660,7 +675,7 @@ def check_markers(files):
     bad = []
     for path in files:
         src = open(path).read()
-        opened = re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)', src, re.M)
+        opened = re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', src, re.M)
         closed = re.findall(r'^END_FUNC\s+(\w+)', src, re.M)
         for name in sorted(set(closed) - set(opened)):
             bad.append((path, 0, "END_FUNC %s with no DEF_FUNC" % name,
@@ -972,7 +987,7 @@ def check_handler_alignment(files):
         src = open(path).read()
         consts = _file_consts(src)
         for m in re.finditer(
-                r'^(DEF_FUNC_BARE|DEF_FUNC)[ \t]+(\w+)[ \t]*(?:,[ \t]*(\w+))?'
+                r'^(DEF_FUNC_BARE|DEF_FUNC)(?:_LOCAL)?[ \t]+(\w+)[ \t]*(?:,[ \t]*(\w+))?'
                 r'[^\n]*$(.*?)^END_FUNC', src, re.M | re.S):
             kind, name, frame, body = m.groups()
             if name not in handlers:
@@ -1000,11 +1015,11 @@ UNWIND_FLOOR = os.path.join(ROOT, 'tests', 'unwind_floor.txt')
 
 # What ends a straight-line run backwards from a RAISE.  Anything above one of
 # these reaches the RAISE only by a jump, so it is a different path.
-UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH\b|ret\b|jmp\b|leave\b'
+UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH(?:_SKIP)?\b|ret\b|jmp\b|leave\b'
                          r'|RAISE\b|SET_EXC\b|END_FUNC\b)')
 UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:_VM|AL)?\b'
                            r'|DECREF_REG(?:_VM)?\b)')
-UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP(?:_VM)?\b')
+UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP_VM\b')
 
 
 def check_unwind_balance(files):
@@ -1037,7 +1052,7 @@ def check_unwind_balance(files):
         if not path.startswith('src/opcodes/'):
             continue
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)[^\n]*$(.*?)^END_FUNC',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)[^\n]*$(.*?)^END_FUNC',
                              src, re.M | re.S):
             name, body = m.group(2), m.group(3)
             if not re.search(r'^\s*VPOP', body, re.M):
@@ -1221,7 +1236,7 @@ COMPILER_SETTERS = frozenset(('SET_EXC', 'FAIL', 'set_exception',
                               'exc_install', 'NO_KEYWORDS_RET',
                               'NO_KEYWORDS_TP_INIT_RET'))
 WALL_TOKEN = re.compile(r'[A-Za-z_][\w]*')
-WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM', 'PUBLISH_FRAME'))
+WALL_PUBLISH = frozenset(('PUBLISH_SP_VM', 'PUBLISH_FRAME'))
 
 
 def check_raise_wall(files):
@@ -1240,12 +1255,11 @@ def check_raise_wall(files):
       - a function that never returns because it ends in the unwinder
         (raise_exception, raise_exception_obj, eval_exception_unwind, and
         whatever raisemap.py infers is built on them);
-      - a macro whose body does, wherever it is defined: RAISE, NO_KEYWORDS,
-        NO_KEYWORDS_TP_INIT, and any macro in an .asm or .inc that expands to
+      - a macro whose body does, wherever it is defined: RAISE, and any macro in an .asm or .inc that expands to
         one of those or to a branch into the unwinder;
       - an ERR_*_JUMP, which is a handler's way of passing a callee's
         returned error on;
-      - PUBLISH_SP or PUBLISH_IP, which tell the unwinder what a HANDLER has
+      - PUBLISH_SP_VM, which tells the unwinder what a HANDLER has
         left on the value stack and are a lie from anywhere else.
 
     Every line is read, inside a function or not and inside a %macro body or
@@ -1345,10 +1359,10 @@ def check_no_split_value(files, headers):
 
 
 VM_TS_MACROS = re.compile(
-    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|XDECREF_V_LEAF|'
-    r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|DECREF_REG_LEAF|'
+    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|'
+    r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|'
     r'DECREF_OBJ_VM|DECREF_OBJ_LEAF|'
-    r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
+    r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|LOAD_CO_NAMES)\b'
 )
 
 R15_WRITE = re.compile(
@@ -1380,7 +1394,7 @@ def check_handler_vm_regs(files):
     for path in files:
         src = open(path).read()
         for m in re.finditer(
-                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                 src, re.M | re.S):
             name, body = m.group(2), m.group(4)
             start_line = src[:m.start()].count('\n') + 1
@@ -1440,7 +1454,7 @@ def check_lazy_publish(files):
     bad = []
     # 1. Verify DISPATCH stays free of disp_ip/disp_sp stores.
     macros_src = open('src/include/macros.inc').read()
-    md = re.search(r'^%macro\s+DISPATCH\s+0\b(.*?)^%endmacro',
+    md = re.search(r'^%macro\s+_DISPATCH_AT\s+1\b(.*?)^%endmacro',
                    macros_src, re.M | re.S)
     if md:
         for idx, raw in enumerate(md.group(1).splitlines(), 1):
@@ -1462,7 +1476,7 @@ def check_lazy_publish(files):
     for path in files:
         src = open(path).read()
         for m in re.finditer(
-                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                 src, re.M | re.S):
             name, body = m.group(2), m.group(4)
             if name not in handlers or name in LAZY_LEAF_OK:
@@ -1636,7 +1650,7 @@ def check_abi_contracts(files):
         if 'ABI:' not in src:
             continue
         lines = src.splitlines()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             form, name, body = m.group(1), m.group(2), m.group(4)
             func_line = src[:m.start()].count('\n')
@@ -1689,7 +1703,7 @@ def check_abi_contracts(files):
         written.discard('rsp')
 
         if abi == 'leaf':
-            if form != 'DEF_FUNC_BARE':
+            if form not in ('DEF_FUNC_BARE', 'DEF_FUNC_BARE_LOCAL'):
                 bad.append((path, lineno,
                             "ABI: leaf function %s must use DEF_FUNC_BARE" % name,
                             "found %s" % form))
@@ -1723,7 +1737,7 @@ def check_abi_contracts(files):
             pushed = set(re.findall(r'^\s*push\s+(\w+)\s*$', stripped, re.M))
             popped = set(re.findall(r'^\s*pop\s+(\w+)\s*$', stripped, re.M))
             saved = {_REG64[r] for r in (pushed & popped) if r in _REG64}
-            if form != 'DEF_FUNC_BARE':
+            if form not in ('DEF_FUNC_BARE', 'DEF_FUNC_BARE_LOCAL'):
                 saved.add('rbp')
             # Every written register must be saved/restored or in Clobbers.
             unpreserved = sorted(written - saved - allowed)
@@ -1790,7 +1804,7 @@ def check_gmp_immutability(files):
     `base` to hold a fresh GMP-writable object, never a borrowed operand.
     """
     bad = []
-    def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
+    def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)')
     end_re = re.compile(r'^END_FUNC\b')
     call_re = re.compile(r'\b(?:call|jmp)\s+(__gmpz_\w+)\b')
     any_call_re = re.compile(r'\bcall\b')
@@ -2018,7 +2032,7 @@ def check_gmp_immutability(files):
 
 
 def check_dead_data_symbols(files, headers):
-    """Flag .bss/.data labels referenced nowhere outside their own definition."""
+    """Flag .bss/.data/.rodata labels referenced nowhere outside their own definition."""
     bad = []
     # Count identifier tokens across all hand-written + generated .asm and .inc
     # files (excluding comments) so cross-file and macro uses are seen.
@@ -2051,7 +2065,7 @@ def check_dead_data_symbols(files, headers):
             if sm:
                 sec = sm.group(1)
                 continue
-            if sec not in ('.bss', '.data'):
+            if sec not in ('.bss', '.data', '.rodata'):
                 continue
             lm = lbl_re.match(code)
             if lm:
@@ -2071,7 +2085,8 @@ def check_dead_vocab(files, headers):
         r'\bTAG_(?:PTR|BOOL|INT|FLOAT|NONE|NULL|STR|SMALLINT|OBJ|IMM)\b'
         r'|edx\s*=\s*tag\b|tag\s+in\s+edx\b'
         r'|rcx\s*=\s*left\s+tag|r8\s*=\s*right\s+tag'
-        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag',
+        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag'
+        r'|fat[- ]value|result\s+tag\b|holds\s+return\s+tag',
         re.I)
     for p in files + headers:
         for n, line in enumerate(open(p), 1):
@@ -2097,6 +2112,314 @@ def check_returns_contract(files):
                             "unknown Returns contract %r" % m.group(1),
                             "use one of: " + ", ".join(sorted(VALID_RETURNS))))
     return bad
+
+
+def check_unused_macros(files, headers):
+    """Forbid a %macro or %define in a header that nothing uses.
+
+    A header macro with no user is vocabulary a reader has to learn for
+    nothing, and it rots: no build ever expands it, so nothing notices when
+    the code it was written against changes.  A name is used when it appears
+    as a token in any .asm or .inc (comments stripped) other than on its own
+    definition line.  Names that a %+ paste builds (the `_R32_%+reg` family)
+    count as used when the pasted prefix appears.
+    """
+    bad = []
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    def_re = re.compile(r'^\s*%(?:i?macro|[ix]?define)\s+([A-Za-z_][A-Za-z0-9_]*)')
+    paste_re = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*%\+')
+    counts = {}
+    pasted = set()
+    for p in set(files + headers + glob.glob('src/**/*.asm', recursive=True)):
+        for line in open(p):
+            code = line.split(';')[0]
+            pasted.update(paste_re.findall(code))
+            name = def_re.match(code)
+            for tok in tok_re.findall(code):
+                if name and tok == name.group(1):
+                    continue
+                counts[tok] = counts.get(tok, 0) + 1
+    for p in headers:
+        for n, line in enumerate(open(p), 1):
+            m = def_re.match(line.split(';')[0])
+            if not m:
+                continue
+            name = m.group(1)
+            if counts.get(name, 0) or any(name.startswith(x) for x in pasted):
+                continue
+            if name.endswith('_INC') or name.startswith('__'):
+                continue                # include guards
+            bad.append((p, n, "unused header macro %s" % name,
+                        "nothing expands it; delete it"))
+    return bad
+
+
+def check_asm_init(files):
+    """Forbid an explicit ASM_INIT: macros.inc invokes it once for every file.
+
+    A second invocation only switches to .text, so it reads as setup it is
+    not; write `section .text` when that is what is meant.
+    """
+    bad = []
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            if re.match(r'^\s*ASM_INIT\s*(;.*)?$', line):
+                bad.append((p, n, "explicit ASM_INIT",
+                            "macros.inc already runs it; use `section .text`"))
+    return bad
+
+
+ORPHAN_INSN = re.compile(
+    r'^\s+(?!(?:db|dw|dd|dq|dt|do|dy|resb|resw|resd|resq|rest|reso|resy|'
+    r'times|align|alignb|extern|global|static|section|default|bits|cpu|'
+    r'istruc|iend|at)\b)[a-z][a-z0-9]*\b')
+
+
+def check_orphan_code(files):
+    """Every instruction in an executable section sits between a DEF_FUNC*
+    and its END_FUNC.
+
+    Code after an END_FUNC -- a shared error stub, a tail two functions jump
+    into -- has no symbol size, so no rule here and no probe over the binary
+    judges it: alignment, callee-saved balance, must-check and docblocks all
+    pass over it.  Move the END_FUNC down to take it in, or make it a
+    function of its own.  %macro bodies and struc definitions are not code.
+    """
+    bad = []
+    for p in files:
+        in_fn = in_macro = in_struc = False
+        sec = '.text'
+        for n, line in enumerate(open(p), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if t.startswith('%macro'):
+                in_macro = True
+                continue
+            if t.startswith('%endmacro'):
+                in_macro = False
+                continue
+            if in_macro:
+                continue
+            if re.match(r'^struc\b', t):
+                in_struc = True
+                continue
+            if re.match(r'^endstruc\b', t):
+                in_struc = False
+                continue
+            m = re.match(r'^\[?section\s+([^\s\]]+)', t)
+            if m:
+                sec = m.group(1)
+                continue
+            if re.match(r'^DEF_FUNC\w*\s', c):
+                in_fn = True
+                continue
+            if re.match(r'^END_FUNC\b', c):
+                in_fn = False
+                continue
+            if in_fn or in_struc or not sec.startswith('.text'):
+                continue
+            if ORPHAN_INSN.match(c):
+                bad.append((p, n, "instruction outside any function: %s" % t,
+                            "move END_FUNC below it, or wrap it in a"
+                            " DEF_FUNC_BARE_LOCAL with a docblock"))
+    return bad
+
+
+UNREACH_TERM = re.compile(r'^(?:jmp|ret|ud2|RAISE\w*|DISPATCH\w*)\b')
+ANY_LABEL = re.compile(r'^\s*([.A-Za-z_][\w.]*):')
+
+
+def check_unreachable_labels(files):
+    """A local label that nothing names, placed straight after an
+    unconditional jmp/ret/RAISE/DISPATCH, heads dead code.
+
+    Nothing can reach it: control does not fall in, and no branch names it.
+    The tree had 44 such blocks, most of them arms of refactors long finished
+    -- the fat-value bool/None tags, f-string and int-subclass paths moved
+    elsewhere -- each still reading as live error handling.  A label between
+    the terminator and this one is an entry, so what follows it is live.
+    """
+    bad = []
+    for p in files:
+        src = open(p).read()
+        infn = False
+        prev = None
+        for n, line in enumerate(src.split('\n'), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if re.match(r'^DEF_FUNC\w*\s', c):
+                infn, prev = True, None
+                continue
+            if re.match(r'^END_FUNC\b', c):
+                infn = False
+                continue
+            if not infn or not t:
+                continue
+            m = ANY_LABEL.match(c)
+            if m:
+                lab = m.group(1)
+                if (lab.startswith('.') and prev and UNREACH_TERM.match(prev)
+                        and len(re.findall(re.escape(lab) + r'\b', src)) == 1):
+                    bad.append((p, n, "unreachable label %s" % lab,
+                                "nothing jumps here and `%s` above does not"
+                                " fall through; delete the block" % prev))
+                prev = None
+                continue
+            prev = t
+    return bad
+
+
+def check_syscall_numbers(files):
+    """Linux syscall numbers live in src/include/syscall.inc, once.
+
+    A local `SYS_x equ N` duplicates it (NASM accepts an identical
+    redefinition silently, so a wrong copy is the only kind that shows), and
+    a bare number loaded for `syscall` names nothing at all.
+    """
+    bad = []
+    for p in files:
+        if p.endswith('src/include/syscall.inc'):
+            continue
+        prev = None
+        for n, line in enumerate(open(p), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if re.match(r'^SYS_\w+\s+equ\b', t):
+                bad.append((p, n, "local syscall number: %s" % t,
+                            "use the name from syscall.inc"))
+            if t == 'syscall' and prev and re.match(
+                    r'^mov\s+[er]ax\s*,\s*(?:0x[0-9a-fA-F]+|\d+)$', prev[1]):
+                bad.append((p, prev[0], "raw syscall number: %s" % prev[1],
+                            "load a SYS_* name from syscall.inc"))
+            if t and not t.endswith(':'):
+                prev = (n, t)
+    return bad
+
+
+HAND_EPILOGUE = re.compile(r'^(?:pop\s+\w+|leave|ret)$')
+HAND_SINGLETON = re.compile(
+    r'^lea\s+(\w+),\s*\[rel (none_singleton|bool_true|bool_false)\]$')
+
+
+def check_hand_inlined(files):
+    """Idioms that a macro spells must be spelled with the macro.
+
+      lea REG, [rel none_singleton]             -> LOAD_NONE REG
+      lea rax, [rel bool_true|bool_false|none_singleton] then an epilogue
+                                                -> RET_TRUE / RET_FALSE / RET_NONE
+      call F / test rax, rax / jz L, F has `Fails: 0`   -> ERR_NULL L
+      xor eax, eax then an epilogue, in a `Fails: 0` function -> RET_NULL
+
+    The macros expand to exactly these bytes; the names say WHY: an error
+    exit, a None, a NULL return.  src/pyo/singleton.asm, which defines the
+    singletons, is exempt.
+    """
+    _, funcs, _ = _raise_map()
+    fails0 = {n for n, f in funcs.items()
+              if f.fails is not None and str(f.fails).strip() == '0'}
+    bad = []
+    for p in files:
+        if p.endswith('src/pyo/singleton.asm'):
+            continue
+        lines = open(p).read().split('\n')
+        code = [l.split(';', 1)[0].strip() for l in lines]
+        cur = None
+        in_macro = False
+        for i, c in enumerate(code):
+            if c.startswith('%macro'):
+                in_macro = True
+            elif c.startswith('%endmacro'):
+                in_macro = False
+            m = re.match(r'^DEF_FUNC\w*\s+([A-Za-z_]\w*)', lines[i])
+            if m:
+                cur = m.group(1)
+            if in_macro or not c:
+                continue
+            # the next instruction, skipping blank lines but not a comment
+            # line: a comment between the two says they are not one idiom
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            epi = j < len(code) and bool(HAND_EPILOGUE.match(code[j]))
+            m = HAND_SINGLETON.match(c)
+            if m:
+                reg, sym = m.groups()
+                if reg == 'rax' and epi:
+                    want = {'none_singleton': 'RET_NONE', 'bool_true': 'RET_TRUE',
+                            'bool_false': 'RET_FALSE'}[sym]
+                elif sym == 'none_singleton':
+                    want = 'LOAD_NONE %s' % reg
+                else:
+                    continue
+                bad.append((p, i + 1, "hand-inlined `%s`" % c, "write %s" % want))
+            elif c == 'xor eax, eax' and cur in fails0 and epi:
+                bad.append((p, i + 1, "hand-inlined NULL return in %s" % cur,
+                            "write RET_NULL"))
+            else:
+                mc = re.match(r'^call\s+([A-Za-z_]\w*)$', c)
+                if mc and mc.group(1) in fails0 and i + 2 < len(code) \
+                        and code[i + 1] == 'test rax, rax' \
+                        and re.match(r'^jz\s+\S+$', code[i + 2]):
+                    bad.append((p, i + 2, "hand-inlined error check after `call %s`"
+                                % mc.group(1), "write ERR_NULL"))
+    return bad
+
+
+def check_narrow_exports(files):
+    """A DEF_FUNC / DEF_FUNC_BARE whose name no other file mentions must be
+    DEF_FUNC_LOCAL / DEF_FUNC_BARE_LOCAL.
+
+    The global symbol table is the module interface: a function exported
+    for nobody invites a caller the file never planned for, and hides which
+    helpers are internal.  "Mentions" is any token in another .asm, .inc,
+    .py or .sh under src/ or tests/ (asm comments stripped), inactive
+    %ifdef arms included; a name in a %+-pasted family is exempt, and so is
+    one whose DEF line says `; lint: exported` (a header macro externs it).
+    """
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    paste_re = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*%\+')
+    seen_in = {}
+    pasted = set()
+    paths = set(files + glob.glob('src/**/*.inc', recursive=True)
+                + glob.glob('src/**/*.py', recursive=True)
+                + glob.glob('tests/**/*.py', recursive=True)
+                + glob.glob('tests/**/*.sh', recursive=True))
+    for p in paths:
+        is_asm = p.endswith(('.asm', '.inc'))
+        for line in open(p, errors='replace'):
+            code = line.split(';', 1)[0] if is_asm else line
+            pasted.update(paste_re.findall(code))
+            for tok in tok_re.findall(code):
+                seen_in.setdefault(tok, set()).add(p)
+    bad = []
+    def_re = re.compile(r'^DEF_FUNC(_BARE)?\s+([A-Za-z_]\w*)(?![\w%])')
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            m = def_re.match(line)
+            if not m or '%' in line.split(';', 1)[0] or 'lint: exported' in line:
+                continue
+            name = m.group(2)
+            if seen_in.get(name, set()) - {p}:
+                continue
+            if any(name.startswith(x) for x in pasted):
+                continue
+            bad.append((p, n, "%s is exported but no other file names it" % name,
+                        "use DEF_FUNC%s_LOCAL" % (m.group(1) or '')))
+    return bad
+
+
+def check_style_table():
+    """Every check main() runs has a row in STYLE.md's rule table, and every
+    row names a check main() runs.  The table is where a reader learns what
+    lint enforces; a check missing from it is a rule nobody can find."""
+    src = open(os.path.abspath(__file__)).read()
+    called = set(re.findall(r'\+?\s*(check_\w+)\(', src[src.index('\ndef main'):]))
+    style = open(os.path.join(ROOT, 'STYLE.md')).read()
+    listed = set(re.findall(r'`(check_\w+)`', style))
+    return ([('STYLE.md', 0, "lint check %s has no row in the rule table" % c,
+              "add a `| rule | `%s` | error |` row" % c) for c in sorted(called - listed)]
+            + [('STYLE.md', 0, "rule table names %s, which lint does not run" % c,
+                "delete the row or wire the check into main()") for c in sorted(listed - called)])
 
 
 def check_duplicate_externs(files):
@@ -2182,6 +2505,14 @@ def main():
                 + check_dead_data_symbols(everything, headers)
                 + check_dead_vocab(everything, headers)
                 + check_returns_contract(everything)
+                + check_unused_macros(everything, headers)
+                + check_asm_init(everything)
+                + check_orphan_code(everything)
+                + check_unreachable_labels(everything)
+                + check_syscall_numbers(everything + headers)
+                + check_hand_inlined(everything)
+                + check_narrow_exports(everything)
+                + check_style_table()
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

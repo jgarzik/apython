@@ -13,24 +13,25 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-05 at `a0585708`, single-thread
-and free-threaded benchmarks on 2026-12-05 at `5af93cc8`.  They are a
+`~/tmp/repo/cpython`: conformance and single-thread benchmarks on 2026-12-06
+at `84d71285`, free-threaded benchmarks on 2026-12-05 at `5af93cc8`.  They are a
 snapshot for ranking, not a ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**41,155 of 42,224** passing test IDs in mission scope (**97.47%**; files
-30,016/30,940 = 97.01%, packages 11,139/11,284 = 98.71%) and **41,251 of 43,387**
-against the full measured denominator (**95.08%**; files 30,112/31,322, packages
-11,139/12,065), with **zero crashes** and **zero timeouts** across all suites.
+**41,331 of 42,226** passing test IDs in mission scope (**97.88%**; files
+30,170/30,942 = 97.51%, packages 11,161/11,284 = 98.91%) and **41,427 of 43,389**
+against the full measured denominator (**95.48%**; files 30,266/31,324, packages
+11,161/12,065), with **zero crashes** and **zero timeouts** across all suites.
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-Against pinned CPython 3.12.9, the core benchmark suite measured **1.78x**
-CPython and the macro suite **1.72x** (int **2.83x**, float **2.47x**,
-str **1.86x**, list **1.57x**, set **1.35x**, dict **1.27x**), with
+Against pinned CPython 3.12.9, the core benchmark suite measured **1.83x**
+CPython and the macro suite **1.76x** (int **3.05x**, float **2.61x**,
+str **1.50x**, list **1.61x**, set **1.34x**, dict **1.27x**; str swings
+about 10% run to run), with
 **3.69x** mean 4-thread scaling (6.30x–7.95x at 8 threads) across the
 free-threaded benchmark suite (`tests/run_thread_bench.sh`).
 
@@ -114,6 +115,29 @@ microbenchmarks below parity (apython speed over CPython's):
 - **Set algebra:** `st_union_m` 0.55x, `st_symdiff` 0.56x,
   `st_issuperset` 0.60x, `st_inter`/`st_ior` 0.67x, `st_union` 0.71x.
 - **Container construction/equality:** `l_from_range` 0.58x, `l_eq` 0.70x.
+
+## Code health
+
+Deferred from the assembly polish round; each is mechanical but wide.
+
+- **Named argument slots.** Builtins still index their argument vector as raw
+  `[reg + N]`; name the slots as frame offsets are named, and let lint require
+  it.
+- **Constant strings in `.rodata`.** Many message and name strings still sit
+  in `.data`; moving them makes them read-only and packs the writable section.
+- **One naming scheme for methods.** `_method_`, `_m_` and `_dunder_` all name
+  the same kind of function across files.
+- **Hot-path trims, each to be measured:** `rep stosq` in the allocation
+  paths, per-opcode fusion of compare-and-branch, and the ThreadState
+  save/restore on each call.
+- **Bare-function alignment in lint.** `check_alignment` judges only framed
+  prologues; bare functions are judged by `tests/align_probe.py` from the
+  binary.  A source rule needs to follow mid-body pushes and is a known gap in
+  the lint self-test.
+- **Small int-argument wording.** `socket`, `multiprocessing` and
+  `posixshmem`'s int converters report "C ssize_t" where CPython says
+  "C long", and `socket.socket(fileno=-N)` raises ValueError where CPython
+  raises OSError.
 
 ## Divergences to revisit
 

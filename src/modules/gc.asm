@@ -21,16 +21,12 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern obj_decref
 extern str_from_cstr_heap
 extern builtin_func_new
 extern list_new
 extern tuple_new
 extern obj_as_index
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -48,8 +44,6 @@ extern dict_type
 extern set_type
 extern frozenset_type
 extern list_append
-extern obj_incref
-extern obj_dealloc
 extern gc_get_gen0_count
 extern gc_gen1_collections
 extern gc_gen2_collections
@@ -338,7 +332,7 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     cmp rsi, 1
     ja .ggo_args
     mov qword [rbp - GGO_GEN], -1       ; all of them
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov [rbp - GGO_ARG], rax
     test rsi, rsi
     jz .ggo_have_gen
@@ -674,20 +668,22 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
 END_FUNC gc_mod_get_stats
 
 ;; gm_stat_put(rdi = dict, rsi = key cstr, rdx = int64) -> void
-DEF_FUNC_LOCAL gm_stat_put
+GSP_S1    equ 8             ; spill slots, by nesting depth
+GSP_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL gm_stat_put, GSP_FRAME
     push rbx
     push r12
     mov rbx, rdi
     mov r12, rdx
     mov rdi, rsi
     call str_from_cstr_heap
-    push rax
+    mov [rbp - GSP_S1], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     V_PACK_I64 rdx, rcx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - GSP_S1]
     call obj_decref
     pop r12
     pop rbx

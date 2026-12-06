@@ -24,44 +24,27 @@ extern dict_get
 extern dict_set
 extern set_exception
 extern type_is_subtype
-extern rbt_append_cstr
 extern exc_repr
 extern exc_str
 extern traceback_type
-extern ap_memcpy
-extern oserror_str
-extern oserror_new
-extern oserror_build
 extern type_number_methods
 
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern str_type
 extern type_getattr
 extern type_repr
 extern type_type
-extern str_new_heap
-extern none_singleton
-extern int_is_integer
-extern int_to_i64
-extern int_type
-extern obj_repr
-extern obj_str
 extern tuple_new
 extern tuple_type
 extern ap_strcmp
 extern dict_new
 extern eg_dealloc
 extern exc_BaseExceptionGroup_type
-extern exc_ExceptionGroup_type
 
 ;; ============================================================================
 ;; exc_new(PyTypeObject *type, PyObject *msg_str, int msg_tag) -> PyExceptionObject*
@@ -159,7 +142,7 @@ END_FUNC exc_new
 ;; True when the object is an instance of BaseException, i.e. when reading
 ;; PyExceptionObject.exc_context off it is defined.
 ;; ============================================================================
-DEF_FUNC_BARE exc_is_exception
+DEF_FUNC_BARE_LOCAL exc_is_exception
     V_TEST_PTR rdi, rax
     ja .nope
     test rdi, rdi
@@ -273,7 +256,9 @@ END_FUNC set_key_error
 ;; exc_from_cstr(PyTypeObject *type, const char *msg) -> PyExceptionObject*
 ;; Creates exception with a C string message (converted to PyStrObject).
 ;; ============================================================================
-DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
+EFC_RES   equ 8             ; the new exception, across the decref
+EFC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC exc_from_cstr, EFC_FRAME
     push rbx
 
     mov rbx, rdi            ; save type
@@ -289,10 +274,10 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
     call exc_new
     ; rax = exception obj
     ; exc_new INCREFs the str, so we need to DECREF our copy
-    push rax
+    mov [rbp - EFC_RES], rax
     mov rdi, [rax + PyExceptionObject.exc_value]
     DECREF_V rdi, rsi
-    pop rax
+    mov rax, [rbp - EFC_RES]
 
     pop rbx
     leave
@@ -1127,7 +1112,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jmp .found_in_dict
 
 .return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r14
     pop r13
@@ -1149,7 +1134,8 @@ END_FUNC exc_getattr_where
 ESA_VAL   equ 8
 ESA_TAG   equ 16
 ESA_ISTB  equ 24            ; the field takes a traceback, not an exception
-ESA_FRAME equ 32            ; + 2 pushes = 48
+ESA_NAME  equ 32            ; the name, across dict_new
+ESA_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC exc_setattr, ESA_FRAME
     push rbx
     push r12
@@ -1229,14 +1215,12 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov rax, [rbx + PyExceptionObject.exc_dict]
     test rax, rax
     jnz .esa_have_dict
-    push rsi
-    push rdx
-    push rcx
+    mov [rbp - ESA_NAME], rsi
     call dict_new
     mov [rbx + PyExceptionObject.exc_dict], rax
-    pop rcx
-    pop rdx
-    pop rsi
+    mov rsi, [rbp - ESA_NAME]
+    mov rdx, [rbp - ESA_VAL]
+    mov rcx, [rbp - ESA_TAG]
 .esa_have_dict:
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     ; rsi = name and rdx = value are both already Values
@@ -1370,8 +1354,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     lea rsi, [rbp - ESA_VAL]        ; a one-Value argument array
     mov edx, 1
     call tuple_type_call      ; err: the 0 is tested just below
-    test rax, rax
-    jz .esa_fail                    ; an iterable that raised part way
+    ERR_NULL .esa_fail    ; an iterable that raised part way
     mov rdi, [rbx + PyExceptionObject.exc_args]
     mov [rbx + PyExceptionObject.exc_args], rax     ; the new tuple is owned
     test rdi, rdi
@@ -1404,7 +1387,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov qword [rbp - ESA_ISTB], 0
 .esa_field_typed:
     mov rdx, [rbp - ESA_VAL]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     jne .esa_field_check
     xor edx, edx            ; None clears it
@@ -1558,7 +1541,7 @@ END_FUNC exc_isinstance
 ;; Single non-tuple exception target check: must be a class inheriting from
 ;; BaseException.
 ;; ============================================================================
-DEF_FUNC_BARE exc_isinstance_one
+DEF_FUNC_BARE_LOCAL exc_isinstance_one
     V_TEST_PTR rsi, rax
     ja .not_a_class
     mov rax, [rsi + PyObject.ob_type]
@@ -1669,7 +1652,7 @@ EMI_SELF  equ 8
 EMI_TUP   equ 16
 EMI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC exc_method_init, EMI_FRAME
+DEF_FUNC_LOCAL exc_method_init, EMI_FRAME
     push rbx
     test rsi, rsi
     jz .emi_none
@@ -1745,14 +1728,14 @@ END_FUNC exc_method_init
 ;; ============================================================================
 EWT_SELF  equ 8
 EWT_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC exc_method_with_traceback, EWT_FRAME
+DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     cmp rsi, 2
     jne .ewt_arity
     mov rax, [rdi]
     mov [rbp - EWT_SELF], rax
     mov rdx, [rdi + 8]              ; the traceback, as a Value
 
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .ewt_clear
     ; Only a traceback or None.  An immediate is neither, and reading ob_type
@@ -1817,7 +1800,7 @@ EMN_NARGS equ 32
 EMN_TUP   equ 40
 EMN_I     equ 48
 EMN_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC exc_method_new, EMN_FRAME
+DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     push rbx
     test rsi, rsi
     jz .emn_no_type
@@ -1968,7 +1951,7 @@ extern list_new
 extern list_append
 extern list_type
 
-DEF_FUNC exc_method_add_note, EAN_FRAME
+DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     cmp rsi, 2
     jne .ean_arity
     mov rax, [rdi]
@@ -2089,6 +2072,7 @@ END_FUNC exc_method_add_note
 ;; ============================================================================
 EIM_KEY   equ 8
 EIM_FN    equ 16
+EIM_TMP   equ 24            ; the staticmethod, across the decref
 EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; EXC_ADD_METHOD impl, "name" -- register a method entry in BaseException's
@@ -2114,10 +2098,10 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
     extern staticmethod_construct
     call staticmethod_construct
     add rsp, 16
-    push rax
+    mov [rbp - EIM_TMP], rax
     mov rdi, [rbp - EIM_FN]
     call obj_decref             ; the staticmethod holds it now
-    pop rax
+    mov rax, [rbp - EIM_TMP]
     mov [rbp - EIM_FN], rax
     mov rdi, rbx
     mov rsi, [rbp - EIM_KEY]
@@ -2260,7 +2244,6 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rbx, rax
     mov [rel exc_BaseException_type + PyTypeObject.tp_dict], rbx
 
-    extern builtin_func_new
     EXC_ADD_METHOD_KW exc_method_init, "__init__"
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"
@@ -2715,9 +2698,10 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdx, [rsp + 8]
     xor ecx, ecx
     call exc_setattr            ; err: storing 'object' on UnicodeDecodeError
-    pop rdi
-    call obj_decref
-    pop rdi
+    mov rdi, [rsp]              ; the "object" name; its slot stays until the
+    call obj_decref             ; call is made, so rsp is still aligned
+    add rsp, 8
+    pop rdi                     ; the converted bytes
     call obj_decref
 
 .done:

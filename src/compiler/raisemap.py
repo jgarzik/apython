@@ -31,14 +31,14 @@ SEEDS = frozenset(('raise_exception', 'raise_exception_obj',
                    'eval_exception_unwind'))
 
 # Macros that expand to a jump-style raise.
-RAISE_MACROS = ('RAISE', 'NO_KEYWORDS', 'NO_KEYWORDS_TP_INIT')
+RAISE_MACROS = ('RAISE',)
 # The transitional propagation: counted apart from the raises themselves,
 # because converting ONE callee adds one of these at each caller that cannot
 # return an error yet.  Both numbers end at zero outside the handlers.
 JUMP_RE = re.compile(r'^\s*ERR_(?:NULL|M1|PENDING)_JUMP\b')
 MACRO_RE = re.compile(r'^\s*(%s)\b' % '|'.join(RAISE_MACROS))
 BRANCH_RE = re.compile(r'^\s*(call|jmp|j[a-z]{1,3})\s+([A-Za-z_][\w.]*)\s*$')
-DEF_RE = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
+DEF_RE = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)')
 END_RE = re.compile(r'^END_FUNC\s+(\w+)')
 CHECK_RE = re.compile(r'^\s*(ERR_NULL|ERR_M1|ERR_PENDING|ERR_DICT_GET|ERR_DICT_IDX)'
                       r'(_JUMP)?\b')

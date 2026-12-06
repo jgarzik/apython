@@ -13,7 +13,6 @@ extern dict_del
 extern dict_get
 extern dict_new
 extern dict_set
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern set_new
@@ -21,7 +20,6 @@ extern str_from_cstr_heap
 
 extern exc_RuntimeError_type
 extern exc_TypeError_type
-extern none_singleton
 
 section .bss
 alignb 8
@@ -109,7 +107,7 @@ DEF_FUNC_LOCAL async_scheduled_registry
 .arity:
     FAIL exc_TypeError_type, "_get_scheduled_tasks() takes no arguments", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_scheduled_registry
@@ -149,7 +147,7 @@ DEF_FUNC_LOCAL async_current_task, ACT_FRAME
     jz .running_loop
     mov rsi, [rdi]
 .have_loop_arg:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .lookup
 .running_loop:
@@ -175,7 +173,7 @@ DEF_FUNC_LOCAL async_current_task, ACT_FRAME
 .arity:
     FAIL exc_TypeError_type, "current_task() takes at most one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_current_task
@@ -236,7 +234,7 @@ DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
     ret
 .swap:
     ; ATS_OLD is already owned from dict_get (or 0)
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp [rbp - ATS_TASK], rcx
     jne .swap_store
     call .delete
@@ -266,7 +264,7 @@ DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
 .arity:
     FAIL exc_TypeError_type, "task bookkeeping requires a loop and a task", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .store:
@@ -324,7 +322,7 @@ DEF_FUNC_LOCAL async_task_registration, ATR_FRAME
 .arity:
     FAIL exc_TypeError_type, "task registration takes one argument", .failed
 .failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC async_task_registration

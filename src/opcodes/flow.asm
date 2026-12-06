@@ -17,16 +17,15 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern get_iterator_opt
-extern eval_dispatch
 extern eval_return
 extern obj_is_true
 extern bool_true
 extern bool_false
-extern none_singleton
 extern cell_new
 extern gen_new
 extern coro_new
@@ -35,8 +34,6 @@ extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
 extern obj_decref
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
@@ -56,6 +53,7 @@ BS_ACCUM   equ 16
 BS_BASE    equ 24           ; where the fragments start on the value stack
 BS_BYTES   equ 32           ; their total length in bytes
 BS_CP      equ 40           ; and in code points
+BS_IDX     equ 48           ; the release loop's index, across DECREF_V
 BS_FRAME   equ 56           ; + 2 pushes = 64, 16-byte aligned
 
 ;; Stack layout constants for op_send (DEF_FUNC).
@@ -71,7 +69,7 @@ SND_FRAME  equ 72    ; + 0 pushes = 72 (8 mod 16: handler entered aligned)
 
 ; --- moved to a sibling file by the split ---
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_return_value(stack: val ->) -> eval_return (rax = val)
@@ -191,7 +189,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
     VPOP rax                    ; rax = Value
 
     ; Check for None
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     jne .not_none
 
@@ -219,7 +217,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
     VPOP rax                    ; rax = Value
 
     ; Check for None
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     je .is_none
 
@@ -570,16 +568,16 @@ DEF_FUNC op_build_string, BS_FRAME
     mov qword [rbx + PyStrObject.data + rax], 0
 
     ; --- release the fragments --------------------------------------------
-    xor rcx, rcx
+    mov qword [rbp - BS_IDX], 0
 .bs_decref_loop:
+    mov rcx, [rbp - BS_IDX]
     cmp rcx, [rbp - BS_COUNT]
     jge .bs_push
     mov r9, [rbp - BS_BASE]
     mov rdi, [r9 + rcx*8]
-    push rcx
-    DECREF_V_VM rdi, rsi
-    pop rcx
     inc rcx
+    mov [rbp - BS_IDX], rcx
+    DECREF_V_VM rdi, rsi
     jmp .bs_decref_loop
 
 .bs_push:
@@ -858,7 +856,7 @@ DEF_FUNC op_send, SND_FRAME
 
     ; Check if sent value is None — use iternext, otherwise send
     mov rsi, [rbp - SND_SENT]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .send_non_none
     mov rax, [rdi + PyObject.ob_type]
@@ -966,7 +964,7 @@ DEF_FUNC op_send, SND_FRAME
     jnz .send_duck_si_push
     cmp qword [gs:ThreadState.current_exception], 0
     jne .send_propagate
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF_VM rax
 .send_duck_si_push:
     VPUSH rax

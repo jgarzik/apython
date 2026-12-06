@@ -54,19 +54,16 @@ PYC_MAGIC_3_12    equ 0x0a0d0dcb  ; 3531 in little-endian with \r\n
 PYC_HEADER_SIZE   equ 16          ; magic(4) + flags(4) + timestamp/size(8)
 extern dict_set_str
 extern str_intern_bytes
-extern none_singleton
 extern bool_true
 extern bool_false
 extern str_new_heap
 extern tuple_new
 extern bytes_from_data
 extern ap_malloc
-extern gc_alloc
 extern ap_free
 extern str_type
 extern bytes_type
 extern tuple_type
-extern obj_dealloc
 extern ap_realloc
 extern __gmpz_init
 extern int_type
@@ -176,8 +173,7 @@ DEF_FUNC_LOCAL marshal_stream_fill, MSF_FRAME
     mov edx, 1
     extern obj_call_n
     call obj_call_n             ; err: 0 checked below after releasing ba
-    test rax, rax
-    jz .msf_ri_exc
+    ERR_NULL .msf_ri_exc
     mov [rbp - MSF_RES], rax
     mov rdi, rax
     extern obj_as_index
@@ -292,7 +288,7 @@ END_FUNC marshal_stream_fill
 ;; Read one byte from marshal_buf[marshal_pos], increment marshal_pos.
 ;; ============================================================================
 MR_TMP equ 8
-DEF_FUNC marshal_read_byte, 16
+DEF_FUNC_LOCAL marshal_read_byte, 16
     mov r11, [gs:ThreadState.ts_marshal]
     mov rax, [r11 + MarshalState.marshal_readinto]
     mov r11, [gs:ThreadState.ts_marshal]
@@ -303,7 +299,7 @@ DEF_FUNC marshal_read_byte, 16
     mov rax, [r11 + MarshalState.marshal_pos]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rax, [r11 + MarshalState.marshal_len]
-    jge mread_byte_eof
+    jge .mrb_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -326,21 +322,20 @@ DEF_FUNC marshal_read_byte, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_byte
-
-mread_byte_eof:
+.mrb_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_byte
 
 ;; ============================================================================
 ;; marshal_read_long() -> int32 in eax
 ;; Read 4 bytes little-endian from buffer.
 ;; ============================================================================
-DEF_FUNC marshal_read_long, 16
+DEF_FUNC_LOCAL marshal_read_long, 16
     mov r11, [gs:ThreadState.ts_marshal]
     mov rax, [r11 + MarshalState.marshal_readinto]
     mov r11, [gs:ThreadState.ts_marshal]
@@ -352,7 +347,7 @@ DEF_FUNC marshal_read_long, 16
     lea rcx, [rax + 4]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_long_eof
+    jg .mrl_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -375,21 +370,20 @@ DEF_FUNC marshal_read_long, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_long
-
-mread_long_eof:
+.mrl_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_long
 
 ;; ============================================================================
 ;; marshal_read_long64() -> int64 in rax
 ;; Read 8 bytes little-endian from buffer.
 ;; ============================================================================
-DEF_FUNC marshal_read_long64, 16
+DEF_FUNC_LOCAL marshal_read_long64, 16
     mov r11, [gs:ThreadState.ts_marshal]
     mov rax, [r11 + MarshalState.marshal_readinto]
     mov r11, [gs:ThreadState.ts_marshal]
@@ -401,7 +395,7 @@ DEF_FUNC marshal_read_long64, 16
     lea rcx, [rax + 8]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_long64_eof
+    jg .mrl64_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -424,21 +418,20 @@ DEF_FUNC marshal_read_long64, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_long64
-
-mread_long64_eof:
+.mrl64_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_long64
 
 ;; ============================================================================
 ;; marshal_read_bytes(int64_t n) -> pointer to bytes in buffer (rax)
 ;; Returns pointer to current position in buffer, advances pos by n.
 ;; ============================================================================
-DEF_FUNC marshal_read_bytes, 16
+DEF_FUNC_LOCAL marshal_read_bytes, 16
     mov r11, [gs:ThreadState.ts_marshal]
     mov rax, [r11 + MarshalState.marshal_readinto]
     mov r11, [gs:ThreadState.ts_marshal]
@@ -451,7 +444,7 @@ DEF_FUNC marshal_read_bytes, 16
     lea rcx, [rax + rsi]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_bytes_eof
+    jg .mrbs_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -464,7 +457,7 @@ DEF_FUNC marshal_read_bytes, 16
 .mrbs_stream:
     test rdi, rdi
     jz .mrbs_empty
-    js mread_bytes_eof
+    js .mrbs_eof
     mov [rbp - MR_TMP], rdi
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rdi, [r11 + MarshalState.marshal_tmpcap]
@@ -496,6 +489,13 @@ DEF_FUNC marshal_read_bytes, 16
     leave
     ret
 .mrbs_sfail:
+    xor eax, eax
+    leave
+    ret
+.mrbs_eof:
+    lea rdi, [rel marshal_err_eof]
+    mov esi, MARSHAL_ERR_EOF
+    call marshal_fail
     xor eax, eax
     leave
     ret
@@ -533,18 +533,10 @@ DEF_FUNC marshal_alloc_state
     ret
 END_FUNC marshal_alloc_state
 
-mread_bytes_eof:
-    lea rdi, [rel marshal_err_eof]
-    mov esi, MARSHAL_ERR_EOF
-    call marshal_fail
-    xor eax, eax
-    leave
-    ret
-
 ;; ============================================================================
 ;; marshal_init_refs() -> nothing - Initialize the reference list
 ;; ============================================================================
-DEF_FUNC marshal_init_refs
+DEF_FUNC_LOCAL marshal_init_refs
     ENSURE_MARSHAL
 
     mov r11, [gs:ThreadState.ts_marshal]
@@ -571,7 +563,7 @@ END_FUNC marshal_init_refs
 ;; ============================================================================
 ;; marshal_add_ref(rdi=Value) -> nothing - Add Value to reference list
 ;; ============================================================================
-DEF_FUNC marshal_add_ref, 8
+DEF_FUNC_LOCAL marshal_add_ref, 8
     push rbx
 
     mov rbx, rdi               ; rbx = Value
@@ -618,7 +610,7 @@ END_FUNC marshal_add_ref
 ;; marshal_cleanup_refs() -> nothing - DECREF all refs and reset count
 ;; Called after marshal_read_object completes to release refs array ownership.
 ;; ============================================================================
-DEF_FUNC marshal_cleanup_refs, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL marshal_cleanup_refs, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     push r12
     push r13
@@ -689,6 +681,117 @@ DEF_FUNC_LOCAL marshal_count_ok
     ret
 END_FUNC marshal_count_ok
 
+;--------------------------------------------------------------------------
+; marshal_require_{str,bytes,tuple,strtuple}(rdi = a field just read)
+;
+; A .pyc is a file on disk, and often not one written by the program running
+; it.  The reader checked offsets and lengths and never types, so a crafted
+; stream could hand co_names a tuple of ints and eval_frame would dereference
+; one as a PyStrObject, or hand co_code an int and the dispatcher would jump
+; through it.  Every field the interpreter later reads without asking is
+; checked here instead.
+;
+; fatal_error rather than an exception, as the unknown-type arm above does:
+; this runs before any interpreter frame exists, so there is nothing to raise
+; into.
+;--------------------------------------------------------------------------
+;; marshal_require_str(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_str
+    V_TEST_PTR rdi, rax
+    ja .mrs_bad
+    test rdi, rdi
+    jz .mrs_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .mrs_bad
+    leave
+    ret
+.mrs_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_str
+
+;; marshal_require_bytes(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_bytes
+    V_TEST_PTR rdi, rax
+    ja .mrb_bad
+    test rdi, rdi
+    jz .mrb_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    jne .mrb_bad
+    leave
+    ret
+.mrb_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_bytes
+
+;; marshal_require_tuple(rdi = Value) -> nothing (or fatal_error)
+DEF_FUNC_LOCAL marshal_require_tuple
+    V_TEST_PTR rdi, rax
+    ja .mrt_bad
+    test rdi, rdi
+    jz .mrt_bad
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .mrt_bad
+    leave
+    ret
+.mrt_bad:
+    lea rdi, [rel marshal_err_field]
+    call fatal_error
+END_FUNC marshal_require_tuple
+
+;; marshal_require_strtuple(rdi = Value) -> nothing (or fatal_error)
+;; A tuple, and every item in it a str: co_names and co_localsplusnames are
+;; indexed by the opcodes and read as strings without a check.
+DEF_FUNC_LOCAL marshal_require_strtuple
+    push rbx
+    push r12
+    mov rbx, rdi
+    call marshal_require_tuple
+    mov r12, [rbx + PyTupleObject.ob_size]
+    mov rbx, [rbx + PyTupleObject.ob_item]
+.mrst_loop:
+    test r12, r12
+    jz .mrst_done
+    mov rdi, [rbx]
+    call marshal_require_str
+    add rbx, 8
+    dec r12
+    jmp .mrst_loop
+.mrst_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC marshal_require_strtuple
+
+;; ============================================================================
+;; marshal_note_exc() -> nothing
+;; A container arm's insert failed (an unhashable key or element, or no
+;; memory) and left a Python exception pending.  Under marshal.loads/load
+;; (marshal_soft), record MARSHAL_ERR_EXC unless an earlier refusal is already
+;; recorded, so the loops stop reading and the caller hands back that
+;; exception instead of the object.  A .pyc read records nothing: its reader
+;; never resets marshal_error, and the exception is left pending as it was.
+;; Touches only r11 and the flags.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL marshal_note_exc
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.marshal_soft], 0
+    je .mne_done
+    cmp qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_NONE
+    jne .mne_done
+    mov qword [r11 + MarshalState.marshal_error], MARSHAL_ERR_EXC
+.mne_done:
+    ret
+END_FUNC marshal_note_exc
+
 ;; ============================================================================
 ;; marshal_read_object() -> rax = Value
 ;; Main marshal deserialization dispatcher.
@@ -698,7 +801,9 @@ END_FUNC marshal_count_ok
 ;; r12 = FLAG_REF indicator (0 or 1)
 ;; Both are callee-saved and pushed in the prologue.
 ;; ============================================================================
-DEF_FUNC marshal_read_object
+MRO_TMP   equ 8             ; a temporary held across a call
+MRO_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL marshal_read_object, MRO_FRAME
     push rbx
     push r12
 
@@ -854,7 +959,7 @@ mfinish:
 ; TYPE_NONE handler
 ;--------------------------------------------------------------------------
 mdo_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     jmp mfinish
 
 mdo_stopiter:
@@ -1159,10 +1264,10 @@ mdo_binary_float:
 ;--------------------------------------------------------------------------
 mdo_binary_complex:
     call marshal_read_long64   ; real part, raw bits
-    push rax
+    mov [rbp - MRO_TMP], rax
     call marshal_read_long64   ; imaginary part
     movq xmm1, rax
-    pop rax
+    mov rax, [rbp - MRO_TMP]
     movq xmm0, rax
     extern complex_from_doubles
     call complex_from_doubles
@@ -1837,97 +1942,6 @@ mdo_code:
     pop rbx
     leave
     ret
-END_FUNC marshal_read_object
-
-;--------------------------------------------------------------------------
-; marshal_require_{str,bytes,tuple,strtuple}(rdi = a field just read)
-;
-; A .pyc is a file on disk, and often not one written by the program running
-; it.  The reader checked offsets and lengths and never types, so a crafted
-; stream could hand co_names a tuple of ints and eval_frame would dereference
-; one as a PyStrObject, or hand co_code an int and the dispatcher would jump
-; through it.  Every field the interpreter later reads without asking is
-; checked here instead.
-;
-; fatal_error rather than an exception, as the unknown-type arm above does:
-; this runs before any interpreter frame exists, so there is nothing to raise
-; into.
-;--------------------------------------------------------------------------
-;; marshal_require_str(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_str
-    V_TEST_PTR rdi, rax
-    ja .mrs_bad
-    test rdi, rdi
-    jz .mrs_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .mrs_bad
-    leave
-    ret
-.mrs_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_str
-
-;; marshal_require_bytes(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_bytes
-    V_TEST_PTR rdi, rax
-    ja .mrb_bad
-    test rdi, rdi
-    jz .mrb_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    jne .mrb_bad
-    leave
-    ret
-.mrb_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_bytes
-
-;; marshal_require_tuple(rdi = Value) -> nothing (or fatal_error)
-DEF_FUNC_LOCAL marshal_require_tuple
-    V_TEST_PTR rdi, rax
-    ja .mrt_bad
-    test rdi, rdi
-    jz .mrt_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    jne .mrt_bad
-    leave
-    ret
-.mrt_bad:
-    lea rdi, [rel marshal_err_field]
-    call fatal_error
-END_FUNC marshal_require_tuple
-
-;; marshal_require_strtuple(rdi = Value) -> nothing (or fatal_error)
-;; A tuple, and every item in it a str: co_names and co_localsplusnames are
-;; indexed by the opcodes and read as strings without a check.
-DEF_FUNC_LOCAL marshal_require_strtuple
-    push rbx
-    push r12
-    mov rbx, rdi
-    call marshal_require_tuple
-    mov r12, [rbx + PyTupleObject.ob_size]
-    mov rbx, [rbx + PyTupleObject.ob_item]
-.mrst_loop:
-    test r12, r12
-    jz .mrst_done
-    mov rdi, [rbx]
-    call marshal_require_str
-    add rbx, 8
-    dec r12
-    jmp .mrst_loop
-.mrst_done:
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC marshal_require_strtuple
 
 ;--------------------------------------------------------------------------
 ; TYPE_FROZENSET / TYPE_SET handler: 4-byte count, then N objects
@@ -2002,11 +2016,16 @@ mdo_list:
     mov rsi, rax
     extern list_append
     call list_append
+    ERR_M1 .mlist_append_failed
+.mlist_appended:
     mov rdi, [rsp + 8]
     DECREF_V rdi, rsi          ; list_append took its own reference
     add rsp, 16
     inc r15
     jmp .mlist_loop
+.mlist_append_failed:
+    call marshal_note_exc
+    jmp .mlist_appended
 
 .mlist_done:
     mov rax, r14
@@ -2084,6 +2103,8 @@ mdo_dict:
     mov rdx, r13
     extern dict_set
     call dict_set
+    ERR_M1 .mdict_set_failed
+.mdict_stored:
     mov rdi, r15
     DECREF_V rdi, rcx          ; dict_set took its own references
     mov rdi, r13
@@ -2091,6 +2112,9 @@ mdo_dict:
     pop r14
     pop r13
     jmp .mdict_loop
+.mdict_set_failed:
+    call marshal_note_exc
+    jmp .mdict_stored
 .mdict_pair_drop_key:
     mov rdi, r15
     DECREF_V rdi, rcx
@@ -2134,10 +2158,12 @@ mdo_set_common:
     mov [rsp + 8], rax         ; save ref index for fixup
 .fset_no_reserve:
 
+    sub rsp, 8                 ; 16-align rsp, as for set_new below
     call marshal_read_long     ; eax = count
     mov r13d, eax              ; r13 = count (unsigned)
     mov rdi, r13
     call marshal_count_ok      ; more elements than bytes left is no stream
+    add rsp, 8
     mov r13, rax
 
     ; Allocate set
@@ -2165,12 +2191,17 @@ mdo_set_common:
     mov rdi, r14               ; set
     mov rsi, rax               ; element Value
     call set_add
+    ERR_M1 .fset_add_failed
+.fset_added:
     mov rdi, [rsp]             ; element Value
     DECREF_V rdi, rsi          ; compensate for set_add's INCREF
     add rsp, 8
 
     inc r15
     jmp .fset_loop
+.fset_add_failed:
+    call marshal_note_exc
+    jmp .fset_added
 
 .fset_done:
     ; Fix up reserved ref slot with the actual set
@@ -2200,6 +2231,7 @@ mdo_set_common:
     add rsp, 8                 ; pop flag
     xor r12d, r12d             ; clear FLAG_REF -- we handled it ourselves
     jmp mfinish
+END_FUNC marshal_read_object
 
 ;--------------------------------------------------------------------------
 ; The reader's state (buffer, position, ref table, soft-refusal flag, and
@@ -2234,6 +2266,9 @@ extern sys_read
 ; struct stat offsets (x86-64 Linux)
 STAT_SIZE       equ 144         ; sizeof(struct stat)
 STAT_ST_SIZE    equ 48          ; offset of st_size
+; Bytes read so far, kept in memory across sys_read: the stat buffer's first
+; qword, dead once st_size has been read out of it.
+PRF_TOTAL       equ STAT_SIZE + 24
 
 ; open flags
 O_RDONLY        equ 0
@@ -2257,7 +2292,7 @@ DEF_FUNC pyc_read_file
     xor edx, edx
     call sys_open
     test rax, rax
-    js pyc_open_failed      ; negative = error
+    js .open_failed         ; negative = error
     mov r12, rax             ; r12 = fd
 
     ; sys_fstat(fd, &stat_buf) to get file size
@@ -2265,32 +2300,36 @@ DEF_FUNC pyc_read_file
     lea rsi, [rbp - STAT_SIZE - 24]  ; stat buf on stack (after 3 pushes = 24 bytes)
     call sys_fstat
     test rax, rax
-    js pyc_stat_failed
+    js .stat_failed
 
     ; Read st_size from stat struct
     mov r13, [rbp - STAT_SIZE - 24 + STAT_ST_SIZE]  ; r13 = file size
 
     ; Validate minimum size
     cmp r13, PYC_HEADER_SIZE
-    jl pyc_too_small
+    jl .too_small
 
     ; ap_malloc(file_size)
     mov rdi, r13
     call ap_malloc
     mov rbx, rax             ; rbx = buffer
 
-    ; Read entire file: sys_read loop for partial reads
-    xor r8d, r8d            ; r8 = total bytes read
+    ; Read entire file: sys_read loop for partial reads.  The running total
+    ; lives in the frame: r8 is caller-saved, and held it across the call
+    ; only because sys_read happens not to touch it today.
+    mov qword [rbp - PRF_TOTAL], 0
 .read_loop:
     mov rdi, r12            ; fd
-    lea rsi, [rbx + r8]    ; buf + offset
+    mov rsi, rbx
+    add rsi, [rbp - PRF_TOTAL]          ; buf + offset
     mov rdx, r13
-    sub rdx, r8             ; remaining bytes
+    sub rdx, [rbp - PRF_TOTAL]          ; remaining bytes
     call sys_read
     test rax, rax
-    jle pyc_read_failed     ; 0 = EOF too early, negative = error
-    add r8, rax
-    cmp r8, r13
+    jle .read_failed     ; 0 = EOF too early, negative = error
+    add rax, [rbp - PRF_TOTAL]
+    mov [rbp - PRF_TOTAL], rax
+    cmp rax, r13
     jl .read_loop
 
     ; sys_close(fd)
@@ -2300,7 +2339,7 @@ DEF_FUNC pyc_read_file
     ; Validate magic number (first 4 bytes)
     mov eax, [rbx]
     cmp eax, PYC_MAGIC_3_12
-    jne pyc_bad_magic
+    jne .bad_magic
 
     ; Set up marshal read state
     mov r11, [gs:ThreadState.ts_marshal]
@@ -2318,7 +2357,6 @@ DEF_FUNC pyc_read_file
     mov r12, rax             ; r12 = code object
 
     ; Release refs array ownership (DECREF all entries)
-    extern marshal_cleanup_refs
     call marshal_cleanup_refs
 
     ; Free the file buffer
@@ -2333,27 +2371,25 @@ DEF_FUNC pyc_read_file
     pop rbx
     leave
     ret
-END_FUNC pyc_read_file
-
-pyc_open_failed:
+.open_failed:
     lea rdi, [rel pyc_err_open]
     call fatal_error
 
-pyc_stat_failed:
+.stat_failed:
     ; Close fd before error
     mov rdi, r12
     call sys_close
     lea rdi, [rel pyc_err_stat]
     call fatal_error
 
-pyc_too_small:
+.too_small:
     ; Close fd before error
     mov rdi, r12
     call sys_close
     lea rdi, [rel pyc_err_small]
     call fatal_error
 
-pyc_read_failed:
+.read_failed:
     ; Buffer allocated, file open - close and free before error
     mov rdi, r12
     call sys_close
@@ -2362,12 +2398,13 @@ pyc_read_failed:
     lea rdi, [rel pyc_err_read]
     call fatal_error
 
-pyc_bad_magic:
+.bad_magic:
     ; Buffer allocated, file closed
     mov rdi, rbx
     call ap_free
     lea rdi, [rel pyc_err_magic]
     call fatal_error
+END_FUNC pyc_read_file
 
 section .rodata
 pyc_err_open:  db "pyc: cannot open file", 0
@@ -2414,7 +2451,7 @@ ML_FRAME  equ 136           ; + 1 push = 144, 16-aligned
 MLW_ARGS  equ 8
 MLW_NARGS equ 16
 MLW_FRAME equ 16
-DEF_FUNC marshal_loads_fn, MLW_FRAME
+DEF_FUNC_LOCAL marshal_loads_fn, MLW_FRAME
     cmp rsi, 1
     jne .ml_fwd
     mov [rbp - MLW_ARGS], rdi
@@ -2431,15 +2468,14 @@ DEF_FUNC marshal_loads_fn, MLW_FRAME
     leave
     ret
 .ml_audit_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC marshal_loads_fn
 
 ;; marshal_loads_noaudit(rdi = args, rsi = nargs) -> rax = unmarshalled object or 0
 ;; Fails: 0
-global marshal_loads_noaudit
-DEF_FUNC marshal_loads_noaudit, ML_FRAME
+DEF_FUNC_LOCAL marshal_loads_noaudit, ML_FRAME
     push rbx
     ENSURE_MARSHAL
     cmp rsi, 1
@@ -2601,6 +2637,8 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
     XDECREF_V rbx, rax
 
     ; Map recorded soft-refusal codes to CPython's EOFError / ValueError.
+    cmp qword [rbp - ML_DATA], MARSHAL_ERR_EXC
+    je .mlf_fail                ; Python exception already pending
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_EOF
     je .mlf_eof
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_OBJ
@@ -2618,7 +2656,7 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
 .mlf_fail:
     ; The reader's per-thread state is already the caller's again, and what
     ; it built has been released; the two argument refusals never touched it.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2792,7 +2830,7 @@ DEF_FUNC marshal_load_stream, ML_FRAME
 .mls_eof_obj:
     FAIL exc_EOFError_type, "EOF read where object expected", .mls_fail
 .mls_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2802,24 +2840,24 @@ END_FUNC marshal_load_stream
 ;; marshal_module_init() -> rax = the `marshal` module, owned, or 0
 ;; ============================================================================
 MMI_MOD   equ 8
-MMI_FRAME equ 16            ; + 1 push = 24... one word more to land right
+MMI_VAL   equ 16            ; the value being stored, held across the key's build
+MMI_KEY   equ 24            ; its key str
+MMI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global marshal_module_init
-DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
+DEF_FUNC marshal_module_init, MMI_FRAME
     push rbx
     ; module_new takes a name STRING and a dict, not a C string.
     CSTRING rdi, "marshal"
     call str_from_cstr_heap
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, rax
     xor esi, esi                        ; module_new makes the dict
     call module_new
     mov rbx, rax
-    pop rdi
-    push rbx
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rbx
     test rbx, rbx
     jz .mmi_fail
     mov [rbp - MMI_MOD], rbx
@@ -2830,17 +2868,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "load"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     extern marshal_dump_fn
@@ -2849,17 +2887,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "dump"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     extern marshal_dumps_fn
@@ -2868,17 +2906,17 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "dumps"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     lea rdi, [rel marshal_loads_fn]
@@ -2886,33 +2924,33 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call builtin_func_new
     test rax, rax
     jz .mmi_fail
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "loads"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     call obj_decref
 
     ; CPython's `version` is 4, and importlib compares against it.
     mov edi, 4
     call val_from_i64
-    push rax
+    mov [rbp - MMI_VAL], rax
     CSTRING rdi, "version"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMI_KEY], rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MMI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MMI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MMI_VAL]
     DECREF_V rdi, rcx
 
     mov rax, rbx

@@ -2,7 +2,7 @@
 #
 # The handler pops the sequence off the value stack with VPOP_VAL, which
 # lowers the stack pointer but leaves the slot holding it -- and the unwinder
-# restores the stack pointer from eval_saved_r13, the value it had *before*
+# restores the stack pointer from PyFrame.disp_sp, the value it had *before*
 # the instruction, so that slot is inside the range the unwind releases.  The
 # count-mismatch path released it as well.  A sequence still named by a live
 # variable was freed under it, and the next use of that variable read freed

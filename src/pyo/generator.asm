@@ -12,14 +12,11 @@ extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
 extern obj_decref
 extern obj_incref
 extern eval_frame
 extern frame_free
-extern none_singleton
 extern str_from_cstr
-extern obj_dealloc
 extern type_type
 extern ap_strcmp
 extern set_exception
@@ -29,7 +26,6 @@ extern exc_ValueError_type
 extern exc_StopIteration_type
 extern exc_RuntimeError_type
 extern exc_GeneratorExit_type
-extern sys_write
 extern exc_StopAsyncIteration_type
 extern method_new
 extern builtin_func_new
@@ -272,23 +268,19 @@ DEF_FUNC gen_iternext
 .gs_gen_raised:
     ; The body raised, and that exception is the result.  The caller's, if it
     ; had one, is ours to drop: the global gave up its reference above.
+    add rsp, 8                  ; the scratch pushed before eval_frame
     test rcx, rcx
     jz .gs_exc_pep479
-    push rax
-    push rdx
     mov rdi, rcx
     call obj_decref
-    pop rdx
-    pop rax
 .gs_exc_pep479:
-    push rax
-    push rdx
     mov rdi, rbx
     call gen_pep479_check
-    pop rdx
-    pop rax
+    xor eax, eax                ; the result is NULL: the body raised
+    jmp .gs_exc_unpadded
 .gs_exc_settled:
     add rsp, 8
+.gs_exc_unpadded:
     mov r12, rax               ; save return value (Value)
 
     ; Mark as not running
@@ -714,7 +706,8 @@ cwna_fallback: db "coroutine", 0
 section .text
 
 GD_EXC   equ 8
-GD_FRAME equ 16             ; + 2 pushes = 32, 16-aligned
+GD_UNR   equ 16             ; the unraisable exception, across its report
+GD_FRAME equ 32             ; + 2 pushes = 48, 16-aligned
 ;; ============================================================================
 ;; gen_gc_finalize(rdi = PyGenObject*) -> nothing
 ;; PEP 442 finalizer called by GC Phase 4.5 before tp_clear: closes a
@@ -844,10 +837,10 @@ DEF_FUNC gen_dealloc, GD_FRAME
     jz .gd_close_done
     mov qword [gs:ThreadState.current_exception], 0
     ; Print the full unraisable report (generator repr and traceback), matching CPython.
-    push rdi
+    mov [rbp - GD_UNR], rdi
     mov rsi, rbx
     call traceback_print_unraisable
-    pop rdi
+    mov rdi, [rbp - GD_UNR]
     call obj_decref
 .gd_close_done:
     ; Put back the exception taken out above, reference and all.
@@ -1000,7 +993,7 @@ DEF_FUNC_BARE gen_repr
 END_FUNC gen_repr
 
 ;; coro_repr(rdi = PyGenObject*) -> rax = PyStrObject*
-DEF_FUNC_BARE coro_repr
+DEF_FUNC_BARE_LOCAL coro_repr
     lea rsi, [rel coro_repr_str]
     jmp gen_repr_kind
 END_FUNC coro_repr
@@ -1034,7 +1027,7 @@ DEF_FUNC gen_send
     ; Sending non-None to a just-started generator or coroutine is a TypeError.
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gs_started_ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp r13, rax
     jne .gs_just_started_err
 .gs_started_ok:
@@ -1077,23 +1070,19 @@ DEF_FUNC gen_send
     mov [gs:ThreadState.current_exception], rcx
     jmp .gsend_settled
 .gsend_raised:
+    add rsp, 8                  ; the scratch pushed before eval_frame
     test rcx, rcx
     jz .gsend_pep479
-    push rax
-    push rdx
     mov rdi, rcx
     call obj_decref
-    pop rdx
-    pop rax
 .gsend_pep479:
-    push rax
-    push rdx
     mov rdi, rbx
     call gen_pep479_check
-    pop rdx
-    pop rax
+    xor eax, eax                ; the result is NULL: the body raised
+    jmp .gsend_unpadded
 .gsend_settled:
     add rsp, 8
+.gsend_unpadded:
     mov r12, rax               ; save return Value
 
     ; Mark as not running
@@ -1398,7 +1387,7 @@ DEF_FUNC gen_throw, GT_FRAME
     mov rcx, [rbp - GT_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rcx
     mov rdi, rbx
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     pop r13
     pop r12
     pop rbx
@@ -1772,10 +1761,10 @@ DEF_FUNC gen_close, GCW_FRAME
     call gen_close_impl
     test eax, eax
     jnz .gcw_propagate
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     mov rdi, rax
     call obj_incref
-    lea rax, [rel none_singleton]
+    RET_NONE
     leave
     ret
 .gcw_propagate:
@@ -2265,7 +2254,7 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     jz .gsi_no_val
     ; A generator that returns None raises a bare StopIteration in CPython,
     ; so str(e) is "" rather than "None".
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .gsi_have_val
 .gsi_no_val:
@@ -2276,7 +2265,7 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     call exc_install
 
 .gsi_propagate:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2354,7 +2343,7 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     ; args is (), so str(e) is "" and the traceback says "StopIteration" and
     ; not "StopIteration: None".  gi_return_value holds the None singleton
     ; for such a generator, which is not the same as holding nothing.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     jne .gti_have_val
     xor esi, esi
@@ -2374,7 +2363,7 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
 .gti_propagate:
     ; The generator did not handle it, so the exception leaves throw(): it
     ; is pending, and the 0 says so.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2856,7 +2845,7 @@ DEF_FUNC gen_get_yieldfrom, 16        ; + 0 pushes = 16, 16-aligned
     call gen_yf
     test rax, rax
     jnz .ggy_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ggy_have:
     INCREF rax
     leave
@@ -2871,7 +2860,6 @@ END_FUNC gen_get_yieldfrom
 ;; frame is what says so: a generator that has never run and one that has
 ;; returned both have none, and one that is RUNNING has gi_running set.
 ;; ============================================================================
-extern frame_object_started
 DEF_FUNC gen_get_suspended, 16        ; + 0 pushes = 16, 16-aligned
     mov rax, [rdi + PyGenObject.gi_running]
     test rax, rax
@@ -2938,7 +2926,7 @@ END_FUNC gen_get_qualname
 ;; ============================================================================
 
 ;; coro_wrapper_new(rdi = PyGenObject* coro) -> owned PyCoroWrapperObject*
-DEF_FUNC coro_wrapper_new, 8
+DEF_FUNC_LOCAL coro_wrapper_new, 8
     push rbx
     mov rbx, rdi
     mov edi, PyCoroWrapperObject_size
@@ -2974,7 +2962,7 @@ DEF_FUNC coro_dunder_await
 .cda_arity:
     FAIL exc_TypeError_type, "__await__() takes no arguments", .cda_fail
 .cda_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_dunder_await
@@ -3072,7 +3060,7 @@ DEF_FUNC coro_wrapper_send, CWS_FRAME
 .cws_bad:
     FAIL exc_TypeError_type, "send() takes exactly one argument", .cws_fail
 .cws_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_send
@@ -3110,7 +3098,7 @@ DEF_FUNC coro_wrapper_throw, CWT_FRAME
 .cwt_bad:
     FAIL exc_TypeError_type, "throw() takes from 1 to 3 positional arguments", .cwt_fail
 .cwt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_throw
@@ -3132,7 +3120,7 @@ DEF_FUNC coro_wrapper_close, CWC_FRAME
 .cwc_bad:
     FAIL exc_TypeError_type, "close() takes no arguments", .cwc_fail
 .cwc_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_close
@@ -3150,7 +3138,7 @@ DEF_FUNC coro_wrapper_dunder_iter
 .cwdi_bad:
     FAIL exc_TypeError_type, "__iter__() takes no arguments", .cwdi_fail
 .cwdi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC coro_wrapper_dunder_iter

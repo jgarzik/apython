@@ -30,7 +30,6 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern obj_decref
 extern str_from_cstr_heap
@@ -45,7 +44,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_KeyError_type
 extern set_exception
-extern obj_incref
 extern float_from_f64
 extern udp_category_starts
 extern udp_category_count
@@ -109,7 +107,7 @@ END_FUNC ud_one_codepoint
 ;; ============================================================================
 UDL_BUF   equ 24            ; up to four UTF-8 bytes and a NUL
 UDL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC unicodedata_lookup, UDL_FRAME
+DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     cmp rsi, 1
     jne .udl_arity
     mov rdi, [rdi]
@@ -214,7 +212,7 @@ END_FUNC unicodedata_lookup
 UDN_BUF   equ 152           ; UN_BUFSZ, which uniname_name decodes into
 UDN_DEF   equ 160
 UDN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-DEF_FUNC unicodedata_name, UDN_FRAME
+DEF_FUNC_LOCAL unicodedata_name, UDN_FRAME
     cmp rsi, 1
     jl .udn_arity
     cmp rsi, 2
@@ -276,7 +274,7 @@ END_FUNC unicodedata_name
 ;; ============================================================================
 UDD_DEF   equ 8
 UDD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_decimal, UDD_FRAME
+DEF_FUNC_LOCAL unicodedata_decimal, UDD_FRAME
     cmp rsi, 1
     jl .udd_arity
     cmp rsi, 2
@@ -364,7 +362,7 @@ END_FUNC udp_run_lookup
 ;; numeric carry a row per code point that has the property and nothing for
 ;; the rest -- so a miss is a real miss.
 ;; ============================================================================
-DEF_FUNC_BARE udp_sparse_lookup
+DEF_FUNC_BARE_LOCAL udp_sparse_lookup
     xor r8, r8
     mov r9, rsi
 .usl_loop:
@@ -504,7 +502,7 @@ UD_INT_PROP mirrored, udp_mirrored, \
 ;; ============================================================================
 UDG_DEF   equ 8
 UDG_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_digit, UDG_FRAME
+DEF_FUNC_LOCAL unicodedata_digit, UDG_FRAME
     cmp rsi, 1
     jl .udg_arity
     cmp rsi, 2
@@ -562,7 +560,7 @@ END_FUNC unicodedata_digit
 ;; ============================================================================
 UDNM_DEF   equ 8
 UDNM_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_numeric, UDNM_FRAME
+DEF_FUNC_LOCAL unicodedata_numeric, UDNM_FRAME
     cmp rsi, 1
     jl .udnm_arity
     cmp rsi, 2
@@ -616,7 +614,9 @@ END_FUNC unicodedata_numeric
 ;; ============================================================================
 ;; unicodedata_module_create() -> the module
 ;; ============================================================================
-UMC_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+UMC_S1    equ 40            ; spill slots, by nesting depth
+UMC_S2    equ 48
+UMC_FRAME equ 48            ; 32 + 16 slots, + 2 pushes = 64, 16-aligned
 DEF_FUNC unicodedata_module_create, UMC_FRAME
     push rbx
     push r12
@@ -653,9 +653,9 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     mov rdi, r12
     mov rsi, rbx
     mov rdx, rax
-    push rax
+    mov [rbp - UMC_S1], rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - UMC_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -670,14 +670,14 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     mov rbx, rax
     lea rdi, [rel ud_n_ucd32]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; twice: rsp stays 16-byte aligned
+    mov [rbp - UMC_S1], rax
+    mov [rbp - UMC_S2], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
-    pop rax
+    mov rdi, [rbp - UMC_S2]
+    mov rax, [rbp - UMC_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -718,4 +718,4 @@ ud_n_eaw:      db "east_asian_width", 0
 ud_n_version:  db "unidata_version", 0
 ud_v_version:  db "15.0.0", 0
 
-ASM_INIT
+section .text

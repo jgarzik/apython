@@ -19,6 +19,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "value.inc"
+%include "errno.inc"
 %include "compiler.inc"
 
 PYCF_ALLOW_TOP_LEVEL_AWAIT equ 0x2000
@@ -27,9 +28,6 @@ extern dict_get
 extern dict_set
 extern set_exception
 extern ap_free
-extern ap_strcmp
-extern obj_as_index
-extern obj_call_n
 extern str_from_cstr_heap
 extern ap_malloc
 extern ap_memcpy
@@ -41,11 +39,8 @@ extern buf_reserve
 extern exc_SyntaxError_type
 extern ast_child
 extern exc_IndentationError_type
-extern exc_TabError_type
-extern tuple_new
 extern obj_decref
 extern comp_audit_compile
-extern obj_dealloc
 
 extern lex_run
 extern sym_build
@@ -58,7 +53,6 @@ extern str_all_name_chars
 extern asm_assemble
 extern ast_obj
 extern ast_at
-extern ast_span_at
 extern comp_attach_location
 extern comp_emit_warnings
 extern comp_error
@@ -66,7 +60,6 @@ extern comp_failed
 extern ast_obj_at
 extern cg_const
 extern cg_emit
-extern none_singleton
 extern cg_expr
 extern cg_unit_free
 extern cg_unit_init
@@ -107,7 +100,7 @@ section .text
 SN_OUT   equ 8
 SN_DST   equ 16
 SN_FRAME equ 24          ; + 3 pushes = 48
-DEF_FUNC comp_src_normalize, SN_FRAME
+DEF_FUNC_LOCAL comp_src_normalize, SN_FRAME
     push rbx
     push r12
     push r13
@@ -749,7 +742,7 @@ PFT_MARK  equ 16
 PFT_RET   equ 24
 PFT_LINE  equ 32
 PFT_FRAME equ 40            ; + 2 pushes = 56... one word more to land right
-DEF_FUNC par_func_type_root, 48         ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL par_func_type_root, 48         ; + 2 pushes = 64, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -918,6 +911,7 @@ CAR_TREE  equ 48
 CAR_COMP  equ 56
 CAR_WANTTC equ 64           ; PyCF_TYPE_COMMENTS
 CAR_FV     equ 72           ; _feature_version minor (default 12)
+CAR_TMP    equ 80           ; a temporary held across a call
 CAR_FRAME  equ 88           ; + 1 push = 96, 16-byte aligned
 
 global compile_ast_raw
@@ -983,7 +977,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     ; so the kind is never dispatched on.
     cmp qword [rbp - CAR_MODE], CMODE_SINGLE
     jne .car_parsed
-    push rax
+    mov [rbp - CAR_TMP], rax
     mov rdi, rbx
     mov esi, eax
     call ast_at
@@ -991,7 +985,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     mov rdi, rbx
     mov rsi, rax
     call par_single_check
-    pop rax
+    mov rax, [rbp - CAR_TMP]
     test eax, eax
     jz .car_failed
     jmp .car_parsed
@@ -1089,7 +1083,8 @@ CS_UNIT  equ 48 + CompUnit_size
 CS_COMP  equ CS_UNIT + 8
 CS_RAW   equ CS_COMP + 8
 CS_FV    equ CS_RAW + 8
-CS_FRAME equ ((CS_FV + 15) / 16) * 16 + 8        ; + 3 pushes = 16-aligned
+CS_TMP   equ CS_FV + 8      ; a temporary held across a call
+CS_FRAME equ ((CS_TMP + 15) / 16) * 16 + 8        ; + 3 pushes = 16-aligned
 DEF_FUNC_BARE compile_source
     xor r8d, r8d
     xor r9d, r9d
@@ -1176,14 +1171,14 @@ DEF_FUNC compile_source_ex, CS_FRAME
     ; `single` is exec with a narrower start symbol; par_single_check is what
     ; enforces the narrowing, and compile_ast_raw applies it to the tree it
     ; hands back for the same reason.
-    push rax
+    mov [rbp - CS_TMP], rax
     mov rdi, rbx
     mov esi, eax
     call ast_at
     mov rdi, rbx
     mov rsi, rax
     call par_single_check
-    pop rcx
+    mov rcx, [rbp - CS_TMP]
     test eax, eax
     jz .failed
     mov rax, rcx
@@ -1414,7 +1409,7 @@ END_FUNC compile_source_ex
 ;; Wraps cg_unit_init, interning the code object's name.  The unit borrows the
 ;; filename from the caller and owns the name it makes here.
 ;; ============================================================================
-DEF_FUNC cs_unit_setup, 16      ; + 2 pushes = 32
+DEF_FUNC_LOCAL cs_unit_setup, 16      ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -1435,13 +1430,13 @@ END_FUNC cs_unit_setup
 ;; cs_return_none(rdi = CompUnit *u, esi = uint32_t root) -> nothing
 ;; The implicit `return None` every module body ends with.
 ;; ============================================================================
-DEF_FUNC cs_return_none, 8
+DEF_FUNC_LOCAL cs_return_none, 8
     push rbx
     mov rbx, rdi
     ; No INCREF: cg_const stores a borrowed reference and
     ; asm_tuple_from_values takes co_consts' own, so incrementing here just
     ; leaked one per module compiled.  None outlives everything regardless.
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     mov rdi, rbx
     call cg_const
     mov r9, rax
@@ -1554,7 +1549,9 @@ CIN_NAME  equ 8
 CIN_P     equ 16
 CIN_LEN   equ 24
 CIN_BUF   equ 56
-DEF_FUNC_LOCAL comp_mangle_name, 80
+CIN_TMP   equ 64          ; a temporary held across a call
+CIN_FRAME equ 80          ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL comp_mangle_name, CIN_FRAME
     push rbx
     push r12
     mov [rbp - CIN_NAME], rsi
@@ -1628,10 +1625,10 @@ DEF_FUNC_LOCAL comp_mangle_name, 80
     mov rdi, [rbp - CIN_BUF + Buf.data]
     mov rsi, [rbp - CIN_BUF + Buf.len]
     call comp_intern_forced
-    push rax
+    mov [rbp - CIN_TMP], rax
     lea rdi, [rbp - CIN_BUF]
     call buf_free
-    pop rax
+    mov rax, [rbp - CIN_TMP]
     pop r12
     pop rbx
     leave
@@ -1747,7 +1744,8 @@ CLS_LINE  equ 32
 CLS_IDX   equ 40
 CLS_BASE  equ 48          ; where the span's line begins, for its columns
 CLS_SAVE  equ 56 + Lexer_size
-CLS_FRAME equ ((CLS_SAVE + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
+CLS_TMP   equ CLS_SAVE + 8  ; a temporary held across a call
+CLS_FRAME equ ((CLS_TMP + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
 DEF_FUNC comp_lex_span, CLS_FRAME
     push rbx
     mov rbx, rdi
@@ -1770,12 +1768,12 @@ DEF_FUNC comp_lex_span, CLS_FRAME
     mov rcx, [rbp - CLS_LINE]
     mov r8, [rbp - CLS_BASE]
     call lex_run
-    push rax
+    mov [rbp - CLS_TMP], rax
     lea rdi, [rbx + Comp.lex]
     lea rsi, [rbp - CLS_SAVE]
     mov edx, Lexer_size
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - CLS_TMP]
     test eax, eax
     jz .fail
     mov rax, [rbp - CLS_IDX]
@@ -1972,7 +1970,6 @@ extern sys_read
 
 global code_from_path
 global path_is_source
-global src_read_file
 
 STAT_SIZE    equ 144
 PYC_MAGIC    equ 0x0a0d0dcb     ; 3531 and \r\n, as marshal.asm checks it
@@ -2015,7 +2012,7 @@ SR_BUF   equ 40
 SR_GOT   equ 48
 SR_STAT  equ 56 + STAT_SIZE
 SR_FRAME equ ((SR_STAT + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
-DEF_FUNC src_read_file, SR_FRAME
+DEF_FUNC_LOCAL src_read_file, SR_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - SR_OUT], rsi
@@ -2056,7 +2053,7 @@ DEF_FUNC src_read_file, SR_FRAME
     call sys_read
     test rax, rax
     jz .read_done
-    cmp rax, -4                         ; -EINTR: interrupted, not finished
+    cmp rax, -EINTR                     ; interrupted, not finished
     je .read_loop
     js .read_error
     add [rbp - SR_GOT], rax
@@ -2107,7 +2104,7 @@ PIP_PATH  equ 8
 PIP_FD    equ 16
 PIP_BUF   equ 24
 PIP_FRAME equ 32
-DEF_FUNC path_is_pyc, PIP_FRAME
+DEF_FUNC_LOCAL path_is_pyc, PIP_FRAME
     mov [rbp - PIP_PATH], rdi
     call ap_strlen
     mov rcx, [rbp - PIP_PATH]
@@ -2262,13 +2259,9 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_incref
-extern str_type
 extern code_type
-extern bytes_type
 
 extern exc_TypeError_type
-extern exc_ValueError_type
 
 ; --- Named frame-layout constants ---
 EV_ARGS  equ 8
@@ -2307,8 +2300,9 @@ NS_NARGS  equ 16
 NS_GLOB   equ 24
 NS_LOC    equ 32
 NS_OWNLOC equ 40
-NS_FRAME  equ 40         ; + 1 push = 48, 16-aligned
-DEF_FUNC ev_resolve_ns, NS_FRAME
+NS_TMP    equ 48         ; a temporary held across a call
+NS_FRAME  equ 56         ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL ev_resolve_ns, NS_FRAME
     push rbx
     mov qword [rbp - NS_OWNLOC], 0
     mov [rbp - NS_ARGS], rdi
@@ -2319,7 +2313,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     cmp rsi, 2
     jb .defaults
     mov rax, [rdi + 8]
-    lea rcx, [rel none_singleton]       ; a pointer is its own Value
+    LOAD_NONE rcx    ; a pointer is its own Value
     cmp rax, rcx
     je .check_locals
     mov [rbp - NS_GLOB], rax
@@ -2328,7 +2322,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     jb .defaults
     mov rdi, [rbp - NS_ARGS]
     mov rax, [rdi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .defaults
     mov [rbp - NS_LOC], rax
@@ -2361,11 +2355,11 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     ; function raised NameError for a name two words away, and why
     ; exec("out = ...") wrote to the module.  Materialise them instead.  The
     ; dict is ours; ev_locals_owned hands it to the caller to release.
-    push rax
+    mov [rbp - NS_TMP], rax
     mov rdi, rax
     extern frame_fast_to_locals
     call frame_fast_to_locals
-    pop rcx
+    mov rcx, [rbp - NS_TMP]
     test rax, rax
     jz .ftl_failed
     mov [rbp - NS_OWNLOC], rax
@@ -2415,7 +2409,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
 .ns_fail:
     ; Neither arm is reached with ev_locals_owned set: a locals dict is only
     ; built from the calling frame, whose globals are a dict.
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2430,7 +2424,7 @@ END_FUNC ev_resolve_ns
 ;; value that ends up there is also what the frame gets, so honouring it costs
 ;; nothing and is what makes a restricted namespace actually restricted.
 ;; ============================================================================
-DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
+DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -2495,7 +2489,7 @@ DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
 .eib_fail:
     mov rdi, r12                ; the name
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2515,7 +2509,7 @@ RC_FRAME_P equ 16
 RC_RET   equ 24
 RC_FUNC  equ 32
 RC_FRAME equ 40          ; + 1 push = 48
-DEF_FUNC ev_run_code, RC_FRAME
+DEF_FUNC_LOCAL ev_run_code, RC_FRAME
     push rbx
     mov [rbp - RC_CODE], rdi
     mov qword [rbp - RC_FUNC], 0
@@ -2618,7 +2612,7 @@ END_FUNC comp_note_caller_future
 
 ;; comp_take_future(rdi = Comp*) -> void
 ;; Consume the flags for this compile before parsing can re-enter Python.
-DEF_FUNC_BARE comp_take_future
+DEF_FUNC_BARE_LOCAL comp_take_future
     mov rax, [gs:ThreadState.comp_inherit_future]
     mov qword [gs:ThreadState.comp_inherit_future], 0
     mov ecx, eax
@@ -3010,4 +3004,4 @@ section .rodata
 ev_builtins_name: db "__builtins__", 0
 ev_string_name:   db "<string>", 0
 
-ASM_INIT
+section .text

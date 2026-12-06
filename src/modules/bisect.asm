@@ -10,9 +10,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
-extern builtin_func_new
 extern builtin_len
 extern dict_new
 extern dict_set_str
@@ -27,7 +25,6 @@ extern int_to_i64
 extern list_type
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
@@ -184,7 +181,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
 .not_indexable:
     FAIL exc_TypeError_type, "object does not support indexing", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bs_getitem
@@ -298,7 +295,7 @@ DEF_FUNC_LOCAL bs_parse_args, BPA_FRAME
     mov rdi, [rbp - BPA_KW3]
     test rdi, rdi
     jz .parse_key
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .parse_key
     call bs_as_ssize
@@ -312,7 +309,7 @@ DEF_FUNC_LOCAL bs_parse_args, BPA_FRAME
     mov rax, [rbp - BPA_KW4]
     test rax, rax
     jnz .have_key
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .have_key:
     mov [r8 + 32], rax
     mov eax, 1
@@ -393,7 +390,7 @@ DEF_FUNC_LOCAL bs_search, BS_FRAME
 
     ; Apply key(litem) if key is not None
     mov rdi, [rbp - BS_KEY]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_cmp
     mov [rbp - BS_CALLA], rax
@@ -525,7 +522,7 @@ DEF_FUNC_LOCAL bs_insort_common, BIC_FRAME
 
     mov qword [rbp - BIC_KEYX], 0
     mov rdi, [rbp - BIC_OUT4]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .search_plain
 
@@ -596,7 +593,7 @@ DEF_FUNC_LOCAL bs_insort_common, BIC_FRAME
     ERR_NULL .fail
     DECREF_V rax, rcx
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

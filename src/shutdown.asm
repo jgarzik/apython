@@ -16,14 +16,12 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern dict_get
 extern dict_set_str
 extern dict_del_opt
 extern sys_modules_dict
 extern sys_module_obj
-extern none_singleton
 extern module_type
 extern str_type
 extern str_from_cstr_heap
@@ -32,7 +30,6 @@ extern list_new
 extern list_append
 extern gc_collect_gen
 extern obj_decref
-extern obj_dealloc
 extern obj_call_n
 extern traceback_print
 extern fileobj_flush_std
@@ -210,7 +207,7 @@ DEF_FUNC_LOCAL sd_clear_sys_attr, SCSA_FRAME
     mov [rbp - SCSA_KEY], rax
     mov rdi, [rbp - SCSA_DICT]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str           ; err: cleared below if OOM
     mov rdi, [rbp - SCSA_KEY]
     call obj_decref
@@ -419,7 +416,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     jz .ifm_done
     extern ref_deref
     call ref_deref
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .ifm_drop_wr
     V_TEST_PTR rax, rcx
@@ -448,7 +445,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     cmp word [rdi + PyStrObject.data], '__'
     je .ifm_wipe_main
     mov rdx, [rax + DictEntry.value]
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp rdx, r8
     je .ifm_wipe_main
     ; Set entry to None (decrefs old value, running __del__ while builtins live).

@@ -36,14 +36,11 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_strcmp
 extern obj_decref
-extern obj_dealloc
 extern obj_repr
 extern str_from_cstr_heap
 extern str_concat
@@ -310,8 +307,7 @@ DEF_FUNC structseq_repr, SSR_FRAME
     mov rdi, [rdi + PyTupleObject.ob_item]
     mov rdi, [rdi + rbx*8]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .ssr_fail
+    ERR_NULL .ssr_fail
     mov rsi, rax
     mov rdi, [rbp - SSR_ACC]
     call ssr_append_obj         ; takes over the reference obj_repr returned
@@ -493,7 +489,7 @@ SSC_DICT  equ 64            ; optional 2nd arg: dict of tail fields, or 0
 SSC_DESC  equ 72            ; StructSeqDesc*
 SSC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
-DEF_FUNC structseq_type_new, SSC_FRAME
+DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
     mov [rbp - SSC_TYPE], rdi
     mov qword [rbp - SSC_DICT], 0
     test rdx, rdx
@@ -732,7 +728,7 @@ END_FUNC structseq_type_new
 ;; "os.terminal_size() takes a 2-sequence (3-sequence given)", or the "at
 ;; least" / "at most" wording where the field count and the sequence length
 ;; differ.
-DEF_FUNC structseq_set_length
+DEF_FUNC_LOCAL structseq_set_length
     push rbx
     push r12
     push r13
@@ -863,7 +859,7 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     mov rax, [r8 + rdx*8]
     test rax, rax
     jnz .ssr_seq_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ssr_seq_have:
     INCREF_V rax, r9
     mov [r12 + rdx*8], rax
@@ -893,7 +889,7 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     mov rax, [rbx + PyTupleObject_size + r8*8]
     test rax, rax
     jnz .ssr_tail_val
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ssr_tail_val:
     push rax
     sub rsp, 8

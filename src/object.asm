@@ -1,18 +1,14 @@
 ; object.asm - PyObject base operations
 ; Allocation, reference counting, type dispatch for repr/str/hash/bool
-; Fat-value aware: functions accept (payload, tag) pairs
 
 %include "macros.inc"
 %include "object.inc"
 
 extern dict_get_mro
-extern ap_malloc
 extern ap_free
 extern str_from_cstr
-extern dict_get
 extern dict_new
 extern ap_strcmp
-extern none_singleton
 extern str_type
 extern bool_false
 extern bool_true
@@ -21,8 +17,6 @@ extern int_type
 extern int_to_i64
 extern float_type
 extern float_repr
-extern none_repr
-extern bool_repr
 extern type_getattr
 extern type_setattr
 extern type_call
@@ -316,7 +310,7 @@ DEF_FUNC obj_repr
     ret
 
 .null_obj:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC obj_repr
@@ -330,8 +324,7 @@ END_FUNC obj_repr
 ;; rbt_buf is shared with the TypeError composer -- neither can be live across
 ;; the other.
 ;; ============================================================================
-global obj_default_repr
-DEF_FUNC obj_default_repr
+DEF_FUNC_LOCAL obj_default_repr
     push rbx
     push r12
     mov rbx, rdi
@@ -416,6 +409,7 @@ END_FUNC obj_default_repr_named
 global obj_repr_named_at
 ORN_OBJ  equ 8
 ORN_NAME equ 16
+ORN_TMP  equ 24             ; a temporary held across a call
 ORN_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC obj_repr_named_at, ORN_FRAME
     mov [rbp - ORN_OBJ], rdi
@@ -431,10 +425,10 @@ DEF_FUNC obj_repr_named_at, ORN_FRAME
     test rsi, rsi
     jz .orn_addr
     mov rdi, rax
-    push rsi
+    mov [rbp - ORN_TMP], rsi
     lea rsi, [rel odr_space]
     call rbt_append_cstr
-    pop rsi
+    mov rsi, [rbp - ORN_TMP]
     mov rdi, rax
     call rbt_append_cstr
 .orn_addr:
@@ -850,7 +844,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     call set_type_error_with_name
     mov rdi, [rbp - OAO_GOT]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .oao_bad_nonptr:
@@ -863,7 +857,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     leave
     ret
 .oao_zero:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .oao_refuse:
@@ -1010,18 +1004,11 @@ rbt_close:   db "'", 0
 rbt_unknown: db "object", 0
 hni_open:    db "unhashable type: '", 0
 odr_open:    db "<", 0
-odr_close:   db ">", 0
 odr_object:  db " object", 0
 odr_object_at: db " at 0x", 0
-odr_quote:   db "'", 0
 odr_space:   db " ", 0
 odr_dot:     db ".", 0
-drs_prefix:  db "descriptor ", 0
-drs_after_name: db "' ", 0
-drs_requires: db "requires a '", 0
-drs_middle:  db "' object but received a '", 0
 mah_digits:  db "0123456789abcdef", 0
-tnm_none:    db "None", 0
 
 section .bss
 
@@ -1224,8 +1211,7 @@ CBT_LEFT   equ 296
 CBT_RIGHT  equ 304
 CBT_OPEN   equ 312
 CBT_FRAME  equ 320          ; + 2 pushes = 336, 16-aligned
-global compose_binop_type_error
-DEF_FUNC compose_binop_type_error, CBT_FRAME
+DEF_FUNC_LOCAL compose_binop_type_error, CBT_FRAME
     push rbx
     push r12
     mov [rbp - CBT_LEFT], rdi
@@ -1375,13 +1361,14 @@ END_FUNC rbt_typename
 ;; "attempt to assign sequence of wrong size to extended slice" does not name
 ;; either size.  Signed, unlike most of those.
 ;; ============================================================================
+MAI_BUF equ 48              ; digit scratch; + 2 pushes = 64, 16-aligned
 DEF_FUNC msg_append_i64
     push rbx
     push r12
     mov rbx, rdi                ; dest
     mov rax, rsi
 
-    sub rsp, 40
+    sub rsp, MAI_BUF
     lea rcx, [rsp + 32]
     mov byte [rcx], 0
     xor r12d, r12d              ; negative?
@@ -1414,7 +1401,7 @@ DEF_FUNC msg_append_i64
     mov rdi, rbx
     mov rsi, rcx
     call rbt_append_cstr
-    add rsp, 40
+    add rsp, MAI_BUF
     pop r12
     pop rbx
     leave
@@ -1535,6 +1522,7 @@ RVR_OBJ    equ 16
 RVR_REPR   equ 24
 RVR_FULL   equ 32
 RVR_SUFFIX equ 40           ; the text after the repr, or 0
+RVR_TMP    equ 48           ; a temporary held across a call
 RVR_FRAME  equ 48           ; + 0 pushes = 48, 16-aligned
 
 extern str_from_cstr_heap
@@ -1583,12 +1571,12 @@ rvr_body:
     mov rdi, [rbp - RVR_FULL]
     mov rsi, rax
     call str_concat           ; err: both strs were built from C strings just above
-    push rax
+    mov [rbp - RVR_TMP], rax
     mov rdi, [rbp - RVR_FULL]
     call obj_decref
     mov rdi, [rbp - RVR_REPR]
     call obj_decref
-    pop rax
+    mov rax, [rbp - RVR_TMP]
     mov [rbp - RVR_FULL], rax
 .rvr_no_suffix:
 
@@ -2447,7 +2435,7 @@ section .text
 ;; types (dict, list, set, bytearray) and classes that define __eq__ without
 ;; __hash__ or set __hash__ = None.  Raises TypeError("unhashable type: '<name>'").
 ;; ============================================================================
-DEF_FUNC set_hash_not_implemented
+DEF_FUNC_LOCAL set_hash_not_implemented
     push rdi
     sub rsp, 8
     TS_LEA rdi, ts_errbuf
@@ -2569,7 +2557,7 @@ DEF_FUNC_BARE obj_is_true
     mov rbx, rdi
 
     ; None is false (legacy — heap ptr none_singleton)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .false
 
@@ -2645,7 +2633,7 @@ DEF_FUNC_BARE obj_is_true
     jz .check_dunder_len       ; not found (NULL Value) → try __len__
 
     ; Check if __bool__ is None → TypeError
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .dunder_bool_none_error
     DECREF_V rax, rcx
@@ -2672,13 +2660,6 @@ DEF_FUNC_BARE obj_is_true
     cmp rax, rcx
     sete al
     movzx eax, al
-    add rsp, OIT_PAD
-    pop rbx
-    pop rbp
-    ret
-
-.dunder_bool_is_bool:
-    ; Result is bool: rax payload is 0 or 1
     add rsp, OIT_PAD
     pop rbx
     pop rbp
@@ -2778,16 +2759,6 @@ DEF_FUNC_BARE obj_is_true
     movzx eax, al
     ret
 
-.bool_tag:
-    ; bool: payload = 0 (False) or 1 (True)
-    mov eax, edi
-    and eax, 1
-    ret
-
-.none_tag:
-    ; None: always false
-    xor eax, eax
-    ret
 END_FUNC obj_is_true
 
 
@@ -2955,8 +2926,6 @@ type_number_methods:
     times 20 dq 0
 
 section .rodata
-obj_print_newline: db 10
-obj_print_null_str: db "<NULL>", 10
 type_repr_unknown_str: db "<class '?'>", 0
 type_type_name: db "type", 0
 

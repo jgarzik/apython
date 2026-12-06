@@ -13,7 +13,6 @@
 extern dict_set
 extern ap_malloc
 extern ap_free
-extern obj_dealloc
 extern obj_decref
 
 ; The pool's constants live in object.inc, beside PyFrame: the specialized
@@ -107,7 +106,7 @@ END_FUNC frame_alloc_inline
 ;; Allocate from pool or ap_malloc. rdi = requested size.
 ;; Returns rax = pointer (size rounded up to next pool class).
 ;; ============================================================================
-DEF_FUNC frame_pool_get
+DEF_FUNC_LOCAL frame_pool_get
     ; Round up to pool class
     cmp rdi, FRAME_POOL_CLASS_0
     jbe .fp_class0
@@ -173,7 +172,7 @@ END_FUNC frame_pool_get
 ;; frame_pool_put(rdi=ptr, rsi=size) -> nothing
 ;; Return to pool or ap_free. rdi = ptr, rsi = size.
 ;; ============================================================================
-DEF_FUNC frame_pool_put
+DEF_FUNC_LOCAL frame_pool_put
     ; Determine pool class
     cmp rsi, FRAME_POOL_CLASS_0
     jbe .fpp_class0

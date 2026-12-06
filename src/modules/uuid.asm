@@ -11,17 +11,13 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern builtin_func_new_checked
 extern bytes_from_data
 extern dict_new
 extern dict_set_str
 extern exc_TypeError_type
-extern rt_detach
-extern rt_attach
 extern module_new
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern str_from_cstr_heap

@@ -24,7 +24,6 @@ extern buf_reserve
 extern comp_msg_start
 extern comp_msg_utf8
 extern comp_msg_ucode
-extern comp_msg_hex2
 extern uflags_of
 extern comp_msg_cstr
 extern comp_msg_i64
@@ -71,7 +70,9 @@ LR_SKIP   equ 96         ; an FsSkip, at [rbp-96, rbp-56): the f-string
                          ; above it
 LR_ALTCOL equ 104        ; alternate indentation column (tab=1) for TabError
 LR_BADESC equ 112        ; first invalid escape char in current non-raw string (or 0)
-LR_FRAME  equ 120        ; + 5 pushes = 160, 16-aligned
+LR_TMP    equ 120        ; a temporary held across a call
+LR_MSG    equ 128        ; an error message buffer
+LR_FRAME  equ 136        ; + 5 pushes = 176, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
 
@@ -132,7 +133,7 @@ END_FUNC lex_emit
 ;; The read may cross the end of the identifier but never the end of the
 ;; buffer: comp.src carries a NUL-padded tail for exactly this.
 ;; ============================================================================
-DEF_FUNC_BARE lex_keyword
+DEF_FUNC_BARE_LOCAL lex_keyword
     mov eax, TOK_NAME
     cmp rsi, 2
     jb .done
@@ -176,7 +177,7 @@ END_FUNC lex_keyword
 ;; the maximal munch.  The 4-byte load can read past `s`, which the NUL-padded
 ;; tail makes safe; the mask then discards whatever it picked up.
 ;; ============================================================================
-DEF_FUNC_BARE lex_operator
+DEF_FUNC_BARE_LOCAL lex_operator
     movzx ecx, byte [rdi]
     lea r8, [rel op_index]
     movzx r9d, byte [r8 + rcx*2 + 1]    ; count
@@ -219,7 +220,7 @@ END_FUNC lex_operator
 ;; everywhere -- but carrying a flag lets the parser test a bit at each
 ;; statement boundary instead of doing a string compare.
 ;; ============================================================================
-DEF_FUNC_BARE lex_soft
+DEF_FUNC_BARE_LOCAL lex_soft
     xor eax, eax
     cmp rsi, 1
     je .one
@@ -266,7 +267,7 @@ END_FUNC lex_soft
 ;; what CPython does, and what makes `print'x'` a syntax error rather than a
 ;; mysterious literal.
 ;; ============================================================================
-DEF_FUNC_BARE lex_str_prefix
+DEF_FUNC_BARE_LOCAL lex_str_prefix
     cmp rsi, 1
     je .one
     cmp rsi, 2
@@ -337,7 +338,6 @@ DEF_FUNC_BARE lex_str_prefix
     ret
 END_FUNC lex_str_prefix
 
-ASM_INIT
 
 
 ;; ============================================================================
@@ -1921,8 +1921,6 @@ DEF_FUNC lex_run, LR_FRAME
 .snc_octal:
     CSTRING rax, "octal"
     jmp .snc_radix_msg
-.snc_hex:
-    CSTRING rax, "hexadecimal"
 .snc_radix_msg:
     ; "invalid digit '2' in binary literal", at the character that is wrong.
     push rax
@@ -2068,13 +2066,13 @@ DEF_FUNC lex_run, LR_FRAME
     call comp_error_span
     jmp .fail
 .str_unterm_hard:
-    push r8
+    mov [rbp - LR_TMP], r8
     mov r15d, r11d                      ; preserve 1 vs 3 (triple-quoted) across calls
     ; CPython names the line the scan gave up on, which for a triple-quoted
     ; literal is not the line the token started on, and ends the span where it
     ; begins rather than one character later.
     call comp_msg_start
-    push rax                    ; the buffer, which is the message
+    mov [rbp - LR_MSG], rax     ; the buffer, which is the message
     mov rdi, rax
     test qword [rbp - LR_FLAGS], TF_STR_FMT
     jnz .str_unterm_fstring
@@ -2102,8 +2100,8 @@ DEF_FUNC lex_run, LR_FRAME
     mov rdi, rax
     CSTRING rsi, ")"
     call comp_msg_cstr
-    pop rdx                     ; the message
-    pop r8
+    mov rdx, [rbp - LR_MSG]     ; the message
+    mov r8, [rbp - LR_TMP]
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     mov ecx, [r14 + Lexer.lineno]

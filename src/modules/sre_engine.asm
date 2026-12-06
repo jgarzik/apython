@@ -28,7 +28,6 @@ extern sre_charset
 extern sre_at
 extern sre_ascii_tolower
 extern sre_unicode_tolower
-extern sre_uni_isword
 
 
 
@@ -51,7 +50,9 @@ SSI_ENDPOS   equ 8       ; endpos (ASCII path); reused as state ptr (Unicode pat
 SSI_BYTELEN  equ 16      ; byte length (Unicode path only)
 SSI_UENDPOS  equ 24      ; endpos saved before clobber (Unicode path only)
 SSI_CACHE    equ 32      ; SRE_CpCache*, or 0
-SSI_FRAME    equ 48         ; + 4 pushes = 80
+SSI_S1    equ 56            ; spill slots, by nesting depth
+SSI_S2    equ 64
+SSI_FRAME equ 64            ; 48 + 16 slots, + 4 pushes = 96, 16-aligned
 
 DEF_FUNC sre_state_init, SSI_FRAME
     push rbx
@@ -226,15 +227,15 @@ DEF_FUNC sre_state_init, SSI_FRAME
     cmp qword [rax + SRE_CpCache.borrows], 0
     jne .nu_decode_private
     mov rdi, rdx
-    push rax
+    mov [rbp - SSI_S1], rax
     call ap_free
-    pop rax
+    mov rax, [rbp - SSI_S1]
     mov qword [rax + SRE_CpCache.buf], 0
     mov rdi, [rax + SRE_CpCache.subject]
     mov qword [rax + SRE_CpCache.subject], 0
-    push rax
+    mov [rbp - SSI_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - SSI_S1]
     jmp .nu_decode
 
 .nu_decode_private:
@@ -340,12 +341,12 @@ DEF_FUNC sre_state_init, SSI_FRAME
     ; The subject is kept alive by the cache: its ADDRESS is the key, and a
     ; freed string whose address is reused would otherwise read as a hit.
     mov [rax + SRE_CpCache.subject], r13
-    push rax
-    push r8
+    mov [rbp - SSI_S1], rax
+    mov [rbp - SSI_S2], r8
     mov rdi, r13
     call obj_incref
-    pop r8
-    pop rax
+    mov r8, [rbp - SSI_S2]
+    mov rax, [rbp - SSI_S1]
     mov dword [rbx + SRE_State.owns_cpbuf], 0   ; the cache owns it now
     ; ...and this state is READING it, so it counts as a borrower like any
     ; other.  Only the borrow path registered, so the state that filled the
@@ -478,23 +479,6 @@ extern bytes_new
     mov rax, -1
     jmp .srs_out
 END_FUNC sre_require_subject
-
-;; ============================================================================
-;; sre_subject_data(r13 = the subject) -> rax = the data, rdx = its length
-;;
-;; bytes keeps its data inline at +24 and a bytearray keeps it out of line, so
-;; the two need different reads; str is handled by the caller, which knows it
-;; is not here.  Nothing is copied: the state points into the object, which
-;; the caller holds for the length of the match.
-;; ============================================================================
-global sre_subject_data
-DEF_FUNC sre_subject_data
-    mov rdi, r13
-    call bytes_like_ptr_len
-    mov rdx, r10
-    leave
-    ret
-END_FUNC sre_subject_data
 
 ;; ============================================================================
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
@@ -731,7 +715,7 @@ END_FUNC sre_state_reset_marks
 ;; Set a mark (group boundary) in the state.
 ;; ============================================================================
 SRE_MAX_MARKS equ 4096
-DEF_FUNC sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = state, rsi = mark_id, rdx = pos
     push rbx
     mov rbx, rdi
@@ -822,7 +806,7 @@ END_FUNC sre_state_set_mark
 ;; ============================================================================
 ;; sre_state_get_mark(SRE_State* state, i64 mark_id) -> i64 pos (-1 if unset)
 ;; ============================================================================
-DEF_FUNC_BARE sre_state_get_mark
+DEF_FUNC_BARE_LOCAL sre_state_get_mark
     ; rdi = state, rsi = mark_id
     cmp rsi, [rdi + SRE_State.marks_size]
     jge .unset
@@ -884,7 +868,8 @@ SM_PR_COUNT  equ 72     ; a body sub-match
 SM_PR_MARKS  equ 80
 SM_PR_START  equ 88
 SM_SAVED_MRK equ 96
-SM_MFRAME    equ 104            ; + 5 pushes = 144, 16-aligned
+SM_VERDICT   equ 112    ; the verdict, across the RepeatContext frees
+SM_MFRAME    equ 120            ; + 5 pushes = 160, 16-aligned
 
 DEF_FUNC sre_match, SM_MFRAME
     push rbx
@@ -2494,9 +2479,9 @@ DEF_FUNC sre_match, SM_MFRAME
     jz .return_cleanup_done    ; safety: NULL chain end
     mov rdi, r15
     mov r15, [r15 + SRE_RepeatContext.prev]
-    push rax
+    mov [rbp - SM_VERDICT], rax
     call ap_free
-    pop rax
+    mov rax, [rbp - SM_VERDICT]
     jmp .free_repeat_loop
 .return_cleanup_done:
     ; Restore state.repeat_ctx to initial value
@@ -2533,7 +2518,7 @@ END_FUNC sre_match
 ;; sre_save_marks(SRE_State* state) -> void*
 ;; Save marks snapshot for backtracking. Returns malloc'd buffer.
 ;; ============================================================================
-DEF_FUNC sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi               ; state
 
@@ -2581,7 +2566,9 @@ END_FUNC sre_save_marks
 ;; sre_restore_marks(rdi = void* saved, rsi = SRE_State* state) -> nothing
 ;; Restore marks from snapshot.
 ;; ============================================================================
-DEF_FUNC sre_restore_marks
+SRM_S1    equ 8             ; spill slots, by nesting depth
+SRM_FRAME equ 16            ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     push rbx
     push r12
     mov rbx, rsi               ; state
@@ -2604,25 +2591,23 @@ DEF_FUNC sre_restore_marks
     cmp rcx, [rbx + SRE_State.marks_count]
     jbe .restore_fits
     ; Grow: realloc to saved marks_size
-    push rcx
+    mov [rbp - SRM_S1], rcx
     mov [rbx + SRE_State.marks_count], rcx
     shl rcx, 3                ; bytes
     mov rsi, rcx               ; new size
     mov rdi, [rbx + SRE_State.marks]
     call ap_realloc
     mov [rbx + SRE_State.marks], rax
-    pop rcx
+    mov rcx, [rbp - SRM_S1]
 
 .restore_fits:
     mov rdi, [rbx + SRE_State.marks]
     lea rsi, [r12 + 24]
     mov rdx, rcx
     shl rdx, 3
-    push rcx
-    push rcx                    ; a pair, so the call stays 16-byte aligned
+    mov [rbp - SRM_S1], rcx
     call ap_memcpy
-    pop rcx
-    pop rcx
+    mov rcx, [rbp - SRM_S1]
 
 .restore_done:
     ; Above the restored size sit the marks the abandoned branch wrote.  They

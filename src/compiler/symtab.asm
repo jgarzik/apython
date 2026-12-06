@@ -19,29 +19,16 @@ extern ast_obj_at
 extern ast_rawname_at
 extern buf_free
 extern buf_init
-extern buf_push_ptr
 extern buf_reserve
 extern comp_msg_start
 extern comp_msg_cstr
-extern comp_error
 extern comp_error_node
 extern comp_intern_cstr
 
-extern dict_get
 extern dict_new
-extern dict_set
 extern obj_decref
-extern obj_dealloc
 
-extern exc_SyntaxError_type
 
-extern sym_is_function_like
-extern sym_analyze
-extern sym_build
-extern sym_finalize
-extern sym_scope_of
-extern sym_flags_of
-extern sym_lp_index
 
 ; --- Named frame-layout constants ---
 SN_PARENT equ 16
@@ -182,7 +169,7 @@ END_FUNC sym_new
 ;; sym_zero(rdi=p, esi=unused, rdx=n) -> nothing; local memset, to avoid
 ;; pulling the whole memory interface into this file for one call.
 ;; ============================================================================
-DEF_FUNC_BARE sym_zero
+DEF_FUNC_BARE_LOCAL sym_zero
     xor eax, eax
 .loop:
     test rdx, rdx
@@ -196,7 +183,7 @@ DEF_FUNC_BARE sym_zero
 END_FUNC sym_zero
 
 ;; sym_push_u32(rdi=Buf *b, esi=uint32_t v) -> rax=new len
-DEF_FUNC_BARE sym_push_u32
+DEF_FUNC_BARE_LOCAL sym_push_u32
     extern buf_push_u32
     jmp buf_push_u32
 END_FUNC sym_push_u32
@@ -204,7 +191,8 @@ END_FUNC sym_push_u32
 ;; ============================================================================
 ;; sym_free_all(rdi=Comp *c) -> nothing; release every scope's maps & buffers.
 ;; ============================================================================
-DEF_FUNC sym_free_all, 8
+SFA_SCOPE equ 8                 ; the scope being released
+DEF_FUNC sym_free_all, 8        ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -217,27 +205,26 @@ DEF_FUNC sym_free_all, 8
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    push rax
+    mov [rbp - SFA_SCOPE], rax
     mov rdi, [rax + Scope.symbols]
     test rdi, rdi
     jz .no_dict
     call obj_decref
 .no_dict:
-    pop rax
+    mov rax, [rbp - SFA_SCOPE]
     mov qword [rax + Scope.symbols], 0
-    push rax
     lea rdi, [rax + Scope.varnames]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.cellvars]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.freevars]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.localsplus]
     call buf_free
-    pop rax
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.children]
     call buf_free
     inc r12
@@ -345,6 +332,7 @@ SV_TASCOPE equ 72        ; a `type` statement's own block, before PEP 695's
 SV_J     equ 80          ; inner loop index (e.g. duplicate kwarg check)
 SV_TARGET equ 88         ; a walrus's target NAME node, which PEP 572's two
 SV_MSG    equ 96         ; refusals blame, and the message one of them builds
+SV_TMP   equ 104         ; a temporary held across a call
 SV_FRAME equ 104         ; + 3 pushes = 128
 DEF_FUNC sym_visit, SV_FRAME
     push rbx
@@ -429,9 +417,9 @@ DEF_FUNC sym_visit, SV_FRAME
     movzx ecx, byte [rax + AstNode.subkind]
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    push rcx
+    mov [rbp - SV_TMP], rcx
     call ast_obj_at
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     mov rdx, rax
     mov r8d, DEF_USE
     cmp ecx, CTX_LOAD
@@ -1148,11 +1136,11 @@ DEF_FUNC sym_visit, SV_FRAME
     je .ne_decl_kind
     mov ecx, DEF_GLOBAL | DEF_COMP_WALRUS
 .ne_decl_kind:
-    push rcx
+    mov [rbp - SV_TMP], rcx
     mov rdi, rbx
     mov rsi, r13
     mov rdx, [rbp - SV_NAME]
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     call sym_add
     mov rdi, rbx
     mov rsi, r13
@@ -1198,11 +1186,11 @@ DEF_FUNC sym_visit, SV_FRAME
     mov ecx, [rax + AstNode.b]
     test ecx, ecx
     jz .children
-    push rcx
+    mov [rbp - SV_TMP], rcx
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - SV_N], rcx
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
@@ -1490,15 +1478,6 @@ DEF_FUNC sym_visit, SV_FRAME
 ;; A `return`, a `yield` or an `await` outside a function is a SyntaxError,
 ;; and the span CPython gives is the whole statement rather than its first
 ;; token.  The three share everything but the wording.
-.check_return:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_FUNCTION
-    je .children
-    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
-    je .children
-    CSTRING rdx, "'return' outside function"
 .out_of_scope:
     ; rdx = the message, r13 = the node it is about.
     mov rdi, rbx
@@ -1843,8 +1822,9 @@ SD_I     equ 32
 SD_N     equ 40
 SD_ARGS  equ 48
 SD_ANN   equ 56
+SD_TMP   equ 64          ; a temporary held across a call
 SD_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC sym_visit_defaults, SD_FRAME
+DEF_FUNC_LOCAL sym_visit_defaults, SD_FRAME
     push rbx
     push r12
     push r13
@@ -1885,11 +1865,11 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.c]          ; the default expression
     test edx, edx
     jz .child_ann
-    push rax
+    mov [rbp - SD_TMP], rax
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
-    pop rcx
+    mov rcx, [rbp - SD_TMP]
     test eax, eax
     jz .fail
 .child_ann:
@@ -2027,7 +2007,7 @@ SE_I     equ 48
 SE_N     equ 56
 SE_ARGS  equ 64
 SE_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC sym_enter_function, SE_FRAME
+DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     push rbx
     push r12
     push r13
@@ -2208,7 +2188,7 @@ END_FUNC sym_enter_function
 SNS_PARENT equ 24
 SNS_NAME  equ 32
 SNS_FRAME equ 48          ; + 2 pushes = 64
-DEF_FUNC sym_note_super, SNS_FRAME
+DEF_FUNC_LOCAL sym_note_super, SNS_FRAME
     push rbx
     push r12
     mov rbx, rdi
@@ -2319,8 +2299,7 @@ SNC_SCOPE equ 8
 SNC_CLASS equ 16
 SNC_NAME  equ 24
 SNC_FRAME equ 40                ; + 1 push = 48, 16-aligned
-global sym_note_classdict
-DEF_FUNC sym_note_classdict, SNC_FRAME
+DEF_FUNC_LOCAL sym_note_classdict, SNC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - SNC_SCOPE], rsi
@@ -2386,7 +2365,7 @@ STP_SCOPE  equ 40
 STP_I      equ 48
 STP_N      equ 56
 STP_FRAME  equ 72           ; + 3 pushes = 96, 16-aligned
-DEF_FUNC sym_enter_typeparams, STP_FRAME
+DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     push rbx
     push r12
     push r13
@@ -2581,7 +2560,7 @@ SET_PARENT equ 16
 SET_NODE   equ 24
 SET_STMT   equ 32           ; the scope the `type` statement is written in
 SET_FRAME  equ 40           ; + 3 pushes = 64, 16-aligned
-DEF_FUNC sym_enter_typealias, SET_FRAME
+DEF_FUNC_LOCAL sym_enter_typealias, SET_FRAME
     push rbx
     push r12
     push r13
@@ -2703,7 +2682,7 @@ SEC_ITBL  equ 72          ; the enclosing in_comp_iterable, across this walk
 SEC_OUT   equ 80          ; the OUTERMOST comprehension of the chain, which is
                           ; what CPython blames for an async one
 SEC_FRAME equ 88          ; + 3 pushes = 112, and rsp 16-aligned at every call
-DEF_FUNC sym_enter_comp, SEC_FRAME
+DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     push rbx
     push r12
     push r13
@@ -3001,7 +2980,7 @@ SVC_I     equ 32
 SVC_N     equ 40
 SVC_CLIST equ 48
 SVC_FRAME equ 48          ; + 2 pushes = 64
-DEF_FUNC sym_visit_children, SVC_FRAME
+DEF_FUNC_LOCAL sym_visit_children, SVC_FRAME
     push rbx
     push r12
     mov rbx, rdi
@@ -3248,4 +3227,4 @@ sym_class_name: db "__class__", 0
 global sym_classdict_name
 sym_classdict_name: db "__classdict__", 0
 
-ASM_INIT
+section .text

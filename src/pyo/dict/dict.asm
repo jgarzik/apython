@@ -5,10 +5,7 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_memcpy
 extern obj_richcompare_bool
-extern bool_true
-extern bool_false
 extern ap_malloc
 extern gc_alloc
 extern iter_traverse_one
@@ -19,9 +16,7 @@ extern ap_free
 extern ap_memcmp
 extern obj_hash
 extern obj_decref
-extern obj_dealloc
 extern str_type
-extern fatal_error
 extern obj_incref
 extern type_type
 extern tuple_type
@@ -376,28 +371,18 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     ; pairs and reject a mappingproxy while update accepted both.
     call dict_new
     mov r15, rax
-    sub rsp, 24
+    sub rsp, 16                         ; (self, args[0]): keeps rsp 16-aligned
     mov [rsp], r15
     mov rax, [rbx]                      ; args[0]
     mov [rsp + 8], rax
     mov rdi, rsp
     mov esi, 2
     call dict_method_update             ; kw_names_pending is already cleared
-    add rsp, 24
+    add rsp, 16
     ERR_NULL .dtc_update_failed         ; update left its exception pending
     mov rdi, rax
     DECREF_V rdi, rsi                   ; the None it returns
     jmp .dtc_add_kwargs
-
-.dtc_iter_type_error:
-    ; DECREF iterator and raise TypeError
-    mov rdi, r13
-    call obj_decref
-    jmp .dtc_error
-
-.dtc_error_pop:
-    add rsp, 8
-    jmp .dtc_error
 
 .dtc_no_pos:
     ; No positional args — create empty dict (kwargs will be added below)
@@ -1046,7 +1031,7 @@ DR_DICT  equ 8
 DR_OLDE  equ 16
 DR_OLDN  equ 24
 DR_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
-DEF_FUNC dict_resize_to, DR_FRAME
+DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     push rbx
     push r12
     push r13
@@ -1147,7 +1132,7 @@ END_FUNC dict_resize_to
 ;; that is mostly holes.  The floor matters because a dict growing away from
 ;; the shared empty table has capacity one, and doubling that is two.
 ;; ============================================================================
-DEF_FUNC_BARE dict_resize
+DEF_FUNC_BARE_LOCAL dict_resize
     mov rsi, [rdi + PyDictObject.capacity]
     mov rax, rsi
     shr rax, 1
@@ -1228,17 +1213,19 @@ DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 ;; a str or bytes is not, and a tuple counts only while it is tracked itself.
 ;; gc_track is idempotent, so this is safe to call on every insertion.
 ;; ============================================================================
-DEF_FUNC dict_maybe_track, 8            ; 1 pushes, so rsp is 16-aligned
+DMT_VAL   equ 8             ; the value, across the key's test
+DMT_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_maybe_track, DMT_FRAME
     push rbx
     mov rbx, rdi
     cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .dmt_done               ; already in a generation
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jnz .dmt_done               ; private instance __dict__: owner traverses inline
-    push rdx                    ; the value, across the key's test
+    mov [rbp - DMT_VAL], rdx
     mov rdi, rsi
     call dict_value_trackable
-    pop rdi                     ; the value
+    mov rdi, [rbp - DMT_VAL]
     test eax, eax
     jnz .dmt_track
     call dict_value_trackable
@@ -1259,7 +1246,7 @@ END_FUNC dict_maybe_track
 ;; ABI: leaf
 ;; Clobbers: rax, rcx, rdx
 ;; ============================================================================
-DEF_FUNC_BARE dict_value_trackable
+DEF_FUNC_BARE_LOCAL dict_value_trackable
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .dvt_no                  ; an immediate is not an object
@@ -1649,7 +1636,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     ret
 
 .dsd_raised:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1723,8 +1710,7 @@ END_FUNC dict_dealloc
 ;; dict_len(PyObject *self) -> int64_t
 ;; Returns ob_size (number of items)
 ;; ============================================================================
-global dict_len
-dict_len:
+DEF_FUNC_BARE dict_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyDictObject.ob_size]
@@ -1733,6 +1719,7 @@ dict_len:
     mov rax, [rdi + PyDictObject.ob_size]
 %endif
     ret
+END_FUNC dict_len
 
 ;; ============================================================================
 ;; dict_subscript(rdi = dict, rsi = key Value) -> rax = the value, as a Value
@@ -1795,7 +1782,7 @@ DEF_FUNC dict_subscript, DSUB_FRAME
     ret
 
 .ds_missing_raised:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1965,7 +1952,9 @@ extern dict_repr
 ;; Create a new dict key iterator.
 ;; rdi = dict
 ;; ============================================================================
-DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DTI_RES   equ 8             ; the new iterator
+DTI_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_tp_iter, DTI_FRAME
     push rbx
 
     mov rbx, rdi               ; save dict
@@ -1991,14 +1980,12 @@ DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rax + PyDictIterObject.it_version], rcx
 
     ; INCREF the dict
-    push rax
+    mov [rbp - DTI_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DTI_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DTI_RES]
 
     pop rbx
     leave
@@ -2072,7 +2059,9 @@ DEF_FUNC_BARE dict_iter_next
 
     mov edi, 2
     extern tuple_new
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call tuple_new
+    add rsp, 8
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], rbx
     mov [r9 + 8], r12
@@ -2132,10 +2121,11 @@ END_FUNC dict_iter_dealloc
 ;; ============================================================================
 ;; dict_iter_self(PyObject *self) -> self with INCREF
 ;; ============================================================================
-dict_iter_self:
+DEF_FUNC_BARE_LOCAL dict_iter_self
     INCREF rdi
     mov rax, rdi
     ret
+END_FUNC dict_iter_self
 
 ;; ============================================================================
 ;; dict_contains(rdi=dict, rsi=key, edx=key_tag) -> int (0 or 1)
@@ -2227,10 +2217,12 @@ extern dict_richcompare
 ;; Called as dict.__reversed__(self).
 ;; args[0] = dict (self), nargs = 1
 ;; ============================================================================
-DEF_FUNC dict_reversed
+DRV_RES   equ 8             ; the new iterator
+DRV_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC dict_reversed, DRV_FRAME
+    push rbx
     ; args[0] = self (dict)
     mov rax, [rdi]             ; dict payload
-    push rbx
 
     mov rbx, rax               ; rbx = dict
 
@@ -2251,14 +2243,12 @@ DEF_FUNC dict_reversed
     mov [rax + PyDictIterObject.it_version], rcx
 
     ; INCREF the dict
-    push rax
+    mov [rbp - DRV_RES], rax
     mov rdi, rbx
     call obj_incref
-    pop rax
-    push rax
-    mov rdi, rax
+    mov rdi, [rbp - DRV_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - DRV_RES]
 
     pop rbx
     leave
@@ -2270,7 +2260,7 @@ END_FUNC dict_reversed
 ;; Like dict_iter_next but scans backwards (decrements index).
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC_BARE dict_rev_iter_next
+DEF_FUNC_BARE_LOCAL dict_rev_iter_next
     ; Mutation detection: lock underlying dict while scanning
     mov r11, [rdi + PyDictIterObject.it_dict]
     test r11, r11
@@ -2322,7 +2312,9 @@ DEF_FUNC_BARE dict_rev_iter_next
     INCREF_V r12, rdx
     OBJ_UNLOCK r11
     mov edi, 2
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call tuple_new
+    add rsp, 8
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], rbx
     mov [r9 + 8], r12

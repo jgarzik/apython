@@ -30,15 +30,12 @@ extern exc_metatype
 extern exc_repr
 extern exc_setattr
 extern exc_AttributeError_type
-extern exc_str
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern list_append
 extern list_new
 extern list_type
-extern none_singleton
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern set_exception
 extern tuple_new
@@ -126,7 +123,7 @@ DEF_FUNC eg_new, EGN_FRAME
     jmp .args_set_excs
 .args_no_msg:
     ; Push None for msg if NULL
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov [r8], rdx
 .args_set_excs:
@@ -137,7 +134,7 @@ DEF_FUNC eg_new, EGN_FRAME
     mov [r8 + 8], r13
     jmp .args_done
 .args_no_excs:
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov [r8 + 8], rdx
 .args_done:
@@ -174,6 +171,7 @@ EGC_ARGS  equ 16
 EGC_NARGS equ 24
 EGC_ORIG  equ 32            ; the sequence as it was passed, for .args
 EGC_SEQV  equ 40            ; scratch Value, so &it can be an args array
+EGC_TMP   equ 48            ; the new group, across the decref
 EGC_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
 DEF_FUNC eg_type_call, EGC_FRAME
     push rbx
@@ -230,11 +228,9 @@ DEF_FUNC eg_type_call, EGC_FRAME
     test rcx, rcx
     jz .empty_excs
 
-    push rbx                ; save msg
     mov rdi, rcx
-    call tuple_new
+    call tuple_new          ; rbx (msg) survives it
     mov r13, rax            ; r13 = new tuple
-    pop rbx
 
     ; Copy list items to tuple
     mov rcx, [r12 + PyListObject.ob_size]
@@ -282,8 +278,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov edx, 1
     extern tuple_type_call
     call tuple_type_call      ; err: the 0 is tested just below
-    test rax, rax
-    jz .egc_propagate
+    ERR_NULL .egc_propagate
     mov r12, rax
     jmp .check_nonempty
 
@@ -431,13 +426,12 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov rdx, [rcx + 8]
     mov r8, [rbp - EGC_ORIG]
     mov [rcx + 8], r8
-    push rax
+    mov [rbp - EGC_TMP], rax
     mov rdi, r8
-    call obj_incref
-    mov rdi, [rsp]
+    call obj_incref             ; ABI: preserve -- rdx survives it
     mov rdi, rdx
     call obj_decref
-    pop rax
+    mov rax, [rbp - EGC_TMP]
 .egc_no_args:
 
     pop r13
@@ -469,10 +463,8 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
 .empty_excs_decref:
     ; DECREF exc_tuple before raising
-    push r12
     mov rdi, r12
     call obj_decref
-    pop r12
     jmp .empty_excs
 
 END_FUNC eg_type_call
@@ -600,7 +592,7 @@ END_FUNC eg_clear
 EST_MSG   equ 8
 EST_BUF   equ 16
 EST_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC eg_str, EST_FRAME
+DEF_FUNC_LOCAL eg_str, EST_FRAME
     push rbx
     mov rbx, rdi
 
@@ -609,8 +601,7 @@ DEF_FUNC eg_str, EST_FRAME
     mov rdi, [rbx + PyExceptionGroupObject.exc_value]
     extern obj_str
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .est_failed
+    ERR_NULL .est_failed
     mov [rbp - EST_MSG], rax
 
     ; The message, then at most " (18446744073709551615 sub-exceptions)".
@@ -692,7 +683,7 @@ EST2_SELF  equ 16
 EST2_VAL   equ 24
 EST2_TAG   equ 32
 EST2_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC eg_setattr, EST2_FRAME
+DEF_FUNC_LOCAL eg_setattr, EST2_FRAME
     mov [rbp - EST2_SELF], rdi
     mov [rbp - EST2_NAME], rsi
     mov [rbp - EST2_VAL], rdx
@@ -781,7 +772,7 @@ DEF_FUNC eg_getattr
     ret
 
 .return_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -915,8 +906,7 @@ DEF_FUNC_LOCAL eg_match_one, EMO_FRAME
     lea rsi, [rbp - EMO_ARG]
     mov edx, 1
     call obj_call_n             ; err: 0 checked below
-    test rax, rax
-    jz .emo_err
+    ERR_NULL .emo_err
     push rax
     push rax
     mov rdi, rax
@@ -1279,14 +1269,6 @@ DEF_FUNC_LOCAL eg_half, EGH_FRAME
     leave
     ret
 
-.egh_drop_tuple:
-    mov rdi, [rbp - EGH_TUPLE]
-    call obj_decref
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-
 .egh_empty:
     xor eax, eax
     pop rbx
@@ -1495,7 +1477,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     call obj_decref                 ; the name
     mov rdi, [rbp - EGDV_NEW]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1509,7 +1491,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     mov rdi, [rbp - EGDV_NEW]
     DECREF_V rdi, rcx
 .egd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1585,14 +1567,14 @@ DEF_FUNC_LOCAL eg_method_split, EMS_FRAME
     mov rcx, [rbp - EMS_MATCH]
     test rcx, rcx
     jnz .ems_have_match
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
 .ems_have_match:
     mov [r8], rcx
     mov rcx, [rbp - EMS_REST]
     test rcx, rcx
     jnz .ems_have_rest
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
 .ems_have_rest:
     mov [r8 + 8], rcx
@@ -1653,7 +1635,7 @@ DEF_FUNC_LOCAL eg_method_subgroup, ESG_FRAME
 .esg_have:
     test rax, rax
     jnz .esg_out
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .esg_out:
     leave
@@ -1745,10 +1727,12 @@ DEF_FUNC_BARE eg_is_base_exception_group
     je .yes
     push r10
     push rdx
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     mov rdi, r10
     mov rsi, rax
     extern type_mro_next
     call type_mro_next
+    add rsp, 8
     pop rdx
     pop r10
     jmp .walk
@@ -1776,7 +1760,7 @@ DEF_FUNC_LOCAL eg_collect_leaves, ECL_FRAME
     push r12
     mov [rbp - ECL_EXC], rdi
     mov [rbp - ECL_LIST], rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .ecl_done
     call eg_is_base_exception_group
@@ -1919,7 +1903,8 @@ PRS_RERAISED equ 32
 PRS_LEAVES   equ 40
 PRS_RERAEG   equ 48
 PRS_RES      equ 56
-PRS_FRAME    equ 56             ; + 3 pushes = 80, 16-aligned
+PRS_I        equ 64             ; copy-loop index, across exc_isinstance
+PRS_FRAME    equ 72             ; + 3 pushes = 96, 16-aligned
 DEF_FUNC prep_reraise_star, PRS_FRAME
     push rbx
     push r12
@@ -1948,7 +1933,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     mov rcx, [rax + PyListObject.ob_size]
     mov rsi, [rax + PyListObject.ob_item]
     xor edx, edx
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
 .prs_naked_scan:
     cmp rdx, rcx
     jge .prs_all_none
@@ -1975,7 +1960,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     jge .prs_split_done
     mov rsi, [rax + PyListObject.ob_item]
     mov r13, [rsi + r12*8]
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     cmp r13, r8
     je .prs_split_next
 
@@ -2080,7 +2065,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
 .prs_copy_raised:
     cmp rcx, r12
     jge .prs_copy_raised_done
-    push rcx
+    mov [rbp - PRS_I], rcx
     mov rax, [rbp - PRS_RAISED]
     mov r8, [rax + PyListObject.ob_item]
     mov rdi, [r8 + rcx*8]
@@ -2095,7 +2080,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     jnz .prs_copy_raised_next
     mov r13d, 1
 .prs_copy_raised_next:
-    pop rcx
+    mov rcx, [rbp - PRS_I]
     inc rcx
     jmp .prs_copy_raised
 .prs_copy_raised_done:
@@ -2123,7 +2108,7 @@ DEF_FUNC prep_reraise_star, PRS_FRAME
     jmp .prs_cleanup
 
 .prs_all_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - PRS_RES], rax
 

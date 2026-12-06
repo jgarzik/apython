@@ -21,7 +21,10 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
+%include "posix.inc"
 %include "attach.inc"
+%include "syscall.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern posix_int_arg
@@ -33,15 +36,12 @@ extern tuple_new
 extern str_from_cstr_heap
 extern none_singleton
 extern obj_decref
-extern obj_dealloc
-extern dict_set
 extern dict_new
 extern ap_malloc
 extern ap_free
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern set_exception
-extern builtin_type_new
 extern structseq_new
 extern terminal_size_type
 extern structseq_init_type
@@ -50,8 +50,6 @@ extern structseq_repr
 extern structseq_getattr
 extern type_type
 extern sys_ioctl
-extern sys_getrandom
-extern sys_pipe2
 extern str_type
 extern ap_strcmp
 extern sysconf
@@ -86,31 +84,6 @@ extern sched_getparam
 extern sched_setparam
 extern sched_rr_get_interval
 extern sched_setaffinity
-
-;; The syscalls this file is the only user of.  runtime.asm holds the ones
-;; more than one module wants; these are spelled here, beside the functions
-;; that make them, rather than at a distance from their only caller.
-SYS_getpid          equ 39
-SYS_times           equ 100
-SYS_getuid          equ 102
-SYS_getgid          equ 104
-SYS_setuid          equ 105
-SYS_setgid          equ 106
-SYS_geteuid         equ 107
-SYS_getegid         equ 108
-SYS_setpgid         equ 109
-SYS_getppid         equ 110
-SYS_getpgrp         equ 111
-SYS_getgroups       equ 115
-SYS_getpriority     equ 140
-SYS_setpriority     equ 141
-SYS_sched_getaffinity equ 204
-SYS_pread64         equ 17
-SYS_pwrite64        equ 18
-SYS_sendfile        equ 40
-SYS_fchdir          equ 81
-SYS_mknod           equ 133
-SYS_statfs          equ 137
 
 section .text
 
@@ -183,17 +156,9 @@ DEF_FUNC %1, 16
 END_FUNC %1
 %endmacro
 
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
-%endmacro
-
 ;; posixid_setuid(uid) -> None
 ;; Fails: 0
-DEF_FUNC posixid_setuid, 16
+DEF_FUNC_LOCAL posixid_setuid, 16
     cmp rsi, 1
     jne .su_argerr
     mov rdi, [rdi]
@@ -210,11 +175,11 @@ DEF_FUNC posixid_setuid, 16
     xor esi, esi
     call set_oserror
 .su_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .su_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -224,7 +189,7 @@ END_FUNC posixid_setuid
 
 ;; posixid_setgid(gid) -> None
 ;; Fails: 0
-DEF_FUNC posixid_setgid, 16
+DEF_FUNC_LOCAL posixid_setgid, 16
     cmp rsi, 1
     jne .sg_argerr
     mov rdi, [rdi]
@@ -241,11 +206,11 @@ DEF_FUNC posixid_setgid, 16
     xor esi, esi
     call set_oserror
 .sg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sg_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -257,7 +222,9 @@ END_FUNC posixid_setgid
 ;; posixid_setpgid(pid, pgrp) -> None
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC posixid_setpgid, 24
+SPG_PGRP  equ 8             ; the pgrp, across the pid's conversion
+SPG_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL posixid_setpgid, SPG_FRAME
     push rbx
     cmp rsi, 2
     jne .spg_args
@@ -265,11 +232,11 @@ DEF_FUNC posixid_setpgid, 24
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .spg_fail
-    push rax
+    mov [rbp - SPG_PGRP], rax
     mov rdi, [rbx]
     call posix_int_arg
-    ERR_M1 .spg_fail_pop
-    pop rsi
+    ERR_M1 .spg_fail
+    mov rsi, [rbp - SPG_PGRP]
     mov rdi, rax
     mov rax, SYS_setpgid
     syscall
@@ -281,17 +248,15 @@ DEF_FUNC posixid_setpgid, 24
     call set_oserror
     jmp .spg_fail
 .spg_ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
     ret
 .spg_args:
     FAIL exc_TypeError_type, "setpgid expected 2 arguments", .spg_fail
-.spg_fail_pop:
-    pop rcx                         ; the pgrp parked across the conversion
 .spg_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -310,7 +275,7 @@ GG_BUF  equ 16
 GG_OUT  equ 24
 GG_I    equ 32
 GG_FRAME equ 40             ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_getgroups, GG_FRAME
+DEF_FUNC_LOCAL posixid_getgroups, GG_FRAME
     push rbx
     test rsi, rsi
     jnz .gg_arity
@@ -401,10 +366,11 @@ SGA_MASK  equ 128
 SGA_SET   equ SGA_MASK + 8
 SGA_I     equ SGA_MASK + 16
 SGA_BITS  equ SGA_MASK + 24     ; how many bits the kernel actually wrote
-SGA_FRAME equ SGA_MASK + 32     ; + 1 push = 168... 160 + 8 = 168, 8 mod 16
+SGA_S1    equ 168           ; spill slots, by nesting depth
+SGA_FRAME equ 184           ; 160 + 16 slots + 8 pad, + 1 push = 192, 16-aligned
 extern set_new
 extern set_add
-DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
+DEF_FUNC_LOCAL posixid_sched_getaffinity, SGA_FRAME
     push rbx
     xor ebx, ebx
     test rsi, rsi
@@ -454,11 +420,9 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
     call val_from_i64
     mov rdi, [rbp - SGA_SET]
     mov rsi, rax
-    push rsi
-    push rsi
+    mov [rbp - SGA_S1], rsi
     call set_add              ; err: the key is an int built just above
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SGA_S1]
     DECREF_V rdi, rdx
 .sga_next:
     inc qword [rbp - SGA_I]
@@ -477,51 +441,25 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
 END_FUNC posixid_sched_getaffinity
 
 ;; ============================================================================
-;; posixid_cpu_count() -> how many processors there are, or None
+;; posixid_cpu_count() -> rax = int Value, or None when it cannot tell
 ;;
-;; CPython counts what sched_getaffinity answers -- the processors this
-;; process may actually run on, not the ones the machine has -- and answers
-;; None when it cannot tell.  A container with a cpuset sees the cpuset.
+;; How many processors the machine has online: sysconf(_SC_NPROCESSORS_ONLN),
+;; as CPython 3.12 answers.  The affinity mask is NOT consulted -- narrowing
+;; it leaves cpu_count() where it was; counting the mask is 3.13's
+;; os.process_cpu_count().
 ;; ============================================================================
-CC_MASK  equ 128
-CC_WORDS equ CC_MASK + 8        ; how many 64-bit words the kernel wrote
-CC_FRAME equ CC_MASK + 16       ; + 1 push = 152, 8 mod 16
-DEF_FUNC posixid_cpu_count, CC_FRAME
-    push rbx
-    xor edi, edi
-    mov esi, CC_MASK
-    lea rdx, [rbp - CC_MASK]
-    mov rax, SYS_sched_getaffinity
-    syscall
-    cmp rax, -4095
-    jae .cc_unknown
-    ; Only the bytes the kernel reports are ours to read; see
-    ; posixid_sched_getaffinity.
-    shr rax, 3
-    mov [rbp - CC_WORDS], rax
-    xor ebx, ebx
-    xor ecx, ecx
-.cc_loop:
-    cmp rcx, [rbp - CC_WORDS]
-    jae .cc_counted
-    lea rdx, [rbp - CC_MASK]
-    mov rax, [rdx + rcx*8]
-    popcnt rax, rax
-    add rbx, rax
-    inc rcx
-    jmp .cc_loop
-.cc_counted:
-    test rbx, rbx
-    jz .cc_unknown
-    mov rdi, rbx
+SC_NPROCESSORS_ONLN equ 84
+DEF_FUNC_LOCAL posixid_cpu_count          ; + 0 pushes = 16-aligned at each call
+    mov edi, SC_NPROCESSORS_ONLN
+    call sysconf
+    test rax, rax
+    jle .cc_unknown
+    mov rdi, rax
     call val_from_i64
-    pop rbx
     leave
     ret
 .cc_unknown:
-    lea rax, [rel none_singleton]
-    INCREF rax
-    pop rbx
+    LOAD_NONE rax
     leave
     ret
 END_FUNC posixid_cpu_count
@@ -543,7 +481,7 @@ TMS_BUF   equ 32            ; struct tms: four longs
 TMS_TUPLE equ 40
 TMS_FRAME equ 56            ; + 1 push = 64, 16-aligned
 CLK_TCK   equ 100
-DEF_FUNC posixid_times, TMS_FRAME
+DEF_FUNC_LOCAL posixid_times, TMS_FRAME
     push rbx
     test rsi, rsi
     jnz .tms_arity
@@ -631,7 +569,7 @@ PR_LEN    equ 16
 PR_OFF    equ 24
 PR_FD     equ 32
 PR_FRAME  equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_pread, PR_FRAME
+DEF_FUNC_LOCAL posixid_pread, PR_FRAME
     push rbx
     cmp rsi, 3
     jne .pr_args
@@ -689,7 +627,7 @@ DEF_FUNC posixid_pread, PR_FRAME
 .pr_negative:
     ; CPython answers OSError(EINVAL) here, not ValueError: its clinic takes
     ; the length as a Py_ssize_t and the refusal comes from the call.
-    mov edi, 22                     ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
 .pr_fail:
@@ -715,7 +653,7 @@ PW_LEN   equ 16             ; and how many
 PW_OFF   equ 24
 PW_FD    equ 32
 PW_FRAME equ 40             ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_pwrite, PW_FRAME
+DEF_FUNC_LOCAL posixid_pwrite, PW_FRAME
     push rbx
     cmp rsi, 3
     jne .pw_args
@@ -757,7 +695,7 @@ DEF_FUNC posixid_pwrite, PW_FRAME
 .pw_args:
     FAIL exc_TypeError_type, "pwrite expected 3 arguments", .pw_fail
 .pw_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -817,7 +755,7 @@ SF_ARGS  equ 80
 SF_NPOS  equ 88
 SF_KWN   equ 96
 SF_FRAME equ 104            ; + 3 pushes = 128, 16-aligned
-DEF_FUNC posixid_sendfile, SF_FRAME
+DEF_FUNC_LOCAL posixid_sendfile, SF_FRAME
     push rbx
     push r12
     push r13
@@ -941,7 +879,7 @@ DEF_FUNC posixid_sendfile, SF_FRAME
     ERR_M1 .sf_fail
     mov [rbp - SF_COUNT], rax
     mov rdi, [rbp - SF_VOFF]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .sf_no_offset
     call posix_int_arg
@@ -989,7 +927,7 @@ DEF_FUNC posixid_sendfile, SF_FRAME
 .sf_args:
     FAIL exc_TypeError_type, "sendfile expected 4 arguments", .sf_fail
 .sf_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1011,7 +949,7 @@ END_FUNC posixid_sendfile
 TIOCGWINSZ equ 0x5413
 GTS_WS    equ 8             ; struct winsize: four u16
 GTS_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC posixid_get_terminal_size, GTS_FRAME
+DEF_FUNC_LOCAL posixid_get_terminal_size, GTS_FRAME
     push rbx
     mov ebx, 1                      ; stdout, as CPython's default is
     test rsi, rsi
@@ -1303,7 +1241,7 @@ section .text
 ;; Accepts a sysconf name str (looked up in pid_sysconf_table) or an integer
 ;; _SC_* code, and delegates to glibc's sysconf(3).
 ;; ============================================================================
-DEF_FUNC posixid_sysconf, 16
+DEF_FUNC_LOCAL posixid_sysconf, 16
     push rbx
     push r12
     cmp rsi, 1
@@ -1715,7 +1653,7 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .gpi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getpgid
@@ -1745,7 +1683,7 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .gsi_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getsid
@@ -1763,7 +1701,7 @@ DEF_FUNC_LOCAL posixid_setpgrp, 16
     syscall
     test rax, rax
     js .spg_oserr
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1772,14 +1710,14 @@ DEF_FUNC_LOCAL posixid_setpgrp, 16
     mov rdi, rax
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .spg_argerr:
     CSTRING rdi, "setpgrp() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_setpgrp
@@ -1799,7 +1737,7 @@ DEF_FUNC_LOCAL posixid_seteuid, 16
     call seteuid
     test eax, eax
     js .seu_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1812,7 +1750,7 @@ DEF_FUNC_LOCAL posixid_seteuid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .seu_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_seteuid
@@ -1830,7 +1768,7 @@ DEF_FUNC_LOCAL posixid_setegid, 16
     call setegid
     test eax, eax
     js .seg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1843,7 +1781,7 @@ DEF_FUNC_LOCAL posixid_setegid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .seg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_setegid
@@ -1872,7 +1810,7 @@ DEF_FUNC_LOCAL posixid_setreuid, 16
     call setreuid
     test eax, eax
     js .sru_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1889,7 +1827,7 @@ DEF_FUNC_LOCAL posixid_setreuid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sru_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1918,7 +1856,7 @@ DEF_FUNC_LOCAL posixid_setregid, 16
     call setregid
     test eax, eax
     js .srg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1935,7 +1873,7 @@ DEF_FUNC_LOCAL posixid_setregid, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srg_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1969,7 +1907,7 @@ DEF_FUNC_LOCAL posixid_getresuid, GRU_FRAME
     CSTRING rdi, "getresuid() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_getresuid
@@ -1994,12 +1932,14 @@ DEF_FUNC_LOCAL posixid_getresgid, GRU_FRAME
     CSTRING rdi, "getresgid() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
-END_FUNC posixid_getresgid
 
-; Shared tail for getresuid / getresgid (shares GRU_* frame layout)
+;; pid_build_res_tuple: the (r, e, s) tuple from GRU_R/E/S, answered to the
+;; caller.  posixid_getresuid jumps here too: its frame is GRU_FRAME with
+;; nothing pushed, the same as this function's, so the `leave` below is right
+;; for either.
 pid_build_res_tuple:
     mov edi, 3
     call tuple_new
@@ -2025,9 +1965,10 @@ pid_build_res_tuple:
     leave
     ret
 .pbrt_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
+END_FUNC posixid_getresgid
 
 ;; ============================================================================
 ;; posixid_setresuid(r, e, s) / posixid_setresgid(r, e, s) -> None
@@ -2062,7 +2003,7 @@ DEF_FUNC_LOCAL posixid_setresuid, SRES_FRAME
     call setresuid
     test eax, eax
     js .srsu_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2079,7 +2020,7 @@ DEF_FUNC_LOCAL posixid_setresuid, SRES_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srsu_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2114,7 +2055,7 @@ DEF_FUNC_LOCAL posixid_setresgid, SRES_FRAME
     call setresgid
     test eax, eax
     js .srsg_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2131,7 +2072,7 @@ DEF_FUNC_LOCAL posixid_setresgid, SRES_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srsg_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2235,7 +2176,7 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     pop rax
     test eax, eax
     js .sgr_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2263,7 +2204,7 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2296,7 +2237,7 @@ DEF_FUNC_LOCAL posixid_initgroups, 16
     call initgroups
     test eax, eax
     js .ig_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2316,7 +2257,7 @@ DEF_FUNC_LOCAL posixid_initgroups, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ig_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2433,7 +2374,7 @@ DEF_FUNC_LOCAL posixid_getgrouplist, GGL_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ggl_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2518,13 +2459,10 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
 .spn_badkw:
     SET_EXC exc_TypeError_type, "sched_param() got an unexpected keyword argument"
     jmp .spn_fail
-.spn_ovf:
-    SET_EXC exc_OverflowError_type, "sched_priority out of range"
-    jmp .spn_fail
 .spn_argerr:
     SET_EXC exc_TypeError_type, "sched_param() takes exactly 1 argument"
 .spn_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2569,7 +2507,7 @@ DEF_FUNC_LOCAL posixid_sched_yield, 16
     call sched_yield
     test eax, eax
     js .sy_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2581,7 +2519,7 @@ DEF_FUNC_LOCAL posixid_sched_yield, 16
     CSTRING rdi, "sched_yield() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_yield
@@ -2611,7 +2549,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .spmin_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_get_priority_min
@@ -2641,7 +2579,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .spmax_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_get_priority_max
@@ -2671,7 +2609,7 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_getscheduler
@@ -2707,7 +2645,7 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     call sched_setscheduler
     test eax, eax
     js .sss_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2724,7 +2662,7 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sss_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2775,7 +2713,7 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sgp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2806,7 +2744,7 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     call sched_setparam
     test eax, eax
     js .ssp_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2823,7 +2761,7 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ssp_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2863,7 +2801,7 @@ DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .srri_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posixid_sched_rr_get_interval
@@ -2933,7 +2871,7 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     call sched_setaffinity
     test eax, eax
     js .ssa_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2959,7 +2897,7 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .ssa_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

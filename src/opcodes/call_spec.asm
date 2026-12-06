@@ -39,22 +39,20 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern eval_frame
 extern eval_inline_ret_bug
-extern eval_dispatch
 extern eval_exception_unwind
-extern frame_new
 extern frame_alloc_inline
 extern frame_free
 extern func_type
 extern builtins_dict_global
-extern obj_dealloc
 extern obj_decref
 extern op_call
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_call_py_exact_args (23) -> nothing; replaces the call sequence with its result

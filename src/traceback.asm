@@ -30,23 +30,14 @@
 %include "value.inc"
 %include "opcodes.inc"
 
-extern dict_get
 extern sys_write
 extern sys_open
 extern sys_read
 extern sys_close
-extern obj_str
 extern str_type
-extern ap_strcmp
-extern tuple_type
 extern obj_decref
-extern none_singleton
-extern exc_SyntaxError_type
-extern exc_isinstance
 extern ap_memcpy
-extern obj_dealloc
 extern traceback_type
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern frameobj_for
@@ -59,9 +50,11 @@ section .text
 
 ;; ============================================================================
 ;; tb_read_varint(r8 = cursor) -> ecx = varint, r8 = advanced cursor
-;; Reads a PEP 626 varint.  rax, rdx, rsi, r9, r10 are preserved; r11 is clobbered.
+;; ABI: preserve
+;; Clobbers: rcx, r8, r11
+;; Reads a PEP 626 varint.  Every other register is preserved.
 ;; ============================================================================
-DEF_FUNC_BARE tb_read_varint
+DEF_FUNC_BARE_LOCAL tb_read_varint
     push rax
     push rdx
     xor eax, eax                    ; accumulated value
@@ -87,8 +80,10 @@ END_FUNC tb_read_varint
 
 ;; ============================================================================
 ;; tb_read_svarint(r8 = cursor) -> ecx = signed varint, r8 = advanced cursor
+;; ABI: preserve
+;; Clobbers: rcx, r8, r11
 ;; ============================================================================
-DEF_FUNC_BARE tb_read_svarint
+DEF_FUNC_BARE_LOCAL tb_read_svarint
     call tb_read_varint
     mov r11d, ecx
     shr ecx, 1
@@ -259,117 +254,6 @@ DEF_FUNC_BARE code_addr2line_strict
     add r10, rdx
     jmp .a2ls_entry
 END_FUNC code_addr2line_strict
-
-;; ============================================================================
-;; code_find_line_offset(rdi = PyCodeObject*, rsi = want_line)
-;;   -> rax = first non-RESUME code-unit offset matching want_line (or -1),
-;;      rdx = min_line seen (or 0x7FFFFFFF)
-;; Single O(L) pass over co_linetable (never O(N^2) on huge functions).
-;; ============================================================================
-global code_find_line_offset
-DEF_FUNC_BARE code_find_line_offset
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi                ; code object
-    mov r12, rsi                ; want_line
-    mov r13d, 0x7FFFFFFF        ; min_line
-    mov r14, -1                 ; best target_off (-1 = not found; callee-saved!)
-
-    mov r8, [rbx + PyCodeObject.co_linetable]
-    test r8, r8
-    jz .cflo_done
-    mov eax, [rbx + PyCodeObject.co_firstlineno]
-    mov r9, [r8 + PyBytesObject.ob_size]
-    lea r8, [r8 + PyBytesObject.data]
-    add r9, r8
-    xor r10d, r10d              ; current code-unit offset
-
-.cflo_entry:
-    cmp r8, r9
-    jae .cflo_done
-    movzx ecx, byte [r8]
-    inc r8
-    test cl, 0x80
-    jz .cflo_done
-    mov edx, ecx
-    and edx, 7
-    inc edx                     ; length in code units
-    shr ecx, 3
-    and ecx, 0x0f
-
-    cmp ecx, 15
-    je .cflo_advance            ; NO_LINE: skip
-    cmp ecx, 14
-    je .cflo_long
-    cmp ecx, 13
-    je .cflo_nocol
-    cmp ecx, 10
-    jb .cflo_short
-    sub ecx, 10
-    add eax, ecx
-    add r8, 2
-    jmp .cflo_check
-.cflo_short:
-    inc r8
-    jmp .cflo_check
-.cflo_nocol:
-    call tb_read_svarint
-    add eax, ecx
-    jmp .cflo_check
-.cflo_long:
-    call tb_read_svarint
-    push rcx
-    call tb_read_varint
-    call tb_read_varint
-    call tb_read_varint
-    pop rcx
-    add eax, ecx
-
-.cflo_check:
-    ; Check each unit in [r10, r10 + rdx) skipping OP_RESUME.
-    movsxd rcx, eax             ; rcx = current line
-    test rcx, rcx
-    jle .cflo_advance
-    lea rsi, [rbx + PyCodeObject.co_code]
-    push r10
-    push rdx
-.cflo_unit:
-    test rdx, rdx
-    jz .cflo_unit_done
-    cmp byte [rsi + r10*2], OP_RESUME
-    je .cflo_unit_next
-    cmp rcx, r13
-    jge .cflo_chk_want
-    mov r13, rcx
-.cflo_chk_want:
-    cmp r14, -1
-    jne .cflo_unit_done         ; already found target & updated min_line
-    cmp rcx, r12
-    jne .cflo_unit_done         ; rest of this entry has same line
-    mov r14, r10
-    jmp .cflo_unit_done
-.cflo_unit_next:
-    inc r10
-    dec rdx
-    jmp .cflo_unit
-.cflo_unit_done:
-    pop rdx
-    pop r10
-.cflo_advance:
-    add r10, rdx
-    jmp .cflo_entry
-
-.cflo_done:
-    mov rax, r14
-    mov rdx, r13
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-END_FUNC code_find_line_offset
 
 ;; ============================================================================
 ;; code_addr2location(rdi = PyCodeObject*, rsi = offset in code units,
@@ -737,7 +621,7 @@ TWS_SINK  equ 24
 TWS_EXC   equ 32
 TWS_FRAME equ 32
 DEF_FUNC_LOCAL tb_write_stream, TWS_FRAME
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tws_done
     mov [rbp - TWS_BUF], rdi
@@ -946,6 +830,7 @@ TC_PRIM  equ 88
 TC_SEC   equ 96
 TC_SEGB  equ 104            ; the segment's start, as a clamped byte offset
 TC_BUF   equ 112 + TB_LINE
+TC_TMP   equ TC_BUF + 8     ; a temporary held across a call
 TC_FRAME equ TC_BUF + 16    ; + 2 pushes = TC_BUF + 32
 
 DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
@@ -984,9 +869,9 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     ; Byte offsets to character offsets.
     mov rdi, [rbp - TC_LINE]
     mov rsi, rax
-    push rdx
+    mov [rbp - TC_TMP], rdx
     call tb_byte_to_char
-    pop rdx
+    mov rdx, [rbp - TC_TMP]
     mov [rbp - TC_START], rax
     mov rdi, [rbp - TC_LINE]
     mov rsi, rdx
@@ -1169,7 +1054,7 @@ END_FUNC tb_write_carets
 ;; ============================================================================
 TDW_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
 extern ud_eaw_wide
-DEF_FUNC tb_display_width, TDW_FRAME
+DEF_FUNC_LOCAL tb_display_width, TDW_FRAME
     push rbx                    ; byte index
     push r12                    ; the line
     push r13                    ; its length
@@ -1250,7 +1135,7 @@ END_FUNC tb_display_width
 ;; tb_byte_to_char(rdi = buffer, rsi = a byte offset) -> rax = the character
 ;; offset, counting UTF-8 lead bytes.  An ASCII line, which is nearly every
 ;; line, answers rsi.
-DEF_FUNC_BARE tb_byte_to_char
+DEF_FUNC_BARE_LOCAL tb_byte_to_char
     xor eax, eax
     xor ecx, ecx
 .b2c_loop:
@@ -1297,6 +1182,7 @@ AN_LEN   equ 32             ; its length, 1 or 2
 AN_DISQ  equ 40             ; the segment cannot be a BinOp or Subscript
 AN_SOPEN equ 48             ; `[` of the last depth-0 subscript, or -1
 AN_SCLOSE equ 56            ; its `]`, or -1
+AN_TMP   equ 64             ; a temporary held across a call
 AN_FRAME equ 72            ; + 5 pushes = 112, 16-aligned
 
 ; Precedence, lowest binding first.  Only the binary operators appear.
@@ -1308,7 +1194,7 @@ AN_P_ADD  equ 5
 AN_P_MUL  equ 6
 AN_P_POW  equ 7
 
-DEF_FUNC tb_anchors, AN_FRAME
+DEF_FUNC_LOCAL tb_anchors, AN_FRAME
     push rbx
     push r12
     push r13
@@ -1532,9 +1418,9 @@ DEF_FUNC tb_anchors, AN_FRAME
     add rdi, r13
     mov rsi, rdx
     sub rsi, r13
-    push rdx
+    mov [rbp - AN_TMP], rdx
     call tb_anchor_keyword
-    pop rdx
+    mov rdx, [rbp - AN_TMP]
     test eax, eax
     jz .an_name_ordinary
     mov qword [rbp - AN_DISQ], 1
@@ -1854,7 +1740,9 @@ TS_LOC   equ 88             ; four qwords: start line, end line, start, end col
 TS_PATH  equ 96 + TB_PATH
 TS_LBUF  equ TS_PATH + TB_LINE
 TS_CBUF  equ TS_LBUF + TB_CHUNK
-TS_FRAME equ TS_CBUF + 16
+TS_TMP   equ TS_CBUF + 8    ; temporaries held across a call
+TS_TMP2  equ TS_CBUF + 16
+TS_FRAME equ TS_CBUF + 24   ; + 3 pushes: TS_CBUF + 48, 16-aligned
 DEF_FUNC tb_write_source, TS_FRAME
     push rbx
     push r12
@@ -1987,14 +1875,13 @@ DEF_FUNC tb_write_source, TS_FRAME
     dec rdx
     jmp .ts_rstrip
 .ts_emit:
-    push rcx
-    push rdx
+    mov [rbp - TS_TMP], rcx
+    mov [rbp - TS_TMP2], rdx
     call tb_write_margin
     CSTRING rdi, "    "
     call tb_write_cstr
-    pop rdx
-    pop rcx
-    push rcx
+    mov rdx, [rbp - TS_TMP2]
+    mov rcx, [rbp - TS_TMP]
     lea rdi, [rbp - TS_LBUF]
     add rdi, rcx
     mov rsi, rdx
@@ -2002,19 +1889,18 @@ DEF_FUNC tb_write_source, TS_FRAME
     call tb_write
     CSTRING rdi, `\n`
     call tb_write_cstr
-    pop rcx
+    mov rcx, [rbp - TS_TMP]
 
     ; The caret line under it, when there is a location to draw from.
     cmp qword [rbp - TS_CODE], 0
     je .ts_close
     cmp qword [rbp - TS_LASTI], 0
     jl .ts_close
-    push rcx
     mov rdi, [rbp - TS_CODE]
     mov rsi, [rbp - TS_LASTI]
     lea rdx, [rbp - TS_LOC]
     call code_addr2location
-    pop rcx
+    mov rcx, [rbp - TS_TMP]
     test eax, eax
     jz .ts_close
     lea rdi, [rbp - TS_LBUF]
@@ -2064,7 +1950,7 @@ extern sys_lseek
 extern bytes_from_data
 extern str_new_heap
 extern _bytes_decode_impl
-DEF_FUNC tb_source_recode, TSR_FRAME
+DEF_FUNC_LOCAL tb_source_recode, TSR_FRAME
     mov [rbp - TSR_FD], rdi
     mov [rbp - TSR_LINE], rsi
     mov [rbp - TSR_LENP], rdx

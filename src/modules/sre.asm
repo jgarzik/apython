@@ -6,22 +6,15 @@ extern val_to_i64
 %include "object.inc"
 %include "sre.inc"
 
-extern bool_true
-extern bool_false
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern dict_new
 extern dict_set
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern exc_TypeError_type
-extern list_type
-extern tuple_type
 
 ; From sre_pattern.asm
 extern sre_pattern_type
@@ -48,9 +41,10 @@ SC_GINDEX   equ 56
 SC_IGROUP   equ 64
 SC_CODEBUF  equ 72
 SC_CODELEN  equ 80
-SC_FRAME    equ 88          ; + 5 pushes = 128
+SC_S1     equ 96            ; spill slots, by nesting depth
+SC_FRAME  equ 104           ; 88 + 8 slots + 8 pad, + 5 pushes = 144, 16-aligned
 
-DEF_FUNC sre_compile_func, SC_FRAME
+DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     push rbx
     push r12
     push r13
@@ -125,7 +119,7 @@ DEF_FUNC sre_compile_func, SC_FRAME
     jge .code_done
     extern int_unwrap
     mov rdi, [r15 + rcx*8]
-    push rcx
+    mov [rbp - SC_S1], rcx
     call int_unwrap            ; bool, a compact heap int and an int subclass
                                ; all flatten to INT_KIND_I64 here
     cmp edx, INT_KIND_I64
@@ -136,14 +130,14 @@ DEF_FUNC sre_compile_func, SC_FRAME
     call int_to_i64
     mov rdi, rax
 .code_have_value:
-    pop rcx
+    mov rcx, [rbp - SC_S1]
     mov eax, edi
     mov [r14 + rcx*4], eax     ; the low 32 bits, as the engine reads them
     inc rcx
     jmp .code_loop
 
 .code_type_error_pop:
-    pop rcx
+    mov rcx, [rbp - SC_S1]
 .code_type_error:
     ; Non-int element in code list — raise TypeError
     mov rdi, r14               ; free code buffer
@@ -250,7 +244,7 @@ END_FUNC sre_compile_func
 ;; ============================================================================
 ;; sre_ascii_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_ascii_iscased_func
+DEF_FUNC_LOCAL sre_ascii_iscased_func
     cmp rsi, 1
     jne .aic_error
     mov rax, [rdi]              ; char value (SmallInt payload)
@@ -282,7 +276,7 @@ END_FUNC sre_ascii_iscased_func
 ;; ============================================================================
 ;; sre_ascii_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_ascii_tolower_func
+DEF_FUNC_LOCAL sre_ascii_tolower_func
     cmp rsi, 1
     jne .atl_error
     mov rdi, [rdi]
@@ -306,7 +300,7 @@ END_FUNC sre_ascii_tolower_func
 ;; sre_unicode_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
 UF_CASED_BIT equ 2048
-DEF_FUNC sre_unicode_iscased_func
+DEF_FUNC_LOCAL sre_unicode_iscased_func
     cmp rsi, 1
     jne .uic_error
     mov rdi, [rdi]
@@ -329,7 +323,7 @@ END_FUNC sre_unicode_iscased_func
 ;; ============================================================================
 ;; sre_unicode_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_unicode_tolower_func
+DEF_FUNC_LOCAL sre_unicode_tolower_func
     cmp rsi, 1
     jne .utl_error
     mov rdi, [rdi]
@@ -350,18 +344,20 @@ END_FUNC sre_unicode_tolower_func
 ;; sre_getlower_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; _sre.getlower(char, flags) — same as tolower with flag check
 ;; ============================================================================
-DEF_FUNC sre_getlower_func
+SGF_S1    equ 8             ; spill slots, by nesting depth
+SGF_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL sre_getlower_func, SGF_FRAME
     cmp rsi, 2
     jne .gl_error
-    push rdi
+    mov [rbp - SGF_S1], rdi
     mov rdi, [rdi]             ; args[0] = char
     call val_to_i64
-    pop rdi
-    push rax
+    mov rdi, [rbp - SGF_S1]
+    mov [rbp - SGF_S1], rax
     mov rdi, [rdi + 8]         ; args[1] = flags
     call val_to_i64
     mov ecx, eax
-    pop rax                    ; char
+    mov rax, [rbp - SGF_S1] ; char
     ; If ASCII flag, use ASCII tolower
     test ecx, SRE_FLAG_ASCII
     jnz .gl_ascii
@@ -390,7 +386,7 @@ END_FUNC sre_getlower_func
 ;; CPython uses this for optimized sub replacement expansion.
 ;; We return the template list/string as-is; re module handles expansion.
 ;; ============================================================================
-DEF_FUNC sre_template_func
+DEF_FUNC_LOCAL sre_template_func
     cmp rsi, 2
     jb .tmpl_error
     ; Return the template argument (args[1]) with INCREF
@@ -408,7 +404,7 @@ END_FUNC sre_template_func
 ;; sre_getcodesize_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; _sre.getcodesize() -> 4
 ;; ============================================================================
-DEF_FUNC sre_getcodesize_func
+DEF_FUNC_LOCAL sre_getcodesize_func
     mov eax, SRE_CODESIZE
     V_PACK_I64 rax, rdx
     leave
@@ -428,13 +424,13 @@ END_FUNC sre_getcodesize_func
 %macro SRE_ADD_INT 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMC_S1], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, %2
     V_PACK_I64 rdx, rcx      ; dict_set takes Values
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMC_S1]
     call obj_decref
 %endmacro
 
@@ -443,18 +439,18 @@ END_FUNC sre_getcodesize_func
 %macro SRE_ADD_STR 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - SMC_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
     mov rdx, rax
     mov rdi, r12
-    pop rsi
-    push rdx
-    push rsi
+    mov rsi, [rbp - SMC_S1]
+    mov [rbp - SMC_S1], rdx
+    mov [rbp - SMC_S2], rsi
     call dict_set
-    pop rdi
+    mov rdi, [rbp - SMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - SMC_S1]
     call obj_decref
 %endmacro
 
@@ -462,7 +458,9 @@ END_FUNC sre_getcodesize_func
 ;; sre_module_create() -> PyObject*
 ;; Creates and returns the _sre module with all functions and constants.
 ;; ============================================================================
-SMC_FRAME   equ 8           ; + 3 pushes = 32
+SMC_S1    equ 16            ; S1/S2: key and value strings in flight
+SMC_S2    equ 24
+SMC_FRAME equ 24            ; 8 + 16 slots, + 3 pushes = 48, 16-aligned
 
 DEF_FUNC sre_module_create, SMC_FRAME
     push rbx
@@ -495,12 +493,12 @@ DEF_FUNC sre_module_create, SMC_FRAME
     ; Create module object
     lea rdi, [rel sm_sre_name]
     call str_from_cstr_heap
-    push rax                    ; save name for DECREF
+    mov [rbp - SMC_S1], rax ; save name for DECREF
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov r13, rax                ; save module
-    pop rdi                     ; name string
+    mov rdi, [rbp - SMC_S1] ; name string
     call obj_decref
     ; DECREF the dict — module_new INCREF'd it, so our original ref is extra
     mov rdi, r12

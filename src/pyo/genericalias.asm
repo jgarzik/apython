@@ -15,11 +15,9 @@
 extern dict_get_mro
 extern ga_name_str
 extern generic_alias_as_number
-extern union_type
 
 ; --- the rest of the tree ---
 extern ap_free
-extern ap_malloc
 extern builtin_sub_alloc
 extern ap_strcmp
 extern bool_false
@@ -27,10 +25,8 @@ extern bool_true
 extern dict_get
 extern ellipsis_singleton
 extern exc_TypeError_type
-extern get_iterator
 extern none_type
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
 extern obj_incref
 extern str_from_cstr_heap
@@ -776,8 +772,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
 
 .geo_repr:
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .geo_done
+    ERR_NULL .geo_done
     push rax
     mov r8, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
@@ -1017,7 +1012,7 @@ DEF_FUNC generic_alias_dunder_repr
 .gadr_type:
     FAIL exc_TypeError_type, "descriptor '__repr__' for 'types.GenericAlias' objects doesn't apply to this object", .gadr_fail
 .gadr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_alias_dunder_repr
@@ -1090,7 +1085,7 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     jnz .gac_clear_exc
     mov rdi, [rbp - GAC_RES]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .gac_clear_exc:
@@ -1106,7 +1101,7 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     CSTRING rsi, "generic alias is not callable"
     call set_exception
 .gac_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC generic_alias_call
@@ -1207,8 +1202,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     jne .gag_uta_none
     jmp .gag_args
 .gag_uta_none:
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1312,6 +1306,7 @@ END_FUNC generic_alias_getattr
 GAP_SELF  equ 8
 GAP_OUT   equ 16
 GAP_N     equ 24
+GAP_RES   equ 32            ; the trimmed tuple, across the old one's release
 GAP_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC generic_alias_parameters, GAP_FRAME
     push rbx
@@ -1380,10 +1375,10 @@ DEF_FUNC generic_alias_parameters, GAP_FRAME
     inc rcx
     jmp .gap_trim
 .gap_trimmed:
-    push rax
+    mov [rbp - GAP_RES], rax
     mov rdi, [rbp - GAP_OUT]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GAP_RES]
     pop r12
     pop rbx
     leave
@@ -2350,21 +2345,22 @@ END_FUNC gas_subst_nested
 ;;   owned, or 0 with nothing pending
 ;; ============================================================================
 GGA_NAME  equ 8
-GGA_FRAME equ 24            ; + 1 push = 32, 16-aligned
+GGA_TMP   equ 16            ; the object, then the attribute, across a call
+GGA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gas_getattr, GGA_FRAME
-    push rdi
+    mov [rbp - GGA_TMP], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov [rbp - GGA_NAME], rax
-    pop rdi
+    mov rdi, [rbp - GGA_TMP]
     test rax, rax
     jz .gga_no
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
+    mov [rbp - GGA_TMP], rax
     mov rdi, [rbp - GGA_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GGA_TMP]
     test rax, rax
     jz .gga_no
     V_TEST_PTR rax, rcx
@@ -2547,21 +2543,22 @@ END_FUNC gap_take
 ;; a miss and may leave one for a raise, and a probe must not.
 ;; ============================================================================
 GHA_NAME  equ 8
-GHA_FRAME equ 24            ; + 1 push = 32, 16-aligned
+GHA_TMP   equ 16            ; the object, then the attribute, across a call
+GHA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gap_has_attr, GHA_FRAME
-    push rdi
+    mov [rbp - GHA_TMP], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov [rbp - GHA_NAME], rax
-    pop rdi
+    mov rdi, [rbp - GHA_TMP]
     test rax, rax
     jz .gha_no
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
+    mov [rbp - GHA_TMP], rax
     mov rdi, [rbp - GHA_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - GHA_TMP]
     test rax, rax
     jz .gha_clear
     mov rdi, rax

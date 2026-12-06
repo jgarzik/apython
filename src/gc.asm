@@ -35,8 +35,6 @@ extern realloc
 extern free
 extern fatal_error
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern obj_get_refcount
 extern obj_call_finalizer
 extern sys_write
@@ -58,8 +56,6 @@ extern weakref_run_callbacks
 extern rt_threaded
 extern rt_mutex_lock
 extern rt_mutex_unlock
-extern rt_mutex_lock_p
-extern rt_mutex_unlock_p
 extern stw_stop_world
 extern stw_start_world
 extern brc_drain_all_stw
@@ -2288,8 +2284,7 @@ DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
     lea rsi, [rbp - GIC_ARGS]
     mov edx, 2
     call obj_call_n             ; err: 0 reported via traceback_print_unraisable
-    test rax, rax
-    jz .gic_cb_err
+    ERR_NULL .gic_cb_err
     DECREF_V rax, rcx
     jmp .gic_cb_next
 .gic_unlock_drop:

@@ -11,11 +11,9 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern bool_false
 extern bool_true
-extern builtin_func_new
 extern builtin_func_new_checked
 extern dict_new
 extern dict_set_str
@@ -23,7 +21,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern math_bind_kw_named
 extern module_new
-extern none_singleton
 extern obj_as_index
 extern obj_decref
 extern set_exception
@@ -109,7 +106,7 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
 
     ; Parse oparg (positional arg 1, default None)
     mov qword [rbp - OSE_OPARG], 0
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     cmp qword [rbp - OSE_NPOS], 2
     jb .oparg_is_none
     mov r8, [rbp - OSE_ARGS]
@@ -133,7 +130,7 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     mov rax, [rbp - OSE_KW0]
     test rax, rax
     jz .compute
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .compute
     lea rcx, [rel bool_true]
@@ -467,7 +464,7 @@ END_FUNC opc_stack_effect_raw
 ;; ============================================================================
 DEF_FUNC_LOCAL opc_get_spec_stats_fn
     NO_KEYWORDS_RET "get_specialization_stats() takes no keyword arguments", .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

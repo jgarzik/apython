@@ -70,6 +70,7 @@ FS_PRINTF equ 160        ; 1 when the caller is str_mod rather than format().
                          ; refuses one, printf zero-pads the digits to it.
 FS_ZCOERCE equ 152       ; PEP 682's `z`: a result that rounds to zero loses
                          ; its sign.  Only a float presentation takes it.
+FS_TMP    equ 168        ; a temporary held across a call
 FS_FRAME  equ 184           ; + 5 pushes = 224, 16-aligned
 
 ; The widest field this will build.  See .fs_after_width.
@@ -852,8 +853,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_body_str:
     mov rdi, [rbp - FS_VALUE]
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .fs_failed
+    ERR_NULL .fs_failed
     mov [rbp - FS_BODY], rax
     ; A precision truncates a string, and it counts characters: cutting at a
     ; byte offset would split a multi-byte one in half.
@@ -862,17 +862,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jl .fs_pad
     cmp rcx, [rax + PyStrObject.ob_length]
     jge .fs_pad
-    push rax
+    mov [rbp - FS_TMP], rax
     mov rdi, rax
     mov rsi, rcx
     extern str_cp_offset
     call str_cp_offset
     mov rsi, rax
-    mov rdi, [rsp]
+    mov rdi, [rbp - FS_TMP]
     add rdi, PyStrObject.data
     call str_new_heap
     mov [rbp - FS_BODY], rax
-    pop rdi
+    mov rdi, [rbp - FS_TMP]
     call obj_decref
     jmp .fs_pad
 
@@ -883,7 +883,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jne .fs_bf_go
     mov qword [rbp - FS_ALIGN], '='
 .fs_bf_go:
-    call format_float_body
+    call format_float_body      ; err: a 0 body is .fs_pad's error exit
     mov [rbp - FS_BODY], rax
     call fs_apply_grouping
     jmp .fs_pad
@@ -936,10 +936,16 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
     ; ---- pad to width ------------------------------------------------------
 .fs_pad:
+    ; Every body arm lands here, and a body that failed to build is 0 with
+    ; its exception pending: an allocation inside format_float_body, the
+    ; locale or grouping pass, the precision pad, a truncated str's copy.
+    ; This used to read ob_size through the 0.
+    mov rbx, [rbp - FS_BODY]
+    test rbx, rbx
+    jz .fs_fail
     ; A width counts characters.  r12 stays the body's byte length -- it is
     ; what gets copied -- but the comparison and the padding count are in code
     ; points, and the buffer is the body's bytes plus that many ASCII pads.
-    mov rbx, [rbp - FS_BODY]
     mov r12, [rbx + PyStrObject.ob_size]
     mov rax, [rbx + PyStrObject.ob_length]
     mov r13, [rbp - FS_WIDTH]
@@ -973,7 +979,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jnz .fs_have_align_lt
     mov rcx, '>'
     jmp .fs_have_align
-.fs_align_by_value_str:
 .fs_have_align_lt:
     mov rcx, '<'
 .fs_have_align:
@@ -1025,18 +1030,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_pad_center:
     mov rax, r14
     shr rax, 1                          ; left half, rounded down
-    push rax
+    mov [rbp - FS_TMP], rax
     lea rdi, [r15 + PyStrObject.data]
     mov rsi, rax
     call .fs_fill_run
-    pop rax
-    push rax
+    mov rax, [rbp - FS_TMP]
     lea rdi, [r15 + PyStrObject.data]
     add rdi, rax
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FS_TMP]
     lea rdi, [r15 + PyStrObject.data]
     add rdi, rax
     add rdi, r12
@@ -1189,7 +1193,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     je .fs_align_yes
     cmp cl, '='
     je .fs_align_yes
-    xor eax, eax
+    RET_NULL
     ret
 .fs_align_yes:
     mov eax, 1
@@ -1213,6 +1217,7 @@ FIB_LEN   equ 144
 FIB_NEG   equ 152
 FIB_HEAP  equ 160        ; heap digit buffer to free, or 0 (wide values)
 FIB_OUTSZ equ 168        ; bytes reserved for the assembled output
+FIB_TMP   equ 176        ; a temporary held across a call
 FIB_FRAME equ 200            ; + 5 pushes = 240, 16-aligned
 
 DEF_FUNC_LOCAL format_int_body, FIB_FRAME
@@ -1394,10 +1399,10 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     mov rcx, [rbp - FIB_HEAP]
     test rcx, rcx
     jz .fib_no_heap
-    push rax
+    mov [rbp - FIB_TMP], rax
     mov rdi, rcx
     call ap_free
-    pop rax
+    mov rax, [rbp - FIB_TMP]
     jmp .fib_no_heap
 .fib_fail:
     ; Both refusals come before a heap digit buffer exists.
@@ -1485,11 +1490,11 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     jmp .fib_wb_rev_loop
 .fib_wb_reversed:
     mov [rbp - FIB_LEN], rcx
-    push rcx
+    mov [rbp - FIB_TMP], rcx
     mov rdi, r12
     extern ap_free
     call ap_free
-    pop rcx
+    mov rcx, [rbp - FIB_TMP]
     jmp .fib_assemble
 
 .fib_wide_error:
@@ -1500,11 +1505,13 @@ END_FUNC format_int_body
 ;; fs_apply_grouping() -> nothing (FS_BODY replaced when a separator was asked
 ;;   for)
 ;;
-;; A local, not a function: it reads and writes the caller's FS_* slots, which
-;; is why it takes nothing.  Both number formatters end here, so the rule
+;; Frameless (DEF_FUNC_BARE_LOCAL): it reads and writes the caller's FS_*
+;; slots through the caller's rbp, which is why it takes nothing.  Both number formatters end here, so the rule
 ;; about how a zero pad and a separator interact is written once.
 ;; ============================================================================
-fs_apply_grouping:
+DEF_FUNC_BARE_LOCAL fs_apply_grouping
+    cmp qword [rbp - FS_BODY], 0
+    je .fag_done                ; the body failed; .fs_pad reports it
     cmp qword [rbp - FS_GROUP], 0
     jne .fag_explicit
     cmp qword [rbp - FS_TYPE], 'n'
@@ -1560,6 +1567,7 @@ fs_apply_grouping:
     pop rbx
 .fag_done:
     ret
+END_FUNC fs_apply_grouping
 
 ;; ============================================================================
 ;; format_group_body(rdi = the formatted body, esi = the separator character,
@@ -2155,6 +2163,7 @@ END_FUNC format_locale_body
 ;; Delegates the digits to float_format_spec, which already knows how to
 ;; render a double to a precision and a type letter, then leaves padding to
 ;; the caller.
+;; Fails: 0
 ;; ============================================================================
 FFB_ADDDOT equ 8         ; 1 when an empty type needs its ".0" put back
 FFB_PCT   equ 16         ; 1 when the type letter was '%'
@@ -2165,6 +2174,8 @@ FFB_GPREC equ 72         ; the 'g' digit count for an empty type
 FFB_EPREC equ 80         ; the 'e' probe's digit count, one lower
 FFB_EBUF  equ 88         ; that probe's result, which is also the answer when
                          ; the exponent form wins
+FFB_TMP   equ 56         ; a temporary held across a call
+FFB_PROBE equ 64         ; the untrimmed 'e' render, across the trim
 FFB_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC_LOCAL format_float_body, FFB_FRAME
@@ -2266,10 +2277,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     add rsp, 128
     test rax, rax
     jz .ffb_alt_none
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     jmp .ffb_have_string
 .ffb_alt_none:
     mov rax, rbx
@@ -2312,11 +2323,11 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     call .ffb_emit_number
     mov byte [rbx + rcx], 'e'
     inc rcx
-    push rdi                            ; the raw double bits
+    mov [rbp - FFB_TMP], rdi  ; the raw double bits
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    pop rdi
+    mov rdi, [rbp - FFB_TMP]
     test rax, rax
     jz .ffb_ewp_fixed
     mov [rbp - FFB_EBUF], rax
@@ -2376,9 +2387,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
 
 .ffb_ewp_fixed_rel:
     mov rdi, [rbp - FFB_EBUF]
-    push rdi
+    mov [rbp - FFB_TMP], rdi
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - FFB_TMP]
 .ffb_ewp_fixed:
     ; The ordinary 'g' path below, with ADD_DOT_0 still set.
     mov rdi, [r12 - FS_VALUE]
@@ -2395,7 +2406,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; what alternate formatting means here.
     cmp qword [r12 - FS_ALT], 0
     jne .ffb_ewp_no_trim
-    push rax
+    mov [rbp - FFB_PROBE], rax
     sub rsp, 128
     mov rsi, rsp                        ; the trimmed copy
     mov r8, [rax + PyStrObject.ob_size]
@@ -2458,43 +2469,46 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     extern str_from_cstr_heap
     call str_from_cstr_heap
     add rsp, 128
-    mov rdi, [rsp]
-    mov [rsp], rax
+    mov rdi, [rbp - FFB_PROBE]
+    mov [rbp - FFB_PROBE], rax
     call obj_decref                     ; the untrimmed probe
-    pop rax
+    mov rax, [rbp - FFB_PROBE]
     test rax, rax
     jz .ffb_ewp_no_trim
     jmp .ffb_ewp_trimmed
 .ffb_trim_give_up:
     add rsp, 128
-    pop rax
+    mov rax, [rbp - FFB_PROBE]
 .ffb_ewp_no_trim:
 .ffb_ewp_trimmed:
     jmp .ffb_have_string
 
     ;; .ffb_emit_number -- append rax as decimal digits at [rbx + rcx].
 .ffb_emit_number:
-    sub rsp, 8
+    ; rax -> its decimal digits at [rbx + rcx], rcx advanced past them.
+    ; Counted first, then written from the end backwards: nothing goes on
+    ; the machine stack, so the stack depth on every path through the
+    ; caller is fixed.  Clobbers rax, rdx, r8-r11.
     mov r8, rax
     mov r9d, 10
-    xor r10d, r10d
-.ffb_en_split:
-    xor edx, edx
-    mov rax, r8
-    div r9
-    mov r8, rax
-    add rdx, '0'
-    push rdx
+    mov r10, rcx
+.ffb_en_count:
     inc r10
-    test r8, r8
-    jnz .ffb_en_split
-.ffb_en_emit:
-    pop rax
-    mov [rbx + rcx], al
-    inc rcx
-    dec r10
-    jnz .ffb_en_emit
-    add rsp, 8
+    xor edx, edx
+    div r9
+    test rax, rax
+    jnz .ffb_en_count
+    mov rax, r8
+    mov r11, r10                ; r10 = past the last digit
+.ffb_en_write:
+    xor edx, edx
+    div r9                      ; rax = quotient, rdx = the next digit
+    add dl, '0'
+    dec r11
+    mov [rbx + r11], dl
+    test rax, rax
+    jnz .ffb_en_write
+    mov rcx, r10
     ret
 
 .ffb_build_spec:
@@ -2542,25 +2556,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; already refused anything that does not fit a C int.  Three digits used
     ; to be all this could write, and rather than say so it silently used 999
     ; instead: format(1.0, ".5000f") came back one thousand places long.
-    mov r8, rax
-    mov r9d, 10
-    xor r10d, r10d                      ; digits on the machine stack
-.ffb_prec_split:
-    xor edx, edx
-    mov rax, r8
-    div r9                              ; rax = quotient, rdx = digit
-    mov r8, rax
-    add rdx, '0'
-    push rdx
-    inc r10
-    test r8, r8
-    jnz .ffb_prec_split
-.ffb_prec_emit:                         ; least significant went on last
-    pop rax
-    mov [rbx + rcx], al
-    inc rcx
-    dec r10
-    jnz .ffb_prec_emit
+    call .ffb_emit_number
 .ffb_no_prec:
     mov rax, [r12 - FS_TYPE]
     test rax, rax
@@ -2615,20 +2611,20 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdx, [rcx + 2]
     mov [rax + PyStrObject.ob_size], rdx
     mov [rax + PyStrObject.ob_length], rdx
-    push rax
+    mov [rbp - FFB_TMP], rax
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, rcx
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov rcx, [rbx + PyStrObject.ob_size]
     mov byte [rax + PyStrObject.data + rcx], '.'
     mov byte [rax + PyStrObject.data + rcx + 1], '0'
     mov byte [rax + PyStrObject.data + rcx + 2], 0
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
 
     jmp .ffb_have_string
 
@@ -2642,10 +2638,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rcx + 1]
     call str_new_heap
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
 
 .ffb_have_string:
     ; The sign, in the order PEP 682 needs: a leading '-' may be COERCED away
@@ -2655,6 +2651,8 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; '+0.00' -- and, worse, the add-sign arm fell THROUGH into the coercion,
     ; so `format(0.0, "+z")` had its own '+' read as the sign to strip.
     mov qword [r12 - FS_SIGNCH], 0
+    test rax, rax
+    jz .ffb_done                ; a string failed to build: 0, error pending
     cmp qword [rax + PyStrObject.ob_size], 0
     jle .ffb_done
     cmp byte [rax + PyStrObject.data], '-'
@@ -2702,10 +2700,10 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     call str_from_cstr_heap
     test rax, rax
     jz .ffb_z_kept
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     jmp .ffb_no_minus
 .ffb_z_kept:
     mov rax, rbx
@@ -2737,18 +2735,18 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov [rax + PyStrObject.ob_length], rcx
     mov rcx, [r12 - FS_SIGN]
     mov [rax + PyStrObject.data], cl
-    push rax
+    mov [rbp - FFB_TMP], rax
     lea rdi, [rax + PyStrObject.data + 1]
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, [rbx + PyStrObject.ob_size]
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov rcx, [rax + PyStrObject.ob_size]
     mov qword [rax + PyStrObject.data + rcx], 0
-    push rax
+    mov [rbp - FFB_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - FFB_TMP]
     mov qword [r12 - FS_SIGNCH], 1
 
 .ffb_done:
@@ -3105,7 +3103,6 @@ END_FUNC fcb_trim_dotzero
 extern int_is_integer
 extern int_float
 extern float_int
-extern dunder_lookup
 extern dunder_call_1
 extern type_is_subtype
 
@@ -3400,8 +3397,8 @@ END_FUNC format_require_str
 ;; ============================================================================
 ;; fs_printf_precision() -> nothing (FS_BODY replaced when it has to grow)
 ;;
-;; A local, not a function, exactly as fs_apply_grouping beside it is: it
-;; reads and writes the caller's FS_* slots, so it must not push a frame of
+;; Frameless, exactly as fs_apply_grouping is: it reads and writes the
+;; caller's FS_* slots through the caller's rbp, so it must not push a frame of
 ;; its own -- one that did read FS_PRINTF out of its own locals and padded
 ;; nothing.  Everything it needs lives in registers for the same reason.
 ;;
@@ -3416,7 +3413,7 @@ END_FUNC format_require_str
 ;; C's printf gives the empty string.  Measured, not assumed -- the first
 ;; version followed C here and was wrong.
 ;; ============================================================================
-fs_printf_precision:
+DEF_FUNC_BARE_LOCAL fs_printf_precision
     cmp qword [rbp - FS_PRINTF], 0
     je .fpp_done
     cmp qword [rbp - FS_PREC], -1
@@ -3426,11 +3423,9 @@ fs_printf_precision:
     push rbx
     push r12
     push r13
-    ; NO `sub rsp, 8`.  This is a bare label reached by `call`, so rsp arrives
-    ; 8 mod 16 and three pushes put it back at 0 -- already what the ABI wants
-    ; before a call.  The pad MADE the calls below misaligned rather than
-    ; aligning them, and lint cannot see it: it checks DEF_FUNC prologues and
-    ; opcode handlers, not a local label with a push list of its own.
+    ; NO `sub rsp, 8`.  This is a bare function reached by `call`, so rsp
+    ; arrives 8 mod 16 and three pushes put it back at 0 -- already what the
+    ; ABI wants before a call.
     mov rbx, [rbp - FS_BODY]
 
     ; digits already present = length - the leading characters
@@ -3448,7 +3443,7 @@ fs_printf_precision:
     mov rsi, rdi                ; all ASCII, so bytes and code points agree
     call str_alloc_bytes
     test rax, rax
-    jz .fpp_out
+    jz .fpp_oom
     push rax                    ; the new body, while the copies run
     sub rsp, 8
 
@@ -3492,9 +3487,18 @@ fs_printf_precision:
     mov rdi, rbx
     call obj_decref
     mov [rbp - FS_BODY], r13
+    jmp .fpp_out
+.fpp_oom:
+    ; str_alloc_bytes left MemoryError pending.  Returning with the old body
+    ; in place would hand the caller a result AND an exception; drop it, and
+    ; .fs_pad's NULL check takes the error exit.
+    mov rdi, rbx
+    call obj_decref
+    mov qword [rbp - FS_BODY], 0
 .fpp_out:
     pop r13
     pop r12
     pop rbx
 .fpp_done:
     ret
+END_FUNC fs_printf_precision

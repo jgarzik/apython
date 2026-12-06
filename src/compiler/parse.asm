@@ -37,9 +37,7 @@ extern ast_make
 extern ast_end_here
 extern ast_mark
 extern ast_obj
-extern ast_obj_at
 extern ast_push
-extern comp_msg_i64
 extern comp_error
 
 extern ap_free
@@ -47,14 +45,11 @@ extern ap_malloc
 extern buf_free
 extern buf_init
 extern buf_push_u8
-extern bytes_from_data
-extern str_new_heap
 extern comp_intern
 extern comp_source_ident
 extern obj_decref
 extern ap_strlen
 extern par_for_target
-extern par_fstring_pieces
 extern par_params
 extern int_from_cstr_base
 extern strtod
@@ -62,16 +57,8 @@ extern strtod
 extern bool_false
 extern ellipsis_singleton
 extern bool_true
-extern none_singleton
 
 extern exc_SyntaxError_type
-extern par_escape_one
-extern par_fstring_piece_any
-extern par_hexval
-extern par_run_has_fstring
-extern par_string_body
-extern par_utf8_emit
-extern pf_string
 
 ;; ============================================================================
 ;; Binding powers, in steps of two so that a right-associative operator is
@@ -146,8 +133,7 @@ END_FUNC par_advance
 ;; only part of the message that says WHICH of several targets on a line was
 ;; the bad one.  Anything not listed is an "expression", as it is there.
 ;; ============================================================================
-global par_target_noun
-DEF_FUNC par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
     call ast_at
     movzx eax, byte [rax + AstNode.kind]
     cmp eax, AST_CONST
@@ -258,7 +244,11 @@ END_FUNC par_target_noun
 PBT_COMP equ 8
 PBT_NODE equ 16
 PBT_TAIL equ 24
-PBT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+PBT_MSG  equ 32             ; the message buffer
+PBT_CUR  equ 40             ; the append cursor, across par_target_noun
+PBT_LINE equ 48             ; the target's start, across ast_span_at
+PBT_COL  equ 56
+PBT_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 global par_bad_target
 DEF_FUNC par_bad_target, PBT_FRAME
     mov [rbp - PBT_COMP], rdi
@@ -268,16 +258,16 @@ DEF_FUNC par_bad_target, PBT_FRAME
     extern comp_msg_start
     extern comp_msg_cstr
     call comp_msg_start
-    push rax                    ; the buffer, which becomes the message
+    mov [rbp - PBT_MSG], rax    ; the buffer, which becomes the message
     mov rdi, rax
     CSTRING rsi, "cannot assign to "
     call comp_msg_cstr
-    push rax
+    mov [rbp - PBT_CUR], rax
     mov rdi, [rbp - PBT_COMP]
     mov esi, [rbp - PBT_NODE]
     call par_target_noun
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - PBT_CUR]
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rbp - PBT_TAIL]
@@ -293,14 +283,14 @@ DEF_FUNC par_bad_target, PBT_FRAME
     call ast_at
     mov ecx, [rax + AstNode.lineno]
     mov r8d, [rax + AstNode.col]
-    push rcx
-    push r8
+    mov [rbp - PBT_LINE], rcx
+    mov [rbp - PBT_COL], r8
     mov rdi, [rbp - PBT_COMP]
     mov esi, [rbp - PBT_NODE]
     extern ast_span_at
     call ast_span_at
-    pop r8
-    pop rcx
+    mov r8, [rbp - PBT_COL]
+    mov rcx, [rbp - PBT_LINE]
     mov r9d, ecx
     lea r10d, [r8d + 1]
     test rax, rax
@@ -310,7 +300,7 @@ DEF_FUNC par_bad_target, PBT_FRAME
     mov r9d, [rax + AstSpan.end_lineno]
     mov r10d, [rax + AstSpan.end_col]
 .pbt_span:
-    pop rdx                     ; the message
+    mov rdx, [rbp - PBT_MSG]    ; the message
     mov rdi, [rbp - PBT_COMP]
     lea rsi, [rel exc_SyntaxError_type]
     extern comp_error_span
@@ -426,7 +416,10 @@ END_FUNC par_expect
 ;; which is why comp_error_span exists.
 ;; ============================================================================
 PU_BUF   equ 72
-PU_FRAME equ 88             ; + 1 push = 96, 16-aligned
+PU_IDX   equ 80             ; the innermost bracket's index
+PU_CH    equ 88             ; its character
+PU_MSG   equ 96             ; the message buffer
+PU_FRAME equ 104            ; + 1 push = 112, 16-aligned
 DEF_FUNC par_unclosed, PU_FRAME
     push rbx
     mov rbx, rdi
@@ -436,22 +429,21 @@ DEF_FUNC par_unclosed, PU_FRAME
     cmp ecx, LEX_MAX_BRACKET
     jae .pu_generic
     movzx edx, byte [rbx + Comp.lex + Lexer.open_ch + rcx]
-    push rcx
-    push rdx
+    mov [rbp - PU_IDX], rcx
+    mov [rbp - PU_CH], rdx
     call comp_msg_start
-    push rax
+    mov [rbp - PU_MSG], rax
     mov rdi, rax
     CSTRING rsi, "'"
     call comp_msg_cstr
-    mov rcx, [rsp + 8]                  ; the bracket character
+    mov rcx, [rbp - PU_CH]              ; the bracket character
     mov [rax], cl
     mov byte [rax + 1], 0
     lea rdi, [rax + 1]
     CSTRING rsi, "' was never closed"
     call comp_msg_cstr
-    pop rdx                             ; the message
-    add rsp, 8                          ; the character
-    pop rcx                             ; the index
+    mov rdx, [rbp - PU_MSG]             ; the message
+    mov rcx, [rbp - PU_IDX]             ; the index
 
     mov r8d, [rbx + Comp.lex + Lexer.open_col + rcx*4]
     mov ecx, [rbx + Comp.lex + Lexer.open_line + rcx*4]
@@ -587,7 +579,7 @@ PN_HEAP  equ 32
 PN_END   equ 40
 PN_SMALL equ 176         ; 128 bytes of inline scratch at [rbp - PN_SMALL]
 PN_FRAME equ 184         ; + 1 push = 192
-DEF_FUNC par_number, PN_FRAME
+DEF_FUNC_LOCAL par_number, PN_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PN_TOK], rsi
@@ -825,7 +817,8 @@ IB_LEFT  equ 16
 IB_LINE  equ 24
 IB_OP    equ 32
 IB_RBP   equ 40
-IB_FRAME equ 40          ; + 1 push = 48
+IB_RIGHT equ 48          ; the right operand, across the starred check
+IB_FRAME equ 56          ; + 1 push = 64, 16-aligned
 global in_binop
 DEF_FUNC in_binop, IB_FRAME
     push rbx
@@ -867,7 +860,7 @@ DEF_FUNC in_binop, IB_FRAME
     ; "invalid syntax" at the star.  The check belongs here rather than where
     ; the star is parsed, because the contexts that DO take one -- `[*a]`,
     ; `f(*a)`, `for a, *b in z` -- reach it at every binding power there is.
-    push r9
+    mov [rbp - IB_RIGHT], r9
     mov rdi, rbx
     mov esi, r9d
     call ast_at
@@ -876,7 +869,7 @@ DEF_FUNC in_binop, IB_FRAME
     je .ib_bad_star
     cmp ecx, AST_DOUBLESTARRED
     je .ib_bad_star
-    pop r9
+    mov r9, [rbp - IB_RIGHT]
     jmp .ib_build
 .ib_bad_star:
     mov ecx, [rax + AstNode.lineno]
@@ -885,7 +878,6 @@ DEF_FUNC in_binop, IB_FRAME
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "invalid syntax"
     call comp_error
-    pop r9
     jmp .fail
 
 .ib_build:
@@ -1114,7 +1106,8 @@ IC_LEFT  equ 16
 IC_LINE  equ 24
 IC_MARK  equ 32
 IC_NODE  equ 40
-IC_FRAME equ 48          ; + 2 pushes = 64
+IC_TMP   equ 48          ; a temporary held across a call
+IC_FRAME equ 64          ; + 2 pushes = 80, 16-aligned
 global in_compare
 DEF_FUNC in_compare, IC_FRAME
     push rbx
@@ -1144,9 +1137,9 @@ DEF_FUNC in_compare, IC_FRAME
 
     mov rdi, rbx
     mov rsi, r12
-    push rax
+    mov [rbp - IC_TMP], rax
     call ast_push                       ; the operator
-    pop rsi
+    mov rsi, [rbp - IC_TMP]
     mov rdi, rbx
     call ast_push                       ; then its right operand
     jmp .chain
@@ -1189,7 +1182,8 @@ END_FUNC in_compare
 ;; par_cmpop(Comp *c) -> eax = CMPOP_*, or -1 when the next token is not one
 ;; Consumes the operator, including the second word of `not in` and `is not`.
 ;; ============================================================================
-DEF_FUNC par_cmpop, 8           ; + 1 push = 16
+PCO_OP equ 8                    ; the operator, across par_advance
+DEF_FUNC_LOCAL par_cmpop, 8           ; + 1 push = 16
     push rbx
     mov rbx, rdi
     call par_kind
@@ -1232,10 +1226,10 @@ DEF_FUNC par_cmpop, 8           ; + 1 push = 16
      jmp .one
 .in: mov r8d, CMPOP_IN
 .one:
-    push r8
+    mov [rbp - PCO_OP], r8
     mov rdi, rbx
     call par_advance
-    pop rax
+    mov rax, [rbp - PCO_OP]
     pop rbx
     leave
     ret
@@ -1332,7 +1326,7 @@ DEF_FUNC pf_const, PFN_FRAME
     mov [rbp - PFN_LINE], rcx
     movzx edx, word [rax + Token.kind]
 
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     cmp edx, TOK_TRUE
     jne .not_true
     lea rsi, [rel bool_true]
@@ -1532,8 +1526,9 @@ END_FUNC pf_name
 PL_CLOSE equ 16
 PL_FLAG  equ 24
 PL_MARK  equ 32
-PL_FRAME equ 40          ; + 1 push = 48
-DEF_FUNC par_exprlist, PL_FRAME
+PL_TMP   equ 40          ; a temporary held across a call
+PL_FRAME equ 56          ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL par_exprlist, PL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PL_CLOSE], rsi
@@ -1557,11 +1552,11 @@ DEF_FUNC par_exprlist, PL_FRAME
     call par_expr
     test rax, rax
     jz .fail
-    push rax
+    mov [rbp - PL_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call ast_push
-    pop rsi
+    mov rsi, [rbp - PL_TMP]
 
     mov rdi, rbx
     call par_kind
@@ -1569,10 +1564,10 @@ DEF_FUNC par_exprlist, PL_FRAME
     je .pl_comma
     ; Two expressions with nothing between them: `f(a b)`.  CPython guesses
     ; what was meant, and spans both.
-    push rsi
+    mov [rbp - PL_TMP], rsi
     mov rdi, rbx
     call par_forgot_comma
-    pop rsi
+    mov rsi, [rbp - PL_TMP]
     test eax, eax
     jnz .fail
     jmp .done
@@ -2155,15 +2150,14 @@ END_FUNC pf_starred
 
 ;; The same star inside a call's argument list, whose operand reaches further.
 ;; pf_starred_call(Comp *c) -> node
-global pf_starred_call
-DEF_FUNC_BARE pf_starred_call
+DEF_FUNC_BARE_LOCAL pf_starred_call
     mov esi, BP_WALRUS
     jmp pf_starred_bp
 END_FUNC pf_starred_call
 
 ;; The body both reach.
 ;; pf_starred_bp(Comp *c, esi = the operand's binding power) -> node, or 0
-DEF_FUNC pf_starred_bp, PST_FRAME
+DEF_FUNC_LOCAL pf_starred_bp, PST_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PST_BP], rsi
@@ -2301,7 +2295,7 @@ END_FUNC in_attr
 ;; ============================================================================
 ;; par_slice_piece(Comp *c) -> node, or 0 for an omitted bound
 ;; ============================================================================
-DEF_FUNC par_slice_piece, 8
+DEF_FUNC_LOCAL par_slice_piece, 8
     push rbx
     mov rbx, rdi
     call par_kind
@@ -2559,6 +2553,7 @@ ICL_ERRPOS equ 88        ; where its span starts, or 0 for the ')' itself
 ICL_COMMA  equ 96        ; the separator before the argument being parsed
 ICL_NODE   equ 104       ; the argument just built
 ICL_RPAR   equ 112       ; where the closing ')' is
+ICL_TMP   equ 120        ; a temporary held across a call
 ICL_FRAME equ 120        ; + 1 push = 128
 global in_call
 DEF_FUNC in_call, ICL_FRAME
@@ -2650,18 +2645,17 @@ DEF_FUNC in_call, ICL_FRAME
     jmp .arg_parsed
 .star_arg:
     mov rdi, rbx
-    extern pf_starred_call
     call pf_starred_call
     test rax, rax
     jz .fail
 .arg_parsed:
     ; `f(x for x in y)` is a generator expression as the sole argument, with no
     ; parentheses of its own -- the call's own brackets serve.
-    push rax
+    mov [rbp - ICL_TMP], rax
     mov rdi, rbx
     call par_kind
     mov ecx, eax
-    pop rax
+    mov rax, [rbp - ICL_TMP]
     cmp ecx, TOK_EQUAL
     je .expr_assign_err
     cmp ecx, TOK_FOR
@@ -3008,7 +3002,7 @@ PCM_CMARK equ 72
 PCM_NODE  equ 80
 PCM_ASYNC equ 88
 PCM_FRAME equ 88          ; + 1 push = 96
-DEF_FUNC par_comprehension, PCM_FRAME
+DEF_FUNC_LOCAL par_comprehension, PCM_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PCM_KIND], rsi
@@ -3172,7 +3166,7 @@ END_FUNC par_comprehension
 ;; only place the parser looks further than the next token, and having the
 ;; whole token array is what makes it a loop rather than a re-lex.
 ;; ============================================================================
-DEF_FUNC par_peek_second_is_for, 8
+DEF_FUNC_LOCAL par_peek_second_is_for, 8
     push rbx
     push r12
     push r13
@@ -3546,7 +3540,6 @@ DEF_FUNC in_walrus, IW_FRAME
 END_FUNC in_walrus
 extern prule_table
 
-ASM_INIT
 
 section .text
 
@@ -3565,8 +3558,7 @@ PFC_NODE  equ 16
 PFC_LINE  equ 24
 PFC_COL   equ 32
 PFC_FRAME equ 40            ; + 1 push = 48, 16-aligned
-global par_forgot_comma
-DEF_FUNC par_forgot_comma, PFC_FRAME
+DEF_FUNC_LOCAL par_forgot_comma, PFC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PFC_COMP], rdi

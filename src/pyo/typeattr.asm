@@ -27,10 +27,7 @@ extern type_type
 extern object_type
 extern str_from_cstr
 extern user_type_metatype
-extern obj_dealloc
-extern property_type
 extern func_type
-extern builtin_func_type
 extern method_new
 extern ap_strcmp
 extern str_type
@@ -202,7 +199,7 @@ TYA_GET tya_get_itemsize,      16
 ;; Setter counterpart to tya_fetch: validates self is a type and delegates to
 ;; type_setattr.
 ;; ============================================================================
-DEF_FUNC_BARE tya_store
+DEF_FUNC_BARE_LOCAL tya_store
     V_TEST_PTR rdi, rax
     ja .tys_not_a_type
     mov rax, [rdi + PyObject.ob_type]
@@ -1147,7 +1144,7 @@ DEF_FUNC type_method_mro, TMM_FRAME
     mov rdi, [rbp - TMM_TUPLE]
     call obj_decref
 .tmm_failed:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1332,8 +1329,9 @@ DEF_FUNC type_setattr
 .ts_pre_mut_done:
     test rdx, rdx
     jz .ts_dict_del
-    ; dict_set(dict, name Value, value Value)
-    pop rcx
+    ; dict_set(dict, name Value, value Value).  The tag is read in place: its
+    ; word stays pushed until .ts_done, so every call below is aligned.
+    mov rcx, [rsp]
     call dict_set
     ERR_M1 .ts_restore_fail
     jmp .ts_wrote
@@ -1358,13 +1356,12 @@ DEF_FUNC type_setattr
     ret
 
 .ts_dict_del:
-    ; The alignment push is still on the stack here, so this call is aligned
-    ; where the dict_set above is not; borrow that word to carry the name
-    ; across, since rsi does not survive a call and there is no frame.
+    ; The alignment push is still on the stack here (it stays until
+    ; .ts_done); borrow that word to carry the name across, since rsi does
+    ; not survive a call and there is no frame.
     mov [rsp], rsi
     call dict_del_opt           ; -1 when it was never there -- err: the key is an attribute name, a str
     mov rsi, [rsp]
-    pop rcx
     test eax, eax
     jnz .ts_del_missing
 
@@ -1388,6 +1385,7 @@ DEF_FUNC type_setattr
 .ts_done:
 
     xor eax, eax
+    pop rcx
     pop rbx
     leave
     ret
@@ -1654,6 +1652,7 @@ TGA_FALLBACK equ 32         ; 0 = none, 1 = empty __annotations__, 2 = empty __t
 TGA_MRO      equ 40         ; pinned owned tp_mro tuple during walk (or 0)
 TGA_MRO_I    equ 48         ; current index in pinned tp_mro
 TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
+TGA_TMP      equ 64         ; the lone base, across tuple_new
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
@@ -1972,10 +1971,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     cmp rcx, [rbp - TGA_ORIGIN]
     je .tga_empty_tuple
 .tga_bases_one:
-    push rcx
+    mov [rbp - TGA_TMP], rcx
     mov edi, 1
     call tuple_new
-    pop rcx
+    mov rcx, [rbp - TGA_TMP]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx
     push rax
@@ -1992,10 +1991,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, [rbp - TGA_ORIGIN]
     extern type_mro_len
     call type_mro_len
-    push rax
     mov rdi, rax
     call tuple_new
-    pop rcx
     mov r12, rax
     mov rdi, [rbp - TGA_ORIGIN]
     mov rsi, [rax + PyTupleObject.ob_item]
@@ -2035,8 +2032,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     lea rax, [rel object_type]
     cmp rax, [rbp - TGA_ORIGIN]
     jne .tga_return_object
-    extern none_singleton
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .tga_return_object:
     mov rdi, rax
     push rax
@@ -2157,7 +2153,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rdi, rdi
     jz .tga_module_builtin
     mov rsi, rbx
-    extern dict_get
     call dict_get_mro
     test rax, rax
     jz .tga_module_builtin
@@ -2749,7 +2744,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; through to builtin_doc_lookup for its CPython docstring.
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ret_owned
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .tga_ret_owned
     mov rdi, rax
@@ -2770,7 +2765,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_ret_owned
 
 .tga_ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .tga_ret_owned:
     pop r12
@@ -2904,7 +2899,7 @@ DEF_FUNC type_dunder_setattr
     mov rdi, rax
     call type_setattr
     ERR_M1 .tds_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2917,7 +2912,7 @@ DEF_FUNC type_dunder_setattr
 .tds_not_str:
     SET_EXC exc_TypeError_type, "attribute name must be string"
 .tds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC type_dunder_setattr
@@ -2947,7 +2942,7 @@ DEF_FUNC type_dunder_delattr
     mov rdi, rax
     call type_setattr
     ERR_M1 .tdd_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2960,7 +2955,7 @@ DEF_FUNC type_dunder_delattr
 .tdd_not_str:
     SET_EXC exc_TypeError_type, "attribute name must be string"
 .tdd_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC type_dunder_delattr
@@ -3016,7 +3011,7 @@ END_FUNC ts_meta_descr_set
 ;; ============================================================================
 TMD_DESCR equ 8
 TMD_FRAME equ 16
-DEF_FUNC type_meta_data_descr, TMD_FRAME
+DEF_FUNC_LOCAL type_meta_data_descr, TMD_FRAME
     extern type_lookup_cached
     call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
     V_TEST_PTR rax, rdx

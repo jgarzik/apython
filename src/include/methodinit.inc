@@ -62,6 +62,7 @@
     lea rdx, [rel %3]
     mov rcx, %4
     mov r8, %5
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endmacro
 
@@ -71,6 +72,7 @@
     lea rdx, [rel %2]
     mov rcx, %3
     mov r8, %4
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endmacro
 
@@ -92,12 +94,44 @@
     call add_method_to_dict_checked_kw
 %else
     mov r8, BUILTIN_MAX_KW(%4)
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endif
 %endmacro
 
-%macro ADD_CLASSMETHOD 2
-    ADD_CLASSMETHOD_N %1, %2, 0, -1
+; _CLASSMETHOD_INSTALL name -- wrap the builtin function in rax in a new
+; classmethod descriptor and store it in the dict in rbx under `name`.
+; Every push is paired, so each call below runs at an even push depth -- the
+; same parity as the call that built rax, which the invoking frame aligns.
+%macro _CLASSMETHOD_INSTALL 1
+    push rax
+    push rax                    ; the function, held across gc_alloc
+    extern classmethod_descriptor_type
+    mov edi, PyClassMethodObject_size
+    lea rsi, [rel classmethod_descriptor_type]
+    call gc_alloc
+    pop rcx
+    pop rcx
+    mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
+    push rax
+    push rax                    ; the descriptor, until the dict holds it
+    mov rdi, rax
+    call gc_track
+    lea rdi, [rel %1]
+    call str_intern_cstr
+    push rax
+    push rax                    ; the name, until the dict holds it
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 16]
+    call dict_set_str
+    pop rdi
+    pop rdi
+    call obj_decref             ; the name
+    pop rdi
+    pop rdi
+    call obj_decref             ; the descriptor
 %endmacro
 
 %macro ADD_CLASSMETHOD_KW 2
@@ -105,30 +139,7 @@
     lea rsi, [rel %1]
     extern builtin_func_new_kw
     call builtin_func_new_kw
-    push rax
-    extern classmethod_descriptor_type
-    mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_descriptor_type]
-    call gc_alloc
-    pop rcx
-    mov [rax + PyClassMethodObject.cm_callable], rcx
-    mov qword [rax + PyClassMethodObject.cm_dict], 0
-    push rax
-    mov rdi, rax
-    call gc_track
-    pop rax
-    push rax
-    lea rdi, [rel %1]
-    call str_intern_cstr
-    push rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rsp + 8]
-    call dict_set_str
-    pop rdi
-    call obj_decref
-    pop rdi
-    call obj_decref
+    _CLASSMETHOD_INSTALL %1
 %endmacro
 
 %macro ADD_CLASSMETHOD_N 4
@@ -137,30 +148,7 @@
     mov rdx, %3
     mov rcx, %4
     call builtin_func_new_checked
-    push rax
-    extern classmethod_descriptor_type
-    mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_descriptor_type]
-    call gc_alloc
-    pop rcx
-    mov [rax + PyClassMethodObject.cm_callable], rcx
-    mov qword [rax + PyClassMethodObject.cm_dict], 0
-    push rax
-    mov rdi, rax
-    call gc_track
-    pop rax
-    push rax
-    lea rdi, [rel %1]
-    call str_intern_cstr
-    push rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rsp + 8]
-    call dict_set_str
-    pop rdi
-    call obj_decref
-    pop rdi
-    call obj_decref
+    _CLASSMETHOD_INSTALL %1
 %endmacro
 
 %macro GEN_GETSET 2             ; %1 = the name string, %2 = the getter

@@ -18,10 +18,10 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
-extern eval_dispatch
 extern obj_decref
 extern gen_type
 extern coro_type
@@ -34,17 +34,11 @@ extern gen_yf
 extern exc_StopIteration_type
 extern exc_isinstance
 extern exc_new
-extern none_singleton
-extern str_from_cstr_heap
-extern dict_get
-extern method_new
 extern async_gen_type
 extern dunder_call_1
 extern dunder_aiter
 extern dunder_anext
 extern eval_exception_unwind
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; ============================================================================
@@ -307,7 +301,7 @@ DEF_FUNC_BARE op_get_awaitable
 
 section .rodata
 gaw_await_name: db "__await__", 0
-section .text
+section .text.hot
 END_FUNC op_get_awaitable
 
 ;; ============================================================================
@@ -859,7 +853,7 @@ DEF_FUNC_BARE op_cleanup_throw
     INCREF_V_VM r8, r9
     jmp .ct_si_got_val
 .ct_si_none:
-    lea r8, [rel none_singleton]
+    LOAD_NONE r8
     INCREF_VM r8
 .ct_si_got_val:
     ; Save extracted value across DECREFs (twice for 16-byte alignment)
@@ -903,4 +897,4 @@ END_FUNC op_cleanup_throw
 section .rodata
 baw_str_aexit:  db "__aexit__", 0
 baw_str_aenter: db "__aenter__", 0
-section .text
+section .text.hot

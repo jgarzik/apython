@@ -1131,4 +1131,4 @@ op_meta:                ; { cache, effect, flags, jump effect }
     db 0     , 0     , OM_HASARG                         , 0        ; 254 INSTRUMENTED_LINE
     db 0     , 0     , 0                                 , 0        ; 255
 
-ASM_INIT
+section .text

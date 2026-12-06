@@ -26,7 +26,6 @@ extern exc_metatype
 extern frame_free
 extern frame_new
 extern func_type
-extern obj_dealloc
 extern obj_decref
 extern obj_getattr_opt
 extern obj_incref
@@ -306,7 +305,8 @@ END_FUNC bc_prepare_namespace
 BRP_META  equ 8
 BRP_GOT   equ 16
 BRP_BUF   equ 288
-BRP_FRAME equ 288           ; + 0 pushes = 288, 16-aligned
+BRP_S1    equ 296           ; spill slots, by nesting depth
+BRP_FRAME equ 304           ; 288 + 8 slots + 8 pad, + 0 pushes = 304, 16-aligned
 DEF_FUNC_LOCAL bc_set_bad_prepare, BRP_FRAME
     mov [rbp - BRP_META], rdi
     mov [rbp - BRP_GOT], rsi
@@ -332,11 +332,11 @@ DEF_FUNC_LOCAL bc_set_bad_prepare, BRP_FRAME
     mov rdi, rax
     ; value_type, not ob_type: an int or a float may be the Value itself, and
     ; reading a header off one gave "object" where CPython names the type.
-    push rdi
+    mov [rbp - BRP_S1], rdi
     mov rdi, [rbp - BRP_GOT]
     extern value_type
     call value_type
-    pop rdi
+    mov rdi, [rbp - BRP_S1]
     test rax, rax
     jz .brp_unknown
     mov rsi, [rax + PyTypeObject.tp_name]
@@ -371,7 +371,7 @@ END_FUNC bc_set_bad_prepare
 ;; and no metaclass a program writes derives from either.  For the purpose of
 ;; "which metaclass is most derived" they are `type`.
 ;; ============================================================================
-DEF_FUNC_BARE bc_normalize_metatype
+DEF_FUNC_BARE_LOCAL bc_normalize_metatype
     lea rax, [rel user_type_metatype]
     cmp rdi, rax
     je .bnm_type
@@ -428,10 +428,16 @@ BCL_OKWV  equ 72
 ; carved space starts below them.
 BCL_ORIG  equ 96
 BCL_CELL  equ 112       ; __class__ cell returned by class body eval_frame, or 0
+BCL_S1    equ 120           ; S1..S5: temporaries held across calls, by
+BCL_S2    equ 128           ;   nesting depth, and argument arrays built for
+BCL_S3    equ 136           ;   calls (at ascending addresses)
+BCL_S4    equ 144
+BCL_S5    equ 152
+BCL_SUB   equ 112           ; 8 + 5 pushes (40) + 112 = 160, 16-aligned
 ; Where rsp sits once the prologue is done: the frame word, five pushes and
-; the 64 bytes.
-BCL_RSP   equ 8 + 40 + 64
-    sub rsp, 64
+; BCL_SUB.
+BCL_RSP   equ 8 + 40 + BCL_SUB
+    sub rsp, BCL_SUB
 
     mov rbx, rdi            ; rbx = args
     xor r15d, r15d          ; no namespace yet
@@ -478,10 +484,10 @@ BCL_RSP   equ 8 + 40 + 64
     mov [rbp - BCL_BASES], rax
     cmp rsi, 3
     jl .bc_no_base
-    push rsi
+    mov [rbp - BCL_S1], rsi
     lea rdi, [rsi - 2]      ; nbases
     call tuple_new
-    pop rsi
+    mov rsi, [rbp - BCL_S1]
     mov [rbp - BCL_BASES], rax
     mov r8, [rax + PyTupleObject.ob_item]
     xor r9, r9
@@ -491,13 +497,13 @@ BCL_RSP   equ 8 + 40 + 64
     jge .bc_bases_written
     mov rdx, [rbx + rcx*8]
     mov [r8 + r9*8], rdx
-    push rsi
-    push r8
-    push r9
+    mov [rbp - BCL_S1], rsi
+    mov [rbp - BCL_S2], r8
+    mov [rbp - BCL_S3], r9
     INCREF_V rdx, rcx
-    pop r9
-    pop r8
-    pop rsi
+    mov r9, [rbp - BCL_S3]
+    mov r8, [rbp - BCL_S2]
+    mov rsi, [rbp - BCL_S1]
     inc r9
     jmp .bc_base_copy
 
@@ -577,12 +583,10 @@ BCL_RSP   equ 8 + 40 + 64
     ; An explicit metaclass= may be any callable, not necessarily a type (e.g.
     ; `class D(object, metaclass=f)`).  Skip the subtype scan for non-types and
     ; call it directly below.
-    push r8
-    sub rsp, 8
+    mov [rbp - BCL_S1], r8
     mov rdi, r8
     call type_check_is_class
-    add rsp, 8
-    pop r8
+    mov r8, [rbp - BCL_S1]
     test eax, eax
     jz .bc_meta_scan_done
     jmp .bc_meta_have_winner
@@ -625,15 +629,15 @@ BCL_RSP   equ 8 + 40 + 64
 .bc_meta_scan_imm:
     ; Immediate non-pointer base (e.g. `class X(C, int()): pass`): its type
     ; (int/float) still participates in metaclass conflict checking.
-    push r8
-    push r9
-    push r10
-    push r11
+    mov [rbp - BCL_S1], r8
+    mov [rbp - BCL_S2], r9
+    mov [rbp - BCL_S3], r10
+    mov [rbp - BCL_S4], r11
     call value_type
-    pop r11
-    pop r10
-    pop r9
-    pop r8
+    mov r11, [rbp - BCL_S4]
+    mov r10, [rbp - BCL_S3]
+    mov r9, [rbp - BCL_S2]
+    mov r8, [rbp - BCL_S1]
     test rax, rax
     jz .bc_meta_scan_next
     mov rdi, rax
@@ -643,39 +647,35 @@ BCL_RSP   equ 8 + 40 + 64
     je .bc_meta_scan_next
 
     ; The winner already derives from this one: nothing to do.
-    push r8
-    push r9
-    push r10
-    push r11
-    push rdi
-    sub rsp, 8
+    mov [rbp - BCL_S1], r8
+    mov [rbp - BCL_S2], r9
+    mov [rbp - BCL_S3], r10
+    mov [rbp - BCL_S4], r11
+    mov [rbp - BCL_S5], rdi
     mov rsi, rdi
     mov rdi, r8
     call type_is_subtype
-    add rsp, 8
-    pop rdi
-    pop r11
-    pop r10
-    pop r9
-    pop r8
+    mov rdi, [rbp - BCL_S5]
+    mov r11, [rbp - BCL_S4]
+    mov r10, [rbp - BCL_S3]
+    mov r9, [rbp - BCL_S2]
+    mov r8, [rbp - BCL_S1]
     test eax, eax
     jnz .bc_meta_scan_next
 
     ; This one derives from the winner: it becomes the winner.
-    push r8
-    push r9
-    push r10
-    push r11
-    push rdi
-    sub rsp, 8
+    mov [rbp - BCL_S1], r8
+    mov [rbp - BCL_S2], r9
+    mov [rbp - BCL_S3], r10
+    mov [rbp - BCL_S4], r11
+    mov [rbp - BCL_S5], rdi
     mov rsi, r8
     call type_is_subtype
-    add rsp, 8
-    pop rdi
-    pop r11
-    pop r10
-    pop r9
-    pop r8
+    mov rdi, [rbp - BCL_S5]
+    mov r11, [rbp - BCL_S4]
+    mov r10, [rbp - BCL_S3]
+    mov r9, [rbp - BCL_S2]
+    mov r8, [rbp - BCL_S1]
     test eax, eax
     jz .bc_meta_conflict
     mov r8, rdi
@@ -779,17 +779,15 @@ BCL_RSP   equ 8 + 40 + 64
     call str_from_cstr_heap
     test rax, rax
     jz .bc_orig_release
-    push rax
+    mov [rbp - BCL_S1], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rbp - BCL_ORIG]
     call dict_set               ; err: tested once the key is released
-    pop rdi
-    push rax                    ; the verdict, across the release
-    sub rsp, 8
+    mov rdi, [rbp - BCL_S1]
+    mov [rbp - BCL_S1], rax ; the verdict, across the release
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - BCL_S1]
     ERR_M1 .bc_fail             ; the namespace is the body's: a key of its
                                 ; own refused the comparison
 .bc_orig_release:
@@ -811,18 +809,17 @@ BCL_RSP   equ 8 + 40 + 64
     mov rcx, [rbp - BCL_BASES]
     test rcx, rcx
     jnz .bc_meta_have_bases
-    push rdi
+    mov [rbp - BCL_S1], rdi
     xor edi, edi
     call tuple_new
     mov [rbp - BCL_BASES], rax
-    pop rdi
+    mov rdi, [rbp - BCL_S1]
 .bc_meta_have_bases:
-    sub rsp, 32
-    mov [rsp], r14                      ; name
+    mov [rbp - BCL_S4], r14                      ; name
     mov rcx, [rbp - BCL_BASES]
-    mov [rsp + 8], rcx                  ; bases
-    mov [rsp + 16], r15                 ; namespace
-    mov rsi, rsp
+    mov [rbp - BCL_S3], rcx                  ; bases
+    mov [rbp - BCL_S2], r15                 ; namespace
+    lea rsi, [rbp - BCL_S4]
     mov edx, 3
     mov rcx, [rbp - BCL_OKWN]
     mov r8, [rbp - BCL_OKWV]
@@ -836,7 +833,6 @@ BCL_RSP   equ 8 + 40 + 64
     ; The metaclass took its own reference to the namespace -- type.__new__
     ; increfs before type_from_parts consumes it -- so ours is not the
     ; class's, and the exit releases it with the bases.
-    add rsp, 32
     test rax, rax
     jz .bc_out
     ; Validate __classcell__ when the class body returned a PyCellObject.
@@ -943,7 +939,7 @@ BCL_RSP   equ 8 + 40 + 64
     call obj_decref
 .bc_out_ns:
     mov rax, rbx
-    add rsp, 64        ; must match the sub above: the epilogue unwinds
+    add rsp, BCL_SUB   ; must match the sub above: the epilogue unwinds
                        ; the locals by hand before popping the registers
     pop r15
     pop r14
@@ -1180,8 +1176,9 @@ END_FUNC bc_resolve_bases
 BME_BASES equ 8
 BME_RES   equ 16
 BME_ARG   equ 24
-BME_FRAME equ 32            ; + 1 push = 40... one word more to land right
-DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
+BME_S1    equ 48            ; spill slots, by nesting depth
+BME_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - BME_BASES], rsi
@@ -1196,14 +1193,14 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     call str_intern_cstr
     test rax, rax
     jz .bme_no
-    push rax
+    mov [rbp - BME_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    pop rdi
-    push rax
+    mov rdi, [rbp - BME_S1]
+    mov [rbp - BME_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - BME_S1]
     test rax, rax
     jz .bme_clear_and_no
     mov [rbp - BME_RES], rax
@@ -1218,10 +1215,10 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     lea rsi, [rbp - BME_ARG]
     mov edx, 1
     call rax
-    push rax
+    mov [rbp - BME_S1], rax
     mov rdi, [rbp - BME_RES]
     call obj_decref
-    pop rax
+    mov rax, [rbp - BME_S1]
     test rax, rax
     jz .bme_no
 

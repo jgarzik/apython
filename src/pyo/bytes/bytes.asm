@@ -5,42 +5,23 @@
 %include "object.inc"
 
 extern str_new_heap
-extern exc_UnicodeDecodeError_type
 extern exc_new
-extern exc_setattr
-extern tuple_type
-extern tuple_new
-extern bytes_method_hex
 extern str_from_cstr_heap
-extern list_append
-extern list_new
-extern int_is_integer
-extern int_unwrap
 extern type_is_subtype
-extern hash_not_implemented
-extern ap_memcmp
-extern ap_memmove
 extern exc_MemoryError_type
 extern int_fits_i64
-extern exc_BufferError_type
 extern set_exception
 extern ap_realloc
 extern ap_malloc
 extern ap_free
 extern gc_alloc
 extern gc_track
-extern str_from_cstr
-extern str_new
 extern ap_memcpy
 extern type_type
-extern obj_incref
 extern obj_decref
-extern none_singleton
-extern obj_dealloc
 extern exc_IndexError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern exc_NotImplementedError_type
 extern int_type
 extern PyObject_CheckBuffer
 extern PyObject_GetBuffer
@@ -137,14 +118,14 @@ END_FUNC bytes_from_data
 ;; bytes_dealloc(rdi=self) -> void
 ;; Data is inline, just free the object
 ;; ============================================================================
-DEF_FUNC_BARE bytes_dealloc
+DEF_FUNC_BARE_LOCAL bytes_dealloc
     jmp ap_free
 END_FUNC bytes_dealloc
 
 ;; ============================================================================
 ;; bytes_len(PyObject *self) -> int64_t
 ;; ============================================================================
-DEF_FUNC_BARE bytes_len
+DEF_FUNC_BARE_LOCAL bytes_len
     mov rax, [rdi + PyBytesObject.ob_size]
     ret
 END_FUNC bytes_len
@@ -154,7 +135,7 @@ END_FUNC bytes_len
 ;; sq_item: return byte at index as integer
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE bytes_getitem
+DEF_FUNC_BARE_LOCAL bytes_getitem
     ; Handle negative index
     test rsi, rsi
     jns .positive
@@ -183,9 +164,15 @@ END_FUNC bytes_getitem
 ;; mp_subscript: handles both int and slice keys
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_subscript
+BS_RES   equ 8              ; the new bytes of a slice
+BS_LEN   equ 16             ; an extended slice's length
+BS_FRAME equ 24             ; + 5 pushes = 64, 16-aligned
+DEF_FUNC bytes_subscript, BS_FRAME
     push rbx
     push r12
+    push r13
+    push r14
+    push r15
 
     mov rbx, rdi               ; bytes obj
     mov r12, rsi               ; key Value
@@ -217,17 +204,20 @@ DEF_FUNC bytes_subscript
     mov rdi, rbx
     call bytes_getitem          ; already returns a Value -- err: its 0 is this slot's own
 
+    pop r15
+    pop r14
+    pop r13
     pop r12
     pop rbx
     leave
     ret
 
 .bs_slice_fail:
+.bs_fail:
+    RET_NULL
     pop r15
     pop r14
     pop r13
-.bs_fail:
-    RET_NULL
     pop r12
     pop rbx
     leave
@@ -235,10 +225,6 @@ DEF_FUNC bytes_subscript
 
 .bs_slice:
     ; Slice: create new bytes from slice
-    push r13
-    push r14
-    push r15
-
     mov rdi, r12               ; slice
     mov rsi, [rbx + PyBytesObject.ob_size]
     call slice_indices
@@ -258,10 +244,8 @@ DEF_FUNC bytes_subscript
     jle .bs_empty
 
     ; Create new bytes
-    push rdi                   ; save length
     call bytes_new
-    pop rdi                    ; length
-    push rax                   ; save new bytes
+    mov [rbp - BS_RES], rax    ; save new bytes
 
     ; Copy data
     lea rsi, [rbx + PyBytesObject.data]
@@ -271,7 +255,7 @@ DEF_FUNC bytes_subscript
     sub rdx, r13               ; count
     call ap_memcpy
 
-    pop rax                    ; new bytes
+    mov rax, [rbp - BS_RES]    ; new bytes
     jmp .bs_slice_done
 
 .bs_step_slice:
@@ -306,29 +290,28 @@ DEF_FUNC bytes_subscript
     jmp .bs_have_slen
 
 .bs_have_slen:
-    push rax                   ; slicelength
+    mov [rbp - BS_LEN], rax    ; slicelength
     mov rdi, rax
     call bytes_new
-    push rax                   ; new bytes obj
+    mov [rbp - BS_RES], rax    ; new bytes obj
 
     ; Fill items
     xor ecx, ecx              ; i = 0
 .bs_step_loop:
-    cmp rcx, [rsp + 8]        ; slicelength
+    cmp rcx, [rbp - BS_LEN]   ; slicelength
     jge .bs_step_done
     ; idx = start + i * step
     mov rax, rcx
     imul rax, r15
     add rax, r13
     movzx edx, byte [rbx + PyBytesObject.data + rax]
-    mov rdi, [rsp]             ; new bytes obj
+    mov rdi, [rbp - BS_RES]    ; new bytes obj
     mov [rdi + PyBytesObject.data + rcx], dl
     inc rcx
     jmp .bs_step_loop
 
 .bs_step_done:
-    pop rax                    ; new bytes
-    add rsp, 8                 ; discard slicelength
+    mov rax, [rbp - BS_RES]    ; new bytes
     jmp .bs_slice_done
 
 .bs_empty:
@@ -358,7 +341,7 @@ section .text
 BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
 BCN_VIEW  equ BCN_ARG + Py_buffer_size  ; 104
 BCN_FRAME equ 112           ; + 4 pushes = 144, 16-aligned
-DEF_FUNC bytes_contains, BCN_FRAME
+DEF_FUNC_LOCAL bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
     mov qword [rbp - BCN_VIEW + Py_buffer.obj], 0
     push rbx
@@ -424,10 +407,6 @@ DEF_FUNC bytes_contains, BCN_FRAME
     inc r8
     jmp .bc_loop
 
-.bc_sub:
-    ; Naive subsequence search: needle is short in practice.
-    mov r12, [rsi + PyBytesObject.ob_size]      ; needle length
-    lea r14, [rsi + PyBytesObject.data]         ; needle data
 .bc_sub_have_ptr:
     mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     test r12, r12
@@ -510,34 +489,62 @@ global bytearray_repr
 DEF_FUNC bytes_repr
     mov rsi, [rdi + PyBytesObject.ob_size]
     lea rdi, [rdi + PyBytesObject.data]
-    xor edx, edx               ; 0 = b'...'
+    xor edx, edx               ; no prefix: b'...'
     call bytes_repr_impl      ; err: the 0 is this function's own answer
     leave
     ret
 END_FUNC bytes_repr
 
 ;; bytearray_repr(rdi=self) -> rax = PyStrObject*
-DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
+;; A subclass is named by its own type, as CPython's _PyType_Name gives it:
+;; tp_name after its last dot.  BA(b'ab'), not bytearray(b'ab').
+extern type_name_message
+DEF_FUNC bytearray_repr                ; + 2 pushes = 16, 16-aligned
     push rbx
+    push r12
     mov rbx, rdi
+    lea r12, [rel bar_prefix]
+    mov rsi, [rdi + PyObject.ob_type]
+    lea rax, [rel bytearray_type]
+    cmp rsi, rax
+    je .bar_render
+    lea rdi, [rel bar_name_template]
+    call type_name_message     ; per-thread C string; bytes_repr_impl copies it
+    mov r12, rax
+    mov rcx, rax
+.bar_dot:                      ; keep what follows the last '.'
+    movzx edx, byte [rcx]
+    test edx, edx
+    jz .bar_render
+    inc rcx
+    cmp edx, '.'
+    jne .bar_dot
+    mov r12, rcx
+    jmp .bar_dot
+.bar_render:
+    mov rdi, rbx
     call bytearray_data
     mov rdi, rax
     mov rsi, [rbx + PyByteArrayObject.ob_size]
-    mov edx, 1                 ; 1 = bytearray(b'...')
+    mov rdx, r12               ; NAME(b'...')
     call bytes_repr_impl      ; err: the 0 is this function's own answer
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC bytearray_repr
 
-;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*
+;; bytes_repr_impl(rdi=data, rsi=len, rdx=prefix C string, or 0 for bytes)
+;;   -> rax = PyStrObject*
+;; A prefix wraps the result as PREFIX(b'...') and selects bytearray's quoting.
 ;; The render buffer is heap-allocated and sized from the input length so long
 ;; bytes/bytearray reprs are never truncated.
 ;;
 ;; Four output bytes per input byte is the worst any byte can do (\xHH), and
-;; the wrapper is at most `bytearray(b'` plus `')` plus the NUL, so 4n + 32
-;; cannot be exceeded.
+;; the wrapper is the prefix plus `(b'` plus `')` plus the NUL, so
+;; 4n + 32 + strlen(prefix) cannot be exceeded.
 ;; Fails: 0
+BRI_PLEN  equ 8             ; strlen(prefix)
 BRI_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     push rbx
@@ -548,7 +555,17 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 
     mov rbx, rdi               ; the data pointer
     mov r12, rsi               ; length
-    mov r14d, edx              ; wrap flag, preserved across the loop
+    mov r14, rdx               ; the prefix, or 0; preserved across the loop
+    xor eax, eax
+    test rdx, rdx
+    jz .br_plen_done
+.br_plen:
+    cmp byte [rdx + rax], 0
+    je .br_plen_done
+    inc rax
+    jmp .br_plen
+.br_plen_done:
+    mov [rbp - BRI_PLEN], rax
 
     ; Pick the delimiter the way CPython does: a single quote normally, but a
     ; double quote when the data contains ' and no ", so the quote inside
@@ -575,25 +592,25 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 .br_scan_done_squote:
 
     lea rdi, [r12*4 + 32]
+    add rdi, [rbp - BRI_PLEN]
     call ap_malloc
     test rax, rax
     jz .br_oom
     mov r13, rax                  ; the render buffer
 
     xor ecx, ecx               ; output pos
-    test r14d, r14d
+    test r14, r14
     jz .br_prefix_b
-    mov byte [r13 + 0], 'b'
-    mov byte [r13 + 1], 'y'
-    mov byte [r13 + 2], 't'
-    mov byte [r13 + 3], 'e'
-    mov byte [r13 + 4], 'a'
-    mov byte [r13 + 5], 'r'
-    mov byte [r13 + 6], 'r'
-    mov byte [r13 + 7], 'a'
-    mov byte [r13 + 8], 'y'
-    mov byte [r13 + 9], '('
-    mov ecx, 10
+.br_prefix:
+    movzx eax, byte [r14 + rcx]
+    test eax, eax
+    jz .br_prefix_open
+    mov [r13 + rcx], al
+    inc ecx
+    jmp .br_prefix
+.br_prefix_open:
+    mov byte [r13 + rcx], '('
+    inc ecx
 .br_prefix_b:
     mov byte [r13 + rcx], 'b'
     mov [r13 + rcx + 1], r15b        ; opening delimiter
@@ -614,7 +631,7 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     jge .br_hex
     cmp eax, r15d              ; the delimiter in use
     je .br_escape_quote
-    test r14d, r14d            ; CPython's bytearray_repr escapes a single
+    test r14, r14              ; CPython's bytearray_repr escapes a single
     jz .br_not_squote          ; quote even under a double-quote delimiter,
     cmp eax, 0x27              ; where its bytes_repr does not
     je .br_escape_squote
@@ -710,7 +727,7 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 .br_close:
     mov [r13 + rcx], r15b          ; closing delimiter
     inc ecx
-    test r14d, r14d
+    test r14, r14
     jz .br_terminate
     mov byte [r13 + rcx], ')'
     inc ecx
@@ -757,7 +774,7 @@ END_FUNC bytes_repr_impl
 ;; bytes_getattr(PyBytesObject *self, PyObject *name) -> rax = Value
 ;; Attribute lookup for bytes: handles decode, hex, etc.
 ;; ============================================================================
-DEF_FUNC bytes_getattr
+DEF_FUNC_LOCAL bytes_getattr
     ; All methods live in bytes_type.tp_dict so both bound (`m = b.decode`) and
     ; direct (`b.decode()`) lookups go through standard descriptor binding.
     RET_NULL
@@ -771,7 +788,7 @@ END_FUNC bytes_getattr
 ;; bytes_tp_iter(PyBytesObject *self) -> PyBytesIterObject*
 ;; Create an iterator for bytes
 ;; ============================================================================
-DEF_FUNC bytes_tp_iter, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytes_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save bytes obj
@@ -796,7 +813,7 @@ END_FUNC bytes_tp_iter
 ;; bytes_iter_next(PyBytesIterObject *self) -> PyObject* or NULL
 ;; Return next byte as SmallInt, or NULL if exhausted
 ;; ============================================================================
-DEF_FUNC_BARE bytes_iter_next
+DEF_FUNC_BARE_LOCAL bytes_iter_next
     mov rax, [rdi + PyBytesIterObject.it_seq]   ; bytes obj
     test rax, rax
     jz .exhausted               ; already dropped, or cleared by the collector
@@ -831,7 +848,7 @@ END_FUNC bytes_iter_next
 ;; ============================================================================
 ;; bytes_iter_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -851,7 +868,7 @@ END_FUNC bytes_iter_dealloc
 ;; ============================================================================
 ;; bytes_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
-DEF_FUNC_BARE bytes_iter_self
+DEF_FUNC_BARE_LOCAL bytes_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -861,8 +878,6 @@ END_FUNC bytes_iter_self
 ;; bytes_compare(PyObject *a, PyObject *b, int op) -> PyObject*
 ;; Rich comparison for bytes (supports == and !=)
 ;; ============================================================================
-extern bool_true
-extern bool_false
 
 ;; ============================================================================
 ;; bytes_like_ptr_len(rdi = a Value) -> rax = data, r10 = length, ecx = 1
@@ -1145,6 +1160,11 @@ bytes_name_str: db "bytes", 0
 bytes_iter_name_str: db "bytes_iterator", 0
 hex_digits: db "0123456789abcdef"
 
+section .rodata
+bar_prefix: db "bytearray", 0
+bar_name_template: db 1, 0          ; type_name_message: \x01 = the type's name
+section .data
+
 
 ; bytes sequence methods
 align 8
@@ -1225,51 +1245,6 @@ DEF_FUNC bytes_latin1_to_str, BL1_FRAME
     ret
 END_FUNC bytes_latin1_to_str
 
-;; bytes_mod_is_byteslike(rdi = a Value) -> eax = 1 when %s would insert its
-;; bytes rather than its repr
-;; bytes_mod_reject_wide(rdi = a Value)
-;; A str argument survives this pipeline only if it is pure ASCII: everything
-;; goes out through a latin-1 re-encode, so a code point above 0x7f would come
-;; back as a single mangled byte.  CPython rejects a str for %s outright
-;; ("%b requires a bytes-like object..."); it accepts one for %r and %a, which
-;; is why only the wide ones are refused here rather than all of them.
-;; Fails: -1
-DEF_FUNC bytes_mod_reject_wide
-    V_TEST_PTR rdi, rax
-    ja .bmw_ok
-    test rdi, rdi
-    jz .bmw_ok
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    je .bmw_is_str
-    ; A subclass has str's layout and str's data, so it reaches the same
-    ; latin-1 re-encode.  Testing the type pointer alone let one straight
-    ; past this guard and into the overflow it exists to prevent:
-    ; `class S(str): pass` then b"%s" % (S("中"*20),) wrote past the
-    ; allocation, because the size came from code points and the re-encode
-    ; assumed two bytes for each of them.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bmw_ok
-.bmw_is_str:
-    mov rax, [rdi + PyStrObject.ob_size]
-    cmp rax, [rdi + PyStrObject.ob_length]
-    jne .bmw_wide               ; more bytes than code points: not ASCII
-.bmw_ok:
-    xor eax, eax
-    leave
-    ret
-.bmw_wide:
-    ; The class, not the literal word "str": CPython names the argument's own
-    ; type, which for a subclass is the subclass.
-    mov rsi, rdi
-    CSTRING rdi, `%b requires a bytes-like object, or an object that implements __bytes__, not '\x01'`
-    call set_type_error_with_name
-    mov rax, -1
-    leave
-    ret
-END_FUNC bytes_mod_reject_wide
-
 ;; bytes_mod_is_byteslike(rdi=val) -> eax = 1 if bytes/bytearray/memoryview else 0
 global bytes_mod_is_byteslike
 DEF_FUNC_BARE bytes_mod_is_byteslike
@@ -1294,124 +1269,6 @@ DEF_FUNC_BARE bytes_mod_is_byteslike
     ret
 END_FUNC bytes_mod_is_byteslike
 
-;; ============================================================================
-;; bytes_mod_prepare_args(rdi = the right operand Value) -> a Value to format
-;; bytes_mod_release_args(rdi = what it returned)
-;;
-;; %s on a bytes format means "insert these bytes", not "insert str(x)".
-;; Decoding each bytes-like argument as latin-1 turns it into a str whose code
-;; points are its bytes, and bytes_mod re-encodes the result the same way, so
-;; the round trip is exact.  Anything else is passed through untouched.
-;;
-;; A tuple is rebuilt only if it contains something bytes-like; a lone
-;; argument is converted in place.  Nothing else here allocates, so
-;; release_args frees exactly what prepare_args made.
-;; ============================================================================
-BMP_ARGS  equ 8
-BMP_OUT   equ 16
-BMP_I     equ 24
-BMP_N     equ 32
-BMP_FRAME equ 48            ; + 0 pushes = 48
-
-DEF_FUNC_LOCAL bytes_mod_prepare_args, BMP_FRAME
-    mov [rbp - BMP_ARGS], rdi
-    V_TEST_PTR rdi, rax
-    ja .bmp_asis
-    test rdi, rdi
-    jz .bmp_asis
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    je .bmp_tuple
-
-    ; A single argument.
-    call bytes_mod_reject_wide
-    ERR_M1 .bmp_fail
-    mov rdi, [rbp - BMP_ARGS]
-    call bytes_mod_as_str
-    test rax, rax
-    jnz .bmp_out
-.bmp_asis:
-    mov rax, [rbp - BMP_ARGS]
-    leave
-    ret
-.bmp_out:
-    leave
-    ret
-.bmp_fail:                      ; nothing is owned yet; `leave` drops the saves
-    xor eax, eax
-    leave
-    ret
-
-.bmp_tuple:
-    mov rcx, [rdi + PyTupleObject.ob_size]
-    mov [rbp - BMP_N], rcx
-    ; Only rebuild if there is something to convert.  Building a copy
-    ; unconditionally meant that when str_mod raised -- which it does for a
-    ; wrong argument count, and a raise abandons the C stack -- the copy was
-    ; never released.
-    mov rax, [rdi + PyTupleObject.ob_item]
-    xor rdx, rdx
-.bmp_scan:
-    cmp rdx, rcx
-    jge .bmp_asis
-    mov rdi, [rax + rdx*8]
-    push rax
-    push rcx
-    push rdx
-    sub rsp, 8
-    call bytes_mod_reject_wide
-    ERR_M1 .bmp_fail
-    mov rax, [rsp + 8 + 16]
-    mov rcx, [rsp + 8 + 8]
-    mov rdx, [rsp + 8]
-    mov rdi, [rax + rdx*8]
-    call bytes_mod_is_byteslike
-    add rsp, 8
-    pop rdx
-    pop rcx
-    pop rax
-    test eax, eax
-    jnz .bmp_rebuild
-    inc rdx
-    jmp .bmp_scan
-
-.bmp_rebuild:
-    mov rdi, [rbp - BMP_N]
-    call tuple_new
-    test rax, rax
-    jz .bmp_asis
-    mov [rbp - BMP_OUT], rax
-    mov qword [rbp - BMP_I], 0
-.bmp_loop:
-    mov rcx, [rbp - BMP_I]
-    cmp rcx, [rbp - BMP_N]
-    jge .bmp_tuple_done
-    mov rax, [rbp - BMP_ARGS]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + rcx*8]
-    call bytes_mod_as_str
-    test rax, rax
-    jnz .bmp_store
-    mov rax, [rbp - BMP_ARGS]           ; not bytes-like: keep it, with a
-    mov rax, [rax + PyTupleObject.ob_item]   ; reference of its own
-    mov rcx, [rbp - BMP_I]
-    mov rax, [rax + rcx*8]
-    push rax
-    INCREF_V rax, rcx
-    pop rax
-.bmp_store:
-    mov rcx, [rbp - BMP_OUT]
-    mov rcx, [rcx + PyTupleObject.ob_item]
-    mov rdx, [rbp - BMP_I]
-    mov [rcx + rdx*8], rax
-    inc qword [rbp - BMP_I]
-    jmp .bmp_loop
-.bmp_tuple_done:
-    mov rax, [rbp - BMP_OUT]
-    leave
-    ret
-END_FUNC bytes_mod_prepare_args
 
 ;; ============================================================================
 ;; bytes_latin1_from_str(rdi = a str whose code points are all below 256)
@@ -1572,7 +1429,6 @@ DEF_FUNC bytes_mod, BM_FRAME
     mov rbx, rax               ; rbx = temp str
 
     ; Call str_mod(temp_str, args)
-    extern str_mod
     mov rdi, rbx               ; temp str
     mov rsi, [rbp-BM_ARGS]    ; args, a Value -- str_mod is a slot and unpacks
     mov edx, 1                 ; and this one is a BYTES format
@@ -1687,6 +1543,8 @@ END_FUNC bytes_mod
 ;; ============================================================================
 BMOD_ARGS  equ 8
 BMOD_TMP   equ 16
+BMOD_SELF  equ 24
+BMOD_RES   equ 32
 BMOD_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC bytearray_mod, BMOD_FRAME
@@ -1699,9 +1557,9 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     cmp rax, rcx
     jne .bam_decline
 
-    push rdi
+    mov [rbp - BMOD_SELF], rdi
     call bytearray_data         ; rax = the payload, rdx = the length
-    pop rdi
+    mov rdi, [rbp - BMOD_SELF]
     mov rsi, [rdi + PyByteArrayObject.ob_size]
     mov rdi, rax
     call bytes_from_data
@@ -1723,10 +1581,10 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbx + PyBytesObject.ob_size]
     call bytearray_new
-    push rax
+    mov [rbp - BMOD_RES], rax
     mov rdi, rbx
     call obj_decref
-    pop rbx
+    mov rbx, [rbp - BMOD_RES]
 .bam_out:
     mov rax, rbx
     pop rbx
@@ -1932,10 +1790,9 @@ DEF_FUNC bytes_repeat
     ; with an __rmul__ never reached it.  op_binary_op words the failure when
     ; nothing else answers either.
     mov rdi, rsi
-    push rsi
     extern binop_is_count
     call binop_is_count
-    pop rsi
+    mov rsi, r14                ; the count, kept in r14 across the call
     test eax, eax
     jz .brep_decline
     extern seq_repeat_count
@@ -2131,7 +1988,8 @@ BLS_CONVMSG equ 80
 ; What __index__ answered, held across int_fits_i64 and int_to_i64.  A frame
 ; slot rather than a push, because the calls below have to stay aligned.
 BLS_IDXOBJ equ 88
-BLS_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
+BLS_SAVE  equ 96            ; a scratch value held across one call
+BLS_FRAME equ 112           ; + 2 pushes = 128, 16-aligned
 DEF_FUNC byteslike_source, BLS_FRAME
     push rbx
     push r12
@@ -2278,7 +2136,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     call value_type
     mov rsi, rax
     CSTRING rdi, `cannot fit '\x01' into an index-sized integer`
-    extern type_name_message
     call type_name_message
     mov rsi, rax
     lea rdi, [rel exc_OverflowError_type]
@@ -2286,9 +2143,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jmp .bls_fail
 
 .bls_not_index:
-extern codec_error_id
-extern exc_LookupError_type
-extern str_set_length
     lea rcx, [rel str_type]
     cmp rax, rcx
     je .bls_need_encoding
@@ -2329,9 +2183,9 @@ extern str_set_length
 .bls_count_obj:
     ; A count that does not fit is an OverflowError, not a truncation:
     ; bytes(2**70) answered b"" and bytearray(-(2**70)) "negative count".
-    push rdi
+    mov [rbp - BLS_SAVE], rdi
     call int_fits_i64
-    pop rdi
+    mov rdi, [rbp - BLS_SAVE]
     test eax, eax
     jz .bls_count_overflow
     call int_to_i64
@@ -2382,12 +2236,12 @@ extern str_set_length
     jz .bls_copy_empty
     lea rdi, [rbx + 8]
     call ap_malloc
-    push rax
+    mov [rbp - BLS_SAVE], rax
     mov rdi, rax
     mov rsi, r12
     mov rdx, rbx
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - BLS_SAVE]
     mov qword [rax + rbx], 0
     mov rdx, rbx
     push rax

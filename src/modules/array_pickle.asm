@@ -19,7 +19,6 @@ extern array_m_tobytes
 
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
 extern obj_as_index
 extern obj_getattr_opt
 extern type_is_subtype
@@ -29,7 +28,6 @@ extern type_type
 extern str_type
 extern bytes_type
 extern int_type
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -588,7 +586,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     jnz .are_have_dict
     cmp qword [gs:ThreadState.current_exception], 0
     jne .are_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .are_have_dict:
     mov [rbp - ARE_DICT], rax
@@ -799,8 +797,7 @@ DEF_FUNC array_register_abc, ARA_FRAME
     lea rsi, [rbp - ARA_ARG]
     mov edx, 1
     call obj_call_n             ; err: cleared below if failed
-    test rax, rax
-    jz .ara_clear_exc
+    ERR_NULL .ara_clear_exc
     mov rdi, rax
     DECREF_V rdi, rcx
     jmp .ara_cleanup

@@ -43,7 +43,6 @@ endstruc
 
 extern obj_is_true
 extern object_type
-extern none_singleton
 extern dunder_lookup
 extern dunder_lookup_owner
 extern dunder_call_1
@@ -68,6 +67,7 @@ section .text
 ;; NULL unless the class actually defines something.
 ;; ============================================================================
 SET_OWNS  equ 8             ; the TYPE_FLAG_OWNS_* bit for this kind of table
+SET_TMP   equ 16            ; a temporary held across a call
 SET_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
     push rbx
@@ -136,13 +136,13 @@ DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
 .copy_shared:                       ; shared with an ancestor: copy first
     mov rdi, r14
     call .alloc_zeroed
-    push rax
+    mov [rbp - SET_TMP], rax
     mov rdi, rax
     mov rsi, r12
     mov rdx, r14
     extern ap_memcpy
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - SET_TMP]
     mov [rbx + r13], rax
     jmp .owned
 
@@ -187,7 +187,7 @@ END_FUNC slot_ensure_table
 ;; installs a builtin base's slot, and the one that declines to clear a slot
 ;; in a table this type does not have.
 ;; ============================================================================
-DEF_FUNC_BARE slot_table_offset
+DEF_FUNC_BARE_LOCAL slot_table_offset
     cmp esi, SLOT_NUMBER
     je .sto_number
     cmp esi, SLOT_SEQUENCE
@@ -216,7 +216,7 @@ END_FUNC slot_table_offset
 ;; reads the caller's frame directly rather than taking the type as an
 ;; argument, because the entry is already in rbx there.
 ;; ============================================================================
-DEF_FUNC_BARE slot_current
+DEF_FUNC_BARE_LOCAL slot_current
     mov rsi, [rbx + SlotEntry.kind]
     mov rcx, [rbp - TIS_TYPE]
     test rsi, rsi
@@ -245,7 +245,7 @@ END_FUNC slot_current
 ;; ============================================================================
 STH_SELF  equ 8
 STH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC slot_tp_hash, STH_FRAME
+DEF_FUNC_LOCAL slot_tp_hash, STH_FRAME
     ; `__hash__ = None` makes the type unhashable -- the one None case
     ; update_one_slot special-cases, where it installs
     ; PyObject_HashNotImplemented.  Asked here for the same reason
@@ -399,7 +399,7 @@ END_FUNC %1
 ;; __bool__, which is the wrong priority.  Installing nb_bool puts it back.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC slot_nb_bool
+DEF_FUNC_LOCAL slot_nb_bool
     lea rsi, [rel sl_bool_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
     test rax, rax
@@ -445,7 +445,7 @@ END_FUNC slot_nb_bool
 ;; ============================================================================
 ;; slot_nb_index(rdi=self) -> int Value or 0
 ;; ============================================================================
-DEF_FUNC slot_nb_index
+DEF_FUNC_LOCAL slot_nb_index
     lea rsi, [rel sl_index_name]
     call dunder_call_1          ; err: 0 checked below
     test rax, rax
@@ -488,7 +488,7 @@ END_FUNC slot_nb_index
 ;; ============================================================================
 ;; slot_nb_int(rdi=self) -> int Value or 0
 ;; ============================================================================
-DEF_FUNC slot_nb_int
+DEF_FUNC_LOCAL slot_nb_int
     lea rsi, [rel sl_int_name]
     call dunder_call_1          ; err: 0 checked below
     test rax, rax
@@ -535,7 +535,7 @@ SNF_SELF  equ 8
 SNF_RET   equ 16
 SNF_BUF   equ 208
 SNF_FRAME equ 208           ; + 0 pushes = 208, 16-aligned
-DEF_FUNC slot_nb_float, SNF_FRAME
+DEF_FUNC_LOCAL slot_nb_float, SNF_FRAME
     mov [rbp - SNF_SELF], rdi
     lea rsi, [rel sl_float_name]
     call dunder_call_1          ; err: 0 checked below
@@ -619,7 +619,6 @@ DEF_FUNC slot_tp_richcompare, STRC_FRAME
     ; op -> dunder name
     extern dunder_call_3
     extern dunder_call_2
-    extern obj_dealloc
     extern cmp_dunder_table
     lea rax, [rel cmp_dunder_table]
     movsxd rcx, edx
@@ -750,7 +749,7 @@ END_FUNC slot_tp_richcompare
 ;; ============================================================================
 SC_EXC   equ 8
 SC_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC slot_sq_contains, SC_FRAME
+DEF_FUNC_LOCAL slot_sq_contains, SC_FRAME
     DUNDER_EXC_SAVE [rbp - SC_EXC]
     lea rdx, [rel sl_contains_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .sc_failed
@@ -1129,7 +1128,7 @@ DEF_BINARY_SLOT slot_nb_imatmul, sl_imatmul_name, nb_imatmul
 ;; GET_LEN in a match statement tries sequence first.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC slot_length
+DEF_FUNC_LOCAL slot_length
     lea rsi, [rel sl_len_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
     test rax, rax
@@ -1213,7 +1212,7 @@ STA_SELF  equ 8
 STA_NAME  equ 16
 STA_FRAME equ 24                    ; 24 + 1 push keeps rsp 16-aligned
 
-DEF_FUNC slot_tp_setattr, STA_FRAME
+DEF_FUNC_LOCAL slot_tp_setattr, STA_FRAME
     push rbx
     mov [rbp - STA_SELF], rdi
     mov [rbp - STA_NAME], rsi
@@ -1273,7 +1272,7 @@ END_FUNC slot_tp_setattr
 ;; A NULL value Value means deletion, which is __delitem__, the same convention
 ;; dict_ass_subscript uses.
 ;; ============================================================================
-DEF_FUNC slot_mp_subscript
+DEF_FUNC_LOCAL slot_mp_subscript
     lea rdx, [rel sl_getitem_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .failed
     test rax, rax
@@ -1291,7 +1290,7 @@ END_FUNC slot_mp_subscript
 SAS_SELF  equ 8
 SAS_KEY   equ 16
 SAS_FRAME equ 24            ; + 1 push = 32
-DEF_FUNC slot_mp_ass_subscript, SAS_FRAME
+DEF_FUNC_LOCAL slot_mp_ass_subscript, SAS_FRAME
     push rbx
     mov [rbp - SAS_SELF], rdi
     mov [rbp - SAS_KEY], rsi
@@ -1359,26 +1358,25 @@ END_FUNC slot_failed
 ;;   exception pending
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC slot_tp_iter, 8    ; + 1 push = 16, 16-aligned
+STI_SELF  equ 8
+STI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC slot_tp_iter, STI_FRAME
     ; `__iter__ = None` disables iteration, and says so in the type's own
     ; name.  This is one of exactly two slots whose wrapper interprets None
     ; -- the other is tp_hash -- and it has to be asked here, before
     ; dunder_call_1 turns a None dunder into "'NoneType' object is not
     ; callable".
-    push rdi
+    mov [rbp - STI_SELF], rdi
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_iter]
     call dunder_lookup
-    pop rdi
+    mov rdi, [rbp - STI_SELF]
     test rax, rax
     jz .sti_go                  ; absent: the ordinary path reports it
     IS_NONE rax, rcx
     je .sti_disabled
-    push rdi
-    sub rsp, 8
     DECREF_V rax, rdx
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - STI_SELF]
 
 .sti_go:
     lea rsi, [rel dunder_iter]
@@ -1472,7 +1470,6 @@ STC_FRAME equ ((STC_BUF + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 extern ap_free
 extern dunder_call
 extern exc_MemoryError_type
-extern sub_list_for_type
 extern recursion_limit
 
 global slot_tp_call
@@ -1705,15 +1702,14 @@ END_FUNC slot_tp_call
 ;;   -> rax = owned Value, or 0 on error
 ;; Fails: 0
 ;; ============================================================================
-global slot_tp_descr_get
-DEF_FUNC_BARE slot_tp_descr_get
+DEF_FUNC_BARE_LOCAL slot_tp_descr_get
     test rsi, rsi
     jnz .stdg_have_obj
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .stdg_have_obj:
     test rdx, rdx
     jnz .stdg_have_owner
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
 .stdg_have_owner:
     lea rcx, [rel sl_get_name]
     jmp dunder_call_3
@@ -1730,8 +1726,7 @@ STDS_VAL   equ 24
 STDS_FN    equ 32
 STDS_ARGS  equ 56               ; 3 qwords: [rbp-56]=descr, [rbp-48]=obj, [rbp-40]=val
 STDS_FRAME equ 64               ; + 0 pushes = 64, 16-aligned
-global slot_tp_descr_set
-DEF_FUNC slot_tp_descr_set, STDS_FRAME
+DEF_FUNC_LOCAL slot_tp_descr_set, STDS_FRAME
     mov [rbp - STDS_DESC], rdi
     mov [rbp - STDS_OBJ], rsi
     mov [rbp - STDS_VAL], rdx
@@ -1800,7 +1795,8 @@ TIS_OWNER equ 32            ; the MRO entry whose tp_dict answered
 TIS_BEST  equ 40            ; the strongest answer so far for this slot's group
 TIS_RANK  equ 48            ; and how strong it is: 2 wrapper, 1 inherited, 0 none
 TIS_SRC   equ 56            ; which type an inherited slot is read from
-TIS_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
+TIS_TMP   equ 72            ; a temporary held across a call
+TIS_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
 
 DEF_FUNC type_install_slots, TIS_FRAME
     push rbx
@@ -2044,9 +2040,9 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; found" does not mean "not there".  Clearing unconditionally emptied
     ; tp_call on every metaclass, and `Circle()` for a class with an ABCMeta
     ; metaclass became "'ABCMeta' object is not callable".
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     call slot_current           ; rax = what the slot holds now
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     cmp rax, [rbx + SlotEntry.wrapper]
     jne .skip
 
@@ -2065,19 +2061,19 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; base's table to write a 0 into would break the inheritance it stands for.
     test rdx, rdx
     jnz .store_indirect_write
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     call slot_table_offset
     mov rcx, [rbp - TIS_TYPE]
     mov rcx, [rcx + rax]
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     test rcx, rcx
     jz .skip
 .store_indirect_write:
-    push rdx
+    mov [rbp - TIS_TMP], rdx
     mov rdi, [rbp - TIS_TYPE]
     mov rsi, [rbx + SlotEntry.kind]
     call slot_ensure_table      ; rax = the method table
-    pop rdx
+    mov rdx, [rbp - TIS_TMP]
     mov rbx, [rbp - TIS_ENTRY]
     mov rcx, [rbx + SlotEntry.offset]
     mov [rax + rcx], rdx

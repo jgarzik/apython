@@ -4,20 +4,12 @@
 %include "macros.inc"
 %include "object.inc"
 extern type_number_methods
-extern type_refresh_attr_flags
 
-extern gc_alloc
-extern gc_track
 extern gc_dealloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern set_exception
-extern none_singleton
-extern obj_incref
-extern dict_new
 extern dict_get_mro
-extern str_from_cstr
 extern str_from_cstr_heap
 extern type_getattr
 extern type_getattr_meta
@@ -25,30 +17,21 @@ extern type_lookup_cached
 extern dunder_name_obj
 extern ap_strcmp
 extern type_repr
-extern exc_AttributeError_type
 extern exc_TypeError_type
 extern func_type
 extern type_type
-extern sub_list_for_type
-extern object_method_getattribute
 extern dunder_get
 extern dunder_call_3
 extern dunder_lookup
-extern dunder_call_2
-extern builtin_func_type
-extern dict_type
 extern tuple_type
 extern int_type
 extern str_type
-extern staticmethod_type
 extern method_new
 extern instance_new
 extern int_sub_new
 extern str_sub_new
 extern tuple_sub_fill
 extern builtin_sub_init_base
-extern classmethod_type
-extern property_type
 
 
 ;; ============================================================================
@@ -183,9 +166,14 @@ END_FUNC obj_call_finalizer
 ;; instance_dealloc(rdi=self) -> void
 ID_EXC   equ 8
 ID_OWNED equ 16          ; whether the reference below is ours to drop
-ID_FRAME equ 24             ; + 1 push = 32
+ID_TYPE  equ 24             ; the type, across a call
+ID_HDR   equ 32             ; the slot walk's floor, across XDECREF_V
+ID_CNT   equ 40             ; tail slots left, across XDECREF_V
+ID_FRAME equ 40             ; + 3 pushes = 64, 16-aligned
 DEF_FUNC instance_dealloc, ID_FRAME
     push rbx
+    push r12
+    push r13
 
     mov rbx, rdi                ; rbx = self
 
@@ -216,7 +204,6 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; dict word -- not PyInstanceObject_size.  Assuming the latter made a
     ; list subclass treat its own `allocated` and `ob_item` fields as slot
     ; values and DECREF them.
-    push r12
     mov rax, [rbx + PyObject.ob_type]
     mov rcx, [rax + PyTypeObject.tp_dictoffset]
     test rcx, rcx
@@ -257,16 +244,15 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; No dict word: a str subclass, whose header is the base's, not
     ; PyInstanceObject's.  Using 24 there found a phantom slot at +24 --
     ; PyStrObject.ob_hash -- and XDECREF'd the hash as if it were a pointer.
-    push rax
+    mov [rbp - ID_TYPE], rax
     mov rdi, rax
     call instance_slot_floor
     mov rcx, rax
-    pop rax
+    mov rax, [rbp - ID_TYPE]
     test rcx, rcx
     jnz .id_have_hdr
     mov rcx, OBJ_HEADER_SIZE
 .id_have_hdr:
-    push r13
     mov r13, [rax + PyTypeObject.tp_dictoffset]
     cmp r13, TP_DICT_AT_TAIL
     jne .id_dict_off_ok
@@ -285,14 +271,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     jb .id_slots_done
     cmp r12, r13
     je .slot_decref_loop        ; the instance dict, released above
-    push rcx
+    mov [rbp - ID_HDR], rcx
     lea rdi, [rbx + r12]
     mov rdi, [rdi]              ; slot Value
     XDECREF_V rdi, rsi
-    pop rcx
+    mov rcx, [rbp - ID_HDR]
     jmp .slot_decref_loop
 .id_slots_done:
-    pop r13
 
     ; And the slots that live at the TAIL, which a str subclass's do: past
     ; the characters and past the word the tail __dict__ occupies.  They are
@@ -304,17 +289,16 @@ DEF_FUNC instance_dealloc, ID_FRAME
     INST_DICT_TAIL r12, rbx
     lea r12, [r12 + rcx*8]      ; the last one; downwards, as above
 .id_tail_loop:
-    push rcx
+    mov [rbp - ID_CNT], rcx
     mov rdi, [r12]
     XDECREF_V rdi, rsi
-    pop rcx
+    mov rcx, [rbp - ID_CNT]
     sub r12, 8
     dec rcx
     jnz .id_tail_loop
 .id_tail_done:
 
 .no_slots:
-    pop r12
 
     ; XDECREF the instance dict; a type may have no dict slot at all.  AFTER
     ; the slots, which is the order CPython's subtype_dealloc uses and so the
@@ -380,14 +364,9 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; walk is written out.  Only when ob_size is positive: tuple_sub_fill
     ; allocates nothing for an empty one and leaves ob_item unwritten, so
     ; there is nothing there to read, let alone free.
-    ;
-    ; r12 and r13 belong to the caller here -- instance_dealloc saves only
-    ; rbx -- so they are pushed around the loop rather than simply used.
     mov rax, [rbx + PyTupleObject.ob_size]
     test rax, rax
     jle .id_no_storage
-    push r12
-    push r13
     mov r12, rax
     xor r13d, r13d
 .id_tuple_loop:
@@ -402,8 +381,6 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov qword [rbx + PyTupleObject.ob_size], 0
     mov rdi, [rbx + PyTupleObject.ob_item]
     mov qword [rbx + PyTupleObject.ob_item], 0
-    pop r13
-    pop r12
     test rdi, rdi
     jz .id_no_storage
     call ap_free
@@ -467,16 +444,19 @@ DEF_FUNC instance_dealloc, ID_FRAME
 .id_no_storage:
 
     ; Save ob_type before freeing (gc_dealloc reads ob_type, then frees)
-    push qword [rbx + PyObject.ob_type]
+    mov rax, [rbx + PyObject.ob_type]
+    mov [rbp - ID_TYPE], rax
 
     ; Free the instance (GC-aware) — must happen before type DECREF
     mov rdi, rbx
     call gc_dealloc
 
     ; DECREF ob_type (the class) AFTER freeing the instance
-    pop rdi
+    mov rdi, [rbp - ID_TYPE]
     call obj_decref
 
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -709,6 +689,7 @@ END_FUNC instance_repr_inner
 IRD_OBJ   equ 8
 IRD_MOD   equ 16
 IRD_NAME  equ 24
+IRD_TMP   equ 32            ; the attribute name str, or the result
 IRD_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC instance_repr_default, IRD_FRAME
@@ -720,7 +701,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
 
     CSTRING rdi, "__qualname__"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IRD_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
@@ -738,12 +719,12 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     xor eax, eax
 .ird_have_name:
     mov [rbp - IRD_NAME], rax
-    pop rdi
+    mov rdi, [rbp - IRD_TMP]
     call obj_decref
 
     CSTRING rdi, "__module__"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IRD_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
@@ -761,7 +742,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     xor eax, eax
 .ird_have_mod:
     mov [rbp - IRD_MOD], rax
-    pop rdi
+    mov rdi, [rbp - IRD_TMP]
     call obj_decref
 
     ; "builtins" is not printed, exactly as CPython's object_repr has it.
@@ -793,7 +774,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
 .ird_no_name:
     extern obj_default_repr_named
     call obj_default_repr_named
-    push rax
+    mov [rbp - IRD_TMP], rax
     mov rdi, [rbp - IRD_NAME]
     test rdi, rdi
     jz .ird_no_name_ref
@@ -804,7 +785,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_no_mod_ref
     call obj_decref
 .ird_no_mod_ref:
-    pop rax
+    mov rax, [rbp - IRD_TMP]
     pop rbx
     leave
     ret
@@ -818,6 +799,7 @@ END_FUNC instance_repr_default
 IS_EXC   equ 8
 IS_BAD   equ 16            ; what __str__ answered instead of a str, owned
 IS_OWNER equ 24            ; the type whose dict held __str__
+IS_SLOT  equ 32            ; the base's tp_str, across the tp_repr lookup
 IS_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; instance_str(rdi=self) -> rax = PyStrObject* or 0
@@ -917,17 +899,15 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     ; `int.__str__ is object.__str__`, and so does list's.  Taking the base's
     ; tp_str unconditionally meant an int subclass that defined __repr__ still
     ; printed as the number.
-    push r12
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, PyTypeObject.tp_str
     call base_slot
-    mov r12, rax
+    mov [rbp - IS_SLOT], rax
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, PyTypeObject.tp_repr
     call base_slot
-    cmp rax, r12
-    mov rax, r12
-    pop r12
+    cmp rax, [rbp - IS_SLOT]
+    mov rax, [rbp - IS_SLOT]
     je .is_generic              ; the base defers to its own repr; so do we
     test rax, rax
     jz .is_generic
@@ -968,7 +948,6 @@ END_FUNC instance_str_inner
 ; Local frame offsets for .normal_type_call (rbp-relative, after 5 pushes + sub rsp, 24)
 TC_SAVED    equ 40              ; the five registers .normal_type_call pushes
 TC_NEW_FUNC equ 48              ; saved __new__ func pointer
-TC_NEW_TAG  equ 56              ; saved __new__ result tag
 ; The keywords this call was made with.  __new__ consumes kw_names_pending, so
 ; __init__ has to be handed it again -- otherwise `M(name, bases, ns, **kwds)`
 ; reaches __init__ with the keyword values as extra positional arguments, and
@@ -1321,22 +1300,9 @@ DEF_FUNC type_call
 .type_three_bad_ns:
     SET_EXC exc_TypeError_type, "type() argument 3 must be dict"
 .type_three_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
-    leave
-    ret
-
-.type_bool:
-    extern bool_type
-    lea rax, [rel bool_type]
-    INCREF rax
-    leave
-    ret
-.type_none:
-    extern none_type
-    lea rax, [rel none_type]
-    INCREF rax
     leave
     ret
 
@@ -1420,9 +1386,8 @@ DEF_FUNC type_call
     ; points and hashed one afresh on every instantiation, and released it two
     ; lines later.  Three of those per object made is most of what a heaptype
     ; instance cost over object()'s.
-    push rax
     TC_NAME rcx, tc_abstract_name_obj, tc_abstract_name
-    pop rdi
+    mov rdi, [rbx + PyTypeObject.tp_dict]   ; reloaded: the call clobbered rax
     mov rsi, rcx
     call dict_get_mro           ; a type's namespace: "not here" on a failure
     test rax, rax
@@ -1857,7 +1822,7 @@ DEF_FUNC type_call
     ; __init__ must return None, and CPython says so rather than dropping
     ; whatever it got: a __init__ with a stray `return self` is a common
     ; mistake and answering silently hides it.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .init_bad_return
 
@@ -2077,23 +2042,6 @@ DEF_FUNC type_call
     RET_NULL
     ret
 
-.int_subclass_call:
-    ; rbx = type, r12 = args, r13 = nargs
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call int_sub_new
-    test rax, rax
-    jz .int_sub_error
-.int_sub_epilogue:
-    add rsp, 56                 ; undo the locals; must match the sub above
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
 .init_not_callable:
     ; The argument carve is on the stack and r14 is the instance: the exit a
     ; raising __init__ takes undoes the first and releases the second.
@@ -2546,11 +2494,10 @@ DEF_FUNC instance_traverse
     ; No dict word: a str subclass, whose header is the base's, not
     ; PyInstanceObject's.  Using 24 there found a phantom slot at +24 --
     ; PyStrObject.ob_hash -- and XDECREF'd the hash as if it were a pointer.
-    push rax
     mov rdi, rax
     call instance_slot_floor
     mov rcx, rax
-    pop rax
+    mov rax, [rbx + PyObject.ob_type]   ; reloaded: the call clobbered it
     test rcx, rcx
     jnz .it_have_hdr
     mov rcx, OBJ_HEADER_SIZE

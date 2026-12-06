@@ -32,16 +32,12 @@
 %include "object.inc"
 %include "pyexpat.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
-extern str_new_heap
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern builtin_func_new
 extern ap_malloc
@@ -57,7 +53,6 @@ extern exc_ValueError_type
 extern exc_MemoryError_type
 extern exc_OverflowError_type
 extern tuple_new
-extern none_singleton
 extern bool_true
 extern bool_false
 extern str_type
@@ -198,7 +193,6 @@ px_e_sep:       db "namespace_separator must be a one-character string or None",
 px_e_intern:    db "intern must be a dict or None", 0
 px_e_index:     db "_pyexpatcore: handler index out of range", 0
 px_e_data:      db "Parse() argument must be str or a bytes-like object", 0
-px_e_callable:  db "handler must be callable or None", 0
 px_e_flag:      db "_pyexpatcore: unknown flag", 0
 
 ; One field of the status tuple: int_from_i64 answers with the old
@@ -220,7 +214,7 @@ section .text
 ;; because a freed slot's memory may have been reused and libexpat
 ;; dereferences whatever it is handed.
 ;; ============================================================================
-DEF_FUNC px_handle_at
+DEF_FUNC_LOCAL px_handle_at
     test rdi, rdi
     js .bad
     RT_LOCK_GATED px_handle_lock
@@ -324,7 +318,7 @@ END_FUNC px_handle_alloc
 ;; obj_as_index, not int_to_i64: the latter reads PyIntObject fields off
 ;; whatever it is handed, so a str argument had its header read as a number.
 ;; ============================================================================
-DEF_FUNC_BARE px_arg_int
+DEF_FUNC_BARE_LOCAL px_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -346,7 +340,7 @@ PAS_VALUE equ 16
 PAS_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL px_arg_str_or_none, PAS_FRAME
     mov [rbp - PAS_MSG], rsi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .none
     V_TEST_PTR rdi, rax
@@ -400,7 +394,7 @@ PN_SEP    equ 32
 PN_INTERN equ 40
 PN_MAPPER equ 48
 PN_FRAME  equ 56                ; + 1 push = 64, 16-aligned
-DEF_FUNC px_parser_new, PN_FRAME
+DEF_FUNC_LOCAL px_parser_new, PN_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -411,7 +405,7 @@ DEF_FUNC px_parser_new, PN_FRAME
     cmp rsi, 4
     jne .nargs
     mov rax, [rdi + 24]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .encoding
     mov [rbp - PN_MAPPER], rax
@@ -456,7 +450,7 @@ DEF_FUNC px_parser_new, PN_FRAME
     ; intern: a dict or None.
     mov rdi, [rbp - PN_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .no_intern
     V_TEST_PTR rdi, rax
@@ -601,7 +595,7 @@ END_FUNC px_register_encoding
 
 ;; px_latin1_alias(rdi = unused, rsi = name, rdx = XML_Encoding*) -> XML_Status
 ;; Private callers of parser_new can still omit the Python mapper.
-DEF_FUNC_BARE px_latin1_alias
+DEF_FUNC_BARE_LOCAL px_latin1_alias
     lea rdi, [rel px_iso8859_name]
     xor ecx, ecx
 .name:
@@ -690,7 +684,7 @@ EC_SAVED  equ 56
 EC_INDEX  equ 64
 EC_SLOT   equ 72
 EC_FRAME  equ 80
-DEF_FUNC px_parser_child, EC_FRAME
+DEF_FUNC_LOCAL px_parser_child, EC_FRAME
     mov [rbp - EC_SAVED], rsp
     and rsp, -16
     mov [rbp - EC_ARGS], rdi
@@ -731,7 +725,7 @@ DEF_FUNC px_parser_child, EC_FRAME
     jne .bad_list
     mov rcx, [rcx + PyListObject.ob_item]
     mov [rbp - EC_LIST], rcx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     xor edx, edx
 .check_list:
     cmp [rcx + rdx*8], rax
@@ -856,7 +850,7 @@ END_FUNC px_parser_child
 ;; Remove the table slot before releasing resources that may run Python.
 ;; ============================================================================
 PF_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC px_parser_free, PF_FRAME
+DEF_FUNC_LOCAL px_parser_free, PF_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -893,7 +887,7 @@ DEF_FUNC px_parser_free, PF_FRAME
 .done:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -927,7 +921,7 @@ PS_H      equ 8
 PS_TUP    equ 16
 PS_ITEMS  equ 24
 PS_FRAME  equ 40                ; + 1 push = 48, 16-aligned
-DEF_FUNC px_parser_status, PS_FRAME
+DEF_FUNC_LOCAL px_parser_status, PS_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1025,7 +1019,7 @@ END_FUNC px_parser_status
 ;; for the same reason.
 ;; ============================================================================
 ES_FRAME equ 24                 ; + 1 push = 32, 16-aligned
-DEF_FUNC px_error_string, ES_FRAME
+DEF_FUNC_LOCAL px_error_string, ES_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1047,7 +1041,7 @@ DEF_FUNC px_error_string, ES_FRAME
 .none:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1146,7 +1140,7 @@ SH_IDX    equ 24
 SH_FN     equ 32
 SH_ROW    equ 40
 SH_FRAME  equ 48                ; + 1 push = 56 ... padded below
-DEF_FUNC px_set_handler, 56
+DEF_FUNC_LOCAL px_set_handler, 56
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1174,7 +1168,7 @@ DEF_FUNC px_set_handler, 56
 
     mov rdi, [rbp - SH_ARGS]
     mov rdi, [rdi + 16]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .clearing
     mov [rbp - SH_FN], rdi
@@ -1238,7 +1232,7 @@ DEF_FUNC px_set_handler, 56
 .done:
     mov rsp, rbx
     pop rbx
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1297,7 +1291,7 @@ PP_SAVED  equ 48            ; rsp before `and rsp, -16`
 PP_STATUS equ 56            ; what XML_Parse answered
 PP_FLUSH  equ 64            ; ParseFile defers delivery between its reads
 PP_FRAME  equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC px_parse, PP_FRAME
+DEF_FUNC_LOCAL px_parse, PP_FRAME
     ; The saved rsp goes in a FRAME SLOT, not in a callee-saved register: the
     ; obvious `push rbx / mov rbx, rsp` then wants rbx for the status too, and
     ; using it for both restored rsp to 1 on the way out.  An rbp-relative
@@ -1497,7 +1491,7 @@ SF_VALUE  equ 32
 SF_SAVED  equ 40
 SF_BUFFER equ 48
 SF_FRAME  equ 48                ; + 0 pushes = 48, 16-aligned
-DEF_FUNC px_set_flag, SF_FRAME
+DEF_FUNC_LOCAL px_set_flag, SF_FRAME
     mov [rbp - SF_SAVED], rsp
     and rsp, -16
     mov [rbp - SF_ARGS], rdi
@@ -1619,7 +1613,7 @@ DEF_FUNC px_set_flag, SF_FRAME
     call XML_SetReturnNSTriplet wrt ..plt
 .done:
     mov rsp, [rbp - SF_SAVED]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1691,7 +1685,7 @@ PB_ARGS  equ 16
 PB_NARGS equ 24
 PB_H     equ 32
 PB_FRAME equ 32
-DEF_FUNC px_parser_base, PB_FRAME
+DEF_FUNC_LOCAL px_parser_base, PB_FRAME
     mov [rbp - PB_SAVED], rsp
     and rsp, -16
     mov [rbp - PB_ARGS], rdi
@@ -1735,7 +1729,7 @@ DEF_FUNC px_parser_base, PB_FRAME
     jz .oom
     jmp .done
 .none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .done:
     mov rsp, [rbp - PB_SAVED]

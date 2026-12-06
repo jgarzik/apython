@@ -21,7 +21,6 @@
 %include "sync.inc"
 %include "sqlite3.inc"
 
-ASM_INIT
 
 extern rt_attach_if_threaded
 extern rt_detach_if_threaded
@@ -29,7 +28,6 @@ extern sq_callback_tracebacks
 extern sq_data_error_type
 extern sq_cb_free_if_set
 extern sq_arg_int64_strict
-extern sq_arg_bytes_like
 
 extern exc_fetch
 extern exc_restore
@@ -41,8 +39,6 @@ extern obj_getattr_raw
 extern obj_getattr_opt
 extern obj_is_true
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern str_from_cstr_heap
 extern str_new_heap
 extern bytes_from_data
@@ -50,11 +46,9 @@ extern bytes_utf8_check
 extern ap_malloc
 extern ap_free
 
-extern none_singleton
 extern bool_true
 extern bool_type
 extern int_type
-extern float_type
 extern str_type
 extern bytes_type
 extern bytearray_type
@@ -124,7 +118,7 @@ section .text
 ;; ============================================================================
 ;; sq_cb_gil_enter() -> rax = 1 if this call acquired the GIL, 0 if held
 ;; ============================================================================
-DEF_FUNC sq_cb_gil_enter
+DEF_FUNC_LOCAL sq_cb_gil_enter
     mov rax, [gs:ThreadState.ts_self]
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     je .already_held
@@ -141,7 +135,7 @@ END_FUNC sq_cb_gil_enter
 ;; ============================================================================
 ;; sq_cb_gil_leave(rdi = acquired_flag) -> nothing
 ;; ============================================================================
-DEF_FUNC sq_cb_gil_leave
+DEF_FUNC_LOCAL sq_cb_gil_leave
     test rdi, rdi
     jz .done
     call rt_detach_if_threaded
@@ -304,7 +298,7 @@ DEF_FUNC_LOCAL sq_cb_call_args, CCA_FRAME
     DECREF_V rdi, rcx
 .not_callable:
     SET_EXC exc_TypeError_type, "object is not callable"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -361,7 +355,7 @@ DEF_FUNC_LOCAL sq_cb_build_args, CBA_FRAME
     cmp eax, SQLITE_BLOB
     je .val_blob
     ; SQLITE_NULL (or unknown)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     jmp .store
 
@@ -518,7 +512,7 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     mov [rbp - CSR_VAL], rsi
 
     ; None -> NULL
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .res_null
 
@@ -1502,7 +1496,7 @@ DEF_FUNC_LOCAL sq_cb_cstr_or_none
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

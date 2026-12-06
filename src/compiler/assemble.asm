@@ -43,6 +43,7 @@ extern exc_SyntaxError_type
 AR_N     equ 16
 AR_OFF   equ 32
 AR_CHG   equ 40
+AR_TMP   equ 24          ; a temporary held across a call
 AR_FRAME equ 40          ; + 5 pushes = 80
 
 section .text
@@ -132,10 +133,10 @@ DEF_FUNC asm_resolve, AR_FRAME
     shl rdx, INSTR_SHIFT
     test byte [rax + rdx + Instr.flags], IF_LABELARG
     jnz .seed_next
-    push rcx
+    mov [rbp - AR_TMP], rcx
     mov edi, [rax + rdx + Instr.oparg]
     call asm_nprefix
-    pop rcx
+    mov rcx, [rbp - AR_TMP]
     mov r15, [rbx + CompUnit.prefix + Buf.data]
     mov [r15 + rcx], al
 .seed_next:
@@ -828,6 +829,7 @@ AL_LINE  equ 56
 AL_ENDD  equ 64          ; end_line - line, the same on every chunk
 AL_COL   equ 72
 AL_ECOL  equ 80
+AL_CHUNK equ 88          ; the chunk length, across its encoding
 AL_FRAME equ 88          ; + 3 pushes = 112
 DEF_FUNC asm_linetable, AL_FRAME
     push rbx
@@ -902,7 +904,7 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov rdi, [rbp - AL_OUT]
     lea rsi, [rcx - 1]
     or rsi, 0x80 | (14 << 3)
-    push rcx
+    mov [rbp - AL_CHUNK], rcx
     call buf_push_u8
     mov rdi, [rbp - AL_OUT]
     mov rsi, [rbp - AL_LINE]
@@ -919,7 +921,7 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov rsi, [rbp - AL_ECOL]
     inc rsi
     call asm_loc_varint
-    pop rcx
+    mov rcx, [rbp - AL_CHUNK]
     sub [rbp - AL_SIZE], rcx
     jmp .col_chunk
 
@@ -940,13 +942,13 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov rdi, [rbp - AL_OUT]
     lea rsi, [rcx - 1]
     or rsi, 0x80 | (13 << 3)
-    push rcx
+    mov [rbp - AL_CHUNK], rcx
     call buf_push_u8
     mov rdi, [rbp - AL_OUT]
     mov rsi, [rbp - AL_LINE]
     call asm_loc_svarint
     mov qword [rbp - AL_LINE], 0        ; only the first chunk carries a delta
-    pop rcx
+    mov rcx, [rbp - AL_CHUNK]
     sub [rbp - AL_SIZE], rcx
     jmp .line_chunk
 
@@ -975,9 +977,9 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov rdi, [rbp - AL_OUT]
     lea rsi, [rcx - 1]
     or rsi, 0x80 | (15 << 3)
-    push rcx
+    mov [rbp - AL_CHUNK], rcx
     call buf_push_u8
-    pop rcx
+    mov rcx, [rbp - AL_CHUNK]
     sub [rbp - AL_SIZE], rcx
     jmp .no_location
 
@@ -1667,7 +1669,8 @@ END_FUNC asm_kinds_bytes
 ;; would reject a table without it.
 ;; ============================================================================
 EV2_MSB   equ 24
-EV2_FRAME equ 32          ; + 2 pushes = 40
+EV2_SHIFT equ 32          ; a temporary held across buf_push_u8
+EV2_FRAME equ 32          ; + 2 pushes = 48, 16-aligned
 DEF_FUNC asm_exc_varint, EV2_FRAME
     push rbx
     push r12
@@ -1681,10 +1684,10 @@ DEF_FUNC asm_exc_varint, EV2_FRAME
     je .emit_last
     mov rax, r12
     mov r8, rcx
-    push rcx
+    mov [rbp - EV2_SHIFT], rcx
     mov ecx, r8d
     shr rax, cl
-    pop rcx
+    mov rcx, [rbp - EV2_SHIFT]
     test rax, rax
     jnz .emit_chunks
     sub ecx, 6
@@ -1701,11 +1704,11 @@ DEF_FUNC asm_exc_varint, EV2_FRAME
     or eax, 0x40                        ; more chunks follow
     or rax, [rbp - EV2_MSB]
     mov qword [rbp - EV2_MSB], 0        ; only the first byte carries it
-    push r8
+    mov [rbp - EV2_SHIFT], r8
     mov rdi, rbx
     mov rsi, rax
     call buf_push_u8
-    pop r8
+    mov r8, [rbp - EV2_SHIFT]
     sub r8, 6
     test r8, r8
     jg .chunk_loop
@@ -1740,8 +1743,6 @@ AX_H     equ 56
 AX_START equ 64
 AX_FRAME equ 72          ; + 3 pushes = 96
 DEF_FUNC asm_exctab, AX_FRAME
-%ifdef COMP_DEBUG_HANDLERS
-%endif
     push rbx
     push r12
     push r13
@@ -2122,4 +2123,3 @@ DEF_FUNC asm_check_labels, CL_FRAME
     ret
 END_FUNC asm_check_labels
 
-ASM_INIT

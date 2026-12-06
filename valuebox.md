@@ -71,9 +71,9 @@ so equal integers have equal representations and no reader takes a lock.
 
 `.alloc`/`.size`/`.d` are GMP's `mpz_t` with `alloc = 0`: any `mpz_*` or
 `mpn_*` function may read an integer through `[obj + PyIntObject.mpz]`, and
-none may write one in place. `src/pyo/int_arith.asm` does the arithmetic on
+none may write one in place. `src/pyo/int/arith.asm` does the arithmetic on
 (limb pointer, signed count) views -- in registers for operands of up to two
-limbs, through the loops in `src/pyo/int_limb.asm` beyond, and through GMP's
+limbs, through the loops in `src/pyo/int/limb.asm` beyond, and through GMP's
 `mpn` layer where the thresholds in `object.inc` say it is faster. Code that
 still builds a result with `mpz_*` initialises a fresh object's `mpz_t` and
 writes that; `int_shrink` then copies a result of up to three limbs back into

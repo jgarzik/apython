@@ -13,16 +13,11 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern ap_strlen
-extern sys_getcwd
-extern ap_strcmp
-extern ap_memcmp
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
-extern none_singleton
 extern module_type
 extern obj_call_n
 extern exc_set_import
@@ -31,7 +26,6 @@ extern str_intern_cstr
 extern dict_new
 extern list_new
 extern list_append
-extern type_type
 extern module_new
 extern fatal_error
 extern eval_frame
@@ -39,10 +33,6 @@ extern frame_new
 extern frame_free
 extern code_from_path
 extern path_is_source
-extern sys_open
-extern sys_close
-extern sys_read
-extern sys_stat
 
 ; Marshal globals (save/restore across nested loads)
 
@@ -89,13 +79,21 @@ IF_PARENT   equ 104          ; the module the next component hangs off
 IF_LEAF     equ 112          ; the module the walk has reached
 IF_FAILLEN  equ 120          ; length of the prefix to blame in an error
 IF_FAILPAR  equ 128          ; length of its parent, when that is the reason
-IF_FRAME    equ 136            ; + 5 pushes = 176, 16-aligned
+IF_WEND     equ 144          ; where the walked component ends
+IF_WPFX     equ 152          ; the walked prefix string, owned
+IF_WKEY     equ 160          ; the bare component key, owned
+IF_CMOD     equ 168          ; the owned module of a sys.modules hit
+IF_ARGV     equ 176          ; one-Value argument vector
+IF_TMP      equ 184          ; a temporary held across a call
+IF_VAL      equ 192          ; a value held across a call
+IF_FRAME    equ 200            ; + 5 pushes = 240, 16-aligned
 
 ; --- import_find_and_load frame layout ---
 ; path_component buffer lives on stack below frame locals
 FL_NAME     equ 8            ; name_str (PyObject*)
 FL_LEAF     equ 16           ; leaf name cstr ptr
 FL_LEAFLEN  equ 24           ; leaf name length
+FL_TMP      equ 32           ; a temporary held across a call
 FL_FRAME    equ 56            ; + 5 pushes = 96, 16-aligned
 FL_STKSZ    equ 4096         ; stack buffer for path component
 
@@ -131,9 +129,9 @@ IRR_ARG2  equ 48            ; args[2] = level Value
 IRR_ARG1  equ 56            ; args[1] = globals
 IRR_ARG0  equ 64            ; args[0] = name
 IRR_BUF   equ 1096          ; 1024 bytes, [rbp-1096, rbp-72)
-global import_resolve_relative
+IRR_TMP   equ 1104          ; a temporary held across a call
 IRR_FRAME equ 1104          ; + 2 pushes = 1120, 16-aligned
-DEF_FUNC import_resolve_relative, IRR_FRAME
+DEF_FUNC_LOCAL import_resolve_relative, IRR_FRAME
     push rbx
     push r12
     mov [rbp - IRR_NAME], rdi
@@ -190,17 +188,17 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
 .irr_fallback:
     ; Early bootstrap fallback before _importlib_bootstrap is loaded.
     mov rsi, [rbp - IRR_GLOBS]
-    push rsi
+    mov [rbp - IRR_TMP], rsi
     lea rdi, [rel irr_package_key]
     call str_from_cstr_heap
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - IRR_TMP]
     mov rsi, rbx
     call dict_get           ; err: tested once the key is released
-    push rax
+    mov [rbp - IRR_TMP], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - IRR_TMP]
     ERR_PENDING .irr_fail       ; the globals held a key that would not compare
     test rax, rax
     jz .irr_no_package
@@ -256,9 +254,9 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
     mov [rbp - IRR_LEN], rcx
     lea rdi, [rbx + rcx]
     lea rsi, [rax + PyStrObject.data]
-    push rdx
+    mov [rbp - IRR_TMP], rdx
     call ap_memcpy
-    pop rdx
+    mov rdx, [rbp - IRR_TMP]
     add [rbp - IRR_LEN], rdx
 
 .irr_build:
@@ -282,7 +280,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
 .irr_no_package:
     SET_EXC exc_ImportError_type, "attempted relative import with no known parent package"
 .irr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -337,7 +335,12 @@ END_FUNC import_add_path_cstr
 ;; import_init(rdi=argc, rsi=argv) -> nothing
 ;; Initialize pathconfig, sys, builtin modules, and sys.path.
 ;; ============================================================================
-DEF_FUNC import_init
+II_KEY   equ 8              ; a str key, held until released
+II_NAME  equ 16             ; a str name, held until released
+II_IDX   equ 24             ; the builtin-module row index
+II_CNAME equ 32             ; the row's C name
+II_FRAME equ 32             ; + 2 pushes = 48, 16-aligned
+DEF_FUNC import_init, II_FRAME
     push rbx
     push r12
     mov rbx, rdi                ; argc
@@ -359,26 +362,24 @@ DEF_FUNC import_init
     mov [rel builtin_modules_cache], rax
     CSTRING rdi, "sys"
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    mov [rbp - II_KEY], rax
     mov rdi, [rel builtin_modules_cache]
     mov rsi, rax
     extern sys_module_obj
     mov rdx, [rel sys_module_obj]
     call dict_set_str
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - II_KEY]
     call obj_decref
 
     ; Register builtins module in sys.modules
     lea rdi, [rel im_builtins]
     call str_from_cstr_heap
-    push rax                    ; key
+    mov [rbp - II_KEY], rax
 
     ; Create builtins module wrapping existing builtins dict
     lea rdi, [rel im_builtins]
     call str_from_cstr_heap
-    push rax                    ; save name for DECREF
+    mov [rbp - II_NAME], rax
     mov rdi, rax
     mov rsi, [rel builtins_dict_global]
     call module_new
@@ -387,20 +388,19 @@ DEF_FUNC import_init
     ; in CPython -- `len.__self__` is <module 'builtins'> there, and pickling
     ; a builtin by name goes through it.  sys.modules holds the reference.
     mov [rel builtins_module_obj], rax
-    pop rdi                     ; DECREF name (module_new INCREF'd)
+    mov rdi, [rbp - II_NAME]    ; DECREF name (module_new INCREF'd)
     call obj_decref
 
     ; dict_set(sys_modules, "builtins", builtins_module)
     mov rdi, [rel sys_modules_dict]
-    pop rsi                     ; key = "builtins"
-    push rsi                    ; re-save key for DECREF
+    mov rsi, [rbp - II_KEY]     ; key = "builtins"
     mov rdx, rbx
     call dict_set_str
     mov rdi, [rel builtin_modules_cache]
-    mov rsi, [rsp]
+    mov rsi, [rbp - II_KEY]
     mov rdx, rbx
     call dict_set_str
-    pop rdi                     ; DECREF key (dict_set INCREF'd)
+    mov rdi, [rbp - II_KEY]     ; DECREF key (dict_set INCREF'd)
     call obj_decref
     mov rdi, rbx                ; DECREF module (dict_set INCREF'd)
     call obj_decref
@@ -430,18 +430,14 @@ DEF_FUNC import_init
     test rbx, rbx
     jz .ii_mod_next                         ; wired above, or by sys_module_init
     mov rdi, [rax + rcx + BuiltinModule.name]
-    push r12                                ; r12 is the loop index and also
-    push rdi                                ; the frame register; save it here
+    mov [rbp - II_IDX], r12
+    mov [rbp - II_CNAME], rdi
     call rbx
     mov rbx, rax                            ; the module, owned
-    pop rdi
-    push rdi                                ; keep C name to check lazy list
-    sub rsp, 8
+    mov rdi, [rbp - II_CNAME]
     call str_from_cstr_heap
-    add rsp, 8
-    pop rcx                                 ; C name
-    push rax                                ; the key
-    push rax                                ; pushed twice to keep rsp aligned
+    mov rcx, [rbp - II_CNAME]
+    mov [rbp - II_KEY], rax
     ; Keep _sre lazy (in builtin_modules_cache only) until imported so startup
     ; does not expose regex internals in sys.modules.
     cmp dword [rcx], '_sre'
@@ -455,15 +451,14 @@ DEF_FUNC import_init
     call dict_set_str
 .ii_skip_sysmod:
     mov rdi, [rel builtin_modules_cache]
-    mov rsi, [rsp]
+    mov rsi, [rbp - II_KEY]
     mov rdx, rbx
     call dict_set_str
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - II_KEY]
     call obj_decref                         ; the key; dict_set took its own
     mov rdi, rbx
     call obj_decref                         ; the module, likewise
-    pop r12
+    mov r12, [rbp - II_IDX]
 .ii_mod_next:
     inc r12
     jmp .ii_mod_loop
@@ -509,17 +504,15 @@ DEF_FUNC import_init
     jz .pp_skip_sep             ; empty entry
     mov rdi, r12
     mov rsi, rcx
-    push rcx
+    mov [rbp - II_CNAME], rcx
     call str_new_heap
-    pop rcx
-    push rax
-    push rcx
+    mov [rbp - II_KEY], rax
     mov rdi, [rel sys_path_list]
     mov rsi, rax
     call list_append          ; err: startup, before anything can be sorting sys.path
-    pop rcx
-    pop rdi
+    mov rdi, [rbp - II_KEY]
     call obj_decref
+    mov rcx, [rbp - II_CNAME]
 .pp_skip_sep:
     add r12, rcx
     cmp byte [r12], 0
@@ -628,7 +621,7 @@ END_FUNC import_set_no_module
 ;;        register the caller is holding survive, because the caller keeps its
 ;;        buffer in rdi across a run of these.
 ;; ============================================================================
-DEF_FUNC_BARE irnm_cat_cstr
+DEF_FUNC_BARE_LOCAL irnm_cat_cstr
 .loop:
     movzx eax, byte [rdx]
     test al, al
@@ -647,7 +640,7 @@ END_FUNC irnm_cat_cstr
 ;; irnm_cat_n(rdi = buffer, rcx = offset, rdx = source, rsi = source length)
 ;;     -> rcx advanced.  Same contract as irnm_cat_cstr, for a counted string.
 ;; ============================================================================
-DEF_FUNC_BARE irnm_cat_n
+DEF_FUNC_BARE_LOCAL irnm_cat_n
     xor eax, eax
 .loop:
     cmp rax, rsi
@@ -710,7 +703,7 @@ DEF_FUNC_LOCAL import_parent_is_package, IPP_FRAME
     jz .ipp_no
     V_TEST_PTR rbx, rax
     ja .ipp_yes                 ; an immediate is not a module; be lenient
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rbx, rax
     je .ipp_no
     mov rax, [rbx + PyObject.ob_type]
@@ -899,7 +892,7 @@ DEF_FUNC import_module_level, IML_FRAME
     ERR_PENDING .iml_fail
     test rax, rax
     jz .iml_load
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .iml_cached_none
 
@@ -941,7 +934,7 @@ DEF_FUNC import_module_level, IML_FRAME
     pop rax
     test rax, rax
     jz .iml_load
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .iml_cached_ready
     mov qword [rbp - IML_MOD], 0
@@ -997,7 +990,7 @@ DEF_FUNC import_module_level, IML_FRAME
     mov rax, [rbp - IML_FROMLIST]
     test rax, rax
     jz .iml_no_from
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .iml_no_from
     mov rdi, rax
@@ -1149,7 +1142,7 @@ DEF_FUNC import_module_level, IML_FRAME
     jz .iml_ret_zero
     call obj_decref
 .iml_ret_zero:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1249,13 +1242,13 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     inc rcx
     jmp .walk_scan
 .walk_have_end:
-    push rcx                    ; where this component ends
+    mov [rbp - IF_WEND], rcx    ; where this component ends
     mov rdi, rbx
     mov rsi, rcx
     call str_new_heap           ; the prefix, "a" then "a.b" then "a.b.c"
     test rax, rax
     jz .walk_oom
-    push rax
+    mov [rbp - IF_WPFX], rax
 
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
@@ -1263,11 +1256,9 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ERR_PENDING .walk_get_raised
     test rax, rax               ; dict_get answers with an owned Value; 0 is the miss
     jz .walk_not_in_sysmod
-    push rax
-    sub rsp, 8
+    mov [rbp - IF_TMP], rax
     DECREF_V rax, rcx           ; sys.modules still owns the entry
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IF_TMP]
     jmp .walk_have_module
 .walk_not_in_sysmod:
 
@@ -1299,55 +1290,52 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ERR_M1 .walk_get_raised
     test eax, eax
     jnz .walk_load
-    mov rcx, [rsp + 8]              ; where this component ends
+    mov rcx, [rbp - IF_WEND]        ; where this component ends
     mov [rbp - IF_FAILLEN], rcx     ; the child, `sys.foo`
     mov rax, [rbp - IF_POS]
     dec rax                         ; less the dot: the parent, `sys`
     mov [rbp - IF_FAILPAR], rax
-    mov rdi, [rsp]
-    call obj_decref                 ; the prefix string; the stack itself is
-    jmp .import_error               ; restored by the epilogue's `leave`
+    mov rdi, [rbp - IF_WPFX]
+    call obj_decref                 ; the prefix string
+    jmp .import_error
 
 .walk_load:
-    mov rdi, [rsp]
+    mov rdi, [rbp - IF_WPFX]
     call import_find_and_load   ; err: either 0 goes to .walk_load_failed, and on to .import_error
     test rax, rax
     jz .walk_load_failed
 
 .walk_have_module:
     mov r13, rax                ; this prefix's module, borrowed
-    pop rdi                     ; the prefix string
+    mov rdi, [rbp - IF_WPFX]    ; the prefix string
     call obj_decref
-    pop rcx                     ; where the component ended
+    mov rcx, [rbp - IF_WEND]    ; where the component ended
 
     ; Bind it on its parent under the bare component name.
     mov rax, [rbp - IF_PARENT]
     test rax, rax
     jz .walk_no_parent
-    push rcx
-    push r13
     mov rdi, [rbp - IF_POS]
     lea rdi, [rbx + rdi]        ; the bare component
     mov rsi, rcx
     sub rsi, [rbp - IF_POS]
     call str_new_heap
     test rax, rax
-    jz .walk_no_parent_pop
-    push rax
+    jz .walk_no_parent_reload
+    mov [rbp - IF_WKEY], rax
     mov rax, [rbp - IF_PARENT]
     mov rdi, [rax + PyModuleObject.mod_dict]
     test rdi, rdi
     jz .walk_drop_key
-    mov rsi, [rsp]
-    mov rdx, [rsp + 8]          ; this prefix's module
+    mov rsi, [rbp - IF_WKEY]
+    mov rdx, r13                ; this prefix's module
     call dict_set
     ERR_M1 .walk_set_raised
 .walk_drop_key:
-    pop rdi
+    mov rdi, [rbp - IF_WKEY]
     call obj_decref
-.walk_no_parent_pop:
-    pop r13
-    pop rcx
+.walk_no_parent_reload:
+    mov rcx, [rbp - IF_WEND]
 .walk_no_parent:
 
     mov [rbp - IF_PARENT], r13
@@ -1374,7 +1362,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; Check if fromlist is None (inline None has payload=0, pointer form has none_singleton)
     test rax, rax
     jz .return_top
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .return_top
     ; Check tuple size (fromlist is always None or tuple)
@@ -1401,22 +1389,20 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     jmp .done
 
 .walk_load_failed:
-    pop rdi                     ; the prefix string
+    mov rdi, [rbp - IF_WPFX]    ; the prefix string
     call obj_decref
-    pop rcx                     ; where the component ended
+    mov rcx, [rbp - IF_WEND]    ; where the component ended
     mov [rbp - IF_FAILLEN], rcx ; `import sys.foo.bar` fails at `sys.foo`
     jmp .import_error
 
 .walk_set_raised:               ; the parent's dict refused the store
-    pop rdi                     ; the bare component
+    mov rdi, [rbp - IF_WKEY]    ; the bare component
     call obj_decref
-    pop r13
-    jmp .walk_oom
+    jmp .import_error
 .walk_get_raised:               ; sys.modules, or the parent, could not be searched
-    pop rdi                     ; the prefix string
+    mov rdi, [rbp - IF_WPFX]    ; the prefix string
     call obj_decref
 .walk_oom:
-    pop rcx
     jmp .import_error
 
 .found_cached:
@@ -1424,7 +1410,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; to be tested before the want-top rewrite below, which would otherwise
     ; read PyStrObject fields off the None while looking for the first
     ; component.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cached_blocked
 
@@ -1437,34 +1423,25 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     ; lock; _ensure_initialized (lib/_importlib_bootstrap.py) is that.  With
     ; one thread there is nobody to wait for, and the same test would only
     ; find this thread's own circular import, so it is skipped.
-IMW_ARG equ 0
-IMW_MOD equ 8
-IMW_SZ  equ 16
-IMW_CALL_ARG equ 16
     cmp byte [rel rt_threaded], 0
     je .cached_ready
-    push rax                    ; IMW_MOD: the owned module
-    push rax                    ; IMW_ARG: slot for the helper's one argument
+    mov [rbp - IF_CMOD], rax    ; the owned module
     CSTRING rdi, "_ensure_initialized"
     call im_importlib_func
     ERR_PENDING .cached_wait_raised
     test rax, rax
     jz .cached_waited           ; importlib is not up yet: nothing to wait on
     mov rcx, [rbp - IF_NAME]
-    mov [rsp + IMW_ARG], rcx
-    push rax                    ; save owned helper fn
-    sub rsp, 8
+    mov [rbp - IF_ARGV], rcx
+    mov [rbp - IF_TMP], rax     ; the owned helper fn
     mov rdi, rax
-    lea rsi, [rsp + IMW_CALL_ARG]
+    lea rsi, [rbp - IF_ARGV]
     mov edx, 1
     call obj_call_n             ; err: tested below after releasing helper fn
-    add rsp, 8
-    pop rdi                     ; helper fn
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - IF_TMP]     ; helper fn
+    mov [rbp - IF_TMP], rax
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IF_TMP]
     ERR_NULL .cached_wait_raised
     DECREF_V rax, rcx
     ; The import this waited for may have FAILED and taken the module back
@@ -1473,38 +1450,31 @@ IMW_CALL_ARG equ 16
     mov rsi, [rbp - IF_NAME]
     call dict_get
     ERR_PENDING .cached_wait_raised
-    mov rdi, [rsp + IMW_MOD]    ; release old owned module
-    add rsp, IMW_SZ
-    push rax
-    sub rsp, 8
+    mov [rbp - IF_TMP], rax
+    mov rdi, [rbp - IF_CMOD]    ; release old owned module
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IF_TMP]
     test rax, rax
     jz .not_cached
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cached_blocked
     jmp .cached_ready
 .cached_wait_raised:
-    mov rdi, [rsp + IMW_MOD]    ; release old owned module
-    add rsp, IMW_SZ
+    mov rdi, [rbp - IF_CMOD]    ; release old owned module
     DECREF_V rdi, rcx
     jmp .import_error
 .cached_waited:
-    pop rax
-    pop rax                     ; the owned module
+    mov rax, [rbp - IF_CMOD]    ; the owned module
 .cached_ready:
     ; Register array.array with collections.abc.MutableSequence on first
     ; `import array` (after sys.path is configured, matching CPython's
     ; array_modexec).
     cmp rax, [rel array_module_obj]
     jne .cached_not_array
-    push rax
-    sub rsp, 8
+    mov [rbp - IF_TMP], rax
     call array_register_abc
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IF_TMP]
 .cached_not_array:
 
     ; Found in sys.modules.  With an empty fromlist a dotted import still
@@ -1514,7 +1484,7 @@ IMW_CALL_ARG equ 16
     mov rdx, [rbp - IF_FROMLIST]
     test rdx, rdx
     jz .cached_want_top
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .cached_want_top
     cmp qword [rdx + PyTupleObject.ob_size], 0
@@ -1530,22 +1500,21 @@ IMW_CALL_ARG equ 16
     inc rcx
     jmp .cached_find_dot
 .cached_dotted:
-    push rax
+    mov [rbp - IF_CMOD], rax
     mov rdi, rbx
     mov rsi, rcx
     call str_new_heap
     test rax, rax
     jz .cached_pop_as_is
-    push rax
+    mov [rbp - IF_WPFX], rax
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
     call dict_get           ; err: tested below, once the prefix string is released
-    mov rcx, rax
-    pop rdi
-    push rcx
+    mov [rbp - IF_TMP], rax
+    mov rdi, [rbp - IF_WPFX]
     call obj_decref             ; the prefix string
-    pop rcx
-    pop rax
+    mov rcx, [rbp - IF_TMP]
+    mov rax, [rbp - IF_CMOD]
     test rcx, rcx
     jnz .cached_have_top
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1553,11 +1522,9 @@ IMW_CALL_ARG equ 16
     DECREF_V rax, rdx           ; drop owned full module on error
     jmp .fail                   ; sys.modules could not be searched
 .cached_have_top:
-    push rcx
-    sub rsp, 8
+    mov [rbp - IF_TMP], rcx
     DECREF_V rax, rdx           ; drop owned full module; returning owned top
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IF_TMP]
     jmp .cached_as_is
 .cached_blocked:
     mov rdi, rbx                ; the name C string, still live from the entry
@@ -1565,7 +1532,7 @@ IMW_CALL_ARG equ 16
     jmp .fail
 
 .cached_pop_as_is:
-    pop rax
+    mov rax, [rbp - IF_CMOD]
 .cached_as_is:
     ; rax is already owned from dict_get
     jmp .done
@@ -1591,10 +1558,9 @@ IMW_CALL_ARG equ 16
     call import_set_no_module
 
 .fail:
-    ; Reached from inside the dotted walk and the cached arm with their
-    ; pushes outstanding, so rsp goes back to the five saved registers.
-    ; Nothing is owned at any of them: every module seen so far is
-    ; sys.modules', and each arm released the prefix string it had built.
+    ; Nothing is owned here: every module seen so far is sys.modules', and
+    ; each arm released the prefix string it had built.  rsp goes back to
+    ; the five saved registers whatever path arrived.
     lea rsp, [rbp - IF_FRAME - 40]
     xor eax, eax
 
@@ -1665,7 +1631,7 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     add rsp, 8
     pop rax
     ERR_NULL .isa_out_raw          ; it raised: 0 with the exception pending
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .isa_absent
     ; sys.modules holds the module; the caller takes a borrowed reference.
@@ -1871,7 +1837,7 @@ END_FUNC im_importlib_func
 IFL_NAME  equ 8
 IFL_ARG   equ 16
 IFL_FRAME equ 16
-DEF_FUNC import_find_and_load, IFL_FRAME
+DEF_FUNC_LOCAL import_find_and_load, IFL_FRAME
     mov [rbp - IFL_NAME], rdi
     CSTRING rdi, "_find_and_load"
     call im_importlib_func
@@ -2073,10 +2039,10 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     mov rdx, [rbp - FL_LEAFLEN] ; leaf len
     call import_search_dirs
     ; DECREF __path__ (getattr returned new ref)
-    push rax                    ; save result
+    mov [rbp - FL_TMP], rax  ; save result
     mov rdi, r12
     call obj_decref
-    pop rax
+    mov rax, [rbp - FL_TMP]
 
     test rax, rax
     jnz .found_result           ; found it in parent's __path__
@@ -2136,7 +2102,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
 
 .found_in_sysmod:
     ; A None here is a BLOCK, not a module; see import_set_halted.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .fis_real
     mov rdi, [rbp - FL_NAME]
@@ -2226,16 +2192,16 @@ DEF_FUNC import_load_module, IF_FRAME
     mov r13d, edx               ; is_package
     ; Copy path_cstr onto a private heap buffer so nested imports (e.g.
     ; `import warnings` inside comp_emit_warnings) cannot clobber r12.
-    push rsi
+    mov [rbp - IF_VAL], rsi
     mov rdi, rsi
     call ap_strlen
     lea rdi, [rax + 1]
-    push rdi
+    mov [rbp - IF_TMP], rdi
     call ap_malloc
     mov r12, rax                ; r12 = owned copy of path_cstr
     mov rdi, rax
-    pop rdx                     ; len + 1
-    pop rsi
+    mov rdx, [rbp - IF_TMP]     ; len + 1
+    mov rsi, [rbp - IF_VAL]
     call ap_memcpy
     DUNDER_EXC_SAVE [rbp - IF_EXC]
 
@@ -2319,12 +2285,12 @@ DEF_FUNC import_load_module, IF_FRAME
     ; Set __name__
     lea rdi, [rel im_dunder_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx                ; name_str
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Set __file__
@@ -2341,17 +2307,17 @@ DEF_FUNC import_load_module, IF_FRAME
     call import_abspath
     mov rdi, rax
     call str_from_cstr_heap
-    push rax                    ; file str
+    mov [rbp - IF_VAL], rax                    ; file str
     lea rdi, [rel im_dunder_file]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - IF_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - IF_VAL]
     call obj_decref
 
     ; Set __cached__
@@ -2371,39 +2337,39 @@ DEF_FUNC import_load_module, IF_FRAME
     call import_abspath
     mov rdi, rax
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_VAL], rax
     lea rdi, [rel im_dunder_cached]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - IF_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - IF_VAL]
     call obj_decref
 
     ; Set __loader__ = None
     lea rdi, [rel im_dunder_loader]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Set __spec__ = None
     lea rdi, [rel im_dunder_spec]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Set __package__
@@ -2413,12 +2379,12 @@ DEF_FUNC import_load_module, IF_FRAME
     ; Package: __package__ = name, __path__ = [dir]
     lea rdi, [rel im_dunder_package]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, rbx                ; name_str
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Compute package directory from path.  A cached package is
@@ -2427,10 +2393,10 @@ DEF_FUNC import_load_module, IF_FRAME
     ; Either way we want ".../pkg".
     mov rdi, r12
     call path_is_source
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r12
     call ap_strlen
-    pop r8
+    mov r8, [rbp - IF_TMP]
     mov rcx, rax
     dec rcx
 .find_slash1:
@@ -2461,33 +2427,31 @@ DEF_FUNC import_load_module, IF_FRAME
     call str_from_cstr_heap
 
 .set_path:
-    push rax                    ; pkg dir str
+    mov [rbp - IF_TMP], rax     ; pkg dir str
 
     ; __path__ = [pkg_dir]
     xor edi, edi
     call list_new
-    mov r8, rax                 ; list
-    push r8
-    mov rdi, r8
-    mov rsi, [rsp + 8]         ; pkg dir str
+    mov [rbp - IF_VAL], rax     ; list
+    mov rdi, rax
+    mov rsi, [rbp - IF_TMP]     ; pkg dir str
     call list_append          ; err: a list built here is not being sorted
     ; DECREF pkg dir str
-    mov rdi, [rsp + 8]
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Set __path__ in dict
     lea rdi, [rel im_dunder_path]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]         ; list
+    mov rdx, [rbp - IF_VAL]     ; list
     call dict_set_str
-    pop rdi                     ; key
+    mov rdi, [rbp - IF_TMP]     ; key
     call obj_decref
-    pop rdi                     ; list
+    mov rdi, [rbp - IF_VAL]     ; list
     call obj_decref
-    add rsp, 8                  ; pop saved pkg dir str (already decref'd)
 
     jmp .create_module
 
@@ -2515,17 +2479,17 @@ DEF_FUNC import_load_module, IF_FRAME
     call str_from_cstr_heap
 
 .store_package:
-    push rax
+    mov [rbp - IF_VAL], rax
     lea rdi, [rel im_dunder_package]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - IF_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - IF_VAL]
     call obj_decref
 
 .create_module:
@@ -2548,12 +2512,12 @@ DEF_FUNC import_load_module, IF_FRAME
     ; Set __builtins__ in module dict
     lea rdi, [rel im_dunder_builtins]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rel builtins_dict_global]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - IF_TMP]
     call obj_decref
 
     ; Execute module code

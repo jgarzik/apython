@@ -9,30 +9,23 @@
 %include "compiler.inc"
 
 extern ast_at
-extern ast_commit
 extern ast_make
 extern ast_set_typeparams
 extern ast_end_at
 extern ast_end_here
 extern ast_mark
-extern ast_obj
 extern ast_obj_at
 extern ast_push
-extern ast_set_ctx
 extern ast_take_typecomment
 extern ast_park_typecomment
 extern ast_claim_typecomment
-extern ast_span_at
 extern ast_child
 
 extern comp_msg_start
 extern comp_msg_cstr
-extern comp_msg_i64
 extern comp_error
-extern comp_error_node
 extern comp_error_span
 extern exc_SyntaxError_type
-extern exc_IndentationError_type
 extern ap_strcmp
 
 extern par_advance
@@ -43,12 +36,9 @@ extern par_kind
 extern par_peek
 extern par_peek_next
 extern par_syntax_error
-extern par_soft_keyword_is
 extern par_name_obj
-extern par_suite
 extern par_statement
 extern par_statement_any
-extern par_exprlist_stmt
 extern par_simple_stmts
 extern psu_no_block
 extern ps_for
@@ -84,7 +74,9 @@ PP_NODE   equ 88
 PP_DEFLT    equ 96        ; have we passed a parameter with a default?
 PP_BAD      equ 104       ; the parameter an error is about
 PP_STAR_POS equ 112       ; packed TOK_POS of bare '*' for error span
-PP_FRAME    equ 120       ; + 1 push = 128, 16-aligned
+PP_TMP      equ 120       ; a temporary held across a call
+PP_MSG      equ 128       ; the duplicate-argument message buffer
+PP_FRAME    equ 136       ; + 1 push = 144, 16-aligned
 DEF_FUNC par_params, PP_FRAME
     push rbx
     mov rbx, rdi
@@ -136,7 +128,6 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    push rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, [rbp - PP_MARK]
@@ -145,11 +136,9 @@ DEF_FUNC par_params, PP_FRAME
     call pp_duplicate
     test rax, rax
     jnz .dup_param
-    pop rsi
-    push rsi
+    mov rsi, [rbp - PP_BAD]
     mov rdi, rbx
     call ast_push
-    pop rsi
     cmp qword [rbp - PP_STAR], 0
     je .count_pos
     inc qword [rbp - PP_NKW]
@@ -177,21 +166,20 @@ DEF_FUNC par_params, PP_FRAME
 .dup_param:
     ; "duplicate argument 'a' in function definition", blamed at the repeat.
     ; rax is the name pp_duplicate found, a str in the object arena.
-    push rax
+    mov [rbp - PP_TMP], rax
     call comp_msg_start
-    push rax                    ; the buffer, which becomes the message
+    mov [rbp - PP_MSG], rax     ; the buffer, which becomes the message
     mov rdi, rax
     CSTRING rsi, "duplicate argument '"
     call comp_msg_cstr
     mov rdi, rax
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - PP_TMP]
     add rsi, PyStrObject.data
     call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, "' in function definition"
     call comp_msg_cstr
-    pop rdx                     ; the message
-    add rsp, 8                  ; the name
+    mov rdx, [rbp - PP_MSG]     ; the message
     jmp .param_error_prev
 
 .posonly_marker:
@@ -243,16 +231,15 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    push rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, [rbp - PP_MARK]
     xor ecx, ecx
     mov r8, [rbp - PP_VARKW]
     call pp_duplicate
-    pop rcx
     test rax, rax
     jnz .dup_param
+    mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARARG], rcx
     jmp .comma
 
@@ -269,16 +256,15 @@ DEF_FUNC par_params, PP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PP_BAD], rax
-    push rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, [rbp - PP_MARK]
     mov rcx, [rbp - PP_VARARG]
     xor r8d, r8d
     call pp_duplicate
-    pop rcx
     test rax, rax
     jnz .dup_param
+    mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARKW], rcx
     jmp .comma
 
@@ -349,18 +335,18 @@ DEF_FUNC par_params, PP_FRAME
     mov r9, [rbp - PP_POSONLY]
     call ast_make
     mov rsi, rax
-    push rsi
+    mov [rbp - PP_TMP], rsi
     mov rdi, rbx
     call ast_at
-    pop rsi
+    mov rsi, [rbp - PP_TMP]
     mov rdx, [rbp - PP_NKW]
     mov [rax + AstNode.c], edx
 
     mov rdi, rbx
-    push rsi
+    mov [rbp - PP_TMP], rsi
     mov rsi, [rbp - PP_NODE]
     call ast_at
-    pop rsi
+    mov rsi, [rbp - PP_TMP]
     mov [rax + AstNode.a], esi
     mov rdx, [rbp - PP_VARARG]
     mov [rax + AstNode.b], edx
@@ -375,13 +361,13 @@ DEF_FUNC par_params, PP_FRAME
 ;; already past that parameter, and CPython blames the parameter itself, so
 ;; the position comes off its node rather than off the cursor.
 .param_error_prev:
-    push rdx
+    mov [rbp - PP_TMP], rdx
     mov rdi, rbx
     mov rsi, [rbp - PP_BAD]
     call ast_at
     mov r8d, [rax + AstNode.col]
     mov ecx, [rax + AstNode.lineno]
-    pop rdx
+    mov rdx, [rbp - PP_TMP]
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     call comp_error
@@ -390,12 +376,12 @@ DEF_FUNC par_params, PP_FRAME
 ;; rdx = the message.  CPython blames the token the list has reached, and
 ;; gives it a one-character span, which is comp_error's default.
 .param_error:
-    push rdx
+    mov [rbp - PP_TMP], rdx
     mov rdi, rbx
     call par_peek
     mov r8d, [rax + Token.col]
     mov ecx, [rax + Token.lineno]
-    pop rdx
+    mov rdx, [rbp - PP_TMP]
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     call comp_error
@@ -526,7 +512,7 @@ POP_NODE  equ 48
 POP_END   equ 56          ; the token cursor where the parameter itself ends
 POP_STAR  equ 64          ; packed TOK_POS of `*` in `*args: *Ts`
 POP_FRAME equ 72          ; + 3 pushes = 96, 16-aligned
-DEF_FUNC par_one_param, POP_FRAME
+DEF_FUNC_LOCAL par_one_param, POP_FRAME
     push rbx
     push r12
     push r13
@@ -657,7 +643,7 @@ END_FUNC par_one_param
 ;; list is not a lambda's.  par_params keeps the terminator in PP_CLOSE, and a
 ;; colon terminator means a lambda.
 ;; ============================================================================
-DEF_FUNC_BARE par_param_here
+DEF_FUNC_BARE_LOCAL par_param_here
     ; PP_CLOSE lives in the caller's frame; par_params passes it through rsi.
     jmp par_one_param
 END_FUNC par_param_here
@@ -1019,8 +1005,9 @@ PTP_LINE  equ 24
 PTP_NAME  equ 32
 PTP_ILINE equ 40          ; where the item itself starts: the '*' or the name
 PTP_N     equ 48          ; items so far, so that `[]` is rejected
+PTP_A     equ 56          ; the name's node, across the bound's parse
 PTP_FRAME equ 56          ; + 1 push = 64
-DEF_FUNC par_type_params, PTP_FRAME
+DEF_FUNC_LOCAL par_type_params, PTP_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PTP_OUT], rsi
@@ -1097,20 +1084,19 @@ DEF_FUNC par_type_params, PTP_FRAME
 
     ; A bound belongs to a plain TypeVar only: `*Ts: int` or `**P: (a, b)` is
     ; a syntax error, distinguishing bound vs tuple constraints and the kind.
-    xor r9d, r9d
     mov rdi, rbx
-    push r8
+    mov [rbp - PTP_A], r8
     call par_kind
-    pop r8
+    mov r8, [rbp - PTP_A]
+    xor r9d, r9d                        ; no bound (par_kind clobbers r9)
     cmp eax, TOK_COLON
     jne .ptp_build
-    push r8
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
-    pop r8
+    mov r8, [rbp - PTP_A]
     test rax, rax
     jz .ptp_fail
     mov r9d, eax                        ; b = the bound
@@ -1954,4 +1940,3 @@ DEF_FUNC ps_decorated, PDC_FRAME
     ret
 END_FUNC ps_decorated
 
-ASM_INIT

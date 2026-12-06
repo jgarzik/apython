@@ -107,6 +107,24 @@ else
     ERRORS="$ERRORS gmp-alignment"
 fi
 
+# format()'s body builders return 0 on an allocation failure; the probe forces
+# that under gdb at each one and wants MemoryError, not a segfault.
+printf "%-40s " "format out-of-memory paths"
+if APYTHON="$APYTHON" bash "$TESTDIR/format_oom_probe.sh" > "$WORK/fmtoom.out" 2>&1; then
+    if grep -q "SKIP" "$WORK/fmtoom.out"; then
+        printf "${YELLOW}SKIP${NC} %s\n" "$(cat "$WORK/fmtoom.out")"
+        SKIP=$((SKIP + 1))
+    else
+        printf "${GREEN}PASS${NC}\n"
+        PASS=$((PASS + 1))
+    fi
+else
+    printf "${RED}FAIL${NC}\n"
+    cat "$WORK/fmtoom.out"
+    FAIL=$((FAIL + 1))
+    ERRORS="$ERRORS format-oom"
+fi
+
 # Source-compiler self-test: checks the compiler's encoders directly, against
 # the decoders the interpreter will actually use.  Runs before any Python-level
 # test, because an encoding bug produces symptoms that look nothing like their

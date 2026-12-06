@@ -4,6 +4,8 @@
 ; by, each normalised to 125 significant bits and stored as a 128-bit
 ; value, low qword first.  Regenerate with `make regen`.
 
+section .note.GNU-stack noalloc noexec nowrite progbits
+
 section .rodata
 
 ;; 5^i / 2^(ceil(log2(5^i)) - 125), for i in 0..325

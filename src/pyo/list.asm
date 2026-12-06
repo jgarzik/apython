@@ -15,28 +15,17 @@ extern ap_realloc
 extern ap_memmove
 extern ap_memcpy
 extern obj_decref
-extern obj_dealloc
-extern fatal_error
 extern set_exception
 extern exc_IndexError_type
-extern int_to_i64
-extern bool_true
-extern bool_false
-extern obj_incref
 extern slice_type
-extern slice_indices
 extern slice_indices_live
 extern type_type
-extern int_type
 extern obj_richcompare_bool
-extern obj_as_index
 extern obj_as_index_seq
 extern recursion_limit
 extern exc_RecursionError_type
-extern int_fits_i64
 extern str_type
 extern str_char_table
-extern bool_type
 extern set_list_sorting_error
 
 ;; ============================================================================
@@ -105,7 +94,7 @@ END_FUNC list_new_filled_untracked
 ;;
 ;; The body the four entry points above share.  Not called from anywhere else.
 ;; ============================================================================
-DEF_FUNC list_new_from
+DEF_FUNC_LOCAL list_new_from
     push rbx
     push r12
     push r13
@@ -519,7 +508,7 @@ END_FUNC list_append_slow
 ;; ============================================================================
 ;; list_getitem(rdi = PyListObject*, rsi = index) -> rax = Value (owned) or 0
 ;; ============================================================================
-DEF_FUNC list_getitem
+DEF_FUNC_LOCAL list_getitem
     OBJ_LOCK rdi
     cmp qword [rdi + PyListObject.ob_item], 0
     je .lgi_sorting
@@ -675,7 +664,7 @@ DEF_FUNC list_subscript, 8
 .ls_sorting:
     call set_list_sorting_error
 .ls_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -697,6 +686,7 @@ LAS_TEMP  equ 16       ; temp list from generic iterable (NULL if not used)
 LAS_EXC   equ 24       ; current_exception, to tell "exhausted" from "raised"
 LAS_SRCLEN   equ 32    ; the two lengths, for the mismatch message: the
 LAS_SLICELEN equ 40    ; registers holding them do not survive its unwind
+LAS_OLDLEN   equ 48    ; old_len, across list_copy
 LAS_RECYCLE  equ 56    ; the items a slice assignment displaced, released
 LAS_RECN     equ 64    ; only once the list is whole again; and how many
 LAS_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
@@ -896,10 +886,10 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     cmp byte [rel rt_threaded], 0
     je .las_list_direct
 .las_list_copy:
-    push rcx                   ; save old_len (clobbered by list_copy)
+    mov [rbp - LAS_OLDLEN], rcx ; save old_len (clobbered by list_copy)
     mov rdi, r12
     call list_copy
-    pop rcx                    ; restore old_len
+    mov rcx, [rbp - LAS_OLDLEN] ; restore old_len
     mov r12, rax
     mov [rbp - LAS_TEMP], rax  ; store for cleanup at exit
 .las_list_direct:
@@ -1133,11 +1123,9 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     mov rsi, [rbx + PyListObject.ob_item]
     mov rax, r14
     lea rsi, [rsi + rax*8]
-    push rcx
     shl rcx, 3                ; bytes = tail_count * 8
     mov rdx, rcx
     call ap_memmove
-    pop rcx
 
 .las_shift_done:
     pop rdi                ; new_size
@@ -1159,6 +1147,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     push r8                   ; save new_len [rsp+16]
     push r9                   ; save new_payload_ptr [rsp+8]
     push r10                  ; save new_tag_ptr [rsp+0]
+    sub rsp, 8                ; three pushes: keep the call aligned
     mov rdi, [rbx + PyListObject.ob_item]
     mov rax, r13
     lea rdi, [rdi + rax*8]              ; dst = ob_item + start*8
@@ -1166,6 +1155,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     mov rdx, r8
     shl rdx, 3
     call ap_memcpy
+    add rsp, 8
     mov r8, [rsp + 16]       ; restore new_len
     ; Restore all saved values for INCREF loop
     pop r10                   ; new_tag_ptr
@@ -1282,9 +1272,10 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     test rax, rax
     jz .las_type_error
     push rax                    ; the iterator
+    push rax                    ; the temp list's slot, keeping rsp aligned
     xor edi, edi
     call list_new
-    push rax                    ; [rsp] = temp list, [rsp+8] = iterator
+    mov [rsp], rax              ; [rsp] = temp list, [rsp+8] = iterator
     DUNDER_EXC_SAVE [rbp - LAS_EXC]
 .ext_gen_loop:
     mov rdi, [rsp + 8]
@@ -1525,7 +1516,7 @@ END_FUNC list_ass_subscript
 ;; ABI: leaf
 ;; Clobbers: rax
 ;; ============================================================================
-DEF_FUNC_BARE list_len
+DEF_FUNC_BARE_LOCAL list_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
@@ -1706,7 +1697,7 @@ extern list_repr
 ;; ABI: leaf
 ;; Clobbers: rax
 ;; ============================================================================
-DEF_FUNC_BARE list_bool
+DEF_FUNC_BARE_LOCAL list_bool
     OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
     OBJ_UNLOCK rdi
@@ -1721,7 +1712,7 @@ END_FUNC list_bool
 ;; Fails: 0
 ;; Creates a new list from a slice of the original.
 ;; ============================================================================
-DEF_FUNC list_getslice
+DEF_FUNC_LOCAL list_getslice
     push rbx
     push r12
     push r13
@@ -1789,8 +1780,10 @@ DEF_FUNC list_getslice
 .lgs_have_len:
     ; rax = slicelength
     push rax                   ; save slicelength
+    sub rsp, 8                 ; one push so far: keep the call aligned
     mov rdi, rax
     call list_new_filled_untracked ; tracked after OBJ_UNLOCK below
+    add rsp, 8
     push rax                   ; save the new list
 
     ; Fill items: for i = 0..slicelength-1, idx = start + i*step
@@ -1819,11 +1812,13 @@ DEF_FUNC list_getslice
     mov rdi, [rsp]            ; new list
     mov rdi, [rdi + PyListObject.ob_item]  ; dst payloads
     push rax                   ; save source start index
-    mov rdx, [rsp + 16]       ; slicelength (rsp+8=saved_idx, rsp+16=slicelength)
+    push rax                   ; (twice: an even count keeps the call aligned)
+    mov rdx, [rsp + 24]       ; slicelength (rsp+16=new list, rsp+24=slicelength)
     shl rdx, 3
     call ap_memcpy
 
     pop rax                    ; restore source start index
+    pop rax
 
     ; Reverse in place: a[::-1] is the forward block, turned round.
     mov rsi, [rsp + 8]        ; slicelength
@@ -2380,6 +2375,7 @@ END_FUNC list_inplace_concat
 ;; nb_imul / sq_inplace_repeat: repeat left list in-place by right integer
 ;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
+LIR_NEWSIZE equ 8             ; the grown size, across ap_realloc
 LIR_OLDSIZE equ 16
 LIR_FRAME   equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC list_inplace_repeat, LIR_FRAME
@@ -2439,14 +2435,14 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     jo .lir_unlock_toobig
     cmp rax, 0x10000000
     ja .lir_unlock_toobig
-    push rax
+    mov [rbp - LIR_NEWSIZE], rax
 
     mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, rax
     shl rsi, 3
     call ap_realloc
     mov [rbx + PyListObject.ob_item], rax
-    pop rax
+    mov rax, [rbp - LIR_NEWSIZE]
     mov [rbx + PyListObject.ob_size], rax
     mov [rbx + PyListObject.allocated], rax
 
@@ -2794,9 +2790,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     pop rbx
     leave
     ret
-
-.ltc_not_iterable:
-    FAIL exc_TypeError_type, "list() argument must be an iterable", .ltc_fail
 
 .ltc_length_hint_failed:
 .ltc_fail:
@@ -3182,7 +3175,7 @@ section .text
 ;; ============================================================================
 ;; list_traverse(rdi = PyListObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC list_traverse
+DEF_FUNC_LOCAL list_traverse
     push rbx
     push r12
     push r13

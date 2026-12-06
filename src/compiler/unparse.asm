@@ -25,7 +25,6 @@ extern obj_decref
 extern int_type
 extern tuple_type
 extern complex_type
-extern str_type
 extern ellipsis_singleton
 
 ; Precedence levels matching CPython's Python/ast_unparse.c
@@ -101,7 +100,7 @@ DEF_FUNC ast_unparse_expr, AUE_FRAME
 .aue_fail:
     lea rdi, [rbx + UNP_BUF]
     call buf_free
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -299,8 +298,7 @@ DEF_FUNC_LOCAL unp_const_val, UCV_FRAME
 .ucv_repr:
     mov rdi, [rbp - UCV_VAL]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .ucv_fail
+    ERR_NULL .ucv_fail
     mov rbx, rax
     mov rdi, [rbp - UCV_CTX]
     mov rsi, rbx
@@ -2185,4 +2183,4 @@ unp_cmp_strs:
     dq unp_cmp_gt, unp_cmp_ge, unp_cmp_in, unp_cmp_notin
     dq unp_cmp_is, unp_cmp_isnot
 
-ASM_INIT
+section .text

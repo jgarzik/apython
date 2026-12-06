@@ -55,18 +55,14 @@ extern bytearray_dunder_contains
 extern bytearray_type
 extern gc_alloc
 extern gc_track
-extern obj_incref
 extern obj_decref
 extern str_intern_cstr
 extern str_type
 extern list_type
 extern tuple_type
 extern dict_new
-extern dict_set
 extern dict_type
-extern none_singleton
 extern builtin_func_new
-extern int_type
 extern set_type
 extern object_type
 extern object_new_fn
@@ -76,14 +72,10 @@ extern bytes_dunder_len
 extern bytes_dunder_repr
 extern bytes_dunder_str
 extern bytes_type
-extern classmethod_type
 extern classmethod_descriptor_type
 extern dict_dunder_iter
 extern dict_dunder_len
-extern float_dunder_repr
-extern float_type
 extern frozenset_type
-extern int_dunder_repr
 extern list_dunder_iter
 extern set_dunder_iter
 extern frozenset_dunder_hash
@@ -159,20 +151,14 @@ extern bytes_method_join
 extern bytes_method_replace
 extern bytes_method_split
 extern bytes_method_startswith
-extern container_dunder_new
 extern list_dunder_new
 extern tuple_dunder_new
 extern dict_dunder_new
 extern set_dunder_new
 extern frozenset_dunder_new
-extern int_dunder_new
 extern str_dunder_new
-extern float_dunder_new
-extern complex_dunder_new
 extern module_dunder_new
 extern memoryview_getattr
-extern property_getattr
-extern descr_func_attr
 extern dict_classmethod_fromkeys
 extern dict_dunder_delitem
 extern dict_dunder_getitem
@@ -187,24 +173,8 @@ extern dict_method_popitem
 extern dict_method_setdefault
 extern dict_method_update
 extern dict_method_values
-extern float_classmethod_fromhex
-extern float_classmethod_getformat
-extern float_method_as_integer_ratio
-extern float_method_conjugate
-extern complex_type
-extern complex_dunder_repr
-extern complex_method_conjugate
-extern complex_method_complex
-extern complex_method_getnewargs
-extern float_method_hex
-extern float_method_is_integer
 extern generic_method_contains
 extern generic_method_hash
-extern int_classmethod_from_bytes
-extern int_method_bit_count
-extern int_method_bit_length
-extern int_method_conjugate
-extern int_method_to_bytes
 extern list_dunder_contains
 extern list_dunder_delitem
 extern list_dunder_getitem
@@ -236,7 +206,6 @@ extern object_method_reduce_ex
 extern object_method_repr
 extern object_method_sizeof
 extern object_method_str
-extern scalar_dunder_new
 extern set_method_add
 extern set_method_clear
 extern set_method_copy
@@ -345,7 +314,7 @@ DEF_FUNC_LOCAL dict_add_none, DAN_FRAME
     sub rsp, 8
     mov rdi, [rbp - DAN_DICT]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     add rsp, 8
     pop rdi
@@ -371,25 +340,25 @@ DEF_FUNC dict_add_builtin_func, 8            ; 3 pushes, so rsp is 16-aligned
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax                ; save func obj
+    mov r13, rax            ; func obj
 
     ; Create key string from name
     mov rdi, r12
     call str_intern_cstr
-    push rax                ; save key str
+    mov r12, rax            ; key str
 
     ; dict_set(dict, key, func_obj)
     mov rdi, rbx
     mov rsi, rax            ; key
-    mov rdx, [rsp + 8]     ; func obj
+    mov rdx, r13            ; func obj
     call dict_set_str
 
     ; DECREF key (dict_set did INCREF)
-    pop rdi
+    mov rdi, r12
     call obj_decref
 
     ; DECREF func obj (dict_set did INCREF)
-    pop rdi
+    mov rdi, r13
     call obj_decref
 
     pop r13
@@ -497,7 +466,7 @@ DEF_FUNC dict_add_getset
 
     mov rdi, r12
     call str_intern_cstr
-    push rax                    ; the key, and the descriptor's own name
+    mov r12, rax                ; the key, and the descriptor's own name
 
     mov rdi, r13
     mov rsi, r14
@@ -507,16 +476,16 @@ DEF_FUNC dict_add_getset
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov r13, rax                ; the descriptor
 
     mov rdi, rbx
-    mov rsi, [rsp + 8]          ; key
+    mov rsi, r12                ; key
     mov rdx, rax                ; the descriptor
     call dict_set_str
 
-    pop rdi
+    mov rdi, r13
     call obj_decref             ; dict_set took its own reference
-    pop rdi
+    mov rdi, r12
     call obj_decref             ; and getset_descr_new took one on the name
 
     pop r14
@@ -543,16 +512,16 @@ END_FUNC dict_add_getset
 ;; ============================================================================
 DGA_NAME  equ 8
 DGA_DESC  equ 16
+DGA_GET   equ 24
 DGA_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC dict_add_getattr, DGA_FRAME
     push rbx
     mov rbx, rdi                ; the dict
-    mov rdi, rdx                ; the getter
-    push rdx
+    mov [rbp - DGA_GET], rdx    ; the getter
     mov rdi, rsi
     call str_intern_cstr
     mov [rbp - DGA_NAME], rax
-    pop rdi                     ; the getter
+    mov rdi, [rbp - DGA_GET]    ; the getter
     xor esi, esi                ; no setter
     mov rdx, rax                ; the name
     call getset_descr_new
@@ -603,25 +572,24 @@ DEF_FUNC add_method_to_dict_checked, 8            ; 3 pushes, so rsp is 16-align
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax                ; save func obj
 
     ; Create key string from name
     mov rdi, r12
     call str_intern_cstr
-    push rax                ; save key str
+    mov r12, rax            ; key str
 
     ; dict_set(dict, key, func_obj)
     mov rdi, rbx
     mov rsi, rax            ; key
-    mov rdx, [rsp + 8]     ; func obj
+    mov rdx, r13            ; func obj
     call dict_set_str
 
     ; DECREF key (dict_set did INCREF)
-    pop rdi
+    mov rdi, r12
     call obj_decref
 
     ; DECREF func obj (dict_set did INCREF)
-    pop rdi
+    mov rdi, r13
     call obj_decref
 
     mov rax, r13
@@ -767,16 +735,15 @@ DEF_FUNC add_new_staticmethod, 8            ; 3 pushes, so rsp is 16-aligned
     mov rsi, rsp
     mov edx, 1
     call staticmethod_construct ; err: the exact type and one argument, which it never refuses
-    push rax
+    mov [rsp + 8], rax          ; the staticmethod wrapper
 
-    mov rdi, [rsp + 8]          ; the raw function
+    mov rdi, [rsp]              ; the raw function
     call obj_decref
-    pop rdx                     ; the staticmethod wrapper
-    push rdx
+    mov rdx, [rsp + 8]          ; the staticmethod wrapper
     mov rdi, rbx                ; the type dict
     mov rsi, r12                ; name
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp + 8]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -793,8 +760,10 @@ END_FUNC add_new_staticmethod
 ;; PEP 585: list[int] and friends.  The __class_getitem__ path in
 ;; op_binary_subscr is already wired for type objects; what was missing was an
 ;; entry to find.  _collections_abc takes GenericAlias from `type(list[int])`.
+ACG_KEY   equ 8
+ACG_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 global add_class_getitem
-DEF_FUNC add_class_getitem
+DEF_FUNC add_class_getitem, ACG_FRAME
     push rbx
     push r12
     mov rbx, rdi
@@ -802,24 +771,23 @@ DEF_FUNC add_class_getitem
     lea rdi, [rel generic_alias_class_getitem]
     lea rsi, [rel mn___class_getitem__]
     call builtin_func_new
-    push rax
+    mov r12, rax                ; the function, until the classmethod holds it
     mov edi, PyClassMethodObject_size
     lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
-    pop rcx
-    mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov [rax + PyClassMethodObject.cm_callable], r12
     mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
     lea rdi, [rel mn___class_getitem__]
     call str_intern_cstr
-    push rax
+    mov [rbp - ACG_KEY], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - ACG_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -917,13 +885,17 @@ DEF_FUNC_LOCAL set_add_operator_methods, SAOM_FRAME
     ret
 END_FUNC set_add_operator_methods
 
-;; ADD_CLASSMETHOD name, impl -- the dict is in rbx, as everywhere else here.
-;; ADD_CLASSMETHOD_N name, impl, min, max -- the same, with argument-count
-;; bounds.  A classmethod took none, so `float.fromhex()` reached an
-;; implementation that reads args[1] and read past the array.
+;; ADD_CLASSMETHOD_N name, impl, min, max -- the dict is in rbx, as
+;; everywhere else here; min and max bound the argument count.  Without them
+;; `float.fromhex()` reached an implementation that reads args[1] and read
+;; past the array.
 
 ;; methods_init() -> void (populates builtin types' tp_dict)
-DEF_FUNC methods_init
+MI_KEY    equ 8             ; a key str, held across a call
+MI_VAL    equ 16            ; a value, held across a call
+MI_SAVED  equ 24            ; the outer rbx while bool's dict is built
+MI_FRAME  equ 32            ; + 2 pushes = 48, 16-aligned
+DEF_FUNC methods_init, MI_FRAME
     push rbx
     push r12
 
@@ -1289,7 +1261,6 @@ DEF_FUNC methods_init
     call dict_new
     mov rbx, rax
 
-    extern module_method_new
     mov rdi, rbx
     lea rsi, [rel module_dunder_new]
     call add_new_staticmethod       ; __new__ takes the class, not an instance
@@ -1502,9 +1473,6 @@ DEF_FUNC methods_init
     ADD_FN_N mn___aiter__, async_gen_dunder_aiter, 1, 1
     extern async_gen_dunder_anext
     ADD_FN_N mn___anext__, async_gen_dunder_anext, 1, 1
-    extern async_gen_asend
-    extern async_gen_athrow
-    extern async_gen_aclose
 
     ;; The same five a generator and a coroutine answer, under the names an
     ;; async generator spells them with.  The object IS a PyGenObject, so the
@@ -1947,25 +1915,25 @@ DEF_FUNC methods_init
     lea rcx, [rel object_type]
     mov [rax + PyBuiltinObject.func_owner], rcx
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
-    push rax                    ; save builtin_func
+    mov [rbp - MI_VAL], rax     ; save builtin_func
 
     ; Create key string
     lea rdi, [rel mn___new__]
     call str_intern_cstr
-    push rax                    ; save key
+    mov [rbp - MI_KEY], rax     ; save key
 
     ; dict_set_str(dict, key, builtin_func)
     mov rdi, rbx
     mov rsi, rax                ; key
-    mov rdx, [rsp + 8]          ; builtin_func
+    mov rdx, [rbp - MI_VAL]     ; builtin_func
     call dict_set_str
 
     ; DECREF key
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
 
-    ; DECREF staticmethod wrapper (dict_set did INCREF)
-    pop rdi
+    ; DECREF the builtin_func (dict_set did INCREF)
+    mov rdi, [rbp - MI_VAL]
     call obj_decref
 
     ; __init__, __str__ and __repr__ so the base type is introspectable
@@ -1985,12 +1953,12 @@ DEF_FUNC methods_init
     ; is that the lookup succeeds at all.
     lea rdi, [rel mn___doc__]
     call str_intern_cstr
-    push rax
+    mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
 
     ADD_FN_N mn___sizeof__, object_method_sizeof, 1, 1
@@ -1998,11 +1966,11 @@ DEF_FUNC methods_init
     lea rdi, [rel object_method_init_subclass]
     lea rsi, [rel mn___init_subclass__]
     call builtin_func_new
-    push rax
+    mov [rbp - MI_KEY], rax
     mov edi, PyClassMethodObject_size
     lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
-    pop rcx
+    mov rcx, [rbp - MI_KEY]
     mov [rax + PyClassMethodObject.cm_callable], rcx
     mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
@@ -2010,12 +1978,12 @@ DEF_FUNC methods_init
     call gc_track
     lea rdi, [rel mn___init_subclass__]
     call str_intern_cstr
-    push rax
+    mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -2062,11 +2030,11 @@ DEF_FUNC methods_init
     lea rdi, [rel object_method_subclasshook]
     lea rsi, [rel mn___subclasshook__]
     call builtin_func_new
-    push rax
+    mov [rbp - MI_KEY], rax
     mov edi, PyClassMethodObject_size
     lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
-    pop rcx
+    mov rcx, [rbp - MI_KEY]
     mov [rax + PyClassMethodObject.cm_callable], rcx
     mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
@@ -2074,12 +2042,12 @@ DEF_FUNC methods_init
     call gc_track
     lea rdi, [rel mn___subclasshook__]
     call str_intern_cstr
-    push rax
+    mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -2099,11 +2067,11 @@ DEF_FUNC methods_init
     lea rdi, [rel type_method_new]
     lea rsi, [rel mn___new__]
     call builtin_func_new_kw
-    push rax
+    mov [rbp - MI_KEY], rax
     mov edi, PyStaticMethodObject_size
     lea rsi, [rel staticmethod_type]
     call gc_alloc
-    pop rcx
+    mov rcx, [rbp - MI_KEY]
     mov [rax + PyStaticMethodObject.sm_callable], rcx
     mov qword [rax + PyStaticMethodObject.sm_dict], 0
     mov r12, rax
@@ -2111,12 +2079,12 @@ DEF_FUNC methods_init
     call gc_track
     lea rdi, [rel mn___new__]
     call str_intern_cstr
-    push rax
+    mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -2150,8 +2118,7 @@ DEF_FUNC methods_init
 
     ; Register bool.__new__ in bool_type.tp_dict (as BUILTIN_KIND_ON_TYPE,
     ; matching CPython's static method classification in inspect).
-    push rbx
-    sub rsp, 8
+    mov [rbp - MI_SAVED], rbx
     call dict_new
     mov rbx, rax
     extern bool_dunder_new
@@ -2161,17 +2128,17 @@ DEF_FUNC methods_init
     lea rcx, [rel bool_type]
     mov [rax + PyBuiltinObject.func_owner], rcx
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
-    push rax
+    mov [rbp - MI_VAL], rax
     lea rdi, [rel mn___new__]
     call str_intern_cstr
-    push rax
+    mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - MI_VAL]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MI_KEY]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MI_VAL]
     call obj_decref
     extern bool_dunder_and
     extern bool_dunder_or
@@ -2189,8 +2156,7 @@ DEF_FUNC methods_init
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
     call type_stamp_methods
-    add rsp, 8
-    pop rbx
+    mov rbx, [rbp - MI_SAVED]
 
     ; type.__subclasses__ -- the direct subclasses, live ones only.
     extern type_method_subclasses
@@ -2598,7 +2564,6 @@ END_FUNC methods_init
 ;; Data section
 ;; ============================================================================
 section .rodata
-mn___isabstractmethod__: db "__isabstractmethod__", 0
 mn___self__: db "__self__", 0
 mn___self_class__: db "__self_class__", 0
 mn___thisclass__: db "__thisclass__", 0
@@ -2616,14 +2581,6 @@ mn_suboffsets: db "suboffsets", 0
 mn_c_contiguous: db "c_contiguous", 0
 mn_f_contiguous: db "f_contiguous", 0
 mn_contiguous: db "contiguous", 0
-mn_fget: db "fget", 0
-mn_fset: db "fset", 0
-mn_fdel: db "fdel", 0
-mn_getter: db "getter", 0
-mn_setter: db "setter", 0
-mn_deleter: db "deleter", 0
-mn___func__: db "__func__", 0
-mn___wrapped__: db "__wrapped__", 0
 
 empty_str_cstr: db 0
 
@@ -2691,10 +2648,7 @@ mn_isupper:     db "isupper", 0
 mn_islower:     db "islower", 0
 mn___new__:     db "__new__", 0
 mn___get__:     db "__get__", 0
-mn___set_name__: db "__set_name__", 0
 mn___call__:    db "__call__", 0
-mn___set__:     db "__set__", 0
-mn___delete__:  db "__delete__", 0
 mn_title:       db "title", 0
 mn_capitalize:  db "capitalize", 0
 mn_swapcase:    db "swapcase", 0
@@ -2916,9 +2870,7 @@ mn___rmul__:    db "__rmul__", 0
 mn___iadd__:    db "__iadd__", 0
 mn___init__:    db "__init__", 0
 mn___str__:     db "__str__", 0
-mn___code__:    db "__code__", 0
 mn___class_getitem__: db "__class_getitem__", 0
-mn___globals__: db "__globals__", 0
 mn___repr__:    db "__repr__", 0
 
 ;; The set method names set_add_operator_methods walks, in order, and one

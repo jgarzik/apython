@@ -56,7 +56,8 @@ section .text
 ;; ============================================================================
 CAB_KEY   equ 8             ; the name being looked up
 CAB_MOD   equ 16            ; the _ast module, while its dict is read
-CAB_FRAME equ 16            ; + 0 pushes = 16
+CAB_S1    equ 24            ; spill slots, by nesting depth
+CAB_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 
 DEF_FUNC_LOCAL co_ast_builder, CAB_FRAME
     mov rax, [rel co_from_raw]
@@ -86,12 +87,12 @@ DEF_FUNC_LOCAL co_ast_builder, CAB_FRAME
     mov rdi, [rdi + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get           ; err: a 0 goes to .cab_fail either way, with whatever is pending
-    push rax
+    mov [rbp - CAB_S1], rax
     mov rdi, [rbp - CAB_KEY]
     call obj_decref
     mov rdi, [rbp - CAB_MOD]
     call obj_decref             ; sys.modules keeps the module alive
-    pop rax
+    mov rax, [rbp - CAB_S1]
     V_TEST_PTR rax, rdx
     ja .cab_fail
     mov [rel co_from_raw], rax      ; cache owns ref from dict_get
@@ -259,7 +260,8 @@ CO_DEC    equ 192        ; decoded PyStrObject* for PEP 263 bytes source, or 0
 CO_ISBYTES equ 200       ; 1 if source was bytes, 0 otherwise
 CO_OWNFN  equ 208        ; owned PyStrObject* filename from comp_decode_filename
 CO_FV     equ 216        ; parsed _feature_version (minor, default 12)
-CO_FRAME  equ 232        ; + 3 pushes = 256, 16-byte aligned
+CO_S1     equ 240           ; spill slots, by nesting depth
+CO_FRAME  equ 248           ; 232 + 16 slots, + 3 pushes = 272, 16-aligned
 DEF_FUNC builtin_compile_fn, CO_FRAME
     push rbx
     push r12
@@ -601,8 +603,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     test rax, rax
     jz .propagate
 .co_ret_ok:
-    push rax
-    sub rsp, 8
+    mov [rbp - CO_S1], rax
     mov rdi, [rbp - CO_DEC]
     test rdi, rdi
     jz .co_done_no_dec
@@ -613,8 +614,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jz .co_done_no_fn
     call obj_decref
 .co_done_no_fn:
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - CO_S1]
     mov rcx, [rbp - CO_OLDOPT]
     mov [gs:ThreadState.comp_optimize_override], rcx
     mov rcx, [rbp - CO_OLDFUT]
@@ -660,25 +660,25 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_ast_raw
     test rax, rax
     jz .propagate
-    push rax
+    mov [rbp - CO_S1], rax
     call co_ast_builder
     test rax, rax
     jz .co_no_builder
     mov rdi, rax
-    pop rsi
+    mov rsi, [rbp - CO_S1]
     mov [rbp - CO_RAW], rsi
     lea rsi, [rbp - CO_RAW]
     mov edx, 1
     call obj_call_n             ; err: .propagate, below
-    push rax
+    mov [rbp - CO_S1], rax
     mov rdi, [rbp - CO_RAW]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CO_S1]
     test rax, rax
     jz .propagate               ; a pointer is its own Value, as compile_source's
     jmp .co_ret_ok
 .co_no_builder:
-    pop rdi
+    mov rdi, [rbp - CO_S1]
     call obj_decref
     jmp .propagate
 
@@ -705,4 +705,3 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_TypeError_type, "argument for compile() given by name and position", .propagate
 END_FUNC builtin_compile_fn
 
-ASM_INIT

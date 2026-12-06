@@ -9,37 +9,23 @@
 
 %include "macros.inc"
 %include "object.inc"
-extern bool_true
-extern type_check_is_class
-extern bool_false
 
 extern type_is_subtype
 extern dict_copy_shallow
 extern dict_type
 extern dict_new
-extern dunder_call_3
-extern dunder_lookup
 extern dict_get
 extern dict_set
 extern dict_get_mro
 extern str_from_cstr_heap
-extern obj_getattr_opt
 extern obj_call_n
 extern tuple_new
 extern obj_incref
 extern obj_decref
-extern bool_type
 extern gc_alloc
 extern gc_track
 extern set_exception
-extern eval_frame
-extern frame_new
-extern ap_malloc
-extern ap_free
-extern ap_memcpy
-extern str_new_heap
 extern str_type
-extern frame_free
 extern instance_dealloc
 extern instance_repr
 extern instance_getattr
@@ -55,7 +41,6 @@ extern tuple_type
 extern bytes_type
 extern ap_strcmp
 extern object_type
-extern obj_dealloc
 
 ; New builtin function implementations (in builtins_extra.asm)
 extern bytearray_type
@@ -67,16 +52,13 @@ extern memoryview_type
 extern exc_TypeError_type
 
 ; --- moved to a sibling file by the split ---
-extern builtins_dict_global
 
 ; --- buildclass_ns.asm: the passes over the new class's namespace ---
 extern type_apply_set_name
 extern type_apply_hash_rule
 extern type_wrap_implicit_classmethods
-extern type_mangle_name
 
 ; Used for the __doc__ default.
-extern none_singleton
 
 section .text
 
@@ -525,7 +507,8 @@ BSV_ITEMS  equ 16
 BSV_I      equ 24
 BSV_MAYNOT equ 32           ; bit0: base has dict, bit1: base has weakref
 BSV_SEEN   equ 40           ; bit0: '__dict__' seen, bit1: '__weakref__' seen
-BSV_FRAME  equ 48           ; 0 pushes, 16-aligned
+BSV_S1    equ 56            ; spill slots, by nesting depth
+BSV_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     mov [rbp - BSV_N], rsi
     mov [rbp - BSV_MAYNOT], rdx
@@ -546,16 +529,16 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     REQUIRE_STR_TYPE rax, rdx, .bsv_not_str
 
     extern str_pred_impl
-    push rdi
+    mov [rbp - BSV_S1], rdi
     mov esi, 10                 ; the isidentifier predicate
     call str_pred_impl
-    pop rdi
+    mov rdi, [rbp - BSV_S1]
     test eax, eax
     jz .bsv_not_identifier
 
-    push rdi
+    mov [rbp - BSV_S1], rdi
     call bc_slot_is_dict_name
-    pop rdi
+    mov rdi, [rbp - BSV_S1]
     test eax, eax
     jz .bsv_check_weak
     test qword [rbp - BSV_MAYNOT], 1
@@ -611,7 +594,7 @@ DEF_FUNC type_from_parts
     push r13
     push r14
     push r15
-    sub rsp, 88             ; the epilogue's `add rsp` must match this
+    sub rsp, TFP_SUB        ; the epilogue's `add rsp` must match this
 
 TFP_BASE  equ 48            ; the layout base: the widest of the bases
 TFP_BASES equ 56            ; the bases tuple, or NULL
@@ -629,10 +612,14 @@ TFP_WANTDICT equ 96         ; 1 when __slots__ names '__dict__' itself
 TFP_ADDDICT equ 104
 TFP_ADDWEAK equ 112
 TFP_SLOTIDX equ 120
-; Where rsp sits once the prologue is done: five pushes and the 88 bytes.  The
-; error exits go back to it, because several of them leave from under pushes
-; the body made around a call.
-TFP_RSP   equ 40 + 88
+TFP_S1    equ 136           ; S1..S4: temporaries held across calls, by
+TFP_S2    equ 144           ;   nesting depth, and the argument arrays built
+TFP_S3    equ 152           ;   for calls (at ascending addresses)
+TFP_S4    equ 160
+TFP_SUB   equ 120           ; 5 pushes (40) + 120 = 160, 16-aligned
+; Where rsp sits once the prologue is done: five pushes and TFP_SUB.  The error
+; exits go back to it.
+TFP_RSP   equ 40 + TFP_SUB
     mov r14, rdi                ; class name str
     mov r15, rdx                ; namespace dict, becomes tp_dict
     mov [rbp - TFP_BASES], rsi
@@ -670,21 +657,19 @@ TFP_RSP   equ 40 + 88
     call dict_new
     test rax, rax
     jz .tfp_ns_ready
-    push rax                    ; dst dict
-    sub rsp, 24                 ; [rsp]=dst, [rsp+8]=src, [rsp+16]=saved kw_names
-    mov [rsp], rax
-    mov [rsp + 8], r15
+    mov [rbp - TFP_S1], rax ; dst dict
+    mov [rbp - TFP_S4], rax
+    mov [rbp - TFP_S3], r15
     mov rcx, [gs:ThreadState.kw_names_pending]
-    mov [rsp + 16], rcx
+    mov [rbp - TFP_S2], rcx
     mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rdi, rsp
+    lea rdi, [rbp - TFP_S4]
     mov esi, 2
     extern dict_method_update
     call dict_method_update     ; err: checked below after restoring kw_names
-    mov rcx, [rsp + 16]
+    mov rcx, [rbp - TFP_S2]
     mov [gs:ThreadState.kw_names_pending], rcx
-    add rsp, 24
-    pop rbx                     ; dst dict
+    mov rbx, [rbp - TFP_S1] ; dst dict
     test rax, rax
     jz .tfp_ns_sub_fail
     mov rdi, rax
@@ -705,15 +690,13 @@ TFP_RSP   equ 40 + 88
     call str_from_cstr_heap
     test rax, rax
     jz .tfp_doc_ok
-    push rax
-    sub rsp, 8
+    mov [rbp - TFP_S1], rax
     mov rdi, r15
     mov rsi, rax
     call dict_get
     ERR_DICT_GET .tfp_doc_key_fail
     mov rbx, rax
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
     test rbx, rbx
     jz .tfp_doc_ok
@@ -725,12 +708,10 @@ TFP_RSP   equ 40 + 88
     mov rdi, rbx
     xor esi, esi
     call type_check_str_utf8    ; err: checked after releasing rbx
-    push rax
-    sub rsp, 8
+    mov [rbp - TFP_S1], rax
     mov rdi, rbx
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S1]
     ERR_M1 .tfp_fail_ns
     jmp .tfp_doc_ok
 .tfp_doc_drop:
@@ -738,8 +719,7 @@ TFP_RSP   equ 40 + 88
     call obj_decref
     jmp .tfp_doc_ok
 .tfp_doc_key_fail:
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
     jmp .tfp_fail_ns
 .tfp_doc_ok:
@@ -1077,7 +1057,7 @@ TFP_RSP   equ 40 + 88
     ; calls it.
     lea rdi, [rel bc_new_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TFP_S1], rax
     mov rdi, r15
     mov rsi, rax
     call dict_get
@@ -1091,25 +1071,21 @@ TFP_RSP   equ 40 + 88
     lea rcx, [rel func_type]
     cmp rax, rcx
     jne .tfp_new_drop_done
-    sub rsp, 16
-    mov [rsp], rbx
+    mov [rbp - TFP_S3], rbx
     extern staticmethod_construct
     lea rdi, [rel staticmethod_type]
-    mov rsi, rsp
+    lea rsi, [rbp - TFP_S3]
     mov edx, 1
     call staticmethod_construct ; err: rax is tested once the old func is released
-    add rsp, 16
-    push rax
-    sub rsp, 8
+    mov [rbp - TFP_S2], rax
     mov rdi, rbx
     call obj_decref             ; drop owned func from dict_get
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S2]
     test rax, rax
     jz .tfp_new_done
     mov rbx, rax
     mov rdi, r15
-    mov rsi, [rsp]              ; the "__new__" key
+    mov rsi, [rbp - TFP_S1]              ; the "__new__" key
     mov rdx, rbx
     call dict_set
     ERR_M1 .tfp_fail_type_key_rbx
@@ -1120,7 +1096,7 @@ TFP_RSP   equ 40 + 88
     mov rdi, rbx
     call obj_decref
 .tfp_new_done:
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref             ; the key
 
     ; A class statement's body sets __module__ itself; three-argument type()
@@ -1128,7 +1104,7 @@ TFP_RSP   equ 40 + 88
     ; unqualified.  Fill it from the running frame's __name__, as CPython does.
     lea rdi, [rel bc_module_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TFP_S1], rax
     mov rdi, r15
     mov rsi, rax
     call dict_get
@@ -1146,33 +1122,29 @@ TFP_RSP   equ 40 + 88
     jz .bc_have_module
     lea rdi, [rel bc_dunder_name_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TFP_S2], rax
     mov rdi, [gs:ThreadState.eval_saved_r12]
     mov rdi, [rdi + PyFrame.globals]
     mov rsi, rax
     call dict_get               ; the caller's globals: anyone's dict
     ERR_DICT_GET .tfp_fail_type_key2
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - TFP_S2]
+    mov [rbp - TFP_S2], rax
     call obj_decref                 ; the "__name__" key
-    add rsp, 8
-    pop rbx                         ; owned Value from globals["__name__"]
+    mov rbx, [rbp - TFP_S2] ; owned Value from globals["__name__"]
     test rbx, rbx
     jz .bc_have_module
     mov rdi, r15
-    mov rsi, [rsp]                  ; the "__module__" key
+    mov rsi, [rbp - TFP_S1]                  ; the "__module__" key
     mov rdx, rbx
     call dict_set                   ; err: tested below after releasing rbx
-    push rax
-    sub rsp, 8
+    mov [rbp - TFP_S2], rax
     DECREF_V rbx, rcx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S2]
     ERR_M1 .tfp_fail_type_key
     or qword [rbp - TFP_FILLED], TFP_FILLED_MODULE
 .bc_have_module:
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
 
     ; __doc__ is in EVERY class's own dict, None when the body wrote no
@@ -1189,7 +1161,7 @@ TFP_RSP   equ 40 + 88
     call str_from_cstr_heap
     test rax, rax
     jz .bc_have_doc_key
-    push rax
+    mov [rbp - TFP_S1], rax
     mov rdi, r15
     mov rsi, rax
     call dict_get
@@ -1200,13 +1172,13 @@ TFP_RSP   equ 40 + 88
     jmp .bc_have_doc
 .bc_fill_doc:
     mov rdi, r15
-    mov rsi, [rsp]
-    lea rdx, [rel none_singleton]
+    mov rsi, [rbp - TFP_S1]
+    LOAD_NONE rdx
     call dict_set
     ERR_M1 .tfp_fail_type_key
     or qword [rbp - TFP_FILLED], TFP_FILLED_DOC
 .bc_have_doc:
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
 .bc_have_doc_key:
 
@@ -1214,17 +1186,15 @@ TFP_RSP   equ 40 + 88
     ; r12=type, r15=class_dict, [rbp - TFP_BASE]=base_class
     lea rdi, [rel bc_slots_name]
     call str_from_cstr_heap
-    push rax                        ; save __slots__ str
+    mov [rbp - TFP_S1], rax ; save __slots__ str
     mov rdi, r15                    ; class_dict
     mov rsi, rax
     call dict_get
     ERR_DICT_GET .tfp_fail_type_key
-    pop rdi                         ; __slots__ str
-    push rax                        ; save dict_get Value
-    sub rsp, 8                      ; 16-byte align
+    mov rdi, [rbp - TFP_S1] ; __slots__ str
+    mov [rbp - TFP_S1], rax ; save dict_get Value
     call obj_decref                 ; DECREF __slots__ str
-    add rsp, 8
-    pop rax                         ; Value
+    mov rax, [rbp - TFP_S1] ; Value
     test rax, rax
     jz .bc_no_slots
     V_TEST_PTR rax, rdx
@@ -1243,10 +1213,10 @@ TFP_RSP   equ 40 + 88
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .bc_slots_from_iter
-    push rax
+    mov [rbp - TFP_S1], rax
     mov edi, 1
     call tuple_new
-    pop rcx                         ; owned str from dict_get
+    mov rcx, [rbp - TFP_S1] ; owned str from dict_get
     test rax, rax
     jz .bc_slots_drop_rcx
     mov [rbp - TFP_SLOT1], rax
@@ -1256,21 +1226,17 @@ TFP_RSP   equ 40 + 88
 .bc_slots_from_iter:
     ; Any other iterable (e.g. dict {'banana': 'doc'}, set, generator)
     ; converts to a tuple via tuple(slots), matching CPython's type_new.
-    sub rsp, 16
-    mov [rsp], rax                  ; owned original __slots__ value & arg[0]
+    mov [rbp - TFP_S2], rax                  ; owned original __slots__ value & arg[0]
     lea rdi, [rel tuple_type]
-    mov rsi, rsp
+    lea rsi, [rbp - TFP_S2]
     mov edx, 1
     extern tuple_type_call
     call tuple_type_call            ; err: checked after releasing original
-    mov rcx, [rsp]
-    add rsp, 16
-    push rax
-    sub rsp, 8
+    mov rcx, [rbp - TFP_S2]
+    mov [rbp - TFP_S1], rax
     mov rdi, rcx
     DECREF_V rdi, rdx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S1]
     ERR_NULL .tfp_fail_type
     mov [rbp - TFP_SLOT1], rax
     jmp .bc_slots_tuple
@@ -1309,9 +1275,9 @@ TFP_RSP   equ 40 + 88
     ; Validate every slot item first (must be str identifier, no duplicate
     ; __dict__ / __weakref__ or conflict with base's dict / weakref).
     call bc_base_has_dict
-    push rax
+    mov [rbp - TFP_S1], rax
     call bc_base_has_weakref
-    pop rdx
+    mov rdx, [rbp - TFP_S1]
     test eax, eax
     jz .bc_sv_flags_ready
     or edx, 2
@@ -1375,16 +1341,16 @@ TFP_RSP   equ 40 + 88
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bc_slots_not_tail
     mov qword [rbp - TFP_TAIL], 1
-    push rax
+    mov [rbp - TFP_S1], rax
     test qword [rbp - TFP_WANTDICT], 1
     jnz .bc_tail_keep_dict_pop
     call bc_base_has_dict
-    pop rcx
+    mov rcx, [rbp - TFP_S1]
     test eax, eax
     jnz .bc_tail_keep_dict
     jmp .bc_tail_no_dict
 .bc_tail_keep_dict_pop:
-    pop rcx
+    mov rcx, [rbp - TFP_S1]
     jmp .bc_tail_keep_dict
 .bc_tail_no_dict:
     or qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HAS_SLOTS
@@ -1419,8 +1385,7 @@ TFP_RSP   equ 40 + 88
 .bc_have_basic:
     ; Sort mangled slot names alphabetically (excluding __dict__ and __weakref__)
     ; so classes with the same slots in different orders get identical offsets.
-    push rdi                        ; save base_basicsize
-    sub rsp, 8
+    mov [rbp - TFP_S1], rdi ; save base_basicsize
     mov rdi, rbx
     mov rsi, r13
     mov rdx, r14
@@ -1436,31 +1401,30 @@ TFP_RSP   equ 40 + 88
     jz .bc_slot_sorted_ready
     call obj_decref
 .bc_slot_sorted_ready:
-    add rsp, 8
     xor edx, edx                    ; i = 0
 
 .bc_slot_loop:
     cmp rdx, r13                    ; i < real_nslots?
     jge .bc_slots_done
 
-    push rdx                        ; save i
+    mov [rbp - TFP_S2], rdx ; save i
 
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rcx, [rax + rdx*8]          ; mangled slot name str (owned by rbx)
 
     cmp qword [rbp - TFP_TAIL], 0
     jne .bc_slot_tail_off
-    mov rdi, [rsp + 8]              ; base_basicsize
+    mov rdi, [rbp - TFP_S1]              ; base_basicsize
     lea rdi, [rdi + rdx*8]          ; offset
     jmp .bc_slot_have_off
 .bc_slot_tail_off:
-    mov rdi, [rsp + 8]              ; -(1 + inherited tail slots)
+    mov rdi, [rbp - TFP_S1]              ; -(1 + inherited tail slots)
     sub rdi, rdx                    ; ... one lower per real slot
 .bc_slot_have_off:
 
     ; Create descriptor: member_descr_new(offset, name_str, owner)
     mov rsi, rcx                    ; name string
-    push rcx                        ; save name for dict_set
+    mov [rbp - TFP_S3], rcx ; save name for dict_set
     INCREF rsi                      ; descriptor takes ownership
     mov rdx, r12                    ; the class, for the repr
     extern member_descr_new
@@ -1468,21 +1432,21 @@ TFP_RSP   equ 40 + 88
 
     ; Add to class_dict: dict_set(dict, name, descriptor)
     mov rdi, r15                    ; class_dict
-    mov rsi, [rsp]                  ; name (key)
+    mov rsi, [rbp - TFP_S3]                  ; name (key)
     mov rdx, rax                    ; descriptor (value)
-    push rax                        ; save descriptor for DECREF
+    mov [rbp - TFP_S4], rax ; save descriptor for DECREF
     call dict_set
-    ERR_M1 .tfp_fail_type_key       ; descriptor on stack (name borrowed from rbx)
+    ERR_M1 .tfp_fail_type_desc      ; descriptor held (name borrowed from rbx)
 
-    pop rdi
+    mov rdi, [rbp - TFP_S4]
     call obj_decref                 ; drop our ref on descriptor
-    pop rcx                         ; discard borrowed name
-    pop rdx                         ; restore i
+    mov rcx, [rbp - TFP_S3] ; discard borrowed name
+    mov rdx, [rbp - TFP_S2] ; restore i
     inc rdx
     jmp .bc_slot_loop
 
 .bc_slots_done:
-    pop rdi                         ; clean base_basicsize
+    mov rdi, [rbp - TFP_S1] ; clean base_basicsize
 
 .bc_no_slots:
     ; The wrapper built for a single-string __slots__, if there was one.  The
@@ -1497,7 +1461,7 @@ TFP_RSP   equ 40 + 88
     ; Look up "__init__" in class_dict for tp_init
     lea rdi, [rel bc_init_name]
     call str_from_cstr_heap
-    push rax                ; save __init__ str obj
+    mov [rbp - TFP_S1], rax ; save __init__ str obj
 
     mov rdi, r15            ; class_dict
     mov rsi, rax            ; "__init__" str
@@ -1506,7 +1470,7 @@ TFP_RSP   equ 40 + 88
     mov rbx, rax            ; rbx = owned __init__ Value or NULL
 
     ; DECREF the "__init__" string
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
 
     ; Store tp_init (func ptr or 0; non-owning, kept alive by class_dict)
@@ -2021,33 +1985,26 @@ TFP_RSP   equ 40 + 88
 .bc_is_cm:
     mov rax, [r8 + PyClassMethodObject.cm_callable]
     INCREF_V rax, rcx
-    push rax
-    sub rsp, 8
+    mov [rbp - TFP_S1], rax
     mov rdi, r8
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S1]
     test rax, rax
     jz .bc_no_init_subclass
 .bc_is_have_callable:
-    push rax
-    sub rsp, 8                 ; [rsp+8] = owned callable across bc_call_kw
-    SPUSH_PTR r12              ; args[0] = new class
+    mov [rbp - TFP_S1], rax
+    mov [rbp - TFP_S4], r12
     mov rdi, rax               ; callable
-    mov rsi, rsp               ; args
+    lea rsi, [rbp - TFP_S4] ; args
     mov edx, 1                 ; nargs
     mov rcx, [gs:ThreadState.class_kwnames_pending]
     mov r8, [gs:ThreadState.class_kwvalues_pending]
     call bc_call_kw            ; err: checked below after releasing callable
-    add rsp, 16                ; pop fat args
     mov r8, rax
-    add rsp, 8
-    pop rdi                    ; owned callable
-    push r8
-    sub rsp, 8
+    mov rdi, [rbp - TFP_S1] ; owned callable
+    mov [rbp - TFP_S1], r8
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - TFP_S1]
     ERR_NULL .tfp_fail_type
     mov rdi, rax
     call obj_decref
@@ -2068,7 +2025,7 @@ TFP_RSP   equ 40 + 88
     ; Return the new type object
     mov rax, r12
 
-    add rsp, 88                 ; must match the sub in the prologue
+    add rsp, TFP_SUB            ; must match the sub in the prologue
     pop r15
     pop r14
     pop r13
@@ -2077,9 +2034,16 @@ TFP_RSP   equ 40 + 88
     leave
     ret
 
+.tfp_fail_type_desc:
+    ; dict_set refused a slot descriptor: release it; the name is borrowed.
+    mov rdi, [rbp - TFP_S4]
+    call obj_decref
+    lea rsp, [rbp - TFP_RSP]
+    jmp .tfp_fail_type
+
 .tfp_fail_type_key_rbx:
     ; ... holding something in rbx as well, over the key.
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -2089,8 +2053,8 @@ TFP_RSP   equ 40 + 88
     ; ... from under TWO owned references on the machine stack.  Both are
     ; popped before either is released, so the release runs at the depth the
     ; body's own did.
-    pop rdi
-    pop rbx
+    mov rdi, [rbp - TFP_S2]
+    mov rbx, [rbp - TFP_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -2100,7 +2064,7 @@ TFP_RSP   equ 40 + 88
     ; A lookup in the class's namespace failed -- it is a copy of the
     ; caller's, and a key in it that is not a str may refuse to be compared
     ; with a name -- from under the name the body pushed.
-    pop rdi
+    mov rdi, [rbp - TFP_S1]
     call obj_decref
 
 .tfp_fail_type:
@@ -2124,10 +2088,6 @@ TFP_RSP   equ 40 + 88
     call obj_decref
     jmp .tfp_fail
 
-.tfp_fail_ns_key:
-    mov rdi, rbx                ; the name the failed lookup was for
-    call obj_decref
-
 .tfp_fail_ns:
     ; Refused before anything was built: the namespace is all there is.
     lea rsp, [rbp - TFP_RSP]
@@ -2137,7 +2097,7 @@ TFP_RSP   equ 40 + 88
     call obj_decref
 .tfp_fail:
     xor eax, eax
-    add rsp, 88                 ; must match the sub in the prologue
+    add rsp, TFP_SUB            ; must match the sub in the prologue
     pop r15
     pop r14
     pop r13

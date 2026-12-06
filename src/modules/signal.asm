@@ -22,22 +22,18 @@
 %include "attach.inc"
 %include "threadstate.inc"
 %include "value.inc"
+%include "syscall.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern str_from_cstr
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
-extern int_to_i64
 extern obj_as_index
 extern builtin_func_new
-extern none_singleton
 extern obj_call_n
 extern set_exception
 extern set_oserror
@@ -68,14 +64,12 @@ extern structseq_repr
 extern structseq_getattr
 extern type_type
 
-SIG_EINTR     equ 4
 SIG_BLOCK     equ 0
 SIG_UNBLOCK   equ 1
 SIG_SETMASK   equ 2
 SIG_RTMIN     equ 34
 SIG_RTMAX     equ 64
 SIG_CLOCK_MONOTONIC equ 1
-SYS_PIDFD_SEND_SIGNAL equ 424
 
 ;; The kernel signal numbers run 1..NSIG-1; glibc's NSIG is 65 here.
 SIG_NSIG      equ 65
@@ -85,7 +79,6 @@ SIG_SA_FLAGS  equ 136
 SIG_SA_RESTART equ 0x10000000
 SIG_WAKEUP_ERRORS equ 16
 SIG_WAKEUP_WARN equ 1
-SIG_EAGAIN equ 11
 SIG_F_GETFL equ 3
 
 section .bss
@@ -150,7 +143,7 @@ DEF_FUNC_LOCAL signal_trampoline, ST_FRAME
     call sys_write
     test eax, eax
     jns .st_out
-    cmp eax, -SIG_EAGAIN
+    cmp eax, -EAGAIN
     jne .st_record
     cmp dword [rbp - ST_CONFIG + 4], 0
     je .st_out
@@ -309,7 +302,8 @@ SRP_FN    equ 16            ; the handler being called
 ; itself as the frame, and the None meant for the frame went one word past
 ; the array.
 SRP_ARGS  equ 32
-SRP_FRAME equ 40            ; + 1 push = 48, 16-aligned
+SRP_S1    equ 48            ; spill slots, by nesting depth
+SRP_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
 global signal_run_pending
 DEF_FUNC signal_run_pending, SRP_FRAME
     push rbx
@@ -369,7 +363,7 @@ DEF_FUNC signal_run_pending, SRP_FRAME
     test rax, rax
     jnz .srp_have_frame
 .srp_no_frame:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .srp_have_frame:
     mov [rbp - SRP_ARGS + 8], rax           ; args[1]
@@ -378,14 +372,14 @@ DEF_FUNC signal_run_pending, SRP_FRAME
     lea rsi, [rbp - SRP_ARGS]
     mov edx, 2
     call obj_call_n             ; err: .srp_raised, below
-    push rax
+    mov [rbp - SRP_S1], rax
     mov rax, [rbp - SRP_ARGS]
     DECREF_V rax, rcx
     mov rdi, [rbp - SRP_ARGS + 8]
     call obj_decref
     mov rdi, [rbp - SRP_FN]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SRP_S1]
     test rax, rax
     jz .srp_raised
     DECREF_V rax, rcx
@@ -430,7 +424,7 @@ DEF_FUNC_LOCAL signal_arg
 .sa_range:
     SET_EXC exc_ValueError_type, "signal number out of range"
 .sa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_arg
@@ -445,8 +439,9 @@ END_FUNC signal_arg
 SS_NUM   equ 8
 SS_OLD   equ 16
 SS_FRAME equ 32             ; + 1 push = 40... pad to land right
-global signal_method_signal
-DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
+SMS_S1    equ 32            ; spill slots, by nesting depth
+SMS_FRAME equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
     push rbx
     cmp rsi, 2
     jne .ss_argerr
@@ -514,9 +509,9 @@ DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
     mov rdi, [rbp - SS_NUM]
     lea rsi, [rel signal_trampoline]
 .ss_install:
-    push rdi
+    mov [rbp - SMS_S1], rdi
     call signal_install
-    pop rdi
+    mov rdi, [rbp - SMS_S1]
     test eax, eax
     js .ss_oserror
 
@@ -542,11 +537,11 @@ DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
     ; CPython reports for those two.
     mov rax, [rbp - SS_OLD]
     DECREF_V rax, rcx
-    mov edi, 22                             ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
 .ss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -570,8 +565,7 @@ END_FUNC signal_method_signal
 ;; touched it.
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_getsignal
-DEF_FUNC signal_method_getsignal, 16
+DEF_FUNC_LOCAL signal_method_getsignal, 16
     cmp rsi, 1
     jne .sg_argerr
     mov rdi, [rdi]
@@ -592,7 +586,7 @@ DEF_FUNC signal_method_getsignal, 16
 .sg_argerr:
     SET_EXC exc_TypeError_type, "getsignal() takes exactly 1 argument"
 .sg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_getsignal
@@ -670,7 +664,7 @@ DEF_FUNC_LOCAL signal_set_wakeup_fd, SWF_FRAME
     lea rsi, [rbp - SWF_MSG]
     call set_exception
 .swf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_set_wakeup_fd
@@ -739,7 +733,7 @@ DEF_FUNC_LOCAL signal_method_siginterrupt, SIR_FRAME
     FAIL exc_ValueError_type, \
         "signal only works in main thread of the main interpreter", .sir_fail
 .sir_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_siginterrupt
@@ -749,8 +743,7 @@ END_FUNC signal_method_siginterrupt
 ;; Fails: 0
 ;; The handler SIGINT starts with: KeyboardInterrupt, pending.
 ;; ============================================================================
-global signal_method_default_int_handler
-DEF_FUNC signal_method_default_int_handler
+DEF_FUNC_LOCAL signal_method_default_int_handler
     SET_EXC exc_KeyboardInterrupt_type, ""
     leave
     ret
@@ -761,23 +754,24 @@ END_FUNC signal_method_default_int_handler
 ;; raise_signal(signum): send the signal to this process.
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_raise_signal
-DEF_FUNC signal_method_raise_signal, 16
+SMRS_S1   equ 24            ; spill slots, by nesting depth
+SMRS_FRAME equ 32           ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL signal_method_raise_signal, SMRS_FRAME
     cmp rsi, 1
     jne .sr_argerr
     mov rdi, [rdi]
     call signal_arg
     ERR_NULL .sr_fail
-    push rax
+    mov [rbp - SMRS_S1], rax
     extern sys_getpid
     call sys_getpid
-    pop rsi
+    mov rsi, [rbp - SMRS_S1]
     mov rdi, rax
     extern sys_kill
     call sys_kill
     test rax, rax
     js .sr_oserror
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -790,7 +784,7 @@ DEF_FUNC signal_method_raise_signal, 16
 .sr_argerr:
     SET_EXC exc_TypeError_type, "raise_signal() takes exactly 1 argument"
 .sr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_raise_signal
@@ -799,8 +793,7 @@ END_FUNC signal_method_raise_signal
 ;; signal_method_alarm(args, nargs) -> the seconds left on the previous alarm
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_alarm
-DEF_FUNC signal_method_alarm, 16
+DEF_FUNC_LOCAL signal_method_alarm, 16
     cmp rsi, 1
     jne .sal_argerr
     mov rax, [gs:ThreadState.ts_self]
@@ -818,17 +811,17 @@ DEF_FUNC signal_method_alarm, 16
     ret
 .sal_argerr:
     SET_EXC exc_TypeError_type, "alarm() takes exactly 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sal_thread:
     SET_EXC exc_ValueError_type, \
         "signal only works in main thread of the main interpreter"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_alarm
@@ -838,10 +831,9 @@ END_FUNC signal_method_alarm
 ;; Blocks until a signal arrives.  Its handler runs at the next backward jump,
 ;; like any other, so a KeyboardInterrupt out of pause() surfaces there.
 ;; ============================================================================
-global signal_method_pause
-DEF_FUNC signal_method_pause, 16
+DEF_FUNC_LOCAL signal_method_pause, 16
     BLOCKING_CALL sys_pause
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -851,8 +843,7 @@ END_FUNC signal_method_pause
 ;; signal_method_strsignal(args, nargs) -> the platform's description, or None
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_strsignal
-DEF_FUNC signal_method_strsignal, 16
+DEF_FUNC_LOCAL signal_method_strsignal, 16
     cmp rsi, 1
     jne .sts_argerr
     mov rax, [rdi]
@@ -873,11 +864,11 @@ DEF_FUNC signal_method_strsignal, 16
     ret
 .sts_range:
     SET_EXC exc_ValueError_type, "signal number out of range"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sts_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -886,7 +877,7 @@ DEF_FUNC signal_method_strsignal, 16
     leave
     ret
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_strsignal
@@ -968,7 +959,8 @@ END_FUNC signal_default_ignore
 SM_DICT  equ 8
 SM_ENT   equ 16
 SM_NAME  equ 24
-SM_FRAME equ 32             ; + 2 pushes = 48
+SM_S1     equ 40            ; spill slots, by nesting depth
+SM_FRAME  equ 48            ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
 global signal_module_create
 DEF_FUNC signal_module_create, SM_FRAME
     push rbx
@@ -1050,10 +1042,10 @@ DEF_FUNC signal_module_create, SM_FRAME
     mov rdi, rbx
     mov rsi, [rbp - SM_DICT]
     call module_new
-    push rax
+    mov [rbp - SM_S1], rax
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - SM_S1]
     pop r12
     pop rbx
     leave
@@ -1183,8 +1175,7 @@ END_FUNC sig_timeval_seconds
 SSI_NEW   equ 32            ; struct itimerval: interval, then value
 SSI_OLD   equ 64
 SSI_FRAME equ 80            ; + 0 pushes = 80
-global signal_method_setitimer
-DEF_FUNC signal_method_setitimer, SSI_FRAME
+DEF_FUNC_LOCAL signal_method_setitimer, SSI_FRAME
     cmp rsi, 2
     jl .ssi_argerr
     cmp rsi, 3
@@ -1222,7 +1213,7 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
     mov rdi, rax
     add rsp, 16
 
-    mov eax, 38                 ; __NR_setitimer
+    mov eax, SYS_setitimer
     lea rsi, [rbp - SSI_NEW]
     lea rdx, [rbp - SSI_OLD]
     syscall
@@ -1240,7 +1231,7 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
     xor esi, esi                ; no filename: set_oserror reads one
     call set_oserror
 .ssi_fail:
-    xor eax, eax                ; leave drops the two parked arguments
+    RET_NULL    ; leave drops the two parked arguments
     leave
     ret
 .ssi_argerr:
@@ -1268,15 +1259,14 @@ END_FUNC signal_method_setitimer
 ;; ============================================================================
 SGI_CUR   equ 32
 SGI_FRAME equ 48            ; + 0 pushes = 48
-global signal_method_getitimer
-DEF_FUNC signal_method_getitimer, SGI_FRAME
+DEF_FUNC_LOCAL signal_method_getitimer, SGI_FRAME
     cmp rsi, 1
     jne .sgi_argerr
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .idx_fail
     mov rdi, rax
-    mov eax, 36                 ; __NR_getitimer
+    mov eax, SYS_getitimer
     lea rsi, [rbp - SGI_CUR]
     syscall
     test rax, rax
@@ -1296,7 +1286,7 @@ DEF_FUNC signal_method_getitimer, SGI_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .idx_fail:                      ; not an index: the exception is pending
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_getitimer
@@ -1461,7 +1451,7 @@ DEF_FUNC_LOCAL sig_sigset_to_set, SSTS_FRAME
     mov rdi, r12
     call obj_decref
 .ssts_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1549,7 +1539,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
     leave
     ret
 .sbi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1620,8 +1610,7 @@ PSM_HOW   equ 8
 PSM_NEW   equ 144           ; 128 bytes at [rbp-144..-16]
 PSM_OLD   equ 272           ; 128 bytes at [rbp-272..-144]
 PSM_FRAME equ 288           ; + 2 pushes = 304, 16-aligned
-global signal_method_pthread_sigmask
-DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
+DEF_FUNC_LOCAL signal_method_pthread_sigmask, PSM_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1664,7 +1653,7 @@ DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .psm_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1677,8 +1666,7 @@ END_FUNC signal_method_pthread_sigmask
 ;; ============================================================================
 PK_TID   equ 8
 PK_FRAME equ 16             ; + 2 pushes = 32
-global signal_method_pthread_kill
-DEF_FUNC signal_method_pthread_kill, PK_FRAME
+DEF_FUNC_LOCAL signal_method_pthread_kill, PK_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1701,7 +1689,7 @@ DEF_FUNC signal_method_pthread_kill, PK_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .pk_fail
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1717,7 +1705,7 @@ DEF_FUNC signal_method_pthread_kill, PK_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .pk_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1730,8 +1718,7 @@ END_FUNC signal_method_pthread_kill
 ;; ============================================================================
 SP_SET   equ 128
 SP_FRAME equ 144            ; + 0 pushes = 144
-global signal_method_sigpending
-DEF_FUNC signal_method_sigpending, SP_FRAME
+DEF_FUNC_LOCAL signal_method_sigpending, SP_FRAME
     test rsi, rsi
     jnz .sp_argerr
     lea rdi, [rbp - SP_SET]
@@ -1747,14 +1734,14 @@ DEF_FUNC signal_method_sigpending, SP_FRAME
     mov edi, [rax]
     xor esi, esi
     call set_oserror
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sp_argerr:
     CSTRING rdi, "sigpending() takes no arguments ("
     CSTRING rdx, " given)"
     call set_type_error_counted
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC signal_method_sigpending
@@ -1766,8 +1753,7 @@ END_FUNC signal_method_sigpending
 SW_SIG   equ 8
 SW_SET   equ 144            ; 128 bytes
 SW_FRAME equ 160            ; + 2 pushes = 176, 16-aligned
-global signal_method_sigwait
-DEF_FUNC signal_method_sigwait, SW_FRAME
+DEF_FUNC_LOCAL signal_method_sigwait, SW_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1802,7 +1788,7 @@ DEF_FUNC signal_method_sigwait, SW_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .sw_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1816,8 +1802,7 @@ END_FUNC signal_method_sigwait
 SWI_SET   equ 128
 SWI_INFO  equ 256
 SWI_FRAME equ 272           ; + 2 pushes = 288, 16-aligned
-global signal_method_sigwaitinfo
-DEF_FUNC signal_method_sigwaitinfo, SWI_FRAME
+DEF_FUNC_LOCAL signal_method_sigwaitinfo, SWI_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1843,7 +1828,7 @@ DEF_FUNC signal_method_sigwaitinfo, SWI_FRAME
 
     test r12d, r12d
     jns .swi_ok
-    cmp ebx, SIG_EINTR
+    cmp ebx, EINTR
     jne .swi_oserr
     call signal_run_pending     ; err: pending exc checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1867,7 +1852,7 @@ DEF_FUNC signal_method_sigwaitinfo, SWI_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .swi_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1884,8 +1869,7 @@ STW_TS    equ 272           ; struct timespec (16 bytes)
 STW_DEAD  equ 288           ; deadline timespec (16 bytes)
 STW_NOW   equ 304           ; current timespec (16 bytes)
 STW_FRAME equ 320           ; + 2 pushes = 336, 16-aligned
-global signal_method_sigtimedwait
-DEF_FUNC signal_method_sigtimedwait, STW_FRAME
+DEF_FUNC_LOCAL signal_method_sigtimedwait, STW_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1933,9 +1917,9 @@ DEF_FUNC signal_method_sigtimedwait, STW_FRAME
 
     test r12d, r12d
     jns .stw_ok
-    cmp ebx, SIG_EAGAIN
+    cmp ebx, EAGAIN
     je .stw_none
-    cmp ebx, SIG_EINTR
+    cmp ebx, EINTR
     jne .stw_oserr
     call signal_run_pending     ; err: pending exc checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1967,7 +1951,7 @@ DEF_FUNC signal_method_sigtimedwait, STW_FRAME
     leave
     ret
 .stw_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -1983,7 +1967,7 @@ DEF_FUNC signal_method_sigtimedwait, STW_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .stw_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1999,8 +1983,7 @@ PFS_PIDFD equ 8
 PFS_SIG   equ 16
 PFS_FLAGS equ 24
 PFS_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
-global signal_method_pidfd_send_signal
-DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
+DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -2024,7 +2007,7 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     cmp r12, 3
     jl .pfs_do
     mov rax, [rbx + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .pfs_bad_info
     cmp r12, 4
@@ -2035,7 +2018,7 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     mov [rbp - PFS_FLAGS], rax
 
 .pfs_do:
-    mov eax, SYS_PIDFD_SEND_SIGNAL
+    mov eax, SYS_pidfd_send_signal
     mov rdi, [rbp - PFS_PIDFD]
     mov rsi, [rbp - PFS_SIG]
     xor edx, edx                ; siginfo = NULL
@@ -2046,7 +2029,7 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     call signal_run_pending     ; err: pending exc checked below
     cmp qword [gs:ThreadState.current_exception], 0
     jne .pfs_fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -2066,7 +2049,7 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     xor edx, edx
     call set_type_error_counted
 .pfs_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

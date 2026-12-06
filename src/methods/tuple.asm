@@ -22,7 +22,6 @@ extern bool_true
 extern exc_ValueError_type
 
 
-extern int_to_i64
 
 extern obj_richcompare_bool
 
@@ -142,7 +141,9 @@ END_FUNC tuple_dunder_rmul
 ;; ============================================================================
 TMI_ARGS  equ 8
 TMI_NARGS equ 16
-DEF_FUNC tuple_method_index, 16
+TMI_START equ 24            ; the start, parked across the stop's conversion
+TMI_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
+DEF_FUNC tuple_method_index, TMI_FRAME
     push rbx
     push r12
     push r13
@@ -160,11 +161,9 @@ DEF_FUNC tuple_method_index, 16
     cmp qword [rbp - TMI_NARGS], 3
     jl .ti_have_bounds
     mov rax, [rbp - TMI_ARGS]
-    push rcx
     mov rdi, [rax + 16]      ; args[2] payload
     call obj_as_slice_index
-    ERR_M1 .tindex_error_pop
-    pop rcx
+    ERR_M1 .tindex_error
     mov rcx, rax
     ; Handle negative start
     test rcx, rcx
@@ -179,11 +178,11 @@ DEF_FUNC tuple_method_index, 16
     cmp qword [rbp - TMI_NARGS], 4
     jl .ti_have_bounds
     mov rax, [rbp - TMI_ARGS]
-    push rcx
+    mov [rbp - TMI_START], rcx
     mov rdi, [rax + 24]      ; args[3] payload
     call obj_as_slice_index
-    ERR_M1 .tindex_error_pop
-    pop rcx
+    ERR_M1 .tindex_error
+    mov rcx, [rbp - TMI_START]
     ; Handle negative stop
     test rax, rax
     jns .ti_stop_pos
@@ -236,10 +235,8 @@ DEF_FUNC tuple_method_index, 16
 .tindex_not_found:
     SET_EXC exc_ValueError_type, "tuple.index(x): x not in tuple"
     jmp .tindex_error
-.tindex_error_pop:
-    add rsp, 8                  ; the start, parked across the conversion
 .tindex_error:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -300,7 +297,7 @@ DEF_FUNC tuple_method_count, TCT_FRAME
     ret
 
 .tcount_error:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx

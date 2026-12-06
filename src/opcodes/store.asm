@@ -22,47 +22,27 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern dict_get_index
-extern dict_set
 extern dict_set_steal_v
 extern instance_setattr
 extern member_descr_type
 extern unbound_local_raise
-extern obj_dealloc
 extern opcode_dispatch_table
-extern opcode_table
-extern func_type
-extern method_type
-extern staticmethod_type
-extern classmethod_type
-extern none_singleton
-extern dunder_get
-extern int_type
-extern float_type
-extern none_type
 extern type_lookup_cached
 extern rbt_append_cstr
 extern attr_may_be_data_descr
 
-extern eval_dispatch
 extern obj_decref
 extern dict_type
 extern raise_exception
 extern eval_exception_unwind
-extern obj_incref
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_NameError_type
-extern dict_del
-extern dict_get
-extern property_type
-extern property_descr_set
-extern dunder_set
-extern dunder_call_3
-extern dunder_lookup
 
-section .text
+section .text.hot
 
 ;; --- Named frame-layout constants ---
 
@@ -584,7 +564,7 @@ section .rodata
 ner_buf_open: db "name '", 0
 ner_close:    db "' is not defined", 0
 ner_unknown:  db "?", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_delete_attr(ecx = name_idx, stack: obj ->) -> DISPATCH

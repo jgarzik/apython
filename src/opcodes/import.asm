@@ -2,24 +2,19 @@
 
 %include "macros.inc"
 %include "object.inc"
+section .text.hot
 
 extern dict_get
-extern eval_dispatch
 extern import_module_level
 extern builtin_import_key
 extern builtin_import_obj
-extern none_singleton
 extern obj_as_index
 extern obj_call_n
 extern obj_decref
 extern set_exception
-extern raise_exception
 extern exc_ImportError_type
-extern exc_raise_import
 extern str_from_cstr_heap
 extern str_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 extern eval_exception_unwind
 
@@ -196,10 +191,7 @@ END_FUNC import_module_dict
 ;; If attr not found on module, tries importing <pkg_name>.<attr_name>
 ;; as a submodule (CPython submodule fallback).
 ;; ============================================================================
-extern dict_set
 extern obj_incref
-extern str_concat
-extern import_find_and_load
 
 IF_ATTR  equ 8
 IF2_MOD  equ 16
@@ -343,9 +335,7 @@ DEF_FUNC op_import_from, IF2_FRAME
 END_FUNC op_import_from
 
 section .rodata
-if_dunder_name: db "__name__", 0
-if_dot_str: db ".", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; import_from_error(rdi = the module, rsi = the attribute name str)
@@ -513,7 +503,7 @@ END_FUNC ife_str_field
 ;; offset the caller keeps across a whole run of these, and every other
 ;; register it holds survives -- the message builder relies on that.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_str
+DEF_FUNC_BARE_LOCAL ife_cat_str
     mov rsi, [rdx + PyStrObject.ob_size]
     lea rdx, [rdx + PyStrObject.data]
     jmp ife_cat_n
@@ -523,7 +513,7 @@ END_FUNC ife_cat_str
 ;; ife_cat_z(rdi = buffer, rcx = offset, rdx = NUL-terminated source)
 ;;     -> rcx advanced.  Same register contract as ife_cat_str.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_z
+DEF_FUNC_BARE_LOCAL ife_cat_z
     xor esi, esi
 .measure:
     cmp byte [rdx + rsi], 0
@@ -603,7 +593,7 @@ END_FUNC ife_initializing
 ;; import_from_error writes unconditionally, so a very long __file__ truncates
 ;; the path rather than the message's shape.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_n
+DEF_FUNC_BARE_LOCAL ife_cat_n
     xor eax, eax
 .loop:
     cmp rax, rsi

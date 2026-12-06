@@ -10,10 +10,16 @@ This guide covers all of `src/`, including `src/compiler/`. Where
 
 ## What Is Mechanically Enforced
 
-NASM promotes its default warnings to hard build errors via `-w+error` (plus
-`-w+label-redef -w-error=label-redef`, keeping `label-redef` non-fatal because
-NASM 2.16.01 misfires on repeated `extern` lines inside macro expansions).
-Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
+NASM enables every warning class (`-w+all`) and makes each one a hard build
+error (`-w+error`), except `label-redef`, which stays non-fatal because NASM
+2.16.01 misfires on repeated `extern` lines inside macro expansions.
+The `reloc` classes are off: NASM 3.x raises them for every reference to
+another section, RIP-relative or absolute, which in ELF are ordinary
+relocations. The link
+uses `-z noexecstack` and `--fatal-warnings`, and `tests/binary_probe.py`
+(in `make check`) checks the linked binary: non-executable stack, RELRO, no
+text relocations, a `.note.GNU-stack` in every object, and a sized `FUNC`
+symbol for every `DEF_FUNC*`. Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
 field mismatches, misaligned frames, clobbered callee-saved registers, or
 unchecked error returns. `src/compiler/lint.py` enforces these statically and
 runs inside `make check`.
@@ -30,7 +36,7 @@ runs inside `make check`.
 | A `global X` has a definition of `X` in the same file | `check_exports` | error |
 | No raw `[rbp +- N]`; frame slots carry named `equ` constants | `check_frame_offsets` | error |
 | Heavy separators are `;; ` and 76 `=`, 79 columns | `check_separators` | error |
-| No hand-written `.asm` file over 100 KB (`102,400` bytes) | `check_file_size` | error |
+| No hand-written `.asm` file over 128 KB (`131,072` bytes) | `check_file_size` | error |
 | No tabs; `DEF_FUNC`/`END_FUNC` flush at column 0 | `check_text` | error |
 | Every `.inc` has an include guard named for the file, echoed on `%endif` | `check_guards` | error |
 | Static `PyTypeObject` tables match `PyTypeObject`'s exact qword count | `check_type_tables` | error |
@@ -40,7 +46,7 @@ runs inside `make check`.
 | Shorter encodings (`xor`, 32-bit `mov`, `test`, `mov r32, r32`) unless `; lint: flags` | `check_encoding` | error |
 | Compile-time integer Values use `V_INT(n)` (within `[-2^50, 2^50)`), not `V_PACK_I64` | `check_const_value` | error |
 | `slot_table` rows in `src/slots.asm` targeting the same slot are adjacent | `check_slot_table` | error |
-| Outside `src/opcodes/` and `src/eval.asm`, no jump-style raises (`RAISE`, `raise_exception`, `ERR_*_JUMP`, `PUBLISH_SP`/`IP`); compiler passes only call `comp_error` | `check_raise_wall` | error |
+| Outside `src/opcodes/` and `src/eval.asm`, no jump-style raises (`RAISE`, `raise_exception`, `ERR_*_JUMP`, `PUBLISH_SP_VM`); compiler passes only call `comp_error` | `check_raise_wall` | error |
 | Every `call` to a function with `Fails:` in its docblock is checked within 3 insns (`ERR_*`) or annotated `; err: <reason>` | `check_must_check` | error |
 | A tail `jmp` to another global function comes from `DEF_FUNC_BARE` or after `leave` (unless target is in `NORETURN`) | `check_tailjumps` | error |
 | Every `ret` restores an exact mirror of the entry callee-saved pushes (`; lint: callee-saved` to opt out) | `check_callee_saved` | error |
@@ -51,6 +57,21 @@ runs inside `make check`.
 | No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `*_LEAF` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
 | `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
 | Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
+| Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
+| No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
+| No instruction in a `.text*` section outside a `DEF_FUNC*`/`END_FUNC` pair: code there has no symbol size, so no rule or probe judges it | `check_orphan_code` | error |
+| No unnamed local label straight after an unconditional `jmp`/`ret`/`RAISE`/`DISPATCH`: it heads dead code | `check_unreachable_labels` | error |
+| Syscall numbers come from `syscall.inc`: no local `SYS_* equ`, no bare number loaded for `syscall` | `check_syscall_numbers` | error |
+| `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL` are written as macros, not their expansions | `check_hand_inlined` | error |
+| A function no other file names is `DEF_FUNC_LOCAL` / `DEF_FUNC_BARE_LOCAL` (or `; lint: exported`) | `check_narrow_exports` | error |
+| A `.bss` / `.data` / `.rodata` label is referenced somewhere outside its own definition | `check_dead_data_symbols` | error |
+| No pre-NaN-box vocabulary (`TAG_*`, "edx = tag", "fat value", "result tag") in code or comments | `check_dead_vocab` | error |
+| No duplicate unconditional `extern` of one name within a file | `check_duplicate_externs` | error |
+| A published `PyIntObject` is never the destination of a mutating `__gmpz_*` call | `check_gmp_immutability` | error |
+| Object `struc`s open with `OB_HEAD`, never the five header fields pasted | `check_no_raw_ob_head` | error |
+| A `;; Returns: <kind>` docblock line names a known kind | `check_returns_contract` | error |
+| A write to a published type's `tp_flags` is `lock`-prefixed | `check_tp_flags_writes` | error |
+| Every check lint runs has a row in this table, and every row names one | `check_style_table` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -83,8 +104,8 @@ extern exc_TypeError_type
 section .text
 ```
 
-In `src/compiler/`, `compiler.inc` is the last include and the final line is a
-bare `ASM_INIT`.
+In `src/compiler/`, `compiler.inc` is the last include. `macros.inc` runs
+`ASM_INIT` itself; no file invokes it again.
 
 Two accepted relaxations:
 
@@ -93,7 +114,7 @@ Two accepted relaxations:
   the top.
 - **Interleaved data:** A function may be followed by its `.rodata`/`.data` and
   then more code, provided an explicit `section .text` precedes the next
-  function. Never rely on `ASM_INIT` to switch back to `.text`.
+  function.
 
 ## Opcode Handler Files
 
@@ -180,17 +201,22 @@ DEF_FUNC func_name, FN_FRAME
 END_FUNC func_name
 ```
 
-### Five Function Forms
+### Six Function Forms
 
 | Macro | Emits | Use when |
 |-------|-------|----------|
-| `DEF_FUNC name` | `global` + `push rbp` / `mov rbp, rsp` | Normal global function |
-| `DEF_FUNC name, N` | Same + `sub rsp, N` | Normal global function with `N` bytes of locals |
-| `DEF_FUNC_BARE name` | `global` + label, no prologue | Opcode handler, hot leaf without calls, or tail-jumping wrapper |
-| `DEF_FUNC_LOCAL name` | Prologue, no `global` | File-local helper |
+| `DEF_FUNC name` | `global` + `push rbp` / `mov rbp, rsp` | Function another file calls |
+| `DEF_FUNC name, N` | Same + `sub rsp, N` | The same, with `N` bytes of locals |
+| `DEF_FUNC_BARE name` | `global` + label, no prologue | Opcode handler, hot leaf without calls, or tail-jumping wrapper another file names |
+| `DEF_FUNC_LOCAL name` | `static` + prologue | File-local helper |
 | `DEF_FUNC_LOCAL name, N` | Same + `sub rsp, N` | File-local helper with `N` bytes of locals |
+| `DEF_FUNC_BARE_LOCAL name` | `static` + label, no prologue | File-local bare helper |
 
-`END_FUNC name` must match the opening symbol name.
+Every form emits a sized `FUNC` symbol (`global` or NASM's `static`), so GDB,
+perf and the probes see each function's bounds. A function no other file
+names is `_LOCAL` (`check_narrow_exports`); one that a header macro declares
+`extern` on the file's behalf stays global with `; lint: exported` on its
+DEF line. `END_FUNC name` must match the opening symbol name.
 
 ### Rules for `DEF_FUNC_BARE` and Tail Calls
 
@@ -220,13 +246,17 @@ entry** (opposite parity from `call`-entered functions):
 - In a `DEF_FUNC` handler (`push rbp` shifts `rsp` by 8), calls require
   `(FRAME + 8*pushes + extra) % 16 == 8`.
 
-Advance `rbx` past trailing CACHE words (`2 * N` bytes) before `DISPATCH`, with
-a comment naming the entry count:
+Skip trailing CACHE entries in the dispatch itself: `DISPATCH_SKIP n` /
+`DISPATCH_S1_SKIP n` fetch the next instruction `2n` bytes past `rbx`, so no
+separate `add rbx` is needed:
 
 ```nasm
-    add rbx, 18             ; skip 9 CACHE entries
-    DISPATCH
+    DISPATCH_SKIP 9
 ```
+
+A separate `add rbx, 2n` belongs only where something between it and the
+dispatch reads `[rbx - 2]` (a `*_LEAF` macro publishing `disp_ip`, or
+`CHECK_EVAL_SIGNALS`).
 
 ## Section Separators and Docblocks
 
@@ -417,8 +447,9 @@ locals or balanced `push`/`pop` pairs (keeping `rsp` 16-byte aligned).
 ## Free-Threaded Runtime and Synchronization
 
 apython runs free-threaded with no GIL (`sys._is_gil_enabled() == False`). All
-synchronization primitives live in `src/include/sync.inc`,
-`src/include/gil.inc`, `src/sync.asm`, and `src/gil.asm`.
+synchronization primitives live in `src/include/sync.inc`, `src/sync.asm`,
+and `src/runtime.asm`; `src/attach.asm` / `src/include/attach.inc` attach and
+detach threads.
 
 ### Object Header and Biased Reference Counting (BRC)
 
@@ -499,14 +530,14 @@ explaining why the check is deferred or unnecessary.
 | `RAISE exc_type, "msg"` | Handlers only | Jump into `eval_exception_unwind` (never returns) |
 | `ERR_NULL_JUMP` / `ERR_PENDING_JUMP` / `ERR_M1_JUMP` / `ERR_DICT_*_JUMP` | Handlers only | Jump directly into `eval_exception_unwind` when callee failed |
 | `PUBLISH_FRAME [scratch]` | Handlers only | Publish `disp_ip = rbx - 2` and `disp_sp = r13` lazily before any `VPOP`, `call`, `RAISE`, or `*_VM` decref |
-| `PUBLISH_SP` / `PUBLISH_IP` | Handlers only | Sync `r13` / `rbx` into `PyFrame.disp_sp` / `disp_ip` before a `RAISE` |
+| `PUBLISH_SP_VM` | Handlers only | Sync `r13` into the running frame's `disp_sp` before a `RAISE`, when `r12` may not be that frame |
 | `DUNDER_EXC_SAVE slot` / `DUNDER_RAISED slot, .lbl` | Anywhere | Snapshot `gs:ThreadState.current_exception` and branch if a call raised a new exception |
 
 ### Handler Unwind Balance (`check_unwind_balance`) & Lazy State Publication (`check_lazy_publish`)
 
 `DISPATCH` does **not** store `PyFrame.disp_ip`/`disp_sp` on every bytecode.
 Pure-leaf handlers and specialized fast paths skip both stores completely (using
-`DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF` so cold refcount-zero
+`DECREF_V_LEAF` / `DECREF_OBJ_LEAF` so cold refcount-zero
 deallocs still publish `disp_ip = rbx - 2`). `eval_hook_thunk`, `CHECK_EVAL_SIGNALS`,
 and non-leaf handlers execute `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE`.
 Once published, `eval_exception_unwind` decrefs every slot up to `disp_sp`, so a
@@ -514,8 +545,8 @@ handler that `VPOP`s operands must follow one of two rules on any `RAISE` path:
 
 - **Rule A:** Do not decref the popped operand and do not republish `r13` — the
   unwinder releases it.
-- **Rule B:** Decref (or transfer) the popped operand and immediately call
-  `PUBLISH_SP` before `RAISE`.
+- **Rule B:** Decref (or transfer) the popped operand and immediately store
+  `r13` to `[r12 + PyFrame.disp_sp]` (or `PUBLISH_SP_VM`) before `RAISE`.
 
 Never mix A and B (that double-decrefs the popped slot).
 
@@ -594,7 +625,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `INCREF_V value, scratch` | Any Value; no-op unless non-NULL pointer |
 | `DECREF_V value, scratch` | Any Value; NULL-safe, BRC-aware |
 | `XDECREF_V value, scratch` | Alias of `DECREF_V` for readability at nullable sites |
-| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
+| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
 
 - **`INCREF` does not check for NULL or immediates.** Use `INCREF_V` for
   arbitrary Values or `call obj_incref` for nullable pointers.
@@ -602,6 +633,31 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
   its slow path, clobbering all caller-saved registers.
 - **Guard redundant `mov rdi, rdi` in macros** using `%ifnidni %1, rdi` when
   writing new macros that pass an operand in `rdi`.
+- **One state machine.** Every form above is a wrapper over `_RC_INC` /
+  `_RC_DEC` in `value.inc` (flags `RCF_VALUE`, `RCF_SAVED`, `RCF_KEEPRDI`,
+  `RCF_LEAF`). Change refcounting there, never in a wrapper, and never
+  open-code the owner/immortal/remote/sharded arms.
+- **Cold arms are out of line.** The owner and immortal paths stay in the
+  caller's code; the remote and sharded arms and both dealloc calls are laid
+  down in `.text.unlikely` (`make NO_COLD_SPLIT=1` keeps them inline for A/B
+  measurement).
+
+## Hot and Cold Code
+
+- `COLD_BEGIN` / `COLD_END` (`value.inc`) bracket rarely-run code: it goes to
+  `.text.unlikely`, which `ASM_INIT` declares executable and `ld` gathers
+  into one run ahead of `.text`. Enter it with a `jcc` from the hot path and
+  leave it with an explicit `jmp` back; nothing may fall through either
+  boundary.
+- `src/eval.asm` and `src/opcodes/*.asm` write `section .text.hot` wherever
+  another file would write `section .text`; `ASM_INIT` declares it
+  executable. Other files stay in `.text`.
+- Macros that switch sections internally (`CSTRING`, `COLD_*`) use the
+  bracketed `[section ...]` primitive and return with `__?SECT?__`, so they
+  work in any code section. Never hard-code `section .text` in a macro.
+- A cold fragment belongs to no function symbol: GDB shows its `..@N.label`
+  name, and `tests/align_probe.py` walks it as part of the function that
+  jumped there.
 
 ## Other Common Macros
 
@@ -634,10 +690,11 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
   `sync.inc`), but NOT `object.inc`.** Any file using struct offsets
   (`INCREF`/`DECREF`, `REQUIRE_*`, `OBJ_LOCK`, `FRAME_PUSH_*`) must `%include
   "object.inc"`.
-- **Singletons are not auto-externed.** Files using `VPUSH_NONE`, `RET_NONE`,
-  `LOAD_NONE`, `IS_NONE`, `RET_TRUE`/`FALSE`, or `VPUSH_BOOL` must declare
-  `extern none_singleton` / `bool_true` / `bool_false`.
-- **Never hand-inline a macro's expansion.**
+- **Macros declare their own externs.** `VPUSH_NONE`, `RET_NONE`, `LOAD_NONE`,
+  `IS_NONE`, `RET_TRUE`/`FALSE`, `VPUSH_BOOL`, `SET_EXC` and the rest carry
+  the `extern` for the symbol they name; the including file adds none.
+- **Never hand-inline a macro's expansion.** `check_hand_inlined` enforces it
+  for `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL`.
 
 ## Addressing Idioms
 
@@ -679,7 +736,7 @@ my_type:
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
     dq type_type                ; ob_type
     dq my_name_str              ; tp_name
-    ; ... remaining PyTypeObject slots (30 qwords total) ...
+    ; ... remaining PyTypeObject slots (33 qwords total) ...
 ```
 
 - Static type objects are flat runs of `dq` in `PyTypeObject` order with
@@ -711,7 +768,13 @@ the line with `; lint: flags` stating which flag is live.
 
 ## SIMD
 
-The tree uses **SSE2 only** (baseline x86-64, no runtime `cpuid` dispatch).
+The floor is **x86-64-v2**, with no runtime `cpuid` dispatch. Vector code is
+SSE2. Past SSE2 the tree uses exactly three instructions: `roundsd` (SSE4.1)
+for floor/ceil/trunc, `popcnt`, and `tzcnt` on a value already known nonzero,
+which a pre-BMI1 CPU decodes as `rep bsf` with the same result. No AVX.
+`tests/binary_probe.py` reads every instruction in the binary and fails on
+anything else past SSE2; adding one raises the floor, so it is a decision,
+made in `ISA_ALLOWED` there.
 
 - **Always `movdqu`, never `movdqa`.** Heap buffers and `PyStrObject.data` are
   not guaranteed 16-byte aligned.

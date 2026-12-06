@@ -4,19 +4,19 @@
 %include "macros.inc"
 %include "object.inc"
 %include "attach.inc"
+%include "syscall.inc"
+%include "errno.inc"
 
 extern dict_get
 extern dict_set
 extern dict_set_str
 extern ap_malloc
 extern obj_decref
-extern obj_incref
 extern str_from_cstr_heap
 extern float_from_f64
 extern dict_new
 extern module_new
 extern builtin_func_new
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -38,8 +38,6 @@ extern mktime
 extern strftime
 extern ap_free
 extern ap_strlen
-extern int_to_i64
-extern obj_dealloc
 extern tuple_new
 
 ;; ============================================================================
@@ -50,7 +48,8 @@ extern tuple_new
 TAI_VAL   equ 8
 TAI_NAME  equ 16
 TAI_OBJ   equ 24
-TAI_FRAME equ 32            ; + 0 pushes = 32
+TAI_S1    equ 32            ; the name string, across dict_set
+TAI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     mov [rbp - TAI_VAL], rdi
     mov [rbp - TAI_NAME], rsi
@@ -58,13 +57,13 @@ DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     mov [rbp - TAI_OBJ], rax
     mov rdi, [rbp - TAI_NAME]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TAI_S1], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, [rbp - TAI_OBJ]
     call dict_set       ; err: returned to the caller, once the name and the int are released
     mov [rbp - TAI_VAL], rax    ; dict_set's answer, across the releases
-    pop rdi
+    mov rdi, [rbp - TAI_S1]
     call obj_decref
     mov rdi, [rbp - TAI_OBJ]
     DECREF_V rdi, rsi
@@ -87,17 +86,17 @@ extern daylight
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 %endmacro
 
@@ -137,9 +136,6 @@ CLOCK_BOOTTIME           equ 7
 CLOCK_REALTIME_ALARM     equ 8
 CLOCK_BOOTTIME_ALARM     equ 9
 CLOCK_TAI                equ 11
-SYS_clock_gettime        equ 228
-SYS_clock_settime        equ 227
-SYS_clock_getres         equ 229
 
 ;; ============================================================================
 ;; time_process_time_func(PyObject **args, int64_t nargs) -> rax = Value
@@ -149,13 +145,13 @@ SYS_clock_getres         equ 229
 ; A struct timespec, filled by clock_gettime: tv_sec then tv_nsec.
 TS_SEC    equ 16
 TS_NSEC   equ 8
-DEF_FUNC time_process_time_func, 16
+DEF_FUNC_LOCAL time_process_time_func, 16
     test rsi, rsi
     jne .pt_error
 
     ; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &timespec)
     ; timespec is at [rbp - TS_SEC]: tv_sec at [rbp - TS_SEC], tv_nsec at [rbp - TS_NSEC]
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_PROCESS_CPUTIME_ID
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -183,11 +179,11 @@ END_FUNC time_process_time_func
 ;; Returns monotonic clock as a float (seconds)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_monotonic_func, 16
+DEF_FUNC_LOCAL time_monotonic_func, 16
     test rsi, rsi
     jne .mono_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_MONOTONIC
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -217,11 +213,11 @@ END_FUNC time_monotonic_func
 ;; stdlib ask for this name rather than that one.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_perf_counter_func, 16
+DEF_FUNC_LOCAL time_perf_counter_func, 16
     test rsi, rsi
     jne .perf_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_MONOTONIC
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -259,7 +255,7 @@ DEF_FUNC %1, 16
     test rsi, rsi
     jne %%bad
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, %2
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -302,7 +298,7 @@ DEF_CLOCK_NS time_process_time_ns_func, CLOCK_PROCESS_CPUTIME_ID, "process_time_
 ;; ============================================================================
 TCG_TS    equ 16            ; struct timespec: tv_sec, tv_nsec
 TCG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC time_clock_gettime_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcg_args
@@ -336,7 +332,7 @@ DEF_FUNC time_clock_gettime_func, TCG_FRAME
 .tcg_args:
     SET_EXC exc_TypeError_type, "clock_gettime() takes exactly 1 argument"
 .tcg_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -347,7 +343,7 @@ END_FUNC time_clock_gettime_func
 ;;   -> rax = an int Value: the same reading in nanoseconds
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_gettime_ns_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcgn_args
@@ -378,7 +374,7 @@ DEF_FUNC time_clock_gettime_ns_func, TCG_FRAME
 .tcgn_args:
     SET_EXC exc_TypeError_type, "clock_gettime_ns() takes exactly 1 argument"
 .tcgn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -389,7 +385,7 @@ END_FUNC time_clock_gettime_ns_func
 ;;   -> rax = a float Value: the clock's resolution in seconds
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_getres_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcr_args
@@ -422,7 +418,7 @@ DEF_FUNC time_clock_getres_func, TCG_FRAME
 .tcr_args:
     SET_EXC exc_TypeError_type, "clock_getres() takes exactly 1 argument"
 .tcr_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -462,7 +458,7 @@ DEF_CLOCK_NS time_thread_time_ns_func, CLOCK_THREAD_CPUTIME_ID, "thread_time_ns(
 ;; ============================================================================
 TT_TS    equ 16
 TT_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC time_thread_time_func, TT_FRAME
+DEF_FUNC_LOCAL time_thread_time_func, TT_FRAME
     push rbx
     test rsi, rsi
     jnz .tt_args
@@ -524,7 +520,7 @@ extern set_type_error_with_name
 extern ap_strcmp
 extern type_is_subtype
 
-DEF_FUNC time_get_clock_info_func, TCI_FRAME
+DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -646,7 +642,7 @@ DEF_FUNC time_get_clock_info_func, TCI_FRAME
     ; type; the shared \x01 helper spells every type the same way, and it has
     ; fifty-odd other callers whose wording this must not move.
     mov rsi, [rbp - TCI_ARGS]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, rax
     je .gci_not_str_none
     CSTRING rdi, `get_clock_info() argument 1 must be str, not \x01`
@@ -668,11 +664,11 @@ END_FUNC time_get_clock_info_func
 ;; the one that cannot go backwards.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_time_func, 16
+DEF_FUNC_LOCAL time_time_func, 16
     test rsi, rsi
     jne .time_error
 
-    mov eax, 228            ; __NR_clock_gettime
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_REALTIME
     lea rsi, [rbp - TS_SEC]
     syscall
@@ -705,7 +701,7 @@ TSL_ARG   equ 24            ; the argument Value, kept for the overflow message
 ; are a struct timespec and grow upward, so the slot names the lower of them.
 TSL_REM   equ 40
 TSL_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC time_sleep_func, TSL_FRAME
+DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     cmp rsi, 1
     jne .sleep_error
 
@@ -767,12 +763,12 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     ; The GIL is given up for the sleep: other threads run while this one
     ; waits.  Everything the syscall touches is in this frame.
     ALLOW_THREADS_BEGIN
-    mov eax, 35                 ; __NR_nanosleep
+    mov eax, SYS_nanosleep
     lea rdi, [rbp - TSL_SEC]
     lea rsi, [rbp - TSL_REM]
     syscall
     ALLOW_THREADS_END           ; rax survives
-    cmp rax, -4                 ; -EINTR
+    cmp rax, -EINTR
     jne .sleep_finished
     extern signal_run_pending
     call signal_run_pending
@@ -788,7 +784,7 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     jnz .sleep_again
 
 .sleep_finished:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -853,7 +849,7 @@ TSP_KW    equ 56            ; the parked kw_names_pending
 TSP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 extern import_module
 extern obj_call_n
-DEF_FUNC time_strptime_func, TSP_FRAME
+DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - TSP_NARGS], rsi
@@ -975,35 +971,38 @@ section .text
 ;; file needs the dict after import.
 ;; ============================================================================
 PTZ_RC    equ 8
-DEF_FUNC_LOCAL tm_publish_tz, 16      ; + 0 pushes = 16, 16-aligned
+PTZ_S1    equ 16            ; S1/S2: the strings and tuple being built
+PTZ_S2    equ 24
+PTZ_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL tm_publish_tz, PTZ_FRAME
     call tzset
     lea rax, [rel tzname]
     mov rdi, [rax]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S1], rax
     lea rax, [rel tzname]
     mov rdi, [rax + 8]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S2], rax
     mov edi, 2
     call tuple_new
     mov rcx, [rax + PyTupleObject.ob_item]
-    pop rdx
+    mov rdx, [rbp - PTZ_S2]
     mov [rcx + 8], rdx
-    pop rdx
+    mov rdx, [rbp - PTZ_S1]
     mov [rcx], rdx
-    push rax
+    mov [rbp - PTZ_S1], rax
     lea rdi, [rel tm_tzname]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - PTZ_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - PTZ_S1]
     call dict_set       ; err: tested once the name and the tuple are released
     mov [rbp - PTZ_RC], rax     ; dict_set's answer, across the releases
-    pop rdi
+    mov rdi, [rbp - PTZ_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - PTZ_S1]
     call obj_decref
     cmp qword [rbp - PTZ_RC], 0
     jne .ptz_fail
@@ -1047,7 +1046,7 @@ END_FUNC tm_publish_tz
 ;; Re-reads $TZ and republishes the four names it sets.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
     test rsi, rsi
     jnz .tzs_args
     push r12
@@ -1060,7 +1059,7 @@ DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
 .tzs_none:
     pop r12
     pop r12
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1071,7 +1070,7 @@ DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
 .tzs_fail:
     pop r12
     pop r12
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_tzset_func
@@ -1086,7 +1085,10 @@ section .text
 ;; time_module_create() -> PyObject*
 ;; Creates and returns the time module
 ;; ============================================================================
-DEF_FUNC time_module_create
+TMC_S1    equ 8             ; S1/S2: the object and name being installed
+TMC_S2    equ 16
+TMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC time_module_create, TMC_FRAME
     push rbx
     push r12
 
@@ -1098,17 +1100,17 @@ DEF_FUNC time_module_create
     lea rdi, [rel time_process_time_func]
     lea rsi, [rel tm_process_time]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_process_time]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; --- localtime / gmtime / mktime / strftime, and struct_time ---
@@ -1143,17 +1145,17 @@ DEF_FUNC time_module_create
     call structseq_init_type
     lea rax, [rel struct_time_type]
     INCREF rax
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_struct_time]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; --- the integer-nanosecond clocks, and _STRUCT_TM_ITEMS ---
@@ -1214,78 +1216,78 @@ DEF_FUNC time_module_create
     lea rdi, [rel time_time_func]
     lea rsi, [rel tm_time_name]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_time_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     lea rdi, [rel time_sleep_func]
     lea rsi, [rel tm_sleep]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_sleep]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Add monotonic function
     lea rdi, [rel time_monotonic_func]
     lea rsi, [rel tm_monotonic]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_monotonic]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Add perf_counter function
     lea rdi, [rel time_perf_counter_func]
     lea rsi, [rel tm_perf_counter]
     call builtin_func_new
-    push rax
+    mov [rbp - TMC_S1], rax
     lea rdi, [rel tm_perf_counter]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TMC_S2], rax
     mov rdi, r12
     mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rdx, [rbp - TMC_S1]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - TMC_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TMC_S1]
     call obj_decref
 
     ; Create module object
     lea rdi, [rel tm_time]
     call str_from_cstr_heap
-    push rax                ; save name for DECREF
+    mov [rbp - TMC_S1], rax ; save name for DECREF
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax            ; save module
-    pop rdi                 ; DECREF name (module_new INCREF'd)
+    mov rdi, [rbp - TMC_S1] ; DECREF name (module_new INCREF'd)
     call obj_decref
     mov rdi, r12            ; DECREF dict (module_new INCREF'd)
     call obj_decref
@@ -1800,7 +1802,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
 .trs_bad:
     SET_EXC exc_TypeError_type, "Tuple or struct_time argument required"
 .trs_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1873,7 +1875,7 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     ret
 .tsa_now:
     ; clock_gettime(CLOCK_REALTIME, &ts); only the seconds are wanted.
-    mov eax, 228
+    mov eax, SYS_clock_gettime
     mov edi, CLOCK_REALTIME
     lea rsi, [rbp - TSA_FRAME]
     syscall
@@ -1888,7 +1890,7 @@ END_FUNC time_seconds_arg
 ;; ============================================================================
 TMK_TM    equ 64
 TMK_FRAME equ 80            ; + 0 pushes = 80
-DEF_FUNC time_mktime_func, TMK_FRAME
+DEF_FUNC_LOCAL time_mktime_func, TMK_FRAME
     test rsi, rsi
     jz .tmk_args
     mov rdi, [rdi]
@@ -1917,7 +1919,7 @@ DEF_FUNC time_mktime_func, TMK_FRAME
 .tmk_args:
     SET_EXC exc_TypeError_type, "mktime() takes exactly one argument"
 .tmk_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_mktime_func
@@ -1934,7 +1936,7 @@ TSF_POS    equ 96
 TSF_OUTLEN equ 104
 TSF_FRAME  equ 112          ; + 0 pushes = 112, 16-aligned
 STRFTIME_BUF equ 4096
-DEF_FUNC time_strftime_func, TSF_FRAME
+DEF_FUNC_LOCAL time_strftime_func, TSF_FRAME
     test rsi, rsi
     jz .tsf_args
     push rdi
@@ -2052,7 +2054,7 @@ DEF_FUNC time_strftime_func, TSF_FRAME
 .tsf_args:
     SET_EXC exc_TypeError_type, "strftime() takes at least 1 argument"
 .tsf_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_strftime_func
@@ -2068,7 +2070,7 @@ TAC_TM    equ 64
 TAC_SECS  equ 72
 TAC_BUF   equ 80
 TAC_FRAME equ 96            ; + 0 pushes = 96
-DEF_FUNC time_asctime_func, TAC_FRAME
+DEF_FUNC_LOCAL time_asctime_func, TAC_FRAME
     test rsi, rsi
     jz .tac_now
     mov rdi, [rdi]
@@ -2115,14 +2117,14 @@ DEF_FUNC time_asctime_func, TAC_FRAME
     leave
     ret
 .tac_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_asctime_func
 
 ;; time_ctime_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC time_ctime_func, TAC_FRAME
+DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
     call time_seconds_arg
     ERR_M1 .tct_failed
     mov [rbp - TAC_SECS], rax
@@ -2155,7 +2157,7 @@ DEF_FUNC time_ctime_func, TAC_FRAME
     leave
     ret
 .tct_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_ctime_func
@@ -2198,7 +2200,7 @@ TCS_ARGS  equ 8
 TCS_CLK   equ 16
 TCS_TS    equ 32                ; struct timespec (16 bytes)
 TCS_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC time_clock_settime_func, TCS_FRAME
+DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     NO_KEYWORDS_RET "clock_settime() takes no keyword arguments", .tcs_fail
     cmp rsi, 2
     jne .tcs_arity
@@ -2264,7 +2266,7 @@ DEF_FUNC time_clock_settime_func, TCS_FRAME
 .tcs_arity:
     SET_EXC exc_TypeError_type, "clock_settime() takes exactly 2 arguments"
 .tcs_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_clock_settime_func
@@ -2274,7 +2276,7 @@ END_FUNC time_clock_settime_func
 ;; time.clock_settime_ns(clk_id, time_ns)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
+DEF_FUNC_LOCAL time_clock_settime_ns_func, TCS_FRAME
     NO_KEYWORDS_RET "clock_settime_ns() takes no keyword arguments", .tcsn_fail
     cmp rsi, 2
     jne .tcsn_arity
@@ -2315,7 +2317,7 @@ DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
 .tcsn_arity:
     SET_EXC exc_TypeError_type, "clock_settime_ns() takes exactly 2 arguments"
 .tcsn_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_clock_settime_ns_func
@@ -2327,7 +2329,7 @@ END_FUNC time_clock_settime_ns_func
 ;; ============================================================================
 TPG_CLK   equ 8
 TPG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
+DEF_FUNC_LOCAL time_pthread_getcpuclockid_func, TPG_FRAME
     NO_KEYWORDS_RET "pthread_getcpuclockid() takes no keyword arguments", .tpg_fail
     cmp rsi, 1
     jne .tpg_arity
@@ -2350,7 +2352,7 @@ DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
     leave
     ret
 .tpg_esrch:
-    mov eax, 3                          ; ESRCH
+    mov eax, ESRCH
 .tpg_oserr:
     mov edi, eax
     xor esi, esi
@@ -2359,7 +2361,7 @@ DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
 .tpg_arity:
     SET_EXC exc_TypeError_type, "pthread_getcpuclockid() takes exactly 1 argument"
 .tpg_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC time_pthread_getcpuclockid_func

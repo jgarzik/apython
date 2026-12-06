@@ -12,8 +12,8 @@
 %include "threadstate.inc"
 %include "sync.inc"
 %include "attach.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern __errno_location
 extern add_class_getitem
@@ -38,11 +38,8 @@ extern gc_untrack
 extern math_bind_kw_named
 extern math_to_double
 extern module_new
-extern none_singleton
 extern obj_decref
 extern obj_is_true
-extern rt_detach
-extern rt_reattach
 extern rt_threaded
 extern sem_clockwait
 extern sem_destroy
@@ -59,7 +56,6 @@ extern type_stamp_methods
 extern type_type
 
 CLOCK_MONOTONIC equ 1
-EINTR_ERRNO     equ 4
 NS_PER_SEC      equ 1000000000
 SEM_T_SIZE      equ 32
 SQ_INIT_CAP     equ 8
@@ -529,7 +525,7 @@ DEF_FUNC_LOCAL sq_m_put, SMP_FRAME
     call sq_push_item
     test eax, eax
     jnz .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -582,7 +578,7 @@ DEF_FUNC_LOCAL sq_m_put_nowait, SPN_FRAME
     call sq_push_item
     test eax, eax
     jnz .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -656,7 +652,7 @@ DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
     mov rdi, [rbp - SMG_KW1]
     test rdi, rdi
     jz .try_fast
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .try_fast
 
@@ -739,7 +735,7 @@ DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
     ALLOW_THREADS_END                   ; rax survives
     test eax, eax
     jz .pop
-    cmp dword [rbp - SMG_ERR], EINTR_ERRNO
+    cmp dword [rbp - SMG_ERR], EINTR
     jne .raise_empty
     call signal_run_pending
     test eax, eax

@@ -32,17 +32,12 @@ extern dict_set_str
 extern dict_new
 extern dict_set
 extern obj_decref
-extern obj_incref
 extern str_from_cstr_heap
 extern builtin_func_new
 extern list_new
 extern list_append
 extern tuple_new
 extern obj_as_index
-extern obj_as_slice_index
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -50,9 +45,6 @@ extern exc_IndexError_type
 extern exc_OverflowError_type
 extern type_type
 extern str_type
-extern int_type
-extern bool_type
-extern float_type
 extern bytes_type
 extern bytes_from_data
 extern ap_malloc
@@ -60,14 +52,10 @@ extern ap_free
 extern ap_memcpy
 extern ap_realloc
 extern float_from_f64
-extern float_to_f64
 extern get_iterator_opt
-extern obj_richcompare_bool
-extern repr_append_cstr
 extern rbt_append_cstr
 extern str_cp_at
 extern hash_not_implemented
-extern obj_dealloc
 extern gc_alloc
 extern gc_track
 extern str_new_heap
@@ -233,7 +221,8 @@ END_FUNC array_new_empty
 ;; ============================================================================
 AR_ARR   equ 8
 AR_WANT  equ 16
-AR_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
+AR_S1     equ 40            ; spill slots, by nesting depth
+AR_FRAME  equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 global array_reserve
 DEF_FUNC array_reserve, AR_FRAME
     mov [rbp - AR_ARR], rdi
@@ -258,13 +247,13 @@ DEF_FUNC array_reserve, AR_FRAME
     jge .arr_cap_ok
     mov eax, 8
 .arr_cap_ok:
-    push rax
+    mov [rbp - AR_S1], rax
     mov rdi, [rbp - AR_ARR]
     imul rax, [rdi + PyArrayObject.ob_isize]
     mov rsi, rax
     mov rdi, [rdi + PyArrayObject.ob_data]
     call ap_realloc
-    pop rcx
+    mov rcx, [rbp - AR_S1]
     test rax, rax
     jz .arr_nomem
     mov rdi, [rbp - AR_ARR]
@@ -275,7 +264,7 @@ DEF_FUNC array_reserve, AR_FRAME
     leave
     ret
 .arr_raised:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .arr_nomem:
@@ -946,9 +935,10 @@ END_FUNC array_append_value
 ;; ============================================================================
 AEI_ARR   equ 8
 AEI_ITER  equ 16
-AEI_FRAME equ 32            ; + 1 push = 40 ... padded below
 global array_extend_iterable
-DEF_FUNC array_extend_iterable, 40
+AEI_S1    equ 48            ; spill slots, by nesting depth
+AEI_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+DEF_FUNC array_extend_iterable, AEI_FRAME
     push rbx
     mov [rbp - AEI_ARR], rdi
     mov rbx, rsi
@@ -1024,12 +1014,12 @@ DEF_FUNC array_extend_iterable, 40
     mov rdi, [rbp - AEI_ARR]
     mov rsi, rax
     call array_append_value     ; err: tested below, once the item is released
-    push rax
+    mov [rbp - AEI_S1], rax
     ; DECREF_V, not obj_decref: tp_iternext answers a VALUE, and an int
     ; immediate is not a pointer to dereference.
     mov rdi, rbx
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - AEI_S1]
     test eax, eax
     jz .aei_iter_fail
     jmp .aei_loop
@@ -1046,7 +1036,7 @@ DEF_FUNC array_extend_iterable, 40
     mov rdi, [rbp - AEI_ITER]
     call obj_decref
 .aei_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1220,7 +1210,8 @@ END_FUNC array_type_new
 ATL_ARR   equ 8
 ATL_LIST  equ 16
 ATL_I     equ 24
-ATL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+ATL_S1    equ 40            ; spill slots, by nesting depth
+ATL_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 global array_tolist
 DEF_FUNC array_tolist, ATL_FRAME
     mov [rbp - ATL_ARR], rdi
@@ -1241,11 +1232,11 @@ DEF_FUNC array_tolist, ATL_FRAME
     OBJ_UNLOCK rcx
     test rax, rax
     jz .atl_drop
-    push rax
+    mov [rbp - ATL_S1], rax
     mov rdi, [rbp - ATL_LIST]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - ATL_S1]
     DECREF_V rdi, rcx
     inc qword [rbp - ATL_I]
     jmp .atl_loop
@@ -1259,7 +1250,7 @@ DEF_FUNC array_tolist, ATL_FRAME
     mov rdi, [rbp - ATL_LIST]
     call obj_decref
 .atl_null:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC array_tolist
@@ -1281,7 +1272,9 @@ ARP_LIST  equ 16
 ARP_INNER equ 24
 ARP_BUF   equ 32
 ARP_END   equ 40        ; where the inner repr is copied to
-ARP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+ARP_NAME  equ 48 + 128     ; a 128-byte buffer for the empty-array repr
+ARP_S1    equ ARP_NAME + 8  ; the result string, across the releases
+ARP_FRAME equ ARP_NAME + 16 ; 192 (S1 + 8 pad), + 0 pushes, 16-aligned
 DEF_FUNC array_repr, ARP_FRAME
     mov [rbp - ARP_ARR], rdi
     mov qword [rbp - ARP_LIST], 0
@@ -1291,8 +1284,7 @@ DEF_FUNC array_repr, ARP_FRAME
     jne .arp_with_items
 
     ; <short_type_name>('X') -- strip leading "module." (like CPython _PyType_Name)
-    sub rsp, 128
-    mov rdi, rsp
+    lea rdi, [rbp - ARP_NAME]
     mov rcx, [rbp - ARP_ARR]
     mov rcx, [rcx + PyObject.ob_type]
     mov rsi, [rcx + PyTypeObject.tp_name]
@@ -1308,9 +1300,8 @@ DEF_FUNC array_repr, ARP_FRAME
     lea rdi, [rax + 1]
     lea rsi, [rel arp_tail_empty]
     call rbt_append_cstr
-    mov rdi, rsp
+    lea rdi, [rbp - ARP_NAME]
     call str_from_cstr_heap
-    add rsp, 128
     leave
     ret
 
@@ -1328,8 +1319,7 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, rax
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .arp_drop
+    ERR_NULL .arp_drop
     mov [rbp - ARP_INNER], rax
 
     ; "<short_type_name>('X', " + inner + ")"
@@ -1373,14 +1363,14 @@ DEF_FUNC array_repr, ARP_FRAME
 
     mov rdi, [rbp - ARP_BUF]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - ARP_S1], rax
     mov rdi, [rbp - ARP_BUF]
     call ap_free
     mov rdi, [rbp - ARP_INNER]
     call obj_decref
     mov rdi, [rbp - ARP_LIST]
     call obj_decref
-    pop rax
+    mov rax, [rbp - ARP_S1]
     leave
     ret
 
@@ -1423,28 +1413,6 @@ arp_tail_empty:  db "')", 0
 arp_tail_items:  db "', ", 0
 arp_close_paren: db ")", 0
 section .text
-
-;; ============================================================================
-;; array_subscript(rdi = the array, rsi = the key Value) -> rax = a Value
-;; Integer indices only for now; a slice is the one thing left out.
-;; ============================================================================
-DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    mov rdi, rsi
-    call obj_as_index
-    ERR_M1 .asub_fail
-    mov rdi, rbx
-    mov rsi, rax
-    pop rbx
-    leave
-    jmp array_sq_item
-.asub_fail:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC array_subscript
 
 extern array_concat
 extern array_inplace_concat
@@ -1719,7 +1687,7 @@ DEF_FUNC array_no_exports
 .anx_exporting:
     extern exc_BufferError_type
     SET_EXC exc_BufferError_type, "cannot resize an array that is exporting buffers"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC array_no_exports
@@ -2000,7 +1968,7 @@ DEF_FUNC array_frombytes_raw, AFB_FRAME
     lea rdi, [rbp - AFB_VIEW]
     call PyBuffer_Release
 .afb_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2152,7 +2120,7 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     mov rdi, [rbp - AFU_ARR]
     OBJ_UNLOCK rdi
 .afu_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2342,7 +2310,7 @@ DEF_FUNC array_tounicode_str, ATU_FRAME
     FAIL exc_ValueError_type, \
          "tounicode() may only be called on unicode type arrays", .atu_fail
 .atu_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2818,7 +2786,6 @@ END_FUNC array_m_byteswap
 
 ;; array_m_buffer_info(args, nargs) -> (address, length)
 ABI_TUP   equ 8
-ABI_FRAME equ 16            ; + 1 push = 24 ... padded below
 DEF_FUNC array_m_buffer_info, 24
     push rbx
     cmp rsi, 1

@@ -18,7 +18,6 @@
 %include "attach.inc"
 %include "sqlite3.inc"
 
-ASM_INIT
 
 extern dict_new
 extern dict_set_str
@@ -30,8 +29,6 @@ extern bytes_utf8_check
 extern tuple_new
 extern builtin_func_new
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern obj_as_index
 extern int_fits_i64
 extern int_to_i64
@@ -41,19 +38,8 @@ extern ap_malloc
 extern ap_realloc
 extern ap_free
 extern ap_memset
-extern ap_memcpy
 extern dlsym
 
-extern sq_cb_destroy
-extern sq_cb_func
-extern sq_cb_step
-extern sq_cb_final
-extern sq_cb_value
-extern sq_cb_inverse
-extern sq_cb_collation
-extern sq_cb_authorizer
-extern sq_cb_progress
-extern sq_cb_trace
 extern sq_cb_print_or_clear_pending
 extern sq_set_cb_tracebacks
 extern sq_create_function
@@ -92,7 +78,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
 extern exc_MemoryError_type
-extern exc_RuntimeError_type
 extern exc_BufferError_type
 
 ; libsqlite3 entry points (core, present since SQLite 3.7.15).
@@ -137,26 +122,9 @@ extern sqlite3_bind_int64
 extern sqlite3_bind_double
 extern sqlite3_bind_text
 extern sqlite3_bind_blob
-extern sqlite3_create_function_v2
-extern sqlite3_create_collation_v2
 extern sqlite3_set_authorizer
 extern sqlite3_progress_handler
 extern sqlite3_trace_v2
-extern sqlite3_limit
-extern sqlite3_db_config
-extern sqlite3_malloc64
-extern sqlite3_free
-extern sqlite3_blob_open
-extern sqlite3_blob_close
-extern sqlite3_blob_bytes
-extern sqlite3_blob_read
-extern sqlite3_blob_write
-extern sqlite3_backup_init
-extern sqlite3_backup_step
-extern sqlite3_backup_finish
-extern sqlite3_backup_remaining
-extern sqlite3_backup_pagecount
-extern sqlite3_sleep
 
 ; Handle table descriptor layout (24 bytes in .data).
 struc SqTable
@@ -287,7 +255,6 @@ sq_e_float:             db "_sqlite3core: expected float", 0
 sq_e_int:               db "_sqlite3core: expected int", 0
 sq_e_int64:             db "Python int too large to convert to SQLite INTEGER", 0
 sq_e_cint:              db "Python int too large to convert to C int", 0
-sq_e_kw:                db "_sqlite3core functions take no keyword arguments", 0
 
 section .text
 
@@ -299,7 +266,9 @@ section .text
 ;; ============================================================================
 STA_TBL     equ 8
 STA_ELEM    equ 16
-STA_FRAME   equ 16              ; + 0 pushes = 16
+STA_S1    equ 24            ; spill slots, by nesting depth
+STA_S2    equ 32
+STA_FRAME equ 32            ; 16 + 16 slots, + 0 pushes = 32, 16-aligned
 DEF_FUNC sq_tbl_alloc, STA_FRAME
     mov [rbp - STA_TBL], rdi
     mov [rbp - STA_ELEM], rsi
@@ -334,11 +303,11 @@ DEF_FUNC sq_tbl_alloc, STA_FRAME
 .do_realloc:
     mov rdi, [rdi + SqTable.arr]
     lea rsi, [r9*8]
-    push rdx
-    push r9
+    mov [rbp - STA_S1], rdx
+    mov [rbp - STA_S2], r9
     call ap_realloc
-    pop r9
-    pop rdx
+    mov r9, [rbp - STA_S2]
+    mov rdx, [rbp - STA_S1]
     test rax, rax
     jz .unlock_oom
     mov rdi, [rbp - STA_TBL]
@@ -346,14 +315,14 @@ DEF_FUNC sq_tbl_alloc, STA_FRAME
     mov [rdi + SqTable.arr], rax
     mov [rdi + SqTable.cap], r9
     ; Zero newly added tail slots [r8 .. r9).
-    push rdx
+    mov [rbp - STA_S1], rdx
     lea rdi, [rax + r8*8]
     xor esi, esi
     mov rdx, r9
     sub rdx, r8
     shl rdx, 3
     call ap_memset
-    pop rdx
+    mov rdx, [rbp - STA_S1]
     mov rdi, [rbp - STA_TBL]
     mov rax, [rdi + SqTable.arr]
 .bump_n:
@@ -402,7 +371,7 @@ DEF_FUNC sq_tbl_get
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel sq_e_handle]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_tbl_get
@@ -435,7 +404,7 @@ DEF_FUNC sq_tbl_pop
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel sq_e_handle]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_tbl_pop
@@ -555,7 +524,7 @@ DEF_FUNC sq_arg_exact_bytes
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sq_e_exact_bytes]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_arg_exact_bytes
@@ -591,7 +560,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sq_e_bytes]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .is_buf:
@@ -617,7 +586,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     leave
     ret
 .buf_err:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .is_bytes:
@@ -645,7 +614,7 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     ret
 .non_contig:
     SET_EXC exc_BufferError_type, "underlying buffer is not C-contiguous"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sq_arg_bytes_like
@@ -654,7 +623,7 @@ END_FUNC sq_arg_bytes_like
 ;; sq_complete(rdi = args*, rsi = nargs) -> rax = bool Value
 ;; _sqlite3core.complete(sql_bytes) -> bool
 ;; ============================================================================
-DEF_FUNC sq_complete
+DEF_FUNC_LOCAL sq_complete
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.complete() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -700,7 +669,7 @@ SO_DBPTR    equ 32
 SO_RC       equ 40
 SO_H        equ 48
 SO_FRAME    equ 48              ; + 0 pushes = 48
-DEF_FUNC sq_open, SO_FRAME
+DEF_FUNC_LOCAL sq_open, SO_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.open() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -802,7 +771,7 @@ SC_NODE     equ 32
 SC_DB       equ 40
 SC_RC       equ 48
 SC_FRAME    equ 48              ; + 0 pushes = 48
-DEF_FUNC sq_close, SC_FRAME
+DEF_FUNC_LOCAL sq_close, SC_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.close() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -875,8 +844,7 @@ DEF_FUNC sq_close, SC_FRAME
     mov rsi, [rbp - SC_H]
     mov rdx, SQ_DB_MAGIC
     call sq_tbl_pop             ; err: already validated above
-    test rax, rax
-    jz .ret_rc
+    ERR_NULL .ret_rc
     mov [rbp - SC_NODE], rax
     mov qword [rax + SqlDb.magic], 0
 
@@ -940,7 +908,7 @@ END_FUNC sq_cb_free_if_set
 SBT_ARGS    equ 8
 SBT_MS      equ 16
 SBT_FRAME   equ 16
-DEF_FUNC sq_busy_timeout, SBT_FRAME
+DEF_FUNC_LOCAL sq_busy_timeout, SBT_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.busy_timeout() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -980,7 +948,7 @@ END_FUNC sq_busy_timeout
 ;; sq_interrupt(rdi = args*, rsi = nargs) -> rax = None
 ;; _sqlite3core.interrupt(db_h) -> None
 ;; ============================================================================
-DEF_FUNC sq_interrupt
+DEF_FUNC_LOCAL sq_interrupt
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.interrupt() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -995,7 +963,7 @@ DEF_FUNC sq_interrupt
     ERR_NULL .fail
     mov rdi, [rax + SqlDb.db]
     call sqlite3_interrupt wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1056,7 +1024,7 @@ SQ_DB_INT_GETTER sq_extended_errcode,  sqlite3_extended_errcode,  0
 ;; sq_errmsg(rdi = args*, rsi = nargs) -> rax = str
 ;; _sqlite3core.errmsg(db_h) -> str
 ;; ============================================================================
-DEF_FUNC sq_errmsg
+DEF_FUNC_LOCAL sq_errmsg
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.errmsg() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1096,7 +1064,7 @@ END_FUNC sq_errmsg
 ;; sq_errstr(rdi = args*, rsi = nargs) -> rax = str
 ;; _sqlite3core.errstr(code) -> str
 ;; ============================================================================
-DEF_FUNC sq_errstr
+DEF_FUNC_LOCAL sq_errstr
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.errstr() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1144,7 +1112,7 @@ SP_TAIL     equ 56
 SP_RC       equ 64
 SP_SH       equ 72
 SP_FRAME    equ 80              ; + 0 pushes = 80
-DEF_FUNC sq_prepare, SP_FRAME
+DEF_FUNC_LOCAL sq_prepare, SP_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.prepare() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1273,7 +1241,7 @@ END_FUNC sq_prepare
 ;; ============================================================================
 SST_STMT    equ 8
 SST_FRAME   equ 16
-DEF_FUNC sq_step, SST_FRAME
+DEF_FUNC_LOCAL sq_step, SST_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.step() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1330,7 +1298,7 @@ END_FUNC sq_step
 ;; ============================================================================
 SR_STMT     equ 8
 SR_FRAME    equ 16
-DEF_FUNC sq_reset, SR_FRAME
+DEF_FUNC_LOCAL sq_reset, SR_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.reset() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1373,7 +1341,7 @@ SF_NODE     equ 8
 SF_STMT     equ 16
 SF_RC       equ 24
 SF_FRAME    equ 32
-DEF_FUNC sq_finalize, SF_FRAME
+DEF_FUNC_LOCAL sq_finalize, SF_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.finalize() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1516,7 +1484,7 @@ SQ_STMT_STR_BY_IDX sq_bind_name,       sqlite3_bind_parameter_name
 SCT_ARGS    equ 8
 SCT_IDX     equ 16
 SCT_FRAME   equ 16
-DEF_FUNC sq_column_type, SCT_FRAME
+DEF_FUNC_LOCAL sq_column_type, SCT_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.column_type() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1564,7 +1532,7 @@ SCB_IDX     equ 16
 SCB_STMT    equ 24
 SCB_PTR     equ 32
 SCB_FRAME   equ 32
-DEF_FUNC sq_column_blob, SCB_FRAME
+DEF_FUNC_LOCAL sq_column_blob, SCB_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.column_blob() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1601,7 +1569,7 @@ DEF_FUNC sq_column_blob, SCB_FRAME
 .check_null:
     ; CPython treats sqlite3_column_blob() == NULL (both SQL NULL and 0-byte
     ; blobs) as None when running converters.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -1636,7 +1604,7 @@ FR_PTR      equ 56
 FR_LEN      equ 64
 FR_SAVED    equ 72
 FR_FRAME    equ 72              ; + 3 pushes (rbx, r12, r13) = 96, 16-aligned
-DEF_FUNC sq_fetch_row, FR_FRAME
+DEF_FUNC_LOCAL sq_fetch_row, FR_FRAME
     push rbx
     push r12
     push r13
@@ -1728,7 +1696,7 @@ DEF_FUNC sq_fetch_row, FR_FRAME
     jmp .store_val
 
 .col_null:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     jmp .store_val
 
@@ -1848,7 +1816,7 @@ END_FUNC sq_fetch_row
 SBN_ARGS    equ 8
 SBN_IDX     equ 16
 SBN_FRAME   equ 16
-DEF_FUNC sq_bind_null, SBN_FRAME
+DEF_FUNC_LOCAL sq_bind_null, SBN_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_null() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1892,7 +1860,7 @@ SBI_ARGS    equ 8
 SBI_IDX     equ 16
 SBI_VAL     equ 24
 SBI_FRAME   equ 32
-DEF_FUNC sq_bind_int64, SBI_FRAME
+DEF_FUNC_LOCAL sq_bind_int64, SBI_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_int64() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -1942,7 +1910,7 @@ SBD_ARGS    equ 8
 SBD_IDX     equ 16
 SBD_VAL     equ 24
 SBD_FRAME   equ 32
-DEF_FUNC sq_bind_double, SBD_FRAME
+DEF_FUNC_LOCAL sq_bind_double, SBD_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_double() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -1999,7 +1967,7 @@ SBTX_IDX    equ 16
 SBTX_PTR    equ 24
 SBTX_LEN    equ 32
 SBTX_FRAME  equ 32
-DEF_FUNC sq_bind_text, SBTX_FRAME
+DEF_FUNC_LOCAL sq_bind_text, SBTX_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_text() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -2061,7 +2029,7 @@ SBBL_IDX    equ 16
 SBBL_PTR    equ 24
 SBBL_LEN    equ 32
 SBBL_FRAME  equ 32
-DEF_FUNC sq_bind_blob, SBBL_FRAME
+DEF_FUNC_LOCAL sq_bind_blob, SBBL_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_blob() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -2118,7 +2086,7 @@ END_FUNC sq_bind_blob
 ;; sq_set_data_error_type(rdi = args*, rsi = nargs) -> rax = None
 ;; _sqlite3core.set_data_error_type(cls) -> None
 ;; ============================================================================
-DEF_FUNC sq_set_data_error_type
+DEF_FUNC_LOCAL sq_set_data_error_type
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.set_data_error_type() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -2131,7 +2099,7 @@ DEF_FUNC sq_set_data_error_type
     jz .ret_none
     DECREF_V rcx, rdx
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret

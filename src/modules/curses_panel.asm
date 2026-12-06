@@ -13,7 +13,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 CF_S8 equ 8
 CF_S16 equ 16
@@ -36,7 +35,6 @@ extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern module_new
-extern none_singleton
 extern obj_decref
 extern set_exception
 extern str_from_cstr_heap
@@ -91,7 +89,7 @@ DEF_FUNC_LOCAL cp_raise_err, 0
     mov rsi, rdi
     mov rdi, [rel cp_error_type]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cp_raise_err
@@ -103,7 +101,7 @@ END_FUNC cp_raise_err
 DEF_FUNC_LOCAL cp_check_err, 0
     cmp edi, ERR_VAL
     je .err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -134,7 +132,7 @@ DEF_FUNC_LOCAL cp_find_panel, 0
     leave
     ret
 .ret_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -144,7 +142,7 @@ END_FUNC cp_find_panel
 ;; cp_unlink(rdi = PyCursesPanelObject*) -> void
 ;; Removes panel from the live panel doubly-linked list.
 ;; ============================================================================
-DEF_FUNC_BARE cp_unlink
+DEF_FUNC_BARE_LOCAL cp_unlink
     mov rax, [rdi + PAN_PREV]
     mov rcx, [rdi + PAN_NEXT]
     test rax, rax
@@ -332,7 +330,7 @@ END_FUNC cp_bottom_panel
 DEF_FUNC_LOCAL cp_update_panels, 0
     NO_KEYWORDS_RET "update_panels() takes no keyword arguments", .fail
     call update_panels wrt ..plt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -523,7 +521,7 @@ DEF_FUNC_LOCAL cpm_replace, 24          ; + 1 push = 32, 16-aligned
     jz .ok
     call obj_decref
 .ok:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -555,7 +553,7 @@ DEF_FUNC_LOCAL cpm_set_userptr, 8
     jz .done
     DECREF_V rdx, rcx
 .done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave

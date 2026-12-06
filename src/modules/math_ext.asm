@@ -6,7 +6,6 @@
 %include "value.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern pow
 extern ldexp
@@ -27,7 +26,6 @@ extern obj_decref
 extern set_type_error_with_name
 extern set_exception
 extern ap_strcmp
-extern none_singleton
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
@@ -79,7 +77,7 @@ DEF_FUNC math_pow, MPW_FRAME
     ucomisd xmm2, [rel mm_inf]
     je .mpw_call
     SET_EXC exc_ValueError_type, "math domain error"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .mpw_call:
@@ -107,7 +105,7 @@ DEF_FUNC math_pow, MPW_FRAME
     lea rdi, [rel mm_n_pow]
     call math_set_arity2
 .mpw_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC math_pow
@@ -169,7 +167,7 @@ DEF_FUNC math_nextafter, MNA_FRAME
     mov rdi, [rbp - MNA_STEPS]
     test rdi, rdi
     jz .mna_steps_one
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .mna_steps_one
     call obj_as_index_object
@@ -313,7 +311,7 @@ DEF_FUNC math_nextafter, MNA_FRAME
     lea rdi, [rel mm_n_nextafter]
     call math_set_arity2
 .mna_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC math_nextafter
@@ -418,7 +416,7 @@ DEF_FUNC math_ldexp, MLD_FRAME
     lea rdi, [rel mm_n_ldexp]
     call math_set_arity2
 .mld_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC math_ldexp

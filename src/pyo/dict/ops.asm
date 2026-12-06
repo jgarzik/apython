@@ -13,11 +13,8 @@ extern dict_reserve
 extern dict_set
 extern dict_get
 extern dict_method_update
-extern obj_incref
 extern obj_decref
 extern obj_richcompare_bool
-extern bool_true
-extern bool_false
 extern set_exception
 extern recursion_limit
 extern exc_RecursionError_type
@@ -32,7 +29,11 @@ section .text
 DNO_LEFT  equ 8
 DNO_RIGHT equ 16
 DNO_NEW   equ 24
-DNO_FRAME equ 32            ; + 0 pushes = 32
+DNO_I     equ 32            ; entry index, across the calls
+DNO_KEY   equ 40            ; the entry's key, owned until released
+DNO_VAL   equ 48            ; ...and its value
+DNO_RC    equ 56            ; dict_set's answer
+DNO_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 
 DEF_FUNC dict_nb_or, DNO_FRAME
     ; Both operands of `|` must be dicts; decline non-dicts with NULL so the
@@ -80,29 +81,19 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     INCREF_V rdx, r8
     OBJ_UNLOCK rdi
 
-    push rcx
-    push rsi
-    push rdx
-    sub rsp, 8
+    mov [rbp - DNO_I], rcx
+    mov [rbp - DNO_KEY], rsi
+    mov [rbp - DNO_VAL], rdx
     mov rdi, [rbp - DNO_NEW]
     call dict_set               ; err: tested below after releasing key/val
-    mov r8, rax
-    add rsp, 8
-    pop rdi                     ; val
-    push r8
-    sub rsp, 8
+    mov [rbp - DNO_RC], rax
+    mov rdi, [rbp - DNO_VAL]
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop r8
-    pop rdi                     ; key
-    push r8
-    sub rsp, 8
+    mov rdi, [rbp - DNO_KEY]
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop r8
-    pop rcx
-    test r8, r8
-    jnz .dno_raised
+    mov rcx, [rbp - DNO_I]
+    cmp qword [rbp - DNO_RC], 0
+    jne .dno_raised
     inc rcx
     jmp .dno_copy_right
 
@@ -136,7 +127,11 @@ END_FUNC dict_nb_or
 DIO_LEFT  equ 8
 DIO_RIGHT equ 16
 DIO_ARGS  equ 32       ; args[0] at rbp-32, args[1] at rbp-24
-DIO_FRAME equ 32       ; + 0 pushes = 32, 16-aligned
+DIO_I     equ 40       ; entry index, across the calls
+DIO_KEY   equ 48       ; the entry's key, owned until released
+DIO_VAL   equ 56       ; ...and its value
+DIO_RC    equ 64       ; dict_set's answer
+DIO_FRAME equ 64       ; + 0 pushes = 64, 16-aligned
 
 DEF_FUNC dict_nb_ior, DIO_FRAME
     ; The LEFT operand must be a dict; the right can be anything dict.update
@@ -174,29 +169,19 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     INCREF_V rdx, r8
     OBJ_UNLOCK rdi
 
-    push rcx
-    push rsi
-    push rdx
-    sub rsp, 8
+    mov [rbp - DIO_I], rcx
+    mov [rbp - DIO_KEY], rsi
+    mov [rbp - DIO_VAL], rdx
     mov rdi, [rbp - DIO_LEFT]
     call dict_set               ; err: tested below after releasing key/val
-    mov r8, rax
-    add rsp, 8
-    pop rdi                     ; val
-    push r8
-    sub rsp, 8
+    mov [rbp - DIO_RC], rax
+    mov rdi, [rbp - DIO_VAL]
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop r8
-    pop rdi                     ; key
-    push r8
-    sub rsp, 8
+    mov rdi, [rbp - DIO_KEY]
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop r8
-    pop rcx
-    test r8, r8
-    jnz .nb_ior_failed
+    mov rcx, [rbp - DIO_I]
+    cmp qword [rbp - DIO_RC], 0
+    jne .nb_ior_failed
     inc rcx
     jmp .dio_loop
 

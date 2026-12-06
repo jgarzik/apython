@@ -14,13 +14,11 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-ASM_INIT
 
 extern _bytes_decode_impl
 extern ap_free
 extern ap_malloc
 extern ap_strcmp
-extern ap_strlen
 extern ast_at
 extern ast_obj_at
 extern builtin_func_new_checked
@@ -332,7 +330,7 @@ END_FUNC ste_getattr
 ;; ste_translate_flags(edi = internal compiler flags) -> eax = CPython flags
 ;; Translates compiler.inc DEF_* / SYM_* bitmask to CPython _symtable flags.
 ;; ============================================================================
-DEF_FUNC_BARE ste_translate_flags
+DEF_FUNC_BARE_LOCAL ste_translate_flags
     xor eax, eax
     test edi, DEF_GLOBAL
     jz .f1
@@ -773,7 +771,7 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov rdi, [rbp - SBT_STE]
     call obj_decref
 .fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

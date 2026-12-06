@@ -49,7 +49,6 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
-extern none_singleton
 extern bool_false
 extern bool_true
 
@@ -161,7 +160,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     xor esi, esi
     call set_oserror
 .pfc_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -233,7 +232,7 @@ DEF_FUNC posix_set_blocking, PSB_FRAME
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_set_blocking
@@ -268,7 +267,7 @@ DEF_FUNC posix_get_blocking
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_get_blocking
@@ -282,26 +281,27 @@ END_FUNC posix_get_blocking
 ;; uses one has to keep using it.  lockf() is the fcntl family and is built on
 ;; posix.fcntl in lib/fcntl.py, where `struct flock` can be packed.
 ;; ============================================================================
-PFL_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+PFL_S1    equ 24            ; spill slots, by nesting depth
+PFL_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 global posix_flock
 DEF_FUNC posix_flock, PFL_FRAME
     cmp rsi, 2
     jne .pfl_argerr
-    push rdi
+    mov [rbp - PFL_S1], rdi
     mov rdi, [rdi]
     call posix_int_arg
     ERR_M1 .pfl_fail
-    pop rdi
-    push rax
+    mov rdi, [rbp - PFL_S1]
+    mov [rbp - PFL_S1], rax
     mov rdi, [rdi + 8]
     call posix_int_arg
     ERR_M1 .pfl_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - PFL_S1]
     BLOCKING_CALL sys_flock
     test rax, rax
     js .pfl_failed
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -314,7 +314,7 @@ DEF_FUNC posix_flock, PFL_FRAME
 .pfl_argerr:
     SET_EXC exc_TypeError_type, "flock() takes exactly 2 arguments"
 .pfl_fail:
-    xor eax, eax                    ; leave drops whatever was pushed
+    RET_NULL    ; leave drops whatever was pushed
     leave
     ret
 END_FUNC posix_flock
@@ -517,7 +517,7 @@ DEF_FUNC posix_dup, 16
 .pdp_argerr:
     FAIL exc_TypeError_type, "dup() takes exactly one argument", .pdp_fail
 .pdp_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC posix_dup
@@ -692,7 +692,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
 .pd2_dup:
     FAIL exc_TypeError_type, "dup2() got multiple values for argument", .pd2_fail
 .pd2_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

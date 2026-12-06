@@ -23,7 +23,6 @@
 %include "sync.inc"
 %include "posixpath.inc"
 
-ASM_INIT
 
 ; --- runtime / allocator / objects ---
 extern ap_free
@@ -45,24 +44,18 @@ extern exc_ValueError_type
 extern exc_install
 extern exc_isinstance
 extern exc_new
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern oserror_new
 extern posix_path_arg
 extern set_exception
 extern set_key_error
 extern str_from_cstr_heap
-extern str_intern_cstr
 extern str_type
 extern tuple_new
 extern type_from_parts
@@ -185,7 +178,7 @@ DEF_FUNC_LOCAL gdbm_str_from_locale, GSL_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC gdbm_str_from_locale
@@ -560,7 +553,7 @@ DEF_FUNC_LOCAL gdbm_subscript, GSUB_FRAME
     OBJ_UNLOCK rbx
     call gdbm_set_closed
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1127,7 +1120,7 @@ GGET_DEF   equ 8
 GGET_FRAME equ 16                       ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL gdbm_m_get, GGET_FRAME
     NO_KEYWORDS_RET "get() takes no keyword arguments", .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
     mov rax, [rdi + 16]
@@ -1178,7 +1171,7 @@ DEF_FUNC_LOCAL gdbm_m_setdefault, GSD_FRAME
     mov [rbp - GSD_SELF], rax
     mov rax, [rdi + 8]
     mov [rbp - GSD_KEY], rax
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
     mov rax, [rdi + 16]

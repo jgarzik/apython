@@ -409,13 +409,6 @@ DEF_FUNC_BARE int_new_compact
 END_FUNC int_new_compact
 
 ;; ============================================================================
-;; int_from_i64_gmp(rdi = int64) -> rax = PyIntObject*
-;; ============================================================================
-DEF_FUNC_BARE int_from_i64_gmp
-    jmp int_new_compact
-END_FUNC int_from_i64_gmp
-
-;; ============================================================================
 ;; smallint_to_pyint(rdi = int64) -> rax = PyIntObject*
 ;; ============================================================================
 DEF_FUNC_BARE smallint_to_pyint

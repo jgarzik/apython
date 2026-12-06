@@ -5,6 +5,8 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "syscall.inc"
+section .text.hot
 
 ; External opcode handlers (defined in opcodes_*.asm files)
 extern op_pop_top
@@ -216,31 +218,19 @@ extern op_binary_op_add_int_store_fast_s1
 extern op_binary_op_subtract_int_store_fast_s1
 
 ; External error handler
-extern error_unimplemented_opcode
 
 ; Exception infrastructure
 extern exc_table_find_handler
-extern exc_isinstance
-extern exc_new
 extern exc_from_cstr
 extern exc_set_context
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern sys_write
 extern sys_exit
 extern str_type
-extern none_singleton
 
 ; Exception type singletons (for raising)
-extern exc_TypeError_type
-extern exc_ExceptionGroup_type
 
 ; ExceptionGroup support
-extern eg_is_base_exception_group
-extern eg_new
-extern eg_split
-extern tuple_new
 
 ; eval_frame(PyFrame *frame) -> PyObject*
 ; Main entry point: sets up registers from the frame and enters the dispatch loop.
@@ -262,7 +252,7 @@ extern op_reraise
 
 extern fatal_error
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; eval_frame(rdi=PyFrame*) -> rax=Value (0 with exception pending on unwind)
@@ -644,8 +634,7 @@ DEF_FUNC_BARE eval_hook_thunk
     mov r8, r13                 ; sp
     extern mon_eval_branch
     call mon_eval_branch        ; err: 0 checked below -> .eht_raised
-    test rax, rax
-    jz .eht_raised
+    ERR_NULL .eht_raised
     mov rbx, rax
     mov r13, rdx
     cmp [r15 + ThreadState.ts_jump_pending], r12
@@ -703,7 +692,6 @@ DEF_FUNC_BARE eval_return
     pop rax
 .er_no_trace:
     ; Restore caller's eval globals (reverse of save order)
-    ; Use rcx as scratch — rdx holds return tag (fat value protocol)
 
     ; The handled exception: the caller's goes back into the global, and the
     ; frame keeps what was there only if it has an except block still open --
@@ -811,7 +799,7 @@ END_FUNC eval_inline_ret_bug
 
 section .rodata
 eval_inline_ret_msg: db "eval_return: an inline frame returned through ret", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; trace_print_opcode(edi=opcode, esi=arg) -> nothing
@@ -824,7 +812,7 @@ TP_NAME   equ 24
 TP_NL     equ 25            ; the digits are written backwards from here
 TP_FRAME  equ 48            ; + 0 pushes = 48
 
-DEF_FUNC trace_print_opcode, TP_FRAME
+DEF_FUNC_LOCAL trace_print_opcode, TP_FRAME
     mov dword [rbp - TP_OPCODE], edi
     mov dword [rbp - TP_ARG], esi
 
@@ -1095,8 +1083,11 @@ DEF_FUNC_BARE eval_exception_unwind
     cmp r13, rdi
     jb .stack_adjusted
     push rdi                 ; save target stack ptr
+    push rdi                 ; pad: with the two words above, keeps the
+                             ; dealloc call XDECREF may make 16-aligned
     mov rdi, [r13]
     XDECREF_V rdi, rsi
+    pop rdi
     pop rdi
     cmp r13, rdi
     ja .pop_stack
@@ -1168,6 +1159,7 @@ DEF_FUNC_BARE eval_exception_unwind
     jmp .sb_zero
 
 .no_interpreter_frame:
+    NORETURN_ALIGN              ; rsp is whatever the raiser left
     lea rdi, [rel eval_no_frame_msg]
     call fatal_error            ; does not return
 
@@ -1180,8 +1172,10 @@ DEF_FUNC_BARE eval_exception_unwind
     jbe .no_handler_done
     sub r13, 8
     push rdi                 ; save stack_base
+    push rdi                 ; pad: keeps XDECREF's dealloc call 16-aligned
     mov rdi, [r13]
     XDECREF_V rdi, rsi
+    pop rdi
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
@@ -1297,6 +1291,7 @@ END_FUNC set_exception
 
 ;; raise_exception(rdi=exc_type, rsi=msg_cstr) -> noreturn
 DEF_FUNC raise_exception
+    NORETURN_ALIGN
     call exc_from_cstr
     mov rdi, rax
     call exc_install
@@ -1310,23 +1305,22 @@ END_FUNC raise_exception
 ;; Takes ownership of the exc reference (caller must pass an owned ref).
 ;; ============================================================================
 DEF_FUNC raise_exception_obj
+    NORETURN_ALIGN
     call exc_install
     leave
     jmp eval_exception_unwind
 END_FUNC raise_exception_obj
 
-
-
-
-
-
-
-; op_unimplemented - Handler for unknown/invalid opcodes
-; Raises SystemError("unknown opcode <n>") matching CPython 3.12.
-; Sentinel opcode 255 carries the original user-supplied opcode in its oparg
-; byte (used when code.replace(co_code=...) or CodeType() supplies an opcode
-; that collides with one of apython's specialized opcodes in cd_base_op).
-op_unimplemented:
+;; ============================================================================
+;; op_unimplemented() -> does not return: SystemError("unknown opcode <n>")
+;;
+;; The handler for every opcode apython does not implement, matching CPython
+;; 3.12.  Sentinel opcode 255 carries the original user-supplied opcode in
+;; its oparg byte (used when code.replace(co_code=...) or CodeType() supplies
+;; an opcode that collides with one of apython's specialized opcodes in
+;; cd_base_op).
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_unimplemented
     PUBLISH_FRAME
     movzx edi, byte [rbx - 2]
     cmp edi, 255
@@ -1394,25 +1388,30 @@ op_unimplemented:
     call set_exception
     add rsp, 64
     jmp eval_exception_unwind
+END_FUNC op_unimplemented
 
-; op_cache - CACHE opcode (0): no-op, just dispatch next
-op_cache:
+;; op_cache() -> dispatches the next instruction (CACHE, opcode 0: a no-op)
+DEF_FUNC_BARE_LOCAL op_cache
     DISPATCH
+END_FUNC op_cache
 
-; op_nop - NOP opcode (9): no-op, just dispatch next
-op_nop:
+;; op_nop() -> dispatches the next instruction (NOP, opcode 9)
+DEF_FUNC_BARE_LOCAL op_nop
     DISPATCH
+END_FUNC op_nop
 
-; op_resume - RESUME opcode (151): the eval-breaker checkpoint at the top of
-; every function, as it is in CPython.
-;
-; The other checkpoints sit on a backward jump and on the RETURN from a call.
-; A program can run for ever between them: f() calling itself until
-; RecursionError and calling itself again from the handler leaves every call
-; by an exception, never by a return, and loops without a jump.  It then
-; never ran a signal handler and never gave the GIL to another thread --
-; CPython's own test for interrupt_main during exactly that hung.
-op_resume:
+;; ============================================================================
+;; op_resume() -> dispatches the next instruction (RESUME, opcode 151)
+;;
+;; The eval-breaker checkpoint at the top of every function, as it is in
+;; CPython.  The other checkpoints sit on a backward jump and on the RETURN
+;; from a call.  A program can run for ever between them: f() calling itself
+;; until RecursionError and calling itself again from the handler leaves
+;; every call by an exception, never by a return, and loops without a jump.
+;; It then never ran a signal handler and never gave the GIL to another
+;; thread -- CPython's own test for interrupt_main during exactly that hung.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_resume
     mov rax, [r12 + PyFrame.code]
     cmp dword [rax + PyCodeObject.co_quickened], 0
     je .resume_quicken
@@ -1444,10 +1443,18 @@ op_resume:
     RT_UNLOCK ic_spec_lock
     jmp .resume_done_quicken
 %endif
+END_FUNC op_resume
 
-; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
-; Pop the return value from the value stack and return from eval_frame.
-op_interpreter_exit:
+;; ============================================================================
+;; op_interpreter_exit() -> eval_return with the popped Value (INTERPRETER_EXIT,
+;;   opcode 3); with an exception still pending, prints a bare traceback and
+;;   exits the process with status 1
+;;
+;; The exit path is a last resort: the unwinder normally takes a pending
+;; exception long before this opcode runs.  It never returns, so it realigns
+;; rsp and keeps what it needs in rbx and r13, whose VM meanings are over.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_interpreter_exit
     ; Check for unhandled exception
     mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
@@ -1456,138 +1463,95 @@ op_interpreter_exit:
     jmp eval_return
 
 .unhandled_exception:
-    ; Print traceback and exit
-    ; For now, print "Traceback (most recent call last):" and the exception
-    push rbp
-    mov rbp, rsp
+    NORETURN_ALIGN
 
-    ; Print traceback header
+    ; "Traceback (most recent call last):"
     mov edi, 2
     lea rsi, [rel tb_header]
     mov edx, tb_header_len
     call sys_write
 
-    ; Print "  File "<filename>", line N, in <name>\n"
-    ; Get filename and function name from code object
-    mov rax, [r12 + PyFrame.code]
-    mov rdi, [rax + PyCodeObject.co_filename]
+    ; "  File \"<filename>\", line ???, in <name>"
+    mov rbx, [r12 + PyFrame.code]
+    mov rdi, [rbx + PyCodeObject.co_filename]
     test rdi, rdi
     jz .no_filename
-
-    ; Print "  File \""
-    push rax
     mov edi, 2
     lea rsi, [rel tb_file_prefix]
     mov edx, tb_file_prefix_len
     call sys_write
-    pop rax
-
-    ; Print filename
-    push rax
-    mov rdi, [rax + PyCodeObject.co_filename]
-    mov esi, 2
-    lea rdx, [rdi + PyStrObject.data]
-    mov rcx, [rdi + PyStrObject.ob_size]
-    mov rdi, rsi
-    mov rsi, rdx
-    mov rdx, rcx
+    mov rax, [rbx + PyCodeObject.co_filename]
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, [rax + PyStrObject.ob_size]
+    mov edi, 2
     call sys_write
-    pop rax
-
-    ; Print "\", line ???, in "
-    push rax
     mov edi, 2
     lea rsi, [rel tb_line_prefix]
     mov edx, tb_line_prefix_len
     call sys_write
-    pop rax
-
-    ; Print function name
-    mov rdi, [rax + PyCodeObject.co_name]
-    test rdi, rdi
+    mov rax, [rbx + PyCodeObject.co_name]
+    test rax, rax
     jz .no_funcname
-    push rax
-    lea rsi, [rdi + PyStrObject.data]
-    mov rdx, [rdi + PyStrObject.ob_size]
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, [rax + PyStrObject.ob_size]
     mov edi, 2
     call sys_write
-    pop rax
 .no_funcname:
-    ; Print newline
     mov edi, 2
     lea rsi, [rel tb_newline]
     mov edx, 1
     call sys_write
 
 .no_filename:
-    ; Print exception: "TypeName: message\n"
-    mov rdi, [r15 + ThreadState.current_exception]
-    test rdi, rdi
-    jz .exit_now
-
-    ; Get type name
-    mov rax, [rdi + PyExceptionObject.ob_type]
+    ; "TypeName: message"
+    mov r13, [r15 + ThreadState.current_exception]
+    mov rax, [r13 + PyExceptionObject.ob_type]
     mov rsi, [rax + PyTypeObject.tp_name]
-    ; Print type name
-    push rdi
-    ; strlen of type name
-    mov rdi, rsi
-    xor ecx, ecx
+    xor edx, edx
 .strlen1:
-    cmp byte [rdi + rcx], 0
+    cmp byte [rsi + rdx], 0
     je .strlen1_done
-    inc ecx
+    inc edx
     jmp .strlen1
 .strlen1_done:
-    mov edx, ecx
     mov edi, 2
     call sys_write
-    pop rdi
 
-    ; Check for message (must be a heap pointer to dereference)
-    mov rax, [rdi + PyExceptionObject.exc_value]
-    V_TEST_PTR rax, rcx
+    ; the message, when it is a str
+    mov rbx, [r13 + PyExceptionObject.exc_value]
+    V_TEST_PTR rbx, rcx
     ja .no_message
-
-    ; Print ": "
-    push rax
     mov edi, 2
     lea rsi, [rel tb_colon]
     mov edx, 2
     call sys_write
-    pop rax
-
-    ; Print message (must be a string)
-    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rbx + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .no_message
-
-    lea rsi, [rax + PyStrObject.data]
-    mov rdx, [rax + PyStrObject.ob_size]
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, [rbx + PyStrObject.ob_size]
     mov edi, 2
     call sys_write
 
 .no_message:
-    ; Print final newline
     mov edi, 2
     lea rsi, [rel tb_newline]
     mov edx, 1
     call sys_write
 
-.exit_now:
-    ; Exit with code 1
     mov edi, 1
     call sys_exit
+END_FUNC op_interpreter_exit
 
 ;; ============================================================================
-;; op_extended_arg - Extend the arg of the NEXT instruction
+;; op_extended_arg() -> dispatches the NEXT instruction with its arg extended
 ;;
 ;; Shifts current arg left 8 bits, combines with next instruction's arg,
 ;; then dispatches next instruction with the combined arg.
 ;; Can chain: multiple EXTENDED_ARGs shift 8 more bits each time.
 ;; ============================================================================
-op_extended_arg:
+DEF_FUNC_BARE_LOCAL op_extended_arg
     shl ecx, 8                 ; shift current arg left 8
     movzx eax, byte [rbx]     ; next opcode
     movzx edx, byte [rbx+1]   ; next arg
@@ -1595,27 +1559,18 @@ op_extended_arg:
     add rbx, 2                 ; advance past next instruction
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]         ; dispatch with combined arg in ecx
+END_FUNC op_extended_arg
 
 ;; ============================================================================
-;; op_load_assertion_error - Push AssertionError type
+;; op_load_assertion_error() -> pushes AssertionError and dispatches
 ;; ============================================================================
 extern exc_AssertionError_type
-op_load_assertion_error:
+DEF_FUNC_BARE_LOCAL op_load_assertion_error
     lea rax, [rel exc_AssertionError_type]
     INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
-
-;; ============================================================================
-;; eval_s1_spill_dispatch(rax = op, ecx = arg, r14 = cached TOS) -> State-0 handler
-;; Default entry in opcode_table_s1: materializes cached TOS onto [r13] and
-;; transfers control to the canonical State-0 handler.
-;; ============================================================================
-DEF_FUNC_BARE eval_s1_spill_dispatch
-    VPUSH r14
-    mov rdx, [rel opcode_dispatch_table]
-    jmp [rdx + rax*8]
-END_FUNC eval_s1_spill_dispatch
+END_FUNC op_load_assertion_error
 
 ;; ============================================================================
 ;; eval_s1_hook_thunk(rax = op, ecx = arg, r14 = cached TOS) -> eval_hook_thunk
@@ -1631,7 +1586,7 @@ END_FUNC eval_s1_hook_thunk
 ;; op_extended_arg_s1(ecx = hi arg, r14 = cached TOS) -> DISPATCH_S1
 ;; State-1 EXTENDED_ARG: composes next opcode's argument while keeping r14 live.
 ;; ============================================================================
-DEF_FUNC_BARE op_extended_arg_s1
+DEF_FUNC_BARE_LOCAL op_extended_arg_s1
     shl ecx, 8
     movzx eax, byte [rbx]
     movzx edx, byte [rbx + 1]
@@ -1956,66 +1911,95 @@ opcode_table:
     dq op_unimplemented      ; 254
     dq op_unimplemented      ; 255
 
+; S1_SPILL first[, last] -- State-1 table entries for opcodes with no State-1
+; handler.  Each gets its own stub, op_s1_spill_<n>, laid down in .text beside
+; the table entry that names it: spill the cached TOS onto [r13], then jump
+; through opcode_table[n] to the State-0 handler.  One stub per opcode makes
+; every such jump monomorphic -- the one shared stub this replaces fanned out
+; to some two hundred targets from a single indirect jump -- and opcode_table
+; stays the only place a handler is named.
+;
+; The stubs need not consult opcode_dispatch_table: while a trace hook is
+; set, opcode_dispatch_table_s1 is opcode_trace_table_s1 and no stub runs.
+%macro S1_SPILL 1-2
+%if %0 == 2
+  %assign %%last %2
+%else
+  %assign %%last %1
+%endif
+%assign %%n %1
+%rep %%last - %1 + 1
+    [section .text.hot]
+    global op_s1_spill_%[%%n]:function (op_s1_spill_%[%%n].end - op_s1_spill_%[%%n])
+op_s1_spill_%[%%n]:
+    VPUSH r14
+    jmp [rel opcode_table + %%n * 8]
+op_s1_spill_%[%%n].end:
+    __?SECT?__
+    dq op_s1_spill_%[%%n]
+%assign %%n %%n + 1
+%endrep
+%endmacro
+
 ; State-1 (TOS cached in r14) 256-entry dispatch table.  Opcodes without a
-; dedicated S1 handler point to eval_s1_spill_dispatch, which spills r14 onto
-; [r13] and jumps into opcode_dispatch_table[rax].
+; dedicated S1 handler get an S1_SPILL stub.
 align 64
 global opcode_table_s1
 opcode_table_s1:
     dq op_cache_s1               ; 0   = CACHE
     dq op_pop_top_s1             ; 1   = POP_TOP
-    times 4 dq eval_s1_spill_dispatch     ; 2..5
+    S1_SPILL 2, 5
     dq op_binary_op_add_float_s1 ; 6   = BINARY_OP_ADD_FLOAT
     dq op_binary_op_add_int_s1   ; 7   = BINARY_OP_ADD_INT
-    dq eval_s1_spill_dispatch    ; 8
+    S1_SPILL 8
     dq op_nop_s1                 ; 9   = NOP
-    dq eval_s1_spill_dispatch    ; 10
+    S1_SPILL 10
     dq op_unary_negative_s1      ; 11  = UNARY_NEGATIVE
     dq op_unary_not_s1           ; 12  = UNARY_NOT
     dq op_binary_op_multiply_float_s1 ; 13 = BINARY_OP_MULTIPLY_FLOAT
     dq op_binary_op_multiply_int_s1   ; 14 = BINARY_OP_MULTIPLY_INT
     dq op_unary_invert_s1        ; 15  = UNARY_INVERT
     dq op_binary_op_subtract_float_s1 ; 16 = BINARY_OP_SUBTRACT_FLOAT
-    dq eval_s1_spill_dispatch    ; 17
+    S1_SPILL 17
     dq op_binary_op_subtract_int_s1   ; 18 = BINARY_OP_SUBTRACT_INT
-    times 2 dq eval_s1_spill_dispatch     ; 19..20
+    S1_SPILL 19, 20
     dq op_binary_subscr_list_int_s1   ; 21 = BINARY_SUBSCR_LIST_INT
     dq op_binary_subscr_tuple_int_s1  ; 22 = BINARY_SUBSCR_TUPLE_INT
-    times 34 dq eval_s1_spill_dispatch    ; 23..56
+    S1_SPILL 23, 56
     dq op_compare_op_float_s1    ; 57  = COMPARE_OP_FLOAT
     dq op_compare_op_int_s1      ; 58  = COMPARE_OP_INT
-    times 14 dq eval_s1_spill_dispatch    ; 59..72
+    S1_SPILL 59, 72
     dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
-    times 7 dq eval_s1_spill_dispatch     ; 74..80
+    S1_SPILL 74, 80
     dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
-    dq eval_s1_spill_dispatch    ; 82
+    S1_SPILL 82
     dq op_return_value_s1        ; 83  = RETURN_VALUE
-    times 15 dq eval_s1_spill_dispatch    ; 84..98
+    S1_SPILL 84, 98
     dq op_swap_s1                ; 99  = SWAP
     dq op_load_const_s1          ; 100 = LOAD_CONST
-    times 9 dq eval_s1_spill_dispatch     ; 101..109
+    S1_SPILL 101, 109
     dq op_jump_forward_s1        ; 110 = JUMP_FORWARD
     dq op_load_global_builtin_s1 ; 111 = LOAD_GLOBAL_BUILTIN
     dq op_load_global_module_s1  ; 112 = LOAD_GLOBAL_MODULE
-    dq eval_s1_spill_dispatch    ; 113
+    S1_SPILL 113
     dq op_pop_jump_if_false_s1   ; 114 = POP_JUMP_IF_FALSE
     dq op_pop_jump_if_true_s1    ; 115 = POP_JUMP_IF_TRUE
-    dq eval_s1_spill_dispatch    ; 116
+    S1_SPILL 116
     dq op_is_op_s1               ; 117 = IS_OP
-    times 2 dq eval_s1_spill_dispatch     ; 118..119
+    S1_SPILL 118, 119
     dq op_copy_s1                ; 120 = COPY
-    times 3 dq eval_s1_spill_dispatch     ; 121..123
+    S1_SPILL 121, 123
     dq op_load_fast_s1           ; 124 = LOAD_FAST
     dq op_store_fast_s1          ; 125 = STORE_FAST
-    dq eval_s1_spill_dispatch    ; 126
+    S1_SPILL 126
     dq op_load_fast_check_s1     ; 127 = LOAD_FAST_CHECK
     dq op_pop_jump_if_not_none_s1 ; 128 = POP_JUMP_IF_NOT_NONE
     dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
-    times 14 dq eval_s1_spill_dispatch    ; 130..143
+    S1_SPILL 130, 143
     dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
-    times 15 dq eval_s1_spill_dispatch    ; 145..159
+    S1_SPILL 145, 159
     dq op_store_subscr_list_int_s1    ; 160 = STORE_SUBSCR_LIST_INT
-    times 39 dq eval_s1_spill_dispatch    ; 161..199
+    S1_SPILL 161, 199
     dq op_binary_op_truediv_float_s1  ; 200 = BINARY_OP_TRUEDIV_FLOAT
     dq op_binary_op_floordiv_int_s1   ; 201 = BINARY_OP_FLOORDIV_INT
     dq op_binary_op_and_int_s1        ; 202 = BINARY_OP_AND_INT
@@ -2024,7 +2008,7 @@ opcode_table_s1:
     dq op_binary_op_remainder_int_s1  ; 205 = BINARY_OP_REMAINDER_INT
     dq op_binary_op_lshift_int_s1     ; 206 = BINARY_OP_LSHIFT_INT
     dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
-    dq eval_s1_spill_dispatch         ; 208
+    S1_SPILL 208
     dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
     dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
     dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
@@ -2034,12 +2018,12 @@ opcode_table_s1:
     dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
     dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
     dq op_store_fast_jump_backward_s1    ; 217 = STORE_FAST_JUMP_BACKWARD
-    dq eval_s1_spill_dispatch            ; 218
+    S1_SPILL 218
     dq op_binary_op_add_int_store_fast_s1      ; 219 = BINARY_OP_ADD_INT_STORE_FAST
     dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
-    dq eval_s1_spill_dispatch                  ; 221 = FOR_ITER_RANGE_STORE_FAST
+    S1_SPILL 221              ; FOR_ITER_RANGE_STORE_FAST
     dq op_call_list_append_pop_s1              ; 222 = CALL_LIST_APPEND_POP
-    times 33 dq eval_s1_spill_dispatch         ; 223..255
+    S1_SPILL 223, 255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
@@ -2068,7 +2052,7 @@ alignb 64
 global main_tstate
 main_tstate: resb ThreadState_size
 
-section .text
+section .text.hot
 ;; ============================================================================
 ;; tstate_install(rdi = ThreadState*) -> nothing
 ;;
@@ -2078,7 +2062,6 @@ section .text
 ;; every opcode writes through gs.
 ;; ============================================================================
 ARCH_SET_GS     equ 0x1001
-SYS_arch_prctl  equ 158
 DEF_FUNC tstate_install
     push rdi
     sub rsp, 8

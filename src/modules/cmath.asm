@@ -26,7 +26,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_malloc
 extern dict_new
 extern dict_set
 extern module_new
@@ -44,7 +43,6 @@ extern exc_ValueError_type
 extern exc_OverflowError_type
 extern set_exception
 extern math_to_double
-extern obj_dealloc
 
 section .text
 
@@ -268,7 +266,7 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
 .cmr_overflow:
     SET_EXC exc_OverflowError_type, "math range error"
 .cmr_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cm_ret
@@ -323,7 +321,7 @@ CMATH_UNARY sinh,  csinh,  1
 ;; CPython special value: acosh(±0.0, nan) = (nan, nan) (glibc gives pi/2 imag).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_acosh, CM_FRAME
+DEF_FUNC_LOCAL cmath_acosh, CM_FRAME
     lea rdx, [rel cm_n_acosh]
     call cm_arg1
     ERR_M1 .cah_fail
@@ -353,7 +351,7 @@ DEF_FUNC cmath_acosh, CM_FRAME
     leave
     ret
 .cah_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_acosh
@@ -363,7 +361,7 @@ END_FUNC cmath_acosh
 ;; CPython special values: tanh(±0.0, ±inf) -> ValueError, tanh(±0.0, nan) -> (nan, nan).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_tanh, CM_FRAME
+DEF_FUNC_LOCAL cmath_tanh, CM_FRAME
     lea rdx, [rel cm_n_tanh]
     call cm_arg1
     ERR_M1 .cth_fail
@@ -397,7 +395,7 @@ DEF_FUNC cmath_tanh, CM_FRAME
     leave
     ret
 .cth_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_tanh
@@ -407,7 +405,7 @@ END_FUNC cmath_tanh
 ;; CPython special values: tan(±inf, ±0.0) -> ValueError, tan(nan, ±0.0) -> (nan, nan).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_tan, CM_FRAME
+DEF_FUNC_LOCAL cmath_tan, CM_FRAME
     lea rdx, [rel cm_n_tan]
     call cm_arg1
     ERR_M1 .ct_fail
@@ -441,7 +439,7 @@ DEF_FUNC cmath_tan, CM_FRAME
     leave
     ret
 .ct_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC cmath_tan
@@ -457,7 +455,7 @@ CML_Z     equ 16
 CML_B     equ 32
 CML_ARG   equ 48            ; the argument, for cm_ret's domain rule
 CML_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC cmath_log, CML_FRAME
+DEF_FUNC_LOCAL cmath_log, CML_FRAME
     cmp rsi, 1
     jl .cml_arity
     cmp rsi, 2
@@ -579,7 +577,7 @@ END_FUNC cmath_log
 ;; cm_div(xmm0/xmm1 = the numerator, xmm2/xmm3 = the denominator)
 ;;   -> xmm0/xmm1 = the quotient (Smith's formula, matching CPython _Py_c_quot)
 ;; ============================================================================
-DEF_FUNC_BARE cm_div
+DEF_FUNC_BARE_LOCAL cm_div
     movq rax, xmm2
     btr rax, 63
     movq rcx, xmm3
@@ -627,7 +625,7 @@ END_FUNC cm_div
 ;; ============================================================================
 ;; cmath.phase(z) -> the argument, in radians: atan2(imag, real)
 ;; ============================================================================
-DEF_FUNC cmath_phase
+DEF_FUNC_LOCAL cmath_phase
     lea rdx, [rel cm_n_phase]
     call cm_arg1
     ERR_M1 .cph_fail
@@ -653,7 +651,7 @@ END_FUNC cmath_phase
 CMP_R     equ 16
 CMP_TUP   equ 24
 CMP_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC cmath_polar, CMP_FRAME
+DEF_FUNC_LOCAL cmath_polar, CMP_FRAME
     lea rdx, [rel cm_n_polar]
     call cm_arg1
     ERR_M1 .cmp_fail
@@ -717,7 +715,7 @@ CRT_R     equ 8
 CRT_PHI   equ 16
 CRT_COS   equ 24
 CRT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC cmath_rect, CRT_FRAME
+DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     cmp rsi, 2
     jne .cmr_arity
     mov rax, rdi
@@ -848,15 +846,15 @@ CMATH_PRED isfinite, isfinite_test
 ;;
 ;; A complex is a nan when EITHER part is.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isnan_test
+DEF_FUNC_BARE_LOCAL cm_isnan_test
     ucomisd xmm0, xmm0
     jp .cint_yes
     ucomisd xmm1, xmm1
     jp .cint_yes
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 .cint_yes:
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 END_FUNC cm_isnan_test
 
@@ -865,7 +863,7 @@ END_FUNC cm_isnan_test
 ;;
 ;; Infinite when either part is, whatever the other one holds.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isinf_test
+DEF_FUNC_BARE_LOCAL cm_isinf_test
     movq rax, xmm0
     btr rax, 63                 ; drop the sign
     mov rcx, 0x7ff0000000000000
@@ -875,10 +873,10 @@ DEF_FUNC_BARE cm_isinf_test
     btr rax, 63
     cmp rax, rcx
     je .ciit_yes
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 .ciit_yes:
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 END_FUNC cm_isinf_test
 
@@ -888,7 +886,7 @@ END_FUNC cm_isinf_test
 ;; Finite only when BOTH parts are, which is not "not isinf": a nan is
 ;; neither infinite nor finite.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isfinite_test
+DEF_FUNC_BARE_LOCAL cm_isfinite_test
     movq rax, xmm0
     btr rax, 63
     mov rcx, 0x7ff0000000000000
@@ -898,10 +896,10 @@ DEF_FUNC_BARE cm_isfinite_test
     btr rax, 63
     cmp rax, rcx
     jae .cift_no
-    lea rax, [rel bool_true]
+    RET_TRUE
     ret
 .cift_no:
-    lea rax, [rel bool_false]
+    RET_FALSE
     ret
 END_FUNC cm_isfinite_test
 
@@ -926,7 +924,7 @@ CIC_ABS   equ 48
 CIC_KWOUT equ 64            ; two slots, ascending
 CIC_DIFF  equ 72
 CIC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
-DEF_FUNC cmath_isclose, CIC_FRAME
+DEF_FUNC_LOCAL cmath_isclose, CIC_FRAME
     mov qword [rbp - CIC_KWOUT], 0
     mov qword [rbp - CIC_KWOUT + 8], 0
     mov [rbp - CIC_DIFF], rdi   ; the args array, across the binder
@@ -1210,4 +1208,4 @@ cm_n_nan:      db "nan", 0
 cm_n_infj:     db "infj", 0
 cm_n_nanj:     db "nanj", 0
 
-ASM_INIT
+section .text

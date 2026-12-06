@@ -41,7 +41,7 @@ section .text
 ;; Append one code point as UTF-8.  \x, \u, \U and \N all funnel through here,
 ;; so a string literal's bytes and its code-point count agree by construction.
 ;; ============================================================================
-DEF_FUNC par_utf8_emit, 16
+DEF_FUNC_LOCAL par_utf8_emit, 16
     push rbx
     push r12
     mov rbx, rdi
@@ -107,7 +107,7 @@ END_FUNC par_utf8_emit
 ;; ============================================================================
 ;; par_hexval(int ch) -> eax = 0..15, or -1
 ;; ============================================================================
-DEF_FUNC_BARE par_hexval
+DEF_FUNC_BARE_LOCAL par_hexval
     mov eax, edi
     sub eax, '0'
     cmp eax, 9
@@ -211,7 +211,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     jne .e_unknown_nowarn
     mov dword [rbx + Comp.str_warned], 1
     ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
-    extern comp_warn
     push rax
     sub rsp, 8
     call comp_msg_start
@@ -536,7 +535,7 @@ PB_RAW   equ 48
 PB_BYTES equ 56
 PB_CONTENT equ 64        ; the first byte after the opening quotes
 PB_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC par_string_body, PB_FRAME
+DEF_FUNC_LOCAL par_string_body, PB_FRAME
     push rbx
     push r12
     push r13
@@ -760,16 +759,6 @@ DEF_FUNC par_string_body, PB_FRAME
     CSTRING rsi, "bytes can only contain ASCII literal characters"
     call par_syntax_error
     jmp .failed
-.fstring_unsupported:
-    mov rdi, rbx
-    CSTRING rsi, "f-strings are not supported yet"
-    call par_syntax_error
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
 END_FUNC par_string_body
 
 ;; ============================================================================
@@ -783,6 +772,7 @@ PS2_LINE  equ 16
 PS2_BYTES equ 24
 PS2_UNI   equ 32
 PS2_BUF   equ 72         ; a Buf lives here
+PS2_TMP   equ 88         ; a temporary held across a call
 PS2_FRAME equ 88         ; + 1 push = 96, 16-aligned
 global pf_string
 DEF_FUNC pf_string, PS2_FRAME
@@ -854,10 +844,10 @@ DEF_FUNC pf_string, PS2_FRAME
     call ast_obj
     mov r8, rax
 
-    push r8
+    mov [rbp - PS2_TMP], r8
     lea rdi, [rbp - PS2_BUF]
     call buf_free
-    pop r8
+    mov r8, [rbp - PS2_TMP]
 
     mov rdi, rbx
     mov esi, AST_CONST
@@ -920,7 +910,7 @@ END_FUNC pf_string
 ;; par_run_has_fstring(Comp *c) -> rax = 1 when any literal in the adjacent run
 ;; carries the f prefix.
 ;; ============================================================================
-DEF_FUNC_BARE par_run_has_fstring
+DEF_FUNC_BARE_LOCAL par_run_has_fstring
     mov eax, [rdi + Comp.tok_idx]
     mov rdx, [rdi + Comp.tokens + Buf.data]
     mov rcx, [rdi + Comp.tokens + Buf.len]
@@ -954,7 +944,7 @@ PFA_MARK  equ 24
 PFA_NODE  equ 32
 PFA_BUF   equ 64
 PFA_FRAME equ 72          ; + 1 push = 80
-DEF_FUNC par_fstring_piece_any, PFA_FRAME
+DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PFA_TOK], rsi
@@ -1063,8 +1053,9 @@ PEE_POS   equ 16
 PEE_LEN   equ 24
 PEE_WHY   equ 32
 PEE_BYTES equ 40
-PEE_FRAME equ 48            ; + 1 push = 56... one word more to land right
-DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
+PEE_MSG   equ 48            ; the message buffer
+PEE_FRAME equ 56            ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PEE_COMP], rdi
@@ -1075,7 +1066,7 @@ DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
     mov [rbp - PEE_BYTES], r9
 
     call comp_msg_start
-    push rax
+    mov [rbp - PEE_MSG], rax
     mov rdi, rax
     cmp qword [rbp - PEE_BYTES], 0
     jne .pee_bytes
@@ -1108,13 +1099,10 @@ DEF_FUNC_LOCAL par_escape_error, 56     ; + 1 push = 64, 16-aligned
     call comp_msg_i64
 
 .pee_have_msg:
-    pop rdx                             ; the message
-
     ; The span is the whole string token, which is the one the parser is on.
-    push rdx
     mov rdi, rbx
     call par_peek
-    pop rdx
+    mov rdx, [rbp - PEE_MSG]            ; the message
     mov ecx, [rax + Token.lineno]
     mov r8d, [rax + Token.col]
     mov r9d, ecx

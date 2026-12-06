@@ -23,8 +23,8 @@
 %include "io.inc"
 %include "attach.inc"
 %include "posixpath.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 ; --- from io_bytesio.asm ---
 extern dict_set
@@ -40,22 +40,15 @@ extern module_new
 extern builtin_func_new
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern tuple_new
 extern type_from_parts
-extern none_singleton
 extern set_exception
-extern ap_strlen
-extern posix_embedded_nul
 extern posix_path_arg
 extern exc_TypeError_type
 extern exc_OSError_type
-extern exc_OverflowError_type
 extern exc_ValueError_type
 extern exc_BlockingIOError_type
 extern exc_BufferError_type
-extern exc_StopIteration_type
-extern mv_format_B
 extern str_type
 
 ; The buffer size Lib/io.py exports and _pyio's open() defaults to.  CPython
@@ -66,9 +59,6 @@ IO_DEFAULT_BUFFER_SIZE equ 8192
 ; EAGAIN, the one read/write error that is not an error: on a non-blocking
 ; descriptor it means "nothing yet", and CPython answers None rather than
 ; raising so the caller can tell it apart from EOF.
-EAGAIN equ 11
-EISDIR equ 21
-EINVAL equ 22
 S_IFMT  equ 0o170000
 S_IFDIR equ 0o040000
 
@@ -107,7 +97,9 @@ section .text
 INT_NAME  equ 8
 INT_BASES equ 16
 INT_NS    equ 24
-INT_FRAME equ 32            ; + 0 pushes = 32
+INT_S1    equ 32            ; S1/S2: key and value strings, then the result
+INT_S2    equ 40
+INT_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL io_new_type, INT_FRAME
     mov [rbp - INT_BASES], rsi
@@ -122,28 +114,28 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ; namespace["__module__"] = "_io"
     lea rdi, [rel im_n_module]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S1], rax
     lea rdi, [rel im_modattr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S2], rax
     mov rdi, [rbp - INT_NS]
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - INT_S1]
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - INT_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - INT_S1]
     call obj_decref
 
     ; namespace["__qualname__"] = the name itself
     lea rdi, [rel im_n_qualname]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S1], rax
     mov rdi, [rbp - INT_NS]
     mov rsi, rax
     mov rdx, [rbp - INT_NAME]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - INT_S1]
     call obj_decref
 
     mov rdi, [rbp - INT_NAME]
@@ -153,10 +145,10 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ; The namespace is NOT released here: type_from_parts takes it over as
     ; tp_dict without an incref, so a decref frees the type's own dict out
     ; from under it and the next dict allocated lands on top of it.
-    push rax
+    mov [rbp - INT_S1], rax
     mov rdi, [rbp - INT_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - INT_S1]
     leave
     ret
 .int_fail:
@@ -226,7 +218,7 @@ END_FUNC io_bases2
 ;; that takes an encoding= routes through it, which is why it is here and not
 ;; in the Python layer.
 ;; ============================================================================
-DEF_FUNC io_text_encoding_fn
+DEF_FUNC_LOCAL io_text_encoding_fn
     test rsi, rsi
     jz .te_argerr
     mov rax, [rdi]
@@ -261,6 +253,7 @@ END_FUNC io_text_encoding_fn
 IMC_ENT   equ 8
 IMC_KEY   equ 16
 IMC_BASE  equ 24
+IMC_S1    equ 32            ; the old r13 type, across an IO_ADD_OBJ
 IMC_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 
 %macro IO_ADD_OBJ 2         ; %1 = name symbol, %2 = an owned object in a reg
@@ -359,10 +352,10 @@ DEF_FUNC io_module_create, IMC_FRAME
     ; handed to the module dict yet.
     mov rdi, r13
     call io_make_fileio
-    push r13                    ; _RawIOBase, the extra reference above
+    mov [rbp - IMC_S1], r13 ; _RawIOBase, the extra reference above
     mov r13, rax
     IO_ADD_OBJ im_n_FileIO, r13
-    pop rdi
+    mov rdi, [rbp - IMC_S1]
     call obj_decref
 
     mov rdi, rbx
@@ -380,10 +373,10 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     mov rdi, r13
     call io_make_bytesio
-    push r13
+    mov [rbp - IMC_S1], r13
     mov r13, rax
     IO_ADD_OBJ im_n_BytesIO, r13
-    pop rdi
+    mov rdi, [rbp - IMC_S1]
     call obj_decref
 
     mov rdi, rbx
@@ -431,12 +424,12 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IMC_KEY], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - IMC_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref             ; module_new took its own reference
@@ -465,8 +458,6 @@ END_FUNC io_module_create
 
 extern sys_open
 extern sys_close
-extern sys_read
-extern sys_write
 extern sys_lseek
 extern sys_fstat
 extern sys_ftruncate
@@ -474,26 +465,17 @@ extern sys_ioctl
 extern ap_malloc
 extern ap_free
 extern ap_realloc
-extern ap_memcpy
 extern bytes_from_data
-extern bytes_new
 extern obj_as_index
 extern int_is_integer
-extern val_to_i64
 extern bool_true
 extern bool_false
-extern instance_dealloc
-extern bytes_like_ptr_len
 extern obj_is_true
 extern obj_getattr_opt
 extern ap_strcmp
 extern obj_repr
 extern str_concat
 extern dict_get
-extern exc_IndexError_type
-extern bytes_type
-extern bytearray_type
-extern memoryview_type
 extern property_type
 extern property_construct
 
@@ -558,9 +540,6 @@ io_msg_modetype: db "FileIO() argument 'mode' must be str", 0
 io_msg_filetype: db "expected str, bytes or os.PathLike object", 0
 io_msg_badmode:  db "invalid mode: ", 0
 io_msg_onemode:  db "Must have exactly one of create/read/write/append mode and at most one plus", 0
-io_msg_nofile:   db "FileIO() missing required argument 'file' (pos 1)", 0
-global io_msg_byteslike
-io_msg_byteslike: db "a bytes-like object is required", 0
 global io_msg_binto
 io_msg_binto:    db "readinto() argument must be read-write bytes-like object", 0
 global io_msg_negseek
@@ -587,7 +566,7 @@ section .text
 ;; costs one test and keeps every register but rax, which is what lets its
 ;; callers hold their arguments across it.
 ;; ============================================================================
-DEF_FUNC_BARE fileio_check
+DEF_FUNC_BARE_LOCAL fileio_check
     test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
     jz .closed
     mov rax, [rdi + PyFileIOObject.fio_fd]
@@ -613,15 +592,10 @@ END_FUNC fileio_check
 ;; the caller guessing what was wrong with what they passed.
 ;;
 ;; ============================================================================
-section .bss
-global io_msgbuf
-io_msgbuf: resb 256
-
 section .text
 
 ;; io_set_typename(rdi = exc type, rsi = prefix cstr, rdx = Value) -> rax = 0
-global io_set_typename
-DEF_FUNC io_set_typename, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL io_set_typename, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -635,8 +609,7 @@ END_FUNC io_set_typename
 ;; "must be str, not int" but "a bytes-like object is required, not 'str'" --
 ;; and the wording is what a caller sees, so both forms are here.
 ;; io_set_typename_q(the same three) -> rax = 0, with the exception pending
-global io_set_typename_q
-DEF_FUNC io_set_typename_q, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL io_set_typename_q, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -787,7 +760,7 @@ END_FUNC io_append_i64
 ;; the type by name expects the io one.
 ;; fileio_set_not_readable / fileio_set_not_writable()
 ;;   -> rax = 0, with the UnsupportedOperation pending
-DEF_FUNC fileio_set_not_readable
+DEF_FUNC_LOCAL fileio_set_not_readable
     mov rdi, [rel io_unsupported_type]
     CSTRING rsi, "File not open for reading"
     call set_exception
@@ -796,7 +769,7 @@ DEF_FUNC fileio_set_not_readable
 END_FUNC fileio_set_not_readable
 
 ;; fileio_set_not_writable() -> rax = 0 (UnsupportedOperation pending)
-DEF_FUNC fileio_set_not_writable
+DEF_FUNC_LOCAL fileio_set_not_writable
     mov rdi, [rel io_unsupported_type]
     CSTRING rsi, "File not open for writing"
     call set_exception
@@ -961,7 +934,10 @@ FI_NPOS   equ 64            ; positional count, once the keywords are split off
 FI_CLOSEFD equ 72           ; the closefd argument, defaulting to 1
 FI_PATHOBJ equ 80           ; what posix_path_arg wants released, or 0
 FI_STAT   equ 88 + StatBuf_size
-FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
+FI_S1     equ FI_STAT + 8   ; S1..S3: temporaries spilled across calls
+FI_S2     equ FI_STAT + 16  ;   (keyword-loop state, the result in flight)
+FI_S3     equ FI_STAT + 24
+FI_FRAME  equ FI_S3         ; 88 + 144 + 24 = 256, + 0 pushes, 16-aligned
 
 ; Every error exit below but one owns the mode string -- allocated for the
 ; default, or INCREF'd from the argument -- and drops it before it sets the
@@ -976,7 +952,7 @@ FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
 %endmacro
 
 ;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
-DEF_FUNC fileio_init_fn, FI_FRAME
+DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     cmp rsi, 2
     jl .fi_argerr
     mov [rbp - FI_ARGS], rdi
@@ -1004,18 +980,16 @@ DEF_FUNC fileio_init_fn, FI_FRAME
 .fi_kw_loop:
     cmp r8, rcx
     jge .fi_no_kw
-    push rcx
-    push r8
-    push r9
-    sub rsp, 8
+    mov [rbp - FI_S1], rcx
+    mov [rbp - FI_S2], r8
+    mov [rbp - FI_S3], r9
     mov r10, [r9 + r8*8]            ; the name
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "closefd"
     call ap_strcmp
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rcx
+    mov r9, [rbp - FI_S3]
+    mov r8, [rbp - FI_S2]
+    mov rcx, [rbp - FI_S1]
     test eax, eax
     jnz .fi_kw_next
     ; Its value is at n_pos + index.
@@ -1023,16 +997,14 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov r11, [rbp - FI_NPOS]
     add r11, r8
     mov rdi, [rdi + r11*8]
-    push rcx
-    push r8
-    push r9
-    sub rsp, 8
+    mov [rbp - FI_S1], rcx
+    mov [rbp - FI_S2], r8
+    mov [rbp - FI_S3], r9
     call obj_is_true
     ERR_M1 .fi_fail             ; `leave` drops what is parked; nothing is owned yet
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rcx
+    mov r9, [rbp - FI_S3]
+    mov r8, [rbp - FI_S2]
+    mov rcx, [rbp - FI_S1]
     mov [rbp - FI_CLOSEFD], rax
 .fi_kw_next:
     inc r8
@@ -1078,10 +1050,10 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     test rcx, rcx
     jz .fi_no_old_name
     mov qword [rax + PyFileIOObject.fio_name], 0
-    push rax
+    mov [rbp - FI_S1], rax
     mov rax, rcx
     DECREF_V rax, rcx
-    pop rax
+    mov rax, [rbp - FI_S1]
 .fi_no_old_name:
     mov rdi, [rbp - FI_ARGS]
     mov rax, [rdi + 8]
@@ -1180,16 +1152,14 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rsi, [rbp - FI_OFLAGS]
     mov edx, 0o666
     BLOCKING_CALL sys_open
-    push rax
-    sub rsp, 8
+    mov [rbp - FI_S1], rax
     mov rdi, [rbp - FI_PATHOBJ]
     test rdi, rdi
     jz .fi_path_released
     mov qword [rbp - FI_PATHOBJ], 0
     call obj_decref
 .fi_path_released:
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - FI_S1]
     test rax, rax
     js .fi_open_failed
     mov rdi, [rbp - FI_SELF]
@@ -1233,7 +1203,7 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rcx, IO_DEFAULT_BUFFER_SIZE
     test rax, rax
     jns .fi_fstat_ok
-    cmp rax, -9                 ; -EBADF
+    cmp rax, -EBADF
     je .fi_ebadf
     jmp .fi_blk_default
 .fi_fstat_ok:
@@ -1286,7 +1256,7 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rax, [rbp - FI_SELF]
     and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
     FI_DROP_MODE
-    mov edi, 9                  ; EBADF
+    mov edi, EBADF
     mov rsi, [rbp - FI_FILE]
     extern set_oserror
     call set_oserror
@@ -1317,11 +1287,9 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     ret
 .fi_open_failed:
     neg rax
-    push rax
-    sub rsp, 8
+    mov [rbp - FI_S1], rax
     FI_DROP_MODE
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - FI_S1]
     mov rdi, rax
     mov rsi, [rbp - FI_FILE]
     call set_oserror
@@ -1333,15 +1301,13 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call set_exception
     jmp .fi_fail
 .fi_mode_letter:
-    push rdx
-    sub rsp, 8
+    mov [rbp - FI_S1], rdx
     FI_DROP_MODE
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_badmode]
     mov edx, 40
     call io_copy_bounded
-    add rsp, 8
-    pop rcx                     ; bad mode letter from fileio_mode_flags (dl)
+    mov rcx, [rbp - FI_S1] ; bad mode letter from fileio_mode_flags (dl)
     mov [rax], cl
     mov byte [rax + 1], 0
     lea rdi, [rel exc_ValueError_type]
@@ -1383,9 +1349,10 @@ END_FUNC fileio_init_fn
 FR_SELF   equ 8
 FR_BUF    equ 16
 FR_SIZE   equ 24
-FR_FRAME  equ 32            ; + 0 pushes = 32
+FR_S1     equ 32            ; a value held across one call
+FR_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_read_fn, FR_FRAME
+DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     test rsi, rsi
     jz .fr_argerr
     mov rax, [rdi]
@@ -1397,11 +1364,11 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     LOAD_NONE rax
     cmp rcx, rax
     je .fr_have_size
-    push rsi
+    mov [rbp - FR_S1], rsi
     mov rdi, rcx
     call obj_as_index
     ERR_M1 .fail
-    pop rsi
+    mov rsi, [rbp - FR_S1]
     mov r8, rax
 .fr_have_size:
     mov [rbp - FR_SIZE], r8
@@ -1429,10 +1396,10 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     mov rdi, [rbp - FR_BUF]
     mov rsi, rax
     call bytes_from_data
-    push rax
+    mov [rbp - FR_S1], rax
     mov rdi, [rbp - FR_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - FR_S1]
     leave
     ret
 
@@ -1450,15 +1417,15 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     ret
 
 .fr_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fr_handler_raised
     neg rax
     cmp rax, EAGAIN
     je .fr_would_block
     mov rdi, [rbp - FR_BUF]
-    push rax
+    mov [rbp - FR_S1], rax
     call ap_free
-    pop rdi
+    mov rdi, [rbp - FR_S1]
     xor esi, esi
     call set_oserror
     jmp .fail
@@ -1528,7 +1495,7 @@ DEF_FUNC io_%1_retry, IRR_FRAME
     mov rsi, [rbp - IRR_BUF]
     mov rdx, [rbp - IRR_LEN]
     BLOCKING_CALL %2
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     jne %%out
     test qword [rel eval_breaker], EB_SIGNAL
     jz %%again                  ; interrupted by something with no handler
@@ -1540,13 +1507,12 @@ DEF_FUNC io_%1_retry, IRR_FRAME
     leave
     ret
 %%raised:
-    mov rax, -EINTR_ERRNO
+    mov rax, -EINTR
     leave
     ret
 END_FUNC io_%1_retry
 %endmacro
 
-EINTR_ERRNO equ 4
 DEF_IO_RETRY read, sys_read_intr
 DEF_IO_RETRY write, sys_write_intr
 
@@ -1562,7 +1528,8 @@ FRA_SELF  equ 8
 FRA_BUF   equ 16
 FRA_CAP   equ 24
 FRA_LEN   equ 32
-FRA_FRAME equ 32            ; + 0 pushes = 32
+FRA_S1    equ 40            ; the result or errno, across ap_free
+FRA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov [rbp - FRA_SELF], rdi
@@ -1611,23 +1578,23 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov rdi, [rbp - FRA_BUF]
     mov rsi, [rbp - FRA_LEN]
     call bytes_from_data
-    push rax
+    mov [rbp - FRA_S1], rax
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - FRA_S1]
     leave
     ret
 
 .fra_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fra_handler_raised
     neg rax
     cmp rax, EAGAIN
     je .fra_eagain
-    push rax
+    mov [rbp - FRA_S1], rax
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-    pop rdi
+    mov rdi, [rbp - FRA_S1]
     xor esi, esi
     call set_oserror
     jmp .fail
@@ -1653,13 +1620,13 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
 .fra_nomem:
     SET_EXC exc_OSError_type, "out of memory"
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC fileio_readall_impl
 
 ;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
-DEF_FUNC fileio_readall_fn
+DEF_FUNC_LOCAL fileio_readall_fn
     test rsi, rsi
     jz .fral_argerr
     mov rdi, [rdi]
@@ -1688,7 +1655,7 @@ FRI_RET    equ 24
 FRI_VIEW   equ 120          ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
 FRI_FRAME  equ 128          ; + 0 pushes = 128, 16-aligned
 
-DEF_FUNC fileio_readinto_fn, FRI_FRAME
+DEF_FUNC_LOCAL fileio_readinto_fn, FRI_FRAME
     cmp rsi, 2
     jl .fri_argerr
     mov rax, [rdi]
@@ -1723,7 +1690,7 @@ DEF_FUNC fileio_readinto_fn, FRI_FRAME
     leave
     ret
 .fri_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fri_handler_raised
     neg rax
     cmp rax, EAGAIN
@@ -1814,7 +1781,7 @@ FW_RET    equ 24
 FW_VIEW   equ 120           ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
 FW_FRAME  equ 128           ; + 0 pushes = 128, 16-aligned
 
-DEF_FUNC fileio_write_fn, FW_FRAME
+DEF_FUNC_LOCAL fileio_write_fn, FW_FRAME
     cmp rsi, 2
     jl .fw_argerr
     mov rax, [rdi]
@@ -1849,7 +1816,7 @@ DEF_FUNC fileio_write_fn, FW_FRAME
     leave
     ret
 .fw_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fw_handler_raised
     neg rax
     cmp rax, EAGAIN
@@ -1884,21 +1851,23 @@ END_FUNC fileio_write_fn
 ;; ============================================================================
 FS_SELF   equ 8
 FS_POS    equ 16
-FS_FRAME  equ 32            ; + 0 pushes = 32
+FS_S1     equ 24            ; S1/S2: arguments held across a call
+FS_S2     equ 32
+FS_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_seek_fn, FS_FRAME
+DEF_FUNC_LOCAL fileio_seek_fn, FS_FRAME
     cmp rsi, 2
     jl .fs_argerr
     mov rax, [rdi]
     mov [rbp - FS_SELF], rax
-    push rdi
-    push rsi
+    mov [rbp - FS_S1], rdi
+    mov [rbp - FS_S2], rsi
     mov rdi, [rdi + 8]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - FS_POS], rax
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - FS_S2]
+    mov rdi, [rbp - FS_S1]
     xor r8d, r8d
     cmp rsi, 3
     jl .fs_have_whence
@@ -1907,11 +1876,11 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     ERR_M1 .fail
     mov r8, rax
 .fs_have_whence:
-    push r8
+    mov [rbp - FS_S1], r8
     mov rdi, [rbp - FS_SELF]
     call fileio_check
     ERR_M1 .fail
-    pop rdx
+    mov rdx, [rbp - FS_S1]
     mov rdi, rax
     mov rsi, [rbp - FS_POS]
     call sys_lseek
@@ -1937,7 +1906,7 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
 END_FUNC fileio_seek_fn
 
 ;; fileio_tell_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
-DEF_FUNC fileio_tell_fn
+DEF_FUNC_LOCAL fileio_tell_fn
     test rsi, rsi
     jz .ft_argerr
     mov rdi, [rdi]
@@ -1979,7 +1948,7 @@ FT_SIZE   equ 16
 FT_GIVEN  equ 24            ; whether a size was passed at all
 FT_FRAME  equ 32            ; + 0 pushes = 32
 
-DEF_FUNC fileio_truncate_fn, FT_FRAME
+DEF_FUNC_LOCAL fileio_truncate_fn, FT_FRAME
     test rsi, rsi
     jz .ftr_argerr
     mov rax, [rdi]
@@ -2096,8 +2065,7 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
     ; Build "unclosed file " + repr(source).
     mov rdi, [rbp - FDW_SRC]
     call obj_repr               ; err: 0 goes to .fdw_clear_and_restore
-    test rax, rax
-    jz .fdw_clear_and_restore
+    ERR_NULL .fdw_clear_and_restore
     mov [rbp - FDW_REPR], rax
 
     lea rdi, [rel im_rw_prefix]
@@ -2177,7 +2145,7 @@ END_FUNC fileio_dealloc_warn_impl
 ;; fileio_dealloc_warn_fn(rdi = args, rsi = nargs) -> rax = None or 0
 ;; FileIO._dealloc_warn(self, source) -> None
 ;; ============================================================================
-DEF_FUNC fileio_dealloc_warn_fn
+DEF_FUNC_LOCAL fileio_dealloc_warn_fn
     cmp rsi, 2
     jne .fdwf_argerr
     mov rcx, [rdi]
@@ -2208,7 +2176,7 @@ FC_EXC    equ 16
 FC_NEWEXC equ 24
 FC_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_close_fn, FC_FRAME
+DEF_FUNC_LOCAL fileio_close_fn, FC_FRAME
     cmp rsi, 1
     jne .fc_argerr
     mov rdi, [rdi]
@@ -2376,7 +2344,7 @@ END_FUNC fileio_close_fn
 ;; flush() on a raw file has nothing to flush -- there is no buffer -- but it
 ;; still has to exist and still has to refuse a closed file: every buffered
 ;; layer above calls it on the way down.
-DEF_FUNC fileio_flush_fn
+DEF_FUNC_LOCAL fileio_flush_fn
     test rsi, rsi
     jz .ffl_argerr
     mov rdi, [rdi]
@@ -2418,7 +2386,7 @@ DEF_FUNC bytesio_flush_fn
 END_FUNC bytesio_flush_fn
 
 ;; fileio_fileno_fn(rdi = args, rsi = nargs) -> rax = fd int Value or 0
-DEF_FUNC fileio_fileno_fn
+DEF_FUNC_LOCAL fileio_fileno_fn
     test rsi, rsi
     jz .ffn_argerr
     mov rdi, [rdi]
@@ -2441,7 +2409,7 @@ END_FUNC fileio_fileno_fn
 FIT_BUF   equ 80            ; struct termios is 60 bytes
 FIT_FRAME equ 80            ; + 0 pushes = 80
 
-DEF_FUNC fileio_isatty_fn, FIT_FRAME
+DEF_FUNC_LOCAL fileio_isatty_fn, FIT_FRAME
     test rsi, rsi
     jz .fit_argerr
     mov rdi, [rdi]
@@ -2503,10 +2471,11 @@ FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 ;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
-DEF_FUNC fileio_seekable_fn
+FSK_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL fileio_seekable_fn, FSK_FRAME
+    push rbx
     test rsi, rsi
     jz .fsk_argerr
-    push rbx
     mov rdi, [rdi]
     mov rbx, rdi
     call fileio_check
@@ -2538,6 +2507,7 @@ DEF_FUNC fileio_seekable_fn
     ret
 .fsk_argerr:
     SET_EXC exc_TypeError_type, "seekable() takes no arguments"
+    pop rbx
     leave
     ret
 .fail:
@@ -2552,7 +2522,7 @@ END_FUNC fileio_seekable_fn
 ;; The context manager, which is how nearly every open() in real code is
 ;; written.  __exit__ closes and swallows nothing.
 ;; ============================================================================
-DEF_FUNC fileio_enter_fn
+DEF_FUNC_LOCAL fileio_enter_fn
     test rsi, rsi
     jz .fen_argerr
     mov rdi, [rdi]
@@ -2571,7 +2541,7 @@ DEF_FUNC fileio_enter_fn
 END_FUNC fileio_enter_fn
 
 ;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
-DEF_FUNC fileio_exit_fn
+DEF_FUNC_LOCAL fileio_exit_fn
     test rsi, rsi
     jz .fex_argerr
     mov esi, 1
@@ -2595,7 +2565,7 @@ FRP_SELF  equ 8
 FRP_PARTS equ 16
 FRP_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC fileio_repr_fn, FRP_FRAME
+DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     test rsi, rsi
     jz .frp_argerr
     mov rdi, [rdi]
@@ -2754,11 +2724,6 @@ END_FUNC fileio_mode_str
 section .data
 align 8
 fileio_base_dealloc: dq 0
-; Which of the two readinto messages the shared buffer check should use.  The
-; wording differs between FileIO and BytesIO in CPython and the check is one
-; function.
-global io_readinto_msg
-io_readinto_msg: dq io_msg_readinto
 ; UnsupportedOperation is built at module init, so the raise sites cannot name
 ; it the way RAISE names a static type.
 global io_unsupported_type
@@ -2774,7 +2739,7 @@ section .text
 ;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; mode and closed are read-only attributes in CPython, so they are properties
 ;; here too rather than dict entries -- see io_add_property.
-DEF_FUNC fileio_mode_get_fn
+DEF_FUNC_LOCAL fileio_mode_get_fn
     test rsi, rsi
     jz .fmg_argerr
     mov rdi, [rdi]
@@ -2790,7 +2755,7 @@ DEF_FUNC fileio_mode_get_fn
 END_FUNC fileio_mode_get_fn
 
 ;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
-DEF_FUNC fileio_closed_get_fn
+DEF_FUNC_LOCAL fileio_closed_get_fn
     test rsi, rsi
     jz .fcg_argerr
     mov rdi, [rdi]
@@ -2813,7 +2778,7 @@ DEF_FUNC fileio_closed_get_fn
 END_FUNC fileio_closed_get_fn
 
 ;; fileio_closefd_get_fn(rdi = args, rsi = nargs) -> rax = bool or 0
-DEF_FUNC fileio_closefd_get_fn
+DEF_FUNC_LOCAL fileio_closefd_get_fn
     test rsi, rsi
     jz .fcf_argerr
     mov rdi, [rdi]
@@ -2835,7 +2800,7 @@ DEF_FUNC fileio_closefd_get_fn
 END_FUNC fileio_closefd_get_fn
 
 ;; fileio_blksize_get_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
-DEF_FUNC fileio_blksize_get_fn
+DEF_FUNC_LOCAL fileio_blksize_get_fn
     test rsi, rsi
     jz .fbg_argerr
     mov rdi, [rdi]
@@ -2868,7 +2833,7 @@ END_FUNC fileio_blksize_get_fn
 ;; pointer.  These visit the two things that really are objects and nothing
 ;; else, which is also cheaper than the generic walk.
 ;; ============================================================================
-DEF_FUNC fileio_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL fileio_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
@@ -2887,7 +2852,7 @@ DEF_FUNC fileio_traverse, 8        ; rsp 16-aligned at the call the macros below
 END_FUNC fileio_traverse
 
 ;; fileio_clear(rdi = self) -> rax = 0
-DEF_FUNC fileio_clear, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL fileio_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
@@ -3005,7 +2970,7 @@ END_FUNC io_add_method
 ;; ============================================================================
 IBE_SELF  equ 8
 IBE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC iobase_enter_fn, IBE_FRAME
+DEF_FUNC_LOCAL iobase_enter_fn, IBE_FRAME
     test rsi, rsi
     jz .ibe_argerr
     mov rax, [rdi]              ; self, already a Value
@@ -3144,7 +3109,7 @@ END_FUNC iob_finalizing_name
 ;; ============================================================================
 IBD_SELF  equ 8
 IBD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC iobase_del_fn, IBD_FRAME
+DEF_FUNC_LOCAL iobase_del_fn, IBD_FRAME
     test rsi, rsi
     jz .ibd_done
     mov rax, [rdi]
@@ -3270,28 +3235,6 @@ DEF_FUNC iobase_exit_fn
     ret
 END_FUNC iobase_exit_fn
 
-%macro IO_METHOD_KW 2
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    extern dict_add_builtin_func_kw
-    call dict_add_builtin_func_kw
-%endmacro
-
-%macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_method
-%endmacro
-
-%macro IO_PROPERTY 2            ; %1 = name symbol, %2 = the getter
-    mov rdi, rbx
-    lea rsi, [rel %1]
-    lea rdx, [rel %2]
-    call io_add_property
-%endmacro
-
 ;; ============================================================================
 ;; io_add_property(rdi = namespace, rsi = name cstr, rdx = getter) -> void
 ;;
@@ -3346,7 +3289,10 @@ END_FUNC io_add_property
 MFI_BASES equ 8
 MFI_NS    equ 16
 MFI_NAME  equ 24
-MFI_FRAME equ 40            ; + 1 push = 48, 16-aligned
+MFI_S1    equ 32            ; S1..S3: keys, values and results in flight
+MFI_S2    equ 40
+MFI_S3    equ 48
+MFI_FRAME equ 56            ; 48 + 8 pad, + 1 push = 64, 16-aligned
 
 DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     push rbx
@@ -3382,26 +3328,22 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; Attach FileIO.closed.__doc__ to match CPython's getset docstring.
     lea rdi, [rel im_a_closed]
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    mov [rbp - MFI_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call dict_get               ; err: key was just inserted by IO_PROPERTY
     test rax, rax
     jz .mfi_closed_doc_done
-    push rax
-    sub rsp, 8
+    mov [rbp - MFI_S3], rax
     CSTRING rdi, "True if the file is closed"
     call str_from_cstr_heap
-    mov rcx, [rsp + 8]
+    mov rcx, [rbp - MFI_S3]
     mov [rcx + PyPropertyObject.prop_doc], rax
     mov qword [rcx + PyPropertyObject.prop_getter_doc], 0
     mov rdi, rcx
     call obj_decref
-    add rsp, 16
 .mfi_closed_doc_done:
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - MFI_S1]
     call obj_decref
     IO_PROPERTY im_a_closefd, fileio_closefd_get_fn
     IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
@@ -3409,17 +3351,17 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; __module__ so the repr reads _io.FileIO, as CPython's does.
     lea rdi, [rel im_n_module]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MFI_S1], rax
     lea rdi, [rel im_modattr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MFI_S2], rax
     mov rdi, rbx
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - MFI_S1]
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MFI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MFI_S1]
     call obj_decref
 
     lea rdi, [rel im_n_FileIO]

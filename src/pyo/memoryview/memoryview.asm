@@ -11,10 +11,8 @@ extern ap_strcmp
 extern bool_false
 extern bool_true
 extern bufferwrapper_type
-extern bytearray_type
 extern bytes_compare
 extern bytes_from_data
-extern bytes_like_ptr_len
 extern bytes_method_hex
 extern bytes_type
 extern exc_BufferError_type
@@ -24,10 +22,6 @@ extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern hash_not_implemented
-extern int_is_integer
-extern list_append
-extern list_new
 extern mbuf_from_object
 extern mbuf_from_raw_view
 extern mbuf_release
@@ -36,23 +30,12 @@ extern mv_format_H
 extern mv_format_I
 extern mv_format_L
 extern mv_format_Q
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern PyBuffer_IsContiguous
 extern PyObject_CheckBuffer
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
-;; ============================================================================
-;; MV_LIVE_OR reg, label -- go to label when the view in reg has been released
-;; ============================================================================
-%macro MV_LIVE_OR 2             ; %1 = register holding the view, %2 = label
-    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz %2
-    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
-    je %2
-%endmacro
 
 section .text
 
@@ -60,14 +43,10 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern type_type
-extern obj_incref
 extern obj_decref
 extern set_exception
 extern exc_TypeError_type
-extern int_type
-extern bool_type
 extern exc_IndexError_type
-extern int_to_i64
 extern slice_type
 extern slice_indices
 
@@ -399,13 +378,13 @@ DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     call gc_dealloc
 .mas_released:
     call memoryview_set_released
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .mas_restricted:
     SET_EXC exc_ValueError_type, "cannot create new view on restricted memoryview"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -459,7 +438,7 @@ DEF_FUNC memoryview_from_object, MFO_MV_FRAME
     extern set_type_error_with_name
     call set_type_error_with_name
 .mfo_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -476,8 +455,7 @@ DEF_FUNC memoryview_from_buffer_restricted, 8 ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rbx
     call memoryview_from_mbuf   ; err: checked via test rax, rax below
-    test rax, rax
-    jz .mfr_drop
+    ERR_NULL .mfr_drop
     or qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_RESTRICTED
 .mfr_drop:
     push rax
@@ -847,7 +825,6 @@ DEF_FUNC_BARE memoryview_item_value
 END_FUNC memoryview_item_value
 
 ;; memoryview_decode_ptr(rdi = self, rsi = byte ptr) -> rax = Value
-MIV_SELF  equ 8
 MIV_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global memoryview_decode_ptr
 DEF_FUNC memoryview_decode_ptr, MIV_FRAME
@@ -949,11 +926,11 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     movzx eax, byte [rax]
     test eax, eax
     jz .miv_false
-    lea rax, [rel bool_true]
+    RET_TRUE
     leave
     ret
 .miv_false:
-    lea rax, [rel bool_false]
+    RET_FALSE
     leave
     ret
 
@@ -972,7 +949,7 @@ END_FUNC memoryview_decode_ptr
 ;;
 ;; The magnitude is at least 2**63, so it is a 1-limb positive heap integer.
 ;; ============================================================================
-DEF_FUNC_BARE mv_value_from_u64
+DEF_FUNC_BARE_LOCAL mv_value_from_u64
     xor esi, esi
     xor edx, edx
     extern int_from_sm2
@@ -989,7 +966,7 @@ END_FUNC mv_value_from_u64
 ;; ============================================================================
 ;; memoryview_hash(rdi = self) -> rax = the hash
 ;; Fails: -1
-DEF_FUNC memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     ; A cached hash survives release(), matching CPython's memory_hash.
@@ -1079,7 +1056,7 @@ MRC_TL    equ 24             ; the temporaries, to release
 MRC_TR    equ 32
 MRC_OP    equ 40
 MRC_FRAME equ 48            ; 40 used + 8 pad = 48, 16-aligned
-DEF_FUNC memoryview_richcompare, MRC_FRAME
+DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
     ; Memoryviews only support == and !=; ordering ops return NotImplemented.
     cmp edx, PY_EQ
     je .mrc_eqne
@@ -1180,61 +1157,6 @@ DEF_FUNC_LOCAL mrc_substitute
     ret
 END_FUNC mrc_substitute
 
-;; ============================================================================
-;; memoryview_copy_out(rdi = self, rsi = destination) -> rax = bytes written
-;;
-;; The view's items laid out contiguously, which is what tobytes(), bytes(),
-;; hex() and every comparison want.  A contiguous view is one memcpy; a
-;; strided one is a walk, because there is no contiguous run to copy.
-;; ============================================================================
-MCO_SELF equ 8
-MCO_DST  equ 16
-MCO_I    equ 24
-MCO_N    equ 32
-MCO_FRAME equ 48            ; 32 used + 16 pad = 48, 16-aligned
-global memoryview_copy_out
-DEF_FUNC memoryview_copy_out, MCO_FRAME
-    mov [rbp - MCO_SELF], rdi
-    mov [rbp - MCO_DST], rsi
-
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .mco_strided
-    mov rdx, [rdi + PyMemoryViewObject.mv_len]
-    test rdx, rdx
-    jz .mco_done_len
-    mov rdi, rsi
-    mov rsi, [rbp - MCO_SELF]
-    mov rsi, [rsi + PyMemoryViewObject.mv_buf]
-    call ap_memcpy
-    jmp .mco_done_len
-
-.mco_strided:
-    call memoryview_nitems
-    mov [rbp - MCO_N], rax
-    mov qword [rbp - MCO_I], 0
-.mco_loop:
-    mov rcx, [rbp - MCO_I]
-    cmp rcx, [rbp - MCO_N]
-    jge .mco_done_len
-    mov rdi, [rbp - MCO_SELF]
-    MV_ITEM_ADDR rsi, rdi, rcx, r8
-    mov rdx, [rdi + PyMemoryViewObject.mv_itemsize]
-    mov rdi, [rbp - MCO_DST]
-    mov rax, [rbp - MCO_I]
-    imul rax, rdx
-    add rdi, rax
-    push rdx
-    call ap_memcpy
-    pop rdx
-    inc qword [rbp - MCO_I]
-    jmp .mco_loop
-
-.mco_done_len:
-    mov rdi, [rbp - MCO_SELF]
-    mov rax, [rdi + PyMemoryViewObject.mv_len]
-    leave
-    ret
-END_FUNC memoryview_copy_out
 
 ;; ============================================================================
 ;; memoryview_getattr(rdi = self, rsi = name str) -> rax = Value, or NULL
@@ -1425,7 +1347,7 @@ END_FUNC memoryview_getattr
 ;; tp_repr was 0, so printing one reached obj_repr's fallback and raised
 ;; "build_string expects str".
 ;; ============================================================================
-DEF_FUNC memoryview_repr
+DEF_FUNC_LOCAL memoryview_repr
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
     jnz .mvr_released
     CSTRING rdi, "<memory>"
@@ -1478,7 +1400,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     mov sil, 'C'
     test rcx, rcx
     jz .mvt_order_ok
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rcx, rdx
     je .mvt_order_ok
     V_TEST_PTR rcx, rax
@@ -1608,8 +1530,6 @@ END_FUNC memoryview_method_exit
 
 ;; memoryview.cast(fmt) -- what re._compiler._bytes_to_codes calls with 'I'.
 MVC_SELF  equ 8
-MVC_FMT   equ 16
-MVC_SIZE  equ 24
 MVC_STR   equ 32
 MVC_ARGS  equ 40
 MVC_KW1   equ 48            ; shape  (out[1])
@@ -1720,10 +1640,6 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
 END_FUNC memoryview_method_cast
 
 ;; memoryview.tolist() and .hex()
-MVL_SELF  equ 8
-MVL_OUT   equ 16
-MVL_N     equ 24
-MVL_FRAME equ 32            ; + 1 push = 40
 
 ;; memoryview.tolist(): (rdi = args, rsi = nargs) -> rax = Value (scalar or nested list)
 ;; Fails: 0
@@ -1737,7 +1653,7 @@ DEF_FUNC memoryview_method_tolist
     ret
 .mvtl_argerr:
     SET_EXC exc_TypeError_type, "tolist() takes no arguments"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_method_tolist
@@ -1749,7 +1665,7 @@ END_FUNC memoryview_method_tolist
 ;; ============================================================================
 ;; memoryview_tp_iter(rdi = self) -> rax = a new iterator
 ;; Fails: 0
-DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     MV_LIVE_OR rbx, .mvi_released
@@ -1771,13 +1687,13 @@ DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 .mvi_0d:
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 .mvi_nd:
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1833,7 +1749,7 @@ END_FUNC memoryview_method_hex
 ;; memoryview_method_hex_self(rdi = the view, rsi = the extra arguments,
 ;;   rdx = how many) -> rax = a str
 ;; Fails: 0
-DEF_FUNC memoryview_method_hex_self, MVH_FRAME
+DEF_FUNC_LOCAL memoryview_method_hex_self, MVH_FRAME
     ; rdi = the memoryview, rsi = the arguments beyond self, rdx = how many.
     mov [rbp - MVH_NARGS], rdx
     xor eax, eax
@@ -1894,7 +1810,9 @@ DEF_FUNC_BARE memoryview_iter_next
     cmp rcx, rax
     jge .mvin_pop_done
     mov rsi, rcx
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call memoryview_item_value
+    add rsp, 8
     pop r8                      ; the view
     OBJ_UNLOCK r8
     pop rdi                     ; the iterator
@@ -1941,10 +1859,11 @@ MS_START equ 24
 MS_COUNT equ 32
 MS_STEP  equ 40
 MS_NEW   equ 48
-MS_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
+MS_IDX   equ 56             ; an int key, across memoryview_nitems
+MS_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
 ;; memoryview_subscript(rdi = self, rsi = key Value) -> rax = an item Value or a new view
 ;; Fails: 0
-DEF_FUNC memoryview_subscript, MS_FRAME
+DEF_FUNC_LOCAL memoryview_subscript, MS_FRAME
     mov [rbp - MS_OBJ], rdi
     MV_LIVE_OR rdi, .ms_released
     mov [rbp - MS_KEY], rsi
@@ -2058,9 +1977,9 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     mov rdi, [rbp - MS_OBJ]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .ms_int_unlock_released
-    push rsi
+    mov [rbp - MS_IDX], rsi
     call memoryview_nitems             ; rax = item count
-    pop rsi
+    mov rsi, [rbp - MS_IDX]
     mov rcx, rax
     test rsi, rsi
     jns .ms_check_bounds
@@ -2117,7 +2036,7 @@ section .text
 ;; ============================================================================
 ;; memoryview_nitems(rdi = self) -> rax = the length in ITEMS
 ;; ============================================================================
-DEF_FUNC_BARE memoryview_nitems
+DEF_FUNC_BARE_LOCAL memoryview_nitems
     mov rax, [rdi + PyMemoryViewObject.mv_len]
     mov r8, [rdi + PyMemoryViewObject.mv_itemsize]
     cmp r8, 1
@@ -2378,13 +2297,13 @@ MA_COUNT  equ 40
 MA_STEP   equ 48
 MA_SRC    equ 56
 MA_I      equ 64
-MA_FMT    equ 72
 MA_VIEW   equ 168           ; Py_buffer (96 bytes) at [rbp-168..rbp-72]
-MA_FRAME  equ 176           ; 168 used + 8 pad = 176, + 0 pushes, 16-aligned
+MA_IDX    equ 176           ; an int key, across memoryview_nitems
+MA_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned
 
 ;; memoryview_ass_subscript(rdi = self, rsi = key Value, rdx = value Value) -> rax = 0 / -1
 ;; Fails: -1
-DEF_FUNC memoryview_ass_subscript, MA_FRAME
+DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     mov [rbp - MA_OBJ], rdi
     mov [rbp - MA_KEY], rsi
     mov [rbp - MA_VAL], rdx
@@ -2414,9 +2333,9 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     mov rsi, rax
     mov rdi, [rbp - MA_OBJ]
     MV_LIVE_OR rdi, .ma_released       ; the key's __index__ ran
-    push rsi
+    mov [rbp - MA_IDX], rsi
     call memoryview_nitems
-    pop rsi
+    mov rsi, [rbp - MA_IDX]
     mov rcx, rax
     test rsi, rsi
     jns .ma_bounds
@@ -2602,7 +2521,7 @@ END_FUNC memoryview_ass_subscript
 ;; bytes; and a released view answers no questions at all.
 ;; memoryview_len(rdi = self) -> rax = the length in items
 ;; Fails: -1
-DEF_FUNC memoryview_len
+DEF_FUNC_LOCAL memoryview_len
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .ml_unlock_released
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 0
@@ -2643,7 +2562,7 @@ DEF_FUNC memoryview_dunder_getitem
     ret
 .mdg_bad:
     SET_EXC exc_TypeError_type, "expected exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_getitem
@@ -2665,7 +2584,7 @@ DEF_FUNC memoryview_dunder_setitem
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected exactly two arguments"
 .mds_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_setitem
@@ -2687,7 +2606,7 @@ DEF_FUNC memoryview_dunder_len
 .mdl_bad:
     SET_EXC exc_TypeError_type, "__len__() takes no arguments"
 .mdl_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_dunder_len
@@ -2739,13 +2658,13 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
 .msqi_unlock_0d:
     OBJ_UNLOCK rdi
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_nd:
     OBJ_UNLOCK rdi
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_range:
@@ -2753,7 +2672,7 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     OBJ_UNLOCK rdi
 .msqi_range:
     SET_EXC exc_IndexError_type, "index out of bounds"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .msqi_unlock_released:
@@ -2906,14 +2825,13 @@ mv_format_table:
     dq 0
 
 section .rodata
-mv_dunder_buffer: db "__buffer__", 0
 
 section .text
 
 ;; ============================================================================
 ;; mv_f16_to_f64(edi = uint16_t binary16) -> rax = IEEE-754 binary64 bit pattern
 ;; ============================================================================
-DEF_FUNC_BARE mv_f16_to_f64
+DEF_FUNC_BARE_LOCAL mv_f16_to_f64
     movzx eax, di
     mov r8d, eax
     shr r8d, 15
@@ -2971,7 +2889,7 @@ END_FUNC mv_f16_to_f64
 ;; mv_f64_to_f16(rdi = IEEE-754 binary64 bit pattern) -> eax = uint16_t or -1
 ;; Fails: -1 (overflow for finite float >= 65520.0)
 ;; ============================================================================
-DEF_FUNC_BARE mv_f64_to_f16
+DEF_FUNC_BARE_LOCAL mv_f64_to_f16
     mov rax, rdi
     shr rax, 48
     and eax, 0x8000             ; r8d = sign16 (bit 15)

@@ -5,7 +5,6 @@
 %include "object.inc"
 
 extern dict_get
-extern none_singleton
 
 ;; ============================================================================
 ;; CP_ADVANCE base, size, cursor, scratch1, scratch2, scratch3
@@ -73,24 +72,14 @@ extern ap_strlen
 extern ap_memcmp
 extern ap_memcpy
 extern ap_strcmp
-extern bool_true
-extern bool_false
-extern int_to_i64
-extern int_unwrap
-extern int_is_integer
-extern fatal_error
 extern exc_IndexError_type
 extern exc_TypeError_type
-extern int_type
-extern obj_as_index
 extern obj_as_index_seq
-extern int_fits_i64
 extern exc_OverflowError_type
 extern exc_MemoryError_type
 extern slice_type
 extern slice_indices
 extern type_type
-extern obj_dealloc
 ; the `%` operator, now pyo/str_mod.asm
 extern str_mod
 
@@ -165,7 +154,7 @@ END_FUNC str_cp_width
 ;; (`cmp ob_size, ob_length`); it was never applied to the function that
 ;; *establishes* ob_length, which is the one that cannot assume it.
 ;; ============================================================================
-DEF_FUNC_BARE str_count_codepoints
+DEF_FUNC_BARE_LOCAL str_count_codepoints
     ; --- ASCII probe: no high bit anywhere means one code point per byte ---
     mov rax, rdi
     mov rcx, rsi
@@ -1011,7 +1000,10 @@ CVP_ENC    equ 16
 CVP_ERR    equ 24
 CVP_DIR    equ 32
 CVP_ARGS   equ 56           ; three Values, the tp_call argument array
-CVP_FRAME  equ 72            ; + 1 push = 80, 16-aligned
+CVP_KW     equ 64           ; the parked kw_names_pending
+CVP_TMP    equ 72           ; a name str being looked up
+CVP_MOD    equ 80           ; the _codecs module
+CVP_FRAME  equ 88            ; + 1 push = 96, 16-aligned
 global codec_via_python
 DEF_FUNC codec_via_python, CVP_FRAME
     push rbx
@@ -1036,71 +1028,69 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jnz .cvp_call
 
     mov rax, [gs:ThreadState.kw_names_pending]
-    push rax
+    mov [rbp - CVP_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     CSTRING rdi, "_codecs"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - CVP_TMP], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     extern import_module
     call import_module          ; err: its 0 is tested below, once the name is released
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - CVP_TMP]
     call obj_decref
     test rbx, rbx
     jz .cvp_import_failed
+    mov [rbp - CVP_MOD], rbx
 
     ; Both callables come out at once: the module is imported either way, and
     ; caching only the one asked for means importing again for the other.
-    push rbx
     CSTRING rdi, "_encode_text"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - CVP_TMP], rax
+    mov rbx, [rbp - CVP_MOD]
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get       ; err: tested at .cvp_missing, which keeps what is pending
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - CVP_TMP]
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
     mov [rel codec_encode_impl], rbx
-    pop rbx
 
-    push rbx
     CSTRING rdi, "_decode_text"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - CVP_TMP], rax
+    mov rbx, [rbp - CVP_MOD]
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get       ; err: tested at .cvp_missing, which keeps what is pending
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - CVP_TMP]
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
     mov [rel codec_decode_impl], rbx
-    pop rbx
 
-    push rbx
     CSTRING rdi, "_encode_surrogates"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - CVP_TMP], rax
+    mov rbx, [rbp - CVP_MOD]
     mov rdi, [rbx + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get       ; err: tested at .cvp_missing, which keeps what is pending
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - CVP_TMP]
     call obj_decref
     test rbx, rbx
     jz .cvp_missing
     mov [rel codec_surrogate_impl], rbx
-    pop rbx
 
-    pop rax
+    mov rax, [rbp - CVP_KW]
     mov [gs:ThreadState.kw_names_pending], rax
 
     mov rax, [rbp - CVP_DIR]
@@ -1139,7 +1129,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     mov rax, [rbp - CVP_ERR]
     test rax, rax
     jz .cvp_default_err
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .cvp_default_err
     mov [rbp - CVP_ARGS + 16], rax
@@ -1186,8 +1176,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jmp .cvp_release
 
 .cvp_missing:
-    pop rbx
-    add rsp, 8                  ; the parked keyword names
 .cvp_import_failed:
     ; import_module leaves its own exception pending; if it somehow did not,
     ; say what was being looked for.
@@ -1205,34 +1193,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     ret
 END_FUNC codec_via_python
 
-;; ============================================================================
-;; codec_unknown_encoding(rdi = encoding str or 0) -> void (sets LookupError)
-;; Sets the LookupError CPython raises, naming the encoding AS WRITTEN.
-;; ============================================================================
-CUE_MSG   equ 264
-CUE_FRAME equ 280            ; + 1 push = 288, 16-aligned
-global codec_unknown_encoding
-DEF_FUNC codec_unknown_encoding, CUE_FRAME
-    push rbx
-    mov rbx, rdi
-    lea rdi, [rbp - CUE_MSG]
-    CSTRING rsi, "unknown encoding: "
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    test rbx, rbx
-    jz .cue_raise
-    mov rdi, rax
-    lea rsi, [rbx + PyStrObject.data]
-    call rbt_append_cstr
-.cue_raise:
-    lea rdi, [rel exc_LookupError_type]
-    lea rsi, [rbp - CUE_MSG]
-    extern set_exception
-    call set_exception
-    pop rbx
-    leave
-    ret
-END_FUNC codec_unknown_encoding
 
 ;; ============================================================================
 ;; codec_id(rdi = encoding str, or 0 for the default) -> eax
@@ -1243,7 +1203,6 @@ END_FUNC codec_unknown_encoding
 ;; which consults the codec registry, cache, and error handlers.
 ;; ============================================================================
 CI_BUF   equ 48
-CI_MSG   equ 240            ; the "unknown encoding: x" message, built in place
 CI_FRAME equ 264            ; + 1 push = 272, 16-aligned
 DEF_FUNC codec_id, CI_FRAME
     push rbx
@@ -1385,12 +1344,12 @@ DEF_FUNC str_from_cstr_heap
     mov qword [rax + PyStrObject.ob_cp_index], 0
 
     ; Copy string data
-    push rax                 ; save obj ptr
-    lea rdi, [rax + PyStrObject.data]
     mov rsi, rbx             ; source = cstr
+    mov rbx, rax             ; rbx = obj ptr from here on
+    lea rdi, [rax + PyStrObject.data]
     lea rdx, [r12 + 1]      ; length + null
     call ap_memcpy
-    pop rax                  ; restore obj ptr
+    mov rax, rbx
 
     ; Zero-fill 8 bytes at NUL terminator for ap_strcmp 8-byte reads
     mov qword [rax + PyStrObject.data + r12], 0
@@ -1692,7 +1651,7 @@ END_FUNC str_cp_index_free
 ;; ============================================================================
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE str_dealloc
+DEF_FUNC_BARE_LOCAL str_dealloc
     mov rax, [rdi + PyStrObject.ob_cp_index]
     test rax, rax
     jz .sd_free
@@ -1708,10 +1667,11 @@ END_FUNC str_dealloc
 ;; str_repr(PyObject *self) -> PyObject*
 ;; Returns string with surrounding single quotes: 'hello'
 ;; ============================================================================
-DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC str_repr                ; + 4 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
+    push r14
 
     mov rbx, rdi            ; rbx = self
     mov r12, [rbx + PyStrObject.ob_size]  ; r12 = src length
@@ -1733,7 +1693,6 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     ; quote when the text contains ' and no ", so the quote inside needs no
     ; backslash.  This always used ' and escaped, so repr("a'b") came out as
     ; 'a\'b' where CPython gives "a'b".
-    push r14
     mov r14d, 0x27
     xor eax, eax                ; saw a single quote?
     xor ecx, ecx
@@ -1994,7 +1953,7 @@ END_FUNC str_str
 ;; -- so ob_size and data read the same as on an exact str, and str_new_heap
 ;; stamps str_type on the copy by construction.
 ;; ============================================================================
-DEF_FUNC str_str_copy
+DEF_FUNC_LOCAL str_str_copy
     mov rsi, [rdi + PyStrObject.ob_size]
     add rdi, PyStrObject.data
     call str_new_heap
@@ -2379,6 +2338,7 @@ DEF_FUNC str_concat
     push rbx
     push r12
     push r13
+    push r14                ; 4 pushes, 16-aligned
 
     mov rbx, rdi            ; a
     mov r12, rsi            ; b
@@ -2390,7 +2350,7 @@ DEF_FUNC str_concat
     ; Allocate new string (+ 8 for NUL padding for 8-byte strcmp)
     lea rdi, [r13 + PyStrObject.data + 8]
     call ap_malloc
-    push rax                ; save new str
+    mov r14, rax            ; save new str
 
     ; Fill header
     INIT_OBJ_RC_S rax, rcx
@@ -2411,7 +2371,7 @@ DEF_FUNC str_concat
     call ap_memcpy
 
     ; Copy second string
-    mov rax, [rsp]          ; reload new str
+    mov rax, r14            ; reload new str
     mov rcx, [rbx + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data + rcx]
     lea rsi, [r12 + PyStrObject.data]
@@ -2419,9 +2379,10 @@ DEF_FUNC str_concat
     call ap_memcpy
 
     ; Zero-fill 8 bytes at NUL position for ap_strcmp
-    pop rax
+    mov rax, r14
     mov qword [rax + PyStrObject.data + r13], 0
 
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -2441,7 +2402,12 @@ END_FUNC str_concat
 ;; String repetition via nb_multiply
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC str_repeat
+SRE_RHS   equ 8             ; the count operand
+SRE_OBJ   equ 16            ; the new str
+SRE_I     equ 24            ; copy-loop counter
+SRE_DST   equ 32            ; copy-loop destination
+SRE_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
+DEF_FUNC str_repeat, SRE_FRAME
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
     push rbx
     push r12
@@ -2459,10 +2425,10 @@ DEF_FUNC str_repeat
     ; with an __rmul__ never reached it.  op_binary_op words the failure when
     ; nothing else answers either.
     mov rdi, rsi
-    push rsi
+    mov [rbp - SRE_RHS], rsi
     extern binop_is_count
     call binop_is_count
-    pop rsi
+    mov rsi, [rbp - SRE_RHS]
     test eax, eax
     jz .srep_decline
     extern seq_repeat_count
@@ -2503,7 +2469,7 @@ DEF_FUNC str_repeat
     ; Allocate new string (+ 8 for NUL padding for 8-byte strcmp)
     lea rdi, [r14 + PyStrObject.data + 8]
     call ap_malloc
-    push rax                ; save
+    mov [rbp - SRE_OBJ], rax
 
     ; Fill header
     INIT_OBJ_RC_S rax, rcx
@@ -2522,20 +2488,20 @@ DEF_FUNC str_repeat
 .repeat_loop:
     cmp rcx, r12
     jge .repeat_done
-    push rcx
-    push rdi
+    mov [rbp - SRE_I], rcx
+    mov [rbp - SRE_DST], rdi
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r13
     call ap_memcpy
-    pop rdi
-    pop rcx
+    mov rdi, [rbp - SRE_DST]
+    mov rcx, [rbp - SRE_I]
     add rdi, r13
     inc rcx
     jmp .repeat_loop
 
 .repeat_done:
     ; Zero-fill 8 bytes at NUL position for ap_strcmp
-    pop rax
+    mov rax, [rbp - SRE_OBJ]
     mov qword [rax + PyStrObject.data + r14], 0
 
     pop r14
@@ -2706,7 +2672,7 @@ END_FUNC str_compare
 ;; str_len(PyObject *self) -> int64_t
 ;; sq_length: returns ob_size
 ;; ============================================================================
-DEF_FUNC_BARE str_len
+DEF_FUNC_BARE_LOCAL str_len
     ; Code points, which is what Python counts.  Equal to the byte length for
     ; anything ASCII, which is nearly everything.
     mov rax, [rdi + PyStrObject.ob_length]
@@ -2869,7 +2835,7 @@ DEF_FUNC str_subscript, 8
     ret
 
 .ss_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2924,7 +2890,7 @@ END_FUNC str_contains
 ;; str_bool(PyObject *self) -> int (0/1)
 ;; nb_bool: true if len > 0
 ;; ============================================================================
-DEF_FUNC_BARE str_bool
+DEF_FUNC_BARE_LOCAL str_bool
     cmp qword [rdi + PyStrObject.ob_size], 0
     setne al
     movzx eax, al
@@ -2943,8 +2909,9 @@ SGS_LEN   equ 32
 SGS_OUT   equ 40
 SGS_POS   equ 48
 SGS_I     equ 56
+SGS_OFF   equ 64
 SGS_FRAME equ 64            ; + 2 pushes = 80
-DEF_FUNC str_getslice, SGS_FRAME
+DEF_FUNC_LOCAL str_getslice, SGS_FRAME
     push rbx
     push r12
 
@@ -3085,11 +3052,11 @@ DEF_FUNC str_getslice, SGS_FRAME
     mov rdi, rbx
     mov rsi, r12
     call str_cp_offset
-    push rax
+    mov [rbp - SGS_OFF], rax
     mov rdi, rbx
     lea rsi, [r12 + 1]
     call str_cp_offset
-    pop rcx
+    mov rcx, [rbp - SGS_OFF]
     sub rax, rcx                 ; rax = width, rcx = byte offset
     push rax
 .sgs_bytes:
@@ -3135,13 +3102,12 @@ END_FUNC str_getslice
 ;; ============================================================================
 
 extern obj_decref
-extern obj_incref
 extern iter_self
 
 ;; str_tp_iter(PyStrObject *self) -> PyStrIterObject*
 ;; tp_iter for str type: create a new string iterator
 ;; ============================================================================
-DEF_FUNC str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save str
@@ -3166,7 +3132,9 @@ END_FUNC str_tp_iter
 ;; str_iter_next(PyStrIterObject *self) -> PyObject* or NULL
 ;; Return next character as a 1-char string, or NULL if exhausted
 ;; ============================================================================
-DEF_FUNC str_iter_next, 8            ; 1 pushes, so rsp is 16-aligned
+SIN_IDX   equ 8             ; the byte index being read
+SIN_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL str_iter_next, SIN_FRAME
     push rbx
 
     mov rbx, rdi                                      ; self (iter)
@@ -3182,12 +3150,12 @@ DEF_FUNC str_iter_next, 8            ; 1 pushes, so rsp is 16-aligned
     ; One whole code point, however many bytes that is: the index is a byte
     ; offset, and iterating a byte at a time cut multi-byte characters apart.
     ; str_cp_width, so this walk agrees with the ones len() and indexing use.
-    push rcx
+    mov [rbp - SIN_IDX], rcx
     mov rsi, [rax + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data]
     mov rdx, rcx
     call str_cp_width
-    pop rcx
+    mov rcx, [rbp - SIN_IDX]
     add rax, rcx                    ; the byte offset just past this code point
     mov [rbx + PyStrIterObject.it_index], rax
     mov rdx, [rbx + PyStrIterObject.it_seq]
@@ -3217,7 +3185,7 @@ END_FUNC str_iter_next
 
 ;; str_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 

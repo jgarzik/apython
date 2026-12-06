@@ -9,7 +9,8 @@
 ;    rbx  = bytecode instruction pointer (IP into co_code[])
 ;    r12  = current frame pointer (PyFrame*)
 ;    r13  = value stack top pointer (Value[], one 64-bit word per slot)
-;    r14  = free (callee-saved scratch for handlers)
+;    r14  = cached TOS Value in State-1 handlers (opcode_table_s1); free
+;           callee-saved scratch in State-0 handlers
 ;    r15  = current ThreadState* (pinned across eval loop; enforced by lint.py)
 ;    ecx  = opcode arg on handler entry (set by eval_dispatch)
 ;
@@ -66,8 +67,16 @@
 %1:
 %endmacro
 
-; File-local function with RBP frame (not exported)
+; File-local function without prologue (not exported)
+%macro DEF_FUNC_BARE_LOCAL 1
+    static %1:function (%1 %+ .end - %1)
+%1:
+%endmacro
+
+; File-local function with RBP frame (not exported).  `static` makes it a
+; sized LOCAL FUNC symbol, so GDB, perf and the probes see its bounds.
 %macro DEF_FUNC_LOCAL 1
+    static %1:function (%1 %+ .end - %1)
 %1:
     push rbp
     mov rbp, rsp
@@ -75,6 +84,7 @@
 
 ; File-local function with RBP frame + local space (not exported)
 %macro DEF_FUNC_LOCAL 2
+    static %1:function (%1 %+ .end - %1)
 %1:
     push rbp
     mov rbp, rsp
@@ -89,6 +99,8 @@
 ; File initialization (GNU-stack + text section reset)
 %macro ASM_INIT 0
     section .note.GNU-stack noalloc noexec nowrite progbits
+    section .text.unlikely progbits alloc exec nowrite align=16
+    section .text.hot progbits alloc exec nowrite align=16
     section .text
 %endmacro
 
@@ -120,35 +132,14 @@
     mov [%1 + PyObject.ob_tid], %2
 %endmacro
 
-; Biased reference counting (heap pointers only — callers must not pass SmallInts).
-; INCREF_OBJ reg, scratch: owner-local plain inc, immortal (ob_tid==0) no-op,
-; remote inline `lock add ob_ref_shared, REF_SHARED_ONE`.
-%macro _INCREF_OBJ 4            ; %1 = PyObject* reg, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
-    mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [%3]
-    jne %%nonlocal
-    inc dword [%1 + PyObject.ob_ref_local]
-    jmp %%done
-%%nonlocal:
-    test _R32_%+%2, _R32_%+%2
-    jz %%done
-    cmp _R32_%+%2, REF_TID_SHARDED
-    je %%sharded
-    HG_DISABLE_CHECKING %1, 12
-    lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
-    jmp %%done
-%%sharded:
-    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
-    inc dword [%4 + %2*4]
-%%done:
-%endmacro
-
+; Biased reference counting on a known non-NULL heap pointer (never an
+; immediate).  The state machine itself is _RC_INC / _RC_DEC in value.inc.
 %macro INCREF_OBJ 2             ; %1 = PyObject* reg, %2 = scratch 64-bit reg
-    _INCREF_OBJ %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _RC_INC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, 0
 %endmacro
 
 %macro INCREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
-    _INCREF_OBJ %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, 0
 %endmacro
 
 %macro INCREF 1                 ; %1 = PyObject* reg (preserves all GPRs)
@@ -175,282 +166,49 @@
 %endif
 %endmacro
 
-; Internal helper for DECREF / DECREF_REG / DECREF_VM / DECREF_REG_VM.
-; %1 = PyObject* reg, %2 = 1 to preserve rdi across slow-path calls (0 otherwise),
-; %3 = ts_tid memory address (`gs:ThreadState.ts_tid` or `r15 + ThreadState.ts_tid`).
-; Preserves ALL GPRs on the owner non-zero and immortal fast paths, and keeps
-; rsp 16-byte aligned across slow-path calls.
-%macro _DECREF_PTR_FAST 4
+; DECREF family on a known non-NULL PyObject*.  The register forms borrow a
+; scratch (rcx when the object is in rax, else rax) with push/pop, so they
+; preserve every GPR on the owner-nonzero, immortal and sharded paths; the
+; dealloc call on the owner-zero path clobbers caller-saved registers.
+%macro _DECREF_PTR 4            ; %1 = PyObject* reg, %2 = extra RCF_*, %3 ts_tid addr, %4 ts_sharded_rc base
 %ifidni %1, rax
     push rcx
-    mov ecx, [%1 + PyObject.ob_tid]
-    cmp ecx, [%3]
-    jne %%nonlocal
-    pop rcx
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-%if %2
-    push rdi
-    push rdi
-%endif
-    mov rdi, %1
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-%if %2
-    pop rdi
-    pop rdi
-%endif
-    jmp %%skip
-%%nonlocal:
-    test ecx, ecx
-    jz %%pop_skip
-    cmp ecx, REF_TID_SHARDED
-    je %%sharded
-    pop rcx
-    push rdi
-    push rdi
-    mov rdi, %1
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov ecx, [%1 + PyObject.ob_ref_local]
-    dec dword [%4 + rcx*4]
-%%pop_skip:
-    pop rcx
-%%skip:
+    _RC_DEC %1, rcx, %3, %4, RCF_SAVED | (%2)
 %else
     push rax
-    mov eax, [%1 + PyObject.ob_tid]
-    cmp eax, [%3]
-    jne %%nonlocal
-    pop rax
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-%if %2
-    push rdi
-    push rdi
+    _RC_DEC %1, rax, %3, %4, RCF_SAVED | (%2)
 %endif
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-%if %2
-    pop rdi
-    pop rdi
-%endif
-    jmp %%skip
-%%nonlocal:
-    test eax, eax
-    jz %%pop_skip
-    cmp eax, REF_TID_SHARDED
-    je %%sharded
-    pop rax
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov eax, [%1 + PyObject.ob_ref_local]
-    dec dword [%4 + rax*4]
-%%pop_skip:
-    pop rax
-%%skip:
-%endif
-%endmacro
-
-%macro DECREF 1                 ; %1 = PyObject* reg (preserves all GPRs on fast path; preserves rdi on slow path)
-    _DECREF_PTR_FAST %1, 1, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; DECREF for a register operand.  Preserves all GPRs on fast path; clobbers rdi and caller-saved regs on zero.
 %macro DECREF_REG 1
-    _DECREF_PTR_FAST %1, 0, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _DECREF_PTR %1, 0, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; Handler-only forms using pinned r15 (ThreadState*).
 %macro DECREF_VM 1
-    _DECREF_PTR_FAST %1, 1, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _DECREF_PTR %1, RCF_KEEPRDI, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 %macro DECREF_REG_VM 1
-    _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _DECREF_PTR %1, 0, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 ; Scratch-aware DECREF for a known non-NULL PyObject* (no push/pop on fast path).
 ; Clobbers %2 on fast path; clobbers rdi and caller-saved regs on zero dealloc.
-%macro _DECREF_OBJ_FAST 4       ; %1 = PyObject* reg, %2 = distinct scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
-%ifidni %1, %2
-    %error "DECREF_OBJ reg and scratch must differ"
-%endif
-    mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [%3]
-    jne %%nonlocal
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test _R32_%+%2, _R32_%+%2
-    jz %%skip
-    cmp _R32_%+%2, REF_TID_SHARDED
-    je %%sharded
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
-    dec dword [%4 + %2*4]
-%%skip:
-%endmacro
-
 %macro DECREF_OBJ 2             ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
-    _DECREF_OBJ_FAST %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, 0
 %endmacro
 
 %macro DECREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
-    _DECREF_OBJ_FAST %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, 0
 %endmacro
 
-; Scratch-aware leaf-handler DECREF for a known non-NULL PyObject* (no push/pop
-; on fast path).  Publishes disp_ip = [rbx - 2] only on cold zero/nonlocal paths.
-; Requires r12 = PyFrame*, rbx = ip + 2.
+; Leaf-handler forms: publish disp_ip = [rbx - 2] on the cold dealloc paths
+; only, so __del__ sees the exact instruction offset under lazy publication.
+; Require r12 = PyFrame*, rbx = ip + 2.
 %macro DECREF_OBJ_LEAF 2        ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
-%ifidni %1, %2
-    %error "DECREF_OBJ_LEAF reg and scratch must differ"
-%endif
-    mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [r15 + ThreadState.ts_tid]
-    jne %%nonlocal
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test _R32_%+%2, _R32_%+%2
-    jz %%skip
-    cmp _R32_%+%2, REF_TID_SHARDED
-    je %%sharded
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
-    dec dword [r15 + ThreadState.ts_sharded_rc + %2*4]
-%%skip:
-%endmacro
-
-; Leaf-handler form: same as DECREF_REG_VM, plus publishes disp_ip = [rbx - 2]
-; on the cold zero-refcount / nonlocal dealloc path so __del__ sees the exact
-; instruction offset under lazy publication.  Requires r12 = PyFrame*, rbx = ip+2.
-%macro DECREF_REG_LEAF 1
-%ifidni %1, rax
-    mov r11d, [rax + PyObject.ob_tid]
-    cmp r11d, [r15 + ThreadState.ts_tid]
-    jne %%nonlocal
-    dec dword [rax + PyObject.ob_ref_local]
-    jnz %%skip
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-    mov rdi, rax
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test r11d, r11d
-    jz %%skip
-    cmp r11d, REF_TID_SHARDED
-    je %%sharded
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-    push rdi
-    push rdi
-    mov rdi, rax
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov r11d, [rax + PyObject.ob_ref_local]
-    dec dword [r15 + ThreadState.ts_sharded_rc + r11*4]
-%%skip:
-%else
-    push rax
-    mov eax, [%1 + PyObject.ob_tid]
-    cmp eax, [r15 + ThreadState.ts_tid]
-    jne %%nonlocal
-    pop rax
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test eax, eax
-    jz %%pop_skip
-    cmp eax, REF_TID_SHARDED
-    je %%sharded
-    pop rax
-    lea r11, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], r11
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov eax, [%1 + PyObject.ob_ref_local]
-    dec dword [r15 + ThreadState.ts_sharded_rc + rax*4]
-%%pop_skip:
-    pop rax
-%%skip:
-%endif
+    _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_LEAF
 %endmacro
 
 ; Opcode dispatch - inline decode + jump (direct threading)
@@ -465,7 +223,11 @@
 ; Pure leaf handlers and specialized fast paths skip both stores completely;
 ; eval_hook_thunk, CHECK_EVAL_SIGNALS, and non-leaf handlers publish them via
 ; PUBLISH_FRAME before any call, raise, or unwind (enforced by lint.py).
-%macro DISPATCH 0
+; _DISPATCH_AT bytes -- the dispatch body: fetch the instruction word that
+; starts `bytes` past rbx (the CACHE words the handler consumed), step rbx past
+; it, and jump.  Folding the skip into the loads saves the separate
+; `add rbx, N` a handler with CACHE entries used to make.
+%macro _DISPATCH_AT 1
 %ifdef EXC_STRICT
     ; `make EXC_STRICT=1`: an instruction that ends with an exception still
     ; pending is a bug -- it either lost an error or left a stale one for
@@ -475,21 +237,30 @@
     ud2
 %%exc_strict_ok:
 %endif
-    movzx eax, byte [rbx]         ; load opcode
-    movzx ecx, byte [rbx+1]      ; load arg into ecx
-    add rbx, 2                     ; advance past instruction word
+    movzx eax, byte [rbx + %1]    ; load opcode
+    movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
+    add rbx, %1 + 2                ; advance past CACHE and instruction word
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]             ; dispatch to handler
+%endmacro
+
+%macro DISPATCH 0
+    _DISPATCH_AT 0
+%endmacro
+
+; DISPATCH_SKIP n -- DISPATCH after skipping n CACHE entries (2n bytes).
+%macro DISPATCH_SKIP 1
+    _DISPATCH_AT 2 * (%1)
 %endmacro
 
 ; State-1 opcode dispatch (TOS cached in r14; memory stack holds deeper slots).
 ; When NO_STACK_CACHE is defined, spills r14 and dispatches in State 0 for A/B
 ; comparison.  When tracing hooks are active, opcode_dispatch_table_s1 points
 ; to opcode_trace_table_s1 (eval_s1_hook_thunk spills r14 before eval_hook_thunk).
-%macro DISPATCH_S1 0
+%macro _DISPATCH_S1_AT 1
 %ifdef NO_STACK_CACHE
     VPUSH r14
-    DISPATCH
+    _DISPATCH_AT %1
 %else
 %ifdef EXC_STRICT
     cmp qword [r15 + ThreadState.current_exception], 0
@@ -497,13 +268,22 @@
     ud2
 %%exc_strict_s1_ok:
 %endif
-    movzx eax, byte [rbx]         ; load opcode
-    movzx ecx, byte [rbx+1]      ; load arg into ecx
-    add rbx, 2                     ; advance past instruction word
+    movzx eax, byte [rbx + %1]    ; load opcode
+    movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
+    add rbx, %1 + 2                ; advance past CACHE and instruction word
     extern opcode_dispatch_table_s1
     mov rdx, [rel opcode_dispatch_table_s1]
     jmp [rdx + rax*8]             ; dispatch to State-1 handler (r14 = TOS)
 %endif
+%endmacro
+
+%macro DISPATCH_S1 0
+    _DISPATCH_S1_AT 0
+%endmacro
+
+; DISPATCH_S1_SKIP n -- DISPATCH_S1 after skipping n CACHE entries.
+%macro DISPATCH_S1_SKIP 1
+    _DISPATCH_S1_AT 2 * (%1)
 %endmacro
 
 ; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and
@@ -516,35 +296,16 @@
     mov [r12 + PyFrame.disp_sp], r13
 %endmacro
 
-; PUBLISH_SP / PUBLISH_IP -- republish the value stack top (r13) or the
-; bytecode IP (rbx) for the unwinder, from code that cannot be sure r12 is
+; PUBLISH_SP_VM -- republish the value stack top (r13) for the unwinder, from code that cannot be sure r12 is
 ; still the running frame: a helper with its own use of r12, or one reached
 ; from a handler through a call.  The running frame is found through
 ; ThreadState.eval_saved_r12, which is where the unwinder will look.  Every
 ; register and the flags' consumers are preserved; rsp moves by 8 and back.
 ; A handler that has not touched r12 writes [r12 + PyFrame.disp_sp] directly.
-%macro PUBLISH_SP 0
-    push rax
-    mov rax, [gs:ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_sp], r13
-    pop rax
-%endmacro
-%macro PUBLISH_IP 0
-    push rax
-    mov rax, [gs:ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_ip], rbx
-    pop rax
-%endmacro
 %macro PUBLISH_SP_VM 0
     push rax
     mov rax, [r15 + ThreadState.eval_saved_r12]
     mov [rax + PyFrame.disp_sp], r13
-    pop rax
-%endmacro
-%macro PUBLISH_IP_VM 0
-    push rax
-    mov rax, [r15 + ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_ip], rbx
     pop rax
 %endmacro
 
@@ -614,11 +375,14 @@
     pop rbx
 %endmacro
 
-; Create a C string in .rodata and load its address
+; Create a C string in .rodata and load its address.  The bracketed
+; [section] primitive leaves __?SECT?__ alone, so expanding __?SECT?__
+; afterwards returns to whatever section the caller was in (.text,
+; .text.hot, a cold section) rather than forcing .text.
 %macro CSTRING 2  ; %1 = register, %2 = string
-    section .rodata
+    [section .rodata]
     %%str: db %2, 0
-    section .text
+    __?SECT?__
     lea %1, [rel %%str]
 %endmacro
 
@@ -630,9 +394,9 @@
 ; under from the name the macro was invoked with.
 %macro CSTRING_DUNDER 2
     %defstr CSTRING_DUNDER_STR %2
-    section .rodata
+    [section .rodata]
     %%str: db "__", CSTRING_DUNDER_STR, "__", 0
-    section .text
+    __?SECT?__
     lea %1, [rel %%str]
 %endmacro
 
@@ -704,54 +468,31 @@
 ; and exception.asm defines the exception types, so an extern here would
 ; collide with the definition.  Declare them per file, as before.
 
+; NORETURN_ALIGN -- first instruction of a helper that never returns but
+; jumps to eval_exception_unwind (or of a path into one that never returns).  Such a helper is reached two ways: by
+; `call` (rsp 8 off at entry, 16-aligned after the prologue) and by a
+; handler's tail `jmp` (rsp ALIGNED at entry, 8 off after the prologue), so
+; no frame size suits both.  Rounding rsp down makes every call it makes
+; aligned either way; `leave` still restores rsp from rbp, and the unwinder
+; reloads rsp from ThreadState.eval_base_rsp regardless.
+%macro NORETURN_ALIGN 0
+    and rsp, -16
+%endmacro
+
 %macro RAISE 2                  ; %1 = exception type symbol, %2 = message
     lea rdi, [rel %1]
     CSTRING rsi, %2
     call raise_exception
 %endmacro
 
-; A builtin that takes no keyword arguments at all, refusing them the way
-; CPython does.  kw_names_pending is CONSUMED either way: a builtin that
-; leaves it set hands its caller's keywords to whatever call runs next.
-;
-;   NO_KEYWORDS "set() takes no keyword arguments"
-;
-; Placed at the top of the function, before anything is popped or allocated,
-; so RAISE has nothing to release.
-%macro NO_KEYWORDS 1            ; %1 = the whole message
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    je %%no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    RAISE exc_TypeError_type, %1
-%%no_kw:
-%endmacro
-
-; The same refusal, with the carve-out CPython's generated constructors carry:
-; a class that overrides __init__ absorbs the keywords itself, so only the type
-; itself and a subclass that has NOT overridden __init__ refuse them.  tuple,
-; float and frozenset are written this way; list is the odd one out and puts
-; its check in __init__ with a carve-out on __new__ instead.
-;
-;   NO_KEYWORDS_TP_INIT owner_type, "tuple() takes no keyword arguments"
-;
-; rax must hold the class being constructed.
-%macro NO_KEYWORDS_TP_INIT 2    ; %1 = the owning type, %2 = the whole message
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    je %%no_kw
-    lea rcx, [rel %1]
-    cmp rax, rcx
-    je %%refuse
-    mov rdx, [rax + PyTypeObject.tp_init]
-    cmp rdx, [rcx + PyTypeObject.tp_init]
-    jne %%no_kw
-%%refuse:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    RAISE exc_TypeError_type, %2
-%%no_kw:
-%endmacro
-
-; The returning forms of the two above: the same tests, FAIL instead of RAISE.
-; %label is the function's error exit, which answers its `Fails:` value.
+; A builtin that takes no keyword arguments refuses them the way CPython
+; does.  kw_names_pending is CONSUMED either way: a builtin that leaves it
+; set hands its caller's keywords to whatever call runs next.  The _TP_INIT
+; form carries the carve-out CPython's generated constructors have: a class
+; that overrides __init__ absorbs the keywords itself, so only the type itself
+; and a subclass that has NOT overridden __init__ refuse them (rax holds the
+; class being constructed).  %label is the function's error exit, which
+; answers its `Fails:` value.
 ;
 ;   NO_KEYWORDS_RET "set() takes no keyword arguments", .fail
 ;   NO_KEYWORDS_TP_INIT_RET owner_type, "tuple() takes no ...", .fail
@@ -786,6 +527,7 @@
 %macro SET_EXC 2                ; %1 = exception type symbol, %2 = message
     lea rdi, [rel %1]
     CSTRING rsi, %2
+    extern set_exception
     call set_exception
 %endmacro
 
@@ -1026,6 +768,7 @@
 
 ; Push the None singleton (immortal: no refcount write).
 %macro VPUSH_NONE 0
+    extern none_singleton
     mov qword [r13], none_singleton
     add r13, 8
 %endmacro
@@ -1034,6 +777,7 @@
 %macro VPUSH_BOOL 1             ; %1 = 0 (False) or 1 (True)
     test %1, %1
     jz %%false
+    extern bool_true, bool_false
     lea %1, [rel bool_true]
     jmp %%store
 %%false:
@@ -1077,20 +821,24 @@
 
 ; Return None (immortal).  Clobbers rax.
 %macro RET_NONE 0
+    extern none_singleton
     lea rax, [rel none_singleton]
 %endmacro
 
 ; Return a constant bool (immortal).
 %macro RET_TRUE 0
+    extern bool_true
     lea rax, [rel bool_true]
 %endmacro
 
 %macro RET_FALSE 0
+    extern bool_false
     lea rax, [rel bool_false]
 %endmacro
 
 ; Return a bool Value from a 0/1 value already in rax (immortal).
 %macro RET_BOOL_RAX 0
+    extern bool_true, bool_false
     lea rdx, [rel bool_false]
     test rax, rax
     jz %%false
@@ -1101,12 +849,14 @@
 
 ; Compare a value against the None singleton; ZF is set when it is None.
 %macro IS_NONE 2                ; %1 = Value reg/mem, %2 = scratch reg
+    extern none_singleton
     lea %2, [rel none_singleton]
     cmp %1, %2
 %endmacro
 
 ; Load the None singleton (immortal) into a register.  Clobbers only %1.
 %macro LOAD_NONE 1              ; %1 = dest
+    extern none_singleton
     lea %1, [rel none_singleton]
 %endmacro
 
@@ -1130,6 +880,7 @@
 ; %1 = frame register, %2 = scratch register (clobbered)
 %macro FRAME_PUSH_NONE 2
     mov %2, [%1 + PyFrame.stack_ptr]
+    extern none_singleton
     mov qword [%2], none_singleton
     add %2, 8
     mov [%1 + PyFrame.stack_ptr], %2
@@ -1151,6 +902,7 @@
 %macro C_RECURSION_ENTER 1
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rax, [gs:ThreadState.c_recursion_depth]
+    extern recursion_limit
     cmp rax, [rel recursion_limit]
     jg %1
 %endmacro
@@ -1404,6 +1156,7 @@ TP_DICT_AT_TAIL equ -1
 ; %1 = register holding the PyTypeObject*, %2 = scratch, %3 = label to take
 ; when the type is not int-like.  Both registers are preserved.
 %macro REQUIRE_INT_TYPE 3
+    extern int_type, bool_type
     lea %2, [rel int_type]
     cmp %1, %2
     je %%int_like
@@ -1589,6 +1342,7 @@ ASM_INIT
 ;; clobbered.
 ;; ============================================================================
 %macro VREPLACE2_BOOL 2         ; %1 = 0/1 (clobbered), %2 = scratch
+    extern bool_true, bool_false
     lea %2, [rel bool_true]
     test %1, %1
     lea %1, [rel bool_false]

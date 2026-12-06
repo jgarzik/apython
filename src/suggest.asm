@@ -39,7 +39,6 @@ extern exc_AttributeError_type
 extern exc_ImportError_type
 extern exc_NameError_type
 extern list_type
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -165,14 +164,13 @@ DEF_FUNC_LOCAL sg_attribute, SAT_FRAME
     mov [rbp - SAT_OBJ], rax
     test rax, rax
     jz .sat_out
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .sat_out
     lea rdi, [rbp - SAT_OBJ]
     mov esi, 1
     call builtin_dir            ; err: 0 is no suggestion; dropped by the caller
-    test rax, rax
-    jz .sat_out
+    ERR_NULL .sat_out
     mov [rbp - SAT_DIR], rax
     mov rdi, rax
     mov rsi, [rbp - SAT_NAME]
@@ -244,8 +242,7 @@ DEF_FUNC_LOCAL sg_import, SIM_FRAME
     lea rdi, [rbp - SIM_MOD]
     mov esi, 1
     call builtin_dir            ; err: 0 is no suggestion; dropped by the caller
-    test rax, rax
-    jz .sim_out
+    ERR_NULL .sim_out
     mov [rbp - SIM_DIR], rax
     mov rdi, rax
     mov rsi, [rbp - SIM_FROM]
@@ -342,15 +339,13 @@ DEF_FUNC_LOCAL sg_name, SN_FRAME
 .sn_stdlib:
     mov rdi, [rbp - SN_NAME]
     call obj_repr               ; err: 0 writes nothing
-    test rax, rax
-    jz .sn_out
+    ERR_NULL .sn_out
     mov [rbp - SN_NREPR], rax
     cmp qword [rbp - SN_SUG], 0
     je .sn_forget
     mov rdi, [rbp - SN_SUG]
     call obj_repr               ; err: 0 writes nothing
-    test rax, rax
-    jz .sn_out
+    ERR_NULL .sn_out
     mov [rbp - SN_SREPR], rax
     CSTRING rdi, ". Did you mean: "
     call tb_write_cstr
@@ -995,7 +990,7 @@ END_FUNC sg_attr
 ;; sg_is_str(rdi = a Value or 0) -> eax = 1 when it is an exact str
 ;; (PyUnicode_CheckExact).  Calls nothing.
 ;; ============================================================================
-DEF_FUNC_BARE sg_is_str
+DEF_FUNC_BARE_LOCAL sg_is_str
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .sis_out

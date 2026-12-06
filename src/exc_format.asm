@@ -8,7 +8,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_realloc
@@ -16,10 +15,8 @@ extern ap_free
 extern ap_memcpy
 extern ap_strlen
 extern realloc
-extern free
 extern str_alloc_bytes
 extern str_set_length
-extern str_type
 extern none_type
 extern value_type
 extern obj_repr
@@ -62,8 +59,7 @@ END_FUNC sb_init
 ;; sb_free(rdi = StrBuf*) -> nothing
 ;; Release any heap spill buffer without building a string.
 ;; ============================================================================
-global sb_free
-DEF_FUNC sb_free
+DEF_FUNC_LOCAL sb_free
     mov rax, [rdi + StrBuf.ptr]
     cmp rax, [rdi + StrBuf.inline_ptr]
     je .sbf_done
@@ -85,8 +81,7 @@ SBA_SRC  equ 16
 SBA_N    equ 24
 SBA_NCAP equ 32
 SBA_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-global sb_append_bytes
-DEF_FUNC sb_append_bytes, SBA_FRAME
+DEF_FUNC_LOCAL sb_append_bytes, SBA_FRAME
     test rdx, rdx
     jz .sba_done
     mov rax, [rdi + StrBuf.len]
@@ -181,8 +176,7 @@ SBI_SB    equ 8
 SBI_END   equ 16                ; end of 32-byte digit scratch
 SBI_BUF   equ 48                ; 32 bytes scratch at [rbp-48 .. rbp-17]
 SBI_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
-global sb_append_i64
-DEF_FUNC sb_append_i64, SBI_FRAME
+DEF_FUNC_LOCAL sb_append_i64, SBI_FRAME
     mov [rbp - SBI_SB], rdi
     lea rcx, [rbp - SBI_END]
     mov rax, rsi
@@ -228,8 +222,7 @@ END_FUNC sb_append_i64
 ;; sb_finish_str(rdi = StrBuf*) -> rax = owned PyStrObject*
 ;; Releases any spilled buffer in StrBuf.
 ;; ============================================================================
-global sb_finish_str
-DEF_FUNC sb_finish_str
+DEF_FUNC_LOCAL sb_finish_str
     push rbx
     push r12
     mov rbx, rdi
@@ -475,8 +468,7 @@ DEF_FUNC str_vformat, SVF_FRAME
     mov rdi, [r13]
     add r13, 8
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .svf_fail
+    ERR_NULL .svf_fail
     mov r14, rax
     lea rdi, [rbp - SVF_SB]
     lea rsi, [r14 + PyStrObject.data]
@@ -507,7 +499,7 @@ DEF_FUNC str_vformat, SVF_FRAME
 .svf_fail:
     lea rdi, [rbp - SVF_SB]
     call sb_free
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -533,8 +525,7 @@ DEF_FUNC exc_format, EXF_FRAME
     mov rdi, rsi
     lea rsi, [rbp - EXF_ARGS]
     call str_vformat            ; err: 0 means %R raised, let it stand
-    test rax, rax
-    jz .exf_done
+    ERR_NULL .exf_done
     push rax
     sub rsp, 8
     mov rdi, [rbp - EXF_TYPE]

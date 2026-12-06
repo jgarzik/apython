@@ -16,28 +16,22 @@ extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
-extern ap_memcmp
 extern obj_decref
 extern obj_repr
 extern obj_str
 extern str_from_cstr_heap
 extern str_new_heap
 extern list_new
-extern list_append
 extern obj_as_index
 extern list_type
 extern tuple_type
-extern dict_get
-extern none_singleton
 extern bool_true
-extern bool_false
 extern set_exception
 extern set_type_error_with_name
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
 extern exc_KeyError_type
-extern obj_dealloc
 extern str_type
 
 ; Set entry layout constants (must match set.asm)
@@ -115,7 +109,7 @@ section .text
 ;; accepted and then ignored outright, so "xxaxx".strip("x") returned the
 ;; string unchanged.
 ;; ============================================================================
-DEF_FUNC_BARE strip_char_matches
+DEF_FUNC_BARE_LOCAL strip_char_matches
     test rsi, rsi
     jz .scm_whitespace
     xor ecx, ecx
@@ -156,7 +150,7 @@ section .text
 ;; asks uflags_of, which is the only thing that knows about U+00A0 and the
 ;; U+2000 block.
 ;; ============================================================================
-DEF_FUNC str_ws_at
+DEF_FUNC_LOCAL str_ws_at
     movzx eax, byte [rdi + rsi]
     cmp al, 0x80
     jae .swa_wide
@@ -193,7 +187,7 @@ SWB_DATA equ 8
 SWB_END  equ 16
 SWB_POS  equ 24
 SWB_FRAME equ 32            ; + 0 pushes = 32
-DEF_FUNC str_ws_before, SWB_FRAME
+DEF_FUNC_LOCAL str_ws_before, SWB_FRAME
     mov [rbp - SWB_DATA], rdi
     mov [rbp - SWB_END], rsi
     mov rcx, rsi
@@ -236,7 +230,7 @@ SCM_CHARS equ 16
 SCM_CLEN  equ 24
 SCM_POS   equ 32
 SCM_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC str_cp_matches, SCM_FRAME
+DEF_FUNC_LOCAL str_cp_matches, SCM_FRAME
     mov [rbp - SCM_CP], rdi
     mov [rbp - SCM_CHARS], rsi
     mov [rbp - SCM_CLEN], rdx
@@ -464,7 +458,7 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     mov rsi, rsp
     call set_exception
     add rsp, 128
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -529,7 +523,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     mov rsi, [rsi + 8]
     mov rdi, [rbp - SAD_NAME]
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sad_have_tuple:
@@ -591,7 +585,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     leave
     ret
 .sad_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_affix_dispatch
@@ -601,9 +595,9 @@ AFF_NARGS equ 16
 AFF_WPTR  equ 40            ; the 3-word window str_search_window fills
 AFF_WLEN  equ 32
 AFF_WOFF  equ 24
-AFF_FRAME equ 64            ; + 4 pushes = 96, 16-aligned
-; startswith keeps three callee-saved registers where endswith keeps four,
-; so it needs one more word of frame to land on the same boundary.
+AFF_FRAME equ 72            ; + 5 pushes = 112, 16-aligned
+; startswith keeps three callee-saved registers where endswith keeps five;
+; both counts are odd, so both frames are 8 mod 16.
 AFF_FRAME3 equ 72           ; + 3 pushes = 96, 16-aligned
 ;; str_startswith_one(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
@@ -697,7 +691,7 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     CSTRING rdi, `tuple for startswith must only contain str, not \x01`
     call set_type_error_with_name
 .sw_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -727,6 +721,7 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     push r12
     push r13
     push r14
+    push r15
     mov [rbp - AFF_ARGS], rdi
     mov [rbp - AFF_NARGS], rsi
 
@@ -744,7 +739,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
 
     ; start and end narrow the region examined.  Code point indices, applied as
     ; byte offsets until now -- the same bug startswith had.
-    push r15
     mov rdi, rbx
     mov rsi, [rbp - AFF_ARGS]
     mov rdx, [rbp - AFF_NARGS]
@@ -774,14 +768,13 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     jmp .ew_cmp
 
 .ew_true_pop:
-    pop r15
     jmp .ew_true
 .ew_false_pop:
-    pop r15
     jmp .ew_false
 
 .ew_true:
     RET_TRUE
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -791,6 +784,7 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
 
 .ew_false:
     RET_FALSE
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -799,7 +793,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     ret
 
 .ew_fail_pop:
-    pop r15
     jmp .ew_fail
 
 .ew_type_error:
@@ -811,7 +804,8 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     CSTRING rdi, `tuple for endswith must only contain str, not \x01`
     call set_type_error_with_name
 .ew_fail:
-    xor eax, eax
+    RET_NULL
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -914,7 +908,7 @@ DEF_FUNC str_find_impl, FND_FRAME
 
 .find_missing:
     SET_EXC exc_ValueError_type, "substring not found"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -924,7 +918,7 @@ DEF_FUNC str_find_impl, FND_FRAME
     CSTRING rdi, `must be str, not \x01`
     call set_type_error_with_name
 .find_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_find_impl
@@ -947,7 +941,9 @@ RPL_WPOS   equ 64           ; how much of it is written
 RPL_SLEN   equ 72           ; self's length in bytes
 RPL_LEFT   equ 80           ; replacements still allowed, -1 = unlimited
 RPL_ARGS   equ 88
-RPL_LOCALS equ 56           ; + 5 pushes = 96
+RPL_TMP    equ 96           ; a temporary held across a call
+RPL_FPOS   equ 104          ; where the current match was found
+RPL_LOCALS equ 72           ; + 5 pushes = 112, 16-aligned
 DEF_FUNC str_method_replace
     push rbx
     push r12
@@ -1031,7 +1027,7 @@ DEF_FUNC str_method_replace
     ; Found at rax; compute found_pos relative to self.data start
     lea rcx, [rbx + PyStrObject.data]
     sub rax, rcx            ; rax = found_pos (absolute index in self)
-    push rax                ; save found_pos on stack
+    mov [rbp - RPL_FPOS], rax   ; save found_pos
 
     ; --- ensure buffer space ---
     mov rcx, rax
@@ -1051,8 +1047,7 @@ DEF_FUNC str_method_replace
 .replace_space_ok:
 
     ; --- copy prefix: bytes from scan_pos to found_pos ---
-    pop rax                 ; found_pos
-    push rax                ; keep on stack
+    mov rax, [rbp - RPL_FPOS]   ; found_pos
     mov rcx, rax
     sub rcx, r15            ; prefix_len
     test rcx, rcx
@@ -1063,9 +1058,9 @@ DEF_FUNC str_method_replace
     lea rsi, [rbx + PyStrObject.data]
     add rsi, r15
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
 
 .replace_no_prefix:
@@ -1078,9 +1073,9 @@ DEF_FUNC str_method_replace
     add rdi, [rbp - RPL_WPOS]
     lea rsi, [r13 + PyStrObject.data]
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
 
 .replace_adv:
@@ -1088,7 +1083,7 @@ DEF_FUNC str_method_replace
     jl .replace_adv_unlimited
     dec qword [rbp - RPL_LEFT]
 .replace_adv_unlimited:
-    pop rax                 ; found_pos
+    mov rax, [rbp - RPL_FPOS]   ; found_pos
     add rax, [r12 + PyStrObject.ob_size]
     mov r15, rax            ; advance scan past old_str
     jmp .replace_scan
@@ -1105,21 +1100,21 @@ DEF_FUNC str_method_replace
     lea rsi, [rbx + PyStrObject.data]
     add rsi, r15
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
 
 .replace_make_str:
     mov rdi, [rbp - RPL_BUF]
     mov rsi, [rbp - RPL_WPOS]       ; result length
     call str_new_heap
-    push rax
+    mov [rbp - RPL_TMP], rax
 
     mov rdi, [rbp - RPL_BUF]
     call ap_free
 
-    pop rax
+    mov rax, [rbp - RPL_TMP]
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1157,9 +1152,9 @@ DEF_FUNC str_method_replace
     add rdi, [rbp - RPL_WPOS]
     lea rsi, [r13 + PyStrObject.data]
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
 .ri_skip_new:
     cmp qword [rbp - RPL_LEFT], 0
@@ -1184,9 +1179,9 @@ DEF_FUNC str_method_replace
     lea rsi, [rbx + PyStrObject.data]
     add rsi, r15
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
     add r15, rcx
     jmp .ri_loop
@@ -1202,24 +1197,11 @@ DEF_FUNC str_method_replace
     lea rsi, [rbx + PyStrObject.data]
     add rsi, r15
     mov rdx, rcx
-    push rcx
+    mov [rbp - RPL_TMP], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - RPL_TMP]
     add [rbp - RPL_WPOS], rcx
     jmp .replace_make_str
-
-.replace_copy_self:
-    lea rdi, [rbx + PyStrObject.data]
-    mov rsi, r14
-    call str_new_heap
-    add rsp, RPL_LOCALS
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
 
 .repl_type_error1:
     ; The offending object is still in rax: neither the tag test nor
@@ -1270,6 +1252,9 @@ SJ_POS   equ 64
 SJ_TMP   equ 72         ; materialised sequence, owned, or 0
 SJ_CPLEN equ 80         ; code points in the result, summed rather than rescanned
 SJ_RESULT equ 88        ; the PyStrObject being built
+SJ_ITEM  equ 96         ; join_type_error: the offending item
+SJ_IDX   equ 104        ; and its index
+SJ_LOCALS equ 72        ; + 5 pushes = 112, 16-aligned
 ;; str_method_join(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 DEF_FUNC str_method_join
@@ -1278,7 +1263,7 @@ DEF_FUNC str_method_join
     push r13
     push r14
     push r15
-    sub rsp, 56             ; 4 locals, and the pad five pushes need
+    sub rsp, SJ_LOCALS
 
     ; Load separator
     mov r15, rdi             ; save args ptr (r15 free until later)
@@ -1570,7 +1555,7 @@ DEF_FUNC str_method_join
     JOIN_RELEASE_TMP
 
     mov rax, [rbp - SJ_RESULT]
-    add rsp, 56
+    add rsp, SJ_LOCALS
     pop r15
     pop r14
     pop r13
@@ -1589,7 +1574,7 @@ DEF_FUNC str_method_join
 
     lea rdi, [rel empty_str_cstr]
     call str_from_cstr_heap
-    add rsp, 56
+    add rsp, SJ_LOCALS
     pop r15
     pop r14
     pop r13
@@ -1606,7 +1591,7 @@ DEF_FUNC str_method_join
 .join_fail:
     xor eax, eax
     xor edx, edx
-    add rsp, 56
+    add rsp, SJ_LOCALS
     pop r15
     pop r14
     pop r13
@@ -1630,15 +1615,15 @@ DEF_FUNC str_method_join
 .join_type_error:
     mov rax, [r12 + PyListObject.ob_item]
     mov rax, [rax + rcx * 8]
-    push rcx
-    push rax
+    mov [rbp - SJ_IDX], rcx
+    mov [rbp - SJ_ITEM], rax
     mov rdi, rax
     INCREF_V rdi, rdx
     OBJ_UNLOCK r12
     mov rdi, rbx
     call obj_decref         ; DECREF owned separator
     JOIN_RELEASE_TMP
-    mov rdi, [rsp]          ; the offending item, held by the count above
+    mov rdi, [rbp - SJ_ITEM]    ; the offending item, held by the count above
     extern value_type
     call value_type
     mov rsi, rax
@@ -1646,13 +1631,12 @@ DEF_FUNC str_method_join
     extern type_name_message
     call type_name_message
     mov rdx, rax
-    mov rsi, [rsp + 8]      ; the index
+    mov rsi, [rbp - SJ_IDX]     ; the index
     CSTRING rdi, "sequence item "
     extern set_type_error_counted
     call set_type_error_counted
-    pop rdi                 ; the item, and the reference taken above
+    mov rdi, [rbp - SJ_ITEM]    ; the item, and the reference taken above
     DECREF_V rdi, rcx
-    add rsp, 8              ; the index
     jmp .join_fail
 END_FUNC str_method_join
 
@@ -1773,7 +1757,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rax, [rbp - SPI_SEPV]
     test rax, rax
     jz .spi_check_max
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .spi_check_max
     V_TEST_PTR rax, rcx
@@ -2077,10 +2061,8 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     CSTRING rdi, `must be str or None, not \x01`
     call set_type_error_with_name
     jmp .spi_fail
-.spi_fail_pop:
-    add rsp, 8                  ; the argument pointer, parked across the conversion
 .spi_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -2237,6 +2219,7 @@ SF_CONV   equ 80
 SF_SSTART equ 88
 SF_SEND   equ 96
 SF_VALUE  equ 104
+SF_SPEC   equ 112           ; the spec str, owned, while the field is formatted
 SF_FRAME  equ 120           ; + 5 pushes = 160, 16-aligned
 DEF_FUNC_LOCAL str_format_core, SF_FRAME
     push rbx
@@ -2457,7 +2440,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     add rdi, [rbp - SF_SSTART]
     mov rsi, rcx
     call str_new_heap
-    push rax
+    mov [rbp - SF_SPEC], rax
     ; A spec can hold fields of its own -- "{:{}}" and "{:>{width}}" -- and
     ; they are formatted with the same arguments before the spec is applied.
     ; The scanner already counts braces to find the end of the spec; nothing
@@ -2471,8 +2454,8 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     ERR_PENDING .fm_fail_spec
     test rax, rax
     jz .fm_spec_plain
-    mov rdi, [rsp]
-    mov [rsp], rax              ; the expansion is what gets released
+    mov rdi, [rbp - SF_SPEC]
+    mov [rbp - SF_SPEC], rax    ; the expansion is what gets released
     call obj_decref
 .fm_spec_plain:
     ; format(value, spec), not format_apply_spec: a class formats ITSELF
@@ -2481,30 +2464,23 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     ; that the object could not be interpreted as an integer, and "{}" of it
     ; printed the default repr.  f-strings have always called the dunder;
     ; str.format is the same operation and now shares its funnel.
-    ;
-    ; 24, because this arm is reached with the SPEC pushed: the function's
-    ; body runs 16-byte aligned, that push leaves it eight out, and the frame
-    ; is what puts it back.  The plain arm below is reached with nothing
-    ; pushed and takes 16.
-    sub rsp, 24
+    sub rsp, 16                 ; the two-Value argument array
     mov rax, [rbp - SF_VALUE]
     mov [rsp], rax              ; args[0] = the value
-    mov rax, [rsp + 24]
+    mov rax, [rbp - SF_SPEC]
     mov [rsp + 8], rax          ; args[1] = the spec
     mov rdi, rsp
     mov esi, 2
     extern builtin_format_fn
     call builtin_format_fn      ; err: .fm_fail, from .fm_have_text, spec released
-    add rsp, 24
+    add rsp, 16
     mov r14, rax
-    pop rdi
+    mov rdi, [rbp - SF_SPEC]
     call obj_decref
     jmp .fm_have_text
 
 .fm_plain_str:
-    ; 16, because this arm is reached with nothing pushed: the body is already
-    ; aligned and the array is all the room it needs.
-    sub rsp, 16
+    sub rsp, 16                 ; the argument array, one Value and a pad
     mov rax, [rbp - SF_VALUE]
     mov [rsp], rax              ; args[0] = the value, and no spec
     mov rdi, rsp
@@ -2542,14 +2518,14 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     jmp .fm_fail
 
 .fm_fail_spec:
-    pop rdi                     ; the spec str
+    mov rdi, [rbp - SF_SPEC]    ; the spec str
     call obj_decref
     mov rdi, [rbp - SF_VALUE]
     DECREF_V rdi, rcx
 .fm_fail:
     mov rdi, [rbp - SF_STATE]   ; the output buffer
     call ap_free
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -2757,7 +2733,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     mov rdi, rbx
     call obj_decref
 .rf_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2784,6 +2760,7 @@ FRF_LEN   equ 40
 FRF_AUTO  equ 48
 FRF_POS   equ 56
 FRF_START equ 64
+FRF_TMP   equ 72            ; a temporary held across a call
 FRF_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
 
 extern exc_AttributeError_type
@@ -2894,10 +2871,10 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     mov rsi, r12
     extern obj_getattr_opt
     call obj_getattr_opt        ; err: .frf_no_attr preserves non-AttributeError
-    push rax
+    mov [rbp - FRF_TMP], rax
     mov rdi, r12
     call obj_decref
-    pop rax
+    mov rax, [rbp - FRF_TMP]
     test rax, rax
     jz .frf_no_attr
     xchg rbx, rax               ; the new object where a release cannot
@@ -2958,9 +2935,9 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     mov rdi, rbx
     mov rsi, r12
     call fm_subscript
-    push rax
+    mov [rbp - FRF_TMP], rax
     DECREF_V r12, rcx
-    pop rax
+    mov rax, [rbp - FRF_TMP]
     cmp rax, -1
     je .frf_not_subscriptable
     test rax, rax
@@ -2998,7 +2975,7 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
 .frf_fail:
     DECREF_V rbx, rcx           ; the object so far, which this owned
 .frf_fail_out:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -3048,6 +3025,8 @@ FES_AUTO  equ 40
 FES_POS   equ 48
 FES_START equ 56
 FES_STATE equ 80            ; {buf, used, cap} for fmtbuf_append
+FES_VAL   equ 88            ; a nested field's value, owned, while it is formatted
+FES_NSPEC equ 96            ; its spec str, owned; the result str at the end
 FES_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
@@ -3136,27 +3115,25 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     pop rdx                     ; colon position or -1
     cmp rdx, -1
     je .fes_plain_nested
-    push rax                    ; [rsp+8] after sub = val (rsp 8-off)
+    mov [rbp - FES_VAL], rax
     lea rdi, [rbx + PyStrObject.data + rdx + 1]
     mov rsi, [rbp - FES_POS]
     sub rsi, rdx
     dec rsi
-    sub rsp, 8                  ; 16-aligned
     call str_new_heap
-    add rsp, 8
-    push rax                    ; spec str (16-aligned: 2 pushes)
-    sub rsp, 16
-    mov rcx, [rsp + 24]         ; val
-    mov [rsp], rcx
+    mov [rbp - FES_NSPEC], rax
+    sub rsp, 16                 ; the two-Value argument array
+    mov rcx, [rbp - FES_VAL]
+    mov [rsp], rcx              ; val
     mov [rsp + 8], rax          ; spec str
     mov rdi, rsp
     mov esi, 2
     call builtin_format_fn      ; err: 0 checked below
     add rsp, 16
     mov r12, rax
-    pop rdi                     ; spec str
+    mov rdi, [rbp - FES_NSPEC]
     call obj_decref
-    pop rdi                     ; val
+    mov rdi, [rbp - FES_VAL]
     DECREF_V rdi, rcx
     test r12, r12
     jz .fes_fail
@@ -3190,13 +3167,13 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     mov rdi, [rbp - FES_STATE]
     mov rsi, [rbp - FES_STATE + 8]
     call str_new_heap
-    push rax
+    mov [rbp - FES_NSPEC], rax
     mov rdi, [rbp - FES_STATE]
     test rdi, rdi
     jz .fes_out
     call ap_free
 .fes_out:
-    pop rax
+    mov rax, [rbp - FES_NSPEC]
     pop r12
     pop rbx
     leave
@@ -3298,7 +3275,7 @@ DEF_FUNC str_method_format_map
     ret
 .fmap_error:
     SET_EXC exc_TypeError_type, "format_map() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_method_format_map

@@ -25,7 +25,6 @@ extern exc_RuntimeError_type
 extern exc_BaseException_type
 extern exc_UnicodeEncodeError_type
 extern set_exception
-extern none_singleton
 extern traceback_type
 extern traceback_print
 extern traceback_unraisable_default_msg
@@ -55,7 +54,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     jne .sdh_args
     mov rdi, [rdi]
     mov [rbp - SDH_VAL], rdi
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .sdh_none
 
@@ -79,7 +78,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     pop rdx
     test rdx, rdx
     jz .sdh_lost_stdout
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     je .sdh_lost_stdout_drop
     mov rdi, rdx
@@ -87,8 +86,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
 
     mov rdi, [rbp - SDH_VAL]
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .sdh_failed
+    ERR_NULL .sdh_failed
     mov [rbp - SDH_REPR], rax
 
     ; Save/restore kw_names_pending across builtin_print.
@@ -316,7 +314,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     call obj_decref
 .sdh_failed:
     leave
-    xor eax, eax
+    RET_NULL
     ret
 
 .sdh_args:
@@ -361,7 +359,7 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     mov rax, [rbp - SEH_SINK]
     test rax, rax
     jz .seh_clear_sink_err
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .seh_stderr_none
     jmp .seh_check_exc
@@ -459,7 +457,8 @@ UNH_KEY   equ 16
 UNH_ARG   equ 24
 UNH_OBJ   equ 32
 UNH_MSG   equ 40
-UNH_FRAME equ 48            ; + 0 pushes = 48
+UNH_S1    equ 56            ; spill slots, by nesting depth
+UNH_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov qword [rbp - UNH_OBJ], 0
     test rsi, rsi
@@ -478,10 +477,10 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov rdi, [rbp - UNH_ARG]
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below
-    push rax
+    mov [rbp - UNH_S1], rax
     mov rdi, [rbp - UNH_KEY]
     call obj_decref
-    pop rax
+    mov rax, [rbp - UNH_S1]
     test rax, rax
     jz .suh_no_object
     V_TEST_PTR rax, rcx

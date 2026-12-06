@@ -6,18 +6,15 @@
 %include "threadstate.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_realloc
 extern ap_free
 extern ap_memcpy
 extern ap_strlen
-extern ap_strcmp
 extern getenv
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern obj_call_n
 extern obj_getattr_opt
 extern obj_is_true
@@ -31,9 +28,6 @@ extern set_new_of_type
 extern set_reserve
 extern set_add
 extern frozenset_type
-extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_Exception_type
@@ -455,7 +449,7 @@ DEF_FUNC sys_audit_fn, SAF_FRAME
 .saf_type:
     SET_EXC exc_TypeError_type, "audit() argument 'event' must be str"
 .saf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_audit_fn
@@ -539,7 +533,7 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
 .saa_not_call:
     SET_EXC exc_TypeError_type, "argument must be callable"
 .saa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC sys_addaudithook_fn
@@ -863,7 +857,7 @@ DEF_FUNC sys_breakpointhook_v2, SBH_FRAME
     jz .sbh_fail_ret
     call ap_free
 .sbh_fail_ret:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -964,7 +958,7 @@ DEF_FUNC sys_current_exceptions_fn, SCE_FRAME
     mov rdi, [rbx + ThreadState.handled_exception]
     test rdi, rdi
     jnz .sce_have_exc
-    lea rdi, [rel none_singleton]
+    LOAD_NONE rdi
 .sce_have_exc:
     mov [r12 + 8], rdi
     push rcx
@@ -1038,7 +1032,7 @@ DEF_FUNC sys_current_exceptions_fn, SCE_FRAME
 .sce_arity:
     SET_EXC exc_TypeError_type, "_current_exceptions() takes no arguments"
 .sce_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

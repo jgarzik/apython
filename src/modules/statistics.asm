@@ -7,7 +7,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern builtin_func_new_checked
 extern dict_new
@@ -28,7 +27,7 @@ section .text
 ;; stat_horner(xmm0 = r, rdi = coeffs double*, ecx = count) -> xmm0 = poly(r)
 ;; Evaluates Horner polynomial of length `count` (descending degree).
 ;; ============================================================================
-DEF_FUNC_BARE stat_horner
+DEF_FUNC_BARE_LOCAL stat_horner
     movsd xmm1, [rdi]
     add rdi, 8
     dec ecx

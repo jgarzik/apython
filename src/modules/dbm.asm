@@ -21,7 +21,6 @@
 %include "sync.inc"
 %include "posixpath.inc"
 
-ASM_INIT
 
 ; --- runtime / allocator / objects ---
 extern ap_free
@@ -41,16 +40,12 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_install
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
 extern list_new
 extern module_new
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
 extern oserror_new
 extern posix_path_arg
@@ -157,7 +152,7 @@ DEF_FUNC_LOCAL dbm_str_from_locale, DSL_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC dbm_str_from_locale
@@ -480,7 +475,7 @@ DEF_FUNC_LOCAL dbm_subscript, DSUB_FRAME
     OBJ_UNLOCK rbx
     call dbm_set_closed
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -833,7 +828,7 @@ DEF_FUNC_LOCAL dbm_m_get, DGET_FRAME
     push rbx
     NO_KEYWORDS_RET "get() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
     mov rax, [rdi + 16]

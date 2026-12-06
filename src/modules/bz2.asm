@@ -27,11 +27,8 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 
-extern none_singleton
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
@@ -125,7 +122,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE bc_handle_at
+DEF_FUNC_BARE_LOCAL bc_handle_at
     xor eax, eax
     test rdi, rdi
     js .bha_no
@@ -155,7 +152,7 @@ END_FUNC bc_handle_at
 ;; bc_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE bc_arg_int
+DEF_FUNC_BARE_LOCAL bc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -175,7 +172,7 @@ END_FUNC bc_arg_int
 ;; A str is refused rather than encoded, as it is for zlib: guessing an
 ;; encoding would be worse than the error.
 ;; ============================================================================
-DEF_FUNC_BARE bc_buffer
+DEF_FUNC_BARE_LOCAL bc_buffer
     V_TEST_PTR rdi, rax
     ja .bb_no
     test rdi, rdi
@@ -232,7 +229,7 @@ END_FUNC bc_buffer
 ;; defined in Python.  lib/_bz2.py maps the sentence back to the class CPython
 ;; raises; the mapping is by exact text, and both halves say so.
 ;; ============================================================================
-DEF_FUNC bc_set_bz
+DEF_FUNC_LOCAL bc_set_bz
     cmp edi, -3
     je .brz_mem
     cmp edi, -4
@@ -327,7 +324,7 @@ DEF_FUNC_LOCAL bc_slot, BS_FRAME
     RT_UNLOCK_GATED bc_handle_lock
 .bs_oom:
     SET_EXC exc_ValueError_type, "Out of memory"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -344,7 +341,7 @@ BN_H     equ 8
 BN_MODE  equ 16
 BN_LEVEL equ 24
 BN_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC bc_stream_new, BN_FRAME
+DEF_FUNC_LOCAL bc_stream_new, BN_FRAME
     cmp rsi, 2
     jne .bn_nargs
     push rdi
@@ -457,7 +454,7 @@ BF_OUTLEN equ 72
 BF_RES    equ 80            ; the bytes, while the buffers are freed
 BF_CODE   equ 88            ; the libbzip2 return code, across a call
 BF_FRAME  equ 96            ; + 2 pushes = 112, 16-aligned
-DEF_FUNC bc_stream_feed, BF_FRAME
+DEF_FUNC_LOCAL bc_stream_feed, BF_FRAME
     push rbx
     push r12
     mov r12, rsp
@@ -880,7 +877,7 @@ END_FUNC bc_stream_feed
 BT_H     equ 8
 BT_TUP   equ 16
 BT_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC bc_stream_state, BT_FRAME
+DEF_FUNC_LOCAL bc_stream_state, BT_FRAME
     cmp rsi, 1
     jne .bt_nargs
     xor esi, esi
@@ -982,7 +979,7 @@ END_FUNC bc_bytes_or_empty
 BR_H     equ 8
 BR_IDX   equ 16
 BR_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC bc_stream_free, BR_FRAME
+DEF_FUNC_LOCAL bc_stream_free, BR_FRAME
     cmp rsi, 1
     jne .br_nargs
     xor esi, esi

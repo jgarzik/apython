@@ -32,17 +32,12 @@
 %include "object.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern dict_get_str
 extern dict_set_str
 extern dict_new
-extern dict_get
-extern dict_set
 extern dict_del
 extern list_new
-extern list_append
-extern obj_decref
 extern obj_try_incref
 extern ap_malloc
 extern ap_realloc
@@ -99,8 +94,7 @@ END_FUNC sub_table_refresh
 ;;
 ;; _abc_subclasscheck reads it directly for step 6, which is why it is global.
 ;; ============================================================================
-global sub_list_for_type
-DEF_FUNC sub_list_for_type, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sub_list_for_type, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rel subclass_table]
@@ -655,7 +649,7 @@ DEF_FUNC type_method_subclasses, TMS_FRAME
 .tms_type:
     SET_EXC exc_TypeError_type, "__subclasses__() requires a type"
 .tms_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave

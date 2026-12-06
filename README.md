@@ -141,7 +141,7 @@ in-tree compiler end to end.
 
 | Command | What it runs |
 |---------|--------------|
-| `make check` | Main differential test suite, assembly linter (`src/compiler/lint.py`), and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes |
+| `make check` | Main differential test suite, assembly linter (`src/compiler/lint.py`), binary-level stack-alignment and ELF-hardening probes (`tests/align_probe.py`, `tests/binary_probe.py`), the lint rule self-test (`tests/lint_selftest.py`), and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes |
 | `make check-cpython` | Curated CPython 3.12 stdlib test corpus (`tests/cpython/`, `.pyc`) |
 | `make check-source` | Main test suite compiled from `.py` by apython's own compiler |
 | `make check-cpython-source` | Curated CPython corpus compiled from `.py` by apython's own compiler |
@@ -183,6 +183,8 @@ in-tree compiler end to end.
   - `POOL_TINY=1` — shrinks the pool reservation to 1 MiB to stress
     pool-to-libc fallback crossover.
   - `NO_POOL=1` — compiles out the pool allocator entirely.
+  - `NO_COLD_SPLIT=1` — keeps refcount slow paths inline instead of in
+    `.text.unlikely` (A/B measurement of the hot/cold layout).
   - `HELGRIND=1` — emits Valgrind Helgrind client-request annotations for
     futex locks, BRC/sharded RC handoffs, and STW/QSBR boundaries.
 

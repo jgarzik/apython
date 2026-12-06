@@ -10,34 +10,24 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_str
 extern obj_decref
-extern obj_dealloc
 extern builtin_isinstance
 extern builtin_issubclass
 extern bool_true
 extern bool_false
-extern none_singleton
 extern str_type
 extern bool_type
 extern float_type
 extern ap_malloc
 extern ap_free
 extern set_exception
-extern sys_write
-extern fileobj_write_fd
-extern range_new
 extern range_new_v
 extern int_to_i64
-extern obj_as_index
-extern obj_as_index_clamped
 extern init_iter_types
 extern obj_repr
 extern ap_memcpy
-extern user_type_metatype
 extern super_type
 extern staticmethod_type
 extern classmethod_type
@@ -114,26 +104,19 @@ extern exc_DeprecationWarning_type
 extern exc_UserWarning_type
 extern exc_BaseExceptionGroup_type
 extern exc_ExceptionGroup_type
-extern exc_CancelledError_type
 extern exc_StopAsyncIteration_type
 extern exc_TimeoutError_type
 
 ; --- moved to a sibling file by the split ---
 extern builtin___build_class__
 
-extern none_type
 
 extern int_type
 
-extern dict_add_builtin_func
 
-extern bfg_get_builtin
 extern builtin_func_dealloc
-extern builtin_func_dunder_get
 extern builtin_func_getattr
 extern builtin_func_repr
-extern builtin_kind_of
-extern type_stamp_methods
 
 section .text
 
@@ -729,7 +712,7 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     ; through to the write attempt, which is what names the type: CPython
     ; answers `sys.stdout = 5; print(x)` with "'int' object has no attribute
     ; 'write'", where producing nothing silently loses the output.
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .psr_is_none
     leave
@@ -1019,10 +1002,11 @@ PR_KW_SEP    equ 96
 PR_KW_END    equ 88
 PR_KW_FILE   equ 80
 PR_KW_FLUSH  equ 72
-PR_FRAME     equ 4200            ; + 5 pushes = 4240, 16-aligned; the 4096-byte
-                                 ; buffer sits below PR_KW_SEP
+PR_BUF       equ 4200  ; the 4096-byte output buffer, [rbp - PR_BUF, + 4096),
+                       ; which sits below PR_KW_SEP
+PR_S1        equ PR_BUF + 8     ; a value held across one call
+PR_FRAME     equ PR_BUF + 16    ; 4216 (S1 + 8 pad), + 5 pushes = 4256, 16-aligned
 
-extern ap_strcmp
 extern math_bind_kw_named
 extern obj_is_true
 extern rbt_append_cstr
@@ -1095,7 +1079,7 @@ DEF_FUNC builtin_print, PR_FRAME
     ; file kwarg: store the sink object itself (supports any object with a
     ; write() method, such as StringIO).  None means sys.stdout (slot stays 0).
     mov rax, [rbp - PR_KW_FILE]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .print_no_kw
     mov [rbp - PR_SINK], rax
@@ -1152,7 +1136,7 @@ align 16
     jae .flush_and_write_direct
 
     ; Copy string data into buffer
-    lea rdi, [rbp - PR_FRAME + r15] ; dest = buf + offset
+    lea rdi, [rbp - PR_BUF + r15] ; dest = buf + offset
     lea rsi, [r14 + PyStrObject.data]  ; src = str data
     mov rdx, rcx                ; len
     ; Inline small copy (most strings are short)
@@ -1180,7 +1164,7 @@ align 16
     ; Default: single space
     cmp qword [rbp - PR_DIRECT], 0
     jne .print_def_sep_direct
-    mov byte [rbp - PR_FRAME + r15], ' '
+    mov byte [rbp - PR_BUF + r15], ' '
     inc r15
     jmp .print_loop
 .print_def_sep_direct:
@@ -1204,14 +1188,14 @@ align 16
     cmp rdx, 4096
     jae .print_sep_direct
     ; Copy sep bytes into buffer
-    lea rdi, [rbp - PR_FRAME + r15]
+    lea rdi, [rbp - PR_BUF + r15]
     lea rsi, [rax + PyStrObject.data]
     mov rdx, rcx
     test rcx, rcx
     jz .print_sep_done
-    push rcx
+    mov [rbp - PR_S1], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - PR_S1]
 .print_sep_done:
     add r15, rcx
     jmp .print_loop
@@ -1221,7 +1205,7 @@ align 16
     test r15, r15
     jz .print_sep_write
     mov rdi, [rbp - PR_SINK]
-    lea rsi, [rbp - PR_FRAME]
+    lea rsi, [rbp - PR_BUF]
     mov rdx, r15
     call print_sink_write
     test eax, eax
@@ -1243,7 +1227,7 @@ align 16
     test r15, r15
     jz .write_direct
     mov rdi, [rbp - PR_SINK]
-    lea rsi, [rbp - PR_FRAME]      ; buf
+    lea rsi, [rbp - PR_BUF]      ; buf
     mov rdx, r15                ; len
     call print_sink_write
     test eax, eax
@@ -1302,14 +1286,12 @@ align 16
     extern exc_fetch
     extern exc_restore
     call exc_fetch
-    push rax
-    push rax                    ; twice: rsp keeps its alignment
+    mov [rbp - PR_S1], rax
     mov rdi, [rbp - PR_SINK]
-    lea rsi, [rbp - PR_FRAME]
+    lea rsi, [rbp - PR_BUF]
     mov rdx, r15
     call print_sink_write
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PR_S1]
     call exc_restore
 .psf_return:
     PRINT_DROP_SINK
@@ -1329,7 +1311,7 @@ align 16
     jne .print_custom_end
 
     ; Default: newline
-    mov byte [rbp - PR_FRAME + r15], 10
+    mov byte [rbp - PR_BUF + r15], 10
     inc r15
     jmp .print_do_flush
 
@@ -1344,14 +1326,14 @@ align 16
     lea rdx, [r15 + rcx + 2]
     cmp rdx, 4096
     jae .print_end_direct
-    lea rdi, [rbp - PR_FRAME + r15]
+    lea rdi, [rbp - PR_BUF + r15]
     lea rsi, [rax + PyStrObject.data]
     mov rdx, rcx
     test rcx, rcx
     jz .print_end_copy_done
-    push rcx
+    mov [rbp - PR_S1], rcx
     call ap_memcpy
-    pop rcx
+    mov rcx, [rbp - PR_S1]
 .print_end_copy_done:
     add r15, rcx
     jmp .print_do_flush
@@ -1360,7 +1342,7 @@ align 16
     test r15, r15
     jz .print_end_write
     mov rdi, [rbp - PR_SINK]
-    lea rsi, [rbp - PR_FRAME]
+    lea rsi, [rbp - PR_BUF]
     mov rdx, r15
     call print_sink_write
     test eax, eax
@@ -1379,7 +1361,7 @@ align 16
 .print_do_flush:
     ; Single write for the whole line
     mov rdi, [rbp - PR_SINK]
-    lea rsi, [rbp - PR_FRAME]      ; buf
+    lea rsi, [rbp - PR_BUF]      ; buf
     mov rdx, r15                ; len
     call print_sink_write
     test eax, eax
@@ -1396,7 +1378,7 @@ align 16
     PRINT_DROP_SINK
 
     ; Return None (with INCREF)
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 
     pop r15
@@ -1422,7 +1404,7 @@ DEF_FUNC_LOCAL print_str_or_none, PSN_FRAME
     xor eax, eax
     test rdi, rdi
     jz .psn_ret                 ; not given
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .psn_ret                 ; None: the default
     V_TEST_PTR rdi, rcx
@@ -1701,12 +1683,10 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start, kept where the error exit finds it
-    push rax
     mov rdi, [rbx + 8]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov r12, rax               ; stop, likewise: nargs is no longer needed
-    push rax
     mov rdi, [rbx + 16]        ; args[2]
     call range_arg_value
     ERR_NULL .range_fail_stop
@@ -1718,8 +1698,8 @@ DEF_FUNC builtin_range, RNG_FRAME
     V_PACK_I64 rcx, r8
     cmp rdx, rcx
     je .range_zero_step
-    pop rsi                    ; stop
-    pop rdi                    ; start
+    mov rsi, r12               ; stop
+    mov rdi, r13               ; start
     call range_new_v
     jmp .range_done
 
@@ -1731,8 +1711,6 @@ DEF_FUNC builtin_range, RNG_FRAME
 .range_fail_start:
     DECREF_V r13, rax
 .range_fail:
-    ; The three-argument form arrives with its two pushes outstanding.
-    lea rsp, [rbp - RNG_FRAME - 24]
     RET_NULL                    ; range's tp_new answers the pair
     pop r13
     pop r12
@@ -1753,7 +1731,7 @@ END_FUNC builtin_range
 ;; Fails: 0
 ;; repr(obj)
 ;; ============================================================================
-DEF_FUNC builtin_repr
+DEF_FUNC_LOCAL builtin_repr
 
     cmp rsi, 1
     jne .repr_error
@@ -1840,7 +1818,9 @@ BF_RET    equ 56            ; and what its __float__ answered with
 ; hand-picked, so growing the scalars above cannot walk into it.
 BF_TMPLLEN equ 320
 BF_TMPL   equ 64 + BF_TMPLLEN
-BF_FRAME  equ BF_TMPL       ; + 0 pushes = 384, 16-aligned
+BF_S1     equ 392           ; spill slots, by nesting depth
+BF_S2     equ 400
+BF_FRAME  equ 400           ; 384 + 16 slots, + 0 pushes = 400, 16-aligned
 DEF_FUNC builtin_float, BF_FRAME
 
     test rsi, rsi
@@ -1918,7 +1898,7 @@ DEF_FUNC builtin_float, BF_FRAME
     ; A NULL is "it raised" and nothing else.  Untested, it fell through to
     ; the generic path -- which reads ob_type off rdi, and rdi was the NULL's
     ; own payload, so the exception became a SIGSEGV.
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1962,11 +1942,11 @@ DEF_FUNC builtin_float, BF_FRAME
     ; ...and the value comes back as an EXACT float, as CPython's does.
     mov rdi, [rbp - BF_RET]
     mov rax, [rdi + PyFloatObject.value]
-    push rax
-    push rax                    ; a pair, so the call stays 16-byte aligned
+    mov [rbp - BF_S1], rax
+    mov [rbp - BF_S2], rax
     call obj_decref
-    pop rax
-    pop rax
+    mov rax, [rbp - BF_S2]
+    mov rax, [rbp - BF_S1]
     V_FROM_F64 rax, rdx
     leave
     ret
@@ -1974,7 +1954,7 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_dunder_warn_raised:
     mov rdi, [rbp - BF_RET]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 
@@ -1994,10 +1974,10 @@ DEF_FUNC builtin_float, BF_FRAME
 ;; with no name, or a name too long for the buffer, leaves the prefix out --
 ;; which is the wording int() and index() use anyway.
 .float_recv_prefix:
+    sub rsp, 8                  ; entered by `call`: realign for the calls below
     lea rax, [rbp - BF_TMPL]
     mov byte [rax], 0
-    push rax
-    push rax                    ; a pair, so the calls stay 16-byte aligned
+    mov [rbp - BF_S1], rax
     mov rdi, [rbp - BF_ARG]
     call value_type
     test rax, rax
@@ -2018,11 +1998,11 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, rax
     CSTRING rsi, "."
     call .float_append
-    add rsp, 16
+    add rsp, 8
     ret
 .frp_done:
-    pop rax
-    pop rax
+    mov rax, [rbp - BF_S1]
+    add rsp, 8
     ret
 
 ;; .float_append(rdi = where to write, rsi = a C string) -> rax = the NUL
@@ -2061,12 +2041,12 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_num_slow:
     ; float_to_f64 answers 0.0 for anything it does not recognise, so
     ; float(None) and float([1]) quietly produced 0.0.
-    push rdi
-    push rdi
+    mov [rbp - BF_S1], rdi
+    mov [rbp - BF_S2], rdi
     extern binop_is_number
     call binop_is_number
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - BF_S2]
+    mov rdi, [rbp - BF_S1]
     test eax, eax
     jz .float_try_index
 
@@ -2097,12 +2077,12 @@ DEF_FUNC builtin_float, BF_FRAME
     lea rdi, [rbp - BF_RET]
     mov esi, 1
     call builtin_float          ; err: forwarded to caller (OverflowError on huge GMP)
-    push rax
-    push rax
+    mov [rbp - BF_S1], rax
+    mov [rbp - BF_S2], rax
     mov rdi, [rbp - BF_RET]
     DECREF_V rdi, rcx
-    pop rax
-    pop rcx
+    mov rax, [rbp - BF_S2]
+    mov rcx, [rbp - BF_S1]
     leave
     ret
 
@@ -2159,22 +2139,22 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_from_rawbuf:
     ; Copy raw buffer bytes into a NUL-terminated heap buffer owned by BF_XLAT.
     mov [rbp - BF_XLEN], rax
-    push rsi
-    push rax
+    mov [rbp - BF_S1], rsi
+    mov [rbp - BF_S2], rax
     lea rdi, [rax + 1]
     call ap_malloc
-    pop rdx
-    pop rsi
+    mov rdx, [rbp - BF_S2]
+    mov rsi, [rbp - BF_S1]
     mov [rbp - BF_XLAT], rax
     mov rdi, rax
     mov byte [rdi + rdx], 0
     test rdx, rdx
     jz .float_str_have_data
-    push rdi
-    push rdi
+    mov [rbp - BF_S1], rdi
+    mov [rbp - BF_S2], rdi
     call ap_memcpy
-    pop rdi
-    pop rcx
+    mov rdi, [rbp - BF_S2]
+    mov rcx, [rbp - BF_S1]
     jmp .float_str_have_data
 
 .float_from_str:
@@ -2272,9 +2252,9 @@ DEF_FUNC builtin_float, BF_FRAME
     test rdi, rdi
     jz .float_str_kept
     movq rax, xmm0
-    push rax
+    mov [rbp - BF_S1], rax
     call ap_free
-    pop rax
+    mov rax, [rbp - BF_S1]
     movq xmm0, rax
 .float_str_kept:
     call float_from_f64                ; rax = double bits
@@ -2345,7 +2325,9 @@ END_FUNC add_builtin_str
 
 ;; add_builtin_type(rdi=dict, rsi=name_cstr, rdx=type_obj, rcx=tp_new_fn) -> nothing
 ;; Sets type_obj.tp_new = rcx and registers type_obj in the builtins dict.
-DEF_FUNC_LOCAL add_builtin_type
+ABT_S1    equ 8             ; spill slots, by nesting depth
+ABT_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL add_builtin_type, ABT_FRAME
     push rbx
     push r12
 
@@ -2357,7 +2339,7 @@ DEF_FUNC_LOCAL add_builtin_type
     mov [r12 + PyTypeObject.tp_new], rcx
 
     ; Create key string (heap — used as dict key, then DECREFed)
-    push r12
+    mov [rbp - ABT_S1], r12
     mov rdi, rsi
     call str_from_cstr_heap
     mov rcx, rax               ; key str
@@ -2365,12 +2347,12 @@ DEF_FUNC_LOCAL add_builtin_type
     ; dict_set(dict, key, type_obj)
     mov rdi, rbx
     mov rsi, rcx
-    pop rdx                    ; type_obj
-    push rcx                   ; save key for DECREF
+    mov rdx, [rbp - ABT_S1] ; type_obj
+    mov [rbp - ABT_S1], rcx ; save key for DECREF
     call dict_set_str
 
     ; DECREF key
-    pop rdi
+    mov rdi, [rbp - ABT_S1]
     call obj_decref
 
     pop r12
@@ -3039,7 +3021,9 @@ END_FUNC builtins_init
 ;; Types are immortal, so no DECREF needed on the value.
 ;; rdi=dict, rsi=name_cstr, rdx=type_ptr
 ;; ============================================================================
-DEF_FUNC_LOCAL add_exc_type_builtin
+AETB_S1   equ 8             ; spill slots, by nesting depth
+AETB_FRAME equ 16           ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL add_exc_type_builtin, AETB_FRAME
     push rbx
     push r12
 
@@ -3049,7 +3033,7 @@ DEF_FUNC_LOCAL add_exc_type_builtin
     ; Create key string (heap — used as dict key, then DECREFed)
     mov rdi, rsi
     call str_from_cstr_heap
-    push rax                   ; save key
+    mov [rbp - AETB_S1], rax ; save key
 
     ; dict_set(dict, key, type_ptr)
     ; INCREF the type (dict_set will INCREF it, types are immortal anyway)
@@ -3059,7 +3043,7 @@ DEF_FUNC_LOCAL add_exc_type_builtin
     call dict_set_str
 
     ; DECREF key
-    pop rdi
+    mov rdi, [rbp - AETB_S1]
     call obj_decref
 
     pop r12

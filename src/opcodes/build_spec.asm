@@ -28,20 +28,18 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
-extern obj_dealloc
 extern obj_decref
 extern list_iter_type
 extern range_iter_type
 extern list_type
 extern tuple_type
 extern op_for_iter
-extern op_binary_subscr
-extern op_store_subscr
 extern op_unpack_sequence
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_for_iter_range (214) -> nothing; pushes the next item, or jumps past
@@ -97,13 +95,10 @@ DEF_FUNC_BARE op_for_iter_range
 
     V_FROM_I64 rdx, rcx, .fir_box_slow
     mov r14, rdx                    ; cache yielded SmallInt in r14
-    add rbx, 2                      ; skip CACHE
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 .fir_box_slow:
     VPUSH_INT rdx, rcx              ; overflow outside +-2^50: box and stay S0
-    add rbx, 2                      ; skip CACHE
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .fir_exhausted:
     ; Pop iterator, skip CACHE + jump by (arg + 1)
     ; ecx = saved arg (from instruction word)
@@ -176,9 +171,7 @@ DEF_FUNC_BARE op_for_iter_list
     OBJ_UNLOCK r11
 
     add rsp, 8                     ; discard saved jump offset
-    add rbx, 2                     ; skip CACHE
-    DISPATCH_S1
-
+    DISPATCH_S1_SKIP 1
 .fil_unlock_exhausted:
     OBJ_UNLOCK r11
 .fil_exhausted:
@@ -269,9 +262,7 @@ DEF_FUNC_BARE %1
     VREPLACE2 rax
     DECREF_OBJ_LEAF rdi, rdx
 
-    add rbx, 2                      ; skip 1 CACHE entry
-    DISPATCH
-
+    DISPATCH_SKIP 1
 %%unlock_deopt:
 %if %3
     OBJ_UNLOCK rdi
@@ -324,9 +315,7 @@ DEF_FUNC_BARE op_store_subscr_list_int
     DECREF_V_LEAF rax, rdx            ; the value that was there
     DECREF_OBJ_LEAF r14, rdx          ; the container's stack reference
 
-    add rbx, 2                      ; skip 1 CACHE entry
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .ssl_unlock_deopt:
     OBJ_UNLOCK rdi
 .ssl_deopt:
@@ -394,9 +383,7 @@ DEF_FUNC_BARE %1
     OBJ_UNLOCK rdi
 %endif
     DECREF_OBJ_LEAF rdi, rdx
-    add rbx, 2                      ; skip 1 CACHE entry
-    DISPATCH
-
+    DISPATCH_SKIP 1
 %%unlock_deopt:
 %if %4
     OBJ_UNLOCK rdi
@@ -439,9 +426,7 @@ DEF_FUNC_BARE op_unpack_sequence_two_tuple
     mov [r13], r8
     add r13, 8
     DECREF_OBJ_LEAF rdi, rdx
-    add rbx, 2                      ; skip 1 CACHE entry
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .ust2_deopt:
     mov byte [rbx - 2], OP_UNPACK_SEQUENCE
     jmp op_unpack_sequence

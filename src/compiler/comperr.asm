@@ -31,12 +31,9 @@ extern obj_decref
 extern str_new_heap
 extern ast_at
 extern ast_span_at
-extern none_singleton
 extern rbt_append_cstr
 extern msg_append_i64
 extern type_is_subtype
-extern obj_incref
-extern obj_dealloc
 extern import_module
 extern comp_set_pending
 
@@ -79,7 +76,7 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rcx, [rbx + Comp.filename]
     test rcx, rcx
     jnz .have_file
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .have_file:
     INCREF rcx
     mov [rdx], rcx
@@ -99,7 +96,7 @@ DEF_FUNC comp_attach_location, AL_FRAME
     test rax, rax
     jnz .have_text
     ; A slot in a tuple must hold a real Value: None, not NULL.
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .have_text:
     mov rdx, [rbp - AL_INNER]
@@ -200,7 +197,7 @@ END_FUNC comp_attach_location
 ;;   -> rax = 0-based Unicode code-point column
 ;; Counts UTF-8 non-continuation bytes in line_str[0 .. min(byte_col, ob_size)).
 ;; ============================================================================
-DEF_FUNC_BARE comp_byte_to_char_col
+DEF_FUNC_BARE_LOCAL comp_byte_to_char_col
     test rdi, rdi
     jz .cbtc_raw
     mov rcx, [rdi + PyStrObject.ob_size]
@@ -240,7 +237,7 @@ END_FUNC comp_byte_to_char_col
 LT_LINE  equ 16
 LT_START equ 32
 LT_FRAME equ 40           ; + 1 push = 48
-DEF_FUNC comp_line_text, LT_FRAME
+DEF_FUNC_LOCAL comp_line_text, LT_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - LT_LINE], rsi
@@ -631,8 +628,7 @@ END_FUNC comp_msg_ucode
 ;; character: `invalid non-UTF-8 byte 0xe9`.  comp_msg_ucode is the other
 ;; spelling, uppercase and at least four digits, for a code point.
 ;; ============================================================================
-global comp_msg_hex2
-DEF_FUNC_BARE comp_msg_hex2
+DEF_FUNC_BARE_LOCAL comp_msg_hex2
     mov ecx, 4
 .cmh_emit:
     mov eax, esi
@@ -730,8 +726,8 @@ END_FUNC comp_warn_span
 ;; ============================================================================
 CEW_C     equ 8
 CEW_FN    equ 16
-CEW_MOD   equ 24
 CEW_ARGS  equ 64            ; four Values, ending here
+CEW_TMP   equ 72            ; a temporary held across a call
 CEW_FRAME equ 72            ; + 1 push = 80, 16-aligned
 global comp_emit_warnings
 DEF_FUNC comp_emit_warnings, CEW_FRAME
@@ -764,10 +760,10 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     lea rcx, [rdi + Comp.warns]
     imul eax, ebx, CompWarn_size
     add rcx, rax
-    push rcx
+    mov [rbp - CEW_TMP], rcx
     lea rdi, [rcx + CompWarn.msg]
     call str_from_cstr_heap
-    pop rcx
+    mov rcx, [rbp - CEW_TMP]
     test rax, rax
     jz .cew_failed
     mov [rbp - CEW_ARGS], rax
@@ -785,10 +781,10 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     lea rsi, [rbp - CEW_ARGS]
     mov edx, 4
     call obj_call_n             ; err: .cew_raised, below
-    push rax
+    mov [rbp - CEW_TMP], rax
     mov rdi, [rbp - CEW_ARGS]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CEW_TMP]
     test rax, rax
     jz .cew_raised
     XDECREF_V rax, rcx
@@ -873,8 +869,7 @@ END_FUNC comp_emit_warnings
 ;; main flushes it once the interpreter is up.  The filename is kept alive
 ;; because the Comp that owned it is freed on the way out.
 ;; ============================================================================
-global comp_defer_warnings
-DEF_FUNC_BARE comp_defer_warnings
+DEF_FUNC_BARE_LOCAL comp_defer_warnings
     push rbx
     mov rbx, rdi
     mov ecx, [rbx + Comp.warn_n]
@@ -921,6 +916,7 @@ END_FUNC comp_defer_warnings
 ;; ============================================================================
 CFW_ARGS  equ 32            ; four Values, ending here
 CFW_FN    equ 40
+CFW_TMP   equ 48            ; a temporary held across a call
 CFW_FRAME equ 56            ; + 1 push = 64, 16-aligned
 global comp_flush_warnings
 DEF_FUNC comp_flush_warnings, CFW_FRAME
@@ -943,10 +939,10 @@ DEF_FUNC comp_flush_warnings, CFW_FRAME
     lea rcx, [rel cpw_warns]
     imul eax, ebx, CompWarn_size
     add rcx, rax
-    push rcx
+    mov [rbp - CFW_TMP], rcx
     lea rdi, [rcx + CompWarn.msg]
     call str_from_cstr_heap
-    pop rcx
+    mov rcx, [rbp - CFW_TMP]
     test rax, rax
     jz .cfw_drop
     mov [rbp - CFW_ARGS], rax
@@ -962,10 +958,10 @@ DEF_FUNC comp_flush_warnings, CFW_FRAME
     lea rsi, [rbp - CFW_ARGS]
     mov edx, 4
     call obj_call_n             ; err: .cfw_drop, below
-    push rax
+    mov [rbp - CFW_TMP], rax
     mov rdi, [rbp - CFW_ARGS]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CFW_TMP]
     test rax, rax
     jz .cfw_drop                ; a filter set to "error" raised it
     XDECREF_V rax, rcx
@@ -1059,9 +1055,11 @@ END_FUNC cew_lookup_warn_explicit
 DEF_FUNC_BARE comp_error
     push r9
     push r10
+    sub rsp, 8                  ; entry 8 + two pushes + 8: 16-aligned call
     mov r9d, ecx
     lea r10d, [r8d + 1]
     call comp_error_span
+    add rsp, 8
     pop r10
     pop r9
     ret
@@ -1156,132 +1154,6 @@ DEF_FUNC_BARE comp_failed
     ret
 END_FUNC comp_failed
 
-;; ============================================================================
-;; comp_source_span(rdi = Comp*, esi = a node index)
-;;   -> rax = a pointer into Comp.src, rdx = its length; rax = 0 when the
-;;      node carries no end position
-;;
-;; The source text the node was written as, from its start to its end.  What
-;; PEP 563 stores in __annotations__.
-;;
-;; Both ends are (line, column) pairs: the start is in the node itself and the
-;; end in the parallel AstSpan, whose end_lineno is -1 when it was never
-;; recorded -- which is the one case this answers 0 for, so the caller can
-;; fall back to evaluating the annotation as it always did.
-;;
-;; This is a SLICE, not an unparse.  CPython emits the text its own unparser
-;; produces, so `x: (int)` is 'int' there and '(int)' here, and a multi-line
-;; annotation keeps its newlines; DIVERGENCES.md records that.  Everything
-;; the difference costs is cosmetic -- the string still evaluates to the same
-;; object, which is what typing.get_type_hints does with it.
-;; ============================================================================
-CSS_NODE  equ 8
-CSS_ENDL  equ 16
-CSS_ENDC  equ 24
-CSS_START equ 32
-CSS_FRAME equ 40            ; + 1 push = 48, 16-aligned
-global comp_source_span
-DEF_FUNC comp_source_span, CSS_FRAME
-    push rbx
-    mov rbx, rdi
-    mov [rbp - CSS_NODE], rsi
-
-    mov rdi, rbx
-    mov esi, [rbp - CSS_NODE]
-    call ast_span_at
-    test rax, rax
-    jz .css_none
-    mov ecx, [rax + AstSpan.end_lineno]
-    cmp ecx, -1
-    je .css_none
-    movsxd rcx, ecx
-    mov [rbp - CSS_ENDL], rcx
-    mov ecx, [rax + AstSpan.end_col]
-    movsxd rcx, ecx
-    mov [rbp - CSS_ENDC], rcx
-
-    mov rdi, rbx
-    mov rsi, [rbp - CSS_NODE]
-    call ast_at
-    test rax, rax
-    jz .css_none
-    mov edx, [rax + AstNode.lineno]
-    mov ecx, [rax + AstNode.col]
-    mov rdi, rbx
-    movsxd rsi, edx
-    movsxd rdx, ecx
-    call css_offset
-    cmp rax, -1
-    je .css_none
-    mov [rbp - CSS_START], rax
-
-    mov rdi, rbx
-    mov rsi, [rbp - CSS_ENDL]
-    mov rdx, [rbp - CSS_ENDC]
-    call css_offset
-    cmp rax, -1
-    je .css_none
-    sub rax, [rbp - CSS_START]
-    jle .css_none
-    mov rdx, rax
-    mov rax, [rbx + Comp.src]
-    add rax, [rbp - CSS_START]
-    pop rbx
-    leave
-    ret
-.css_none:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-END_FUNC comp_source_span
-
-;; ============================================================================
-;; css_offset(rdi = Comp*, rsi = a 1-based line, rdx = a 0-based column)
-;;   -> rax = the byte offset into Comp.src, or -1
-;;
-;; The column is a BYTE offset within the line, which is what the lexer
-;; records; a source with a multi-byte character before the annotation is
-;; therefore sliced correctly without any code-point arithmetic.
-;; ============================================================================
-CSO_COL   equ 8
-CSO_FRAME equ 16            ; + 1 push = 24... 16 + 8 = 24, so pad
-DEF_FUNC_LOCAL css_offset, 8
-    push rbx
-    mov rbx, rdi
-    cmp rsi, 1
-    jl .cso_none
-    mov r8, [rbx + Comp.src]
-    test r8, r8
-    jz .cso_none
-    xor ecx, ecx                        ; byte position
-    mov r9d, 1                          ; current line
-.cso_scan:
-    cmp r9, rsi
-    jae .cso_at_line
-    cmp rcx, [rbx + Comp.srclen]
-    jae .cso_none
-    cmp byte [r8 + rcx], 10
-    jne .cso_next
-    inc r9
-.cso_next:
-    inc rcx
-    jmp .cso_scan
-.cso_at_line:
-    add rcx, rdx
-    cmp rcx, [rbx + Comp.srclen]
-    ja .cso_none
-    mov rax, rcx
-    pop rbx
-    leave
-    ret
-.cso_none:
-    mov rax, -1
-    pop rbx
-    leave
-    ret
-END_FUNC css_offset
 
 section .data
 cds_fn_cache: dq 0
@@ -1361,7 +1233,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rcx, [rbp - CDS_FILE]
     test rcx, rcx
     jnz .cds_nul_have_fn
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .cds_nul_have_fn:
     INCREF rcx
     mov [rdx], rcx
@@ -1374,7 +1246,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop rax                             ; text or 0
     test rax, rax
     jnz .cds_nul_have_txt
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .cds_nul_have_txt:
     mov [rdx + 24], rax
@@ -1406,7 +1278,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop rdi
     extern exc_install
     call exc_install
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1426,7 +1298,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     lea rdi, [rel exc_SyntaxError_type]
     CSTRING rsi, "source code cannot contain null bytes"
     call set_exception
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1657,7 +1529,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
 .cds_fail_restore:
     mov rcx, [rbp - CDS_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -1689,7 +1561,7 @@ DEF_FUNC comp_check_nul_str, 8
     lea rdi, [rel exc_SyntaxError_type]
     CSTRING rsi, "source code string cannot contain null bytes"
     call set_exception
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1895,7 +1767,7 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     CSTRING rsi, "compile() arg 2 must be a string, bytes or os.PathLike object"
     call set_exception
 .cdf_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

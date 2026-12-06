@@ -20,7 +20,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern pause
 extern mallopt
@@ -34,7 +33,6 @@ extern sigemptyset
 extern pthread_sigmask
 extern thread_running_reset
 extern signal_run_pending
-extern fatal_error
 extern rt_threaded
 extern rt_mutex_lock
 extern rt_mutex_unlock
@@ -125,7 +123,7 @@ DEF_FUNC rt_init
     call mallopt
     call pthread_self
     mov [gs:ThreadState.ts_ident], rax
-    mov eax, SYS_gettid_nr
+    mov eax, SYS_gettid
     syscall
     mov [gs:ThreadState.ts_native_id], rax
     mov rax, [gs:ThreadState.ts_self]
@@ -519,7 +517,6 @@ GF_ERR   equ 152                ; saved -errno on fork failure
 GF_SBUF  equ 160                ; sharded_rc_sync_stw dead buf
 GF_SLEN  equ 168                ; sharded_rc_sync_stw dead len
 GF_FRAME equ 176                ; + 0 pushes = 176, 16-aligned
-SYS_gettid_nr   equ 186
 SIG_SETMASK_HOW equ 2
 DEF_FUNC rt_fork, GF_FRAME
     mov qword [rbp - GF_STW], 0
@@ -591,7 +588,7 @@ DEF_FUNC rt_fork, GF_FRAME
     mov qword [rax + ThreadState.ts_next], 0
     mov qword [rax + ThreadState.ts_prev], 0
     mov dword [rel type_lock], 0
-    mov eax, SYS_gettid_nr
+    mov eax, SYS_gettid
     syscall
     mov [gs:ThreadState.ts_native_id], rax
     ; Run every registered post-fork subsystem reset in table order.
@@ -661,8 +658,7 @@ section .text
 GBC_FN    equ 8
 GBC_ARGS  equ 56                ; six words, rdi lowest
 GBC_FRAME equ 64                ; + 0 pushes = 64, 16-aligned
-global rt_blocking_call
-rt_blocking_call:
+DEF_FUNC_BARE rt_blocking_call
     cmp byte [rel rt_threaded], 0
     je .gbc_direct
     cmp qword [rel rt_finalizing], 0
@@ -698,4 +694,4 @@ rt_blocking_call:
     ret
 .gbc_direct:
     jmp rax
-.end:
+END_FUNC rt_blocking_call

@@ -9,7 +9,6 @@ extern exc_IndexError_type
 extern exc_ValueError_type
 extern exc_SystemError_type
 extern set_exception
-extern none_singleton
 extern bool_true
 extern bool_false
 extern ap_free
@@ -19,7 +18,6 @@ extern ap_memcmp
 extern ap_memset
 extern ap_strcmp
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern obj_richcompare_bool
 extern str_from_cstr
@@ -62,45 +60,6 @@ CN_FRAME equ 16             ; + 2 pushes = 32
 ;;     of inline cache at [rbx+2..rbx+7] and op_compare_op reads byte [rbx+2];
 ;;     either can sit on the last instruction of the object.
 ;; ============================================================================
-
-;; ============================================================================
-;; code_traverse(rdi=self) -> void
-;;
-;; A code object holds nine owned objects, and one of them -- co_consts -- can
-;; hold another code object.  With no tp_traverse the collector could not see
-;; through any of them, so a module's code holding a function's code holding
-;; a reference back through func_globals was a cycle it could not break.
-;;
-;; The nine are not contiguous: co_code_len, co_posonlyargcount and
-;; co_firstlineno sit between co_exceptiontable and co_linetable, so this
-;; cannot be a strided loop the way code_spec_clear is.
-;; ============================================================================
-global code_traverse
-DEF_FUNC code_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx + PyCodeObject.co_consts]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_names]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_localsplusnames]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_localspluskinds]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_filename]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_name]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_qualname]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_exceptiontable]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_linetable]
-    VISIT_PTR rdi
-    pop rbx
-    leave
-    ret
-END_FUNC code_traverse
 
 ;; No tp_clear.  Clearing co_consts is not something a code object can
 ;; survive: a generator suspended on it keeps the code alive through its frame,
@@ -262,7 +221,7 @@ END_FUNC code_spec_clear
 ;; code_dealloc(rdi=self) -> void
 ;; Free code object and decref contained objects
 ;; ============================================================================
-DEF_FUNC code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -353,7 +312,7 @@ END_FUNC code_dealloc
 ;; ============================================================================
 ;; code_repr(PyObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC_BARE code_repr
+DEF_FUNC_BARE_LOCAL code_repr
     lea rdi, [rel code_repr_str]
     jmp str_from_cstr
 END_FUNC code_repr
@@ -474,7 +433,9 @@ END_FUNC code_names_of_kind
 ;; object; and everything else is a straight field read through
 ;; code_attr_table.
 ;; ============================================================================
-DEF_FUNC code_getattr
+CGA_TMP   equ 8             ; a table cursor or a result, across a call
+CGA_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC code_getattr, CGA_FRAME
     push rbx
     push r12
 
@@ -570,10 +531,10 @@ DEF_FUNC code_getattr
     mov rdi, [r8]                   ; name cstr, 0 terminates the table
     test rdi, rdi
     jz .cg_not_found
-    push r8
+    mov [rbp - CGA_TMP], r8
     lea rsi, [r12 + PyStrObject.data]
     call ap_strcmp
-    pop r8
+    mov r8, [rbp - CGA_TMP]
     test eax, eax
     jz .cg_found
     add r8, 24
@@ -593,7 +554,7 @@ DEF_FUNC code_getattr
     leave
     ret
 .cg_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop r12
     pop rbx
@@ -650,11 +611,11 @@ DEF_FUNC code_getattr
     mov esi, [rbx + PyCodeObject.co_code_len]
     extern bytes_from_data
     call bytes_from_data
-    push rax
+    mov [rbp - CGA_TMP], rax
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rax + PyBytesObject.ob_size]
     call code_despecialize_buf
-    pop rax
+    mov rax, [rbp - CGA_TMP]
     pop r12
     pop rbx
     leave
@@ -761,7 +722,7 @@ CPO_L2    equ 64            ; start column, or -1
 CPO_L3    equ 56            ; end column, or -1
 CPO_CUR   equ 120           ; the three-word resume cursor, ascending from here
 CPO_FRAME equ 128           ; + 0 pushes = 128
-DEF_FUNC code_method_co_positions, CPO_FRAME
+DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
     cmp rsi, 1                  ; bound, so self is the only argument
     jne .cpo_args
     mov rdi, [rdi]
@@ -875,7 +836,7 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     mov rdi, [rbp - CPO_LIST]
     call obj_decref
 .cpo_failed:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .cpo_args:
@@ -1311,7 +1272,7 @@ DEF_FUNC_LOCAL code_build_localsplus, CBLP_FRAME
     ret
 
 .cbl_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1457,7 +1418,6 @@ CCE_A     equ 8
 CCE_B     equ 16
 CCE_I     equ 24
 CCE_N     equ 32
-CCE_J     equ 40
 CCE_M     equ 48
 CCE_HASH  equ 56
 CCE_FRAME equ 64                ; + 2 pushes = 80, 16-aligned
@@ -1827,6 +1787,7 @@ CTN_FREE  equ 24                ; temp empty tuple if omitted
 CTN_CELL  equ 32                ; temp empty tuple if omitted
 CTN_EXCTB equ 40                ; temp empty bytes if omitted
 CTN_KINDS equ 48
+CTN_RES   equ 56                ; the new code object, across its sanitize
 CTN_SPEC  equ 56 + CodeSpec_size
 CTN_FRAME equ ((CTN_SPEC + 15) / 16) * 16 + 8   ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL code_type_new, CTN_FRAME
@@ -2054,10 +2015,10 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
 .ctn_build:
     mov rdi, r12
     call code_new
-    push rax
+    mov [rbp - CTN_RES], rax
     mov rdi, rax
     call code_sanitize_user_code
-    pop rax
+    mov rax, [rbp - CTN_RES]
     pop r13
     pop r12
     pop rbx
@@ -2115,10 +2076,10 @@ CR_TMP_VAR   equ 88          ; owned temp varnames tuple if extracted from src
 CR_TMP_CELL  equ 96          ; owned temp cellvars tuple if extracted from src
 CR_TMP_FREE  equ 104         ; owned temp freevars tuple if extracted from src
 CR_NEW_KINDS equ 112         ; out param for code_build_localsplus
+CR_TMP       equ 120         ; scratch across a call: table cursor, a result
 CR_SPEC      equ 120 + CodeSpec_size
 CR_FRAME     equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
-global code_method_replace
-DEF_FUNC code_method_replace, CR_FRAME
+DEF_FUNC_LOCAL code_method_replace, CR_FRAME
     push rbx
     push r12
     push r13
@@ -2222,10 +2183,10 @@ DEF_FUNC code_method_replace, CR_FRAME
     mov rdi, [r8]
     test rdi, rdi
     jz .cr_unknown_kw
-    push r8
+    mov [rbp - CR_TMP], r8
     lea rsi, [r13 + PyStrObject.data]
     call ap_strcmp
-    pop r8
+    mov r8, [rbp - CR_TMP]
     test eax, eax
     jz .cr_apply
     add r8, CR_ROW
@@ -2410,13 +2371,13 @@ DEF_FUNC code_method_replace, CR_FRAME
     ERR_NULL .cr_fail_spec
 
     ; Swap rebuilt localsplusnames and localspluskinds into CodeSpec
-    push rax
+    mov [rbp - CR_TMP], rax
     mov rdi, [r12 + CodeSpec.localsplusnames]
     test rdi, rdi
     jz .cr_no_old_lpn
     call obj_decref
 .cr_no_old_lpn:
-    pop rax
+    mov rax, [rbp - CR_TMP]
     mov [r12 + CodeSpec.localsplusnames], rax
     mov rdi, [r12 + CodeSpec.localspluskinds]
     test rdi, rdi
@@ -2456,17 +2417,17 @@ DEF_FUNC code_method_replace, CR_FRAME
     lea r12, [rbp - CR_SPEC]
     cmp [r12 + CodeSpec.code_bytes], rdx
     jne .cr_sanitize_user_code
-    push rax
+    mov [rbp - CR_TMP], rax
     lea rdi, [rax + PyCodeObject.co_code]
     mov esi, [rax + PyCodeObject.co_code_len]
     call code_despecialize_buf
-    pop rax
+    mov rax, [rbp - CR_TMP]
     jmp .cr_ret
 .cr_sanitize_user_code:
-    push rax
+    mov [rbp - CR_TMP], rax
     mov rdi, rax
     call code_sanitize_user_code
-    pop rax
+    mov rax, [rbp - CR_TMP]
 .cr_ret:
     pop r13
     pop r12
@@ -2499,7 +2460,7 @@ DEF_FUNC code_method_replace, CR_FRAME
 .cr_positional:
     SET_EXC exc_TypeError_type, "replace() takes no positional arguments"
 .cr_fail:
-    xor eax, eax
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2598,7 +2559,7 @@ section .text
 
 ;; ============================================================================
 ;; code.co_lines() -> an iterator of (start, end, lineno)
-DEF_FUNC code_method_co_lines
+DEF_FUNC_LOCAL code_method_co_lines
     call code_lines_list
     ERR_NULL .out
     mov rdi, rax
@@ -2808,7 +2769,7 @@ DEF_FUNC_LOCAL code_build_lnotab, CBL_FRAME
     mov rbx, [rcx + rax*8]              ; the (start, end, line) tuple
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov rdx, [rcx + 16]                 ; the line
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdx, rax
     je .cbl_next
     V_TO_I64 rdx
@@ -2950,8 +2911,7 @@ END_FUNC _get_co_lines_builtin
 ;; Out of range is an IndexError, which is what PyTuple_GetItem raises there.
 ;; Fails: 0
 ;; ============================================================================
-global code_method_varname_from_oparg
-DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
     jne .vfo_argerr
@@ -2977,7 +2937,7 @@ DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
 .vfo_argerr:
     SET_EXC exc_TypeError_type, "_varname_from_oparg() takes exactly 1 argument"
 .vfo_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

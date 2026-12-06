@@ -25,7 +25,6 @@
 extern dict_get_mro
 extern dict_set
 extern dict_new
-extern dict_get
 extern set_new
 extern set_add
 extern set_contains
@@ -34,12 +33,9 @@ extern module_new
 extern builtin_func_new
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern obj_is_true
 extern tuple_new
-extern type_getattr
 extern type_is_subtype
-extern sub_list_for_type
 extern type_check_is_class
 extern value_type
 extern ap_strcmp
@@ -50,7 +46,6 @@ extern bool_true
 extern bool_false
 extern none_singleton
 extern notimpl_singleton
-extern type_type
 
 section .text
 
@@ -256,7 +251,7 @@ DEF_FUNC_LOCAL abc_require_class, ARC_FRAME
     call set_no_attribute
     mov rdi, [rbp - ARC_NAME]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_require_class
@@ -303,7 +298,7 @@ DEF_FUNC_LOCAL abc_class_arg, ACA_FRAME
     CSTRING rdx, " given)"
     call set_type_error_counted
 .aca_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_class_arg
@@ -346,28 +341,30 @@ END_FUNC abc_getattr
 ;; Fails: -1
 ;;   -- the truth of its __isabstractmethod__ could not be asked.
 ;; ============================================================================
-DEF_FUNC_LOCAL abc_is_abstract, 24
+AIA_S1    equ 32            ; spill slots, by nesting depth
+AIA_FRAME equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL abc_is_abstract, AIA_FRAME
     push rbx
     CSTRING rsi, "__isabstractmethod__"
-    push rdi
+    mov [rbp - AIA_S1], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - AIA_S1]
     mov rsi, rbx
     call abc_getattr
-    push rax
+    mov [rbp - AIA_S1], rax
     mov rdi, rbx
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AIA_S1]
     test rdi, rdi
     jz .aia_no
     mov rbx, rdi
     call obj_is_true            ; err: its -1, with the exception, is this function's too
-    push rax
+    mov [rbp - AIA_S1], rax
     mov rdi, rbx
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - AIA_S1]
     pop rbx
     leave
     ret
@@ -609,14 +606,14 @@ DEF_FUNC abc_init_func, AI_FRAME
     call abc_compute_abstracts
     ERR_M1 .ai_fail
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .bad:
     SET_EXC exc_TypeError_type, "_abc_init() requires a class"
 .ai_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_init_func
@@ -666,7 +663,9 @@ SC_NEG    equ 32
 SC_HOOK   equ 40
 SC_IDX    equ 48
 SC_REG    equ 56
-SC_FRAME  equ 64            ; + 2 pushes = 80
+SC_S1     equ 72            ; spill slots, by nesting depth
+SC_S2     equ 80
+SC_FRAME  equ 80            ; 64 + 16 slots, + 2 pushes = 96, 16-aligned
 DEF_FUNC abc_subclasscheck, SC_FRAME
     push rbx
     push r12
@@ -683,19 +682,18 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .no_state
     mov rdi, rax
     mov rsi, [rbp - SC_SUB]
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, rsi
     call abc_ref                ; what the set holds: a weak reference
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_contains
     ERR_M1 .error_ref
-    push rax
-    mov rdi, [rsp + 8]
+    mov [rbp - SC_S2], rax
+    mov rdi, [rbp - SC_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - SC_S2]
     test eax, eax
     jnz .yes
 
@@ -705,11 +703,9 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     call abc_state_get
     mov rcx, rax
     V_TO_I64 rax
-    push rax
-    sub rsp, 8
+    mov [rbp - SC_S1], rax
     DECREF_V rcx, rdx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SC_S1]
     cmp rax, [rel abc_invalidation_counter]
     jge .neg_current
     mov rdi, [rbp - SC_CLS]
@@ -735,19 +731,18 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .hook
     mov rdi, rax
     mov rsi, [rbp - SC_SUB]
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, rsi
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_contains
     ERR_M1 .error_ref
-    push rax
-    mov rdi, [rsp + 8]
+    mov [rbp - SC_S2], rax
+    mov rdi, [rbp - SC_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - SC_S2]
     test eax, eax
     jnz .no
 
@@ -790,29 +785,25 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
     jz .hook_release
-    sub rsp, 16
     mov rax, [rbp - SC_CLS]
-    mov [rsp], rax
+    mov [rbp - SC_S2], rax
     mov rax, [rbp - SC_SUB]
-    mov [rsp + 8], rax
+    mov [rbp - SC_S1], rax
     mov rdi, rdx
-    mov rsi, rsp
+    lea rsi, [rbp - SC_S2]
     mov edx, 2
     call rcx
-    add rsp, 16
     jmp .hook_have_result
 .hook_plain:
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
     jz .hook_release
-    sub rsp, 16
     mov rax, [rbp - SC_SUB]
-    mov [rsp], rax
+    mov [rbp - SC_S2], rax
     mov rdi, [rbp - SC_HOOK]
-    mov rsi, rsp
+    lea rsi, [rbp - SC_S2]
     mov edx, 1
     call rcx
-    add rsp, 16
 .hook_have_result:
     mov rbx, rax                ; rbx = the hook's result
     mov rdi, [rbp - SC_HOOK]
@@ -876,8 +867,8 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .reg_unlock_next
     INCREF rdi
     OBJ_UNLOCK r8
-    push rdi
-    push rdi                    ; 16-byte align
+    mov [rbp - SC_S1], rdi
+    mov [rbp - SC_S2], rdi
     call abc_deref              ; a weak reference, unless it could not be one
     test rax, rax
     jz .reg_drop_pin            ; the registered class has been collected
@@ -885,13 +876,13 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_SUB]
     call abc_call_issubclass    ; err: checked below after dropping pin
     mov rcx, rax
-    pop rdi
-    pop rdi
-    push rcx
-    push rcx
+    mov rdi, [rbp - SC_S2]
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rcx
+    mov [rbp - SC_S2], rcx
     call obj_decref
-    pop rax
-    pop rax
+    mov rax, [rbp - SC_S2]
+    mov rax, [rbp - SC_S1]
     cmp eax, -1
     je .reg_error_drop
     test eax, eax
@@ -900,8 +891,8 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     call obj_decref
     jmp .cache_yes
 .reg_drop_pin:
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SC_S2]
+    mov rdi, [rbp - SC_S1]
     call obj_decref
     jmp .reg_loop
 .reg_unlock_next:
@@ -961,15 +952,15 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_CACHE]
     test rdi, rdi
     jz .yes
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, [rbp - SC_SUB]
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_add
     ERR_M1 .error_ref
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .yes:
     mov rdi, [rbp - SC_CACHE]
@@ -992,15 +983,15 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_NEG]
     test rdi, rdi
     jz .no
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, [rbp - SC_SUB]
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_add
     ERR_M1 .error_ref
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .no:
     mov rdi, [rbp - SC_CACHE]
@@ -1032,7 +1023,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
 .error_ref:
     ; Comparing the weak reference with what a cache already holds ran a
     ; class's __eq__, and it raised.  The reference is on top of the stack.
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .error:
     mov rdi, [rbp - SC_CACHE]
@@ -1092,7 +1083,7 @@ DEF_FUNC abc_subclasscheck_func, SCF_FRAME
     leave
     ret
 .propagate:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1116,7 +1107,9 @@ END_FUNC abc_subclasscheck_func
 TAE_NAMES equ 12 * 8        ; the sorted keys, up to TAE_MAX of them
 TAE_COUNT equ TAE_NAMES + 8
 TAE_BUF   equ TAE_COUNT + 8 + 1024
-TAE_FRAME equ TAE_BUF       ; + 3 pushes = TAE_BUF + 24
+TAE_S1    equ 1144          ; spill slots, by nesting depth
+TAE_S2    equ 1152
+TAE_FRAME equ 1160          ; 1136 + 16 slots + 8 pad, + 3 pushes = 1184, 16-aligned
 TAE_MAX   equ 12
 
 global type_abstract_error
@@ -1173,11 +1166,11 @@ DEF_FUNC type_abstract_error, TAE_FRAME
     mov rsi, [rcx + rax - 8]
     add rdi, PyStrObject.data
     add rsi, PyStrObject.data
-    push r8
-    push r9
+    mov [rbp - TAE_S1], r8
+    mov [rbp - TAE_S2], r9
     call ap_strcmp
-    pop r9
-    pop r8
+    mov r9, [rbp - TAE_S2]
+    mov r8, [rbp - TAE_S1]
     test eax, eax
     jge .tae_sort_next
     lea rcx, [rbp - TAE_NAMES]
@@ -1233,11 +1226,11 @@ DEF_FUNC type_abstract_error, TAE_FRAME
     shl rax, 3
     mov rsi, [rcx + rax]
     add rsi, PyStrObject.data
-    push r12
-    push r13
+    mov [rbp - TAE_S1], r12
+    mov [rbp - TAE_S2], r13
     call rbt_append_cstr
-    pop r13
-    pop r12
+    mov r13, [rbp - TAE_S2]
+    mov r12, [rbp - TAE_S1]
     mov rdi, rax
     lea rsi, [rel tae_quote]
     call rbt_append_cstr
@@ -1274,7 +1267,8 @@ IC_DECL  equ 32             ; instance.__class__, when it is a class and differs
 IC_CACHE equ 40             ; owned _abc_cache set
 IC_REF   equ 48             ; owned weakref to IC_SUB
 IC_RES   equ 56             ; set_contains result across decrefs
-IC_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
+IC_S1     equ 72            ; spill slots, by nesting depth
+IC_FRAME  equ 80            ; 64 + 8 slots + 8 pad, + 0 pushes = 80, 16-aligned
 DEF_FUNC abc_instancecheck_func, IC_FRAME
     cmp rsi, 2
     jne .bad
@@ -1301,10 +1295,10 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     ERR_PENDING .propagate
     test rax, rax
     jz .ic_no_declared
-    push rax
+    mov [rbp - IC_S1], rax
     mov rdi, rax
     call type_check_is_class
-    pop rdi
+    mov rdi, [rbp - IC_S1]
     test eax, eax
     jz .ic_drop_declared
     cmp rdi, [rbp - IC_SUB]
@@ -1377,7 +1371,7 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     call obj_decref
 .propagate:
     call .ic_release_declared
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .ic_release_declared:
@@ -1468,7 +1462,7 @@ DEF_FUNC abc_register_func, RG_FRAME
     call obj_decref
     mov rdi, [rbp - RG_REG]
     call obj_decref
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .not_a_class:
@@ -1532,7 +1526,7 @@ DEF_FUNC abc_get_dump_func, GD_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_get_dump_func
@@ -1550,12 +1544,12 @@ DEF_FUNC abc_reset_registry_func
     CSTRING rsi, "_abc_registry"
     call abc_fresh_set
     ERR_NULL .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_reset_registry_func
@@ -1580,12 +1574,12 @@ DEF_FUNC abc_reset_caches_func, RC_FRAME
     CSTRING rsi, "_abc_negative_cache"
     call abc_fresh_set
     ERR_NULL .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC abc_reset_caches_func
@@ -1595,7 +1589,8 @@ END_FUNC abc_reset_caches_func
 ;; Module construction for _abc.
 ;; ============================================================================
 
-ABC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+ABC_S1    equ 24            ; spill slots, by nesting depth
+ABC_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
 DEF_FUNC abc_module_create, ABC_FRAME
     push rbx
     push r12
@@ -1614,12 +1609,12 @@ DEF_FUNC abc_module_create, ABC_FRAME
 
     lea rdi, [rel abcm_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - ABC_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - ABC_S1]
     call obj_decref
     mov rdi, r12
     call obj_decref

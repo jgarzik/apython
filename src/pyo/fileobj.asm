@@ -5,15 +5,14 @@
 %include "object.inc"
 %include "attach.inc"
 %include "threadstate.inc"
+%include "errno.inc"
+extern sys_stdout_obj
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern str_from_cstr
 extern str_from_cstr_heap
 extern str_type
-extern none_singleton
-extern bool_true
 extern bool_false
 extern type_type
 extern sys_write
@@ -24,7 +23,9 @@ extern builtin_func_new
 ;; ============================================================================
 ;; fileobj_new(int fd, const char *name_cstr, const char *mode_cstr) -> PyFileObject*
 ;; ============================================================================
-DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
+FN_OBJ   equ 8              ; the new file object
+FN_FRAME equ 8              ; + 3 pushes = 32, 16-aligned
+DEF_FUNC fileobj_new, FN_FRAME
     push rbx
     push r12
     push r13
@@ -37,7 +38,7 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov edi, PyFileObject_size
     call ap_malloc
     mov rdi, rax
-    push rdi                    ; save obj
+    mov [rbp - FN_OBJ], rdi     ; save obj
 
     ; Fill header
     INIT_OBJ_RC rdi
@@ -58,10 +59,9 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov qword [rdi + PyFileObject.file_buffered], 0
     cmp rbx, 1
     jne .fn_unbuffered
-    push rdi
     mov rdi, rbx
     call fileobj_fd_isatty
-    pop rdi
+    mov rdi, [rbp - FN_OBJ]
     test eax, eax
     jnz .fn_unbuffered
     mov qword [rdi + PyFileObject.file_buffered], 1
@@ -70,16 +70,16 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
     ; Create name string (heap — stored in single-qword struct field)
     mov rdi, r12
     call str_from_cstr_heap
-    mov rdi, [rsp]
+    mov rdi, [rbp - FN_OBJ]
     mov [rdi + PyFileObject.file_name], rax
 
     ; Create mode string (heap — stored in single-qword struct field)
     mov rdi, r13
     call str_from_cstr_heap
-    mov rdi, [rsp]
+    mov rdi, [rbp - FN_OBJ]
     mov [rdi + PyFileObject.file_mode], rax
 
-    pop rax                     ; return obj
+    mov rax, [rbp - FN_OBJ]     ; return obj
     pop r13
     pop r12
     pop rbx
@@ -139,7 +139,7 @@ END_FUNC fileobj_repr
 ;; args[0] = self (file obj), args[1] = str to write
 ;; Called as a builtin method via tp_dict dispatch
 ;; ============================================================================
-DEF_FUNC fileobj_write
+DEF_FUNC_LOCAL fileobj_write
     cmp rsi, 2
     jl .write_error
     push rdi
@@ -171,9 +171,11 @@ DEF_FUNC fileobj_write
     mov r8, [rsi + PyStrObject.ob_size]
 
     push r8                     ; save length for return
+    sub rsp, 8                  ; one push: keep the call aligned
     mov rsi, rdx                ; buf
     mov rdx, r8                 ; len
     call fileobj_emit           ; rdi = self, rsi = buf, rdx = len
+    add rsp, 8
     pop rdi                     ; length
     test rax, rax
     js .write_failed
@@ -221,7 +223,6 @@ END_FUNC fileobj_write
 ;; A zero-byte return for a non-zero length cannot happen on a blocking
 ;; descriptor, and would spin for ever if it did, so it is reported as EIO.
 ;; ============================================================================
-EIO equ 5
 FWA_FD    equ 8
 FWA_BUF   equ 16
 FWA_LEN   equ 24
@@ -408,54 +409,6 @@ DEF_FUNC fileobj_drain, FD_FRAME
     ret
 END_FUNC fileobj_drain
 
-;; ============================================================================
-;; fileobj_write_fd(rdi = fd, rsi = data, rdx = length) -> rax = 0, or -errno
-;;
-;; What print() writes through.  print assembles a line in a stack buffer and
-;; hands it to a descriptor rather than to a file object -- the `file=`
-;; keyword is read as an fd -- so this is where the two meet: a write to the
-;; descriptor sys.stdout owns goes through its buffer, and anything else goes
-;; straight out.  Without it print bypassed the buffer entirely and the
-;; interleaving was unchanged.
-;; ============================================================================
-WFD_FD   equ 8
-WFD_BUF  equ 16
-WFD_LEN  equ 24
-WFD_FRAME equ 32            ; 24 used + 8 pad = 32, 16-aligned
-global fileobj_write_fd
-DEF_FUNC fileobj_write_fd, WFD_FRAME
-    mov [rbp - WFD_FD], rdi
-    mov [rbp - WFD_BUF], rsi
-    mov [rbp - WFD_LEN], rdx
-
-    extern sys_stdout_obj
-    mov rax, [rel sys_stdout_obj]
-    test rax, rax
-    jz .wfd_direct
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel file_type]
-    cmp rcx, rdx
-    jne .wfd_direct             ; sys.stdout was replaced by a Python object
-    cmp qword [rax + PyFileObject.file_buffered], 0
-    je .wfd_direct
-    cmp rdi, [rax + PyFileObject.file_fd]
-    jne .wfd_direct
-
-    mov rdi, rax
-    mov rsi, [rbp - WFD_BUF]
-    mov rdx, [rbp - WFD_LEN]
-    call fileobj_emit
-    leave
-    ret
-
-.wfd_direct:
-    mov rdi, [rbp - WFD_FD]
-    mov rsi, [rbp - WFD_BUF]
-    mov rdx, [rbp - WFD_LEN]
-    call fileobj_write_all
-    leave
-    ret
-END_FUNC fileobj_write_fd
 
 ;; ============================================================================
 ;; fileobj_flush_std() -> rax = 0, or -errno, which every caller ignores
@@ -496,7 +449,7 @@ FFO_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL fileobj_flush_one, FFO_FRAME
     test rdi, rdi
     jz .ffo_ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .ffo_ok
     V_TEST_PTR rdi, rax
@@ -734,7 +687,7 @@ END_FUNC fileobj_flush_std
 ;; ============================================================================
 ;; fileobj_flush(PyObject **args, int64_t nargs) -> rax = Value
 ;; ============================================================================
-DEF_FUNC fileobj_flush
+DEF_FUNC_LOCAL fileobj_flush
     mov rdi, [rdi]              ; self
     push rdi
     sub rsp, 8
@@ -765,7 +718,7 @@ END_FUNC fileobj_flush
 ;; ============================================================================
 ;; fileobj_fileno(PyObject **args, int64_t nargs) -> rax = Value
 ;; ============================================================================
-DEF_FUNC fileobj_fileno
+DEF_FUNC_LOCAL fileobj_fileno
     mov rax, [rdi]              ; self
     push rax
     sub rsp, 8
@@ -813,7 +766,7 @@ END_FUNC fileobj_fd_isatty
 ;; ============================================================================
 ;; fileobj_isatty(rdi = args, rsi = nargs) -> rax = Value (bool)
 ;; ============================================================================
-DEF_FUNC fileobj_isatty, IAT_FRAME
+DEF_FUNC_LOCAL fileobj_isatty, IAT_FRAME
     mov rax, [rdi]              ; self
     mov rdi, [rax + PyFileObject.file_fd]
     call fileobj_fd_isatty
@@ -831,7 +784,7 @@ END_FUNC fileobj_isatty
 ;; ============================================================================
 ;; fileobj_writable(PyObject **args, int64_t nargs) -> rax = Value
 ;; ============================================================================
-DEF_FUNC fileobj_writable
+DEF_FUNC_LOCAL fileobj_writable
     mov rax, [rdi]              ; self
     mov rdi, [rax + PyFileObject.file_mode]
     ; Check if mode contains 'w'
@@ -849,7 +802,7 @@ END_FUNC fileobj_writable
 ;; ============================================================================
 ;; fileobj_readable(PyObject **args, int64_t nargs) -> rax = Value
 ;; ============================================================================
-DEF_FUNC fileobj_readable
+DEF_FUNC_LOCAL fileobj_readable
     mov rax, [rdi]              ; self
     mov rdi, [rax + PyFileObject.file_mode]
     cmp byte [rdi + PyStrObject.data], 'r'
@@ -866,7 +819,7 @@ END_FUNC fileobj_readable
 ;; ============================================================================
 ;; fileobj_seekable(PyObject **args, int64_t nargs) -> rax = Value
 ;; ============================================================================
-DEF_FUNC fileobj_seekable
+DEF_FUNC_LOCAL fileobj_seekable
     RET_FALSE
     leave                       ; then read it as an int tag and biased the
     ret
@@ -876,7 +829,7 @@ END_FUNC fileobj_seekable
 ;; ============================================================================
 ;; fileobj_enter(args, nargs) -> the file itself
 ;; ============================================================================
-DEF_FUNC fileobj_enter
+DEF_FUNC_LOCAL fileobj_enter
     mov rax, [rdi]
     INCREF rax
     leave
@@ -886,7 +839,7 @@ END_FUNC fileobj_enter
 ;; ============================================================================
 ;; fileobj_exit(args, nargs) -> False, after closing
 ;; ============================================================================
-DEF_FUNC fileobj_exit
+DEF_FUNC_LOCAL fileobj_exit
     call fileobj_close_method
     ; The result is None; __exit__ answers False so an exception propagates.
     DECREF_V rax, rdx
@@ -924,7 +877,7 @@ END_FUNC fileobj_check_open
 ;; ============================================================================
 ;; fileobj_close_method(rdi = args, rsi = nargs) -> rax = Value (None)
 ;; ============================================================================
-DEF_FUNC fileobj_close_method, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL fileobj_close_method, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, [rdi]              ; self
     cmp qword [rbx + PyFileObject.file_closed], 0
@@ -951,7 +904,7 @@ END_FUNC fileobj_close_method
 extern sys_read
 
 FR_FRAME equ 8208  ; 8192 buf + 16 overhead
-DEF_FUNC fileobj_read, FR_FRAME
+DEF_FUNC_LOCAL fileobj_read, FR_FRAME
     push rdi
     push rsi
     mov rdi, [rdi]
@@ -1010,28 +963,21 @@ END_FUNC fileobj_read
 ;; fileobj_readline(PyObject **args, int64_t nargs) -> str
 ;; Read one line from file
 ;; ============================================================================
-FRL_FRAME equ 8208          ; + 2 pushes at entry = 8224, 16-aligned
-DEF_FUNC fileobj_readline, FRL_FRAME
-    push rdi
-    push rsi
-    mov rdi, [rdi]
-    call fileobj_check_open
-    ERR_M1 .closed
-    pop rsi
-    pop rdi
-    ; Anything waiting on stdout goes out before anything is read: a prompt
-    ; written with print() and then read against has to be visible first,
-    ; which is why CPython flushes stdout at the same point.
-    push rdi
-    push rsi
-    call fileobj_flush_std
-    pop rsi
-    pop rdi
+FRL_FRAME equ 8200          ; + 3 pushes = 8224, 16-aligned
+DEF_FUNC_LOCAL fileobj_readline, FRL_FRAME
     push rbx
     push r12
     push r13
+    mov rbx, rdi                ; args
+    mov rdi, [rdi]
+    call fileobj_check_open
+    ERR_M1 .closed
+    ; Anything waiting on stdout goes out before anything is read: a prompt
+    ; written with print() and then read against has to be visible first,
+    ; which is why CPython flushes stdout at the same point.
+    call fileobj_flush_std
 
-    mov rbx, [rdi]              ; self
+    mov rbx, [rbx]              ; self
     mov r12, [rbx + PyFileObject.file_fd]  ; fd
     xor r13d, r13d              ; bytes read so far
 
@@ -1071,6 +1017,9 @@ DEF_FUNC fileobj_readline, FRL_FRAME
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC fileobj_readline
@@ -1086,7 +1035,7 @@ FWL_SELF  equ 8
 FWL_ITER  equ 16
 FWL_ARGS  equ 24
 FWL_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC fileobj_writelines, FWL_FRAME
+DEF_FUNC_LOCAL fileobj_writelines, FWL_FRAME
     push rbx
     cmp rsi, 2
     jl .fwl_args
@@ -1141,7 +1090,7 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     call obj_decref
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fwl_raised
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     pop rbx
     leave
@@ -1184,7 +1133,7 @@ FBF_NAME  equ 24            ; the attribute name, in a slot rather than pushed:
                             ; a lone push before a call misaligns it, and rsp
                             ; alignment is what lint cannot see past a prologue
 FBF_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC fileobj_buffer, FBF_FRAME
+DEF_FUNC_LOCAL fileobj_buffer, FBF_FRAME
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyFileObject.file_binary]
@@ -1547,12 +1496,13 @@ DEF_FUNC fileobj_getattr
 .bind_method:
     ; Create bound method: method_new(func, self)
     push rax                    ; save func
+    push rax                    ; the method's slot, keeping rsp aligned
     extern method_new
     mov rdi, rax                ; func
     mov rsi, rbx                ; self
     call method_new
     ; DECREF the unbound func
-    push rax
+    mov [rsp], rax
     mov rdi, [rsp + 8]
     call obj_decref
     pop rax

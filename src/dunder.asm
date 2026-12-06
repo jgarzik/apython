@@ -23,11 +23,8 @@
 %endmacro
 
 extern dict_get_mro
-extern none_singleton
 extern str_intern_cstr
-extern dict_get
 extern obj_decref
-extern obj_incref
 extern exc_TypeError_type
 
 ;; ============================================================================
@@ -141,7 +138,6 @@ alignb 8
 dunder_cache_keys: resq DUNDER_CACHE_SLOTS
 dunder_cache_vals: resq DUNDER_CACHE_SLOTS
 
-extern builtin_func_type
 extern value_type
 extern type_is_subtype
 
@@ -336,8 +332,6 @@ END_FUNC dunder_lookup_after
 DB_FOUND equ 8
 DB_SELF  equ 16
 DB_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-extern classmethod_type
-extern obj_dealloc
 global dunder_bind
 DEF_FUNC dunder_bind, DB_FRAME
     mov [rbp - DB_FOUND], rdi
@@ -517,7 +511,7 @@ DEF_FUNC dunder_call_1
     pop r15
     pop r15
     add rsp, 16             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     ; dunder_bind ALWAYS returns an owned callable (both edx=0 and edx=1).
     push rax
@@ -668,7 +662,7 @@ DEF_FUNC dunder_call_2
     pop r15
     pop r15
     add rsp, 16             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     pop rcx
     pop rcx                 ; the bound flag
@@ -853,7 +847,7 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     pop r15
     pop r15
     add rsp, 32             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     push rax
     sub rsp, 8
@@ -1104,7 +1098,6 @@ global dunder_str
 global dunder_matmul
 global dunder_get
 global dunder_enter
-global dunder_set
 global dunder_del
 
 dunder_eq:       db "__eq__", 0
@@ -1166,7 +1159,6 @@ dunder_str:      db "__str__", 0
 dunder_matmul:   db "__matmul__", 0
 dunder_get:      db "__get__", 0
 dunder_enter:    db "__enter__", 0
-dunder_set:      db "__set__", 0
 dunder_del:      db "__del__", 0
 
 ; Compare op -> dunder name lookup table

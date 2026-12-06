@@ -29,7 +29,6 @@ extern exc_restore
 extern int_fits_i64
 extern int_to_i64
 extern list_type
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -123,7 +122,7 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov rax, [rbp - TPU_OBJ]
     test rax, rax
     jz .message_line
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .message_line
     CSTRING rdi, " "
@@ -153,6 +152,7 @@ END_FUNC traceback_unraisable_default_msg
 ;; name, or 0) -> nothing -- writes "<repr>\n", or a stand-in when there is no
 ;; repr to be had.  The exception is only there to be put back: a repr can raise.
 TUN_EXC   equ 8
+TUN_REPR  equ 16
 TUN_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov [rbp - TUN_EXC], rdi
@@ -166,10 +166,10 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .tpu_failed_ref
-    push rax
+    mov [rbp - TUN_REPR], rax
     mov rdi, rax
     call tb_write_str
-    pop rdi
+    mov rdi, [rbp - TUN_REPR]
     call obj_decref
     jmp .tpu_newline
 
@@ -222,6 +222,8 @@ TPH_ARG   equ 32
 TPH_SAVED equ 40
 TPH_MSG   equ 48
 TPH_ARGV  equ 56            ; one Value
+TPH_TMP   equ 64            ; a temporary held across a call
+TPH_HEXC  equ 72            ; the exception the hook raised
 TPH_FRAME equ 72            ; + 1 push = 80, 16-aligned
 
 global traceback_print_unraisable
@@ -245,12 +247,12 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     jz .tph_default
     CSTRING rdi, "unraisablehook"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TPH_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - TPH_TMP]
     call obj_decref
     test rbx, rbx
     jz .tph_default
@@ -329,7 +331,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     lea rsi, [rbp - TPH_ARGV]
     mov edx, 1
     call obj_call_n             ; err: a hook that raises is reported below
-    push rax
+    mov [rbp - TPH_TMP], rax
     ; A hook that raises is reported against the HOOK, and the exception it
     ; was given is dropped -- CPython says "Exception ignored in
     ; sys.unraisablehook: <the hook>" and does not fall back to printing the
@@ -338,25 +340,23 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     test rdi, rdi
     jz .tph_no_exc
     mov qword [gs:ThreadState.current_exception], 0
-    push rdi
+    mov [rbp - TPH_HEXC], rdi
     CSTRING rdi, "Exception ignored in sys.unraisablehook: "
     call tb_write_cstr
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TPH_HEXC]
     mov rsi, [rbp - TPH_HOOK]
     call tb_unraisable_name
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TPH_HEXC]
     ; One exception, no chain -- the same rule as the default hook below.
     mov qword [gs:ThreadState.tb_chain_suppress], 1
     call traceback_print
     mov qword [gs:ThreadState.tb_chain_suppress], 0
-    pop rdi
+    mov rdi, [rbp - TPH_HEXC]
     call obj_decref
 .tph_no_exc:
     mov rax, [rbp - TPH_SAVED]
     mov [gs:ThreadState.current_exception], rax
-    pop rax
+    mov rax, [rbp - TPH_TMP]
     XDECREF_V rax, rdx
 .tph_hook_done:
     mov rdi, [rbp - TPH_ARG]
@@ -448,7 +448,7 @@ END_FUNC traceback_print
 ;; ============================================================================
 TPO_EXC   equ 8
 TPO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tb_print_one, TPO_FRAME
+DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     test rsi, rsi
     jz .tpo_out
     mov [rbp - TPO_EXC], rsi
@@ -503,7 +503,7 @@ END_FUNC tb_print_one
 ;; tb_seen_add(rdi = exception) -> nothing; it joins the report's seen set.
 ;; The set is a short array: once it is full nothing more is added, which can
 ;; only make the report longer, never wrong about what it prints.
-DEF_FUNC_BARE tb_seen_add
+DEF_FUNC_BARE_LOCAL tb_seen_add
     mov rcx, [gs:ThreadState.tb_seen_n]
     cmp rcx, TB_SEEN_MAX
     jae .tsa_out
@@ -515,7 +515,7 @@ DEF_FUNC_BARE tb_seen_add
 END_FUNC tb_seen_add
 
 ;; tb_seen_has(rdi = exception) -> eax = 1 when it is in the seen set
-DEF_FUNC_BARE tb_seen_has
+DEF_FUNC_BARE_LOCAL tb_seen_has
     mov rcx, [gs:ThreadState.tb_seen_n]
     xor edx, edx
 .tsh_scan:
@@ -545,7 +545,7 @@ END_FUNC tb_seen_has
 TPC_MSG   equ 8
 TPC_CLOSE equ 16
 TPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tb_print_chained, TPC_FRAME
+DEF_FUNC_LOCAL tb_print_chained, TPC_FRAME
     mov [rbp - TPC_MSG], rsi
     mov rax, [gs:ThreadState.tb_eg_close]
     mov [rbp - TPC_CLOSE], rax
@@ -583,7 +583,7 @@ TPG_N     equ 24            ; separators to draw
 TPG_I     equ 32
 TPG_LAST  equ 40
 TPG_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC tb_print_group, TPG_FRAME
+DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     mov [rbp - TPG_EXC], rdi
     cmp qword [gs:ThreadState.tb_eg_depth], EG_MAX_DEPTH
     jle .tpg_draw
@@ -741,7 +741,7 @@ TPN_ITEM  equ 40            ; owned while its str() runs
 TPN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 
-DEF_FUNC tb_print_notes, TPN_FRAME
+DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
     mov [rbp - TPN_EXC], rdi
     mov qword [rbp - TPN_NOTES], 0
     CSTRING rdi, "__notes__"
@@ -837,8 +837,7 @@ DEF_FUNC tb_print_notes, TPN_FRAME
     call tb_write_margin
     mov rdi, [rbp - TPN_NOTES]
     call obj_repr               ; err: reported below
-    test rax, rax
-    jz .tpn_repr_failed
+    ERR_NULL .tpn_repr_failed
     mov [rbp - TPN_TMP], rax
     mov rdi, rax
     call tb_write_str
@@ -871,7 +870,7 @@ END_FUNC tb_print_notes
 ;; \f, \x1c-\x1e, and U+0085, U+2028 and U+2029 in their UTF-8 forms.
 ;; ============================================================================
 TWL_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
-DEF_FUNC tb_write_lines, TWL_FRAME
+DEF_FUNC_LOCAL tb_write_lines, TWL_FRAME
     push rbx                    ; the line's start
     push r12                    ; the cursor
     push r13                    ; one past the end
@@ -1122,9 +1121,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     mov rdi, [rbp - TP_CNT]
     cmp rdi, TB_RECURSIVE_CUTOFF
     jle .tp_run_reset
-    push rbx
     call tb_print_repeated
-    pop rbx
 .tp_run_reset:
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov [rbp - TP_LASTC], rax
@@ -1136,39 +1133,25 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     cmp qword [rbp - TP_CNT], TB_RECURSIVE_CUTOFF
     jg .tp_next
 
-    push rbx
     call tb_write_margin
     CSTRING rdi, `  File "`
     call tb_write_cstr
-    pop rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     test rax, rax
     jz .tp_noname
-    push rbx
     mov rdi, [rax + PyCodeObject.co_filename]
     call tb_write_str
-    pop rbx
-    push rbx
     CSTRING rdi, `", line `
     call tb_write_cstr
-    pop rbx
-    push rbx
     mov rdi, [rbx + PyTracebackObject.tb_lineno]
     call tb_write_dec
-    pop rbx
-    push rbx
     CSTRING rdi, ", in "
     call tb_write_cstr
-    pop rbx
-    push rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov rdi, [rax + PyCodeObject.co_name]
     call tb_write_str
-    pop rbx
-    push rbx
     CSTRING rdi, `\n`
     call tb_write_cstr
-    pop rbx
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov rdi, [rax + PyCodeObject.co_filename]
     mov rsi, [rbx + PyTracebackObject.tb_lineno]
@@ -1178,15 +1161,11 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     js .tp_neg_lasti
     sar rcx, 1                      ; byte offset -> code units
 .tp_neg_lasti:
-    push rbx
     call tb_write_source
-    pop rbx
     jmp .tp_next
 .tp_noname:
-    push rbx
     CSTRING rdi, `?", line ?\n`
     call tb_write_cstr
-    pop rbx
 .tp_next:
     mov rax, [rbx + PyTracebackObject.tb_next]
     mov [rbp - TP_TB], rax
@@ -1216,7 +1195,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     test rdi, rdi
     jz .tp_str_exc
     ; A message of None prints nothing after the type (print_exception_message).
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .tp_msg_done
     call obj_str                ; err: 0 checked below
@@ -1431,7 +1410,7 @@ DEF_FUNC tb_syntax_header, SH_FRAME
     call sh_attr
     test rax, rax
     jz .sh_fail
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sh_have_file
     mov rdi, rax
@@ -1476,7 +1455,7 @@ DEF_FUNC tb_syntax_header, SH_FRAME
     call sh_attr
     test rax, rax
     jz .sh_fail
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     jne .sh_have_text
     mov rdi, rax
@@ -1683,7 +1662,7 @@ sh_attr_int:
     pop rdx
     test rax, rax
     jz .shi_missing
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .shi_none
     V_IS_INT rax, rcx
@@ -1747,10 +1726,9 @@ END_FUNC tb_syntax_header
 ;; ============================================================================
 TWO_TMP   equ 8
 TWO_FRAME equ 16
-DEF_FUNC tb_write_obj_str, TWO_FRAME
+DEF_FUNC_LOCAL tb_write_obj_str, TWO_FRAME
     call obj_str                ; err: dropped below
-    test rax, rax
-    jz .two_fail
+    ERR_NULL .two_fail
     mov [rbp - TWO_TMP], rax
     mov rdi, rax
     call tb_write_str

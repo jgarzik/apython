@@ -24,16 +24,12 @@ extern obj_is_true
 extern bytes_like_ptr_len
 extern bytes_from_data
 extern bytes_new
-extern bytes_type
 extern obj_as_index
 extern obj_decref
 extern ap_memcpy
 extern ap_memset
 extern list_new
 extern list_append
-extern bool_true
-extern bool_false
-extern none_singleton
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -93,7 +89,7 @@ BCS_LEN   equ 24
 BCS_MODE  equ 32
 BCS_FRAME equ 48            ; + 0 pushes = 48
 
-DEF_FUNC bytes_case_impl, BCS_FRAME
+DEF_FUNC_LOCAL bytes_case_impl, BCS_FRAME
     mov [rbp - BCS_MODE], rdx
     BS_SUBJECT BCS_ARGS, BCS_DATA, BCS_LEN, .bcs_type
 
@@ -179,12 +175,12 @@ DEF_FUNC bytes_case_impl, BCS_FRAME
 
 .bcs_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bcs_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_case_impl
@@ -239,7 +235,7 @@ BPR_LEN   equ 24
 BPR_KIND  equ 32
 BPR_FRAME equ 48            ; + 0 pushes = 48
 
-DEF_FUNC bytes_pred_impl, BPR_FRAME
+DEF_FUNC_LOCAL bytes_pred_impl, BPR_FRAME
     mov [rbp - BPR_KIND], rdx
     BS_SUBJECT BPR_ARGS, BPR_DATA, BPR_LEN, .bpr_type
 
@@ -401,7 +397,7 @@ DEF_FUNC bytes_pred_impl, BPR_FRAME
     ret
 .bpr_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_pred_impl
@@ -478,7 +474,7 @@ BJU_LEFT  equ 56
 BJU_FILL  equ 64
 BJU_FRAME equ 80            ; + 0 pushes = 80
 
-DEF_FUNC bytes_just_impl, BJU_FRAME
+DEF_FUNC_LOCAL bytes_just_impl, BJU_FRAME
     mov [rbp - BJU_MODE], rdx
     cmp rsi, 2
     jl .bju_args
@@ -567,7 +563,7 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
 
 .bju_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bju_fill_bad:
@@ -586,12 +582,12 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
 .bju_fill_msg:
     mov rsi, [rbp - BJU_ARGS]
     mov rsi, [rsi + 16]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     je .bju_fill_none           ; the clinic says "None", not "NoneType"
     extern set_type_error_with_name
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bju_fill_none:
@@ -608,21 +604,21 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
 .bju_fill_none_raise:
     lea rdi, [rel exc_TypeError_type]
     call set_exception
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bju_args:
     SET_EXC exc_TypeError_type, "takes at least 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bju_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bju_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_just_impl
@@ -730,21 +726,21 @@ DEF_FUNC bytes_method_zfill, BZF_FRAME
 
 .bzf_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bzf_args:
     SET_EXC exc_TypeError_type, "zfill() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bzf_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bzf_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_zfill
@@ -903,21 +899,21 @@ DEF_FUNC bytes_method_expandtabs, BET_FRAME
 
 .bet_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bet_args:
     SET_EXC exc_TypeError_type, "expandtabs() takes at most 1 argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bet_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .bet_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_method_expandtabs
@@ -1063,7 +1059,7 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
 .bsl_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
 .bsl_fail:
-    xor eax, eax
+    RET_NULL
     pop r15
     pop r14
     pop r13
@@ -1132,7 +1128,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov qword [rbp - BTR_TABLE], 0
     mov rdi, [rbp - BTR_ARGS]
     mov rdi, [rdi + 8]
-    lea rcx, [rel none_singleton]   ; a borrowed compare: LOAD_NONE increfs
+    LOAD_NONE rcx    ; a borrowed compare: LOAD_NONE increfs
     cmp rdi, rcx
     je .btr_have_table
     mov [rbp - BTR_TABLE], rdi      ; the object, for the refusal below
@@ -1251,7 +1247,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     call PyBuffer_Release
     lea rdi, [rbp - BTR_TVIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .btr_oom:
@@ -1375,7 +1371,7 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     call PyBuffer_Release
     lea rdi, [rbp - BMT_V1]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_staticmethod_maketrans
@@ -1399,7 +1395,7 @@ BRA_RES   equ 48
 BRA_VIEW  equ BRA_RES + Py_buffer_size  ; 144
 BRA_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
-DEF_FUNC bytes_affix_impl, BRA_FRAME
+DEF_FUNC_LOCAL bytes_affix_impl, BRA_FRAME
     mov qword [rbp - BRA_VIEW + Py_buffer.obj], 0
     mov [rbp - BRA_MODE], rdx
     cmp rsi, 2
@@ -1490,7 +1486,7 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
 .bra_fail:
     lea rdi, [rbp - BRA_VIEW]
     call PyBuffer_Release
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC bytes_affix_impl

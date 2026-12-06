@@ -12,7 +12,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern XML_ErrorString
 extern XML_ExpatVersion
@@ -50,20 +49,15 @@ extern ap_memcpy
 extern snprintf
 extern ap_strcmp
 extern ap_strlen
-extern bool_false
-extern bool_true
 extern bytes_like_ptr_len
 extern call_iternext
 extern dict_get
 extern dict_new
 extern dict_set
-extern dict_set_str
 extern et_add_getset
 extern et_comment_factory
-extern et_element_alloc
 extern et_element_type
 extern et_ensure_children
-extern et_is_element
 extern et_parseerror_type
 extern et_pi_factory
 extern exc_AssertionError_type
@@ -85,7 +79,6 @@ extern list_append
 extern list_type
 extern list_new
 extern math_bind_kw_named
-extern none_singleton
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
@@ -214,7 +207,7 @@ DEF_FUNC_LOCAL tb_alloc, TBA_FRAME
     add rcx, 8
     jmp .z_loop
 .init_none:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     INCREF rcx
     mov [rax + PyTreeBuilderObject.tb_last], rcx
     INCREF rcx
@@ -443,13 +436,13 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     XDECREF_V rdx, r8
 
     mov rcx, [rbp - TBI_SELF]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov rax, [rcx + PyTreeBuilderObject.tb_last]
     mov [rcx + PyTreeBuilderObject.tb_last], rdx
     XDECREF_V rax, r8
     mov rcx, [rbp - TBI_SELF]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     INCREF rdx
     mov rax, [rcx + PyTreeBuilderObject.tb_root]
     mov [rcx + PyTreeBuilderObject.tb_root], rdx
@@ -461,7 +454,7 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     mov rax, [rbp - TBI_KW0]
     test rax, rax
     jz .def_ef
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     jne .set_ef
 .def_ef:
@@ -477,14 +470,14 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     mov rax, [rbp - TBI_KW1]
     test rax, rax
     jz .def_cf
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     jne .set_cf
 .def_cf:
     mov rax, [rel et_comment_factory]
     test rax, rax
     jnz .set_cf
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .set_cf:
     INCREF_V rax, r8
     mov rcx, [rbp - TBI_SELF]
@@ -496,14 +489,14 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     mov rax, [rbp - TBI_KW2]
     test rax, rax
     jz .def_pf
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rax, rdx
     jne .set_pf
 .def_pf:
     mov rax, [rel et_pi_factory]
     test rax, rax
     jnz .set_pf
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .set_pf:
     INCREF_V rax, r8
     mov rcx, [rbp - TBI_SELF]
@@ -533,7 +526,7 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     mov [rcx + PyTreeBuilderObject.tb_ins_pis], rax
 
 .done:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -576,7 +569,7 @@ DEF_FUNC_LOCAL tb_flush, TBF_FRAME
 
     ; If tb_last is None, just drop the buffered chunks
     mov r8, [rdx + PyTreeBuilderObject.tb_last]
-    lea r9, [rel none_singleton]
+    LOAD_NONE r9
     cmp r8, r9
     je .drop_data
 
@@ -729,7 +722,7 @@ DEF_FUNC_LOCAL tb_m_data
     jz .not_init
     call list_append
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -840,7 +833,7 @@ DEF_FUNC_LOCAL tb_m_start, TBS_FRAME
     jmp .push_elem
 
 .maybe_root:
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp [r8 + PyTreeBuilderObject.tb_root], rcx
     jne .push_elem
     mov rax, [rbp - TBS_ELEM]
@@ -1074,7 +1067,7 @@ DEF_FUNC_LOCAL tb_m_pi, TBP_FRAME
     mov rax, [rdi]
     mov rcx, [rdi + 8]
     mov [rbp - TBP_A0], rcx
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rsi, 3
     jb .have_text
     mov rdx, [rdi + 16]
@@ -1107,7 +1100,7 @@ DEF_FUNC_LOCAL tb_m_close
     mov rax, [rcx + PyTreeBuilderObject.tb_root]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rdx
     leave
@@ -2178,7 +2171,7 @@ DEF_FUNC_LOCAL xp_cb_end_ns, CBEN_FRAME
     jz .done
     mov rdi, rcx
     lea rsi, [rel etp_ev_end_ns]
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call xp_record_event
     test rax, rax
     js .on_err
@@ -2313,11 +2306,10 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail_str
     mov rdi, [rbp - CBUE_STR]
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
     xor edx, edx
     call import_module                  ; err: propagated via xp_err
-    test rax, rax
-    jz .fail_str
+    ERR_NULL .fail_str
     mov [rbp - CBUE_MOD], rax
     mov rdi, [rbp - CBUE_STR]
     call obj_decref
@@ -2434,7 +2426,7 @@ DEF_FUNC_LOCAL xp_cb_doctype, CBDT_FRAME
     mov [rbp - CBDT_A1], rax
     jmp .mk_sys
 .pub_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - CBDT_A1], rax
 .mk_sys:
@@ -2445,7 +2437,7 @@ DEF_FUNC_LOCAL xp_cb_doctype, CBDT_FRAME
     mov [rbp - CBDT_A2], rax
     jmp .call_dt
 .sys_none:
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     mov [rbp - CBDT_A2], rax
 .call_dt:
@@ -2542,7 +2534,7 @@ DEF_FUNC_LOCAL xp_m_init, XPI_FRAME
     mov rax, [rbp - XPI_KW1]
     test rax, rax
     jz .create_parser
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .create_parser
     V_TEST_PTR rax, rcx
@@ -2632,7 +2624,7 @@ DEF_FUNC_LOCAL xp_m_init, XPI_FRAME
     mov rax, [rbp - XPI_KW0]
     test rax, rax
     jz .def_target
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .def_target
     INCREF_V rax, rcx
@@ -2695,7 +2687,7 @@ DEF_FUNC_LOCAL xp_m_init, XPI_FRAME
     mov [rcx + PyXmlParserObject.xp_names], rax
     XDECREF_V rdx, r8
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2799,7 +2791,7 @@ DEF_FUNC_LOCAL xp_m_feed
     mov rdi, [rdi]
     call xp_feed_bytes
     ERR_M1 .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -2862,7 +2854,7 @@ DEF_FUNC_LOCAL xp_m_close, XCL_FRAME
     jne .ret_res
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
 .ret_res:
     leave
@@ -2924,7 +2916,7 @@ DEF_FUNC_LOCAL xp_m_flush, XFL_FRAME
     jne .fail
     cmp qword [rbp - XFL_OK], 0
     jz .parse_err
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -3058,7 +3050,7 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
     mov [rbp - XSE_SELF], rax
     mov rcx, [rdi + 8]
     mov [rbp - XSE_Q], rcx
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     cmp rsi, 3
     jb .have_evs
     mov rdx, [rdi + 16]
@@ -3069,7 +3061,7 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
     je .not_init
 
     ; Default events_to_report = ("end",) when None
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdx, rcx
     jne .parse_iter
     mov qword [rbp - XSE_FLAGS], EV_END
@@ -3165,7 +3157,7 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
     mov rax, [rbp - XSE_FLAGS]
     mov [r8 + PyXmlParserObject.xp_ev_flags], rax
 
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     INCREF rax
     leave
     ret
@@ -3232,7 +3224,7 @@ DEF_FUNC_LOCAL xp_get_target
     mov rax, [rdi + PyXmlParserObject.xp_target]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rcx
     leave
@@ -3244,7 +3236,7 @@ DEF_FUNC_LOCAL xp_get_entity
     mov rax, [rdi + PyXmlParserObject.xp_entity]
     test rax, rax
     jnz .ok
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .ok:
     INCREF_V rax, rcx
     leave

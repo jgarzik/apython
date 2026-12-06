@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "compiler.inc"
+%include "errno.inc"
 
 extern dict_get_str
 extern dict_set_str
@@ -20,7 +21,6 @@ extern methods_init
 extern import_init
 extern sys_path_add_script_dir
 extern dict_new
-extern dict_set
 extern frame_new
 extern frame_free
 extern frame_pool_drain
@@ -29,7 +29,6 @@ extern code_from_path
 extern fatal_error
 extern obj_decref
 extern str_from_cstr_heap
-extern none_singleton
 extern module_new
 extern sys_modules_dict
 extern sys_module_obj
@@ -777,7 +776,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -810,7 +809,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -822,7 +821,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -833,7 +832,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -974,7 +973,7 @@ DEF_FUNC main, 8
     push rax
     mov rdi, r14
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     pop rdi
     call obj_decref
@@ -1116,7 +1115,7 @@ DEF_FUNC main, 8
     jz .se_zero
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rax, [rcx]                 ; args[0] as a Value
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .se_zero
     V_IS_INT rax, rcx
@@ -1147,8 +1146,7 @@ DEF_FUNC main, 8
     mov qword [gs:ThreadState.current_exception], 0
     extern obj_str
     call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .se_print_err_clear
+    ERR_NULL .se_print_err_clear
     push rax                        ; save str obj (rsp aligned: 3 pushes? wait: +16 above = aligned)
     sub rsp, 8
     mov rdi, rax
@@ -1424,7 +1422,7 @@ DEF_FUNC_LOCAL main_open_error, MOE_FRAME
     mov eax, [rax]
     test eax, eax
     jnz .have_err
-    mov eax, 2                          ; ENOENT default
+    mov eax, ENOENT                     ; the default
 .have_err:
     push rax
     sub rsp, 8
@@ -1687,17 +1685,18 @@ END_FUNC main_is_dir_or_zip
 ;; CPython's exit 2, and the difference matters to a caller that distinguishes
 ;; a bad invocation from a program that ran and failed.
 ;; ============================================================================
-DEF_FUNC_LOCAL main_usage_error, 8   ; + 1 push = 16, 16-aligned
-    push rdi
+MUE_MSG   equ 8
+MUE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_usage_error, MUE_FRAME
+    mov [rbp - MUE_MSG], rdi
     mov edi, 2
     CSTRING rsi, "Error: "
     mov edx, 7
     call sys_write
-    pop rdi
-    push rdi
+    mov rdi, [rbp - MUE_MSG]
     call ap_strlen
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - MUE_MSG]
     mov edi, 2
     call sys_write
     mov edi, 2
@@ -1784,8 +1783,7 @@ MSO_I     equ 24
 MSO_CUR   equ 32
 MSO_KEY   equ 40
 MSO_FRAME equ 48
-DEF_FUNC main_sys_options, MSO_FRAME
-    extern dict_get
+DEF_FUNC_LOCAL main_sys_options, MSO_FRAME
     extern str_new_heap
     mov rax, [rel sys_module_obj]
     mov rax, [rax + PyModuleObject.mod_dict]
@@ -2049,7 +2047,7 @@ DEF_FUNC_LOCAL main_env_count
 END_FUNC main_env_count
 
 ;; main_env_flags() -> nothing; updates main_sysflags from PYTHON* env vars
-DEF_FUNC main_env_flags
+DEF_FUNC_LOCAL main_env_flags
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .mef_out
     CSTRING rdi, "PYTHONNOUSERSITE"
@@ -2321,11 +2319,13 @@ DEF_FUNC_LOCAL main_start_diagnostics
 END_FUNC main_start_diagnostics
 
 ;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
-DEF_FUNC_LOCAL main_config_error, 8     ; + 1 push = 16, 16-aligned
-    push rdi
+MCE_MSG   equ 8
+MCE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_config_error, MCE_FRAME
+    mov [rbp - MCE_MSG], rdi
     call ap_strlen
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - MCE_MSG]
     mov edi, 2
     call sys_write
     mov edi, 2
@@ -2489,7 +2489,7 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     mov rax, [rbp - MWSL_ERR]
     test rax, rax
     jz .mwsl_fd2
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .mwsl_drop_fd2
     ; Look up stderr.write
@@ -2516,8 +2516,7 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     mov edx, 1
     extern obj_call_n
     call obj_call_n             ; err: tested immediately below
-    test rax, rax
-    jz .mwsl_py_err
+    ERR_NULL .mwsl_py_err
     DECREF_V rax, rcx
     ; Write newline
     lea rdi, [rel main_nl_str]
@@ -2625,7 +2624,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov rcx, [rax + PyExceptionObject.exc_tb]
     test rcx, rcx
     jnz .mre_have_tb
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
 .mre_have_tb:
     mov [rbp - MRE_ARGS + 16], rcx
     mov rdi, rcx
@@ -2637,7 +2636,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov rsi, [rbp - MRE_HOOK]
     test rsi, rsi
     jnz .mre_audit_go
-    lea rsi, [rel none_singleton]
+    LOAD_NONE rsi
 .mre_audit_go:
     mov rdx, [rbp - MRE_ARGS]
     mov rcx, [rbp - MRE_ARGS + 8]
@@ -2682,8 +2681,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     lea rsi, [rbp - MRE_ARGS]
     mov edx, 3
     call obj_call_n             ; err: if hook raises, report it + original exc
-    test rax, rax
-    jz .mre_hook_err
+    ERR_NULL .mre_hook_err
     DECREF_V rax, rcx
     jmp .mre_cleanup
 .mre_hook_err:
@@ -2728,7 +2726,7 @@ END_FUNC main_run_excepthook
 ;; ============================================================================
 ;; main_env_set(rdi = variable name) -> ZF clear when it is set and non-empty
 ;; ============================================================================
-DEF_FUNC main_env_set
+DEF_FUNC_LOCAL main_env_set
     call getenv
     test rax, rax
     jz .mes_out
@@ -2751,7 +2749,7 @@ MIS_DICT  equ 16
 MIS_SRC   equ 24
 MIS_LEN   equ 32
 MIS_FRAME equ 32
-DEF_FUNC main_run_startup, MIS_FRAME
+DEF_FUNC_LOCAL main_run_startup, MIS_FRAME
     mov [rbp - MIS_SRC], rdi
     mov [rbp - MIS_LEN], rsi
     CSTRING rdi, "<startup>"
@@ -2897,8 +2895,6 @@ main_exit_sigint: resb 1
 
 section .rodata
 help_flag: db "--help", 0
-help_short_flag: db "-h", 0
-help_q_flag: db "-?", 0
 help_msg:
     db "usage: apython [option] ... [-c cmd | -m mod | file | -] [arg] ...", 10
     db "Options:", 10

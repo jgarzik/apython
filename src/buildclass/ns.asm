@@ -14,7 +14,6 @@ extern ap_malloc
 extern ap_memcpy
 extern ap_strcmp
 extern dunder_call_3
-extern obj_dealloc
 extern obj_decref
 extern str_new_heap
 extern str_type
@@ -197,8 +196,9 @@ TMN_NAME  equ 8
 TMN_CLS   equ 16
 TMN_BUF   equ 24
 TMN_LEN   equ 32
-TMN_FRAME equ 48                ; 32 used + 16 pad = 48, 16-aligned
-DEF_FUNC type_mangle_name, TMN_FRAME
+TMN_S1    equ 56            ; spill slots, by nesting depth
+TMN_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL type_mangle_name, TMN_FRAME
     push rbx
     push r12
     mov [rbp - TMN_NAME], rdi
@@ -269,10 +269,10 @@ DEF_FUNC type_mangle_name, TMN_FRAME
     mov rsi, [rsi + PyStrObject.ob_size]
     lea rsi, [rsi + r12 + 1]
     call str_new_heap           ; -> rax = PyStrObject*, refcount 1
-    push rax
+    mov [rbp - TMN_S1], rax
     mov rdi, [rbp - TMN_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - TMN_S1]
     pop r12
     pop rbx
     leave
@@ -317,8 +317,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     jz .tah_no_hash
 
     ; Present in the body: only None means unhashable.
-    extern none_singleton
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tah_unhashable_slot
     DECREF_V rax, rcx
@@ -346,7 +345,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     call dunder_lookup
     test rax, rax
     jz .tah_done
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rax, rcx
     je .tah_unhashable_slot
     DECREF_V rax, rcx
@@ -375,7 +374,7 @@ DEF_FUNC type_apply_hash_rule, TAH_FRAME
     sub rsp, 8
     mov rdi, [rbp - TAH_DICT]
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     extern dict_set
     call dict_set               ; err: tested once the key is released
     add rsp, 8

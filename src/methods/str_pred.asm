@@ -23,9 +23,6 @@ extern ap_free
 extern ap_memcpy
 extern ap_memset
 extern str_new_heap
-extern bool_true
-extern bool_false
-extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
 extern str_type
@@ -218,7 +215,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     extern set_type_error_with_name
     call set_type_error_with_name
 .count_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -488,7 +485,7 @@ END_FUNC str_method_casefold
 ;; ============================================================================
 SFC_ARG   equ 8
 SFC_FRAME equ 16            ; + 0 pushes = 16-aligned
-DEF_FUNC str_fill_char, SFC_FRAME
+DEF_FUNC_LOCAL str_fill_char, SFC_FRAME
     mov [rbp - SFC_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .sfc_not_str
@@ -512,13 +509,13 @@ DEF_FUNC str_fill_char, SFC_FRAME
     mov rsi, [rbp - SFC_ARG]
     CSTRING rdi, `The fill character must be a unicode character, not \x01`
     call set_type_error_with_name
-    xor eax, eax
+    RET_NULL
     leave
     ret
 .sfc_bad_length:
     SET_EXC exc_TypeError_type, \
           "The fill character must be exactly one character long"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC str_fill_char
@@ -590,8 +587,9 @@ SPB_LEFT  equ 16
 SPB_RIGHT equ 24
 SPB_FILL  equ 32
 SPB_OUT   equ 40
+SPB_TMP   equ 48            ; a temporary held across a call
 SPB_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC str_pad_build, SPB_FRAME
+DEF_FUNC_LOCAL str_pad_build, SPB_FRAME
     push rbx
     mov [rbp - SPB_SELF], rdi
     mov [rbp - SPB_LEFT], rsi
@@ -629,14 +627,14 @@ DEF_FUNC str_pad_build, SPB_FRAME
 .spb_left_loop:
     test rsi, rsi
     jz .spb_left_done
-    push rsi
+    mov [rbp - SPB_TMP], rsi
     mov rdi, rbx
     mov rcx, [rbp - SPB_FILL]
     lea rsi, [rcx + PyStrObject.data]
     mov rdx, [rcx + PyStrObject.ob_size]
     add rbx, rdx
     call ap_memcpy
-    pop rsi
+    mov rsi, [rbp - SPB_TMP]
     dec rsi
     jmp .spb_left_loop
 .spb_left_done:
@@ -652,14 +650,14 @@ DEF_FUNC str_pad_build, SPB_FRAME
 .spb_right_loop:
     test rsi, rsi
     jz .spb_right_done
-    push rsi
+    mov [rbp - SPB_TMP], rsi
     mov rdi, rbx
     mov rcx, [rbp - SPB_FILL]
     lea rsi, [rcx + PyStrObject.data]
     mov rdx, [rcx + PyStrObject.ob_size]
     add rbx, rdx
     call ap_memcpy
-    pop rsi
+    mov rsi, [rbp - SPB_TMP]
     dec rsi
     jmp .spb_right_loop
 .spb_right_done:
@@ -707,7 +705,6 @@ DEF_FUNC str_method_center, PA_FRAME
     jl .center_have_fill
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 16]                 ; args[2]
-    extern str_fill_char
     call str_fill_char
     ERR_NULL .center_fail
     mov r12, rax
@@ -731,7 +728,6 @@ DEF_FUNC str_method_center, PA_FRAME
     mov rdx, r13
     sub rdx, rsi                        ; and the rest on the right
     mov rcx, r12
-    extern str_pad_build
     call str_pad_build
     pop r13
     pop r12
@@ -933,10 +929,9 @@ DEF_FUNC str_method_zfill, PA_FRAME
     mov rdi, rbx
     mov rsi, r13
     call str_new_heap
-    push rax
+    mov r13, rax
     mov rdi, rbx
     call ap_free
-    pop r13
 
     ; Copy self at end
     mov rbx, [rbp - PA_SELF]

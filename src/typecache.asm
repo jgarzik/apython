@@ -31,7 +31,6 @@
 %include "object.inc"
 
 extern dict_get_mro
-extern dict_get
 extern type_mro_next
 extern obj_decref
 

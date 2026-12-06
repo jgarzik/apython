@@ -39,8 +39,6 @@ extern pm_kind_plain
 extern pm_kind_fd
 extern pm_kind_fd_none
 extern dunder_call_1
-extern obj_call_n
-extern obj_getattr_opt
 
 section .text
 

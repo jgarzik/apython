@@ -24,12 +24,10 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern none_singleton
 extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern dict_new
-extern dict_set
 extern module_new
 extern obj_decref
 extern str_from_cstr_heap
@@ -72,7 +70,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE rc_handle_at
+DEF_FUNC_BARE_LOCAL rc_handle_at
     xor eax, eax
     test rdi, rdi
     js .rha_no
@@ -117,7 +115,7 @@ DEF_FUNC_LOCAL rc_state_arg, RSA_FRAME
 .rsa_bad:
     SET_EXC exc_ValueError_type, "invalid _randomcore handle"
 .rsa_fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC rc_state_arg
@@ -131,7 +129,7 @@ END_FUNC rc_state_arg
 ;; ============================================================================
 RN_ST    equ 8
 RN_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_new, RN_FRAME
+DEF_FUNC_LOCAL rc_new, RN_FRAME
     push rbx
     mov edi, MTState_size
     call ap_malloc
@@ -208,7 +206,7 @@ END_FUNC rc_new
 ;; ============================================================================
 RF_IDX   equ 8
 RF_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC rc_free, RF_FRAME
+DEF_FUNC_LOCAL rc_free, RF_FRAME
     cmp rsi, 1
     jne .rf_arity
     mov rdi, [rdi]
@@ -255,7 +253,7 @@ END_FUNC rc_free
 ;; Knuth's initialiser, exactly as the reference implementation writes it:
 ;; mt[i] = 1812433253 * (mt[i-1] ^ (mt[i-1] >> 30)) + i, truncated to 32 bits.
 ;; ============================================================================
-DEF_FUNC_BARE rc_init_genrand
+DEF_FUNC_BARE_LOCAL rc_init_genrand
     mov [rdi + MTState.mt], esi
     mov ecx, 1
 .rig_loop:
@@ -282,7 +280,7 @@ END_FUNC rc_init_genrand
 ;; does, in three parts, because the second half indexes backwards by N - M
 ;; and the last word wraps to mt[0].
 ;; ============================================================================
-DEF_FUNC_BARE rc_twist
+DEF_FUNC_BARE_LOCAL rc_twist
     xor ecx, ecx
 .rt_first:
     cmp rcx, MT_N - MT_M
@@ -349,7 +347,7 @@ END_FUNC rc_twist
 ;; The tempering is four steps and they are not interchangeable; a transposed
 ;; pair still produces plausible noise and a different sequence.
 ;; ============================================================================
-DEF_FUNC_BARE rc_genrand
+DEF_FUNC_BARE_LOCAL rc_genrand
     mov rcx, [rdi + MTState.mti]
     cmp rcx, MT_N
     jb .rg_have
@@ -389,7 +387,7 @@ END_FUNC rc_genrand
 ;; ============================================================================
 ;; _randomcore.genrand(handle) -> the next 32-bit word, as an int
 ;; ============================================================================
-DEF_FUNC rc_genrand_fn
+DEF_FUNC_LOCAL rc_genrand_fn
     cmp rsi, 1
     jne .rgf_arity
     xor esi, esi
@@ -418,7 +416,7 @@ END_FUNC rc_genrand_fn
 ;; ============================================================================
 RR_A     equ 8
 RR_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_random, RR_FRAME
+DEF_FUNC_LOCAL rc_random, RR_FRAME
     push rbx
     cmp rsi, 1
     jne .rr_arity
@@ -456,7 +454,7 @@ END_FUNC rc_random
 ;; because the result is a bignum and this cannot build one.
 ;; ============================================================================
 RI_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC rc_bits, RI_FRAME
+DEF_FUNC_LOCAL rc_bits, RI_FRAME
     cmp rsi, 2
     jne .ri_arity
     push rdi
@@ -530,7 +528,7 @@ RW_W     equ 24              ; the word count
 RW_I     equ 32
 RW_LAST  equ 40              ; the last word's width in bits, 1..32
 RW_FRAME equ 56              ; + 1 push = 64, 16-aligned
-DEF_FUNC rc_words, RW_FRAME
+DEF_FUNC_LOCAL rc_words, RW_FRAME
     push rbx
     cmp rsi, 2
     jne .rw_arity
@@ -631,8 +629,9 @@ RS_KLEN  equ 24
 RS_I     equ 32
 RS_J     equ 40
 RS_K     equ 48
+RS_WORD  equ 56             ; the running word, across obj_as_index
 RS_FRAME equ 72             ; + 1 push = 80, 16-aligned
-DEF_FUNC rc_seed_words, RS_FRAME
+DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     push rbx
     cmp rsi, 2
     jne .rs_arity
@@ -692,12 +691,12 @@ DEF_FUNC rc_seed_words, RS_FRAME
     mov rdx, [rdx + PyListObject.ob_item]
     mov rsi, [rbp - RS_J]
     mov rsi, [rdx + rsi*8]
-    push rax
+    mov [rbp - RS_WORD], rax
     mov rdi, rsi
     call obj_as_index
-    ERR_M1 .rs_fail_pushed
+    ERR_M1 .rs_fail
     mov edx, eax
-    pop rax
+    mov rax, [rbp - RS_WORD]
     add eax, edx
     add rax, [rbp - RS_J]
     mov rdi, [rbp - RS_ST]
@@ -765,8 +764,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     FAIL exc_TypeError_type, "seed_words() takes exactly two arguments", .rs_fail
 .rs_empty:
     FAIL exc_ValueError_type, "seed_words() wants at least one word", .rs_fail
-.rs_fail_pushed:
-    pop rax                     ; the running word, parked across the call
 .rs_fail:
     xor eax, eax
     pop rbx
@@ -781,7 +778,7 @@ END_FUNC rc_seed_words
 ;; the Python side where getstate() is asked for once and not in a loop.
 ;; ============================================================================
 RG_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_getstate, RG_FRAME
+DEF_FUNC_LOCAL rc_getstate, RG_FRAME
     push rbx
     cmp rsi, 1
     jne .rgs_arity
@@ -827,7 +824,7 @@ END_FUNC rc_getstate
 ;; ============================================================================
 RT_ST    equ 8
 RT_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_setstate, RT_FRAME
+DEF_FUNC_LOCAL rc_setstate, RT_FRAME
     push rbx
     cmp rsi, 2
     jne .rss_arity
@@ -935,4 +932,4 @@ rc_n_seed_words: db "seed_words", 0
 rc_n_getstate:   db "getstate", 0
 rc_n_setstate:   db "setstate", 0
 
-ASM_INIT
+section .text

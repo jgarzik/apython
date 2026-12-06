@@ -19,18 +19,14 @@
 %include "value.inc"
 %include "opcodes.inc"
 
-extern dict_get_mro
 extern dict_get
 extern dict_get_str
 extern dict_set_str
-extern ap_malloc
-extern ap_free
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
 extern obj_repr
 extern obj_richcompare
@@ -43,7 +39,6 @@ extern dict_del
 extern dict_type
 extern list_new
 extern list_append
-extern list_type
 extern str_from_cstr_heap
 extern str_new_heap
 extern module_new
@@ -74,7 +69,6 @@ extern exc_TypeError_type
 extern exc_ReferenceError_type
 extern bool_true
 extern bool_false
-extern none_singleton
 extern v_int_bias
 extern obj_try_incref
 
@@ -254,7 +248,7 @@ DEF_FUNC weakref_slot_get, WSG_FRAME
 .wsg_none_unlock:
     WR_UNLOCK
 .wsg_none:
-    lea rax, [rel none_singleton]
+    RET_NONE
     pop rbx
     leave
     ret
@@ -283,8 +277,7 @@ DEF_FUNC_BARE weakref_detach_for_gc
 END_FUNC weakref_detach_for_gc
 
 ;; weakref_detach_for(rdi = obj) -> rax = WC_LIST or 0
-global weakref_detach_for
-DEF_FUNC_BARE weakref_detach_for
+DEF_FUNC_BARE_LOCAL weakref_detach_for
     xor esi, esi
     jmp weakref_detach_impl
 END_FUNC weakref_detach_for
@@ -510,7 +503,11 @@ WM_TYPE  equ 8
 WM_OBJ   equ 16
 WM_CB    equ 24
 WM_REF   equ 32
-WM_FRAME equ 56            ; + 1 push = 64, 16-aligned
+WM_S1     equ 64            ; spill slots, by nesting depth
+WM_S2     equ 72
+WM_S3     equ 80
+WM_S4     equ 88
+WM_FRAME  equ 88            ; 56 + 32 slots, + 1 push = 96, 16-aligned
 ;; weakref_make_shared(rdi = the referent) -> rax = the shared weakref, or 0.
 ;; The no-callback form, which is the one that is shared, reached by name for
 ;; a caller that wants what a set can hold on a class's behalf.
@@ -564,16 +561,14 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov rax, [rbx + PyObject.ob_type]
     cmp rax, [rbp - WM_TYPE]
     jne .reuse_next
-    push rcx
-    push rdx
-    push r8
-    sub rsp, 8
+    mov [rbp - WM_S1], rcx
+    mov [rbp - WM_S2], rdx
+    mov [rbp - WM_S3], r8
     mov rdi, rbx
     call obj_try_incref
-    add rsp, 8
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WM_S3]
+    mov rdx, [rbp - WM_S2]
+    mov rcx, [rbp - WM_S1]
     test eax, eax
     jz .reuse_next
     WR_UNLOCK
@@ -676,26 +671,24 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov r9, [rdi + PyObject.ob_type]
     cmp r9, [rbp - WM_TYPE]
     jne .reg_recheck_next
-    push rcx
-    push rdx
-    push r8
-    push rdi
+    mov [rbp - WM_S1], rcx
+    mov [rbp - WM_S2], rdx
+    mov [rbp - WM_S3], r8
+    mov [rbp - WM_S4], rdi
     call obj_try_incref
-    pop rdi
-    pop r8
-    pop rdx
-    pop rcx
+    mov rdi, [rbp - WM_S4]
+    mov r8, [rbp - WM_S3]
+    mov rdx, [rbp - WM_S2]
+    mov rcx, [rbp - WM_S1]
     test eax, eax
     jz .reg_recheck_next
     ; Another thread won the race: drop our unused allocation outside lock.
     mov qword [rbx + PyWeakRefObject.wr_object], 0
-    push rdi
-    sub rsp, 8
+    mov [rbp - WM_S1], rdi
     WR_UNLOCK
     mov rdi, rbx
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - WM_S1]
     pop rbx
     leave
     ret
@@ -712,12 +705,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     call dict_get_str
     test rax, rax
     jz .mk_new_chain
-    push rax
-    sub rsp, 8
+    mov [rbp - WM_S1], rax
     mov rdi, rax
     call obj_decref             ; table still holds ref under weakref_lock
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - WM_S1]
     jmp .have_chain
 .mk_new_chain:
     ; Mark referent's type so obj_dealloc knows instances may have weakrefs.
@@ -727,22 +718,22 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     xor edi, edi
     extern list_new_untracked
     call list_new_untracked
-    push rax
+    mov [rbp - WM_S1], rax
     mov rdi, [rbp - WM_REF]
     mov rsi, [rbp - WM_OBJ]
     add rsi, [rel v_int_bias]
-    mov rdx, [rsp]
+    mov rdx, [rbp - WM_S1]
     call dict_set_str
     mov rax, [rbp - WM_OBJ]
     shr rax, 4
     and eax, WR_BLOOM_MASK
     lea rcx, [rel weakref_bucket_cnt]
     lock inc dword [rcx + rax*4]
-    pop rax
-    push rax
+    mov rax, [rbp - WM_S1]
+    mov [rbp - WM_S1], rax
     mov rdi, rax
     call obj_decref             ; the table holds it now (refcnt >= 2)
-    pop rax
+    mov rax, [rbp - WM_S1]
 .have_chain:
     mov rdi, rax
     mov rsi, rbx
@@ -1074,7 +1065,7 @@ END_FUNC ref_richcompare
 ;; file header), so there is no offset to test.  This answers the same
 ;; question from the type instead.
 ;; ============================================================================
-DEF_FUNC weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     ; An immediate is an int or a float, and CPython refuses both -- but it
     ; names the type, so resolve it rather than falling into a generic
@@ -1109,7 +1100,7 @@ DEF_FUNC weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
     lea rdi, [rel wcr_message]
     extern set_type_error_with_typename
     call set_type_error_with_typename
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1259,7 +1250,7 @@ section .text
 ;; ref_construct(rdi = type, rsi = args, rdx = nargs) -> rax = ref Value or 0
 WRC_NARGS equ 8
 WRC_FRAME equ 40            ; + 1 push = 48, and the two pushes below keep it
-DEF_FUNC ref_construct, WRC_FRAME
+DEF_FUNC_LOCAL ref_construct, WRC_FRAME
     ; rdi = type, rsi = args, rdx = nargs
     push rbx
     mov rbx, rdi
@@ -1306,7 +1297,7 @@ DEF_FUNC ref_construct, WRC_FRAME
     cmp rdx, 2
     jl .no_cb
     mov rcx, [rsi + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rcx, rax
     jne .have_cb
     xor ecx, ecx
@@ -1419,7 +1410,7 @@ END_FUNC ref_dunder_init
 ;; -- and weakref.KeyedRef, which is what WeakValueDictionary stores, carries
 ;; a key in an instance dict.
 ;; ============================================================================
-DEF_FUNC ref_traverse, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL ref_traverse, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyWeakRefObject.wr_callback]
@@ -1503,14 +1494,14 @@ DEF_FUNC_LOCAL proxy_referent, 8        ; + 1 push = 16, 16-aligned
 .dead_unlock:
     WR_UNLOCK
     SET_EXC exc_ReferenceError_type, "weakly-referenced object no longer exists"
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
 END_FUNC proxy_referent
 
 ;; proxy_getattr(rdi = proxy, rsi = name) -> rax = attr Value or 0
-DEF_FUNC proxy_getattr
+DEF_FUNC_LOCAL proxy_getattr
     push rbx
     push r12
     mov rbx, rsi
@@ -1543,7 +1534,7 @@ END_FUNC proxy_getattr
 PL_ARG   equ 8
 PL_RES   equ 16
 PL_FRAME equ 24                 ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC proxy_length, PL_FRAME
+DEF_FUNC_LOCAL proxy_length, PL_FRAME
     push rbx
     call proxy_referent
     ERR_NULL .pl_fail
@@ -1580,7 +1571,7 @@ DEF_FUNC proxy_length, PL_FRAME
 END_FUNC proxy_length
 
 ;; proxy_setattr(rdi = proxy, rsi = name, rdx = value) -> rax = 0 or -1
-DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1622,7 +1613,7 @@ DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
 END_FUNC proxy_setattr
 
 ;; proxy_repr(rdi = proxy) -> rax = PyStrObject* or 0
-DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     push rbx
     call proxy_referent
     ERR_NULL .fail
@@ -1642,7 +1633,7 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
 END_FUNC proxy_repr
 
 ;; proxy_call(rdi = proxy, rsi = args, rdx = nargs) -> rax = result Value or 0
-DEF_FUNC proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1687,16 +1678,18 @@ END_FUNC proxy_call
 ;; Module functions
 ;; wr_proxy_func(rdi = args, rsi = nargs) -> rax = proxy Value or 0
 ;; ============================================================================
-DEF_FUNC wr_proxy_func
+WPF_S1    equ 8             ; spill slots, by nesting depth
+WPF_FRAME equ 8             ; 0 + 8 slots, + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL wr_proxy_func, WPF_FRAME
+    push rbx
     ; proxy(object[, callback])
     cmp rsi, 1
     jl .bad
-    push rbx
     mov rbx, rdi
-    push rsi                    ; nargs, across the check
+    mov [rbp - WPF_S1], rsi ; nargs, across the check
     mov rdi, [rbx]
     call weakref_check_referent ; refuses by naming the type
-    pop rsi
+    mov rsi, [rbp - WPF_S1]
     ERR_NULL .fail
     mov rdi, rax
     ; A callable referent gets CallableProxyType, as CPython does.
@@ -1713,7 +1706,7 @@ DEF_FUNC wr_proxy_func
     cmp rsi, 2
     jl .no_cb
     mov rcx, [rbx + 8]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rcx, rax
     jne .no_cb
     xor ecx, ecx
@@ -1732,12 +1725,13 @@ DEF_FUNC wr_proxy_func
     ret
 .bad:
     SET_EXC exc_TypeError_type, "cannot create weak proxy to this object"
+    pop rbx
     leave
     ret
 END_FUNC wr_proxy_func
 
 ;; wr_getweakrefcount_func(rdi = args, rsi = nargs) -> rax = int Value
-DEF_FUNC wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 1
     jl .zero
@@ -1784,17 +1778,21 @@ END_FUNC wr_getweakrefcount_func
 
 ;; wr_getweakrefs_func(rdi = args, rsi = nargs) -> rax = list Value
 WGR_RES   equ 8
-WGR_FRAME equ 16                ; + 2 pushes (rbx, r12) = 32, 16-aligned
-DEF_FUNC wr_getweakrefs_func, WGR_FRAME
-    cmp rsi, 1
-    jl .empty
+WGR_S1    equ 24            ; spill slots, by nesting depth
+WGR_S2    equ 32
+WGR_S3    equ 40
+WGR_S4    equ 48
+WGR_FRAME equ 64            ; 16 + 40 slots + 8 pad, + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL wr_getweakrefs_func, WGR_FRAME
     push rbx
     push r12
+    cmp rsi, 1
+    jl .empty
     mov r12, [rdi]
     V_TEST_PTR r12, rax
-    ja .empty_pop
+    ja .empty
     test r12, r12
-    jz .empty_pop
+    jz .empty
     xor edi, edi
     call list_new
     mov [rbp - WGR_RES], rax
@@ -1820,26 +1818,24 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     lea rax, [rel weakref_type]
     cmp [rsi + PyObject.ob_type], rax
     jne .copy_p1_next
-    push rcx
-    push rdx
-    push r8
-    push rsi
+    mov [rbp - WGR_S1], rcx
+    mov [rbp - WGR_S2], rdx
+    mov [rbp - WGR_S3], r8
+    mov [rbp - WGR_S4], rsi
     mov rdi, rsi
     call obj_try_incref
-    pop rsi
+    mov rsi, [rbp - WGR_S4]
     test eax, eax
     jz .copy_p1_skip
     mov rdi, [rbp - WGR_RES]
-    push rsi
-    sub rsp, 8
+    mov [rbp - WGR_S4], rsi
     call list_append            ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - WGR_S4]
     call obj_decref
 .copy_p1_skip:
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WGR_S3]
+    mov rdx, [rbp - WGR_S2]
+    mov rcx, [rbp - WGR_S1]
 .copy_p1_next:
     inc r8
     jmp .copy_p1
@@ -1861,26 +1857,24 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     cmp [rsi + PyObject.ob_type], rax
     je .copy_next               ; already emitted in pass 1
 .copy_p2_take:
-    push rcx
-    push rdx
-    push r8
-    push rsi
+    mov [rbp - WGR_S1], rcx
+    mov [rbp - WGR_S2], rdx
+    mov [rbp - WGR_S3], r8
+    mov [rbp - WGR_S4], rsi
     mov rdi, rsi
     call obj_try_incref
-    pop rsi
+    mov rsi, [rbp - WGR_S4]
     test eax, eax
     jz .copy_skip
     mov rdi, [rbp - WGR_RES]
-    push rsi
-    sub rsp, 8
+    mov [rbp - WGR_S4], rsi
     call list_append            ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - WGR_S4]
     call obj_decref             ; drop our temporary try_incref ref (still >= 1 in list)
 .copy_skip:
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WGR_S3]
+    mov rdx, [rbp - WGR_S2]
+    mov rcx, [rbp - WGR_S1]
 .copy_next:
     inc r8
     jmp .copy
@@ -1891,12 +1885,11 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     pop rbx
     leave
     ret
-.empty_pop:
-    pop r12
-    pop rbx
 .empty:
     xor edi, edi
     call list_new
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC wr_getweakrefs_func
@@ -1914,7 +1907,7 @@ END_FUNC wr_getweakrefs_func
 ;; ============================================================================
 WRD_FRAME equ 8             ; + 1 push = 16, 16-aligned
 extern set_type_error_with_name
-DEF_FUNC wr_remove_dead_func, WRD_FRAME
+DEF_FUNC_LOCAL wr_remove_dead_func, WRD_FRAME
     push rbx
     cmp rsi, 2
     jne .wrd_arity
@@ -1997,7 +1990,7 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
     xor edx, edx                ; rsi is still the count
     call set_type_error_counted
 .wrd_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -2010,17 +2003,18 @@ END_FUNC wr_remove_dead_func
 %macro WR_ADD_TYPE 2
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - WRM_S1], rax
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel %1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - WRM_S1]
     call obj_decref
 %endmacro
 
 ;; weakref_module_create() -> rax = PyModuleObject*
-WRM_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+WRM_S1    equ 24            ; spill slots, by nesting depth
+WRM_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
 DEF_FUNC weakref_module_create, WRM_FRAME
     push rbx
     push r12
@@ -2043,12 +2037,12 @@ DEF_FUNC weakref_module_create, WRM_FRAME
 
     lea rdi, [rel wrm_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - WRM_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - WRM_S1]
     call obj_decref
     mov rdi, r12
     call obj_decref
@@ -2263,7 +2257,7 @@ DEF_FUNC_LOCAL ref_getattr, 8
     mov rax, [rbx + PyWeakRefObject.wr_callback]
     test rax, rax
     jnz .rg_have
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
 .rg_have:
     INCREF_V rax, rcx
     RT_UNLOCK_GATED weakref_lock
@@ -2365,7 +2359,7 @@ DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
     leave
     ret
 .psub_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2509,8 +2503,7 @@ DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
     mov esi, 1
     extern builtin_iter_fn
     call builtin_iter_fn        ; err: 0 checked below
-    test rax, rax
-    jz .pcon_err
+    ERR_NULL .pcon_err
     mov [rbp - PCON_ITER], rax
 .pcon_iter_loop:
     mov rdi, [rbp - PCON_ITER]
@@ -2606,7 +2599,7 @@ DEF_FUNC_LOCAL proxy_iter, PI_FRAME
     leave
     ret
 .pit_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2690,7 +2683,7 @@ DEF_FUNC_LOCAL proxy_dunder_reversed, PDR_FRAME
 .pdr_arity:
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
 .pdr_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -2859,7 +2852,7 @@ DEF_FUNC_LOCAL proxy_binop_common, PBO_FRAME
 END_FUNC proxy_binop_common
 
 ;; proxy_get_nb(rdi = Value) -> rax = PyNumberMethods* or 0
-DEF_FUNC_BARE proxy_get_nb
+DEF_FUNC_BARE_LOCAL proxy_get_nb
     V_TEST_INT_M rdi, rax
     jae .pgn_int
     V_TEST_PTR rdi, rax
@@ -2916,13 +2909,13 @@ PROXY_BINOP itruediv,  itrue_divide
 PROXY_BINOP imatmul,   imatmul
 
 ;; proxy_nb_pow(rdi = a, rsi = b) -> Value or 0
-DEF_FUNC_BARE proxy_nb_pow
+DEF_FUNC_BARE_LOCAL proxy_nb_pow
     mov edx, PyNumberMethods.nb_power
     jmp proxy_binop_common
 END_FUNC proxy_nb_pow
 
 ;; proxy_nb_ipow(rdi = a, rsi = b) -> Value or 0
-DEF_FUNC_BARE proxy_nb_ipow
+DEF_FUNC_BARE_LOCAL proxy_nb_ipow
     mov edx, PyNumberMethods.nb_ipow
     jmp proxy_binop_common
 END_FUNC proxy_nb_ipow
@@ -3027,7 +3020,7 @@ DEF_FUNC_LOCAL ref_dunder_eq
     ret
 .rde_arity:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC ref_dunder_eq
@@ -3053,7 +3046,7 @@ DEF_FUNC_LOCAL ref_dunder_ne
     ret
 .rdn_arity:
     SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC ref_dunder_ne
@@ -3096,7 +3089,7 @@ DEF_FUNC_LOCAL proxy_dunder_index, 8
 .pdi_arity:
     SET_EXC exc_TypeError_type, "__index__() takes no arguments"
 .pdi_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -3132,7 +3125,7 @@ DEF_FUNC_LOCAL proxy_dunder_bytes, PDB_FRAME
 .pdb_arity:
     SET_EXC exc_TypeError_type, "__bytes__() takes no arguments"
 .pdb_fail:
-    xor eax, eax
+    RET_NULL
     pop r12
     pop rbx
     leave
@@ -3161,7 +3154,7 @@ DEF_FUNC_LOCAL proxy_populate_dict, 8
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call dict_set_str
     mov rdi, [rsp + 8]
     call obj_decref

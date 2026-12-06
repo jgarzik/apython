@@ -429,9 +429,10 @@ END_FUNC ast_set_typeparams
 ;; the newline.
 ;; ============================================================================
 ATC_NODE  equ 8
-ATC_FRAME equ 16            ; + 1 push = 24... one word more to land right
+ATC_TOK   equ 16            ; the token, across str_new_heap
+ATC_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global ast_take_typecomment
-DEF_FUNC ast_take_typecomment, 24       ; + 1 push = 32, 16-aligned
+DEF_FUNC ast_take_typecomment, ATC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - ATC_NODE], rsi
@@ -444,12 +445,12 @@ DEF_FUNC ast_take_typecomment, 24       ; + 1 push = 32, 16-aligned
     cmp word [rax + Token.kind], TOK_TYPE_COMMENT
     jne .atc_none
 
-    push rax
+    mov [rbp - ATC_TOK], rax
     mov rdi, [rax + Token.start]
     mov esi, [rax + Token.len]
     extern str_new_heap
     call str_new_heap
-    pop rcx
+    mov rcx, [rbp - ATC_TOK]
     test rax, rax
     jz .atc_none
     mov rdi, rbx
@@ -490,6 +491,7 @@ END_FUNC ast_take_typecomment
 ;; followed the word -- "" for a bare ignore, "[misc]" for a coded one.
 ;; ============================================================================
 ATI_LINE  equ 8
+ATI_OBJ   equ 16            ; the comment object, across the first push
 ATI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global ast_take_typeignore
 DEF_FUNC ast_take_typeignore, ATI_FRAME
@@ -512,11 +514,11 @@ DEF_FUNC ast_take_typeignore, ATI_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_obj
-    push rax
+    mov [rbp - ATI_OBJ], rax
     lea rdi, [rbx + Comp.typeignores]
     mov esi, [rbp - ATI_LINE]
     call buf_push_u32
-    pop rsi
+    mov rsi, [rbp - ATI_OBJ]
     lea rdi, [rbx + Comp.typeignores]
     call buf_push_u32
     mov rdi, rbx
@@ -846,7 +848,7 @@ END_FUNC buf_free
 ;; Ensure capacity for at least `need` elements.  Doubles, with a floor of
 ;; BUF_MIN_CAP, so appending n elements costs O(n) copies total.
 ;; ============================================================================
-DEF_FUNC buf_grow
+DEF_FUNC_LOCAL buf_grow
     push rbx
     push r12
     mov rbx, rdi
@@ -1080,4 +1082,3 @@ DEF_FUNC arena_free
     ret
 END_FUNC arena_free
 
-ASM_INIT

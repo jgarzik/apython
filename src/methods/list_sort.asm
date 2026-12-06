@@ -47,9 +47,7 @@
 
 extern ap_malloc
 extern ap_free
-extern ap_memcpy
 extern ap_memmove
-extern ap_memcmp
 extern obj_richcompare_bool
 extern str_type
 extern tuple_type
@@ -75,7 +73,7 @@ section .text
 ;; whole range lands in [0xFFF8.., 0xFFFF..] without wrapping, so an UNSIGNED
 ;; compare of the two Values IS the integer compare.
 ;; ============================================================================
-DEF_FUNC_BARE sort_cmp_int
+DEF_FUNC_BARE_LOCAL sort_cmp_int
     xor eax, eax
     cmp rdi, rsi
     setb al
@@ -89,7 +87,7 @@ END_FUNC sort_cmp_int
 ;; than `setb`, so that an unordered result -- a NaN on either side -- answers
 ;; 0, which is what `<` means for one.
 ;; ============================================================================
-DEF_FUNC_BARE sort_cmp_float
+DEF_FUNC_BARE_LOCAL sort_cmp_float
     mov rax, [rel v_f64_off]
     sub rdi, rax
     sub rsi, rax
@@ -116,7 +114,7 @@ END_FUNC sort_cmp_float
 ;; word is byte-swapped before it is compared, which puts the earliest
 ;; differing byte in the most significant position where it belongs.
 ;; ============================================================================
-DEF_FUNC_BARE sort_cmp_str
+DEF_FUNC_BARE_LOCAL sort_cmp_str
     mov r10, [rdi + PyStrObject.ob_size]
     mov r11, [rsi + PyStrObject.ob_size]
     mov rdx, r10
@@ -174,7 +172,7 @@ END_FUNC sort_cmp_str
 ;; NotImplemented, the reflected operand, a __lt__ that raises -- so this is a
 ;; tail call and nothing else.
 ;; ============================================================================
-DEF_FUNC_BARE sort_cmp_general
+DEF_FUNC_BARE_LOCAL sort_cmp_general
     mov edx, PY_LT
     jmp obj_richcompare_bool
 END_FUNC sort_cmp_general
@@ -218,7 +216,7 @@ STU_B     equ 16
 STU_VLEN  equ 24
 STU_WLEN  equ 32
 STU_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
-DEF_FUNC sort_cmp_tuple, STU_FRAME
+DEF_FUNC_LOCAL sort_cmp_tuple, STU_FRAME
     push r12
     push r13
     mov [rbp - STU_A], rdi
@@ -313,7 +311,7 @@ END_FUNC sort_cmp_tuple
 ;; a ten-element sort pays for this pass before it does any work at all, and
 ;; it has to be cheaper than what it saves.
 ;; ============================================================================
-DEF_FUNC_BARE sort_scan_types
+DEF_FUNC_BARE_LOCAL sort_scan_types
     lea rax, [rel sort_cmp_general]
     mov [rbx + MS_CMP], rax
     mov [rbx + MS_ELEMCMP], rax
@@ -429,7 +427,7 @@ END_FUNC sort_scan_types
 ;; The top six bits of n, plus one if any bit below them was set.  Below 64 it
 ;; is n itself, and the whole list is then a single binary insertion sort.
 ;; ============================================================================
-DEF_FUNC_BARE sort_minrun
+DEF_FUNC_BARE_LOCAL sort_minrun
     xor eax, eax                ; the sticky bit
 .smr_loop:
     cmp rdi, ST_MAX_MINRUN
@@ -451,7 +449,7 @@ END_FUNC sort_minrun
 ;; so a fresh allocation avoids copying it, which is the note CPython's
 ;; merge_getmem makes as well.
 ;; ============================================================================
-DEF_FUNC sort_getmem, 16        ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sort_getmem, 16        ; + 2 pushes = 32, 16-aligned
     push r12
     push r13
     mov r12, rdi
@@ -497,7 +495,7 @@ END_FUNC sort_getmem
 ;; Reverse ms->keys[lo, hi), and ms->values with it.  Values, so no refcount
 ;; traffic: the array owns exactly what it owned before.
 ;; ============================================================================
-DEF_FUNC_BARE sort_reverse
+DEF_FUNC_BARE_LOCAL sort_reverse
     mov r8, [rbx + MS_KEYS]
     mov r9, [rbx + MS_VALUES]
     dec rsi
@@ -535,7 +533,7 @@ SCR_LO   equ 8
 SCR_HI   equ 16
 SCR_N    equ 24
 SCR_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
-DEF_FUNC sort_count_run, SCR_FRAME
+DEF_FUNC_LOCAL sort_count_run, SCR_FRAME
     push r12
     push r13
     mov [rbp - SCR_LO], rdi
@@ -642,7 +640,7 @@ SBS_HI    equ 16
 SBS_PIVV  equ 24                ; the value that rides along with the pivot
 SBS_M     equ 32                ; the probe, across the comparator call
 SBS_FRAME equ 32                ; + 4 pushes = 64, 16-aligned
-DEF_FUNC sort_binarysort, SBS_FRAME
+DEF_FUNC_LOCAL sort_binarysort, SBS_FRAME
     push r12
     push r13
     push r14
@@ -768,7 +766,7 @@ SGL_OFS   equ 40
 SGL_MAX   equ 48                ; maxofs, in a slot and not a register: it has
 SGL_HINT  equ 56                ; to survive the comparator, and the comparator
 SGL_FRAME equ 64                ; answers in eax.  + 2 pushes = 80, 16-aligned
-DEF_FUNC sort_gallop_left, SGL_FRAME
+DEF_FUNC_LOCAL sort_gallop_left, SGL_FRAME
     push r12
     push r13
     mov [rbp - SGL_KEY], rdi
@@ -912,7 +910,7 @@ END_FUNC sort_gallop_left
 ;; search as gallop_left with the comparison the other way round -- there it
 ;; asks "keys[i] < key", here "key < keys[i]".
 ;; ============================================================================
-DEF_FUNC sort_gallop_right, SGL_FRAME
+DEF_FUNC_LOCAL sort_gallop_right, SGL_FRAME
     push r12
     push r13
     mov [rbp - SGL_KEY], rdi
@@ -1090,7 +1088,7 @@ SBM_SRC   equ 16
 SBM_CNT   equ 24
 SBM_DIR   equ 32
 SBM_FRAME equ 32                ; + 0 pushes = 40... padded below
-DEF_FUNC sort_bulk_move, 48
+DEF_FUNC_LOCAL sort_bulk_move, 48
     mov [rbp - SBM_DST], rdi
     mov [rbp - SBM_SRC], rsi
     mov [rbp - SBM_CNT], rdx
@@ -1159,7 +1157,7 @@ SML_MG    equ 48
 SML_AC    equ 56
 SML_BC    equ 64
 SML_FRAME equ 80                ; + 2 pushes = 96, 16-aligned
-DEF_FUNC sort_merge_lo, SML_FRAME
+DEF_FUNC_LOCAL sort_merge_lo, SML_FRAME
     push r12
     push r13
 
@@ -1426,7 +1424,7 @@ SMH_AC    equ 56
 SMH_BC    equ 64
 SMH_IA    equ 72
 SMH_FRAME equ 80                ; + 2 pushes = 96, 16-aligned
-DEF_FUNC sort_merge_hi, SMH_FRAME
+DEF_FUNC_LOCAL sort_merge_hi, SMH_FRAME
     push r12
     push r13
 
@@ -1702,7 +1700,7 @@ SMA_NA    equ 24
 SMA_IB    equ 32
 SMA_NB    equ 40
 SMA_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
-DEF_FUNC sort_merge_at, SMA_FRAME
+DEF_FUNC_LOCAL sort_merge_at, SMA_FRAME
     push r12
     push r13
     mov [rbp - SMA_I], rdi
@@ -1811,7 +1809,7 @@ END_FUNC sort_merge_at
 ;; first two is the version that was proved wrong in 2015: it admits stacks
 ;; the depth bound does not cover.
 ;; ============================================================================
-DEF_FUNC sort_merge_collapse, 16 ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sort_merge_collapse, 16 ; + 2 pushes = 32, 16-aligned
     push r12
     push r13
 .smc_loop:
@@ -1902,7 +1900,7 @@ END_FUNC sort_merge_collapse
 ;;
 ;; Merge everything that is left, smaller neighbour first.
 ;; ============================================================================
-DEF_FUNC sort_force_collapse, 16 ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sort_force_collapse, 16 ; + 2 pushes = 32, 16-aligned
     push r12
     push r13
 .sfc_loop:

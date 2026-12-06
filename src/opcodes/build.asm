@@ -11,8 +11,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern dict_get
 extern dict_set
@@ -20,33 +21,24 @@ extern dict_set_steal_v
 extern dict_set_steal_kv
 extern set_add_steal
 extern get_iterator_opt
-extern raise_unpack_count
-extern eval_dispatch
 extern obj_decref
 extern obj_is_true
 extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
-extern exc_ValueError_type
 extern int_to_i64
 extern type_type
-extern tuple_new
-extern list_new
 extern list_new_filled
 extern ap_memcpy
-extern list_append
 extern list_append_steal
 extern dict_new
 extern slice_new
-extern none_singleton
 extern str_from_cstr_heap
 extern range_iter_type
 extern list_iter_type
 extern dict_type
 extern list_type
 extern tuple_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack/frame layout constants for handlers.
@@ -349,11 +341,7 @@ DEF_FUNC_BARE op_binary_subscr
     add rsp, BSUB_SIZE
 
     VPUSH rax
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .bs_slot_failed:
     ; A slot that answers NULL is REPORTING, not answering.  This pushed it
     ; and carried on, so `a[3]` as a statement left the exception pending
@@ -522,11 +510,7 @@ DEF_FUNC_BARE op_store_subscr
     mov rdi, [rsp + SSUB_OBJ]
     DECREF_V_VM rdi, rsi
     add rsp, SSUB_SIZE
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .ss_slot_failed:
     add rsp, SSUB_SIZE
     cmp qword [r15 + ThreadState.current_exception], 0
@@ -1545,7 +1529,7 @@ DEF_FUNC_BARE op_contains_op
     ; __eq__ raised.  Drop the element and the iterator and let the pending
     ; exception through rather than answering False.
     DECREF_V_VM rdi, rsi
-    pop rdi                      ; iterator
+    mov rdi, [rsp]               ; iterator (the unwinder resets rsp)
     call obj_decref
     jmp eval_exception_unwind
 
@@ -1558,17 +1542,18 @@ DEF_FUNC_BARE op_contains_op
     DECREF_V_VM rdi, rsi
 
 .contains_iter_found:
-    ; DECREF iterator
-    pop rdi                      ; iterator
+    ; DECREF iterator: read, not popped, so the call stays aligned
+    mov rdi, [rsp]               ; iterator
     call obj_decref
-    add rsp, 8                   ; the saved exception
+    add rsp, 16                  ; the iterator and the saved exception
     mov eax, 1                   ; found
     jmp .contains_iter_result
 
 .contains_iter_not_found:
-    ; DECREF iterator
-    pop rdi                      ; iterator
+    ; DECREF iterator: read, not popped, so the call stays aligned
+    mov rdi, [rsp]               ; iterator
     call obj_decref
+    add rsp, 8                   ; the iterator
     mov rcx, [r15 + ThreadState.current_exception]
     test rcx, rcx
     jz .contains_iter_nf_done
@@ -1713,7 +1698,7 @@ DEF_FUNC_BARE op_build_slice
     VPOP rdi                   ; start Value
     push rdi                   ; save start
     push rsi                   ; save stop (2 pushes = 16-aligned)
-    lea rdx, [rel none_singleton]  ; step = None
+    LOAD_NONE rdx    ; step = None
     call slice_new
     push rax
     sub rsp, 8                 ; 16-align across DECREF_V
@@ -1776,7 +1761,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rdi, [r13 - 16]
     V_IS_INT rdi, rcx
     jae .bslc_start_int
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     jne .bslc_slow
     xor edi, edi
@@ -1799,7 +1784,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rsi, [r13 - 8]
     V_IS_INT rsi, rcx
     jae .bslc_stop_int
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rsi, rcx
     jne .bslc_slow
     mov rsi, r8
@@ -1890,7 +1875,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov [rbp - BSLC_OBJ], rax
 
     ; Create slice(start, stop, None)
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call slice_new
     mov [rbp - BSLC_SLICE], rax
 
@@ -1964,7 +1949,7 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     mov [rbp - SSLC_VAL], rax
 
     ; Create slice(start, stop, None)
-    lea rdx, [rel none_singleton]
+    LOAD_NONE rdx
     call slice_new
     mov [rbp - SSLC_SLICE], rax
 
@@ -2246,8 +2231,6 @@ DEF_FUNC op_dict_update
     CSTRING rdi, `'\x01' object is not a mapping`
     jmp raise_type_error_with_name
 
-.du_type_error:
-    RAISE exc_TypeError_type, "dict.update() argument must be a dict"
 END_FUNC op_dict_update
 
 ;; ============================================================================
@@ -2405,19 +2388,21 @@ DEF_FUNC op_dict_merge
 
 .dm_try_mapping:
     ; `keys` is what makes something a mapping here, as it is for dict().
+    ; The frame is odd (see .dm_done), so this block takes one word for
+    ; itself: it aligns every call below, and holds the name meanwhile.
+    sub rsp, 8
     CSTRING rdi, "keys"
     call str_from_cstr_heap
-    push rax
-    push rax                            ; pad
+    mov [rsp], rax                      ; the name
     mov rdi, [rbp - DM_SOURCE]
     mov rsi, rax
     call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref                     ; the name
     test rbx, rbx
     jnz .dm_have_keys
+    add rsp, 8
     cmp qword [r15 + ThreadState.current_exception], 0
     jne .dm_propagate
     jmp .dm_type_error
@@ -2435,7 +2420,7 @@ DEF_FUNC op_dict_merge
     mov rsi, rsp
     mov edx, 1
     call dict_type_call
-    add rsp, 16
+    add rsp, 24                         ; the argument slot and the block's word
     ERR_NULL .dm_propagate
     mov [rbp - DM_TEMP], rax
     mov rsi, rax
@@ -2553,8 +2538,6 @@ END_FUNC op_kw_names
 ;; ============================================================================
 extern set_new
 extern set_add
-extern set_type
-extern frozenset_type
 extern set_reserve
 
 BSE_COUNT   equ 8
@@ -2822,10 +2805,13 @@ DEF_FUNC op_set_update
     push rsi                        ; keep 16-byte aligned (odd frame + 2 pushes)
     mov rdi, [rbp - SU_SOURCE]
     call set_add                    ; err: checked below after dropping pinned key
-    pop rdi                         ; pinned key
-    mov [rsp], rax                  ; preserve set_add result across DECREF_V
+    mov rdi, [rsp]                  ; pinned key
+    mov [rsp], rax                  ; set_add's result, across the DECREF_V,
+                                    ; with both words still held so the
+                                    ; dealloc call it may make is aligned
     DECREF_V_VM rdi, rcx
     pop rax
+    pop rcx                         ; the pad
     cmp rax, -1
     je .su_set_add_err
     jmp .su_set_next

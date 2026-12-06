@@ -13,13 +13,10 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
 extern tuple_new
-extern none_singleton
 extern exc_TypeError_type
 extern exc_IndexError_type
 extern str_type
@@ -209,7 +206,7 @@ END_FUNC sre_match_new
 ;; ============================================================================
 ;; sre_match_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -254,7 +251,7 @@ MRP_REPR equ 24         ; and its repr
 MRP_END  equ 32         ; where the next byte goes
 MRP_BUF  equ 416        ; 384 bytes: the fixed parts, two numbers, 50 points
 MRP_FRAME equ 432           ; + 0 pushes = 432, 16-aligned
-DEF_FUNC sre_match_repr, MRP_FRAME
+DEF_FUNC_LOCAL sre_match_repr, MRP_FRAME
     mov [rbp - MRP_SELF], rdi
     mov qword [rbp - MRP_TEXT], 0
     mov qword [rbp - MRP_REPR], 0
@@ -291,8 +288,7 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     mov rdi, rax
     extern obj_repr
     call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .mrp_no_text
+    ERR_NULL .mrp_no_text
     mov [rbp - MRP_REPR], rax
 
     ; Fifty CODE POINTS of it, which for anything non-ASCII is more bytes.
@@ -341,7 +337,7 @@ END_FUNC sre_match_repr
 ;; sre_match_bool(PyObject* self) -> i64 (0 or 1)
 ;; Match objects are always truthy.
 ;; ============================================================================
-DEF_FUNC_BARE sre_match_bool
+DEF_FUNC_BARE_LOCAL sre_match_bool
     mov eax, 1
     ret
 END_FUNC sre_match_bool
@@ -511,7 +507,7 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     leave
     ret
 .group_fail:
-    xor eax, eax
+    RET_NULL
     pop r14
     pop r13
     pop r12
@@ -596,7 +592,7 @@ RGI_SELF  equ 8
 RGI_ARG   equ 16
 RGI_EXC   equ 24
 RGI_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC sre_match_resolve_group_idx, RGI_FRAME
+DEF_FUNC_LOCAL sre_match_resolve_group_idx, RGI_FRAME
     ; Int immediate → decode and return
     V_IS_INT rsi, rdx
     jae .rgi_int
@@ -747,9 +743,10 @@ END_FUNC sre_match_resolve_group_idx
 ;; group(n) returns nth group.
 ;; group(a, b, ...) returns tuple.
 ;; ============================================================================
-MG_BASE  equ 32             ; rsp after the prologue: 8 + 3 pushes
-MG_TUPLE equ 40             ; the result tuple of the several-group form
-DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
+MG_TUPLE equ 8              ; the result tuple of the several-group form
+MG_I     equ 16             ; its fill index, across the calls
+MG_FRAME equ 24             ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL sre_match_group_method, MG_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -770,14 +767,13 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     ; Multiple args: return tuple
     mov edi, r13d
     call tuple_new
-    push rax                   ; save tuple
+    mov [rbp - MG_TUPLE], rax  ; save tuple
 
     xor ecx, ecx               ; index
 .group_multi_loop:
     cmp rcx, r13
     jge .group_multi_done
-    push rcx
-    push r13
+    mov [rbp - MG_I], rcx
     ; Get group index from args (may be string or int)
     mov rax, rcx
     shl rax, 3                 ; one Value per slot
@@ -790,10 +786,9 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     call sre_match_get_group_str
     ERR_NULL .group_fail_tuple
     ; rax = payload
-    pop r13
-    pop rcx
+    mov rcx, [rbp - MG_I]
     ; Set in tuple: tuple.ob_item[ecx] = (rax, edx)
-    mov rdi, [rsp]             ; tuple (on stack from push before loop)
+    mov rdi, [rbp - MG_TUPLE]
     ; INCREF if needed
     ; No INCREF: get_group_str hands over a reference of its own, and the
     ; tuple slot takes it.  One taken on top leaked every group asked for.
@@ -804,7 +799,7 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .group_multi_loop
 
 .group_multi_done:
-    pop rax                    ; tuple
+    mov rax, [rbp - MG_TUPLE]
     pop r13
     pop r12
     pop rbx
@@ -836,10 +831,9 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 
 .group_fail_tuple:
-    ; The tuple being filled is this frame's, pushed just below the saved
-    ; registers; the slots not reached yet are zero.
+    ; The tuple being filled is this frame's; the slots not reached yet are
+    ; zero.
     mov rdi, [rbp - MG_TUPLE]
-    lea rsp, [rbp - MG_BASE]
     call obj_decref
 .group_fail:
     xor eax, eax
@@ -856,9 +850,10 @@ END_FUNC sre_match_group_method
 ;; ============================================================================
 GS_DEFAULT     equ 8
 GS_DEFAULT_TAG equ 16
+GS_I           equ 24            ; the group being filled, across the call
 GS_FRAME       equ 24            ; + 5 pushes = 64, 16-aligned
 
-DEF_FUNC sre_match_groups_method, GS_FRAME
+DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -887,18 +882,16 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
 
     ; Create tuple of size = groups
     mov edi, ecx
-    push rcx
+    mov r14d, ecx              ; total groups
     call tuple_new
-    pop rcx
-    push rax                   ; save tuple
+    mov r15, rax               ; r15 = the tuple
 
     ; Fill groups 1..groups
-    mov r14d, ecx              ; total groups
     mov ecx, 1                 ; start from group 1
 .groups_loop:
     cmp ecx, r14d
     ja .groups_done
-    push rcx
+    mov [rbp - GS_I], rcx
     mov rdi, rbx
     mov rsi, rcx
     call sre_match_get_group_str    ; err: 1..groups, all in range
@@ -909,22 +902,20 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
     mov rax, [rbp - GS_DEFAULT]
     INCREF_V rax, rdx
 .groups_use_val:
-    pop rcx
-    push rcx
+    mov rcx, [rbp - GS_I]
     ; Inline tuple_set: tuple.ob_item[group-1] = rax (Value)
     ; Fresh strings from sre_match_get_group_str have refcount=1;
     ; tuple takes ownership without INCREF
-    mov rdi, [rsp + 8]        ; tuple
+    mov rdi, r15              ; tuple
     lea esi, [ecx - 1]        ; tuple index = group - 1
     movsx rsi, esi
     mov r8, [rdi + PyTupleObject.ob_item]
     mov [r8 + rsi * 8], rax
-    pop rcx
     inc ecx
     jmp .groups_loop
 
 .groups_done:
-    pop rax                    ; tuple
+    mov rax, r15               ; tuple
     pop r15
     pop r14
     pop r13
@@ -950,7 +941,7 @@ END_FUNC sre_match_groups_method
 ;; sre_match_start_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; start(group=0)
 ;; ============================================================================
-DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -998,7 +989,7 @@ END_FUNC sre_match_start_method
 ;; sre_match_end_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; end(group=0)
 ;; ============================================================================
-DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -1045,7 +1036,7 @@ END_FUNC sre_match_end_method
 ;; sre_match_span_method(self, args, nargs)
 ;; span(group=0) -> (start, end) tuple
 ;; ============================================================================
-DEF_FUNC sre_match_span_method
+DEF_FUNC_LOCAL sre_match_span_method
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1246,7 +1237,7 @@ EX_SELF   equ 8
 EX_TMPL   equ 16
 EX_FRAME  equ 32            ; + 0 pushes = 32
 
-DEF_FUNC sre_match_expand_method, EX_FRAME
+DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
     ; rdi = args (fat array), rsi = nargs
     cmp rsi, 2
     jne .ex_args
@@ -1327,7 +1318,7 @@ END_FUNC sre_match_copy_method
 ;; sre_match_subscript(self, key, key_tag) -> (rax, edx)
 ;; __getitem__ for match[group] indexing.
 ;; ============================================================================
-DEF_FUNC sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-aligned
+DEF_FUNC_LOCAL sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
     call sre_match_resolve_group_idx
@@ -1348,7 +1339,13 @@ END_FUNC sre_match_subscript
 ;; ============================================================================
 ;; sre_match_getattr(PyObject* self, PyObject* name) -> rax = Value
 ;; ============================================================================
-DEF_FUNC sre_match_getattr
+MGA_FUNC  equ 8             ; the builtin wrapper, released once bound
+MGA_BOUND equ 16            ; the bound method
+MGA_N     equ 24            ; regs: number of groups + 1
+MGA_OUTER equ 32            ; regs: the outer tuple
+MGA_I     equ 40            ; regs: the group being filled
+MGA_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC sre_match_getattr, MGA_FRAME
     push rbx
     push r12
 
@@ -1488,17 +1485,15 @@ DEF_FUNC sre_match_getattr
     jmp .mga_bind
 
 .mga_bind:
-    push rbx                   ; save self for method_new
     call builtin_func_new      ; rax = builtin func wrapper
-    pop rsi                    ; rsi = self (match object)
+    mov rsi, rbx               ; rsi = self (match object)
     mov rdi, rax               ; rdi = func
-    push rax                   ; save for DECREF
+    mov [rbp - MGA_FUNC], rax  ; save for DECREF
     call method_new            ; rax = bound method
-    push rax
-    mov rdi, [rsp + 8]         ; DECREF builtin func (method_new INCREF'd)
+    mov [rbp - MGA_BOUND], rax
+    mov rdi, [rbp - MGA_FUNC]  ; DECREF builtin func (method_new INCREF'd)
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - MGA_BOUND]
     pop r12
     pop rbx
     leave
@@ -1573,39 +1568,34 @@ DEF_FUNC sre_match_getattr
 
 .mga_regs:
     ; Build tuple of (start, end) tuples for all groups
-    push r13
-    push r14
-    push r15
-
     mov rax, [rbx + SRE_MatchObject.pattern]
-    mov r14d, [rax + SRE_PatternObject.groups]
-    inc r14d                   ; ngroups = groups + 1
-    movsx r14, r14d
+    mov ecx, [rax + SRE_PatternObject.groups]
+    inc ecx                    ; ngroups = groups + 1
+    movsx rcx, ecx
+    mov [rbp - MGA_N], rcx
 
     ; Create outer tuple
-    mov edi, r14d
+    mov edi, ecx
     call tuple_new
-    mov r15, rax               ; r15 = outer tuple
+    mov [rbp - MGA_OUTER], rax
 
-    xor r13d, r13d             ; i = 0
+    mov qword [rbp - MGA_I], 0
 .mga_regs_loop:
-    cmp r13, r14
+    mov rcx, [rbp - MGA_I]
+    cmp rcx, [rbp - MGA_N]
     jge .mga_regs_done
-
-    ; Get start/end marks for group i
-    mov rcx, r13
-    shl rcx, 1                 ; mark_index = i * 2
-    lea rax, [rbx + SRE_MatchObject.marks]
-    push qword [rax + rcx*8]      ; start
-    push qword [rax + rcx*8 + 8]  ; end
 
     ; Create inner tuple (2 elements)
     mov edi, 2
     call tuple_new
     ; rax = inner tuple
 
-    pop rcx                    ; end
-    pop rdx                    ; start
+    ; Get start/end marks for group i
+    mov rcx, [rbp - MGA_I]
+    shl rcx, 1                 ; mark_index = i * 2
+    lea r10, [rbx + SRE_MatchObject.marks]
+    mov rdx, [r10 + rcx*8]     ; start
+    mov rcx, [r10 + rcx*8 + 8] ; end
 
     mov r8, [rax + PyTupleObject.ob_item]
     ; inner[0] = start, inner[1] = end
@@ -1615,17 +1605,16 @@ DEF_FUNC sre_match_getattr
     mov [r8 + 8], rcx
 
     ; Set outer[i] = inner (heap ptr)
-    mov r10, [r15 + PyTupleObject.ob_item]       ; payloads
-    mov [r10 + r13 * 8], rax
+    mov r10, [rbp - MGA_OUTER]
+    mov r10, [r10 + PyTupleObject.ob_item]       ; payloads
+    mov rcx, [rbp - MGA_I]
+    mov [r10 + rcx * 8], rax
 
-    inc r13
+    inc qword [rbp - MGA_I]
     jmp .mga_regs_loop
 
 .mga_regs_done:
-    mov rax, r15
-    pop r15
-    pop r14
-    pop r13
+    mov rax, [rbp - MGA_OUTER]
     pop r12
     pop rbx
     leave

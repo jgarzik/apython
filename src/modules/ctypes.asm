@@ -36,16 +36,12 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 
-extern none_singleton
 extern dict_new
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 extern builtin_func_new
-extern dict_set
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type
@@ -81,7 +77,7 @@ section .text
 ;; -1 is also an answer -- an address is any 64 bits -- so the caller asks
 ;; whether an exception came with it.
 ;; ============================================================================
-DEF_FUNC_BARE cx_arg_i64
+DEF_FUNC_BARE_LOCAL cx_arg_i64
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -97,7 +93,7 @@ END_FUNC cx_arg_i64
 ;; so these three are all this needs to know.  An empty bytearray may have no
 ;; buffer at all; it answers 0 too, which the caller reads as "no address".
 ;; ============================================================================
-DEF_FUNC_BARE cx_buffer
+DEF_FUNC_BARE_LOCAL cx_buffer
     V_TEST_PTR rdi, rax
     ja .cb_no
     test rdi, rdi
@@ -142,7 +138,7 @@ END_FUNC cx_buffer
 ;;
 ;; Called as a function's last act; the caller's own `leave; ret` follows.
 ;; ============================================================================
-DEF_FUNC cx_ret_int
+DEF_FUNC_LOCAL cx_ret_int
     call val_from_i64
     leave
     ret
@@ -151,8 +147,8 @@ END_FUNC cx_ret_int
 ;; ============================================================================
 ;; cx_ret_none() -> rax = None, a new reference
 ;; ============================================================================
-DEF_FUNC_BARE cx_ret_none
-    lea rax, [rel none_singleton]
+DEF_FUNC_BARE_LOCAL cx_ret_none
+    LOAD_NONE rax
     INCREF rax
     ret
 END_FUNC cx_ret_none
@@ -167,7 +163,9 @@ END_FUNC cx_ret_none
 ;; of them holds anything when it refuses -- every argument is converted
 ;; before the first allocation, and the arguments are the interpreter's.
 ;; ============================================================================
-DEF_FUNC_BARE cx_nargs
+DEF_FUNC_BARE_LOCAL cx_nargs
+    and rsp, -16                ; the jumper's frame, whatever its depth: `leave`
+                                ; below restores rsp from rbp
     SET_EXC exc_TypeError_type, "_ctypescore: wrong number of arguments"
     xor eax, eax
     leave
@@ -179,7 +177,7 @@ END_FUNC cx_nargs
 ;;
 ;; The same shared exit, for an exception that is already pending.
 ;; ============================================================================
-DEF_FUNC_BARE cx_fail
+DEF_FUNC_BARE_LOCAL cx_fail
     xor eax, eax
     leave
     ret
@@ -194,7 +192,7 @@ END_FUNC cx_fail
 DO_ARGS  equ 8
 DO_MODE  equ 16
 DO_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_dlopen, DO_FRAME
+DEF_FUNC_LOCAL cx_dlopen, DO_FRAME
     cmp rsi, 2
     jne cx_nargs
     mov [rbp - DO_ARGS], rdi
@@ -204,7 +202,7 @@ DEF_FUNC cx_dlopen, DO_FRAME
     mov [rbp - DO_MODE], rax
     mov rax, [rbp - DO_ARGS]
     mov rdi, [rax]
-    lea rcx, [rel none_singleton]
+    LOAD_NONE rcx
     cmp rdi, rcx
     je .do_null
     call cx_buffer
@@ -231,7 +229,7 @@ END_FUNC cx_dlopen
 DS_ARGS  equ 8
 DS_H     equ 16
 DS_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_dlsym, DS_FRAME
+DEF_FUNC_LOCAL cx_dlsym, DS_FRAME
     cmp rsi, 2
     jne cx_nargs
     mov [rbp - DS_ARGS], rdi
@@ -258,7 +256,7 @@ END_FUNC cx_dlsym
 ;; ============================================================================
 ;; _ctypescore.dlclose(handle) -> int, dlclose's own answer
 ;; ============================================================================
-DEF_FUNC cx_dlclose
+DEF_FUNC_LOCAL cx_dlclose
     cmp rsi, 1
     jne cx_nargs
     xor esi, esi
@@ -276,7 +274,7 @@ END_FUNC cx_dlclose
 ;; _ctypescore.dlerror() -> str, or None when nothing has failed since the
 ;;   last call
 ;; ============================================================================
-DEF_FUNC cx_dlerror
+DEF_FUNC_LOCAL cx_dlerror
     call dlerror wrt ..plt
     test rax, rax
     jz .de_none
@@ -299,7 +297,7 @@ END_FUNC cx_dlerror
 ;; ============================================================================
 AD_OBJ   equ 8
 AD_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_addr, AD_FRAME
+DEF_FUNC_LOCAL cx_addr, AD_FRAME
     cmp rsi, 1
     jne cx_nargs
     mov rdi, [rdi]
@@ -326,7 +324,7 @@ END_FUNC cx_addr
 RD_ARGS  equ 8
 RD_ADDR  equ 16
 RD_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_read, RD_FRAME
+DEF_FUNC_LOCAL cx_read, RD_FRAME
     cmp rsi, 2
     jne cx_nargs
     mov [rbp - RD_ARGS], rdi
@@ -355,7 +353,7 @@ END_FUNC cx_read
 WR_ARGS  equ 8
 WR_ADDR  equ 16
 WR_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_write, WR_FRAME
+DEF_FUNC_LOCAL cx_write, WR_FRAME
     cmp rsi, 2
     jne cx_nargs
     mov [rbp - WR_ARGS], rdi
@@ -384,7 +382,7 @@ END_FUNC cx_write
 ;; ============================================================================
 ;; _ctypescore.strlen(address) -> int
 ;; ============================================================================
-DEF_FUNC cx_strlen
+DEF_FUNC_LOCAL cx_strlen
     cmp rsi, 1
     jne cx_nargs
     xor esi, esi
@@ -401,7 +399,7 @@ END_FUNC cx_strlen
 ;; ============================================================================
 ;; _ctypescore.wcslen(address) -> int, counting 4-byte wchar_t units
 ;; ============================================================================
-DEF_FUNC cx_wcslen
+DEF_FUNC_LOCAL cx_wcslen
     cmp rsi, 1
     jne cx_nargs
     xor esi, esi
@@ -443,7 +441,7 @@ PC_FRAME equ 64                 ; + 0 pushes = 64, 16-aligned
 ;;
 ;; Every argument is an address or a small int; the structs are lib/_ctypes.py's.
 ;; ============================================================================
-DEF_FUNC cx_prep_cif, PC_FRAME
+DEF_FUNC_LOCAL cx_prep_cif, PC_FRAME
     cmp rsi, 5
     jne cx_nargs
     CX_LOAD_INTS 5
@@ -464,7 +462,7 @@ END_FUNC cx_prep_cif
 ;;
 ;; The variadic form, for a function whose argtypes cover only its fixed part.
 ;; ============================================================================
-DEF_FUNC cx_prep_cif_var, PC_FRAME
+DEF_FUNC_LOCAL cx_prep_cif_var, PC_FRAME
     cmp rsi, 6
     jne cx_nargs
     CX_LOAD_INTS 6
@@ -487,7 +485,7 @@ END_FUNC cx_prep_cif_var
 ;; CPython swaps on the way in AND on the way out, so the caller's errno is
 ;; what it was before the call and ours is what the function left.
 ;; ============================================================================
-DEF_FUNC cx_swap_errno
+DEF_FUNC_LOCAL cx_swap_errno
     call __errno_location wrt ..plt
     mov ecx, [rax]
     mov edx, [gs:ThreadState.cx_errno]
@@ -503,7 +501,7 @@ END_FUNC cx_swap_errno
 ;; ffi_call itself.  A callback the function makes runs Python inside it;
 ;; see the header for why that needs nothing more here.
 ;; ============================================================================
-DEF_FUNC cx_call, PC_FRAME
+DEF_FUNC_LOCAL cx_call, PC_FRAME
     cmp rsi, 5
     jne cx_nargs
     CX_LOAD_INTS 5
@@ -534,7 +532,7 @@ END_FUNC cx_call
 ;; the 8 bytes at `out`.  The callable is borrowed: lib/_ctypes.py keeps it,
 ;; and the cif, alive for as long as the closure.
 ;; ============================================================================
-DEF_FUNC cx_closure, PC_FRAME
+DEF_FUNC_LOCAL cx_closure, PC_FRAME
     cmp rsi, 3
     jne cx_nargs
     mov [rbp - PC_ARGS], rdi
@@ -589,7 +587,7 @@ END_FUNC cx_closure
 ;; ============================================================================
 ;; _ctypescore.closure_free(closure) -> None
 ;; ============================================================================
-DEF_FUNC cx_closure_free
+DEF_FUNC_LOCAL cx_closure_free
     cmp rsi, 1
     jne cx_nargs
     xor esi, esi
@@ -619,7 +617,7 @@ CT_V0    equ 32
 CT_RET   equ 40
 CT_FLAG  equ 48                 ; rt_foreign_enter flag (0/1/2)
 CT_FRAME equ 48                 ; + 0 pushes = 48, 16-aligned
-DEF_FUNC cx_tramp, CT_FRAME
+DEF_FUNC_LOCAL cx_tramp, CT_FRAME
     mov [rbp - CT_UD], rcx
     mov [rbp - CT_ARGS], rdx
     mov [rbp - CT_RET], rsi
@@ -662,7 +660,7 @@ END_FUNC cx_tramp
 ;; ============================================================================
 ;; _ctypescore.errno_get() -> int, the ctypes-private errno
 ;; ============================================================================
-DEF_FUNC cx_errno_get
+DEF_FUNC_LOCAL cx_errno_get
     movsxd rdi, dword [gs:ThreadState.cx_errno]
     call cx_ret_int
     leave
@@ -674,7 +672,7 @@ END_FUNC cx_errno_get
 ;; ============================================================================
 ES_OLD   equ 8
 ES_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC cx_errno_set, ES_FRAME
+DEF_FUNC_LOCAL cx_errno_set, ES_FRAME
     cmp rsi, 1
     jne cx_nargs
     movsxd rax, dword [gs:ThreadState.cx_errno]
@@ -695,7 +693,7 @@ END_FUNC cx_errno_set
 ;; What a callback made with use_errno=True does around the Python call, the
 ;; mirror image of cx_call's two swaps.
 ;; ============================================================================
-DEF_FUNC cx_errno_swap
+DEF_FUNC_LOCAL cx_errno_swap
     call cx_swap_errno
     call cx_ret_none
     leave

@@ -16,8 +16,8 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "errno.inc"
 
-ASM_INIT
 
 extern add_new_staticmethod
 extern ap_strlen
@@ -36,18 +36,13 @@ extern gc_dealloc
 extern gc_track
 extern gc_untrack
 extern getset_descr_new
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern math_to_double
 extern module_new
-extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern obj_is_true
 extern set_exception
 extern set_oserror
@@ -76,9 +71,6 @@ O_CREAT_EXCL    equ 0x000000c0          ; O_CREAT (0x40) | O_EXCL (0x80)
 SEM_OPEN_MODE   equ 0o600
 CLOCK_MONOTONIC equ 1
 NS_PER_SEC      equ 1000000000
-EINTR_ERRNO     equ 4
-EAGAIN_ERRNO    equ 11
-ETIMEDOUT_ERRNO equ 110
 
 struc PySemLockObject
     OB_HEAD
@@ -124,7 +116,7 @@ DEF_FUNC_LOCAL mp_str_arg, 8            ; + 1 push = 16-aligned
 .bad_nul:
     FAIL exc_ValueError_type, "embedded null character", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -134,23 +126,23 @@ END_FUNC mp_str_arg
 ;; mp_int_arg(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL mp_int_arg, 8            ; + 1 push = 16-aligned
-    push rdi
+MIA_S1    equ 16            ; spill slots, by nesting depth
+MIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL mp_int_arg, MIA_FRAME
+    mov [rbp - MIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - MIA_S1]
+    mov [rbp - MIA_S1], rdi
     call obj_as_index
     ERR_M1 .fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - MIA_S1]
+    mov [rbp - MIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .range
-    pop rax
+    mov rax, [rbp - MIA_S1]
     leave
     ret
 .range:
@@ -189,7 +181,7 @@ DEF_FUNC_LOCAL mp_check_self, 8         ; + 1 push = 16-aligned
 .bad:
     FAIL exc_TypeError_type, "descriptor requires a '_multiprocessing.SemLock' object", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
@@ -266,7 +258,7 @@ DEF_FUNC_LOCAL semlock_alloc, SAL_FRAME
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
     leave
     ret
 END_FUNC semlock_alloc
@@ -579,7 +571,7 @@ DEF_FUNC_LOCAL semlock_m_rebuild, SLR_FRAME
 
     ; name: str or None
     mov rdi, [rbx + 32]
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .name_none
     call mp_str_arg
@@ -731,7 +723,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     mov rdi, [rbp - SLA_KW1]
     test rdi, rdi
     jz .try_fast
-    lea rax, [rel none_singleton]
+    LOAD_NONE rax
     cmp rdi, rax
     je .try_fast
 
@@ -786,7 +778,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jz .acquired
     call __errno_location wrt ..plt
     mov eax, [rax]
-    cmp eax, EINTR_ERRNO
+    cmp eax, EINTR
     jne .try_not_eintr
     call signal_run_pending
     test eax, eax
@@ -794,7 +786,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jmp .fail                           ; signal handler raised
 
 .try_not_eintr:
-    cmp eax, EAGAIN_ERRNO
+    cmp eax, EAGAIN
     jne .oserr_eax
     cmp qword [rbp - SLA_BLOCK], 0
     je .ret_false
@@ -824,7 +816,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     cmp dword [rbp - SLA_RES], 0
     je .acquired
     mov eax, dword [rbp - SLA_ERR]
-    cmp eax, EINTR_ERRNO
+    cmp eax, EINTR
     jne .wait_not_eintr
     call signal_run_pending
     test eax, eax
@@ -832,9 +824,9 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jmp .fail
 
 .wait_not_eintr:
-    cmp eax, ETIMEDOUT_ERRNO
+    cmp eax, ETIMEDOUT
     je .ret_false
-    cmp eax, EAGAIN_ERRNO
+    cmp eax, EAGAIN
     je .ret_false
     jmp .oserr_eax
 
@@ -959,7 +951,7 @@ DEF_FUNC_LOCAL semlock_release_impl, SRL_FRAME
     xor esi, esi
     call set_oserror
 .fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret

@@ -29,7 +29,6 @@
 %include "threadstate.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 extern dict_get
 extern dict_set
 extern dict_set_str
@@ -38,14 +37,11 @@ extern ap_malloc
 extern ap_free
 extern cell_type
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern type_type
 extern dict_new
 extern frame_fast_to_locals
 extern str_from_cstr_heap
 extern ap_strcmp
-extern none_singleton
 extern bool_true
 extern bool_false
 extern exc_ValueError_type
@@ -53,9 +49,7 @@ extern exc_TypeError_type
 extern exc_AttributeError_type
 extern rbt_append_cstr
 extern dict_type
-extern code_addr2line
 extern obj_as_index
-extern str_type
 
 ;; FRAMEOBJ_DROP field -- release one owned field during dealloc.
 %macro FRAMEOBJ_DROP 1
@@ -452,7 +446,7 @@ END_FUNC frameobj_detach
 FRL_SELF  equ 8
 FRL_FRESH equ 16
 FRL_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC frameobj_refresh_locals, FRL_FRAME
+DEF_FUNC_LOCAL frameobj_refresh_locals, FRL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - FRL_SELF], rdi
@@ -609,7 +603,7 @@ FSA_SELF  equ 8
 FSA_NAME  equ 16
 FSA_VAL   equ 24
 FSA_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
-DEF_FUNC frameobj_setattr, 48
+DEF_FUNC_LOCAL frameobj_setattr, 48
     mov [rbp - FSA_SELF], rdi
     mov [rbp - FSA_NAME], rsi
     mov [rbp - FSA_VAL], rdx
@@ -1037,7 +1031,7 @@ END_FUNC frameobj_sync_detached_locals
 ;; frameobj_traverse(rdi = self, r14 = visitproc) -> nothing
 ;; Visit all owned references including the detached localsplus snapshot.
 ;; ============================================================================
-DEF_FUNC frameobj_traverse, 8        ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL frameobj_traverse, 8        ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1076,7 +1070,7 @@ END_FUNC frameobj_traverse
 ;; Drop f_trace, f_back, f_fast, and f_locals so any GC cycle through a frame
 ;; is broken cleanly before dealloc.
 ;; ============================================================================
-DEF_FUNC frameobj_clear, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL frameobj_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     FRAMEOBJ_DROP f_trace
@@ -1336,11 +1330,9 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     xor ecx, ecx
     test rsi, rsi
     jz .sgm_have_depth
-    push rcx
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .sgm_fail
-    pop rcx
     mov rcx, rax
 .sgm_have_depth:
     mov rbx, rcx
@@ -1405,8 +1397,7 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     pop rbx
     leave
     ret
-.sgm_fail:                      ; the depth was refused, and that is pending
-    add rsp, 8                  ; the rcx pushed around obj_as_index
+.sgm_fail:                      ; the depth or the audit hook refused; pending
     xor eax, eax
     pop rbx
     leave
@@ -1424,7 +1415,7 @@ END_FUNC sys_getframemodulename_func
 ;; frameobj_dealloc(rdi = PyFrameObject*) -> void
 ;; Detach from any live PyFrame, release owned refs, and free via gc_dealloc.
 ;; ============================================================================
-DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     ; The frame's back-pointer is borrowed and must not outlive this object.
@@ -1734,7 +1725,7 @@ END_FUNC frameobj_method_clear
 ;; ============================================================================
 ;; frameobj_repr(rdi = PyFrameObject*) -> rax = PyStrObject*
 ;; ============================================================================
-DEF_FUNC frameobj_repr
+DEF_FUNC_LOCAL frameobj_repr
     CSTRING rdi, "<frame object>"
     extern str_from_cstr
     call str_from_cstr
