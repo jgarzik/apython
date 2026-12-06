@@ -59,6 +59,31 @@ known behavioral difference.
   backtraces, and `.asm` source stepping. `tracemalloc`, `faulthandler`,
   `sys.settrace`, and `sys.monitoring` work.
 
+## Requirements
+
+apython runs on Linux x86-64 and needs a CPU at the **x86-64-v2**
+microarchitecture level of the x86-64 psABI. It probes nothing at run time:
+every instruction in the binary is assumed present.
+
+| Level | Adds | apython |
+|-------|------|---------|
+| baseline | CMOV, CX8, FPU, FXSR, MMX, SSE, SSE2, SYSCALL | Required |
+| **x86-64-v2** | CMPXCHG16B, LAHF/SAHF, POPCNT, SSE3, SSSE3, SSE4.1, SSE4.2 | **Required** |
+| x86-64-v3 | AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE | Never used |
+| x86-64-v4 | AVX-512 | Never used |
+
+- **CPUs that qualify.** Intel Nehalem (2008) and later Core processors,
+  Silvermont and later Atom cores, AMD Bulldozer and Jaguar (2011) and later,
+  and every Zen. Core 2, K8, and K10 do not.
+- **Virtual machines.** QEMU's default `qemu64` and `kvm64` models expose
+  only the baseline. Select `Nehalem` or newer, a `x86-64-v2` model where the
+  hypervisor defines one, or `host`.
+- **Check a machine.** `/lib64/ld-linux-x86-64.so.2 --help` lists the levels
+  glibc detects.
+
+[doc/x86-64.md](doc/x86-64.md) records which v2 instructions the tree uses
+and the instruction-selection rules it follows.
+
 ## Quick start
 
 ### Dependencies
@@ -123,6 +148,7 @@ builds, and debugging.
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Developer setup, test gates, diagnostic builds, debugging, measurement |
 | [doc/asm-style.md](doc/asm-style.md) | How to write assembly here: macro API, conventions, and `lint.py` rules |
 | [doc/valuebox.md](doc/valuebox.md) | The 64-bit NaN-boxed `Value` encoding and integer boxing |
+| [doc/x86-64.md](doc/x86-64.md) | The x86-64-v2 floor, instruction-selection rules, and measured tuning results |
 | [doc/divergences.md](doc/divergences.md) | Scope boundaries and differences from CPython 3.12 |
 | [doc/roadmap.md](doc/roadmap.md) | Mission, measured status, and remaining work |
 | [lib/README.md](lib/README.md) | Stand-ins for CPython's C modules and license provenance |

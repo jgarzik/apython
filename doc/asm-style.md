@@ -597,8 +597,9 @@ Delete the jump when the code after it moves away.
 
 The floor is x86-64-v2 with no runtime `cpuid` dispatch. Vector code is SSE2.
 Past SSE2 the tree uses only `roundsd`, `popcnt`, and `tzcnt` on a value known
-to be nonzero. No AVX. `tests/binary_probe.py` rejects any other instruction;
-allowing one raises the floor and is a decision made in `ISA_ALLOWED` there.
+to be nonzero. No AVX. `tests/binary_probe.py` rejects any other instruction.
+[x86-64.md](x86-64.md) says which instructions the floor admits and how one
+joins `ISA_ALLOWED`.
 
 - Use `movdqu`, never `movdqa`. Heap buffers are not 16-byte aligned.
 - Run the vector loop only while `len >= 16`; finish with a scalar tail and
