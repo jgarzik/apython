@@ -1494,10 +1494,13 @@ DEF_FUNC_BARE obj_get_refcount
     mov eax, 0xFFFFFFFF
     ret
 .ogr_sharded:
-    ; During STW, sharded_rc_sync_stw already folded all ts_sharded_rc deltas
-    ; into ob_ref_shared, so rax is already exact without taking any lock.
-    cmp dword [rel stw_requested], 0
-    jne .ogr_done
+    ; Only the STW owner itself (after sharded_rc_sync_stw has folded all
+    ; ts_sharded_rc deltas into ob_ref_shared) can skip sharded_rc_read_live.
+    ; Another thread observing stw_requested != 0 has not parked yet, so its
+    ; own ts_sharded_rc delta is still live and unfolded.
+    mov rcx, [rel stw_owner_ts]
+    cmp rcx, [gs:ThreadState.ts_self]
+    je .ogr_done
     jmp sharded_rc_read_live
 END_FUNC obj_get_refcount
 

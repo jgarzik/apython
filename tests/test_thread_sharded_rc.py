@@ -3,6 +3,7 @@ import gc
 import os
 import sys
 import threading
+import warnings
 import weakref
 
 
@@ -29,9 +30,11 @@ def test_shared_callee_correctness_and_refcount():
             for i in range(50_000):
                 acc += mod_func(i) + c.method(i)
             assert acc == sum(i + 1 + i * 2 for i in range(50_000))
+            ready.wait()
             if tid == 0:
                 rc_samples.append(sys.getrefcount(mod_func))
                 rc_samples.append(sys.getrefcount(ModClass))
+            ready.wait()
             done.wait(timeout=5.0)
         except BaseException as e:
             errors.append(e)
@@ -137,7 +140,9 @@ def test_fork_with_sharded_objects():
     bg.start()
     ready.wait()
     try:
-        pid = os.fork()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            pid = os.fork()
         if pid == 0:
             # Child must survive with sharded objects demoted cleanly
             assert mod_func(41) == 42
