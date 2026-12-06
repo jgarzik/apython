@@ -2569,7 +2569,7 @@ DEF_FUNC list_type_call, LTC_FRAME
     je .ltc_from_tuple
     lea rcx, [rel str_type]
     cmp rax, rcx
-    jne .ltc_make_list
+    jne .ltc_check_range
     mov r13, [rdi + PyStrObject.ob_size]
     cmp r13, [rdi + PyStrObject.ob_length]
     jne .ltc_make_list
@@ -2626,6 +2626,44 @@ DEF_FUNC list_type_call, LTC_FRAME
     jmp .ltc_from_array
 .ltc_from_list:
     call list_copy
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ltc_check_range:
+    extern range_obj_type
+    lea rcx, [rel range_obj_type]
+    cmp rax, rcx
+    jne .ltc_make_list
+    ; With immediate bounds, every yielded value fits the immediate encoding
+    ; and the length fits int64. The stride applies unchanged to encoded ints.
+    cmp qword [rdi + PyRangeObject.wide], 0
+    jne .ltc_make_list
+    V_TEST_INT_M [rdi + PyRangeObject.vstart], rcx
+    jb .ltc_make_list
+    V_TEST_INT_M [rdi + PyRangeObject.vstop], rcx
+    jb .ltc_make_list
+    mov rbx, rdi
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    call [rax + PySequenceMethods.sq_length]
+    mov r13, rax
+    mov rdi, rax
+    call list_new_filled
+    mov rcx, r13
+    test rcx, rcx
+    jz .ltc_range_done
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rsi, [rbx + PyRangeObject.vstart]
+    mov r8, [rbx + PyRangeObject.step]
+.ltc_range_fill:
+    mov [rdx], rsi
+    add rsi, r8
+    add rdx, 8
+    dec rcx
+    jnz .ltc_range_fill
+    mov [rax + PyListObject.ob_size], r13
+.ltc_range_done:
     pop r13
     pop r12
     pop rbx
