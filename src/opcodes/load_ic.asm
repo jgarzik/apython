@@ -27,6 +27,10 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "ic_guards.inc"
+
+extern rt_threaded
+extern dict_type
 
 extern opcode_dispatch_table
 extern obj_dealloc
@@ -64,94 +68,7 @@ section .text
 ;; CACHE layout at rbx: [+0]=state(1=MODULE) [+2]=index
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_module
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-%ifdef NO_THREADED_IC
-    jne .lgm_deopt_mt
-%else
-    jne .lgm_mt
-%endif
-    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
-    jz .lgm_deopt
-    mov rdi, [r12 + PyFrame.globals]
-    movzx eax, word [rbx + 2]  ; CACHE[1] = index
-    cmp rax, [rdi + PyDictObject.dk_nentries]
-    jae .lgm_deopt
-    mov rdi, [rdi + PyDictObject.entries]
-    imul rax, rax, DICT_ENTRY_SIZE
-    add rdi, rax               ; rdi = entry ptr
-    mov edx, ecx
-    shr edx, 1                 ; the name index
-    LOAD_CO_NAMES rsi
-    mov rsi, [rsi + rdx*8]
-    cmp [rdi + DictEntry.key], rsi
-    jne .lgm_deopt
-    ; A deleted entry has a NULL key, so the compare above refused it.
-    mov rax, [rdi + DictEntry.value]
-    test rax, rax
-    jz .lgm_deopt
-
-    ; Guards passed — now push NULL if needed
-    test ecx, 1
-    jz .lgm_no_null
-    VPUSH_NULL
-.lgm_no_null:
-    mov r14, rax
-    INCREF_V_VM r14, rdx
-    add rbx, 8
-    DISPATCH_S1
-
-%ifndef NO_THREADED_IC
-.lgm_mt:
-    IC_READ_LOCK_VM
-    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
-    jz .lgm_mt_deopt
-    mov rdi, [r12 + PyFrame.globals]
-    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
-    je .lgm_mt_deopt
-%ifdef HELGRIND
-    HG_HAPPENS_AFTER rdi
-    lea rax, [rdi + PyDictObject.dk_nentries]
-    HG_DISABLE_CHECKING rax, 16
-%endif
-    movzx eax, word [rbx + 2]
-    cmp rax, [rdi + PyDictObject.dk_nentries]
-    jae .lgm_mt_deopt
-    mov rdi, [rdi + PyDictObject.entries]
-    imul rax, rax, DICT_ENTRY_SIZE
-    add rdi, rax
-    mov edx, ecx
-    shr edx, 1
-    LOAD_CO_NAMES rsi
-    mov rsi, [rsi + rdx*8]
-    cmp [rdi + DictEntry.key], rsi
-    jne .lgm_mt_deopt
-    mov rax, [rdi + DictEntry.value]
-    test rax, rax
-    jz .lgm_mt_deopt
-    INCREF_V_VM rax, rdx
-    IC_READ_UNLOCK_VM
-    test ecx, 1
-    jz .lgm_mt_no_null
-    VPUSH_NULL
-.lgm_mt_no_null:
-    mov r14, rax
-    add rbx, 8
-    DISPATCH_S1
-.lgm_mt_deopt:
-    IC_READ_UNLOCK_VM
-    jmp .lgm_deopt_mt
-%endif
-
-.lgm_deopt:
-    mov word [rbx], 0          ; ST: allow fresh re-specialization
-.lgm_deopt_mt:
-    ; Deopt into the generic handler with the argument ecx already
-    ; holds.  Rewinding rbx by two and re-dispatching would drop a
-    ; preceding EXTENDED_ARG, and both of these carry one as soon as
-    ; a module has enough names: the arg is (name index << 1 | flag).
-    mov byte [rbx - 2], 116
-    jmp op_load_global
+    IC_LOAD_GLOBAL_BODY 0, 0
 END_FUNC op_load_global_module
 
 ;; ============================================================================
@@ -160,121 +77,13 @@ END_FUNC op_load_global_module
 ;; The specialized LOAD_GLOBAL for a name that was not in the module globals
 ;; and was found in builtins.  The builtins entry is verified the way the
 ;; module one is, by bounds and key.  The globals dict has to be shown NOT to
-;; have gained the name, which the full 47-bit dk_version proves
+;; have gained the name, which the full 47-bit dk_keys_version proves
 ;; (ver[31:0] in CACHE[+4..+7], ver[46:32]|0x8000 in CACHE[+0..+1]).
 ;;
 ;; CACHE layout at rbx: [+0]=(ver[46:32]|0x8000) [+2]=index [+4]=ver[31:0]
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_builtin
-    cmp byte [rel rt_threaded], 0
-%ifdef NO_THREADED_IC
-    jne .lgb_deopt_mt
-%else
-    jne .lgb_mt
-%endif
-    ; Guard 1: nothing has been written to the globals dict
-    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
-    jz .lgb_deopt
-    mov rdi, [r12 + PyFrame.globals]
-    mov rax, [rdi + PyDictObject.dk_keys_version]
-    cmp eax, dword [rbx + 4]
-    jne .lgb_deopt
-    shr rax, 32
-    or ax, 0x8000
-    cmp ax, word [rbx]
-    jne .lgb_deopt
-
-    ; Guard 2: the builtins entry at the cached index is this name's
-    mov rdi, [r12 + PyFrame.builtins]
-    movzx eax, word [rbx + 2]  ; CACHE[1] = index
-    cmp rax, [rdi + PyDictObject.dk_nentries]
-    jae .lgb_deopt
-    mov rdi, [rdi + PyDictObject.entries]
-    imul rax, rax, DICT_ENTRY_SIZE
-    add rdi, rax               ; rdi = entry ptr
-    mov edx, ecx
-    shr edx, 1                 ; the name index
-    LOAD_CO_NAMES rsi
-    mov rsi, [rsi + rdx*8]
-    cmp [rdi + DictEntry.key], rsi
-    jne .lgb_deopt
-    mov rax, [rdi + DictEntry.value]
-    test rax, rax
-    jz .lgb_deopt
-
-    ; Guards passed — now push NULL if needed
-    test ecx, 1
-    jz .lgb_no_null
-    VPUSH_NULL
-.lgb_no_null:
-    mov r14, rax
-    INCREF_V_VM r14, rdx
-    add rbx, 8
-    DISPATCH_S1
-
-%ifndef NO_THREADED_IC
-.lgb_mt:
-    ; Guard 1 + Guard 2 inside asymmetric-RCU section so CACHE[+0..+7] and
-    ; builtins->entries cannot tear or be freed during concurrent updates.
-    IC_READ_LOCK_VM
-    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
-    jz .lgb_mt_deopt
-    mov rdi, [r12 + PyFrame.globals]
-%ifdef HELGRIND
-    lea rax, [rdi + PyDictObject.dk_keys_version]
-    HG_DISABLE_CHECKING rax, 8
-%endif
-    mov rax, [rdi + PyDictObject.dk_keys_version]
-    cmp eax, dword [rbx + 4]
-    jne .lgb_mt_deopt
-    shr rax, 32
-    or ax, 0x8000
-    cmp ax, word [rbx]
-    jne .lgb_mt_deopt
-
-    mov rdi, [r12 + PyFrame.builtins]
-    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
-    je .lgb_mt_deopt
-%ifdef HELGRIND
-    HG_HAPPENS_AFTER rdi
-    lea rax, [rdi + PyDictObject.dk_nentries]
-    HG_DISABLE_CHECKING rax, 16
-%endif
-    movzx eax, word [rbx + 2]
-    cmp rax, [rdi + PyDictObject.dk_nentries]
-    jae .lgb_mt_deopt
-    mov rdi, [rdi + PyDictObject.entries]
-    imul rax, rax, DICT_ENTRY_SIZE
-    add rdi, rax
-    mov edx, ecx
-    shr edx, 1
-    LOAD_CO_NAMES rsi
-    mov rsi, [rsi + rdx*8]
-    cmp [rdi + DictEntry.key], rsi
-    jne .lgb_mt_deopt
-    mov rax, [rdi + DictEntry.value]
-    test rax, rax
-    jz .lgb_mt_deopt
-    INCREF_V_VM rax, rdx
-    IC_READ_UNLOCK_VM
-    test ecx, 1
-    jz .lgb_mt_no_null
-    VPUSH_NULL
-.lgb_mt_no_null:
-    mov r14, rax
-    add rbx, 8
-    DISPATCH_S1
-.lgb_mt_deopt:
-    IC_READ_UNLOCK_VM
-    jmp .lgb_deopt_mt
-%endif
-
-.lgb_deopt:
-    mov word [rbx], 0          ; ST: allow fresh re-specialization
-.lgb_deopt_mt:
-    ; See .lgm_deopt.
-    mov byte [rbx - 2], 116
-    jmp op_load_global
+    IC_LOAD_GLOBAL_BODY 1, 0
 END_FUNC op_load_global_builtin
 
 ;; ============================================================================
@@ -387,56 +196,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     jz .lam_no_shadow             ; lazy, and never created
     cmp qword [rax + PyDictObject.ob_size], 0
     je .lam_no_shadow             ; empty: nothing to shadow with
-
-    ; The name, whose hash is cached: LOAD_ATTR's names are interned.
-    ;
-    ; `mov esi, ecx`, not `mov rsi, rcx`: the oparg is a DWORD in ecx and the
-    ; high half of rcx is whatever was there.  Taking all sixty-four bits made
-    ; the name index enormous, which read a "name" from past the end of
-    ; co_names, hashed it, and probed an unrelated slot -- and that slot was
-    ; empty, so the guard reported absence for a name that was present.  The
-    ; 32-bit move zero-extends, which is the whole fix.
-    LOAD_CO_NAMES rdx
-    mov esi, ecx
-    shr esi, 1                    ; the arg is (name index << 1 | flag)
-    mov rdx, [rdx + rsi*8]        ; the name str
-    mov r8, [rdx + PyStrObject.ob_hash]
-    cmp r8, -1
-    je .lam_deopt                 ; unhashed: not worth computing here
-    mov r11, [rax + PyDictObject.dk_indices]
-    test r11, r11
-    jz .lam_deopt                 ; the tables are allocated lazily
-    mov r9, [rax + PyDictObject.capacity]
-    test r9, r9
-    jz .lam_deopt
-    dec r9                        ; the mask
-    mov rdx, r8                   ; perturb, separate from the original hash
-    mov r10, r8
-    and r10, r9                   ; the first slot dict_lookup would try
-    mov r14d, 4                   ; at most four steps, then give up (r14 = free scratch)
-.lam_probe:
-    mov rsi, [r11 + r10*8]
-    cmp rsi, DICT_IX_EMPTY
-    je .lam_no_shadow             ; where dict_lookup stops and reports a miss
-    cmp rsi, DICT_IX_DUMMY
-    je .lam_probe_next            ; a tombstone: dict_lookup walks past it too
-
-    ; An occupied slot has to be RULED OUT before walking past it.  Comparing
-    ; the stored hash is what dict_lookup does first, and it is enough here:
-    ; equal means it might be this name, so deopt and let the generic handler
-    ; answer.  Skipping this test was the whole bug -- the probe walked past
-    ; the slot the name was actually in and reported absence from the empty
-    ; one after it.
-    imul rsi, rsi, DICT_ENTRY_SIZE
-    add rsi, [rax + PyDictObject.entries]
-    cmp r8, [rsi + DictEntry.hash]
-    je .lam_deopt
-
-.lam_probe_next:
-    dec r14d
-    jz .lam_deopt
-    DICT_PROBE_NEXT r10, rdx, r9
-    jmp .lam_probe
+    IC_PROBE_NO_SHADOW .lam_no_shadow, .lam_deopt
 .lam_no_shadow:
 
     ; Guards passed! CPython order: method (deeper), obj/self (TOS)
@@ -468,47 +228,13 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     mov rax, [rdi + rax]
     test rax, rax
     jz .lam_mt_unlock_inst
-    extern dict_type
     lea rdx, [rel dict_type]
     cmp [rax + PyObject.ob_type], rdx
     jne .lam_mt_unlock_inst_deopt
     OBJ_LOCK rax
     cmp qword [rax + PyDictObject.ob_size], 0
     je .lam_mt_unlock_both
-
-    LOAD_CO_NAMES rdx
-    mov esi, ecx
-    shr esi, 1
-    mov rdx, [rdx + rsi*8]
-    mov r8, [rdx + PyStrObject.ob_hash]
-    cmp r8, -1
-    je .lam_mt_unlock_both_deopt
-    mov r11, [rax + PyDictObject.dk_indices]
-    test r11, r11
-    jz .lam_mt_unlock_both_deopt
-    mov r9, [rax + PyDictObject.capacity]
-    test r9, r9
-    jz .lam_mt_unlock_both_deopt
-    dec r9
-    mov rdx, r8
-    mov r10, r8
-    and r10, r9
-    mov r14d, 4
-.lam_mt_probe:
-    mov rsi, [r11 + r10*8]
-    cmp rsi, DICT_IX_EMPTY
-    je .lam_mt_unlock_both
-    cmp rsi, DICT_IX_DUMMY
-    je .lam_mt_probe_next
-    imul rsi, rsi, DICT_ENTRY_SIZE
-    add rsi, [rax + PyDictObject.entries]
-    cmp r8, [rsi + DictEntry.hash]
-    je .lam_mt_unlock_both_deopt
-.lam_mt_probe_next:
-    dec r14d
-    jz .lam_mt_unlock_both_deopt
-    DICT_PROBE_NEXT r10, rdx, r9
-    jmp .lam_mt_probe
+    IC_PROBE_NO_SHADOW .lam_mt_unlock_both, .lam_mt_unlock_both_deopt
 
 .lam_mt_unlock_both:
     OBJ_UNLOCK rax
@@ -625,36 +351,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     LOAD_INST_DICT rsi, rdi, .lai_deopt
     test rsi, rsi
     jz .lai_deopt
-    movzx r8d, word [rbx + 4]      ; CACHE[+4] = dense index
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_deopt
-
-    ; Guard 3: that slot still holds THIS name.  The index alone proves
-    ; nothing -- two instances of one class can have completely different dict
-    ; layouts, from an __init__ with a branch in it -- so the KEY is compared,
-    ; which makes the read self-validating and needs no instance dict version.
-    ; The name comes from co_names rather than the cache: it is the site's own
-    ; name, so it is always right, and a cached borrowed pointer to it would
-    ; be one more thing to keep alive.
-    ;
-    ; That comparison is by POINTER, relying on string interning
-    ; (src/pyo/strintern.asm) so `self.x` shares one key object across methods.
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx                   ; the oparg, untouched
-    shr r9d, 1                     ; arg >> 1 = the co_names index
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_deopt
-
-    ; Guard 4: it is not a hole.  A deleted entry keeps its position with a
-    ; NULL key, which guard 3 already covers; this covers a NULL value.
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_deopt
 
     ; Hit.  attr_error_pending says a __getattr__ raised an AttributeError
     ; that raise_no_attribute should hand over rather than replace, and every
@@ -687,29 +384,13 @@ DEF_FUNC_BARE op_load_attr_instance_value
     LOAD_INST_DICT rsi, rdi, .lai_mt_unlock_inst_deopt
     test rsi, rsi
     jz .lai_mt_unlock_inst_deopt
-    extern dict_type
     lea rax, [rel dict_type]
     cmp [rsi + PyObject.ob_type], rax
     jne .lai_mt_unlock_inst_deopt
 
     ; Lock order: non-dict instance -> plain dict (strictly leaf, deadlock-free).
     OBJ_LOCK rsi
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_mt_unlock_both_deopt
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shr r9d, 1
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_mt_unlock_both_deopt
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_mt_unlock_both_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_mt_unlock_both_deopt
 
     INCREF_V_VM rax, rdx
     OBJ_UNLOCK rsi
@@ -805,23 +486,8 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     cmp edx, dword [rbx]            ; CACHE[+0] = the type's version
     jne .lap_deopt
 
-    ; Guard 2: the getter is still a shape this can run inline -- a plain
-    ; Python function of exactly one parameter that does not suspend.  The
-    ; property is pinned above, but `fget.__code__ = ...` is a write to the
-    ; FUNCTION, which no version covers, so the code object is read here.
-    mov rsi, [rbx + 4]              ; CACHE[+4] = the getter
-    lea rax, [rel func_type]
-    cmp [rsi + PyObject.ob_type], rax
-    jne .lap_deopt
-    mov rax, [rsi + PyFuncObject.func_code]
-    cmp dword [rax + PyCodeObject.co_argcount], 1
-    jne .lap_deopt
-    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
-    jne .lap_deopt
-    test dword [rax + PyCodeObject.co_flags], \
-         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
-         CO_ASYNC_GENERATOR
-    jnz .lap_deopt
+    ; Guard 2: the getter is still a shape this can run inline.
+    IC_GUARD_PROPERTY_GETTER .lap_deopt
 
     ; Past the last guard, so rcx is free -- publish frame state before
     ; allocating and entering the getter frame.
@@ -869,7 +535,6 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    extern dict_type
     lea rcx, [rel dict_type]
     xor edi, edi
     cmp [rdx + PyObject.ob_type], rcx
@@ -986,19 +651,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     cmp edx, dword [rbx]
     jne .lap_mt_rcu_deopt
 
-    mov rsi, [rbx + 4]
-    lea rax, [rel func_type]
-    cmp [rsi + PyObject.ob_type], rax
-    jne .lap_mt_rcu_deopt
-    mov rax, [rsi + PyFuncObject.func_code]
-    cmp dword [rax + PyCodeObject.co_argcount], 1
-    jne .lap_mt_rcu_deopt
-    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
-    jne .lap_mt_rcu_deopt
-    test dword [rax + PyCodeObject.co_flags], \
-         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
-         CO_ASYNC_GENERATOR
-    jnz .lap_mt_rcu_deopt
+    IC_GUARD_PROPERTY_GETTER .lap_mt_rcu_deopt
     INCREF_OBJ_VM rsi, rdx
     IC_READ_UNLOCK_VM
 
@@ -1084,50 +737,8 @@ DEF_FUNC_BARE op_store_attr_instance_value
     LOAD_INST_DICT rsi, rdi, .sai_deopt
     test rsi, rsi
     jz .sai_deopt
-    movzx r8d, word [rbx + 4]       ; CACHE[+4] = dense index
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .sai_deopt
-
-    ; Guard 3: that slot still holds THIS name, compared by pointer.
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8                     ; rdx = the entry
-    mov r9d, ecx                    ; the oparg, untouched
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .sai_deopt
-
-    ; Guard 4: it is not a hole.  Filling one would have to move
-    ; dk_nentries and ob_size, which is dict_set's job, not this one's.
-    cmp qword [rdx + DictEntry.value], 0
-    je .sai_deopt
-
-    ; Guard 5: the collector can see this dict, or the value cannot make a
-    ; cycle anyway.
-    ;
-    ; A dict enters a generation lazily, the first time dict_set is given a
-    ; key or value worth tracing -- dict_maybe_track does it, and an in-place
-    ; write here does not go near dict_set.  An instance whose __init__ only
-    ; assigned numbers therefore has an UNTRACKED dict, and writing the first
-    ; object reference into it inline left the collector unable to see the
-    ; reference at all: two nodes pointing at each other through such a dict
-    ; were never collected and their __del__ never ran.
-    ;
-    ; Storing an immediate cannot create a cycle, so it is safe either way and
-    ; keeps the ordinary `p.x = i` loop on the fast path.  A pointer into an
-    ; untracked dict goes the long way round, and the dict_set it lands in
-    ; tracks the dict, so the site is back on the fast path next time.
-    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    jne .sai_tracked
-    test dword [rsi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
-    jnz .sai_tracked
-    mov rax, [r13 - 16]
-    V_TEST_PTR rax, r9              ; r9, not rcx: this branch can deopt, and
-                                    ; the deopt hands ecx to op_store_attr
-    jbe .sai_deopt
-.sai_tracked:
+    IC_GUARD_INST_DICT_ENTRY 0, .sai_deopt
+    IC_GUARD_DICT_TRACKED .sai_deopt
 
     ; Hit.  Past the last guard, so rcx is free.
     mov rsi, [r13 - 16]             ; the value, owned by the stack
@@ -1158,35 +769,13 @@ DEF_FUNC_BARE op_store_attr_instance_value
     LOAD_INST_DICT rsi, rdi, .sai_mt_unlock_inst_deopt
     test rsi, rsi
     jz .sai_mt_unlock_inst_deopt
-    extern dict_type
     lea rax, [rel dict_type]
     cmp [rsi + PyObject.ob_type], rax
     jne .sai_mt_unlock_inst_deopt
 
     OBJ_LOCK rsi
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .sai_mt_unlock_both_deopt
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .sai_mt_unlock_both_deopt
-    cmp qword [rdx + DictEntry.value], 0
-    je .sai_mt_unlock_both_deopt
-
-    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    jne .sai_mt_tracked
-    test dword [rsi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
-    jnz .sai_mt_tracked
-    mov rax, [r13 - 16]
-    V_TEST_PTR rax, r9
-    jbe .sai_mt_unlock_both_deopt
-.sai_mt_tracked:
+    IC_GUARD_INST_DICT_ENTRY 0, .sai_mt_unlock_both_deopt
+    IC_GUARD_DICT_TRACKED .sai_mt_unlock_both_deopt
     mov r8, [r13 - 16]
     mov rax, [rdx + DictEntry.value]
     mov [rdx + DictEntry.value], r8

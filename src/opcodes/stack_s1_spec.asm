@@ -19,6 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "ic_guards.inc"
 
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
@@ -809,24 +810,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     LOAD_INST_DICT rsi, rdi, .lai_s1_deopt
     test rsi, rsi
     jz .lai_s1_deopt
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_s1_deopt
-
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shr r9d, 1
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_s1_deopt
-
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_s1_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_deopt
 
     CLEAR_ATTR_ERROR_PENDING_VM
     INCREF_V_VM rax, rdx
@@ -861,22 +845,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     jne .lai_s1_mt_unlock_inst_deopt
 
     OBJ_LOCK rsi
-    movzx r8d, word [rbx + 4]
-    cmp r8, [rsi + PyDictObject.dk_nentries]
-    jae .lai_s1_mt_unlock_both_deopt
-    mov rdx, [rsi + PyDictObject.entries]
-    imul r8, r8, DICT_ENTRY_SIZE
-    add rdx, r8
-    mov r9d, ecx
-    shr r9d, 1
-    shl r9d, 3
-    LOAD_CO_NAMES r10
-    mov r9, [r10 + r9]
-    cmp r9, [rdx + DictEntry.key]
-    jne .lai_s1_mt_unlock_both_deopt
-    mov rax, [rdx + DictEntry.value]
-    test rax, rax
-    jz .lai_s1_mt_unlock_both_deopt
+    IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_mt_unlock_both_deopt
 
     INCREF_V_VM rax, rdx
     OBJ_UNLOCK rsi
