@@ -1049,8 +1049,12 @@ DEF_FUNC ol_enter, OLE_FRAME
     lea rdi, [rbx + PyOwnedLockObject.guard]
     call rt_mutex_lock
     mov rax, [rbx + PyOwnedLockObject.owner]
+    push rax
+    sub rsp, 8
     lea rdi, [rbx + PyOwnedLockObject.guard]
     call rt_mutex_unlock
+    add rsp, 8
+    pop rax
     cmp rax, r12
     je .ole_reentrant
 
