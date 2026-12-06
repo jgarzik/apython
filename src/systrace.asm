@@ -471,16 +471,12 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     jz .sr_off
     call obj_decref
 .sr_off:
-    mov rdi, [gs:ThreadState.sys_tracefunc]
-    mov qword [gs:ThreadState.sys_tracefunc], 0
-    test rdi, rdi
-    jz .sr_off_done
-    call obj_decref
-.sr_off_done:
-    mov edi, 1
+    ; This thread's trace function only: systrace_install keeps the count of
+    ; tracing threads, and the dispatch tables stay hooked while another
+    ; thread is still being traced.
+    mov rdi, [gs:ThreadState.ts_self]
     xor esi, esi
-    call eval_hooks_set
-    call systrace_recount
+    call systrace_install
     mov eax, -1
     pop rbx
     leave
@@ -1269,6 +1265,19 @@ DEF_FUNC sys_settrace_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
+    ; The frame making this call is part-way through a line.  If it has a
+    ; local trace function, its next 'line' event is the NEXT line; without
+    ; this the dispatch hook, switched on just now, took the rest of this
+    ; line for a new one.
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    test rax, rax
+    jz .sst_seeded
+    mov rdi, [rax + PyFrame.frame_obj]
+    test rdi, rdi
+    jz .sst_seeded
+    extern frameobj_seed_line
+    call frameobj_seed_line
+.sst_seeded:
     LOAD_NONE rax
     INCREF rax
     leave
