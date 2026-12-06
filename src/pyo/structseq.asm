@@ -946,6 +946,17 @@ DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
     ret
 END_FUNC structseq_reduce
 
+;; structseq_disallow_new(rdi = PyTypeObject *cls, ...) -> 0 (TypeError)
+DEF_FUNC_LOCAL structseq_disallow_new
+    mov rsi, rdi
+    CSTRING rdi, `cannot create '\x01' instances`
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
+    xor eax, eax
+    leave
+    ret
+END_FUNC structseq_disallow_new
+
 ;; ============================================================================
 ;; structseq_init_type(rdi = PyTypeObject *type) -> void
 ;; ============================================================================
@@ -980,10 +991,13 @@ DEF_FUNC structseq_init_type, SSI_FRAME
     or qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_FINAL
     lea rax, [rel tuple_type]
     mov [rdi + PyTypeObject.tp_base], rax
-    ; tp_new, so that type_call does not fall through to tuple's -- which
-    ; allocates with a GC header this family's dealloc does not expect.
+    ; Preserve an explicit tp_new (such as structseq_disallow_new on
+    ; non-instantiable types like sys.flags and sys.version_info).
+    cmp qword [rdi + PyTypeObject.tp_new], 0
+    jne .ssi_has_new
     lea rcx, [rel structseq_type_new]
     mov [rdi + PyTypeObject.tp_new], rcx
+.ssi_has_new:
     mov rcx, [rax + PyTypeObject.tp_iter]
     mov [rdi + PyTypeObject.tp_iter], rcx
     mov rcx, [rax + PyTypeObject.tp_hash]
@@ -1243,7 +1257,7 @@ version_info_type:
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
     dq 0                        ; tp_init
-    dq 0                        ; tp_new
+    dq structseq_disallow_new   ; tp_new
     dq 0                        ; tp_as_number
     dq 0                        ; tp_as_sequence
     dq 0                        ; tp_as_mapping
@@ -1768,7 +1782,7 @@ flags_type:
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
     dq 0                        ; tp_init
-    dq 0                        ; tp_new
+    dq structseq_disallow_new   ; tp_new
     dq 0                        ; tp_as_number
     dq 0                        ; tp_as_sequence
     dq 0                        ; tp_as_mapping

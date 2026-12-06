@@ -987,6 +987,97 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     test rax, rax
     jz .tp_body
     mov [rbp - TP_TB], rax
+
+    ; Honor sys.tracebacklimit (default 1000; <= 0 suppresses header & frames).
+    mov ebx, 1000
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .tp_apply_limit
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .tp_apply_limit
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "tracebacklimit"
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov rsi, rax
+    add rsp, 8
+    pop rdi                     ; sys.__dict__
+    test rsi, rsi
+    jz .tp_apply_limit
+    push rsi
+    sub rsp, 8
+    call dict_get               ; err: cleared if pending
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tp_lim_clr
+    test rax, rax
+    jz .tp_apply_limit
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern int_is_integer
+    call int_is_integer
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jz .tp_lim_drop
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_to_i64
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tp_lim_clr
+    jmp .tp_apply_limit
+.tp_lim_drop:
+    DECREF_V rax, rcx
+    jmp .tp_apply_limit
+.tp_lim_clr:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tp_apply_limit
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov ebx, 1000
+.tp_apply_limit:
+    test rbx, rbx
+    jle .tp_body                ; limit <= 0: omit header and frames entirely
+    ; Count depth of linked traceback and skip outermost (depth - limit) frames.
+    mov rax, [rbp - TP_TB]
+    xor ecx, ecx
+.tp_cnt_loop:
+    test rax, rax
+    jz .tp_cnt_done
+    inc rcx
+    mov rax, [rax + PyTracebackObject.tb_next]
+    jmp .tp_cnt_loop
+.tp_cnt_done:
+    cmp rcx, rbx
+    jle .tp_lim_ok
+    sub rcx, rbx
+    mov rax, [rbp - TP_TB]
+.tp_skip_loop:
+    test rcx, rcx
+    jz .tp_skip_done
+    mov rax, [rax + PyTracebackObject.tb_next]
+    dec rcx
+    jmp .tp_skip_loop
+.tp_skip_done:
+    mov [rbp - TP_TB], rax
+.tp_lim_ok:
     mov qword [rbp - TP_LASTC], 0
     mov qword [rbp - TP_LASTL], -1
     mov qword [rbp - TP_CNT], 0

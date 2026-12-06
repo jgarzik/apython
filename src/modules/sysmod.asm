@@ -962,6 +962,11 @@ DEF_FUNC sys_module_init, 40
     DECREF_V rdi, rdx
 .no_impl_version:
 
+    mov rdi, [rbp - SMI_TMP]
+    lea rsi, [rel sm_hexversion]
+    mov rdx, V_INT(0x030C09F0)
+    call namespace_set
+
     lea rdi, [rel sm_implementation]
     call str_from_cstr_heap
     push rax
@@ -1334,6 +1339,9 @@ DEF_FUNC sys_module_init, 40
     ; around a thread's run().  It is the same report the interpreter prints
     ; for an uncaught exception, which traceback_print already produces.
     SYS_ADD_FUNC_ALIAS sys_excepthook_func, sm_excepthook, sm_dunder_excepthook
+    extern sys_displayhook_func
+    extern sys_excepthook_func
+    extern sys_unraisablehook_func
     SYS_ADD_FUNC_ALIAS sys_displayhook_func, sm_displayhook, sm_dunder_displayhook
     SYS_ADD_FUNC sys_getrefcount_func, sm_getrefcount
     SYS_ADD_FUNC sys_getallocatedblocks_func, sm_getallocatedblocks
@@ -1728,9 +1736,16 @@ END_FUNC sys_clear_type_cache_func
 ;; replaced with a RecursionError; these expose the limit it checks.
 ;; ============================================================================
 DEF_FUNC sys_getrecursionlimit_func
+    test rsi, rsi
+    jnz .sgrl_args
     mov rax, [rel recursion_limit]
     extern recursion_limit
     V_PACK_I64 rax, rdx
+    leave
+    ret
+.sgrl_args:
+    SET_EXC exc_TypeError_type, "getrecursionlimit() takes no arguments"
+    xor eax, eax
     leave
     ret
 END_FUNC sys_getrecursionlimit_func
@@ -1790,17 +1805,40 @@ DEF_FUNC sys_exit_func
     mov rdx, [rdi]              ; args[0], already a Value
     lea rax, [rel none_singleton]
     cmp rdx, rax
-    jne .se_raise
-    xor edx, edx                ; sys.exit(None) is SystemExit(None) -> args ()
+    je .se_none
+    ; CPython PyErr_SetObject(PyExc_SystemExit, arg) unpacks tuple args via *arg.
+    V_TEST_PTR rdx, rax
+    ja .se_raise
+    mov rax, [rdx + PyObject.ob_type]
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .se_tuple
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jz .se_raise
+.se_tuple:
+    extern exc_SystemExit_type
+    lea rdi, [rel exc_SystemExit_type]
+    mov rsi, [rdx + PyTupleObject.ob_item]
+    mov rdx, [rdx + PyTupleObject.ob_size]
+    call obj_call_n             ; err: 0 checked below
+    test rax, rax
+    jz .se_fail
+    mov rdi, rax
+    extern exc_install
+    call exc_install
+    xor eax, eax
+    leave
+    ret
+.se_none:
+    xor edx, edx                ; sys.exit(None) -> SystemExit()
 .se_raise:
     mov rsi, rdx
     lea rdi, [rel exc_SystemExit_type]
     xor edx, edx
-    extern exc_SystemExit_type
     extern exc_new
     call exc_new
     mov rdi, rax
-    extern exc_install
     call exc_install            ; takes the reference
     xor eax, eax
     leave
@@ -1818,8 +1856,15 @@ END_FUNC sys_exit_func
 ;; Returns "utf-8"
 ;; ============================================================================
 DEF_FUNC sys_getdefaultencoding_func
+    test rsi, rsi
+    jnz .sgde_args
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
+    leave
+    ret
+.sgde_args:
+    SET_EXC exc_TypeError_type, "getdefaultencoding() takes no arguments"
+    xor eax, eax
     leave
     ret
 END_FUNC sys_getdefaultencoding_func
@@ -2125,9 +2170,6 @@ END_FUNC sys_intern_func
 
 section .rodata
 
-seh_not_exc_msg:
-    db "TypeError: print_exception(): Exception expected for value, ", 0
-seh_not_exc_end: db " found", 10, 0
 sm_sys:          db "sys", 0
 sm_modules:      db "modules", 0
 sm_path:         db "path", 0
@@ -2241,7 +2283,6 @@ sm_getrefcount:  db "getrefcount", 0
 sm_getallocatedblocks: db "getallocatedblocks", 0
 sm_is_finalizing: db "is_finalizing", 0
 sm_is_gil_enabled: db "_is_gil_enabled", 0
-sm_underscore:   db "_", 0
 sm_dunder_stdout: db "__stdout__", 0
 sm_dunder_stderr: db "__stderr__", 0
 sm_dunder_stdin:  db "__stdin__", 0
@@ -2694,497 +2735,8 @@ DEF_FUNC_LOCAL sah_store, SAHS_FRAME
     ret
 END_FUNC sah_store
 
-;; ============================================================================
-;; sys_displayhook_func(args, nargs) -> Value: None
-;;
-;; What an interactive prompt does with the value of an expression statement:
-;; None is dropped silently, anything else is printed as its repr and bound to
-;; builtins._ so the next line can refer to it. The console and stdlib tools
-;; can use a replacement while retaining this function as sys.__displayhook__.
-;;
-;; builtins._ is set AFTER the print, as CPython sets it: a repr that raises
-;; must not leave the name bound to a value the user never saw.
-;; Fails: 0
-;; ============================================================================
-SDH_VAL   equ 8
-SDH_REPR  equ 16
-SDH_KW    equ 24
-SDH_ENC   equ 32
-SDH_TMP   equ 40
-SDH_ARGS  equ 56            ; 2 qwords at -56, -48
-SDH_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC sys_displayhook_func, SDH_FRAME
-    cmp rsi, 1
-    jne .sdh_args
-    mov rdi, [rdi]
-    mov [rbp - SDH_VAL], rdi
-    lea rax, [rel none_singleton]
-    cmp rdi, rax
-    je .sdh_none
-
-    extern obj_repr
-    call obj_repr               ; err: 0 checked below
-    test rax, rax
-    jz .sdh_failed
-    mov [rbp - SDH_REPR], rax
-
-    ; print() reads kw_names_pending, and whatever called US may have left one
-    ; there.  Saved and restored rather than cleared, because a caller further
-    ; up is entitled to find it as it was.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - SDH_KW], rax
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    lea rdi, [rbp - SDH_REPR]
-    mov esi, 1
-    extern builtin_print
-    call builtin_print          ; err: tested below, once the frame is tidy
-    mov rcx, [rbp - SDH_KW]
-    mov [gs:ThreadState.kw_names_pending], rcx
-
-    test rax, rax
-    jnz .sdh_printed
-
-    ; If printing failed with UnicodeEncodeError, re-encode with
-    ; backslashreplace using sys.stdout.encoding and retry (CPython displayhook).
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .sdh_fail_repr
-    extern exc_UnicodeEncodeError_type
-    extern exc_isinstance
-    lea rsi, [rel exc_UnicodeEncodeError_type]
-    call exc_isinstance         ; err: static exception type never raises
-    test eax, eax
-    jz .sdh_fail_repr
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-
-    ; Fetch sys.stdout.encoding (fallback "ascii")
-    mov qword [rbp - SDH_ENC], 0
-    mov rax, [rel sys_module_obj]
-    test rax, rax
-    jz .sdh_enc_fallback
-    CSTRING rdi, "stdout"
-    call str_from_cstr_heap
-    mov [rbp - SDH_TMP], rax
-    mov rdi, [rel sys_module_obj]
-    mov rdi, [rdi + PyModuleObject.mod_dict]
-    mov rsi, rax
-    call dict_get_str
-    mov rdx, rax
-    mov rdi, [rbp - SDH_TMP]
-    push rdx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rdx
-    test rdx, rdx
-    jz .sdh_enc_fallback
-    mov [rbp - SDH_TMP], rdx
-    CSTRING rdi, "encoding"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - SDH_TMP]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: cleared below
-    mov [rbp - SDH_ENC], rax
-    add rsp, 8
-    pop rdi
-    call obj_decref
-    mov rdi, [rbp - SDH_TMP]
-    DECREF_V rdi, rcx
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .sdh_chk_enc
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-.sdh_chk_enc:
-    mov rax, [rbp - SDH_ENC]
-    test rax, rax
-    jz .sdh_enc_fallback
-    V_TEST_PTR rax, rcx
-    ja .sdh_enc_drop
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
-    je .sdh_have_enc
-.sdh_enc_drop:
-    mov rdi, rax
-    DECREF_V rdi, rcx
-.sdh_enc_fallback:
-    CSTRING rdi, "ascii"
-    call str_from_cstr_heap
-    mov [rbp - SDH_ENC], rax
-.sdh_have_enc:
-    ; bytes = text.encode(encoding, 'backslashreplace')
-    CSTRING rdi, "encode"
-    call str_from_cstr_heap
-    mov [rbp - SDH_TMP], rax
-    mov rdi, [rbp - SDH_REPR]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - SDH_TMP]
-    call obj_decref
-    add rsp, 8
-    pop rdi                     ; bound encode method
-    test rdi, rdi
-    jz .sdh_fail_enc
-    mov [rbp - SDH_TMP], rdi
-    mov rax, [rbp - SDH_ENC]
-    mov [rbp - SDH_ARGS], rax
-    CSTRING rdi, "backslashreplace"
-    call str_from_cstr_heap
-    mov [rbp - SDH_ARGS + 8], rax
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - SDH_KW], rax
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rdi, [rbp - SDH_TMP]
-    lea rsi, [rbp - SDH_ARGS]
-    mov edx, 2
-    call obj_call_n             ; err: tested below after cleanup
-    mov rcx, [rbp - SDH_KW]
-    mov [gs:ThreadState.kw_names_pending], rcx
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - SDH_ARGS + 8]
-    call obj_decref
-    mov rdi, [rbp - SDH_TMP]
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax                     ; encoded bytes or 0
-    test rax, rax
-    jz .sdh_fail_enc
-    ; escaped_str = bytes.decode(encoding, 'strict')
-    mov [rbp - SDH_TMP], rax
-    CSTRING rdi, "decode"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - SDH_TMP]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    mov rdi, [rbp - SDH_TMP]
-    call obj_decref
-    add rsp, 8
-    pop rdi                     ; bound decode method
-    test rdi, rdi
-    jz .sdh_fail_enc
-    mov [rbp - SDH_TMP], rdi
-    mov rax, [rbp - SDH_ENC]
-    mov [rbp - SDH_ARGS], rax
-    CSTRING rdi, "strict"
-    call str_from_cstr_heap
-    mov [rbp - SDH_ARGS + 8], rax
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - SDH_KW], rax
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rdi, [rbp - SDH_TMP]
-    lea rsi, [rbp - SDH_ARGS]
-    mov edx, 2
-    call obj_call_n             ; err: tested below after cleanup
-    mov rcx, [rbp - SDH_KW]
-    mov [gs:ThreadState.kw_names_pending], rcx
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - SDH_ARGS + 8]
-    call obj_decref
-    mov rdi, [rbp - SDH_TMP]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - SDH_ENC]
-    call obj_decref
-    add rsp, 8
-    pop rax                     ; escaped str or 0
-    test rax, rax
-    jz .sdh_fail_repr
-    ; Replace SDH_REPR with escaped str and retry builtin_print
-    mov rdi, [rbp - SDH_REPR]
-    mov [rbp - SDH_REPR], rax
-    call obj_decref
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - SDH_KW], rax
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    lea rdi, [rbp - SDH_REPR]
-    mov esi, 1
-    call builtin_print          ; err: tested below after kw restore
-    mov rcx, [rbp - SDH_KW]
-    mov [gs:ThreadState.kw_names_pending], rcx
-    test rax, rax
-    jz .sdh_fail_repr
-
-.sdh_printed:
-    mov rdi, [rbp - SDH_REPR]
-    call obj_decref
-
-    ; builtins._ = value
-    lea rdi, [rel sm_underscore]
-    call str_from_cstr_heap
-    push rax
-    push rax                    ; pad
-    extern builtins_dict_global
-    mov rdi, [rel builtins_dict_global]
-    mov rsi, rax
-    mov rdx, [rbp - SDH_VAL]
-    call dict_set       ; err: tested once the name is released
-    mov [rbp - SDH_VAL], rax    ; dict_set's answer, across the release
-    pop rdi
-    pop rdi
-    call obj_decref
-    cmp qword [rbp - SDH_VAL], 0
-    jne .sdh_failed             ; builtins is an ordinary dict, and refused `_`
-
-.sdh_none:
-    RET_NONE
-    leave
-    ret
-
-.sdh_fail_enc:
-    mov rdi, [rbp - SDH_ENC]
-    call obj_decref
-.sdh_fail_repr:
-    mov rdi, [rbp - SDH_REPR]
-    call obj_decref
-.sdh_failed:
-    leave
-    xor eax, eax
-    ret
-
-.sdh_args:
-    SET_EXC exc_TypeError_type, "displayhook() takes exactly one argument"
-    leave
-    ret
-END_FUNC sys_displayhook_func
-
-;; sys_excepthook_func(rdi = args, rsi = nargs) -> rax = a Value
-;; Fails: 0
-SEH_EXC    equ 8
-SEH_TB     equ 16
-SEH_PRIOR  equ 24
-SEH_SINK   equ 32
-SEH_NAME   equ 40
-SEH_FRAME  equ 48               ; + 0 pushes = 48, 16-aligned
-DEF_FUNC sys_excepthook_func, SEH_FRAME
-    cmp rsi, 3
-    jl .seh_args
-    mov rax, [rdi + 8]          ; args[1], the exception
-    mov [rbp - SEH_EXC], rax
-    mov rax, [rdi + 16]         ; args[2], the traceback
-    mov [rbp - SEH_TB], rax
-
-    ; "is a pointer" is not "is an exception": None is a pointer too, and
-    ; `sys.excepthook(*sys.exc_info())` outside an except block passes three
-    ; of them.  traceback_print read the exception's own fields off it.
-    mov rdi, [rbp - SEH_EXC]
-    call value_type             ; a Value, which may be an immediate
-    test rax, rax
-    jz .seh_bad
-    mov [rbp - SEH_NAME], rax   ; save type for .seh_not_exc
-    mov rdi, rax
-    extern exc_BaseException_type
-    lea rsi, [rel exc_BaseException_type]
-    call type_is_subtype
-    test eax, eax
-    jz .seh_not_exc
-
-    ; The report goes through sys.stderr, so redirect_stderr and
-    ; captured_output see it.  sys.stderr = None prints nothing, as in
-    ; CPython's PyErr_Display; an absent or failing lookup falls back to fd 2.
-    mov qword [rbp - SEH_SINK], 0
-    cmp qword [rel sys_module_obj], 0
-    je .seh_native
-    CSTRING rdi, "stderr"
-    call str_from_cstr_heap
-    mov [rbp - SEH_NAME], rax
-    mov rdi, [rel sys_module_obj]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below; absent/error falls back to fd 2
-    mov [rbp - SEH_SINK], rax
-    mov rdi, [rbp - SEH_NAME]
-    call obj_decref
-    mov rax, [rbp - SEH_SINK]
-    test rax, rax
-    jz .seh_clear_sink_err
-    lea rcx, [rel none_singleton]
-    cmp rax, rcx
-    je .seh_stderr_none
-
-    ; A traceback passed in is put on an exception that has none, or it
-    ; would not be displayed (CPython _PyErr_Display, bpo-18776).
-    mov rax, [rbp - SEH_EXC]
-    cmp qword [rax + PyExceptionObject.exc_tb], 0
-    jne .seh_tb_done
-    mov rcx, [rbp - SEH_TB]
-    V_TEST_PTR rcx, rdx
-    ja .seh_tb_done
-    extern traceback_type
-    lea rdx, [rel traceback_type]
-    cmp [rcx + PyObject.ob_type], rdx
-    jne .seh_tb_done
-    INCREF rcx
-    mov [rax + PyExceptionObject.exc_tb], rcx
-.seh_tb_done:
-    jmp .seh_native
-
-.seh_clear_sink_err:
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .seh_native
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-.seh_native:
-    mov rax, [gs:ThreadState.tb_output_sink]
-    mov [rbp - SEH_PRIOR], rax
-    mov rax, [rbp - SEH_SINK]
-    mov [gs:ThreadState.tb_output_sink], rax
-    mov rdi, [rbp - SEH_EXC]
-    extern traceback_print
-    call traceback_print
-    mov rax, [rbp - SEH_PRIOR]
-    mov [gs:ThreadState.tb_output_sink], rax
-    mov rdi, [rbp - SEH_SINK]
-    XDECREF_V rdi, rcx
-    LOAD_NONE rax
-    leave
-    ret
-
-.seh_stderr_none:
-    mov rdi, [rbp - SEH_SINK]
-    call obj_decref
-    LOAD_NONE rax
-    leave
-    ret
-
-.seh_not_exc:
-    ; CPython REPORTS this rather than raising it -- the hook is what runs
-    ; when there is nothing left to catch anything, so it prints the TypeError
-    ; on stderr and returns.  Same text, same place.
-    extern tb_write_cstr
-    lea rdi, [rel seh_not_exc_msg]
-    call tb_write_cstr
-    mov rdi, [rbp - SEH_NAME]
-    mov rdi, [rdi + PyTypeObject.tp_name]
-    call tb_write_cstr
-    lea rdi, [rel seh_not_exc_end]
-    call tb_write_cstr
-    LOAD_NONE rax
-    leave
-    ret
-.seh_bad:
-    SET_EXC exc_TypeError_type, "excepthook(): Exception expected for value"
-    leave
-    ret
-.seh_args:
-    SET_EXC exc_TypeError_type, "excepthook() takes exactly 3 arguments"
-    leave
-    ret
-END_FUNC sys_excepthook_func
-
-;; ============================================================================
-;; sys_unraisablehook_func(rdi = args, rsi = nargs) -> rax = None Value
-;;
-;; What CPython calls for an exception that cannot be propagated -- in a
-;; __del__, or in a generator being finalised.  The argument is a structseq;
-;; the only field this can use is exc_value, and a missing one is not an
-;; error, because the whole point of the hook is that nothing escapes it.
-;; ============================================================================
-UNH_EXC   equ 8
-UNH_KEY   equ 16
-UNH_ARG   equ 24
-UNH_OBJ   equ 32
-UNH_MSG   equ 40
-UNH_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC sys_unraisablehook_func, UNH_FRAME
-    mov qword [rbp - UNH_OBJ], 0
-    test rsi, rsi
-    jz .suh_done
-    mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .suh_done
-    test rdi, rdi
-    jz .suh_done
-    mov [rbp - UNH_EXC], rdi
-    mov [rbp - UNH_ARG], rdi
-
-    ; The object the exception came out of, for the first line of the report.
-    CSTRING rdi, "object"
-    call str_from_cstr_heap
-    mov [rbp - UNH_KEY], rax
-    mov rdi, [rbp - UNH_ARG]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
-    mov rdi, [rbp - UNH_KEY]
-    call obj_decref
-    pop rax
-    test rax, rax
-    jz .suh_no_object
-    V_TEST_PTR rax, rcx
-    ja .suh_drop_object
-    mov [rbp - UNH_OBJ], rax
-    jmp .suh_no_object
-.suh_drop_object:
-    mov rdi, rax
-    XDECREF_V rdi, rcx
-.suh_no_object:
-
-    CSTRING rdi, "exc_value"
-    call str_from_cstr_heap
-    mov [rbp - UNH_KEY], rax
-    mov rdi, [rbp - UNH_EXC]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov [rbp - UNH_EXC], rax
-    mov rdi, [rbp - UNH_KEY]
-    call obj_decref
-    mov rax, [rbp - UNH_EXC]
-    test rax, rax
-    jz .suh_done
-    V_TEST_PTR rax, rcx
-    ja .suh_drop
-    CSTRING rdi, "err_msg"
-    call str_from_cstr_heap
-    mov [rbp - UNH_KEY], rax
-    mov rdi, [rbp - UNH_ARG]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov [rbp - UNH_MSG], rax
-    mov rdi, [rbp - UNH_KEY]
-    call obj_decref
-    xor edx, edx
-    mov rax, [rbp - UNH_MSG]
-    test rax, rax
-    jz .suh_report
-    V_TEST_PTR rax, rcx
-    ja .suh_report
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
-    cmove rdx, rax
-.suh_report:
-    mov rdi, [rbp - UNH_EXC]
-    mov rsi, [rbp - UNH_OBJ]
-    extern traceback_unraisable_default_msg
-    call traceback_unraisable_default_msg
-    mov rdi, [rbp - UNH_MSG]
-    XDECREF_V rdi, rcx
-.suh_drop:
-    mov rdi, [rbp - UNH_EXC]
-    XDECREF_V rdi, rcx
-    mov rdi, [rbp - UNH_OBJ]
-    test rdi, rdi
-    jz .suh_done
-    call obj_decref
-.suh_done:
-    LOAD_NONE rax
-    leave
-    ret
-END_FUNC sys_unraisablehook_func
+; sys_displayhook_func, sys_excepthook_func, sys_unraisablehook_func live in
+; src/modules/syshooks.asm.
 
 
 ;; ============================================================================

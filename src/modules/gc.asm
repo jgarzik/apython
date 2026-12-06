@@ -64,15 +64,41 @@ section .text
 ;;   collect(generation=2)
 ;; ============================================================================
 GMC_GEN   equ 8
-GMCF_FRAME equ 16           ; + 0 pushes = 16
+GMCF_FRAME equ 24           ; + 1 push (rbx) = 32, 16-aligned
 
 DEF_FUNC gc_mod_collect, GMCF_FRAME
+    push rbx
+    mov qword [rbp - GMC_GEN], 2    ; default: full collection
+    mov rbx, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test rbx, rbx
+    jz .gmc_pos_only
+    mov rcx, [rbx + PyTupleObject.ob_size]
+    sub rsi, rcx                    ; rsi = npos
+    cmp rcx, 1
+    ja .gmc_badkw
+    test rsi, rsi
+    jnz .gmc_args                   ; positional + keyword -> duplicate/too many
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rax, [rax]
+    push rdi
+    sub rsp, 8
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "generation"
+    call ap_strcmp
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jnz .gmc_badkw
+    mov rdi, [rdi]                  ; kw value
+    jmp .gmc_parse_gen
+.gmc_pos_only:
     cmp rsi, 1
     ja .gmc_args
-    mov qword [rbp - GMC_GEN], 2    ; the whole of it, as CPython's default is
     test rsi, rsi
     jz .gmc_have_gen
     mov rdi, [rdi]
+.gmc_parse_gen:
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax
@@ -85,19 +111,21 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
     call gc_collect_gen
     mov rdi, rax
     call val_from_i64
+    pop rbx
     leave
     ret
 
+.gmc_badkw:
+    SET_EXC exc_TypeError_type, "collect() got an unexpected keyword argument"
+    jmp .idx_fail
 .gmc_args:
     SET_EXC exc_TypeError_type, "collect() takes at most 1 argument"
-    leave
-    ret
+    jmp .idx_fail
 .gmc_range:
     SET_EXC exc_ValueError_type, "invalid generation"
-    leave
-    ret
 .idx_fail:                      ; not an index: the exception is pending
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC gc_mod_collect
@@ -1081,6 +1109,37 @@ DEF_FUNC_LOCAL gm_add, GMA_FRAME
     ret
 END_FUNC gm_add
 
+;; gm_add_kw(rdi = dict, rsi = name cstr, rdx = function) -> void
+DEF_FUNC_LOCAL gm_add_kw, GMA_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov rdi, r13
+    mov rsi, r12
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov [rbp - GMA_FUNC], rax
+    mov rdi, r12
+    call str_from_cstr_heap
+    mov [rbp - GMA_KEY], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - GMA_FUNC]
+    call dict_set_str
+    mov rdi, [rbp - GMA_KEY]
+    call obj_decref
+    mov rdi, [rbp - GMA_FUNC]
+    call obj_decref
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gm_add_kw
+
 ;; gc_module_create() -> rax = PyModuleObject*
 global gc_module_create
 DEF_FUNC gc_module_create, GMC_FRAME
@@ -1091,7 +1150,7 @@ DEF_FUNC gc_module_create, GMC_FRAME
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_collect]
     lea rdx, [rel gc_mod_collect]
-    call gm_add
+    call gm_add_kw
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_enable]
     lea rdx, [rel gc_mod_enable]

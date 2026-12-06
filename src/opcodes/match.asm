@@ -898,7 +898,12 @@ DEF_FUNC_LOCAL intrinsic_display, ID_FRAME
     call obj_decref
     mov rax, [rbp - ID_HOOK]
     test rax, rax
-    jz .id_ok                   ; no displayhook: nothing to echo through
+    jnz .id_call_hook
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .id_raised
+    SET_EXC exc_RuntimeError_type, "lost sys.displayhook"
+    jmp .id_raised
+.id_call_hook:
 
     sub rsp, 16
     mov rax, [rbp - ID_VAL]

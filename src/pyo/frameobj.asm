@@ -1189,6 +1189,8 @@ SGF_PREV  equ 24
 SGF_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC sys_getframe_func, SGF_FRAME
     push rbx
+    cmp rsi, 1
+    ja .sgf_args
     mov qword [rbp - SGF_DEPTH], 0
     test rsi, rsi
     jz .sgf_have_depth
@@ -1240,6 +1242,10 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     pop rbx
     leave
     ret
+
+.sgf_args:
+    SET_EXC exc_TypeError_type, "_getframe() takes at most 1 argument"
+    jmp .sgf_null
 
 .sgf_too_deep:
     SET_EXC exc_ValueError_type, "call stack is not deep enough"
