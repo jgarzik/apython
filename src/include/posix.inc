@@ -82,4 +82,32 @@ DT_REG     equ 8
 DT_LNK     equ 10
 DT_SOCK    equ 12
 
+; POSIX_CHECK_RET reg, filename_value, exit
+;
+; The kernel returns -errno in [-4095, -1] and the result otherwise.  As an
+; unsigned compare that is "at or above -4095", which is the standard test
+; and needs no sign handling.  A negative errno becomes a pending OSError
+; (set_oserror) and control goes to the caller's error exit.
+%macro POSIX_CHECK_RET 3        ; %1 = the result register, %2 = filename Value,
+                                ; %3 = the caller's error exit
+    cmp %1, -4095
+    jb %%ok
+    mov rdi, %1
+    neg rdi
+    mov rsi, %2
+    call set_oserror
+    jmp %3
+%%ok:
+%endmacro
+
+; PM_MISSING func, arg, pos, exit -- the three-argument form of the arity
+; error (posix_set_missing).
+%macro PM_MISSING 4             ; %4 = the caller's error exit
+    CSTRING rdi, %1
+    CSTRING rsi, %2
+    mov edx, %3
+    call posix_set_missing      ; err: it always fails; %4 is where that goes
+    jmp %4
+%endmacro
+
 %endif ; POSIX_INC

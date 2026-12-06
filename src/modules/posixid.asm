@@ -21,6 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
+%include "posix.inc"
 %include "attach.inc"
 %include "syscall.inc"
 %include "errno.inc"
@@ -153,14 +154,6 @@ DEF_FUNC %1, 16
 %%argerr:
     PM_MISSING %3, "id", 1, %%fail
 END_FUNC %1
-%endmacro
-
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
 %endmacro
 
 ;; posixid_setuid(uid) -> None

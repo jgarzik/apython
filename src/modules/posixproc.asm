@@ -11,6 +11,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "posix.inc"
 %include "attach.inc"
 %include "value.inc"
 %include "syscall.inc"
@@ -58,29 +59,6 @@ global posix_register_at_fork
 global pm_atfork_before
 global pm_atfork_parent
 global pm_atfork_child
-
-;; POSIX_CHECK_RET result, filename, exit -- a negative errno becomes a
-;; pending OSError and control goes to the caller's error exit.
-%macro POSIX_CHECK_RET 3        ; %1 = the result register, %2 = filename Value,
-                                ; %3 = the error exit
-    cmp %1, -4095
-    jb %%ok
-    mov rdi, %1
-    neg rdi
-    mov rsi, %2
-    call set_oserror
-    jmp %3
-%%ok:
-%endmacro
-
-;; PM_MISSING func, arg, pos -- the three-argument form of the arity error.
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
-%endmacro
 
 section .bss
 ; The PEP 3143 fork hooks, one list each.  They are module state rather than

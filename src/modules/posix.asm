@@ -145,24 +145,6 @@ extern environ
 
 section .text
 
-;; ============================================================================
-;; POSIX_CHECK_RET reg, filename_value, exit
-;;
-;; The kernel returns -errno in [-4095, -1] and the result otherwise.  As an
-;; unsigned compare that is "at or above -4095", which is the standard test
-;; and needs no sign handling.
-;; ============================================================================
-%macro POSIX_CHECK_RET 3        ; %1 = the result register, %2 = filename Value,
-                                ; %3 = the caller's error exit
-    cmp %1, -4095
-    jb %%ok
-    mov rdi, %1
-    neg rdi
-    mov rsi, %2
-    call set_oserror
-    jmp %3
-%%ok:
-%endmacro
 
 
 
@@ -815,15 +797,6 @@ DEF_FUNC posix_set_missing, PRM_FRAME
     leave
     ret
 END_FUNC posix_set_missing
-
-;; PM_MISSING func, arg, pos -- the three-argument form, spelled once.
-%macro PM_MISSING 4             ; %4 = the caller's error exit
-    CSTRING rdi, %1
-    CSTRING rsi, %2
-    mov edx, %3
-    call posix_set_missing      ; err: it always fails; %4 is where that goes
-    jmp %4
-%endmacro
 
 %macro POSIX_ONE_PATH 4         ; %1 = name, %2 = the syscall,
                                 ; %3 = the function's name for the arity
