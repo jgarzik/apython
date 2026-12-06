@@ -856,6 +856,77 @@ DEF_FUNC_BARE set_add_prehashed
     jmp set_add_core
 END_FUNC set_add_prehashed
 
+;; set_update_from_set(rdi = destination set, rsi = source set) -> rax = 0
+;; Fails: -1
+;; Reuse each entry's hash. Pin the key before releasing the source lock
+;; because probing the destination can call Python and mutate either set.
+DEF_FUNC set_update_from_set, 8      ; + 5 pushes = 48, 16-aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    cmp rdi, rsi
+    je .done
+    mov rbx, rdi
+    mov r12, rsi
+    cmp byte [rel rt_threaded], 0
+    jne .reserve
+    cmp qword [rbx + PySetObject.ob_size], 0
+    jne .reserve
+    call set_clone_into
+    jmp .done
+
+.reserve:
+    mov rsi, [r12 + PySetObject.ob_size]
+    call set_reserve
+    mov r14, [r12 + PySetObject.ob_size]
+    xor r13d, r13d
+.loop:
+    test r14, r14
+    jz .done
+    OBJ_LOCK r12
+    cmp r13, [r12 + PySetObject.capacity]
+    jae .unlock_done
+    mov rax, [r12 + PySetObject.entries]
+    lea rcx, [r13 + r13]
+    mov r15, [rax + rcx*8 + SET_ENTRY_KEY]
+    test r15, r15
+    jz .unlock_next
+    mov rdx, [rax + rcx*8 + SET_ENTRY_HASH]
+    dec r14
+    INCREF_V r15, rcx
+    OBJ_UNLOCK r12
+    mov rdi, rbx
+    mov rsi, r15
+    mov ecx, 1                   ; transfer the pin to the destination
+    call set_add_core
+    ERR_M1 .failed
+    jmp .next
+.unlock_next:
+    OBJ_UNLOCK r12
+.next:
+    inc r13
+    jmp .loop
+.unlock_done:
+    OBJ_UNLOCK r12
+.done:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.failed:
+    DECREF_V r15, rcx
+    mov rax, -1
+    jmp .out
+END_FUNC set_update_from_set
+
+
 ;; ============================================================================
 ;; set_add_impl(rdi=set, rsi=key Value, edx=steal) -> rax = 0
 ;; Fails: -1
@@ -2508,10 +2579,9 @@ END_FUNC set_nb_and
 ;; ============================================================================
 ;; The in-place set operators.
 ;;
-;; Mutate the receiver in place so all aliases see the update.  Each operator
-;; computes the binary result into a fresh temporary set and swaps storage
-;; with the receiver, sharing all set-algebra code with the binary forms;
-;; the temporary then drops the previous table on decref.
+;; Mutate the receiver in place so all aliases see the update. Intersection,
+;; difference and symmetric difference compute a binary result and swap it
+;; into the receiver. Union adds to the receiver through set_update_from_set.
 ;;
 ;; frozenset does NOT get these -- it shares set_number_methods, so each one
 ;; asks set_result_type what kind the receiver is and declines for a frozen
@@ -2550,9 +2620,32 @@ END_FUNC set_nb_i%1
 %endmacro
 
 DEF_SET_INPLACE and, set_nb_and
-DEF_SET_INPLACE or,  set_nb_or
 DEF_SET_INPLACE sub, set_nb_sub
 DEF_SET_INPLACE xor, set_nb_xor
+
+;; set_nb_ior(rdi = receiver, rsi = operand) -> rax = owned receiver or 0
+;; Fails: 0?
+DEF_FUNC set_nb_ior, SNB_FRAME
+    SET_NB_REQUIRE_BOTH
+    mov [rbp - SNB_LEFT], rdi
+    mov [rbp - SNB_RIGHT], rsi
+    call set_result_type
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    je .decline
+    mov rdi, [rbp - SNB_LEFT]
+    mov rsi, [rbp - SNB_RIGHT]
+    call set_update_from_set
+    ERR_M1 .decline
+    mov rax, [rbp - SNB_LEFT]
+    INCREF rax
+    leave
+    ret
+.decline:
+    RET_NULL
+    leave
+    ret
+END_FUNC set_nb_ior
 
 ;; ============================================================================
 ;; set_swap_storage(rdi = the set to mutate,

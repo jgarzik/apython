@@ -2594,7 +2594,6 @@ END_FUNC op_kw_names
 ;; Items are on stack bottom-to-top: first item deepest.
 ;; ============================================================================
 extern set_new
-extern set_add
 extern set_reserve
 
 BSE_COUNT   equ 8
@@ -2701,10 +2700,8 @@ END_FUNC op_set_add
 SU_SOURCE   equ 24
 SU_SET      equ 32
 SU_CAP      equ 40
-SU_ENTRIES  equ 48
 SU_EXC      equ 56        ; current_exception before the iteration started
 SU_ITEM     equ 64        ; item payload held across set_add
-SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
     PUBLISH_FRAME
     push rbx
@@ -2712,7 +2709,6 @@ DEF_FUNC op_set_update
     sub rsp, 72                ; handler is entered 16-byte aligned; push rbp
                                ; + 2 pushes leaves rsp 8 mod 16, so 72 bytes
                                ; restores 16-byte alignment for calls
-                               ; locals: [rbp - SU_SOURCE]=set, [rbp - SU_SET]=iterable, [rbp - SU_CAP]=iter, [rbp - SU_ENTRIES]=iter_tag
 
     ; TOS = iterable
     VPOP rsi                   ; rsi = iterable Value
@@ -2726,17 +2722,10 @@ DEF_FUNC op_set_update
     mov rdi, [r13 + rcx]      ; rdi = set
     mov [rbp - SU_SOURCE], rdi          ; save set
 
-    ; Take the room in one step whenever the source can say how big it is.
-    ;
-    ; A set literal of constants is a FROZENSET in co_consts plus BUILD_SET 0
-    ; and SET_UPDATE, so `{1, 2, 3, 4, 5}` arrives here as an empty set and a
-    ; five-element source -- and the empty set had to grow from the shared
-    ; one-slot table to eight and then to thirty-two, two mallocs and two
-    ; rehashes, to hold five ints.  set/frozenset/list/tuple all keep their
-    ; element count at ob_size, and none of the four can lie about it.
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
-    jnz .su_presize
+    jnz .su_from_set
+    ; Exact lists and tuples expose their size without invoking Python.
     lea rdx, [rel list_type]
     cmp rax, rdx
     je .su_presize
@@ -2744,24 +2733,10 @@ DEF_FUNC op_set_update
     cmp rax, rdx
     jne .su_sized
 .su_presize:
-    mov rdi, [rbp - SU_SOURCE]              ; the set being updated
-    mov rsi, [rsi + PyDictObject.ob_size]   ; +16 on all four types
+    mov rsi, [rsi + PyVarObject.ob_size]
     call set_reserve
-    mov rsi, [rbp - SU_SET]                 ; the iterable again
+    mov rsi, [rbp - SU_SET]
 .su_sized:
-
-    ; A set or a frozenset is walked slot by slot: its own entry array is
-    ; already the list of its elements, so an iterator object would be an
-    ; allocation to answer a question the table answers.
-    mov rax, [rsi + PyObject.ob_type]
-    ; A set or a frozenset -- or a SUBCLASS of either.  Both static types
-    ; carry TYPE_FLAG_SET_SUBCLASS and every subclass inherits it, so one
-    ; test asks the whole question; the two exact-pointer compares this
-    ; replaces sent a subclass down the generic iterator path, where its own
-    ; __iter__ was asked.  CPython never asks: PyAnySet_Check sends every one
-    ; of them to the table.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
-    jnz .su_from_set
 
     ; Generic: get_iterator_opt, which also accepts the legacy __getitem__
     ; protocol.  `{*seq}` compiles to this.
@@ -2829,63 +2804,10 @@ DEF_FUNC op_set_update
     jmp eval_exception_unwind
 
 .su_from_set:
-    ; Iterable is a set or frozenset - iterate entries directly
-    mov rax, [rsi + PySetObject.capacity]
-    mov [rbp - SU_CAP], rax          ; capacity (reuse slot)
-    ; The source is a quarter full at most -- set_resize sizes from the live
-    ; count and overshoots by four -- so the capacity is the wrong bound.
-    ; r14 counts the live elements down; the capacity stays as the backstop,
-    ; because set_add runs __eq__ and __eq__ can mutate the source.
-    mov r14, [rsi + PySetObject.ob_size]
-    xor ebx, ebx              ; index
-
-.su_set_loop:
-    test r14, r14
-    jz .su_set_done
-    mov r10, [rbp - SU_SET]         ; source set
-    OBJ_LOCK r10
-    cmp rbx, [r10 + PySetObject.capacity]
-    jge .su_set_unlock_done
-
-    mov rax, [r10 + PySetObject.entries]
-    lea rcx, [rbx + rbx]      ; SET_ENTRY_SIZE = 16, which two lea reach
-
-    ; Check if entry has a key and pin under OBJ_LOCK
-    mov rsi, [rax + rcx*8 + 8]      ; SET_ENTRY_KEY offset = 8
-    test rsi, rsi
-    jz .su_set_unlock_next
-    dec r14
-    INCREF_V_VM rsi, rcx
-    OBJ_UNLOCK r10
-
-    push rsi
-    push rsi                        ; keep 16-byte aligned (odd frame + 2 pushes)
+    extern set_update_from_set
     mov rdi, [rbp - SU_SOURCE]
-    call set_add                    ; err: checked below after dropping pinned key
-    mov rdi, [rsp]                  ; pinned key
-    mov [rsp], rax                  ; set_add's result, across the DECREF_V,
-                                    ; with both words still held so the
-                                    ; dealloc call it may make is aligned
-    DECREF_V_VM rdi, rcx
-    pop rax
-    pop rcx                         ; the pad
-    cmp rax, -1
-    je .su_set_add_err
-    jmp .su_set_next
-
-.su_set_add_err:
-    mov rax, -1
+    call set_update_from_set
     ERR_M1_JUMP
-
-.su_set_unlock_next:
-    OBJ_UNLOCK r10
-.su_set_next:
-    inc rbx
-    jmp .su_set_loop
-
-.su_set_unlock_done:
-    OBJ_UNLOCK r10
-.su_set_done:
     ; DECREF iterable
     mov rdi, [rbp - SU_SET]
     DECREF_V_VM rdi, rsi

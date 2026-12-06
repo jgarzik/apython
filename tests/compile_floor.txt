@@ -827,6 +827,7 @@ test_set_gc_walk
 test_set_growth
 test_set_inplace
 test_setitem_status
+test_set_merge_stored_hash
 test_set_methods
 test_set_mutated_under_probe
 test_set_mutating_operand
