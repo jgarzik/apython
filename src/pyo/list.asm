@@ -1605,6 +1605,17 @@ DEF_FUNC list_contains, LC_FRAME
     ret
 END_FUNC list_contains
 
+; ZF means both vectors contain only immediate Values. Raw pointers have
+; a zero high byte. Some encoded floats do too and take the scalar path.
+; xmm2 is zero. Bits 7 and 15 of pmovmskb correspond to the high bytes.
+%macro LIST_IMMEDIATE_GROUP 1
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm2
+    por xmm0, xmm1
+    pmovmskb %1, xmm0
+    test %1, 0x8080
+%endmacro
+
 ;; ============================================================================
 ;; list_dealloc(rdi = PyListObject*) -> void
 ;; DECREF all items, free items array, free or pool list header
@@ -1617,6 +1628,22 @@ DEF_FUNC list_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov rbx, rdi
     mov r12, [rbx + PyListObject.ob_size]
     xor r13d, r13d
+
+    cmp r12, 8
+    jb .dealloc_loop
+    mov rdx, [rbx + PyListObject.ob_item]
+    V_TEST_PTR_M [rdx], rsi
+    jbe .dealloc_loop
+    lea rcx, [r12 - 3]
+    pxor xmm2, xmm2
+.dealloc_group:
+    movdqu xmm0, [rdx + r13*8]
+    movdqu xmm1, [rdx + r13*8 + 16]
+    LIST_IMMEDIATE_GROUP esi
+    jnz .dealloc_loop
+    add r13, 4
+    cmp r13, rcx
+    jb .dealloc_group
 
 .dealloc_loop:
     cmp r13, r12
@@ -2675,6 +2702,24 @@ DEF_FUNC list_type_call, LTC_FRAME
     jz .ltc_array_done
     mov rdx, [rax + PyListObject.ob_item]
     xor ecx, ecx
+    cmp r13, 8
+    jb .ltc_array_copy
+    V_TEST_PTR_M [rbx], rdi
+    jbe .ltc_array_copy
+    lea r8, [r13 - 3]
+    pxor xmm2, xmm2
+.ltc_array_group:
+    movdqu xmm0, [rbx + rcx*8]
+    movdqu xmm1, [rbx + rcx*8 + 16]
+    movdqu [rdx + rcx*8], xmm0
+    movdqu [rdx + rcx*8 + 16], xmm1
+    LIST_IMMEDIATE_GROUP edi
+    jnz .ltc_array_copy
+    add rcx, 4
+    cmp rcx, r8
+    jb .ltc_array_group
+    cmp rcx, r13
+    je .ltc_array_filled
 .ltc_array_copy:
     mov rsi, [rbx + rcx*8]
     mov [rdx + rcx*8], rsi
@@ -2682,6 +2727,7 @@ DEF_FUNC list_type_call, LTC_FRAME
     inc rcx
     cmp rcx, r13
     jb .ltc_array_copy
+.ltc_array_filled:
     mov [rax + PyListObject.ob_size], r13
 .ltc_array_done:
     pop r13
