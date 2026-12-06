@@ -1935,9 +1935,11 @@ DEF_FUNC_LOCAL posixid_getresgid, GRU_FRAME
     RET_NULL
     leave
     ret
-END_FUNC posixid_getresgid
 
-; Shared tail for getresuid / getresgid (shares GRU_* frame layout)
+;; pid_build_res_tuple: the (r, e, s) tuple from GRU_R/E/S, answered to the
+;; caller.  posixid_getresuid jumps here too: its frame is GRU_FRAME with
+;; nothing pushed, the same as this function's, so the `leave` below is right
+;; for either.
 pid_build_res_tuple:
     mov edi, 3
     call tuple_new
@@ -1966,6 +1968,7 @@ pid_build_res_tuple:
     RET_NULL
     leave
     ret
+END_FUNC posixid_getresgid
 
 ;; ============================================================================
 ;; posixid_setresuid(r, e, s) / posixid_setresgid(r, e, s) -> None

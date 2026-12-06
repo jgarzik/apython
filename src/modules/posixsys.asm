@@ -970,9 +970,11 @@ DEF_FUNC_LOCAL psys_wait4, W34_FRAME
     pop rbx
     leave
     ret
-END_FUNC psys_wait4
 
-; Shared tail for wait3/wait4 (same frame layout W34_*)
+;; psys_wait34_common: the wait itself and the (pid, status, rusage) answer,
+;; once W34_PID and W34_OPT are filled in.  psys_wait3 jumps here too: its
+;; frame is W34_FRAME with rbx and r12 pushed, the same as this function's,
+;; so every exit below is right for either.
 psys_wait34_common:
     mov dword [rbp - W34_ST], 0
 .w34_retry:
@@ -1043,6 +1045,7 @@ psys_wait34_common:
     pop rbx
     leave
     ret
+END_FUNC psys_wait4
 
 ;; ============================================================================
 ;; waitid(idtype, id, options) -> waitid_result or None

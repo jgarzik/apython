@@ -1270,11 +1270,20 @@ DEF_FUNC %1, 16
 END_FUNC %1
 %endmacro
 
-;; Shared tails.  Each expects the status in rax and leaves through the
-;; caller's frame, so each is entered with `jmp` from a wrapper that has one.
-; Plain labels, not functions: each wrapper reaches them with `jmp` after
-; setting up its own frame, and the `leave` here pops that one.  A prologue
-; would push a second rbp that nothing ever pops.
+;; ============================================================================
+;; pw_status_exits -- the status readers' two shared exits:
+;;   pw_ret_int(rax = int64) -> rax = int Value to the jumper's caller, or 0
+;;   pw_ret_bool(eax = 0 or nonzero) -> rax = bool Value to the jumper's caller
+;; Fails: 0
+;;
+;; The status readers' bodies below and posix_waitstatus_to_exitcode are
+;; JUMPED here, never call: a POSIX_WSTATUS wrapper sets up its DEF_FUNC frame
+;; (nothing pushed), converts the argument and jumps to its body with the
+;; status in rax; the body jumps to one of these entries, whose `leave` pops
+;; the jumper's frame and whose `ret` answers the jumper's caller.  Bare: a
+;; prologue would push a second rbp that nothing ever pops.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_status_exits
 pw_ret_int:
     mov rdi, rax
     call val_from_i64
@@ -1292,31 +1301,60 @@ pw_ret_bool:
     INCREF rax
     leave
     ret
+END_FUNC pw_status_exits
 
-pw_exitstatus:
+;; ============================================================================
+;; pw_exitstatus(rax = status) -> WEXITSTATUS, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_exitstatus
     shr rax, 8
     and rax, 0xff
     jmp pw_ret_int
-pw_termsig:
+END_FUNC pw_exitstatus
+
+;; ============================================================================
+;; pw_termsig(rax = status) -> WTERMSIG, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_termsig
     and rax, 0x7f
     jmp pw_ret_int
-pw_stopsig:
+END_FUNC pw_termsig
+
+;; ============================================================================
+;; pw_stopsig(rax = status) -> WSTOPSIG, via pw_ret_int
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_stopsig
     shr rax, 8
     and rax, 0xff
     jmp pw_ret_int
-pw_ifexited:
+END_FUNC pw_stopsig
+
+;; ============================================================================
+;; pw_ifexited(rax = status) -> WIFEXITED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifexited
     and eax, 0x7f
     test eax, eax
     setz al
     movzx eax, al
     jmp pw_ret_bool
-pw_ifstopped:
+END_FUNC pw_ifexited
+
+;; ============================================================================
+;; pw_ifstopped(rax = status) -> WIFSTOPPED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifstopped
     and eax, 0xff
     cmp eax, 0x7f
     sete al
     movzx eax, al
     jmp pw_ret_bool
-pw_ifsignaled:
+END_FUNC pw_ifstopped
+
+;; ============================================================================
+;; pw_ifsignaled(rax = status) -> WIFSIGNALED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifsignaled
     ; glibc: ((signed char) (((status) & 0x7f) + 1) >> 1) > 0
     ;
     ; The signed-char cast is the whole macro.  0x7f + 1 is 128, which as a
@@ -1332,14 +1370,25 @@ pw_ifsignaled:
     test ecx, ecx
     setg al                     ; signed, not setnz
     jmp pw_ret_bool
-pw_ifcontinued:
+END_FUNC pw_ifsignaled
+
+;; ============================================================================
+;; pw_ifcontinued(rax = status) -> WIFCONTINUED, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_ifcontinued
     cmp eax, 0xffff
     sete al
     movzx eax, al
     jmp pw_ret_bool
-pw_coredump:
+END_FUNC pw_ifcontinued
+
+;; ============================================================================
+;; pw_coredump(rax = status) -> WCOREDUMP, via pw_ret_bool
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pw_coredump
     and eax, 0x80
     jmp pw_ret_bool
+END_FUNC pw_coredump
 
 POSIX_WSTATUS posix_wexitstatus, pw_exitstatus, "WEXITSTATUS() takes exactly 1 argument"
 POSIX_WSTATUS posix_wtermsig,    pw_termsig,    "WTERMSIG() takes exactly 1 argument"
