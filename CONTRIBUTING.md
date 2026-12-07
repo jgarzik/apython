@@ -11,10 +11,9 @@ are all welcome.
   rests on.
 - [doc/asm-style.md](doc/asm-style.md): required reading before editing any
   `.asm` or `.inc` file.
-- [doc/roadmap.md](doc/roadmap.md): open work, ranked. The long tail of
-  failing CPython tests is a good source of first contributions.
 - [doc/divergences.md](doc/divergences.md): check here before reporting a
   difference from CPython.
+- [doc/todo.md](doc/todo.md): miscellaneous code-health to-do items.
 
 ## Ground rules
 
@@ -122,8 +121,7 @@ Combined flags join their suffixes in `Makefile` order. Run
 
 ## Measuring
 
-Conformance and benchmark figures in [doc/roadmap.md](doc/roadmap.md) come
-from these tools. Re-measure after each phase of work.
+Conformance and benchmark figures come from these tools:
 
 - **Conformance.** `make conformance` runs CPython's test files and packages
   under both interpreters and scores them by matched test ID. Set

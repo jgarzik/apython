@@ -15,9 +15,10 @@ It compiles `.py` source with its own compiler, runs CPython `.pyc` files
 directly, and ships CPython 3.12's standard library unmodified (`stdlib/`).
 
 Measured against CPython 3.12, apython runs about 1.8x faster on its core and
-macro benchmark suites and passes nearly 99% of CPython's own test suite within
+macro benchmark suites and passes over 99% of CPython's own test suite within
 mission scope (over 96% of the full suite). See
-[doc/roadmap.md](doc/roadmap.md) for the current snapshot and remaining gaps.
+[doc/divergences.md](doc/divergences.md) for the scope boundaries and known
+differences.
 
 ### Goals
 
@@ -150,7 +151,7 @@ builds, and debugging.
 | [doc/valuebox.md](doc/valuebox.md) | The 64-bit NaN-boxed `Value` encoding and integer boxing |
 | [doc/x86-64.md](doc/x86-64.md) | The x86-64-v2 floor, instruction-selection rules, and measured tuning results |
 | [doc/divergences.md](doc/divergences.md) | Scope boundaries and differences from CPython 3.12 |
-| [doc/roadmap.md](doc/roadmap.md) | Mission, measured status, and remaining work |
+| [doc/todo.md](doc/todo.md) | Miscellaneous code-health to-do items |
 | [lib/README.md](lib/README.md) | Stand-ins for CPython's C modules and license provenance |
 
 ## License

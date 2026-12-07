@@ -91,6 +91,7 @@ test_builtin_kwargs
 test_builtin_kwargs_reject
 test_builtin_mappings_await
 test_builtin_not_descriptor
+test_builtins_doctest_parity
 test_builtins_exc_code_repr
 test_builtins_extra
 test_builtins
