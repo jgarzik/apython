@@ -1676,6 +1676,29 @@ END_FUNC eg_method_subgroup
 EGI_KEY   equ 8
 EGI_FN    equ 16
 EGI_FRAME equ 40            ; + 1 push = 48, 16-aligned
+;; ============================================================================
+;; eg_method_str(args, nargs) -> PyStrObject* or 0 (BaseExceptionGroup.__str__)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL eg_method_str
+    NO_KEYWORDS_RET "__str__() takes no keyword arguments", .egms_fail
+    cmp rsi, 1
+    jne .egms_arity
+    mov rdi, [rdi]
+    call eg_str                     ; err: 0 propagated directly
+    leave
+    ret
+.egms_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.egms_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC eg_method_str
+
+;; ============================================================================
+;; eg_install_methods() -> void
+;; ============================================================================
 DEF_FUNC eg_install_methods, EGI_FRAME
     push rbx
     call dict_new
@@ -1684,6 +1707,7 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     mov rbx, rax
     mov [rel exc_BaseExceptionGroup_type + PyTypeObject.tp_dict], rbx
 
+    EGI_ADD eg_method_str, "__str__"
     EGI_ADD eg_method_split, "split"
     EGI_ADD eg_method_subgroup, "subgroup"
     EGI_ADD eg_method_derive, "derive"

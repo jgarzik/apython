@@ -310,11 +310,80 @@ DEF_FUNC_LOCAL code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC code_dealloc
 
 ;; ============================================================================
-;; code_repr(PyObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL code_repr
-    lea rdi, [rel code_repr_str]
-    jmp str_from_cstr
+;; code_repr(rdi = PyCodeObject *self) -> rax = PyStrObject*
+;; Fails: 0
+;; Formats '<code object <co_name> at 0x<hex>, file "<co_filename>", line <N>>'.
+;; ============================================================================
+CDR_SELF  equ 8
+CDR_BUF   equ 16
+CDR_CAP   equ 24
+CDR_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL code_repr, CDR_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CDR_SELF], rbx
+
+    ; Compute required buffer capacity: len(co_name) + len(co_filename) + 96
+    mov edx, 96
+    mov rax, [rbx + PyCodeObject.co_name]
+    test rax, rax
+    jz .cr_no_name_len
+    add rdx, [rax + PyStrObject.ob_size]
+.cr_no_name_len:
+    mov rax, [rbx + PyCodeObject.co_filename]
+    test rax, rax
+    jz .cr_no_fn_len
+    add rdx, [rax + PyStrObject.ob_size]
+.cr_no_fn_len:
+    mov [rbp - CDR_CAP], rdx
+    mov rdi, rdx
+    call ap_malloc
+    mov [rbp - CDR_BUF], rax
+
+    ; Prepare snprintf arguments
+    mov rdi, rax                ; buf
+    mov rsi, [rbp - CDR_CAP]    ; cap
+    CSTRING rdx, `<code object %s at 0x%lx, file "%s", line %d>`
+    mov rcx, [rbx + PyCodeObject.co_name]
+    test rcx, rcx
+    jz .cr_qname
+    lea rcx, [rcx + PyStrObject.data]
+    jmp .cr_have_name
+.cr_qname:
+    CSTRING rcx, "???"
+.cr_have_name:
+    mov r8, rbx                 ; 0x%lx address
+    mov r9, [rbx + PyCodeObject.co_filename]
+    test r9, r9
+    jz .cr_qfile
+    lea r9, [r9 + PyStrObject.data]
+    jmp .cr_have_file
+.cr_qfile:
+    CSTRING r9, "???"
+.cr_have_file:
+    mov eax, [rbx + PyCodeObject.co_firstlineno]
+    test eax, eax
+    jg .cr_have_line
+    mov eax, -1                 ; CPython reports line -1 when co_firstlineno == 0
+.cr_have_line:
+    sub rsp, 16
+    mov [rsp], rax              ; 7th arg: line number
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    add rsp, 16
+
+    mov rdi, [rbp - CDR_BUF]
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, [rbp - CDR_BUF]
+    call ap_free
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
 END_FUNC code_repr
 
 ;; ============================================================================
@@ -910,7 +979,6 @@ co_attr_argcount:       db "co_argcount", 0
 co_attr_varnames:       db "co_varnames", 0
 co_attr_cellvars:       db "co_cellvars", 0
 co_attr_freevars:       db "co_freevars", 0
-code_repr_str: db "<code object>", 0
 code_type_name: db "code", 0
 
 ; code type object

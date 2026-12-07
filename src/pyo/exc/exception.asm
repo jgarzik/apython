@@ -2270,6 +2270,70 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     ret
 END_FUNC exc_method_reduce
 
+;; ============================================================================
+;; exc_method_base_str(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for BaseException.__str__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_base_str
+    NO_KEYWORDS_RET "__str__() takes no keyword arguments", .embs_fail
+    cmp rsi, 1
+    jne .embs_arity
+    mov rdi, [rdi]
+    extern exc_base_str
+    call exc_base_str               ; err: 0 propagated directly
+    leave
+    ret
+.embs_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.embs_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_base_str
+
+;; ============================================================================
+;; exc_method_str(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for exception subclass __str__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_str
+    NO_KEYWORDS_RET "__str__() takes no keyword arguments", .ems_fail
+    cmp rsi, 1
+    jne .ems_arity
+    mov rdi, [rdi]
+    call exc_str                    ; err: 0 propagated directly
+    leave
+    ret
+.ems_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.ems_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_str
+
+;; ============================================================================
+;; exc_method_repr(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for BaseException.__repr__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_repr
+    NO_KEYWORDS_RET "__repr__() takes no keyword arguments", .emr_fail
+    cmp rsi, 1
+    jne .emr_arity
+    mov rdi, [rdi]
+    call exc_repr                   ; err: 0 propagated directly
+    leave
+    ret
+.emr_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.emr_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_repr
+
 ;; exc_install_methods() -> void
 global exc_install_methods
 DEF_FUNC exc_install_methods, EIM_FRAME
@@ -2281,6 +2345,8 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_BaseException_type + PyTypeObject.tp_dict], rbx
 
     EXC_ADD_METHOD_KW exc_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_base_str, "__str__"
+    EXC_ADD_METHOD exc_method_repr, "__repr__"
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
@@ -2311,6 +2377,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     extern oserror_method_init, oserror_method_new
     EXC_ADD_METHOD oserror_reduce, "__reduce__"
     EXC_ADD_METHOD_KW oserror_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_str, "__str__"
     lea rdi, [rel exc_OSError_type]
     call type_stamp_methods
     EXC_ADD_STATIC oserror_method_new, "__new__"
@@ -2348,6 +2415,23 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     lea rdi, [rel exc_NameError_type]
     call type_stamp_methods
+
+    ; Install subclass __str__ wrappers on exception types with custom tp_str.
+    %macro EXC_INSTALL_STR_TYPE 1
+        call dict_new
+        test rax, rax
+        jz .eim_out
+        mov rbx, rax
+        mov [rel %1 + PyTypeObject.tp_dict], rbx
+        EXC_ADD_METHOD exc_method_str, "__str__"
+        lea rdi, [rel %1]
+        call type_stamp_methods
+    %endmacro
+    EXC_INSTALL_STR_TYPE exc_KeyError_type
+    EXC_INSTALL_STR_TYPE exc_SyntaxError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeDecodeError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeEncodeError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeTranslateError_type
 .eim_out:
     pop rbx
     leave

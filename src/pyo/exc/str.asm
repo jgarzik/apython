@@ -558,6 +558,43 @@ DEF_FUNC exc_str, ES_FRAME
 END_FUNC exc_str
 
 ;; ============================================================================
+;; exc_base_str(rdi = PyExceptionObject* exc) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; BaseException.__str__: "" for 0 args, str(args[0]) for 1, repr(args) for >1.
+;; ============================================================================
+global exc_base_str
+DEF_FUNC exc_base_str, 8            ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + PyExceptionObject.exc_args]
+    test rax, rax
+    jz .ebs_empty
+    mov rcx, [rax + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .ebs_empty
+    cmp rcx, 1
+    jne .ebs_tuple
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rcx]
+    call obj_str                    ; err: 0 propagated directly
+    pop rbx
+    leave
+    ret
+.ebs_tuple:
+    mov rdi, rax
+    call obj_repr                   ; err: 0 propagated directly
+    pop rbx
+    leave
+    ret
+.ebs_empty:
+    CSTRING rdi, ""
+    call str_from_cstr
+    pop rbx
+    leave
+    ret
+END_FUNC exc_base_str
+
+;; ============================================================================
 ;; ues_get_field(rdi = exc, rsi = cstr name, rdx = fallback arg index)
 ;; -> rax = borrowed Value, or 0 if absent
 ;; Checks exc_dict first (explicit attribute assignments win), then exc_args.

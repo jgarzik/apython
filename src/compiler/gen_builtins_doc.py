@@ -63,6 +63,7 @@ def record(owner, name, obj):
 
 
 # 1. Builtins module (owner = "")
+record("", "builtins", builtins)
 for name in sorted(dir(builtins)):
     obj = getattr(builtins, name)
     record("", name, obj)
@@ -71,11 +72,14 @@ for name in sorted(dir(builtins)):
 core_types = [
     object, type, int, bool, float, complex, str, bytes, bytearray,
     list, tuple, dict, set, frozenset, range, slice, memoryview,
+    reversed, enumerate, zip, filter, map,
     types.FunctionType, types.MethodType, types.BuiltinFunctionType,
     types.MethodDescriptorType, types.WrapperDescriptorType,
     types.MethodWrapperType, classmethod, staticmethod, property, super,
     BaseException, Exception, OSError, SyntaxError, ImportError,
-    StopIteration, AttributeError, NameError, UnicodeError,
+    StopIteration, AttributeError, NameError, KeyError, UnicodeError,
+    UnicodeDecodeError, UnicodeEncodeError, UnicodeTranslateError,
+    BaseExceptionGroup, ExceptionGroup,
     types.CodeType, types.FrameType, types.TracebackType,
     types.GeneratorType, types.CoroutineType, types.AsyncGeneratorType,
     types.ModuleType, types.CellType,

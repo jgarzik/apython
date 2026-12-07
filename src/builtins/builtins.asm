@@ -2392,6 +2392,20 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rdx, [rel bi_builtins_name]
     call add_builtin_str
 
+    ; builtins.__doc__ from builtins_doc_table ("", "builtins")
+    extern type_doc_row_lookup
+    lea rdi, [rel bi_builtins_name]
+    call type_doc_row_lookup
+    test rax, rax
+    jz .bi_no_mod_doc
+    mov rdx, [rax + 24]             ; BDOC_DOC
+    test rdx, rdx
+    jz .bi_no_mod_doc
+    mov rdi, rbx
+    CSTRING rsi, "__doc__"
+    call add_builtin_str
+.bi_no_mod_doc:
+
     ; Create immortal __build_class__ wrapper (accepts metaclass/kwargs)
     lea rdi, [rel builtin___build_class__]
     lea rsi, [rel bi_name_build_class]

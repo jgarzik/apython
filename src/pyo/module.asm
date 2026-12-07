@@ -124,16 +124,26 @@ DEF_FUNC_LOCAL module_new_of, MNO_FRAME
     mov rdi, [rbp - MNO_TMP]
     call obj_decref
 
-    ; __doc__ = None, which is what a module without a docstring has.  It was
-    ; simply absent, so reading __doc__ at module level was a NameError -- and
-    ; the module body's own STORE_NAME overwrites this when there is one.
+    ; __doc__ = None when absent (preserving any pre-populated docstring such
+    ; as builtins.__doc__).
     lea rdi, [rel mod_doc_key]
     call str_from_cstr_heap
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
+    extern dict_get_str
+    call dict_get_str
+    test rax, rax
+    jnz .mn_have_doc
+    mov rdi, r12
+    mov rsi, [rbp - MNO_TMP]
     LOAD_NONE rdx
     call dict_set_str
+    jmp .mn_doc_done
+.mn_have_doc:
+    mov rdi, rax
+    DECREF_V rdi, rcx
+.mn_doc_done:
     mov rdi, [rbp - MNO_TMP]
     call obj_decref
 
