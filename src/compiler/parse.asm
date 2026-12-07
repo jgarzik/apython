@@ -3326,6 +3326,8 @@ DEF_FUNC pf_yield, PY_FRAME
     je .bare
     cmp eax, TOK_COLON
     je .bare
+    cmp eax, TOK_EQUAL
+    je .bare
     cmp eax, TOK_DEDENT
     je .bare
 

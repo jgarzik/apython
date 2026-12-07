@@ -978,10 +978,10 @@ DEF_FUNC op_send, SND_FRAME
     jnz .send_check_result
     mov rdi, [rbp - SND_RECV]
     mov rcx, [rdi + PyCoroWrapperObject.cw_coro]
-    mov rcx, [rcx + PyGenObject.gi_return_value]
-    INCREF_V_VM rcx, rdx
+    mov rax, [rcx + PyGenObject.gi_return_value]
+    mov qword [rcx + PyGenObject.gi_return_value], 0
     mov rdx, [rdi + PyCoroWrapperObject.gi_return_value]
-    mov [rdi + PyCoroWrapperObject.gi_return_value], rcx
+    mov [rdi + PyCoroWrapperObject.gi_return_value], rax
     XDECREF_V_VM rdx, r8
     xor eax, eax
     jmp .send_check_result
@@ -1015,7 +1015,30 @@ DEF_FUNC op_send, SND_FRAME
     jmp .send_check_result
 .send_do_iternext:
     mov rax, [rax + PyTypeObject.tp_iternext]
+    extern slot_tp_iternext
+    lea rcx, [rel slot_tp_iternext]
+    cmp rax, rcx
+    je .send_slot_iternext
     call rax
+    jmp .send_check_result
+
+.send_slot_iternext:
+    ; User-defined __next__ may raise StopIteration(val); calling
+    ; slot_tp_iternext would swallow the StopIteration and discard .value.
+    extern dunder_next
+    extern dunder_call_1
+    lea rsi, [rel dunder_next]
+    call dunder_call_1          ; err: 0 checked below -> .send_duck_check_exc after decref
+    mov [rbp - SND_RESULT], rax
+    mov rdi, [rbp - SND_SENT]
+    DECREF_V_VM rdi, rsi
+    mov rax, [rbp - SND_RESULT]
+    test rax, rax
+    jz .send_duck_check_exc
+    VPUSH rax
+    add rbx, 2
+    leave
+    DISPATCH
 
 .send_check_result:
     mov [rbp - SND_RESULT], rax ; save result Value (or 0)
@@ -1101,8 +1124,9 @@ DEF_FUNC op_send, SND_FRAME
     VPUSH_NONE
     jmp .send_exhausted_jump
 .send_have_retval:
-    ; INCREF the return value (we're copying it onto the stack)
-    INCREF_V_VM rax, rdx
+    ; Take ownership of gi_return_value and clear it so subsequent calls on
+    ; the exhausted generator do not observe a stale return value.
+    mov qword [rdi + PyGenObject.gi_return_value], 0
     VPUSH rax
 .send_exhausted_jump:
     ; Skip 1 CACHE entry = 2 bytes, then jump forward by arg * 2 bytes

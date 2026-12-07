@@ -41,6 +41,52 @@ extern ags_iter_self
 extern ags_iternext
 extern agt_iternext
 
+;; gen_init_names(rdi = PyGenObject *gen, rsi = PyFrame *frame) -> void
+;; Copy __name__ and __qualname__ from the creating function when present,
+;; falling back to the code object's co_name (and leaving gi_qualname NULL
+;; for co_qualname fallback).
+DEF_FUNC_LOCAL gen_init_names, 16       ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+
+    ; __name__: func->func_name if available, else code->co_name
+    xor ecx, ecx
+    mov rax, [r12 + PyFrame.func_obj]
+    test rax, rax
+    jz .gin_code_name
+    mov rcx, [rax + PyFuncObject.func_name]
+.gin_code_name:
+    test rcx, rcx
+    jnz .gin_have_name
+    mov rax, [r12 + PyFrame.code]
+    mov rcx, [rax + PyCodeObject.co_name]
+.gin_have_name:
+    mov [rbx + PyGenObject.gi_name], rcx
+    test rcx, rcx
+    jz .gin_qualname
+    mov rdi, rcx
+    call obj_incref
+
+.gin_qualname:
+    mov qword [rbx + PyGenObject.gi_qualname], 0
+    mov rax, [r12 + PyFrame.func_obj]
+    test rax, rax
+    jz .gin_done
+    mov rcx, [rax + PyFuncObject.func_qualname]
+    test rcx, rcx
+    jz .gin_done
+    mov [rbx + PyGenObject.gi_qualname], rcx
+    mov rdi, rcx
+    call obj_incref
+.gin_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gen_init_names
+
 ;; ============================================================================
 ;; gen_new(PyFrame *frame) -> PyGenObject*
 ;; Create a new generator object that owns the given frame.
@@ -67,19 +113,9 @@ DEF_FUNC gen_new
     mov rdi, rdx
     call obj_incref
 
-    ; The name is the code object's.  "not critical" was wrong: gen_get_name
-    ; is what answers __name__ and __qualname__, so every generator and
-    ; coroutine reported None -- to inspect, to a traceback, and to asyncio,
-    ; which names a Task after the coroutine it wraps.
-    mov rcx, [rdx + PyCodeObject.co_name]
-    mov [r12 + PyGenObject.gi_name], rcx
-    test rcx, rcx
-    jz .gn_no_name1
-    push rdx
-    mov rdi, rcx
-    call obj_incref
-    pop rdx
-.gn_no_name1:
+    mov rdi, r12
+    mov rsi, rbx
+    call gen_init_names
     mov qword [r12 + PyGenObject.gi_started], 0
 
     ; gi_return_value = NULL (no return value yet)
@@ -92,7 +128,6 @@ DEF_FUNC gen_new
     ; owned pointer the moment they started consulting the field.
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
-    mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
@@ -234,21 +269,13 @@ DEF_FUNC coro_new, CN_FRAME
     mov rdi, rdx
     call obj_incref
 
-    ; The name is the code object's.
-    mov rcx, [rdx + PyCodeObject.co_name]
-    mov [r12 + PyGenObject.gi_name], rcx
-    test rcx, rcx
-    jz .gn_no_name2
-    push rdx
-    mov rdi, rcx
-    call obj_incref
-    pop rdx
-.gn_no_name2:
+    mov rdi, r12
+    mov rsi, rbx
+    call gen_init_names
     mov qword [r12 + PyGenObject.gi_started], 0
     mov qword [r12 + PyGenObject.gi_return_value], 0
     mov qword [r12 + PyGenObject.ag_hooks_done], 0   ; see gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
-    mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
@@ -297,23 +324,13 @@ DEF_FUNC async_gen_new
     mov rdi, rdx
     call obj_incref
 
-    ; The name is the code object's, as a generator's and a coroutine's are:
-    ; an async generator with no __name__ is what inspect and every debugger
-    ; see, and gen_get_name reads this field.
-    mov rcx, [rdx + PyCodeObject.co_name]
-    mov [r12 + PyGenObject.gi_name], rcx
-    test rcx, rcx
-    jz .agn_no_name
-    push rdx
-    mov rdi, rcx
-    call obj_incref
-    pop rdx
-.agn_no_name:
+    mov rdi, r12
+    mov rsi, rbx
+    call gen_init_names
     mov qword [r12 + PyGenObject.gi_return_value], 0
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_started], 0
-    mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
@@ -709,8 +726,33 @@ DEF_FUNC_LOCAL gen_dealloc_close, GDC_FRAME
 
     ; It yielded instead of finishing.  Python reports that; here it is
     ; recorded rather than raised, because there is nowhere to raise to.
+    mov rdi, rax
+    DECREF_V rdi, rcx
     mov rdi, rbx
     call gen_ignored_exit_error
+    ; Attach a traceback frame for the active Python caller so unraisablehook
+    ; receives a non-None exc_traceback matching CPython.
+    mov rcx, [gs:ThreadState.eval_saved_r12]
+    test rcx, rcx
+    jz .gdc_free
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .gdc_free
+    mov rsi, [rcx + PyFrame.code]
+    test rsi, rsi
+    jz .gdc_free
+    mov rax, [rcx + PyFrame.disp_ip]
+    test rax, rax
+    jz .gdc_tb_zero
+    lea rdx, [rsi + PyCodeObject.co_code]
+    sub rax, rdx
+    mov rdx, rax
+    jmp .gdc_tb_call
+.gdc_tb_zero:
+    xor edx, edx
+.gdc_tb_call:
+    extern traceback_here
+    call traceback_here
     jmp .gdc_free
 
 .gdc_settle:
@@ -1497,11 +1539,13 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
     ret
 
 .gtbn_absent:
-    ; No throw at all, which is not this function's failure.
+    ; No throw at all is not an error, but any non-AttributeError raised by
+    ; __getattr__ must propagate out of throw() rather than being treated as a
+    ; missing attribute.
     cmp qword [gs:ThreadState.current_exception], 0
     je .gtbn_none
     cmp qword [gs:ThreadState.attr_error_pending], 0
-    je .gtbn_none
+    je .gtbn_raised
     mov qword [gs:ThreadState.attr_error_pending], 0
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
@@ -1697,10 +1741,35 @@ DEF_FUNC gen_throw, GT_FRAME
     jmp .gt_have_exc
 
 .gt_from_class:
-    mov rdi, r12               ; exc_type
-    xor esi, esi               ; no message
-    xor edx, edx               ; NULL Value
-    call exc_new
+    ; Instantiate via normal call protocol so custom __new__ runs, and verify
+    ; the result is a BaseException instance.  Any error from instantiation or
+    ; validation is thrown into the generator at the suspended yield.
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, r12
+    xor esi, esi
+    xor edx, edx
+    call obj_call_n             ; err: 0 leaves exc pending and flows into .gt_resume
+    ERR_NULL .gt_resume
+    V_TEST_PTR rax, rcx
+    ja .gt_bad_exc_inst
+    push rax
+    sub rsp, 8
+    mov rdi, [rax + PyObject.ob_type]
+    extern type_is_exc_subclass
+    call type_is_exc_subclass
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .gt_bad_exc_inst_ptr
+    mov rax, rdi
+    jmp .gt_have_exc
+
+.gt_bad_exc_inst:
+    mov rdi, rax
+.gt_bad_exc_inst_ptr:
+    DECREF_V rdi, rcx
+    SET_EXC exc_TypeError_type, "calling exception class should have returned an instance of BaseException"
+    jmp .gt_resume
 
 .gt_have_exc:
     mov [gs:ThreadState.current_exception], rax
@@ -1941,11 +2010,13 @@ END_FUNC gen_yf_claimed
 ;; ============================================================================
 GCI_IT    equ 8
 GCI_NAME  equ 16
+GCI_ORIG  equ 24
 GCI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC gen_close_iter, GCI_FRAME
     V_TEST_PTR rdi, rax
     ja .gci_done                ; an immediate has no close
     mov [rbp - GCI_IT], rdi
+    mov [rbp - GCI_ORIG], rdi
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel gen_type]
     cmp rax, rcx
@@ -1991,16 +2062,25 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     jmp .gci_done
 
 .gci_no_close:
-    ; No close at all is not an error: obj_getattr_opt leaves an
-    ; AttributeError pending the way every miss does, and it is not this
-    ; function's failure.
+    ; Missing close() is ignored.  If __getattr__ raised a non-AttributeError,
+    ; report it as unraisable (matching CPython's gen_close_iter) and finish
+    ; closing the outer generator.
     cmp qword [gs:ThreadState.current_exception], 0
     je .gci_done
     cmp qword [gs:ThreadState.attr_error_pending], 0
-    je .gci_done
+    je .gci_unraisable
     mov qword [gs:ThreadState.attr_error_pending], 0
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .gci_done
+.gci_unraisable:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - GCI_NAME], rdi
+    mov rsi, [rbp - GCI_ORIG]
+    call traceback_print_unraisable
+    mov rdi, [rbp - GCI_NAME]
     call obj_decref
 
 .gci_done:
@@ -2506,7 +2586,9 @@ END_FUNC async_gen_getattr
 ;; like any other failure.
 ;; Fails: 0
 global _gen_send_impl
-DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
+GSI_RET   equ 8
+GSI_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC _gen_send_impl, GSI_FRAME
     push rbx
 
     cmp rsi, 2
@@ -2526,9 +2608,12 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     cmp qword [gs:ThreadState.current_exception], 0
     jne .gsi_propagate
 
-    ; StopIteration — raise with actual return value from generator
-    lea rdi, [rel exc_StopIteration_type]
+    ; StopIteration — consume and clear gi_return_value so later calls do not
+    ; reuse it.
     mov rsi, [rbx + PyGenObject.gi_return_value]   ; already a Value
+    mov qword [rbx + PyGenObject.gi_return_value], 0
+    mov [rbp - GSI_RET], rsi
+    lea rdi, [rel exc_StopIteration_type]
     test rsi, rsi
     jz .gsi_no_val
     ; A generator that returns None raises a bare StopIteration in CPython,
@@ -2540,7 +2625,10 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
     xor esi, esi
 .gsi_have_val:
     call exc_new
-    mov rdi, rax
+    mov rbx, rax
+    mov rdi, [rbp - GSI_RET]
+    XDECREF_V rdi, rcx
+    mov rdi, rbx
     call exc_install
 
 .gsi_propagate:
@@ -2613,9 +2701,12 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .gti_propagate
 
-    ; Exhausted — raise StopIteration with return value
-    lea rdi, [rel exc_StopIteration_type]
+    ; Exhausted — consume and clear gi_return_value so later next()/send()
+    ; calls on the exhausted generator raise StopIteration(None).
     mov rsi, [rbx + PyGenObject.gi_return_value]   ; already a Value
+    mov qword [rbx + PyGenObject.gi_return_value], 0
+    mov [rbp - GTI_EXC], rsi
+    lea rdi, [rel exc_StopIteration_type]
     test rsi, rsi
     jz .gti_no_val
     ; A generator that returns None raises a BARE StopIteration in CPython --
@@ -2630,7 +2721,10 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     xor esi, esi
 .gti_have_val:
     call exc_new
-    mov rdi, rax
+    mov rbx, rax
+    mov rdi, [rbp - GTI_EXC]
+    XDECREF_V rdi, rcx
+    mov rdi, rbx
     call exc_install
     jmp .gti_propagate
 

@@ -469,6 +469,7 @@ test_gen_exc_info
 test_gen_return2
 test_gen_return
 test_gen_throw_signature
+test_gen_yield_from_asyncgen
 test_getallocatedblocks
 test_getattr_descriptors
 test_getattr_generic_order

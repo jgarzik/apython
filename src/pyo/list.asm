@@ -2758,7 +2758,23 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rdi, [r12]
     call rax
     test rax, rax
-    jl .ltc_length_hint_failed
+    jge .ltc_got_sq_len
+    ; Match PyObject_LengthHint: a TypeError from sq_length (for example from
+    ; weakref.proxy wrapping an unsized iterator) is suppressed and falls
+    ; through to __length_hint__; other errors like OverflowError propagate.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ltc_try_hint
+    extern exc_isinstance
+    lea rsi, [rel exc_TypeError_type]
+    call exc_isinstance         ; err: static exc type cannot fail
+    test eax, eax
+    jz .ltc_length_hint_failed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .ltc_try_hint
+.ltc_got_sq_len:
     mov r13, rax
     jmp .ltc_no_length
 .ltc_try_hint:

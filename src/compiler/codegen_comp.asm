@@ -306,6 +306,11 @@ DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     mov rax, [rbp - CB2_SCOPE]
     mov [r12 + CompUnit.scope], eax
     mov [r12 + CompUnit.comp], rbx
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, eax
+    extern cg_set_qualname
+    call cg_set_qualname
     mov rax, [rbp - CB2_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
