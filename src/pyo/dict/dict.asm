@@ -346,14 +346,16 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     cmp r13, 1
     jne .dtc_nargs_error
 
-    ; Check if arg is an exact dict; subclasses (e.g. OrderedDict) may
-    ; override keys()/__iter__() and must go through dict_method_update.
+    ; Fast-path copy for dict and dict subclasses that inherit dict.__iter__
+    ; (matching CPython's PyDict_Check && tp_iter == dict_iter); subclasses
+    ; overriding __iter__ (e.g. OrderedDict) go through dict_method_update.
     mov rdi, [rbx]             ; args[0]
     V_TEST_PTR rdi, rax
     ja .dtc_try_iterable
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    REQUIRE_DICT_TYPE rax, rcx, .dtc_try_iterable
+    lea rcx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rcx
     jne .dtc_try_iterable
 
     ; dict(other_dict) is a copy, and dict_copy_shallow is what a copy is:

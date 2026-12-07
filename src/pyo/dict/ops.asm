@@ -8,6 +8,7 @@
 %include "value.inc"
 
 extern dict_type
+extern dict_tp_iter
 extern dict_new
 extern dict_copy_shallow
 extern dict_reserve
@@ -51,10 +52,12 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     mov [rbp - DNO_LEFT], rdi       ; left dict
     mov [rbp - DNO_RIGHT], rsi      ; right dict
 
-    ; Exact dict left clones directly; dict subclasses go through
-    ; dict_method_update to honor overridden keys()/__iter__().
-    lea rcx, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    ; Dicts inheriting dict.__iter__ clone directly; dict subclasses overriding
+    ; __iter__ (e.g. OrderedDict) go through dict_method_update to honor their
+    ; iteration order.
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rcx
     jne .dno_left_subclass
     call dict_copy_shallow
     ERR_NULL .nb_or_decline
@@ -75,8 +78,9 @@ DEF_FUNC dict_nb_or, DNO_FRAME
 
 .dno_check_right:
     mov rsi, [rbp - DNO_RIGHT]
-    lea rcx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rcx
     jne .dno_right_subclass
 
     ; Then room for the right half in one go, so the merge cannot rebuild
@@ -178,8 +182,9 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .nb_ior_decline
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    REQUIRE_DICT_TYPE rax, rcx, .nb_ior_other
+    lea rcx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rcx
     jne .nb_ior_other
     mov [rbp - DIO_LEFT], rdi       ; left dict
     mov [rbp - DIO_RIGHT], rsi      ; right dict

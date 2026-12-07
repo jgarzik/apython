@@ -2098,9 +2098,15 @@ DEF_FUNC op_dict_update
     ; `{**os.environ, 'K': v}`, which is how a child environment is built, was
     ; a TypeError.
     mov rax, [rsi + PyObject.ob_type]
+    REQUIRE_DICT_TYPE rax, rdx, .du_mapping
+    extern dict_tp_iter
+    lea rdx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rdx
+    jne .du_mapping
+
     lea rdx, [rel dict_type]
     cmp rax, rdx
-    jne .du_mapping
+    jne .du_reserve
 
     mov rdi, [rbp - DU_DICT]
     cmp qword [rdi + PyDictObject.ob_size], 0
@@ -2332,13 +2338,19 @@ DEF_FUNC op_dict_merge
     mov rdi, [r13 + rcx]
     mov [rbp - DM_DICT], rdi          ; target dict
 
-    ; An exact dict merges directly.  Dict subclasses (e.g. OrderedDict) and
-    ; non-dict mappings go through keys() and indexing so custom ordering and
-    ; lookup semantics are honored.
-    lea rdx, [rel dict_type]
-    cmp rax, rdx
+    ; Dicts inheriting dict.__iter__ merge directly (matching CPython's
+    ; PyDict_Check && tp_iter == dict_iter).  Dict subclasses overriding
+    ; __iter__ (e.g. OrderedDict) and non-dict mappings go through keys() and
+    ; indexing so custom ordering is honored.
+    REQUIRE_DICT_TYPE rax, rdx, .dm_try_mapping
+    lea rdx, [rel dict_tp_iter]
+    cmp [rax + PyTypeObject.tp_iter], rdx
     jne .dm_try_mapping
 .dm_have_dict:
+
+    lea rdx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rdx
+    jne .dm_reserve
 
     mov rdi, [rbp - DM_DICT]
     cmp qword [rdi + PyDictObject.ob_size], 0
