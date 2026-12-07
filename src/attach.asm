@@ -695,3 +695,35 @@ DEF_FUNC_BARE rt_blocking_call
 .gbc_direct:
     jmp rax
 END_FUNC rt_blocking_call
+
+;; ============================================================================
+;; rt_is_multithreaded() -> eax = 1 if more than one thread exists or is
+;;   starting, else 0.
+;; ============================================================================
+global rt_is_multithreaded
+DEF_FUNC rt_is_multithreaded, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    cmp byte [rel rt_threaded], 0
+    je .rim_single
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    xor ebx, ebx
+    cmp qword [rel tstate_count], 1
+    jg .rim_multi
+    cmp qword [rel rt_thread_starting], 0
+    jle .rim_unlock
+.rim_multi:
+    mov ebx, 1
+.rim_unlock:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    mov eax, ebx
+    pop rbx
+    leave
+    ret
+.rim_single:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC rt_is_multithreaded

@@ -869,6 +869,8 @@ MIV_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global memoryview_decode_ptr
 DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     mov r9, [rdi + PyMemoryViewObject.mv_itemsize]
+    test r9, r9
+    jz .miv_zero
     mov rcx, [rdi + PyMemoryViewObject.mv_format]
     movzx ecx, byte [rcx]
     mov rax, rsi
@@ -933,6 +935,10 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     V_PACK_I64 rax, rcx
     leave
     ret
+
+.miv_zero:
+    xor eax, eax
+    jmp .miv_int
 
 .miv_big:
     mov rdi, rax
@@ -1836,13 +1842,24 @@ DEF_FUNC_BARE memoryview_iter_next
     cmp qword [rax + PyMemoryViewObject.mv_ndim], 1
     jne .mvin_unlock_bad_ndim
     mov rcx, [rdi + PyBytesIterObject.it_index]
-    mov rdx, [rax + PyMemoryViewObject.mv_len]
     push rdi
     push rax
+    mov r8, [rax + PyMemoryViewObject.mv_shape]
+    test r8, r8
+    jz .mvin_div_len
+    mov rax, [r8]
+    jmp .mvin_have_len
+.mvin_div_len:
     mov r8, [rax + PyMemoryViewObject.mv_itemsize]
-    mov rax, rdx
+    test r8, r8
+    jz .mvin_zero_len
+    mov rax, [rax + PyMemoryViewObject.mv_len]
     xor edx, edx
     div r8                      ; the item count
+    jmp .mvin_have_len
+.mvin_zero_len:
+    xor eax, eax
+.mvin_have_len:
     mov rdi, [rsp]              ; the view (keep saved on stack for unlock)
     cmp rcx, rax
     jge .mvin_pop_done
@@ -2074,8 +2091,16 @@ section .text
 ;; memoryview_nitems(rdi = self) -> rax = the length in ITEMS
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL memoryview_nitems
+    mov rax, [rdi + PyMemoryViewObject.mv_shape]
+    test rax, rax
+    jz .mvn_div
+    mov rax, [rax]
+    ret
+.mvn_div:
     mov rax, [rdi + PyMemoryViewObject.mv_len]
     mov r8, [rdi + PyMemoryViewObject.mv_itemsize]
+    test r8, r8
+    jz .mvn_zero
     cmp r8, 1
     je .mvn_done
     push rdx
@@ -2083,6 +2108,9 @@ DEF_FUNC_BARE_LOCAL memoryview_nitems
     div r8
     pop rdx
 .mvn_done:
+    ret
+.mvn_zero:
+    xor eax, eax
     ret
 END_FUNC memoryview_nitems
 
@@ -2198,6 +2226,8 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     MV_LIVE_OR rdi, .msp_unlock_released
     mov rsi, [rbp - MSP_PTR]
     mov rcx, [rdi + PyMemoryViewObject.mv_itemsize]
+    test rcx, rcx
+    jz .msp_unlock_ok
     cmp rcx, 1
     je .msp_s1
     cmp rcx, 2

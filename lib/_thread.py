@@ -12,6 +12,7 @@ Free-threaded runtime: multiple threads run Python bytecode concurrently on
 separate CPU cores with per-object locking and biased reference counting.
 """
 
+import sys as _sys
 import _threadcore as _core
 
 error = RuntimeError
@@ -203,8 +204,7 @@ def start_new_thread(function, args, kwargs=_NO_KWARGS):
         kwargs = {}
     elif not isinstance(kwargs, dict):
         raise TypeError("optional 3rd arg must be a dictionary")
-    import sys as _sys_audit
-    _sys_audit.audit("_thread.start_new_thread", function, args, raw_kw)
+    _sys.audit("_thread.start_new_thread", function, args, raw_kw)
     return _core.start(_bootstrap, function, args, kwargs)
 
 
@@ -231,10 +231,8 @@ def _bootstrap(function, args, kwargs):
 
 
 def _report_unraisable(function):
-    import sys
-
-    exc_type, exc, tb = sys.exc_info()
-    stderr = getattr(sys, "stderr", None)
+    exc_type, exc, tb = _sys.exc_info()
+    stderr = getattr(_sys, "stderr", None)
     if stderr is None:
         return
     print("Exception ignored in thread started by %r" % (function,), file=stderr)
@@ -310,20 +308,21 @@ class _ExceptHookArgs(tuple):
 def _excepthook(args):
     """Report an exception that escaped a thread's run().
 
-    threading imports this in preference to a pure-Python fallback that pulls
-    in traceback -> linecache -> _tokenize, none of which is here yet.  A
+    threading imports this in preference to a pure-Python fallback. A
     SystemExit is silent, as it is in CPython.
     """
-    import sys
-
     if args.exc_type is SystemExit:
         return
-    stderr = getattr(sys, "stderr", None)
+    stderr = getattr(_sys, "stderr", None)
     if stderr is None:
-        return
-    name = getattr(args.thread, "name", None)
-    if name is None:
-        name = "MainThread"
+        if args.thread is not None:
+            stderr = getattr(args.thread, "_stderr", None)
+        if stderr is None:
+            return
+    if args.thread is not None:
+        name = args.thread.name
+    else:
+        name = get_ident()
     print("Exception in thread %s:" % (name,), file=stderr)
     _display(args.exc_type, args.exc_value, args.exc_traceback, stderr)
 

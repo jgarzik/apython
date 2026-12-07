@@ -58,6 +58,7 @@ extern exc_install
 extern exc_RuntimeError_type
 extern exc_TypeError_type
 extern interp_finalizing
+extern rt_finalizing
 extern add_method_to_dict_checked
 extern type_stamp_methods
 extern write
@@ -441,6 +442,10 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     push rbx
     push r12
     mov r12, rdi                ; args
+    cmp qword [rel interp_finalizing], 0
+    jne .ts_finalizing
+    cmp qword [rel rt_finalizing], 0
+    jne .ts_finalizing
 
     mov edi, ThreadStart_size
     call ap_malloc
@@ -536,6 +541,13 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     mov rdi, rbx
     call ap_free
     SET_EXC exc_RuntimeError_type, "can't start new thread"
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+.ts_finalizing:
+    SET_EXC exc_RuntimeError_type, "can't create new thread at interpreter shutdown"
     RET_NULL
     pop r12
     pop rbx
@@ -1428,6 +1440,29 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_start,          tc_n_start
     MODULE_ADD_FUNC tc_get_ident,      tc_n_get_ident
     MODULE_ADD_FUNC tc_get_native_id,  tc_n_get_native_id
+    ; Re-exported directly as _thread.get_ident / _thread.get_native_id, so
+    ; stamp __module__ = "_thread" before module_new defaults it to _threadcore.
+    lea rdi, [rel tc_mod_thread]
+    call str_from_cstr_heap
+    mov rbx, rax
+    lea rdi, [rel tc_n_get_ident]
+    call str_intern_cstr
+    mov rdi, r12
+    mov rsi, rax
+    extern dict_get
+    call dict_get               ; err: just inserted above
+    mov [rax + PyBuiltinObject.func_module], rbx
+    INCREF_V rbx, rcx
+    mov rdi, rax
+    call obj_decref
+    lea rdi, [rel tc_n_get_native_id]
+    call str_intern_cstr
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get               ; err: just inserted above
+    mov [rax + PyBuiltinObject.func_module], rbx
+    mov rdi, rax
+    call obj_decref
     MODULE_ADD_FUNC tc_count,          tc_n_count
     MODULE_ADD_FUNC tc_set_stack_size, tc_n_set_stack_size
     MODULE_ADD_FUNC tc_thread_dict,    tc_n_thread_dict
@@ -1533,6 +1568,7 @@ internal_lock_type:
 
 section .rodata
 tc_name:              db "_threadcore", 0
+tc_mod_thread:        db "_thread", 0
 tc_n_start:           db "start", 0
 tc_n_get_ident:       db "get_ident", 0
 tc_n_get_native_id:   db "get_native_id", 0

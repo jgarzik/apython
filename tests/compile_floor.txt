@@ -252,6 +252,7 @@ test_csv_edges
 test_csv
 test_ctypes_basic
 test_ctypes_pep3118_cb
+test_ctypes_resize_view
 test_data_descriptor_precedence
 test_datetime_pickle
 test_dbm
@@ -965,6 +966,7 @@ test_subclass_fill_raises
 test_subclass_first
 test_subclass_item_slots
 test_subprocess_child
+test_subprocess_posix_edges
 test_subprocess_signal_reset
 test_subscr_spec
 test_sum_compensated
@@ -997,6 +999,7 @@ test_thread_ffi_callbacks
 test_thread_fork_safety
 test_thread_gc_stw
 test_thread_ic
+test_threading_fork_shutdown
 test_threading_runs
 test_thread_lock
 test_thread_parallel

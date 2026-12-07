@@ -116,6 +116,7 @@ extern posix_fork
 extern posix_raw_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
 ; the process family.
+extern posix_wait
 extern posix_waitpid
 extern posix_waitstatus_to_exitcode
 extern posix_wifexited
@@ -130,6 +131,7 @@ extern posix_execv
 extern posix_close_range
 extern posix_pidfd_open
 extern posix_exit_now
+extern posix_abort
 extern posix_kill
 extern posix_setsid
 extern posix_register_at_fork
@@ -2854,6 +2856,7 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_close_range, pm_n_close_range
     MODULE_ADD_FUNC_KW posix_pidfd_open, pm_n_pidfd_open
     MODULE_ADD_FUNC posix_exit_now, pm_n_exit_now
+    MODULE_ADD_FUNC posix_abort, pm_n_abort
     MODULE_ADD_FUNC posix_kill, pm_n_kill
     MODULE_ADD_FUNC posix_setsid, pm_n_setsid
     MODULE_ADD_FUNC posix_utime, pm_n_utime
@@ -2865,6 +2868,7 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_fstatvfs, pm_n_fstatvfs
     MODULE_ADD_FUNC posix_strerror, pm_n_strerror
     MODULE_ADD_FUNC posix_urandom, pm_n_urandom
+    MODULE_ADD_FUNC posix_wait, pm_n_wait
     MODULE_ADD_FUNC posix_waitpid, pm_n_waitpid
     MODULE_ADD_FUNC posix_waitstatus_to_exitcode, pm_n_waitstatus
     MODULE_ADD_FUNC posix_wexitstatus, pm_n_wexitstatus
@@ -3052,6 +3056,7 @@ pm_n_execve:     db "execve", 0
 pm_n_close_range: db "closerange", 0
 pm_n_pidfd_open:  db "pidfd_open", 0
 pm_n_exit_now:   db "_exit", 0
+pm_n_abort:      db "abort", 0
 pm_n_kill:       db "kill", 0
 pm_n_setsid:     db "setsid", 0
 pm_n_utime:      db "utime", 0
@@ -3065,6 +3070,7 @@ pm_n_statvfs_result: db "statvfs_result", 0
 pm_n_uname_result: db "uname_result", 0
 pm_n_strerror:   db "strerror", 0
 pm_n_urandom:    db "urandom", 0
+pm_n_wait:       db "wait", 0
 pm_n_waitpid:    db "waitpid", 0
 pm_n_waitstatus: db "waitstatus_to_exitcode", 0
 pm_n_wexitstatus: db "WEXITSTATUS", 0

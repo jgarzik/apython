@@ -7,6 +7,7 @@ using CPython's `<class>:<hex errno>:<message>` protocol (`noexec` /
 
 import posix
 import signal as _sig
+import sys as _sys
 
 _RESTORE_SIGNALS = tuple(
     num for num in (
@@ -59,11 +60,20 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
     """Fork, wire the three pipes up, apply credentials/session/cwd, and exec."""
     if args is None:
         raise ValueError("no args to exec")
+    if preexec_fn is not None and _sys.is_finalizing():
+        raise RuntimeError("preexec_fn not supported at interpreter shutdown")
+    if gids is not None:
+        if not isinstance(gids, list):
+            raise TypeError("setgroups argument must be a list")
+        for g in gids:
+            if not isinstance(g, int):
+                raise TypeError("extra_groups must be integers")
+            if g < 0 or g > 0xFFFFFFFF:
+                raise ValueError("invalid group id")
     argv = [a if isinstance(a, bytes) else _fsencode(a) for a in args]
     envv = None
     if env_list is not None:
-        envv = [e.decode("utf-8", "surrogateescape") if isinstance(e, bytes)
-                else e for e in env_list]
+        envv = [e if isinstance(e, bytes) else _fsencode(e) for e in env_list]
 
     pid = posix._raw_fork()
     if pid != 0:
@@ -107,7 +117,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
 
         if cwd is not None:
             in_chdir = True
-            posix.chdir(_fsdecode(cwd))
+            posix.chdir(_fsencode(cwd))
             in_chdir = False
 
         if restore_signals:
@@ -134,7 +144,12 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
             posix.umask(umask)
 
         if preexec_fn is not None:
-            preexec_fn()
+            try:
+                preexec_fn()
+            except BaseException:
+                _write_error(errpipe_write, "SubprocessError", 0,
+                             "Exception occurred in preexec_fn.")
+                posix._exit(255)
 
         if close_fds:
             keep = set(fds_to_keep or ())
@@ -158,13 +173,12 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
         in_exec = True
         last = OSError(2, "No such file or directory")
         for exe in (executable_list or ()):
-            path = _fsdecode(exe)
-            names = [a.decode("utf-8", "surrogateescape") for a in argv]
+            path = _fsencode(exe)
             try:
                 if envv is None:
-                    posix.execv(path, names)
+                    posix.execv(path, argv)
                 else:
-                    posix.execve(path, names, envv)
+                    posix.execve(path, argv, envv)
             except OSError as e:
                 last = e
         raise last
@@ -199,10 +213,3 @@ def _fsencode(s):
     if isinstance(s, bytes):
         return s
     return s.encode("utf-8", "surrogateescape")
-
-
-def _fsdecode(s):
-    s = _fspath(s)
-    if isinstance(s, str):
-        return s
-    return s.decode("utf-8", "surrogateescape")
