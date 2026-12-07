@@ -192,7 +192,11 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov edx, 3
 .have_quotes:
     add r12, rdx
+    mov rax, [rbp - FS2_TOK]
+    test word [rax + Token.flags], TF_STR_TOO_NESTED
+    jnz .have_quotes_end
     sub r13, rdx
+.have_quotes_end:
     mov [rbp - FS2_P], r12
     mov [rbp - FS2_PSTART], r12
     mov [rbp - FS2_END], r13
@@ -327,6 +331,9 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     jmp .scan
 
 .flush_last:
+    mov rax, [rbp - FS2_TOK]
+    test word [rax + Token.flags], TF_STR_TOO_NESTED
+    jnz .too_nested_tok
     call .flush
     test eax, eax
     jz .fail
@@ -334,6 +341,11 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     call buf_free
     mov eax, 1
     jmp .ret
+.too_nested_tok:
+    mov rdi, rbx
+    CSTRING rsi, "too many nested f-strings"
+    call par_syntax_error
+    jmp .fail
 
 ; Local: turn any pending literal bytes into a constant piece.
 .flush:
@@ -583,9 +595,13 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     pop rcx
     pop rcx
     test rax, rax
-    jz .unterminated
+    jz .skip_lit_fail
     mov r12, rax
     jmp .scan
+.skip_lit_fail:
+    cmp qword [rbp - FF_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .too_nested
+    jmp .unterminated
 .deeper:
     inc ecx
     jmp .advance
@@ -902,10 +918,17 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov r12, rax
     jmp .spec_scan
 .spec_nested_fail:
+    cmp qword [rbp - FF_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .spec_too_nested
     lea rax, [r12 + 1]
     mov [rbp - FF_ESTART], rax
     mov [rbp - FF_EEND], r13
     mov qword [rbp - FF_UNTERM], 1
+    jmp .parse_expr_span
+.spec_too_nested:
+    ; Keep the outer expression span [FF_ESTART, FF_EEND) intact so any syntax
+    ; error inside it reports before "too many nested f-strings".
+    mov qword [rbp - FF_UNTERM], 2
     jmp .parse_expr_span
 .debug_unterm:
     mov qword [rbp - FF_UNTERM], 1
@@ -1089,7 +1112,14 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     je .expr_ok
     mov rdx, [rbp - FF_SAVE]
     mov [rbx + Comp.tok_idx], edx
+    cmp qword [rbp - FF_UNTERM], 2
+    je .too_nested
     jmp .unterminated
+.too_nested:
+    mov rdi, rbx
+    CSTRING rsi, "too many nested f-strings"
+    call par_syntax_error
+    jmp .fail
 
 .expr_lex_fail:
     mov rdi, [rbx + Comp.err + CompErr.msg]

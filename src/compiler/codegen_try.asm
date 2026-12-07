@@ -867,7 +867,11 @@ DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     jmp .clause_loop
 
 .exhausted:
-    ; No clause matched: re-raise at the last except header's line (PEP 626).
+    ; No clause matched: re-raise at the last except header's full span (PEP 626).
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CT2_NEXT]
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
@@ -944,6 +948,10 @@ DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_CHECK_EXC_MATCH
     xor edx, edx
@@ -1013,15 +1021,24 @@ DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     je .plain_exit
     mov rdi, r12
     call cg_pop_handler
+    ; Normal exit cleanup inherits the last statement's full location, matching
+    ; CPython (only the exceptional cleanup path below carries NO_LOCATION).
+    mov ecx, [r12 + CompUnit.lastline]
+    mov [r12 + CompUnit.curline], ecx
+    mov eax, [r12 + CompUnit.lastend]
+    mov [r12 + CompUnit.curend], eax
+    mov eax, [r12 + CompUnit.lastcol]
+    mov [r12 + CompUnit.curcol], eax
+    mov eax, [r12 + CompUnit.lastendcol]
+    mov [r12 + CompUnit.curendcol], eax
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    xor ecx, ecx
     call cg_emit
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OE_NAME]
-    xor ecx, ecx
+    mov ecx, [r12 + CompUnit.lastline]
     call cg_clear_exc_name
     test eax, eax
     jz .fail

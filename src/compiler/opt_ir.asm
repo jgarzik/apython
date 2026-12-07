@@ -2055,13 +2055,13 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     ; (e.g. except* epilogue) start a new basic block with prev_line = 0 and
     ; keep IF_NOLINE (f_lineno == None).
     xor ecx, ecx
-    xor r10d, r10d                          ; prev_line in current basic block
+    xor r11d, r11d                          ; ptr to prev lined Instr in basic block
 .bb_line_loop:
     cmp rcx, r12
     jae .bb_line_done
     cmp byte [r9 + rcx], 0
     je .bb_same_block
-    xor r10d, r10d                          ; new basic block at jump/handler target
+    xor r11d, r11d                          ; new basic block at jump/handler target
 .bb_same_block:
     mov rax, rcx
     shl rax, INSTR_SHIFT
@@ -2073,10 +2073,10 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     mov eax, [r8 + Instr.line]
     test eax, eax
     jz .bb_is_noline
-    mov r10d, eax
+    mov r11, r8
     jmp .bb_after_instr
 .bb_is_noline:
-    test r10d, r10d
+    test r11, r11
     jz .bb_after_instr
     movzx eax, byte [r8 + Instr.opcode]
     cmp eax, OP_RETURN_CONST
@@ -2092,12 +2092,19 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     cmp dword [r8 + Instr.oparg], 0
     jne .bb_after_instr
 .bb_apply_line:
-    mov [r8 + Instr.line], r10d
+    mov eax, [r11 + Instr.line]
+    mov [r8 + Instr.line], eax
+    mov eax, [r11 + Instr.end_line]
+    mov [r8 + Instr.end_line], eax
+    mov eax, [r11 + Instr.col]
+    mov [r8 + Instr.col], eax
+    mov eax, [r11 + Instr.end_col]
+    mov [r8 + Instr.end_col], eax
     and byte [r8 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
 .bb_after_instr:
     test byte [r8 + Instr.flags], IF_NOFALL
     jz .bb_next
-    xor r10d, r10d
+    xor r11d, r11d
 .bb_next:
     inc rcx
     jmp .bb_line_loop

@@ -2549,8 +2549,16 @@ DEF_FUNC lex_run, LR_FRAME
     jnz .ss_fs_ok
     movzx eax, byte [rbp - LR_SKIP + FsSkip.err]
     cmp al, FSE_TOO_NESTED
-    jae .ss_unterminated
+    je .ss_fs_too_nested
+    ja .ss_unterminated
     jmp .ss_plain
+.ss_fs_too_nested:
+    ; Defer the nesting-depth error to fstring.asm so syntax errors in an outer
+    ; field expression (e.g. f"{1 1:{f'1:...`") report "invalid syntax" first.
+    or qword [rbp - LR_FLAGS], TF_STR_TOO_NESTED
+    mov r12, r13
+    mov eax, 1
+    ret
 .ss_fs_ok:
     ; Only on success.  A failure leaves the counters alone because .ss_plain
     ; is about to count from the opening quote again.

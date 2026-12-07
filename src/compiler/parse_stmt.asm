@@ -726,6 +726,10 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     test eax, eax
     jz .bad_target
     mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_STAR
+    je .ann_bad_star
+    mov rdi, rbx
     mov esi, BP_WALRUS
     call par_expr                       ; the annotation
     test rax, rax
@@ -775,6 +779,11 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     pop rbx
     leave
     ret
+.ann_bad_star:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 
 .bad_aug_ctx:
     mov rdi, rbx

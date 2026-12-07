@@ -147,6 +147,7 @@ TF_NUM_FLOAT    equ 0x0080   ; NUMBER has a fractional part or exponent
 TF_NUM_IMAG     equ 0x0100   ; NUMBER has a j suffix
 TF_STR_UNICODE  equ 0x0200   ; string prefix u
 TF_STR_WARNED   equ 0x0400   ; invalid-escape SyntaxWarning already emitted in lexer
+TF_STR_TOO_NESTED equ 0x0800 ; f-string exceeded FS_MAXFSTRING; let fstring.asm parse outer exprs first
 
 struc Token
     .kind:   resw 1  ; +0
