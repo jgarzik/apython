@@ -1086,11 +1086,16 @@ DEF_FUNC op_load_attr, LA_FRAME
     ja .la_not_method              ; non-pointer can't be a method
     mov rcx, [rax + PyObject.ob_type]
 
-    ; If attr is a bound method or method-wrapper (PyMethodObject layout),
-    ; unwrap into [im_func, im_self] push pattern.
+    ; If attr is a bound method from tp_getattr (e.g. super().method, property,
+    ; __getattr__), keep [NULL, bound_method] as CPython's _PyObject_GetMethod
+    ; does so sys.monitoring CALL sees (bound_method, arg0) instead of self.
     lea rdx, [rel method_type]
     cmp rcx, rdx
-    je .la_unwrap_bound_method
+    jne .la_not_py_method
+    cmp qword [rbp - LA_FROM_TYPE], 0
+    je .la_not_method
+    jmp .la_unwrap_bound_method
+.la_not_py_method:
     extern method_wrapper_type
     lea rdx, [rel method_wrapper_type]
     cmp rcx, rdx
