@@ -1016,6 +1016,7 @@ test_sys_executable
 test_sys_exit
 test_sys_is_finalizing
 test_sys_version_platform
+test_sysconfig_venv_recalc
 test_termios
 test_thread_basic
 test_thread_ffi_callbacks
