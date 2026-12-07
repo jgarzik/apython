@@ -522,8 +522,10 @@ im_a_closefd:    db "closefd", 0
 im_a_blksize:    db "_blksize", 0
 im_rw_prefix:    db "unclosed file ", 0
 im_repr_open:    db "<_io.FileIO name=", 0
+im_repr_fd:      db "<_io.FileIO fd=", 0
 im_repr_mid:     db " mode='", 0
 im_repr_end:     db "' closefd=True>", 0
+im_repr_end_f:   db "' closefd=False>", 0
 im_repr_closed:  db "<_io.FileIO [closed]>", 0
 im_default_mode: db "rb", 0
 im_mode_rbp:     db "rb+", 0
@@ -776,49 +778,6 @@ DEF_FUNC_LOCAL fileio_set_not_writable
 END_FUNC fileio_set_not_writable
 
 ;; ============================================================================
-;; fileio_set_attr(rdi = self, rsi = name cstr, rdx = value object, borrowed)
-;;   -> rax = 0
-;; Fails: -1
-;;
-;; name / mode / closed are ordinary entries in the instance dict, created on
-;; demand -- instance_new zero-fills, so the dict is NULL until something
-;; needs it.
-;; ============================================================================
-FSA_SELF  equ 8
-FSA_VAL   equ 16
-FSA_KEY   equ 24
-FSA_FRAME equ 32            ; + 0 pushes = 32
-
-DEF_FUNC_LOCAL fileio_set_attr, FSA_FRAME
-    mov [rbp - FSA_SELF], rdi
-    mov [rbp - FSA_VAL], rdx
-    ; Build the key string FIRST, because dict_new below clobbers rsi when
-    ; lazily allocating inst_dict for a fresh FileIO instance.
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov [rbp - FSA_KEY], rax
-    mov rdi, [rbp - FSA_SELF]
-    mov rax, [rdi + PyFileIOObject.inst_dict]
-    test rax, rax
-    jnz .fsa_have_dict
-    call dict_new
-    mov rdi, [rbp - FSA_SELF]
-    mov [rdi + PyFileIOObject.inst_dict], rax
-.fsa_have_dict:
-    mov rdi, [rbp - FSA_SELF]
-    mov rdi, [rdi + PyFileIOObject.inst_dict]
-    mov rsi, [rbp - FSA_KEY]
-    mov rdx, [rbp - FSA_VAL]
-    call dict_set           ; err: returned to the caller, once the name is released
-    mov [rbp - FSA_VAL], rax
-    mov rdi, [rbp - FSA_KEY]
-    call obj_decref
-    mov rax, [rbp - FSA_VAL]
-    leave
-    ret
-END_FUNC fileio_set_attr
-
-;; ============================================================================
 ;; fileio_mode_flags(rdi = mode str) -> rax = open() flags, edx = FIO_ flags
 ;;                                      or rax = -1 on a bad mode
 ;;
@@ -935,7 +894,8 @@ FI_STAT   equ 88 + StatBuf_size
 FI_S1     equ FI_STAT + 8   ; S1..S3: temporaries spilled across calls
 FI_S2     equ FI_STAT + 16  ;   (keyword-loop state, the result in flight)
 FI_S3     equ FI_STAT + 24
-FI_FRAME  equ FI_S3         ; 88 + 144 + 24 = 256, + 0 pushes, 16-aligned
+FI_OWN_FD equ FI_STAT + 32  ; 1 if sys_open opened fio_fd, 0 if caller passed int fd
+FI_FRAME  equ FI_OWN_FD + 8 ; 88 + 144 + 40 = 272, + 0 pushes, 16-aligned
 
 ; Every error exit below but one owns the mode string -- allocated for the
 ; default, or INCREF'd from the argument -- and drops it before it sets the
@@ -957,6 +917,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov [rbp - FI_NARGS], rsi
     mov [rbp - FI_NPOS], rsi
     mov qword [rbp - FI_CLOSEFD], 1
+    mov qword [rbp - FI_OWN_FD], 0
     mov rax, [rdi]
     mov [rbp - FI_SELF], rax
 
@@ -1160,6 +1121,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov rax, [rbp - FI_S1]
     test rax, rax
     js .fi_open_failed
+    mov qword [rbp - FI_OWN_FD], 1
     mov rdi, [rbp - FI_SELF]
     mov [rdi + PyFileIOObject.fio_fd], rax
 
@@ -1230,11 +1192,29 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov rax, [rbp - FI_SELF]
     mov rdi, [rbp - FI_FILE]
     mov [rax + PyFileIOObject.fio_name], rdi
-    mov rdi, rax
-    lea rsi, [rel im_a_name]
-    mov rdx, [rbp - FI_FILE]
-    call fileio_set_attr
-    ERR_M1 .fi_path_refused     ; a second __init__, over a __dict__ that refuses
+    ; Set 'name' via setattr so subclasses overriding __setattr__ see it
+    ; (and if __setattr__ raises, do not close a caller-supplied fd).
+    lea rdi, [rel im_a_name]
+    call str_from_cstr_heap
+    mov [rbp - FI_S1], rax
+    sub rsp, 32
+    mov rcx, [rbp - FI_SELF]
+    mov [rsp], rcx
+    mov [rsp + 8], rax
+    mov rcx, [rbp - FI_FILE]
+    mov [rsp + 16], rcx
+    mov rdi, rsp
+    mov esi, 3
+    extern builtin_setattr
+    call builtin_setattr        ; err: 0 checked below after releasing key
+    add rsp, 32
+    mov [rbp - FI_S2], rax
+    mov rdi, [rbp - FI_S1]
+    call obj_decref
+    mov rdi, [rbp - FI_S2]
+    test rdi, rdi
+    jz .fi_setattr_fail
+    DECREF_V rdi, rcx
 
     ; mode and closed are properties, so neither is an instance attribute:
     ; CPython's FileIO keeps only `name` in its instance dict, and code that
@@ -1259,14 +1239,24 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     extern set_oserror
     call set_oserror
     jmp .fi_fail
-.fi_is_dir:
-    ; The descriptor is closed here, so the object must not think it holds
-    ; one: it is released by type_call now that this returns, and a dealloc
-    ; that still saw FIO_OPEN would close the number a second time.
+.fi_setattr_fail:
     mov rax, [rbp - FI_SELF]
     and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
+    cmp qword [rbp - FI_OWN_FD], 0
+    je .fi_path_refused
     mov rdi, [rax + PyFileIOObject.fio_fd]
     call sys_close
+    jmp .fi_path_refused
+.fi_is_dir:
+    ; Only close the descriptor if FileIO opened it itself; a caller-supplied
+    ; int fd remains the caller's to close.
+    mov rax, [rbp - FI_SELF]
+    and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
+    cmp qword [rbp - FI_OWN_FD], 0
+    je .fi_is_dir_err
+    mov rdi, [rax + PyFileIOObject.fio_fd]
+    call sys_close
+.fi_is_dir_err:
     FI_DROP_MODE
     mov edi, EISDIR
     mov rsi, [rbp - FI_FILE]
@@ -1299,15 +1289,16 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     call set_exception
     jmp .fi_fail
 .fi_mode_letter:
-    mov [rbp - FI_S1], rdx
-    FI_DROP_MODE
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_badmode]
     mov edx, 40
     call io_copy_bounded
-    mov rcx, [rbp - FI_S1] ; bad mode letter from fileio_mode_flags (dl)
-    mov [rax], cl
-    mov byte [rax + 1], 0
+    mov rdi, rax
+    mov rsi, [rbp - FI_MODE]
+    lea rsi, [rsi + PyStrObject.data]
+    mov edx, 120
+    call io_copy_bounded
+    FI_DROP_MODE
     lea rdi, [rel exc_ValueError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
@@ -2561,7 +2552,9 @@ END_FUNC fileio_exit_fn
 ;; ============================================================================
 FRP_SELF  equ 8
 FRP_PARTS equ 16
-FRP_FRAME equ 32            ; + 0 pushes = 32
+FRP_NAME  equ 24
+FRP_TMP   equ 32
+FRP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     test rsi, rsi
@@ -2571,18 +2564,82 @@ DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
     jz .frp_closed
 
+    ; Look up 'name' dynamically: if deleted, format 'fd=<fileno>'; if present,
+    ; guard against recursive repr (raising RuntimeError as CPython does).
+    lea rdi, [rel im_a_name]
+    call str_from_cstr_heap
+    mov [rbp - FRP_TMP], rax
+    mov rdi, [rbp - FRP_SELF]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: checked below after releasing key
+    mov [rbp - FRP_NAME], rax
+    mov rdi, [rbp - FRP_TMP]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fail
+
+    mov rdi, [rbp - FRP_NAME]
+    test rdi, rdi
+    jz .frp_use_fd
+
+    mov rdi, [rbp - FRP_SELF]
+    extern repr_check_active
+    call repr_check_active
+    test eax, eax
+    jnz .frp_reentrant
+
+    mov rdi, [rbp - FRP_SELF]
+    extern repr_push
+    call repr_push
+    ERR_M1 .frp_drop_name_fail
+
+    mov rdi, [rbp - FRP_NAME]
+    call obj_repr               ; err: checked below after repr_pop
+    mov [rbp - FRP_TMP], rax
+
+    mov rdi, [rbp - FRP_SELF]
+    extern repr_pop
+    call repr_pop
+
+    mov rdi, [rbp - FRP_NAME]
+    DECREF_V rdi, rcx
+
+    cmp qword [rbp - FRP_TMP], 0
+    je .fail
+
     lea rdi, [rel im_repr_open]
     call str_from_cstr_heap
     mov [rbp - FRP_PARTS], rax
 
-    mov rdi, [rbp - FRP_SELF]
-    mov rdi, [rdi + PyFileIOObject.fio_name]
-    call obj_repr               ; err: 0 checked below
+    mov rsi, [rbp - FRP_TMP]
+    lea rdi, [rbp - FRP_PARTS]
+    call fileio_str_append
+    ERR_NULL .fail
+    jmp .frp_mid
+
+.frp_use_fd:
+    lea rdi, [rel im_repr_fd]
+    call str_from_cstr_heap
+    mov [rbp - FRP_PARTS], rax
+
+    mov rax, [rbp - FRP_SELF]
+    mov rcx, [rax + PyFileIOObject.fio_fd]
+    sub rsp, 32
+    mov rdi, rsp
+    mov esi, 32
+    CSTRING rdx, "%ld"
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    mov rdi, rsp
+    call str_from_cstr_heap
+    add rsp, 32
     mov rsi, rax
     lea rdi, [rbp - FRP_PARTS]
     call fileio_str_append
     ERR_NULL .fail
 
+.frp_mid:
     lea rdi, [rel im_repr_mid]
     call str_from_cstr_heap
     mov rsi, rax
@@ -2597,7 +2654,12 @@ DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     call fileio_str_append
     ERR_NULL .fail
 
+    mov rax, [rbp - FRP_SELF]
     lea rdi, [rel im_repr_end]
+    test qword [rax + PyFileIOObject.fio_flags], FIO_CLOSEFD
+    jnz .frp_end_ok
+    lea rdi, [rel im_repr_end_f]
+.frp_end_ok:
     call str_from_cstr_heap
     mov rsi, rax
     lea rdi, [rbp - FRP_PARTS]
@@ -2607,6 +2669,16 @@ DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     mov rax, [rbp - FRP_PARTS]
     leave
     ret
+.frp_reentrant:
+    mov rdi, [rbp - FRP_NAME]
+    DECREF_V rdi, rcx
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "reentrant call inside <_io.FileIO>.__repr__"
+    jmp .fail
+.frp_drop_name_fail:
+    mov rdi, [rbp - FRP_NAME]
+    DECREF_V rdi, rcx
+    jmp .fail
 .frp_closed:
     lea rdi, [rel im_repr_closed]
     call str_from_cstr_heap

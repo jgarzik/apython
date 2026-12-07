@@ -26,13 +26,17 @@ _GenericAlias = type(list[int])
 class Token:
     """What `ContextVar.set` hands back, so the change can be undone."""
 
-    __slots__ = ("_var", "_old_value", "_used")
+    __slots__ = ("_var", "_old_value", "_context", "_used")
 
     MISSING = _NO_DEFAULT
 
-    def __init__(self, var, old_value):
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type %r is not an acceptable base type" % (cls.__mro__[1].__name__,))
+
+    def __init__(self, var, old_value, context=None):
         self._var = var
         self._old_value = old_value
+        self._context = context
         self._used = False
 
     @property
@@ -55,9 +59,27 @@ class ContextVar:
 
     __slots__ = ("_name", "_default")
 
-    def __init__(self, name, *, default=_NO_DEFAULT):
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type %r is not an acceptable base type" % (cls.__mro__[1].__name__,))
+
+    def __init__(self, *args, **kwargs):
+        if len(args) != 1:
+            raise TypeError(
+                "ContextVar() takes exactly 1 positional argument (%d given)"
+                % len(args)
+            )
+        name = args[0]
         if not isinstance(name, str):
             raise TypeError("context variable name must be a str")
+        default = _NO_DEFAULT
+        if kwargs:
+            if len(kwargs) == 1 and "default" in kwargs:
+                default = kwargs["default"]
+            else:
+                bad = next(k for k in kwargs if k != "default")
+                raise TypeError(
+                    "ContextVar() got an unexpected keyword argument %r" % (bad,)
+                )
         self._name = name
         self._default = default
 
@@ -81,7 +103,7 @@ class ContextVar:
         ctx = _current_context()
         old = ctx._data.get(self, _NO_DEFAULT)
         ctx._data[self] = value
-        return Token(self, old)
+        return Token(self, old, ctx)
 
     def reset(self, token):
         if not isinstance(token, Token):
@@ -91,6 +113,8 @@ class ContextVar:
         if token._var is not self:
             raise ValueError("Token was created by a different ContextVar")
         ctx = _current_context()
+        if token._context is not ctx:
+            raise ValueError("%r was created in a different Context" % (token,))
         if token._old_value is _NO_DEFAULT:
             ctx._data.pop(self, None)
         else:
@@ -111,9 +135,19 @@ class Context:
 
     __slots__ = ("_data", "_entered")
 
-    def __init__(self):
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type %r is not an acceptable base type" % (cls.__mro__[1].__name__,))
+
+    def __init__(self, *args, **kwargs):
+        if args or kwargs:
+            raise TypeError("Context() does not take any arguments")
         self._data = {}
         self._entered = False
+
+    def __eq__(self, other):
+        if isinstance(other, Context):
+            return self._data == other._data
+        return NotImplemented
 
     def run(self, callable, *args, **kwargs):
         if self._entered:

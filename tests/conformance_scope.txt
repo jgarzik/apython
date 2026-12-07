@@ -40,6 +40,22 @@ exclude test.test_threading.ThreadTests.test_PyThreadState_SetAsyncExc Exercises
 exclude test.test_threading.ThreadTests.test_finalize_running_thread Exercises CPython C API PyGILState_Ensure/Release through ctypes.pythonapi.
 exclude test.test_sys.SysModuleTest.test_getallocatedblocks Exercises CPython C API memory allocator helper _testcapi.pymem_getallocatorsname.
 exclude test.test_sys_settrace.TraceOpcodesTestCase.test_no_line_event_after_creating_generator Exercises CPython C API trace helper _testcapi.settrace_to_record.
+exclude test.test_bytes.BytesTest.test_from_format Exercises CPython C API PyBytes_FromFormat through ctypes.pythonapi.
+exclude test.test_class.ClassTests.testHasAttrString Exercises CPython C API helper _testcapi.object_hasattrstring.
+exclude test.test_cmd_line.CmdLineTest.test_pythonmalloc Exercises CPython C API memory allocator helper _testcapi.pymem_getallocatorsname.
+exclude test.test_compiler_assemble.* Exercises CPython internal compiler API _testinternalcapi.assemble_code_object.
+exclude test.test_compiler_codegen.* Exercises CPython internal compiler API _testinternalcapi.compiler_codegen.
+exclude test.test_descr.ClassPropertiesAndMethods.test_bpo25750 Exercises CPython C API descriptor helper _testcapi.bad_get.
+exclude test.test_frame.TestCAPI.* Exercises CPython C API frame helpers in _testcapi.
+exclude test.test_import.SubinterpImportTests.* Exercises CPython subinterpreters (_testcapi.run_in_subinterp_with_config).
+exclude test.test_int.IntStrDigitLimitsTests.test_int_max_str_digits_is_per_interpreter Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
+exclude test.test_int.IntSubclassStrDigitLimitsTests.test_int_max_str_digits_is_per_interpreter Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
+exclude test.test_peepholer.DirectCfgOptimizerTests.* Exercises CPython internal CFG optimizer _testinternalcapi.optimize_cfg.
+exclude test.test_syslog.Test.test_subinterpreter_closelog Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
+exclude test.test_syslog.Test.test_subinterpreter_openlog Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
+exclude test.test_syslog.Test.test_subinterpreter_syslog Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
+exclude test.test_threading_local.PyThreadingLocalTest.test_threading_local_clear_race Exercises CPython C API helper _testcapi.call_in_temporary_c_thread.
+exclude test.test_threading_local.ThreadLocalTest.test_threading_local_clear_race Exercises CPython C API helper _testcapi.call_in_temporary_c_thread.
 
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.

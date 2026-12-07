@@ -142,6 +142,16 @@ def select(rlist, wlist, xlist, timeout=None):
 select = staticmethod(select)
 
 
+def _validate_eventmask(eventmask):
+    if not isinstance(eventmask, int):
+        raise TypeError("an integer is required")
+    if eventmask < 0:
+        raise ValueError("eventmask must be non-negative")
+    if eventmask > 0xFFFF:
+        raise OverflowError("Python int too large to convert to C unsigned short")
+    return eventmask
+
+
 class _poll:
     """The poll object: a registry of descriptors and the events wanted."""
 
@@ -149,12 +159,16 @@ class _poll:
         raise TypeError("cannot create 'select.poll' instances")
 
     def register(self, fd, eventmask=None):
+        fd = _fileno(fd)
         if eventmask is None:
             eventmask = POLLIN | POLLPRI | POLLOUT
-        self._fds[_fileno(fd)] = eventmask
+        else:
+            eventmask = _validate_eventmask(eventmask)
+        self._fds[fd] = eventmask
 
     def modify(self, fd, eventmask):
         fd = _fileno(fd)
+        eventmask = _validate_eventmask(eventmask)
         if fd not in self._fds:
             raise OSError(2, "No such file or directory")
         self._fds[fd] = eventmask
@@ -166,19 +180,27 @@ class _poll:
         del self._fds[fd]
 
     def poll(self, timeout=None):
+        if self._running:
+            raise RuntimeError("concurrent poll() invocation")
+        if timeout is None or timeout < 0:
+            ms = -1
+        else:
+            v = float(timeout)
+            if v > 0x7FFFFFFF:
+                raise OverflowError("timeout is too large")
+            ms = int(v)
+            if v > ms:
+                ms += 1
         fds = list(self._fds.items())
         flat = []
         for fd, mask in fds:
             flat.append(fd)
             flat.append(mask)
-        if timeout is None or timeout < 0:
-            ms = -1
-        else:
-            v = float(timeout)
-            ms = int(v)
-            if v > ms:
-                ms += 1
-        revents = _c.poll(flat, ms)
+        self._running = True
+        try:
+            revents = _c.poll(flat, ms)
+        finally:
+            self._running = False
         out = []
         for i in range(len(fds)):
             if revents[i]:
@@ -193,6 +215,7 @@ _poll.__qualname__ = "poll"
 def poll():
     obj = object.__new__(_poll)
     obj._fds = {}
+    obj._running = False
     return obj
 
 
@@ -216,7 +239,21 @@ class epoll:
     __slots__ = ("_fd",)
 
     def __init__(self, sizehint=-1, flags=0):
-        self._fd = _c.epoll_create1(flags)
+        if not isinstance(sizehint, int):
+            raise TypeError(
+                "'%s' object cannot be interpreted as an integer"
+                % type(sizehint).__name__
+            )
+        if sizehint != -1 and sizehint <= 0:
+            raise ValueError("negative sizehint")
+        if not isinstance(flags, int):
+            raise TypeError(
+                "'%s' object cannot be interpreted as an integer"
+                % type(flags).__name__
+            )
+        if flags not in (0, EPOLL_CLOEXEC):
+            raise OSError(22, "Invalid argument")
+        self._fd = _c.epoll_create1(flags | EPOLL_CLOEXEC)
 
     @classmethod
     def fromfd(cls, fd):

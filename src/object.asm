@@ -369,35 +369,58 @@ global obj_default_repr_named
 ODN_OBJ  equ 8
 ODN_MOD  equ 16
 ODN_NAME equ 24
-ODN_FRAME equ 32            ; + 0 pushes = 32
+ODN_BUF  equ 32
+ODN_CAP  equ 40
+ODN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC obj_default_repr_named, ODN_FRAME
     mov [rbp - ODN_OBJ], rdi
     mov [rbp - ODN_MOD], rsi
     mov [rbp - ODN_NAME], rdx
 
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel odr_open]
-    call rbt_append_cstr
-    mov rsi, [rbp - ODN_MOD]
-    test rsi, rsi
-    jz .odn_name
+    mov rdi, rdx
+    extern ap_strlen
+    call ap_strlen
+    mov rcx, rax
+    mov rdi, [rbp - ODN_MOD]
+    test rdi, rdi
+    jz .odn_alloc
+    push rcx
+    sub rsp, 8
+    call ap_strlen
+    add rsp, 8
+    pop rcx
+    lea rcx, [rcx + rax + 1]
+.odn_alloc:
+    lea rdi, [rcx + 48]
+    mov [rbp - ODN_CAP], rdi
+    extern ap_malloc
+    call ap_malloc
+    mov [rbp - ODN_BUF], rax
     mov rdi, rax
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel odr_dot]
-    call rbt_append_cstr
-.odn_name:
-    mov rdi, rax
-    mov rsi, [rbp - ODN_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel odr_object]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ODN_OBJ]
-    call obj_repr_address
-    TS_LEA rdi, ts_errbuf
-    call str_from_cstr
+    mov rsi, [rbp - ODN_CAP]
+    mov rcx, [rbp - ODN_MOD]
+    test rcx, rcx
+    jz .odn_no_mod
+    CSTRING rdx, "<%s.%s object at 0x%lx>"
+    mov r8, [rbp - ODN_NAME]
+    mov r9, [rbp - ODN_OBJ]
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    jmp .odn_finish
+.odn_no_mod:
+    CSTRING rdx, "<%s object at 0x%lx>"
+    mov rcx, [rbp - ODN_NAME]
+    mov r8, [rbp - ODN_OBJ]
+    xor eax, eax
+    call snprintf
+.odn_finish:
+    mov rdi, [rbp - ODN_BUF]
+    call str_from_cstr_heap
+    mov [rbp - ODN_CAP], rax
+    mov rdi, [rbp - ODN_BUF]
+    call ap_free
+    mov rax, [rbp - ODN_CAP]
     leave
     ret
 END_FUNC obj_default_repr_named
@@ -411,35 +434,57 @@ END_FUNC obj_default_repr_named
 ;; ============================================================================
 global obj_repr_named_at
 ORN_OBJ  equ 8
-ORN_NAME equ 16
-ORN_TMP  equ 24             ; a temporary held across a call
-ORN_FRAME equ 32            ; + 0 pushes = 32
+ORN_PFX  equ 16
+ORN_NAME equ 24
+ORN_BUF  equ 32
+ORN_CAP  equ 40
+ORN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC obj_repr_named_at, ORN_FRAME
     mov [rbp - ORN_OBJ], rdi
+    mov [rbp - ORN_PFX], rsi
     mov [rbp - ORN_NAME], rdx
-    mov rdx, rsi
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel odr_open]
-    call rbt_append_cstr
+
+    mov rdi, rsi
+    call ap_strlen
+    mov rcx, rax
+    mov rdi, [rbp - ORN_NAME]
+    test rdi, rdi
+    jz .orn_alloc
+    push rcx
+    sub rsp, 8
+    call ap_strlen
+    add rsp, 8
+    pop rcx
+    lea rcx, [rcx + rax + 1]
+.orn_alloc:
+    lea rdi, [rcx + 48]
+    mov [rbp - ORN_CAP], rdi
+    call ap_malloc
+    mov [rbp - ORN_BUF], rax
     mov rdi, rax
-    mov rsi, rdx
-    call rbt_append_cstr
-    mov rsi, [rbp - ORN_NAME]
-    test rsi, rsi
-    jz .orn_addr
-    mov rdi, rax
-    mov [rbp - ORN_TMP], rsi
-    lea rsi, [rel odr_space]
-    call rbt_append_cstr
-    mov rsi, [rbp - ORN_TMP]
-    mov rdi, rax
-    call rbt_append_cstr
-.orn_addr:
-    mov rdi, rax
-    mov rsi, [rbp - ORN_OBJ]
-    call obj_repr_address
-    TS_LEA rdi, ts_errbuf
-    call str_from_cstr
+    mov rsi, [rbp - ORN_CAP]
+    mov r8, [rbp - ORN_NAME]
+    test r8, r8
+    jz .orn_no_name
+    CSTRING rdx, "<%s %s at 0x%lx>"
+    mov rcx, [rbp - ORN_PFX]
+    mov r9, [rbp - ORN_OBJ]
+    xor eax, eax
+    call snprintf
+    jmp .orn_finish
+.orn_no_name:
+    CSTRING rdx, "<%s at 0x%lx>"
+    mov rcx, [rbp - ORN_PFX]
+    mov r8, [rbp - ORN_OBJ]
+    xor eax, eax
+    call snprintf
+.orn_finish:
+    mov rdi, [rbp - ORN_BUF]
+    call str_from_cstr_heap
+    mov [rbp - ORN_CAP], rax
+    mov rdi, [rbp - ORN_BUF]
+    call ap_free
+    mov rax, [rbp - ORN_CAP]
     leave
     ret
 END_FUNC obj_repr_named_at
@@ -1009,8 +1054,6 @@ hni_open:    db "unhashable type: '", 0
 odr_open:    db "<", 0
 odr_object:  db " object", 0
 odr_object_at: db " at 0x", 0
-odr_space:   db " ", 0
-odr_dot:     db ".", 0
 mah_digits:  db "0123456789abcdef", 0
 
 section .bss
@@ -1889,12 +1932,13 @@ END_FUNC obj_generic_attr
 ;; Full CPython PyObject_RichCompare protocol (subclass-first, left slot,
 ;; reflected right slot, identity fallback for ==/!=, TypeError for ordering).
 ;; ============================================================================
-ORC_LEFT  equ 8
-ORC_RIGHT equ 16
-ORC_OP    equ 24
-ORC_EXC   equ 32
-ORC_RES   equ 40
-ORC_FRAME equ 48            ; + 0 pushes = 48
+ORC_LEFT    equ 8
+ORC_RIGHT   equ 16
+ORC_OP      equ 24
+ORC_EXC     equ 32
+ORC_RES     equ 40
+ORC_TRIED_R equ 48
+ORC_FRAME   equ 48          ; + 0 pushes = 48
 
 DEF_FUNC_BARE obj_richcompare
     RICHCOMPARE_IMMEDIATE_INTS obj_richcompare_generic
@@ -1908,6 +1952,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     mov [rbp - ORC_LEFT], rdi
     mov [rbp - ORC_RIGHT], rsi
     mov [rbp - ORC_OP], rdx
+    mov qword [rbp - ORC_TRIED_R], 0
 
     INCREF_V rdi, rax
     INCREF_V rsi, rax
@@ -1943,6 +1988,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     lea rcx, [rel orb_swap_table]
     movsxd rdx, edx
     mov edx, [rcx + rdx*4]
+    mov qword [rbp - ORC_TRIED_R], 1
     call rax
     test rax, rax
     jnz .orc_have_result
@@ -1965,6 +2011,8 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     DUNDER_RAISED [rbp - ORC_EXC], .orc_error
 
 .orc_reflected:
+    cmp qword [rbp - ORC_TRIED_R], 0
+    jne .orc_identity
     mov rdi, [rbp - ORC_RIGHT]
     call value_type
     test rax, rax
@@ -1978,6 +2026,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     lea rcx, [rel orb_swap_table]
     movsxd rdx, edx
     mov edx, [rcx + rdx*4]
+    mov qword [rbp - ORC_TRIED_R], 1
     call rax
     test rax, rax
     jnz .orc_have_result

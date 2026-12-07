@@ -377,7 +377,10 @@ class Struct:
         orig_offset = offset
         if offset < 0:
             offset += buflen
-        if offset < 0 or offset + len(data) > buflen:
+        if offset < 0:
+            raise error("offset %d out of range for %d-byte buffer"
+                        % (orig_offset, buflen))
+        if offset + len(data) > buflen:
             if orig_offset < 0:
                 raise error("no space to pack %d bytes at offset %d"
                             % (len(data), orig_offset))
@@ -401,7 +404,13 @@ class Struct:
         orig_offset = offset
         if offset < 0:
             offset += buflen
-        if offset < 0 or buflen - offset < self.size:
+        if offset < 0:
+            raise error("offset %d out of range for %d-byte buffer"
+                        % (orig_offset, buflen))
+        if buflen - offset < self.size:
+            if orig_offset < 0:
+                raise error("not enough data to unpack %d bytes at offset %d"
+                            % (self.size, orig_offset))
             raise error("unpack_from requires a buffer of at least %d bytes "
                         "for unpacking %d bytes at offset %d (actual buffer "
                         "size is %d)"

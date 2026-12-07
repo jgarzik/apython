@@ -175,6 +175,7 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
     SET_EXC exc_IndexError_type, "pop index out of range"
     jmp .pop_fail
 .pop_unlock_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
 .pop_sorting:
     call set_list_sorting_error
@@ -273,6 +274,7 @@ DEF_FUNC list_method_insert
     leave
     ret
 .ins_unlock_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
 .ins_sorting:
     call set_list_sorting_error
@@ -310,6 +312,7 @@ DEF_FUNC list_method_reverse, 8         ; + 1 push = 16, 16-aligned
     leave
     ret
 .rev_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     pop rbx
@@ -528,6 +531,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     mov [rbp - LS_ALLOC], rax
     mov qword [rbx + PyListObject.ob_item], 0
     mov qword [rbx + PyListObject.ob_size], 0
+    mov qword [rbx + PyListObject.allocated], -1
     OBJ_UNLOCK rbx
 
     cmp qword [rbp - LS_KEY], 0
@@ -626,6 +630,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     OBJ_LOCK rbx
     mov r14, [rbx + PyListObject.ob_item]   ; what the mutation left, if any
     mov r15, [rbx + PyListObject.ob_size]
+    mov rdx, [rbx + PyListObject.allocated] ; -1 unless a mutator touched it
     mov rax, [rbp - LS_ITEMS]
     mov [rbx + PyListObject.ob_item], rax
     mov rax, [rbp - LS_ALLOC]
@@ -635,6 +640,8 @@ DEF_FUNC list_method_sort, LS_FRAME
     OBJ_UNLOCK rbx
     test r14, r14
     jnz .ls_mutated
+    cmp rdx, -1
+    jne .ls_mutated_empty
 
     test r13d, r13d
     jz .ls_error_return
@@ -662,6 +669,7 @@ DEF_FUNC list_method_sort, LS_FRAME
 .ls_mut_done:
     mov rdi, r14
     call ap_free
+.ls_mutated_empty:
     test r13d, r13d
     jz .ls_error_return          ; there is already an exception to report
     SET_EXC exc_ValueError_type, "list modified during sort"
@@ -1509,6 +1517,12 @@ DEF_FUNC list_method_extend, LE_FRAME
     jz .extend_type_error
     mov [rbp - LE_ITER], rax
 
+    ; Consult __len__ / __length_hint__ (matching CPython's list_extend).
+    mov rdi, r12
+    extern obj_length_hint
+    call obj_length_hint
+    ERR_M1 .extend_hint_failed
+
     DUNDER_EXC_SAVE [rbp - LE_EXC]
 .extend_iter_loop:
     mov rdi, [rbp - LE_ITER]
@@ -1569,6 +1583,10 @@ DEF_FUNC list_method_extend, LE_FRAME
     jmp .extend_iter_raised
 .extend_sorting:
     call set_list_sorting_error
+    jmp .extend_iter_raised
+.extend_hint_failed:
+    mov rdi, [rbp - LE_ITER]
+    call obj_decref
     jmp .extend_iter_raised
 END_FUNC list_method_extend
 
@@ -1681,6 +1699,7 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     SET_EXC exc_ValueError_type, "list.remove(x): x not in list"
     jmp .lremove_error
 .lremove_unlock_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
 .lremove_sorting:
     call set_list_sorting_error

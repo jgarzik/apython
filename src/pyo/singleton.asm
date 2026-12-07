@@ -15,7 +15,6 @@ extern int_mul
 extern int_mod
 extern int_power
 extern int_neg
-extern int_invert
 extern int_lshift
 extern int_rshift
 extern int_floordiv
@@ -287,6 +286,39 @@ DEF_FUNC_LOCAL bool_getattr
     ret
 END_FUNC bool_getattr
 
+;; ============================================================================
+;; bool_invert(rdi = bool Value) -> rax = int Value (-2 for True, -1 for False)
+;;
+;; Emits Python 3.12's DeprecationWarning on bitwise inversion of bool.
+;; Fails: 0
+;; ============================================================================
+BI_SELF  equ 8
+BI_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
+global bool_invert
+DEF_FUNC bool_invert, BI_FRAME
+    mov [rbp - BI_SELF], rdi
+    CSTRING rdi, "Bitwise inversion '~' on bool is deprecated. This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int."
+    extern deprecation_warn
+    call deprecation_warn       ; err: 0 means warning raised an exception
+    test eax, eax
+    jz .bi_fail
+    mov rdi, [rbp - BI_SELF]
+    lea rax, [rel bool_true]
+    cmp rdi, rax
+    je .bi_true
+    mov rax, V_INT(-1)
+    leave
+    ret
+.bi_true:
+    mov rax, V_INT(-2)
+    leave
+    ret
+.bi_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC bool_invert
+
 section .data
 
 bool_true_str:  db "True", 0
@@ -306,7 +338,7 @@ bool_number_methods:
     dq bool_positive        ; nb_positive
     dq bool_absolute        ; nb_absolute
     dq bool_bool            ; nb_bool
-    dq int_invert           ; nb_invert
+    dq bool_invert          ; nb_invert
     dq int_lshift           ; nb_lshift
     dq int_rshift           ; nb_rshift
     dq bool_and             ; nb_and
@@ -616,7 +648,6 @@ section .text
 ;; ============================================================================
 DEF_FUNC_LOCAL notimpl_bool
     CSTRING rdi, "NotImplemented should not be used in a boolean context"
-    extern deprecation_warn
     call deprecation_warn       ; err: 0 means warning raised an exception -> -1
     test eax, eax
     jz .nb_raised

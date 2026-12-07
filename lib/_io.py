@@ -974,22 +974,23 @@ class BufferedWriter(_BufferedIOMixin):
             raise TypeError("can't write str to binary stream")
         if self.closed:
             raise ValueError("write to closed file")
-        with self._write_lock:
-            if self.closed:
-                raise ValueError("write to closed file")
-            before = len(self._write_buf)
-            self._write_buf.extend(b)
-            written = len(self._write_buf) - before
-            if len(self._write_buf) > self.buffer_size:
-                try:
-                    self._flush_unlocked()
-                except BlockingIOError as e:
-                    if len(self._write_buf) > self.buffer_size:
-                        over = len(self._write_buf) - self.buffer_size
-                        written -= over
-                        del self._write_buf[-over:]
-                        raise BlockingIOError(e.errno, e.strerror, written)
-            return written
+        with memoryview(b) as view:
+            with self._write_lock:
+                if self.closed:
+                    raise ValueError("write to closed file")
+                before = len(self._write_buf)
+                self._write_buf.extend(view.cast("B"))
+                written = len(self._write_buf) - before
+                if len(self._write_buf) > self.buffer_size:
+                    try:
+                        self._flush_unlocked()
+                    except BlockingIOError as e:
+                        if len(self._write_buf) > self.buffer_size:
+                            over = len(self._write_buf) - self.buffer_size
+                            written -= over
+                            del self._write_buf[-over:]
+                            raise BlockingIOError(e.errno, e.strerror, written)
+                return written
 
     def truncate(self, pos=None):
         self._check_init()
@@ -1285,13 +1286,15 @@ class IncrementalNewlineDecoder:
             self.pendingcr = True
 
         if output:
-            if "\n" in output:
+            if "\r\n" in output:
+                self.seennl |= 4        # \r\n
+                rest = output.replace("\r\n", "")
+            else:
+                rest = output
+            if "\n" in rest:
                 self.seennl |= 1        # \n
-            if "\r" in output:
-                if "\r\n" in output:
-                    self.seennl |= 4    # \r\n
-                if output.replace("\r\n", "").find("\r") >= 0:
-                    self.seennl |= 2    # \r
+            if "\r" in rest:
+                self.seennl |= 2        # \r
 
         if self.translate and "\r" in output:
             output = output.replace("\r\n", "\n").replace("\r", "\n")
@@ -1857,6 +1860,10 @@ class TextIOWrapper(TextIOBase):
                     endpos = pos + len(self._readnl)
                     break
                 start = max(0, len(line) - len(self._readnl) + 1)
+
+            if size >= 0 and len(line) >= size:
+                endpos = size
+                break
 
             while self._read_chunk():
                 if self._decoded_chars:

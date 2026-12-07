@@ -129,8 +129,8 @@ DEF_FUNC interp_shutdown
     lea rdi, [rel sd_threading]
     lea rsi, [rel sd_shutdown]
     call shutdown_call
-    lea rdi, [rel sd_atexit]
-    lea rsi, [rel sd_run_exitfuncs]
+    lea rdi, [rel sd_impcore]
+    lea rsi, [rel sd_atexit_run]
     call shutdown_call
     extern faulthandler_shutdown
     call faulthandler_shutdown
@@ -478,8 +478,8 @@ END_FUNC interp_finalize_modules
 section .rodata
 sd_threading:       db "threading", 0
 sd_shutdown:        db "_shutdown", 0
-sd_atexit:          db "atexit", 0
-sd_run_exitfuncs:   db "_run_exitfuncs", 0
+sd_impcore:         db "_impcore", 0
+sd_atexit_run:      db "_atexit_run", 0
 sd_main:            db "__main__", 0
 sd_sys:             db "sys", 0
 sd_builtins:        db "builtins", 0

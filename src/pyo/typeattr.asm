@@ -1220,10 +1220,34 @@ DEF_FUNC type_setattr
     pop rdx
     pop rsi
     test eax, eax
-    jnz .ts_chk_dict_tp
+    jnz .ts_chk_class_tp
     mov rdi, rbx
     mov rsi, rdx
     call tya_set_bases          ; err: status returned directly
+    pop rcx
+    pop rbx
+    leave
+    ret
+.ts_chk_class_tp:
+    ; --- __class__ swaps the metaclass and refreshes version tags ---
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jnz .ts_chk_dict_tp
+    mov rdi, rbx
+    extern instance_set_class
+    call instance_set_class     ; err: -1 checked below
+    test eax, eax
+    js .ts_class_done
+    mov rdi, rbx
+    call type_refresh_attr_flags
+    xor eax, eax
+.ts_class_done:
     pop rcx
     pop rbx
     leave

@@ -115,7 +115,7 @@ DEF_FUNC type_method_new, TMN_FRAME
     ja .tmn_conflict
     mov rdi, [rax + PyObject.ob_type]
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .tmn_conflict                ; not a class at all
+    jz .tmn_not_a_type              ; not a class at all (may define __mro_entries__)
     call tmn_plain_metatype
     mov r12, rax                    ; the base's metatype
     mov rdi, [rbp - TMN_MCLS]
@@ -159,6 +159,10 @@ DEF_FUNC type_method_new, TMN_FRAME
     extern set_type_error_with_name
     call set_type_error_with_name   ; rsi is the argument, still
     jmp .tmn_failed
+.tmn_not_a_type:
+    mov rdi, rax
+    call type_reject_non_type_base  ; err: always sets TypeError and returns 0
+    jmp .tmn_failed
 .tmn_conflict:
     SET_EXC exc_TypeError_type, "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"
     jmp .tmn_failed
@@ -185,6 +189,50 @@ DEF_FUNC type_method_new, TMN_FRAME
     leave
     ret
 END_FUNC type_method_new
+
+;; ============================================================================
+;; type_reject_non_type_base(rdi = Value base) -> rax = 0 (always sets TypeError)
+;;
+;; Direct type(name, bases, ns) / type.__new__ does not expand PEP 560
+;; __mro_entries__. If the non-type base has __mro_entries__, report CPython's
+;; specific hint; otherwise report the standard metaclass conflict.
+;; Fails: 0
+;; ============================================================================
+TRN_BASE  equ 8
+TRN_NAME  equ 16
+TRN_ATTR  equ 24
+TRN_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+global type_reject_non_type_base
+DEF_FUNC type_reject_non_type_base, TRN_FRAME
+    mov [rbp - TRN_BASE], rdi
+    V_TEST_PTR rdi, rax
+    ja .trn_conflict
+    CSTRING rdi, "__mro_entries__"
+    extern str_from_cstr
+    call str_from_cstr
+    mov [rbp - TRN_NAME], rax
+    mov rdi, [rbp - TRN_BASE]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: checked below after releasing name
+    mov [rbp - TRN_ATTR], rax
+    mov rdi, [rbp - TRN_NAME]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .trn_fail
+    mov rdi, [rbp - TRN_ATTR]
+    test rdi, rdi
+    jz .trn_conflict
+    DECREF_V rdi, rcx
+    SET_EXC exc_TypeError_type, "type() doesn't support MRO entry resolution; use types.new_class()"
+    jmp .trn_fail
+.trn_conflict:
+    SET_EXC exc_TypeError_type, "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"
+.trn_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC type_reject_non_type_base
 
 ;; ============================================================================
 ;; tmn_plain_metatype(rdi = a metatype) -> rax = it, or `type` for the two

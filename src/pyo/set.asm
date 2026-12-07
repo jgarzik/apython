@@ -270,13 +270,20 @@ DEF_FUNC frozenset_hash
     jmp .fsh_loop
 
 .fsh_length:
-    ; Fold the size in, so frozensets of different sizes do not collide as
-    ; readily, then scramble once more.
+    ; Fold the size in, apply CPython's bit-mixing shifts, then scramble once more
+    ; so hash(frozenset) matches collections.abc.Set._hash.
     mov rax, [rbx + PySetObject.ob_size]
     inc rax
     mov edi, 1927868237
     imul rax, rdi
     xor r8, rax
+
+    mov rax, r8
+    mov rdx, r8
+    shr rax, 11
+    shr rdx, 25
+    xor r8, rax
+    xor r8, rdx
 
     mov rax, r8
     mov edi, 69069

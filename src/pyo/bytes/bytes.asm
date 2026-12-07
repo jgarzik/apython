@@ -2265,6 +2265,11 @@ DEF_FUNC byteslike_source, BLS_FRAME
     test rax, rax
     jz .bls_bad_type
     mov [rbp - BLS_LIST], rax   ; iterator, released by .bls_release on error
+    mov rdi, [rbp - BLS_ARGS]
+    mov rdi, [rdi]
+    extern obj_length_hint
+    call obj_length_hint
+    ERR_M1 .bls_hint_fail
     xor ebx, ebx                ; length
     xor r12d, r12d              ; capacity
 .bls_iter_loop:
@@ -2356,6 +2361,9 @@ DEF_FUNC byteslike_source, BLS_FRAME
 .bls_released:
     ret
 
+.bls_hint_fail:
+    call .bls_release
+    jmp .bls_fail
 .bls_iter_range:
     call .bls_release
     lea rdi, [rel exc_ValueError_type]

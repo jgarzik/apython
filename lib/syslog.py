@@ -120,6 +120,8 @@ def openlog(ident=_UNSET, logoption=0, facility=LOG_USER):
     elif ident is not None and not isinstance(ident, str):
         raise TypeError("openlog() argument 'ident' must be str, not %s"
                         % type(ident).__name__)
+    if ident is not None:
+        ident.encode("utf-8")
     sys.audit("syslog.openlog", ident, logoption, facility)
     _ident = _default_ident() if ident is None else ident
     _logoption = logoption

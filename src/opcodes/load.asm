@@ -2249,6 +2249,36 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jmp .lsa_done
 
 .lsa_method_unbound:
+    ; If the attribute is a descriptor (property, custom __get__, etc.),
+    ; invoke tp_descr_get once and push (NULL, result).
+    mov rax, [rbp - LSA_ATTR]
+    V_TEST_PTR rax, rcx
+    ja .lsa_method_plain
+    mov rcx, [rax + PyObject.ob_type]
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
+    jz .lsa_method_plain
+    mov rdi, rax
+    mov rsi, [rbp - LSA_SELF]
+    cmp rsi, [rbp - LSA_ORIGIN]
+    jne .lsa_method_descr_call
+    xor esi, esi                ; super(C, cls): class access (__get__(None, cls))
+.lsa_method_descr_call:
+    mov rdx, [rbp - LSA_ORIGIN]
+    call r8                     ; err: 0 propagated after decrefs below
+    mov [rbp - LSA_BIND], rax
+    mov rdi, [rbp - LSA_ATTR]
+    call obj_decref
+    mov rdi, [rbp - LSA_SELF]
+    DECREF_V_VM rdi, rcx
+    mov rax, [rbp - LSA_BIND]
+    test rax, rax
+    jz .lsa_propagate
+    VPUSH_NULL
+    VPUSH rax
+    jmp .lsa_done
+
+.lsa_method_plain:
     ; NULL then the attribute, which is what a call with no receiver expects.
     mov rdi, [rbp - LSA_SELF]
     DECREF_V_VM rdi, rcx              ; self is not going on the stack

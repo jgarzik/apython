@@ -987,6 +987,13 @@ DEF_FUNC_LOCAL psys_wait4, W34_FRAME
 ;; so every exit below is right for either.
 psys_wait34_common:
     mov dword [rbp - W34_ST], 0
+    ; Zero struct rusage before wait4 so WNOHANG returning pid 0 reports zeros
+    ; rather than uninitialized stack bytes.
+    lea rdi, [rbp - W34_RU]
+    xor esi, esi
+    mov edx, 144
+    extern ap_memset
+    call ap_memset
 .w34_retry:
     ALLOW_THREADS_BEGIN
     mov edi, [rbp - W34_PID]

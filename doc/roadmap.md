@@ -66,8 +66,7 @@ behavioral tests guarded by `cpython_only` back in.
 
 Suites with the largest remaining mission gaps:
 
-- **Test files.** `test_buffer`, `test_dis`, `test_decimal`, `test_pickle`,
-  `test_sys`.
+- **Test files.** `test_dis`, `test_decimal`, `test_pickle`.
 - **Packages.** `test_importlib` (frozen-module tests).
 
 Work these by clustering failure messages across modules, not module by

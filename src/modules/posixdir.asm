@@ -668,9 +668,45 @@ END_FUNC direntry_new_refused
 ;; ============================================================================
 ;; scandir_iter_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL scandir_iter_dealloc, 8            ; + 1 push = 16, 16-aligned
+SID_SAVED equ 8
+SID_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_dealloc, SID_FRAME
     push rbx
     mov rbx, rdi
+    mov rdi, [rbx + PyScandirIterObject.sd_list]
+    test rdi, rdi
+    jz .sid_no_list
+    ; Emit ResourceWarning when an unclosed, unexhausted scandir iterator is
+    ; finalized (skip during interpreter teardown).
+    extern rt_finalizing
+    cmp qword [rel rt_finalizing], 0
+    jne .sid_drop_list
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - SID_SAVED], rax
+    mov qword [gs:ThreadState.current_exception], 0
+    CSTRING rdi, "unclosed scandir iterator"
+    extern exc_ResourceWarning_type
+    lea rsi, [rel exc_ResourceWarning_type]
+    extern sys_emit_warning
+    call sys_emit_warning       ; err: reported via traceback_print_unraisable below
+    test eax, eax
+    jnz .sid_restore_exc
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .sid_restore_exc
+    mov qword [gs:ThreadState.current_exception], 0
+    push rdi
+    sub rsp, 8
+    xor esi, esi
+    extern traceback_print_unraisable
+    call traceback_print_unraisable
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.sid_restore_exc:
+    mov rax, [rbp - SID_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+.sid_drop_list:
     mov rdi, [rbx + PyScandirIterObject.sd_list]
     test rdi, rdi
     jz .sid_no_list
@@ -687,20 +723,26 @@ END_FUNC scandir_iter_dealloc
 ;; ============================================================================
 ;; scandir_iter_next(rdi = self) -> rax = the next DirEntry, or 0 when done
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL scandir_iter_next
+DEF_FUNC_LOCAL scandir_iter_next
     mov rax, [rdi + PyScandirIterObject.sd_list]
     test rax, rax
     jz .sin_done                    ; closed, or already exhausted
     mov rcx, [rdi + PyScandirIterObject.sd_index]
     cmp rcx, [rax + PyListObject.ob_size]
-    jge .sin_done
+    jge .sin_exhaust
     mov rdx, [rax + PyListObject.ob_item]
     mov rax, [rdx + rcx*8]
     INCREF rax
     inc qword [rdi + PyScandirIterObject.sd_index]
+    leave
     ret
+.sin_exhaust:
+    mov qword [rdi + PyScandirIterObject.sd_list], 0
+    mov rdi, rax
+    call obj_decref
 .sin_done:
     RET_NULL
+    leave
     ret
 END_FUNC scandir_iter_next
 

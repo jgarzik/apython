@@ -939,6 +939,25 @@ DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1, "__rand__"
 DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1, "__ror__"
 DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1, "__rxor__"
 
+;; bool_dunder_invert(args, nargs) -> int Value
+;; Fails: 0
+extern bool_invert
+global bool_dunder_invert
+DEF_FUNC bool_dunder_invert
+    REQUIRE_SELF bool_type, "__invert__"
+    cmp rsi, 1
+    jne .bdi_arity
+    mov rdi, [rdi]
+    call bool_invert            ; err: 0 returned directly
+    leave
+    ret
+.bdi_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+    RET_NULL
+    leave
+    ret
+END_FUNC bool_dunder_invert
+
 ;; ============================================================================
 ;; classmethod_descriptor_type methods (types.ClassMethodDescriptorType)
 ;; Used for builtin classmethods (dict.fromkeys, int.from_bytes, etc.).

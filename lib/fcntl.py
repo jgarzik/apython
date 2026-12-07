@@ -102,13 +102,21 @@ def _fileno(obj):
     """CPython takes anything with fileno(), which is how a file object works
     where the documentation says "file descriptor"."""
     if isinstance(obj, int):
-        return obj
-    try:
-        meth = obj.fileno
-    except AttributeError:
-        raise TypeError("argument must be an int, or have a fileno() method"
-                        ) from None
-    return meth()
+        fd = obj
+    else:
+        try:
+            meth = obj.fileno
+        except AttributeError:
+            raise TypeError("argument must be an int, or have a fileno() method"
+                            ) from None
+        fd = meth()
+        if not isinstance(fd, int):
+            raise TypeError("fileno() returned a non-integer")
+    if fd < 0:
+        raise ValueError(
+            "file descriptor cannot be a negative integer (%d)" % (fd,)
+        )
+    return fd
 
 
 def fcntl(fd, cmd, arg=0):

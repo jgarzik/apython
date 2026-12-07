@@ -792,12 +792,16 @@ extern method_type
 extern method_wrapper_type
 extern func_type
 extern builtin_func_type
+extern method_descriptor_type
+extern wrapper_descriptor_type
 extern staticmethod_type
 extern type_type
 DEF_DUNDER_CALL method
 DEF_DUNDER_CALL method_wrapper
 DEF_DUNDER_CALL func
 DEF_DUNDER_CALL builtin_func
+DEF_DUNDER_CALL method_descriptor
+DEF_DUNDER_CALL wrapper_descriptor
 DEF_DUNDER_CALL staticmethod
 DEF_DUNDER_CALL type
 
@@ -2227,6 +2231,12 @@ DEF_DUNDER_STRREPR memoryview, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_keys_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_values_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_items_view, repr, "__repr__"
+DEF_DUNDER_ITER dict_keys_view
+DEF_DUNDER_ITER dict_values_view
+DEF_DUNDER_ITER dict_items_view
+DEF_DUNDER_LEN dict_keys_view
+DEF_DUNDER_LEN dict_values_view
+DEF_DUNDER_LEN dict_items_view
 
 ;; ############################################################################
 ;;                         SET METHODS

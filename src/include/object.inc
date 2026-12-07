@@ -490,6 +490,7 @@ struc PyFuncObject
                             ;      globals' __name__ -- a field, like __doc__,
                             ;      so functools.wraps and friends can set it
     .func_type_params: resq 1 ; +112: __type_params__ tuple or NULL (empty ())
+    .func_builtins: resq 1    ; +120: captured __builtins__ dict/mapping
 endstruc
 
 ; Code object

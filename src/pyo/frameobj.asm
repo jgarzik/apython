@@ -1763,11 +1763,92 @@ END_FUNC frameobj_method_clear
 
 ;; ============================================================================
 ;; frameobj_repr(rdi = PyFrameObject*) -> rax = PyStrObject*
+;; Fails: 0
+;; Formats "<frame at 0x..., file '...', line N, code name>".
 ;; ============================================================================
-DEF_FUNC_LOCAL frameobj_repr
+FRR_SELF  equ 8
+FRR_FNR   equ 16
+FRR_BUF   equ 24
+FRR_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL frameobj_repr, FRR_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - FRR_SELF], rbx
+
+    call frameobj_refresh_pos
+    mov r12, [rbx + PyFrameObject.f_code]
+    test r12, r12
+    jz .frr_fallback
+
+    mov rdi, [r12 + PyCodeObject.co_filename]
+    test rdi, rdi
+    jz .frr_fallback
+    extern obj_repr
+    call obj_repr
+    ERR_NULL .frr_fail
+    mov [rbp - FRR_FNR], rax
+
+    mov rdx, [rax + PyStrObject.ob_size]
+    mov rcx, [r12 + PyCodeObject.co_name]
+    test rcx, rcx
+    jz .frr_no_name
+    add rdx, [rcx + PyStrObject.ob_size]
+.frr_no_name:
+    lea rdi, [rdx + 96]
+    mov [rbp - FRR_BUF], rdi    ; save capacity
+    call ap_malloc
+    mov rcx, [rbp - FRR_BUF]    ; capacity
+    mov [rbp - FRR_BUF], rax    ; buffer
+
+    mov rdi, rax                ; buf
+    mov rsi, rcx                ; cap
+    CSTRING rdx, "<frame at 0x%lx, file %s, line %ld, code %s>"
+    mov rcx, [rbp - FRR_SELF]   ; %lx
+    mov r8, [rbp - FRR_FNR]
+    lea r8, [r8 + PyStrObject.data] ; %s (repr of filename)
+    mov r9, [rbx + PyFrameObject.f_lineno] ; %ld
+    mov rax, [r12 + PyCodeObject.co_name]
+    test rax, rax
+    jz .frr_qname
+    lea rax, [rax + PyStrObject.data]
+    jmp .frr_do_fmt
+.frr_qname:
+    CSTRING rax, "?"
+.frr_do_fmt:
+    sub rsp, 16
+    mov [rsp], rax              ; 7th arg: code name
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    add rsp, 16
+
+    mov rdi, [rbp - FRR_FNR]
+    call obj_decref
+
+    mov rdi, [rbp - FRR_BUF]
+    call str_from_cstr_heap
+    mov [rbp - FRR_FNR], rax
+    mov rdi, [rbp - FRR_BUF]
+    call ap_free
+    mov rax, [rbp - FRR_FNR]
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.frr_fallback:
     CSTRING rdi, "<frame object>"
     extern str_from_cstr
     call str_from_cstr
+    pop r12
+    pop rbx
+    leave
+    ret
+.frr_fail:
+    RET_NULL
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC frameobj_repr

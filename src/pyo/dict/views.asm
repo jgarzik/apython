@@ -436,9 +436,6 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel set_type]
     cmp rax, rcx
-    je .dvs_keep
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
     jne .dvs_build
 .dvs_keep:
     mov rax, [rbp - DVS_ARG]

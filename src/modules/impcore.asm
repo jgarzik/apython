@@ -404,6 +404,79 @@ DEF_FUNC_LOCAL impcore_register_type_alias_type
 END_FUNC impcore_register_type_alias_type
 
 ;; ============================================================================
+;; impcore_write_unraisable(args, nargs) -> None
+;; _impcore._write_unraisable(exc, err_msg, obj)
+;;
+;; Routes an unraisable exception from stdlib stand-ins (_thread, atexit,
+;; _testcapi) through traceback_print_unraisable_msg so sys.unraisablehook and
+;; the 'sys.unraisablehook' audit event fire identically to runtime-originated
+;; unraisable exceptions.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL impcore_write_unraisable
+    cmp rsi, 3
+    jne .iwu_arity
+    mov rax, [rdi]              ; exc
+    V_TEST_PTR rax, rcx
+    ja .iwu_bad_exc
+    push rdi
+    sub rsp, 8
+    mov rdi, rax
+    extern exc_BaseException_type
+    lea rsi, [rel exc_BaseException_type]
+    extern exc_isinstance
+    call exc_isinstance         ; err: checked below (negative = pending exc)
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    js .iwu_fail
+    jz .iwu_bad_exc
+
+    mov rdx, [rdi + 8]          ; err_msg (str or None)
+    LOAD_NONE rcx
+    cmp rdx, rcx
+    jne .iwu_chk_msg
+    xor edx, edx
+    jmp .iwu_msg_ok
+.iwu_chk_msg:
+    V_TEST_PTR rdx, rcx
+    ja .iwu_bad_msg
+    mov rax, [rdx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .iwu_bad_msg
+.iwu_msg_ok:
+    mov rsi, [rdi + 16]         ; obj (any Value; None -> 0)
+    LOAD_NONE rcx
+    cmp rsi, rcx
+    jne .iwu_obj_ok
+    xor esi, esi
+.iwu_obj_ok:
+    mov rdi, [rdi]              ; exc
+    extern traceback_print_unraisable_msg
+    call traceback_print_unraisable_msg
+    RET_NONE
+    leave
+    ret
+.iwu_arity:
+    SET_EXC exc_TypeError_type, "_write_unraisable() takes exactly 3 arguments"
+    RET_NULL
+    leave
+    ret
+.iwu_bad_exc:
+    SET_EXC exc_TypeError_type, "_write_unraisable() argument 1 must be a BaseException instance"
+    RET_NULL
+    leave
+    ret
+.iwu_bad_msg:
+    SET_EXC exc_TypeError_type, "_write_unraisable() argument 2 must be str or None"
+.iwu_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_write_unraisable
+
+;; ============================================================================
 ;; impcore_module_create() -> rax = the module object
 ;; ============================================================================
 IMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
@@ -418,6 +491,7 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
     MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
     MODULE_ADD_FUNC impcore_register_type_alias_type, imc_n_reg_type_alias
+    MODULE_ADD_FUNC impcore_write_unraisable, imc_n_write_unraisable
 
     ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
     extern main_unbuffered
@@ -467,3 +541,4 @@ imc_n_fix_co_filename:  db "fix_co_filename", 0
 imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
 imc_n_make_union:       db "_make_union", 0
 imc_n_reg_type_alias:   db "_register_type_alias_type", 0
+imc_n_write_unraisable: db "_write_unraisable", 0

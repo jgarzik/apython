@@ -716,3 +716,10 @@ def sequence_setitem(obj, i, value):
 
 def sequence_delitem(obj, i):
     del obj[_seq_index(obj, i)]
+
+
+def write_unraisable_exc(exc, err_msg, obj):
+    import _impcore
+    if err_msg is not None:
+        err_msg = "Exception ignored " + err_msg
+    _impcore._write_unraisable(exc, err_msg, obj)

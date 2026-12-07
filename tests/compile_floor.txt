@@ -230,6 +230,7 @@ test_compile_walrus_comp
 test_compile_warnings
 test_compile_with_as_unpack
 test_compiler_and_typealias_edges
+test_compiler_strip_gaps
 test_comp_inline_locals
 test_complex_constructor
 test_complex_format
@@ -241,6 +242,7 @@ test_container_operator_names
 test_container_repr_dunder
 test_contains_fallback
 test_context_chain_cycle
+test_context_thread_atexit_profile_gaps
 test_contextvars_run_refcycles
 test_control_flow
 test_converter_dunders
@@ -380,6 +382,7 @@ test_fileio
 test_final_types
 test_float_as_integer_ratio
 test_float_big_int
+test_float_bool_gaps
 test_float_compare_spec
 test_float_complex_subclass
 test_float_conversions
@@ -399,6 +402,7 @@ test_for_loops
 test_format_fields
 test_format_field_temp
 test_format_float_spec
+test_format_gaps
 test_format_grouping
 test_format_map_mapping
 test_format_map_overflow
@@ -426,6 +430,7 @@ test_fstrings
 test_func_attrs
 test_func_defaults_write
 test_func_dunder_get
+test_func_frame_class_gaps
 test_func_kwarg_errors
 test_function_attrs
 test_function_constructor
@@ -547,6 +552,7 @@ test_io_parity_buffer
 test_io_prereqs
 test_io
 test_io_reentrant_lock
+test_io_repr_gaps
 test_io_resource_warning
 test_io_size_args
 test_io_subclass
@@ -685,6 +691,7 @@ test_object_dunder_inherit
 test_object_eq_recursion
 test_object_model_descriptors
 test_object_model_errors
+test_object_model_gaps
 test_object_new_gate
 test_object_ordering
 test_oop
@@ -746,6 +753,7 @@ test_posix_process
 test_posix_putenv
 test_posix
 test_posix_scandir
+test_posix_select_fcntl_syslog_gaps
 test_posixshmem
 test_pow_dunder
 test_pow
@@ -827,6 +835,7 @@ test_rsplit_boundaries
 test_scope_class_eval
 test_select_epoll
 test_select
+test_seq_iter_views_gaps
 test_seq_repeat_errors
 test_sequence_iteration
 test_sequence_ordering_result
@@ -914,6 +923,7 @@ test_sre2
 test_sre_bytes
 test_sre_decode_cache
 test_sre_groupdict_refcount
+test_sre_hashlib_stdlib_gaps
 test_sre_position
 test_sre
 test_sre_scanner_and_boundary

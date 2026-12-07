@@ -965,11 +965,9 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     test rax, rax
     jz .cmb_method
     mov [rbp - CMB_GET], rax
-    mov rdi, rsi
-    call value_type
-    mov rdx, rax
     mov rdi, [rbp - CMB_CALL]
     mov rsi, [rbp - CMB_CLS]
+    mov rdx, [rbp - CMB_CLS]
     call [rbp - CMB_GET]        ; err: 0 returned directly to caller
     leave
     ret

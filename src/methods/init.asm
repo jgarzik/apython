@@ -2148,12 +2148,14 @@ DEF_FUNC methods_init, MI_FRAME
     extern bool_dunder_rand
     extern bool_dunder_ror
     extern bool_dunder_rxor
+    extern bool_dunder_invert
     ADD_FN_N mn___and__,  bool_dunder_and,  2, 2
     ADD_FN_N mn___or__,   bool_dunder_or,   2, 2
     ADD_FN_N mn___xor__,  bool_dunder_xor,  2, 2
     ADD_FN_N mn___rand__, bool_dunder_rand, 2, 2
     ADD_FN_N mn___ror__,  bool_dunder_ror,  2, 2
     ADD_FN_N mn___rxor__, bool_dunder_rxor, 2, 2
+    ADD_FN_N mn___invert__, bool_dunder_invert, 1, 1
     lea rax, [rel bool_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -2175,7 +2177,7 @@ DEF_FUNC methods_init, MI_FRAME
     call type_dict_add_attrs
     ; A class is callable, and isinstance(int, Callable) asks by name.
     extern type_dunder_call
-    ADD_FN mn___call__, type_dunder_call
+    ADD_FN_KW mn___call__, type_dunder_call
     extern type_dunder_or
     extern type_dunder_ror
     extern type_dunder_setattr

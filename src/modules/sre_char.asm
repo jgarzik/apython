@@ -800,154 +800,24 @@ END_FUNC sre_unicode_toupper
 
 ;; ============================================================================
 ;; sre_uni_isword(u32 codepoint) -> 0/1
-;; Check if codepoint is a Unicode word character (letter, digit, underscore,
-;; combining mark). Covers major scripts without full Unicode tables.
+;; Check if codepoint is a Unicode word character (CPython SRE_UNI_IS_WORD:
+;; '_' or Py_UNICODE_ISALNUM, i.e. Alpha | Decimal | Digit | Numeric via
+;; Unicode 15.1 uflags_of).
 ;; edi = codepoint (already checked not ASCII by caller)
 ;; ============================================================================
-DEF_FUNC_BARE sre_uni_isword
-    ; Underscore already handled by caller
-    ; Latin Extended (letters): 0x00c0-0x00ff (excluding 0xd7 and 0xf7)
-    cmp edi, 0xc0
-    jb .uw_false
-    cmp edi, 0xff
-    ja .uw_check_latin_ext
-    cmp edi, 0xd7              ; multiplication sign
-    je .uw_false
-    cmp edi, 0xf7              ; division sign
-    je .uw_false
-    jmp .uw_true
-.uw_check_latin_ext:
-    ; Latin Extended-A: 0x0100-0x017f
-    cmp edi, 0x0100
-    jb .uw_false
-    cmp edi, 0x017f
-    jbe .uw_true
-    ; Latin Extended-B: 0x0180-0x024f
-    cmp edi, 0x024f
-    jbe .uw_true
-    ; Combining Diacritical Marks: 0x0300-0x036f
-    cmp edi, 0x0300
-    jb .uw_check_ipa
-    cmp edi, 0x036f
-    jbe .uw_true
-.uw_check_ipa:
-    ; IPA Extensions: 0x0250-0x02af
-    cmp edi, 0x0250
-    jb .uw_false
-    cmp edi, 0x02af
-    jbe .uw_true
-    ; Greek and Coptic: 0x0370-0x03ff
-    cmp edi, 0x0370
-    jb .uw_false
-    cmp edi, 0x03ff
-    jbe .uw_true
-    ; Cyrillic: 0x0400-0x04ff
-    cmp edi, 0x0400
-    jb .uw_false
-    cmp edi, 0x04ff
-    jbe .uw_true
-    ; Cyrillic Supplement: 0x0500-0x052f
-    cmp edi, 0x052f
-    jbe .uw_true
-    ; Armenian: 0x0530-0x058f
-    cmp edi, 0x058f
-    jbe .uw_true
-    ; Hebrew: 0x0590-0x05ff
-    cmp edi, 0x05ff
-    jbe .uw_true
-    ; Arabic: 0x0600-0x06ff
-    cmp edi, 0x06ff
-    jbe .uw_true
-    ; Devanagari: 0x0900-0x097f
-    cmp edi, 0x0900
-    jb .uw_check_thai
-    cmp edi, 0x097f
-    jbe .uw_true
-    ; Bengali, Gurmukhi, Gujarati, etc.: 0x0980-0x0dff
-    cmp edi, 0x0dff
-    jbe .uw_true
-.uw_check_thai:
-    ; Thai: 0x0e00-0x0e7f
-    cmp edi, 0x0e00
-    jb .uw_check_georgian
-    cmp edi, 0x0e7f
-    jbe .uw_true
-    ; Lao: 0x0e80-0x0eff
-    cmp edi, 0x0eff
-    jbe .uw_true
-.uw_check_georgian:
-    ; Georgian: 0x10a0-0x10ff
-    cmp edi, 0x10a0
-    jb .uw_check_hangul
-    cmp edi, 0x10ff
-    jbe .uw_true
-.uw_check_hangul:
-    ; Hangul Jamo: 0x1100-0x11ff
-    cmp edi, 0x1100
-    jb .uw_check_cjk
-    cmp edi, 0x11ff
-    jbe .uw_true
-.uw_check_cjk:
-    ; CJK Unified Ideographs: 0x4e00-0x9fff
-    cmp edi, 0x4e00
-    jb .uw_check_digits
-    cmp edi, 0x9fff
-    jbe .uw_true
-    ; Hangul Syllables: 0xac00-0xd7af
-    cmp edi, 0xac00
-    jb .uw_check_digits
-    cmp edi, 0xd7af
-    jbe .uw_true
-.uw_check_digits:
-    ; Unicode digit ranges beyond ASCII
-    ; Arabic-Indic: 0x0660-0x0669
-    cmp edi, 0x0660
-    jb .uw_check_digits2
-    cmp edi, 0x0669
-    jbe .uw_true
-.uw_check_digits2:
-    ; Extended Arabic-Indic: 0x06f0-0x06f9
-    cmp edi, 0x06f0
-    jb .uw_check_digits3
-    cmp edi, 0x06f9
-    jbe .uw_true
-.uw_check_digits3:
-    ; Devanagari digits: 0x0966-0x096f
-    cmp edi, 0x0966
-    jb .uw_check_digits4
-    cmp edi, 0x096f
-    jbe .uw_true
-.uw_check_digits4:
-    ; Thai digits: 0x0e50-0x0e59
-    cmp edi, 0x0e50
-    jb .uw_check_fullwidth
-    cmp edi, 0x0e59
-    jbe .uw_true
-.uw_check_fullwidth:
-    ; Fullwidth digits: 0xff10-0xff19, letters: 0xff21-0xff3a, 0xff41-0xff5a
-    cmp edi, 0xff10
-    jb .uw_check_connector
-    cmp edi, 0xff19
-    jbe .uw_true
-    cmp edi, 0xff21
-    jb .uw_false
-    cmp edi, 0xff3a
-    jbe .uw_true
-    cmp edi, 0xff41
-    jb .uw_false
-    cmp edi, 0xff5a
-    jbe .uw_true
-.uw_check_connector:
-    ; Connector punctuation (word chars in Python): 0x203f-0x2040, 0xfe33-0xfe34, 0xfe4d-0xfe4f, 0xff3f
-    cmp edi, 0x203f
+UF_ALNUM_BITS equ 1 | 2 | 4 | 8        ; UF_ALPHA | UF_DECIMAL | UF_DIGIT | UF_NUMERIC
+DEF_FUNC sre_uni_isword
+    cmp edi, '_'
     je .uw_true
-    cmp edi, 0x2040
-    je .uw_true
-.uw_false:
+    call uflags_of
+    test eax, UF_ALNUM_BITS
+    jnz .uw_true
     xor eax, eax
+    leave
     ret
 .uw_true:
     mov eax, 1
+    leave
     ret
 END_FUNC sre_uni_isword
 

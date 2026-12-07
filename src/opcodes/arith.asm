@@ -392,7 +392,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     mov rax, [rax + PyTypeObject.tp_richcompare]
     call rax
     test rax, rax
-    jz .csf_none_or_raised
+    jz .csf_slot_none_or_raised
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
@@ -400,9 +400,20 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     leave
     ret
 
+.csf_slot_none_or_raised:
+    EXC_RAISED_SINCE [rbp - CSF_EXC], rcx, .csf_raised
+    xor eax, eax
+    mov edx, 3                  ; right tp_richcompare ran and declined
+    leave
+    ret
+
 .csf_drop_notimpl:
     mov rdi, rax
     call obj_decref
+    xor eax, eax
+    mov edx, 3                  ; right ran and returned NotImplemented
+    leave
+    ret
 .csf_no:
     xor eax, eax
     xor edx, edx
@@ -1336,8 +1347,25 @@ DEF_FUNC_BARE op_binary_op
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .bnm_generic
-    cmp qword [rax + PySequenceMethods.sq_repeat], 0
-    je .bnm_generic
+    mov rax, [rax + PySequenceMethods.sq_repeat]
+    test rax, rax
+    jz .bnm_generic
+    mov rdi, [rsp + BO_LEFT]
+    push rax
+    sub rsp, 8
+    extern binop_is_count
+    call binop_is_count
+    add rsp, 8
+    pop rcx
+    test eax, eax
+    jz .bnm_mul_right_msg
+    mov rdi, [rsp + BO_RIGHT]
+    mov rsi, [rsp + BO_LEFT]
+    call rcx
+    ERR_PENDING_JUMP
+    test rax, rax
+    jnz .binop_have_result
+.bnm_mul_right_msg:
     mov rsi, [rsp + BO_LEFT]
 .bnm_mul_msg:
     CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
@@ -1346,6 +1374,27 @@ DEF_FUNC_BARE op_binary_op
     ud2
 
 .bnm_generic:
+    ; Python 2 migration hint for `print >> stream, ...`
+    cmp r9d, 9                  ; NB_RSHIFT (>>)
+    jne .bnm_no_print_hint
+    mov rax, [rsp + BO_LEFT]
+    V_TEST_PTR rax, rcx
+    ja .bnm_no_print_hint
+    mov rcx, [rax + PyObject.ob_type]
+    extern builtin_func_type
+    lea rdx, [rel builtin_func_type]
+    cmp rcx, rdx
+    jne .bnm_no_print_hint
+    mov rcx, [rax + PyBuiltinObject.func_ptr]
+    extern builtin_print
+    lea rdx, [rel builtin_print]
+    cmp rcx, rdx
+    jne .bnm_no_print_hint
+    CSTRING rdi, `unsupported operand type(s) for >>: 'builtin_function_or_method' and '\x01'. Did you mean "print(<message>, file=<output_stream>)"?`
+    mov rsi, [rsp + BO_RIGHT]
+    call raise_type_error_with_name
+    ud2
+.bnm_no_print_hint:
     mov r10d, r9d
     cmp r10d, 26
     jb .bnm_have_op
@@ -1710,9 +1759,14 @@ DEF_FUNC_BARE op_compare_op
     mov ecx, [rsp + CO_OP]
     test edx, edx
     jz .cmp_no_subclass_first
+    cmp edx, 3
+    je .cmp_subclass_declined
     cmp edx, 2
     je .cmp_subclass_raised
     jmp .cmp_do_call_result
+.cmp_subclass_declined:
+    mov dword [rsp + CO_OP + 4], 1
+    jmp .cmp_no_subclass_first
 .cmp_subclass_raised:
 .cmp_raised:
     add rsp, CO_SIZE
@@ -1865,10 +1919,13 @@ DEF_FUNC_BARE op_compare_op
     sub rsp, 8
 
 .cmp_try_right:
-    ; Left declined. Try right operand's tp_richcompare with swapped args/op.
+    ; Left declined. Try right operand's tp_richcompare with swapped args/op,
+    ; unless cmp_subclass_first already ran it and got NotImplemented.
     ; Stack: [rsp]=pad, [rsp+8]=saved_op, [rsp+16+BO_*]=operands
     add rsp, 8
     pop rcx                    ; ecx = original comparison op
+    cmp dword [rsp + CO_OP + 4], 0
+    jne .cmp_identity
 
     ; Resolve right operand's type
     mov rdi, [rsp + BO_RIGHT]
