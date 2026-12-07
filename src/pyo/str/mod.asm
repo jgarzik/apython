@@ -903,10 +903,52 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     call .sm_ensure_cap
     mov byte [r13 + r14], 0
 
+    ; Reuse exact str fmt or single str arg when output is byte-identical
+    cmp qword [rbp-SM_ISBYTES], 0
+    jne .sm_alloc_str
+    mov rbx, [rbp-SM_FMT]
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .sm_chk_arg_reuse
+    cmp [rbx + PyStrObject.ob_size], r14
+    jne .sm_chk_arg_reuse
+    test r14, r14
+    jz .sm_reuse_rbx
+    mov rdi, r13
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, r14
+    extern ap_memcmp
+    call ap_memcmp
+    test eax, eax
+    jz .sm_reuse_rbx
+.sm_chk_arg_reuse:
+    cmp qword [rbp-SM_ISTUPLE], 0
+    jne .sm_alloc_str
+    mov rbx, [rbp-SM_ARGS]
+    V_TEST_PTR rbx, rax
+    ja .sm_alloc_str
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .sm_alloc_str
+    cmp [rbx + PyStrObject.ob_size], r14
+    jne .sm_alloc_str
+    test r14, r14
+    jz .sm_reuse_rbx
+    mov rdi, r13
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, r14
+    call ap_memcmp
+    test eax, eax
+    jnz .sm_alloc_str
+.sm_reuse_rbx:
+    INCREF rbx
+    jmp .sm_have_res
+.sm_alloc_str:
     mov rdi, r13
     mov rsi, r14
     call str_new_heap
     mov rbx, rax               ; save result
+.sm_have_res:
 
     mov rdi, r13               ; free heap buffer (r13 survives the call)
     call ap_free

@@ -504,7 +504,12 @@ class deque:
     def __add__(self, other):
         if not isinstance(other, deque):
             return NotImplemented
-        return type(self)(self._as_list() + other._as_list(), self._maxlen)
+        res = type(self)(self._as_list() + other._as_list(), self._maxlen)
+        if not isinstance(res, deque):
+            raise TypeError(
+                "__new__ returned non-deque (type %s)" % type(res).__name__
+            )
+        return res
 
     def __iadd__(self, other):
         self.extend(other)
@@ -512,7 +517,12 @@ class deque:
 
     def __mul__(self, n):
         n = _index(n)
-        return type(self)(self._as_list() * n, self._maxlen)
+        res = type(self)(self._as_list() * n, self._maxlen)
+        if not isinstance(res, deque):
+            raise TypeError(
+                "__new__ returned non-deque (type %s)" % type(res).__name__
+            )
+        return res
 
     __rmul__ = __mul__
 

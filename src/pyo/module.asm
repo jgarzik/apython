@@ -54,7 +54,8 @@ MNO_FILL  equ 8
 MNO_RES   equ 16            ; the new module
 MNO_TMP   equ 24            ; its size, then a key str, across calls
 MNO_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL module_new_of, MNO_FRAME
+global module_new_of
+DEF_FUNC module_new_of, MNO_FRAME
     push rbx
     push r12
     push r13
@@ -224,7 +225,8 @@ END_FUNC module_stamp_builtins
 ;; ============================================================================
 ;; module_dealloc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+global module_dealloc
+DEF_FUNC module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1783,7 +1785,8 @@ section .text
 ;; ============================================================================
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+global module_traverse
+DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1800,7 +1803,8 @@ END_FUNC module_traverse
 ;; ============================================================================
 ;; module_clear_gc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
+global module_clear_gc
+DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 

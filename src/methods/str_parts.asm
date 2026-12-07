@@ -426,10 +426,11 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
 .et_have_tab:
     mov [rbp - ET_TAB], r13
 
-    ; First pass: compute output length
+    ; First pass: compute output length and track whether any '\t' appears
     xor ecx, ecx            ; i
     xor r14d, r14d           ; col
     xor r8d, r8d             ; out_len
+    xor r9d, r9d             ; saw_tab
 .et_len_loop:
     cmp rcx, r12
     jge .et_len_done
@@ -445,6 +446,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     inc rcx
     jmp .et_len_loop
 .et_len_tab:
+    mov r9d, 1
     ; spaces = tabsize - (col % tabsize).  A NON-POSITIVE tabsize drops the
     ; tab, which is what CPython does; only zero was tested for, so
     ; "a\tb".expandtabs(-1) went into an unsigned div by 0xFFFF...FF and
@@ -469,7 +471,21 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     inc rcx
     jmp .et_len_loop
 .et_len_done:
-
+    ; Exact str with no tabs needs no allocation or copy
+    test r9d, r9d
+    jnz .et_alloc
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .et_alloc
+    INCREF rbx
+    mov rax, rbx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.et_alloc:
     ; Allocate output buffer
     mov rdi, r8
     call ap_malloc

@@ -352,7 +352,10 @@ DEF_FUNC ucd32_module_create, UMC_FRAME
     mov rbx, rax
     mov rdi, rax
     mov rsi, r12
-    call module_new
+    lea rdx, [rel ucd_type]
+    xor ecx, ecx
+    extern module_new_of
+    call module_new_of
     push rax
     push rax
     mov rdi, rbx
@@ -386,3 +389,49 @@ u32_n_is_normalized:   db "is_normalized", 0
 u32_n_lookup:          db "lookup", 0
 u32_n_version:         db "unidata_version", 0
 u32_v_version:         db "3.2.0", 0
+ucd_type_name:         db "unicodedata.UCD", 0
+
+section .data
+align 8
+extern type_type
+extern module_dealloc
+extern module_repr
+extern module_getattr
+extern module_setattr
+extern module_traverse
+extern module_clear_gc
+global ucd_type
+ucd_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq ucd_type_name            ; tp_name
+    dq PyModuleObject_size      ; tp_basicsize
+    dq module_dealloc           ; tp_dealloc
+    dq module_repr              ; tp_repr
+    dq module_repr              ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq module_getattr           ; tp_getattr
+    dq module_setattr           ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new (disallows instantiation)
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC ; tp_flags
+    dq 0                        ; tp_bases
+    dq module_traverse          ; tp_traverse
+    dq module_clear_gc          ; tp_clear
+    dq PyModuleObject.mod_dict  ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
