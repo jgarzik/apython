@@ -104,7 +104,9 @@ END_FUNC ud_one_codepoint
 ;; two cannot drift.
 ;; ============================================================================
 UDL_BUF   equ 24            ; up to four UTF-8 bytes and a NUL
-UDL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+UDL_NAME  equ 32
+UDL_LEN   equ 40
+UDL_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     cmp rsi, 1
     jne .udl_arity
@@ -114,12 +116,61 @@ DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
-    jne .udl_type
+    je .udl_is_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .udl_type
+.udl_is_str:
     mov rsi, [rdi + PyStrObject.ob_size]
     lea rdi, [rdi + PyStrObject.data]
+    mov [rbp - UDL_NAME], rdi
+    mov [rbp - UDL_LEN], rsi
     call uniname_lookup
     cmp rax, -1
-    je .udl_miss
+    jne .udl_have_cp
+
+    ; Fallback: Unicode Named Sequences (unicodedata.lookup only, not \N{...}).
+    mov rsi, [rbp - UDL_LEN]
+    test rsi, rsi
+    jle .udl_miss
+    cmp rsi, 255
+    ja .udl_miss
+    mov rdi, [rbp - UDL_NAME]
+    extern uniname_named_seqs
+    lea r8, [rel uniname_named_seqs]
+.udl_seq_loop:
+    movzx eax, byte [r8]
+    test eax, eax
+    jz .udl_miss
+    movzx r9d, byte [r8 + 1]    ; utf8_len
+    cmp rax, rsi
+    jne .udl_seq_skip
+    xor ecx, ecx
+.udl_seq_cmp:
+    cmp rcx, rax
+    jae .udl_seq_hit
+    movzx edx, byte [rdi + rcx]
+    cmp dl, 'a'
+    jb .udl_seq_up
+    cmp dl, 'z'
+    ja .udl_seq_up
+    sub dl, 32
+.udl_seq_up:
+    cmp dl, byte [r8 + 2 + rcx]
+    jne .udl_seq_skip
+    inc rcx
+    jmp .udl_seq_cmp
+.udl_seq_skip:
+    lea r8, [r8 + 2 + rax]
+    add r8, r9
+    jmp .udl_seq_loop
+.udl_seq_hit:
+    lea rdi, [r8 + 2 + rax]
+    mov rsi, r9
+    call str_new_heap
+    leave
+    ret
+
+.udl_have_cp:
 
     ; The code point as a one-character str.  The encoder is written out
     ; rather than borrowed from chr(): chr() takes a Value and raises its own

@@ -1074,6 +1074,7 @@ test_unexpected_kwarg_message
 test_unicode_case
 test_unicodedata
 test_unicode_names
+test_unicode_names_gaps
 test_unicode_normalize
 test_unicode_numbers
 test_unicode_predicates

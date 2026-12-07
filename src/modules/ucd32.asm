@@ -148,6 +148,158 @@ UCD32_INT_PROP mirrored, ucd32_mirrored, \
     "mirrored() argument must be a unicode character"
 
 ;; ============================================================================
+;; ucd32_lookup(name) -> single-character str in Unicode 3.2.0, or KeyError
+;;
+;; Unicode 3.2.0 has no name aliases and no named sequences: reject any name
+;; whose official uniname_name(cp) does not match (case-insensitively), and
+;; reject any code point whose 3.2.0 category is "Cn" (unassigned).
+;; ============================================================================
+U32L_NAME  equ 8
+U32L_LEN   equ 16
+U32L_CP    equ 24
+U32L_UTF8  equ 32               ; 8 bytes scratch [rbp-32..rbp-25]
+U32L_BUF   equ 160              ; 128 bytes official name buffer [rbp-160..rbp-33]
+U32L_FRAME equ 160              ; + 0 pushes = 160, 16-aligned
+DEF_FUNC_LOCAL ucd32_lookup, U32L_FRAME
+    cmp rsi, 1
+    jne .u32l_arity
+    mov rdi, [rdi]
+    V_TEST_PTR rdi, rax
+    ja .u32l_type
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .u32l_is_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .u32l_type
+.u32l_is_str:
+    mov rsi, [rdi + PyStrObject.ob_size]
+    lea rdi, [rdi + PyStrObject.data]
+    mov [rbp - U32L_NAME], rdi
+    mov [rbp - U32L_LEN], rsi
+    extern uniname_lookup
+    call uniname_lookup
+    cmp rax, -1
+    je .u32l_miss
+    mov [rbp - U32L_CP], rax
+
+    ; Verify official name matches (rejects aliases).
+    mov rdi, rax
+    lea rsi, [rbp - U32L_BUF]
+    mov edx, 128
+    extern uniname_name
+    call uniname_name
+    cmp rax, [rbp - U32L_LEN]
+    jne .u32l_miss
+    mov rdi, [rbp - U32L_NAME]
+    lea rsi, [rbp - U32L_BUF]
+    xor ecx, ecx
+.u32l_cmp:
+    cmp rcx, rax
+    jae .u32l_chk_cat
+    movzx edx, byte [rdi + rcx]
+    cmp dl, 'a'
+    jb .u32l_up
+    cmp dl, 'z'
+    ja .u32l_up
+    sub dl, 32
+.u32l_up:
+    cmp dl, byte [rsi + rcx]
+    jne .u32l_miss
+    inc rcx
+    jmp .u32l_cmp
+
+.u32l_chk_cat:
+    ; Reject code points unassigned in Unicode 3.2.0 (category == "Cn").
+    mov edx, [rbp - U32L_CP]
+    lea rdi, [rel ucd32_category_starts]
+    mov rsi, [rel ucd32_category_count]
+    call udp_run_lookup
+    lea rcx, [rel ucd32_category_strings]
+    mov rcx, [rcx + rax * 8]
+    cmp word [rcx], 'Cn'
+    jne .u32l_encode
+    cmp byte [rcx + 2], 0
+    je .u32l_miss
+
+.u32l_encode:
+    mov rax, [rbp - U32L_CP]
+    lea rdx, [rbp - U32L_UTF8]
+    cmp rax, 0x7f
+    ja .u32l_two
+    mov [rdx], al
+    mov esi, 1
+    jmp .u32l_build
+.u32l_two:
+    cmp rax, 0x7ff
+    ja .u32l_three
+    mov ecx, eax
+    shr ecx, 6
+    or ecx, 0xc0
+    mov [rdx], cl
+    and eax, 0x3f
+    or eax, 0x80
+    mov [rdx + 1], al
+    mov esi, 2
+    jmp .u32l_build
+.u32l_three:
+    cmp rax, 0xffff
+    ja .u32l_four
+    mov ecx, eax
+    shr ecx, 12
+    or ecx, 0xe0
+    mov [rdx], cl
+    mov ecx, eax
+    shr ecx, 6
+    and ecx, 0x3f
+    or ecx, 0x80
+    mov [rdx + 1], cl
+    and eax, 0x3f
+    or eax, 0x80
+    mov [rdx + 2], al
+    mov esi, 3
+    jmp .u32l_build
+.u32l_four:
+    mov ecx, eax
+    shr ecx, 18
+    or ecx, 0xf0
+    mov [rdx], cl
+    mov ecx, eax
+    shr ecx, 12
+    and ecx, 0x3f
+    or ecx, 0x80
+    mov [rdx + 1], cl
+    mov ecx, eax
+    shr ecx, 6
+    and ecx, 0x3f
+    or ecx, 0x80
+    mov [rdx + 2], cl
+    and eax, 0x3f
+    or eax, 0x80
+    mov [rdx + 3], al
+    mov esi, 4
+.u32l_build:
+    lea rdi, [rbp - U32L_UTF8]
+    extern str_new_heap
+    call str_new_heap
+    leave
+    ret
+.u32l_miss:
+    extern exc_KeyError_type
+    SET_EXC exc_KeyError_type, "undefined character name"
+    leave
+    ret
+.u32l_type:
+    SET_EXC exc_TypeError_type, "lookup() argument must be str"
+    leave
+    ret
+.u32l_arity:
+    SET_EXC exc_TypeError_type, "lookup() takes exactly one argument"
+    leave
+    ret
+END_FUNC ucd32_lookup
+
+;; ============================================================================
 ;; ucd32_module_create() -> rax = the module object, or 0
 ;;
 ;; A real module rather than a namespace, because `stringprep` does
@@ -176,6 +328,7 @@ DEF_FUNC ucd32_module_create, UMC_FRAME
     MODULE_ADD_FUNC ucd32_normalize, u32_n_normalize
     MODULE_ADD_FUNC ucd32_decomposition, u32_n_decomposition
     MODULE_ADD_FUNC ucd32_is_normalized, u32_n_is_normalized
+    MODULE_ADD_FUNC ucd32_lookup, u32_n_lookup
 
     lea rdi, [rel u32_n_version]
     call str_from_cstr_heap
@@ -230,5 +383,6 @@ u32_n_mirrored:        db "mirrored", 0
 u32_n_normalize:       db "normalize", 0
 u32_n_decomposition:   db "decomposition", 0
 u32_n_is_normalized:   db "is_normalized", 0
+u32_n_lookup:          db "lookup", 0
 u32_n_version:         db "unidata_version", 0
 u32_v_version:         db "3.2.0", 0
