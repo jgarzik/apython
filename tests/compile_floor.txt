@@ -751,6 +751,7 @@ test_posix_process
 test_posix_putenv
 test_posix
 test_posix_scandir
+test_posix_select_fcntl_syslog_gaps
 test_posixshmem
 test_pow_dunder
 test_pow

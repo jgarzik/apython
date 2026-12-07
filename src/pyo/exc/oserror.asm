@@ -804,13 +804,32 @@ global set_oserror_owned2
 DEF_FUNC set_oserror_owned2, ROO_FRAME
     mov [rbp - ROO_OWNED], rdx
     mov [rbp - ROO_OWNED2], r8
+    ; Preserve original str/bytes paths (e.g. surrogate-escaped str whose
+    ; syscall buffer was encoded to bytes in rdx); only substitute the
+    ; resolved path rdx when the caller passed a PathLike object.
     test rdx, rdx
     jz .roo_have_second
+    test rsi, rsi
+    jz .roo_use_rdx
+    V_TEST_PTR rsi, rax
+    ja .roo_use_rdx
+    mov rax, [rsi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS
+    jnz .roo_have_second
+.roo_use_rdx:
     mov rsi, rdx                ; name the resolved path, not the PathLike
 .roo_have_second:
     mov rdx, rcx
     test r8, r8
     jz .roo_second_plain
+    test rcx, rcx
+    jz .roo_use_r8
+    V_TEST_PTR rcx, rax
+    ja .roo_use_r8
+    mov rax, [rcx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS
+    jnz .roo_second_plain
+.roo_use_r8:
     mov rdx, r8
 .roo_second_plain:
     ; The release has to come after the build, which names the paths.

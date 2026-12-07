@@ -2899,9 +2899,8 @@ DEF_FUNC posix_module_create, 40
     POSIX_ADD_INT pm_n_R_OK,        R_OK
     POSIX_ADD_INT pm_n_W_OK,        W_OK
     POSIX_ADD_INT pm_n_X_OK,        X_OK
-    POSIX_ADD_INT pm_n_SEEK_SET,    SEEK_SET
-    POSIX_ADD_INT pm_n_SEEK_CUR,    SEEK_CUR
-    POSIX_ADD_INT pm_n_SEEK_END,    SEEK_END
+    ; SEEK_SET/SEEK_CUR/SEEK_END are defined by os.py (not posix) in CPython;
+    ; exporting them from posix caused duplicate entries in os.__all__.
     POSIX_ADD_INT pm_n_WNOHANG,     WNOHANG
     POSIX_ADD_INT pm_n_WUNTRACED,   WUNTRACED
     POSIX_ADD_INT pm_n_WCONTINUED,  WCONTINUED
@@ -3104,9 +3103,6 @@ pm_n_F_OK:        db "F_OK", 0
 pm_n_R_OK:        db "R_OK", 0
 pm_n_W_OK:        db "W_OK", 0
 pm_n_X_OK:        db "X_OK", 0
-pm_n_SEEK_SET:    db "SEEK_SET", 0
-pm_n_SEEK_CUR:    db "SEEK_CUR", 0
-pm_n_SEEK_END:    db "SEEK_END", 0
 pm_n_WNOHANG:     db "WNOHANG", 0
 pm_n_WUNTRACED:   db "WUNTRACED", 0
 pm_n_WCONTINUED:  db "WCONTINUED", 0
