@@ -166,6 +166,17 @@ def test_call_module_suggestion_and_lru_flag():
     else:
         raise AssertionError("Expected TypeError")
 
+    # Long ModuleType subclass name must not overflow stack error buffer.
+    LongMod = type("M" * 200, (types.ModuleType,), {})
+    lm = LongMod("lm")
+    lm.lm = lambda: 1
+    try:
+        lm()
+    except TypeError as e:
+        assert "object is not callable" in str(e), str(e)
+    else:
+        raise AssertionError("Expected TypeError")
+
     Py_TPFLAGS_METHOD_DESCRIPTOR = 1 << 17
     cached = functools.lru_cache(1)(lambda x: x)
     assert type(cached).__flags__ & Py_TPFLAGS_METHOD_DESCRIPTOR

@@ -2256,6 +2256,14 @@ DEF_FUNC set_not_callable_error, SNC_FRAME
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .snc_drop_plain
 
+    ; Guard stack buffer size against long ModuleType subclass names.
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rdi, [rcx + PyTypeObject.tp_name]
+    extern ap_strlen
+    call ap_strlen
+    cmp rax, 80
+    ja .snc_drop_plain
+
     ; Build "'<tp_name>' object is not callable. Did you mean: '<n>.<n>(...)'?"
     lea rdi, [rbp - SNC_BUF]
     CSTRING rsi, "'"
