@@ -551,6 +551,7 @@ test_io_parity_buffer
 test_io_prereqs
 test_io
 test_io_reentrant_lock
+test_io_repr_gaps
 test_io_resource_warning
 test_io_size_args
 test_io_subclass

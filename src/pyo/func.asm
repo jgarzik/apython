@@ -2584,10 +2584,66 @@ END_FUNC cell_dealloc
 
 ;; ============================================================================
 ;; cell_repr(PyCellObject *self) -> PyStrObject*
+;; "<cell at 0x...: empty>" or "<cell at 0x...: <type> object at 0x...>"
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL cell_repr
-    lea rdi, [rel cell_repr_str]
-    jmp str_from_cstr
+CR_SELF  equ 8
+CR_VAL   equ 16
+CR_TNAME equ 24
+CR_BUF   equ 32
+CR_CAP   equ 40
+CR_FRAME equ 48                 ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL cell_repr, CR_FRAME
+    mov [rbp - CR_SELF], rdi
+    mov rsi, [rdi + PyCellObject.ob_ref]
+    mov [rbp - CR_VAL], rsi
+    test rsi, rsi
+    jz .cr_empty
+
+    mov rdi, rsi
+    extern value_type
+    call value_type
+    mov rdx, [rax + PyTypeObject.tp_name]
+    mov [rbp - CR_TNAME], rdx
+    mov rdi, rdx
+    extern ap_strlen
+    call ap_strlen
+    lea rdi, [rax + 80]
+    mov [rbp - CR_CAP], rdi
+    extern ap_malloc
+    call ap_malloc
+    mov [rbp - CR_BUF], rax
+    mov rdi, rax
+    mov rsi, [rbp - CR_CAP]
+    CSTRING rdx, "<cell at 0x%lx: %s object at 0x%lx>"
+    mov rcx, [rbp - CR_SELF]
+    mov r8, [rbp - CR_TNAME]
+    mov r9, [rbp - CR_VAL]
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    mov rdi, [rbp - CR_BUF]
+    call str_from_cstr_heap
+    mov [rbp - CR_CAP], rax
+    mov rdi, [rbp - CR_BUF]
+    extern ap_free
+    call ap_free
+    mov rax, [rbp - CR_CAP]
+    leave
+    ret
+
+.cr_empty:
+    sub rsp, 64
+    mov rdi, rsp
+    mov esi, 64
+    CSTRING rdx, "<cell at 0x%lx: empty>"
+    mov rcx, [rbp - CR_SELF]
+    xor eax, eax
+    call snprintf
+    mov rdi, rsp
+    call str_from_cstr_heap
+    add rsp, 64
+    leave
+    ret
 END_FUNC cell_repr
 
 ;; ============================================================================
@@ -2596,7 +2652,6 @@ END_FUNC cell_repr
 section .data
 
 cell_name_str: db "cell", 0
-cell_repr_str: db "<cell>", 0
 
 align 8
 section .text
