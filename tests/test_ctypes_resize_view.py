@@ -43,3 +43,7 @@ ctypes.resize(earr, 5)
 mv4 = memoryview(earr)
 print("earr5:", mv4.format, mv4.itemsize, mv4.shape, mv4.nbytes, len(mv4),
       mv4.tobytes(), len(mv4.cast("B")), list(mv4), mv4.tolist())
+
+# 4. Unsigned 32-bit ('I') decode regression check
+u32_mv = memoryview(bytearray(b"\x01\x02\x03\x04")).cast("I")
+print("u32:", hex(u32_mv[0]), list(u32_mv))

@@ -931,12 +931,14 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
 .miv_u4:
     mov eax, [rax]                      ; a 32-bit load zero-extends
 
-.miv_zero:
-    xor eax, eax
 .miv_int:
     V_PACK_I64 rax, rcx
     leave
     ret
+
+.miv_zero:
+    xor eax, eax
+    jmp .miv_int
 
 .miv_big:
     mov rdi, rax
