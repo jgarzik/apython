@@ -18,6 +18,12 @@ cases = [
     "try:\n    pass\nexcept A, B:\n    pass",
     "try:\n    pass\nexcept* A, B:\n    pass",
     "A[**b]",
+    "lambda *b, *d: None",
+    "def f(*b, *d): pass",
+    "def f(*, *d): pass",
+    "class C(x for x in L):\n    pass",
+    "class C((x for x in L)):\n    pass",
+    "f(__debug__=1)",
 ]
 
 for src in cases:

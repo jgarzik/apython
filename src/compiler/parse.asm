@@ -2871,6 +2871,17 @@ DEF_FUNC in_call, ICL_FRAME
     mov esi, [rax + Token.len]
     call comp_source_ident
     ERR_NULL .fail
+    ; Keyword argument names cannot be `__debug__`.
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__debug__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    pop rdx
+    pop rax
+    jz .kw_debug_err
     mov rdi, rbx
     mov rsi, rax
     call ast_obj
@@ -2902,6 +2913,11 @@ DEF_FUNC in_call, ICL_FRAME
     mov r8, [rbp - ICL_NAME]
     call ast_make
     jmp .push_arg
+.kw_debug_err:
+    mov rdi, rbx
+    CSTRING rsi, "cannot assign to __debug__"
+    call par_syntax_error
+    jmp .fail
 .kw_genexp_err:
     mov rdi, rbx
     CSTRING rsi, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?"
@@ -2959,6 +2975,9 @@ DEF_FUNC in_call, ICL_FRAME
     call par_syntax_error
     jmp .fail
 .genexp_arg:
+    ; Class base lists (`ICL_FUNC == 0`) do not allow an unparenthesized genexp.
+    cmp qword [rbp - ICL_FUNC], 0
+    je .yield_arg_err
     mov rdi, rbx
     mov esi, AST_GENEXP
     mov rdx, rax
