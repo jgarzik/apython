@@ -380,6 +380,7 @@ test_fileio
 test_final_types
 test_float_as_integer_ratio
 test_float_big_int
+test_float_bool_gaps
 test_float_compare_spec
 test_float_complex_subclass
 test_float_conversions

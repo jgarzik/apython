@@ -989,7 +989,6 @@ END_FUNC fir_pow2_scale
 ;; NaN, matching CPython.
 ;; ============================================================================
 extern exc_OverflowError_type
-extern exc_MemoryError_type
 
 FIR_MANT  equ 8             ; the mantissa, across the calls that build the pair
 FIR_FRAME equ 8             ; + 1 push = 16
@@ -1387,41 +1386,22 @@ END_FUNC ffh_ishex
 ;; with at least one hex digit overall, at least one exponent digit after a
 ;; `p`, and the whole string consumed.  Nearly all of that was missing.  `0x`
 ;; and `p` were both MANDATORY, so '0x1.8', '0x10', '1p3', 'inf' and 'nan'
-;; were refused; nothing checked the digit counts or the end of the string, so
-;; '0x1p', '0x1p+', '0xp1' and '0x1p1zzz' were accepted; there was no
-;; whitespace skipping; and the mantissa was accumulated into a 64-bit
-;; register with one `shl 4` per digit, so past 16 hex digits it silently
-;; WRAPPED -- '0x1.0000000000000000000001p+0' answered 3.2311742677852644e-27
-;; where CPython answers 1.0, and '0x1234567890abcdef123p0' was out by three
-;; orders of magnitude.  Those two were wrong ANSWERS, not refusals.
+;; Exact IEEE 754 binary64 hex-float parser with round-to-nearest-even across
+;; both normal and subnormal ranges.
 ;;
-;; The arithmetic is glibc's strtod, which parses C99 hex floats with correct
-;; round-half-even and which this tree already uses for every decimal float
-;; (src/compiler/parse.asm).  What the validation above buys is exactly the
-;; two places the grammars differ -- C99 requires the `0x` prefix and, for a
-;; hex significand, a `p` exponent, and CPython requires neither -- so the
-;; span is copied into a canonical `[-]0x<digits>p<exp>` before it is handed
-;; over.
-;;
-;; Overflow is read off the RESULT rather than out of errno: an infinity that
-;; no `inf` was spelled is CPython's OverflowError, and an underflow to zero
-;; is a zero there as it is here ('0x1p-1075' is 0.0 in both, by
-;; round-half-even at the subnormal boundary).
+;; Overflow raises OverflowError; underflow below half the minimum subnormal
+;; rounds to +-0.0 preserving sign.
 ;; ============================================================================
 FFH_STR    equ 8
 FFH_CLS    equ 16
-FFH_BUF    equ 24
-FFH_DSTART equ 32
-FFH_DLEN   equ 40
-FFH_ESTART equ 48
-FFH_ELEN   equ 56
-FFH_SIGN   equ 64
-FFH_RES    equ 72
-FFH_LIT    equ 80               ; 1 when inf/nan was spelled, so no strtod
+FFH_DSTART equ 24
+FFH_DLEN   equ 32
+FFH_ESTART equ 40
+FFH_ELEN   equ 48
+FFH_SIGN   equ 56
+FFH_RES    equ 64
+FFH_LIT    equ 72               ; 1 when inf/nan was spelled
 FFH_FRAME  equ 88               ; + 3 pushes: rsp is 16-aligned at every call
-
-extern strtod
-extern ap_memcpy
 
 DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     push rbx
@@ -1438,7 +1418,6 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     call str_require_str
     ERR_NULL .ffh_fail
     mov [rbp - FFH_STR], rax
-    mov qword [rbp - FFH_BUF], 0
     mov qword [rbp - FFH_ESTART], 0
     mov qword [rbp - FFH_ELEN], 0
     mov qword [rbp - FFH_LIT], 0
@@ -1651,61 +1630,254 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     cmp qword [rbp - FFH_LIT], 0
     jne .ffh_finish                 ; inf or nan: no arithmetic to do
 
-    ; Canonicalise for strtod: sign, "0x", the digit span verbatim, then "p"
-    ; and either the exponent span or a zero.
-    mov rdi, [rbp - FFH_DLEN]
-    add rdi, [rbp - FFH_ELEN]
-    add rdi, 16                     ; sign, "0x", 'p', "0", NUL, and slack
-    call ap_malloc
-    test rax, rax
-    jz .ffh_nomem
-    mov [rbp - FFH_BUF], rax
-    mov r13, rax
-    movzx eax, byte [rbp - FFH_SIGN]
-    test al, al
-    jz .ffh_no_sign
-    mov [r13], al
-    inc r13
-.ffh_no_sign:
-    mov byte [r13], '0'
-    mov byte [r13 + 1], 'x'
-    add r13, 2
-    mov rdi, r13
-    mov rsi, [rbp - FFH_DSTART]
-    mov rdx, [rbp - FFH_DLEN]
-    call ap_memcpy
-    add r13, [rbp - FFH_DLEN]
-    mov byte [r13], 'p'
-    inc r13
-    cmp qword [rbp - FFH_ELEN], 0
-    jne .ffh_copy_exp
-    mov byte [r13], '0'
-    inc r13
-    jmp .ffh_buf_done
-.ffh_copy_exp:
-    mov rdi, r13
+    ; 1. Parse optional decimal exponent into signed r12 (saturated at +-2^40).
+    xor r12d, r12d
+    mov rcx, [rbp - FFH_ELEN]
+    test rcx, rcx
+    jz .ffh_exp_parsed
     mov rsi, [rbp - FFH_ESTART]
-    mov rdx, [rbp - FFH_ELEN]
-    call ap_memcpy
-    add r13, [rbp - FFH_ELEN]
-.ffh_buf_done:
-    mov byte [r13], 0
+    add rcx, rsi
+    xor edx, edx                    ; neg_exp = 0
+    movzx eax, byte [rsi]
+    cmp al, '-'
+    je .ffh_pexp_neg
+    cmp al, '+'
+    jne .ffh_pexp_loop
+    inc rsi
+    jmp .ffh_pexp_loop
+.ffh_pexp_neg:
+    mov edx, 1
+    inc rsi
+.ffh_pexp_loop:
+    cmp rsi, rcx
+    jae .ffh_pexp_apply_sign
+    movzx eax, byte [rsi]
+    sub eax, '0'
+    mov r8, 0x10000000000           ; 2^40 saturation bound
+    cmp r12, r8
+    jae .ffh_pexp_sat
+    imul r12, r12, 10
+    add r12, rax
+    cmp r12, r8
+    jb .ffh_pexp_next
+.ffh_pexp_sat:
+    mov r12, r8
+.ffh_pexp_next:
+    inc rsi
+    jmp .ffh_pexp_loop
+.ffh_pexp_apply_sign:
+    test edx, edx
+    jz .ffh_exp_parsed
+    neg r12
+.ffh_exp_parsed:
 
-    mov rdi, [rbp - FFH_BUF]
-    xor esi, esi                    ; no endptr: the span is already validated
-    call strtod wrt ..plt
-    movq [rbp - FFH_RES], xmm0
-    mov rdi, [rbp - FFH_BUF]
-    call ap_free
-    mov qword [rbp - FFH_BUF], 0
+    ; 2. Skip leading zeros and find the first nonzero hex digit.
+    mov rsi, [rbp - FFH_DSTART]
+    mov rdi, [rbp - FFH_DLEN]
+    add rdi, rsi                    ; rdi = end of digit span
+    xor r11d, r11d                  ; r11d = seen_dot
+    mov r9, -0x10000000000          ; lower saturation bound
+.ffh_skip_zero:
+    cmp rsi, rdi
+    jae .ffh_all_zero
+    movzx eax, byte [rsi]
+    cmp al, '.'
+    je .ffh_sz_dot
+    cmp al, '0'
+    jne .ffh_first_nz
+    test r11d, r11d
+    jz .ffh_sz_next
+    cmp r12, r9
+    jle .ffh_sz_next
+    sub r12, 4
+.ffh_sz_next:
+    inc rsi
+    jmp .ffh_skip_zero
+.ffh_sz_dot:
+    mov r11d, 1
+    inc rsi
+    jmp .ffh_skip_zero
 
-    ; An infinity nobody spelled overflowed.
-    mov rax, [rbp - FFH_RES]
-    mov rcx, 0x7fffffffffffffff
-    and rcx, rax
-    mov rdx, 0x7ff0000000000000
-    cmp rcx, rdx
-    je .ffh_overflow
+.ffh_all_zero:
+    xor eax, eax
+    jmp .ffh_apply_sign
+
+.ffh_first_nz:
+    ; First nonzero hex digit is in al; if after '.', its weight is 2^-4.
+    test r11d, r11d
+    jz .ffh_fnz_decode
+    cmp r12, r9
+    jle .ffh_fnz_decode
+    sub r12, 4
+.ffh_fnz_decode:
+    ; Decode ASCII hex digit al -> 1..15
+    cmp al, '9'
+    jbe .ffh_fnz_dec
+    or al, 0x20
+    sub al, 'a' - 10
+    jmp .ffh_fnz_got
+.ffh_fnz_dec:
+    sub al, '0'
+.ffh_fnz_got:
+    movzx eax, al
+    bsr r9d, eax                    ; MSB bit index in 0..3
+    add r12, r9                     ; unbiased exponent of bit 63 (before trailing int digits)
+    mov rbx, rax
+    mov ecx, 63
+    sub ecx, r9d
+    shl rbx, cl                     ; left-justify so bit 63 == 1
+    lea r10d, [r9d + 1]             ; bits_filled in rbx (1..4)
+    xor r8d, r8d                    ; sticky = 0
+    inc rsi
+
+    ; 3. Accumulate remaining hex digits into 64-bit left-justified rbx + sticky r8d.
+    mov r13, 0x10000000000          ; upper saturation bound
+.ffh_accum_loop:
+    cmp rsi, rdi
+    jae .ffh_round
+    movzx eax, byte [rsi]
+    cmp al, '.'
+    je .ffh_ac_dot
+    test r11d, r11d
+    jnz .ffh_ac_decode
+    cmp r12, r13
+    jge .ffh_ac_decode
+    add r12, 4                      ; another integer hex digit before '.'
+.ffh_ac_decode:
+    cmp al, '9'
+    jbe .ffh_ac_dec
+    or al, 0x20
+    sub al, 'a' - 10
+    jmp .ffh_ac_got
+.ffh_ac_dec:
+    sub al, '0'
+.ffh_ac_got:
+    movzx eax, al
+    cmp r10d, 64
+    jae .ffh_ac_sticky
+    mov ecx, 64
+    sub ecx, r10d                   ; remaining bit slots in rbx (1..63)
+    cmp ecx, 4
+    jb .ffh_ac_straddle
+    sub ecx, 4
+    shl rax, cl
+    or rbx, rax
+    add r10d, 4
+    inc rsi
+    jmp .ffh_accum_loop
+.ffh_ac_straddle:
+    ; Top `ecx` bits of eax go into low `ecx` bits of rbx; rest into sticky.
+    mov edx, 4
+    sub edx, ecx
+    mov ecx, edx                    ; low_bits = 4 - rem (1..3)
+    mov edx, eax
+    shr edx, cl
+    or rbx, rdx
+    mov edx, 1
+    shl edx, cl
+    dec edx
+    test eax, edx
+    jz .ffh_ac_strad_done
+    mov r8d, 1
+.ffh_ac_strad_done:
+    mov r10d, 64
+    inc rsi
+    jmp .ffh_accum_loop
+.ffh_ac_sticky:
+    test eax, eax
+    jz .ffh_ac_next
+    mov r8d, 1
+.ffh_ac_next:
+    inc rsi
+    jmp .ffh_accum_loop
+.ffh_ac_dot:
+    mov r11d, 1
+    inc rsi
+    jmp .ffh_accum_loop
+
+    ; 4. Exact IEEE 754 binary64 round-to-nearest-even.
+.ffh_round:
+    cmp r12, 1023
+    jg .ffh_overflow
+    cmp r12, -1022
+    jge .ffh_normal
+    cmp r12, -1075
+    jl .ffh_underflow
+
+    ; Subnormal: -1075 <= r12 <= -1023 -> shift = 11 + (-1022 - r12) in 12..64
+    mov ecx, -1011
+    sub ecx, r12d
+    cmp ecx, 64
+    je .ffh_sub64
+    mov rax, rbx
+    shr rax, cl                     ; sig (52-bit subnormal mantissa)
+    mov edx, 1
+    shl rdx, cl
+    dec rdx
+    mov r9, rbx
+    and r9, rdx                     ; rem = low `shift` bits
+    dec ecx
+    mov r10d, 1
+    shl r10, cl                     ; half = 1 << (shift - 1)
+    cmp r9, r10
+    ja .ffh_sub_inc
+    jb .ffh_apply_sign
+    ; Exact tie: round up iff sticky != 0 or sig is odd.
+    test r8d, r8d
+    jnz .ffh_sub_inc
+    test al, 1
+    jz .ffh_apply_sign
+.ffh_sub_inc:
+    inc rax                         ; carry into bit 52 naturally forms MIN (exp=1, frac=0)
+    jmp .ffh_apply_sign
+
+.ffh_sub64:
+    ; Value is in [2^-1075, 2^-1074): rounds to 2^-1074 iff strictly > 2^-1075.
+    mov rax, rbx
+    shl rax, 1                      ; drop MSB bit 63
+    or rax, r8                      ; combine with sticky
+    setnz al
+    movzx rax, al
+    jmp .ffh_apply_sign
+
+.ffh_normal:
+    mov rax, rbx
+    shr rax, 11                     ; 53-bit significand (bit 52 == 1)
+    mov r9, rbx
+    and r9, 0x7ff                   ; 11 discarded bits
+    cmp r9, 0x400
+    ja .ffh_norm_inc
+    jb .ffh_norm_pack
+    test r8d, r8d
+    jnz .ffh_norm_inc
+    test al, 1
+    jz .ffh_norm_pack
+.ffh_norm_inc:
+    inc rax
+    mov rdx, 1 << 53
+    test rax, rdx
+    jz .ffh_norm_pack
+    shr rax, 1
+    inc r12
+    cmp r12, 1023
+    jg .ffh_overflow
+.ffh_norm_pack:
+    mov rdx, 0x000fffffffffffff
+    and rax, rdx
+    add r12, 1023
+    shl r12, 52
+    or rax, r12
+    jmp .ffh_apply_sign
+
+.ffh_underflow:
+    xor eax, eax
+
+.ffh_apply_sign:
+    cmp byte [rbp - FFH_SIGN], '-'
+    jne .ffh_store_res
+    bts rax, 63
+.ffh_store_res:
+    mov [rbp - FFH_RES], rax
 
 .ffh_finish:
     ; A subclass gets cls(result), as CPython's does.
@@ -1735,20 +1907,11 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     leave
     ret
 
-.ffh_nomem:
-    SET_EXC exc_MemoryError_type, "out of memory"
-    jmp .ffh_fail
-
 .ffh_overflow:
     SET_EXC exc_OverflowError_type, "hexadecimal value too large to represent as a float"
     jmp .ffh_fail
 
 .ffh_bad:
-    mov rdi, [rbp - FFH_BUF]
-    test rdi, rdi
-    jz .ffh_bad_raise
-    call ap_free
-.ffh_bad_raise:
     SET_EXC exc_ValueError_type, "invalid hexadecimal floating-point string"
 .ffh_fail:
     RET_NULL

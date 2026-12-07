@@ -413,11 +413,13 @@ END_FUNC float_format_spec
 ;; equal int/float pairs (including values >= 2**61).
 FH_EXP   equ 8
 FH_M     equ 16
+FH_ORIG  equ 24
 FH_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 DEF_FUNC float_hash, FH_FRAME
     push rbx
     push r12
     push r13
+    mov [rbp - FH_ORIG], rdi
     V_TEST_PTR rdi, rax
     ja .fh_imm
     mov rdi, [rdi + PyFloatObject.value]
@@ -533,7 +535,18 @@ DEF_FUNC float_hash, FH_FRAME
     ret
 
 .fh_nan:
-    xor eax, eax              ; hash(nan) = 0
+    ; Python 3.10+ hashes NaN by object identity (matching object.__hash__,
+    ; which unboxes immediate floats via V_TO_F64 and uses the pointer for
+    ; heap float subclasses).
+    mov rax, [rbp - FH_ORIG]
+    V_TEST_PTR rax, rcx
+    jbe .fh_nan_chk
+    V_TO_F64 rax
+.fh_nan_chk:
+    cmp rax, -1
+    jne .fh_nan_done
+    mov rax, -2
+.fh_nan_done:
     pop r13
     pop r12
     pop rbx
@@ -867,15 +880,29 @@ DEF_FUNC float_mod, FB_FRAME
     je .mod_zero
 .mod_nonzero:
 
-    ; a % b = a - floor(a/b) * b
-    movsd xmm0, [rbp - FB_LEFT]       ; a
-    movsd xmm1, [rbp - FB_RIGHT]      ; b
-    movapd xmm2, xmm0         ; save a
-    divsd xmm0, xmm1          ; a/b
-    roundsd xmm0, xmm0, 1     ; floor(a/b)
-    mulsd xmm0, xmm1          ; floor(a/b)*b
-    subsd xmm2, xmm0          ; a - floor(a/b)*b
-    movapd xmm0, xmm2
+    ; Follow CPython's float_rem: fmod(a, b) with remainder sign matching b,
+    ; and signed zero matching b's sign when the remainder is zero.
+    movsd xmm0, [rbp - FB_LEFT]
+    movsd xmm1, [rbp - FB_RIGHT]
+    extern fmod
+    call fmod wrt ..plt
+    ucomisd xmm0, xmm0
+    jp .mod_done                    ; NaN stays NaN
+    xorpd xmm2, xmm2
+    ucomisd xmm0, xmm2
+    je .mod_zero_rem
+    movsd xmm1, [rbp - FB_RIGHT]
+    movapd xmm3, xmm0
+    xorpd xmm3, xmm1
+    movq rax, xmm3
+    test rax, rax
+    jns .mod_done                   ; remainder already matches b's sign
+    addsd xmm0, xmm1
+    jmp .mod_done
+.mod_zero_rem:
+    movsd xmm0, [rbp - FB_RIGHT]
+    andpd xmm0, [rel fh_sign_mask]  ; copysign(0.0, b)
+.mod_done:
     call float_from_f64
     leave
     ret
@@ -1104,9 +1131,8 @@ DEF_FUNC float_pow, FB_FRAME
 .fpow_apply_negate:
     cmp qword [rbp - FB_RSAVE], 0
     je .fpow_check_range
-    xorpd xmm1, xmm1
-    subsd xmm1, xmm0
-    movapd xmm0, xmm1
+    ; Flip sign bit directly so underflowed +0.0 becomes -0.0 (0.0 - 0.0 stays +0.0).
+    xorpd xmm0, [rel fh_sign_mask]
 .fpow_check_range:
     ; Both operands were finite, so an infinite result is an overflow.
     ; CPython reports it through errno as OverflowError.
