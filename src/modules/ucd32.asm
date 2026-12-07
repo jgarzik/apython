@@ -23,7 +23,6 @@
 
 extern dict_set_str
 extern dict_new
-extern module_new
 extern obj_decref
 extern str_from_cstr_heap
 extern str_type

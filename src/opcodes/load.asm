@@ -474,7 +474,6 @@ END_FUNC op_load_build_class
 ;;
 ;; Followed by 9 CACHE entries (18 bytes) that must be skipped.
 ;; ============================================================================
-extern module_type
 DEF_FUNC op_load_attr, LA_FRAME
     PUBLISH_FRAME
 

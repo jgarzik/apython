@@ -11,7 +11,6 @@
 extern ap_free
 extern dict_add_builtin_func
 extern dict_new
-extern dict_set_str
 extern exc_BufferError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -20,14 +19,11 @@ extern gc_dealloc
 extern gc_track
 extern gc_untrack
 extern memoryview_from_object
-extern module_new
 extern mv_format_B
-extern obj_decref
 extern PyBuffer_IsContiguous
 extern PyBuffer_Release
 extern PyObject_GetBuffer
 extern set_exception
-extern str_from_cstr_heap
 extern type_stamp_methods
 extern type_type
 extern wrap_buffer_common

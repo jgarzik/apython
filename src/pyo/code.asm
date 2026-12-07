@@ -20,7 +20,6 @@ extern ap_strcmp
 extern obj_decref
 extern obj_incref
 extern obj_richcompare_bool
-extern str_from_cstr
 extern type_type
 extern obj_as_index
 extern bytes_type
