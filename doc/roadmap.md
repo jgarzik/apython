@@ -64,10 +64,10 @@ behavioral tests guarded by `cpython_only` back in.
 
 ## Conformance: the long tail
 
-Suites with the largest remaining mission gaps, by failing tests:
+Suites with the largest remaining mission gaps:
 
-- **Test files.** `test_buffer` 75, `test_dis` 55, `test_array` 39,
-  `test_decimal` 34, `test_pickle` 28, `test_sys` 24, `test_sys_settrace` 10.
+- **Test files.** `test_buffer`, `test_dis`, `test_decimal`, `test_pickle`,
+  `test_sys`.
 - **Packages.** `test_importlib` (frozen-module tests).
 
 Work these by clustering failure messages across modules, not module by
