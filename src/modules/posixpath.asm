@@ -135,6 +135,8 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .ppa_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .ppa_bytes
 
     ; os.PathLike: one __fspath__ call, whose result must itself be a str or
     ; bytes.  Looping would let a __fspath__ returning another PathLike go

@@ -122,6 +122,7 @@ def test_open_bytes_preserves_bytes_name():
 
 # 6. sqlite3 default date/timestamp adapter/converter DeprecationWarning points to caller
 def test_sqlite3_deprecation_warning_filename():
+    expected_file = test_sqlite3_deprecation_warning_filename.__code__.co_filename
     con = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     try:
         cur = con.cursor()
@@ -130,16 +131,16 @@ def test_sqlite3_deprecation_warning_filename():
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             cur.execute("insert into t(d) values (?)", (d,))
-        assert w and os.path.samefile(w[0].filename, __file__), (
-            w[0].filename if w else None, __file__
+        assert w and os.path.samefile(w[0].filename, expected_file), (
+            w[0].filename if w else None, expected_file
         )
         cur.execute("select d from t")
         with warnings.catch_warnings(record=True) as w2:
             warnings.simplefilter("always")
             row = cur.fetchone()
         assert row[0] == d
-        assert w2 and os.path.samefile(w2[0].filename, __file__), (
-            w2[0].filename if w2 else None, __file__
+        assert w2 and os.path.samefile(w2[0].filename, expected_file), (
+            w2[0].filename if w2 else None, expected_file
         )
     finally:
         con.close()
