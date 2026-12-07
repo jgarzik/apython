@@ -778,49 +778,6 @@ DEF_FUNC_LOCAL fileio_set_not_writable
 END_FUNC fileio_set_not_writable
 
 ;; ============================================================================
-;; fileio_set_attr(rdi = self, rsi = name cstr, rdx = value object, borrowed)
-;;   -> rax = 0
-;; Fails: -1
-;;
-;; name / mode / closed are ordinary entries in the instance dict, created on
-;; demand -- instance_new zero-fills, so the dict is NULL until something
-;; needs it.
-;; ============================================================================
-FSA_SELF  equ 8
-FSA_VAL   equ 16
-FSA_KEY   equ 24
-FSA_FRAME equ 32            ; + 0 pushes = 32
-
-DEF_FUNC_LOCAL fileio_set_attr, FSA_FRAME
-    mov [rbp - FSA_SELF], rdi
-    mov [rbp - FSA_VAL], rdx
-    ; Build the key string FIRST, because dict_new below clobbers rsi when
-    ; lazily allocating inst_dict for a fresh FileIO instance.
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov [rbp - FSA_KEY], rax
-    mov rdi, [rbp - FSA_SELF]
-    mov rax, [rdi + PyFileIOObject.inst_dict]
-    test rax, rax
-    jnz .fsa_have_dict
-    call dict_new
-    mov rdi, [rbp - FSA_SELF]
-    mov [rdi + PyFileIOObject.inst_dict], rax
-.fsa_have_dict:
-    mov rdi, [rbp - FSA_SELF]
-    mov rdi, [rdi + PyFileIOObject.inst_dict]
-    mov rsi, [rbp - FSA_KEY]
-    mov rdx, [rbp - FSA_VAL]
-    call dict_set           ; err: returned to the caller, once the name is released
-    mov [rbp - FSA_VAL], rax
-    mov rdi, [rbp - FSA_KEY]
-    call obj_decref
-    mov rax, [rbp - FSA_VAL]
-    leave
-    ret
-END_FUNC fileio_set_attr
-
-;; ============================================================================
 ;; fileio_mode_flags(rdi = mode str) -> rax = open() flags, edx = FIO_ flags
 ;;                                      or rax = -1 on a bad mode
 ;;

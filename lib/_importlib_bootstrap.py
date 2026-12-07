@@ -62,13 +62,14 @@ def _norm_abspath(path):
 
 # Populate __spec__ on modules loaded pre-bootstrap before PathFinder existed
 # (_io, importlib, abc, warnings, zipimport).
+_pre_spec = None
 for _pre_name in ("_io", "importlib", "abc", "warnings", "zipimport"):
     _pre_mod = sys.modules.get(_pre_name)
     if _pre_mod is not None and getattr(_pre_mod, "__spec__", None) is None:
         _pre_spec = _bootstrap_external.PathFinder.find_spec(_pre_name)
         if _pre_spec is not None:
             _bootstrap._init_module_attrs(_pre_spec, _pre_mod)
-del _pre_name, _pre_mod
+del _pre_name, _pre_mod, _pre_spec
 
 # Populate __main__.__loader__ (and absolutize script __main__.__file__) to
 # match CPython's startup metadata across -c, stdin, .py, and .pyc runs.

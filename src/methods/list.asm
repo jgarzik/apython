@@ -1588,7 +1588,6 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_ITER]
     call obj_decref
     jmp .extend_iter_raised
-    jmp .extend_iter_raised
 END_FUNC list_method_extend
 
 ;; ============================================================================

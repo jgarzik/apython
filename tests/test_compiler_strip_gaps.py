@@ -25,10 +25,12 @@ try:
 except SyntaxError as e:
     print("genexp assign err:", e.msg)
 
-# 4. Py2 print >> stream migration hint
+# 4. Py2 print >> stream migration hint (including long RHS type names)
+_LongStream = type("L" * 300, (), {})
 for label, fn in [
     ("print >> stderr", lambda: print >> sys.stderr),
     ("print >> 42", lambda: print >> 42),
+    ("print >> long", lambda: print >> _LongStream()),
     ("max >> stderr", lambda: max >> sys.stderr),
     ("print << stderr", lambda: print << sys.stderr),
 ]:
