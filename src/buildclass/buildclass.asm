@@ -1787,19 +1787,20 @@ TFP_RSP   equ 40 + TFP_SUB
     je .bc_no_set_base
     lea rcx, [rel type_call]
     cmp rdi, rcx
-    je .bc_no_set_base
+    je .bc_static_type_call
     ; Inherit the constructor from the base (for bytearray, etc.)
     mov [r12 + PyTypeObject.tp_new], rdi
 
-    ; A base that OWNS references -- property, staticmethod, classmethod, the
-    ; three static bases with a tp_clear -- needs its fields released and
-    ; traced, and its subclass is instance-shaped besides: it has a __dict__
-    ; and may have __slots__.  bytes, bytearray and memoryview have neither a
+    ; A base that OWNS references -- property, staticmethod, classmethod, and
+    ; static GC bases with tp_clear -- needs its fields released and traced,
+    ; and its subclass is instance-shaped besides: it has a __dict__ and may
+    ; have __slots__.  bytes, bytearray and memoryview have neither a
     ; tp_traverse nor a tp_clear, keep their data inline, and are what
     ; builtin_sub_dealloc was written for.
     mov rcx, [rax + PyTypeObject.tp_clear]
     test rcx, rcx
     jz .bc_sub_plain
+.bc_static_clear_inherit:
     mov [r12 + PyTypeObject.tp_clear], rcx
     mov rcx, [rax + PyTypeObject.tp_traverse]
     mov [r12 + PyTypeObject.tp_traverse], rcx
@@ -1807,6 +1808,15 @@ TFP_RSP   equ 40 + TFP_SUB
     lea rcx, [rel descr_sub_dealloc]
     mov [r12 + PyTypeObject.tp_dealloc], rcx
     jmp .bc_container_sub
+
+.bc_static_type_call:
+    ; Static bases using type_call for __new__/__init__ (e.g. _pickle.Pickler,
+    ; _elementtree.Element) keep type_call as tp_new but still need subclasses
+    ; to inherit tp_clear/tp_traverse/descr_sub_dealloc and protocol slots.
+    mov rcx, [rax + PyTypeObject.tp_clear]
+    test rcx, rcx
+    jnz .bc_static_clear_inherit
+    jmp .bc_no_set_base
 
 .bc_sub_plain:
     ; Use builtin_sub_dealloc instead of instance_dealloc

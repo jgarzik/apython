@@ -198,3 +198,17 @@ for proto in range(pickle.HIGHEST_PROTOCOL + 1):
         assert got == {"k": [1, 2, 3]}
 gc.collect()
 print("OK roundtrip 0..5")
+
+# 9. Pickler subclass releases pickled objects on dealloc (no memo leak)
+import weakref
+class _TrackedObj:
+    pass
+class _SubPickler(_pickle.Pickler):
+    pass
+_o = _TrackedObj()
+_wr = weakref.ref(_o)
+_p = _SubPickler(io.BytesIO())
+_p.dump(_o)
+del _o, _p
+gc.collect()
+print("OK subclass dealloc releases memo", _wr() is None)
