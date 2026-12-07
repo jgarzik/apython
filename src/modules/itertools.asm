@@ -2593,7 +2593,9 @@ END_FUNC callable_iter_new
 ;; has no Python frame of its own for it to stop at.
 CIN_SELF  equ 8
 CIN_RES   equ 16
-CIN_FRAME equ 32            ; + 0 pushes = 32
+CIN_CALL  equ 24
+CIN_SENT  equ 32
+CIN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     mov [rbp - CIN_SELF], rdi
     mov rdi, [rdi + CI_CALL]
@@ -2604,34 +2606,75 @@ DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
     jz .cin_not_callable
+    ; Hold a local reference on the callable across the call so re-entrant
+    ; exhaustion cannot free it while it is running.
+    INCREF rdi
+    mov [rbp - CIN_CALL], rdi
     xor esi, esi                ; no arguments
     xor edx, edx
     call rax
-    test rax, rax
-    jz .cin_failed              ; the callable raised; hand it on
     mov [rbp - CIN_RES], rax
+    mov rdi, [rbp - CIN_CALL]
+    call obj_decref
+    mov rax, [rbp - CIN_RES]
+    test rax, rax
+    jz .cin_call_failed         ; the callable raised
+
+    ; If the callable re-entrantly exhausted this iterator (gh-101892),
+    ; discard its return value and report exhaustion.
+    mov rcx, [rbp - CIN_SELF]
+    cmp qword [rcx + CI_CALL], 0
+    je .cin_reached
+
+    ; Hold a local reference on the sentinel across == in case __eq__
+    ; re-entrantly exhausts this iterator.
+    mov rsi, [rcx + CI_SENT]
+    INCREF_V rsi, rdx
+    mov [rbp - CIN_SENT], rsi
 
     ; CPython compares with ==, not identity, and a comparison that itself
     ; raises propagates.
     mov rdi, rax
-    mov rax, [rbp - CIN_SELF]
-    mov rsi, [rax + CI_SENT]
     mov edx, PY_EQ
     call obj_richcompare_bool   ; err: -1 checked below
+    mov [rbp - CIN_CALL], rax
+    mov rdi, [rbp - CIN_SENT]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - CIN_CALL]
     cmp eax, -1
     je .cin_cmp_failed
     test eax, eax
     jnz .cin_reached
+    mov rcx, [rbp - CIN_SELF]
+    cmp qword [rcx + CI_CALL], 0
+    je .cin_reached
 
     mov rax, [rbp - CIN_RES]    ; tp_iternext hands back a Value, not a pair
     leave
     ret
 
+.cin_call_failed:
+    ; StopIteration raised by the callable permanently exhausts the iterator.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .cin_failed
+    extern exc_isinstance
+    lea rsi, [rel exc_StopIteration_type]
+    call exc_isinstance         ; err: static exc type cannot fail
+    test eax, eax
+    jz .cin_failed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .cin_clear_and_exhaust
+
 .cin_reached:
-    ; The sentinel came back.  Drop the value, release the callable so a
-    ; second next() cannot call it again, and report exhaustion.
+    ; The sentinel came back (or re-entrant exhaustion occurred).  Drop the
+    ; value, release the callable so a second next() cannot call it again, and
+    ; report exhaustion.
     mov rdi, [rbp - CIN_RES]
     DECREF_V rdi, rsi
+.cin_clear_and_exhaust:
     mov rax, [rbp - CIN_SELF]
     mov rdi, [rax + CI_CALL]
     mov qword [rax + CI_CALL], 0
@@ -2663,6 +2706,74 @@ DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     leave
     ret
 END_FUNC callable_iter_iternext
+
+;; callable_iter_reduce(rdi = args Value[], rsi = nargs)
+;;   -> rax = (iter, (callable, sentinel)) or (iter, ((),))
+;; Fails: 0
+CIR_SELF  equ 8
+CIR_ITER  equ 16
+CIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global callable_iter_reduce
+DEF_FUNC callable_iter_reduce, CIR_FRAME
+    test rsi, rsi
+    jz .cir_args
+    mov rax, [rdi]
+    mov [rbp - CIR_SELF], rax
+
+    ; Look up builtins.iter BEFORE inspecting CI_CALL so a mutating builtins
+    ; lookup that exhausts this iterator is reflected in the result.
+    extern ir_iter_builtin
+    call ir_iter_builtin
+    test rax, rax
+    jz .cir_fail
+    mov [rbp - CIR_ITER], rax
+
+    mov rax, [rbp - CIR_SELF]
+    cmp qword [rax + CI_CALL], 0
+    je .cir_exhausted
+
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .cir_fail
+    mov rcx, [rbp - CIR_SELF]
+    mov rdx, [rcx + CI_CALL]
+    INCREF rdx
+    mov r8, [rcx + CI_SENT]
+    INCREF_V r8, r9
+    mov r9, [rax + PyTupleObject.ob_item]
+    mov [r9], rdx
+    mov [r9 + 8], r8
+    jmp .cir_wrap
+
+.cir_exhausted:
+    xor edi, edi
+    call tuple_new
+    test rax, rax
+    jz .cir_fail
+    mov rdi, rax
+    extern ir_one_tuple
+    call ir_one_tuple
+    test rax, rax
+    jz .cir_fail
+
+.cir_wrap:
+    mov rdi, [rbp - CIR_ITER]
+    mov rsi, rax
+    xor edx, edx
+    xor ecx, ecx
+    extern ir_reduce_tuple
+    call ir_reduce_tuple
+    leave
+    ret
+
+.cir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+.cir_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC callable_iter_reduce
 
 ;; callable_iter_traverse(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
@@ -2828,6 +2939,7 @@ filter_iter_name:    db "filter", 0
 reversed_iter_name:  db "reversed", 0
 seq_iter_name:       db "iterator", 0
 callable_iter_name:  db "callable_iterator", 0
+list_rev_iter_name:  db "list_reverseiterator", 0
 
 ; Enumerate iterator type
 align 8
@@ -3089,6 +3201,45 @@ reversed_iter_type:
     dq iter_traverse_one                        ; tp_traverse
     dq iter_clear_one                           ; tp_clear
     dq 0 ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+
+; List reverse iterator type (distinct from generic reversed so exhausted
+; __reduce__ yields (reversed, ([],)) and type(reversed([])) matches CPython).
+align 8
+global list_rev_iter_type
+list_rev_iter_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq list_rev_iter_name       ; tp_name
+    dq ITER_OBJ_SIZE            ; tp_basicsize
+    dq reversed_dealloc         ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq itertools_iter_self      ; tp_iter
+    dq reversed_iternext        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
+    dq 0                        ; tp_bases
+    dq iter_traverse_one        ; tp_traverse
+    dq iter_clear_one           ; tp_clear
+    dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version

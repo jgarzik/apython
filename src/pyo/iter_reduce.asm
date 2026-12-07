@@ -105,9 +105,6 @@ DEF_FUNC ir_iter_builtin, IIB_FRAME
     mov rax, [rbp - IIB_DICT]
     jmp .iib_done
 .iib_default:
-    mov rax, [rel ir_iter_cached]
-    test rax, rax
-    jnz .iib_done
     mov rdi, [rel builtins_dict_global]
     test rdi, rdi
     jz .iib_none
@@ -126,9 +123,6 @@ DEF_FUNC ir_iter_builtin, IIB_FRAME
     mov rdi, [rbp - IIB_NAME]
     call obj_decref             ; the name
     mov rax, [rbp - IIB_DICT]
-    test rax, rax
-    jz .iib_none
-    mov [rel ir_iter_cached], rax
 .iib_done:
     leave
     ret
@@ -382,8 +376,8 @@ END_FUNC %1_reduce
 DEF_SEQITER_REDUCE list_iter,      ir_empty_list,      0
 DEF_SEQITER_REDUCE tuple_iter,     ir_empty_tuple,     0
 DEF_SEQITER_REDUCE str_iter,       ir_empty_str,       1
-DEF_SEQITER_REDUCE bytes_iter,     ir_empty_bytes,     0
-DEF_SEQITER_REDUCE bytearray_iter, ir_empty_bytearray, 0
+DEF_SEQITER_REDUCE bytes_iter,     ir_empty_tuple,     0
+DEF_SEQITER_REDUCE bytearray_iter, ir_empty_tuple,     0
 DEF_SEQITER_REDUCE seq_iter,       ir_empty_tuple,     0
 
 ;; ============================================================================
@@ -1307,9 +1301,7 @@ DEF_FUNC longrange_iter_length_hint
 END_FUNC longrange_iter_length_hint
 
 section .bss
-ir_iter_cached: resq 1
 ir_getattr_cached: resq 1
-ir_reversed_cached: resq 1
 
 section .text
 
@@ -1452,9 +1444,32 @@ END_FUNC dlh_count
 ;; ir_reversed_builtin() -> rax = the `reversed` builtin object, borrowed, or 0
 ;; ============================================================================
 DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
-    mov rax, [rel ir_reversed_cached]
+    mov rax, [gs:ThreadState.eval_saved_r12]
     test rax, rax
-    jnz .irb_done
+    jz .irb_default
+    mov rdi, [rax + PyFrame.builtins]
+    test rdi, rdi
+    jz .irb_default
+    cmp rdi, [rel builtins_dict_global]
+    je .irb_default
+    mov [rbp - IIB_DICT], rdi
+    CSTRING rdi, "reversed"
+    call str_from_cstr_heap
+    mov [rbp - IIB_NAME], rax
+    mov rdi, [rbp - IIB_DICT]
+    mov rsi, rax
+    call ns_mapping_get         ; err: 0 checked below
+    mov [rbp - IIB_DICT], rax
+    mov rdi, [rbp - IIB_NAME]
+    call obj_decref
+    mov rax, [rbp - IIB_DICT]
+    test rax, rax
+    jz .irb_none
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - IIB_DICT]
+    jmp .irb_done
+.irb_default:
     mov rdi, [rel builtins_dict_global]
     test rdi, rdi
     jz .irb_none
@@ -1469,9 +1484,6 @@ DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
     mov rdi, [rbp - IIB_NAME]
     call obj_decref
     mov rax, [rbp - IIB_DICT]
-    test rax, rax
-    jz .irb_none
-    mov [rel ir_reversed_cached], rax
 .irb_done:
     leave
     ret
@@ -1537,7 +1549,19 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     ret
 
 .revr_exhausted:
+    ; list_reverseiterator reduces to (reversed, ([],)) when exhausted; generic
+    ; reversed reduces to (reversed, ((),)).
+    mov rax, [rbp - REVR_SELF]
+    mov rcx, [rax + PyObject.ob_type]
+    extern list_rev_iter_type
+    lea rdx, [rel list_rev_iter_type]
+    cmp rcx, rdx
+    jne .revr_empty_tuple
+    call ir_empty_list
+    jmp .revr_have_empty
+.revr_empty_tuple:
     call ir_empty_tuple
+.revr_have_empty:
     test rax, rax
     jz .revr_fail
     mov rdi, rax

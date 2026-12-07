@@ -1691,7 +1691,7 @@ END_FUNC list_method_remove
 ;; list_method_reversed(args, nargs) -> reversed iterator
 ;; args[0]=self
 ;; ============================================================================
-extern reversed_iter_type
+extern list_rev_iter_type
 DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
@@ -1699,7 +1699,7 @@ DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
 
     ; Allocate PyListIterObject (gc_alloc + tracked, same layout as builtin_reversed).
     mov edi, PyListIterObject_size
-    lea rsi, [rel reversed_iter_type]
+    lea rsi, [rel list_rev_iter_type]
     extern gc_alloc
     call gc_alloc
 

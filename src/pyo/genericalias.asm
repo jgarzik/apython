@@ -402,12 +402,21 @@ END_FUNC ga_iter_dunder_next
 GAIR_SELF  equ 8
 GAIR_ITEM  equ 16
 GAIR_ARGS  equ 24
-GAIR_FRAME equ 32                       ; + 0 pushes = 32, 16-aligned
+GAIR_ITER  equ 32
+GAIR_FRAME equ 48                       ; + 0 pushes = 48, 16-aligned
 global ga_iter_reduce
 DEF_FUNC ga_iter_reduce, GAIR_FRAME
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GAIR_SELF], rax
+    ; Look up builtins.iter BEFORE inspecting GAITER_OBJ so a mutating
+    ; builtins lookup that exhausts this iterator is reflected in the result.
+    extern ir_iter_builtin
+    call ir_iter_builtin
+    test rax, rax
+    jz .fail
+    mov [rbp - GAIR_ITER], rax
+    mov rax, [rbp - GAIR_SELF]
     mov rcx, [rax + GAITER_OBJ]
     test rcx, rcx
     jz .empty
@@ -441,19 +450,12 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     mov rdx, [rbp - GAIR_ITEM]
     mov [rcx], rdx                      ; transfers ownership
     mov [rbp - GAIR_ARGS], rax
-    extern ir_iter_builtin
-    call ir_iter_builtin
-    test rax, rax
-    jz .fail_args
-    push rax
-    sub rsp, 8
     mov edi, 2
     call tuple_new
-    mov rdx, rax
-    add rsp, 8
-    pop rcx
-    test rdx, rdx
+    test rax, rax
     jz .fail_args
+    mov rdx, rax
+    mov rcx, [rbp - GAIR_ITER]
     INCREF rcx
     mov r8, [rdx + PyTupleObject.ob_item]
     mov [r8], rcx

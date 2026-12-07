@@ -2821,15 +2821,20 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
 .sync:
 
     mov edx, [rax + AstNode.b]          ; the iterable
+    mov [rbp - CST_SPILL], rdx
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_SPILL]
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_GET_ITER
     xor edx, edx
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 
     mov rdi, r12
@@ -2845,10 +2850,14 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
     mov rdi, r12
     mov rsi, [rbp - CST_I]
     call cg_label_bind
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_SPILL]
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_FOR_ITER
     mov rdx, [rbp - CST_TMP]
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump
 
     mov rdi, rbx

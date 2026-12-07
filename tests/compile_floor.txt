@@ -561,6 +561,7 @@ test_iterator_cycles
 test_iterator_dunders
 test_iterator_length_hint
 test_iterator_slots
+test_iter_edges
 test_iter_free_during_iteration
 test_iter_sentinel
 test_itertools_compress_batched
