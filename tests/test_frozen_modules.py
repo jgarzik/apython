@@ -105,4 +105,13 @@ assert g2["fn2"].__module__ is None
 g2["__name__"] = "added_later"
 assert g2["fn2"].__module__ is None
 
+# 7. str subclasses are accepted by _imp frozen lookups (e.g. pdb._ModuleTarget)
+class StrSub(str):
+    pass
+
+assert _imp.is_frozen(StrSub("__hello__")) is True
+assert _imp.is_frozen(StrSub("not_a_frozen_mod")) is False
+assert _imp.find_frozen(StrSub("__hello__")) == (None, False, "__hello__")
+assert _imp.find_frozen(StrSub("not_a_frozen_mod")) is None
+
 print("OK")

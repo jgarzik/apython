@@ -2087,6 +2087,26 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     je .bb_apply_line
     cmp eax, OP_JUMP_FORWARD
     je .bb_apply_line
+    cmp eax, OP_POP_EXCEPT
+    je .bb_apply_line
+    cmp eax, OP_LOAD_CONST
+    je .bb_apply_line
+    cmp eax, OP_STORE_FAST
+    je .bb_apply_line
+    cmp eax, OP_STORE_NAME
+    je .bb_apply_line
+    cmp eax, OP_STORE_DEREF
+    je .bb_apply_line
+    cmp eax, OP_STORE_GLOBAL
+    je .bb_apply_line
+    cmp eax, OP_DELETE_FAST
+    je .bb_apply_line
+    cmp eax, OP_DELETE_NAME
+    je .bb_apply_line
+    cmp eax, OP_DELETE_DEREF
+    je .bb_apply_line
+    cmp eax, OP_DELETE_GLOBAL
+    je .bb_apply_line
     cmp eax, OP_RERAISE
     jne .bb_after_instr
     cmp dword [r8 + Instr.oparg], 0

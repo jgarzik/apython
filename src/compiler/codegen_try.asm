@@ -1021,24 +1021,15 @@ DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     je .plain_exit
     mov rdi, r12
     call cg_pop_handler
-    ; Normal exit cleanup inherits the last statement's full location, matching
-    ; CPython (only the exceptional cleanup path below carries NO_LOCATION).
-    mov ecx, [r12 + CompUnit.lastline]
-    mov [r12 + CompUnit.curline], ecx
-    mov eax, [r12 + CompUnit.lastend]
-    mov [r12 + CompUnit.curend], eax
-    mov eax, [r12 + CompUnit.lastcol]
-    mov [r12 + CompUnit.curcol], eax
-    mov eax, [r12 + CompUnit.lastendcol]
-    mov [r12 + CompUnit.curendcol], eax
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
+    xor ecx, ecx
     call cg_emit
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OE_NAME]
-    mov ecx, [r12 + CompUnit.lastline]
+    xor ecx, ecx
     call cg_clear_exc_name
     test eax, eax
     jz .fail

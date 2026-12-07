@@ -58,4 +58,46 @@ for val in (1.2345, 1.5 + 2.5j, 1 << 200):
 big_int_sample = (123321, 123321)
 assert marshal.loads(marshal.dumps(big_int_sample, 4)) == big_int_sample
 
+# 5. Many sibling expressions in one f-string must not read stale Token* after Comp.tokens grows
+x = "X"
+for n in (250, 255, 256, 260):
+    assert eval("f'" + ("{x} " * n) + "'") == (x + " ") * n
+
+# 6. Normal except-as cleanup after an unexecuted conditional raise must not emit a trace line event
+import sys
+
+def _except_cleanup_trace():
+    val = 0
+    try:
+        1 / val
+    except ZeroDivisionError as err:
+        if val:
+            raise
+    return "done"
+
+_events = []
+_base = _except_cleanup_trace.__code__.co_firstlineno
+def _tracer(frame, event, arg):
+    if frame.f_code is _except_cleanup_trace.__code__:
+        _events.append((frame.f_lineno - _base, event))
+    return _tracer
+
+sys.settrace(_tracer)
+try:
+    assert _except_cleanup_trace() == "done"
+finally:
+    sys.settrace(None)
+
+assert _events == [
+    (0, "call"),
+    (1, "line"),
+    (2, "line"),
+    (3, "line"),
+    (3, "exception"),
+    (4, "line"),
+    (5, "line"),
+    (7, "line"),
+    (7, "return"),
+], _events
+
 print("OK")

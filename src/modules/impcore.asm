@@ -840,7 +840,18 @@ DEF_FUNC_LOCAL impcore_find_frozen, IFF_FRAME
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .iff_type
+    je .iff_str_ok
+    push rdi
+    push rax
+    mov rdi, rcx
+    mov rsi, rdx
+    call type_is_subtype
+    mov ecx, eax
+    pop rax
+    pop rdi
+    test ecx, ecx
+    jz .iff_type
+.iff_str_ok:
     ; Save name ptr in IFF_ENTRY temporarily, evaluate withdata truthiness
     mov [rbp - IFF_ENTRY], rax
     mov rdi, [rdi + 8]

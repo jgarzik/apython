@@ -49,6 +49,7 @@ FS2_PSTART equ 72         ; where the literal run being accumulated started
 FS2_NODE  equ 80
 FS2_BUF   equ 112         ; a Buf lives here
 FS2_SWARN equ 120         ; saved Comp.str_warned across nested f-strings
+FS2_TOONEST equ 128       ; TF_STR_TOO_NESTED copied before Comp.tokens grows
 FS2_FRAME equ 152         ; + 3 pushes = 176
 
 section .text
@@ -164,6 +165,10 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     test eax, TF_STR_RAW
     setnz cl
     mov [rbp - FS2_RAW], rcx
+    xor ecx, ecx
+    test eax, TF_STR_TOO_NESTED
+    setnz cl
+    mov [rbp - FS2_TOONEST], rcx
 
     ; Find the text between the quotes, exactly as par_string_body does.
     mov r12, [rsi + Token.start]
@@ -192,8 +197,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov edx, 3
 .have_quotes:
     add r12, rdx
-    mov rax, [rbp - FS2_TOK]
-    test word [rax + Token.flags], TF_STR_TOO_NESTED
+    cmp qword [rbp - FS2_TOONEST], 0
     jnz .have_quotes_end
     sub r13, rdx
 .have_quotes_end:
@@ -331,8 +335,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     jmp .scan
 
 .flush_last:
-    mov rax, [rbp - FS2_TOK]
-    test word [rax + Token.flags], TF_STR_TOO_NESTED
+    cmp qword [rbp - FS2_TOONEST], 0
     jnz .too_nested_tok
     call .flush
     test eax, eax
