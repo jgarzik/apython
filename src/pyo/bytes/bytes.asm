@@ -1319,20 +1319,49 @@ END_FUNC bytes_latin1_from_str
 
 ;; bytes_mod_as_str(rdi = a Value) -> a new str, or 0 if it is not bytes-like
 ;; str_mod_impl calls it for %s and %b, which is where the conversion is known.
+;; Supports bytes/bytearray (and subclasses), memoryview, and __bytes__.
 global bytes_mod_as_str
-DEF_FUNC bytes_mod_as_str
+BMA_RES   equ 8
+BMA_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC bytes_mod_as_str, BMA_FRAME
     V_TEST_PTR rdi, rax
     ja .bma_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .bma_yes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .bma_yes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jnz .bma_yes
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
-    jne .bma_no
+    je .bma_yes
+    ; Fall back to __bytes__ dunder on objects that implement it (PEP 461).
+    CSTRING rsi, "__bytes__"
+    call dunder_call_1          ; err: 0 means absent or exception pending
+    test rax, rax
+    jz .bma_no
+    mov [rbp - BMA_RES], rax
+    V_TEST_PTR rax, rcx
+    ja .bma_dunder_bad
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .bma_dunder_bad
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rax + PyBytesObject.ob_size]
+    call bytes_latin1_to_str
+    mov rdi, [rbp - BMA_RES]
+    mov [rbp - BMA_RES], rax
+    call obj_decref
+    mov rax, [rbp - BMA_RES]
+    leave
+    ret
+.bma_dunder_bad:
+    mov rdi, rax
+    CSTRING rsi, "__bytes__ returned non-bytes (type "
+    CSTRING rdx, ")"
+    call set_typed_message
+    mov rdi, [rbp - BMA_RES]
+    DECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
 .bma_yes:
     call bytes_like_ptr_len     ; rax = data, r10 = length
     test ecx, ecx

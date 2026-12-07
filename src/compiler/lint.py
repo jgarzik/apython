@@ -130,6 +130,7 @@ NORETURN = frozenset((
     'raise_exception_obj',
     'raise_type_error_with_name',
     'raise_type_error_with_typename',
+    'raise_not_callable_error',
     'raise_callable_arg',
     'raise_no_attribute',
     'unpack_bad_type',

@@ -518,11 +518,34 @@ extern str_from_cstr_heap
     ret
 
 .is_all_absent:
-    ; Not in the module's dict; try importing it as a submodule (matching
-    ; CPython's _handle_fromlist and IMPORT_FROM for names listed in __all__).
+    ; Not in the module's dict: first try getattr (PEP 562 module __getattr__
+    ; or type descriptors), then fall back to importing a submodule.
     call .is_all_name
     mov [rbp - IS_SUBNAME], rsi
     mov rdi, [rbp - IS_MOD]
+    call obj_getattr_opt        ; err: 0 checked below (AttributeError vs pending error)
+    test rax, rax
+    jz .is_all_try_submod
+    mov rdx, rax
+    mov rdi, [rbp - IS_LOCALS]
+    mov rsi, [rbp - IS_SUBNAME]
+    push rdx
+    sub rsp, 8
+    call dict_set               ; err: tested below after releasing getattr ref
+    add rsp, 8
+    pop rdi
+    push rax
+    sub rsp, 8
+    DECREF_V_VM rdi, rcx
+    add rsp, 8
+    pop rax
+    ERR_M1_JUMP
+    jmp .is_all_next
+.is_all_try_submod:
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .is_all_propagate
+    mov rdi, [rbp - IS_MOD]
+    mov rsi, [rbp - IS_SUBNAME]
     extern import_submodule_attr
     call import_submodule_attr  ; err: 0 goes to .is_all_really_absent, which hands on a pending exception first
     test rax, rax

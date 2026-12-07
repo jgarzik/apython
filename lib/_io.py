@@ -2315,9 +2315,7 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
             file = fspath(file)
             if not isinstance(file, (str, bytes)):
                 raise TypeError("expected __fspath__() to return str or bytes")
-        if isinstance(file, bytes):
-            file = file.decode()
-        if not isinstance(file, str):
+        if not isinstance(file, (str, bytes)):
             # CPython names the kinds it takes rather than showing the value:
             # "expected str, bytes or os.PathLike object, not float".  The old
             # wording here was _pyio's, and _pyio is not what `open` is.

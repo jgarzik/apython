@@ -27,8 +27,20 @@ extern set_binop_type_error_ex
 extern set_typed_message
 extern set_callable_arg
 extern set_attribute_error
+extern set_not_callable_error
 
 section .text.hot
+
+;; ============================================================================
+;; raise_not_callable_error(rdi = Value)
+;;   -> does not return: set_not_callable_error, then the unwind
+;; ============================================================================
+DEF_FUNC raise_not_callable_error
+    NORETURN_ALIGN
+    call set_not_callable_error
+    leave
+    jmp eval_exception_unwind
+END_FUNC raise_not_callable_error
 
 ;; ============================================================================
 ;; raise_type_error_with_name(rdi = a message with one \x01, rsi = a Value)

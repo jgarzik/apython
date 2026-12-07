@@ -52,30 +52,56 @@ def formatter_parser(format_string):
                         break
                 i += 1
             if depth != 0:
-                raise ValueError("Single '{' encountered in format string")
+                if start == n:
+                    raise ValueError("Single '{' encountered in format string")
+                tail = format_string[start:]
+                bdepth = 0
+                for j, ch in enumerate(tail):
+                    if ch == '[':
+                        bdepth += 1
+                    elif ch == ']':
+                        bdepth -= 1
+                    elif bdepth == 0:
+                        if ch == ':':
+                            raise ValueError("unmatched '{' in format spec")
+                        elif ch == '!':
+                            after = tail[j + 1:]
+                            if not after:
+                                raise ValueError("end of string while looking for conversion specifier")
+                            if len(after) > 1 and after[1] != ':':
+                                raise ValueError("expected ':' after conversion specifier")
+                            raise ValueError("unmatched '{' in format spec")
+                raise ValueError("expected '}' before end of string")
             body = format_string[start:i]
             i += 1
 
             # The spec is after the first ':' that is not inside [] -- an
             # index can contain one -- and the conversion after the first '!'
-            # before that, unless it is '!=' inside an index.
+            # before that, unless inside [...].
             spec = None
             conv = None
             depth = 0
+            bang = -1
             for j, ch in enumerate(body):
                 if ch == '[':
                     depth += 1
                 elif ch == ']':
                     depth -= 1
-                elif depth == 0 and ch == ':':
-                    spec = body[j + 1:]
-                    body = body[:j]
-                    break
-            if len(body) >= 2 and body[-2] == '!':
-                conv = body[-1]
-                body = body[:-2]
-            elif body.endswith('!'):
-                raise ValueError("unmatched '{' in format spec")
+                elif depth == 0:
+                    if ch == ':' :
+                        spec = body[j + 1:]
+                        body = body[:j]
+                        break
+                    elif ch == '!' and bang == -1:
+                        bang = j
+            if bang != -1:
+                after = body[bang + 1:]
+                if not after:
+                    raise ValueError("unmatched '{' in format spec")
+                if len(after) > 1:
+                    raise ValueError("expected ':' after conversion specifier")
+                conv = after
+                body = body[:bang]
             if spec is None:
                 spec = ''
             out.append((''.join(literal), body, spec, conv))

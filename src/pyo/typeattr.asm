@@ -350,6 +350,10 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     extern wrapper_descriptor_type
     lea rdx, [rel wrapper_descriptor_type]
     cmp rbx, rdx
+    je .tcf_set_md
+    extern lru_cache_type
+    lea rdx, [rel lru_cache_type]
+    cmp rbx, rdx
     jne .tcf_no_md
 .tcf_set_md:
     or eax, CPY_TPFLAGS_METHOD_DESCRIPTOR

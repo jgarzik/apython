@@ -118,6 +118,7 @@ test_bytes_strmethods
 test_bytes_str_text
 test_bytes_subclass_dict
 test_bz2
+test_c3_stdlib_gaps
 test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
