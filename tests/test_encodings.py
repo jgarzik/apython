@@ -85,10 +85,7 @@ print("☃☄★".encode("cp1252", "xmlcharrefreplace"))
 
 print("--- a name nobody ships is a LookupError, not something worse ---")
 #
-# The multi-byte CJK codecs and the transform codecs (base64_codec, rot_13)
-# are not tables and are not here; see doc/divergences.md.  What is tested is
-# that an unknown name fails the same way in both, since that is the shape a
-# program catches.
+# Verify that unknown codec names raise LookupError identically to CPython.
 for name in ("no-such-codec", "cp9999", "cp1252x", "iso8859_99"):
     try:
         "a".encode(name)

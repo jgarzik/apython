@@ -14,9 +14,9 @@
 # that did it.  CPython's test_os.TestScandir.test_uninstantiable is three
 # lines and does exactly this.
 #
-# This is the same shape CLAUDE.md records for mappingproxy: "calling it fell
-# through to the ordinary class-construction path and left its fields holding
-# whatever was there".
+# Uninstantiable static types must reject direct calls rather than falling
+# through to ordinary class construction and leaving internal fields
+# uninitialised.
 import gc
 import io
 import os

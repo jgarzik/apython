@@ -636,11 +636,8 @@ END_FUNC builtin_func_reduce
 ;; method_reduce(rdi = args Value[], rsi = nargs) -> rax = a Value
 ;; Fails: 0
 ;;
-;; A bound method -- which in this tree is also what a bound BUILTIN is, the
-;; divergence doc/divergences.md records -- reduces to (getattr, (self, name)),
-;; exactly as CPython's method_reduce does.  It is the second largest cluster
-;; in the pickle sweep after the iterators: anything holding a bound method,
-;; which is most callbacks, could not be pickled at all.
+;; A bound method (including a bound builtin, which shares the method type
+;; here) reduces to (getattr, (self, name)), matching CPython's method_reduce.
 ;; ============================================================================
 MTR_SELF  equ 8
 MTR_FRAME equ 16            ; 0 pushes, 16-aligned

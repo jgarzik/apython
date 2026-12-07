@@ -161,14 +161,8 @@ print("AsyncMock:", asyncio.run(am()), am.await_count)
 print("asyncio.iscoroutinefunction:", asyncio.iscoroutinefunction(am))
 
 
-# IsolatedAsyncioTestCase imports, and does not RUN here.  It drives its
-# coroutines through asyncio.Runner -- one loop kept open across asyncSetUp,
-# the test and asyncTearDown, reachable as runner.get_loop() -- and this
-# tree's loop is assembly that owns its own lifecycle: _asynciocore.run()
-# creates a loop, runs one coroutine on it and tears it down, with no way to
-# hold one open.  A Runner whose run() started a fresh loop each time would
-# pass a test that shares nothing across those three and fail confusingly for
-# any that does, so there is none; doc/divergences.md records it.
+# Smoke-check that unittest.IsolatedAsyncioTestCase imports and subclasses
+# unittest.TestCase.
 print("IsolatedAsyncioTestCase imports:",
       unittest.IsolatedAsyncioTestCase.__name__,
       issubclass(unittest.IsolatedAsyncioTestCase, unittest.TestCase))

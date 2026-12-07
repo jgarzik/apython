@@ -10,12 +10,12 @@
 # means importing _io before anything runs, and that is 1.1 ms -> 2.9 ms on
 # EVERY invocation of the interpreter.  Only a program that asks pays.
 #
-# Two things this file does NOT compare against CPython, both recorded in
-# doc/divergences.md.  The binary half is an _io.FileIO on the same descriptor
-# rather than the BufferedWriter CPython's text layer sits on -- so its type
-# name differs.  And because the two halves here write to one descriptor
-# independently, handing out the binary half turns the text half's buffering
-# OFF, which keeps mixed writes in program order; CPython, whose text layer sits
+# Two things this file does NOT compare against CPython: the binary half is an
+# _io.FileIO on the same descriptor rather than the BufferedWriter CPython's
+# text layer sits on (so its type name differs), and because the two halves
+# write to one descriptor independently, handing out the binary half turns the
+# text half's buffering off to keep mixed writes in program order; CPython,
+# whose text layer sits
 # on its binary one, emits its buffered text last instead.
 
 import sys

@@ -632,8 +632,8 @@ DEF_FUNC_LOCAL unicodedata_numeric, UDNM_FRAME
     cvtsi2sd xmm0, qword [rax + 8]
     cvtsi2sd xmm1, qword [rax + 16]
     divsd xmm0, xmm1
-    call float_from_f64         ; the double is in xmm0, and it answers a PAIR
-    leave                       ; 2**48 out -- the shape CLAUDE.md names
+    call float_from_f64         ; double in xmm0 -> NaN-boxed float Value in rax
+    leave
     ret
 .udnm_none:
     mov rax, [rbp - UDNM_DEF]

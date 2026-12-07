@@ -1,10 +1,6 @@
 ; methods/tuple.asm - tuple methods
 ;
-; tuple's dunders and its two public methods.  They lived in methods/list.asm,
-; which made that the largest file in the directory and left tuple as the one
-; builtin type whose methods did not sit beside its own name -- the pairing
-; CLAUDE.md describes, where methods/X.asm is X's methods and pyo/X.asm is X
-; itself.
+; tuple's dunders and its two public methods.
 
 %include "macros.inc"
 %include "object.inc"

@@ -551,7 +551,7 @@ END_FUNC systrace_profile
 ;; The profile hook's c_* events are for C functions only, and the argument
 ;; they carry is the function itself.  A builtin bound to an instance is an
 ;; ordinary method object here where CPython has a second builtin type, so
-;; both shapes have to be unwrapped -- see doc/divergences.md.
+;; both shapes have to be unwrapped.
 ;; ============================================================================
 global systrace_c_callable
 DEF_FUNC_BARE systrace_c_callable

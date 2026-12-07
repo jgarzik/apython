@@ -1,10 +1,8 @@
 ; pyo/bytearray.asm - the bytearray type
 ;
-; bytes and bytearray were one file of 178k, against CLAUDE.md's 100k limit
-; for a hand-written one.  The seam is the one the file itself marked: a
-; bytearray keeps its data OUT of line, in an allocation of its own that
-; doubles as it fills, which is the half that grew -- append, extend, insert,
-; the slice assignment, the resize and the export count that blocks one.
+; Unlike bytes (inline data), a bytearray keeps its data out of line in a
+; growing allocation that doubles as it fills, with an export count that
+; blocks resizing while buffer views are active.
 
 %include "macros.inc"
 %include "object.inc"

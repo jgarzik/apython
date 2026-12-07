@@ -19,8 +19,7 @@ field of it is genuinely C -- the `XML_Parser` itself, which is what the
 handle table holds.  A heaptype whose `tp_basicsize` was patched to make room
 for that one field would need its own `tp_traverse` and `tp_clear`, a dealloc
 that zeroes the raw fields before delegating, and would forbid `__slots__` in
-any subclass (CLAUDE.md records all three).  An integer handle in an ordinary
-Python object needs none of it.
+any subclass.  An integer handle in an ordinary Python object needs none of it.
 
 The 22 handlers are held TWICE, by the core for calling and by `_handlers`
 here for reading back, and both copies are load-bearing.  `expatbuilder` does

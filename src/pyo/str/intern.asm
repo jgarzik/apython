@@ -14,13 +14,10 @@
 ; which is an allocate, a copy and a free per token of every file compiled.
 ; A byte-keyed probe allocates only on a miss.
 ;
-; And `dict`'s comparison path can raise: `dict_keys_equal`'s error arm is
-; `jmp eval_exception_unwind`, which calls `fatal_error` when there is no live
-; interpreter frame -- and `./apython foo.py` compiles before any frame exists.
-; That is the rule in CLAUDE.md that `src/compiler/` must never reach
-; `raise_exception`, arrived at from the other direction.  Nothing here calls
-; anything but `ap_malloc`, `ap_memcmp`, `str_hash_bytes` and the refcount
-; helpers.
+; And `dict`'s comparison path can raise, while `./apython foo.py` compiles
+; before any live interpreter frame exists, so compiler passes must never
+; reach `raise_exception`.  Nothing here calls anything but `ap_malloc`,
+; `ap_memcmp`, `str_hash_bytes` and the refcount helpers.
 ;
 ; WHAT IS INTERNED
 ;
