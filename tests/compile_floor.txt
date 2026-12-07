@@ -241,6 +241,7 @@ test_container_operator_names
 test_container_repr_dunder
 test_contains_fallback
 test_context_chain_cycle
+test_context_thread_atexit_profile_gaps
 test_contextvars_run_refcycles
 test_control_flow
 test_converter_dunders

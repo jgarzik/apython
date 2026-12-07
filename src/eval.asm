@@ -649,7 +649,9 @@ END_FUNC eval_hook_thunk
 ;; ============================================================================
 ;; eval_return(rax=Value, r12=frame, r15=ThreadState*) -> rax=Value
 ;; rax contains the return value. Restores callee-saved regs and returns.
+;; eval_return_body is the untraced continuation used by op_return_generator.
 ;; ============================================================================
+global eval_return_body
 DEF_FUNC_BARE eval_return
     dec qword [r15 + ThreadState.recursion_depth]
 
@@ -663,7 +665,7 @@ DEF_FUNC_BARE eval_return
     ; It has to run BEFORE the pop chain below, and rax and rdx are the return
     ; value, so both are saved across it.
     cmp qword [r15 + ThreadState.systrace_any], 0
-    je .er_no_trace
+    je eval_return_body
     push rax
     push rdx
     mov rdi, rax
@@ -685,7 +687,7 @@ DEF_FUNC_BARE eval_return
 .er_traced:
     pop rdx
     pop rax
-.er_no_trace:
+eval_return_body:
     ; Restore caller's eval globals (reverse of save order)
 
     ; The handled exception: the caller's goes back into the global, and the

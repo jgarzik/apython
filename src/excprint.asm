@@ -259,8 +259,11 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     V_TEST_PTR rbx, rax
     ja .tph_default
 
-    ; The default is this printer wearing a builtin's clothes; calling it
-    ; would be a detour through a structseq and back.
+    ; The default is this printer wearing a builtin's clothes; skip building
+    ; the structseq only when no audit hooks are installed.
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    jne .tph_call_hook
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel builtin_func_type]
     cmp rax, rcx
@@ -316,7 +319,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     jnz .tph_have_obj
     LOAD_NONE rdx
 .tph_have_obj:
-    INCREF rdx
+    INCREF_V rdx, rcx
     call structseq_set
 
     ; The hook runs with no exception pending: it is ordinary Python, and the
@@ -324,6 +327,15 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rax, [gs:ThreadState.current_exception]
     mov [rbp - TPH_SAVED], rax
     mov qword [gs:ThreadState.current_exception], 0
+    mov qword [rbp - TPH_TMP], 0
+
+    CSTRING rdi, "sys.unraisablehook"
+    mov rsi, [rbp - TPH_HOOK]
+    mov rdx, [rbp - TPH_ARG]
+    extern audit_emit_cstr2
+    call audit_emit_cstr2       ; err: -1 leaves audit exception pending
+    test rax, rax
+    js .tph_check_exc
 
     mov rax, [rbp - TPH_ARG]
     mov [rbp - TPH_ARGV], rax
@@ -332,6 +344,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov edx, 1
     call obj_call_n             ; err: a hook that raises is reported below
     mov [rbp - TPH_TMP], rax
+.tph_check_exc:
     ; A hook that raises is reported against the HOOK, and the exception it
     ; was given is dropped -- CPython says "Exception ignored in
     ; sys.unraisablehook: <the hook>" and does not fall back to printing the

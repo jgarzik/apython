@@ -7,7 +7,12 @@ and the interpreter calls `_run_exitfuncs` on its way out
 begins -- the order Py_FinalizeEx uses.
 """
 
-_registry = []
+import _impcore
+
+_registry = getattr(_impcore, "_atexit_registry", None)
+if _registry is None:
+    _registry = []
+    _impcore._atexit_registry = _registry
 
 
 def register(func, *args, **kwargs):
@@ -21,7 +26,7 @@ def register(func, *args, **kwargs):
 
 def unregister(func):
     """Remove every registration of func.  Not an error if there are none."""
-    _registry[:] = [e for e in _registry if e[0] is not func]
+    _registry[:] = [e for e in _registry if e[0] != func]
 
 
 def _clear():
@@ -36,20 +41,16 @@ def _run_exitfuncs():
     """Run the callbacks, last registered first.
 
     An exception in one does not stop the others and does not propagate:
-    CPython reports it as "Exception ignored in atexit callback" and carries
-    on, which is the only sane thing at shutdown.
+    report it through sys.unraisablehook (with audit event) and carry on.
     """
-    import sys
-
     while _registry:
         func, args, kwargs = _registry.pop()
         try:
             func(*args, **kwargs)
-        except SystemExit:
-            raise
         except BaseException as exc:
-            stderr = getattr(sys, "stderr", None)
-            if stderr is not None:
-                print("Exception ignored in atexit callback: %r" % (func,),
-                      file=stderr)
-                print("%s: %s" % (type(exc).__name__, exc), file=stderr)
+            _impcore._write_unraisable(
+                exc, "Exception ignored in atexit callback", func
+            )
+
+
+_impcore._atexit_run = _run_exitfuncs

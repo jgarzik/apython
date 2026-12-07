@@ -755,9 +755,12 @@ DEF_FUNC_BARE op_return_generator
 .ret_gen_done:
     ; rax = new gen/coro/async_gen object — a pointer is its own Value
 
-    ; Return from eval_frame
+    ; Return from eval_frame without firing 'return' (generator creation fires
+    ; neither 'call' nor 'return').
     ; frame->instr_ptr is non-zero, so func_call will skip frame_free
-    jmp eval_return
+    dec qword [r15 + ThreadState.recursion_depth]
+    extern eval_return_body
+    jmp eval_return_body
 END_FUNC op_return_generator
 
 ;; ============================================================================

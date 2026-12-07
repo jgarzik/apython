@@ -231,12 +231,13 @@ def _bootstrap(function, args, kwargs):
 
 
 def _report_unraisable(function):
-    exc_type, exc, tb = _sys.exc_info()
-    stderr = getattr(_sys, "stderr", None)
-    if stderr is None:
-        return
-    print("Exception ignored in thread started by %r" % (function,), file=stderr)
-    _display(exc_type, exc, tb, stderr)
+    import _impcore
+
+    _exc_type, exc, _tb = _sys.exc_info()
+    if exc is not None:
+        _impcore._write_unraisable(
+            exc, "Exception ignored in thread started by", function
+        )
 
 
 def _display(exc_type, exc, tb, file):
