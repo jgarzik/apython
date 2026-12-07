@@ -10,8 +10,8 @@
 # PROGRAM.  In `x = caf\xe9\ny = 2` the 0xE9 claimed three bytes, swallowing
 # the newline and the `y`, so two statements became one.
 #
-# CPython refuses the file as a codec error with a position of its own;
-# doc/roadmap.md records that wording difference.  What matters is the refusal.
+# CPython refuses invalid UTF-8 with a codec error at its own position, while
+# apython reports a syntax error; what matters here is the refusal.
 
 bad = [
     b"x = caf\xe9\ny = 2\nprint(y)\n",       # Latin-1, no encoding declared

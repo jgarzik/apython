@@ -11,8 +11,8 @@
 # What is stored is the annotation's own SOURCE TEXT, taken as a slice of the
 # file between the node's start and the end its AstSpan records.  CPython
 # stores what its UNPARSER produces from the same node, which differs in
-# whitespace and in redundant parentheses; doc/divergences.md records it, and
-# every case below is one where the two agree.
+# whitespace and in redundant parentheses; every case below is one where
+# the two agree.
 from __future__ import annotations
 
 import sys

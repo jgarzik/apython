@@ -41,8 +41,7 @@ async def agen():
 # The three, as attributes of an instance.  What is compared is __self__ and
 # behaviour, not the type of the callable: CPython hands back a
 # builtin_function_or_method bound to the coroutine, while a builtin bound to
-# an instance is a `method` here -- a divergence doc/divergences.md records,
-# and not the one under test.
+# an instance is a `method` here.
 o = sc()
 print("close self is the coroutine:", o.close.__self__ is o)
 print("send self is the coroutine:", o.send.__self__ is o)

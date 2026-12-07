@@ -14,7 +14,7 @@ gap.
 ## Status
 
 A snapshot for ranking work, measured against CPython 3.12.9: conformance on
-2026-12-07 at `29f192e2`, single-thread benchmarks on 2026-12-06 at `84d71285`,
+2026-12-07 at `e60d9d7c`, single-thread benchmarks on 2026-12-06 at `84d71285`,
 free-threaded benchmarks on 2026-12-05 at `5af93cc8`. Re-measure at the end of
 each phase; [CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
 
@@ -22,10 +22,10 @@ each phase; [CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
 
 | Scope | Passing | Share |
 |-------|---------|-------|
-| Mission scope | 41,588 of 42,141 | 98.69% |
-| Mission scope, test files | 30,391 of 30,876 | 98.43% |
-| Mission scope, packages | 11,197 of 11,265 | 99.40% |
-| Full denominator | 41,687 of 43,388 | 96.08% |
+| Mission scope | 41,606 of 42,131 | 98.75% |
+| Mission scope, test files | 30,389 of 30,866 | 98.45% |
+| Mission scope, packages | 11,217 of 11,265 | 99.57% |
+| Full denominator | 41,705 of 43,378 | 96.14% |
 
 No crashes in any suite.
 
@@ -67,7 +67,7 @@ behavioral tests guarded by `cpython_only` back in.
 Suites with the largest remaining mission gaps:
 
 - **Test files.** `test_buffer`, `test_dis`, `test_array`, `test_decimal`, `test_pickle`.
-- **Packages.** `test_importlib` (frozen-module tests).
+- **Packages.** `test_import`, `test_inspect`, `test_ctypes`.
 
 Work these by clustering failure messages across modules, not module by
 module. "TypeError not raised" and "AssertionError: ... != ..." span dozens
@@ -114,9 +114,6 @@ Each item is mechanical but wide.
   prologues; `tests/align_probe.py` judges bare functions from the binary. A
   source rule must follow mid-body pushes, and is a known gap in the lint
   self-test.
-- **Stale doc references in comments.** Some source and test comments cite
-  `CLAUDE.md`, this file, or `divergences.md` for content those files no
-  longer carry. Fix each comment to state its own invariant.
 
 ## Deferred: subinterpreters
 

@@ -12,12 +12,9 @@
 # funnel consults it when its own chain misses, so one filled-in slot reaches
 # all forty at once.  array is the first to fill it in.
 #
-# Two deliberate differences, both recorded in doc/divergences.md, so this file
-# tests only what agrees.  A view obtained through the slot is READ-ONLY, where
-# CPython's over an array is writable; and it is a view of BYTES -- format 'B',
-# itemsize 1 -- where CPython's keeps the array's own format, so len() and
-# per-item indexing differ.  The bytes themselves are identical, which is what
-# every caller of the funnel actually reads.
+# This file tests the raw bytes exposed through tp_as_buffer (readonly
+# format 'B', itemsize 1 view over the underlying storage), which is what
+# every caller of bytes_like_ptr_len reads.
 
 import array
 

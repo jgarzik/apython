@@ -449,9 +449,8 @@ END_FUNC math_ret_2
 ;; MATH_UNARY name, libm_symbol, can_overflow
 ;;
 ;; One glibc call, wrapped in the argument protocol and the error rule.  The
-;; `and rsp, -16` is the SysV requirement glibc's float paths actually use --
-;; see the "call made with rsp misaligned" note in CLAUDE.md -- and `leave`
-;; undoes it, so it is done once rather than per call.
+;; `and rsp, -16` enforces the SysV 16-byte alignment glibc's float paths
+;; require, and `leave` undoes it, so it is done once rather than per call.
 ;; ============================================================================
 MU_X     equ 8
 MU_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
@@ -1946,9 +1945,8 @@ END_FUNC math_isclose
 ;; math.dist(p, q) -> the Euclidean distance between two points
 ;;
 ;; The differences are handed to the same routine hypot uses, so the two
-;; always agree with each other.  (doc/roadmap.md records that our n-ary
-;; hypot rounds differently from CPython's, which uses a compensated sum;
-;; dist inherits that, and inherits the fix when it comes.)
+;; always agree (our n-ary hypot uses scaled sum-of-squares rather than
+;; CPython's compensated sum).
 ;; ============================================================================
 MDS_P     equ 8
 MDS_Q     equ 16

@@ -1,9 +1,7 @@
 ; opcodes/exc.asm - The exception opcodes
 ;
 ; PUSH_EXC_INFO, POP_EXCEPT, CHECK_EXC_MATCH, CHECK_EG_MATCH, RAISE_VARARGS and
-; RERAISE.  They lived in eval.asm, which CLAUDE.md describes as the dispatch
-; loop and nothing else; the unwinder they cooperate with -- and which does
-; belong there -- is eval_exception_unwind.
+; RERAISE.  They cooperate with eval_exception_unwind in eval.asm.
 ;
 ; Register convention (callee-saved, preserved across handlers):
 ;   rbx = bytecode instruction pointer (current position in co_code[])

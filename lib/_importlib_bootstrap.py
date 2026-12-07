@@ -32,15 +32,32 @@ the module body that raised.
 
 import sys
 import _imp
-import _frozen_importlib as _bootstrap
 
+_bootstrap = _imp.init_frozen("_frozen_importlib")
+# Any frozen stdlib module loaded before importlib bootstrap (e.g. codecs during
+# PEP 263 decoding or modules pulled in by a compile-time SyntaxWarning) was
+# loaded from disk without FrozenImporter metadata. Park them across _install()
+# so _setup() does not run FrozenImporter._fix_up_module() on them, then restore
+# them and attach PathFinder specs below.
+_pre_frozen = {}
+for _pre_fz in list(sys.modules):
+    if _pre_fz != "_frozen_importlib" and _imp.is_frozen(_pre_fz):
+        _pre_fz_mod = sys.modules[_pre_fz]
+        if not hasattr(_pre_fz_mod, "__origname__") and getattr(_pre_fz_mod, "__spec__", None) is None:
+            _pre_frozen[_pre_fz] = sys.modules.pop(_pre_fz)
+del _pre_fz
 _bootstrap._install(sys, _imp)
+if _pre_frozen:
+    sys.modules.update(_pre_frozen)
+_bootstrap_external = _bootstrap._find_and_load(
+    "_frozen_importlib_external", __import__
+)
 _bootstrap._install_external_importers()
-import _frozen_importlib_external as _bootstrap_external
 
-import zipimport
-sys.path_hooks.insert(0, zipimport.zipimporter)
+_zipimport = _bootstrap._find_and_load("zipimport", __import__)
+sys.path_hooks.insert(0, _zipimport.zipimporter)
 sys.path_importer_cache.clear()
+del _zipimport
 
 
 def _norm_abspath(path):
@@ -61,15 +78,15 @@ def _norm_abspath(path):
 
 
 # Populate __spec__ on modules loaded pre-bootstrap before PathFinder existed
-# (_io, importlib, abc, warnings, zipimport).
+# (_io, importlib, abc, warnings, zipimport, and any parked _pre_frozen modules).
 _pre_spec = None
-for _pre_name in ("_io", "importlib", "abc", "warnings", "zipimport"):
+for _pre_name in ("_io", "importlib", "abc", "warnings", "zipimport") + tuple(_pre_frozen):
     _pre_mod = sys.modules.get(_pre_name)
     if _pre_mod is not None and getattr(_pre_mod, "__spec__", None) is None:
         _pre_spec = _bootstrap_external.PathFinder.find_spec(_pre_name)
         if _pre_spec is not None:
             _bootstrap._init_module_attrs(_pre_spec, _pre_mod)
-del _pre_name, _pre_mod, _pre_spec
+del _pre_name, _pre_mod, _pre_spec, _pre_frozen
 
 # Populate __main__.__loader__ (and absolutize script __main__.__file__) to
 # match CPython's startup metadata across -c, stdin, .py, and .pyc runs.

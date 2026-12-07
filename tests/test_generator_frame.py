@@ -8,8 +8,8 @@
 # was the obvious question and it is not portable: the return value is a
 # number of unreachable objects, and CPython builds disagree about it -- this
 # file passed against 3.12.3 and failed against the 3.12 CI installs, on the
-# three cases below, with apython answering the same thing in both places.
-# CLAUDE.md already records that the collector's counts are not comparable.
+# three cases below, with apython answering the same thing in both places,
+# because the collector's counts are not directly comparable across runtimes.
 #
 # So each case takes a weak reference and asks two questions instead, which
 # together say what "a cycle the collector can see" actually means:

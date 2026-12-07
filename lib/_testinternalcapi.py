@@ -148,8 +148,7 @@ def set_config(config):
 # CPython's pair wrap _Py_DecodeLocaleEx/_Py_EncodeLocaleEx -- the C library's
 # mbstowcs under the LC_CTYPE locale, or the filesystem encoding.  Both call
 # sites pass current_locale=0, which means "use the filesystem encoding", and
-# sys.getfilesystemencoding() is always 'utf-8' here (doc/divergences.md
-# records why), so that is the encoding to use.
+# sys.getfilesystemencoding() is always 'utf-8' here, so use UTF-8.
 #
 # The three outcomes are the ones the C switch reports, and the tests read all
 # three: a result, a RuntimeError whose text they match with a regex, and a

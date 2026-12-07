@@ -1,12 +1,16 @@
-# Stand-in C modules (lib/_warnings.py, lib/_io.py) must not leak internal
-# Python frames into exception tracebacks or tracemalloc allocation stacks.
+# Native _warnings must expose built-in functions (no __code__) and never leak
+# internal frames; stand-in lib/_io.py must not leak frames into tracemalloc.
 
+import _warnings
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import warnings
+
+assert not hasattr(_warnings.warn, "__code__")
+assert not hasattr(_warnings.warn_explicit, "__code__")
 
 # 1. warnings.warn with error action leaves no _warnings frame in __traceback__
 with warnings.catch_warnings():
@@ -60,3 +64,40 @@ try:
     print(err)
 finally:
     os.unlink(path)
+
+# 4. skip_file_prefixes accepts str subclasses
+class StrSub(str):
+    pass
+
+with warnings.catch_warnings(record=True) as rec:
+    warnings.simplefilter("always")
+    warnings.warn("sub-prefix", UserWarning, skip_file_prefixes=(StrSub("/no/such/prefix"),))
+print("sub_prefix_count:", len(rec))
+
+# 5. Non-dict warnings.onceregistry raises TypeError instead of crashing
+old_once = warnings.onceregistry
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("once")
+        warnings.onceregistry = 123
+        try:
+            _warnings.warn_explicit("once-bad", UserWarning, "f.py", 1, registry=None)
+            print("once_bad: no error")
+        except TypeError:
+            print("once_bad: TypeError")
+finally:
+    warnings.onceregistry = old_once
+
+# 6. Concurrent warnings.warn across threads
+import threading
+with warnings.catch_warnings(record=True) as rec_t:
+    warnings.simplefilter("always")
+    def _worker():
+        for i in range(40):
+            warnings.warn(f"t-{i}", UserWarning)
+    threads = [threading.Thread(target=_worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+print("threaded_count:", len(rec_t))

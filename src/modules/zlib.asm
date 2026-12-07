@@ -645,12 +645,9 @@ ZF_FRAME  equ 80            ; + 2 pushes = 96, 16-aligned
 DEF_FUNC_LOCAL zc_stream_feed, ZF_FRAME
     push rbx
     push r12
-    ; libz's inflate stores to its own frame with `movaps`, so it faults --
-    ; a general protection fault inside the library, not a wrong answer -- if
-    ; rsp is 8 out when it is called.  This function is reached at both
-    ; alignments, as func_call is (see doc/roadmap.md), so it aligns rsp for
-    ; itself rather than trusting the caller.  The frame slots are rbp-based
-    ; and do not move.  int_true_divide does the same for glibc's strtod.
+    ; libz's inflate stores to its own frame with `movaps`, so it faults if
+    ; rsp is misaligned on entry.  Align rsp explicitly rather than trusting
+    ; the caller; frame slots are rbp-based and do not move.
     mov r12, rsp
     and rsp, -16
     cmp rsi, 4

@@ -402,8 +402,8 @@ DEF_FUNC_LOCAL hc_buffer, HB_FRAME
     ; instances through compare_digest.  The exact-pointer compares above stay
     ; as the fast path -- every ordinary call takes one -- and only a miss pays
     ; for type_is_subtype, which answers off the MRO rather than by following
-    ; tp_base (CLAUDE.md: with multiple inheritance tp_base is the wrong
-    ; question).  The layout is the base's either way: str and bytes keep their
+    ; tp_base (with multiple inheritance tp_base is the wrong question).  The
+    ; layout is the base's either way: str and bytes keep their
     ; data inline and a subclass's dict goes at the TAIL for exactly that
     ; reason.
     mov rdi, rax

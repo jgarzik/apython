@@ -18,8 +18,8 @@
 ; object, -1 where it answers a number, a truth value or nothing.  Where 0 or
 ; -1 is also an answer (a binary slot declining, a hash of -1, exhaustion) the
 ; pending exception is what tells the two apart, which is why ordinary code
-; never runs with one pending.  Every caller of a slot checks; the table of
-; which value belongs to which slot is in CLAUDE.md, "Errors return".
+; never runs with one pending.  Every caller of a slot checks the matching
+; sentinel: 0 for pointer-returning slots, -1 for integer or void slots.
 
 %include "macros.inc"
 %include "object.inc"

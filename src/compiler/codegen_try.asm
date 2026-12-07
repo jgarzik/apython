@@ -867,7 +867,11 @@ DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     jmp .clause_loop
 
 .exhausted:
-    ; No clause matched: re-raise at the last except header's line (PEP 626).
+    ; No clause matched: re-raise at the last except header's full span (PEP 626).
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CT2_NEXT]
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
@@ -944,6 +948,10 @@ DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_CHECK_EXC_MATCH
     xor edx, edx

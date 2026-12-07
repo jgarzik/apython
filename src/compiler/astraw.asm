@@ -250,8 +250,8 @@ DEF_FUNC_LOCAL ar_children, ARC_FRAME
     ret
 
 .arc_one:
-    ; `for`'s else block hides in .clist with nchild at 0 -- a child-list walk
-    ; reaches none of it, which is the trap CLAUDE.md records about sym_visit.
+    ; `for`'s else block hides in .clist with nchild at 0, so a child-list
+    ; walk misses it unless handled explicitly.
     mov eax, [rsi + AstNode.clist]
     mov esi, eax
     mov rdi, [rbp - ARC_COMP]

@@ -14,7 +14,7 @@
 # filter(None, xs) -- so a clear must not read 0 there as "already cleared".
 #
 # The counts are not compared against CPython's: this collector reports a
-# two-object cycle as one where CPython reports two, which CLAUDE.md records.
+# two-object cycle as one where CPython reports two.
 # What is compared is whether anything was collected at all.
 
 import gc

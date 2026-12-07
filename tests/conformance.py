@@ -190,7 +190,17 @@ def sweep(args, modules, output, scope):
         shutil.copy2(args.apython, apython)
         worker = prefix / WORKER.name
         shutil.copy2(WORKER, worker)
-        (prefix / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
+        # Populate prefix/lib as a real directory of symlinks (excluding
+        # __pycache__) so isolated (-I) test subprocesses that ignore
+        # PYTHONPYCACHEPREFIX never write ephemeral temp paths into ROOT/lib/__pycache__.
+        prefix_lib = prefix / "lib"
+        prefix_lib.mkdir()
+        for entry in (ROOT / "lib").iterdir():
+            if entry.name == "__pycache__":
+                continue
+            (prefix_lib / entry.name).symlink_to(
+                entry, target_is_directory=entry.is_dir()
+            )
         (prefix / "stdlib").symlink_to(args.lib, target_is_directory=True)
         (prefix / "build").symlink_to(ROOT / "build", target_is_directory=True)
         pycache = prefix / "pycache"

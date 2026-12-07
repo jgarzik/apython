@@ -1,16 +1,4 @@
-# mmap, as a _mmapcore shim with the object in Python.
-#
-# `import mmap` was a ModuleNotFoundError, which takes test_mmap's 46 tests
-# with it at collection.  The split is zlib's: the mmap/munmap/mremap/msync
-# calls, the raw bytes and the search over them are src/modules/mmap.asm,
-# bounds-checked there against the handle's own length; the object, the
-# cursor, the ACCESS_* translation, readline and the slice protocol are
-# lib/mmap.py.
-#
-# The one thing this cannot do is the BUFFER protocol: a Python class has no
-# tp_as_buffer, so memoryview(m) refuses and so does anything -- re.search,
-# say -- that wants one.  That is recorded in doc/divergences.md, and it is the
-# single test in CPython's test_mmap that still fails.
+# Tests for the mmap module (backed by src/modules/mmap.asm).
 import os
 import sys
 

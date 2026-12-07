@@ -320,7 +320,7 @@ END_FUNC cg_generic_name
 ;; cell so the class BODY can see it and pass Generic[T] as a base.  Nothing
 ;; here consumes Generic, so the tuple is set on the finished class instead --
 ;; which gives the same __type_params__ and leaves the MRO without the extra
-;; base.  doc/divergences.md records that.
+;; base.
 ;; ============================================================================
 CGB_LINE  equ 32
 CGB_SCOPE equ 40

@@ -1,16 +1,8 @@
-"""Comprehensions, and the frame each of them keeps.
+"""Comprehensions and PEP 709 scoping/introspection behavior.
 
-PEP 709 inlines a list, set or dict comprehension into the block it is
-written in.  This does not, and the reason is in doc/divergences.md: inlining
-needs the target to be a fast local of the ENCLOSING scope while every other
-meaning of that name stays what it was, and CPython gets that by giving one
-name two storages at once.
-
-What that costs is visible only through introspection -- `co_name` read from
-inside one, and one extra traceback entry through one -- and this pins both,
-so a future symbol table that can express two storages has something to
-measure against.  Everything ELSE about a comprehension has to match, and
-most of this file is that.
+Function-scope list, set, and dict comprehensions are inlined into their
+enclosing frame; generator expressions and module/class-scope comprehensions
+keep their own scope because fast locals only exist in function frames.
 """
 
 import sys

@@ -1341,8 +1341,7 @@ DEF_FUNC type_call
     ; doubly-linked list through it -- a SIGSEGV in gc_list_remove several
     ; hundred tests after the line that caused it.  CPython's
     ; test_os.TestScandir.test_uninstantiable is three lines and does exactly
-    ; that.  It is the shape CLAUDE.md records for mappingproxy, one type
-    ; over.
+    ; that.
     ;
     ; tp_base is checked as well as tp_new, so this cannot catch a static type
     ; that inherits its constructor: every type it does catch has both at

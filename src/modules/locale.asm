@@ -6,9 +6,6 @@
 ;   - `_locale.Error` (subclass of Exception, __module__='locale')
 ;   - Constants: LC_CTYPE, LC_NUMERIC, LC_TIME, LC_COLLATE, LC_MONETARY,
 ;     LC_MESSAGES, LC_ALL, CHAR_MAX
-;
-; Remaining Phase 1 items (nl_langinfo, langinfo constants, strcoll, strxfrm)
-; are tracked in doc/roadmap.md.
 
 %include "macros.inc"
 %include "object.inc"

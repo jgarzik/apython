@@ -930,10 +930,11 @@ DEF_FUNC main, 8
     test eax, eax
     jnz .check_uncaught
 .boot_importlib_done:
-    ; Upgrade early bootstrap stdio streams to real _io.TextIOWrapper stacks
-    ; (runs even under -S, matching CPython's init_sys_streams).
-    CSTRING rdi, "import _io; _io._init_stdio()"
-    mov esi, 29
+    ; Upgrade early bootstrap stdio streams to real _io.TextIOWrapper stacks,
+    ; and import warnings whenever sys.warnoptions is non-empty (matching
+    ; CPython's init_interp_main, including under -S).
+    CSTRING rdi, "import _io, sys; _io._init_stdio(); sys.warnoptions and __import__('warnings')"
+    mov esi, 78
     call main_run_startup
     test eax, eax
     jnz .check_uncaught
@@ -1593,6 +1594,35 @@ DEF_FUNC_LOCAL main_record_xw
     mov byte [rel main_no_debug_ranges], 1
     jmp .done
 .chk_int_max_real:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    lea rsi, [rel xopt_frozen_modules]
+    call main_str_prefix
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .chk_int_max_val
+    cmp byte [rdx + 14], 0
+    je .frozen_on
+    cmp byte [rdx + 14], '='
+    jne .chk_int_max_val
+    cmp word [rdx + 15], 'on'
+    jne .frozen_chk_off
+    cmp byte [rdx + 17], 0
+    jne .frozen_bad
+.frozen_on:
+    mov byte [rel frozen_modules_disabled], 0
+    jmp .done
+.frozen_chk_off:
+    cmp dword [rdx + 15], 'off'         ; "off\0"
+    jne .frozen_bad
+    mov byte [rel frozen_modules_disabled], 1
+    jmp .done
+.frozen_bad:
+    CSTRING rdi, 'bad value for option -X frozen_modules (expected "on" or "off")'
+    call main_config_error
+.chk_int_max_val:
     push rdx
     sub rsp, 8
     mov rdi, rdx
@@ -2873,6 +2903,7 @@ chbp_v_never:       db "never", 0
 xopt_warn_def_enc:  db "warn_default_encoding", 0
 xopt_no_debug_ranges: db "no_debug_ranges", 0
 xopt_pycache_pref:  db "pycache_prefix", 0
+xopt_frozen_modules: db "frozen_modules", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
 main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, True)"
 main_repl_cmd_len equ $ - main_repl_cmd
@@ -2900,6 +2931,11 @@ cmd_is_stdin: resq 1
 stdin_buf: resq 1
 main_repl_after_program: resb 1
 main_exit_sigint: resb 1
+global frozen_modules_disabled
+frozen_modules_disabled: resb 1         ; 0 = enabled (default), 1 = -X frozen_modules=off
+alignb 8
+global frozen_modules_override
+frozen_modules_override: resq 1         ; 0 = config, >0 = force on, <0 = force off
 
 section .rodata
 help_flag: db "--help", 0
@@ -2944,6 +2980,7 @@ help_xopt_msg:
     db "Implementation-specific -X options:", 10
     db "-X dev                : enable Python Development Mode", 10
     db "-X faulthandler       : dump Python traceback on fatal signals", 10
+    db "-X frozen_modules=[on|off]: whether or not frozen modules should be used", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
     db "-X tracemalloc[=N]    : trace Python allocations, keeping N frames (default 1)", 10
     db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10

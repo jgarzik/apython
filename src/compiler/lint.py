@@ -511,6 +511,7 @@ GENERATED = {
     'src/dtoa_tables.asm',
     'src/builtins/doc.asm',
     'src/stdlib_names.asm',
+    'src/modules/frozen_tables.asm',
 }
 
 SIZE_CAP = 128 * 1024

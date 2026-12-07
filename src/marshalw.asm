@@ -444,14 +444,17 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     ; V_IS_INT answers in the CARRY flag, not in ZF: CF=0 means it is one.
     V_IS_INT rdi, rcx
     jb .mwo_immediate_float
+    mov [rbp - MWO_OBJ], rdi
     V_TO_I64 rdi
     jmp .mwo_write_i64
 .mwo_immediate_float:
-    V_TO_F64 rdi
     mov [rbp - MWO_OBJ], rdi
-    mov edi, MARSHAL_TYPE_BINARY_FLOAT
-    call mw_byte
+    mov esi, MARSHAL_TYPE_BINARY_FLOAT
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
     mov rdi, [rbp - MWO_OBJ]
+    V_TO_F64 rdi
     call mw_long64
     jmp .mwo_out
 
@@ -553,15 +556,21 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     jmp .mwo_out
 
 .mwo_float:
-    mov edi, MARSHAL_TYPE_BINARY_FLOAT
-    call mw_byte
+    mov rdi, rbx
+    mov esi, MARSHAL_TYPE_BINARY_FLOAT
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
     mov rdi, [rbx + PyFloatObject.value]
     call mw_long64
     jmp .mwo_out
 
 .mwo_complex:
-    mov edi, MARSHAL_TYPE_BINARY_COMPLEX
-    call mw_byte
+    mov rdi, rbx
+    mov esi, MARSHAL_TYPE_BINARY_COMPLEX
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
     mov rdi, [rbx + PyComplexObject.cval_real]
     call mw_long64
     mov rdi, [rbx + PyComplexObject.cval_imag]
@@ -576,19 +585,25 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
 .mwo_write_i64:
     ; 'i' holds a signed 32-bit value and 'I' a signed 64-bit one; CPython
     ; writes the narrower whenever it fits, and its own reader sign-extends.
-    mov [rbp - MWO_OBJ], rdi
+    mov [rbp - MWO_N], rdi
     movsxd rax, edi
     cmp rax, rdi
     jne .mwo_write_i64_wide
-    mov edi, MARSHAL_TYPE_INT
-    call mw_byte
     mov rdi, [rbp - MWO_OBJ]
+    mov esi, MARSHAL_TYPE_INT
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
+    mov rdi, [rbp - MWO_N]
     call mw_long
     jmp .mwo_out
 .mwo_write_i64_wide:
-    mov edi, MARSHAL_TYPE_INT64
-    call mw_byte
     mov rdi, [rbp - MWO_OBJ]
+    mov esi, MARSHAL_TYPE_INT64
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
+    mov rdi, [rbp - MWO_N]
     call mw_long64
     jmp .mwo_out
 
@@ -596,14 +611,11 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     ; CPython's 'l': a signed digit count, then that many 15-bit digits,
     ; least significant first.  The sign is the COUNT's, which is why the
     ; magnitude and the sign are read apart here.
-    ;
-    ; Frame slots and not r12-r15: this runs inside the eval loop, where
-    ; those four hold the frame, the value stack, the constants and the
-    ; scratch.  Saving them is not enough -- `xor r12d, r12d` before the
-    ; push saves a zero, and the frame pointer is gone from there to the
-    ; next return.  That is the bug this paragraph is standing in for.
-    mov edi, MARSHAL_TYPE_LONG
-    call mw_byte
+    mov rdi, rbx
+    mov esi, MARSHAL_TYPE_LONG
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
     ; mpz_sgn is a C macro rather than a function, so the sign is read where
     ; the macro reads it: mpz_t is {alloc:4, size:4, *d:8} and `size` is
     ; NEGATIVE for a negative number.
