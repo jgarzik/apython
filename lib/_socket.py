@@ -126,6 +126,20 @@ def _index_int(x):
     raise TypeError("'%s' object cannot be interpreted as an integer" % type(x).__name__)
 
 
+def _c_int(x):
+    v = _index_int(x)
+    if v < -0x80000000 or v > 0x7FFFFFFF:
+        raise OverflowError("Python int too large to convert to C int")
+    return v
+
+
+def _c_long(x):
+    v = _index_int(x)
+    if v < -0x8000000000000000 or v > 0x7FFFFFFFFFFFFFFF:
+        raise OverflowError("Python int too large to convert to C long")
+    return v
+
+
 def htons(x):
     x = _index_int(x)
     if x < 0 or x > 0xFFFF:
@@ -677,9 +691,9 @@ class socket(metaclass=_SocketMeta):
                 type = SOCK_STREAM
             if proto == -1:
                 proto = 0
-            family = _index_int(family)
-            type = _index_int(type)
-            proto = _index_int(proto)
+            family = _c_int(family)
+            type = _c_int(type)
+            proto = _c_int(proto)
             self._fd = -1
             self._family = family
             self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
@@ -696,12 +710,13 @@ class socket(metaclass=_SocketMeta):
             if not nonblock and _GLOBAL_DEFAULT_TIMEOUT is not None:
                 self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
         else:
-            fd = _index_int(fileno)
+            fd = _c_long(fileno)
+            fd = ((fd + 0x80000000) & 0xFFFFFFFF) - 0x80000000
             if fd < 0:
                 raise ValueError("negative file descriptor")
-            self._family = _index_int(family) if family != -1 else -1
-            self._type = _index_int(type) if type != -1 else -1
-            self._proto = _index_int(proto) if proto != -1 else -1
+            self._family = _c_int(family) if family != -1 else -1
+            self._type = _c_int(type) if type != -1 else -1
+            self._proto = _c_int(proto) if proto != -1 else -1
             self._timeout = None
             import sys as _sys_audit
             _sys_audit.audit("socket.__new__", self, self._family, self._type, self._proto)
@@ -712,16 +727,16 @@ class socket(metaclass=_SocketMeta):
                 raw_dom = _c.getsockopt(fd, SOL_SOCKET, SO_DOMAIN, 4)
                 family = raw_dom[0] | (raw_dom[1] << 8) | (raw_dom[2] << 16) | (raw_dom[3] << 24)
             else:
-                family = _index_int(family)
+                family = _c_int(family)
             if type == -1:
                 type = det_type
             else:
-                type = _index_int(type)
+                type = _c_int(type)
             if proto == -1:
                 raw_pr = _c.getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, 4)
                 proto = raw_pr[0] | (raw_pr[1] << 8) | (raw_pr[2] << 16) | (raw_pr[3] << 24)
             else:
-                proto = _index_int(proto)
+                proto = _c_int(proto)
             self._fd = fd
             self._family = family
             self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)

@@ -132,15 +132,12 @@ DEF_FUNC_LOCAL mp_int_arg, MIA_FRAME
     test eax, eax
     jz .bad
     mov rdi, [rbp - MIA_S1]
-    mov [rbp - MIA_S1], rdi
-    call obj_as_index
-    ERR_M1 .fail
-    mov rdi, [rbp - MIA_S1]
-    mov [rbp - MIA_S1], rax
     call int_fits_i64
     test eax, eax
     jz .range
-    mov rax, [rbp - MIA_S1]
+    mov rdi, [rbp - MIA_S1]
+    call obj_as_index
+    ERR_M1 .fail
     leave
     ret
 .range:
@@ -152,6 +149,37 @@ DEF_FUNC_LOCAL mp_int_arg, MIA_FRAME
     leave
     ret
 END_FUNC mp_int_arg
+
+;; ============================================================================
+;; mp_cint_arg(rdi = Value) -> rax = sign-extended int32
+;; Fails: -1
+;; ============================================================================
+DEF_FUNC_LOCAL mp_cint_arg, MIA_FRAME
+    mov [rbp - MIA_S1], rdi
+    call int_is_integer
+    test eax, eax
+    jz .bad
+    mov rdi, [rbp - MIA_S1]
+    call int_fits_i64
+    test eax, eax
+    jz .range
+    mov rdi, [rbp - MIA_S1]
+    call obj_as_index
+    ERR_M1 .fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .range
+    leave
+    ret
+.range:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .fail
+.bad:
+    SET_EXC exc_TypeError_type, "an integer is required"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC mp_cint_arg
 
 ;; ============================================================================
 ;; mp_check_self(rdi = Value) -> rax = PySemLockObject*, or 0 on error
@@ -393,7 +421,7 @@ DEF_FUNC_LOCAL semlock_type_new, SLN_FRAME
 
     ; kind (0 or 1)
     mov rdi, [rbp - SLN_KW0]
-    call mp_int_arg
+    call mp_cint_arg
     ERR_M1 .fail
     cmp rax, RECURSIVE_MUTEX
     je .kind_ok
@@ -404,13 +432,13 @@ DEF_FUNC_LOCAL semlock_type_new, SLN_FRAME
 
     ; value
     mov rdi, [rbp - SLN_KW1]
-    call mp_int_arg
+    call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLN_VAL], rax
 
     ; maxvalue
     mov rdi, [rbp - SLN_KW2]
-    call mp_int_arg
+    call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLN_MAXVAL], rax
 
@@ -556,12 +584,12 @@ DEF_FUNC_LOCAL semlock_m_rebuild, SLR_FRAME
     mov [rbp - SLR_HANDLE], rax
 
     mov rdi, [rbx + 16]
-    call mp_int_arg
+    call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLR_KIND], rax
 
     mov rdi, [rbx + 24]
-    call mp_int_arg
+    call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLR_MAXVAL], rax
 

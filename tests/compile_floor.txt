@@ -511,6 +511,7 @@ test_init_subclass_kwargs
 test_inspect_pydoc_meta
 test_instance_dict_descriptors
 test_instance_layout
+test_int_arg_overflow_edges
 test_int_bases_and_float_spec
 test_int_bitwise_mod
 test_int_bytes
