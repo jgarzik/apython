@@ -1302,13 +1302,35 @@ DEF_FUNC compile_source_ex, CS_FRAME
     cmp qword [rbp - CS_MODE], CMODE_EVAL
     je .gen_eval
 
-    ; A module that annotates anything needs __annotations__ to exist first.
+    ; A module that annotates anything needs __annotations__ to exist first,
+    ; carrying the first statement's source location (matching CPython 3.12).
     mov rdi, rbx
     mov rsi, [rbp - CS_ROOT]
     extern cg_has_annotation
     call cg_has_annotation
     test eax, eax
     jz .no_annotations
+    mov rdi, rbx
+    mov rsi, [rbp - CS_ROOT]
+    call ast_at
+    cmp dword [rax + AstNode.nchild], 0
+    je .sa_noline
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    extern cg_set_loc
+    call cg_set_loc
+    mov rdi, r12
+    mov esi, OP_SETUP_ANNOTATIONS
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    jmp .no_annotations
+.sa_noline:
     mov rdi, r12
     mov esi, OP_SETUP_ANNOTATIONS
     xor edx, edx

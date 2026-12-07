@@ -783,7 +783,7 @@ struc CompUnit
     .filename:  resq 1
     .comp:      resq 1          ; the owning Comp, for scope lookups
     .scope:     resd 1          ; this unit's Scope index
-    .pad3:      resd 1
+    .has_doc_slot: resd 1       ; 1 if slot 0 of .consts is a pinned docstring/None slot
 endstruc
 
 ;; ===========================================================================

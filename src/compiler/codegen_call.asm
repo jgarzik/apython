@@ -118,11 +118,18 @@ DEF_FUNC cg_e_call, CC2_FRAME
     movzx eax, byte [rax + AstNode.kind]
     cmp eax, AST_ATTRIBUTE
     je .method_call
+    cmp eax, AST_NAME
+    je .name_call
 
+.plain_callee:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CC2_CHILD]
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_PUSH_NULL
     xor edx, edx
-    mov rcx, [rbp - CC2_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov rdi, rbx
     mov rsi, r12
@@ -130,6 +137,54 @@ DEF_FUNC cg_e_call, CC2_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+    jmp .args
+
+.name_call:
+    ; Fuse PUSH_NULL into LOAD_GLOBAL's bit 0 when calling a global name, and
+    ; keep the callee name's source span on the load/PUSH_NULL instructions.
+    ; `__debug__` is a compile-time constant bool, so route it through cg_expr.
+    mov rdi, rbx
+    mov rsi, [rbp - CC2_CHILD]
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    cmp qword [rax + PyStrObject.ob_size], 9
+    jne .name_call_go
+    push rax
+    push rax
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__debug__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    pop rax
+    pop rdx
+    jz .plain_callee
+.name_call_go:
+    push rax
+    push rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CC2_CHILD]
+    call cg_set_loc
+    pop rdx                             ; name PyStrObject*
+    pop rcx
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, CTX_LOAD
+    mov r8d, 1                          ; want_null
+    call cg_nameop
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     jmp .args
 
 .method_call:
