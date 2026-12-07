@@ -871,7 +871,11 @@ SCF_SEES_CLASS equ 0x04
 ; PEP 709: sync list/set/dict comprehension inlined into its enclosing frame.
 SCF_INLINED    equ 0x10
 SCF_NEEDS_CLASS_CLOSURE equ 0x20 ; class body needs synthetic __class__ cell for nested super()/__class__
-SCF_ANNOTATION equ 0x40         ; PEP 695 annotation scope (type params / bound thunk / type alias)
+SCF_ANN_GENERIC equ 0x40        ; PEP 695 generic type-parameter wrapper scope
+SCF_ANN_BOUND   equ 0x80        ; PEP 695 TypeVar bound / constraint thunk scope
+SCF_ANN_ALIAS   equ 0x100       ; PEP 695 type alias value thunk scope
+SCF_ANNOTATION  equ SCF_ANN_GENERIC | SCF_ANN_BOUND | SCF_ANN_ALIAS
+SCF_NESTED      equ 0x200       ; enclosed in a function/lambda/comp scope (for CO_NESTED)
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none

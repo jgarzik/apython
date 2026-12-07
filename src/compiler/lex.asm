@@ -2052,10 +2052,13 @@ DEF_FUNC lex_run, LR_FRAME
     je .str_empty_colon
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
-    cmp r11d, 3
-    jne .str_unterm_hard
     test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
     jz .str_unterm_hard
+    cmp r11d, 3
+    je .str_unterm_incomplete
+    cmp r12, r13
+    jb .str_unterm_hard
+.str_unterm_incomplete:
     mov ecx, [r14 + Lexer.lineno]
     mov r9d, ecx
     mov r10d, -1
@@ -2460,12 +2463,15 @@ DEF_FUNC lex_run, LR_FRAME
 
 .eof_dedents:
     ; Under PyCF_DONT_IMPLY_DEDENT, if the last line had no trailing newline
-    ; (r15d == 1) and we are still inside an indented block, do not emit
+    ; (either tokens synthesized NEWLINE, or trailing whitespace/comment bytes
+    ; past line_start) and we are still inside an indented block, do not emit
     ; synthetic DEDENTs so the parser reports incomplete input.
-    test r15d, r15d
-    jz .eof_dedent_loop
     test dword [rbx + Comp.comp_flags], PYCF_DONT_IMPLY_DEDENT
+    jz .eof_dedent_loop
+    test r15d, r15d
     jnz .eof_end
+    cmp r13, [r14 + Lexer.line_start]
+    ja .eof_end
 .eof_dedent_loop:
     mov ecx, [r14 + Lexer.indent_top]
     test ecx, ecx

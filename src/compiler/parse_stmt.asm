@@ -2027,9 +2027,25 @@ DEF_FUNC psu_no_block, PNB_FRAME
     mov [rbp - PNB_COMP], rdi
     test dword [rdi + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
     jz .pnb_normal
-    call par_kind
-    cmp eax, TOK_ENDMARKER
+    ; Pending DEDENT tokens before EOF still represent incomplete input
+    ; (e.g. a nested `else:` at the end of an interactive block).
+    mov eax, [rdi + Comp.tok_idx]
+    mov rdx, [rdi + Comp.tokens + Buf.data]
+    mov rcx, [rdi + Comp.tokens + Buf.len]
+.pnb_skip_dedent:
+    cmp rax, rcx
+    jae .pnb_incomplete
+    mov r8, rax
+    shl r8, TOKEN_SHIFT
+    movzx r9d, word [rdx + r8 + Token.kind]
+    cmp r9d, TOK_DEDENT
+    jne .pnb_check_eof
+    inc eax
+    jmp .pnb_skip_dedent
+.pnb_check_eof:
+    cmp r9d, TOK_ENDMARKER
     jne .pnb_normal
+.pnb_incomplete:
     mov rdi, [rbp - PNB_COMP]
     call par_peek
     mov ecx, [rax + Token.lineno]

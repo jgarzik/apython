@@ -1185,6 +1185,8 @@ DEF_FUNC in_compare, IC_FRAME
     jmp .chain
 
 .finish:
+    cmp dword [rbx + Comp.err + CompErr.set], 0
+    jne .fail
     mov rdi, rbx
     mov esi, AST_COMPARE
     xor edx, edx
@@ -1252,8 +1254,47 @@ DEF_FUNC_LOCAL par_cmpop, 8           ; + 1 push = 16
     leave
     ret
 
-.lt: mov r8d, CMPOP_LT
-     jmp .one
+.lt:
+    ; Detect adjacent `<>`: valid `!=` under barry_as_FLUFL, otherwise a
+    ; SyntaxError spanning both characters (offset at `<`).
+    mov rdi, rbx
+    call par_peek
+    mov r8d, [rbx + Comp.tok_idx]
+    inc r8d
+    cmp r8, [rbx + Comp.tokens + Buf.len]
+    jae .lt_plain
+    mov r9, r8
+    shl r9, TOKEN_SHIFT
+    add r9, [rbx + Comp.tokens + Buf.data]
+    cmp word [r9 + Token.kind], TOK_GREATER
+    jne .lt_plain
+    mov rdx, [rax + Token.start]
+    inc rdx
+    cmp rdx, [r9 + Token.start]
+    jne .lt_plain
+    cmp dword [rbx + Comp.future_barry], 0
+    je .lt_diamond_err
+    mov rdi, rbx
+    call par_advance
+    mov rdi, rbx
+    call par_advance
+    mov eax, CMPOP_NE
+    pop rbx
+    leave
+    ret
+.lt_diamond_err:
+    mov ecx, [rax + Token.lineno]
+    mov r8d, [rax + Token.col]
+    mov r9d, ecx
+    lea r10d, [r8d + 2]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "invalid syntax"
+    call comp_error_span
+    jmp .bad
+.lt_plain:
+    mov r8d, CMPOP_LT
+    jmp .one
 .gt: mov r8d, CMPOP_GT
      jmp .one
 .le: mov r8d, CMPOP_LE
@@ -2261,6 +2302,8 @@ DEF_FUNC_LOCAL pf_starred_bp, PST_FRAME
     je .pst_bare
     cmp eax, TOK_COMMA
     je .pst_bare
+    cmp eax, TOK_COLON
+    je .pst_bare
     mov rdi, rbx
     mov rsi, [rbp - PST_BP]
     call par_expr
@@ -2688,6 +2731,16 @@ DEF_FUNC in_call, ICL_FRAME
     test rax, rax
     jz .fail
     mov r9, rax
+    push r9
+    sub rsp, 8
+    mov rdi, rbx
+    call par_kind
+    add rsp, 8
+    pop r9
+    cmp eax, TOK_FOR
+    je .kw_genexp_err
+    cmp eax, TOK_ASYNC
+    je .kw_genexp_err
     mov rdi, rbx
     mov esi, AST_KEYWORD
     xor edx, edx
@@ -2695,6 +2748,11 @@ DEF_FUNC in_call, ICL_FRAME
     mov r8, [rbp - ICL_NAME]
     call ast_make
     jmp .push_arg
+.kw_genexp_err:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax. Maybe you meant '==' or ':=' instead of '='?"
+    call par_syntax_error
+    jmp .fail
 
 .positional:
     ; A star in an ARGUMENT list takes a whole expression, not a bitwise_or --

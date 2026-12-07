@@ -1024,6 +1024,37 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     mov [rbp - CAR_TREE], rax
 
 .car_cleanup:
+    ; Emit recorded SyntaxWarnings (matching compile_source), including when
+    ; parsing failed with a SyntaxError after an earlier warning.
+    cmp qword [rbp - CAR_TREE], 0
+    je .car_warn_on_err
+    mov rdi, rbx
+    call comp_emit_warnings
+    test eax, eax
+    jnz .car_free
+    mov rdi, [rbp - CAR_TREE]
+    call obj_decref
+    mov qword [rbp - CAR_TREE], 0
+    jmp .car_free
+.car_warn_on_err:
+    cmp dword [rbx + Comp.warn_n], 0
+    je .car_free
+    call exc_fetch
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call comp_emit_warnings
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .car_drop_saved_err
+    call exc_restore
+    jmp .car_free
+.car_drop_saved_err:
+    test rdi, rdi
+    jz .car_free
+    call obj_decref
+.car_free:
     mov rdi, rbx
     call comp_free
     mov rdi, rbx

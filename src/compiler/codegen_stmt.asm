@@ -478,6 +478,41 @@ DEF_FUNC_LOCAL cg_s_expr, CST_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.a]
+    ; Dead constant expression statements (outside module-level single mode)
+    ; emit NOP to preserve line tracing without polluting co_consts.
+    cmp dword [rbx + Comp.mode], CMODE_SINGLE
+    jne .check_dead_const
+    push rdx
+    sub rsp, 8
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    add rsp, 8
+    pop rdx
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .eval_expr
+.check_dead_const:
+    push rdx
+    sub rsp, 8
+    mov rdi, rbx
+    mov esi, edx
+    call ast_at
+    add rsp, 8
+    pop rdx
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .eval_expr
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, r13d
+    call cg_set_loc
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    mov eax, 1
+    jmp .fail
+.eval_expr:
     push rdx
     push rdx                            ; 16-byte aligned
     mov rdi, rbx

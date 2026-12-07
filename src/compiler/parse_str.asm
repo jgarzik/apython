@@ -1026,6 +1026,8 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     call par_string_body
     test eax, eax
     jz .fail
+    cmp qword [rbp - PFA_BUF + Buf.len], 0
+    je .empty_plain
     mov rdi, [rbp - PFA_BUF + Buf.data]
     mov rsi, [rbp - PFA_BUF + Buf.len]
     call comp_intern
@@ -1058,6 +1060,7 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     mov rdi, rbx
     mov rsi, [rbp - PFA_NODE]
     call ast_push
+.empty_plain:
     lea rdi, [rbp - PFA_BUF]
     call buf_free
     mov eax, 1

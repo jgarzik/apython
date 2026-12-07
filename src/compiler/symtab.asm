@@ -153,6 +153,18 @@ DEF_FUNC sym_new, SN_FRAME
     mov rdi, rbx
     mov rsi, rax
     call sym_at
+    test dword [rax + Scope.flags], SCF_NESTED
+    jnz .set_nested
+    mov ecx, [rax + Scope.kind]
+    cmp ecx, SCOPE_FUNCTION
+    je .set_nested
+    cmp ecx, SCOPE_LAMBDA
+    je .set_nested
+    cmp ecx, SCOPE_COMP
+    jne .link_parent
+.set_nested:
+    or dword [r12 + Scope.flags], SCF_NESTED
+.link_parent:
     lea rdi, [rax + Scope.children]
     mov rsi, r13
     call sym_push_u32
@@ -1001,11 +1013,21 @@ DEF_FUNC sym_visit, SV_FRAME
     mov [rbp - SV_N], rcx
     jmp .ne_iter_climb
 .ne_iter_check_ann:
-    test dword [rax + Scope.flags], SCF_ANNOTATION
+    mov ecx, [rax + Scope.flags]
+    test ecx, SCF_ANNOTATION
     jz .ne_iter_done
+    CSTRING rdx, "named expression cannot be used within the definition of a generic"
+    test ecx, SCF_ANN_BOUND
+    jz .ne_ann_not_bound
+    CSTRING rdx, "named expression cannot be used within a TypeVar bound"
+    jmp .ne_ann_err
+.ne_ann_not_bound:
+    test ecx, SCF_ANN_ALIAS
+    jz .ne_ann_err
+    CSTRING rdx, "named expression cannot be used within a type alias"
+.ne_ann_err:
     mov rdi, rbx
     mov esi, r13d
-    CSTRING rdx, "named expression cannot be used within an annotation scope"
     call comp_error_node
     jmp .fail
 .ne_rebind:
@@ -1430,9 +1452,18 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    test dword [rax + Scope.flags], SCF_ANNOTATION
+    mov ecx, [rax + Scope.flags]
+    test ecx, SCF_ANNOTATION
     jz .mg_not_ann
-    CSTRING rdx, "yield expression cannot be used within an annotation scope"
+    CSTRING rdx, "yield expression cannot be used within the definition of a generic"
+    test ecx, SCF_ANN_BOUND
+    jz .mg_ann_not_bound
+    CSTRING rdx, "yield expression cannot be used within a TypeVar bound"
+    jmp .out_of_scope
+.mg_ann_not_bound:
+    test ecx, SCF_ANN_ALIAS
+    jz .out_of_scope
+    CSTRING rdx, "yield expression cannot be used within a type alias"
     jmp .out_of_scope
 .mg_not_ann:
     cmp dword [rax + Scope.kind], SCOPE_FUNCTION
@@ -1505,6 +1536,24 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
+    mov edx, [rax + Scope.flags]
+    test edx, SCF_ANNOTATION
+    jz .mc_not_ann
+    mov rcx, [rbp - SV_NPTR]
+    cmp byte [rcx + AstNode.kind], AST_AWAIT
+    jne .mc_not_ann
+    mov ecx, edx
+    CSTRING rdx, "await expression cannot be used within the definition of a generic"
+    test ecx, SCF_ANN_BOUND
+    jz .mc_ann_not_bound
+    CSTRING rdx, "await expression cannot be used within a TypeVar bound"
+    jmp .out_of_scope
+.mc_ann_not_bound:
+    test ecx, SCF_ANN_ALIAS
+    jz .out_of_scope
+    CSTRING rdx, "await expression cannot be used within a type alias"
+    jmp .out_of_scope
+.mc_not_ann:
     mov ecx, [rax + Scope.kind]
     cmp ecx, SCOPE_COMP
     je .mc_ok
@@ -2395,7 +2444,7 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    or dword [rax + Scope.flags], SCF_ANNOTATION
+    or dword [rax + Scope.flags], SCF_ANN_GENERIC
     mov rdi, rbx
     mov rsi, [rbp - STP_TP]
     call ast_at
@@ -2467,7 +2516,7 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     mov rdi, rbx
     mov rsi, rax
     call sym_at
-    or dword [rax + Scope.flags], SCF_ANNOTATION
+    or dword [rax + Scope.flags], SCF_ANN_BOUND
     mov rdi, rbx
     mov rsi, [rsp + 8]
     mov rdx, [rbp - STP_PARENT]
@@ -2618,7 +2667,7 @@ DEF_FUNC_LOCAL sym_enter_typealias, SET_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    or dword [rax + Scope.flags], SCF_ANNOTATION
+    or dword [rax + Scope.flags], SCF_ANN_ALIAS
 
     ; The value is lazily evaluated in this scope, and if the alias was
     ; written in a class body it may name what that body binds -- `type

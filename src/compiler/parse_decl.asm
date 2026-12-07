@@ -231,13 +231,13 @@ DEF_FUNC par_params, PP_FRAME
     je .comma
     cmp rax, [rbp - PP_CLOSE]
     je .build
-    ; 2, not 1: this is the *args parameter, and PEP 646 lets ITS annotation
-    ; be starred -- `def g(*rest: *Ts)` -- where no other parameter's may be.
+    ; Bit 1 (2): *args annotation may be starred (`def g(*rest: *Ts)`).
+    ; Bit 2 (4): *args cannot take a default value.
     mov rdi, rbx
-    mov esi, 2
+    mov esi, 2 | 4
     cmp qword [rbp - PP_CLOSE], TOK_COLON
     jne .ann_ok2
-    xor esi, esi
+    mov esi, 4
 .ann_ok2:
     call par_param_here
     test rax, rax
@@ -258,11 +258,12 @@ DEF_FUNC par_params, PP_FRAME
 .varkw:
     mov rdi, rbx
     call par_advance
+    ; Bit 2 (4): **kwargs cannot take a default value.
     mov rdi, rbx
-    mov esi, 1
+    mov esi, 1 | 4
     cmp qword [rbp - PP_CLOSE], TOK_COLON
     jne .ann_ok3
-    xor esi, esi
+    mov esi, 4
 .ann_ok3:
     call par_param_here
     test rax, rax
@@ -543,7 +544,7 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     ; A lambda's parameter list is terminated by a colon, so a colon there is
     ; the end of the list rather than an annotation -- and lambda parameters
     ; cannot be annotated at all.
-    test r12, r12
+    test r12, 3
     jz .no_ann
     mov rdi, rbx
     call par_kind
@@ -557,8 +558,8 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     ; take a leading `*`, so the star is consumed here and the expression
     ; wrapped, exactly as CPython's star_annotation rule has it.
     xor r13d, r13d
-    cmp r12, 2
-    jne .ann_expr
+    test r12, 2
+    jz .ann_expr
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_STAR
@@ -602,6 +603,8 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     ; has been parsed.
     mov eax, [rbx + Comp.tok_idx]
     mov [rbp - POP_END], rax
+    test r12, 4
+    jnz .build
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_EQUAL
