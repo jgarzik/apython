@@ -876,7 +876,14 @@ class socket(metaclass=_SocketMeta):
         return None
 
     def connect_ex(self, address):
-        return _c.connect_ex(self._check(), _pack_addr(self._family, address, self._proto))
+        err = _c.connect_ex(self._check(), _pack_addr(self._family, address, self._proto))
+        if err == EINPROGRESS and self._timeout is not None and self._timeout != 0:
+            try:
+                self._wait(True)
+            except TimeoutError:
+                return EAGAIN
+            err = self._error()
+        return err
 
     def _error(self):
         raw = _c.getsockopt(self._check(), SOL_SOCKET, SO_ERROR, 4)
@@ -1087,9 +1094,9 @@ def socketpair(family=AF_UNIX, type=SOCK_STREAM, proto=0):
 
 
 try:
-    from errno import EBADF, EAGAIN
+    from errno import EBADF, EAGAIN, EINPROGRESS
 except ImportError:
-    EBADF, EAGAIN = 9, 11
+    EBADF, EAGAIN, EINPROGRESS = 9, 11, 115
 
 
 def _strerror(err):

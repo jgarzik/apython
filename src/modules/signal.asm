@@ -94,6 +94,7 @@ signal_default_handler: resq 1   ; owned for the life of the interpreter
 ;; runs.  A byte rather than a counter: a signal that arrives twice before the
 ;; handler runs is delivered once, as CPython's is.
 signal_pending: resb SIG_NSIG
+signal_finalized: resb 1
     alignb 4
 signal_wakeup_errors: resd SIG_WAKEUP_ERRORS
     alignb 8
@@ -181,17 +182,110 @@ DEF_FUNC signal_mark_pending
     jz .smp_done
     cmp rdi, SIG_NSIG
     jae .smp_done
+    cmp byte [rel signal_finalized], 0
+    jne .smp_trip
     lea rax, [rel signal_handlers]
     mov rax, [rax + rdi*8]
     test rax, rax
     jz .smp_done
     V_TEST_PTR rax, rcx
     ja .smp_done
+.smp_trip:
     call signal_trampoline
 .smp_done:
     leave
     ret
 END_FUNC signal_mark_pending
+
+;; ============================================================================
+;; signal_fini() -> void
+;; Restore default handlers and release Python handler refs at shutdown,
+;; before GC and module teardown.
+;; ============================================================================
+global signal_fini
+DEF_FUNC signal_fini, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov byte [rel signal_finalized], 1
+    mov ebx, 1
+.sf_loop:
+    cmp rbx, SIG_NSIG
+    jae .sf_done
+    lea rax, [rel signal_pending]
+    mov byte [rax + rbx], 0
+    lea rcx, [rel signal_handlers]
+    mov rax, [rcx + rbx*8]
+    mov qword [rcx + rbx*8], 0
+    test rax, rax
+    jz .sf_next
+    V_TEST_PTR rax, rdx
+    ja .sf_next
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    xor esi, esi                ; SIG_DFL
+    call signal_install
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.sf_next:
+    inc rbx
+    jmp .sf_loop
+.sf_done:
+    lock and qword [rel eval_breaker], ~EB_SIGNAL
+    pop rbx
+    leave
+    ret
+END_FUNC signal_fini
+
+;; ============================================================================
+;; signal_report_race_error(rdi = signum) -> void
+;; Report an unraisable OSError when a pending signal has no Python handler.
+;; ============================================================================
+SRE_SAVED equ 8
+SRE_MSG   equ 16
+SRE_EXC   equ 24
+SRE_BUF   equ 88                ; 64-byte scratch buffer [rbp-88..rbp-25]
+SRE_FRAME equ 96                ; + 0 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL signal_report_race_error, SRE_FRAME
+    push rdi
+    sub rsp, 8
+    call exc_fetch
+    mov [rbp - SRE_SAVED], rax
+    add rsp, 8
+    pop rcx                     ; signum
+    lea rdi, [rbp - SRE_BUF]
+    mov esi, 64
+    CSTRING rdx, "Signal %d ignored due to race condition"
+    xor eax, eax
+    call snprintf wrt ..plt
+    lea rdi, [rbp - SRE_BUF]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .sre_restore
+    mov [rbp - SRE_MSG], rax
+    extern exc_OSError_type
+    extern exc_new
+    lea rdi, [rel exc_OSError_type]
+    mov rsi, rax
+    xor edx, edx
+    call exc_new
+    mov [rbp - SRE_EXC], rax
+    mov rdi, [rbp - SRE_MSG]
+    call obj_decref
+    mov rdi, [rbp - SRE_EXC]
+    test rdi, rdi
+    jz .sre_restore
+    xor esi, esi
+    extern traceback_print_unraisable
+    call traceback_print_unraisable
+    mov rdi, [rbp - SRE_EXC]
+    call obj_decref
+.sre_restore:
+    mov rdi, [rbp - SRE_SAVED]
+    call exc_restore
+    leave
+    ret
+END_FUNC signal_report_race_error
 
 ;; signal_after_fork_child() -> void
 ;; Pending work belongs to the parent. The child's fork hooks may reset its
@@ -339,12 +433,20 @@ DEF_FUNC signal_run_pending, SRP_FRAME
     lea rax, [rel signal_handlers]
     mov rax, [rax + rbx*8]
     test rax, rax
-    jz .srp_next                            ; nothing of ours to run
+    jz .srp_no_handler
     ; SIG_DFL and SIG_IGN live in the table as the ints 0 and 1; neither is
-    ; something to call, and neither installs the trampoline that would set
-    ; the flag -- but one may have replaced a handler after the flag was set.
+    ; something to call.  If a handler was removed or finalized after the
+    ; signal tripped, report the unraisable OSError as CPython does.
     V_TEST_PTR rax, rcx
-    ja .srp_next
+    ja .srp_no_handler
+    LOAD_NONE rcx
+    cmp rax, rcx
+    jne .srp_have_handler
+.srp_no_handler:
+    mov rdi, rbx
+    call signal_report_race_error
+    jmp .srp_next
+.srp_have_handler:
     INCREF rax
     mov [rbp - SRP_FN], rax                 ; keep strong ref to handler
     mov rdi, rbx
@@ -1356,7 +1458,8 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     jz .sits_end
     mov rbx, rax                ; owned Value
     mov rdi, rax
-    call obj_as_index           ; err: checked via ERR_M1 after decref
+    extern obj_as_index_clamped
+    call obj_as_index_clamped   ; err: checked via ERR_M1 after decref
     push rax
     push rax
     mov rdi, rbx

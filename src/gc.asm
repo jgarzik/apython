@@ -2564,3 +2564,24 @@ DEF_FUNC dict_materialize_private
     leave
     ret
 END_FUNC dict_materialize_private
+
+;; ============================================================================
+;; gc_visit_inst_dict(rdi = PyDictObject* or 0, r14 = visit callback) -> void
+;; Visit an instance __dict__ slot: if private (untracked), traverse its entries
+;; inline on behalf of the owning instance; otherwise visit the dict object.
+;; ============================================================================
+global gc_visit_inst_dict
+DEF_FUNC gc_visit_inst_dict
+    test rdi, rdi
+    jz .gvid_done
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .gvid_obj
+    extern dict_traverse
+    call dict_traverse
+    jmp .gvid_done
+.gvid_obj:
+    call r14
+.gvid_done:
+    leave
+    ret
+END_FUNC gc_visit_inst_dict

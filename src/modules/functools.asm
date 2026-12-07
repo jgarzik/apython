@@ -576,7 +576,8 @@ DEF_FUNC_LOCAL partial_traverse, 8      ; + 3 pushes = 32, 16-aligned
     mov rdi, [rbx + PyPartialObject.p_kw]
     VISIT_PTR rdi
     mov rdi, [rbx + PyPartialObject.p_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
 
     ; Visit heap subclass type and any subclass __slots__ past PyPartialObject_size
     mov rax, [rbx + PyObject.ob_type]

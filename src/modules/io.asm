@@ -2925,7 +2925,13 @@ DEF_FUNC_LOCAL fileio_traverse, 8        ; rsp 16-aligned at the call the macros
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .fit_no_type
+    VISIT_PTR rax
+.fit_no_type:
     mov rdi, [rbx + PyFileIOObject.fio_name]
     V_TEST_PTR rdi, rax         ; the name is a Value: an adopted descriptor
     ja .fit_no_name             ; leaves an int there, not a pointer

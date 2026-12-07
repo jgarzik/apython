@@ -1301,10 +1301,19 @@ section .text
 ;; bytesio_traverse(rdi = self, r14 = visitor) -> rax = 0
 ;; BytesIO holds no objects at all past the dict -- the buffer is raw memory --
 ;; so its traverse is the dict and nothing more.
-DEF_FUNC_LOCAL bytesio_traverse
-    mov rdi, [rdi + PyBytesIOObject.inst_dict]
-    VISIT_PTR rdi
+DEF_FUNC_LOCAL bytesio_traverse, 8          ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyBytesIOObject.inst_dict]
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .bit_no_type
+    VISIT_PTR rax
+.bit_no_type:
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC bytesio_traverse

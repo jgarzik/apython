@@ -150,6 +150,9 @@ ssl_handle_n:    dq 0
 ssl_keylog:      dq 0       ; lines the keylog callback has queued (libc buf)
 ssl_keylog_len:  dq 0
 ssl_keylog_cap:  dq 0
+ssl_msg_buf:     dq 0       ; TLS message records queued by ssl_msg_cb (libc buf)
+ssl_msg_len:     dq 0
+ssl_msg_cap:     dq 0
 
 ; ssl_call's 'M' letter: functions CALLED to produce the argument.  The index
 ; is lib/_ssl.py's to choose, so the order is part of its contract.
@@ -160,8 +163,8 @@ SSL_N_METHODS equ 7
 
 ; ssl_call's 'F' letter: functions passed BY ADDRESS, for OpenSSL to call.
 ssl_callbacks:
-    dq ssl_pw_cb, ssl_alpn_cb, ssl_hello_cb, ssl_keylog_cb
-SSL_N_CALLBACKS equ 4
+    dq ssl_pw_cb, ssl_alpn_cb, ssl_hello_cb, ssl_keylog_cb, ssl_msg_cb
+SSL_N_CALLBACKS equ 5
 
 ; What frees each handle kind, indexed by HK_*.  A borrowed handle has none.
 ssl_free_fns:
@@ -170,6 +173,7 @@ ssl_free_fns:
 section .bss
 alignb 64
 ssl_keylog_mutex: resb 64   ; pthread_mutex_t guarding ssl_keylog* across threads
+ssl_msg_mutex:    resb 64   ; pthread_mutex_t guarding ssl_msg_* across threads
 
 section .rodata
 ssl_modname:     db "_sslcore", 0
@@ -178,6 +182,7 @@ sn_free:         db "free", 0
 sn_set_password: db "set_password", 0
 sn_set_alpn:     db "set_alpn_server", 0
 sn_keylog_drain: db "keylog_drain", 0
+sn_msg_drain:    db "msg_drain", 0
 
 section .text
 
@@ -848,6 +853,15 @@ DEF_FUNC_LOCAL ssl_free, SF_FRAME
     jz .sf_none
     mov [rbp - SF_H], rax
     mov rcx, [rax + SslHandle.kind]
+    cmp rcx, HK_SSL
+    jne .sf_not_ssl
+    cmp qword [rel ssl_msg_len], 0
+    je .sf_not_ssl
+    mov rdi, [rax + SslHandle.ptr]
+    call ssl_msg_drop_ptr
+    mov rax, [rbp - SF_H]
+    mov rcx, [rax + SslHandle.kind]
+.sf_not_ssl:
     lea rdx, [rel ssl_free_fns]
     mov rcx, [rdx + rcx*8]
     test rcx, rcx
@@ -1222,6 +1236,286 @@ DEF_FUNC_LOCAL ssl_keylog_drain, KD_FRAME
 END_FUNC ssl_keylog_drain
 
 ;; ============================================================================
+;; ssl_msg_cb(edi = write_p, esi = version, edx = content_type,
+;;            rcx = buf, r8 = len, r9 = ssl, [rbp+16] = arg) -> void
+;;
+;; OpenSSL TLS message callback (runs with GIL released).  Appends a packed
+;; record [ssl(8), write_p(4), version(4), content_type(4), len(4), data(len)]
+;; to the libc-allocated queue under ssl_msg_mutex.
+;; ============================================================================
+MC_WP    equ 8
+MC_VER   equ 16
+MC_CT    equ 24
+MC_BUF   equ 32
+MC_LEN   equ 40
+MC_SSL   equ 48
+MC_NEWC  equ 56
+MC_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
+SSL_MSG_HDR_SIZE equ 24
+DEF_FUNC_LOCAL ssl_msg_cb, MC_FRAME
+    mov [rbp - MC_WP], rdi
+    mov [rbp - MC_VER], rsi
+    mov [rbp - MC_CT], rdx
+    mov [rbp - MC_BUF], rcx
+    mov [rbp - MC_LEN], r8
+    mov [rbp - MC_SSL], r9
+
+    ; Clamp huge lengths (TLS records are <= 64 KiB, guard against overflow).
+    cmp r8, 0x01000000
+    ja .mc_done
+
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_lock wrt ..plt
+
+    mov rax, [rbp - MC_LEN]
+    mov rcx, [rel ssl_msg_len]
+    lea rcx, [rcx + rax + SSL_MSG_HDR_SIZE]
+    cmp rcx, [rel ssl_msg_cap]
+    jbe .mc_room
+    add rcx, rcx
+    mov [rbp - MC_NEWC], rcx
+    mov rdi, [rel ssl_msg_buf]
+    mov rsi, rcx
+    call realloc wrt ..plt
+    test rax, rax
+    jz .mc_unlock
+    mov [rel ssl_msg_buf], rax
+    mov rcx, [rbp - MC_NEWC]
+    mov [rel ssl_msg_cap], rcx
+.mc_room:
+    mov rdi, [rel ssl_msg_buf]
+    add rdi, [rel ssl_msg_len]
+    mov rax, [rbp - MC_SSL]
+    mov [rdi], rax
+    mov eax, [rbp - MC_WP]
+    mov [rdi + 8], eax
+    mov eax, [rbp - MC_VER]
+    mov [rdi + 12], eax
+    mov eax, [rbp - MC_CT]
+    mov [rdi + 16], eax
+    mov eax, [rbp - MC_LEN]
+    mov [rdi + 20], eax
+    mov rdx, [rbp - MC_LEN]
+    test rdx, rdx
+    jz .mc_adv
+    add rdi, SSL_MSG_HDR_SIZE
+    mov rsi, [rbp - MC_BUF]
+    call ap_memcpy
+.mc_adv:
+    mov rax, [rbp - MC_LEN]
+    add rax, SSL_MSG_HDR_SIZE
+    add [rel ssl_msg_len], rax
+.mc_unlock:
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_unlock wrt ..plt
+.mc_done:
+    leave
+    ret
+END_FUNC ssl_msg_cb
+
+;; ============================================================================
+;; ssl_msg_drop_ptr(rdi = SSL* ptr) -> void
+;; Remove any queued message records belonging to a connection being freed.
+;; ============================================================================
+MDP_SSL   equ 8
+MDP_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL ssl_msg_drop_ptr, MDP_FRAME
+    push rbx
+    push r12
+    push r13
+    mov [rbp - MDP_SSL], rdi
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_lock wrt ..plt
+    mov r12, [rel ssl_msg_buf]
+    mov r13, [rel ssl_msg_len]
+    test r13, r13
+    jz .mdp_unlock
+    xor ebx, ebx                ; read offset
+    xor ecx, ecx                ; write offset
+.mdp_loop:
+    cmp rbx, r13
+    jae .mdp_finish
+    lea rsi, [r12 + rbx]
+    mov eax, [rsi + 20]         ; data len
+    add rax, SSL_MSG_HDR_SIZE   ; total record size
+    mov rdx, [rbp - MDP_SSL]
+    cmp [rsi], rdx
+    je .mdp_skip
+    cmp rcx, rbx
+    je .mdp_keep_inplace
+    push rax
+    push rcx
+    lea rdi, [r12 + rcx]
+    mov rdx, rax
+    extern ap_memmove
+    call ap_memmove
+    pop rcx
+    pop rax
+.mdp_keep_inplace:
+    add rcx, rax
+.mdp_skip:
+    add rbx, rax
+    jmp .mdp_loop
+.mdp_finish:
+    mov [rel ssl_msg_len], rcx
+.mdp_unlock:
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_unlock wrt ..plt
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ssl_msg_drop_ptr
+
+;; ============================================================================
+;; _sslcore.msg_drain(ssl_handle) -> bytes
+;; Drain all queued TLS message records for ssl_handle as packed bytes:
+;; repeated [u32 write_p, u32 version, u32 content_type, u32 len, data[len]].
+;; ============================================================================
+MD_SSL   equ 8
+MD_OUT   equ 16
+MD_OLEN  equ 24
+MD_OCAP  equ 32
+MD_WOFF  equ 40
+MD_OBJ   equ 48
+MD_FRAME equ 56             ; + 3 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL ssl_msg_drain, MD_FRAME
+    push rbx
+    push r12
+    push r13
+    cmp rsi, 1
+    jne .md_nargs
+    mov rdi, [rdi]
+    call ssl_val_handle
+    ERR_NULL .md_fail
+    mov rax, [rax + SslHandle.ptr]
+    mov [rbp - MD_SSL], rax
+    mov qword [rbp - MD_OUT], 0
+    mov qword [rbp - MD_OLEN], 0
+    mov qword [rbp - MD_OCAP], 0
+    mov qword [rbp - MD_WOFF], 0
+
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_lock wrt ..plt
+    mov r12, [rel ssl_msg_buf]
+    mov r13, [rel ssl_msg_len]
+    test r13, r13
+    jz .md_unlock_empty
+
+    xor ebx, ebx                ; read offset
+.md_loop:
+    cmp rbx, r13
+    jae .md_done_scan
+    lea rsi, [r12 + rbx]
+    mov eax, [rsi + 20]         ; data len
+    add rax, SSL_MSG_HDR_SIZE   ; full record size (24 + data_len)
+    mov rdx, [rbp - MD_SSL]
+    cmp [rsi], rdx
+    jne .md_keep_other
+
+    ; Match: append (rec_size - 8) bytes starting at rsi + 8 to MD_OUT
+    mov rdx, rax
+    sub rdx, 8                  ; 16 + data_len
+    push rax
+    push rdx
+    mov rcx, [rbp - MD_OLEN]
+    add rcx, rdx
+    cmp rcx, [rbp - MD_OCAP]
+    jbe .md_out_room
+    add rcx, rcx
+    cmp rcx, 256
+    jae .md_grow
+    mov ecx, 256
+.md_grow:
+    push rcx
+    sub rsp, 8
+    mov rdi, [rbp - MD_OUT]
+    mov rsi, rcx
+    call realloc wrt ..plt
+    add rsp, 8
+    pop rcx
+    test rax, rax
+    jz .md_oom_pop
+    mov [rbp - MD_OUT], rax
+    mov [rbp - MD_OCAP], rcx
+.md_out_room:
+    mov rdi, [rbp - MD_OUT]
+    add rdi, [rbp - MD_OLEN]
+    lea rsi, [r12 + rbx + 8]
+    mov rdx, [rsp]              ; out chunk len
+    call ap_memcpy
+    pop rdx
+    pop rax
+    add [rbp - MD_OLEN], rdx
+    add rbx, rax
+    jmp .md_loop
+
+.md_keep_other:
+    mov rcx, [rbp - MD_WOFF]
+    cmp rcx, rbx
+    je .md_keep_inplace
+    push rax
+    sub rsp, 8
+    lea rdi, [r12 + rcx]
+    lea rsi, [r12 + rbx]
+    mov rdx, rax
+    call ap_memmove
+    add rsp, 8
+    pop rax
+.md_keep_inplace:
+    add [rbp - MD_WOFF], rax
+    add rbx, rax
+    jmp .md_loop
+
+.md_oom_pop:
+    add rsp, 16
+.md_done_scan:
+    mov rax, [rbp - MD_WOFF]
+    mov [rel ssl_msg_len], rax
+.md_unlock_empty:
+    lea rdi, [rel ssl_msg_mutex]
+    call pthread_mutex_unlock wrt ..plt
+
+    mov rsi, [rbp - MD_OLEN]
+    test rsi, rsi
+    jz .md_empty
+    mov rdi, [rbp - MD_OUT]
+    call bytes_from_data
+    mov [rbp - MD_OBJ], rax
+    mov rdi, [rbp - MD_OUT]
+    call free wrt ..plt
+    mov rax, [rbp - MD_OBJ]
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.md_empty:
+    mov rdi, [rbp - MD_OUT]
+    test rdi, rdi
+    jz .md_ret_empty
+    call free wrt ..plt
+.md_ret_empty:
+    xor edi, edi
+    call bytes_new
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.md_nargs:
+    SET_EXC exc_TypeError_type, "_sslcore: wrong number of arguments"
+.md_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ssl_msg_drain
+
+;; ============================================================================
 ;; SSLFN pyname, csym, "result", "arguments" -- one row of the engine's table
 ;;
 ;; Assembles the SslFn descriptor into .data (contiguous, so the module
@@ -1297,6 +1591,8 @@ SSLFN SSL_CTX_set_default_passwd_cb, SSL_CTX_set_default_passwd_cb, "v", "HF"
 SSLFN SSL_CTX_set_alpn_protos,  SSL_CTX_set_alpn_protos,  "i", "Hb"
 SSLFN SSL_CTX_set_client_hello_cb, SSL_CTX_set_client_hello_cb, "v", "HFz"
 SSLFN SSL_CTX_set_keylog_callback, SSL_CTX_set_keylog_callback, "v", "HF"
+SSLFN SSL_CTX_set_msg_callback, SSL_CTX_set_msg_callback, "v", "HF"
+SSLFN SSL_set_msg_callback,     SSL_set_msg_callback,     "v", "HF"
 SSLFN SSL_CTX_set_num_tickets,  SSL_CTX_set_num_tickets,  "i", "Hi"
 SSLFN SSL_CTX_get_num_tickets,  SSL_CTX_get_num_tickets,  "l", "H"
 SSLFN SSL_CTX_get_security_level, SSL_CTX_get_security_level, "i", "H"
@@ -1441,6 +1737,7 @@ DEF_FUNC ssl_module_create, SM_FRAME
     MODULE_ADD_FUNC ssl_set_password,    sn_set_password
     MODULE_ADD_FUNC ssl_set_alpn_server, sn_set_alpn
     MODULE_ADD_FUNC ssl_keylog_drain,    sn_keylog_drain
+    MODULE_ADD_FUNC ssl_msg_drain,       sn_msg_drain
 
     lea rdi, [rel ssl_modname]
     call str_from_cstr_heap

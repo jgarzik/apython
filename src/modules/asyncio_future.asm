@@ -164,7 +164,8 @@ DEF_FUNC future_traverse_fields, 8
     mov rbx, rdi
 
     mov rdi, [rbx + PyFutureObject.inst_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
     mov rax, [rbx + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .no_type

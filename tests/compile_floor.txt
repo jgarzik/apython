@@ -58,6 +58,7 @@ test_attr_value_immediates
 test_audioop
 test_awaitable
 test_await_raises
+test_b1_gc_signal_thread_ssl_gaps
 test_bad_arguments
 test_bases_best_base
 test_batch2_buffer_pickle

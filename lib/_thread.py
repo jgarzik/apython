@@ -332,16 +332,31 @@ _local_seq = 0
 _local_seq_lock = _core.internal_lock_new()
 
 
+class _ThreadToken:
+    """Per-thread anchor stored in _core.thread_dict().
+
+    Holds only weakrefs to _local instances so cycles through a _local can be
+    collected; dying when the thread exits notifies each _local to drop this
+    thread's namespace.
+    """
+
+    __slots__ = ("_locals", "__weakref__")
+
+    def __init__(self):
+        self._locals = {}
+
+
 class _local:
     """Thread-local data: each thread sees its own attributes.
 
-    The per-thread namespaces live in the thread's own dict
-    (_threadcore.thread_dict), keyed by a number that is never reused, and
-    go away with the thread.  A subclass's __init__ runs once in EACH thread
-    that touches the object, with the arguments the object was created with.
+    Per-thread namespaces live in self._local__dicts keyed by the current
+    thread's _ThreadToken identity, paired with a weakref to that token.
+    The thread's own dict holds only a weakref back to self, so reference
+    cycles through a _local are collectable and namespaces are freed when
+    either the thread exits or the _local is garbage-collected.
     """
 
-    __slots__ = ("_local__key", "_local__args", "__weakref__")
+    __slots__ = ("_local__key", "_local__args", "_local__dicts", "__weakref__")
 
     def __new__(cls, /, *args, **kw):
         if (args or kw) and cls.__init__ is object.__init__:
@@ -353,6 +368,7 @@ class _local:
             key = _local_seq
         object.__setattr__(self, "_local__key", key)
         object.__setattr__(self, "_local__args", (args, kw))
+        object.__setattr__(self, "_local__dicts", {})
         return self
 
     def __getattribute__(self, name):
@@ -386,17 +402,43 @@ class _local:
             object.__delattr__(self, name)
 
 
+_TOKEN_KEY = "_thread_local_token"
+
+
 def _local_ns(self):
     """This thread's namespace for one _local, made on first touch."""
-    key = object.__getattribute__(self, "_local__key")
     store = _core.thread_dict()
-    ns = store.get(key)
-    if ns is None:
-        ns = store[key] = {}
-        cls = type(self)
-        if cls.__init__ is not object.__init__:
-            args, kw = object.__getattribute__(self, "_local__args")
-            cls.__init__(self, *args, **kw)
+    token = store.get(_TOKEN_KEY)
+    if token is None:
+        token = _ThreadToken()
+        store[_TOKEN_KEY] = token
+    tid = id(token)
+    dicts = object.__getattribute__(self, "_local__dicts")
+    entry = dicts.get(tid)
+    if entry is not None:
+        return entry[1]
+
+    from _weakref import ref
+
+    key = object.__getattribute__(self, "_local__key")
+
+    def local_deleted(_, key=key, token_ref=ref(token)):
+        tok = token_ref()
+        if tok is not None:
+            tok._locals.pop(key, None)
+
+    def thread_deleted(_, tid=tid, local_ref=ref(self)):
+        loc = local_ref()
+        if loc is not None:
+            object.__getattribute__(loc, "_local__dicts").pop(tid, None)
+
+    ns = {}
+    dicts[tid] = (ref(token, thread_deleted), ns)
+    token._locals[key] = ref(self, local_deleted)
+    cls = type(self)
+    if cls.__init__ is not object.__init__:
+        args, kw = object.__getattribute__(self, "_local__args")
+        cls.__init__(self, *args, **kw)
     return ns
 
 
