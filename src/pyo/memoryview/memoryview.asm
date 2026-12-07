@@ -2799,7 +2799,7 @@ memoryview_type:
     dq 0                             ; tp_base
     dq 0                             ; tp_dict
     dq 0                             ; tp_mro
-    dq TYPE_FLAG_FINAL | TYPE_FLAG_HAVE_GC | TYPE_FLAG_WEAKREF ; tp_flags
+    dq TYPE_FLAG_FINAL | TYPE_FLAG_HAVE_GC | TYPE_FLAG_WEAKREF | TYPE_FLAG_SEQUENCE ; tp_flags
     dq 0                             ; tp_bases
     dq memoryview_traverse      ; tp_traverse
     dq memoryview_clear         ; tp_clear

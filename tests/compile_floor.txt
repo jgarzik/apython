@@ -602,6 +602,7 @@ test_marshal_interned
 test_marshal_module
 test_marshal_parity
 test_marshal_write
+test_match_abc_and_flags
 test_match_args_errors
 test_match_class
 test_match_mapping_keys

@@ -24,6 +24,7 @@
 
 extern dict_get_mro
 extern dict_set
+extern dict_del
 extern dict_new
 extern set_new
 extern set_add
@@ -598,6 +599,12 @@ DEF_FUNC abc_init_func, AI_FRAME
     call abc_compute_abstracts
     ERR_M1 .ai_fail
 
+    ; Process optional __abc_tpflags__ class attribute (PEP 634: Mapping and
+    ; Sequence set Py_TPFLAGS_MAPPING / Py_TPFLAGS_SEQUENCE and pop the key).
+    mov rdi, [rbp - AI_CLS]
+    call abc_apply_tpflags
+    ERR_M1 .ai_fail
+
     LOAD_NONE rax
     INCREF rax
     leave
@@ -609,6 +616,180 @@ DEF_FUNC abc_init_func, AI_FRAME
     leave
     ret
 END_FUNC abc_init_func
+
+;; ============================================================================
+;; abc_set_collection_flag_recursive(rdi = cls, rsi = flag) -> void
+;; Set TYPE_FLAG_SEQUENCE or TYPE_FLAG_MAPPING on cls and its existing
+;; subclasses, matching CPython Modules/_abc.c set_collection_flag_recursive.
+;; Never mutates static types or sets SEQUENCE on str/bytes/bytearray subtypes.
+;; ============================================================================
+SCR_CLS   equ 8
+SCR_FLAG  equ 16
+SCR_SNAP  equ 24
+SCR_IDX   equ 32
+SCR_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL abc_set_collection_flag_recursive, SCR_FRAME
+    push rbx
+    mov [rbp - SCR_CLS], rdi
+    mov [rbp - SCR_FLAG], rsi
+
+    ; Static (immutable) types are never mutated by ABC.register().
+    mov rax, [rdi + PyTypeObject.tp_flags]
+    test eax, TYPE_FLAG_HEAPTYPE
+    jz .scr_ret
+
+    ; str, bytes, bytearray subclasses are never marked as PEP 634 sequences.
+    mov rcx, TYPE_FLAG_SEQUENCE
+    cmp rsi, rcx
+    jne .scr_update
+    test eax, TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jnz .scr_ret
+
+.scr_update:
+    mov r8, ~(TYPE_FLAG_SEQUENCE | TYPE_FLAG_MAPPING)
+.scr_cas:
+    mov rax, [rdi + PyTypeObject.tp_flags]
+    mov rdx, rax
+    and rdx, r8
+    or rdx, rsi
+    cmp rdx, rax
+    je .scr_ret                         ; already has the exact flag
+    lock cmpxchg [rdi + PyTypeObject.tp_flags], rdx
+    jne .scr_cas
+
+    extern sub_list_snapshot
+    call sub_list_snapshot
+    test rax, rax
+    jz .scr_ret
+    mov [rbp - SCR_SNAP], rax
+    mov qword [rbp - SCR_IDX], 0
+.scr_loop:
+    mov rax, [rbp - SCR_SNAP]
+    mov rcx, [rbp - SCR_IDX]
+    cmp rcx, [rax + PyListObject.ob_size]
+    jge .scr_done
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    inc qword [rbp - SCR_IDX]
+    cmp rdi, [rbp - SCR_CLS]
+    je .scr_loop
+    mov rsi, [rbp - SCR_FLAG]
+    call abc_set_collection_flag_recursive
+    jmp .scr_loop
+.scr_done:
+    mov rdi, [rbp - SCR_SNAP]
+    call obj_decref
+.scr_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC abc_set_collection_flag_recursive
+
+;; ============================================================================
+;; abc_apply_tpflags(rdi = cls) -> rax = 0 ok, -1 error
+;; Fails: -1
+;; Read and delete __abc_tpflags__ from cls->tp_dict, translating CPython's
+;; Py_TPFLAGS_SEQUENCE (1<<5) and Py_TPFLAGS_MAPPING (1<<6) into internal bits.
+;; ============================================================================
+ATP_CLS   equ 8
+ATP_KEY   equ 16
+ATP_VAL   equ 24
+ATP_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL abc_apply_tpflags, ATP_FRAME
+    push rbx
+    push r12
+    mov [rbp - ATP_CLS], rdi
+    mov r12, [rdi + PyTypeObject.tp_dict]
+    test r12, r12
+    jz .atp_ok
+
+    CSTRING rdi, "__abc_tpflags__"
+    call str_from_cstr_heap
+    mov [rbp - ATP_KEY], rax
+
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get_mro
+    test rax, rax
+    jz .atp_drop_key
+
+    ; Pin value before deleting the key from cls->tp_dict.
+    mov [rbp - ATP_VAL], rax
+    INCREF_V rax, rcx
+    mov rdi, r12
+    mov rsi, [rbp - ATP_KEY]
+    call dict_del               ; err: str key just found in own tp_dict cannot raise
+    mov rdi, [rbp - ATP_KEY]
+    call obj_decref
+
+    ; Convert __abc_tpflags__ to int64; ignore non-int only after raising TypeError.
+    mov rdi, [rbp - ATP_VAL]
+    V_IS_INT rdi, rax
+    jne .atp_not_int
+    V_TO_I64 rdi
+    mov rbx, rdi
+    jmp .atp_have_val
+.atp_not_int:
+    mov rdi, [rbp - ATP_VAL]
+    extern obj_as_index
+    call obj_as_index
+    ERR_M1 .atp_err_val
+    mov rbx, rax
+.atp_have_val:
+    mov rdi, [rbp - ATP_VAL]
+    DECREF_V rdi, rcx
+
+    ; CPython Py_TPFLAGS_SEQUENCE = 1<<5 (0x20), Py_TPFLAGS_MAPPING = 1<<6 (0x40).
+    mov rax, rbx
+    and rax, 0x60
+    cmp rax, 0x60
+    je .atp_both
+    test rbx, ~0x60
+    jnz .atp_bad_bits
+    test rax, rax
+    jz .atp_ok
+
+    mov rsi, TYPE_FLAG_SEQUENCE
+    cmp eax, 0x20
+    je .atp_set
+    mov rsi, TYPE_FLAG_MAPPING
+.atp_set:
+    mov rdi, [rbp - ATP_CLS]
+    call abc_set_collection_flag_recursive
+    jmp .atp_ok
+
+.atp_drop_key:
+    mov rdi, [rbp - ATP_KEY]
+    call obj_decref
+.atp_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.atp_both:
+    SET_EXC exc_TypeError_type, "Cannot set both Py_TPFLAGS_SEQUENCE and Py_TPFLAGS_MAPPING"
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+.atp_bad_bits:
+    SET_EXC exc_TypeError_type, "__abc_tpflags__ can only be Py_TPFLAGS_SEQUENCE or Py_TPFLAGS_MAPPING"
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+.atp_err_val:
+    mov rdi, [rbp - ATP_VAL]
+    DECREF_V rdi, rcx
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC abc_apply_tpflags
 
 ;; ============================================================================
 ;; abc_call_issubclass(rdi = sub, rsi = parent) -> eax 0/1, -1 on error
@@ -904,7 +1085,6 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     ; under subclass_lock so concurrent class creation/dealloc cannot invalidate
     ; the array while abc_call_issubclass runs arbitrary Python.
     mov rdi, [rbp - SC_CLS]
-    extern sub_list_snapshot
     call sub_list_snapshot
     test rax, rax
     jz .cache_no
@@ -1439,6 +1619,16 @@ DEF_FUNC abc_register_func, RG_FRAME
     mov rdi, [rbp - RG_REG]
     call obj_decref
     inc qword [rel abc_invalidation_counter]
+
+    ; Propagate PEP 634 SEQUENCE / MAPPING flag from the ABC to subclass and
+    ; all of its existing subclasses.
+    mov rax, [rbp - RG_CLS]
+    mov rsi, [rax + PyTypeObject.tp_flags]
+    mov rcx, TYPE_FLAG_SEQUENCE | TYPE_FLAG_MAPPING
+    and rsi, rcx
+    jz .done
+    mov rdi, [rbp - RG_SUB]
+    call abc_set_collection_flag_recursive
 
 .done:
     mov rax, [rbp - RG_SUB]

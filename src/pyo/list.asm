@@ -3238,7 +3238,7 @@ list_type:
     dq 0                    ; tp_base
     dq 0                    ; tp_dict
     dq 0                    ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_LIST_SUBCLASS ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_SEQUENCE ; tp_flags
     dq 0                    ; tp_bases
     dq list_traverse                        ; tp_traverse
     dq list_clear                        ; tp_clear

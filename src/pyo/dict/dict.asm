@@ -2550,7 +2550,7 @@ dict_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_DICT_SUBCLASS  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_DICT_SUBCLASS | TYPE_FLAG_MAPPING ; tp_flags
     dq 0                        ; tp_bases
     dq dict_traverse                        ; tp_traverse
     dq dict_clear_gc                        ; tp_clear

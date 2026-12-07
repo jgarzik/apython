@@ -689,6 +689,33 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov rcx, [rbp - PS2_LINE]
     call cg_emit_jump
 
+    ; `case [*_]` matches any sequence without calling __len__ or __iter__.
+    cmp qword [rbp - PS2_STAR], 1
+    jne .seq_need_len
+    cmp qword [rbp - PS2_N], 1
+    jne .seq_need_len
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_CAPTURE
+    jne .seq_need_len
+    cmp dword [rax + AstNode.a], 0
+    jne .seq_need_len
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
+
+.seq_need_len:
     mov rdi, r12
     mov esi, OP_GET_LEN
     xor edx, edx
@@ -723,6 +750,17 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov rcx, [rbp - PS2_LINE]
     call cg_emit_jump
 
+    ; `case []` already proved len == 0; drop the subject without iterating it.
+    cmp qword [rbp - PS2_N], 0
+    jne .seq_nonempty
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
+
+.seq_nonempty:
     ; Take the sequence apart.  UNPACK_SEQUENCE consumes the subject and pushes
     ; the elements so that the first is on top, which is the order the
     ; sub-patterns want.
@@ -735,6 +773,25 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     call cg_emit
     jmp .items
 .unpack_ex:
+    ; If the starred slot is a wildcard (`*_`), index prefix/suffix elements
+    ; directly with BINARY_SUBSCR so we never iterate the whole sequence.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PS2_STAR]
+    dec rdx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_CAPTURE
+    jne .unpack_ex_iter
+    cmp dword [rax + AstNode.a], 0
+    je .star_wildcard_subscr
+
+.unpack_ex_iter:
     ; UNPACK_EX's oparg is (before | after << 8) round the starred element.
     mov rax, [rbp - PS2_STAR]
     dec rax                             ; the starred index
@@ -747,6 +804,94 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov esi, OP_UNPACK_EX
     mov rcx, [rbp - PS2_LINE]
     call cg_emit
+    jmp .items
+
+.star_wildcard_subscr:
+    mov qword [rbp - PS2_I], 0
+.sw_loop:
+    mov rax, [rbp - PS2_I]
+    cmp rax, [rbp - PS2_N]
+    jae .sw_done
+    mov rcx, [rbp - PS2_STAR]
+    dec rcx
+    cmp rax, rcx
+    je .sw_next                         ; skip the wildcard *_
+    push rax                            ; align + save index
+    push rcx                            ; save star_idx
+    ; COPY 1 (duplicate subject)
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 1
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    pop rcx                             ; star_idx
+    pop rax                             ; index
+    cmp rax, rcx
+    ja .sw_suffix
+    ; Prefix index: LOAD_CONST i; BINARY_SUBSCR
+    mov rsi, rax
+    V_PACK_I64 rsi, rdx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .sw_subscr
+.sw_suffix:
+    ; Suffix index: GET_LEN; LOAD_CONST (n - i); BINARY_OP -; BINARY_SUBSCR
+    mov rdi, r12
+    mov esi, OP_GET_LEN
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rsi, [rbp - PS2_N]
+    sub rsi, [rbp - PS2_I]
+    V_PACK_I64 rsi, rdx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_BINARY_OP
+    mov edx, NB_SUBTRACT
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+.sw_subscr:
+    mov rdi, r12
+    mov esi, OP_BINARY_SUBSCR
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PS2_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    lea rax, [rbp - PS2_LABS]
+    mov rcx, [rax + 8]                  ; subject still on stack underneath
+    call cg_pattern
+    test eax, eax
+    jz .fail
+.sw_next:
+    inc qword [rbp - PS2_I]
+    jmp .sw_loop
+.sw_done:
+    mov rdi, r12
+    mov esi, OP_POP_TOP                 ; drop subject
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
 
 .items:
     mov qword [rbp - PS2_I], 0
@@ -1153,6 +1298,10 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rcx, [rbp - PM2_LINE]
     call cg_emit_jump
 
+    ; `case {}` / `case {**rest}` has no keys: skip GET_LEN and MATCH_KEYS.
+    cmp qword [rbp - PM2_NKEY], 0
+    je .after_keys
+
     mov rdi, r12
     mov esi, OP_GET_LEN
     xor edx, edx
@@ -1247,6 +1396,7 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rcx, [rbp - PM2_LINE]
     call cg_emit
 
+.after_keys:
     ; The subject is still here.  With a `**rest` it becomes the remainder;
     ; otherwise it is dropped.
     cmp qword [rbp - PM2_REST], 0
