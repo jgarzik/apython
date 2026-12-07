@@ -918,6 +918,7 @@ test_smallstr_iter
 test_smallstr_methods
 test_smallstr_ops
 test_smallstr
+test_socket_close_race
 test_socket_dns_ipv6
 test_socket_module
 test_socket

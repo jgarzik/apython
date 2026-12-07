@@ -680,10 +680,11 @@ class socket(metaclass=_SocketMeta):
     timeout is not a socket option: like CPython's, it is a non-blocking
     descriptor plus a poll() before each operation that would have waited.
     """
-    __slots__ = ("_fd", "_family", "_type", "_proto", "_timeout")
+    __slots__ = ("_fd", "_family", "_type", "_proto", "_timeout", "_close_gate")
 
     def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
         self._fd = -1
+        self._close_gate = []
         if fileno is None:
             if family == -1:
                 family = AF_INET
@@ -705,7 +706,9 @@ class socket(metaclass=_SocketMeta):
             # SOCK_CLOEXEC, as CPython does: a descriptor Python opens is
             # non-inheritable by default (PEP 446), so it does not survive
             # into a child process.  The bit is not part of .type.
-            self._fd = _c.socket(family, type | SOCK_CLOEXEC, proto)
+            fd = _c.socket(family, type | SOCK_CLOEXEC, proto)
+            self._fd = fd
+            self._close_gate = [fd]
             self._timeout = 0.0 if nonblock else None
             if not nonblock and _GLOBAL_DEFAULT_TIMEOUT is not None:
                 self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
@@ -738,6 +741,7 @@ class socket(metaclass=_SocketMeta):
             else:
                 proto = _c_int(proto)
             self._fd = fd
+            self._close_gate = [fd]
             self._family = family
             self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
             self._proto = proto
@@ -751,13 +755,24 @@ class socket(metaclass=_SocketMeta):
         return self._fd
 
     def detach(self):
-        fd = self._fd
         self._fd = -1
-        return fd
+        gate = getattr(self, "_close_gate", None)
+        if gate is None:
+            return -1
+        try:
+            return gate.pop()
+        except IndexError:
+            return -1
 
     def close(self):
-        fd = self._fd
         self._fd = -1
+        gate = getattr(self, "_close_gate", None)
+        if gate is None:
+            return
+        try:
+            fd = gate.pop()
+        except IndexError:
+            return
         if fd != -1:
             _c.close(fd)
 
