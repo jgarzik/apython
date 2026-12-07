@@ -534,7 +534,9 @@ DEF_FUNC import_init, II_FRAME
     ; not belong ahead of the real one.
     ; Their locations come from pathconfig.asm, which knows the build tree
     ; from an installation.
-    extern pc_stdlib, pc_dynload, pc_extra
+    extern pc_zippath, pc_stdlib, pc_dynload, pc_extra
+    lea rdi, [rel pc_zippath]
+    call import_add_path_cstr
     lea rdi, [rel pc_stdlib]
     call import_add_path_cstr
     lea rdi, [rel pc_dynload]
@@ -2089,6 +2091,22 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     test rax, rax
     jnz .found_result
 
+    ; Fallback to embedded startup stand-ins when lib/ is absent (only on
+    ; unrestricted sys.path lookup so caller-supplied PYTHONPATH wins first).
+    cmp qword [gs:ThreadState.import_path_override], 0
+    jne .fl_not_found
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .fl_not_found
+    mov rdi, [rbp - FL_NAME]
+    call import_load_embedded_standin   ; err: returned directly to caller (0 absent or pending error)
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.fl_not_found:
     ; Not found anywhere
     xor eax, eax
     pop r15
@@ -2174,6 +2192,213 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     leave
     ret
 END_FUNC import_find_and_load_asm
+
+;; ============================================================================
+;; import_load_embedded_standin(rdi = PyStrObject* name_str) -> PyModuleObject* or 0
+;; Fails: 0?
+;; Look up name_str in embedded_standin_table; if present, unmarshal its code,
+;; register in sys.modules, execute it, and return the module. Returns 0 with
+;; no exception if absent.
+;; ============================================================================
+IES_NAME  equ 8
+IES_EXC   equ 16
+IES_TMP   equ 24
+IES_VAL   equ 32
+IES_FRAME equ 40                ; + 5 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                ; name_str
+    mov [rbp - IES_NAME], rdi
+    DUNDER_EXC_SAVE [rbp - IES_EXC]
+
+    ; Reject embedded NUL bytes in name_str
+    mov rcx, [rbx + PyStrObject.ob_size]
+    lea rdx, [rbx + PyStrObject.data]
+    xor eax, eax
+.ies_nul:
+    cmp rax, rcx
+    jae .ies_scan_init
+    cmp byte [rdx + rax], 0
+    je .ies_absent
+    inc rax
+    jmp .ies_nul
+
+.ies_scan_init:
+    extern embedded_standin_table
+    lea r12, [rel embedded_standin_table]
+.ies_scan:
+    mov rdi, [r12]
+    test rdi, rdi
+    jz .ies_absent
+    lea rsi, [rbx + PyStrObject.data]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .ies_found
+    add r12, 24
+    jmp .ies_scan
+
+.ies_found:
+    ; Unmarshal embedded code object
+    mov rdi, [r12 + 8]          ; data ptr
+    mov rsi, [r12 + 16]         ; byte len
+    extern marshal_loads_buf
+    call marshal_loads_buf
+    ERR_NULL .ies_fail
+    mov r14, rax                ; code object
+
+    ; Create module dict with standard top-level module attributes
+    call dict_new
+    mov r15, rax                ; module dict
+
+    lea rdi, [rel im_dunder_name]
+    call str_from_cstr_heap
+    mov [rbp - IES_TMP], rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rbp - IES_TMP]
+    call obj_decref
+
+    lea rdi, [rel im_empty]
+    call str_from_cstr_heap
+    mov [rbp - IES_VAL], rax
+    lea rdi, [rel im_dunder_package]
+    call str_from_cstr_heap
+    mov [rbp - IES_TMP], rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rbp - IES_VAL]
+    call dict_set_str
+    mov rdi, [rbp - IES_TMP]
+    call obj_decref
+    mov rdi, [rbp - IES_VAL]
+    call obj_decref
+
+    lea rdi, [rel im_dunder_loader]
+    call str_from_cstr_heap
+    mov [rbp - IES_TMP], rax
+    mov rdi, r15
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - IES_TMP]
+    call obj_decref
+
+    lea rdi, [rel im_dunder_spec]
+    call str_from_cstr_heap
+    mov [rbp - IES_TMP], rax
+    mov rdi, r15
+    mov rsi, rax
+    LOAD_NONE rdx
+    call dict_set_str
+    mov rdi, [rbp - IES_TMP]
+    call obj_decref
+
+    lea rdi, [rel im_dunder_builtins]
+    call str_from_cstr_heap
+    mov [rbp - IES_TMP], rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rel builtins_dict_global]
+    call dict_set_str
+    mov rdi, [rbp - IES_TMP]
+    call obj_decref
+
+    ; Create module object and register in sys.modules before executing
+    mov rdi, rbx
+    mov rsi, r15
+    call module_new
+    mov r13, rax
+
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, rbx
+    mov rdx, r13
+    call dict_set
+    ERR_M1 .ies_reg_fail
+
+    ; Execute module body
+    mov rdi, r14
+    mov rsi, r15
+    mov rdx, [rel builtins_dict_global]
+    mov rcx, r15
+    call frame_new
+    mov r12, rax
+
+    mov rdi, r12
+    call eval_frame
+    test rax, rax
+    jnz .ies_body_ok
+    DUNDER_RAISED [rbp - IES_EXC], .ies_body_fail
+.ies_body_ok:
+    DECREF_V rax, rsi
+
+    mov rdi, r12
+    call frame_free
+    mov rdi, r14
+    call obj_decref
+    mov rdi, r15
+    call obj_decref
+
+    ; Re-read sys.modules[name] in case the module replaced itself
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, rbx
+    call dict_get
+    ERR_PENDING .ies_reread_fail
+    test rax, rax
+    jz .ies_ret_created
+    V_TEST_PTR rax, rcx
+    ja .ies_ret_created
+    cmp rax, r13
+    je .ies_drop_dup
+    mov rdi, r13
+    mov r13, rax
+    call obj_decref
+    jmp .ies_ret_created
+.ies_drop_dup:
+    mov rdi, rax
+    call obj_decref
+.ies_ret_created:
+    mov rax, r13
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ies_body_fail:
+    mov rdi, r12
+    call frame_free
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, rbx
+    call dict_del_opt           ; err: cleanup under body's pending exception
+.ies_reg_fail:
+    mov rdi, r14
+    call obj_decref
+    mov rdi, r15
+    call obj_decref
+.ies_reread_fail:
+    mov rdi, r13
+    call obj_decref
+.ies_fail:
+.ies_absent:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC import_load_embedded_standin
 
 
 ;; ============================================================================

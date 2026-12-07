@@ -2466,19 +2466,44 @@ DEF_FUNC_LOCAL marshal_loads_fn, MLW_FRAME
     ret
 END_FUNC marshal_loads_fn
 
+;; ============================================================================
 ;; marshal_loads_noaudit(rdi = args, rsi = nargs) -> rax = unmarshalled object or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL marshal_loads_noaudit, ML_FRAME
-    push rbx
-    ENSURE_MARSHAL
+;; ============================================================================
+DEF_FUNC_LOCAL marshal_loads_noaudit
     cmp rsi, 1
-    jne .mlf_arity
+    jne .mlna_arity
     mov rdi, [rdi]
     call bytes_like_ptr_len
     test ecx, ecx
-    jz .mlf_type
-    mov [rbp - ML_DATA], rax
-    mov [rbp - ML_LEN], r10
+    jz .mlna_type
+    mov rdi, rax
+    mov rsi, r10
+    call marshal_loads_buf      ; err: propagated directly
+    leave
+    ret
+.mlna_type:
+    SET_EXC exc_TypeError_type, "a bytes-like object is required"
+    RET_NULL
+    leave
+    ret
+.mlna_arity:
+    SET_EXC exc_TypeError_type, "loads() takes exactly one argument"
+    RET_NULL
+    leave
+    ret
+END_FUNC marshal_loads_noaudit
+
+;; ============================================================================
+;; marshal_loads_buf(rdi = bytes ptr, rsi = byte len) -> rax = object or 0
+;; Fails: 0
+;; Unmarshal a raw byte buffer while preserving any outer MarshalState.
+;; ============================================================================
+DEF_FUNC marshal_loads_buf, ML_FRAME
+    push rbx
+    mov [rbp - ML_DATA], rdi
+    mov [rbp - ML_LEN], rsi
+    ENSURE_MARSHAL
 
     ; Park the reader's state: a nested marshal is possible, and an import
     ; may already be using it.
@@ -2642,18 +2667,14 @@ DEF_FUNC_LOCAL marshal_loads_noaudit, ML_FRAME
     FAIL exc_EOFError_type, "marshal data too short", .mlf_fail
 .mlf_eof_obj:
     FAIL exc_EOFError_type, "EOF read where object expected", .mlf_fail
-.mlf_type:
-    FAIL exc_TypeError_type, "a bytes-like object is required", .mlf_fail
-.mlf_arity:
-    SET_EXC exc_TypeError_type, "loads() takes exactly one argument"
 .mlf_fail:
     ; The reader's per-thread state is already the caller's again, and what
-    ; it built has been released; the two argument refusals never touched it.
+    ; it built has been released.
     RET_NULL
     pop rbx
     leave
     ret
-END_FUNC marshal_loads_noaudit
+END_FUNC marshal_loads_buf
 
 ;; ============================================================================
 ;; marshal_load_stream(rdi = read_fn, rsi = readinto_fn or 0) -> rax = Value or 0

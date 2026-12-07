@@ -62,9 +62,10 @@ ST_MODE  equ 24                 ; struct stat.st_mode on x86-64
 ST_SIZE  equ 48                 ; struct stat.st_size on x86-64
 
 section .bss
-global pc_executable, pc_prefix, pc_stdlib, pc_dynload, pc_extra, pc_has_pth
+global pc_executable, pc_prefix, pc_zippath, pc_stdlib, pc_dynload, pc_extra, pc_has_pth
 pc_executable: resb PC_MAX      ; sys.executable
 pc_prefix:     resb PC_MAX      ; sys.prefix, and the base_ and exec_ ones
+pc_zippath:    resb PC_MAX      ; <prefix>/lib/python312.zip
 pc_stdlib:     resb PC_MAX      ; CPython's Lib/
 pc_dynload:      resb PC_MAX      ; lib/, the stand-ins for C modules
 pc_dynload_real: resb PC_MAX      ; realpath(pc_dynload), for symlinked lib/
@@ -722,6 +723,14 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     mov byte [rel pc_extra], 0
 
 .pci_exe:
+    ; Populate <pc_prefix>/lib/python312.zip on sys.path (CPython getpath zippath).
+    lea rdi, [rel pc_zippath]
+    lea rsi, [rel pc_prefix]
+    call pc_set
+    lea rdi, [rel pc_zippath]
+    CSTRING rsi, "/lib/python312.zip"
+    call pc_append
+
     ; Canonicalize pc_stdlib when it traverses a symlink so sys._stdlib_dir,
     ; FrozenImporter.__file__, and site.removeduppaths() agree with os.__file__.
     extern realpath
