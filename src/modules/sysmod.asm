@@ -2268,7 +2268,6 @@ sm_builtin_module_names: db "builtin_module_names", 0
 ; The CPython builtins this tree supplies from lib/ instead.  Each is found
 ; with no path entry, so saying it is built in is what a program observes.
 sm_n_thread:      db "_thread", 0
-sm_n_warnings:    db "_warnings", 0
 sm_n_imp:         db "_imp", 0
 sm_n_codecs:      db "_codecs", 0
 sm_n_collections: db "_collections", 0
@@ -2285,11 +2284,11 @@ sm_n_ast:         db "_ast", 0
 sm_n_struct:      db "_struct", 0
 align 8
 sm_supplied_names:
-    dq sm_n_thread, sm_n_warnings, sm_n_imp, sm_n_codecs, sm_n_collections
+    dq sm_n_thread, sm_n_imp, sm_n_codecs, sm_n_collections
     dq sm_n_operator, sm_n_string, sm_n_random, sm_n_contextvars, sm_n_typing
     dq sm_n_atexit, sm_n_binascii, sm_n_itertools, sm_n_tokenize, sm_n_ast
     dq sm_n_struct
-SM_SUPPLIED_COUNT equ 16
+SM_SUPPLIED_COUNT equ 15
 sm_audit:         db "audit", 0
 sm_addaudithook:  db "addaudithook", 0
 sm_getfsencoding: db "getfilesystemencoding", 0

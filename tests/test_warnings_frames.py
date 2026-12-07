@@ -1,12 +1,16 @@
-# Stand-in C modules (lib/_warnings.py, lib/_io.py) must not leak internal
-# Python frames into exception tracebacks or tracemalloc allocation stacks.
+# Native _warnings must expose built-in functions (no __code__) and never leak
+# internal frames; stand-in lib/_io.py must not leak frames into tracemalloc.
 
+import _warnings
 import os
 import re
 import subprocess
 import sys
 import tempfile
 import warnings
+
+assert not hasattr(_warnings.warn, "__code__")
+assert not hasattr(_warnings.warn_explicit, "__code__")
 
 # 1. warnings.warn with error action leaves no _warnings frame in __traceback__
 with warnings.catch_warnings():

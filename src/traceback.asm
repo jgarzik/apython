@@ -549,22 +549,6 @@ DEF_FUNC traceback_here, TH_FRAME
     mov [rbp - TH_LASTI], rdx
     mov [rbp - TH_FRM], rcx
 
-    ; Hide frames from the Python stand-in for CPython's C _warnings module so
-    ; warnings raised as errors match CPython's traceback depth.
-    test rsi, rsi
-    jz .th_not_hidden
-    mov rax, [rsi + PyCodeObject.co_filename]
-    test rax, rax
-    jz .th_not_hidden
-    lea rdi, [rax + PyStrObject.data]
-    mov rsi, [rax + PyStrObject.ob_size]
-    CSTRING rdx, "_warnings.py"
-    extern pc_is_dynload_path
-    call pc_is_dynload_path
-    test eax, eax
-    jnz .th_done
-.th_not_hidden:
-
     ; Protect the in-flight exception across gc_alloc / frameobj_for / gc_track
     ; so a triggered GC collection running finalizers cannot collide with it.
     mov rax, [gs:ThreadState.current_exception]

@@ -69,6 +69,7 @@ extern faulthandler_module_create
 extern tracemalloc_module_create
 extern testtracemalloc_module_create
 extern uuid_module_create
+extern warnings_module_create
 
 section .rodata
 
@@ -129,6 +130,7 @@ bm_n_thread:   db "_threadcore", 0
 bm_n_tracemalloc: db "_tracemalloc", 0
 bm_n_testtracemalloc: db "_testtracemalloc", 0
 bm_n_uuid:     db "_uuid", 0
+bm_n_warnings: db "_warnings", 0
 bm_n_readline: db "readline", 0
 
 align 8
@@ -181,6 +183,7 @@ builtin_module_table:
     dq bm_n_thread,   thread_module_create
     dq bm_n_tracemalloc, tracemalloc_module_create
     dq bm_n_uuid,     uuid_module_create
+    dq bm_n_warnings, warnings_module_create
     dq bm_n_weakref,  weakref_module_create
     dq bm_n_zlib,     zlib_module_create
     dq bm_n_builtins, 0                 ; wraps builtins_dict_global
