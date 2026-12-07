@@ -713,9 +713,8 @@ DEF_FUNC_LOCAL abc_apply_tpflags, ATP_FRAME
     test rax, rax
     jz .atp_drop_key
 
-    ; Pin value before deleting the key from cls->tp_dict.
+    ; dict_get_mro already returns an owned Value; keep it pinned across dict_del.
     mov [rbp - ATP_VAL], rax
-    INCREF_V rax, rcx
     mov rdi, r12
     mov rsi, [rbp - ATP_KEY]
     call dict_del               ; err: str key just found in own tp_dict cannot raise
@@ -725,7 +724,7 @@ DEF_FUNC_LOCAL abc_apply_tpflags, ATP_FRAME
     ; Convert __abc_tpflags__ to int64; ignore non-int only after raising TypeError.
     mov rdi, [rbp - ATP_VAL]
     V_IS_INT rdi, rax
-    jne .atp_not_int
+    jb .atp_not_int
     V_TO_I64 rdi
     mov rbx, rdi
     jmp .atp_have_val

@@ -2712,11 +2712,14 @@ END_FUNC callable_iter_iternext
 ;; Fails: 0
 CIR_SELF  equ 8
 CIR_ITER  equ 16
+CIR_RES   equ 24
 CIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global callable_iter_reduce
 DEF_FUNC callable_iter_reduce, CIR_FRAME
-    test rsi, rsi
-    jz .cir_args
+    mov qword [rbp - CIR_ITER], 0
+    NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .cir_fail
+    cmp rsi, 1
+    jne .cir_args
     mov rax, [rdi]
     mov [rbp - CIR_SELF], rax
 
@@ -2726,7 +2729,7 @@ DEF_FUNC callable_iter_reduce, CIR_FRAME
     call ir_iter_builtin
     test rax, rax
     jz .cir_fail
-    mov [rbp - CIR_ITER], rax
+    mov [rbp - CIR_ITER], rax   ; owned Value
 
     mov rax, [rbp - CIR_SELF]
     cmp qword [rax + CI_CALL], 0
@@ -2764,12 +2767,18 @@ DEF_FUNC callable_iter_reduce, CIR_FRAME
     xor ecx, ecx
     extern ir_reduce_tuple
     call ir_reduce_tuple
+    mov [rbp - CIR_RES], rax
+    mov rdi, [rbp - CIR_ITER]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - CIR_RES]
     leave
     ret
 
 .cir_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
 .cir_fail:
+    mov rdi, [rbp - CIR_ITER]
+    XDECREF_V rdi, rcx
     RET_NULL
     leave
     ret

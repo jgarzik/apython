@@ -98,6 +98,28 @@ def test_reduce_mutating_builtins():
 test_reduce_mutating_builtins()
 
 
+# 3b. Custom __builtins__ returning fresh object, immediate int, or missing key
+class FreshMapping(dict):
+    def __getitem__(self, key):
+        if key == "iter":
+            return object()
+        raise KeyError(key)
+
+
+res_fresh = eval("it.__reduce__()", {"__builtins__": FreshMapping(), "it": iter([1])})
+print("fresh_builtins_iter:", type(res_fresh[0]) is object, res_fresh[1])
+
+res_imm = eval("it.__reduce__()", {"__builtins__": {"iter": 42}, "it": iter(list[int])})
+print("imm_builtins_iter:", res_imm[0], len(res_imm[1]))
+
+for expr, obj in (("it.__reduce__()", iter([1])), ("it.__reduce__()", reversed([1]))):
+    try:
+        eval(expr, {"__builtins__": {}, "it": obj})
+        print("missing_builtins: NO_ERROR")
+    except Exception as e:
+        print("missing_builtins:", type(e).__name__)
+
+
 # 4. for-loop GET_ITER and FOR_ITER exception source locations
 class BrokenIter:
     def __init__(self, iter_raises=False, next_raises=False):

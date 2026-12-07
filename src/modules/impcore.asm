@@ -376,6 +376,34 @@ DEF_FUNC_LOCAL impcore_make_union
 END_FUNC impcore_make_union
 
 ;; ============================================================================
+;; impcore_register_type_alias_type(args, nargs) -> None
+;; Fails: 0
+;; Records _typing.TypeAliasType once so union_operand_ok checks exact type
+;; identity rather than tp_name.
+;; ============================================================================
+DEF_FUNC_LOCAL impcore_register_type_alias_type
+    cmp rsi, 1
+    jne .irtat_arity
+    extern union_type_alias_cls
+    cmp qword [rel union_type_alias_cls], 0
+    jne .irtat_done
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .irtat_done
+    mov [rel union_type_alias_cls], rax
+.irtat_done:
+    LOAD_NONE rax
+    INCREF rax
+    leave
+    ret
+.irtat_arity:
+    SET_EXC exc_TypeError_type, "_register_type_alias_type() takes exactly 1 argument"
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_register_type_alias_type
+
+;; ============================================================================
 ;; impcore_module_create() -> rax = the module object
 ;; ============================================================================
 IMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
@@ -389,6 +417,7 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_fix_co_filename, imc_n_fix_co_filename
     MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
     MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
+    MODULE_ADD_FUNC impcore_register_type_alias_type, imc_n_reg_type_alias
 
     ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
     extern main_unbuffered
@@ -437,3 +466,4 @@ imc_n_create_builtin:   db "create_builtin", 0
 imc_n_fix_co_filename:  db "fix_co_filename", 0
 imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
 imc_n_make_union:       db "_make_union", 0
+imc_n_reg_type_alias:   db "_register_type_alias_type", 0

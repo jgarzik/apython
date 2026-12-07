@@ -321,7 +321,6 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     TGF_BIT TYPE_FLAG_DICT_SUBCLASS,      CPY_TPFLAGS_DICT_SUBCLASS
     TGF_BIT TYPE_FLAG_METATYPE,           CPY_TPFLAGS_TYPE_SUBCLASS
 
-extern memoryview_type
     ; SEQUENCE / MAPPING: stored directly in tp_flags bits 32 and 33
     mov rdx, TYPE_FLAG_SEQUENCE
     test rcx, rdx
@@ -2068,6 +2067,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov edi, 8
     test ecx, TYPE_FLAG_TUPLE_SUBCLASS
     jnz .tga_return_layout_int
+    extern memoryview_type
     lea rax, [rel memoryview_type]
     cmp r12, rax
     je .tga_return_layout_int

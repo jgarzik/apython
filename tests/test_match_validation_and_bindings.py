@@ -131,3 +131,16 @@ try:
 except TypeError:
     print("dup_pos_kw_attr TypeError")
 
+
+class NulArgs:
+    __match_args__ = ("a\x00x", "a\x00y")
+
+    def __init__(self):
+        setattr(self, "a\x00x", 10)
+        setattr(self, "a\x00y", 20)
+
+
+match NulArgs():
+    case NulArgs(u, v):
+        print("nul_match_args:", u, v)
+

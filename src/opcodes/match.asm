@@ -1964,6 +1964,7 @@ DEF_FUNC op_match_class, MC_FRAME
 
     ; Reject duplicate attribute names across __match_args__[0..i-1] and
     ; kw_attrs (e.g. __match_args__ = ('a', 'a') or Class(y, a=z)).
+    ; Compare exact length + bytes (NUL-safe) rather than ap_strcmp.
     mov [rbp - MC_BADVAL], rsi          ; save current attr PyStrObject*
     xor r8d, r8d
 .mc_dup_pos:
@@ -1972,17 +1973,21 @@ DEF_FUNC op_match_class, MC_FRAME
     mov rax, [rbp - MC_MATCHARGS]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdi, [rdx + r8*8]
-    add rdi, PyStrObject.data
     mov rsi, [rbp - MC_BADVAL]
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [rsi + PyStrObject.ob_size]
+    jne .mc_dup_pos_next
+    add rdi, PyStrObject.data
     add rsi, PyStrObject.data
     push r8
     sub rsp, 8
-    extern ap_strcmp
-    call ap_strcmp
+    extern memcmp
+    call memcmp
     add rsp, 8
     pop r8
     test eax, eax
     jz .mc_dup_attr
+.mc_dup_pos_next:
     inc r8
     jmp .mc_dup_pos
 .mc_dup_kw_init:
@@ -1993,16 +1998,20 @@ DEF_FUNC op_match_class, MC_FRAME
     jge .mc_dup_ok
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdi, [rdx + r8*8]
-    add rdi, PyStrObject.data
     mov rsi, [rbp - MC_BADVAL]
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [rsi + PyStrObject.ob_size]
+    jne .mc_dup_kw_next
+    add rdi, PyStrObject.data
     add rsi, PyStrObject.data
     push r8
     sub rsp, 8
-    call ap_strcmp
+    call memcmp
     add rsp, 8
     pop r8
     test eax, eax
     jz .mc_dup_attr
+.mc_dup_kw_next:
     inc r8
     jmp .mc_dup_kw
 .mc_dup_ok:

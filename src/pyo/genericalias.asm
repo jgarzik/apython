@@ -428,7 +428,7 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     mov rdx, [rcx + PyGenericAliasObject.ga_args]
     call generic_alias_new_for
     test rax, rax
-    jz .fail
+    jz .fail_iter
     mov [rbp - GAIR_ITEM], rax
     jmp .pack
 .use_direct:
@@ -439,7 +439,7 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     xor edi, edi
     call tuple_new
     test rax, rax
-    jz .fail
+    jz .fail_iter
     mov [rbp - GAIR_ITEM], rax
 .pack:
     mov edi, 1
@@ -455,8 +455,8 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     test rax, rax
     jz .fail_args
     mov rdx, rax
-    mov rcx, [rbp - GAIR_ITER]
-    INCREF rcx
+    mov rcx, [rbp - GAIR_ITER]          ; owned Value from ir_iter_builtin; transfer ownership
+    mov qword [rbp - GAIR_ITER], 0
     mov r8, [rdx + PyTupleObject.ob_item]
     mov [r8], rcx
     mov r9, [rbp - GAIR_ARGS]
@@ -467,10 +467,13 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
 .fail_args:
     mov rdi, [rbp - GAIR_ARGS]
     call obj_decref
-    jmp .fail
+    jmp .fail_iter
 .fail_item:
     mov rdi, [rbp - GAIR_ITEM]
     call obj_decref
+.fail_iter:
+    mov rdi, [rbp - GAIR_ITER]
+    XDECREF_V rdi, rcx
 .fail:
     xor eax, eax
     leave

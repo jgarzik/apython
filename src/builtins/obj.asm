@@ -269,6 +269,19 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .next_two_ret_default:
+    ; Clear gi_return_value on exhaustion so a subsequent next(gen) does not
+    ; observe a stale return value from this exhausted generator.
+    mov rcx, [rbp - NX_ARG]
+    mov rax, [rcx + PyObject.ob_type]
+    mov rdx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rax + PyTypeObject.tp_flags], rdx
+    jz .next_two_no_retval
+    mov rdi, [rcx + PyGenObject.gi_return_value]
+    test rdi, rdi
+    jz .next_two_no_retval
+    mov qword [rcx + PyGenObject.gi_return_value], 0
+    DECREF_V rdi, rdx
+.next_two_no_retval:
     mov rax, [rbp - NX_DEF]        ; the default Value
     INCREF_V rax, rdx
     pop rbx
@@ -350,18 +363,11 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     EXC_RAISED_SINCE [rbp - NX_EXC], rcx, .next_got_val_null
     mov qword [rbp - NX_RET], 0
 
-    ; Check if iterator is a generator, FutureIter, or coro_wrapper (all carry gi_return_value at +48)
-    lea rax, [rel gen_type]
-    cmp [rbx + PyObject.ob_type], rax
-    je .next_stop_has_retval
-    extern future_iter_type
-    lea rax, [rel future_iter_type]
-    cmp [rbx + PyObject.ob_type], rax
-    je .next_stop_has_retval
-    extern coro_wrapper_type
-    lea rax, [rel coro_wrapper_type]
-    cmp [rbx + PyObject.ob_type], rax
-    jne .next_stop_no_val
+    ; Check if iterator carries gi_return_value at +56.
+    mov rax, [rbx + PyObject.ob_type]
+    mov rcx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rax + PyTypeObject.tp_flags], rcx
+    jz .next_stop_no_val
 .next_stop_has_retval:
     ; Take and clear gi_return_value so subsequent next() calls on an already
     ; exhausted generator raise a bare StopIteration (value=None).

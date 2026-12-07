@@ -32,6 +32,21 @@ def test_stale_return_value():
             v2 = e.value
         print("stale_ret", exc_cls.__name__, v1, v2)
 
+    # 2-arg next(gen, default) must also clear gi_return_value on exhaustion
+    def gen_ret():
+        if False:
+            yield
+        return 42
+
+    g = gen_ret()
+    d = next(g, "def")
+    try:
+        next(g)
+        v3 = "NO_STOP"
+    except StopIteration as e:
+        v3 = e.value
+    print("next_2arg_clear:", d, v3)
+
 
 test_stale_return_value()
 

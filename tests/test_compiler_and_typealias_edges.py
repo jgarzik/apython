@@ -90,3 +90,15 @@ class customdict(dict):
 ns = customdict()
 exec("type Alias = undefined\n", ns)
 print("unusual_globals:", ns["Alias"].__value__)
+
+
+# Spoofed class named TypeAliasType must NOT be unionable
+class TypeAliasType:
+    pass
+
+
+try:
+    _ = int | TypeAliasType()
+    print("spoof_typealias: NO_ERROR")
+except TypeError:
+    print("spoof_typealias: TypeError")

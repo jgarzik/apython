@@ -753,3 +753,7 @@ def _set_function_type_params(func, params):
     """INTRINSIC_SET_FUNCTION_TYPE_PARAMS: `f.__type_params__ = params`."""
     func.__type_params__ = params
     return func
+
+
+import _impcore
+_impcore._register_type_alias_type(TypeAliasType)

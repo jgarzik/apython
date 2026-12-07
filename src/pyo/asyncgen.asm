@@ -2401,6 +2401,7 @@ DEF_FUNC gen_setattr, GSA_FRAME
     call dict_get_str
     test rax, rax
     jz .gsa_no_attr
+    DECREF_V rax, rcx
     TS_LEA rdi, ts_errbuf
     CSTRING rsi, "attribute '"
     call rbt_append_cstr

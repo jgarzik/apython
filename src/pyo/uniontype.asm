@@ -306,15 +306,11 @@ DEF_FUNC union_operand_ok
     cmp rdi, rcx
     je .uok_yes
     ; typing.TypeAliasType is unionable via PEP 604/695 (`Alias1 | Alias2`).
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    mov rcx, [rel union_type_alias_cls]
+    test rcx, rcx
     jz .uok_no
-    mov rdi, [rax + PyTypeObject.tp_name]
-    test rdi, rdi
-    jz .uok_no
-    CSTRING rsi, "TypeAliasType"
-    call ap_strcmp
-    test eax, eax
-    jz .uok_yes
+    cmp rax, rcx
+    je .uok_yes
 .uok_no:
     xor eax, eax
     leave
@@ -324,6 +320,11 @@ DEF_FUNC union_operand_ok
     leave
     ret
 END_FUNC union_operand_ok
+
+section .bss
+global union_type_alias_cls
+union_type_alias_cls: resq 1
+section .text
 
 ;; ============================================================================
 ;; union_repr(rdi = a UnionType) -> rax = "int | str", a str
