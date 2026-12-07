@@ -34,6 +34,12 @@ exclude test.test_ctypes.test_values.PythonValuesTestCase.* Reads CPython C API 
 exclude test.test_exceptions.ExceptionTests.test_memory_error_in_subinterp Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
 exclude test.test_time.TestCPyTime.* Exercises CPython internal _PyTime C API functions.
 exclude test.test_time.TestOldPyTime.* Exercises CPython internal _PyTime C API functions.
+exclude test.datetimetester.CapiTest_Fast.* Exercises CPython datetime C API via _testcapi.test_datetime_capi.
+exclude test.test_threading.SubinterpThreadingTests.* Exercises threading behavior in CPython subinterpreters.
+exclude test.test_threading.ThreadTests.test_PyThreadState_SetAsyncExc Exercises CPython C API PyThreadState_SetAsyncExc through ctypes.pythonapi.
+exclude test.test_threading.ThreadTests.test_finalize_running_thread Exercises CPython C API PyGILState_Ensure/Release through ctypes.pythonapi.
+exclude test.test_sys.SysModuleTest.test_getallocatedblocks Exercises CPython C API memory allocator helper _testcapi.pymem_getallocatorsname.
+exclude test.test_sys_settrace.TraceOpcodesTestCase.test_no_line_event_after_creating_generator Exercises CPython C API trace helper _testcapi.settrace_to_record.
 
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.
