@@ -505,7 +505,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
     mov [rbp - SMI_S3], rbx
 
     mov rdi, [rdx + rbx * 8]  ; argv[i]
-    call str_from_cstr_heap
+    call sys_decode_argv_cstr
     mov [rbp - SMI_S4], rax
     mov rdi, r13
     mov rsi, rax
@@ -556,7 +556,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
     mov [rbp - SMI_S2], rdx
     mov [rbp - SMI_S3], rbx
     mov rdi, [rdx + rbx * 8]
-    call str_from_cstr_heap
+    call sys_decode_argv_cstr
     mov [rbp - SMI_S4], rax
     mov rdi, r13
     mov rsi, rax
@@ -2126,8 +2126,48 @@ END_FUNC sys_getfsencodeerrors_func
 ; sys_audit_fn and sys_addaudithook_fn live in src/audit.asm.
 
 ;; ============================================================================
-;; sys.getfilesystemencoding() -> 'utf-8'
+;; sys_decode_argv_cstr(rdi = const char *s) -> rax = owned PyStrObject*
+;; Decode a raw C argv / path string using the active filesystem/locale
+;; encoding + PEP 383 surrogateescape (ASCII when utf8_mode == 0 in C/POSIX
+;; locale, UTF-8 otherwise).
+;; ============================================================================
+global sys_decode_argv_cstr
+DEF_FUNC sys_decode_argv_cstr, 8    ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call ap_strlen
+    mov rdi, rbx
+    mov rsi, rax
+    extern main_posix_locale
+    cmp byte [rel main_sysflags + SF_UTF8_MODE], 0
+    jne .sdac_utf8
+    cmp byte [rel main_posix_locale], 0
+    je .sdac_utf8
+    extern posix_fs_decode_ascii_bytes
+    call posix_fs_decode_ascii_bytes    ; err: returns 0 directly to caller
+    pop rbx
+    leave
+    ret
+.sdac_utf8:
+    extern posix_fs_decode_bytes
+    call posix_fs_decode_bytes          ; err: returns 0 directly to caller
+    pop rbx
+    leave
+    ret
+END_FUNC sys_decode_argv_cstr
+
+;; ============================================================================
+;; sys.getfilesystemencoding() -> 'ascii' (utf8_mode=0 + C locale) or 'utf-8'
 DEF_FUNC_LOCAL sys_getfsencoding_func
+    cmp byte [rel main_sysflags + SF_UTF8_MODE], 0
+    jne .sgfe_utf8
+    cmp byte [rel main_posix_locale], 0
+    je .sgfe_utf8
+    CSTRING rdi, "ascii"
+    call str_from_cstr_heap
+    leave
+    ret
+.sgfe_utf8:
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave

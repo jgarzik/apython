@@ -144,6 +144,7 @@ test_classmethod_metaclass
 test_class_name_at_module
 test_class_namespace_copy
 test_class_ns_foreign_key
+test_cli_encoding_gaps
 test_cli_flags
 test_cli_interactive
 test_cli

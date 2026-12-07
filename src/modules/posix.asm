@@ -703,7 +703,7 @@ DEF_FUNC_LOCAL posix_getcwd_impl, 40
     mov rsi, rax
     test ebx, ebx
     jnz .pcw_bytes
-    call str_new_heap
+    call posix_fs_decode_bytes  ; err: returns 0 directly after freeing PCW_BUF
     jmp .pcw_wrap
 .pcw_bytes:
     call bytes_from_data

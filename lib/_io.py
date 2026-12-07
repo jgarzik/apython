@@ -2500,6 +2500,11 @@ def _init_stdio():
     locale_enc = _locale.getencoding() or "utf-8"
     locale_norm = locale_enc.lower().replace("_", "-")
     is_posix_locale = locale_norm in ("ansi-x3.4-1968", "ascii", "us-ascii", "646")
+    try:
+        lc_ctype_name = _locale.setlocale(_locale.LC_CTYPE, None) or ""
+    except Exception:
+        lc_ctype_name = ""
+    is_c_utf8_locale = lc_ctype_name in ("C.UTF-8", "C.utf8", "UTF-8")
 
     env_enc = None
     env_err = None
@@ -2528,6 +2533,9 @@ def _init_stdio():
         default_errors = "surrogateescape"
     elif is_posix_locale:
         encoding = "ascii"
+        default_errors = "surrogateescape"
+    elif is_c_utf8_locale:
+        encoding = "utf-8"
         default_errors = "surrogateescape"
     elif locale_norm == "utf-8":
         encoding = "utf-8"
