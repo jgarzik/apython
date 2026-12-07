@@ -68,10 +68,9 @@ Suites with the largest remaining mission gaps, by failing tests:
 
 - **Test files.** `test_buffer` 75, `test_dis` 55, `test_array` 39,
   `test_decimal` 34, `test_pickle` 28, `test_sys` 24, `test_datetime` 20,
-  `test_threading` 16, `test_time` 13, `test_math` 13 (`gamma`, `lgamma`,
-  and n-ary `hypot` round differently), `test_io` 12, `test_exceptions` 11,
-  `test_sys_settrace` 10, `test_subprocess` 10.
-- **Packages.** `test_importlib` 23, `test_warnings` 19, `test_ctypes` 16.
+  `test_threading` 16, `test_io` 12, `test_sys_settrace` 10,
+  `test_subprocess` 10.
+- **Packages.** `test_importlib` (frozen-module tests).
 
 Work these by clustering failure messages across modules, not module by
 module. "TypeError not raised" and "AssertionError: ... != ..." span dozens
@@ -118,10 +117,6 @@ Each item is mechanical but wide.
   prologues; `tests/align_probe.py` judges bare functions from the binary. A
   source rule must follow mid-body pushes, and is a known gap in the lint
   self-test.
-- **Integer-argument wording.** The int converters in `socket`,
-  `multiprocessing`, and `posixshmem` report "C ssize_t" where CPython says
-  "C long", and `socket.socket(fileno=-N)` raises `ValueError` where CPython
-  raises `OSError`.
 - **Stale doc references in comments.** Some source and test comments cite
   `CLAUDE.md`, this file, or `divergences.md` for content those files no
   longer carry. Fix each comment to state its own invariant.
