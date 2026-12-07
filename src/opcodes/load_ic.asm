@@ -527,9 +527,26 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     lea rcx, [rel dict_type]
     xor edi, edi
     cmp [rdx + PyObject.ob_type], rcx
-    sete dil
-    mov [r11 + PyFrame.ns_flags], edi
+    jne .lap_ns_done
+    mov rdx, [rsi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .lap_chk_b_dict
     mov rdx, [rel builtins_dict_global]
+    mov edi, 1
+    jmp .lap_store_b
+.lap_chk_b_dict:
+    V_TEST_PTR rdx, r9
+    ja .lap_store_b
+    cmp [rdx + PyObject.ob_type], rcx
+    sete dil
+    jmp .lap_store_b
+.lap_ns_done:
+    mov rdx, [rsi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .lap_store_b
+    mov rdx, [rel builtins_dict_global]
+.lap_store_b:
+    mov [r11 + PyFrame.ns_flags], edi
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0

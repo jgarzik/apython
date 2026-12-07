@@ -2052,6 +2052,54 @@ DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
 END_FUNC exc_method_add_note
 
 ;; ============================================================================
+;; exc_add_note_cstr(rdi = PyExceptionObject*, rsi = C string) -> void
+;; Attaches a PEP 678 note to an exception while preserving any pending
+;; exception in ThreadState.current_exception.
+;; ============================================================================
+EANC_EXC  equ 8
+EANC_STR  equ 16
+EANC_SAVE equ 24
+EANC_ARGS equ 40                ; 2-element args array at [rbp - 40 .. rbp - 24)
+EANC_FRAME equ 48               ; + 0 pushes = 48, 16-aligned
+global exc_add_note_cstr
+DEF_FUNC exc_add_note_cstr, EANC_FRAME
+    mov [rbp - EANC_EXC], rdi
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - EANC_SAVE], rax
+    mov qword [gs:ThreadState.current_exception], 0
+
+    mov rdi, rsi
+    call str_from_cstr_heap
+    mov [rbp - EANC_STR], rax
+    test rax, rax
+    jz .eanc_restore
+
+    mov rcx, [rbp - EANC_EXC]
+    mov [rbp - EANC_ARGS], rcx
+    mov [rbp - EANC_ARGS + 8], rax
+    lea rdi, [rbp - EANC_ARGS]
+    mov esi, 2
+    call exc_method_add_note    ; err: best-effort note attachment; restore saved exc below
+    test rax, rax
+    jz .eanc_drop_str
+    mov rdi, rax
+    DECREF_V rdi, rcx
+.eanc_drop_str:
+    mov rdi, [rbp - EANC_STR]
+    call obj_decref
+.eanc_restore:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .eanc_put
+    call obj_decref
+.eanc_put:
+    mov rax, [rbp - EANC_SAVE]
+    mov [gs:ThreadState.current_exception], rax
+    leave
+    ret
+END_FUNC exc_add_note_cstr
+
+;; ============================================================================
 ;; exc_install_methods() -- give BaseException a tp_dict with __init__ in it
 ;;
 ;; One dict on the root of the exception hierarchy is enough: every other

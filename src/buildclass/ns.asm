@@ -168,6 +168,39 @@ DEF_FUNC type_apply_set_name, TSN_FRAME
     leave
     ret
 .raised_drop:
+    ; PEP 678: attach a note naming the descriptor type, attribute name, and class.
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .raised_drop_done
+    sub rsp, 512
+    mov rdi, rsp
+    mov esi, 512
+    CSTRING rdx, "Error calling __set_name__ on '%s' instance '%s' in '%s'"
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_name]
+    mov r8, [rbp - TSN_NAME]
+    V_TEST_PTR r8, r9
+    ja .tsn_note_qname
+    mov r9, [r8 + PyObject.ob_type]
+    lea r10, [rel str_type]
+    cmp r9, r10
+    jne .tsn_note_qname
+    lea r8, [r8 + PyStrObject.data]
+    jmp .tsn_note_cls
+.tsn_note_qname:
+    CSTRING r8, "?"
+.tsn_note_cls:
+    mov r9, [rbp - TSN_CLS]
+    mov r9, [r9 + PyTypeObject.tp_name]
+    xor eax, eax
+    extern snprintf
+    call snprintf
+    mov rdi, [gs:ThreadState.current_exception]
+    mov rsi, rsp
+    extern exc_add_note_cstr
+    call exc_add_note_cstr
+    add rsp, 512
+.raised_drop_done:
     mov rdi, rbx
     call obj_decref
 .raised:

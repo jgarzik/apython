@@ -1962,6 +1962,14 @@ TFP_RSP   equ 40 + TFP_SUB
     mov rdi, r12
     call type_refresh_attr_flags
 
+    ; Call descriptors' __set_name__ BEFORE __init_subclass__, matching CPython's
+    ; type_new_init order so __init_subclass__ sees the bound attribute names.
+    mov rdi, r12
+    mov rsi, r15
+    call type_apply_set_name
+    test eax, eax
+    jz .tfp_fail_type
+
     ; Call __init_subclass__, resolved as `super(cls, cls).__init_subclass__`.
     ; Verify cls itself is present in cls.__mro__ (matching super(cls, cls)'s
     ; supercheck when a custom mro() omits cls).
@@ -2032,13 +2040,6 @@ TFP_RSP   equ 40 + TFP_SUB
     ; Track the type object in GC
     mov rdi, r12
     call gc_track
-
-    ; Now that the class exists, tell every descriptor in it what it is called.
-    mov rdi, r12
-    mov rsi, r15
-    call type_apply_set_name
-    test eax, eax
-    jz .tfp_fail_type
 
     ; Return the new type object
     mov rax, r12

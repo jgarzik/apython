@@ -161,9 +161,30 @@ DEF_FUNC_BARE op_call_py_exact_args
     lea rsi, [rel dict_type]
     xor r9d, r9d
     cmp [rdx + PyObject.ob_type], rsi
-    sete r9b
-    mov [r11 + PyFrame.ns_flags], r9d
+    jne .cs_ns_done
+    mov rdx, [rdi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .cs_chk_b_dict
     mov rdx, [rel builtins_dict_global]
+    mov r9d, 1
+    jmp .cs_store_b
+.cs_chk_b_dict:
+    V_TEST_PTR rdx, r9
+    ja .cs_not_dict
+    xor r9d, r9d
+    cmp [rdx + PyObject.ob_type], rsi
+    sete r9b
+    jmp .cs_store_b
+.cs_not_dict:
+    xor r9d, r9d
+    jmp .cs_store_b
+.cs_ns_done:
+    mov rdx, [rdi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .cs_store_b
+    mov rdx, [rel builtins_dict_global]
+.cs_store_b:
+    mov [r11 + PyFrame.ns_flags], r9d
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rdi
     mov qword [r11 + PyFrame.locals], 0     ; a function call has fast locals

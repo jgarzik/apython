@@ -2682,6 +2682,141 @@ DEF_FUNC_LOCAL property_setattr, PSA_FRAME
     ret
 END_FUNC property_setattr
 
+;; ============================================================================
+;; descr_wrap_repr(rdi = wrapper obj, rsi = prefix cstr, rdx = inner Value or 0)
+;;   -> rax = PyStrObject* ("<classmethod(repr)>", "<staticmethod(repr)>")
+;; Fails: 0
+;; ============================================================================
+DWR_SELF  equ 8
+DWR_PFX   equ 16
+DWR_INNER equ 24
+DWR_REPR  equ 32
+DWR_BUF   equ 40
+DWR_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL descr_wrap_repr, DWR_FRAME
+    push rbx
+    push r12
+    mov [rbp - DWR_SELF], rdi
+    mov [rbp - DWR_PFX], rsi
+    mov [rbp - DWR_INNER], rdx
+
+    test rdx, rdx
+    jz .dwr_null
+
+    extern repr_check_active
+    call repr_check_active
+    test eax, eax
+    jnz .dwr_ellipsis
+
+    mov rdi, [rbp - DWR_SELF]
+    extern repr_push
+    call repr_push
+    ERR_M1 .dwr_fail
+
+    mov rdi, [rbp - DWR_INNER]
+    call obj_repr               ; err: checked after repr_pop
+    mov [rbp - DWR_REPR], rax
+
+    mov rdi, [rbp - DWR_SELF]
+    extern repr_pop
+    call repr_pop
+
+    mov rbx, [rbp - DWR_REPR]
+    test rbx, rbx
+    jz .dwr_fail
+
+    mov rdi, [rbp - DWR_PFX]
+    extern ap_strlen
+    call ap_strlen
+    mov r12, rax                ; prefix len
+    mov rcx, [rbx + PyStrObject.ob_size]
+    lea rdi, [r12 + rcx + 8]
+    call ap_malloc
+    mov [rbp - DWR_BUF], rax
+
+    mov rdi, rax
+    mov rsi, [rbp - DWR_PFX]
+    mov rdx, r12
+    extern ap_memcpy
+    call ap_memcpy
+
+    mov rdi, [rbp - DWR_BUF]
+    add rdi, r12
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, [rbx + PyStrObject.ob_size]
+    call ap_memcpy
+
+    mov rax, [rbp - DWR_BUF]
+    add rax, r12
+    add rax, [rbx + PyStrObject.ob_size]
+    mov byte [rax], ')'
+    mov byte [rax + 1], '>'
+    mov byte [rax + 2], 0
+
+    mov rsi, r12
+    add rsi, [rbx + PyStrObject.ob_size]
+    add rsi, 2
+    mov rdi, [rbp - DWR_BUF]
+    extern str_new_heap
+    call str_new_heap
+    mov r12, rax
+
+    mov rdi, [rbp - DWR_BUF]
+    call ap_free
+    mov rdi, rbx
+    call obj_decref
+
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.dwr_null:
+    CSTRING r12, "<NULL>)>"
+    jmp .dwr_const_tail
+.dwr_ellipsis:
+    CSTRING r12, "...)>"
+.dwr_const_tail:
+    sub rsp, 64
+    mov rdi, rsp
+    mov rsi, [rbp - DWR_PFX]
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, r12
+    call rbt_append_cstr
+    mov rdi, rsp
+    call str_from_cstr_heap
+    add rsp, 64
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.dwr_fail:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC descr_wrap_repr
+
+;; staticmethod_repr(rdi = PyStaticMethodObject*) -> PyStrObject*
+;; Fails: 0
+DEF_FUNC_BARE_LOCAL staticmethod_repr
+    CSTRING rsi, "<staticmethod("
+    mov rdx, [rdi + PyStaticMethodObject.sm_callable]
+    jmp descr_wrap_repr
+END_FUNC staticmethod_repr
+
+;; classmethod_repr(rdi = PyClassMethodObject*) -> PyStrObject*
+;; Fails: 0
+DEF_FUNC_BARE_LOCAL classmethod_repr
+    CSTRING rsi, "<classmethod("
+    mov rdx, [rdi + PyClassMethodObject.cm_callable]
+    jmp descr_wrap_repr
+END_FUNC classmethod_repr
+
 section .data
 
 ; staticmethod_type - type descriptor for staticmethod wrapper
@@ -2694,8 +2829,8 @@ staticmethod_type:
     dq sm_name_str              ; tp_name
     dq PyStaticMethodObject_size ; tp_basicsize
     dq staticmethod_dealloc     ; tp_dealloc
-    dq 0                        ; tp_repr
-    dq 0                        ; tp_str
+    dq staticmethod_repr        ; tp_repr
+    dq staticmethod_repr        ; tp_str
     dq 0                        ; tp_hash
     dq staticmethod_call        ; tp_call (callable since 3.10)
     dq descr_func_attr          ; tp_getattr
@@ -2734,8 +2869,8 @@ classmethod_type:
     dq cm_name_str              ; tp_name
     dq PyClassMethodObject_size ; tp_basicsize
     dq classmethod_dealloc      ; tp_dealloc
-    dq 0                        ; tp_repr
-    dq 0                        ; tp_str
+    dq classmethod_repr         ; tp_repr
+    dq classmethod_repr         ; tp_str
     dq 0                        ; tp_hash
     dq 0                ; tp_call  (instances are not callable)
     dq descr_func_attr          ; tp_getattr

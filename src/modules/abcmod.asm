@@ -1080,27 +1080,57 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     call obj_decref
 
 .subclasses:
-    ; 6. a subclass of one of THIS class's subclasses.  Snapshot the SubList
-    ; under subclass_lock so concurrent class creation/dealloc cannot invalidate
-    ; the array while abc_call_issubclass runs arbitrary Python.
+    ; 6. Walk cls.__subclasses__() via Python attribute lookup + call + iteration
+    ; (matching CPython's _abc__abc_subclasscheck_impl and bpo-34441).
+    CSTRING rdi, "__subclasses__"
+    extern str_from_cstr
+    call str_from_cstr
+    mov [rbp - SC_S1], rax
     mov rdi, [rbp - SC_CLS]
-    call sub_list_snapshot
-    test rax, rax
+    mov rsi, rax
+    call obj_getattr_opt        ; err: checked below after decref
+    mov [rbp - SC_REG], rax
+    mov rdi, [rbp - SC_S1]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .error
+    mov rdi, [rbp - SC_REG]
+    test rdi, rdi
     jz .cache_no
-    mov [rbp - SC_REG], rax     ; owned snapshot list
-    mov qword [rbp - SC_IDX], 0
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n             ; err: checked below after releasing callable
+    mov [rbp - SC_S1], rax
+    mov rdi, [rbp - SC_REG]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - SC_S1]
+    test rdi, rdi
+    jz .error
+    extern get_iterator
+    call get_iterator           ; err: checked below after releasing result
+    mov [rbp - SC_REG], rax
+    mov rdi, [rbp - SC_S1]
+    DECREF_V rdi, rcx
+    cmp qword [rbp - SC_REG], 0
+    je .error
+    DUNDER_EXC_SAVE [rbp - SC_IDX]
 .sub_loop:
-    mov rax, [rbp - SC_REG]
-    mov rcx, [rbp - SC_IDX]
-    cmp rcx, [rax + PyListObject.ob_size]
-    jge .sub_done_no
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rsi, [rdx + rcx*8]
-    inc qword [rbp - SC_IDX]
-    cmp rsi, [rbp - SC_CLS]
-    je .sub_loop                ; not itself, or the recursion never ends
+    mov rdi, [rbp - SC_REG]
+    extern call_iternext
+    call call_iternext          ; err: EXC_RAISED_SINCE checked on NULL
+    test rax, rax
+    jz .sub_exhausted
+    mov [rbp - SC_S1], rax      ; owned candidate subclass
+    cmp rax, [rbp - SC_CLS]
+    je .sub_skip_self
     mov rdi, [rbp - SC_SUB]
+    mov rsi, rax
     call abc_call_issubclass
+    mov [rbp - SC_S2], rax
+    mov rdi, [rbp - SC_S1]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SC_S2]
     cmp eax, -1
     je .sub_error
     test eax, eax
@@ -1108,7 +1138,12 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_REG]
     call obj_decref
     jmp .cache_yes
-.sub_done_no:
+.sub_skip_self:
+    mov rdi, rax
+    call obj_decref
+    jmp .sub_loop
+.sub_exhausted:
+    EXC_RAISED_SINCE [rbp - SC_IDX], rcx, .sub_error
     mov rdi, [rbp - SC_REG]
     call obj_decref
     jmp .cache_no

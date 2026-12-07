@@ -85,6 +85,64 @@ DEF_FUNC func_new
     mov qword [r13 + PyFuncObject.func_annotations], 0
     mov qword [r13 + PyFuncObject.func_module], 0
     mov qword [r13 + PyFuncObject.func_type_params], 0
+    mov qword [r13 + PyFuncObject.func_builtins], 0
+
+    ; Resolve func_builtins (matching CPython's _PyEval_BuiltinsFromGlobals):
+    ; globals['__builtins__'] (unwrapping a module to its __dict__), else the
+    ; active frame's f_builtins, else builtins_dict_global.
+    CSTRING rdi, "__builtins__"
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    mov rsi, rax
+    extern dict_get_quiet
+    call dict_get_quiet
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fn_builtins_inherit
+    V_TEST_PTR rax, rcx
+    ja .fn_builtins_store
+    extern module_type
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel module_type]
+    cmp rcx, rdx
+    jne .fn_builtins_store
+    mov rcx, [rax + PyModuleObject.mod_dict]
+    test rcx, rcx
+    jz .fn_builtins_store
+    INCREF rcx
+    push rcx
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .fn_builtins_store
+.fn_builtins_inherit:
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    test rax, rax
+    jz .fn_builtins_global
+    mov rax, [rax + PyFrame.builtins]
+    test rax, rax
+    jnz .fn_builtins_incref
+.fn_builtins_global:
+    extern builtins_dict_global
+    mov rax, [rel builtins_dict_global]
+    test rax, rax
+    jz .fn_builtins_done
+.fn_builtins_incref:
+    INCREF_V rax, rcx
+.fn_builtins_store:
+    mov [r13 + PyFuncObject.func_builtins], rax
+.fn_builtins_done:
 
     mov rdi, r13
     call gc_track
@@ -226,8 +284,11 @@ DEF_FUNC func_call
     test dword [r13 + PyCodeObject.co_flags], CO_VARARGS | CO_VARKEYWORDS
     jnz .general_binder
 
-    extern builtins_dict_global
+    mov rdx, [rbx + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .fast_have_builtins
     mov rdx, [rel builtins_dict_global]
+.fast_have_builtins:
     mov rsi, [rbx + PyFuncObject.func_globals]
     xor ecx, ecx
     mov rdi, r13
@@ -251,8 +312,11 @@ DEF_FUNC func_call
     jmp .args_valid
 
 .general_binder:
-    ; Get builtins from global (avoids r12 caller-frame assumption)
+    mov rdx, [rbx + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .gen_have_builtins
     mov rdx, [rel builtins_dict_global]
+.gen_have_builtins:
 
     ; Create new frame: frame_new(code, globals, builtins, locals=NULL)
     mov rdi, r13
@@ -863,6 +927,11 @@ DEF_FUNC_LOCAL func_dealloc
     jz .no_func_tparams
     call obj_decref
 .no_func_tparams:
+    mov rdi, [rbx + PyFuncObject.func_builtins]
+    test rdi, rdi
+    jz .no_func_builtins
+    DECREF_V rdi, rcx
+.no_func_builtins:
 
     ; Free the function object itself (GC-aware)
     mov rdi, rbx
@@ -1865,45 +1934,10 @@ DEF_FUNC func_getattr
     ret
 
 .return_builtins:
-    ; CPython returns func_globals['__builtins__'] (unwrapping a module to its
-    ; __dict__), falling back to builtins.__dict__.
-    mov rdi, [rbx + PyFuncObject.func_globals]
-    test rdi, rdi
-    jz .rb_default
-    CSTRING rdi, "__builtins__"
-    call str_from_cstr
-    push rax
-    sub rsp, 8
-    mov rdi, [rbx + PyFuncObject.func_globals]
-    mov rsi, rax
-    call dict_get               ; err: str key lookup in globals dict
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbx + PyFuncObject.func_builtins]
     test rax, rax
     jz .rb_default
-    V_TEST_PTR rax, rcx
-    ja .rb_ret
-    extern module_type
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel module_type]
-    cmp rcx, rdx
-    jne .rb_ret
-    mov rcx, [rax + PyModuleObject.mod_dict]
-    test rcx, rcx
-    jz .rb_ret
-    INCREF rcx
-    push rcx
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop rax
+    INCREF_V rax, rcx
     jmp .rb_ret
 .rb_default:
     mov rax, [rel builtins_dict_global]
@@ -2834,6 +2868,8 @@ DEF_FUNC_LOCAL func_traverse, 8        ; rsp 16-aligned at the call the macros b
     VISIT_V rax, rcx
     mov rdi, [rbx + PyFuncObject.func_type_params]
     VISIT_PTR rdi
+    mov rax, [rbx + PyFuncObject.func_builtins]
+    VISIT_V rax, rcx
 
     pop rbx
     leave
@@ -2910,6 +2946,12 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
     jz .no_ftparams
     call obj_decref
 .no_ftparams:
+    mov rdi, [rbx + PyFuncObject.func_builtins]
+    mov qword [rbx + PyFuncObject.func_builtins], 0
+    test rdi, rdi
+    jz .no_fbuiltins
+    DECREF_V rdi, rcx
+.no_fbuiltins:
 
     pop rbx
     leave

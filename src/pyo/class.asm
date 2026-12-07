@@ -1251,10 +1251,10 @@ DEF_FUNC type_call
     ; segfault from one line of Python.  CPython reaches its metaclass
     ; calculation first and words the refusal from there.
     mov rax, [rsi + PyTupleObject.ob_item]
-    mov rax, [rax + rcx*8 - 8]
-    V_TEST_PTR rax, rdx
+    mov rdi, [rax + rcx*8 - 8]
+    V_TEST_PTR rdi, rdx
     ja .type_three_bad_base
-    mov rax, [rax + PyObject.ob_type]
+    mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .type_three_bad_base
     dec rcx
@@ -1292,7 +1292,9 @@ DEF_FUNC type_call
 .type_three_bad_bases:
     FAIL exc_TypeError_type, "type() argument 2 must be a tuple of at most one base", .type_three_fail
 .type_three_bad_base:
-    FAIL exc_TypeError_type, "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases", .type_three_fail
+    extern type_reject_non_type_base
+    call type_reject_non_type_base      ; err: always sets TypeError and returns 0
+    jmp .type_three_fail
 .type_three_bad_ns:
     SET_EXC exc_TypeError_type, "type() argument 3 must be dict"
 .type_three_fail:
