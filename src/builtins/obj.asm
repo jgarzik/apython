@@ -38,7 +38,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_AttributeError_type
 extern exc_StopIteration_type
-extern gen_type
 extern list_new
 extern list_append
 extern list_contains
