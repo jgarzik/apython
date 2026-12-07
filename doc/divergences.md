@@ -48,6 +48,10 @@ accurate for apython's layout.
 - **Negative NaNs lose their sign and payload.** NaN-boxing canonicalizes
   them to the positive quiet NaN (see [valuebox.md](valuebox.md)). Every NaN
   still prints as `nan`.
+- **NaN-boxed immediates have value-derived identity.** Small integers and
+  floats are unboxed machine words rather than heap allocations, so two
+  independently unmarshaled copies of the same value have the same `id()`
+  (`test_marshal.InstancingTestCase`).
 
 ## Threads
 
@@ -99,7 +103,7 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **`_datetime`, `_pickle`, and `_decimal` are aliases.** They re-export the
+- **`_datetime` and `_decimal` are aliases.** They re-export the
   pure-Python implementations so that `test.support.import_fresh_module`
   succeeds. They are no faster than what they re-export. See
   [lib/README.md](../lib/README.md).

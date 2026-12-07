@@ -41,20 +41,20 @@ error wording. Examples:
 - `_thread.py` over `_threadcore`: locks and thread-local storage.
 - `zlib.py`, `_bz2.py`, `_lzma.py`, `_hashlib.py`, `_ssl.py`, `_sqlite3.py`,
   `_ctypes.py`, and `pyexpat.py` over the matching system library.
+- `_pickle_bridge.py` behind native `_pickle` (`src/modules/pickle.asm`):
+  protocol 0-5 opcode serialization/deserialization over `pickle._Pickler` and
+  `pickle._Unpickler`, lazily imported to avoid circular startup imports.
 
 Follow an existing pair when adding one.
 
 ## Alias modules
 
-`_datetime.py`, `_pickle.py`, and `_decimal.py` stand in for CPython's C
-accelerators. `test.support.import_fresh_module` returns `None` when a module
-in its `fresh` list cannot be imported, and the test file then dies at import.
+`_datetime.py` and `_decimal.py` stand in for CPython's C accelerators.
+`test.support.import_fresh_module` returns `None` when a module in its `fresh`
+list cannot be imported, and the test file then dies at import.
 
 - An alias re-exports the pure-Python implementation. It is no faster, and
   nothing measured through it is native speed.
 - An alias must survive both halves of `import_fresh_module`: once with the
   accelerator blocked and once with the pure module blocked. `_datetime`
   therefore loads `_pydatetime`'s source when the import is refused.
-- `_pickle` forwards the names CPython publishes through a module
-  `__getattr__`, and defines `PickleBuffer`, which `pickle.py` imports at
-  module scope.

@@ -14,7 +14,7 @@ gap.
 ## Status
 
 A snapshot for ranking work, measured against CPython 3.12.9: conformance on
-2026-12-07 at `e60d9d7c`, single-thread benchmarks on 2026-12-06 at `84d71285`,
+2026-12-07 at `8070b709`, single-thread benchmarks on 2026-12-06 at `84d71285`,
 free-threaded benchmarks on 2026-12-05 at `5af93cc8`. Re-measure at the end of
 each phase; [CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
 
@@ -22,10 +22,10 @@ each phase; [CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
 
 | Scope | Passing | Share |
 |-------|---------|-------|
-| Mission scope | 41,606 of 42,131 | 98.75% |
-| Mission scope, test files | 30,389 of 30,866 | 98.45% |
-| Mission scope, packages | 11,217 of 11,265 | 99.57% |
-| Full denominator | 41,705 of 43,378 | 96.14% |
+| Mission scope | 41,680 of 42,123 | 98.95% |
+| Mission scope, test files | 30,462 of 30,860 | 98.71% |
+| Mission scope, packages | 11,218 of 11,263 | 99.60% |
+| Full denominator | 41,781 of 43,386 | 96.30% |
 
 No crashes in any suite.
 
@@ -58,20 +58,24 @@ behavioral tests guarded by `cpython_only` back in.
 | Group | Tests | Needs |
 |---|---|---|
 | C API and dynamic loading (`test_capi`, `_testcapi` users, `test_cext`, `test_importlib.extension`, ...) | ~1,480 | A C extension ABI. Out of scope |
-| `@cpython_only` tests | ~510 | Mixed. Many in `test_traceback`, `test_sys_settrace`, `test_call`, and `test_sys` test ordinary behavior behind the decorator; the rest assert refcounts and C layout |
+| `@cpython_only` tests | ~255 | Skipped tests asserting CPython refcounts, object sizes, or C layout; behavioral tests behind the decorator are opted back in via `retest` |
 | Subinterpreters | ~210 | A second interpreter state in one process. Deferred, below |
 | `test_gdb`, `test_perf_profiler`, `test_asdl_parser` | ~70 | A CPython source build. Out of scope |
 
 ## Conformance: the long tail
 
-Suites with the largest remaining mission gaps:
+Remaining mission-scope gaps:
 
-- **Test files.** `test_buffer`, `test_dis`, `test_array`, `test_decimal`, `test_pickle`.
-- **Packages.** `test_import`, `test_inspect`, `test_ctypes`.
-
-Work these by clustering failure messages across modules, not module by
-module. "TypeError not raised" and "AssertionError: ... != ..." span dozens
-of modules and mostly reflect small argument-validation or formatting edges.
+- **Alias modules.** `test_decimal` (`_decimal` alias to `_pydecimal`),
+  `test_inspect` (`datetime.timedelta.days` via `_datetime` alias), and
+  `test_zoneinfo`.
+- **Bytecode layout.** `test_dis` and `test_peepholer` (exact CPython
+  bytecode-offset and exception-table layout checks).
+- **Remaining edges.** `test_doctest` (builtin slot-wrapper docstrings),
+  `test_syntax` (remaining exact-wording doctests), and `test_mmap`
+  (`test_around_2GB` virtual-address headroom under `RLIMIT_AS`).
+- **Extension-backed skips.** `test_buffer` (`_testbuffer.ndarray`) and the
+  remaining `@cpython_only` skips in `tests/conformance_scope.txt`.
 
 Audit `tests/conformance_scope.txt` against the
 [scope boundaries](divergences.md#scope-boundaries) when refreshing the
