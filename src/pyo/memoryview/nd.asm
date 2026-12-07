@@ -274,14 +274,21 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     call memoryview_alloc_shared
     ERR_NULL .mndc_fail
     mov rbx, rax
-    ; Free any N-D arrays copied from self
+    ; Free any N-D arrays or owned format string copied from self
     test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
-    jz .mndc_set_meta
+    jz .mndc_chk_fmt
     and qword [rbx + PyMemoryViewObject.mv_flags], ~MV_FLAG_OWNS_ARRAYS
     mov rdi, [rbx + PyMemoryViewObject.mv_shape]
     call ap_free
     mov qword [rbx + PyMemoryViewObject.mv_shape], 0
     mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+.mndc_chk_fmt:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_FORMAT
+    jz .mndc_set_meta
+    and qword [rbx + PyMemoryViewObject.mv_flags], ~MV_FLAG_OWNS_FORMAT
+    mov rdi, [rbx + PyMemoryViewObject.mv_format]
+    mov qword [rbx + PyMemoryViewObject.mv_format], 0
+    call ap_free
 
 .mndc_set_meta:
     mov rax, [rbp - MNDC_SIZE]

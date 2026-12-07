@@ -80,7 +80,15 @@ def create_builtin(spec):
     name = spec.name
     if name in sys.modules:
         return sys.modules[name]
-    return _impcore.create_builtin(name)
+    mod = _impcore.create_builtin(name)
+    if getattr(mod, "__loader__", None) is not None:
+        fresh = type(mod)(name)
+        fresh.__dict__.update(mod.__dict__)
+        fresh.__loader__ = None
+        fresh.__spec__ = None
+        fresh.__package__ = None
+        return fresh
+    return mod
 
 
 def exec_builtin(mod):

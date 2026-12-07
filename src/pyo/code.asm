@@ -2461,7 +2461,7 @@ END_FUNC code_method_replace
 ;; CPython slots 6..166 and apython-only slots 200..213) and zero any
 ;; inline-cache payload words written into trailing CACHE entries.
 ;; ============================================================================
-DEF_FUNC_LOCAL code_despecialize_buf
+DEF_FUNC code_despecialize_buf
     xor rcx, rcx
     lea r8, [rel cd_base_op]
     lea r9, [rel cd_cache_bytes]

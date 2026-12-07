@@ -692,7 +692,7 @@ struc Comp
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
     .psu_line:  resd 1              ; SUITE_FOR header line number
-    .psu_pad:   resd 1
+    .post_parse: resd 1             ; non-zero once lex/parse finished (symtab/codegen)
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

@@ -86,15 +86,15 @@ DEF_FUNC_LOCAL psh_int_arg, PIA_FRAME
     test eax, eax
     jz .bad
     mov rdi, [rbp - PIA_S1]
-    mov [rbp - PIA_S1], rdi
-    call obj_as_index
-    ERR_M1 .fail
-    mov rdi, [rbp - PIA_S1]
-    mov [rbp - PIA_S1], rax
     call int_fits_i64
     test eax, eax
     jz .range
-    mov rax, [rbp - PIA_S1]
+    mov rdi, [rbp - PIA_S1]
+    call obj_as_index
+    ERR_M1 .fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .range
     leave
     ret
 .range:

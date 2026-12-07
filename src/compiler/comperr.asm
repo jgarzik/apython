@@ -36,6 +36,7 @@ extern msg_append_i64
 extern type_is_subtype
 extern import_module
 extern comp_set_pending
+extern stat
 
 section .text
 
@@ -88,11 +89,24 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov [rsi + 8], rcx
 
     ; Fetch the line text first so byte columns can be converted to 1-based
-    ; Unicode character offsets for UTF-8 lines.
+    ; Unicode character offsets for UTF-8 lines.  Post-parse (symtab/codegen)
+    ; errors only attach source text when filename is an existing file on disk,
+    ; matching CPython's _PyErr_ProgramDecodedTextObject.
+    cmp dword [rbx + Comp.post_parse], 0
+    je .fetch_line
+    mov rdi, [rbx + Comp.filename]
+    call comp_filename_is_file
+    test eax, eax
+    jnz .fetch_line
+    xor r13d, r13d
+    xor eax, eax
+    jmp .have_line_res
+.fetch_line:
     mov rdi, rbx
     mov esi, [rbx + Comp.err + CompErr.lineno]
     call comp_line_text
     mov r13, rax                        ; PyStrObject* or 0
+.have_line_res:
     test rax, rax
     jnz .have_text
     ; A slot in a tuple must hold a real Value: None, not NULL.
@@ -103,7 +117,8 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 24], rax
 
-    ; CPython's offset is 1-based in code points; CompErr.col is 0-based bytes.
+    ; CPython's parser offsets are 1-based in code points; post-parse compiler
+    ; errors report 1-based UTF-8 byte offsets directly from the AST span.
     ; Sentinel -2 emits offset 0 (no caret), matching CPython's lone `\` EOF.
     movsxd rcx, dword [rbx + Comp.err + CompErr.col]
     cmp rcx, -2
@@ -115,9 +130,15 @@ DEF_FUNC comp_attach_location, AL_FRAME
     jns .col_ok
     xor ecx, ecx
 .col_ok:
+    cmp dword [rbx + Comp.post_parse], 0
+    je .col_to_char
+    mov rax, rcx
+    jmp .col_inc
+.col_to_char:
     mov rdi, r13
     mov rsi, rcx
     call comp_byte_to_char_col
+.col_inc:
     inc rax
 .col_pack:
     V_PACK_I64 rax, rdx
@@ -136,6 +157,8 @@ DEF_FUNC comp_attach_location, AL_FRAME
     movsxd rax, dword [rbx + Comp.err + CompErr.end_col]
     test rax, rax
     js .end_col_ready
+    cmp dword [rbx + Comp.post_parse], 0
+    jne .end_col_ready
     mov ecx, [rbx + Comp.err + CompErr.end_lineno]
     cmp ecx, [rbx + Comp.err + CompErr.lineno]
     jne .end_col_ready
@@ -191,6 +214,46 @@ DEF_FUNC comp_attach_location, AL_FRAME
     leave
     ret
 END_FUNC comp_attach_location
+
+;; ============================================================================
+;; comp_filename_is_file(rdi = PyStrObject *filename or 0) -> eax = 1 or 0
+;; Returns 1 if filename names an existing regular file on disk, else 0.
+;; ============================================================================
+CF_STAT  equ 144                ; struct stat (144 bytes)
+CF_FRAME equ 144                ; + 0 pushes = 144, 16-aligned
+DEF_FUNC_LOCAL comp_filename_is_file, CF_FRAME
+    test rdi, rdi
+    jz .no
+    mov rcx, [rdi + PyStrObject.ob_size]
+    test rcx, rcx
+    jle .no
+    lea r8, [rdi + PyStrObject.data]
+    xor edx, edx
+.nul_scan:
+    cmp rdx, rcx
+    jae .do_stat
+    cmp byte [r8 + rdx], 0
+    je .no
+    inc rdx
+    jmp .nul_scan
+.do_stat:
+    mov rdi, r8
+    lea rsi, [rbp - CF_STAT]
+    call stat
+    test eax, eax
+    jnz .no
+    mov eax, [rbp - CF_STAT + 24]       ; Linux x86-64 struct stat.st_mode
+    and eax, 0xF000
+    cmp eax, 0x8000                     ; S_IFREG
+    jne .no
+    mov eax, 1
+    leave
+    ret
+.no:
+    xor eax, eax
+    leave
+    ret
+END_FUNC comp_filename_is_file
 
 ;; ============================================================================
 ;; comp_byte_to_char_col(rdi = PyStrObject *line_str or 0, rsi = byte_col >= 0)
@@ -841,6 +904,7 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     call obj_decref
     ; The record ebx stopped at is the one that raised.
     mov rdi, [rbp - CEW_C]
+    mov dword [rdi + Comp.post_parse], 0
     lea rax, [rdi + Comp.warns]
     imul edx, ebx, CompWarn_size
     add rax, rdx

@@ -251,6 +251,7 @@ test_crash_regressions
 test_csv_edges
 test_csv
 test_ctypes_basic
+test_ctypes_pep3118_cb
 test_data_descriptor_precedence
 test_datetime_pickle
 test_dbm
@@ -499,6 +500,7 @@ test_import_star_all
 test_import_submodule_binding
 test_import_sys
 test_import_unified
+test_importlib_marshal_builtin
 test_index_arguments
 test_index_wide
 test_inheritance
@@ -509,6 +511,7 @@ test_init_subclass_kwargs
 test_inspect_pydoc_meta
 test_instance_dict_descriptors
 test_instance_layout
+test_int_arg_overflow_edges
 test_int_bases_and_float_spec
 test_int_bitwise_mod
 test_int_bytes
@@ -602,6 +605,7 @@ test_match_class
 test_match_mapping_keys
 test_match_mapping_types
 test_match
+test_math_hypot_gamma
 test_math_more
 test_math
 test_math_sumprod_prod_types
@@ -977,6 +981,7 @@ test_super_proxy
 test_syntax_error_args
 test_syntax_error_location
 test_syntax_error_offset
+test_syntax_postparse
 test_syntax_taberror_offsets
 test_sys_argv
 test_sys_attrs
@@ -1066,6 +1071,7 @@ test_venv_copies
 test_view_and_slots
 test_warning_registry
 test_warnings_filters
+test_warnings_frames
 test_warnings_module
 test_warnings
 test_warn_stacklevel_import

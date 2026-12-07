@@ -276,6 +276,7 @@ MV_FLAG_C_CONTIG   equ 0x0004
 MV_FLAG_F_CONTIG   equ 0x0008
 MV_FLAG_ANY_CONTIG equ 0x0010
 MV_FLAG_OWNS_ARRAYS equ 0x0020
+MV_FLAG_OWNS_FORMAT equ 0x0040
 
 ; MV_LIVE_OR reg, label -- go to label when the view in reg has been released
 %macro MV_LIVE_OR 2             ; %1 = register holding the view, %2 = label

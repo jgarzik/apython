@@ -522,7 +522,7 @@ def _unpickle(typ, state):
 
 
 def _cdata_view(obj):
-    """A memoryview over the object's memory, where Python can make one."""
+    """A memoryview over the object's memory, with PEP 3118 format and shape."""
     root = obj
     while root._b_base is not None and root._b_owner_ is None:
         root = root._b_base
@@ -530,11 +530,21 @@ def _cdata_view(obj):
     if isinstance(owner, _Block):
         mv = memoryview(owner.buf)
         start = obj._b_ptr_ - owner.addr
-        return mv[start:start + obj._b_size_]
-    if isinstance(owner, memoryview):
+        raw = mv[start:start + obj._b_size_]
+    elif isinstance(owner, memoryview):
         start = obj._b_ptr_ - _addr(owner)
-        return owner.cast("B")[start:start + obj._b_size_]
-    raise TypeError("ctypes object at a foreign address has no buffer here")
+        raw = owner.cast("B")[start:start + obj._b_size_]
+    else:
+        raise TypeError("ctypes object at a foreign address has no buffer here")
+    info = _obj_stg(obj)
+    if info is None:
+        return raw
+    fmt = info.fmt if info.fmt is not None else "B"
+    shape = info.shape
+    itemtp = _innermost(type(obj))
+    iinfo = _stg(itemtp)
+    itemsize = iinfo.size if iinfo is not None else obj._b_size_
+    return _core.make_view(raw, fmt, itemsize, shape)
 
 
 def _alloc(cls):
@@ -926,6 +936,10 @@ def _simple_info(code, fd, swapped):
     info.ffi = _FT[ffi]
     info.code = code
     info.proto = code
+    ch = "q" if code == "l" else ("Q" if code == "L" else code)
+    endian = ">" if (swapped and size > 1) else "<"
+    info.fmt = endian + ch
+    info.shape = ()
     if swapped:
         info.getfunc, info.setfunc = sw
     else:
@@ -1222,6 +1236,32 @@ def _update_stgdict(cls, fields, isstruct):
     info.align = total_align
     info.length = ffi_ofs + len(fields)
     info.fieldtypes = elements
+    if isstruct:
+        parts = ["T{"]
+        cur_ofs = basedict.size if basedict is not None else 0
+        for item in fields:
+            fname = item[0]
+            fdesc = item[1]
+            fprop = cls.__dict__[fname]
+            finfo = _stg(fdesc)
+            pad = fprop.offset - cur_ofs
+            if pad > 0:
+                parts.append("x" if pad == 1 else "%dx" % pad)
+            ffmt = finfo.fmt if finfo.fmt is not None else "B"
+            if finfo.shape:
+                ffmt = "(%s)%s" % (",".join(str(d) for d in finfo.shape), ffmt)
+            parts.append("%s:%s:" % (ffmt, fname))
+            end_ofs = fprop.offset + finfo.size
+            if end_ofs > cur_ofs:
+                cur_ofs = end_ofs
+        tail = aligned_size - cur_ofs
+        if tail > 0:
+            parts.append("x" if tail == 1 else "%dx" % tail)
+        parts.append("}")
+        info.fmt = "".join(parts)
+    else:
+        info.fmt = "B"
+    info.shape = ()
     if info.final:
         # Set while the fields were walked: one of them was this very type.
         raise AttributeError("Structure or union cannot contain itself")
@@ -1456,6 +1496,8 @@ class PyCArrayType(_CDataType):
         info.length = length
         info.proto = itemtype
         info.ffi = _FT["pointer"]
+        info.fmt = iinfo.fmt if iinfo.fmt is not None else "B"
+        info.shape = (length,) + iinfo.shape
         _set_stg(cls, info)
         if iinfo.kind == "simple" and iinfo.code == "c":
             type.__setattr__(cls, "raw", property(
@@ -1533,6 +1575,8 @@ class PyCPointerType(_CDataType):
         info.length = 1
         info.ffi = _FT["pointer"]
         info.ispointer = True
+        info.fmt = "X{}"
+        info.shape = ()
         proto = ns.get("_type_", _NULL)
         if proto is not _NULL:
             _pointer_set_proto(info, proto)
@@ -1567,9 +1611,16 @@ class PyCPointerType(_CDataType):
 def _pointer_set_proto(info, proto):
     if not isinstance(proto, type):
         raise TypeError("_type_ must be a type")
-    if _stg(proto) is None:
+    pinfo = _stg(proto)
+    if pinfo is None:
         raise TypeError("_type_ must have storage info")
     info.proto = proto
+    pfmt = pinfo.fmt if pinfo.fmt is not None else "B"
+    if pinfo.shape:
+        info.fmt = "&(%s)%s" % (",".join(str(d) for d in pinfo.shape), pfmt)
+    else:
+        info.fmt = "&" + pfmt
+    info.shape = ()
 
 
 # ---- function pointers ---------------------------------------------------
@@ -1613,6 +1664,8 @@ class PyCFuncPtrType(_CDataType):
         info.length = 1
         info.ffi = _FT["pointer"]
         info.ispointer = True
+        info.fmt = "X{}"
+        info.shape = ()
         flags = ns.get("_flags_", _NULL)
         if flags is _NULL or not isinstance(flags, int):
             raise TypeError("class must define _flags_ which must be an "
@@ -2399,7 +2452,7 @@ class _CThunk:
         self.code = _rd_ptr(out)
 
     def __del__(self):
-        c = self.__dict__.get("closure")
+        c = getattr(self, "closure", 0)
         if c:
             self.closure = 0
             _core.closure_free(c)

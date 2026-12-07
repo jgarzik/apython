@@ -120,15 +120,12 @@ DEF_FUNC_LOCAL sk_int_arg, SIA_FRAME
     test eax, eax
     jz .sia_bad
     mov rdi, [rbp - SIA_S1]
-    mov [rbp - SIA_S1], rdi
-    call obj_as_index
-    ERR_M1 .sia_fail
-    mov rdi, [rbp - SIA_S1]
-    mov [rbp - SIA_S1], rax
     call int_fits_i64
     test eax, eax
     jz .sia_range
-    mov rax, [rbp - SIA_S1]
+    mov rdi, [rbp - SIA_S1]
+    call obj_as_index
+    ERR_M1 .sia_fail
     leave
     ret
 .sia_range:

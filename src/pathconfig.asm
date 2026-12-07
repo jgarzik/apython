@@ -1069,3 +1069,60 @@ DEF_FUNC pathconfig_path0, PP0_FRAME
     leave
     ret
 END_FUNC pathconfig_path0
+
+;; ============================================================================
+;; pc_is_dynload_path(rdi = const char *path, rsi = int64_t path_len,
+;;                    rdx = const char *name) -> eax = 1 if path == pc_dynload/name
+;; ABI: leaf
+;; Pure read-only match against the runtime's C-stand-in directory (pc_dynload).
+;; ============================================================================
+DEF_FUNC_BARE pc_is_dynload_path
+    lea r8, [rel pc_dynload]
+    cmp byte [r8], 0
+    je .no
+    xor ecx, ecx
+.dlen:
+    cmp byte [r8 + rcx], 0
+    je .have_dlen
+    inc rcx
+    jmp .dlen
+.have_dlen:
+    xor r9d, r9d
+.nlen:
+    cmp byte [rdx + r9], 0
+    je .have_nlen
+    inc r9
+    jmp .nlen
+.have_nlen:
+    lea r10, [rcx + r9 + 1]
+    cmp rsi, r10
+    jne .no
+    cmp byte [rdi + rcx], '/'
+    jne .no
+    xor r10d, r10d
+.cmp_dir:
+    cmp r10, rcx
+    jae .cmp_name_start
+    mov al, [rdi + r10]
+    cmp al, [r8 + r10]
+    jne .no
+    inc r10
+    jmp .cmp_dir
+.cmp_name_start:
+    lea r11, [rdi + rcx + 1]
+    xor r10d, r10d
+.cmp_name:
+    cmp r10, r9
+    jae .yes
+    mov al, [r11 + r10]
+    cmp al, [rdx + r10]
+    jne .no
+    inc r10
+    jmp .cmp_name
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC pc_is_dynload_path
