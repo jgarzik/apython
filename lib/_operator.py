@@ -16,6 +16,10 @@ def index(a, /):
     on each of its arguments, then raised AttributeError where CPython raises
     TypeError.  PyNumber_Index also insists the result really is an int.
     """
+    if type(a) is int:
+        return a
+    if isinstance(a, int):
+        return int.__int__(a)
     try:
         method = type(a).__index__
     except AttributeError:

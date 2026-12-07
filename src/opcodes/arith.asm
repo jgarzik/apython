@@ -1347,8 +1347,25 @@ DEF_FUNC_BARE op_binary_op
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .bnm_generic
-    cmp qword [rax + PySequenceMethods.sq_repeat], 0
-    je .bnm_generic
+    mov rax, [rax + PySequenceMethods.sq_repeat]
+    test rax, rax
+    jz .bnm_generic
+    mov rdi, [rsp + BO_LEFT]
+    push rax
+    sub rsp, 8
+    extern binop_is_count
+    call binop_is_count
+    add rsp, 8
+    pop rcx
+    test eax, eax
+    jz .bnm_mul_right_msg
+    mov rdi, [rsp + BO_RIGHT]
+    mov rsi, [rsp + BO_LEFT]
+    call rcx
+    ERR_PENDING_JUMP
+    test rax, rax
+    jnz .binop_have_result
+.bnm_mul_right_msg:
     mov rsi, [rsp + BO_LEFT]
 .bnm_mul_msg:
     CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`

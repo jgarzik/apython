@@ -1375,6 +1375,9 @@ DEF_FUNC_LOCAL dlh_count, 16
     test r11, r11
     jz .dlc_zero                    ; dropped, or cleared by the collector
     OBJ_LOCK r11
+    mov rax, [r11 + PyDictObject.ob_size]
+    cmp rax, [rdi + PyDictIterObject.it_version]
+    jne .dlc_unlock_zero
     mov rcx, [rdi + PyDictIterObject.it_index]
     mov rsi, [r11 + PyDictObject.entries]
     test r9, r9
@@ -1418,6 +1421,8 @@ DEF_FUNC_LOCAL dlh_count, 16
     call val_from_i64
     leave
     ret
+.dlc_unlock_zero:
+    OBJ_UNLOCK r11
 .dlc_zero:
     xor edi, edi
     call val_from_i64

@@ -2231,6 +2231,12 @@ DEF_DUNDER_STRREPR memoryview, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_keys_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_values_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_items_view, repr, "__repr__"
+DEF_DUNDER_ITER dict_keys_view
+DEF_DUNDER_ITER dict_values_view
+DEF_DUNDER_ITER dict_items_view
+DEF_DUNDER_LEN dict_keys_view
+DEF_DUNDER_LEN dict_values_view
+DEF_DUNDER_LEN dict_items_view
 
 ;; ############################################################################
 ;;                         SET METHODS

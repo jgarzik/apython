@@ -281,6 +281,7 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
     leave
     ret
 .lefl_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK2 rbx, r12
     call set_list_sorting_error
     mov rax, -1
@@ -392,6 +393,7 @@ DEF_FUNC list_extend_from_array, LEFA_FRAME
     ret
 
 .lefa_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     mov rax, -1
@@ -500,6 +502,7 @@ DEF_FUNC list_append_slow, 8    ; + 3 pushes = 32, 16-aligned
     ret
 
 .las_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     mov rax, -1
@@ -591,6 +594,7 @@ DEF_FUNC list_setitem, 8        ; 3 pushes -> 16-aligned
     ret
 
 .lsi_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     jmp .lsi_fail
@@ -802,6 +806,12 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jmp .las_fail
 
 .las_sorting:
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyListObject.ob_item], 0
+    jne .las_sorting_unlock
+    mov qword [rbx + PyListObject.allocated], 0
+.las_sorting_unlock:
+    OBJ_UNLOCK rbx
     call set_list_sorting_error
 .las_fail:
     ; The error exit of the int arm, and the tail of the slice arm's.
@@ -1472,6 +1482,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jmp .las_unlock_insert_done
 
 .las_slice_unlock_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     jmp .las_slice_fail
@@ -2543,6 +2554,126 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 END_FUNC list_inplace_repeat
 
 ;; ============================================================================
+;; obj_length_hint(rdi = iterable Value) -> rax = hint >= 0 (capped at 1M), or -1
+;; Fails: -1
+;; Implements CPython's PyObject_LengthHint(obj, 0): checks sq_length /
+;; mp_length first (suppressing TypeError and falling through), then
+;; __length_hint__ (propagating exceptions, rejecting non-int / negative,
+;; ignoring NotImplemented).
+;; ============================================================================
+OLH_OBJ   equ 8
+OLH_EXC   equ 16
+OLH_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global obj_length_hint
+DEF_FUNC obj_length_hint, OLH_FRAME
+    mov [rbp - OLH_OBJ], rdi
+    DUNDER_EXC_SAVE [rbp - OLH_EXC]
+
+    V_TEST_PTR rdi, rax
+    ja .olh_zero
+    mov rcx, [rdi + PyObject.ob_type]
+    mov rax, [rcx + PyTypeObject.tp_as_sequence]
+    test rax, rax
+    jz .olh_try_mp
+    mov rax, [rax + PySequenceMethods.sq_length]
+    test rax, rax
+    jnz .olh_call_len
+.olh_try_mp:
+    mov rax, [rcx + PyTypeObject.tp_as_mapping]
+    test rax, rax
+    jz .olh_try_hint
+    mov rax, [rax + PyMappingMethods.mp_length]
+    test rax, rax
+    jz .olh_try_hint
+.olh_call_len:
+    mov rdi, [rbp - OLH_OBJ]
+    call rax
+    test rax, rax
+    jge .olh_clamp
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .olh_try_hint
+    extern exc_isinstance
+    lea rsi, [rel exc_TypeError_type]
+    call exc_isinstance         ; err: static exc type cannot fail
+    test eax, eax
+    jz .olh_fail
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.olh_try_hint:
+    mov rdi, [rbp - OLH_OBJ]
+    CSTRING rsi, "__length_hint__"
+    extern dunder_call_1
+    call dunder_call_1          ; err: 0 checked via EXC_RAISED_SINCE below
+    test rax, rax
+    jz .olh_hint_none
+    extern notimpl_singleton
+    lea rcx, [rel notimpl_singleton]
+    cmp rax, rcx
+    je .olh_hint_drop
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_is_integer
+    test eax, eax
+    jz .olh_hint_not_int
+    mov rdi, [rsp + 8]
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    jne .olh_hint_drop_stack
+    test rdi, rdi
+    js .olh_hint_neg
+    mov rax, rdi
+    add rsp, 8
+    pop rdi
+    push rax
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    jmp .olh_clamp
+.olh_hint_drop_stack:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .olh_zero
+.olh_hint_drop:
+    mov rdi, rax
+    call obj_decref
+    jmp .olh_zero
+.olh_hint_none:
+    EXC_RAISED_SINCE [rbp - OLH_EXC], rcx, .olh_fail
+.olh_zero:
+    xor eax, eax
+    leave
+    ret
+.olh_clamp:
+    cmp rax, 1048576
+    jbe .olh_ret
+    mov eax, 1048576
+.olh_ret:
+    leave
+    ret
+.olh_hint_not_int:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    SET_EXC exc_TypeError_type, "__length_hint__ must be an integer"
+    jmp .olh_fail
+.olh_hint_neg:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    SET_EXC exc_ValueError_type, "__length_hint__() should return >= 0"
+.olh_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC obj_length_hint
+
+;; ============================================================================
 ;; list_type_call(PyTypeObject *type, PyObject **args, int64_t nargs) -> PyListObject*
 ;; Fails: 0
 ;; Constructor: list() or list(iterable)
@@ -2742,94 +2873,11 @@ DEF_FUNC list_type_call, LTC_FRAME
     ERR_NULL .ltc_fail
     mov [rbp - LTC_ITER], rax
 
-    ; Propagate a length that cannot be represented before allocating the
-    ; list, for example the OverflowError from a range's __len__.
-    xor r13d, r13d          ; the length hint, 0 when there is none
+    ; Propagate a length or __length_hint__ error before allocating the list.
     mov rdi, [r12]
-    V_TEST_PTR rdi, rax
-    ja .ltc_no_length
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .ltc_try_hint
-    mov rax, [rax + PySequenceMethods.sq_length]
-    test rax, rax
-    jz .ltc_try_hint
-    mov rdi, [r12]
-    call rax
-    test rax, rax
-    jge .ltc_got_sq_len
-    ; Match PyObject_LengthHint: a TypeError from sq_length (for example from
-    ; weakref.proxy wrapping an unsized iterator) is suppressed and falls
-    ; through to __length_hint__; other errors like OverflowError propagate.
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .ltc_try_hint
-    extern exc_isinstance
-    lea rsi, [rel exc_TypeError_type]
-    call exc_isinstance         ; err: static exc type cannot fail
-    test eax, eax
-    jz .ltc_length_hint_failed
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-    jmp .ltc_try_hint
-.ltc_got_sq_len:
+    call obj_length_hint
+    ERR_M1 .ltc_length_hint_failed
     mov r13, rax
-    jmp .ltc_no_length
-.ltc_try_hint:
-    ; No sq_length: consult __length_hint__ on the type (matching CPython's
-    ; PyObject_LengthHint), propagating exceptions other than NotImplemented.
-    mov rdi, [r12]
-    CSTRING rsi, "__length_hint__"
-    extern dunder_call_1
-    call dunder_call_1          ; err: 0 checked via EXC_RAISED_SINCE below
-    test rax, rax
-    jz .ltc_hint_none
-    extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
-    je .ltc_hint_drop
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call int_is_integer
-    test eax, eax
-    jz .ltc_hint_not_int
-    mov rdi, [rsp + 8]
-    extern int_unwrap
-    call int_unwrap
-    cmp edx, INT_KIND_I64
-    jne .ltc_hint_drop_stack
-    test rdi, rdi
-    js .ltc_hint_neg
-    cmp rdi, 1048576
-    ja .ltc_hint_drop_stack
-    mov r13, rdi
-.ltc_hint_drop_stack:
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    jmp .ltc_no_length
-.ltc_hint_drop:
-    mov rdi, rax
-    call obj_decref
-    jmp .ltc_no_length
-.ltc_hint_none:
-    EXC_RAISED_SINCE [rbp - LTC_EXC], rcx, .ltc_length_hint_failed
-    jmp .ltc_no_length
-.ltc_hint_not_int:
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    SET_EXC exc_TypeError_type, "__length_hint__ must be an integer"
-    jmp .ltc_length_hint_failed
-.ltc_hint_neg:
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    SET_EXC exc_ValueError_type, "__length_hint__() should return >= 0"
-    jmp .ltc_length_hint_failed
 .ltc_no_length:
     mov rdi, r13
     call list_new

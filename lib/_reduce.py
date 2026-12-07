@@ -132,15 +132,13 @@ def object_reduce_ex(obj, protocol):
     if protocol is None:
         protocol = 0
     else:
-        cls_reduce = None
+        cls_reduce = _MISSING
         for base in type(obj).__mro__:
             if "__reduce__" in base.__dict__:
                 cls_reduce = base.__dict__["__reduce__"]
                 break
-        if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
-            reduce = _lookup_special(obj, "__reduce__")
-            if reduce is not None:
-                return reduce()
+        if cls_reduce is not _MISSING and cls_reduce is not _OBJECT_REDUCE:
+            return getattr(obj, "__reduce__")()
     if type(obj) in _UNPICKLABLE_TYPES:
         raise TypeError("cannot pickle '%s' object" % (type(obj).__name__,))
     if protocol >= 2:

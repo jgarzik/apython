@@ -829,6 +829,7 @@ test_rsplit_boundaries
 test_scope_class_eval
 test_select_epoll
 test_select
+test_seq_iter_views_gaps
 test_seq_repeat_errors
 test_sequence_iteration
 test_sequence_ordering_result

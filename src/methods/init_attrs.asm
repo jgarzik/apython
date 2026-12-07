@@ -255,8 +255,25 @@ DEF_FUNC_LOCAL dict_view_add_reversed, DVA_FRAME
     extern dict_add_getset
     call dict_add_getset
     mov rdi, [rbp - DVA_DICT]
+    lea rsi, [rel an_iter]
+    lea rcx, [rel dict_view_iter_fns]
+    mov rax, [rbp - DVA_IDX]
+    mov rdx, [rcx + rax*8]
+    call dict_add_builtin_func
+    mov rdi, [rbp - DVA_DICT]
+    lea rsi, [rel an_len]
+    lea rcx, [rel dict_view_len_fns]
+    mov rax, [rbp - DVA_IDX]
+    mov rdx, [rcx + rax*8]
+    call dict_add_builtin_func
+    mov rdi, [rbp - DVA_DICT]
     cmp qword [rbp - DVA_IDX], 1
     je .dva_stamp
+    lea rsi, [rel an_contains]
+    extern generic_method_contains
+    lea rdx, [rel generic_method_contains]
+    call dict_add_builtin_func
+    mov rdi, [rbp - DVA_DICT]
     lea rsi, [rel an_isdisjoint]
     extern dict_view_isdisjoint
     lea rdx, [rel dict_view_isdisjoint]
@@ -356,6 +373,9 @@ END_FUNC buffer_add_dunder_buffer
 
 section .rodata
 an_reversed:       db "__reversed__", 0
+an_iter:           db "__iter__", 0
+an_len:            db "__len__", 0
+an_contains:       db "__contains__", 0
 an_mapping:        db "mapping", 0
 an_isdisjoint:     db "isdisjoint", 0
 an_reduce:         db "__reduce__", 0
@@ -381,6 +401,16 @@ buffer_rel_fns:
 align 8
 dict_view_types:
     dq dict_keys_view_type, dict_values_view_type, dict_items_view_type
+extern dict_keys_view_dunder_iter
+extern dict_values_view_dunder_iter
+extern dict_items_view_dunder_iter
+extern dict_keys_view_dunder_len
+extern dict_values_view_dunder_len
+extern dict_items_view_dunder_len
+dict_view_iter_fns:
+    dq dict_keys_view_dunder_iter, dict_values_view_dunder_iter, dict_items_view_dunder_iter
+dict_view_len_fns:
+    dq dict_keys_view_dunder_len, dict_values_view_dunder_len, dict_items_view_dunder_len
 
 align 8
 extern sre_match_type
