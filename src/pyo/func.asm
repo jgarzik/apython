@@ -1288,11 +1288,12 @@ DEF_FUNC func_setattr, SC_FRAME
     ud2
 
 .set_annotations:
-    ; A mapping, as CPython requires; what it stores is whatever it is given,
-    ; and func_getattr only folds a TUPLE, so a dict assigned here comes back
-    ; unchanged.
+    ; Accept a dict, None, or NULL (del f.__annotations__).  None and delete
+    ; both clear func_annotations so reading __annotations__ yields {}.
     test r13, r13
-    jz .sa_type
+    jz .sa_clear
+    IS_NONE r13, rax
+    je .sa_clear
     mov rdi, r13
     V_TEST_PTR rdi, rax
     ja .sa_type
@@ -1301,6 +1302,10 @@ DEF_FUNC func_setattr, SC_FRAME
     cmp rax, rcx
     jne .sa_type
     INCREF_V r13, rax
+    jmp .sa_store
+.sa_clear:
+    xor r13d, r13d
+.sa_store:
     OBJ_LOCK rbx
     mov rax, [rbx + PyFuncObject.func_annotations]
     mov [rbx + PyFuncObject.func_annotations], r13
@@ -1310,7 +1315,6 @@ DEF_FUNC func_setattr, SC_FRAME
     mov rdi, rax
     call obj_decref
 .sa_done:
-    xor eax, eax
     xor eax, eax
     pop r14
     pop r13

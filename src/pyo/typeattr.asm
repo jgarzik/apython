@@ -286,9 +286,15 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     or eax, CPY_TPFLAGS_HEAPTYPE
     jmp .tcf_after_heap
 .tcf_static:
-    ; A static type is immutable, and CPython stamps VALID_VERSION_TAG on the
-    ; ones it has readied.  A static type with no tp_new disallows instantiation.
-    or eax, CPY_TPFLAGS_IMMUTABLETYPE | CPY_TPFLAGS_VALID_VERSION_TAG
+    ; A static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set, and
+    ; CPython stamps VALID_VERSION_TAG on the ones it has readied.  A static
+    ; type with no tp_new disallows instantiation.
+    or eax, CPY_TPFLAGS_VALID_VERSION_TAG
+    mov rdx, TYPE_FLAG_MUTABLE_TYPE
+    test rcx, rdx
+    jnz .tcf_static_new
+    or eax, CPY_TPFLAGS_IMMUTABLETYPE
+.tcf_static_new:
     cmp qword [rbx + PyTypeObject.tp_new], 0
     jne .tcf_after_heap
     or eax, CPY_TPFLAGS_DISALLOW_INSTANTIATION
@@ -1154,13 +1160,12 @@ DEF_FUNC type_setattr
     push rbx
     push rcx                    ; keep the stack aligned
 
-    ; --- a static type is immutable ---
-    ; Only heaptypes are writable; static types are immutable (matching
-    ; CPython's Py_TPFLAGS_IMMUTABLETYPE, rejecting e.g. `str.foo = 1`).
-    ; Checked before __name__ rename and before tp_dict allocation so a
-    ; rejected write never allocates a dict for a static type.
+    ; --- a static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set ---
+    ; Heaptypes and mutable structseq types are writable; other static types
+    ; are immutable (matching CPython's Py_TPFLAGS_IMMUTABLETYPE).
     mov rax, [rdi + PyTypeObject.tp_flags]
-    test rax, TYPE_FLAG_HEAPTYPE
+    mov rcx, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_MUTABLE_TYPE
+    test rax, rcx
     jz .ts_immutable
 
     ; --- a data descriptor on the metatype takes the write ---
@@ -1468,8 +1473,11 @@ DEF_FUNC type_setattr
     leave
     ret
 .ts_requalify:
-    ; CPython refuses a non-str and refuses a delete.  A heaptype is the only
-    ; kind that reaches here at all; the static-type refusal is above.
+    ; CPython refuses a non-str and refuses a delete.  Only heaptypes carry
+    ; ht_qualname; mutable non-heaptypes cannot be renamed.
+    mov rcx, [rbx + PyTypeObject.tp_flags]
+    test rcx, TYPE_FLAG_HEAPTYPE
+    jz .ts_rename_static
     mov rax, rdx
     test rax, rax
     jz .ts_requalify_del
@@ -2312,13 +2320,12 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_return_name:
     ; __name__ is the last dotted component of tp_name: CPython stores
     ; "types.GenericAlias" but reports "GenericAlias", keeping the qualified
-    ; form for the repr.  That rule is the STATIC one; a heaptype answers its
-    ; whole name, which is how a class renamed to "typing.re" reports the
-    ; dotted form CPython's does.
+    ; form for the repr.  A heaptype answers its whole name as an interned
+    ; string so repeated lookups preserve identity (needed by inspect).
     mov rdi, [r12 + PyTypeObject.tp_name]
     mov rcx, [r12 + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_HEAPTYPE
-    jnz .tga_name_done
+    jnz .tga_name_heap
     mov rsi, rdi
     xor ecx, ecx
 .tga_name_scan:
@@ -2333,6 +2340,13 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_name_scan
 .tga_name_done:
     call str_from_cstr
+    pop r12
+    pop rbx
+    leave
+    ret
+.tga_name_heap:
+    extern str_intern_cstr
+    call str_intern_cstr
     pop r12
     pop rbx
     leave

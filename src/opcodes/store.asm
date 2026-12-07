@@ -238,8 +238,14 @@ DEF_FUNC op_store_attr, SA_FRAME
     V_TEST_PTR rdi, rax
     ja .sa_no_setattr
 
-    ; Check for property/descriptor in type dict (walk MRO) before regular setattr
+    ; Check for property/descriptor in type dict (walk MRO) before regular setattr.
+    ; A class with a custom Python __setattr__ (tp_setattr == slot_tp_setattr)
+    ; must run __setattr__ first rather than letting a data descriptor bypass it.
     mov rcx, [rdi + PyObject.ob_type]  ; rcx = type (walks chain)
+    extern slot_tp_setattr
+    mov rax, [rcx + PyTypeObject.tp_setattr]
+    cmp rax, slot_tp_setattr
+    je .sa_no_property
 
     ; ...but only when there is one to find.  This walk cost a dict_get per
     ; MRO entry on EVERY store, and instance_setattr walks the same MRO again

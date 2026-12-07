@@ -248,6 +248,7 @@ test_control_flow
 test_converter_dunders
 test_copyreg
 test_core_helper_errors
+test_core_object_gaps
 test_coro_bound_methods
 test_coro_throw_traceback
 test_crash_regressions
