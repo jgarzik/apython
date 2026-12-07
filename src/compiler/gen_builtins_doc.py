@@ -41,6 +41,7 @@ import errno
 import _hashlib
 import _sre
 import _curses
+import _pickle
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
@@ -97,6 +98,7 @@ core_types = [
     types.MemberDescriptorType,
     re.Pattern, re.Match,
     _curses.window,
+    _pickle.Pickler, _pickle.Unpickler, _pickle.PickleBuffer,
 ]
 for tp in core_types:
     tname = tp.__name__
@@ -137,6 +139,7 @@ native_mods = [
     ("_hashlib", _hashlib),
     ("array", array),
     ("_sqlite3", sqlite3),
+    ("_pickle", _pickle),
 ]
 for mname, mod in native_mods:
     for attr in sorted(dir(mod)):

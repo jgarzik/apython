@@ -257,18 +257,15 @@ DEF_FUNC_LOCAL picklebuf_dealloc, 8 ; + 1 push = 16, 16-aligned
 END_FUNC picklebuf_dealloc
 
 ;; ============================================================================
-;; picklecore_module_create() -> PyModuleObject*
+;; picklebuf_init_type() -> void
+;; Populates picklebuf_type.tp_dict once (idempotent).
 ;; ============================================================================
-PCM_DICT  equ 8
-PCM_NAME  equ 16
-PCM_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global picklecore_module_create
-DEF_FUNC picklecore_module_create, PCM_FRAME
+global picklebuf_init_type
+DEF_FUNC picklebuf_init_type, 8 ; + 1 push (rbx) = 16, 16-aligned
     push rbx
-    ; Populate picklebuf_type.tp_dict once
     lea rax, [rel picklebuf_type]
     cmp qword [rax + PyTypeObject.tp_dict], 0
-    jne .pcm_type_ready
+    jne .pbi_done
     call dict_new
     mov rbx, rax
     mov rdi, rbx
@@ -290,41 +287,14 @@ DEF_FUNC picklecore_module_create, PCM_FRAME
     lea rdi, [rel picklebuf_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
     call type_stamp_methods
-
-.pcm_type_ready:
-    call dict_new
-    mov [rbp - PCM_DICT], rax
-    lea rdi, [rel pb_attr_name]
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rdi, [rbp - PCM_DICT]
-    mov rsi, rbx
-    lea rdx, [rel picklebuf_type]
-    call dict_set_str
-    mov rdi, rbx
-    call obj_decref
-
-    lea rdi, [rel pcm_mod_name]
-    call str_from_cstr_heap
-    mov [rbp - PCM_NAME], rax
-    mov rdi, rax
-    mov rsi, [rbp - PCM_DICT]
-    call module_new
-    mov rbx, rax
-    mov rdi, [rbp - PCM_DICT]
-    call obj_decref
-    mov rdi, [rbp - PCM_NAME]
-    call obj_decref
-    mov rax, rbx
+.pbi_done:
     pop rbx
     leave
     ret
-END_FUNC picklecore_module_create
+END_FUNC picklebuf_init_type
 
 section .rodata
-pcm_mod_name:  db "_picklecore", 0
 pb_tp_name:    db "pickle.PickleBuffer", 0
-pb_attr_name:  db "PickleBuffer", 0
 pb_m_raw:      db "raw", 0
 pb_m_release:  db "release", 0
 pb_m_buffer:   db "__buffer__", 0
