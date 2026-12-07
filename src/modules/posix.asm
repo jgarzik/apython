@@ -49,7 +49,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OSError_type
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern bytes_from_data
 extern bytes_type
