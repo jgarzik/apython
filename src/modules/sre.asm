@@ -362,19 +362,42 @@ END_FUNC sre_ascii_tolower_func
 
 ;; ============================================================================
 ;; sre_unicode_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
+;; True iff chr(ch) != chr(ch).lower() or chr(ch) != chr(ch).upper().
 ;; ============================================================================
-UF_CASED_BIT equ 2048
 DEF_FUNC_LOCAL sre_unicode_iscased_func
     cmp rsi, 1
     jne .uic_error
     mov rdi, [rdi]
     call val_to_i64
+    cmp rax, 128
+    jae .uic_uni
+    cmp eax, 'A'
+    jb .uic_false
+    cmp eax, 'Z'
+    jbe .uic_true
+    cmp eax, 'a'
+    jb .uic_false
+    cmp eax, 'z'
+    jbe .uic_true
+.uic_false:
+    xor eax, eax
+    RET_BOOL_RAX
+    leave
+    ret
+.uic_uni:
     mov edi, eax
-    extern uflags_of
-    call uflags_of
-    test eax, UF_CASED_BIT
-    setnz al
-    movzx eax, al
+    extern ucase_find
+    call ucase_find
+    test rax, rax
+    jz .uic_false
+    cmp dword [rax + 24], -1    ; UC_EXP != -1 => multi-char case mapping
+    jne .uic_true
+    cmp dword [rax + 8], 0      ; UC_UPPER delta != 0
+    jne .uic_true
+    cmp dword [rax + 12], 0     ; UC_LOWER delta != 0
+    je .uic_false
+.uic_true:
+    mov eax, 1
     RET_BOOL_RAX
     leave
     ret
@@ -446,20 +469,79 @@ END_FUNC sre_getlower_func
 
 ;; ============================================================================
 ;; sre_template_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; _sre.template(pattern, template) -> template (passthrough stub)
-;; CPython uses this for optimized sub replacement expansion.
-;; We return the template list/string as-is; re module handles expansion.
+;; _sre.template(pattern, template) -> template (validated passthrough)
+;; Validates that template is an odd-length list whose odd-indexed entries are
+;; non-negative integers, matching CPython's _sre.template() error checks.
+;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_template_func
+DEF_FUNC_LOCAL sre_template_func, 8     ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
     cmp rsi, 2
-    jb .tmpl_error
-    ; Return the template argument (args[1]) with INCREF
-    mov rax, [rdi + 8]       ; args[1] Value
+    jne .tmpl_error
+    mov rbx, [rdi + 8]          ; args[1] = template
+    V_TEST_PTR rbx, rax
+    ja .tmpl_not_list
+    lea rcx, [rel list_type]
+    mov rdi, [rbx + PyObject.ob_type]
+    cmp rdi, rcx
+    je .tmpl_is_list
+    mov rsi, rcx
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .tmpl_not_list
+.tmpl_is_list:
+    mov r12, [rbx + PyListObject.ob_size]
+    cmp r12, 1
+    jl .tmpl_invalid
+    test r12, 1
+    jz .tmpl_invalid
+    mov r13d, 1                 ; odd indices: 1, 3, ..., n-2
+.tmpl_loop:
+    cmp r13, r12
+    jge .tmpl_ok
+    mov rax, [rbx + PyListObject.ob_item]
+    mov rdi, [rax + r13*8]
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .tmpl_need_int
+    mov rax, [rbx + PyListObject.ob_item]
+    mov rdi, [rax + r13*8]
+    extern obj_as_index
+    call obj_as_index           ; err: checked via current_exception (-1 valid!)
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tmpl_fail
+    test rax, rax
+    js .tmpl_invalid
+    add r13, 2
+    jmp .tmpl_loop
+.tmpl_ok:
+    mov rax, rbx
     INCREF_V rax, rdx
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 .tmpl_error:
-    SET_EXC exc_TypeError_type, "template() requires 2 arguments"
+    SET_EXC exc_TypeError_type, "template() takes exactly 2 arguments"
+    jmp .tmpl_fail
+.tmpl_not_list:
+    SET_EXC exc_TypeError_type, "template() argument 2 must be list"
+    jmp .tmpl_fail
+.tmpl_need_int:
+    SET_EXC exc_TypeError_type, "an integer is required"
+    jmp .tmpl_fail
+.tmpl_invalid:
+    SET_EXC exc_TypeError_type, "invalid template"
+.tmpl_fail:
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC sre_template_func

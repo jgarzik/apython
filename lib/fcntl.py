@@ -112,6 +112,8 @@ def _fileno(obj):
         fd = meth()
         if not isinstance(fd, int):
             raise TypeError("fileno() returned a non-integer")
+    if fd > 0x7FFFFFFF or fd < -0x80000000:
+        raise OverflowError("Python int too large to convert to C int")
     if fd < 0:
         raise ValueError(
             "file descriptor cannot be a negative integer (%d)" % (fd,)

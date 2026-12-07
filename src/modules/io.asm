@@ -1081,13 +1081,29 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     jz .fi_open_path
 
     mov rdi, [rbp - FI_FILE]
-    call obj_as_index
-    ERR_M1 .fi_path_refused     ; the mode string is this frame's to drop
+    call obj_as_index           ; err: checked via current_exception (-1 is valid)
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .fi_fd_range
+    ; Overflowing ints fall back to path error wording in CPython's FileIO
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, rcx
+    call obj_decref
+    jmp .fi_fd_overflow
+.fi_fd_range:
+    cmp rax, 0x7FFFFFFF
+    jg .fi_fd_overflow
+    mov rcx, -0x80000000
+    cmp rax, rcx
+    jl .fi_fd_overflow
     test rax, rax
     jl .fi_fd_bad
     mov rdi, [rbp - FI_SELF]
     mov [rdi + PyFileIOObject.fio_fd], rax
     jmp .fi_opened
+.fi_fd_overflow:
+    SET_EXC exc_TypeError_type, "expected str, bytes or os.PathLike object, not int"
+    jmp .fi_path_refused
 
 .fi_open_path:
     mov rdi, [rbp - FI_FILE]

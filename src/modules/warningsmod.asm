@@ -616,10 +616,10 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     mov rax, [rbp - WLA_VAL]
     test rax, rax
     jz .use_fb
+    cmp qword [rbp - WLA_ISFLT], 0
+    je .ret_val
     LOAD_NONE rcx
     cmp rax, rcx
-    je .dec_val_fb
-    cmp qword [rbp - WLA_ISFLT], 0
     je .ret_val
     ; Update wm_last_filters cache atomically; decref previous outside lock.
     INCREF_V rax, rcx
@@ -634,10 +634,6 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     mov rax, [rbp - WLA_VAL]
     leave
     ret
-.dec_val_fb:
-    mov rdi, rax
-    call obj_decref
-    jmp .use_fb
 .dec_mod_fb:
     mov rdi, rax
     call obj_decref
@@ -2048,13 +2044,13 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     ERR_NULL .fail
     mov [rbp - WEC_ACT], rax
 
-    ; Check action == "ignore"
+    ; Check action is a str (CPython raises TypeError if non-str)
     V_TEST_PTR rax, rcx
-    ja .bad_action
+    ja .bad_action_type
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .bad_action
+    jne .bad_action_type
 
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel wm_s_ignore]
@@ -2220,6 +2216,9 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     jmp .fail
 .err_mglb:
     SET_EXC exc_TypeError_type, "module_globals must be a dict"
+    jmp .fail
+.bad_action_type:
+    SET_EXC exc_TypeError_type, "action must be a string"
     jmp .fail
 .bad_action:
     SET_EXC exc_RuntimeError_type, "Unrecognized action in warnings.filters"
