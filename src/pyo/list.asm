@@ -294,6 +294,99 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
 END_FUNC list_extend_from_list
 
 ;; ============================================================================
+;; list_extend_from_dict(rdi = dst list, rsi = src dict, edx = kind) -> rax = 0
+;;   kind: 0 = keys, 1 = values
+;; Snapshot an exact dict's keys or values atomically under OBJ_LOCK2 so
+;; free-threaded list(d) / list(d.keys()) / list(d.values()) / l.extend(d)
+;; cannot race with concurrent dict mutations.
+;; Fails: -1 (list is being sorted)
+;; ============================================================================
+LEFD_KIND  equ 8
+LEFD_FRAME equ 16               ; + 4 pushes = 48, 16-aligned
+global list_extend_from_dict
+DEF_FUNC list_extend_from_dict, LEFD_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov rbx, rdi                    ; dst list
+    mov r12, rsi                    ; src dict
+    mov [rbp - LEFD_KIND], rdx
+    OBJ_LOCK2 rbx, r12
+
+    cmp qword [rbx + PyListObject.ob_item], 0
+    je .lefd_sorting
+    mov r13, [r12 + PyDictObject.ob_size]
+    test r13, r13
+    jz .lefd_done
+
+    mov r14, [rbx + PyListObject.ob_size]
+    add r14, r13
+    cmp r14, [rbx + PyListObject.allocated]
+    jbe .lefd_have_room
+
+    mov rax, [rbx + PyListObject.allocated]
+    shl rax, 1
+    cmp rax, r14
+    jae .lefd_cap
+    mov rax, r14
+.lefd_cap:
+    mov rdi, rbx
+    mov rsi, rax
+    call list_grow_items
+
+.lefd_have_room:
+    mov r8, [rbx + PyListObject.ob_item]
+    mov rax, [rbx + PyListObject.ob_size]
+    lea r8, [r8 + rax*8]            ; write cursor
+    mov rsi, [r12 + PyDictObject.entries]
+    mov rcx, [r12 + PyDictObject.dk_nentries]
+    mov r10, [rbp - LEFD_KIND]
+    test rcx, rcx
+    jz .lefd_store_size
+.lefd_loop:
+    ENTRY_CLASSIFY rsi, .lefd_next, .lefd_next
+    test r10, r10
+    jnz .lefd_val
+    mov rdi, [rsi + DictEntry.key]
+    jmp .lefd_put
+.lefd_val:
+    mov rdi, [rsi + DictEntry.value]
+.lefd_put:
+    mov [r8], rdi
+    add r8, 8
+    INCREF_V rdi, r9
+.lefd_next:
+    add rsi, DICT_ENTRY_SIZE
+    dec rcx
+    jnz .lefd_loop
+.lefd_store_size:
+    mov [rbx + PyListObject.ob_size], r14
+
+.lefd_done:
+    OBJ_UNLOCK2 rbx, r12
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.lefd_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
+    OBJ_UNLOCK2 rbx, r12
+    call set_list_sorting_error
+    mov rax, -1
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC list_extend_from_dict
+
+;; ============================================================================
 ;; list_extend_from_array(rdi = list, rsi = Value[], rdx = count) -> rax = 0
 ;; Fails: -1
 ;; The one refusal is a list that is being sorted.
@@ -2298,7 +2391,37 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .lic_tuple
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .lic_dict_keys
+    extern dict_keys_view_type
+    lea rcx, [rel dict_keys_view_type]
+    cmp rax, rcx
+    je .lic_dict_view_keys
+    extern dict_values_view_type
+    lea rcx, [rel dict_values_view_type]
+    cmp rax, rcx
+    je .lic_dict_view_vals
     jmp .lic_generic
+
+.lic_dict_view_keys:
+    mov r12, [r12 + PyDictViewObject.dv_dict]
+.lic_dict_keys:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call list_extend_from_dict
+    ERR_M1 .lic_fail
+    jmp .lic_done
+
+.lic_dict_view_vals:
+    mov rdi, rbx
+    mov rsi, [r12 + PyDictViewObject.dv_dict]
+    mov edx, 1
+    call list_extend_from_dict
+    ERR_M1 .lic_fail
+    jmp .lic_done
 
     ; Both shapes are a contiguous Value array and a size; only the field
     ; offsets differ.  list_extend_from_array grows once and copies once, and
@@ -2785,7 +2908,49 @@ DEF_FUNC list_type_call, LTC_FRAME
     pop rbx
     leave
     ret
+.ltc_from_dict_view_keys:
+    mov rdi, [rdi + PyDictViewObject.dv_dict]
+.ltc_from_dict_keys:
+    xor r13d, r13d
+    jmp .ltc_from_dict_do
+.ltc_from_dict_view_vals:
+    mov rdi, [rdi + PyDictViewObject.dv_dict]
+    mov r13d, 1
+.ltc_from_dict_do:
+    mov rbx, rdi                    ; src dict
+    xor edi, edi
+    call list_new
+    mov r12, rax                    ; dst list
+    mov rdi, r12
+    mov rsi, rbx
+    mov edx, r13d
+    call list_extend_from_dict
+    ERR_M1 .ltc_dict_fail
+    mov rax, r12
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ltc_dict_fail:
+    mov rdi, r12
+    call obj_decref
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .ltc_check_range:
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .ltc_from_dict_keys
+    lea rcx, [rel dict_keys_view_type]
+    cmp rax, rcx
+    je .ltc_from_dict_view_keys
+    lea rcx, [rel dict_values_view_type]
+    cmp rax, rcx
+    je .ltc_from_dict_view_vals
     extern range_obj_type
     lea rcx, [rel range_obj_type]
     cmp rax, rcx

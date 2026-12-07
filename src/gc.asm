@@ -1535,6 +1535,11 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     ;; ========================================================================
     ;; UNLOCKED PHASE: BRC deferred frees, weakref callbacks, PEP 442 finalizers
     ;; ========================================================================
+    mov rax, [rbp - GCG_BRC_LEN]
+    or rax, [rbp - GCG_QSBR_LEN]
+    or rax, [rbp - GCG_SRC_LEN]
+    push rax
+    sub rsp, 8
     mov rdi, [rbp - GCG_BRC_BUF]
     mov rsi, [rbp - GCG_BRC_LEN]
     call gc_drain_obj_buf
@@ -1551,6 +1556,12 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call ic_qsbr_decref_buf
     mov qword [rbp - GCG_SRC_BUF], 0
     mov qword [rbp - GCG_SRC_LEN], 0
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .stw_a_fixpoint_done
+    call gc_drain_deferred_fixpoint
+.stw_a_fixpoint_done:
 
     ; Invoke detached weakref callbacks outside STW
     mov r12, [rbp - GCG_WR_BUF]
@@ -2025,6 +2036,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .p5_drop_loop
 
 .phase5_done:
+    cmp qword [rbp - GCG_UNR_LEN], 0
+    je .p5_no_fixpoint
+    call gc_drain_deferred_fixpoint
+.p5_no_fixpoint:
     mov rdi, [rbp - GCG_UNR_BUF]
     test rdi, rdi
     jz .no_free_unr
@@ -2585,3 +2600,59 @@ DEF_FUNC gc_visit_inst_dict
     leave
     ret
 END_FUNC gc_visit_inst_dict
+
+;; ============================================================================
+;; gc_drain_deferred_fixpoint() -> void
+;; Drain cascading cross-thread BRC / sharded-RC / QSBR deferred frees until
+;; fixpoint (bounded at 16 passes) so one gc.collect() reclaims multi-level
+;; object graphs dropped across worker threads.
+;; ============================================================================
+GDF_BRC_BUF  equ 8
+GDF_BRC_LEN  equ 16
+GDF_SRC_BUF  equ 24
+GDF_SRC_LEN  equ 32
+GDF_QSBR_BUF equ 40
+GDF_QSBR_LEN equ 48
+GDF_FRAME    equ 56             ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL gc_drain_deferred_fixpoint, GDF_FRAME
+    push rbx
+    cmp byte [rel rt_threaded], 0
+    je .gdf_done
+    mov ebx, 16
+.gdf_loop:
+    call ic_qsbr_flush
+    call stw_stop_world
+    call brc_drain_all_stw
+    mov [rbp - GDF_BRC_BUF], rax
+    mov [rbp - GDF_BRC_LEN], rdx
+    call sharded_rc_sync_stw
+    mov [rbp - GDF_SRC_BUF], rax
+    mov [rbp - GDF_SRC_LEN], rdx
+    call ic_qsbr_collect_stw
+    mov [rbp - GDF_QSBR_BUF], rax
+    mov [rbp - GDF_QSBR_LEN], rdx
+    call stw_start_world
+
+    mov rax, [rbp - GDF_BRC_LEN]
+    or rax, [rbp - GDF_SRC_LEN]
+    or rax, [rbp - GDF_QSBR_LEN]
+    test rax, rax
+    jz .gdf_done
+
+    mov rdi, [rbp - GDF_BRC_BUF]
+    mov rsi, [rbp - GDF_BRC_LEN]
+    call gc_drain_obj_buf
+    mov rdi, [rbp - GDF_QSBR_BUF]
+    mov rsi, [rbp - GDF_QSBR_LEN]
+    call ic_qsbr_decref_buf
+    mov rdi, [rbp - GDF_SRC_BUF]
+    mov rsi, [rbp - GDF_SRC_LEN]
+    call ic_qsbr_decref_buf
+
+    dec ebx
+    jnz .gdf_loop
+.gdf_done:
+    pop rbx
+    leave
+    ret
+END_FUNC gc_drain_deferred_fixpoint

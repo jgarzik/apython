@@ -1416,6 +1416,18 @@ DEF_FUNC list_method_extend, LE_FRAME
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .extend_tuple
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .extend_dict_keys
+    extern dict_keys_view_type
+    lea rcx, [rel dict_keys_view_type]
+    cmp rax, rcx
+    je .extend_dict_view_keys
+    extern dict_values_view_type
+    lea rcx, [rel dict_values_view_type]
+    cmp rax, rcx
+    je .extend_dict_view_vals
     lea rcx, [rel str_type]
     cmp rax, rcx
     jne .extend_generic
@@ -1504,6 +1516,25 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_SELF]
     extern list_extend_from_array
     call list_extend_from_array
+    ERR_M1 .extend_iter_raised
+    jmp .extend_done
+
+.extend_dict_view_keys:
+    mov r12, [r12 + PyDictViewObject.dv_dict]
+.extend_dict_keys:
+    mov rdi, [rbp - LE_SELF]
+    mov rsi, r12
+    xor edx, edx
+    extern list_extend_from_dict
+    call list_extend_from_dict
+    ERR_M1 .extend_iter_raised
+    jmp .extend_done
+
+.extend_dict_view_vals:
+    mov rdi, [rbp - LE_SELF]
+    mov rsi, [r12 + PyDictViewObject.dv_dict]
+    mov edx, 1
+    call list_extend_from_dict
     ERR_M1 .extend_iter_raised
     jmp .extend_done
 

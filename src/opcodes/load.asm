@@ -2531,6 +2531,7 @@ GA_WALK     equ 64          ; the MRO cursor
 GA_OWNMRO   equ 72          ; the attribute came from the CLASS's own MRO
 GA_FROMMETA equ 80          ; type_getattr_meta's out-parameter
 GA_FROMINST equ 88          ; instance_getattr_where's: instance storage
+GA_SKIPHOOK equ 96          ; 1 when object.__getattribute__ skips __getattr__
 GA_FRAME    equ 104         ; + 1 push = 112 (16-aligned)
 DEF_FUNC obj_getattr_raw, GA_FRAME
     push rbx
@@ -2539,6 +2540,13 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov qword [rbp - GA_FROMTYPE], 0
     mov qword [rbp - GA_OWNMRO], 0
     mov qword [rbp - GA_FROMINST], 0
+    xor eax, eax
+    test rdi, rdi
+    jz .ga_skip_set
+    cmp [gs:ThreadState.instance_getattr_skip], rdi
+    sete al
+.ga_skip_set:
+    mov [rbp - GA_SKIPHOOK], rax
 
     ; The type to look in, and whether the object is a real pointer.
     test rdi, rdi
@@ -2768,6 +2776,8 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     call r8                     ; err: 0 offered to __getattr__ below
     test rax, rax
     jnz .ga_descr_got
+    cmp qword [rbp - GA_SKIPHOOK], 0
+    jne .ga_descr_got
     mov rdi, [rbp - GA_OBJ]
     mov rsi, [rbp - GA_NAME]
     call attr_getattr_hook

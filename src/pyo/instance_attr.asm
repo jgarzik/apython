@@ -114,6 +114,7 @@ DEF_FUNC instance_getattr, IGA_FRAME
     cmp rax, rdi
     jne .iga_hook
     mov qword [gs:ThreadState.instance_getattr_skip], 0
+    or qword [rbp - IGA_UNBOUND], 2 ; bit 1: object.__getattribute__ skips __getattr__
     jmp .iga_default
 .iga_hook:
     mov rdi, [rdi + PyObject.ob_type]
@@ -901,8 +902,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; the function and the receiver, which is what op_load_attr takes the
     ; wrapper apart to get.  Answer with the function and say so, and the
     ; gc_alloc, the gc_track, the two increfs and the immediate dealloc all go.
-    cmp qword [rbp - IG_UNBOUND], 0
-    je .bind_method_wrapped
+    test qword [rbp - IG_UNBOUND], 1
+    jz .bind_method_wrapped
     mov rcx, [rbp - IG_WHERE]
     test rcx, rcx
     jz .bind_method_wrapped
@@ -1014,17 +1015,14 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ret
 
 .slot_not_set:
-    ; A __slots__ slot that has never been assigned is ABSENT, and __getattr__
-    ; is the hook for absent -- the same join attr_getattr_hook makes for a
-    ; property whose getter says so.  Asked only when the class has one:
-    ; without it the direct raise below is what names the type and the
-    ; attribute, and returning NULL instead would let LOAD_ATTR's fallback
-    ; find the member descriptor in tp_dict and hand THAT back.
+    test qword [rbp - IG_UNBOUND], 2
+    jnz .slot_no_getattr
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel ig_getattr_name]
     call dunder_exists
     test eax, eax
     jnz .ig_ask_getattr
+.slot_no_getattr:
 
     ; CPython names the type and the attribute here as it does everywhere
     ; else.  Installed rather than raised, with attr_error_pending saying so,
@@ -1066,9 +1064,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ret
 
 .ig_ask_getattr:
-    ; Ordinary lookup missed.  __getattr__ is Python's hook for exactly that
-    ; -- it runs only when normal resolution fails -- and it was never
-    ; consulted, so a class defining it got a bare AttributeError.
+    test qword [rbp - IG_UNBOUND], 2
+    jnz .really_not_found
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel ig_getattr_name]
     call dunder_exists
@@ -1221,6 +1218,11 @@ global attr_ask_getattr
 DEF_FUNC attr_ask_getattr, AAG_FRAME
     mov [rbp - AAG_OBJ], rdi
     mov [rbp - AAG_NAME], rsi
+    cmp [gs:ThreadState.instance_getattr_skip], rdi
+    jne .aag_check
+    mov qword [gs:ThreadState.instance_getattr_skip], 0
+    jmp .aag_none
+.aag_check:
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel ig_getattr_name]
     call dunder_exists

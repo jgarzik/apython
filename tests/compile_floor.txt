@@ -672,6 +672,7 @@ test_module_type_new
 test_monitoring
 test_monitoring_compiler_gaps
 test_mro_entries
+test_mt_dict_brc_getattr_gaps
 test_multiple_inheritance
 test_multiprocessing
 test_named_expr_rules
