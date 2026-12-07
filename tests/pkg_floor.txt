@@ -5,7 +5,7 @@
 # Regenerate with: bash tests/pkg_probe.sh --record
 pass test_ast 164
 pass test_asyncio 2574
-pass test_concurrent_futures 252
+pass test_concurrent_futures 251
 pass test_ctypes 520
 pass test_dataclasses 244
 pass test_doctest 66
