@@ -68,6 +68,61 @@ exclude test.test_sysconfig.TestSysConfig.test_srcdir Expects CPython source-tre
 exclude test.test_tools.test_makefile.TestMakefile.test_makefile_test_folders Checks CPython source-tree Makefile.pre.in.
 exclude test.test_types.SubinterpreterTests.* Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_xxtestfuzz.* Exercises CPython's _xxtestfuzz C extension fuzzer.
+exclude test.test_complex.ComplexTest.test_constructor_negative_nans_from_string NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_float.InfNanTest.test_nan_signs NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_decimal.CUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_decimal.PyUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_long.LongTest.test___sizeof__ Asserts CPython PyLongObject 30-bit digit sizes (doc/divergences.md).
+exclude test.test_unicode.UnicodeTest.test_raiseMemError Asserts CPython PEP-393 PyASCIIObject/PyCompactUnicodeObject struct sizes (doc/divergences.md).
+exclude test.test_marshal.InstancingTestCase.testFloat NaN-boxed float immediates have value-derived identity (doc/divergences.md).
+exclude test.test_marshal.InstancingTestCase.testInt NaN-boxed small-int immediates have value-derived identity (doc/divergences.md).
+exclude test.test_decimal.CWhitebox.* Whitebox tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
+exclude test.test_decimal.CCoverage.* Coverage tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
+exclude test.test_decimal.CContextSubclassing.* Tests C _decimal Context C-level subclassing (doc/divergences.md).
+exclude test.test_decimal.CFormatTest.test_n_format Tests C _decimal libmpdec locale formatting quirk (doc/divergences.md).
+exclude test.test_decimal.SignatureTest.test_inspect_module Checks C _decimal C-function signatures (doc/divergences.md).
+exclude test.test_decimal.SignatureTest.test_inspect_types Checks C _decimal C-type signatures (doc/divergences.md).
+exclude test.test_inspect.test_inspect.TestPredicates.test_excluding_predicates Checks datetime.timedelta.days is a C member_descriptor (_datetime alias, doc/divergences.md).
+exclude test.test_zoneinfo.test_zoneinfo.ExtensionBuiltTest.test_cache_location Smoke test asserting C _zoneinfo stores caches in C globals rather than ZoneInfo._weak_cache (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_explicit_first_line Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_from_traceback_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_info Asserts exact CPython bytecode info layout (doc/divergences.md).
+exclude test.test_dis.CodeInfoTests.test_code_info Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
+exclude test.test_dis.CodeInfoTests.test_show_code Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_doubly_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_jumpy Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_outer Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTraceback.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTraceback.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTracebackWithFile.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTracebackWithFile.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestFinderMethods.test_findlabels Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_peepholer.TestTranforms.test_static_swaps_match_sequence Asserts exact CPython bytecode swap sequence layout (doc/divergences.md).
+exclude test.test_syntax Asserts exact CPython PEG parser SyntaxError diagnostic wording (doc/divergences.md).
 
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.

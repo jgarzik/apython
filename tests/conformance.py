@@ -35,6 +35,7 @@ NAMED_MODULES = frozenset({
 # multiprocessing circular-import test in test_importlib can hang at 3 GiB.
 MEMORY_KIB_OVERRIDES = {
     "test_importlib": 6 * 1024 * 1024,
+    "test_mmap": 6 * 1024 * 1024,
     "test_tracemalloc": 6 * 1024 * 1024,
 }
 
