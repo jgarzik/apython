@@ -432,6 +432,12 @@ DEF_FUNC union_hash, UH_FRAME
     mov edi, 1927868237
     imul rcx, rdi
     xor rax, rcx
+    mov rdx, rax
+    mov rcx, rax
+    shr rdx, 11
+    shr rcx, 25
+    xor rax, rdx
+    xor rax, rcx
     mov edi, 69069
     imul rax, rdi
     mov edi, 907133923

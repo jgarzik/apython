@@ -2663,10 +2663,16 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
 .mre_audit_unraisable:
     push rdi
     sub rsp, 8
+    CSTRING rdi, "Exception ignored in audit hook"
+    call str_from_cstr_heap
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
     xor esi, esi
-    CSTRING rdx, "in audit hook"
+    mov rdx, rax
     extern traceback_print_unraisable_msg
     call traceback_print_unraisable_msg
+    mov rdi, [rsp]
+    call obj_decref
     add rsp, 8
     pop rdi
     call obj_decref
