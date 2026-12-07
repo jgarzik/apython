@@ -222,15 +222,19 @@ DEF_FUNC cg_s_match, SM_FRAME
     jz .fail
 
     ; Pattern succeeded: unpack buf and commit all K bindings atomically before
-    ; evaluating any guard.
+    ; evaluating any guard, anchored at the pattern node's source span.
+    mov rdi, rbx
+    mov rsi, [rbp - SM_CASE]
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_UNPACK_SEQUENCE
     mov rdx, [rbp - SM_BCTX + PBC_COUNT]
     mov rcx, [rbp - SM_CLINE]
     call cg_emit
-    mov eax, [rbp - SM_CLINE]
-    mov [r12 + CompUnit.curline], eax
-    mov [r12 + CompUnit.curend], eax
     mov qword [rbp - SM_K], 0
 .commit_loop:
     mov rax, [rbp - SM_K]

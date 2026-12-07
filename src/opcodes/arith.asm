@@ -1374,6 +1374,39 @@ DEF_FUNC_BARE op_binary_op
     ud2
 
 .bnm_generic:
+    ; Python 2 migration hint for `print >> stream, ...`
+    cmp r9d, 9                  ; NB_RSHIFT (>>)
+    jne .bnm_no_print_hint
+    mov rax, [rsp + BO_LEFT]
+    V_TEST_PTR rax, rcx
+    ja .bnm_no_print_hint
+    mov rcx, [rax + PyObject.ob_type]
+    extern builtin_func_type
+    lea rdx, [rel builtin_func_type]
+    cmp rcx, rdx
+    jne .bnm_no_print_hint
+    mov rcx, [rax + PyBuiltinObject.func_ptr]
+    extern builtin_print
+    lea rdx, [rel builtin_print]
+    cmp rcx, rdx
+    jne .bnm_no_print_hint
+    sub rsp, 256
+    mov rdi, rsp
+    CSTRING rsi, "unsupported operand type(s) for >>: 'builtin_function_or_method' and '"
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 256 + BO_RIGHT]
+    extern rbt_typename
+    call rbt_typename
+    mov rdi, rax
+    CSTRING rsi, `'. Did you mean "print(<message>, file=<output_stream>)"?`
+    call rbt_append_cstr
+    lea rdi, [rel exc_TypeError_type]
+    mov rsi, rsp
+    call raise_exception
+    ud2
+.bnm_no_print_hint:
     mov r10d, r9d
     cmp r10d, 26
     jb .bnm_have_op
@@ -1384,7 +1417,6 @@ DEF_FUNC_BARE op_binary_op
     sub rsp, 64
     mov rdi, rsp
     lea rsi, [rel binop_msg_prefix]
-    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, r10

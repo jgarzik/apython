@@ -230,6 +230,7 @@ test_compile_walrus_comp
 test_compile_warnings
 test_compile_with_as_unpack
 test_compiler_and_typealias_edges
+test_compiler_strip_gaps
 test_comp_inline_locals
 test_complex_constructor
 test_complex_format

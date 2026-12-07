@@ -276,10 +276,52 @@ DEF_FUNC par_bad_target, PBT_FRAME
     CSTRING rsi, ""
 .pbt_tail:
     call comp_msg_cstr
-
-    ; The span: the target's own start, and its end from the span table.
     mov rdi, [rbp - PBT_COMP]
     mov esi, [rbp - PBT_NODE]
+    mov rdx, [rbp - PBT_MSG]
+    call par_emit_target_span
+    xor eax, eax
+    leave
+    ret
+END_FUNC par_bad_target
+
+;; ============================================================================
+;; par_bad_augassign(rdi = Comp*, esi = offending target node) -> rax = 0
+;; "'<noun>' is an illegal expression for augmented assignment"
+;; ============================================================================
+global par_bad_augassign
+DEF_FUNC par_bad_augassign, PBT_FRAME
+    mov [rbp - PBT_COMP], rdi
+    mov [rbp - PBT_NODE], rsi
+    call comp_msg_start
+    mov [rbp - PBT_MSG], rax
+    mov rdi, rax
+    CSTRING rsi, "'"
+    call comp_msg_cstr
+    mov [rbp - PBT_CUR], rax
+    mov rdi, [rbp - PBT_COMP]
+    mov esi, [rbp - PBT_NODE]
+    call par_target_noun
+    mov rsi, rax
+    mov rdi, [rbp - PBT_CUR]
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, "' is an illegal expression for augmented assignment"
+    call comp_msg_cstr
+    mov rdi, [rbp - PBT_COMP]
+    mov esi, [rbp - PBT_NODE]
+    mov rdx, [rbp - PBT_MSG]
+    call par_emit_target_span
+    xor eax, eax
+    leave
+    ret
+END_FUNC par_bad_augassign
+
+;; par_emit_target_span(rdi = Comp*, esi = node, rdx = msg) -> void
+DEF_FUNC_LOCAL par_emit_target_span, PBT_FRAME
+    mov [rbp - PBT_COMP], rdi
+    mov [rbp - PBT_NODE], rsi
+    mov [rbp - PBT_MSG], rdx
     call ast_at
     mov ecx, [rax + AstNode.lineno]
     mov r8d, [rax + AstNode.col]
@@ -300,15 +342,14 @@ DEF_FUNC par_bad_target, PBT_FRAME
     mov r9d, [rax + AstSpan.end_lineno]
     mov r10d, [rax + AstSpan.end_col]
 .pbt_span:
-    mov rdx, [rbp - PBT_MSG]    ; the message
+    mov rdx, [rbp - PBT_MSG]
     mov rdi, [rbp - PBT_COMP]
     lea rsi, [rel exc_SyntaxError_type]
     extern comp_error_span
     call comp_error_span
-    xor eax, eax
     leave
     ret
-END_FUNC par_bad_target
+END_FUNC par_emit_target_span
 
 ;; ============================================================================
 ;; par_syntax_error(Comp *c, const char *msg) -> rax = 0

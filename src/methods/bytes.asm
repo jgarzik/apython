@@ -1502,8 +1502,9 @@ BST_SLEN  equ 24
 BST_CLEN  equ 32
 BST_MODE  equ 40
 BST_RES   equ 48
-BST_VIEW  equ BST_RES + Py_buffer_size ; 144
-BST_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
+BST_ORIG  equ 56
+BST_VIEW  equ BST_ORIG + Py_buffer_size ; 152
+BST_FRAME equ 160           ; + 0 pushes = 160, 16-aligned
 
 DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
     mov qword [rbp - BST_VIEW + Py_buffer.obj], 0
@@ -1515,9 +1516,11 @@ DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
 
     mov qword [rbp - BST_CHARS], 0
     mov qword [rbp - BST_CLEN], 0
+    mov rax, [rdi]
+    mov [rbp - BST_ORIG], rax
     push rdi
     push rsi
-    mov rdi, [rdi]
+    mov rdi, rax
     call bytes_like_ptr_len
     pop rsi
     pop rdi
@@ -1579,6 +1582,26 @@ DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
     jmp .bst_right
 
 .bst_build:
+    ; Unchanged exact bytes: return self without allocating a copy.
+    test r8, r8
+    jnz .bst_alloc
+    cmp r9, [rbp - BST_SLEN]
+    jne .bst_alloc
+    mov rax, [rbp - BST_ORIG]
+    V_TEST_PTR rax, rcx
+    ja .bst_alloc
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel bytes_type]
+    cmp rcx, rdx
+    jne .bst_alloc
+    INCREF rax
+    mov [rbp - BST_RES], rax
+    lea rdi, [rbp - BST_VIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - BST_RES]
+    leave
+    ret
+.bst_alloc:
     mov rdi, [rbp - BST_SELF]
     add rdi, r8
     mov rsi, r9

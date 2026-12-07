@@ -1639,7 +1639,7 @@ def _decode_source(data, filename="<string>", is_file=False):
             out = ci[1](b, "strict")[0]
         except UnicodeDecodeError as exc:
             raise SyntaxError(
-                "(unicode error) %s" % exc, (filename, 1, 0, "")
+                str(exc), (filename, 1, 0, "")
             ) from None
         if not isinstance(out, str):
             raise SyntaxError(

@@ -779,17 +779,8 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
 .bad_aug_ctx:
     mov rdi, rbx
     mov esi, [rbp - PE2_BAD]
-    call ast_at
-    movzx eax, byte [rax + AstNode.kind]
-    cmp eax, AST_YIELD
-    je .bad_aug_yield
-    cmp eax, AST_YIELDFROM
-    jne .bad_target
-.bad_aug_yield:
-    mov rdi, rbx
-    mov esi, [rbp - PE2_BAD]
-    CSTRING rdx, "'yield expression' is an illegal expression for augmented assignment"
-    call comp_error_node
+    extern par_bad_augassign
+    call par_bad_augassign
     jmp .fail
 .bad_target:
     cmp qword [rbp - PE2_PAREN], 0
@@ -810,11 +801,18 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     jmp .fail
 .bad_target_generic:
     ; CPython names the kind of thing that cannot be a target, spans the
-    ; target itself, and -- because an `=` where `==` was meant is the usual
-    ; cause -- says so.
+    ; target itself, and -- except for generator expressions -- suggests '=='.
     mov rdi, rbx
     mov esi, [rbp - PE2_BAD]
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    xor edx, edx
+    cmp eax, AST_GENEXP
+    je .btg_emit
     CSTRING rdx, " here. Maybe you meant '==' instead of '='?"
+.btg_emit:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_BAD]
     call par_bad_target
     jmp .fail
 .bad_aug_target:

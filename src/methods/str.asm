@@ -426,6 +426,24 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     jmp .ssi_wide_rloop
 
 .ssi_make:
+    ; Unchanged exact str: return self without allocating a copy.
+    test r13, r13
+    jnz .ssi_alloc
+    cmp r14, r12
+    jne .ssi_alloc
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .ssi_alloc
+    mov rax, rbx
+    INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssi_alloc:
     ; The result is a run of the subject's own bytes, and str_new_slice is
     ; where that is worth saying: when the subject is ASCII the result's
     ; code-point count is its byte count, and str_new_heap would rescan for
