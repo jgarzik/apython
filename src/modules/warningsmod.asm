@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "sync.inc"
 
 extern ap_strcmp
 extern ap_memcmp
@@ -620,10 +621,12 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     je .dec_val_fb
     cmp qword [rbp - WLA_ISFLT], 0
     je .ret_val
-    ; Update wm_last_filters cache
+    ; Update wm_last_filters cache atomically; decref previous outside lock.
     INCREF_V rax, rcx
+    RT_LOCK_GATED wm_state_lock
     mov rdi, [rel wm_last_filters]
     mov [rel wm_last_filters], rax
+    RT_UNLOCK_GATED wm_state_lock
     test rdi, rdi
     jz .ret_val
     DECREF_V rdi, rcx
@@ -639,14 +642,20 @@ DEF_FUNC_LOCAL wm_live_attr, WLA_FRAME
     mov rdi, rax
     call obj_decref
 .use_fb:
-    mov rax, [rbp - WLA_FB]
     cmp qword [rbp - WLA_ISFLT], 0
-    je .fb_inc
-    mov rcx, [rel wm_last_filters]
-    test rcx, rcx
-    jz .fb_inc
-    mov rax, rcx
-.fb_inc:
+    je .fb_plain
+    RT_LOCK_GATED wm_state_lock
+    mov rax, [rel wm_last_filters]
+    test rax, rax
+    jnz .fb_locked_inc
+    mov rax, [rbp - WLA_FB]
+.fb_locked_inc:
+    INCREF_V rax, rcx
+    RT_UNLOCK_GATED wm_state_lock
+    leave
+    ret
+.fb_plain:
+    mov rax, [rbp - WLA_FB]
     INCREF_V rax, rcx
     leave
     ret
@@ -2121,6 +2130,17 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     call wm_live_attr
     ERR_NULL .fail
     mov [rbp - WEC_ONCE], rax
+    V_TEST_PTR rax, rcx
+    ja .err_once_reg
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel dict_type]
+    cmp rdi, rsi
+    je .once_reg_ok
+    call type_is_subtype
+    test eax, eax
+    jz .err_once_reg
+    mov rax, [rbp - WEC_ONCE]
+.once_reg_ok:
     mov rdi, rax
 .once_have_reg:
     mov rsi, [rbp - WEC_KEY2]
@@ -2194,6 +2214,9 @@ DEF_FUNC_LOCAL wm_warn_explicit_core, WEC_FRAME
     jmp .fail
 .err_reg:
     SET_EXC exc_TypeError_type, "'registry' must be a dict or None"
+    jmp .fail
+.err_once_reg:
+    SET_EXC exc_TypeError_type, "'warnings.onceregistry' must be a dict"
     jmp .fail
 .err_mglb:
     SET_EXC exc_TypeError_type, "module_globals must be a dict"
@@ -2326,7 +2349,7 @@ DEF_FUNC_LOCAL wm_warn_fn, WWN_FRAME
     mov rdx, [rax + PyTupleObject.ob_size]
     test rdx, rdx
     jz .chk_cat
-    ; Verify every element is a str
+    ; Verify every element is a str (or str subclass)
     mov r8, [rax + PyTupleObject.ob_item]
     xor ecx, ecx
 .skip_elem_chk:
@@ -2338,7 +2361,22 @@ DEF_FUNC_LOCAL wm_warn_fn, WWN_FRAME
     mov r10, [r9 + PyObject.ob_type]
     lea r11, [rel str_type]
     cmp r10, r11
-    jne .err_skip_elem
+    je .skip_elem_next
+    push rax
+    push rcx
+    push rdx
+    push r8
+    mov rdi, r10
+    mov rsi, r11
+    call type_is_subtype
+    mov r10d, eax
+    pop r8
+    pop rdx
+    pop rcx
+    pop rax
+    test r10d, r10d
+    jz .err_skip_elem
+.skip_elem_next:
     inc rcx
     jmp .skip_elem_chk
 .skip_valid:
@@ -2590,7 +2628,7 @@ DEF_FUNC_LOCAL wm_filters_mutated_fn
     NO_KEYWORDS_RET "_filters_mutated() takes no keyword arguments", .fail
     test rsi, rsi
     jnz .err_arity
-    inc qword [rel wm_filters_version]
+    lock inc qword [rel wm_filters_version]
     ; Refresh cached wm_last_filters from warnings.filters if present
     lea rdi, [rel wm_s_filters]
     mov rsi, [rel wm_filters]
@@ -2834,12 +2872,28 @@ DEF_FUNC warnings_module_create, WMC_FRAME
     pop rdi
     call obj_decref
 
-    ; Store filters in module dict and module globals
+    ; Store filters in module dict and module globals (decref any prior refs)
     mov rax, [rbp - WMC_FILT]
     INCREF rax
-    mov [rel wm_filters], rax
     INCREF rax
+    RT_LOCK_GATED wm_state_lock
+    mov rdi, [rel wm_filters]
+    mov [rel wm_filters], rax
+    mov rsi, [rel wm_last_filters]
     mov [rel wm_last_filters], rax
+    RT_UNLOCK_GATED wm_state_lock
+    push rsi
+    sub rsp, 8
+    test rdi, rdi
+    jz .wmc_no_old_filt
+    DECREF_V rdi, rcx
+.wmc_no_old_filt:
+    add rsp, 8
+    pop rdi
+    test rdi, rdi
+    jz .wmc_no_old_last
+    DECREF_V rdi, rcx
+.wmc_no_old_last:
 
     lea rdi, [rel wm_s_filters]
     call str_from_cstr_heap
@@ -2858,7 +2912,14 @@ DEF_FUNC warnings_module_create, WMC_FRAME
     call str_from_cstr_heap
     mov [rbp - WMC_DEF], rax
     INCREF rax
+    RT_LOCK_GATED wm_state_lock
+    mov rdi, [rel wm_defaultaction]
     mov [rel wm_defaultaction], rax
+    RT_UNLOCK_GATED wm_state_lock
+    test rdi, rdi
+    jz .wmc_no_old_def
+    DECREF_V rdi, rcx
+.wmc_no_old_def:
     lea rdi, [rel wm_s_u_defaultaction]
     call str_from_cstr_heap
     mov [rbp - WMC_KEY], rax
@@ -2875,7 +2936,14 @@ DEF_FUNC warnings_module_create, WMC_FRAME
     call dict_new
     mov [rbp - WMC_ONCE], rax
     INCREF rax
+    RT_LOCK_GATED wm_state_lock
+    mov rdi, [rel wm_onceregistry]
     mov [rel wm_onceregistry], rax
+    RT_UNLOCK_GATED wm_state_lock
+    test rdi, rdi
+    jz .wmc_no_old_once
+    DECREF_V rdi, rcx
+.wmc_no_old_once:
     lea rdi, [rel wm_s_u_onceregistry]
     call str_from_cstr_heap
     mov [rbp - WMC_KEY], rax
@@ -2910,6 +2978,8 @@ DEF_FUNC warnings_module_create, WMC_FRAME
 END_FUNC warnings_module_create
 
 section .bss
+alignb 4
+wm_state_lock:      resd 1
 alignb 8
 wm_filters:         resq 1
 wm_last_filters:    resq 1
