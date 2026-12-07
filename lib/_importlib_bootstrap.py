@@ -32,15 +32,31 @@ the module body that raised.
 
 import sys
 import _imp
-import _frozen_importlib as _bootstrap
 
+_bootstrap = _imp.init_frozen("_frozen_importlib")
+# Any frozen stdlib module loaded before importlib bootstrap (e.g. codecs during
+# PEP 263 decoding of the main script) lacks __origname__ and has a disk
+# __file__; normalize it before _setup() invokes FrozenImporter._fix_up_module.
+for _pre_fz in list(sys.modules):
+    if _pre_fz != "_frozen_importlib" and _imp.is_frozen(_pre_fz):
+        _pre_fz_mod = sys.modules[_pre_fz]
+        if not hasattr(_pre_fz_mod, "__origname__") and getattr(_pre_fz_mod, "__spec__", None) is None:
+            _pre_fz_info = _imp.find_frozen(_pre_fz)
+            if _pre_fz_info is not None:
+                _pre_fz_mod.__origname__ = _pre_fz_info[2]
+                if hasattr(_pre_fz_mod, "__file__"):
+                    del _pre_fz_mod.__file__
+del _pre_fz
 _bootstrap._install(sys, _imp)
+_bootstrap_external = _bootstrap._find_and_load(
+    "_frozen_importlib_external", __import__
+)
 _bootstrap._install_external_importers()
-import _frozen_importlib_external as _bootstrap_external
 
-import zipimport
-sys.path_hooks.insert(0, zipimport.zipimporter)
+_zipimport = _bootstrap._find_and_load("zipimport", __import__)
+sys.path_hooks.insert(0, _zipimport.zipimporter)
 sys.path_importer_cache.clear()
+del _zipimport
 
 
 def _norm_abspath(path):

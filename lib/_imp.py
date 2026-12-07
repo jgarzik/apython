@@ -2,18 +2,10 @@
 
 CPython's _imp is a C module, and importlib's bootstrap is written against
 it: acquire_lock and release_lock around the import machinery, is_builtin and
-create_builtin for the modules the interpreter carries inside it, is_frozen
-and get_frozen_object for the ones it has as marshalled code, create_dynamic
-for extension modules, and source_hash for a hash-based .pyc.
-
-None of that needs to be C here.  This interpreter is single-threaded, so the
-lock is a counter; there are no frozen modules and no extension modules, so
-those answer "no" honestly rather than raising; and a builtin is made by the
-interpreter's own loader, through _impcore.
-
-The reason to have it at all is that importlib will not load without it, and
-importlib is what twenty-one modules of CPython's Lib/ reach for -- usually a
-few lines after some other import that appeared to be the blocker.
+create_builtin for the modules the interpreter carries inside it, is_frozen,
+find_frozen, get_frozen_object, and init_frozen for the modules embedded as
+marshalled code objects, create_dynamic for extension modules, and source_hash
+for a hash-based .pyc.
 """
 
 import sys
@@ -75,33 +67,58 @@ def exec_builtin(mod):
 
 
 # ---------------------------------------------------------------------------
-# Frozen modules.  CPython freezes importlib itself and a handful of others
-# into the binary as marshalled code objects; this interpreter has none, and
-# says so rather than pretending.
+# Frozen modules.  Embedded as marshalled code objects in frozen_tables.asm
+# and queried through _impcore.
 # ---------------------------------------------------------------------------
 
 def is_frozen(name):
-    return False
+    if not isinstance(name, str):
+        raise TypeError(
+            "is_frozen() argument must be str, not %s" % type(name).__name__
+        )
+    return _impcore.find_frozen(name, False) is not None
 
 
 def find_frozen(name, *, withdata=False):
-    return None
+    if not isinstance(name, str):
+        raise TypeError(
+            "find_frozen() argument 'name' must be str, not %s"
+            % type(name).__name__
+        )
+    info = _impcore.find_frozen(name, bool(withdata))
+    if info is None:
+        return None
+    raw, is_pkg, origname = info
+    if withdata:
+        return (memoryview(raw), is_pkg, origname)
+    return (None, is_pkg, origname)
 
 
 def get_frozen_object(name, data=None):
-    if data is None:
-        raise ImportError("No such frozen object named %r" % (name,), name=name)
-    try:
-        mv = memoryview(data)
-    except TypeError:
+    if not isinstance(name, str):
         raise TypeError(
-            "get_frozen_object() argument 2 must be bytes, not %s"
-            % type(data).__name__
-        ) from None
-    try:
-        raw = mv.tobytes()
-    finally:
-        mv.release()
+            "get_frozen_object() argument 1 must be str, not %s"
+            % type(name).__name__
+        )
+    if data is None:
+        info = _impcore.find_frozen(name, True)
+        if info is None:
+            raise ImportError(
+                "No such frozen object named %r" % (name,), name=name
+            )
+        raw = info[0]
+    else:
+        try:
+            mv = memoryview(data)
+        except TypeError:
+            raise TypeError(
+                "get_frozen_object() argument 2 must be bytes, not %s"
+                % type(data).__name__
+            ) from None
+        try:
+            raw = mv.tobytes()
+        finally:
+            mv.release()
     if not raw:
         raise ImportError("Frozen object named %r is invalid" % (name,), name=name)
     import marshal
@@ -117,19 +134,48 @@ def get_frozen_object(name, data=None):
 
 
 def init_frozen(name):
-    return None
+    if not isinstance(name, str):
+        raise TypeError(
+            "init_frozen() argument must be str, not %s" % type(name).__name__
+        )
+    info = _impcore.find_frozen(name, True)
+    if info is None:
+        return None
+    raw, is_pkg, origname = info
+    if not raw:
+        raise ImportError("Frozen object named %r is invalid" % (name,), name=name)
+    import marshal
+    co = marshal.loads(raw)
+    mod = sys.modules.get(name)
+    if mod is None:
+        mod = type(sys)(name)
+        sys.modules[name] = mod
+    if origname is not None:
+        mod.__origname__ = origname
+    if is_pkg:
+        mod.__path__ = []
+    exec(co, mod.__dict__)
+    return sys.modules[name]
 
 
 def is_frozen_package(name):
-    raise ImportError("No such frozen object named %r" % (name,), name=name)
+    if not isinstance(name, str):
+        raise TypeError(
+            "is_frozen_package() argument must be str, not %s"
+            % type(name).__name__
+        )
+    info = _impcore.find_frozen(name, False)
+    if info is None:
+        raise ImportError("No such frozen object named %r" % (name,), name=name)
+    return bool(info[1])
 
 
 def _frozen_module_names():
-    return []
+    return _impcore.frozen_module_names()
 
 
 def _override_frozen_modules_for_tests(override):
-    return None
+    return _impcore.override_frozen_modules(override)
 
 
 # ---------------------------------------------------------------------------

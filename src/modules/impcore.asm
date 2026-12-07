@@ -42,6 +42,18 @@ extern import_find_and_load_asm
 extern pc_dynload
 extern list_new
 extern list_append
+extern ap_strcmp
+extern bytes_from_data
+extern tuple_new
+extern int_to_i64
+extern obj_is_true
+extern int_type
+extern type_is_subtype
+extern frozen_bootstrap_table
+extern frozen_stdlib_table
+extern frozen_test_table
+extern frozen_modules_disabled
+extern frozen_modules_override
 
 section .text
 
@@ -497,6 +509,9 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
     MODULE_ADD_FUNC impcore_register_type_alias_type, imc_n_reg_type_alias
     MODULE_ADD_FUNC impcore_write_unraisable, imc_n_write_unraisable
+    MODULE_ADD_FUNC impcore_find_frozen, imc_n_find_frozen
+    MODULE_ADD_FUNC impcore_frozen_module_names, imc_n_frozen_names
+    MODULE_ADD_FUNC impcore_override_frozen_modules, imc_n_override_frozen
 
     ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
     extern main_unbuffered
@@ -703,6 +718,295 @@ DEF_FUNC_LOCAL impcore_lock_held
     ret
 END_FUNC impcore_lock_held
 
+;; ============================================================================
+;; Frozen module table helpers (bootstrap, stdlib, test)
+;; Entry layout (40 bytes, frozen_tables.asm):
+;;   +0  name (cstr, 0 = sentinel)
+;;   +8  data (bytes ptr)
+;;   +16 size (qword)
+;;   +24 origname (cstr, or 0)
+;;   +32 is_package (qword 0 or 1)
+;; ============================================================================
+FZ_NAME     equ 0
+FZ_DATA     equ 8
+FZ_SIZE     equ 16
+FZ_ORIG     equ 24
+FZ_ISPKG    equ 32
+FZ_STRIDE   equ 40
+
+;; imp_use_frozen() -> eax = 1 if non-bootstrap frozen modules are active, else 0
+DEF_FUNC_BARE_LOCAL imp_use_frozen
+    mov rax, [rel frozen_modules_override]
+    test rax, rax
+    jg .yes
+    jl .no
+    cmp byte [rel frozen_modules_disabled], 0
+    jne .no
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC imp_use_frozen
+
+;; imp_scan_frozen_table(rdi = table ptr, rsi = name cstr) -> rax = entry ptr or 0
+ISF_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL imp_scan_frozen_table, ISF_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+.loop:
+    mov rdi, [rbx + FZ_NAME]
+    test rdi, rdi
+    jz .not_found
+    mov rsi, r12
+    call ap_strcmp
+    test eax, eax
+    jz .found
+    add rbx, FZ_STRIDE
+    jmp .loop
+.found:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.not_found:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC imp_scan_frozen_table
+
+;; imp_lookup_frozen(rdi = name cstr) -> rax = entry ptr or 0
+ILF_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL imp_lookup_frozen, ILF_FRAME
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel frozen_bootstrap_table]
+    mov rsi, rbx
+    call imp_scan_frozen_table
+    test rax, rax
+    jnz .done
+    call imp_use_frozen
+    test eax, eax
+    jz .not_found
+    lea rdi, [rel frozen_stdlib_table]
+    mov rsi, rbx
+    call imp_scan_frozen_table
+    test rax, rax
+    jnz .done
+    lea rdi, [rel frozen_test_table]
+    mov rsi, rbx
+    call imp_scan_frozen_table
+    jmp .done
+.not_found:
+    xor eax, eax
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC imp_lookup_frozen
+
+;; impcore_find_frozen(args, nargs) -> (bytes|None, bool, str|None) or None
+;; Fails: 0
+;; (name, withdata) -> lookup frozen entry; None if absent or embedded NUL.
+IFF_ENTRY equ 8
+IFF_WDATA equ 16
+IFF_DATA  equ 24
+IFF_ORIG  equ 32
+IFF_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL impcore_find_frozen, IFF_FRAME
+    cmp rsi, 2
+    jne .iff_arity
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .iff_type
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    jne .iff_type
+    ; Save name ptr in IFF_ENTRY temporarily, evaluate withdata truthiness
+    mov [rbp - IFF_ENTRY], rax
+    mov rdi, [rdi + 8]
+    call obj_is_true
+    ERR_M1 .iff_fail
+    mov [rbp - IFF_WDATA], rax
+    ; Reject embedded NUL bytes: treat as not found
+    mov rdi, [rbp - IFF_ENTRY]
+    mov rcx, [rdi + PyStrObject.ob_size]
+    lea rsi, [rdi + PyStrObject.data]
+    xor edx, edx
+.iff_nul_chk:
+    cmp rdx, rcx
+    jae .iff_lookup
+    cmp byte [rsi + rdx], 0
+    je .iff_none
+    inc rdx
+    jmp .iff_nul_chk
+.iff_lookup:
+    mov rdi, rsi
+    call imp_lookup_frozen
+    test rax, rax
+    jz .iff_none
+    mov [rbp - IFF_ENTRY], rax
+    ; Item 0: bytes_from_data if withdata else None
+    cmp qword [rbp - IFF_WDATA], 0
+    je .iff_data_none
+    mov rdi, [rax + FZ_DATA]
+    mov rsi, [rax + FZ_SIZE]
+    call bytes_from_data
+    mov [rbp - IFF_DATA], rax
+    jmp .iff_orig
+.iff_data_none:
+    LOAD_NONE rax
+    INCREF rax
+    mov [rbp - IFF_DATA], rax
+.iff_orig:
+    ; Item 2: origname str or None
+    mov rax, [rbp - IFF_ENTRY]
+    mov rdi, [rax + FZ_ORIG]
+    test rdi, rdi
+    jz .iff_orig_none
+    call str_from_cstr_heap
+    mov [rbp - IFF_ORIG], rax
+    jmp .iff_pack
+.iff_orig_none:
+    LOAD_NONE rax
+    INCREF rax
+    mov [rbp - IFF_ORIG], rax
+.iff_pack:
+    mov edi, 3
+    call tuple_new
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - IFF_DATA]
+    mov [rcx], rdx
+    mov r8, [rbp - IFF_ENTRY]
+    lea rdx, [rel bool_false]
+    cmp qword [r8 + FZ_ISPKG], 0
+    je .iff_ispkg_set
+    lea rdx, [rel bool_true]
+.iff_ispkg_set:
+    INCREF rdx
+    mov [rcx + 8], rdx
+    mov rdx, [rbp - IFF_ORIG]
+    mov [rcx + 16], rdx
+    leave
+    ret
+.iff_none:
+    RET_NONE
+    leave
+    ret
+.iff_arity:
+    FAIL exc_TypeError_type, "find_frozen() takes exactly 2 arguments", .iff_fail
+.iff_type:
+    FAIL exc_TypeError_type, "find_frozen() argument 1 must be str", .iff_fail
+.iff_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_find_frozen
+
+;; imp_append_table_names(rdi = list, rsi = table ptr) -> void
+IAT_LIST  equ 8
+IAT_CUR   equ 16
+IAT_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL imp_append_table_names, IAT_FRAME
+    mov [rbp - IAT_LIST], rdi
+    mov [rbp - IAT_CUR], rsi
+.loop:
+    mov rax, [rbp - IAT_CUR]
+    mov rdi, [rax + FZ_NAME]
+    test rdi, rdi
+    jz .done
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - IAT_LIST]
+    mov rsi, rax
+    call list_append          ; err: fresh list not being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add qword [rbp - IAT_CUR], FZ_STRIDE
+    jmp .loop
+.done:
+    leave
+    ret
+END_FUNC imp_append_table_names
+
+;; impcore_frozen_module_names(args, nargs) -> list[str]
+;; Fails: 0
+IFN_LIST  equ 8
+IFN_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL impcore_frozen_module_names, IFN_FRAME
+    test rsi, rsi
+    jnz .ifn_arity
+    xor edi, edi
+    call list_new
+    mov [rbp - IFN_LIST], rax
+    mov rdi, rax
+    lea rsi, [rel frozen_bootstrap_table]
+    call imp_append_table_names
+    call imp_use_frozen
+    test eax, eax
+    jz .ifn_done
+    mov rdi, [rbp - IFN_LIST]
+    lea rsi, [rel frozen_stdlib_table]
+    call imp_append_table_names
+    mov rdi, [rbp - IFN_LIST]
+    lea rsi, [rel frozen_test_table]
+    call imp_append_table_names
+.ifn_done:
+    mov rax, [rbp - IFN_LIST]
+    leave
+    ret
+.ifn_arity:
+    FAIL exc_TypeError_type, "_frozen_module_names() takes no arguments", .ifn_fail
+.ifn_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_frozen_module_names
+
+;; impcore_override_frozen_modules(args, nargs) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL impcore_override_frozen_modules
+    cmp rsi, 1
+    jne .iof_arity
+    mov rdi, [rdi]
+    V_IS_INT rdi, rax
+    jae .iof_ok
+    V_TEST_PTR rdi, rax
+    ja .iof_type
+    push rdi
+    sub rsp, 8
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel int_type]
+    call type_is_subtype
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .iof_type
+.iof_ok:
+    call int_to_i64
+    mov [rel frozen_modules_override], rax
+    RET_NONE
+    leave
+    ret
+.iof_arity:
+    FAIL exc_TypeError_type, "_override_frozen_modules_for_tests() takes exactly one argument", .iof_fail
+.iof_type:
+    FAIL exc_TypeError_type, "_override_frozen_modules_for_tests() argument must be int", .iof_fail
+.iof_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_override_frozen_modules
+
 section .bss
 icb_dirs: resq 1               ; [the stand-ins directory], made once
 alignb 4
@@ -722,3 +1026,6 @@ imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
 imc_n_make_union:       db "_make_union", 0
 imc_n_reg_type_alias:   db "_register_type_alias_type", 0
 imc_n_write_unraisable: db "_write_unraisable", 0
+imc_n_find_frozen:      db "find_frozen", 0
+imc_n_frozen_names:     db "frozen_module_names", 0
+imc_n_override_frozen:  db "override_frozen_modules", 0

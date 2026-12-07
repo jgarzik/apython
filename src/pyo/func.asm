@@ -144,6 +144,25 @@ DEF_FUNC func_new
     mov [r13 + PyFuncObject.func_builtins], rax
 .fn_builtins_done:
 
+    ; Snapshot globals['__name__'] into func_module (matching CPython's
+    ; PyFunction_NewWithQualName) so later module renames do not alter __module__.
+    lea rdi, [rel fn_dunder_name_key]
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get_quiet
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    mov [r13 + PyFuncObject.func_module], rax
+
     mov rdi, r13
     call gc_track
 
@@ -1880,36 +1899,14 @@ DEF_FUNC func_getattr
     jmp .return_owned_val
 
 .return_module:
-    ; An assigned __module__ first; else the defining module's __name__, out
-    ; of the function's globals.
+    ; __module__ is snapshotted at creation (and updatable via setattr);
+    ; NULL means no __name__ was in globals (or cleared), which reads as None.
+    OBJ_LOCK rbx
     mov rax, [rbx + PyFuncObject.func_module]
     test rax, rax
-    jz .module_default
+    jz .doc_unlock_none
     INCREF_V rax, rcx
-    pop r12
-    pop rbx
-    leave
-    ret
-.module_default:
-    mov rdi, [rbx + PyFuncObject.func_globals]
-    test rdi, rdi
-    jz .doc_none
-    lea rdi, [rel fn_dunder_name_key]
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbx + PyFuncObject.func_globals]
-    mov rsi, rax
-    call dict_get       ; err: tested at .fg_module_miss, once the name is released
-    add rsp, 8
-    pop rdi
-    push rax
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    test rax, rax
-    jz .fg_module_miss
+    OBJ_UNLOCK rbx
     jmp .return_owned_val
 
 .return_code:
@@ -1974,10 +1971,6 @@ DEF_FUNC func_getattr
     pop rbx
     leave
     ret
-.fg_module_miss:                ; no __name__ in the globals, or they could not be searched
-    cmp qword [gs:ThreadState.current_exception], 0
-    je .doc_none
-    jmp .not_found
 END_FUNC func_getattr
 
 ;; ============================================================================
