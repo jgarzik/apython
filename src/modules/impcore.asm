@@ -141,11 +141,23 @@ DEF_FUNC_LOCAL impcore_create_builtin, ICB_FRAME
     mov rax, [rel icb_dirs]
     mov [gs:ThreadState.import_path_override], rax
     mov rdi, [rbp - ICB_NAME]
-    call import_find_and_load_asm   ; err: either 0 goes to .icb_failed, once the override is cleared
+    call import_find_and_load_asm   ; err: either 0 goes to fallback / .icb_failed, once override is cleared
+    mov rcx, [rbp - ICB_SAVED]
+    mov [gs:ThreadState.import_path_override], rcx
+    test rax, rax
+    jnz .icb_ok
+    ; If the stand-in was absent from pc_dynload (e.g. a copied non-installed
+    ; binary with lib/ supplied on PYTHONPATH) and no error was raised, retry
+    ; on sys.path before reporting ImportError.
+    DUNDER_RAISED [rbp - ICB_EXC], .icb_propagate
+    mov qword [gs:ThreadState.import_path_override], 0
+    mov rdi, [rbp - ICB_NAME]
+    call import_find_and_load_asm   ; err: 0 goes to .icb_failed after override restore
     mov rcx, [rbp - ICB_SAVED]
     mov [gs:ThreadState.import_path_override], rcx
     test rax, rax
     jz .icb_failed
+.icb_ok:
     leave
     ret
 .icb_failed:

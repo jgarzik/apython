@@ -648,6 +648,46 @@ DEF_FUNC systrace_call, STC_FRAME
     mov rdi, [gs:ThreadState.eval_saved_r12]
     test rdi, rdi
     jz .stc_none
+    ; Do not expose internal Python stand-ins for CPython's C _thread, _io,
+    ; and _imp modules to sys.settrace (bdb/pdb/trace expect C-level frames).
+    mov rax, [rdi + PyFrame.code]
+    test rax, rax
+    jz .stc_not_hidden
+    mov rcx, [rax + PyCodeObject.co_filename]
+    test rcx, rcx
+    jz .stc_not_hidden
+    push rcx
+    sub rsp, 8
+    lea rdi, [rcx + PyStrObject.data]
+    mov rsi, [rcx + PyStrObject.ob_size]
+    CSTRING rdx, "_thread.py"
+    extern pc_is_dynload_path
+    call pc_is_dynload_path
+    test eax, eax
+    jnz .stc_hidden_pop
+    mov rcx, [rsp + 8]
+    lea rdi, [rcx + PyStrObject.data]
+    mov rsi, [rcx + PyStrObject.ob_size]
+    CSTRING rdx, "_io.py"
+    call pc_is_dynload_path
+    test eax, eax
+    jnz .stc_hidden_pop
+    mov rcx, [rsp + 8]
+    lea rdi, [rcx + PyStrObject.data]
+    mov rsi, [rcx + PyStrObject.ob_size]
+    CSTRING rdx, "_imp.py"
+    call pc_is_dynload_path
+    test eax, eax
+    jnz .stc_hidden_pop
+    add rsp, 8
+    pop rcx
+    mov rdi, [gs:ThreadState.eval_saved_r12]
+    jmp .stc_not_hidden
+.stc_hidden_pop:
+    add rsp, 8
+    pop rcx
+    jmp .stc_none
+.stc_not_hidden:
     call frameobj_for
     test rax, rax
     jz .stc_none

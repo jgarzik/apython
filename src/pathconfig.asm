@@ -722,6 +722,20 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     mov byte [rel pc_extra], 0
 
 .pci_exe:
+    ; Canonicalize pc_stdlib when it traverses a symlink so sys._stdlib_dir,
+    ; FrozenImporter.__file__, and site.removeduppaths() agree with os.__file__.
+    extern realpath
+    cmp byte [rel pc_stdlib], 0
+    je .pci_std_real_done
+    lea rdi, [rel pc_stdlib]
+    lea rsi, [rel pc_tmp]
+    call realpath
+    test rax, rax
+    jz .pci_std_real_done
+    lea rdi, [rel pc_stdlib]
+    lea rsi, [rel pc_tmp]
+    call pc_set
+.pci_std_real_done:
     ; Resolve symlinks on pc_dynload once so pc_is_dynload_path recognizes
     ; stand-in co_filenames baked at compile time when lib/ is a symlink.
     mov byte [rel pc_dynload_real], 0
@@ -729,7 +743,6 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     je .pci_real_done
     lea rdi, [rel pc_dynload]
     lea rsi, [rel pc_dynload_real]
-    extern realpath
     call realpath
     test rax, rax
     jnz .pci_real_done
