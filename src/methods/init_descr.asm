@@ -12,6 +12,8 @@
 extern add_method_to_dict_checked
 extern add_new_staticmethod
 extern builtin_func_dunder_call
+extern method_descriptor_dunder_call
+extern wrapper_descriptor_dunder_call
 extern builtin_func_dunder_get
 extern builtin_func_reduce
 extern builtin_func_type
@@ -107,7 +109,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method: a bound method is callable, and says so by name ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, method_dunder_call
+    ADD_FN_KW dm___call__, method_dunder_call
     ADD_FN_N dm___get__, method_dunder_get, 2, 3
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     mov rdi, rbx
@@ -161,7 +163,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     call obj_decref
 
     ADD_FN dm___get__, func_dunder_get
-    ADD_FN dm___call__, func_dunder_call
+    ADD_FN_KW dm___call__, func_dunder_call
 
     lea rax, [rel func_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -173,7 +175,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     mov rbx, rax
     ADD_FN dm___get__, staticmethod_dunder_get
     ADD_FN dm___init__, staticmethod_method_init
-    ADD_FN dm___call__, staticmethod_dunder_call
+    ADD_FN_KW dm___call__, staticmethod_dunder_call
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
@@ -272,7 +274,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- builtin_function_or_method ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_KW dm___call__, builtin_func_dunder_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
     lea rax, [rel builtin_func_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -282,7 +284,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method_descriptor_type & wrapper_descriptor_type ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_KW dm___call__, method_descriptor_dunder_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
     ADD_FN dm___get__, builtin_func_dunder_get
     lea rax, [rel method_descriptor_type]
@@ -292,7 +294,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
 
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_KW dm___call__, wrapper_descriptor_dunder_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
     ADD_FN dm___get__, builtin_func_dunder_get
     lea rax, [rel wrapper_descriptor_type]
@@ -303,7 +305,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, method_wrapper_dunder_call
+    ADD_FN_KW dm___call__, method_wrapper_dunder_call
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     lea rax, [rel method_wrapper_type]
     mov [rax + PyTypeObject.tp_dict], rbx

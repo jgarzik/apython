@@ -1889,12 +1889,13 @@ END_FUNC obj_generic_attr
 ;; Full CPython PyObject_RichCompare protocol (subclass-first, left slot,
 ;; reflected right slot, identity fallback for ==/!=, TypeError for ordering).
 ;; ============================================================================
-ORC_LEFT  equ 8
-ORC_RIGHT equ 16
-ORC_OP    equ 24
-ORC_EXC   equ 32
-ORC_RES   equ 40
-ORC_FRAME equ 48            ; + 0 pushes = 48
+ORC_LEFT    equ 8
+ORC_RIGHT   equ 16
+ORC_OP      equ 24
+ORC_EXC     equ 32
+ORC_RES     equ 40
+ORC_TRIED_R equ 48
+ORC_FRAME   equ 48          ; + 0 pushes = 48
 
 DEF_FUNC_BARE obj_richcompare
     RICHCOMPARE_IMMEDIATE_INTS obj_richcompare_generic
@@ -1908,6 +1909,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     mov [rbp - ORC_LEFT], rdi
     mov [rbp - ORC_RIGHT], rsi
     mov [rbp - ORC_OP], rdx
+    mov qword [rbp - ORC_TRIED_R], 0
 
     INCREF_V rdi, rax
     INCREF_V rsi, rax
@@ -1943,6 +1945,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     lea rcx, [rel orb_swap_table]
     movsxd rdx, edx
     mov edx, [rcx + rdx*4]
+    mov qword [rbp - ORC_TRIED_R], 1
     call rax
     test rax, rax
     jnz .orc_have_result
@@ -1965,6 +1968,8 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     DUNDER_RAISED [rbp - ORC_EXC], .orc_error
 
 .orc_reflected:
+    cmp qword [rbp - ORC_TRIED_R], 0
+    jne .orc_identity
     mov rdi, [rbp - ORC_RIGHT]
     call value_type
     test rax, rax
@@ -1978,6 +1983,7 @@ DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     lea rcx, [rel orb_swap_table]
     movsxd rdx, edx
     mov edx, [rcx + rdx*4]
+    mov qword [rbp - ORC_TRIED_R], 1
     call rax
     test rax, rax
     jnz .orc_have_result

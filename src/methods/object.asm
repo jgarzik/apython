@@ -792,12 +792,16 @@ extern method_type
 extern method_wrapper_type
 extern func_type
 extern builtin_func_type
+extern method_descriptor_type
+extern wrapper_descriptor_type
 extern staticmethod_type
 extern type_type
 DEF_DUNDER_CALL method
 DEF_DUNDER_CALL method_wrapper
 DEF_DUNDER_CALL func
 DEF_DUNDER_CALL builtin_func
+DEF_DUNDER_CALL method_descriptor
+DEF_DUNDER_CALL wrapper_descriptor
 DEF_DUNDER_CALL staticmethod
 DEF_DUNDER_CALL type
 

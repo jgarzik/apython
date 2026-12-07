@@ -2175,7 +2175,7 @@ DEF_FUNC methods_init, MI_FRAME
     call type_dict_add_attrs
     ; A class is callable, and isinstance(int, Callable) asks by name.
     extern type_dunder_call
-    ADD_FN mn___call__, type_dunder_call
+    ADD_FN_KW mn___call__, type_dunder_call
     extern type_dunder_or
     extern type_dunder_ror
     extern type_dunder_setattr

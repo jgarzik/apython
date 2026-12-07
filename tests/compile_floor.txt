@@ -686,6 +686,7 @@ test_object_dunder_inherit
 test_object_eq_recursion
 test_object_model_descriptors
 test_object_model_errors
+test_object_model_gaps
 test_object_new_gate
 test_object_ordering
 test_oop

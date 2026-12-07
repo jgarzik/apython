@@ -392,7 +392,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     mov rax, [rax + PyTypeObject.tp_richcompare]
     call rax
     test rax, rax
-    jz .csf_none_or_raised
+    jz .csf_slot_none_or_raised
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
@@ -400,9 +400,20 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     leave
     ret
 
+.csf_slot_none_or_raised:
+    EXC_RAISED_SINCE [rbp - CSF_EXC], rcx, .csf_raised
+    xor eax, eax
+    mov edx, 3                  ; right tp_richcompare ran and declined
+    leave
+    ret
+
 .csf_drop_notimpl:
     mov rdi, rax
     call obj_decref
+    xor eax, eax
+    mov edx, 3                  ; right ran and returned NotImplemented
+    leave
+    ret
 .csf_no:
     xor eax, eax
     xor edx, edx
@@ -1710,9 +1721,14 @@ DEF_FUNC_BARE op_compare_op
     mov ecx, [rsp + CO_OP]
     test edx, edx
     jz .cmp_no_subclass_first
+    cmp edx, 3
+    je .cmp_subclass_declined
     cmp edx, 2
     je .cmp_subclass_raised
     jmp .cmp_do_call_result
+.cmp_subclass_declined:
+    mov dword [rsp + CO_OP + 4], 1
+    jmp .cmp_no_subclass_first
 .cmp_subclass_raised:
 .cmp_raised:
     add rsp, CO_SIZE
@@ -1865,10 +1881,13 @@ DEF_FUNC_BARE op_compare_op
     sub rsp, 8
 
 .cmp_try_right:
-    ; Left declined. Try right operand's tp_richcompare with swapped args/op.
+    ; Left declined. Try right operand's tp_richcompare with swapped args/op,
+    ; unless cmp_subclass_first already ran it and got NotImplemented.
     ; Stack: [rsp]=pad, [rsp+8]=saved_op, [rsp+16+BO_*]=operands
     add rsp, 8
     pop rcx                    ; ecx = original comparison op
+    cmp dword [rsp + CO_OP + 4], 0
+    jne .cmp_identity
 
     ; Resolve right operand's type
     mov rdi, [rsp + BO_RIGHT]
