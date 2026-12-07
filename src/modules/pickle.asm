@@ -42,14 +42,16 @@ extern type_is_subtype
 extern type_stamp_methods
 extern type_type
 
-; Shared instance layout for PyPicklerObject and PyUnpicklerObject (40 bytes):
+; Shared instance layout for PyPicklerObject and PyUnpicklerObject (48 bytes):
 ;   +0..23 : OB_HEAD (24 bytes)
 ;   +24    : pk_impl (owned Value, or 0 if __init__ has not run)
-;   +32    : pk_dict (owned PyDictObject* or 0; tp_dictoffset = 32)
+;   +32    : pk_dt (owned dispatch_table Value on Pickler, or 0 if unset)
+;   +40    : pk_dict (owned PyDictObject* or 0; tp_dictoffset = 40)
 ; Subclass __slots__ live past PK_OBJ_SIZE and are traversed/cleared generically.
 PK_IMPL     equ 24
-PK_DICT     equ 32
-PK_OBJ_SIZE equ 40
+PK_DT       equ 32
+PK_DICT     equ 40
+PK_OBJ_SIZE equ 48
 
 section .text
 
@@ -196,6 +198,10 @@ DEF_FUNC_LOCAL pk_clear_fields, 8       ; + 3 pushes = 32, 16-aligned
     mov qword [rbx + PK_IMPL], 0
     XDECREF_V rdi, rcx
 
+    mov rdi, [rbx + PK_DT]
+    mov qword [rbx + PK_DT], 0
+    XDECREF_V rdi, rcx
+
     mov rdi, [rbx + PK_DICT]
     mov qword [rbx + PK_DICT], 0
     test rdi, rdi
@@ -261,6 +267,8 @@ DEF_FUNC_LOCAL pk_traverse, 8           ; + 3 pushes = 32, 16-aligned
 
     mov rdi, [rbx + PK_IMPL]
     VISIT_V rdi, rax
+    mov rdi, [rbx + PK_DT]
+    VISIT_V rdi, rax
     mov rdi, [rbx + PK_DICT]
     call gc_visit_inst_dict
 
@@ -314,6 +322,7 @@ DEF_FUNC_LOCAL pk_alloc_common, PKA_FRAME
     call gc_alloc
     mov rbx, rax
     mov qword [rbx + PK_IMPL], 0
+    mov qword [rbx + PK_DT], 0
     mov qword [rbx + PK_DICT], 0
     mov rdx, PK_OBJ_SIZE
     mov rcx, [rbp - PKA_SZ]
@@ -412,6 +421,23 @@ DEF_FUNC_LOCAL pickler_m_init, PMI_FRAME
     mov rdi, [rcx + PK_IMPL]
     mov [rcx + PK_IMPL], rax
     XDECREF_V rdi, rdx
+    ; Sync dispatch_table if subclass assigned self.dispatch_table before super().__init__()
+    mov rcx, [rbp - PMI_SELF]
+    mov rdx, [rcx + PK_DT]
+    test rdx, rdx
+    jz .pmi_ret_none
+    sub rsp, 16
+    mov rax, [rcx + PK_IMPL]
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    lea rdi, [rel pk_bf_p_set_dt]
+    mov rsi, rsp
+    mov edx, 2
+    call pickle_call_bridge_n
+    add rsp, 16
+    ERR_NULL .pmi_fail
+    DECREF_V rax, rcx
+.pmi_ret_none:
     RET_NONE
     leave
     ret
@@ -697,8 +723,82 @@ PK_GETSET_SET pickler_set_memo,           pk_bf_p_set_memo, 0
 PK_GETSET_GET pickler_get_fast,           pk_bf_p_get_fast
 PK_GETSET_SET pickler_set_fast,           pk_bf_p_set_fast, 0
 PK_GETSET_GET pickler_get_bin,            pk_bf_p_get_bin
-PK_GETSET_GET pickler_get_dispatch_table, pk_bf_p_get_dt
-PK_GETSET_SET pickler_set_dispatch_table, pk_bf_p_set_dt, pk_bf_p_del_dt
+;; pickler_get_dispatch_table(rdi = self) -> Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL pickler_get_dispatch_table
+    mov rax, [rdi + PK_DT]
+    test rax, rax
+    jz .pgdt_miss
+    INCREF_V rax, rcx
+    leave
+    ret
+.pgdt_miss:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "'_pickle.Pickler' object has no attribute 'dispatch_table'"
+    RET_NULL
+    leave
+    ret
+END_FUNC pickler_get_dispatch_table
+
+;; pickler_set_dispatch_table(rdi = self, rsi = val_or_0) -> 0 ok, -1 err
+;; Supports assignment both before and after Pickler.__init__().
+;; Fails: -1
+PSDT_SELF equ 8
+PSDT_A0   equ 24                ; [impl, val]
+PSDT_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL pickler_set_dispatch_table, PSDT_FRAME
+    mov [rbp - PSDT_SELF], rdi
+    test rsi, rsi
+    jz .psdt_del
+    INCREF_V rsi, rcx
+    mov rax, [rdi + PK_DT]
+    mov [rdi + PK_DT], rsi
+    XDECREF_V rax, rcx
+    mov rdi, [rbp - PSDT_SELF]
+    mov rcx, [rdi + PK_IMPL]
+    test rcx, rcx
+    jz .psdt_ok
+    mov [rbp - PSDT_A0], rcx
+    mov rax, [rdi + PK_DT]
+    mov [rbp - PSDT_A0 + 8], rax
+    lea rdi, [rel pk_bf_p_set_dt]
+    lea rsi, [rbp - PSDT_A0]
+    mov edx, 2
+    call pickle_call_bridge_n
+    ERR_NULL .psdt_fail
+    DECREF_V rax, rcx
+.psdt_ok:
+    xor eax, eax
+    leave
+    ret
+.psdt_del:
+    mov rax, [rdi + PK_DT]
+    test rax, rax
+    jz .psdt_del_miss
+    mov qword [rdi + PK_DT], 0
+    DECREF_V rax, rcx
+    mov rdi, [rbp - PSDT_SELF]
+    mov rcx, [rdi + PK_IMPL]
+    test rcx, rcx
+    jz .psdt_ok
+    mov [rbp - PSDT_A0], rcx
+    lea rdi, [rel pk_bf_p_del_dt]
+    lea rsi, [rbp - PSDT_A0]
+    mov edx, 1
+    call pickle_call_bridge_n
+    ERR_NULL .psdt_fail
+    DECREF_V rax, rcx
+    xor eax, eax
+    leave
+    ret
+.psdt_del_miss:
+    SET_EXC exc_AttributeError_type, "dispatch_table"
+.psdt_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC pickler_set_dispatch_table
+
 PK_GETSET_GET pickler_get_persistent_id,  pk_bf_p_get_pid
 PK_GETSET_SET pickler_set_persistent_id,  pk_bf_p_set_pid, 0
 
@@ -1162,7 +1262,6 @@ pk_bf_p_set_memo:           db "pickler_set_memo", 0
 pk_bf_p_get_fast:           db "pickler_get_fast", 0
 pk_bf_p_set_fast:           db "pickler_set_fast", 0
 pk_bf_p_get_bin:            db "pickler_get_bin", 0
-pk_bf_p_get_dt:             db "pickler_get_dispatch_table", 0
 pk_bf_p_set_dt:             db "pickler_set_dispatch_table", 0
 pk_bf_p_del_dt:             db "pickler_del_dispatch_table", 0
 pk_bf_p_get_pid:            db "pickler_get_persistent_id", 0

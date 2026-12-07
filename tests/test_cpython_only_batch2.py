@@ -83,8 +83,9 @@ for tp in (type(zlib.compressobj()), type(zlib.decompressobj())):
     except TypeError as e:
         print("OK zlib inst", "cannot create" in str(e))
 
-# 6. unicodedata.UCD exposed and disallows instantiation
+# 6. unicodedata.UCD exposed, disallows instantiation, and methods bind cleanly
 print("OK ucd type", type(unicodedata.ucd_3_2_0) is unicodedata.UCD)
+print("OK ucd methods", unicodedata.ucd_3_2_0.category("\u0221"), unicodedata.ucd_3_2_0.lookup("SPACE"))
 try:
     unicodedata.UCD()
     print("FAIL ucd inst")

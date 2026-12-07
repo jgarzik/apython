@@ -212,3 +212,15 @@ _p.dump(_o)
 del _o, _p
 gc.collect()
 print("OK subclass dealloc releases memo", _wr() is None)
+
+# 10. dispatch_table set before super().__init__() works and does not leak
+_dt = {int: lambda x: (int, (x + 1,))}
+class _EarlyDTPickler(_pickle.Pickler):
+    def __init__(self, f):
+        self.dispatch_table = _dt
+        super().__init__(f)
+_ebuf = io.BytesIO()
+_ep = _EarlyDTPickler(_ebuf)
+print("OK early dt", _ep.dispatch_table is _dt)
+_ep.dump(10)
+print("OK early dt result", _pickle.loads(_ebuf.getvalue()) == 11)
