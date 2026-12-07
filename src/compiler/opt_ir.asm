@@ -1453,6 +1453,15 @@ DEF_FUNC opt_ir, OIR_FRAME
 
 .locals:
     mov rdi, rbx
+    call opt_push_cold_blocks
+    test eax, eax
+    jz .after_cold
+    mov rdi, rbx
+    call opt_jump_pass
+    mov rdi, rbx
+    call opt_dce_compact
+.after_cold:
+    mov rdi, rbx
     call opt_strip_redundant_nops
 
     mov rdi, rbx
@@ -1465,6 +1474,477 @@ DEF_FUNC opt_ir, OIR_FRAME
     leave
     ret
 END_FUNC opt_ir
+
+;; ============================================================================
+;; opt_push_cold_blocks(rdi = CompUnit *u) -> rax = reordered (0/1)
+;;
+;; Partitions instructions into warm (reachable from entry 0 along normal
+;; control-flow edges) followed by cold (reachable only via exception handlers),
+;; matching CPython flowgraph.c:push_cold_blocks_to_end.  Cold blocks that fell
+;; through into warm code receive an explicit JUMP_BACKWARD, and cold jumps
+;; targeting warm code are updated to backward jumps (inverting POP_JUMP_IF_*
+;; over an inline JUMP_BACKWARD when needed).
+;; ============================================================================
+OPC_N      equ 32
+OPC_WARM   equ 40
+OPC_WORK   equ 48
+OPC_REMAP  equ 56
+OPC_NEW    equ 64
+OPC_OUTLEN equ 72
+OPC_ORIGL  equ 80
+OPC_CAP    equ 88
+OPC_FRAME  equ 104                      ; + 3 pushes = 128 (16-aligned)
+DEF_FUNC_LOCAL opt_push_cold_blocks, OPC_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    cmp qword [rbx + CompUnit.handlers + Buf.len], 0
+    je .ret0
+    mov r12, [rbx + CompUnit.instrs + Buf.len]
+    cmp r12, 2
+    jb .ret0
+    mov [rbp - OPC_N], r12
+
+    mov rdi, r12
+    call ap_malloc
+    mov [rbp - OPC_WARM], rax
+    mov rdi, r12
+    shl rdi, 2
+    call ap_malloc
+    mov [rbp - OPC_WORK], rax
+    lea rdi, [r12 + 1]
+    shl rdi, 2
+    call ap_malloc
+    mov [rbp - OPC_REMAP], rax
+
+    ; Zero warm[0..N-1].
+    mov rdi, [rbp - OPC_WARM]
+    xor ecx, ecx
+.z_warm:
+    cmp rcx, r12
+    jae .z_warm_done
+    mov byte [rdi + rcx], 0
+    inc rcx
+    jmp .z_warm
+.z_warm_done:
+
+    ; BFS from entry 0 along normal control flow ONLY (no Handler.target edges).
+    mov byte [rdi], 1
+    mov r11, [rbp - OPC_WORK]
+    mov dword [r11], 0
+    mov r13d, 1
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbx + CompUnit.labels + Buf.data]
+    mov r10, [rbp - OPC_WARM]
+.bfs:
+    test r13, r13
+    jz .bfs_done
+    dec r13
+    mov eax, [r11 + r13*4]
+    mov rcx, rax
+    shl rcx, INSTR_SHIFT
+    lea rsi, [r8 + rcx]
+    test byte [rsi + Instr.flags], IF_NOFALL
+    jnz .bfs_lbl
+    lea edx, [rax + 1]
+    cmp rdx, r12
+    jae .bfs_lbl
+    cmp byte [r10 + rdx], 0
+    jne .bfs_lbl
+    mov byte [r10 + rdx], 1
+    mov [r11 + r13*4], edx
+    inc r13
+.bfs_lbl:
+    test byte [rsi + Instr.flags], IF_LABELARG
+    jz .bfs
+    mov edx, [rsi + Instr.oparg]
+    mov edx, [r9 + rdx*4]
+    cmp rdx, r12
+    jae .bfs
+    cmp byte [r10 + rdx], 0
+    jne .bfs
+    mov byte [r10 + rdx], 1
+    mov [r11 + r13*4], edx
+    inc r13
+    jmp .bfs
+.bfs_done:
+
+    ; Check if any cold instruction precedes a warm instruction (else nothing to move),
+    ; count extra instructions needed in cold pass, and decline if any cold non-jump /
+    ; non-pop-jump (e.g. FOR_ITER/SEND) targets warm code.
+    xor ecx, ecx                        ; i
+    xor edx, edx                        ; seen_cold
+    xor eax, eax                        ; need_move
+    mov r13, r12                        ; out_cap starts at N
+.scan:
+    cmp rcx, r12
+    jae .scan_done
+    cmp byte [r10 + rcx], 0
+    jne .scan_warm
+    mov edx, 1
+    mov rdi, rcx
+    shl rdi, INSTR_SHIFT
+    lea rsi, [r8 + rdi]
+    ; Cold fallthrough into warm i+1 needs one appended JUMP_BACKWARD.
+    test byte [rsi + Instr.flags], IF_NOFALL
+    jnz .scan_chk_lbl
+    lea rdi, [rcx + 1]
+    cmp rdi, r12
+    jae .scan_chk_lbl
+    cmp byte [r10 + rdi], 0
+    je .scan_chk_lbl
+    inc r13
+.scan_chk_lbl:
+    test byte [rsi + Instr.flags], IF_LABELARG
+    jz .scan_next
+    mov edi, [rsi + Instr.oparg]
+    mov edi, [r9 + rdi*4]
+    cmp rdi, r12
+    jae .scan_next
+    cmp byte [r10 + rdi], 0
+    je .scan_next
+    ; Cold IF_LABELARG targets warm instruction.
+    push rax
+    push rdx
+    movzx edi, byte [rsi + Instr.opcode]
+    call opt_is_uncond_jump
+    test eax, eax
+    jnz .scan_lbl_ok
+    movzx edi, byte [rsi + Instr.opcode]
+    call opt_is_pop_jump
+    test eax, eax
+    jz .scan_bail_pop
+    inc r13                             ; inverted pop-jump + JUMP_BACKWARD
+.scan_lbl_ok:
+    pop rdx
+    pop rax
+    jmp .scan_next
+.scan_bail_pop:
+    pop rdx
+    pop rax
+    jmp .free_ret0
+.scan_warm:
+    test edx, edx
+    jz .scan_next
+    mov eax, 1
+.scan_next:
+    inc rcx
+    jmp .scan
+.scan_done:
+    test eax, eax
+    jz .free_ret0
+
+    mov [rbp - OPC_CAP], r13
+    mov rax, [rbx + CompUnit.labels + Buf.len]
+    mov [rbp - OPC_ORIGL], rax
+    mov rdi, r13
+    shl rdi, INSTR_SHIFT
+    call ap_malloc
+    mov [rbp - OPC_NEW], rax
+
+    ; Pass A: emit all warm instructions in original order.
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r10, [rbp - OPC_WARM]
+    mov r11, [rbp - OPC_REMAP]
+    mov r9, [rbp - OPC_NEW]
+    xor ecx, ecx                        ; old i
+    xor edx, edx                        ; out_len
+.pass_warm:
+    cmp rcx, r12
+    jae .pass_warm_done
+    cmp byte [r10 + rcx], 0
+    je .pw_next
+    mov [r11 + rcx*4], edx
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea rsi, [r8 + rax]
+    mov rax, rdx
+    shl rax, INSTR_SHIFT
+    lea rdi, [r9 + rax]
+    mov rax, [rsi]
+    mov [rdi], rax
+    mov rax, [rsi + 8]
+    mov [rdi + 8], rax
+    mov rax, [rsi + 16]
+    mov [rdi + 16], rax
+    mov rax, [rsi + 24]
+    mov [rdi + 24], rax
+    inc rdx
+.pw_next:
+    inc rcx
+    jmp .pass_warm
+.pass_warm_done:
+    mov [rbp - OPC_OUTLEN], rdx
+
+    ; Pass B: emit all cold instructions in original order.
+    xor r13d, r13d                      ; r13 = old i
+.pass_cold:
+    cmp r13, r12
+    jae .pass_cold_done
+    mov r10, [rbp - OPC_WARM]
+    cmp byte [r10 + r13], 0
+    jne .pc_next
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r11, [rbp - OPC_REMAP]
+    mov r9, [rbp - OPC_NEW]
+    mov rdx, [rbp - OPC_OUTLEN]
+    mov [r11 + r13*4], edx
+    mov rax, r13
+    shl rax, INSTR_SHIFT
+    lea rsi, [r8 + rax]
+    mov rax, rdx
+    shl rax, INSTR_SHIFT
+    lea rdi, [r9 + rax]
+    mov rax, [rsi]
+    mov [rdi], rax
+    mov rax, [rsi + 8]
+    mov [rdi + 8], rax
+    mov rax, [rsi + 16]
+    mov [rdi + 16], rax
+    mov rax, [rsi + 24]
+    mov [rdi + 24], rax
+    inc rdx
+    mov [rbp - OPC_OUTLEN], rdx
+
+    ; If cold POP_JUMP_IF_* targets a warm instruction, invert it over an
+    ; appended JUMP_BACKWARD to the original label.
+    test byte [rsi + Instr.flags], IF_LABELARG
+    jz .pc_chk_fall
+    movzx edi, byte [rsi + Instr.opcode]
+    call opt_is_pop_jump
+    test eax, eax
+    jz .pc_chk_fall
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rax, r13
+    shl rax, INSTR_SHIFT
+    lea rsi, [r8 + rax]
+    mov ecx, [rsi + Instr.oparg]
+    mov rdx, [rbx + CompUnit.labels + Buf.data]
+    mov eax, [rdx + rcx*4]
+    cmp rax, r12
+    jae .pc_chk_fall
+    mov r10, [rbp - OPC_WARM]
+    cmp byte [r10 + rax], 0
+    je .pc_chk_fall
+    ; Allocate fresh skip label bound to out_len + 1.
+    push rcx
+    sub rsp, 8
+    mov rdi, rbx
+    call cg_label_new                   ; rax = skip_lbl
+    add rsp, 8
+    pop rcx                             ; orig_target_lbl
+    mov rdx, [rbp - OPC_OUTLEN]
+    lea edi, [rdx + 1]
+    mov r9, [rbx + CompUnit.labels + Buf.data]
+    mov [r9 + rax*4], edi
+    ; Invert copied POP_JUMP_IF_* at new[out_len - 1] and aim at skip_lbl.
+    mov r9, [rbp - OPC_NEW]
+    lea rsi, [rdx - 1]
+    shl rsi, INSTR_SHIFT
+    lea rsi, [r9 + rsi]
+    xor byte [rsi + Instr.opcode], 1
+    mov [rsi + Instr.oparg], eax
+    ; Append JUMP_BACKWARD orig_target_lbl at new[out_len].
+    mov rax, rdx
+    shl rax, INSTR_SHIFT
+    lea rdi, [r9 + rax]
+    mov byte [rdi + Instr.opcode], OP_JUMP_BACKWARD
+    mov byte [rdi + Instr.flags], IF_LABELARG | IF_JREL_BACK | IF_NOFALL
+    mov ax, [rsi + Instr.handler]
+    mov [rdi + Instr.handler], ax
+    mov [rdi + Instr.oparg], ecx
+    mov eax, [rsi + Instr.line]
+    mov [rdi + Instr.line], eax
+    mov dword [rdi + Instr.offset], 0
+    mov eax, [rsi + Instr.end_line]
+    mov [rdi + Instr.end_line], eax
+    mov eax, [rsi + Instr.col]
+    mov [rdi + Instr.col], eax
+    mov eax, [rsi + Instr.end_col]
+    mov [rdi + Instr.end_col], eax
+    mov dword [rdi + Instr.pad], 0
+    inc qword [rbp - OPC_OUTLEN]
+
+.pc_chk_fall:
+    ; If cold instr[r13] falls through into warm r13 + 1, append explicit JUMP_BACKWARD.
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rax, r13
+    shl rax, INSTR_SHIFT
+    lea rsi, [r8 + rax]
+    test byte [rsi + Instr.flags], IF_NOFALL
+    jnz .pc_next
+    lea rcx, [r13 + 1]
+    cmp rcx, r12
+    jae .pc_next
+    mov r10, [rbp - OPC_WARM]
+    cmp byte [r10 + rcx], 0
+    je .pc_next
+    mov rdi, rbx
+    call cg_label_new                   ; rax = ft_lbl
+    mov r11, [rbp - OPC_REMAP]
+    lea rcx, [r13 + 1]
+    mov edx, [r11 + rcx*4]              ; final index of warm r13 + 1
+    mov r9, [rbx + CompUnit.labels + Buf.data]
+    mov [r9 + rax*4], edx
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rcx, r13
+    shl rcx, INSTR_SHIFT
+    lea rsi, [r8 + rcx]
+    mov rdx, [rbp - OPC_OUTLEN]
+    mov r9, [rbp - OPC_NEW]
+    mov rcx, rdx
+    shl rcx, INSTR_SHIFT
+    lea rdi, [r9 + rcx]
+    mov byte [rdi + Instr.opcode], OP_JUMP_BACKWARD
+    mov byte [rdi + Instr.flags], IF_LABELARG | IF_JREL_BACK | IF_NOFALL | IF_NOLINE
+    mov cx, [rsi + Instr.handler]
+    mov [rdi + Instr.handler], cx
+    mov [rdi + Instr.oparg], eax
+    mov dword [rdi + Instr.line], 0
+    mov dword [rdi + Instr.offset], 0
+    mov dword [rdi + Instr.end_line], 0
+    mov dword [rdi + Instr.col], 0
+    mov dword [rdi + Instr.end_col], 0
+    mov dword [rdi + Instr.pad], 0
+    inc qword [rbp - OPC_OUTLEN]
+.pc_next:
+    inc r13
+    jmp .pass_cold
+.pass_cold_done:
+
+    mov rdx, [rbp - OPC_OUTLEN]
+    mov r11, [rbp - OPC_REMAP]
+    mov [r11 + r12*4], edx
+
+    ; Remap original labels[0..orig_nlabels-1] through remap[].
+    mov r9, [rbx + CompUnit.labels + Buf.data]
+    mov rcx, [rbp - OPC_ORIGL]
+    xor eax, eax
+.remap_lbls:
+    cmp rax, rcx
+    jae .remap_lbls_done
+    mov edi, [r9 + rax*4]
+    cmp rdi, r12
+    ja .rl_next
+    mov edi, [r11 + rdi*4]
+    mov [r9 + rax*4], edi
+.rl_next:
+    inc rax
+    jmp .remap_lbls
+.remap_lbls_done:
+
+    ; Remap Handler.open through remap[].
+    mov r8, [rbx + CompUnit.handlers + Buf.data]
+    mov rcx, [rbx + CompUnit.handlers + Buf.len]
+    xor eax, eax
+.remap_h:
+    cmp rax, rcx
+    jae .remap_h_done
+    mov rsi, rax
+    imul rsi, rsi, Handler_size
+    mov edi, [r8 + rsi + Handler.open]
+    cmp rdi, r12
+    ja .rh_next
+    mov edi, [r11 + rdi*4]
+    mov [r8 + rsi + Handler.open], edi
+.rh_next:
+    inc rax
+    jmp .remap_h
+.remap_h_done:
+
+    ; Copy new_instrs[0..out_len-1] into u->instrs.
+    lea rdi, [rbx + CompUnit.instrs]
+    mov rsi, [rbp - OPC_OUTLEN]
+    call buf_reserve
+    mov r13, [rbp - OPC_OUTLEN]
+    mov [rbx + CompUnit.instrs + Buf.len], r13
+    mov rdi, [rbx + CompUnit.instrs + Buf.data]
+    mov rsi, [rbp - OPC_NEW]
+    xor ecx, ecx
+.copy_back:
+    cmp rcx, r13
+    jae .copy_back_done
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    mov rdx, [rsi + rax]
+    mov [rdi + rax], rdx
+    mov rdx, [rsi + rax + 8]
+    mov [rdi + rax + 8], rdx
+    mov rdx, [rsi + rax + 16]
+    mov [rdi + rax + 16], rdx
+    mov rdx, [rsi + rax + 24]
+    mov [rdi + rax + 24], rdx
+    inc rcx
+    jmp .copy_back
+.copy_back_done:
+
+    ; Fix forward/backward direction on unconditional jumps after reordering.
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbx + CompUnit.labels + Buf.data]
+    xor ecx, ecx
+.fix_dir:
+    cmp rcx, r13
+    jae .fix_dir_done
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea rsi, [r8 + rax]
+    movzx edi, byte [rsi + Instr.opcode]
+    call opt_is_uncond_jump
+    test eax, eax
+    jz .fd_next
+    mov eax, [rsi + Instr.oparg]
+    mov eax, [r9 + rax*4]
+    cmp rax, rcx
+    jbe .fd_back
+    ; Target is strictly forward -> JUMP_FORWARD.
+    mov byte [rsi + Instr.opcode], OP_JUMP_FORWARD
+    and byte [rsi + Instr.flags], ~(IF_JREL_BACK)
+    or byte [rsi + Instr.flags], IF_LABELARG | IF_JREL_FWD | IF_NOFALL
+    jmp .fd_next
+.fd_back:
+    ; Target is backward (or self) -> JUMP_BACKWARD (keep NO_INTERRUPT if set).
+    cmp byte [rsi + Instr.opcode], OP_JUMP_BACKWARD_NO_INTERRUPT
+    je .fd_back_flags
+    mov byte [rsi + Instr.opcode], OP_JUMP_BACKWARD
+.fd_back_flags:
+    and byte [rsi + Instr.flags], ~(IF_JREL_FWD)
+    or byte [rsi + Instr.flags], IF_LABELARG | IF_JREL_BACK | IF_NOFALL
+.fd_next:
+    inc rcx
+    jmp .fix_dir
+.fix_dir_done:
+
+    mov rdi, [rbp - OPC_NEW]
+    call ap_free
+    mov rdi, [rbp - OPC_REMAP]
+    call ap_free
+    mov rdi, [rbp - OPC_WORK]
+    call ap_free
+    mov rdi, [rbp - OPC_WARM]
+    call ap_free
+    mov eax, 1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.free_ret0:
+    mov rdi, [rbp - OPC_REMAP]
+    call ap_free
+    mov rdi, [rbp - OPC_WORK]
+    call ap_free
+    mov rdi, [rbp - OPC_WARM]
+    call ap_free
+.ret0:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC opt_push_cold_blocks
 
 ;; ============================================================================
 ;; opt_strip_redundant_nops(rdi = CompUnit *u) -> nothing
@@ -1600,6 +2080,12 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     jz .bb_after_instr
     movzx eax, byte [r8 + Instr.opcode]
     cmp eax, OP_RETURN_CONST
+    je .bb_apply_line
+    cmp eax, OP_JUMP_BACKWARD
+    je .bb_apply_line
+    cmp eax, OP_JUMP_BACKWARD_NO_INTERRUPT
+    je .bb_apply_line
+    cmp eax, OP_JUMP_FORWARD
     je .bb_apply_line
     cmp eax, OP_RERAISE
     jne .bb_after_instr

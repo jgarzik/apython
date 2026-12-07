@@ -572,6 +572,12 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     jz .bd_bad_enc
 .bd_have_enc:
     mov [rbp - BD_ENC], rax
+    mov rdi, rax
+    mov rsi, [rbp - BD_ERRORS]
+    extern codec_dev_validate
+    call codec_dev_validate
+    ERR_M1 .bd_fail
+    mov rax, [rbp - BD_ENC]
     ; Empty input is the empty string whatever the encoding was called:
     ; CPython's PyUnicode_Decode answers before it resolves the codec, so
     ; `b"".decode("nope")` is '' rather than a LookupError.

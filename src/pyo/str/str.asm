@@ -1016,7 +1016,12 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jz .cvp_encode
     cmp ecx, 2
     je .cvp_surrogates
+    cmp ecx, 3
+    je .cvp_dev_validate
     mov rbx, [rel codec_decode_impl]
+    jmp .cvp_have_impl
+.cvp_dev_validate:
+    mov rbx, [rel codec_dev_validate_impl]
     jmp .cvp_have_impl
 .cvp_surrogates:
     mov rbx, [rel codec_surrogate_impl]
@@ -1090,6 +1095,20 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jz .cvp_missing
     mov [rel codec_surrogate_impl], rbx
 
+    CSTRING rdi, "_dev_validate"
+    call str_from_cstr_heap
+    mov [rbp - CVP_TMP], rax
+    mov rbx, [rbp - CVP_MOD]
+    mov rdi, [rbx + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get       ; err: tested at .cvp_missing, which keeps what is pending
+    mov rbx, rax
+    mov rdi, [rbp - CVP_TMP]
+    call obj_decref
+    test rbx, rbx
+    jz .cvp_missing
+    mov [rel codec_dev_validate_impl], rbx
+
     mov rax, [rbp - CVP_KW]
     mov [gs:ThreadState.kw_names_pending], rax
 
@@ -1098,7 +1117,12 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jz .cvp_pick_encode
     cmp eax, 2
     je .cvp_pick_surrogates
+    cmp eax, 3
+    je .cvp_pick_dev_validate
     mov rbx, [rel codec_decode_impl]
+    jmp .cvp_call
+.cvp_pick_dev_validate:
+    mov rbx, [rel codec_dev_validate_impl]
     jmp .cvp_call
 .cvp_pick_surrogates:
     mov rbx, [rel codec_surrogate_impl]
@@ -1192,6 +1216,53 @@ DEF_FUNC codec_via_python, CVP_FRAME
     leave
     ret
 END_FUNC codec_via_python
+
+;; ============================================================================
+;; codec_dev_validate(rdi = encoding Value or 0, rsi = errors Value or 0)
+;;   -> rax = 0 ok, -1 with LookupError pending
+;; In -X dev mode, eagerly validate encoding and error handler names even when
+;; input is empty or encounters no encoding/decoding errors.
+;; ============================================================================
+CDV_ENC   equ 8
+CDV_ERR   equ 16
+CDV_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global codec_dev_validate
+DEF_FUNC codec_dev_validate, CDV_FRAME
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_DEV_MODE], 0
+    je .cdv_ok
+    mov [rbp - CDV_ENC], rdi
+    mov [rbp - CDV_ERR], rsi
+    test rdi, rdi
+    jz .cdv_chk_err
+    call codec_id
+    cmp eax, -1
+    je .cdv_python
+.cdv_chk_err:
+    mov rdi, [rbp - CDV_ERR]
+    test rdi, rdi
+    jz .cdv_ok
+    call codec_error_id
+    cmp eax, -1
+    jne .cdv_ok
+.cdv_python:
+    LOAD_NONE rdi
+    mov rsi, [rbp - CDV_ENC]
+    mov rdx, [rbp - CDV_ERR]
+    mov ecx, 3
+    call codec_via_python
+    test rax, rax
+    jz .cdv_fail
+    DECREF_V rax, rcx
+.cdv_ok:
+    xor eax, eax
+    leave
+    ret
+.cdv_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC codec_dev_validate
 
 
 ;; ============================================================================
@@ -3359,4 +3430,5 @@ align 8
 codec_encode_impl: dq 0
 codec_decode_impl: dq 0
 codec_surrogate_impl: dq 0
+codec_dev_validate_impl: dq 0
 

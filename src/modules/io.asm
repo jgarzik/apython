@@ -1107,10 +1107,28 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     call posix_path_arg
     ERR_NULL .fi_path_refused   ; 0 with the exception already pending
     mov [rbp - FI_PATHOBJ], rdx
-    mov rdi, rax
+    mov [rbp - FI_S2], rax
+.fi_open_retry:
+    mov rdi, [rbp - FI_S2]
     mov rsi, [rbp - FI_OFLAGS]
     mov edx, 0o666
     BLOCKING_CALL sys_open
+    cmp rax, -EINTR
+    jne .fi_open_done
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .fi_open_retry
+    call signal_run_pending
+    test eax, eax
+    jz .fi_open_retry
+    mov rdi, [rbp - FI_PATHOBJ]
+    test rdi, rdi
+    jz .fi_open_sig_err
+    mov qword [rbp - FI_PATHOBJ], 0
+    call obj_decref
+.fi_open_sig_err:
+    FI_DROP_MODE
+    jmp .fi_fail
+.fi_open_done:
     mov [rbp - FI_S1], rax
     mov rdi, [rbp - FI_PATHOBJ]
     test rdi, rdi
@@ -2907,7 +2925,13 @@ DEF_FUNC_LOCAL fileio_traverse, 8        ; rsp 16-aligned at the call the macros
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .fit_no_type
+    VISIT_PTR rax
+.fit_no_type:
     mov rdi, [rbx + PyFileIOObject.fio_name]
     V_TEST_PTR rdi, rax         ; the name is a Value: an adopted descriptor
     ja .fit_no_name             ; leaves an int there, not a pointer

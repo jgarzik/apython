@@ -40,6 +40,7 @@ import _io
 import errno
 import _hashlib
 import _sre
+import _curses
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
@@ -91,6 +92,7 @@ core_types = [
     types.ClassMethodDescriptorType, types.GetSetDescriptorType,
     types.MemberDescriptorType,
     re.Pattern, re.Match,
+    _curses.window,
 ]
 for tp in core_types:
     tname = tp.__name__

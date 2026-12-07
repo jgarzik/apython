@@ -66,7 +66,8 @@ global pc_executable, pc_prefix, pc_stdlib, pc_dynload, pc_extra, pc_has_pth
 pc_executable: resb PC_MAX      ; sys.executable
 pc_prefix:     resb PC_MAX      ; sys.prefix, and the base_ and exec_ ones
 pc_stdlib:     resb PC_MAX      ; CPython's Lib/
-pc_dynload:    resb PC_MAX      ; lib/, the stand-ins for C modules
+pc_dynload:      resb PC_MAX      ; lib/, the stand-ins for C modules
+pc_dynload_real: resb PC_MAX      ; realpath(pc_dynload), for symlinked lib/
 pc_extra:      resb PC_MAX      ; tests/cpython in a build tree, else empty
 pc_tmp:        resb PC_MAX      ; scratch for the probes
 pc_script:     resb PC_MAX      ; the main script, made absolute
@@ -721,6 +722,19 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     mov byte [rel pc_extra], 0
 
 .pci_exe:
+    ; Resolve symlinks on pc_dynload once so pc_is_dynload_path recognizes
+    ; stand-in co_filenames baked at compile time when lib/ is a symlink.
+    mov byte [rel pc_dynload_real], 0
+    cmp byte [rel pc_dynload], 0
+    je .pci_real_done
+    lea rdi, [rel pc_dynload]
+    lea rsi, [rel pc_dynload_real]
+    extern realpath
+    call realpath
+    test rax, rax
+    jnz .pci_real_done
+    mov byte [rel pc_dynload_real], 0
+.pci_real_done:
     xor edi, edi
     mov rax, [rel main_orig_argv]
     test rax, rax
@@ -1074,19 +1088,9 @@ END_FUNC pathconfig_path0
 ;; pc_is_dynload_path(rdi = const char *path, rsi = int64_t path_len,
 ;;                    rdx = const char *name) -> eax = 1 if path == pc_dynload/name
 ;; ABI: leaf
-;; Pure read-only match against the runtime's C-stand-in directory (pc_dynload).
+;; Pure read-only match against pc_dynload and its resolved realpath.
 ;; ============================================================================
 DEF_FUNC_BARE pc_is_dynload_path
-    lea r8, [rel pc_dynload]
-    cmp byte [r8], 0
-    je .no
-    xor ecx, ecx
-.dlen:
-    cmp byte [r8 + rcx], 0
-    je .have_dlen
-    inc rcx
-    jmp .dlen
-.have_dlen:
     xor r9d, r9d
 .nlen:
     cmp byte [rdx + r9], 0
@@ -1094,31 +1098,77 @@ DEF_FUNC_BARE pc_is_dynload_path
     inc r9
     jmp .nlen
 .have_nlen:
+    lea r8, [rel pc_dynload]
+    cmp byte [r8], 0
+    je .try_real
+    xor ecx, ecx
+.dlen1:
+    cmp byte [r8 + rcx], 0
+    je .chk1
+    inc rcx
+    jmp .dlen1
+.chk1:
+    lea r10, [rcx + r9 + 1]
+    cmp rsi, r10
+    jne .try_real
+    cmp byte [rdi + rcx], '/'
+    jne .try_real
+    xor r10d, r10d
+.cmp_dir1:
+    cmp r10, rcx
+    jae .cmp_name1_start
+    mov al, [rdi + r10]
+    cmp al, [r8 + r10]
+    jne .try_real
+    inc r10
+    jmp .cmp_dir1
+.cmp_name1_start:
+    lea r11, [rdi + rcx + 1]
+    xor r10d, r10d
+.cmp_name1:
+    cmp r10, r9
+    jae .yes
+    mov al, [r11 + r10]
+    cmp al, [rdx + r10]
+    jne .try_real
+    inc r10
+    jmp .cmp_name1
+.try_real:
+    lea r8, [rel pc_dynload_real]
+    cmp byte [r8], 0
+    je .no
+    xor ecx, ecx
+.dlen2:
+    cmp byte [r8 + rcx], 0
+    je .chk2
+    inc rcx
+    jmp .dlen2
+.chk2:
     lea r10, [rcx + r9 + 1]
     cmp rsi, r10
     jne .no
     cmp byte [rdi + rcx], '/'
     jne .no
     xor r10d, r10d
-.cmp_dir:
+.cmp_dir2:
     cmp r10, rcx
-    jae .cmp_name_start
+    jae .cmp_name2_start
     mov al, [rdi + r10]
     cmp al, [r8 + r10]
     jne .no
     inc r10
-    jmp .cmp_dir
-.cmp_name_start:
+    jmp .cmp_dir2
+.cmp_name2_start:
     lea r11, [rdi + rcx + 1]
     xor r10d, r10d
-.cmp_name:
+.cmp_name2:
     cmp r10, r9
     jae .yes
     mov al, [r11 + r10]
     cmp al, [rdx + r10]
     jne .no
     inc r10
-    jmp .cmp_name
+    jmp .cmp_name2
 .yes:
     mov eax, 1
     ret

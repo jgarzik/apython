@@ -182,10 +182,11 @@ class TokenizerIter:
 
     def _run(self):
         indents = [0]
+        altindents = [0]
         paren_stack = []
         fstrings = []
         contstr = None          # (text, quote, startpos, startline, is_triple)
-        pending_indent = None   # (col, raw_ws, ws_lnum, ws_len)
+        pending_indent = None   # (col, altcol, raw_ws, ws_lnum, ws_len)
         lnum = 0
         line = ''
         at_line_start = True    # no NEWLINE has been seen for this logical line
@@ -215,14 +216,18 @@ class TokenizerIter:
             elif not paren_stack and not fstrings and at_line_start:
                 # Indentation, but only for a line that has something on it.
                 col = 0
+                altcol = 0
                 while pos < maxpos:
                     c = line[pos]
                     if c == ' ':
                         col += 1
+                        altcol += 1
                     elif c == '\t':
                         col = (col // 8 + 1) * 8
+                        altcol += 1
                     elif c == '\f':
                         col = 0
+                        altcol = 0
                     else:
                         break
                     pos += 1
@@ -246,36 +251,55 @@ class TokenizerIter:
                     # Explicit line continuation before any token: remember
                     # the first line's indentation in case tokens follow.
                     if pending_indent is None:
-                        pending_indent = (col, line[:pos], lnum, pos)
+                        pending_indent = (col, altcol, line[:pos], lnum, pos)
                     continue
                 if pending_indent is not None:
-                    use_col, raw_ws, ws_lnum, ws_len = pending_indent
+                    use_col, use_altcol, raw_ws, ws_lnum, ws_len = pending_indent
                     pending_indent = None
                 else:
-                    use_col, raw_ws, ws_lnum, ws_len = (
-                        col, line[:pos], lnum, pos)
-                if use_col > indents[-1]:
+                    use_col, use_altcol, raw_ws, ws_lnum, ws_len = (
+                        col, altcol, line[:pos], lnum, pos)
+                if use_col == indents[-1]:
+                    if use_altcol != altindents[-1]:
+                        err_text = line.rstrip('\r\n')
+                        raise TabError(
+                            "inconsistent use of tabs and spaces in indentation",
+                            ('<string>', ws_lnum, ws_len, err_text))
+                elif use_col > indents[-1]:
                     if len(indents) >= _MAX_INDENT:
                         raise IndentationError(
                             "too many levels of indentation",
                             ('<string>', lnum, pos, line))
+                    if use_altcol <= altindents[-1]:
+                        err_text = line.rstrip('\r\n')
+                        raise TabError(
+                            "inconsistent use of tabs and spaces in indentation",
+                            ('<string>', ws_lnum, ws_len, err_text))
                     indents.append(use_col)
+                    altindents.append(use_altcol)
                     if self._extra:
                         yield (INDENT, raw_ws, (ws_lnum, 0),
                                (ws_lnum, ws_len), line)
                     else:
                         yield (INDENT, '', (lnum, -1), (lnum, -1), line)
-                while use_col < indents[-1]:
-                    if use_col not in indents:
+                else:
+                    while use_col < indents[-1]:
+                        if use_col not in indents:
+                            err_text = line.rstrip('\r\n')
+                            raise IndentationError(
+                                "unindent does not match any outer indentation "
+                                "level", ('<string>', lnum, len(err_text) + 1, err_text))
+                        indents.pop()
+                        altindents.pop()
+                        if self._extra:
+                            yield (DEDENT, '', (lnum, pos), (lnum, pos), line)
+                        else:
+                            yield (DEDENT, '', (lnum, -1), (lnum, -1), line)
+                    if use_altcol != altindents[-1]:
                         err_text = line.rstrip('\r\n')
-                        raise IndentationError(
-                            "unindent does not match any outer indentation "
-                            "level", ('<string>', lnum, len(err_text) + 1, err_text))
-                    indents.pop()
-                    if self._extra:
-                        yield (DEDENT, '', (lnum, pos), (lnum, pos), line)
-                    else:
-                        yield (DEDENT, '', (lnum, -1), (lnum, -1), line)
+                        raise TabError(
+                            "inconsistent use of tabs and spaces in indentation",
+                            ('<string>', ws_lnum, ws_len, err_text))
                 at_line_start = False
                 blank_logical = False
 
@@ -499,7 +523,11 @@ class TokenizerIter:
                 "unterminated string literal (detected at line %d)" % (lnum,),
                 ('<string>', contstr[2][0], 1, ''))
 
-        if not self._extra and paren_stack:
+        if paren_stack:
+            if self._extra:
+                raise SyntaxError(
+                    "EOF in multi-line statement",
+                    ('<string>', lnum + 1, 0, ''))
             op, olnum, ocol = paren_stack[-1]
             raise SyntaxError(
                 "'%s' was never closed" % (op,),

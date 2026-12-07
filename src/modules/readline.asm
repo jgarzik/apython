@@ -222,6 +222,8 @@ DEF_FUNC_LOCAL rl_expect_opt_path, ROP_FRAME
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .rop_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .rop_bytes
     ; Try __fspath__()
     CSTRING rdi, "__fspath__"
     call str_from_cstr_heap
@@ -269,6 +271,8 @@ DEF_FUNC_LOCAL rl_expect_opt_path, ROP_FRAME
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .rop_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .rop_bytes
     jmp .rop_bad
 .rop_chk_exc:
     cmp qword [gs:ThreadState.current_exception], 0

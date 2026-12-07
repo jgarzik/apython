@@ -15,8 +15,8 @@ It compiles `.py` source with its own compiler, runs CPython `.pyc` files
 directly, and ships CPython 3.12's standard library unmodified (`stdlib/`).
 
 Measured against CPython 3.12, apython runs about 1.8x faster on its core and
-macro benchmark suites and passes about 98% of CPython's own test suite within
-mission scope (about 95% of the full suite). See
+macro benchmark suites and passes over 98.5% of CPython's own test suite within
+mission scope (over 96% of the full suite). See
 [doc/roadmap.md](doc/roadmap.md) for the current snapshot and remaining gaps.
 
 ### Goals

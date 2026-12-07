@@ -2315,9 +2315,7 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
             file = fspath(file)
             if not isinstance(file, (str, bytes)):
                 raise TypeError("expected __fspath__() to return str or bytes")
-        if isinstance(file, bytes):
-            file = file.decode()
-        if not isinstance(file, str):
+        if not isinstance(file, (str, bytes)):
             # CPython names the kinds it takes rather than showing the value:
             # "expected str, bytes or os.PathLike object, not float".  The old
             # wording here was _pyio's, and _pyio is not what `open` is.
@@ -2500,6 +2498,11 @@ def _init_stdio():
     locale_enc = _locale.getencoding() or "utf-8"
     locale_norm = locale_enc.lower().replace("_", "-")
     is_posix_locale = locale_norm in ("ansi-x3.4-1968", "ascii", "us-ascii", "646")
+    try:
+        lc_ctype_name = _locale.setlocale(_locale.LC_CTYPE, None) or ""
+    except Exception:
+        lc_ctype_name = ""
+    is_c_utf8_locale = lc_ctype_name in ("C.UTF-8", "C.utf8", "UTF-8")
 
     env_enc = None
     env_err = None
@@ -2528,6 +2531,9 @@ def _init_stdio():
         default_errors = "surrogateescape"
     elif is_posix_locale:
         encoding = "ascii"
+        default_errors = "surrogateescape"
+    elif is_c_utf8_locale:
+        encoding = "utf-8"
         default_errors = "surrogateescape"
     elif locale_norm == "utf-8":
         encoding = "utf-8"

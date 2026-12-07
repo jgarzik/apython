@@ -242,7 +242,8 @@ DEF_FUNC_LOCAL lru_cache_traverse, 0    ; + 2 pushes = 16, 16-aligned
     mov rdi, [rbx + PyLruCacheObject.lc_info_type]
     VISIT_V rdi, rax
     mov rdi, [rbx + PyLruCacheObject.lc_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
 
     ; Walk the bounded LRU ring so non-GC PyLruElemObject key/result cycles
     ; are visible to the collector.

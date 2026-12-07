@@ -514,12 +514,10 @@ DEF_FUNC op_call, CL_FRAME
     jmp eval_exception_unwind
 
 .not_callable:
-    ; CPython names the type: "'int' object is not callable" is what tells a
-    ; caller WHICH of its values was not a function.
-    mov rsi, [rbp - CL_CALLABLE]    ; already a Value
-    CSTRING rdi, `'\x01' object is not callable`
+    mov rdi, [rbp - CL_CALLABLE]    ; already a Value
     extern raise_type_error_with_name
-    jmp raise_type_error_with_name
+    extern raise_not_callable_error
+    jmp raise_not_callable_error
     ; does not return
 END_FUNC op_call
 
@@ -1157,9 +1155,8 @@ DEF_FUNC op_call_function_ex
     jmp eval_exception_unwind
 
 .cfex_not_callable:
-    mov rsi, [rbp - CFX_FUNC]
-    CSTRING rdi, `'\x01' object is not callable`
-    jmp raise_type_error_with_name
+    mov rdi, [rbp - CFX_FUNC]
+    jmp raise_not_callable_error
 END_FUNC op_call_function_ex
 
 ;; ============================================================================

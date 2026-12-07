@@ -366,6 +366,51 @@ DEF_FUNC par_escape_one, PSE_FRAME
     inc r12
     jmp .named_scan
 .named_close:
+    ; If sys.modules['unicodedata'] is explicitly None (blocked import), match
+    ; CPython's compile-time SyntaxError instead of resolving from the static table.
+    extern sys_modules_dict
+    mov rax, [rel sys_modules_dict]
+    test rax, rax
+    jz .named_do_lookup
+    push r12
+    push r13
+    CSTRING rdi, "unicodedata"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, r12
+    extern dict_get
+    call dict_get               ; err: cleared below if key __eq__ raised
+    mov r13, rax
+    mov rdi, r12
+    extern obj_decref
+    call obj_decref
+    mov rax, r13
+    pop r13
+    pop r12
+    test rax, rax
+    jz .named_chk_exc
+    LOAD_NONE rcx
+    cmp rax, rcx
+    push r12
+    push rax
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    pop rax
+    pop r12
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .named_no_mod
+    jmp .named_do_lookup
+.named_chk_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .named_do_lookup
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .named_no_mod
+.named_do_lookup:
     mov rdi, r13
     mov rsi, r12
     sub rsi, r13
@@ -378,6 +423,23 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, [rbp - PSE_OUT]
     call par_utf8_emit
     jmp .pe_done
+.named_no_mod:
+    inc r12
+    mov [rbp - PSE_P], r12
+    mov rdi, rbx
+    mov rsi, [rbp - PSE_CONT]
+    mov rdx, [rbp - PSE_ESC]
+    mov rcx, r12
+    sub rcx, rdx
+    CSTRING r8, "\N escapes not supported (can't load unicodedata module)"
+    mov r9d, 2
+    call par_escape_error
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .named_unknown:
     ; r12 is one past the closing brace; the escape began two bytes before
     ; the `N`, which is what PSE_P pointed at on the way in.
@@ -964,6 +1026,8 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     call par_string_body
     test eax, eax
     jz .fail
+    cmp qword [rbp - PFA_BUF + Buf.len], 0
+    je .empty_plain
     mov rdi, [rbp - PFA_BUF + Buf.data]
     mov rsi, [rbp - PFA_BUF + Buf.len]
     call comp_intern
@@ -996,6 +1060,7 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     mov rdi, rbx
     mov rsi, [rbp - PFA_NODE]
     call ast_push
+.empty_plain:
     lea rdi, [rbp - PFA_BUF]
     call buf_free
     mov eax, 1
@@ -1067,6 +1132,8 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     call comp_msg_start
     mov [rbp - PEE_MSG], rax
     mov rdi, rax
+    cmp qword [rbp - PEE_BYTES], 2
+    je .pee_raw_unicode
     cmp qword [rbp - PEE_BYTES], 0
     jne .pee_bytes
     CSTRING rsi, "(unicode error) 'unicodeescape' codec can't decode bytes in position "
@@ -1084,6 +1151,14 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     call comp_msg_i64
     mov rdi, rax
     CSTRING rsi, ": "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - PEE_WHY]
+    call comp_msg_cstr
+    jmp .pee_have_msg
+
+.pee_raw_unicode:
+    CSTRING rsi, "(unicode error) "
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rbp - PEE_WHY]

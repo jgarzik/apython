@@ -791,7 +791,8 @@ DEF_FUNC main, 8
     call str_from_cstr_heap
     push rax
     mov rdi, rbx                ; script path, as given on the command line
-    call str_from_cstr_heap
+    extern sys_decode_argv_cstr
+    call sys_decode_argv_cstr
     push rax
     mov rdx, rax
     mov rsi, [rsp + 8]
@@ -2146,10 +2147,8 @@ DEF_FUNC_LOCAL main_env_flags
     CSTRING rdi, "invalid PYTHONINTMAXSTRDIGITS environment variable"
     call main_config_error
 .mef_out:
-    ; PEP 540: POSIX / C locale enables UTF-8 mode automatically unless
-    ; explicitly overridden by -X utf8=... or PYTHONUTF8=...
-    cmp byte [rel main_utf8_override], 0
-    jne .mef_hash
+    ; Detect C/POSIX ASCII locale for both PEP 540 auto-UTF-8 mode and
+    ; explicit -X utf8=0 / PYTHONUTF8=0 ASCII argv/fsencoding behavior.
     extern nl_langinfo
     mov edi, 14                         ; CODESET
     call nl_langinfo
@@ -2161,18 +2160,21 @@ DEF_FUNC_LOCAL main_env_flags
     CSTRING rsi, "ANSI_X3.4-1968"
     call ap_strcmp
     test eax, eax
-    jz .mef_posix_utf8
+    jz .mef_posix_hit
     mov rdi, [rsp + 8]
     CSTRING rsi, "ASCII"
     call ap_strcmp
     test eax, eax
-    jz .mef_posix_utf8
+    jz .mef_posix_hit
     mov rdi, [rsp + 8]
     CSTRING rsi, "US-ASCII"
     call ap_strcmp
     test eax, eax
     jnz .mef_posix_done
-.mef_posix_utf8:
+.mef_posix_hit:
+    mov byte [rel main_posix_locale], 1
+    cmp byte [rel main_utf8_override], 0
+    jne .mef_posix_done
     mov byte [rel main_sysflags + SF_UTF8_MODE], 1
 .mef_posix_done:
     add rsp, 8
@@ -2836,6 +2838,8 @@ main_unbuffered: resb 1
 global main_no_debug_ranges
 main_no_debug_ranges: resb 1
 main_utf8_override: resb 1
+global main_posix_locale
+main_posix_locale: resb 1
 main_int_max_set: resb 1
 main_force_hash_random: resb 1
 main_pycache_override: resb 1

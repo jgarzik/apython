@@ -447,6 +447,13 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     mov [gs:ThreadState.current_exception], rax
     test rdi, rdi
     jz .cb_drop_cb
+    push rdi
+    sub rsp, 8
+    mov rsi, r12
+    extern traceback_print_unraisable
+    call traceback_print_unraisable
+    add rsp, 8
+    pop rdi
     call obj_decref
 .cb_drop_cb:
     mov rdi, r12

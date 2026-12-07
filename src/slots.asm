@@ -1210,7 +1210,7 @@ STA_SELF  equ 8
 STA_NAME  equ 16
 STA_FRAME equ 24                    ; 24 + 1 push keeps rsp 16-aligned
 
-DEF_FUNC_LOCAL slot_tp_setattr, STA_FRAME
+DEF_FUNC slot_tp_setattr, STA_FRAME
     push rbx
     mov [rbp - STA_SELF], rdi
     mov [rbp - STA_NAME], rsi

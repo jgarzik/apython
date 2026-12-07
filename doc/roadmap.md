@@ -13,22 +13,21 @@ gap.
 
 ## Status
 
-A snapshot for ranking work, measured against CPython 3.12.9: conformance and
-single-thread benchmarks on 2026-12-06 at `84d71285`, free-threaded benchmarks
-on 2026-12-05 at `5af93cc8`. Re-measure at the end of each phase;
-[CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
+A snapshot for ranking work, measured against CPython 3.12.9: conformance on
+2026-12-07 at `29f192e2`, single-thread benchmarks on 2026-12-06 at `84d71285`,
+free-threaded benchmarks on 2026-12-05 at `5af93cc8`. Re-measure at the end of
+each phase; [CONTRIBUTING.md](../CONTRIBUTING.md#measuring) says how.
 
 **Conformance** (`make conformance`, matched by test ID):
 
 | Scope | Passing | Share |
 |-------|---------|-------|
-| Mission scope | 41,331 of 42,226 | 97.88% |
-| Mission scope, test files | 30,170 of 30,942 | 97.51% |
-| Mission scope, packages | 11,161 of 11,284 | 98.91% |
-| Full denominator | 41,427 of 43,389 | 95.48% |
+| Mission scope | 41,588 of 42,141 | 98.69% |
+| Mission scope, test files | 30,391 of 30,876 | 98.43% |
+| Mission scope, packages | 11,197 of 11,265 | 99.40% |
+| Full denominator | 41,687 of 43,388 | 96.08% |
 
-No crashes and no timeouts in any suite. The next target is 98% of mission
-scope.
+No crashes in any suite.
 
 **Performance** (apython speed over CPython's):
 
@@ -46,7 +45,8 @@ scope.
 | 8 threads, scaling range | 6.30x-7.95x |
 
 All gates pass: `make check`, `check-cpython`, `check-source`,
-`check-cpython-source`, `check-stdlib`, and the `EXC_STRICT=1` build.
+`check-cpython-source`, `check-stdlib`, `check-pkg`, `check-helgrind`, and
+the `EXC_STRICT=1` build.
 
 ## What the mission score excludes
 
@@ -66,7 +66,7 @@ behavioral tests guarded by `cpython_only` back in.
 
 Suites with the largest remaining mission gaps:
 
-- **Test files.** `test_dis`, `test_decimal`, `test_pickle`.
+- **Test files.** `test_buffer`, `test_dis`, `test_array`, `test_decimal`, `test_pickle`.
 - **Packages.** `test_importlib` (frozen-module tests).
 
 Work these by clustering failure messages across modules, not module by

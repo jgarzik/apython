@@ -21,6 +21,8 @@
 %include "macros.inc"
 %include "object.inc"
 %include "value.inc"
+%include "attach.inc"
+%include "syscall.inc"
 
 extern dict_new
 extern dict_get
@@ -488,6 +490,9 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
     MODULE_ADD_FUNC impcore_create_builtin, imc_n_create_builtin
     MODULE_ADD_FUNC impcore_fix_co_filename, imc_n_fix_co_filename
+    MODULE_ADD_FUNC impcore_acquire_lock, imc_n_acquire_lock
+    MODULE_ADD_FUNC impcore_release_lock, imc_n_release_lock
+    MODULE_ADD_FUNC impcore_lock_held, imc_n_lock_held
     MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
     MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
     MODULE_ADD_FUNC impcore_register_type_alias_type, imc_n_reg_type_alias
@@ -531,13 +536,188 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     ret
 END_FUNC impcore_module_create
 
+;; ============================================================================
+;; Native reentrant global import lock (_imp.acquire_lock / release_lock /
+;; lock_held) with CPython-compatible fork semantics.
+;;
+;; Held by one thread at a time with recursion count in imp_lock_level.
+;; Contended waits detach from STW (ALLOW_THREADS_BEGIN/END) before sleeping
+;; on SYS_futex so GC never deadlocks while a thread waits for an import.
+;; ============================================================================
+
+;; imp_acquire_lock() -> void
+DEF_FUNC_LOCAL imp_acquire_lock, 16
+    mov rcx, [gs:ThreadState.ts_self]
+    cmp [rel imp_lock_owner], rcx
+    jne .ial_acquire
+    inc qword [rel imp_lock_level]
+    leave
+    ret
+.ial_acquire:
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg [rel imp_lock_word], edx
+    jz .ial_owned
+    ALLOW_THREADS_BEGIN
+.ial_wait:
+    mov eax, 2
+    xchg [rel imp_lock_word], eax
+    test eax, eax
+    jz .ial_slow_done
+    mov eax, SYS_futex
+    lea rdi, [rel imp_lock_word]
+    mov esi, FUTEX_WAIT_PRIVATE
+    mov edx, 2
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    jmp .ial_wait
+.ial_slow_done:
+    ALLOW_THREADS_END
+    mov rcx, [gs:ThreadState.ts_self]
+.ial_owned:
+    mov [rel imp_lock_owner], rcx
+    mov qword [rel imp_lock_level], 1
+    leave
+    ret
+END_FUNC imp_acquire_lock
+
+;; imp_release_lock() -> eax = 0 on success, -1 if current thread does not hold it
+DEF_FUNC_LOCAL imp_release_lock
+    mov rcx, [gs:ThreadState.ts_self]
+    cmp [rel imp_lock_owner], rcx
+    jne .irl_not_held
+    dec qword [rel imp_lock_level]
+    jnz .irl_ok
+    mov qword [rel imp_lock_owner], 0
+    xor eax, eax
+    xchg [rel imp_lock_word], eax
+    cmp eax, 2
+    jne .irl_ok
+    mov eax, SYS_futex
+    lea rdi, [rel imp_lock_word]
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+.irl_ok:
+    xor eax, eax
+    leave
+    ret
+.irl_not_held:
+    mov eax, -1
+    leave
+    ret
+END_FUNC imp_release_lock
+
+;; imp_fork_before() -> void (acquire import lock before fork)
+DEF_FUNC_BARE imp_fork_before
+    jmp imp_acquire_lock
+END_FUNC imp_fork_before
+
+;; imp_fork_after_parent() -> void (release import lock in parent after fork)
+DEF_FUNC imp_fork_after_parent
+    call imp_release_lock
+    leave
+    ret
+END_FUNC imp_fork_after_parent
+
+;; imp_fork_after_child() -> void
+;; Reset lock futex in child and preserve pre-fork recursion count (level - 1),
+;; matching CPython's _PyImport_ReInitLock.
+DEF_FUNC_BARE imp_fork_after_child
+    mov rax, [rel imp_lock_level]
+    cmp rax, 1
+    ja .ifac_nested
+    mov dword [rel imp_lock_word], 0
+    mov qword [rel imp_lock_owner], 0
+    mov qword [rel imp_lock_level], 0
+    ret
+.ifac_nested:
+    dec rax
+    mov dword [rel imp_lock_word], 1
+    mov rcx, [gs:ThreadState.ts_self]
+    mov [rel imp_lock_owner], rcx
+    mov [rel imp_lock_level], rax
+    ret
+END_FUNC imp_fork_after_child
+
+;; impcore_acquire_lock(args, nargs) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL impcore_acquire_lock
+    test rsi, rsi
+    jnz .ical_arity
+    call imp_acquire_lock
+    RET_NONE
+    leave
+    ret
+.ical_arity:
+    FAIL exc_TypeError_type, "acquire_lock() takes no arguments", .ical_fail
+.ical_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_acquire_lock
+
+;; impcore_release_lock(args, nargs) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL impcore_release_lock
+    test rsi, rsi
+    jnz .icrl_arity
+    call imp_release_lock
+    test eax, eax
+    js .icrl_not_held
+    RET_NONE
+    leave
+    ret
+.icrl_arity:
+    FAIL exc_TypeError_type, "release_lock() takes no arguments", .icrl_fail
+.icrl_not_held:
+    extern exc_RuntimeError_type
+    FAIL exc_RuntimeError_type, "not holding the import lock", .icrl_fail
+.icrl_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_release_lock
+
+;; impcore_lock_held(args, nargs) -> bool
+;; Fails: 0
+DEF_FUNC_LOCAL impcore_lock_held
+    test rsi, rsi
+    jnz .iclh_arity
+    xor eax, eax
+    cmp qword [rel imp_lock_owner], 0
+    setne al
+    RET_BOOL_RAX
+    leave
+    ret
+.iclh_arity:
+    FAIL exc_TypeError_type, "lock_held() takes no arguments", .iclh_fail
+.iclh_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC impcore_lock_held
+
 section .bss
 icb_dirs: resq 1               ; [the stand-ins directory], made once
+alignb 4
+imp_lock_word:  resd 1         ; futex: 0=unlocked, 1=locked, 2=contended
+alignb 8
+imp_lock_owner: resq 1         ; owner ThreadState* or 0
+imp_lock_level: resq 1         ; recursion depth
 
 section .rodata
 imc_name:               db "_impcore", 0
 imc_n_create_builtin:   db "create_builtin", 0
 imc_n_fix_co_filename:  db "fix_co_filename", 0
+imc_n_acquire_lock:     db "acquire_lock", 0
+imc_n_release_lock:     db "release_lock", 0
+imc_n_lock_held:        db "lock_held", 0
 imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
 imc_n_make_union:       db "_make_union", 0
 imc_n_reg_type_alias:   db "_register_type_alias_type", 0

@@ -2176,3 +2176,154 @@ DEF_FUNC exc_set_name_error, ENE_FRAME
     leave
     ret
 END_FUNC exc_set_name_error
+
+;; ============================================================================
+;; set_not_callable_error(rdi = Value) -> void
+;; Installs TypeError: "'<type>' object is not callable", adding
+;; ". Did you mean: '<name>.<name>(...)'?" when calling a module whose
+;; attribute with the same name as __name__ is callable.
+;; ============================================================================
+SNC_VAL   equ 8
+SNC_KEY   equ 16
+SNC_NAME  equ 24
+SNC_ATTR  equ 32
+SNC_BUF   equ 320
+SNC_FRAME equ 320               ; + 2 pushes = 336, 16-aligned
+global set_not_callable_error
+DEF_FUNC set_not_callable_error, SNC_FRAME
+    push rbx
+    push r12
+    mov [rbp - SNC_VAL], rdi
+    mov qword [rbp - SNC_NAME], 0
+    mov qword [rbp - SNC_ATTR], 0
+
+    V_TEST_PTR rdi, rax
+    ja .snc_plain
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel module_type]
+    cmp rax, rcx
+    je .snc_is_mod
+    mov rdi, rax
+    mov rsi, rcx
+    call type_is_subtype
+    test eax, eax
+    jz .snc_plain
+.snc_is_mod:
+    mov rbx, [rbp - SNC_VAL]
+    mov r12, [rbx + PyModuleObject.mod_dict]
+    test r12, r12
+    jz .snc_plain
+    CSTRING rdi, "__name__"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .snc_plain
+    mov [rbp - SNC_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get               ; err: cleared below if lookup raised
+    mov [rbp - SNC_NAME], rax
+    mov rdi, [rbp - SNC_KEY]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .snc_clear_and_plain
+    mov rax, [rbp - SNC_NAME]
+    test rax, rax
+    jz .snc_plain
+    V_TEST_PTR rax, rcx
+    ja .snc_drop_plain
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    jne .snc_drop_plain
+    mov rcx, [rax + PyStrObject.ob_size]
+    test rcx, rcx
+    jz .snc_drop_plain
+    cmp rcx, 80
+    ja .snc_drop_plain
+    ; Look up module.<__name__> in mod_dict.
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get               ; err: cleared below if lookup raised
+    mov [rbp - SNC_ATTR], rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .snc_clear_and_plain
+    mov rax, [rbp - SNC_ATTR]
+    test rax, rax
+    jz .snc_drop_plain
+    V_TEST_PTR rax, rcx
+    ja .snc_drop_plain
+    mov rcx, [rax + PyObject.ob_type]
+    cmp qword [rcx + PyTypeObject.tp_call], 0
+    je .snc_drop_plain
+
+    ; Guard stack buffer size against long ModuleType subclass names.
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rdi, [rcx + PyTypeObject.tp_name]
+    extern ap_strlen
+    call ap_strlen
+    cmp rax, 80
+    ja .snc_drop_plain
+
+    ; Build "'<tp_name>' object is not callable. Did you mean: '<n>.<n>(...)'?"
+    lea rdi, [rbp - SNC_BUF]
+    CSTRING rsi, "'"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rsi, [rcx + PyTypeObject.tp_name]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' object is not callable. Did you mean: '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rcx, [rbp - SNC_NAME]
+    lea rsi, [rcx + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "."
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rcx, [rbp - SNC_NAME]
+    lea rsi, [rcx + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "(...)'?"
+    call rbt_append_cstr
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - SNC_BUF]
+    call set_exception
+    mov rdi, [rbp - SNC_ATTR]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - SNC_NAME]
+    call obj_decref
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.snc_clear_and_plain:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .snc_drop_plain
+    call obj_decref
+.snc_drop_plain:
+    mov rdi, [rbp - SNC_ATTR]
+    test rdi, rdi
+    jz .snc_drop_name
+    DECREF_V rdi, rcx
+.snc_drop_name:
+    mov rdi, [rbp - SNC_NAME]
+    test rdi, rdi
+    jz .snc_plain
+    DECREF_V rdi, rcx
+.snc_plain:
+    CSTRING rdi, `'\x01' object is not callable`
+    mov rsi, [rbp - SNC_VAL]
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_not_callable_error

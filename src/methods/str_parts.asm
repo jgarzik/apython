@@ -1957,6 +1957,11 @@ DEF_FUNC str_method_encode, SE_FRAME
 .se_errs_ok:
     mov [rbp - SE_ENC], rax
     mov rdi, rax
+    mov rsi, [rbp - SE_ERRS]
+    extern codec_dev_validate
+    call codec_dev_validate
+    ERR_M1 .se_fail
+    mov rdi, [rbp - SE_ENC]
     extern codec_id
     call codec_id
     cmp eax, -1

@@ -135,6 +135,8 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .ppa_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .ppa_bytes
 
     ; os.PathLike: one __fspath__ call, whose result must itself be a str or
     ; bytes.  Looping would let a __fspath__ returning another PathLike go
@@ -640,3 +642,94 @@ DEF_FUNC posix_fs_decode_bytes, PFD_FRAME
     leave
     ret
 END_FUNC posix_fs_decode_bytes
+
+;; ============================================================================
+;; posix_fs_decode_ascii_bytes(rdi = const uint8_t *data, rsi = size_t len)
+;;   -> rax = owned PyStrObject* decoded via ASCII + PEP 383 surrogateescape
+;;
+;; Fast path: pure ASCII goes straight to str_new_heap.
+;; Slow path: bytes 0x80..0xFF map to WTF-8 U+DC80..U+DCFF.
+;; Fails: 0
+;; ============================================================================
+PFDA_DATA  equ 8
+PFDA_LEN   equ 16
+PFDA_BUF   equ 24
+PFDA_FRAME equ 32               ; + 2 pushes = 48, 16-aligned
+global posix_fs_decode_ascii_bytes
+DEF_FUNC posix_fs_decode_ascii_bytes, PFDA_FRAME
+    push rbx
+    push r12
+    mov [rbp - PFDA_DATA], rdi
+    mov [rbp - PFDA_LEN], rsi
+    mov qword [rbp - PFDA_BUF], 0
+
+    xor ecx, ecx
+.pfda_chk:
+    cmp rcx, rsi
+    jae .pfda_clean
+    test byte [rdi + rcx], 0x80
+    jnz .pfda_slow
+    inc rcx
+    jmp .pfda_chk
+.pfda_clean:
+    call str_new_heap
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.pfda_slow:
+    mov rax, rsi
+    imul rax, rax, 3
+    inc rax
+    mov rdi, rax
+    call ap_malloc
+    test rax, rax
+    jz .pfda_oom
+    mov [rbp - PFDA_BUF], rax
+    mov rbx, rax                ; out buf
+    xor r12d, r12d              ; out len
+    mov r9, [rbp - PFDA_DATA]
+    mov r10, [rbp - PFDA_LEN]
+    xor ecx, ecx
+.pfda_loop:
+    cmp rcx, r10
+    jae .pfda_make
+    movzx eax, byte [r9 + rcx]
+    test al, 0x80
+    jnz .pfda_escape
+    mov [rbx + r12], al
+    inc r12
+    inc rcx
+    jmp .pfda_loop
+.pfda_escape:
+    mov byte [rbx + r12], 0xED
+    mov r8d, eax
+    shr r8d, 6
+    or r8d, 0xB0
+    mov [rbx + r12 + 1], r8b
+    and eax, 0x3F
+    or eax, 0x80
+    mov [rbx + r12 + 2], al
+    add r12, 3
+    inc rcx
+    jmp .pfda_loop
+.pfda_make:
+    mov rdi, rbx
+    mov rsi, r12
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, [rbp - PFDA_BUF]
+    call ap_free
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.pfda_oom:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_fs_decode_ascii_bytes

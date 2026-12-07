@@ -46187,6 +46187,412 @@ uniname_blob:
     dd 0x2448
     db "MICR ON US SYMBOL",0 ; MICR ON US SYMBOL
     db 5,1,"DASH SYMBOL",0                           ; MICR DASH SYMBOL
+    db 0,255
+    dd 0x1
+    db "START OF HEADING",0  ; START OF HEADING
+    db 9,1,"TEXT",0                                  ; START OF TEXT
+    db 0,1,"END OF TEXT",0                           ; END OF TEXT
+    db 8,1,"RANSMISSION",0                           ; END OF TRANSMISSION
+    db 2,1,"QUIRY",0                                 ; ENQUIRY
+    db 0,1,"ACKNOWLEDGE",0                           ; ACKNOWLEDGE
+    db 0,3,"HORIZONTAL TABULATION",0                 ; HORIZONTAL TABULATION
+    db 0,0,"TAB",0                                   ; TAB
+    db 0,1,"NEW LINE",0                              ; NEW LINE
+    db 0,0,"END OF LINE",0                           ; END OF LINE
+    db 0,0,"NL",0                                    ; NL
+    db 0,0,"EOL",0                                   ; EOL
+    db 0,1,"VERTICAL TABULATION",0                   ; VERTICAL TABULATION
+    db 0,3,"SHIFT OUT",0                             ; SHIFT OUT
+    db 0,0,"LOCKING-SHIFT ONE",0                     ; LOCKING-SHIFT ONE
+    db 0,1,"SHIFT IN",0                              ; SHIFT IN
+    db 0,0,"LOCKING-SHIFT ZERO",0                    ; LOCKING-SHIFT ZERO
+    db 0,1,"DATA LINK ESCAPE",0                      ; DATA LINK ESCAPE
+    db 1,1,"EVICE CONTROL ONE",0                     ; DEVICE CONTROL ONE
+    db 15,1,"TWO",0                                  ; DEVICE CONTROL TWO
+    db 16,1,"HREE",0                                 ; DEVICE CONTROL THREE
+    db 15,1,"FOUR",0                                 ; DEVICE CONTROL FOUR
+    db 0,1,"NEGATIVE ACKNOWLEDGE",0                  ; NEGATIVE ACKNOWLEDGE
+    db 0,1,"SYNCHRONOUS IDLE",0                      ; SYNCHRONOUS IDLE
+    db 0,1,"END OF TRANSMISSION BLOCK",0             ; END OF TRANSMISSION BLOCK
+    db 0,1,"CANCEL",0                                ; CANCEL
+    db 0,1,"EM",0                                    ; EM
+    db 0,3,"INFORMATION SEPARATOR FOUR",0            ; INFORMATION SEPARATOR FOUR
+    db 0,0,"FILE SEPARATOR",0                        ; FILE SEPARATOR
+    db 0,1,"INFORMATION SEPARATOR THREE",0           ; INFORMATION SEPARATOR THREE
+    db 0,0,"GROUP SEPARATOR",0                       ; GROUP SEPARATOR
+    db 0,1,"INFORMATION SEPARATOR TWO",0             ; INFORMATION SEPARATOR TWO
+    db 0,0,"RECORD SEPARATOR",0                      ; RECORD SEPARATOR
+    db 0,1,"INFORMATION SEPARATOR ONE",0             ; INFORMATION SEPARATOR ONE
+    db 0,0,"UNIT SEPARATOR",0                        ; UNIT SEPARATOR
+    db 0,96,"DELETE",0                               ; DELETE
+    db 0,1,"PADDING CHARACTER",0                     ; PADDING CHARACTER
+    db 0,1,"HIGH OCTET PRESET",0                     ; HIGH OCTET PRESET
+    db 0,1,"BREAK PERMITTED HERE",0                  ; BREAK PERMITTED HERE
+    db 0,1,"NO BREAK HERE",0                         ; NO BREAK HERE
+    db 0,3,"START OF SELECTED AREA",0                ; START OF SELECTED AREA
+    db 0,1,"END OF SELECTED AREA",0                  ; END OF SELECTED AREA
+    db 0,1,"CHARACTER TABULATION SET",0              ; CHARACTER TABULATION SET
+    db 0,0,"HORIZONTAL TABULATION SET",0             ; HORIZONTAL TABULATION SET
+    db 0,1,"CHARACTER TABULATION WITH JUSTIFICATION",0 ; CHARACTER TABULATION WITH JUSTIFICATION
+    db 0,0,"HORIZONTAL TABULATION WITH JUSTIFICATION",0 ; HORIZONTAL TABULATION WITH JUSTIFICATION
+    db 0,1,"LINE TABULATION SET",0                   ; LINE TABULATION SET
+    db 0,0,"VERTICAL TABULATION SET",0               ; VERTICAL TABULATION SET
+    db 0,1,"PARTIAL LINE FORWARD",0                  ; PARTIAL LINE FORWARD
+    db 13,0,"DOWN",0                                 ; PARTIAL LINE DOWN
+    db 13,1,"BACKWARD",0                             ; PARTIAL LINE BACKWARD
+    db 13,0,"UP",0                                   ; PARTIAL LINE UP
+    db 0,1,"REVERSE LINE FEED",0                     ; REVERSE LINE FEED
+    db 8,0,"INDEX",0                                 ; REVERSE INDEX
+    db 0,1,"SINGLE SHIFT TWO",0                      ; SINGLE SHIFT TWO
+    db 6,0,"-SHIFT-2",0                              ; SINGLE-SHIFT-2
+    db 6,1," SHIFT THREE",0                          ; SINGLE SHIFT THREE
+    db 6,0,"-SHIFT-3",0                              ; SINGLE-SHIFT-3
+    db 0,1,"DEVICE CONTROL STRING",0                 ; DEVICE CONTROL STRING
+    db 0,1,"PRIVATE USE ONE",0                       ; PRIVATE USE ONE
+    db 11,0,"-1",0                                   ; PRIVATE USE-1
+    db 11,1," TWO",0                                 ; PRIVATE USE TWO
+    db 11,0,"-2",0                                   ; PRIVATE USE-2
+    db 0,1,"SET TRANSMIT STATE",0                    ; SET TRANSMIT STATE
+    db 0,1,"CANCEL CHARACTER",0                      ; CANCEL CHARACTER
+    db 0,1,"MESSAGE WAITING",0                       ; MESSAGE WAITING
+    db 0,1,"START OF GUARDED AREA",0                 ; START OF GUARDED AREA
+    db 9,0,"PROTECTED AREA",0                        ; START OF PROTECTED AREA
+    db 0,1,"END OF GUARDED AREA",0                   ; END OF GUARDED AREA
+    db 7,0,"PROTECTED AREA",0                        ; END OF PROTECTED AREA
+    db 0,1,"START OF STRING",0                       ; START OF STRING
+    db 1,1,"INGLE GRAPHIC CHARACTER INTRODUCER",0    ; SINGLE GRAPHIC CHARACTER INTRODUCER
+    db 7,1,"CHARACTER INTRODUCER",0                  ; SINGLE CHARACTER INTRODUCER
+    db 0,1,"CONTROL SEQUENCE INTRODUCER",0           ; CONTROL SEQUENCE INTRODUCER
+    db 0,1,"STRING TERMINATOR",0                     ; STRING TERMINATOR
+    db 0,1,"OPERATING SYSTEM COMMAND",0              ; OPERATING SYSTEM COMMAND
+    db 0,1,"PRIVACY MESSAGE",0                       ; PRIVACY MESSAGE
+    db 0,1,"APPLICATION PROGRAM COMMAND",0           ; APPLICATION PROGRAM COMMAND
+    db 0,255
+    dd 0x34F
+    db "CGJ",0             ; CGJ
+    db 0,255
+    dd 0x616
+    db "ARABIC SMALL HIGH LIGATURE ALEF WITH YEH BARREE",0 ; ARABIC SMALL HIGH LIGATURE ALEF WITH YEH BARREE
+    db 0,243,"SYRIAC SUBLINEAR COLON SKEWED LEFT",0  ; SYRIAC SUBLINEAR COLON SKEWED LEFT
+    db 0,255
+    dd 0xCDE
+    db "KANNADA LETTER LLLA",0 ; KANNADA LETTER LLLA
+    db 0,255
+    dd 0xE9D
+    db "LAO LETTER FO FON",0 ; LAO LETTER FO FON
+    db 15,2,"AY",0                                   ; LAO LETTER FO FAY
+    db 11,4,"RO",0                                   ; LAO LETTER RO
+    db 11,2,"LO",0                                   ; LAO LETTER LO
+    db 0,255
+    dd 0xFD0
+    db "TIBETAN MARK BKA- SHOG GI MGO RGYAN",0 ; TIBETAN MARK BKA- SHOG GI MGO RGYAN
+    db 0,255
+    dd 0x11EC
+    db "HANGUL JONGSEONG YESIEUNG-KIYEOK",0 ; HANGUL JONGSEONG YESIEUNG-KIYEOK
+    db 26,1,"SSANGKIYEOK",0                          ; HANGUL JONGSEONG YESIEUNG-SSANGKIYEOK
+    db 17,1,"SSANGYESIEUNG",0                        ; HANGUL JONGSEONG SSANGYESIEUNG
+    db 17,1,"YESIEUNG-KHIEUKH",0                     ; HANGUL JONGSEONG YESIEUNG-KHIEUKH
+    db 0,255
+    dd 0x180B
+    db "FVS1",0           ; FVS1
+    db 3,1,"2",0                                     ; FVS2
+    db 3,1,"3",0                                     ; FVS3
+    db 0,1,"MVS",0                                   ; MVS
+    db 0,1,"FVS4",0                                  ; FVS4
+    db 0,255
+    dd 0x1BBD
+    db "SUNDANESE LETTER ARCHAIC I",0 ; SUNDANESE LETTER ARCHAIC I
+    db 0,255
+    dd 0x202F
+    db "NNBSP",0          ; NNBSP
+    db 0,48,"MMSP",0                                 ; MMSP
+    db 0,1,"WJ",0                                    ; WJ
+    db 0,255
+    dd 0x2B7A
+    db "LEFTWARDS TRIANGLE-HEADED ARROW WITH DOUBLE VERTICAL STROKE",0 ; LEFTWARDS TRIANGLE-HEADED ARROW WITH DOUBLE VERTICAL STROKE
+    db 0,2,"RIGHTWARDS TRIANGLE-HEADED ARROW WITH DOUBLE VERTICAL STROKE",0 ; RIGHTWARDS TRIANGLE-HEADED ARROW WITH DOUBLE VERTICAL STROKE
+    db 0,255
+    dd 0xA015
+    db "YI SYLLABLE ITERATION MARK",0 ; YI SYLLABLE ITERATION MARK
+    db 0,255
+    dd 0xAA6E
+    db "MYANMAR LETTER KHAMTI LLA",0 ; MYANMAR LETTER KHAMTI LLA
+    db 0,255
+    dd 0xFE00
+    db "VS1",0            ; VS1
+    db 2,1,"2",0                                     ; VS2
+    db 2,1,"3",0                                     ; VS3
+    db 2,1,"4",0                                     ; VS4
+    db 2,1,"5",0                                     ; VS5
+    db 2,1,"6",0                                     ; VS6
+    db 2,1,"7",0                                     ; VS7
+    db 2,1,"8",0                                     ; VS8
+    db 2,1,"9",0                                     ; VS9
+    db 2,1,"10",0                                    ; VS10
+    db 3,1,"1",0                                     ; VS11
+    db 3,1,"2",0                                     ; VS12
+    db 3,1,"3",0                                     ; VS13
+    db 3,1,"4",0                                     ; VS14
+    db 3,1,"5",0                                     ; VS15
+    db 3,1,"6",0                                     ; VS16
+    db 0,255
+    dd 0x122D4
+    db "CUNEIFORM SIGN NU11 TENU",0 ; CUNEIFORM SIGN NU11 TENU
+    db 20,1,"OVER NU11 BUR OVER BUR",0               ; CUNEIFORM SIGN NU11 OVER NU11 BUR OVER BUR
+    db 0,255
+    dd 0x16E56
+    db "MEDEFAIDRIN CAPITAL LETTER H",0 ; MEDEFAIDRIN CAPITAL LETTER H
+    db 27,1,"NG",0                                   ; MEDEFAIDRIN CAPITAL LETTER NG
+    db 12,31,"SMALL LETTER H",0                      ; MEDEFAIDRIN SMALL LETTER H
+    db 25,1,"NG",0                                   ; MEDEFAIDRIN SMALL LETTER NG
+    db 0,255
+    dd 0x1B001
+    db "HENTAIGANA LETTER E-1",0 ; HENTAIGANA LETTER E-1
+    db 0,255
+    dd 0x1D0C5
+    db "BYZANTINE MUSICAL SYMBOL FTHORA SKLIRON CHROMA VASIS",0 ; BYZANTINE MUSICAL SYMBOL FTHORA SKLIRON CHROMA VASIS
+    db 0,255
+    dd 0xE0100
+    db "VS17",0          ; VS17
+    db 3,1,"8",0                                     ; VS18
+    db 3,1,"9",0                                     ; VS19
+    db 2,1,"20",0                                    ; VS20
+    db 3,1,"1",0                                     ; VS21
+    db 3,1,"2",0                                     ; VS22
+    db 3,1,"3",0                                     ; VS23
+    db 3,1,"4",0                                     ; VS24
+    db 3,1,"5",0                                     ; VS25
+    db 3,1,"6",0                                     ; VS26
+    db 3,1,"7",0                                     ; VS27
+    db 3,1,"8",0                                     ; VS28
+    db 3,1,"9",0                                     ; VS29
+    db 2,1,"30",0                                    ; VS30
+    db 3,1,"1",0                                     ; VS31
+    db 3,1,"2",0                                     ; VS32
+    db 3,1,"3",0                                     ; VS33
+    db 3,1,"4",0                                     ; VS34
+    db 3,1,"5",0                                     ; VS35
+    db 3,1,"6",0                                     ; VS36
+    db 3,1,"7",0                                     ; VS37
+    db 3,1,"8",0                                     ; VS38
+    db 3,1,"9",0                                     ; VS39
+    db 2,1,"40",0                                    ; VS40
+    db 3,1,"1",0                                     ; VS41
+    db 3,1,"2",0                                     ; VS42
+    db 3,1,"3",0                                     ; VS43
+    db 3,1,"4",0                                     ; VS44
+    db 3,1,"5",0                                     ; VS45
+    db 3,1,"6",0                                     ; VS46
+    db 3,1,"7",0                                     ; VS47
+    db 3,1,"8",0                                     ; VS48
+    db 3,1,"9",0                                     ; VS49
+    db 2,1,"50",0                                    ; VS50
+    db 3,1,"1",0                                     ; VS51
+    db 3,1,"2",0                                     ; VS52
+    db 3,1,"3",0                                     ; VS53
+    db 3,1,"4",0                                     ; VS54
+    db 3,1,"5",0                                     ; VS55
+    db 3,1,"6",0                                     ; VS56
+    db 3,1,"7",0                                     ; VS57
+    db 3,1,"8",0                                     ; VS58
+    db 3,1,"9",0                                     ; VS59
+    db 2,1,"60",0                                    ; VS60
+    db 3,1,"1",0                                     ; VS61
+    db 3,1,"2",0                                     ; VS62
+    db 3,1,"3",0                                     ; VS63
+    db 3,1,"4",0                                     ; VS64
+    db 3,1,"5",0                                     ; VS65
+    db 3,1,"6",0                                     ; VS66
+    db 3,1,"7",0                                     ; VS67
+    db 3,1,"8",0                                     ; VS68
+    db 3,1,"9",0                                     ; VS69
+    db 2,1,"70",0                                    ; VS70
+    db 3,1,"1",0                                     ; VS71
+    db 3,1,"2",0                                     ; VS72
+    db 3,1,"3",0                                     ; VS73
+    db 3,1,"4",0                                     ; VS74
+    db 3,1,"5",0                                     ; VS75
+    db 3,1,"6",0                                     ; VS76
+    db 3,1,"7",0                                     ; VS77
+    db 3,1,"8",0                                     ; VS78
+    db 3,1,"9",0                                     ; VS79
+    db 2,1,"80",0                                    ; VS80
+    db 3,1,"1",0                                     ; VS81
+    db 3,1,"2",0                                     ; VS82
+    db 3,1,"3",0                                     ; VS83
+    db 3,1,"4",0                                     ; VS84
+    db 3,1,"5",0                                     ; VS85
+    db 3,1,"6",0                                     ; VS86
+    db 3,1,"7",0                                     ; VS87
+    db 3,1,"8",0                                     ; VS88
+    db 3,1,"9",0                                     ; VS89
+    db 2,1,"90",0                                    ; VS90
+    db 3,1,"1",0                                     ; VS91
+    db 3,1,"2",0                                     ; VS92
+    db 3,1,"3",0                                     ; VS93
+    db 3,1,"4",0                                     ; VS94
+    db 3,1,"5",0                                     ; VS95
+    db 3,1,"6",0                                     ; VS96
+    db 3,1,"7",0                                     ; VS97
+    db 3,1,"8",0                                     ; VS98
+    db 3,1,"9",0                                     ; VS99
+    db 2,1,"100",0                                   ; VS100
+    db 4,1,"1",0                                     ; VS101
+    db 4,1,"2",0                                     ; VS102
+    db 4,1,"3",0                                     ; VS103
+    db 4,1,"4",0                                     ; VS104
+    db 4,1,"5",0                                     ; VS105
+    db 4,1,"6",0                                     ; VS106
+    db 4,1,"7",0                                     ; VS107
+    db 4,1,"8",0                                     ; VS108
+    db 4,1,"9",0                                     ; VS109
+    db 3,1,"10",0                                    ; VS110
+    db 4,1,"1",0                                     ; VS111
+    db 4,1,"2",0                                     ; VS112
+    db 4,1,"3",0                                     ; VS113
+    db 4,1,"4",0                                     ; VS114
+    db 4,1,"5",0                                     ; VS115
+    db 4,1,"6",0                                     ; VS116
+    db 4,1,"7",0                                     ; VS117
+    db 4,1,"8",0                                     ; VS118
+    db 4,1,"9",0                                     ; VS119
+    db 3,1,"20",0                                    ; VS120
+    db 4,1,"1",0                                     ; VS121
+    db 4,1,"2",0                                     ; VS122
+    db 4,1,"3",0                                     ; VS123
+    db 4,1,"4",0                                     ; VS124
+    db 4,1,"5",0                                     ; VS125
+    db 4,1,"6",0                                     ; VS126
+    db 4,1,"7",0                                     ; VS127
+    db 4,1,"8",0                                     ; VS128
+    db 4,1,"9",0                                     ; VS129
+    db 3,1,"30",0                                    ; VS130
+    db 4,1,"1",0                                     ; VS131
+    db 4,1,"2",0                                     ; VS132
+    db 4,1,"3",0                                     ; VS133
+    db 4,1,"4",0                                     ; VS134
+    db 4,1,"5",0                                     ; VS135
+    db 4,1,"6",0                                     ; VS136
+    db 4,1,"7",0                                     ; VS137
+    db 4,1,"8",0                                     ; VS138
+    db 4,1,"9",0                                     ; VS139
+    db 3,1,"40",0                                    ; VS140
+    db 4,1,"1",0                                     ; VS141
+    db 4,1,"2",0                                     ; VS142
+    db 4,1,"3",0                                     ; VS143
+    db 4,1,"4",0                                     ; VS144
+    db 4,1,"5",0                                     ; VS145
+    db 4,1,"6",0                                     ; VS146
+    db 4,1,"7",0                                     ; VS147
+    db 4,1,"8",0                                     ; VS148
+    db 4,1,"9",0                                     ; VS149
+    db 3,1,"50",0                                    ; VS150
+    db 4,1,"1",0                                     ; VS151
+    db 4,1,"2",0                                     ; VS152
+    db 4,1,"3",0                                     ; VS153
+    db 4,1,"4",0                                     ; VS154
+    db 4,1,"5",0                                     ; VS155
+    db 4,1,"6",0                                     ; VS156
+    db 4,1,"7",0                                     ; VS157
+    db 4,1,"8",0                                     ; VS158
+    db 4,1,"9",0                                     ; VS159
+    db 3,1,"60",0                                    ; VS160
+    db 4,1,"1",0                                     ; VS161
+    db 4,1,"2",0                                     ; VS162
+    db 4,1,"3",0                                     ; VS163
+    db 4,1,"4",0                                     ; VS164
+    db 4,1,"5",0                                     ; VS165
+    db 4,1,"6",0                                     ; VS166
+    db 4,1,"7",0                                     ; VS167
+    db 4,1,"8",0                                     ; VS168
+    db 4,1,"9",0                                     ; VS169
+    db 3,1,"70",0                                    ; VS170
+    db 4,1,"1",0                                     ; VS171
+    db 4,1,"2",0                                     ; VS172
+    db 4,1,"3",0                                     ; VS173
+    db 4,1,"4",0                                     ; VS174
+    db 4,1,"5",0                                     ; VS175
+    db 4,1,"6",0                                     ; VS176
+    db 4,1,"7",0                                     ; VS177
+    db 4,1,"8",0                                     ; VS178
+    db 4,1,"9",0                                     ; VS179
+    db 3,1,"80",0                                    ; VS180
+    db 4,1,"1",0                                     ; VS181
+    db 4,1,"2",0                                     ; VS182
+    db 4,1,"3",0                                     ; VS183
+    db 4,1,"4",0                                     ; VS184
+    db 4,1,"5",0                                     ; VS185
+    db 4,1,"6",0                                     ; VS186
+    db 4,1,"7",0                                     ; VS187
+    db 4,1,"8",0                                     ; VS188
+    db 4,1,"9",0                                     ; VS189
+    db 3,1,"90",0                                    ; VS190
+    db 4,1,"1",0                                     ; VS191
+    db 4,1,"2",0                                     ; VS192
+    db 4,1,"3",0                                     ; VS193
+    db 4,1,"4",0                                     ; VS194
+    db 4,1,"5",0                                     ; VS195
+    db 4,1,"6",0                                     ; VS196
+    db 4,1,"7",0                                     ; VS197
+    db 4,1,"8",0                                     ; VS198
+    db 4,1,"9",0                                     ; VS199
+    db 2,1,"200",0                                   ; VS200
+    db 4,1,"1",0                                     ; VS201
+    db 4,1,"2",0                                     ; VS202
+    db 4,1,"3",0                                     ; VS203
+    db 4,1,"4",0                                     ; VS204
+    db 4,1,"5",0                                     ; VS205
+    db 4,1,"6",0                                     ; VS206
+    db 4,1,"7",0                                     ; VS207
+    db 4,1,"8",0                                     ; VS208
+    db 4,1,"9",0                                     ; VS209
+    db 3,1,"10",0                                    ; VS210
+    db 4,1,"1",0                                     ; VS211
+    db 4,1,"2",0                                     ; VS212
+    db 4,1,"3",0                                     ; VS213
+    db 4,1,"4",0                                     ; VS214
+    db 4,1,"5",0                                     ; VS215
+    db 4,1,"6",0                                     ; VS216
+    db 4,1,"7",0                                     ; VS217
+    db 4,1,"8",0                                     ; VS218
+    db 4,1,"9",0                                     ; VS219
+    db 3,1,"20",0                                    ; VS220
+    db 4,1,"1",0                                     ; VS221
+    db 4,1,"2",0                                     ; VS222
+    db 4,1,"3",0                                     ; VS223
+    db 4,1,"4",0                                     ; VS224
+    db 4,1,"5",0                                     ; VS225
+    db 4,1,"6",0                                     ; VS226
+    db 4,1,"7",0                                     ; VS227
+    db 4,1,"8",0                                     ; VS228
+    db 4,1,"9",0                                     ; VS229
+    db 3,1,"30",0                                    ; VS230
+    db 4,1,"1",0                                     ; VS231
+    db 4,1,"2",0                                     ; VS232
+    db 4,1,"3",0                                     ; VS233
+    db 4,1,"4",0                                     ; VS234
+    db 4,1,"5",0                                     ; VS235
+    db 4,1,"6",0                                     ; VS236
+    db 4,1,"7",0                                     ; VS237
+    db 4,1,"8",0                                     ; VS238
+    db 4,1,"9",0                                     ; VS239
+    db 3,1,"40",0                                    ; VS240
+    db 4,1,"1",0                                     ; VS241
+    db 4,1,"2",0                                     ; VS242
+    db 4,1,"3",0                                     ; VS243
+    db 4,1,"4",0                                     ; VS244
+    db 4,1,"5",0                                     ; VS245
+    db 4,1,"6",0                                     ; VS246
+    db 4,1,"7",0                                     ; VS247
+    db 4,1,"8",0                                     ; VS248
+    db 4,1,"9",0                                     ; VS249
+    db 3,1,"50",0                                    ; VS250
+    db 4,1,"1",0                                     ; VS251
+    db 4,1,"2",0                                     ; VS252
+    db 4,1,"3",0                                     ; VS253
+    db 4,1,"4",0                                     ; VS254
+    db 4,1,"5",0                                     ; VS255
+    db 4,1,"6",0                                     ; VS256
 global uniname_blob_end
 uniname_blob_end:
 
@@ -46204,3 +46610,468 @@ uniname_cjk_ranges:
     dd 0x31350,0x323AF
 global uniname_cjk_ranges_end
 uniname_cjk_ranges_end:
+
+global uniname_named_seqs
+uniname_named_seqs:
+    db 18,7,"KEYCAP NUMBER SIGN",0x23,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 15,7,"KEYCAP ASTERISK",0x2A,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 17,7,"KEYCAP DIGIT ZERO",0x30,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 16,7,"KEYCAP DIGIT ONE",0x31,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 16,7,"KEYCAP DIGIT TWO",0x32,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 18,7,"KEYCAP DIGIT THREE",0x33,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 17,7,"KEYCAP DIGIT FOUR",0x34,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 17,7,"KEYCAP DIGIT FIVE",0x35,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 16,7,"KEYCAP DIGIT SIX",0x36,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 18,7,"KEYCAP DIGIT SEVEN",0x37,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 18,7,"KEYCAP DIGIT EIGHT",0x38,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 17,7,"KEYCAP DIGIT NINE",0x39,0xEF,0xB8,0x8F,0xE2,0x83,0xA3
+    db 44,4,"LATIN CAPITAL LETTER A WITH MACRON AND GRAVE",0xC4,0x80,0xCC,0x80
+    db 42,4,"LATIN SMALL LETTER A WITH MACRON AND GRAVE",0xC4,0x81,0xCC,0x80
+    db 44,4,"LATIN CAPITAL LETTER I WITH MACRON AND GRAVE",0xC4,0xAA,0xCC,0x80
+    db 42,4,"LATIN SMALL LETTER I WITH MACRON AND GRAVE",0xC4,0xAB,0xCC,0x80
+    db 44,4,"LATIN CAPITAL LETTER U WITH MACRON AND GRAVE",0xC5,0xAA,0xCC,0x80
+    db 42,4,"LATIN SMALL LETTER U WITH MACRON AND GRAVE",0xC5,0xAB,0xCC,0x80
+    db 47,3,"LATIN CAPITAL LETTER E WITH VERTICAL LINE BELOW",0x45,0xCC,0xA9
+    db 45,3,"LATIN SMALL LETTER E WITH VERTICAL LINE BELOW",0x65,0xCC,0xA9
+    db 57,4,"LATIN CAPITAL LETTER E WITH VERTICAL LINE BELOW AND GRAVE",0xC3,0x88,0xCC,0xA9
+    db 55,4,"LATIN SMALL LETTER E WITH VERTICAL LINE BELOW AND GRAVE",0xC3,0xA8,0xCC,0xA9
+    db 57,4,"LATIN CAPITAL LETTER E WITH VERTICAL LINE BELOW AND ACUTE",0xC3,0x89,0xCC,0xA9
+    db 55,4,"LATIN SMALL LETTER E WITH VERTICAL LINE BELOW AND ACUTE",0xC3,0xA9,0xCC,0xA9
+    db 47,3,"LATIN CAPITAL LETTER O WITH VERTICAL LINE BELOW",0x4F,0xCC,0xA9
+    db 45,3,"LATIN SMALL LETTER O WITH VERTICAL LINE BELOW",0x6F,0xCC,0xA9
+    db 57,4,"LATIN CAPITAL LETTER O WITH VERTICAL LINE BELOW AND GRAVE",0xC3,0x92,0xCC,0xA9
+    db 55,4,"LATIN SMALL LETTER O WITH VERTICAL LINE BELOW AND GRAVE",0xC3,0xB2,0xCC,0xA9
+    db 57,4,"LATIN CAPITAL LETTER O WITH VERTICAL LINE BELOW AND ACUTE",0xC3,0x93,0xCC,0xA9
+    db 55,4,"LATIN SMALL LETTER O WITH VERTICAL LINE BELOW AND ACUTE",0xC3,0xB3,0xCC,0xA9
+    db 47,3,"LATIN CAPITAL LETTER S WITH VERTICAL LINE BELOW",0x53,0xCC,0xA9
+    db 45,3,"LATIN SMALL LETTER S WITH VERTICAL LINE BELOW",0x73,0xCC,0xA9
+    db 49,4,"LATIN CAPITAL LETTER E WITH CIRCUMFLEX AND MACRON",0xC3,0x8A,0xCC,0x84
+    db 47,4,"LATIN SMALL LETTER E WITH CIRCUMFLEX AND MACRON",0xC3,0xAA,0xCC,0x84
+    db 48,4,"LATIN CAPITAL LETTER E WITH CIRCUMFLEX AND CARON",0xC3,0x8A,0xCC,0x8C
+    db 46,4,"LATIN SMALL LETTER E WITH CIRCUMFLEX AND CARON",0xC3,0xAA,0xCC,0x8C
+    db 45,5,"LATIN SMALL LETTER I WITH DOT ABOVE AND ACUTE",0x69,0xCC,0x87,0xCC,0x81
+    db 38,4,"LATIN SMALL LETTER NG WITH TILDE ABOVE",0x6E,0xCD,0xA0,0x67
+    db 44,4,"LATIN CAPITAL LETTER A WITH OGONEK AND ACUTE",0xC4,0x84,0xCC,0x81
+    db 42,4,"LATIN SMALL LETTER A WITH OGONEK AND ACUTE",0xC4,0x85,0xCC,0x81
+    db 44,4,"LATIN CAPITAL LETTER A WITH OGONEK AND TILDE",0xC4,0x84,0xCC,0x83
+    db 42,4,"LATIN SMALL LETTER A WITH OGONEK AND TILDE",0xC4,0x85,0xCC,0x83
+    db 44,4,"LATIN CAPITAL LETTER E WITH OGONEK AND ACUTE",0xC4,0x98,0xCC,0x81
+    db 42,4,"LATIN SMALL LETTER E WITH OGONEK AND ACUTE",0xC4,0x99,0xCC,0x81
+    db 44,4,"LATIN CAPITAL LETTER E WITH OGONEK AND TILDE",0xC4,0x98,0xCC,0x83
+    db 42,4,"LATIN SMALL LETTER E WITH OGONEK AND TILDE",0xC4,0x99,0xCC,0x83
+    db 47,4,"LATIN CAPITAL LETTER E WITH DOT ABOVE AND ACUTE",0xC4,0x96,0xCC,0x81
+    db 45,4,"LATIN SMALL LETTER E WITH DOT ABOVE AND ACUTE",0xC4,0x97,0xCC,0x81
+    db 47,4,"LATIN CAPITAL LETTER E WITH DOT ABOVE AND TILDE",0xC4,0x96,0xCC,0x83
+    db 45,4,"LATIN SMALL LETTER E WITH DOT ABOVE AND TILDE",0xC4,0x97,0xCC,0x83
+    db 45,5,"LATIN SMALL LETTER I WITH DOT ABOVE AND GRAVE",0x69,0xCC,0x87,0xCC,0x80
+    db 45,5,"LATIN SMALL LETTER I WITH DOT ABOVE AND TILDE",0x69,0xCC,0x87,0xCC,0x83
+    db 44,4,"LATIN CAPITAL LETTER I WITH OGONEK AND ACUTE",0xC4,0xAE,0xCC,0x81
+    db 56,6,"LATIN SMALL LETTER I WITH OGONEK AND DOT ABOVE AND ACUTE",0xC4,0xAF,0xCC,0x87,0xCC,0x81
+    db 44,4,"LATIN CAPITAL LETTER I WITH OGONEK AND TILDE",0xC4,0xAE,0xCC,0x83
+    db 56,6,"LATIN SMALL LETTER I WITH OGONEK AND DOT ABOVE AND TILDE",0xC4,0xAF,0xCC,0x87,0xCC,0x83
+    db 33,3,"LATIN CAPITAL LETTER J WITH TILDE",0x4A,0xCC,0x83
+    db 45,5,"LATIN SMALL LETTER J WITH DOT ABOVE AND TILDE",0x6A,0xCC,0x87,0xCC,0x83
+    db 33,3,"LATIN CAPITAL LETTER L WITH TILDE",0x4C,0xCC,0x83
+    db 31,3,"LATIN SMALL LETTER L WITH TILDE",0x6C,0xCC,0x83
+    db 33,3,"LATIN CAPITAL LETTER M WITH TILDE",0x4D,0xCC,0x83
+    db 31,3,"LATIN SMALL LETTER M WITH TILDE",0x6D,0xCC,0x83
+    db 33,3,"LATIN CAPITAL LETTER R WITH TILDE",0x52,0xCC,0x83
+    db 31,3,"LATIN SMALL LETTER R WITH TILDE",0x72,0xCC,0x83
+    db 44,4,"LATIN CAPITAL LETTER U WITH OGONEK AND ACUTE",0xC5,0xB2,0xCC,0x81
+    db 42,4,"LATIN SMALL LETTER U WITH OGONEK AND ACUTE",0xC5,0xB3,0xCC,0x81
+    db 44,4,"LATIN CAPITAL LETTER U WITH OGONEK AND TILDE",0xC5,0xB2,0xCC,0x83
+    db 42,4,"LATIN SMALL LETTER U WITH OGONEK AND TILDE",0xC5,0xB3,0xCC,0x83
+    db 44,4,"LATIN CAPITAL LETTER U WITH MACRON AND ACUTE",0xC5,0xAA,0xCC,0x81
+    db 42,4,"LATIN SMALL LETTER U WITH MACRON AND ACUTE",0xC5,0xAB,0xCC,0x81
+    db 44,4,"LATIN CAPITAL LETTER U WITH MACRON AND TILDE",0xC5,0xAA,0xCC,0x83
+    db 42,4,"LATIN SMALL LETTER U WITH MACRON AND TILDE",0xC5,0xAB,0xCC,0x83
+    db 32,4,"LATIN SMALL LETTER AE WITH GRAVE",0xC3,0xA6,0xCC,0x80
+    db 36,4,"LATIN SMALL LETTER OPEN O WITH GRAVE",0xC9,0x94,0xCC,0x80
+    db 36,4,"LATIN SMALL LETTER OPEN O WITH ACUTE",0xC9,0x94,0xCC,0x81
+    db 38,4,"LATIN SMALL LETTER TURNED V WITH GRAVE",0xCA,0x8C,0xCC,0x80
+    db 38,4,"LATIN SMALL LETTER TURNED V WITH ACUTE",0xCA,0x8C,0xCC,0x81
+    db 35,4,"LATIN SMALL LETTER SCHWA WITH GRAVE",0xC9,0x99,0xCC,0x80
+    db 35,4,"LATIN SMALL LETTER SCHWA WITH ACUTE",0xC9,0x99,0xCC,0x81
+    db 42,4,"LATIN SMALL LETTER HOOKED SCHWA WITH GRAVE",0xC9,0x9A,0xCC,0x80
+    db 42,4,"LATIN SMALL LETTER HOOKED SCHWA WITH ACUTE",0xC9,0x9A,0xCC,0x81
+    db 46,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH ALEF",0xD8,0xA6,0xD8,0xA7
+    db 45,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH WAW",0xD8,0xA6,0xD9,0x88
+    db 54,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH ALEF MAKSURA",0xD8,0xA6,0xD9,0x89
+    db 44,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH OE",0xD8,0xA6,0xDB,0x86
+    db 43,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH U",0xD8,0xA6,0xDB,0x87
+    db 44,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH YU",0xD8,0xA6,0xDB,0x88
+    db 43,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH E",0xD8,0xA6,0xDB,0x90
+    db 44,4,"ARABIC SEQUENCE YEH WITH HAMZA ABOVE WITH AE",0xD8,0xA6,0xDB,0x95
+    db 31,4,"ARABIC SEQUENCE NOON WITH KEHEH",0xD9,0x86,0xDA,0xA9
+    db 33,6,"DEVANAGARI SEQUENCE FOR LETTER QA",0xE0,0xA4,0x95,0xE0,0xA4,0xBC
+    db 35,6,"DEVANAGARI SEQUENCE FOR LETTER KHHA",0xE0,0xA4,0x96,0xE0,0xA4,0xBC
+    db 35,6,"DEVANAGARI SEQUENCE FOR LETTER GHHA",0xE0,0xA4,0x97,0xE0,0xA4,0xBC
+    db 33,6,"DEVANAGARI SEQUENCE FOR LETTER ZA",0xE0,0xA4,0x9C,0xE0,0xA4,0xBC
+    db 36,6,"DEVANAGARI SEQUENCE FOR LETTER DDDHA",0xE0,0xA4,0xA1,0xE0,0xA4,0xBC
+    db 34,6,"DEVANAGARI SEQUENCE FOR LETTER RHA",0xE0,0xA4,0xA2,0xE0,0xA4,0xBC
+    db 33,6,"DEVANAGARI SEQUENCE FOR LETTER FA",0xE0,0xA4,0xAB,0xE0,0xA4,0xBC
+    db 34,6,"DEVANAGARI SEQUENCE FOR LETTER YYA",0xE0,0xA4,0xAF,0xE0,0xA4,0xBC
+    db 31,6,"BENGALI SEQUENCE FOR LETTER RRA",0xE0,0xA6,0xA1,0xE0,0xA6,0xBC
+    db 31,6,"BENGALI SEQUENCE FOR LETTER RHA",0xE0,0xA6,0xA2,0xE0,0xA6,0xBC
+    db 31,6,"BENGALI SEQUENCE FOR LETTER YYA",0xE0,0xA6,0xAF,0xE0,0xA6,0xBC
+    db 32,6,"GURMUKHI SEQUENCE FOR LETTER LLA",0xE0,0xA8,0xB2,0xE0,0xA8,0xBC
+    db 32,6,"GURMUKHI SEQUENCE FOR LETTER SHA",0xE0,0xA8,0xB8,0xE0,0xA8,0xBC
+    db 33,6,"GURMUKHI SEQUENCE FOR LETTER KHHA",0xE0,0xA8,0x96,0xE0,0xA8,0xBC
+    db 33,6,"GURMUKHI SEQUENCE FOR LETTER GHHA",0xE0,0xA8,0x97,0xE0,0xA8,0xBC
+    db 31,6,"GURMUKHI SEQUENCE FOR LETTER ZA",0xE0,0xA8,0x9C,0xE0,0xA8,0xBC
+    db 31,6,"GURMUKHI SEQUENCE FOR LETTER FA",0xE0,0xA8,0xAB,0xE0,0xA8,0xBC
+    db 29,6,"ORIYA SEQUENCE FOR LETTER RRA",0xE0,0xAC,0xA1,0xE0,0xAC,0xBC
+    db 29,6,"ORIYA SEQUENCE FOR LETTER RHA",0xE0,0xAC,0xA2,0xE0,0xAC,0xBC
+    db 21,9,"BENGALI LETTER KHINYA",0xE0,0xA6,0x95,0xE0,0xA7,0x8D,0xE0,0xA6,0xB7
+    db 17,6,"TAMIL CONSONANT K",0xE0,0xAE,0x95,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT NG",0xE0,0xAE,0x99,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT C",0xE0,0xAE,0x9A,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT NY",0xE0,0xAE,0x9E,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT TT",0xE0,0xAE,0x9F,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT NN",0xE0,0xAE,0xA3,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT T",0xE0,0xAE,0xA4,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT N",0xE0,0xAE,0xA8,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT P",0xE0,0xAE,0xAA,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT M",0xE0,0xAE,0xAE,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT Y",0xE0,0xAE,0xAF,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT R",0xE0,0xAE,0xB0,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT L",0xE0,0xAE,0xB2,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT V",0xE0,0xAE,0xB5,0xE0,0xAF,0x8D
+    db 19,6,"TAMIL CONSONANT LLL",0xE0,0xAE,0xB4,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT LL",0xE0,0xAE,0xB3,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT RR",0xE0,0xAE,0xB1,0xE0,0xAF,0x8D
+    db 19,6,"TAMIL CONSONANT NNN",0xE0,0xAE,0xA9,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT J",0xE0,0xAE,0x9C,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT SH",0xE0,0xAE,0xB6,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL CONSONANT SS",0xE0,0xAE,0xB7,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT S",0xE0,0xAE,0xB8,0xE0,0xAF,0x8D
+    db 17,6,"TAMIL CONSONANT H",0xE0,0xAE,0xB9,0xE0,0xAF,0x8D
+    db 19,12,"TAMIL CONSONANT KSS",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x8D
+    db 18,6,"TAMIL SYLLABLE KAA",0xE0,0xAE,0x95,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE KI",0xE0,0xAE,0x95,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE KII",0xE0,0xAE,0x95,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE KU",0xE0,0xAE,0x95,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE KUU",0xE0,0xAE,0x95,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE KE",0xE0,0xAE,0x95,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE KEE",0xE0,0xAE,0x95,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE KAI",0xE0,0xAE,0x95,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE KO",0xE0,0xAE,0x95,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE KOO",0xE0,0xAE,0x95,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE KAU",0xE0,0xAE,0x95,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE NGAA",0xE0,0xAE,0x99,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE NGI",0xE0,0xAE,0x99,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE NGII",0xE0,0xAE,0x99,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE NGU",0xE0,0xAE,0x99,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE NGUU",0xE0,0xAE,0x99,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE NGE",0xE0,0xAE,0x99,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE NGEE",0xE0,0xAE,0x99,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE NGAI",0xE0,0xAE,0x99,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE NGO",0xE0,0xAE,0x99,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE NGOO",0xE0,0xAE,0x99,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE NGAU",0xE0,0xAE,0x99,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE CAA",0xE0,0xAE,0x9A,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE CI",0xE0,0xAE,0x9A,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE CII",0xE0,0xAE,0x9A,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE CU",0xE0,0xAE,0x9A,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE CUU",0xE0,0xAE,0x9A,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE CE",0xE0,0xAE,0x9A,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE CEE",0xE0,0xAE,0x9A,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE CAI",0xE0,0xAE,0x9A,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE CO",0xE0,0xAE,0x9A,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE COO",0xE0,0xAE,0x9A,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE CAU",0xE0,0xAE,0x9A,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE NYAA",0xE0,0xAE,0x9E,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE NYI",0xE0,0xAE,0x9E,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE NYII",0xE0,0xAE,0x9E,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE NYU",0xE0,0xAE,0x9E,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE NYUU",0xE0,0xAE,0x9E,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE NYE",0xE0,0xAE,0x9E,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE NYEE",0xE0,0xAE,0x9E,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE NYAI",0xE0,0xAE,0x9E,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE NYO",0xE0,0xAE,0x9E,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE NYOO",0xE0,0xAE,0x9E,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE NYAU",0xE0,0xAE,0x9E,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE TTAA",0xE0,0xAE,0x9F,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE TTI",0xE0,0xAE,0x9F,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE TTII",0xE0,0xAE,0x9F,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE TTU",0xE0,0xAE,0x9F,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE TTUU",0xE0,0xAE,0x9F,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE TTE",0xE0,0xAE,0x9F,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE TTEE",0xE0,0xAE,0x9F,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE TTAI",0xE0,0xAE,0x9F,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE TTO",0xE0,0xAE,0x9F,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE TTOO",0xE0,0xAE,0x9F,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE TTAU",0xE0,0xAE,0x9F,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE NNAA",0xE0,0xAE,0xA3,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE NNI",0xE0,0xAE,0xA3,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE NNII",0xE0,0xAE,0xA3,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE NNU",0xE0,0xAE,0xA3,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE NNUU",0xE0,0xAE,0xA3,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE NNE",0xE0,0xAE,0xA3,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE NNEE",0xE0,0xAE,0xA3,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE NNAI",0xE0,0xAE,0xA3,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE NNO",0xE0,0xAE,0xA3,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE NNOO",0xE0,0xAE,0xA3,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE NNAU",0xE0,0xAE,0xA3,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE TAA",0xE0,0xAE,0xA4,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE TI",0xE0,0xAE,0xA4,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE TII",0xE0,0xAE,0xA4,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE TU",0xE0,0xAE,0xA4,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE TUU",0xE0,0xAE,0xA4,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE TE",0xE0,0xAE,0xA4,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE TEE",0xE0,0xAE,0xA4,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE TAI",0xE0,0xAE,0xA4,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE TO",0xE0,0xAE,0xA4,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE TOO",0xE0,0xAE,0xA4,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE TAU",0xE0,0xAE,0xA4,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE NAA",0xE0,0xAE,0xA8,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE NI",0xE0,0xAE,0xA8,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE NII",0xE0,0xAE,0xA8,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE NU",0xE0,0xAE,0xA8,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE NUU",0xE0,0xAE,0xA8,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE NE",0xE0,0xAE,0xA8,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE NEE",0xE0,0xAE,0xA8,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE NAI",0xE0,0xAE,0xA8,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE NO",0xE0,0xAE,0xA8,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE NOO",0xE0,0xAE,0xA8,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE NAU",0xE0,0xAE,0xA8,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE PAA",0xE0,0xAE,0xAA,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE PI",0xE0,0xAE,0xAA,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE PII",0xE0,0xAE,0xAA,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE PU",0xE0,0xAE,0xAA,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE PUU",0xE0,0xAE,0xAA,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE PE",0xE0,0xAE,0xAA,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE PEE",0xE0,0xAE,0xAA,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE PAI",0xE0,0xAE,0xAA,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE PO",0xE0,0xAE,0xAA,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE POO",0xE0,0xAE,0xAA,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE PAU",0xE0,0xAE,0xAA,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE MAA",0xE0,0xAE,0xAE,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE MI",0xE0,0xAE,0xAE,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE MII",0xE0,0xAE,0xAE,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE MU",0xE0,0xAE,0xAE,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE MUU",0xE0,0xAE,0xAE,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE ME",0xE0,0xAE,0xAE,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE MEE",0xE0,0xAE,0xAE,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE MAI",0xE0,0xAE,0xAE,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE MO",0xE0,0xAE,0xAE,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE MOO",0xE0,0xAE,0xAE,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE MAU",0xE0,0xAE,0xAE,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE YAA",0xE0,0xAE,0xAF,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE YI",0xE0,0xAE,0xAF,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE YII",0xE0,0xAE,0xAF,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE YU",0xE0,0xAE,0xAF,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE YUU",0xE0,0xAE,0xAF,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE YE",0xE0,0xAE,0xAF,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE YEE",0xE0,0xAE,0xAF,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE YAI",0xE0,0xAE,0xAF,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE YO",0xE0,0xAE,0xAF,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE YOO",0xE0,0xAE,0xAF,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE YAU",0xE0,0xAE,0xAF,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE RAA",0xE0,0xAE,0xB0,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE RI",0xE0,0xAE,0xB0,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE RII",0xE0,0xAE,0xB0,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE RU",0xE0,0xAE,0xB0,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE RUU",0xE0,0xAE,0xB0,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE RE",0xE0,0xAE,0xB0,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE REE",0xE0,0xAE,0xB0,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE RAI",0xE0,0xAE,0xB0,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE RO",0xE0,0xAE,0xB0,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE ROO",0xE0,0xAE,0xB0,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE RAU",0xE0,0xAE,0xB0,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE LAA",0xE0,0xAE,0xB2,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE LI",0xE0,0xAE,0xB2,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE LII",0xE0,0xAE,0xB2,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE LU",0xE0,0xAE,0xB2,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE LUU",0xE0,0xAE,0xB2,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE LE",0xE0,0xAE,0xB2,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE LEE",0xE0,0xAE,0xB2,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE LAI",0xE0,0xAE,0xB2,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE LO",0xE0,0xAE,0xB2,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE LOO",0xE0,0xAE,0xB2,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE LAU",0xE0,0xAE,0xB2,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE VAA",0xE0,0xAE,0xB5,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE VI",0xE0,0xAE,0xB5,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE VII",0xE0,0xAE,0xB5,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE VU",0xE0,0xAE,0xB5,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE VUU",0xE0,0xAE,0xB5,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE VE",0xE0,0xAE,0xB5,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE VEE",0xE0,0xAE,0xB5,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE VAI",0xE0,0xAE,0xB5,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE VO",0xE0,0xAE,0xB5,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE VOO",0xE0,0xAE,0xB5,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE VAU",0xE0,0xAE,0xB5,0xE0,0xAF,0x8C
+    db 20,6,"TAMIL SYLLABLE LLLAA",0xE0,0xAE,0xB4,0xE0,0xAE,0xBE
+    db 19,6,"TAMIL SYLLABLE LLLI",0xE0,0xAE,0xB4,0xE0,0xAE,0xBF
+    db 20,6,"TAMIL SYLLABLE LLLII",0xE0,0xAE,0xB4,0xE0,0xAF,0x80
+    db 19,6,"TAMIL SYLLABLE LLLU",0xE0,0xAE,0xB4,0xE0,0xAF,0x81
+    db 20,6,"TAMIL SYLLABLE LLLUU",0xE0,0xAE,0xB4,0xE0,0xAF,0x82
+    db 19,6,"TAMIL SYLLABLE LLLE",0xE0,0xAE,0xB4,0xE0,0xAF,0x86
+    db 20,6,"TAMIL SYLLABLE LLLEE",0xE0,0xAE,0xB4,0xE0,0xAF,0x87
+    db 20,6,"TAMIL SYLLABLE LLLAI",0xE0,0xAE,0xB4,0xE0,0xAF,0x88
+    db 19,6,"TAMIL SYLLABLE LLLO",0xE0,0xAE,0xB4,0xE0,0xAF,0x8A
+    db 20,6,"TAMIL SYLLABLE LLLOO",0xE0,0xAE,0xB4,0xE0,0xAF,0x8B
+    db 20,6,"TAMIL SYLLABLE LLLAU",0xE0,0xAE,0xB4,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE LLAA",0xE0,0xAE,0xB3,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE LLI",0xE0,0xAE,0xB3,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE LLII",0xE0,0xAE,0xB3,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE LLU",0xE0,0xAE,0xB3,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE LLUU",0xE0,0xAE,0xB3,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE LLE",0xE0,0xAE,0xB3,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE LLEE",0xE0,0xAE,0xB3,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE LLAI",0xE0,0xAE,0xB3,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE LLO",0xE0,0xAE,0xB3,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE LLOO",0xE0,0xAE,0xB3,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE LLAU",0xE0,0xAE,0xB3,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE RRAA",0xE0,0xAE,0xB1,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE RRI",0xE0,0xAE,0xB1,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE RRII",0xE0,0xAE,0xB1,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE RRU",0xE0,0xAE,0xB1,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE RRUU",0xE0,0xAE,0xB1,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE RRE",0xE0,0xAE,0xB1,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE RREE",0xE0,0xAE,0xB1,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE RRAI",0xE0,0xAE,0xB1,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE RRO",0xE0,0xAE,0xB1,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE RROO",0xE0,0xAE,0xB1,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE RRAU",0xE0,0xAE,0xB1,0xE0,0xAF,0x8C
+    db 20,6,"TAMIL SYLLABLE NNNAA",0xE0,0xAE,0xA9,0xE0,0xAE,0xBE
+    db 19,6,"TAMIL SYLLABLE NNNI",0xE0,0xAE,0xA9,0xE0,0xAE,0xBF
+    db 20,6,"TAMIL SYLLABLE NNNII",0xE0,0xAE,0xA9,0xE0,0xAF,0x80
+    db 19,6,"TAMIL SYLLABLE NNNU",0xE0,0xAE,0xA9,0xE0,0xAF,0x81
+    db 20,6,"TAMIL SYLLABLE NNNUU",0xE0,0xAE,0xA9,0xE0,0xAF,0x82
+    db 19,6,"TAMIL SYLLABLE NNNE",0xE0,0xAE,0xA9,0xE0,0xAF,0x86
+    db 20,6,"TAMIL SYLLABLE NNNEE",0xE0,0xAE,0xA9,0xE0,0xAF,0x87
+    db 20,6,"TAMIL SYLLABLE NNNAI",0xE0,0xAE,0xA9,0xE0,0xAF,0x88
+    db 19,6,"TAMIL SYLLABLE NNNO",0xE0,0xAE,0xA9,0xE0,0xAF,0x8A
+    db 20,6,"TAMIL SYLLABLE NNNOO",0xE0,0xAE,0xA9,0xE0,0xAF,0x8B
+    db 20,6,"TAMIL SYLLABLE NNNAU",0xE0,0xAE,0xA9,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE JAA",0xE0,0xAE,0x9C,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE JI",0xE0,0xAE,0x9C,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE JII",0xE0,0xAE,0x9C,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE JU",0xE0,0xAE,0x9C,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE JUU",0xE0,0xAE,0x9C,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE JE",0xE0,0xAE,0x9C,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE JEE",0xE0,0xAE,0x9C,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE JAI",0xE0,0xAE,0x9C,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE JO",0xE0,0xAE,0x9C,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE JOO",0xE0,0xAE,0x9C,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE JAU",0xE0,0xAE,0x9C,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE SHAA",0xE0,0xAE,0xB6,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE SHI",0xE0,0xAE,0xB6,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE SHII",0xE0,0xAE,0xB6,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE SHU",0xE0,0xAE,0xB6,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE SHUU",0xE0,0xAE,0xB6,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE SHE",0xE0,0xAE,0xB6,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE SHEE",0xE0,0xAE,0xB6,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE SHAI",0xE0,0xAE,0xB6,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE SHO",0xE0,0xAE,0xB6,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE SHOO",0xE0,0xAE,0xB6,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE SHAU",0xE0,0xAE,0xB6,0xE0,0xAF,0x8C
+    db 19,6,"TAMIL SYLLABLE SSAA",0xE0,0xAE,0xB7,0xE0,0xAE,0xBE
+    db 18,6,"TAMIL SYLLABLE SSI",0xE0,0xAE,0xB7,0xE0,0xAE,0xBF
+    db 19,6,"TAMIL SYLLABLE SSII",0xE0,0xAE,0xB7,0xE0,0xAF,0x80
+    db 18,6,"TAMIL SYLLABLE SSU",0xE0,0xAE,0xB7,0xE0,0xAF,0x81
+    db 19,6,"TAMIL SYLLABLE SSUU",0xE0,0xAE,0xB7,0xE0,0xAF,0x82
+    db 18,6,"TAMIL SYLLABLE SSE",0xE0,0xAE,0xB7,0xE0,0xAF,0x86
+    db 19,6,"TAMIL SYLLABLE SSEE",0xE0,0xAE,0xB7,0xE0,0xAF,0x87
+    db 19,6,"TAMIL SYLLABLE SSAI",0xE0,0xAE,0xB7,0xE0,0xAF,0x88
+    db 18,6,"TAMIL SYLLABLE SSO",0xE0,0xAE,0xB7,0xE0,0xAF,0x8A
+    db 19,6,"TAMIL SYLLABLE SSOO",0xE0,0xAE,0xB7,0xE0,0xAF,0x8B
+    db 19,6,"TAMIL SYLLABLE SSAU",0xE0,0xAE,0xB7,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE SAA",0xE0,0xAE,0xB8,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE SI",0xE0,0xAE,0xB8,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE SII",0xE0,0xAE,0xB8,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE SU",0xE0,0xAE,0xB8,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE SUU",0xE0,0xAE,0xB8,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE SE",0xE0,0xAE,0xB8,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE SEE",0xE0,0xAE,0xB8,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE SAI",0xE0,0xAE,0xB8,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE SO",0xE0,0xAE,0xB8,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE SOO",0xE0,0xAE,0xB8,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE SAU",0xE0,0xAE,0xB8,0xE0,0xAF,0x8C
+    db 18,6,"TAMIL SYLLABLE HAA",0xE0,0xAE,0xB9,0xE0,0xAE,0xBE
+    db 17,6,"TAMIL SYLLABLE HI",0xE0,0xAE,0xB9,0xE0,0xAE,0xBF
+    db 18,6,"TAMIL SYLLABLE HII",0xE0,0xAE,0xB9,0xE0,0xAF,0x80
+    db 17,6,"TAMIL SYLLABLE HU",0xE0,0xAE,0xB9,0xE0,0xAF,0x81
+    db 18,6,"TAMIL SYLLABLE HUU",0xE0,0xAE,0xB9,0xE0,0xAF,0x82
+    db 17,6,"TAMIL SYLLABLE HE",0xE0,0xAE,0xB9,0xE0,0xAF,0x86
+    db 18,6,"TAMIL SYLLABLE HEE",0xE0,0xAE,0xB9,0xE0,0xAF,0x87
+    db 18,6,"TAMIL SYLLABLE HAI",0xE0,0xAE,0xB9,0xE0,0xAF,0x88
+    db 17,6,"TAMIL SYLLABLE HO",0xE0,0xAE,0xB9,0xE0,0xAF,0x8A
+    db 18,6,"TAMIL SYLLABLE HOO",0xE0,0xAE,0xB9,0xE0,0xAF,0x8B
+    db 18,6,"TAMIL SYLLABLE HAU",0xE0,0xAE,0xB9,0xE0,0xAF,0x8C
+    db 19,9,"TAMIL SYLLABLE KSSA",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7
+    db 20,12,"TAMIL SYLLABLE KSSAA",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAE,0xBE
+    db 19,12,"TAMIL SYLLABLE KSSI",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAE,0xBF
+    db 20,12,"TAMIL SYLLABLE KSSII",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x80
+    db 19,12,"TAMIL SYLLABLE KSSU",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x81
+    db 20,12,"TAMIL SYLLABLE KSSUU",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x82
+    db 19,12,"TAMIL SYLLABLE KSSE",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x86
+    db 20,12,"TAMIL SYLLABLE KSSEE",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x87
+    db 20,12,"TAMIL SYLLABLE KSSAI",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x88
+    db 19,12,"TAMIL SYLLABLE KSSO",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x8A
+    db 20,12,"TAMIL SYLLABLE KSSOO",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x8B
+    db 20,12,"TAMIL SYLLABLE KSSAU",0xE0,0xAE,0x95,0xE0,0xAF,0x8D,0xE0,0xAE,0xB7,0xE0,0xAF,0x8C
+    db 20,12,"TAMIL SYLLABLE SHRII",0xE0,0xAE,0xB6,0xE0,0xAF,0x8D,0xE0,0xAE,0xB0,0xE0,0xAF,0x80
+    db 30,9,"SINHALA CONSONANT SIGN YANSAYA",0xE0,0xB7,0x8A,0xE2,0x80,0x8D,0xE0,0xB6,0xBA
+    db 36,9,"SINHALA CONSONANT SIGN RAKAARAANSAYA",0xE0,0xB7,0x8A,0xE2,0x80,0x8D,0xE0,0xB6,0xBB
+    db 29,9,"SINHALA CONSONANT SIGN REPAYA",0xE0,0xB6,0xBB,0xE0,0xB7,0x8A,0xE2,0x80,0x8D
+    db 23,5,"GEORGIAN LETTER U-BRJGU",0xE1,0x83,0xA3,0xCC,0x82
+    db 29,6,"KHMER CONSONANT SIGN COENG KA",0xE1,0x9F,0x92,0xE1,0x9E,0x80
+    db 30,6,"KHMER CONSONANT SIGN COENG KHA",0xE1,0x9F,0x92,0xE1,0x9E,0x81
+    db 29,6,"KHMER CONSONANT SIGN COENG KO",0xE1,0x9F,0x92,0xE1,0x9E,0x82
+    db 30,6,"KHMER CONSONANT SIGN COENG KHO",0xE1,0x9F,0x92,0xE1,0x9E,0x83
+    db 30,6,"KHMER CONSONANT SIGN COENG NGO",0xE1,0x9F,0x92,0xE1,0x9E,0x84
+    db 29,6,"KHMER CONSONANT SIGN COENG CA",0xE1,0x9F,0x92,0xE1,0x9E,0x85
+    db 30,6,"KHMER CONSONANT SIGN COENG CHA",0xE1,0x9F,0x92,0xE1,0x9E,0x86
+    db 29,6,"KHMER CONSONANT SIGN COENG CO",0xE1,0x9F,0x92,0xE1,0x9E,0x87
+    db 30,6,"KHMER CONSONANT SIGN COENG CHO",0xE1,0x9F,0x92,0xE1,0x9E,0x88
+    db 30,6,"KHMER CONSONANT SIGN COENG NYO",0xE1,0x9F,0x92,0xE1,0x9E,0x89
+    db 29,6,"KHMER CONSONANT SIGN COENG DA",0xE1,0x9F,0x92,0xE1,0x9E,0x8A
+    db 31,6,"KHMER CONSONANT SIGN COENG TTHA",0xE1,0x9F,0x92,0xE1,0x9E,0x8B
+    db 29,6,"KHMER CONSONANT SIGN COENG DO",0xE1,0x9F,0x92,0xE1,0x9E,0x8C
+    db 31,6,"KHMER CONSONANT SIGN COENG TTHO",0xE1,0x9F,0x92,0xE1,0x9E,0x8D
+    db 29,6,"KHMER CONSONANT SIGN COENG NA",0xE1,0x9F,0x92,0xE1,0x9E,0x8E
+    db 29,6,"KHMER CONSONANT SIGN COENG TA",0xE1,0x9F,0x92,0xE1,0x9E,0x8F
+    db 30,6,"KHMER CONSONANT SIGN COENG THA",0xE1,0x9F,0x92,0xE1,0x9E,0x90
+    db 29,6,"KHMER CONSONANT SIGN COENG TO",0xE1,0x9F,0x92,0xE1,0x9E,0x91
+    db 30,6,"KHMER CONSONANT SIGN COENG THO",0xE1,0x9F,0x92,0xE1,0x9E,0x92
+    db 29,6,"KHMER CONSONANT SIGN COENG NO",0xE1,0x9F,0x92,0xE1,0x9E,0x93
+    db 29,6,"KHMER CONSONANT SIGN COENG BA",0xE1,0x9F,0x92,0xE1,0x9E,0x94
+    db 30,6,"KHMER CONSONANT SIGN COENG PHA",0xE1,0x9F,0x92,0xE1,0x9E,0x95
+    db 29,6,"KHMER CONSONANT SIGN COENG PO",0xE1,0x9F,0x92,0xE1,0x9E,0x96
+    db 30,6,"KHMER CONSONANT SIGN COENG PHO",0xE1,0x9F,0x92,0xE1,0x9E,0x97
+    db 29,6,"KHMER CONSONANT SIGN COENG MO",0xE1,0x9F,0x92,0xE1,0x9E,0x98
+    db 29,6,"KHMER CONSONANT SIGN COENG YO",0xE1,0x9F,0x92,0xE1,0x9E,0x99
+    db 29,6,"KHMER CONSONANT SIGN COENG RO",0xE1,0x9F,0x92,0xE1,0x9E,0x9A
+    db 29,6,"KHMER CONSONANT SIGN COENG LO",0xE1,0x9F,0x92,0xE1,0x9E,0x9B
+    db 29,6,"KHMER CONSONANT SIGN COENG VO",0xE1,0x9F,0x92,0xE1,0x9E,0x9C
+    db 30,6,"KHMER CONSONANT SIGN COENG SHA",0xE1,0x9F,0x92,0xE1,0x9E,0x9D
+    db 30,6,"KHMER CONSONANT SIGN COENG SSA",0xE1,0x9F,0x92,0xE1,0x9E,0x9E
+    db 29,6,"KHMER CONSONANT SIGN COENG SA",0xE1,0x9F,0x92,0xE1,0x9E,0x9F
+    db 29,6,"KHMER CONSONANT SIGN COENG HA",0xE1,0x9F,0x92,0xE1,0x9E,0xA0
+    db 29,6,"KHMER CONSONANT SIGN COENG LA",0xE1,0x9F,0x92,0xE1,0x9E,0xA1
+    db 25,6,"KHMER VOWEL SIGN COENG QA",0xE1,0x9F,0x92,0xE1,0x9E,0xA2
+    db 37,6,"KHMER INDEPENDENT VOWEL SIGN COENG QU",0xE1,0x9F,0x92,0xE1,0x9E,0xA7
+    db 37,6,"KHMER INDEPENDENT VOWEL SIGN COENG RY",0xE1,0x9F,0x92,0xE1,0x9E,0xAB
+    db 38,6,"KHMER INDEPENDENT VOWEL SIGN COENG RYY",0xE1,0x9F,0x92,0xE1,0x9E,0xAC
+    db 37,6,"KHMER INDEPENDENT VOWEL SIGN COENG QE",0xE1,0x9F,0x92,0xE1,0x9E,0xAF
+    db 19,6,"KHMER VOWEL SIGN OM",0xE1,0x9E,0xBB,0xE1,0x9F,0x86
+    db 20,6,"KHMER VOWEL SIGN AAM",0xE1,0x9E,0xB6,0xE1,0x9F,0x86
+    db 28,6,"HIRAGANA LETTER BIDAKUON NGA",0xE3,0x81,0x8B,0xE3,0x82,0x9A
+    db 28,6,"HIRAGANA LETTER BIDAKUON NGI",0xE3,0x81,0x8D,0xE3,0x82,0x9A
+    db 28,6,"HIRAGANA LETTER BIDAKUON NGU",0xE3,0x81,0x8F,0xE3,0x82,0x9A
+    db 28,6,"HIRAGANA LETTER BIDAKUON NGE",0xE3,0x81,0x91,0xE3,0x82,0x9A
+    db 28,6,"HIRAGANA LETTER BIDAKUON NGO",0xE3,0x81,0x93,0xE3,0x82,0x9A
+    db 28,6,"KATAKANA LETTER BIDAKUON NGA",0xE3,0x82,0xAB,0xE3,0x82,0x9A
+    db 28,6,"KATAKANA LETTER BIDAKUON NGI",0xE3,0x82,0xAD,0xE3,0x82,0x9A
+    db 28,6,"KATAKANA LETTER BIDAKUON NGU",0xE3,0x82,0xAF,0xE3,0x82,0x9A
+    db 28,6,"KATAKANA LETTER BIDAKUON NGE",0xE3,0x82,0xB1,0xE3,0x82,0x9A
+    db 28,6,"KATAKANA LETTER BIDAKUON NGO",0xE3,0x82,0xB3,0xE3,0x82,0x9A
+    db 23,6,"KATAKANA LETTER AINU CE",0xE3,0x82,0xBB,0xE3,0x82,0x9A
+    db 23,6,"KATAKANA LETTER AINU TU",0xE3,0x83,0x84,0xE3,0x82,0x9A
+    db 23,6,"KATAKANA LETTER AINU TO",0xE3,0x83,0x88,0xE3,0x82,0x9A
+    db 22,6,"KATAKANA LETTER AINU P",0xE3,0x87,0xB7,0xE3,0x82,0x9A
+    db 53,4,"MODIFIER LETTER EXTRA-HIGH EXTRA-LOW CONTOUR TONE BAR",0xCB,0xA5,0xCB,0xA9
+    db 53,4,"MODIFIER LETTER EXTRA-LOW EXTRA-HIGH CONTOUR TONE BAR",0xCB,0xA9,0xCB,0xA5
+    db 0

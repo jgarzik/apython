@@ -70,6 +70,7 @@ PFC_BUF   equ 1032          ; the 1024-byte buffer, ending here
 PFC_FD    equ 1040          ; below it, so neither can grow into the other
 PFC_LEN   equ 1048
 PFC_CMD   equ 1056
+PFC_ARG   equ 1064
 PFC_FRAME equ 1072          ; + 2 pushes = 1088, 16-aligned
 PFC_MAX   equ 1024
 
@@ -118,10 +119,21 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     lea rdi, [rbp - PFC_BUF]
     call ap_memcpy
 
+.pfc_bytes_retry:
     mov rdi, [rbp - PFC_FD]
     mov rsi, [rbp - PFC_CMD]
     lea rdx, [rbp - PFC_BUF]
     BLOCKING_CALL sys_fcntl
+    cmp rax, -4                 ; -EINTR
+    jne .pfc_bytes_done
+    extern eval_breaker, signal_run_pending
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .pfc_bytes_retry
+    call signal_run_pending
+    test eax, eax
+    jz .pfc_bytes_retry
+    jmp .pfc_fail
+.pfc_bytes_done:
     test rax, rax
     js .pfc_failed
     lea rdi, [rbp - PFC_BUF]
@@ -141,9 +153,21 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     ERR_M1 .pfc_fail
     mov rdx, rax
 .pfc_call:
+    mov [rbp - PFC_ARG], rdx
+.pfc_int_retry:
     mov rdi, [rbp - PFC_FD]
     mov rsi, [rbp - PFC_CMD]
+    mov rdx, [rbp - PFC_ARG]
     BLOCKING_CALL sys_fcntl
+    cmp rax, -4                 ; -EINTR
+    jne .pfc_int_done
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .pfc_int_retry
+    call signal_run_pending
+    test eax, eax
+    jz .pfc_int_retry
+    jmp .pfc_fail
+.pfc_int_done:
     test rax, rax
     js .pfc_failed
     V_PACK_I64 rax, rdx
@@ -279,6 +303,7 @@ END_FUNC posix_get_blocking
 ;; uses one has to keep using it.  lockf() is the fcntl family and is built on
 ;; posix.fcntl in lib/fcntl.py, where `struct flock` can be packed.
 ;; ============================================================================
+PFL_OP    equ 16            ; flock operation across EINTR retries
 PFL_S1    equ 24            ; spill slots, by nesting depth
 PFL_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 global posix_flock
@@ -294,9 +319,20 @@ DEF_FUNC posix_flock, PFL_FRAME
     mov rdi, [rdi + 8]
     call posix_int_arg
     ERR_M1 .pfl_fail
-    mov rsi, rax
+    mov [rbp - PFL_OP], rax
+.pfl_retry:
     mov rdi, [rbp - PFL_S1]
+    mov rsi, [rbp - PFL_OP]
     BLOCKING_CALL sys_flock
+    cmp rax, -4                 ; -EINTR
+    jne .pfl_done
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .pfl_retry
+    call signal_run_pending
+    test eax, eax
+    jz .pfl_retry
+    jmp .pfl_fail
+.pfl_done:
     test rax, rax
     js .pfl_failed
     LOAD_NONE rax

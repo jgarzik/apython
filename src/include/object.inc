@@ -1269,6 +1269,9 @@ TYPE_FLAG_MAPPING          equ (1 << 33)
 ; (PyGenObject.gi_return_value): generators, coroutines, coro_wrapper, asyncgen
 ; asend/athrow/anext_awaitable, FutureIter, and native event-loop awaitables.
 TYPE_FLAG_HAS_GI_RETVAL    equ (1 << 34)
+; Static type whose tp_dict accepts attribute assignment/deletion (e.g.
+; PyStructSequence_NewType types such as time.struct_time and os.stat_result).
+TYPE_FLAG_MUTABLE_TYPE     equ (1 << 35)
 
 ; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
 ; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.

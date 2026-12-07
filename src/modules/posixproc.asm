@@ -148,15 +148,22 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     mov esi, 1
     call posix_run_fork_hooks
 
+    extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
+    call imp_fork_before
+
     extern rt_fork
     call rt_fork               ; glibc's fork, and the GIL reset in the child
     mov [rbp - PFK_PID], rax
     test rax, rax
-    jl .pfk_failed
+    jl .pfk_failed_unlock
 
-    mov rdi, [rel pm_atfork_parent]
     test rax, rax
-    jnz .pfk_have_list
+    jz .pfk_child_reset
+    call imp_fork_after_parent
+    mov rdi, [rel pm_atfork_parent]
+    jmp .pfk_have_list
+.pfk_child_reset:
+    call imp_fork_after_child
     extern signal_after_fork_child
     call signal_after_fork_child
     extern native_asyncio_clear_running_loop
@@ -180,7 +187,9 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
 .pfk_finalizing:
     SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
     jmp .pfk_fail
-.pfk_failed:
+.pfk_failed_unlock:
+    call imp_fork_after_parent
+    mov rax, [rbp - PFK_PID]
     POSIX_CHECK_RET rax, 0, .pfk_fail
 .pfk_fail:
     xor eax, eax

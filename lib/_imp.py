@@ -19,35 +19,13 @@ few lines after some other import that appeared to be the blocker.
 import sys
 import _impcore
 
-# The global import lock importlib takes around its own bookkeeping.  It is
-# reentrant and owned by a thread, as CPython's is: two threads importing at
-# once are serialised here, and the per-module locks importlib builds on
-# _thread sort out the rest.
-import _thread
-
-_lock = _thread.RLock()
-
-try:
-    import posix as _posix
-    if hasattr(_posix, "register_at_fork"):
-        _posix.register_at_fork(after_in_child=_lock._at_fork_reinit)
-    del _posix
-except Exception:
-    pass
-
-
-def acquire_lock():
-    _lock.acquire()
-
-
-def release_lock():
-    if not _lock._is_owned():
-        raise RuntimeError("not holding the import lock")
-    _lock.release()
-
-
-def lock_held():
-    return _lock._is_owned()
+# The global import lock importlib takes around its own bookkeeping.  Backed by
+# native built-ins in _impcore so stepping through imports in bdb/settrace does
+# not enter Python lock frames and os.fork() acquires/re-initializes the lock
+# with CPython's nested recursion semantics.
+acquire_lock = _impcore.acquire_lock
+release_lock = _impcore.release_lock
+lock_held = _impcore.lock_held
 
 
 # The two the interpreter wires up itself rather than through the module

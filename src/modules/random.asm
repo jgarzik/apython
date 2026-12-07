@@ -53,7 +53,33 @@ struc MTState
     .mt:    resd MT_N       ; the state words
     .mti:   resq 1          ; the cursor; MT_N + 1 means "never seeded"
     .magic: resq 1
+    .lock:  resd 1          ; per-instance futex mutex
+    .pad:   resd 1
 endstruc
+
+%macro MT_LOCK 1            ; %1 = register holding MTState*
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je %%skip
+    push rdi
+    lea rdi, [%1 + MTState.lock]
+    extern rt_mutex_lock_p
+    call rt_mutex_lock_p
+    pop rdi
+%%skip:
+%endmacro
+
+%macro MT_UNLOCK 1          ; %1 = register holding MTState*
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je %%skip
+    push rdi
+    lea rdi, [%1 + MTState.lock]
+    extern rt_mutex_unlock_p
+    call rt_mutex_unlock_p
+    pop rdi
+%%skip:
+%endmacro
 
 section .bss
 alignb 64
@@ -138,6 +164,7 @@ DEF_FUNC_LOCAL rc_new, RN_FRAME
     mov rbx, rax
     mov qword [rbx + MTState.mti], MT_N + 1
     mov qword [rbx + MTState.magic], RC_MAGIC
+    mov qword [rbx + MTState.lock], 0
 
     ; Find a free slot, or grow.
     RT_LOCK_GATED rc_handle_lock
@@ -387,22 +414,32 @@ END_FUNC rc_genrand
 ;; ============================================================================
 ;; _randomcore.genrand(handle) -> the next 32-bit word, as an int
 ;; ============================================================================
-DEF_FUNC_LOCAL rc_genrand_fn
+DEF_FUNC_LOCAL rc_genrand_fn, 8        ; + 1 push = 16, 16-aligned
+    push rbx
     cmp rsi, 1
     jne .rgf_arity
     xor esi, esi
     call rc_state_arg
     ERR_NULL .rgf_fail
-    mov rdi, rax
+    mov rbx, rax
+    MT_LOCK rbx
+    mov rdi, rbx
     call rc_genrand
+    push rax
+    sub rsp, 8
+    MT_UNLOCK rbx
+    add rsp, 8
+    pop rax
     mov edi, eax
     call val_from_i64
 .rgf_fail:
+    pop rbx
     leave
     ret
 .rgf_arity:
     ; With no argument at all args[0] is whatever the caller's stack held.
     SET_EXC exc_TypeError_type, "genrand() takes exactly one argument"
+    pop rbx
     leave
     ret
 END_FUNC rc_genrand_fn
@@ -424,12 +461,18 @@ DEF_FUNC_LOCAL rc_random, RR_FRAME
     call rc_state_arg
     ERR_NULL .rr_fail
     mov rbx, rax
+    MT_LOCK rbx
     mov rdi, rbx
     call rc_genrand
     shr eax, 5
     mov [rbp - RR_A], rax
     mov rdi, rbx
     call rc_genrand
+    push rax
+    sub rsp, 8
+    MT_UNLOCK rbx
+    add rsp, 8
+    pop rax
     shr eax, 6
     cvtsi2sd xmm1, eax
     cvtsi2sd xmm0, qword [rbp - RR_A]
@@ -478,11 +521,19 @@ DEF_FUNC_LOCAL rc_bits, RI_FRAME
     ja .ri_wide
     test rcx, rcx
     jz .ri_zero
+    push rdi
     push rcx
-    sub rsp, 8
+    MT_LOCK rdi
     call rc_genrand
+    mov rdx, rax
+    mov rdi, [rsp + 8]
+    push rdx
+    sub rsp, 8
+    MT_UNLOCK rdi
     add rsp, 8
+    pop rax
     pop rcx
+    add rsp, 8
     neg ecx
     add ecx, 32
     shr eax, cl
@@ -563,6 +614,8 @@ DEF_FUNC_LOCAL rc_words, RW_FRAME
     jz .rw_oom
     mov [rbp - RW_OUT], rax
 
+    mov rax, [rbp - RW_ST]
+    MT_LOCK rax
     mov qword [rbp - RW_I], 0
 .rw_loop:
     mov rcx, [rbp - RW_I]
@@ -589,6 +642,8 @@ DEF_FUNC_LOCAL rc_words, RW_FRAME
     inc qword [rbp - RW_I]
     jmp .rw_loop
 .rw_done:
+    mov rax, [rbp - RW_ST]
+    MT_UNLOCK rax
     mov rax, [rbp - RW_OUT]
     pop rbx
     leave
@@ -660,7 +715,32 @@ DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     test rcx, rcx
     jz .rs_empty
 
+    ; Extract all key words before locking MTState so obj_as_index never runs
+    ; under the leaf lock.
+    mov rdi, rcx
+    shl rdi, 2
+    call ap_malloc
+    test rax, rax
+    jz .rs_oom
+    mov [rbp - RS_WORD], rax            ; uint32_t *keys buffer
+    mov qword [rbp - RS_J], 0
+.rs_extract:
+    mov rcx, [rbp - RS_J]
+    cmp rcx, [rbp - RS_KLEN]
+    jae .rs_extracted
+    mov rdx, [rbp - RS_KEY]
+    mov rdx, [rdx + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    call obj_as_index
+    ERR_M1 .rs_fail_free
+    mov rcx, [rbp - RS_J]
+    mov rdx, [rbp - RS_WORD]
+    mov [rdx + rcx*4], eax
+    inc qword [rbp - RS_J]
+    jmp .rs_extract
+.rs_extracted:
     mov rdi, [rbp - RS_ST]
+    MT_LOCK rdi
     mov esi, 19650218
     call rc_init_genrand
 
@@ -685,20 +765,10 @@ DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     imul eax, eax, 1664525
     xor eax, [rdi + MTState.mt + rcx*4]
     ; + key[j] + j
-    mov rdx, [rbp - RS_KEY]
-    mov rdx, [rdx + PyListObject.ob_item]
+    mov rdx, [rbp - RS_WORD]
     mov rsi, [rbp - RS_J]
-    mov rsi, [rdx + rsi*8]
-    mov [rbp - RS_WORD], rax
-    mov rdi, rsi
-    call obj_as_index
-    ERR_M1 .rs_fail
-    mov edx, eax
-    mov rax, [rbp - RS_WORD]
-    add eax, edx
-    add rax, [rbp - RS_J]
-    mov rdi, [rbp - RS_ST]
-    mov rcx, [rbp - RS_I]
+    add eax, [rdx + rsi*4]
+    add eax, esi
     mov [rdi + MTState.mt + rcx*4], eax
 
     inc qword [rbp - RS_I]
@@ -751,10 +821,20 @@ DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     mov rdi, [rbp - RS_ST]
     mov dword [rdi + MTState.mt], MT_UPPER
     mov qword [rdi + MTState.mti], MT_N
+    MT_UNLOCK rdi
+    mov rdi, [rbp - RS_WORD]
+    call ap_free
     RET_NONE
     pop rbx
     leave
     ret
+
+.rs_fail_free:
+    mov rdi, [rbp - RS_WORD]
+    call ap_free
+    jmp .rs_fail
+.rs_oom:
+    FAIL exc_ValueError_type, "out of memory", .rs_fail
 
 .rs_type:
     FAIL exc_TypeError_type, "seed_words() wants a list or tuple of ints", .rs_fail
@@ -788,6 +868,10 @@ DEF_FUNC_LOCAL rc_getstate, RG_FRAME
     call bytes_new
     test rax, rax
     jz .rgs_oom
+    push rax
+    sub rsp, 8
+    MT_LOCK rbx
+    mov rax, [rsp + 8]
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, rbx
     mov ecx, MT_N
@@ -800,6 +884,9 @@ DEF_FUNC_LOCAL rc_getstate, RG_FRAME
     jnz .rgs_copy
     mov rdx, [rbx + MTState.mti]
     mov [rdi], edx
+    MT_UNLOCK rbx
+    add rsp, 8
+    pop rax
     pop rbx
     leave
     ret
@@ -841,22 +928,29 @@ DEF_FUNC_LOCAL rc_setstate, RT_FRAME
     jne .rss_type
     cmp qword [rax + PyBytesObject.ob_size], (MT_N + 1) * 4
     jne .rss_size
-
     lea rsi, [rax + PyBytesObject.data]
+    mov edx, [rsi + MT_N * 4]
+    cmp edx, MT_N
+    ja .rss_value
+
+    mov rdi, [rbp - RT_ST]
+    push rsi
+    push rdx
+    MT_LOCK rdi
+    pop rdx
+    pop rsi
     mov rdi, [rbp - RT_ST]
     mov ecx, MT_N
 .rss_copy:
-    mov edx, [rsi]
-    mov [rdi], edx
+    mov eax, [rsi]
+    mov [rdi], eax
     add rsi, 4
     add rdi, 4
     dec ecx
     jnz .rss_copy
-    mov edx, [rsi]
-    cmp edx, MT_N
-    ja .rss_value
     mov rax, [rbp - RT_ST]
     mov [rax + MTState.mti], rdx
+    MT_UNLOCK rax
     RET_NONE
     pop rbx
     leave

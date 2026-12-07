@@ -564,6 +564,13 @@ def _encode_surrogates(obj, encoding="utf-8", errors="strict"):
     return _utf_8_encode_handled(obj, errors)
 
 
+def _dev_validate(obj, encoding="utf-8", errors="strict"):
+    """Validate encoding and error handler names eagerly in -X dev mode."""
+    lookup(encoding)
+    lookup_error(errors)
+    return None
+
+
 def _utf_8_encode_handled(s, errors):
     """UTF-8 encoding for a str that holds a lone surrogate.
 

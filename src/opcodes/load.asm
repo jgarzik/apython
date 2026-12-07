@@ -1086,11 +1086,16 @@ DEF_FUNC op_load_attr, LA_FRAME
     ja .la_not_method              ; non-pointer can't be a method
     mov rcx, [rax + PyObject.ob_type]
 
-    ; If attr is a bound method or method-wrapper (PyMethodObject layout),
-    ; unwrap into [im_func, im_self] push pattern.
+    ; If attr is a bound method from tp_getattr (e.g. super().method, property,
+    ; __getattr__), keep [NULL, bound_method] as CPython's _PyObject_GetMethod
+    ; does so sys.monitoring CALL sees (bound_method, arg0) instead of self.
     lea rdx, [rel method_type]
     cmp rcx, rdx
-    je .la_unwrap_bound_method
+    jne .la_not_py_method
+    cmp qword [rbp - LA_FROM_TYPE], 0
+    je .la_not_method
+    jmp .la_unwrap_bound_method
+.la_not_py_method:
     extern method_wrapper_type
     lea rdx, [rel method_wrapper_type]
     cmp rcx, rdx
@@ -2526,6 +2531,7 @@ GA_WALK     equ 64          ; the MRO cursor
 GA_OWNMRO   equ 72          ; the attribute came from the CLASS's own MRO
 GA_FROMMETA equ 80          ; type_getattr_meta's out-parameter
 GA_FROMINST equ 88          ; instance_getattr_where's: instance storage
+GA_SKIPHOOK equ 96          ; 1 when object.__getattribute__ skips __getattr__
 GA_FRAME    equ 104         ; + 1 push = 112 (16-aligned)
 DEF_FUNC obj_getattr_raw, GA_FRAME
     push rbx
@@ -2534,6 +2540,13 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov qword [rbp - GA_FROMTYPE], 0
     mov qword [rbp - GA_OWNMRO], 0
     mov qword [rbp - GA_FROMINST], 0
+    xor eax, eax
+    test rdi, rdi
+    jz .ga_skip_set
+    cmp [gs:ThreadState.instance_getattr_skip], rdi
+    sete al
+.ga_skip_set:
+    mov [rbp - GA_SKIPHOOK], rax
 
     ; The type to look in, and whether the object is a real pointer.
     test rdi, rdi
@@ -2763,6 +2776,8 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     call r8                     ; err: 0 offered to __getattr__ below
     test rax, rax
     jnz .ga_descr_got
+    cmp qword [rbp - GA_SKIPHOOK], 0
+    jne .ga_descr_got
     mov rdi, [rbp - GA_OBJ]
     mov rsi, [rbp - GA_NAME]
     call attr_getattr_hook

@@ -953,10 +953,21 @@ DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     call ap_memcpy
 .smg_no_addr:
 
+.smg_retry:
     mov rdi, [rbp - SMG_FD]
     lea rsi, [rbp - SMG_MSG]
     mov rdx, [rbp - SMG_FLAGS]
     BLOCKING_CALL sys_sendmsg
+    cmp rax, -4                 ; -EINTR
+    jne .smg_done
+    extern eval_breaker, signal_run_pending
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .smg_retry
+    call signal_run_pending
+    test eax, eax
+    jz .smg_retry
+    jmp .smg_free_fail
+.smg_done:
     push rax
     push rax
     mov rdi, [rbp - SMG_IOV]
@@ -1134,16 +1145,29 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     ERR_M1 .rmg_cleanup_fail
     mov [rbp - RMG_FLAGS], rax
 
-    ; Peer address buffer on stack
+.rmg_retry:
+    ; Peer address buffer on stack (reset namelen & controllen on each retry)
     mov rdi, rbp
     sub rdi, RMG_ADDR
     mov [rbp - RMG_MSG + 0], rdi    ; msg_name
     mov dword [rbp - RMG_MSG + 8], SOCKADDR_MAX ; msg_namelen
+    mov rax, [rbp - RMG_CLEN]
+    mov [rbp - RMG_MSG + 40], rax   ; msg_controllen
 
     mov rdi, [rbp - RMG_FD]
     lea rsi, [rbp - RMG_MSG]
     mov rdx, [rbp - RMG_FLAGS]
     BLOCKING_CALL sys_recvmsg
+    cmp rax, -4                 ; -EINTR
+    jne .rmg_done
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .rmg_retry
+    call signal_run_pending
+    test eax, eax
+    jz .rmg_retry
+    mov qword [rbp - RMG_RET], -4
+    jmp .rmg_rel_loop
+.rmg_done:
     mov [rbp - RMG_RET], rax
 
     ; Release all acquired writable buffers before checking result
@@ -1177,6 +1201,8 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
 .rmg_iov_freed:
 
     mov rax, [rbp - RMG_RET]
+    cmp rax, -4                 ; -EINTR here means signal_run_pending raised
+    je .rmg_cleanup_fail
     SOCK_CHECK_RET rax, .rmg_cleanup_fail
 
     ; v0: nbytes
@@ -1903,8 +1929,7 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     jne .spl_failed
     test qword [rel eval_breaker], EB_SIGNAL
     jz .spl_remaining
-    extern eval_breaker
-    extern signal_run_pending
+    ; Duplicate externs already declared above in sock_sendmsg_fn.
     call signal_run_pending
     test eax, eax
     jnz .spl_handler_raised

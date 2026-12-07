@@ -502,6 +502,15 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
     jmp .a2c_out
 
 .a2c_hit:
+    extern main_no_debug_ranges
+    cmp byte [rel main_no_debug_ranges], 0
+    je .a2c_hit_cursor
+    mov rdx, [rbp - A2C_OUT]
+    mov rcx, [rdx]
+    mov [rdx + 8], rcx
+    mov qword [rdx + 16], -1
+    mov qword [rdx + 24], -1
+.a2c_hit_cursor:
     ; Hand the cursor back, so the caller's next question resumes here.
     mov rcx, [rbp - A2C_STATE]
     test rcx, rcx

@@ -94,7 +94,13 @@ def _find_action(message, category, module, lineno):
 
 
 def _is_internal_filename(filename):
-    return 'importlib' in filename and '_bootstrap' in filename
+    if 'importlib' in filename and '_bootstrap' in filename:
+        return True
+    import sys
+    mod = sys.modules.get('_sqlite3')
+    if mod is not None and filename == getattr(mod, '__file__', None):
+        return True
+    return False
 
 
 def _is_filename_to_skip(filename, skip_file_prefixes):
@@ -122,6 +128,8 @@ def _caller(stacklevel, skip_file_prefixes=()):
     here is warn()'s caller.
     """
     import sys
+    if stacklevel < 1:
+        stacklevel = 1
     try:
         if stacklevel <= 1 or _is_internal_filename(
                 sys._getframe(2).f_code.co_filename):

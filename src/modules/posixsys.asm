@@ -248,13 +248,16 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
     call posix_run_fork_hooks
+    extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
+    call imp_fork_before
     extern rt_fork
     call rt_fork
     test rax, rax
-    jl .fpt_fork_err
+    jl .fpt_fork_err_unlock
     mov [rbp - FPT_PID], eax
     test eax, eax
     jz .fpt_child
+    call imp_fork_after_parent
     ; Parent: close slave fd, set FD_CLOEXEC on master fd, run parent hooks.
     mov edi, [rbp - FPT_S]
     extern close
@@ -271,7 +274,15 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     CSTRING rdi, "forkpty"
     call posix_warn_fork_threads
     jmp .fpt_make
+.fpt_fork_err_unlock:
+    push rax
+    sub rsp, 8
+    call imp_fork_after_parent
+    add rsp, 8
+    pop rax
+    jmp .fpt_fork_err
 .fpt_child:
+    call imp_fork_after_child
     mov edi, [rbp - FPT_M]
     call close
     mov dword [rbp - FPT_M], -1

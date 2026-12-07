@@ -11,6 +11,7 @@
 %include "compiler.inc"
 
 extern ast_at
+extern ast_span_at
 extern ast_child
 extern ast_obj_at
 extern cg_const
@@ -28,6 +29,7 @@ extern comp_intern_cstr
 extern comp_keep
 extern sym_at
 extern sym_str_eq
+extern sym_scope_of
 extern tuple_new
 
 section .text
@@ -606,6 +608,9 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CALL
     jne .no
+    mov ecx, [rax + AstNode.b]
+    test ecx, ecx
+    jnz .no                             ; keyword args to super() decline optimization
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - ZS_NARGS], rcx
     cmp rcx, 2
@@ -635,6 +640,56 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     call sym_str_eq
     test eax, eax
     jz .no_pop_sname
+
+    ; Decline LOAD_SUPER_ATTR when `super` is shadowed in the current,
+    ; enclosing, or module scope (matching CPython can_optimize_super_call).
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    mov rdx, r13
+    call sym_scope_of
+    cmp eax, SYM_GLOBAL_IMPLICIT
+    jne .no_pop_sname
+    ; Walk up to the top-level (module) scope and decline if `super` is bound there.
+    mov esi, [r12 + CompUnit.scope]
+.find_top_scope:
+    mov rdi, rbx
+    push rsi
+    sub rsp, 8
+    call sym_at
+    add rsp, 8
+    pop rsi
+    mov ecx, [rax + Scope.parent]
+    test ecx, ecx
+    jz .check_top_scope
+    mov esi, ecx
+    jmp .find_top_scope
+.check_top_scope:
+    mov rdi, rbx
+    mov rdx, r13
+    call sym_scope_of
+    test eax, eax
+    jnz .no_pop_sname
+
+    ; Decline LOAD_SUPER_ATTR for `__class__` (matches CPython).
+    mov rdi, rbx
+    mov rsi, [rbp - ZS_ATTR]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_obj_at
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    CSTRING rsi, "__class__"
+    call comp_intern_cstr
+    add rsp, 8
+    pop rdi
+    test rax, rax
+    jz .no_pop_sname
+    mov rsi, rax
+    call sym_str_eq
+    test eax, eax
+    jnz .no_pop_sname
 
     ; Zero-arg super() requires a first parameter (method self/cls); otherwise
     ; fall through to a normal call so runtime raises RuntimeError.
@@ -773,6 +828,21 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     mov esi, OP_LOAD_SUPER_ATTR
     mov rcx, [rbp - ZS_LINE]
     call cg_emit
+    ; Multi-line super(\n).attr: emit a line-bearing NOP on the attribute's
+    ; line so line tracing/monitoring observes the attribute line after super().
+    mov rdi, rbx
+    mov rsi, [rbp - ZS_ATTR]
+    call ast_span_at
+    mov ecx, [rax + AstSpan.end_lineno]
+    test ecx, ecx
+    jle .emit_done
+    cmp rcx, [rbp - ZS_LINE]
+    je .emit_done
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    call cg_emit
+.emit_done:
     mov eax, 1
     jmp .ret
 

@@ -134,6 +134,8 @@ DEF_FUNC interp_shutdown
     call shutdown_call
     extern faulthandler_shutdown
     call faulthandler_shutdown
+    extern signal_fini
+    call signal_fini
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
     mov qword [rel rt_finalizing], 1

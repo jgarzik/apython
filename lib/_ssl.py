@@ -169,7 +169,7 @@ _OPENSSL_API_VERSION = OPENSSL_VERSION_INFO
 
 _M_TLS, _M_TLS_CLIENT, _M_TLS_SERVER, _M_BIO_MEM = 0, 1, 2, 3
 _M_TLSv1, _M_TLSv1_1, _M_TLSv1_2 = 4, 5, 6
-_CB_PASSWORD, _CB_ALPN, _CB_HELLO, _CB_KEYLOG = 0, 1, 2, 3
+_CB_PASSWORD, _CB_ALPN, _CB_HELLO, _CB_KEYLOG, _CB_MSG = 0, 1, 2, 3, 4
 
 _SSL_VERIFY_NONE = 0
 _SSL_VERIFY_PEER = 1
@@ -792,9 +792,16 @@ class _SSLContext(metaclass=_ImmutableType):
 
     @_msg_callback.setter
     def _msg_callback(self, cb):
-        if cb is not None and not callable(cb):
+        if cb is None:
+            self._msg_cb = None
+            _c.SSL_CTX_set_msg_callback(self._h, -1)
+            return
+        if not callable(cb):
+            self._msg_cb = None
+            _c.SSL_CTX_set_msg_callback(self._h, -1)
             raise TypeError("not a callable object")
         self._msg_cb = cb
+        _c.SSL_CTX_set_msg_callback(self._h, _CB_MSG)
 
     @property
     def keylog_filename(self):
@@ -1289,6 +1296,7 @@ class _SSLSocket(metaclass=_ImmutableType):
             raise TypeError("The value must be a SSLContext")
         self._ctx = ctx
         _c.SSL_set_SSL_CTX(self._h, ctx._h)
+        _c.SSL_set_msg_callback(self._h, _CB_MSG if ctx._msg_cb is not None else -1)
 
     @property
     def server_side(self):
@@ -1425,7 +1433,53 @@ class _SSLSocket(metaclass=_ImmutableType):
             self._err = (_SSL_ERROR_NONE, 0)
         if self._ctx._keylog_filename is not None:
             self._ctx._flush_keylog()
+        if self._ctx._msg_cb is not None:
+            self._flush_msg()
         return self._err[0]
+
+    def _flush_msg(self):
+        raw = _c.msg_drain(self._h)
+        if not raw:
+            return
+        cb = self._ctx._msg_cb
+        if cb is None:
+            return
+        if self._owner is not None:
+            target = self._owner()
+        elif self._socket is not None:
+            target = self._socket()
+        else:
+            target = self
+        if target is None:
+            target = self
+        pos = 0
+        n = len(raw)
+        while pos + 16 <= n:
+            write_p = int.from_bytes(raw[pos:pos + 4], "little", signed=True)
+            version = int.from_bytes(raw[pos + 4:pos + 8], "little", signed=True)
+            content_type = int.from_bytes(raw[pos + 8:pos + 12], "little", signed=True)
+            length = int.from_bytes(raw[pos + 12:pos + 16], "little")
+            pos += 16
+            data = raw[pos:pos + length]
+            pos += length
+            if content_type == 20:  # SSL3_RT_CHANGE_CIPHER_SPEC
+                msg_type = 0x0101  # SSL3_MT_CHANGE_CIPHER_SPEC
+            elif content_type == 21:  # SSL3_RT_ALERT
+                msg_type = data[1] if len(data) > 1 else -1
+            elif content_type == 22:  # SSL3_RT_HANDSHAKE
+                msg_type = data[0] if data else -1
+            elif content_type == 0x100:  # SSL3_RT_HEADER
+                if len(data) >= 3:
+                    version = (data[1] << 8) | data[2]
+                    msg_type = data[0]
+                else:
+                    msg_type = -1
+            elif content_type == 0x101:  # SSL3_RT_INNER_CONTENT_TYPE
+                msg_type = data[0] if data else -1
+            else:
+                msg_type = -1
+            cb(target, "write" if write_p else "read",
+               version, content_type, msg_type, data)
 
     def _wait(self, sock, err_ssl, dl, what):
         """Wait for the socket as err_ssl asks; True to retry the call."""
@@ -1499,6 +1553,10 @@ class _SSLSocket(metaclass=_ImmutableType):
                 else:
                     if result is not None:
                         try:
+                            if not isinstance(result, int):
+                                raise TypeError(
+                                    "sni_callback must return None or an int, "
+                                    "not %s" % type(result).__name__)
                             alert = int(result)
                         except Exception:
                             import sys

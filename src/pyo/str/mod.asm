@@ -952,9 +952,12 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
 .sm_bad_conv:
     ; Reached from .sm_spec_conv too, below its return address: the stack is
     ; reset as .sm_error resets it, so the two pushes leave the calls aligned.
+    ; Fetch the next argument first so missing arguments report TypeError
+    ; ("not enough arguments") before ValueError ("unsupported format character").
     lea rsp, [rbp - SM_FRAME - 40]
     push rdi
     push rsi
+    call .sm_get_arg
     TS_LEA rdi, ts_errbuf
     CSTRING rsi, "unsupported format character '"
     extern rbt_append_cstr
@@ -1376,6 +1379,8 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jmp .sm_sc_have_value_owned
 
 .sm_sc_repr:
+    cmp qword [rbp-SM_ISBYTES], 0
+    jne .sm_sc_ascii
     mov rdi, [rbp-SM_VALUE]
     call obj_repr               ; err: 0 checked below
     ERR_NULL .sm_conv_failed
@@ -1489,9 +1494,11 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov qword [rbp-SM_OWNVAL], 1
     jmp .sm_sc_format
 .sm_sc_bytes_bad:
+    lea rsp, [rbp - SM_FRAME - 40]      ; as .sm_error does
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sm_error_installed
     mov rsi, [rbp-SM_VALUE]
     CSTRING rdi, `%b requires a bytes-like object, or an object that implements __bytes__, not '\x01'`
-    lea rsp, [rbp - SM_FRAME - 40]      ; as .sm_error does
     extern set_type_error_with_name
     call set_type_error_with_name
     jmp .sm_error_installed

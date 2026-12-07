@@ -3059,7 +3059,13 @@ DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     ; `.obj`, and then it was a SIGSEGV in gc_list_remove at an unrelated
     ; POP_EXCEPT.
     mov rdi, [rbx + PyExceptionObject.exc_dict]
-    VISIT_PTR rdi
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .et_no_type
+    VISIT_PTR rax
+.et_no_type:
     mov rax, [rbx + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jz .done

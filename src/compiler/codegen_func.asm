@@ -1392,9 +1392,17 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     ; __build_class__ hands it -- which is what makes class attributes work.
     mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
     cmp qword [rbp - CB_LAMBDA], 2
-    jne .not_class_flags
+    jne .check_nested_flag
     mov dword [r12 + CompUnit.flags], 0
     mov qword [rbp - CB_ARGS], 0
+    jmp .not_class_flags
+.check_nested_flag:
+    mov rdi, rbx
+    mov rsi, [rbp - CB_SCOPE]
+    call sym_at
+    test dword [rax + Scope.flags], SCF_NESTED
+    jz .not_class_flags
+    or dword [r12 + CompUnit.flags], CO_NESTED
 .not_class_flags:
     mov rdi, rbx
     mov rsi, r12

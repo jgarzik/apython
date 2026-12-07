@@ -58,6 +58,7 @@ test_attr_value_immediates
 test_audioop
 test_awaitable
 test_await_raises
+test_b1_gc_signal_thread_ssl_gaps
 test_bad_arguments
 test_bases_best_base
 test_batch2_buffer_pickle
@@ -117,6 +118,7 @@ test_bytes_strmethods
 test_bytes_str_text
 test_bytes_subclass_dict
 test_bz2
+test_c3_stdlib_gaps
 test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
@@ -143,6 +145,7 @@ test_classmethod_metaclass
 test_class_name_at_module
 test_class_namespace_copy
 test_class_ns_foreign_key
+test_cli_encoding_gaps
 test_cli_flags
 test_cli_interactive
 test_cli
@@ -230,6 +233,7 @@ test_compile_walrus_comp
 test_compile_warnings
 test_compile_with_as_unpack
 test_compiler_and_typealias_edges
+test_compiler_code_marshal_gaps
 test_compiler_strip_gaps
 test_comp_inline_locals
 test_complex_constructor
@@ -248,6 +252,7 @@ test_control_flow
 test_converter_dunders
 test_copyreg
 test_core_helper_errors
+test_core_object_gaps
 test_coro_bound_methods
 test_coro_throw_traceback
 test_crash_regressions
@@ -324,6 +329,7 @@ test_dunder_receiver
 test_dunder_returns_str
 test_dunder_return_types
 test_dunders
+test_eintr_gaps
 test_empty_bases
 test_encodings
 test_enumerate_parity
@@ -501,6 +507,7 @@ test_import_from_module_subclass
 test_import_from_name
 test_import_from
 test_import_kwargs
+test_import_lock_warnings_gaps
 test_import_module
 test_import_none_blocked
 test_import_not_a_package
@@ -666,7 +673,9 @@ test_module_repr_and_property_msg
 test_module_repr_long_path
 test_module_type_new
 test_monitoring
+test_monitoring_compiler_gaps
 test_mro_entries
+test_mt_dict_brc_getattr_gaps
 test_multiple_inheritance
 test_multiprocessing
 test_named_expr_rules
@@ -909,6 +918,7 @@ test_smallstr_iter
 test_smallstr_methods
 test_smallstr_ops
 test_smallstr
+test_socket_close_race
 test_socket_dns_ipv6
 test_socket_module
 test_socket
@@ -1009,6 +1019,7 @@ test_sys_executable
 test_sys_exit
 test_sys_is_finalizing
 test_sys_version_platform
+test_sysconfig_venv_recalc
 test_termios
 test_thread_basic
 test_thread_ffi_callbacks
@@ -1030,6 +1041,7 @@ test_time_module
 test_time_ns
 test_tokenize_edges
 test_tokenize_fstring
+test_tokenize_tabnanny_gaps
 test_traceback_carets
 test_traceback_frame
 test_traceback
@@ -1067,6 +1079,7 @@ test_unexpected_kwarg_message
 test_unicode_case
 test_unicodedata
 test_unicode_names
+test_unicode_names_gaps
 test_unicode_normalize
 test_unicode_numbers
 test_unicode_predicates

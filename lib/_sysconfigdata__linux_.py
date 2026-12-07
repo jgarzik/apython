@@ -45,10 +45,6 @@ build_time_vars = {
     # --- the layout sysconfig's posix_prefix scheme is written against ---
     "prefix": _prefix,
     "exec_prefix": _sys.exec_prefix,
-    "base": _prefix,
-    "platbase": _sys.exec_prefix,
-    "installed_base": _sys.base_prefix,
-    "installed_platbase": _sys.base_exec_prefix,
     "BINDIR": _prefix + "/bin",
     "BINLIBDEST": _prefix + "/lib/python" + _version,
     "LIBDIR": _prefix + "/lib",
@@ -116,7 +112,6 @@ build_time_vars = {
     "SIZEOF_FLOAT": 4,
     "SIZEOF_DOUBLE": 8,
     "DOUBLE_IS_LITTLE_ENDIAN_IEEE754": 1,
-    "userbase": None,
 }
 
 del _sys

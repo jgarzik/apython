@@ -49,7 +49,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OSError_type
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern bytes_from_data
 extern bytes_type
@@ -703,7 +702,7 @@ DEF_FUNC_LOCAL posix_getcwd_impl, 40
     mov rsi, rax
     test ebx, ebx
     jnz .pcw_bytes
-    call str_new_heap
+    call posix_fs_decode_bytes  ; err: returns 0 directly after freeing PCW_BUF
     jmp .pcw_wrap
 .pcw_bytes:
     call bytes_from_data
@@ -1203,11 +1202,25 @@ DEF_FUNC_LOCAL posix_open, POP_FRAME
     ERR_NULL .pop_fail
     mov [rbp - POP_PTR], rax
     mov [rbp - POP_OWNED], rdx
-    mov rsi, [rbp - POP_FLAGS]
-    mov rdx, [rbp - POP_MODE]
 .pop_go:
     mov rdi, [rbp - POP_PTR]
+    mov rsi, [rbp - POP_FLAGS]
+    mov rdx, [rbp - POP_MODE]
     BLOCKING_CALL sys_open
+    cmp rax, -EINTR
+    jne .pop_checked
+    extern eval_breaker, signal_run_pending
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .pop_go
+    call signal_run_pending
+    test eax, eax
+    jz .pop_go
+    mov rdi, [rbp - POP_OWNED]
+    test rdi, rdi
+    jz .pop_fail
+    call obj_decref
+    jmp .pop_fail
+.pop_checked:
     POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
     mov rdi, rax
     call val_from_i64
@@ -3236,7 +3249,7 @@ stat_result_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_TUPLE_SUBCLASS ; tp_flags
+    dq TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_MUTABLE_TYPE ; tp_flags
     dq 0                        ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear
@@ -3274,7 +3287,7 @@ uname_result_type:
     dq 0
     dq 0
     dq 0
-    dq TYPE_FLAG_TUPLE_SUBCLASS
+    dq TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_MUTABLE_TYPE
     dq 0
     dq 0
     dq 0
@@ -3312,7 +3325,7 @@ terminal_size_type:
     dq 0
     dq 0
     dq 0
-    dq TYPE_FLAG_TUPLE_SUBCLASS
+    dq TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_MUTABLE_TYPE
     dq 0
     dq 0
     dq 0
