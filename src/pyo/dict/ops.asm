@@ -8,6 +8,7 @@
 %include "value.inc"
 
 extern dict_type
+extern dict_new
 extern dict_copy_shallow
 extern dict_reserve
 extern dict_set
@@ -33,7 +34,8 @@ DNO_I     equ 32            ; entry index, across the calls
 DNO_KEY   equ 40            ; the entry's key, owned until released
 DNO_VAL   equ 48            ; ...and its value
 DNO_RC    equ 56            ; dict_set's answer
-DNO_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+DNO_ARGS  equ 72            ; 2-slot args array for dict_method_update (rbp-72, rbp-64)
+DNO_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
 DEF_FUNC dict_nb_or, DNO_FRAME
     ; Both operands of `|` must be dicts; decline non-dicts with NULL so the
@@ -49,18 +51,51 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     mov [rbp - DNO_LEFT], rdi       ; left dict
     mov [rbp - DNO_RIGHT], rsi      ; right dict
 
-    ; The left half of `a | b` IS a copy of a, so it is a clone: no key is
-    ; hashed and no slot is probed.
-    mov rdi, [rbp - DNO_LEFT]
+    ; Exact dict left clones directly; dict subclasses go through
+    ; dict_method_update to honor overridden keys()/__iter__().
+    lea rcx, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .dno_left_subclass
     call dict_copy_shallow
+    ERR_NULL .nb_or_decline
     mov [rbp - DNO_NEW], rax
+    jmp .dno_check_right
+
+.dno_left_subclass:
+    call dict_new
+    mov [rbp - DNO_NEW], rax
+    mov [rbp - DNO_ARGS], rax
+    mov rcx, [rbp - DNO_LEFT]
+    mov [rbp - DNO_ARGS + 8], rcx
+    lea rdi, [rbp - DNO_ARGS]
+    mov esi, 2
+    call dict_method_update
+    ERR_NULL .dno_raised
+    DECREF_V rax, rcx
+
+.dno_check_right:
+    mov rsi, [rbp - DNO_RIGHT]
+    lea rcx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .dno_right_subclass
 
     ; Then room for the right half in one go, so the merge cannot rebuild
     ; the table underneath itself.
-    mov rdi, rax
-    mov rsi, [rbp - DNO_RIGHT]
+    mov rdi, [rbp - DNO_NEW]
     mov rsi, [rsi + PyDictObject.ob_size]
     call dict_reserve
+    jmp .dno_copy_right_start
+
+.dno_right_subclass:
+    mov rax, [rbp - DNO_NEW]
+    mov [rbp - DNO_ARGS], rax
+    mov [rbp - DNO_ARGS + 8], rsi
+    lea rdi, [rbp - DNO_ARGS]
+    mov esi, 2
+    call dict_method_update
+    ERR_NULL .dno_raised
+    DECREF_V rax, rcx
+    jmp .dno_done
 
 .dno_copy_right_start:
     ; Copy all entries from right dict (overrides left), locking per entry fetch
@@ -143,7 +178,9 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .nb_ior_decline
     mov rax, [rsi + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rcx, .nb_ior_other
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .nb_ior_other
     mov [rbp - DIO_LEFT], rdi       ; left dict
     mov [rbp - DIO_RIGHT], rsi      ; right dict
 

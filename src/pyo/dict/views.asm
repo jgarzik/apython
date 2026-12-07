@@ -161,11 +161,13 @@ DEF_FUNC_LOCAL dict_view_iter, DVI_FRAME
 .dvi_named:
     mov [rax + PyObject.ob_type], rdx
 .dvi_kind_done:
-    ; The SIZE, not the version: see dict_tp_iter.
+    ; Snapshot ob_size and dk_keys_version under lock; see dict_tp_iter.
     OBJ_LOCK rdi
     mov rcx, [rdi + PyDictObject.ob_size]
+    mov rdx, [rdi + PyDictObject.dk_keys_version]
     OBJ_UNLOCK rdi
     mov [rax + PyDictIterObject.it_version], rcx
+    mov [rax + PyDictIterObject.it_keys_version], rdx
 
     ; INCREF dict
     mov [rbp - DVI_RES], rax    ; save iterator
@@ -842,8 +844,10 @@ DEF_FUNC dict_view_reversed, DVREV_FRAME
     dec rcx
     mov [rax + PyDictIterObject.it_index], rcx
     mov rcx, [rdi + PyDictObject.ob_size]
+    mov rdx, [rdi + PyDictObject.dk_keys_version]
     OBJ_UNLOCK rdi
     mov [rax + PyDictIterObject.it_version], rcx
+    mov [rax + PyDictIterObject.it_keys_version], rdx
 
     push rax
     push rax

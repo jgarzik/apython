@@ -294,6 +294,7 @@ test_dict_fromkeys_class
 test_dict_fromkeys
 test_dict_int_keys
 test_dict_ior
+test_dict_iter_and_subclass_order
 test_dict_key_errors
 test_dict_missing
 test_dict_mutate_iter

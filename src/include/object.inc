@@ -706,12 +706,13 @@ endstruc
 
 struc PyDictIterObject
     OB_HEAD
-    .it_dict:    resq 1    ; +24: ptr to dict
-    .it_index:   resq 1    ; +32: current entry index
-    .it_kind:    resq 1    ; +40: 0=keys, 1=values, 2=items
-    .it_version: resq 1    ; +48: dict's ob_size when iteration began (CPython's
-                           ;      di_used); detects size changes during iteration
-                           ;      without rejecting in-place value rebinds
+    .it_dict:         resq 1    ; +24: ptr to dict
+    .it_index:        resq 1    ; +32: current entry index
+    .it_kind:         resq 1    ; +40: 0=keys, 1=values, 2=items
+    .it_version:      resq 1    ; +48: dict's ob_size when iteration began (CPython's
+                                ;      di_used); detects size changes during iteration
+    .it_keys_version: resq 1    ; +56: dict's dk_keys_version when iteration began;
+                                ;      detects delete+insert key changes during iteration
 endstruc
 
 struc PyDictViewObject

@@ -346,12 +346,15 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     cmp r13, 1
     jne .dtc_nargs_error
 
-    ; Check if arg is a dict
+    ; Check if arg is an exact dict; subclasses (e.g. OrderedDict) may
+    ; override keys()/__iter__() and must go through dict_method_update.
     mov rdi, [rbx]             ; args[0]
     V_TEST_PTR rdi, rax
     ja .dtc_try_iterable
     mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rcx, .dtc_try_iterable
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .dtc_try_iterable
 
     ; dict(other_dict) is a copy, and dict_copy_shallow is what a copy is:
     ; both tables cloned, nothing re-hashed.  The loop that was here walked
@@ -2049,16 +2052,15 @@ DEF_FUNC dict_tp_iter, DTI_FRAME
     mov [rax + PyDictIterObject.it_dict], rbx
     mov qword [rax + PyDictIterObject.it_index], 0
     mov qword [rax + PyDictIterObject.it_kind], 0  ; 0 = keys
-    ; Snapshot the SIZE for mutation detection, as CPython's dictiter does.
-    ; dk_version was the wrong field: dict_set bumps it on every write, the
-    ; update-in-place branch included, so `for k in d: d[k] = f(d[k])` raised
-    ; RuntimeError.  ob_size is sufficient on its own -- a resize only ever
-    ; happens on an insert, and an insert always changes ob_size, so a
-    ; rebuilt entry array cannot slip past a size comparison.
+    ; Snapshot ob_size and dk_keys_version under lock: ob_size catches size
+    ; changes, dk_keys_version catches delete+insert key changes without
+    ; rejecting in-place value rebinds (which bump only dk_version).
     OBJ_LOCK rbx
     mov rcx, [rbx + PyDictObject.ob_size]
+    mov rdx, [rbx + PyDictObject.dk_keys_version]
     OBJ_UNLOCK rbx
     mov [rax + PyDictIterObject.it_version], rcx
+    mov [rax + PyDictIterObject.it_keys_version], rdx
 
     ; INCREF the dict
     mov [rbp - DTI_RES], rax
@@ -2091,6 +2093,9 @@ DEF_FUNC_BARE dict_iter_next
     mov rcx, [r11 + PyDictObject.ob_size]
     cmp rcx, [rdi + PyDictIterObject.it_version]
     jne .di_mutation_error
+    mov rcx, [r11 + PyDictObject.dk_keys_version]
+    cmp rcx, [rdi + PyDictIterObject.it_keys_version]
+    jne .di_keys_mutation_error
 
     mov r10, [rdi + PyDictIterObject.it_kind]         ; 0=keys, 1=values, 2=items
     mov rcx, [rdi + PyDictIterObject.it_index]        ; current index
@@ -2174,6 +2179,14 @@ DEF_FUNC_BARE dict_iter_next
     OBJ_UNLOCK r11
     sub rsp, 8                  ; no frame here; the call wants rsp aligned
     SET_EXC exc_RuntimeError_type, "dictionary changed size during iteration"
+    add rsp, 8
+    RET_NULL
+    ret
+
+.di_keys_mutation_error:
+    OBJ_UNLOCK r11
+    sub rsp, 8                  ; no frame here; the call wants rsp aligned
+    SET_EXC exc_RuntimeError_type, "dictionary keys changed during iteration"
     add rsp, 8
     RET_NULL
     ret
@@ -2320,8 +2333,10 @@ DEF_FUNC dict_reversed, DRV_FRAME
     dec rcx
     mov [rax + PyDictIterObject.it_index], rcx
     mov rcx, [rbx + PyDictObject.ob_size]
+    mov rdx, [rbx + PyDictObject.dk_keys_version]
     OBJ_UNLOCK rbx
     mov [rax + PyDictIterObject.it_version], rcx
+    mov [rax + PyDictIterObject.it_keys_version], rdx
 
     ; INCREF the dict
     mov [rbp - DRV_RES], rax

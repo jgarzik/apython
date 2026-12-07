@@ -2098,11 +2098,10 @@ DEF_FUNC op_dict_update
     ; `{**os.environ, 'K': v}`, which is how a child environment is built, was
     ; a TypeError.
     mov rax, [rsi + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rdx, .du_mapping
-
     lea rdx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rdx
-    jne .du_reserve
+    cmp rax, rdx
+    jne .du_mapping
+
     mov rdi, [rbp - DU_DICT]
     cmp qword [rdi + PyDictObject.ob_size], 0
     jne .du_reserve
@@ -2333,16 +2332,14 @@ DEF_FUNC op_dict_merge
     mov rdi, [r13 + rcx]
     mov [rbp - DM_DICT], rdi          ; target dict
 
-    ; A dict merges directly.  Anything ELSE with a `keys` is a mapping, and
-    ; `f(**mapping)` is legal over one: CPython's DICT_MERGE takes the same
-    ; path dict.update() does.  Building a dict from it is what dict.update
-    ; would do anyway, and keeps one merge loop rather than two.
-    REQUIRE_DICT_TYPE rax, rdx, .dm_try_mapping
+    ; An exact dict merges directly.  Dict subclasses (e.g. OrderedDict) and
+    ; non-dict mappings go through keys() and indexing so custom ordering and
+    ; lookup semantics are honored.
+    lea rdx, [rel dict_type]
+    cmp rax, rdx
+    jne .dm_try_mapping
 .dm_have_dict:
 
-    lea rdx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rdx
-    jne .dm_reserve
     mov rdi, [rbp - DM_DICT]
     cmp qword [rdi + PyDictObject.ob_size], 0
     jne .dm_reserve
