@@ -1203,11 +1203,25 @@ DEF_FUNC_LOCAL posix_open, POP_FRAME
     ERR_NULL .pop_fail
     mov [rbp - POP_PTR], rax
     mov [rbp - POP_OWNED], rdx
-    mov rsi, [rbp - POP_FLAGS]
-    mov rdx, [rbp - POP_MODE]
 .pop_go:
     mov rdi, [rbp - POP_PTR]
+    mov rsi, [rbp - POP_FLAGS]
+    mov rdx, [rbp - POP_MODE]
     BLOCKING_CALL sys_open
+    cmp rax, -EINTR
+    jne .pop_checked
+    extern eval_breaker, signal_run_pending
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .pop_go
+    call signal_run_pending
+    test eax, eax
+    jz .pop_go
+    mov rdi, [rbp - POP_OWNED]
+    test rdi, rdi
+    jz .pop_fail
+    call obj_decref
+    jmp .pop_fail
+.pop_checked:
     POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
     mov rdi, rax
     call val_from_i64

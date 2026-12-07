@@ -325,6 +325,7 @@ test_dunder_receiver
 test_dunder_returns_str
 test_dunder_return_types
 test_dunders
+test_eintr_gaps
 test_empty_bases
 test_encodings
 test_enumerate_parity

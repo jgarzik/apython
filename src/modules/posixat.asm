@@ -349,6 +349,8 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
 
     ; PEP 446: always open non-inheritable (O_CLOEXEC)
     ; Detach for STW safepoints: opening a FIFO blocks until the peer opens.
+    ; PEP 475: retry on EINTR after delivering pending Python signals.
+.po_open_retry:
     ALLOW_THREADS_BEGIN
     mov edi, [rbp - PO_DFD]
     mov rsi, [rbp - PO_PATH]
@@ -357,10 +359,33 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov ecx, [rbp - PO_MODE]
     xor eax, eax
     call openat
-    ALLOW_THREADS_END
     mov ebx, eax
     test ebx, ebx
-    js .po_err
+    jns .po_open_ok
+    call __errno_location
+    mov r12d, [rax]
+.po_open_ok:
+    ALLOW_THREADS_END
+    test ebx, ebx
+    jns .po_opened
+    cmp r12d, 4                 ; EINTR
+    jne .po_err_saved
+    extern eval_breaker, signal_run_pending
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .po_open_retry
+    call signal_run_pending
+    test eax, eax
+    jz .po_open_retry
+    mov rdi, [rbp - PO_POWN]
+    test rdi, rdi
+    jz .po_fail
+    call obj_decref
+    jmp .po_fail
+.po_err_saved:
+    call __errno_location
+    mov [rax], r12d
+    jmp .po_err
+.po_opened:
     mov rdi, [rbp - PO_POWN]
     test rdi, rdi
     jz .po_no_own
