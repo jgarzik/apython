@@ -1086,6 +1086,7 @@ test_weakref_types
 test_with_exit_raises
 test_with_exit_traceback
 test_wrong_answers
+test_yield_from_dict_iter
 test_zero_valued_lookup
 test_zip_strict_message
 test_zip_strict

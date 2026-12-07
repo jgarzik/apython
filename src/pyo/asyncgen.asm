@@ -1678,10 +1678,11 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
 .aai_inner_finished:
     mov rax, [rbp - AAI_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rax
-    ; Copy inner return value if present, else None
+    ; Copy inner return value if the receiver carries gi_return_value at +56.
     mov rcx, [r12 + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_basicsize], PyGenObject.gi_return_value + 8
-    jl .aai_fin_none
+    mov rdx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rcx + PyTypeObject.tp_flags], rdx
+    jz .aai_fin_none
     mov rax, [r12 + PyGenObject.gi_return_value]
     test rax, rax
     jz .aai_fin_none
@@ -2238,7 +2239,7 @@ anext_awaitable_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_AWAITABLE | TYPE_FLAG_FINAL ; tp_flags
+    dq TYPE_FLAG_AWAITABLE | TYPE_FLAG_FINAL | TYPE_FLAG_HAS_GI_RETVAL ; tp_flags
     dq 0                        ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear

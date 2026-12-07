@@ -2594,7 +2594,7 @@ future_iter_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict (populated in async_future_init)
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_HAS_GI_RETVAL ; tp_flags
     dq 0                        ; tp_bases
     dq future_iter_traverse     ; tp_traverse
     dq future_iter_clear        ; tp_clear

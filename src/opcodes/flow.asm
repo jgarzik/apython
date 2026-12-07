@@ -1084,17 +1084,15 @@ DEF_FUNC op_send, SND_FRAME
 .send_no_mon_stop:
 
     ; Receiver exhausted. Push return value (for yield-from protocol).
-    ; Gen/coro/task/awaitable/asend all have gi_return_value at offset +56.
-    ; Guard: only read if receiver's type has tp_basicsize >= 64.
-    ; Plain iterators (str_iter, list_iter) have smaller objects → push None.
+    ; Only types marked TYPE_FLAG_HAS_GI_RETVAL carry gi_return_value at +56;
+    ; plain iterators (dict_iter, list_iter, custom objects) push None.
     mov rdi, [rbp - SND_RECV]
     V_TEST_PTR rdi, rax
     ja .send_no_retval
     mov rax, [rdi + PyObject.ob_type]
-    ; gi_return_value lives at PyGenObject.gi_return_value (+56), so the object
-    ; must be at least PyGenObject.gi_return_value + 8 (64 bytes).
-    cmp qword [rax + PyTypeObject.tp_basicsize], PyGenObject.gi_return_value + 8
-    jl .send_no_retval
+    mov rcx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rax + PyTypeObject.tp_flags], rcx
+    jz .send_no_retval
     mov rax, [rdi + PyGenObject.gi_return_value]
     test rax, rax
     jnz .send_have_retval
