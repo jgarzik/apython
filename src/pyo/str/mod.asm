@@ -12,7 +12,6 @@ extern ap_free
 extern bool_true
 extern int_to_i64
 extern int_unwrap
-extern int_is_integer
 extern exc_TypeError_type
 extern exc_OverflowError_type
 extern str_type
@@ -1139,71 +1138,117 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     inc r8
     mov [rbp-SM_POS], r8
 
-    ; Alignment first: '-' means left, and % right-aligns everything else,
-    ; including strings -- unlike format(), whose default for str is left.
+    ; Collect printf flags (-, +, ' ', #, 0) in any order or combination,
+    ; then emit a canonical format() spec: [align][sign][#][0][width][.prec][type].
     lea rdi, [rbp-SM_SPEC]
-    xor r10d, r10d
+    xor r11d, r11d                      ; bit 0='-', 1='+', 2=' ', 3='#', 4='0'
     mov rax, [rbp-SM_SPECST]
-    xor r11d, r11d
-.sm_sc_seek_minus:
-    cmp rax, [rbp-SM_POS]
-    jge .sm_sc_seek_done
-    cmp byte [rbx + rax], '-'
-    jne .sm_sc_seek_next
-    mov r11d, 1
-.sm_sc_seek_next:
+    mov rdx, [rbp-SM_POS]
+    dec rdx                             ; exclusive end of flags+width+prec
+.sm_sc_scan_flags:
+    cmp rax, rdx
+    jge .sm_sc_flags_done
+    movzx ecx, byte [rbx + rax]
+    cmp cl, '-'
+    je .sm_sc_f_minus
+    cmp cl, '+'
+    je .sm_sc_f_plus
+    cmp cl, ' '
+    je .sm_sc_f_space
+    cmp cl, '#'
+    je .sm_sc_f_alt
+    cmp cl, '0'
+    je .sm_sc_f_zero
+    jmp .sm_sc_flags_done
+.sm_sc_f_minus:
+    or r11d, 1
     inc rax
-    jmp .sm_sc_seek_minus
-.sm_sc_seek_done:
+    jmp .sm_sc_scan_flags
+.sm_sc_f_plus:
+    or r11d, 2
+    inc rax
+    jmp .sm_sc_scan_flags
+.sm_sc_f_space:
+    or r11d, 4
+    inc rax
+    jmp .sm_sc_scan_flags
+.sm_sc_f_alt:
+    or r11d, 8
+    inc rax
+    jmp .sm_sc_scan_flags
+.sm_sc_f_zero:
+    or r11d, 16
+    inc rax
+    jmp .sm_sc_scan_flags
+.sm_sc_flags_done:
     ; A '*' width that came out negative means left-alignment, as a literal
     ; '-' flag does: CPython's "%*d" % (-6, 42) is '42    '.
     cmp qword [rbp-SM_STARWON], 0
-    je .sm_sc_align_from_flags
+    je .sm_sc_emit_flags
     cmp qword [rbp-SM_STARW], 0
-    jge .sm_sc_align_from_flags
-    mov r11d, 1
-.sm_sc_align_from_flags:
-    mov byte [rdi], '>'
-    test r11d, r11d
-    jz .sm_sc_numeric_zero
-    mov byte [rdi], '<'
-    jmp .sm_sc_align_done
+    jge .sm_sc_emit_flags
+    or r11d, 1
 
-.sm_sc_numeric_zero:
-    ; A '0' flag on a numeric conversion pads between the sign and the
-    ; digits, which is '=' alignment; '>' put the zeros in front of the sign,
-    ; so "%05d" % -42 came out "00-42".
-    mov rcx, [rbp-SM_CONV]
+.sm_sc_emit_flags:
+    ; String-like conversions (%s, %r, %a, %c, %b) ignore +, ' ', #, and 0.
+    xor r10d, r10d
+    mov rcx, [rbp-SM_SPECCH]
     cmp cl, 's'
-    je .sm_sc_align_done
-    cmp cl, 'r'
-    je .sm_sc_align_done
-    mov rax, [rbp-SM_SPECST]
-.sm_sc_flagskip:
-    cmp rax, [rbp-SM_POS]
-    jge .sm_sc_align_done
-    movzx ecx, byte [rbx + rax]
-    cmp cl, '+'
-    je .sm_sc_flagnext
-    cmp cl, ' '
-    je .sm_sc_flagnext
-    cmp cl, '#'
-    je .sm_sc_flagnext
-    cmp cl, '0'
-    jne .sm_sc_align_done
-    mov byte [rdi], '='
-    jmp .sm_sc_align_done
-.sm_sc_flagnext:
-    inc rax
-    jmp .sm_sc_flagskip
-
-.sm_sc_align_done:
+    jne .sm_sc_emit_num
+    mov byte [rdi], '>'
+    test r11d, 1
+    jz .sm_sc_emit_str_done
+    mov byte [rdi], '<'
+.sm_sc_emit_str_done:
     mov r10d, 1
+    jmp .sm_sc_copy
 
-    ; Then the flags, width and precision verbatim, minus the '-'.
-    mov qword [rbp-SM_SAWDOT], 0
-    mov rax, [rbp-SM_SPECST]
+.sm_sc_emit_num:
+    ; Alignment: '-' overrides '0'; '0' alone pads between sign and digits ('=').
+    test r11d, 1
+    jnz .sm_sc_num_left
+    test r11d, 16
+    jnz .sm_sc_num_eq
+    mov byte [rdi], '>'
+    jmp .sm_sc_num_sign
+.sm_sc_num_left:
+    mov byte [rdi], '<'
+    jmp .sm_sc_num_sign
+.sm_sc_num_eq:
+    mov byte [rdi], '='
+.sm_sc_num_sign:
+    mov r10d, 1
+    ; '+' overrides ' ' in printf.
+    test r11d, 2
+    jnz .sm_sc_num_plus
+    test r11d, 4
+    jz .sm_sc_num_alt
+    mov byte [rdi + r10], ' '
+    inc r10
+    jmp .sm_sc_num_alt
+.sm_sc_num_plus:
+    mov byte [rdi + r10], '+'
+    inc r10
+.sm_sc_num_alt:
+    ; '#' is accepted and ignored by %d/%i/%u; forward it only to o/x/X/float.
+    test r11d, 8
+    jz .sm_sc_num_zero
+    cmp cl, 'd'
+    je .sm_sc_num_zero
+    mov byte [rdi + r10], '#'
+    inc r10
+.sm_sc_num_zero:
+    test r11d, 1
+    jnz .sm_sc_copy
+    test r11d, 16
+    jz .sm_sc_copy
+    mov byte [rdi + r10], '0'
+    inc r10
+
+    ; Copy width and precision from rax (past all flags), skipping h/l/L.
 .sm_sc_copy:
+    mov qword [rbp-SM_SAWDOT], 0
+.sm_sc_copy_loop:
     mov rcx, [rbp-SM_POS]
     dec rcx
     cmp rax, rcx
@@ -1213,25 +1258,12 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     je .sm_sc_copy_dot
     cmp cl, '*'
     je .sm_sc_copy_star
-    cmp cl, '-'
-    je .sm_sc_copy_next
     cmp cl, 'h'
     je .sm_sc_copy_next
     cmp cl, 'l'
     je .sm_sc_copy_next
     cmp cl, 'L'
     je .sm_sc_copy_next
-    ; A '0' flag means nothing for %s and %r; CPython pads those with spaces.
-    cmp cl, '0'
-    jne .sm_sc_copy_keep
-    cmp r10d, 1
-    jne .sm_sc_copy_keep        ; a digit of the width, not the flag
-    mov rcx, [rbp-SM_CONV]
-    cmp cl, 's'
-    je .sm_sc_copy_next
-    cmp cl, 'r'
-    je .sm_sc_copy_next
-    movzx ecx, byte [rbx + rax]
 .sm_sc_copy_keep:
     cmp r10, 36                 ; the spec buffer is 40 bytes and grows up
     jge .sm_sc_copy_done
@@ -1239,7 +1271,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     inc r10
 .sm_sc_copy_next:
     inc rax
-    jmp .sm_sc_copy
+    jmp .sm_sc_copy_loop
 
 .sm_sc_copy_dot:
     mov qword [rbp-SM_SAWDOT], 1
@@ -1464,7 +1496,8 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     call set_type_error_with_name
     jmp .sm_error_installed
 
-;; %c on a BYTES format: an integer in range(256), or a single byte.
+;; %c on a BYTES format: an integer in range(256), or a single byte
+;; (bytes, bytearray, or a subclass of either).
 .sm_sc_bytes_char:
     mov rdi, [rbp-SM_VALUE]
     V_TEST_PTR rdi, rcx
@@ -1473,18 +1506,56 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     extern bytes_type
     lea rdx, [rel bytes_type]
     cmp rcx, rdx
-    jne .sm_sc_bc_int
+    je .sm_sc_bc_bytes
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .sm_sc_bc_bytes
+    extern bytearray_type
+    lea rdx, [rel bytearray_type]
+    cmp rcx, rdx
+    je .sm_sc_bc_ba
+    mov rdi, rcx
+    mov rsi, rdx
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .sm_sc_bc_int
+.sm_sc_bc_ba:
+    mov rdi, [rbp-SM_VALUE]
+    cmp qword [rdi + PyByteArrayObject.ob_size], 1
+    jne .sm_sc_bc_bad
+    mov rax, [rdi + PyByteArrayObject.ob_bytes]
+    movzx edi, byte [rax]
+    jmp .sm_sc_bc_from_cp
+.sm_sc_bc_bytes:
     cmp qword [rdi + PyBytesObject.ob_size], 1
     jne .sm_sc_bc_bad
     movzx edi, byte [rdi + PyBytesObject.data]
     jmp .sm_sc_bc_from_cp
 .sm_sc_bc_int:
     mov rdi, [rbp-SM_VALUE]
-    call int_is_integer
+    call obj_as_index           ; err: checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .sm_sc_bc_chk
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_TypeError_type]
+    call exc_isinstance         ; err: static exception type
     test eax, eax
-    jz .sm_sc_bc_bad
-    mov rdi, [rbp-SM_VALUE]
-    call int_to_i64
+    jnz .sm_sc_bc_clr_bad
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_OverflowError_type]
+    call exc_isinstance         ; err: static exception type
+    test eax, eax
+    jz .sm_conv_failed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .sm_sc_bc_range
+.sm_sc_bc_clr_bad:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .sm_sc_bc_bad
+.sm_sc_bc_chk:
     test rax, rax
     jl .sm_sc_bc_range
     cmp rax, 255

@@ -71,6 +71,7 @@ FS_PRINTF equ 160        ; 1 when the caller is str_mod rather than format().
 FS_ZCOERCE equ 152       ; PEP 682's `z`: a result that rounds to zero loses
                          ; its sign.  Only a float presentation takes it.
 FS_TMP    equ 168        ; a temporary held across a call
+FS_FILLLEN equ 176       ; byte length of the UTF-8 fill char (1..4)
 FS_FRAME  equ 184           ; + 5 pushes = 224, 16-aligned
 
 ; The widest field this will build.  See .fs_after_width.
@@ -125,6 +126,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
     ; ---- defaults ----------------------------------------------------------
     mov qword [rbp - FS_FILL], ' '
+    mov qword [rbp - FS_FILLLEN], 1
     mov qword [rbp - FS_ALIGN], 0
     mov qword [rbp - FS_SIGN], '-'
     mov qword [rbp - FS_SIGNGIVEN], 0
@@ -144,22 +146,48 @@ DEF_FUNC format_apply_spec, FS_FRAME
     xor r14d, r14d                      ; position
 
     ; ---- [[fill]align] -----------------------------------------------------
-    ; A two-character lookahead: any character followed by an alignment code
-    ; is a fill.
-    mov rax, r12
-    sub rax, r14
-    cmp rax, 2
-    jl .fs_try_align_only
-    movzx ecx, byte [r13 + r14 + 1]
+    ; A two-character lookahead: any UTF-8 code point followed by an alignment
+    ; code is a fill character.
+    cmp r14, r12
+    jge .fs_after_align
+    movzx ecx, byte [r13 + r14]
+    mov edx, 1
+    cmp cl, 0x80
+    jb .fs_fill_len_ok
+    cmp cl, 0xe0
+    jb .fs_fill_len2
+    cmp cl, 0xf0
+    jb .fs_fill_len3
+    mov edx, 4
+    jmp .fs_fill_len_ok
+.fs_fill_len2:
+    mov edx, 2
+    jmp .fs_fill_len_ok
+.fs_fill_len3:
+    mov edx, 3
+.fs_fill_len_ok:
+    lea rax, [r14 + rdx]
+    cmp rax, r12
+    jge .fs_try_align_only
+    movzx ecx, byte [r13 + rax]
     call .fs_is_align
     test eax, eax
     jz .fs_try_align_only
-    movzx ecx, byte [r13 + r14]
-    mov [rbp - FS_FILL], rcx
+    ; Copy the 1..4 UTF-8 bytes of the fill code point into FS_FILL.
+    mov qword [rbp - FS_FILL], 0
+    mov [rbp - FS_FILLLEN], rdx
+    lea r9, [r13 + r14]
+    xor r8d, r8d
+.fs_fill_copy:
+    movzx eax, byte [r9 + r8]
+    mov [rbp - FS_FILL + r8], al
+    inc r8
+    cmp r8, rdx
+    jl .fs_fill_copy
     mov qword [rbp - FS_FILLGIVEN], 1
-    movzx ecx, byte [r13 + r14 + 1]
+    movzx ecx, byte [r9 + rdx]
     mov [rbp - FS_ALIGN], rcx
-    add r14, 2
+    lea r14, [r14 + rdx + 1]
     jmp .fs_after_align
 
 .fs_try_align_only:
@@ -953,8 +981,10 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
     mov r14, r13
     sub r14, rax                        ; total padding, in characters
+    mov rax, r14
+    imul rax, [rbp - FS_FILLLEN]        ; total padding, in bytes
     mov r13, r12
-    add r13, r14                        ; the buffer, in bytes
+    add r13, rax                        ; the buffer, in bytes
 
     ; Default alignment: '>' for numbers, '<' for everything else.
     mov rcx, [rbp - FS_ALIGN]
@@ -1008,8 +1038,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rdi, [r15 + PyStrObject.data]
     mov rsi, r14
     call .fs_fill_run
-    lea rdi, [r15 + PyStrObject.data]
-    add rdi, r14
+    mov rdi, rax
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
@@ -1028,23 +1057,22 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
 .fs_pad_center:
     mov rax, r14
-    shr rax, 1                          ; left half, rounded down
+    shr rax, 1                          ; left half, in characters (rounded down)
     mov [rbp - FS_TMP], rax
     lea rdi, [r15 + PyStrObject.data]
     mov rsi, rax
     call .fs_fill_run
-    mov rax, [rbp - FS_TMP]
-    lea rdi, [r15 + PyStrObject.data]
-    add rdi, rax
+    mov rdi, rax
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r12
     call ap_memcpy
     mov rax, [rbp - FS_TMP]
+    mov rsi, r14
+    sub rsi, rax                        ; right half, in characters
+    imul rax, [rbp - FS_FILLLEN]        ; left half, in bytes
     lea rdi, [r15 + PyStrObject.data]
     add rdi, rax
     add rdi, r12
-    mov rsi, r14
-    sub rsi, rax
     call .fs_fill_run
     jmp .fs_pad_done
 
@@ -1058,13 +1086,13 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jz .fs_eq_no_prefix
     call ap_memcpy
 .fs_eq_no_prefix:
+    mov r8, [rbp - FS_SIGNCH]
     lea rdi, [r15 + PyStrObject.data]
     add rdi, r8
     mov rsi, r14
     call .fs_fill_run
-    lea rdi, [r15 + PyStrObject.data]
-    add rdi, r8
-    add rdi, r14
+    mov rdi, rax
+    mov r8, [rbp - FS_SIGNCH]
     lea rsi, [rbx + PyStrObject.data]
     add rsi, r8
     mov rdx, r12
@@ -1168,17 +1196,38 @@ DEF_FUNC format_apply_spec, FS_FRAME
     call set_exception
     jmp .fs_fail
 
-;; rdi = destination, rsi = count.  Writes the fill character.
+;; rdi = destination, rsi = count in characters.
+;; Writes count copies of the 1..4-byte UTF-8 fill char and returns end pointer in rax.
 .fs_fill_run:
+    mov rax, rdi
     test rsi, rsi
     jle .fs_fill_done
-    mov rax, [rbp - FS_FILL]
+    mov rdx, [rbp - FS_FILLLEN]
+    cmp rdx, 1
+    jne .fs_fill_utf8
+    mov r8, [rbp - FS_FILL]
     xor ecx, ecx
 .fs_fill_loop:
-    mov [rdi + rcx], al
+    mov [rdi + rcx], r8b
     inc rcx
     cmp rcx, rsi
     jl .fs_fill_loop
+    add rax, rsi
+    ret
+.fs_fill_utf8:
+    mov r8, [rbp - FS_FILL]
+.fs_fill_u_outer:
+    mov rcx, r8
+    xor r9d, r9d
+.fs_fill_u_inner:
+    mov [rax + r9], cl
+    shr rcx, 8
+    inc r9
+    cmp r9, rdx
+    jl .fs_fill_u_inner
+    add rax, rdx
+    dec rsi
+    jnz .fs_fill_u_outer
 .fs_fill_done:
     ret
 
@@ -2795,6 +2844,8 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     cmp qword [r12 - FS_GROUP], 0
     jne .fcb_formatted
     cmp qword [r12 - FS_ALT], 0
+    jne .fcb_formatted
+    cmp qword [r12 - FS_ZCOERCE], 0
     je .fcb_repr                        ; bare empty spec is repr, exactly
 
 .fcb_formatted:
@@ -2899,6 +2950,16 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbp - FCB_IM], rax
 
 .fcb_after_render:
+    ; PEP 682 `z`: coerce negative zero to positive zero on both halves.
+    cmp qword [r12 - FS_ZCOERCE], 0
+    je .fcb_after_zcoerce
+    mov rdi, [rbp - FCB_RE]
+    call fcb_coerce_zero
+    mov [rbp - FCB_RE], rax
+    mov rdi, [rbp - FCB_IM]
+    call fcb_coerce_zero
+    mov [rbp - FCB_IM], rax
+.fcb_after_zcoerce:
 
     ; Apply explicit grouping (',' or '_') or locale grouping ('n') to both halves.
     cmp qword [r12 - FS_GROUP], 0
@@ -3089,6 +3150,58 @@ DEF_FUNC_LOCAL fcb_trim_dotzero, 16
     leave
     ret
 END_FUNC fcb_trim_dotzero
+
+;; ============================================================================
+;; fcb_coerce_zero(rdi = PyStrObject* rendered float part) -> rax = PyStrObject*
+;; Consumes rdi; if it starts with '-' and represents a finite zero (no '1'..'9'
+;; before 'e'/'E', and not inf/nan), returns a new str without the leading '-'.
+;; ============================================================================
+FCZ_OLD   equ 8
+FCZ_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL fcb_coerce_zero, FCZ_FRAME
+    cmp qword [rdi + PyStrObject.ob_size], 0
+    jle .fcz_keep
+    cmp byte [rdi + PyStrObject.data], '-'
+    jne .fcz_keep
+    mov rcx, [rdi + PyStrObject.ob_size]
+    lea rsi, [rdi + PyStrObject.data]
+    mov r8d, 1
+.fcz_scan:
+    cmp r8, rcx
+    jge .fcz_strip
+    movzx edx, byte [rsi + r8]
+    cmp dl, 'e'
+    je .fcz_strip
+    cmp dl, 'E'
+    je .fcz_strip
+    or dl, 0x20
+    cmp dl, 'i'
+    je .fcz_keep
+    cmp dl, 'n'
+    je .fcz_keep
+    movzx edx, byte [rsi + r8]
+    cmp dl, '1'
+    jb .fcz_next
+    cmp dl, '9'
+    jbe .fcz_keep
+.fcz_next:
+    inc r8
+    jmp .fcz_scan
+.fcz_strip:
+    mov [rbp - FCZ_OLD], rdi
+    lea rdi, [rdi + PyStrObject.data + 1]
+    call str_from_cstr_heap
+    mov rdi, [rbp - FCZ_OLD]
+    mov [rbp - FCZ_OLD], rax
+    call obj_decref
+    mov rax, [rbp - FCZ_OLD]
+    leave
+    ret
+.fcz_keep:
+    mov rax, rdi
+    leave
+    ret
+END_FUNC fcb_coerce_zero
 
 
 ;; ############################################################################
