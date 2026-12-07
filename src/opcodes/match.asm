@@ -1616,6 +1616,45 @@ DEF_FUNC op_match_keys, MK_FRAME
     cmp qword [rbp - MK_NKEYS], 0
     je .mk_success
 
+    ; Reject runtime duplicate mapping keys (e.g. `{Keys.KEY: y, 'a': z}`)
+    ; with ValueError, matching CPython's MATCH_KEYS.
+    cmp qword [rbp - MK_NKEYS], 2
+    jl .mk_no_dup_check
+    extern set_new
+    extern set_contains
+    extern set_add
+    call set_new
+    mov [rbp - MK_GETFN], rax           ; temporary seen set
+    mov qword [rbp - MK_I], 0
+.mk_dup_loop:
+    mov rdx, [rbp - MK_I]
+    cmp rdx, [rbp - MK_NKEYS]
+    jge .mk_dup_done
+    mov rax, [rbp - MK_KEYS]
+    mov rsi, [rax + PyTupleObject.ob_item]
+    mov rsi, [rsi + rdx*8]
+    mov [rbp - MK_ARGS], rsi
+    mov rdi, [rbp - MK_GETFN]
+    call set_contains
+    ERR_M1 .mk_error
+    test eax, eax
+    jnz .mk_dup_key_err
+    mov rdi, [rbp - MK_GETFN]
+    mov rsi, [rbp - MK_ARGS]
+    call set_add
+    ERR_M1 .mk_error
+    inc qword [rbp - MK_I]
+    jmp .mk_dup_loop
+.mk_dup_key_err:
+    extern exc_ValueError_type
+    SET_EXC exc_ValueError_type, "mapping pattern checks duplicate key"
+    jmp .mk_error
+.mk_dup_done:
+    mov rdi, [rbp - MK_GETFN]
+    call obj_decref
+    mov qword [rbp - MK_GETFN], 0
+
+.mk_no_dup_check:
     mov qword [rbp - MK_I], 0
 
     ; Exact dict cannot override get(), so use dict_get directly.  Dict
@@ -1923,6 +1962,52 @@ DEF_FUNC op_match_class, MC_FRAME
     cmp rdx, rax
     jne .mc_bad_element
 
+    ; Reject duplicate attribute names across __match_args__[0..i-1] and
+    ; kw_attrs (e.g. __match_args__ = ('a', 'a') or Class(y, a=z)).
+    mov [rbp - MC_BADVAL], rsi          ; save current attr PyStrObject*
+    xor r8d, r8d
+.mc_dup_pos:
+    cmp r8, [rbp - MC_IDX]
+    jge .mc_dup_kw_init
+    mov rax, [rbp - MC_MATCHARGS]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdx + r8*8]
+    add rdi, PyStrObject.data
+    mov rsi, [rbp - MC_BADVAL]
+    add rsi, PyStrObject.data
+    push r8
+    sub rsp, 8
+    extern ap_strcmp
+    call ap_strcmp
+    add rsp, 8
+    pop r8
+    test eax, eax
+    jz .mc_dup_attr
+    inc r8
+    jmp .mc_dup_pos
+.mc_dup_kw_init:
+    xor r8d, r8d
+.mc_dup_kw:
+    mov rax, [rbp - MC_KWATTRS]
+    cmp r8, [rax + PyTupleObject.ob_size]
+    jge .mc_dup_ok
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdx + r8*8]
+    add rdi, PyStrObject.data
+    mov rsi, [rbp - MC_BADVAL]
+    add rsi, PyStrObject.data
+    push r8
+    sub rsp, 8
+    call ap_strcmp
+    add rsp, 8
+    pop r8
+    test eax, eax
+    jz .mc_dup_attr
+    inc r8
+    jmp .mc_dup_kw
+.mc_dup_ok:
+    mov rsi, [rbp - MC_BADVAL]
+
     ; Resolve attribute through obj_getattr_opt (supports immediate int/float
     ; subjects as well as heap objects, swallowing AttributeError misses).
     mov rdi, [rbp - MC_SUBJ]
@@ -2070,6 +2155,16 @@ DEF_FUNC op_match_class, MC_FRAME
     mov rsi, [rbp - MC_BADTYPE]
     extern raise_type_error_with_typename
     call raise_type_error_with_typename
+
+.mc_dup_attr:
+    call .mc_class_prefix
+    mov rdi, rax
+    CSTRING rsi, "() got multiple sub-patterns for attribute"
+    call .mc_append
+    call .mc_release_all
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - MC_BUF]
+    call raise_exception
 
 .mc_too_few_self:
     mov qword [rbp - MC_BADVAL], 1

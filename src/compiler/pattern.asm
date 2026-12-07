@@ -385,6 +385,8 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     mov rsi, [rbp - PP_FIRST]
     call ast_push
     call .note_star
+    test eax, eax
+    jz .fail
 .more:
     inc qword [rbp - PP_I]
     mov rdi, rbx
@@ -408,6 +410,8 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     mov rsi, rax
     call ast_push
     call .note_star
+    test eax, eax
+    jz .fail
     jmp .more
 
 .close:
@@ -430,6 +434,7 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     ret
 
 ; Local: remember where the starred element is, one-based so 0 means none.
+; Returns eax = 1 ok, 0 error (duplicate starred element).
 .note_star:
     sub rsp, 8
     mov rdi, rbx
@@ -437,13 +442,23 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     call ast_at
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_PAT_CAPTURE
-    jne .ns_done
+    jne .ns_ok
     cmp byte [rax + AstNode.subkind], 1     ; a starred capture
-    jne .ns_done
+    jne .ns_ok
+    cmp qword [rbp - PP_STAR], 0
+    jne .ns_dup
     mov rax, [rbp - PP_I]
     inc rax
     mov [rbp - PP_STAR], rax
-.ns_done:
+.ns_ok:
+    mov eax, 1
+    add rsp, 8
+    ret
+.ns_dup:
+    mov rdi, rbx
+    CSTRING rsi, "multiple starred names in sequence pattern"
+    call par_syntax_error
+    xor eax, eax
     add rsp, 8
     ret
 
@@ -460,6 +475,7 @@ END_FUNC par_patterns
 PO_LINE  equ 8
 PO_MARK  equ 16
 PO_FIRST equ 24
+PO_NAME  equ 32
 PO_FRAME equ 40           ; + 1 push = 48
 DEF_FUNC_LOCAL par_or_pattern, PO_FRAME
     push rbx
@@ -521,12 +537,18 @@ DEF_FUNC_LOCAL par_or_pattern, PO_FRAME
     call par_name_obj
     test rax, rax
     jz .fail
-    mov r9, rax
+    mov [rbp - PO_NAME], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call pat_reject_wildcard_target
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov esi, AST_PAT_AS
     xor edx, edx
     mov rcx, [rbp - PO_LINE]
     mov r8, [rbp - PO_FIRST]
+    mov r9, [rbp - PO_NAME]
     call ast_make
     test rax, rax
     jz .fail
@@ -776,6 +798,8 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     jne .not_star
     cmp byte [rax + AstNode.subkind], 1
     jne .not_star
+    cmp qword [rbp - SP_STAR], 0
+    jne .dup_star
     mov rax, [rbp - SP_I]
     inc rax
     mov [rbp - SP_STAR], rax
@@ -832,6 +856,10 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     pop rbx
     leave
     ret
+.dup_star:
+    mov rdi, rbx
+    CSTRING rsi, "multiple starred names in sequence pattern"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -920,6 +948,11 @@ DEF_FUNC_LOCAL par_mapping_pattern, MP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - MP_REST], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call pat_reject_wildcard_target
+    test eax, eax
+    jz .fail
     ; `**rest` must be the last item in a mapping pattern (only optional `,` + `}`).
     mov rdi, rbx
     call par_kind
@@ -1222,10 +1255,15 @@ DEF_FUNC_LOCAL par_value_pattern, VP_FRAME
     je .class_pattern
 
     ; The only operator a pattern's value may hold is the one joining the two
-    ; halves of a complex literal.
+    ; halves of a complex literal; reject f-strings and non-literal primaries.
     mov rdi, rbx
     mov rsi, [rbp - VP_EXPR]
     call pat_complex_ok
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, [rbp - VP_EXPR]
+    call pat_mapping_key_ok
     test eax, eax
     jz .fail
 
@@ -1313,6 +1351,13 @@ DEF_FUNC_LOCAL par_class_pattern, KP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - KP_NAME], rax
+    mov rdi, rbx
+    mov rsi, [rbp - KP_MARK]
+    add rsi, [rbp - KP_NPOS]
+    mov rdx, rax
+    call pat_class_kw_unique
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     call par_advance                    ; '='
     mov rdi, rbx
@@ -1519,6 +1564,88 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     ret
 END_FUNC par_pattern_value_expr
 
+
+;; ============================================================================
+;; pat_reject_wildcard_target(Comp *c, uint32_t obj_idx) -> eax = 1 ok, 0 err
+;; Reject '_' as the target of `as _` or `**_`.
+;; ============================================================================
+PRW_FRAME equ 8           ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL pat_reject_wildcard_target, PRW_FRAME
+    push rbx
+    mov rbx, rdi
+    call ast_obj_at
+    cmp qword [rax + PyStrObject.ob_size], 1
+    jne .ok
+    cmp byte [rax + PyStrObject.data], '_'
+    jne .ok
+    mov rdi, rbx
+    CSTRING rsi, "cannot use '_' as a target"
+    call par_syntax_error
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC pat_reject_wildcard_target
+
+;; ============================================================================
+;; pat_class_kw_unique(Comp *c, uint64_t kw_start, uint32_t name_idx) -> eax = 1 ok, 0 err
+;; Reject repeated keyword attribute names in a class pattern (`C(a=_, a=_)`).
+;; ============================================================================
+PKU_START equ 8
+PKU_NAME  equ 16
+PKU_I     equ 24
+PKU_FRAME equ 32          ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL pat_class_kw_unique, PKU_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - PKU_START], rsi
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_obj_at
+    mov r12, rax                        ; candidate PyStrObject*
+    mov rax, [rbp - PKU_START]
+    mov [rbp - PKU_I], rax
+.loop:
+    mov rcx, [rbp - PKU_I]
+    cmp rcx, [rbx + Comp.pending + Buf.len]
+    jae .ok
+    mov rdx, [rbx + Comp.pending + Buf.data]
+    mov esi, [rdx + rcx*4]
+    mov rdi, rbx
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    lea rdi, [r12 + PyStrObject.data]
+    lea rsi, [rax + PyStrObject.data]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .dup
+    inc qword [rbp - PKU_I]
+    jmp .loop
+.dup:
+    mov rdi, rbx
+    CSTRING rsi, "attribute name repeated in class pattern"
+    call par_syntax_error
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.ok:
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pat_class_kw_unique
 
 section .rodata
 pm_match_kw: db "match", 0
