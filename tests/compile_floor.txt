@@ -502,6 +502,7 @@ test_import_from_module_subclass
 test_import_from_name
 test_import_from
 test_import_kwargs
+test_import_lock_warnings_gaps
 test_import_module
 test_import_none_blocked
 test_import_not_a_package

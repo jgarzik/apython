@@ -122,6 +122,8 @@ def _caller(stacklevel, skip_file_prefixes=()):
     here is warn()'s caller.
     """
     import sys
+    if stacklevel < 1:
+        stacklevel = 1
     try:
         if stacklevel <= 1 or _is_internal_filename(
                 sys._getframe(2).f_code.co_filename):
