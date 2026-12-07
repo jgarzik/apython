@@ -1038,6 +1038,7 @@ test_time_module
 test_time_ns
 test_tokenize_edges
 test_tokenize_fstring
+test_tokenize_tabnanny_gaps
 test_traceback_carets
 test_traceback_frame
 test_traceback
