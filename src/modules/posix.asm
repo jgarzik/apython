@@ -116,6 +116,7 @@ extern posix_fork
 extern posix_raw_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
 ; the process family.
+extern posix_wait
 extern posix_waitpid
 extern posix_waitstatus_to_exitcode
 extern posix_wifexited
@@ -2865,6 +2866,7 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_fstatvfs, pm_n_fstatvfs
     MODULE_ADD_FUNC posix_strerror, pm_n_strerror
     MODULE_ADD_FUNC posix_urandom, pm_n_urandom
+    MODULE_ADD_FUNC posix_wait, pm_n_wait
     MODULE_ADD_FUNC posix_waitpid, pm_n_waitpid
     MODULE_ADD_FUNC posix_waitstatus_to_exitcode, pm_n_waitstatus
     MODULE_ADD_FUNC posix_wexitstatus, pm_n_wexitstatus
@@ -3065,6 +3067,7 @@ pm_n_statvfs_result: db "statvfs_result", 0
 pm_n_uname_result: db "uname_result", 0
 pm_n_strerror:   db "strerror", 0
 pm_n_urandom:    db "urandom", 0
+pm_n_wait:       db "wait", 0
 pm_n_waitpid:    db "waitpid", 0
 pm_n_waitstatus: db "waitstatus_to_exitcode", 0
 pm_n_wexitstatus: db "WEXITSTATUS", 0

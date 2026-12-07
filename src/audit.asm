@@ -550,7 +550,8 @@ SEW_FN    equ 32
 SEW_KW    equ 40
 SEW_ARGS  equ 64                ; 3 qwords at -64, -56, -48
 SEW_FRAME equ 64                ; + 0 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL sys_emit_warning, SEW_FRAME
+global sys_emit_warning
+DEF_FUNC sys_emit_warning, SEW_FRAME
     mov [rbp - SEW_MSG], rdi
     mov [rbp - SEW_CAT], rsi
     mov rax, [gs:ThreadState.kw_names_pending]

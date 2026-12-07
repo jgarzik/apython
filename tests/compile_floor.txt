@@ -998,6 +998,7 @@ test_thread_ffi_callbacks
 test_thread_fork_safety
 test_thread_gc_stw
 test_thread_ic
+test_threading_fork_shutdown
 test_threading_runs
 test_thread_lock
 test_thread_parallel

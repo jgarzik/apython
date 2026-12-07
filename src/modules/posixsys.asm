@@ -230,6 +230,9 @@ FPT_FRAME equ 32
 DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     test rsi, rsi
     jnz .fpt_argerr
+    extern interp_finalizing
+    cmp qword [rel interp_finalizing], 0
+    jne .fpt_finalizing
     mov dword [rbp - FPT_M], -1
     mov dword [rbp - FPT_S], -1
     lea rdi, [rbp - FPT_M]
@@ -264,6 +267,9 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov rdi, [rel pm_atfork_parent]
     xor esi, esi
     call posix_run_fork_hooks
+    extern posix_warn_fork_threads
+    CSTRING rdi, "forkpty"
+    call posix_warn_fork_threads
     jmp .fpt_make
 .fpt_child:
     mov edi, [rbp - FPT_M]
@@ -312,6 +318,10 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     call psys_ret_errno
     leave
     ret
+.fpt_finalizing:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
+    jmp .fpt_fail
 .fpt_argerr:
     CSTRING rdi, "forkpty() takes no arguments ("
     CSTRING rdx, " given)"

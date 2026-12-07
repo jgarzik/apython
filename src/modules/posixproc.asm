@@ -41,9 +41,17 @@ extern ap_strcmp
 extern environ
 extern exc_TypeError_type
 extern exc_ValueError_type
+extern exc_RuntimeError_type
+extern exc_DeprecationWarning_type
+extern interp_finalizing
+extern obj_decref
 extern set_exception
+extern snprintf
+extern sys_emit_warning
+extern rt_is_multithreaded
 
 global posix_fork
+global posix_warn_fork_threads
 global posix_raw_fork
 global posix_run_fork_hooks
 global posix_execv
@@ -53,6 +61,7 @@ global posix_setsid
 global posix_close_range
 global posix_pidfd_open
 ; The W* readers are exported by the macro that defines them, below.
+global posix_wait
 global posix_waitpid
 global posix_waitstatus_to_exitcode
 global posix_register_at_fork
@@ -67,6 +76,50 @@ pm_atfork_before: resq 1
 pm_atfork_parent: resq 1
 pm_atfork_child:  resq 1
 
+section .text
+
+;; ============================================================================
+;; posix_warn_fork_threads(rdi = fork fn name cstr) -> nothing
+;; Emit CPython 3.12's multi-threaded fork DeprecationWarning in the parent
+;; after fork()/forkpty(). Clears any exception if warnings are errors so the
+;; parent still returns the child's pid.
+;; ============================================================================
+PWF_NAME  equ 8
+PWF_BUF   equ 176               ; 160-byte formatted message buffer
+PWF_FRAME equ 176               ; + 0 pushes = 176, 16-aligned
+DEF_FUNC posix_warn_fork_threads, PWF_FRAME
+    mov [rbp - PWF_NAME], rdi
+    call rt_is_multithreaded
+    test eax, eax
+    jz .pwf_done
+
+    mov eax, SYS_getpid
+    syscall
+    mov ecx, eax
+    lea rdi, [rbp - PWF_BUF]
+    mov esi, 160
+    lea rdx, [rel pm_fork_warn_fmt]
+    mov r8, [rbp - PWF_NAME]
+    xor eax, eax
+    call snprintf
+
+    lea rdi, [rbp - PWF_BUF]
+    lea rsi, [rel exc_DeprecationWarning_type]
+    call sys_emit_warning       ; err: cleared below if warning raised
+    test rax, rax
+    jns .pwf_done
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .pwf_done
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.pwf_done:
+    leave
+    ret
+END_FUNC posix_warn_fork_threads
+
+section .rodata
+pm_fork_warn_fmt: db "This process (pid=%d) is multi-threaded, use of %s() may lead to deadlocks in the child.", 0
 section .text
 
 ;; ============================================================================
@@ -87,6 +140,8 @@ PFK_PID   equ 8
 PFK_FRAME equ 16            ; + 1 push = 24... one more word to land right
 DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     push rbx
+    cmp qword [rel interp_finalizing], 0
+    jne .pfk_finalizing
     ; `before` runs in reverse registration order, as CPython's does.
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
@@ -111,10 +166,19 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     call posix_run_fork_hooks
 
     mov rax, [rbp - PFK_PID]
+    test rax, rax
+    jz .pfk_ret_pid
+    CSTRING rdi, "fork"
+    call posix_warn_fork_threads
+    mov rax, [rbp - PFK_PID]
+.pfk_ret_pid:
     V_PACK_I64 rax, rdx
     pop rbx
     leave
     ret
+.pfk_finalizing:
+    SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
+    jmp .pfk_fail
 .pfk_failed:
     POSIX_CHECK_RET rax, 0, .pfk_fail
 .pfk_fail:
@@ -1016,7 +1080,6 @@ POSIX_PATH_KIND_PLAIN equ 0     ; matches posixpath.asm
 %%none:
 %endmacro
 
-extern obj_decref
 extern setenv
 extern unsetenv
 extern builtin_func_new
@@ -1174,6 +1237,52 @@ section .rodata
 pxe_n_putenv:   db "putenv", 0
 pxe_n_unsetenv: db "unsetenv", 0
 section .text
+
+;; ============================================================================
+;; posix.wait() -> (pid, status)
+;; Fails: 0
+;; Wait for completion of any child process (wait4(-1, &status, 0, NULL)).
+;; ============================================================================
+PW_STATUS equ 8
+PW_PID    equ 16
+PW_TUP    equ 24
+PW_FRAME  equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC posix_wait, PW_FRAME
+    test rsi, rsi
+    jnz .pw_argerr
+    mov rdi, -1
+    lea rsi, [rbp - PW_STATUS]
+    mov qword [rbp - PW_STATUS], 0
+    xor edx, edx
+    xor ecx, ecx
+    BLOCKING_CALL sys_wait4
+    POSIX_CHECK_RET rax, 0, .pw_fail
+    mov [rbp - PW_PID], rax
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .pw_fail
+    mov [rbp - PW_TUP], rax
+    mov rdi, [rbp - PW_PID]
+    call val_from_i64
+    mov rcx, [rbp - PW_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [rcx], rax
+    movsxd rdi, dword [rbp - PW_STATUS]
+    call val_from_i64
+    mov rcx, [rbp - PW_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [rcx + 8], rax
+    mov rax, [rbp - PW_TUP]
+    leave
+    ret
+.pw_argerr:
+    SET_EXC exc_TypeError_type, "wait() takes no arguments"
+.pw_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC posix_wait
 
 ;; ============================================================================
 ;; posix.waitpid(pid, options) -> (pid, status), and the W* status readers.
