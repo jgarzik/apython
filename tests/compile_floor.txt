@@ -966,6 +966,7 @@ test_subclass_fill_raises
 test_subclass_first
 test_subclass_item_slots
 test_subprocess_child
+test_subprocess_posix_edges
 test_subprocess_signal_reset
 test_subscr_spec
 test_sum_compensated

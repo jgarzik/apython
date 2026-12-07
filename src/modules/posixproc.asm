@@ -56,6 +56,7 @@ global posix_raw_fork
 global posix_run_fork_hooks
 global posix_execv
 global posix_exit_now
+global posix_abort
 global posix_kill
 global posix_setsid
 global posix_close_range
@@ -425,6 +426,27 @@ DEF_FUNC posix_exit_now
     call sys_exit_now
     ud2
 END_FUNC posix_exit_now
+
+;; ============================================================================
+;; posix.abort() -> does not return (terminates process with SIGABRT)
+;; Fails: 0
+;; Flush C stdio streams and call libc abort().
+;; ============================================================================
+DEF_FUNC posix_abort
+    test rsi, rsi
+    jnz .pab_argerr
+    xor edi, edi
+    extern fflush
+    call fflush
+    extern abort
+    call abort
+    ud2
+.pab_argerr:
+    SET_EXC exc_TypeError_type, "abort() takes no arguments"
+    RET_NULL
+    leave
+    ret
+END_FUNC posix_abort
 
 
 ;; ============================================================================
