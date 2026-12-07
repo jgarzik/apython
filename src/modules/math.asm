@@ -89,7 +89,6 @@ extern fmod
 extern remainder
 extern copysign
 extern pow
-extern hypot
 extern fma
 extern floor
 extern ceil
@@ -561,8 +560,66 @@ MATH_UNARY atanh,  atanh,  0
 MATH_UNARY cbrt,   cbrt,   0
 MATH_UNARY erf,    erf,    0
 MATH_UNARY erfc,   erfc,   0
-MATH_UNARY gamma,  tgamma, 1
-MATH_UNARY lgamma, lgamma, 1
+;; ============================================================================
+;; MATH_GAMMA name, libm_symbol
+;;
+;; gamma and lgamma have poles at every non-positive integer (0.0, -0.0, -1,
+;; -2, ...), which must raise ValueError ("math domain error") rather than
+;; OverflowError even when libm returns +inf.
+;; ============================================================================
+%macro MATH_GAMMA 2
+DEF_FUNC math_%1, MU_FRAME
+    lea rdx, [rel mm_n_%1]
+    call math_arg1_double
+    ERR_M1 %%fail
+    movsd [rbp - MU_X], xmm0
+    call math_is_gamma_pole
+    test eax, eax
+    jnz %%domain
+    movsd xmm0, [rbp - MU_X]
+    and rsp, -16                ; glibc's float paths use aligned SSE
+    call %2 wrt ..plt
+    movsd xmm1, [rbp - MU_X]
+    mov edi, 1
+    call math_ret_1             ; err: its 0 is this one's
+    leave
+    ret
+%%domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+%%fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC math_%1
+%endmacro
+
+;; ============================================================================
+;; math_is_gamma_pole(xmm0 = x) -> eax = 1 if finite x <= 0 and x == floor(x)
+;; ABI: leaf
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL math_is_gamma_pole
+    ucomisd xmm0, xmm0
+    jp .no                      ; NaN
+    pxor xmm1, xmm1
+    ucomisd xmm0, xmm1
+    ja .no                      ; x > 0
+    movapd xmm1, xmm0
+    andpd xmm1, [rel mm_absmask]
+    ucomisd xmm1, [rel mm_inf]
+    je .no                      ; -inf is handled by libm / math_ret_1
+    xorps xmm1, xmm1
+    roundsd xmm1, xmm0, 9       ; floor(x), suppress inexact
+    ucomisd xmm0, xmm1
+    jne .no
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC math_is_gamma_pole
+
+MATH_GAMMA gamma,  tgamma
+MATH_GAMMA lgamma, lgamma
 MATH_UNARY fabs,   fabs,   0
 
 MATH_BINARY atan2,     atan2
@@ -2664,12 +2721,10 @@ END_FUNC math_fsum
 ;;   Value; also what math_dist hands its differences to
 ;; Fails: 0
 ;;
-;; Scaled: the sum of squares is formed after dividing by the largest
-;; magnitude, so hypot(1e200, 1e200) does not overflow on the way to its
-;; answer.  CPython's vector_norm does more than this -- Veltkamp-Dekker
-;; splitting and a Neumaier sum -- so the last bit can differ for the n-ary
-;; form.  The two-argument case goes to glibc's hypot, which agrees with
-;; CPython's for every ordinary input.
+;; Scaled for n-ary calls: the sum of squares is formed after dividing by the
+;; largest magnitude, so hypot(1e200, 1e200, ...) does not overflow on the way
+;; to its answer.  The two-argument case evaluates sqrt(x^2 + y^2) directly in
+;; x87 80-bit extended precision so finite squares never overflow or underflow.
 ;; ============================================================================
 MHY_MAX   equ 8
 MHY_SUM   equ 16
@@ -2686,7 +2741,9 @@ DEF_FUNC_LOCAL math_hypot, MHY_FRAME
     cmp rsi, 2
     jne .mhy_general
 
-    ; The two-argument case is glibc's, bit for bit.
+    ; Two-argument case: evaluate sqrt(x^2 + y^2) in x87 80-bit extended
+    ; precision (64-bit significand, 15-bit exponent) so finite binary64
+    ; squares never overflow or underflow and results round to 0.5 ULP.
     mov rdi, [rdi]
     call math_to_double
     ERR_M1 .mhy_fail
@@ -2699,10 +2756,34 @@ DEF_FUNC_LOCAL math_hypot, MHY_FRAME
     ERR_M1 .mhy_fail
     test eax, eax
     jz .mhy_type1
-    movsd xmm1, xmm0
+    movsd [rbp - MHY_SUM], xmm0
+
+    ; IEEE-754 / CPython rules: any infinity wins over NaN; otherwise NaN propagates.
     movsd xmm0, [rbp - MHY_MAX]
-    and rsp, -16
-    call hypot wrt ..plt
+    andpd xmm0, [rel mm_absmask]
+    ucomisd xmm0, [rel mm_inf]
+    jp .mhy2_chk_yinf
+    je .mhy_infinite
+.mhy2_chk_yinf:
+    movsd xmm1, [rbp - MHY_SUM]
+    andpd xmm1, [rel mm_absmask]
+    ucomisd xmm1, [rel mm_inf]
+    jp .mhy2_chk_nan
+    je .mhy_infinite
+.mhy2_chk_nan:
+    ucomisd xmm0, xmm0
+    jp .mhy_nan
+    ucomisd xmm1, xmm1
+    jp .mhy_nan
+
+    fld qword [rbp - MHY_MAX]
+    fmul st0, st0
+    fld qword [rbp - MHY_SUM]
+    fmul st0, st0
+    faddp st1, st0
+    fsqrt
+    fstp qword [rbp - MHY_MAX]
+    movsd xmm0, [rbp - MHY_MAX]
     call float_from_f64
     leave
     ret

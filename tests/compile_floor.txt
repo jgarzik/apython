@@ -604,6 +604,7 @@ test_match_class
 test_match_mapping_keys
 test_match_mapping_types
 test_match
+test_math_hypot_gamma
 test_math_more
 test_math
 test_math_sumprod_prod_types
