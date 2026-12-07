@@ -1575,6 +1575,26 @@ TFP_RSP   equ 40 + TFP_SUB
              TYPE_FLAG_OSERROR_SUBCLASS | TYPE_FLAG_ARRAY_SUBCLASS
     or [r12 + PyTypeObject.tp_flags], r10
 
+    ; PEP 634: TYPE_FLAG_SEQUENCE and TYPE_FLAG_MAPPING are mutually exclusive
+    ; and inherited from the first base in MRO order that carries either bit.
+    mov rax, [r12 + PyTypeObject.tp_mro]
+    mov rcx, [rax + PyTupleObject.ob_size]
+    mov r8, [rax + PyTupleObject.ob_item]
+    mov r10, TYPE_FLAG_SEQUENCE | TYPE_FLAG_MAPPING
+    mov r9d, 1                          ; skip self at index 0
+.bc_patma_scan:
+    cmp r9, rcx
+    jge .bc_patma_done
+    mov r11, [r8 + r9*8]
+    mov rdx, [r11 + PyTypeObject.tp_flags]
+    and rdx, r10
+    jnz .bc_patma_found
+    inc r9
+    jmp .bc_patma_scan
+.bc_patma_found:
+    or [r12 + PyTypeObject.tp_flags], rdx
+.bc_patma_done:
+
     ; A class deriving from `type` is a metatype: its instances are classes,
     ; so it uses type's attribute slots.  Leaving instance_getattr/setattr
     ; wired made `cls.x = 1` inside a metaclass __new__ walk tp_dictoffset on

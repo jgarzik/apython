@@ -236,9 +236,8 @@ TYA_SET tya_set_type_params,   15
 ;; ============================================================================
 ;; tya_get_flags(rdi = the class) -> rax = its Py_TPFLAGS_* word, as an int
 ;;
-;; tp_flags cannot be reported raw: the low 32 bits are this tree's own layout
-;; and the high 32 are the type version.  This translates the bits that mean
-;; the same thing in both.
+;; tp_flags cannot be reported raw: internal bit positions differ from
+;; CPython's.  This translates the bits that mean the same thing in both.
 ;;
 ;; Internal CPython memory-layout bits (MANAGED_DICT, MANAGED_WEAKREF,
 ;; HAVE_VECTORCALL, ITEMS_AT_END) are omitted because apython does not use
@@ -322,29 +321,15 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     TGF_BIT TYPE_FLAG_DICT_SUBCLASS,      CPY_TPFLAGS_DICT_SUBCLASS
     TGF_BIT TYPE_FLAG_METATYPE,           CPY_TPFLAGS_TYPE_SUBCLASS
 
-    ; SEQUENCE: list, tuple, array, range, memoryview (and subclasses)
-    test ecx, TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_ARRAY_SUBCLASS
-    jnz .tcf_set_seq
-    extern range_obj_type
-    lea rdx, [rel range_obj_type]
-    cmp rbx, rdx
-    je .tcf_set_seq
-    extern memoryview_type
-    lea rdx, [rel memoryview_type]
-    cmp rbx, rdx
-    jne .tcf_no_seq
-.tcf_set_seq:
+    ; SEQUENCE / MAPPING: stored directly in tp_flags bits 32 and 33
+    mov rdx, TYPE_FLAG_SEQUENCE
+    test rcx, rdx
+    jz .tcf_no_seq
     or eax, CPY_TPFLAGS_SEQUENCE
 .tcf_no_seq:
-
-    ; MAPPING: dict (and subclasses), mappingproxy
-    test ecx, TYPE_FLAG_DICT_SUBCLASS
-    jnz .tcf_set_map
-    extern mappingproxy_type
-    lea rdx, [rel mappingproxy_type]
-    cmp rbx, rdx
-    jne .tcf_no_map
-.tcf_set_map:
+    mov rdx, TYPE_FLAG_MAPPING
+    test rcx, rdx
+    jz .tcf_no_map
     or eax, CPY_TPFLAGS_MAPPING
 .tcf_no_map:
 
@@ -2082,6 +2067,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov edi, 8
     test ecx, TYPE_FLAG_TUPLE_SUBCLASS
     jnz .tga_return_layout_int
+    extern memoryview_type
     lea rax, [rel memoryview_type]
     cmp r12, rax
     je .tga_return_layout_int

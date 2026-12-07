@@ -402,12 +402,21 @@ END_FUNC ga_iter_dunder_next
 GAIR_SELF  equ 8
 GAIR_ITEM  equ 16
 GAIR_ARGS  equ 24
-GAIR_FRAME equ 32                       ; + 0 pushes = 32, 16-aligned
+GAIR_ITER  equ 32
+GAIR_FRAME equ 48                       ; + 0 pushes = 48, 16-aligned
 global ga_iter_reduce
 DEF_FUNC ga_iter_reduce, GAIR_FRAME
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GAIR_SELF], rax
+    ; Look up builtins.iter BEFORE inspecting GAITER_OBJ so a mutating
+    ; builtins lookup that exhausts this iterator is reflected in the result.
+    extern ir_iter_builtin
+    call ir_iter_builtin
+    test rax, rax
+    jz .fail
+    mov [rbp - GAIR_ITER], rax
+    mov rax, [rbp - GAIR_SELF]
     mov rcx, [rax + GAITER_OBJ]
     test rcx, rcx
     jz .empty
@@ -419,7 +428,7 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     mov rdx, [rcx + PyGenericAliasObject.ga_args]
     call generic_alias_new_for
     test rax, rax
-    jz .fail
+    jz .fail_iter
     mov [rbp - GAIR_ITEM], rax
     jmp .pack
 .use_direct:
@@ -430,7 +439,7 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     xor edi, edi
     call tuple_new
     test rax, rax
-    jz .fail
+    jz .fail_iter
     mov [rbp - GAIR_ITEM], rax
 .pack:
     mov edi, 1
@@ -441,20 +450,13 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
     mov rdx, [rbp - GAIR_ITEM]
     mov [rcx], rdx                      ; transfers ownership
     mov [rbp - GAIR_ARGS], rax
-    extern ir_iter_builtin
-    call ir_iter_builtin
-    test rax, rax
-    jz .fail_args
-    push rax
-    sub rsp, 8
     mov edi, 2
     call tuple_new
-    mov rdx, rax
-    add rsp, 8
-    pop rcx
-    test rdx, rdx
+    test rax, rax
     jz .fail_args
-    INCREF rcx
+    mov rdx, rax
+    mov rcx, [rbp - GAIR_ITER]          ; owned Value from ir_iter_builtin; transfer ownership
+    mov qword [rbp - GAIR_ITER], 0
     mov r8, [rdx + PyTupleObject.ob_item]
     mov [r8], rcx
     mov r9, [rbp - GAIR_ARGS]
@@ -465,10 +467,13 @@ DEF_FUNC ga_iter_reduce, GAIR_FRAME
 .fail_args:
     mov rdi, [rbp - GAIR_ARGS]
     call obj_decref
-    jmp .fail
+    jmp .fail_iter
 .fail_item:
     mov rdi, [rbp - GAIR_ITEM]
     call obj_decref
+.fail_iter:
+    mov rdi, [rbp - GAIR_ITER]
+    XDECREF_V rdi, rcx
 .fail:
     xor eax, eax
     leave

@@ -925,9 +925,26 @@ DEF_FUNC throw_args_exc, TA_FRAME
 .build:
     call type_call
     ERR_NULL .raised
+    ; Verify the constructed object is an instance of BaseException.
+    V_TEST_PTR rax, rcx
+    ja .ta_bad_exc_inst
+    push rax
+    sub rsp, 8
+    mov rdi, [rax + PyObject.ob_type]
+    call type_is_exc_subclass
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .ta_bad_exc_inst_ptr
+    mov rax, rdi
     mov edx, 1                  ; ours: the caller drops it
     leave
     ret
+.ta_bad_exc_inst:
+    mov rdi, rax
+.ta_bad_exc_inst_ptr:
+    DECREF_V rdi, rcx
+    FAIL exc_TypeError_type, "calling exception class should have returned an instance of BaseException", .raised
 
 .borrowed:
     mov rax, [rbp - TA_EXC]
@@ -1328,7 +1345,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rcx, [rbp - AGTT_SELF]
     mov dword [rcx + AsyncGenASend.ags_state], 2
     cmp qword [gs:ThreadState.current_exception], 0
-    je .agtt_stop_iteration
+    je .agtt_exhausted
 
     ; aclose() swallows the two exits that mean "it is closed now" and reports
     ; the await as finished instead, which is CPython's rule for that mode; an
@@ -1354,6 +1371,26 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
+    jmp .agtt_stop_iteration
+
+.agtt_exhausted:
+    ; Normal return from an async generator ends aclose() with StopIteration,
+    ; and ends asend()/athrow() with StopAsyncIteration.
+    mov rcx, [rbp - AGTT_SELF]
+    mov rdx, [rcx + PyObject.ob_type]
+    lea rax, [rel async_gen_athrow_type]
+    cmp rdx, rax
+    jne .agtt_stop_async
+    cmp dword [rcx + AsyncGenASend.ags_aclose], 0
+    jne .agtt_stop_iteration
+.agtt_stop_async:
+    lea rdi, [rel exc_StopAsyncIteration_type]
+    xor esi, esi
+    xor edx, edx
+    call exc_new
+    mov rdi, rax
+    call exc_install
+    jmp .agtt_propagate
 
 .agtt_stop_iteration:
     ; Exhausted: StopIteration carrying whatever the generator returned, the
@@ -1606,10 +1643,8 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     push r12
     mov rbx, rdi
 
-    cmp qword [rbx + AnextAwaitable.aa_done], 0
-    jne .aai_done_empty
-
-    ; Lazily obtain iterator from inner awaitable
+    ; Lazily obtain iterator from inner awaitable; always delegate to it so
+    ; reuse after close()/completion surfaces the inner awaitable's RuntimeError.
     mov r12, [rbx + AnextAwaitable.aa_iter]
     test r12, r12
     jnz .aai_step
@@ -1667,7 +1702,9 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
 
     mov rax, [rbx + AnextAwaitable.aa_default]
     INCREF_V rax, rcx
+    mov rdi, [rbx + AnextAwaitable.aa_return_val]
     mov [rbx + AnextAwaitable.aa_return_val], rax
+    XDECREF_V rdi, rcx
     mov qword [rbx + AnextAwaitable.aa_done], 1
     xor eax, eax
     pop r12
@@ -1678,20 +1715,23 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
 .aai_inner_finished:
     mov rax, [rbp - AAI_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rax
-    ; Copy inner return value if present, else None
+    ; Transfer inner return value if the receiver carries gi_return_value at +56.
     mov rcx, [r12 + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_basicsize], PyGenObject.gi_return_value + 8
-    jl .aai_fin_none
+    mov rdx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rcx + PyTypeObject.tp_flags], rdx
+    jz .aai_fin_none
     mov rax, [r12 + PyGenObject.gi_return_value]
     test rax, rax
     jz .aai_fin_none
-    INCREF_V rax, rcx
+    mov qword [r12 + PyGenObject.gi_return_value], 0
     jmp .aai_fin_store
 .aai_fin_none:
     LOAD_NONE rax
     INCREF rax
 .aai_fin_store:
+    mov rdi, [rbx + AnextAwaitable.aa_return_val]
     mov [rbx + AnextAwaitable.aa_return_val], rax
+    XDECREF_V rdi, rcx
     mov qword [rbx + AnextAwaitable.aa_done], 1
     xor eax, eax
     pop r12
@@ -1878,8 +1918,6 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     jmp .aams_out
 
 .aams_non_none:
-    cmp qword [rbx + AnextAwaitable.aa_done], 0
-    jne .aams_stop
     mov rdi, [rbx + AnextAwaitable.aa_iter]
     test rdi, rdi
     jnz .aams_have_iter
@@ -2069,8 +2107,6 @@ DEF_FUNC aa_method_throw, 56
     mov rdi, [rbx + AnextAwaitable.aa_iter]
     test rdi, rdi
     jz .aamt_raise_direct
-    cmp qword [rbx + AnextAwaitable.aa_done], 0
-    jne .aamt_raise_direct
 
     mov rax, [gs:ThreadState.current_exception]
     mov [rbp - AAMT_SAVED], rax
@@ -2238,7 +2274,7 @@ anext_awaitable_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_AWAITABLE | TYPE_FLAG_FINAL ; tp_flags
+    dq TYPE_FLAG_AWAITABLE | TYPE_FLAG_FINAL | TYPE_FLAG_HAS_GI_RETVAL ; tp_flags
     dq 0                        ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear
@@ -2355,7 +2391,7 @@ DEF_FUNC gen_setattr, GSA_FRAME
     call ap_strcmp
     test eax, eax
     jz .gsa_qualname
-    ; Known attribute in tp_dict -> readonly attribute; else no attribute.
+    ; Known attribute in tp_dict -> "attribute '<name>' of '<type>' objects is not writable"
     mov rax, [rbp - GSA_SELF]
     mov rax, [rax + PyObject.ob_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
@@ -2365,7 +2401,28 @@ DEF_FUNC gen_setattr, GSA_FRAME
     call dict_get_str
     test rax, rax
     jz .gsa_no_attr
-    SET_EXC exc_AttributeError_type, "readonly attribute"
+    DECREF_V rax, rcx
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "attribute '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - GSA_NAME]
+    lea rsi, [rsi + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' of '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rcx, [rbp - GSA_SELF]
+    mov rcx, [rcx + PyObject.ob_type]
+    mov rsi, [rcx + PyTypeObject.tp_name]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' objects is not writable"
+    call rbt_append_cstr
+    lea rdi, [rel exc_AttributeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
     mov rax, -1
     leave
     ret

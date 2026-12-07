@@ -1441,7 +1441,13 @@ DEF_FUNC sym_visit, SV_FRAME
     je .mg_ok
     cmp dword [rax + Scope.kind], SCOPE_COMP
     je .mg_in_comp
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_YIELDFROM
     CSTRING rdx, "'yield' outside function"
+    jne .out_of_scope
+    CSTRING rdx, "'yield from' outside function"
     jmp .out_of_scope
 .mg_in_comp:
     ; Python 3.8+: `yield` and `yield from` are SyntaxErrors inside any

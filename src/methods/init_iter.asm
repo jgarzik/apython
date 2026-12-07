@@ -195,6 +195,7 @@ extern reversed_length_hint
 extern seq_iter_reduce
 extern reversed_iter_reduce
 extern reversed_iter_setstate
+extern callable_iter_reduce
 extern ga_iter_reduce
 extern enumerate_iter_reduce
 extern filter_iter_reduce
@@ -223,9 +224,10 @@ iter_type_table:
     ITER_ROW_PICKLE zip_iter, zip_iter_reduce, zip_iter_setstate, 0
     ITER_ROW_PICKLE map_iter, map_iter_reduce, 0, 0
     ITER_ROW_PICKLE filter_iter, filter_iter_reduce, 0, 0
-    ITER_ROW callable_iter
+    ITER_ROW_PICKLE callable_iter, callable_iter_reduce, 0, 0
     ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
+    ITER_ROW_PICKLE list_rev_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW sre_scanner
     ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0
 ITER_TYPE_COUNT equ ($ - iter_type_table) / ITER_ROW_SIZE

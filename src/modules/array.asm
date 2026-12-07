@@ -1730,7 +1730,7 @@ array_type:
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
     ; Subclassable like bytearray (fixed header + out-of-line scalar buffer).
-    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_ARRAY_SUBCLASS ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_ARRAY_SUBCLASS | TYPE_FLAG_SEQUENCE ; tp_flags
     dq 0                        ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear

@@ -706,12 +706,13 @@ endstruc
 
 struc PyDictIterObject
     OB_HEAD
-    .it_dict:    resq 1    ; +24: ptr to dict
-    .it_index:   resq 1    ; +32: current entry index
-    .it_kind:    resq 1    ; +40: 0=keys, 1=values, 2=items
-    .it_version: resq 1    ; +48: dict's ob_size when iteration began (CPython's
-                           ;      di_used); detects size changes during iteration
-                           ;      without rejecting in-place value rebinds
+    .it_dict:         resq 1    ; +24: ptr to dict
+    .it_index:        resq 1    ; +32: current entry index
+    .it_kind:         resq 1    ; +40: 0=keys, 1=values, 2=items
+    .it_version:      resq 1    ; +48: dict's ob_size when iteration began (CPython's
+                                ;      di_used); detects size changes during iteration
+    .it_keys_version: resq 1    ; +56: dict's dk_keys_version when iteration began;
+                                ;      detects delete+insert key changes during iteration
 endstruc
 
 struc PyDictViewObject
@@ -1257,6 +1258,16 @@ TYPE_FLAG_ARRAY_SUBCLASS   equ 0x40000000
 ; Eligible for slotted sharded refcounting (REF_TID_SHARDED) when shared across
 ; threads: functions, code objects, modules, classes, bound methods, descriptors.
 TYPE_FLAG_SHARDED_RC       equ 0x80000000
+
+; PEP 634 structural pattern matching classification flags (high 32 bits of the
+; 64-bit tp_flags word). Mutually exclusive; set on static sequence/mapping
+; types, inherited in MRO order, and updated by _abc_init / _abc_register.
+TYPE_FLAG_SEQUENCE         equ (1 << 32)
+TYPE_FLAG_MAPPING          equ (1 << 33)
+; Set on static types that store an owned exhaustion return Value at offset +56
+; (PyGenObject.gi_return_value): generators, coroutines, coro_wrapper, asyncgen
+; asend/athrow/anext_awaitable, FutureIter, and native event-loop awaitables.
+TYPE_FLAG_HAS_GI_RETVAL    equ (1 << 34)
 
 ; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
 ; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.

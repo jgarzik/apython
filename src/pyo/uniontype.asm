@@ -283,7 +283,7 @@ END_FUNC union_getattr
 ;; is the shape, and `type Tree = int | list[Tree]` is the reason PEP 695's
 ;; lazy evaluation exists.
 ;; ============================================================================
-DEF_FUNC_BARE union_operand_ok
+DEF_FUNC union_operand_ok
     V_TEST_PTR rdi, rax
     ja .uok_no
     mov rax, [rdi + PyObject.ob_type]
@@ -294,23 +294,37 @@ DEF_FUNC_BARE union_operand_ok
     je .uok_yes
     ; A generic alias or any subclass of one -- collections.abc's
     ; _CallableGenericAlias is that -- as CPython's PyObject_TypeCheck asks.
+    mov rdx, rax
     lea rcx, [rel generic_alias_type]
 .uok_ga:
-    cmp rax, rcx
+    cmp rdx, rcx
     je .uok_yes
-    mov rax, [rax + PyTypeObject.tp_base]
-    test rax, rax
+    mov rdx, [rdx + PyTypeObject.tp_base]
+    test rdx, rdx
     jnz .uok_ga
     LOAD_NONE rcx
     cmp rdi, rcx
     je .uok_yes
+    ; typing.TypeAliasType is unionable via PEP 604/695 (`Alias1 | Alias2`).
+    mov rcx, [rel union_type_alias_cls]
+    test rcx, rcx
+    jz .uok_no
+    cmp rax, rcx
+    je .uok_yes
 .uok_no:
     xor eax, eax
+    leave
     ret
 .uok_yes:
     mov eax, 1
+    leave
     ret
 END_FUNC union_operand_ok
+
+section .bss
+global union_type_alias_cls
+union_type_alias_cls: resq 1
+section .text
 
 ;; ============================================================================
 ;; union_repr(rdi = a UnionType) -> rax = "int | str", a str

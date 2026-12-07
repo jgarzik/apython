@@ -229,6 +229,7 @@ test_compile_utf8_source
 test_compile_walrus_comp
 test_compile_warnings
 test_compile_with_as_unpack
+test_compiler_and_typealias_edges
 test_comp_inline_locals
 test_complex_constructor
 test_complex_format
@@ -294,6 +295,7 @@ test_dict_fromkeys_class
 test_dict_fromkeys
 test_dict_int_keys
 test_dict_ior
+test_dict_iter_and_subclass_order
 test_dict_key_errors
 test_dict_missing
 test_dict_mutate_iter
@@ -467,6 +469,7 @@ test_gen_exc_info
 test_gen_return2
 test_gen_return
 test_gen_throw_signature
+test_gen_yield_from_asyncgen
 test_getallocatedblocks
 test_getattr_descriptors
 test_getattr_generic_order
@@ -558,6 +561,7 @@ test_iterator_cycles
 test_iterator_dunders
 test_iterator_length_hint
 test_iterator_slots
+test_iter_edges
 test_iter_free_during_iteration
 test_iter_sentinel
 test_itertools_compress_batched
@@ -601,10 +605,12 @@ test_marshal_interned
 test_marshal_module
 test_marshal_parity
 test_marshal_write
+test_match_abc_and_flags
 test_match_args_errors
 test_match_class
 test_match_mapping_keys
 test_match_mapping_types
+test_match_validation_and_bindings
 test_match
 test_math_hypot_gamma
 test_math_more
@@ -1085,6 +1091,7 @@ test_weakref_types
 test_with_exit_raises
 test_with_exit_traceback
 test_wrong_answers
+test_yield_from_dict_iter
 test_zero_valued_lookup
 test_zip_strict_message
 test_zip_strict

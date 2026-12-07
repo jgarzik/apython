@@ -50,6 +50,18 @@ extern cg_label_new
 extern cg_nameop
 extern comp_error_node
 extern tuple_new
+extern set_new
+extern set_contains
+extern set_add
+extern obj_decref
+extern ap_strcmp
+extern none_singleton
+
+PAT_MAX_BINDS equ 128
+
+; PatBindCtx layout (16 bytes)
+PBC_NAMES equ 0
+PBC_COUNT equ 8
 
 global cg_s_match
 
@@ -59,12 +71,17 @@ section .text
 ;; cg_s_match(Comp *c, CompUnit *u, uint32_t node) -> 1 ok, 0 error
 ;; ============================================================================
 SM_LINE  equ 32
-SM_I     equ 40
-SM_N     equ 48
-SM_END   equ 56
-SM_NEXT  equ 64
-SM_CASE  equ 72
-SM_FRAME equ 88           ; + 3 pushes = 112
+SM_CLINE equ 40
+SM_I     equ 48
+SM_N     equ 56
+SM_END   equ 64
+SM_NEXT  equ 72
+SM_CASE  equ 80
+SM_PFAIL equ 88
+SM_K     equ 96
+SM_BCTX  equ 120          ; 16-byte PatBindCtx at [rbp - 120]..[rbp - 105]
+SM_NAMES equ 120 + PAT_MAX_BINDS * 8
+SM_FRAME equ ((SM_NAMES + 15) / 16) * 16 + 8  ; + 3 pushes = 16-aligned
 DEF_FUNC cg_s_match, SM_FRAME
     push rbx
     push r12
@@ -78,6 +95,7 @@ DEF_FUNC cg_s_match, SM_FRAME
     call ast_at
     mov ecx, [rax + AstNode.lineno]
     mov [rbp - SM_LINE], rcx
+    mov [rbp - SM_CLINE], rcx
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - SM_N], rcx
 
@@ -106,16 +124,138 @@ DEF_FUNC cg_s_match, SM_FRAME
     call ast_child
     mov [rbp - SM_CASE], rax
 
+    ; Validate the pattern (duplicate bindings, OR-branch parity, duplicate
+    ; mapping literal keys, irrefutable alternatives) and collect unique bound
+    ; names into SM_NAMES.
+    lea rdx, [rbp - SM_NAMES]
+    mov [rbp - SM_BCTX + PBC_NAMES], rdx
+    mov qword [rbp - SM_BCTX + PBC_COUNT], 0
+    mov rdi, rbx
+    mov rsi, [rbp - SM_CASE]
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov [rbp - SM_CLINE], rcx
+    mov esi, [rax + AstNode.a]          ; case pattern
+    mov rdi, rbx
+    lea rdx, [rbp - SM_NAMES]
+    lea rcx, [rbp - SM_BCTX + PBC_COUNT]
+    call pat_validate
+    test eax, eax
+    jz .fail
+    cmp eax, 2                          ; irrefutable?
+    jne .case_irref_ok
+    mov rdi, rbx
+    mov rsi, [rbp - SM_CASE]
+    call ast_at
+    cmp dword [rax + AstNode.b], 0      ; guarded cases are refutable
+    jne .case_irref_ok
+    mov rcx, [rbp - SM_I]
+    inc rcx
+    cmp rcx, [rbp - SM_N]
+    jae .case_irref_ok
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    CSTRING rdx, "wildcard or name capture makes remaining patterns unreachable"
+    call comp_error_node
+    jmp .fail
+.case_irref_ok:
+
     mov rdi, r12
     call cg_label_new
     mov [rbp - SM_NEXT], rax
 
+    mov rax, [rbp - SM_BCTX + PBC_COUNT]
+    test rax, rax
+    jz .case_no_binds
+
+    ; Allocate a temporary [None] * K list beneath the subject copy so partial
+    ; captures never leak into local/global variables if a later sub-pattern
+    ; fails.  Stack: [subject] -> [subject, buf, subject_copy].
+    LOAD_NONE rsi
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_BUILD_LIST
+    mov edx, 1
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+    mov rsi, [rbp - SM_BCTX + PBC_COUNT]
+    V_PACK_I64 rsi, rcx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_BINARY_OP
+    mov edx, NB_MULTIPLY
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 2                          ; copy subject over buf
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - SM_PFAIL], rax
+
+    mov rdi, rbx
+    mov rsi, [rbp - SM_CASE]
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - SM_PFAIL]
+    lea r8, [rbp - SM_BCTX]
+    mov r9d, 2                          ; buf is at 1-based depth 2
+    call cg_pattern
+    test eax, eax
+    jz .fail
+
+    ; Pattern succeeded: unpack buf and commit all K bindings atomically before
+    ; evaluating any guard.
+    mov rdi, r12
+    mov esi, OP_UNPACK_SEQUENCE
+    mov rdx, [rbp - SM_BCTX + PBC_COUNT]
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+    mov eax, [rbp - SM_CLINE]
+    mov [r12 + CompUnit.curline], eax
+    mov [r12 + CompUnit.curend], eax
+    mov qword [rbp - SM_K], 0
+.commit_loop:
+    mov rax, [rbp - SM_K]
+    cmp rax, [rbp - SM_BCTX + PBC_COUNT]
+    jae .case_guard
+    lea rcx, [rbp - SM_NAMES]
+    mov rdx, [rcx + rax*8]
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, CTX_STORE
+    xor r8d, r8d
+    call cg_nameop
+    test eax, eax
+    jz .fail
+    inc qword [rbp - SM_K]
+    jmp .commit_loop
+
+.case_no_binds:
+    mov qword [rbp - SM_PFAIL], 0
     ; A spare copy, because a pattern consumes what it is given and the next
     ; case still needs the subject.
     mov rdi, r12
     mov esi, OP_COPY
     mov edx, 1
-    mov rcx, [rbp - SM_LINE]
+    mov rcx, [rbp - SM_CLINE]
     call cg_emit
 
     mov rdi, rbx
@@ -125,10 +265,13 @@ DEF_FUNC cg_s_match, SM_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - SM_NEXT]
+    xor r8d, r8d
+    xor r9d, r9d
     call cg_pattern
     test eax, eax
     jz .fail
 
+.case_guard:
     ; The guard runs with the names already bound, which is what lets it read
     ; them; a guard that fails leaves them bound, exactly as CPython does.
     mov rdi, rbx
@@ -146,14 +289,14 @@ DEF_FUNC cg_s_match, SM_FRAME
     mov rdi, r12
     mov esi, OP_POP_JUMP_IF_FALSE
     mov rdx, [rbp - SM_NEXT]
-    mov rcx, [rbp - SM_LINE]
+    mov rcx, [rbp - SM_CLINE]
     call cg_emit_jump
 .no_guard:
 
     mov rdi, r12
     mov esi, OP_POP_TOP                 ; the spare
     xor edx, edx
-    mov rcx, [rbp - SM_LINE]
+    mov rcx, [rbp - SM_CLINE]
     call cg_emit
 
     mov rdi, rbx
@@ -166,12 +309,55 @@ DEF_FUNC cg_s_match, SM_FRAME
     call cg_body
     test eax, eax
     jz .fail
+    ; Use the body's last emitted line when control falls through to the case
+    ; end jump; if the preceding instruction ends with IF_NOFALL (e.g. a dead
+    ; `return` inside `if False:`), the jump is only reachable via an earlier
+    ; branch and must carry NO_LINE so tracing does not report the dead line.
+    mov ecx, [r12 + CompUnit.lastline]
+    mov rax, [r12 + CompUnit.instrs + Buf.len]
+    test rax, rax
+    jz .case_end_jmp_emit
+    dec rax
+    shl rax, INSTR_SHIFT
+    add rax, [r12 + CompUnit.instrs + Buf.data]
+    test byte [rax + Instr.flags], IF_NOFALL
+    jnz .case_end_jmp_noline
+    movzx edx, byte [rax + Instr.opcode]
+    cmp edx, OP_RETURN_VALUE
+    je .case_end_jmp_noline
+    cmp edx, OP_RETURN_CONST
+    je .case_end_jmp_noline
+    cmp edx, OP_RAISE_VARARGS
+    je .case_end_jmp_noline
+    cmp edx, OP_RERAISE
+    jne .case_end_jmp_emit
+.case_end_jmp_noline:
+    xor ecx, ecx
+.case_end_jmp_emit:
+    push rcx
+    sub rsp, 8
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - SM_END]
-    mov rcx, [rbp - SM_LINE]
     call cg_emit_jump
+    add rsp, 8
+    pop rcx
+    test ecx, ecx
+    jnz .case_end_jmp_done
+    or byte [rax + Instr.flags], IF_NOLINE
+.case_end_jmp_done:
 
+    cmp qword [rbp - SM_PFAIL], 0
+    je .bind_next
+    mov rdi, r12
+    mov rsi, [rbp - SM_PFAIL]
+    call cg_label_bind
+    mov rdi, r12
+    mov esi, OP_POP_TOP                 ; drop uncommitted bind buffer
+    xor edx, edx
+    mov rcx, [rbp - SM_CLINE]
+    call cg_emit
+.bind_next:
     mov rdi, r12
     mov rsi, [rbp - SM_NEXT]
     call cg_label_bind
@@ -184,7 +370,7 @@ DEF_FUNC cg_s_match, SM_FRAME
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - SM_LINE]
+    mov rcx, [rbp - SM_CLINE]
     call cg_emit
     mov rdi, r12
     mov rsi, [rbp - SM_END]
@@ -216,7 +402,9 @@ CP3_SLINE equ 80
 CP3_SEND  equ 84
 CP3_SCOL  equ 88
 CP3_SECOL equ 92
-CP3_FRAME equ 104         ; + 3 pushes = 128, 16-aligned
+CP3_BCTX  equ 104
+CP3_DEPTH equ 112
+CP3_FRAME equ 120         ; + 3 pushes = 144, 16-aligned
 DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     push rbx
     push r12
@@ -225,6 +413,8 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - CP3_FAIL], rcx
+    mov [rbp - CP3_BCTX], r8
+    mov [rbp - CP3_DEPTH], r9
 
     mov eax, [r12 + CompUnit.curline]
     mov [rbp - CP3_SLINE], eax
@@ -296,9 +486,10 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, CTX_STORE
-    xor r8d, r8d
-    call cg_nameop
+    mov rcx, [rbp - CP3_BCTX]
+    mov r8, [rbp - CP3_DEPTH]
+    mov r9, [rbp - CP3_LINE]
+    call pat_emit_bind
     test eax, eax
     jz .fail
     jmp .ok
@@ -359,6 +550,9 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rsi, r12
     mov rdx, [rbp - CP3_A]
     mov rcx, [rbp - CP3_L1]
+    mov r8, [rbp - CP3_BCTX]
+    mov r9, [rbp - CP3_DEPTH]
+    inc r9
     call cg_pattern
     test eax, eax
     jz .fail
@@ -372,9 +566,10 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, CTX_STORE
-    xor r8d, r8d
-    call cg_nameop
+    mov rcx, [rbp - CP3_BCTX]
+    mov r8, [rbp - CP3_DEPTH]
+    mov r9, [rbp - CP3_LINE]
+    call pat_emit_bind
     test eax, eax
     jz .fail
     cmp qword [rbp - CP3_A], 0
@@ -408,6 +603,8 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rsi, r12
     mov rdx, r13
     mov rcx, [rbp - CP3_FAIL]
+    mov r8, [rbp - CP3_BCTX]
+    mov r9, [rbp - CP3_DEPTH]
     call cg_pat_or
     jmp .ret
 .sequence:
@@ -415,6 +612,8 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rsi, r12
     mov rdx, r13
     mov rcx, [rbp - CP3_FAIL]
+    mov r8, [rbp - CP3_BCTX]
+    mov r9, [rbp - CP3_DEPTH]
     call cg_pat_sequence
     jmp .ret
 .mapping:
@@ -422,6 +621,8 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rsi, r12
     mov rdx, r13
     mov rcx, [rbp - CP3_FAIL]
+    mov r8, [rbp - CP3_BCTX]
+    mov r9, [rbp - CP3_DEPTH]
     call cg_pat_mapping
     jmp .ret
 .class_pattern:
@@ -429,6 +630,8 @@ DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     mov rsi, r12
     mov rdx, r13
     mov rcx, [rbp - CP3_FAIL]
+    mov r8, [rbp - CP3_BCTX]
+    mov r9, [rbp - CP3_DEPTH]
     call cg_pat_class
     jmp .ret
 .ok:
@@ -463,7 +666,9 @@ PR_I     equ 48
 PR_N     equ 56
 PR_OK    equ 64
 PR_NEXT  equ 72
-PR_FRAME equ 88           ; + 3 pushes = 112
+PR_BCTX  equ 80
+PR_DEPTH equ 88
+PR_FRAME equ 104          ; + 3 pushes = 128
 DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
     push rbx
     push r12
@@ -472,6 +677,8 @@ DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - PR_FAIL], rcx
+    mov [rbp - PR_BCTX], r8
+    mov [rbp - PR_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -511,6 +718,9 @@ DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - PR_NEXT]
+    mov r8, [rbp - PR_BCTX]
+    mov r9, [rbp - PR_DEPTH]
+    inc r9
     call cg_pattern
     test eax, eax
     jz .fail
@@ -543,6 +753,8 @@ DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - PR_FAIL]
+    mov r8, [rbp - PR_BCTX]
+    mov r9, [rbp - PR_DEPTH]
     call cg_pattern
     test eax, eax
     jz .fail
@@ -636,7 +848,9 @@ PS2_LINE  equ 40
 PS2_I     equ 48
 PS2_N     equ 56
 PS2_STAR  equ 64
-PS2_LABS  equ 72 + PAT_MAX_ITEMS * 8
+PS2_BCTX  equ 72
+PS2_DEPTH equ 80
+PS2_LABS  equ 88 + PAT_MAX_ITEMS * 8
 PS2_FRAME equ ((PS2_LABS + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     push rbx
@@ -646,6 +860,8 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - PS2_FAIL], rcx
+    mov [rbp - PS2_BCTX], r8
+    mov [rbp - PS2_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -689,6 +905,33 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov rcx, [rbp - PS2_LINE]
     call cg_emit_jump
 
+    ; `case [*_]` matches any sequence without calling __len__ or __iter__.
+    cmp qword [rbp - PS2_STAR], 1
+    jne .seq_need_len
+    cmp qword [rbp - PS2_N], 1
+    jne .seq_need_len
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_CAPTURE
+    jne .seq_need_len
+    cmp dword [rax + AstNode.a], 0
+    jne .seq_need_len
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
+
+.seq_need_len:
     mov rdi, r12
     mov esi, OP_GET_LEN
     xor edx, edx
@@ -723,6 +966,17 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov rcx, [rbp - PS2_LINE]
     call cg_emit_jump
 
+    ; `case []` already proved len == 0; drop the subject without iterating it.
+    cmp qword [rbp - PS2_N], 0
+    jne .seq_nonempty
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
+
+.seq_nonempty:
     ; Take the sequence apart.  UNPACK_SEQUENCE consumes the subject and pushes
     ; the elements so that the first is on top, which is the order the
     ; sub-patterns want.
@@ -735,6 +989,25 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     call cg_emit
     jmp .items
 .unpack_ex:
+    ; If the starred slot is a wildcard (`*_`), index prefix/suffix elements
+    ; directly with BINARY_SUBSCR so we never iterate the whole sequence.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PS2_STAR]
+    dec rdx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_CAPTURE
+    jne .unpack_ex_iter
+    cmp dword [rax + AstNode.a], 0
+    je .star_wildcard_subscr
+
+.unpack_ex_iter:
     ; UNPACK_EX's oparg is (before | after << 8) round the starred element.
     mov rax, [rbp - PS2_STAR]
     dec rax                             ; the starred index
@@ -747,6 +1020,97 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov esi, OP_UNPACK_EX
     mov rcx, [rbp - PS2_LINE]
     call cg_emit
+    jmp .items
+
+.star_wildcard_subscr:
+    mov qword [rbp - PS2_I], 0
+.sw_loop:
+    mov rax, [rbp - PS2_I]
+    cmp rax, [rbp - PS2_N]
+    jae .sw_done
+    mov rcx, [rbp - PS2_STAR]
+    dec rcx
+    cmp rax, rcx
+    je .sw_next                         ; skip the wildcard *_
+    push rax                            ; align + save index
+    push rcx                            ; save star_idx
+    ; COPY 1 (duplicate subject)
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 1
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    pop rcx                             ; star_idx
+    pop rax                             ; index
+    cmp rax, rcx
+    ja .sw_suffix
+    ; Prefix index: LOAD_CONST i; BINARY_SUBSCR
+    mov rsi, rax
+    V_PACK_I64 rsi, rdx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .sw_subscr
+.sw_suffix:
+    ; Suffix index: GET_LEN; LOAD_CONST (n - i); BINARY_OP -; BINARY_SUBSCR
+    mov rdi, r12
+    mov esi, OP_GET_LEN
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rsi, [rbp - PS2_N]
+    sub rsi, [rbp - PS2_I]
+    V_PACK_I64 rsi, rdx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_BINARY_OP
+    mov edx, NB_SUBTRACT
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+.sw_subscr:
+    mov rdi, r12
+    mov esi, OP_BINARY_SUBSCR
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PS2_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    lea rax, [rbp - PS2_LABS]
+    mov rcx, [rax + 8]                  ; subject still on stack underneath
+    mov r8, [rbp - PS2_BCTX]
+    mov r9, [rbp - PS2_DEPTH]
+    inc r9
+    call cg_pattern
+    test eax, eax
+    jz .fail
+.sw_next:
+    inc qword [rbp - PS2_I]
+    jmp .sw_loop
+.sw_done:
+    mov rdi, r12
+    mov esi, OP_POP_TOP                 ; drop subject
+    xor edx, edx
+    mov rcx, [rbp - PS2_LINE]
+    call cg_emit
+    jmp .matched
 
 .items:
     mov qword [rbp - PS2_I], 0
@@ -769,6 +1133,9 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
     mov rcx, [rbp - PS2_N]
     sub rcx, [rbp - PS2_I]
     dec rcx                             ; siblings still on the stack
+    mov r9, [rbp - PS2_DEPTH]
+    add r9, rcx
+    mov r8, [rbp - PS2_BCTX]
     lea rax, [rbp - PS2_LABS]
     mov rcx, [rax + rcx*8]
     call cg_pattern
@@ -839,7 +1206,9 @@ PK2_N     equ 56
 PK2_NPOS  equ 64
 PK2_DONE  equ 72
 PK2_TMP   equ 80            ; a temporary held across a call
-PK2_LABS  equ 88 + PAT_MAX_ITEMS * 8
+PK2_BCTX  equ 88
+PK2_DEPTH equ 96
+PK2_LABS  equ 104 + PAT_MAX_ITEMS * 8
 PK2_FRAME equ ((PK2_LABS + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     push rbx
@@ -849,6 +1218,8 @@ DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - PK2_FAIL], rcx
+    mov [rbp - PK2_BCTX], r8
+    mov [rbp - PK2_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -953,6 +1324,9 @@ DEF_FUNC_LOCAL cg_pat_class, PK2_FRAME
     mov rcx, [rbp - PK2_N]
     sub rcx, [rbp - PK2_I]
     dec rcx
+    mov r9, [rbp - PK2_DEPTH]
+    add r9, rcx
+    mov r8, [rbp - PK2_BCTX]
     lea rax, [rbp - PK2_LABS]
     mov rcx, [rax + rcx*8]
     call cg_pattern
@@ -1101,7 +1475,9 @@ PM2_N     equ 56
 PM2_NKEY  equ 64
 PM2_REST  equ 72
 PM2_DONE  equ 80
-PM2_LABS  equ 88 + PAT_MAX_ITEMS * 8
+PM2_BCTX  equ 88
+PM2_DEPTH equ 96
+PM2_LABS  equ 104 + PAT_MAX_ITEMS * 8
 PM2_FRAME equ ((PM2_LABS + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     push rbx
@@ -1111,6 +1487,8 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - PM2_FAIL], rcx
+    mov [rbp - PM2_BCTX], r8
+    mov [rbp - PM2_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -1152,6 +1530,10 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rdx, [rax + 8]
     mov rcx, [rbp - PM2_LINE]
     call cg_emit_jump
+
+    ; `case {}` / `case {**rest}` has no keys: skip GET_LEN and MATCH_KEYS.
+    cmp qword [rbp - PM2_NKEY], 0
+    je .after_keys
 
     mov rdi, r12
     mov esi, OP_GET_LEN
@@ -1231,6 +1613,9 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rcx, [rbp - PM2_NKEY]
     sub rcx, [rbp - PM2_I]
     inc rcx
+    mov r9, [rbp - PM2_DEPTH]
+    add r9, rcx
+    mov r8, [rbp - PM2_BCTX]
     lea rax, [rbp - PM2_LABS]
     mov rcx, [rax + rcx*8]
     call cg_pattern
@@ -1247,6 +1632,7 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rcx, [rbp - PM2_LINE]
     call cg_emit
 
+.after_keys:
     ; The subject is still here.  With a `**rest` it becomes the remainder;
     ; otherwise it is dropped.
     cmp qword [rbp - PM2_REST], 0
@@ -1254,6 +1640,8 @@ DEF_FUNC_LOCAL cg_pat_mapping, PM2_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
+    mov rcx, [rbp - PM2_BCTX]
+    mov r8, [rbp - PM2_DEPTH]
     call cg_pat_rest
     test eax, eax
     jz .fail
@@ -1318,7 +1706,9 @@ END_FUNC cg_pat_mapping
 PT3_LINE  equ 32
 PT3_I     equ 40
 PT3_N     equ 48
-PT3_FRAME equ 56          ; + 3 pushes = 80
+PT3_BCTX  equ 56
+PT3_DEPTH equ 64
+PT3_FRAME equ 72          ; + 3 pushes = 96
 DEF_FUNC_LOCAL cg_pat_rest, PT3_FRAME
     push rbx
     push r12
@@ -1326,6 +1716,8 @@ DEF_FUNC_LOCAL cg_pat_rest, PT3_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    mov [rbp - PT3_BCTX], rcx
+    mov [rbp - PT3_DEPTH], r8
 
     mov rdi, rbx
     mov rsi, r13
@@ -1393,9 +1785,10 @@ DEF_FUNC_LOCAL cg_pat_rest, PT3_FRAME
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, CTX_STORE
-    xor r8d, r8d
-    call cg_nameop
+    mov rcx, [rbp - PT3_BCTX]
+    mov r8, [rbp - PT3_DEPTH]
+    mov r9, [rbp - PT3_LINE]
+    call pat_emit_bind
     jmp .ret
 .fail:
     xor eax, eax
@@ -1544,4 +1937,579 @@ DEF_FUNC_LOCAL cg_pat_keys, PY2_FRAME
     leave
     ret
 END_FUNC cg_pat_keys
+
+;; ============================================================================
+;; pat_emit_bind(Comp *c, CompUnit *u, PyStrObject *name, PatBindCtx *bctx,
+;;               uint64_t buf_depth, uint64_t line) -> eax = 1 ok, 0 err
+;; Emit `buf[slot(name)] = TOS` via COPY buf_depth; LOAD_CONST slot; STORE_SUBSCR
+;; when bctx != 0, or direct cg_nameop(CTX_STORE) when bctx == 0.
+;; ============================================================================
+PEB_NAME  equ 32
+PEB_BCTX  equ 40
+PEB_DEPTH equ 48
+PEB_LINE  equ 56
+PEB_I     equ 64
+PEB_FRAME equ 72          ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL pat_emit_bind, PEB_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - PEB_NAME], rdx
+    mov [rbp - PEB_BCTX], rcx
+    mov [rbp - PEB_DEPTH], r8
+    mov [rbp - PEB_LINE], r9
+
+    test rcx, rcx
+    jz .direct_store
+
+    ; Find slot index of `name` in bctx->names[0..bctx->count).
+    mov qword [rbp - PEB_I], 0
+.find_slot:
+    mov rax, [rbp - PEB_BCTX]
+    mov r13, [rbp - PEB_I]
+    cmp r13, [rax + PBC_COUNT]
+    jae .direct_store                   ; defensive fallback
+    mov rcx, [rax + PBC_NAMES]
+    mov rdi, [rcx + r13*8]
+    add rdi, PyStrObject.data
+    mov rsi, [rbp - PEB_NAME]
+    add rsi, PyStrObject.data
+    call ap_strcmp
+    test eax, eax
+    jz .have_slot
+    inc qword [rbp - PEB_I]
+    jmp .find_slot
+
+.have_slot:
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov rdx, [rbp - PEB_DEPTH]
+    mov rcx, [rbp - PEB_LINE]
+    call cg_emit
+    mov rsi, r13
+    V_PACK_I64 rsi, rcx
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - PEB_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_STORE_SUBSCR
+    xor edx, edx
+    mov rcx, [rbp - PEB_LINE]
+    call cg_emit
+    mov eax, 1
+    jmp .ret
+
+.direct_store:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - PEB_NAME]
+    mov ecx, CTX_STORE
+    xor r8d, r8d
+    call cg_nameop
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pat_emit_bind
+
+;; ============================================================================
+;; pat_add_name(Comp *c, uint32_t node, PyStrObject *name,
+;;              uint64_t *names, uint64_t *nnames_ptr) -> eax = 1 ok, 0 err
+;; Append `name` to `names`, rejecting duplicate bindings in the same pattern.
+;; ============================================================================
+PAN_NODE  equ 32
+PAN_NAME  equ 40
+PAN_NAMES equ 48
+PAN_NPTR  equ 56
+PAN_I     equ 64
+PAN_FRAME equ 72          ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL pat_add_name, PAN_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - PAN_NODE], rsi
+    mov [rbp - PAN_NAME], rdx
+    mov [rbp - PAN_NAMES], rcx
+    mov [rbp - PAN_NPTR], r8
+    mov qword [rbp - PAN_I], 0
+.scan:
+    mov rax, [rbp - PAN_NPTR]
+    mov r12, [rbp - PAN_I]
+    cmp r12, [rax]
+    jae .append
+    mov rcx, [rbp - PAN_NAMES]
+    mov rdi, [rcx + r12*8]
+    add rdi, PyStrObject.data
+    mov rsi, [rbp - PAN_NAME]
+    add rsi, PyStrObject.data
+    call ap_strcmp
+    test eax, eax
+    jz .dup
+    inc qword [rbp - PAN_I]
+    jmp .scan
+.append:
+    cmp r12, PAT_MAX_BINDS
+    jae .too_many
+    mov rcx, [rbp - PAN_NAMES]
+    mov rdx, [rbp - PAN_NAME]
+    mov [rcx + r12*8], rdx
+    inc r12
+    mov rax, [rbp - PAN_NPTR]
+    mov [rax], r12
+    mov eax, 1
+    jmp .ret
+.dup:
+    mov rdi, rbx
+    mov esi, [rbp - PAN_NODE]
+    CSTRING rdx, "multiple assignments to name in pattern"
+    call comp_error_node
+    xor eax, eax
+    jmp .ret
+.too_many:
+    mov rdi, rbx
+    mov esi, [rbp - PAN_NODE]
+    CSTRING rdx, "too many bound names in pattern"
+    call comp_error_node
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pat_add_name
+
+;; ============================================================================
+;; pat_validate(Comp *c, uint32_t pat, uint64_t *names, uint64_t *nnames_ptr)
+;;   -> eax = 0 error (reported via comp_error_node), 1 refutable, 2 irrefutable
+;; Validate PEP 634 static rules and collect unique bound names into `names`.
+;; ============================================================================
+PV2_PAT   equ 32
+PV2_NAMES equ 40
+PV2_NPTR  equ 48
+PV2_I     equ 56
+PV2_N     equ 64
+PV2_SEEN  equ 72
+PV2_KEY   equ 80
+PV2_IRREF equ 88
+PV2_FRAME equ 104         ; + 3 pushes = 128, 16-aligned
+DEF_FUNC_LOCAL pat_validate, PV2_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - PV2_PAT], rsi
+    mov [rbp - PV2_NAMES], rdx
+    mov [rbp - PV2_NPTR], rcx
+
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_PAT_CAPTURE
+    je .v_capture
+    cmp ecx, AST_PAT_VALUE
+    je .v_refutable
+    cmp ecx, AST_PAT_AS
+    je .v_as
+    cmp ecx, AST_PAT_OR
+    je .v_or
+    cmp ecx, AST_PAT_SEQUENCE
+    je .v_seq
+    cmp ecx, AST_PAT_MAPPING
+    je .v_mapping
+    cmp ecx, AST_PAT_CLASS
+    je .v_class
+    jmp .v_refutable
+
+.v_capture:
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .v_irrefutable                   ; wildcard '_'
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    mov rdx, rax
+    mov rcx, [rbp - PV2_NAMES]
+    mov r8, [rbp - PV2_NPTR]
+    call pat_add_name
+    test eax, eax
+    jz .v_fail
+    jmp .v_irrefutable
+
+.v_as:
+    mov qword [rbp - PV2_IRREF], 1      ; `_ as name` is irrefutable
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .v_as_name
+    mov rdi, rbx
+    mov rdx, [rbp - PV2_NAMES]
+    mov rcx, [rbp - PV2_NPTR]
+    call pat_validate
+    test eax, eax
+    jz .v_fail
+    cmp eax, 2
+    je .v_as_name
+    mov qword [rbp - PV2_IRREF], 0
+.v_as_name:
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    mov rdx, rax
+    mov rcx, [rbp - PV2_NAMES]
+    mov r8, [rbp - PV2_NPTR]
+    call pat_add_name
+    test eax, eax
+    jz .v_fail
+    cmp qword [rbp - PV2_IRREF], 0
+    jne .v_irrefutable
+    jmp .v_refutable
+
+.v_or:
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    mov rdx, [rbp - PV2_NAMES]
+    mov rcx, [rbp - PV2_NPTR]
+    call pat_validate_or
+    jmp .v_ret
+
+.v_seq:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PV2_N], rcx
+    mov qword [rbp - PV2_I], 0
+.v_seq_loop:
+    mov rax, [rbp - PV2_I]
+    cmp rax, [rbp - PV2_N]
+    jae .v_refutable
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PV2_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - PV2_NAMES]
+    mov rcx, [rbp - PV2_NPTR]
+    call pat_validate
+    test eax, eax
+    jz .v_fail
+    inc qword [rbp - PV2_I]
+    jmp .v_seq_loop
+
+.v_class:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PV2_N], rcx
+    mov qword [rbp - PV2_I], 0
+.v_cls_loop:
+    mov rax, [rbp - PV2_I]
+    cmp rax, [rbp - PV2_N]
+    jae .v_refutable
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PV2_I]
+    mov rdi, rbx
+    call ast_child
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_KEYWORD
+    jne .v_cls_sub
+    mov r12d, [rax + AstNode.b]
+.v_cls_sub:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - PV2_NAMES]
+    mov rcx, [rbp - PV2_NPTR]
+    call pat_validate
+    test eax, eax
+    jz .v_fail
+    inc qword [rbp - PV2_I]
+    jmp .v_cls_loop
+
+.v_mapping:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PV2_N], rcx
+    ; Check duplicate literal keys by Python value equality (e.g. 0 == False == 0.0 == 0j).
+    call set_new
+    mov [rbp - PV2_SEEN], rax
+    mov qword [rbp - PV2_I], 0
+.v_map_kloop:
+    mov rax, [rbp - PV2_I]
+    cmp rax, [rbp - PV2_N]
+    jae .v_map_kdone
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PV2_I]
+    mov rdi, rbx
+    call ast_child
+    mov [rbp - PV2_KEY], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .v_map_knext
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov r12, rax
+    mov rdi, [rbp - PV2_SEEN]
+    mov rsi, r12
+    call set_contains           ; err: checked below (literal consts are hashable)
+    cmp eax, -1
+    je .v_map_clear_exc
+    test eax, eax
+    jnz .v_map_dupkey
+    mov rdi, [rbp - PV2_SEEN]
+    mov rsi, r12
+    call set_add                ; err: checked below
+    test eax, eax
+    jnz .v_map_clear_exc
+.v_map_knext:
+    add qword [rbp - PV2_I], 2
+    jmp .v_map_kloop
+.v_map_clear_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .v_map_knext
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .v_map_knext
+.v_map_dupkey:
+    mov rdi, [rbp - PV2_SEEN]
+    call obj_decref
+    mov rdi, rbx
+    mov esi, [rbp - PV2_KEY]
+    CSTRING rdx, "mapping pattern checks duplicate key"
+    call comp_error_node
+    jmp .v_fail
+.v_map_kdone:
+    mov rdi, [rbp - PV2_SEEN]
+    call obj_decref
+
+    ; Validate each value sub-pattern.
+    mov qword [rbp - PV2_I], 0
+.v_map_vloop:
+    mov rax, [rbp - PV2_I]
+    cmp rax, [rbp - PV2_N]
+    jae .v_map_rest
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PV2_I]
+    inc rdx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - PV2_NAMES]
+    mov rcx, [rbp - PV2_NPTR]
+    call pat_validate
+    test eax, eax
+    jz .v_fail
+    add qword [rbp - PV2_I], 2
+    jmp .v_map_vloop
+.v_map_rest:
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .v_refutable
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    mov rdx, rax
+    mov rcx, [rbp - PV2_NAMES]
+    mov r8, [rbp - PV2_NPTR]
+    call pat_add_name
+    test eax, eax
+    jz .v_fail
+    jmp .v_refutable
+
+.v_irrefutable:
+    mov eax, 2
+    jmp .v_ret
+.v_refutable:
+    mov eax, 1
+    jmp .v_ret
+.v_fail:
+    xor eax, eax
+.v_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pat_validate
+
+;; ============================================================================
+;; pat_validate_or(Comp *c, uint32_t pat, uint64_t *names, uint64_t *nnames_ptr)
+;;   -> eax = 0 error, 1 refutable, 2 irrefutable
+;; Validate an OR pattern: reject irrefutable non-final branches and require
+;; every alternative to bind the exact same set of names.
+;; ============================================================================
+PVO_PAT   equ 32
+PVO_NAMES equ 40
+PVO_NPTR  equ 48
+PVO_N     equ 56
+PVO_I     equ 64
+PVO_START equ 72
+PVO_CNT0  equ 80
+PVO_ALTN  equ 88
+PVO_LAST  equ 96
+PVO_J     equ 104
+PVO_K     equ 112
+PVO_ALT   equ 120 + PAT_MAX_BINDS * 8
+PVO_FRAME equ ((PVO_ALT + 15) / 16) * 16 + 8  ; + 3 pushes = 16-aligned
+DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - PVO_PAT], rsi
+    mov [rbp - PVO_NAMES], rdx
+    mov [rbp - PVO_NPTR], rcx
+
+    mov rax, [rcx]
+    mov [rbp - PVO_START], rax
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PVO_N], rcx
+
+    ; Validate branch 0 directly into caller's names array.
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - PVO_NAMES]
+    mov rcx, [rbp - PVO_NPTR]
+    call pat_validate
+    test eax, eax
+    jz .fail
+    mov [rbp - PVO_LAST], rax
+    cmp eax, 2
+    jne .alt0_ok
+    cmp qword [rbp - PVO_N], 1
+    ja .irref_err
+.alt0_ok:
+    mov rax, [rbp - PVO_NPTR]
+    mov rax, [rax]
+    sub rax, [rbp - PVO_START]
+    mov [rbp - PVO_CNT0], rax
+
+    mov qword [rbp - PVO_I], 1
+.alt_loop:
+    mov rax, [rbp - PVO_I]
+    cmp rax, [rbp - PVO_N]
+    jae .done
+    mov rdi, rbx
+    mov rsi, [rbp - PVO_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PVO_I]
+    mov rdi, rbx
+    call ast_child
+    mov r12, rax
+
+    mov qword [rbp - PVO_ALTN], 0
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rbp - PVO_ALT]
+    lea rcx, [rbp - PVO_ALTN]
+    call pat_validate
+    test eax, eax
+    jz .fail
+    mov [rbp - PVO_LAST], rax
+    cmp eax, 2
+    jne .check_names
+    mov rcx, [rbp - PVO_I]
+    inc rcx
+    cmp rcx, [rbp - PVO_N]
+    jb .irref_err
+
+.check_names:
+    mov rax, [rbp - PVO_ALTN]
+    cmp rax, [rbp - PVO_CNT0]
+    jne .diff_names
+    mov qword [rbp - PVO_J], 0
+.j_loop:
+    mov rax, [rbp - PVO_J]
+    cmp rax, [rbp - PVO_ALTN]
+    jae .next_alt
+    lea rcx, [rbp - PVO_ALT]
+    mov r13, [rcx + rax*8]              ; candidate name in alt_i
+    mov qword [rbp - PVO_K], 0
+.k_loop:
+    mov rax, [rbp - PVO_K]
+    cmp rax, [rbp - PVO_CNT0]
+    jae .diff_names
+    add rax, [rbp - PVO_START]
+    mov rcx, [rbp - PVO_NAMES]
+    mov rdi, [rcx + rax*8]
+    add rdi, PyStrObject.data
+    lea rsi, [r13 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .j_next
+    inc qword [rbp - PVO_K]
+    jmp .k_loop
+.j_next:
+    inc qword [rbp - PVO_J]
+    jmp .j_loop
+
+.next_alt:
+    inc qword [rbp - PVO_I]
+    jmp .alt_loop
+
+.done:
+    mov rax, [rbp - PVO_LAST]
+    jmp .ret
+.irref_err:
+    mov rdi, rbx
+    mov esi, r12d
+    CSTRING rdx, "wildcard or name capture makes remaining patterns unreachable"
+    call comp_error_node
+    xor eax, eax
+    jmp .ret
+.diff_names:
+    mov rdi, rbx
+    mov esi, [rbp - PVO_PAT]
+    CSTRING rdx, "alternative patterns bind different names"
+    call comp_error_node
+.fail:
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pat_validate_or
 

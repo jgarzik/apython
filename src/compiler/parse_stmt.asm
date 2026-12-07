@@ -659,7 +659,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov edx, CTX_STORE
     call ast_set_ctx
     test eax, eax
-    jz .bad_target
+    jz .bad_aug_ctx
     ; Only a single, simple target may be augmented: `a, b += 1` is illegal.
     mov rdi, rbx
     mov rsi, [rbp - PE2_FIRST]
@@ -776,7 +776,39 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     leave
     ret
 
+.bad_aug_ctx:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_BAD]
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    cmp eax, AST_YIELD
+    je .bad_aug_yield
+    cmp eax, AST_YIELDFROM
+    jne .bad_target
+.bad_aug_yield:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_BAD]
+    CSTRING rdx, "'yield expression' is an illegal expression for augmented assignment"
+    call comp_error_node
+    jmp .fail
 .bad_target:
+    cmp qword [rbp - PE2_PAREN], 0
+    jne .bad_target_generic
+    mov rdi, rbx
+    mov esi, [rbp - PE2_BAD]
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    cmp eax, AST_YIELD
+    je .bad_target_yield
+    cmp eax, AST_YIELDFROM
+    jne .bad_target_generic
+.bad_target_yield:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_BAD]
+    CSTRING rdx, "assignment to yield expression not possible"
+    call comp_error_node
+    jmp .fail
+.bad_target_generic:
     ; CPython names the kind of thing that cannot be a target, spans the
     ; target itself, and -- because an `=` where `==` was meant is the usual
     ; cause -- says so.

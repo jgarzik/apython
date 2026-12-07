@@ -38,7 +38,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_AttributeError_type
 extern exc_StopIteration_type
-extern gen_type
 extern list_new
 extern list_append
 extern list_contains
@@ -217,6 +216,7 @@ NX_EXC   equ 8              ; current_exception before __next__ ran
 ; said only "object is not an iterator".
 NX_ARG   equ 16
 NX_DEF   equ 24             ; next(it, default): the default Value
+NX_RET   equ 32             ; consumed gi_return_value to drop after exc_new
 NX_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC builtin_next_fn, NX_FRAME
@@ -268,6 +268,19 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .next_two_ret_default:
+    ; Clear gi_return_value on exhaustion so a subsequent next(gen) does not
+    ; observe a stale return value from this exhausted generator.
+    mov rcx, [rbp - NX_ARG]
+    mov rax, [rcx + PyObject.ob_type]
+    mov rdx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rax + PyTypeObject.tp_flags], rdx
+    jz .next_two_no_retval
+    mov rdi, [rcx + PyGenObject.gi_return_value]
+    test rdi, rdi
+    jz .next_two_no_retval
+    mov qword [rcx + PyGenObject.gi_return_value], 0
+    DECREF_V rdi, rdx
+.next_two_no_retval:
     mov rax, [rbp - NX_DEF]        ; the default Value
     INCREF_V rax, rdx
     pop rbx
@@ -347,22 +360,19 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; manufacturing a StopIteration here discarded the second: next(it) for a
     ; __next__ raising ValueError reported StopIteration instead.
     EXC_RAISED_SINCE [rbp - NX_EXC], rcx, .next_got_val_null
+    mov qword [rbp - NX_RET], 0
 
-    ; Check if iterator is a generator, FutureIter, or coro_wrapper (all carry gi_return_value at +48)
-    lea rax, [rel gen_type]
-    cmp [rbx + PyObject.ob_type], rax
-    je .next_stop_has_retval
-    extern future_iter_type
-    lea rax, [rel future_iter_type]
-    cmp [rbx + PyObject.ob_type], rax
-    je .next_stop_has_retval
-    extern coro_wrapper_type
-    lea rax, [rel coro_wrapper_type]
-    cmp [rbx + PyObject.ob_type], rax
-    jne .next_stop_no_val
+    ; Check if iterator carries gi_return_value at +56.
+    mov rax, [rbx + PyObject.ob_type]
+    mov rcx, TYPE_FLAG_HAS_GI_RETVAL
+    test [rax + PyTypeObject.tp_flags], rcx
+    jz .next_stop_no_val
 .next_stop_has_retval:
-    ; Get generator's return value for StopIteration (already a Value)
+    ; Take and clear gi_return_value so subsequent next() calls on an already
+    ; exhausted generator raise a bare StopIteration (value=None).
     mov rsi, [rbx + PyGenObject.gi_return_value]
+    mov qword [rbx + PyGenObject.gi_return_value], 0
+    mov [rbp - NX_RET], rsi
     test rsi, rsi
     jz .next_stop_no_val
     ; A generator that returns None raises a BARE StopIteration in CPython --
@@ -382,6 +392,10 @@ DEF_FUNC builtin_next_fn, NX_FRAME
 .next_stop_with_val:
     lea rdi, [rel exc_StopIteration_type]
     call exc_new
+    mov rbx, rax
+    mov rdi, [rbp - NX_RET]
+    mov qword [rbp - NX_RET], 0
+    XDECREF_V rdi, rcx
     ; SET the exception and answer NULL rather than RAISE.  A raise tail-jumps
     ; into eval_exception_unwind, which lands in the nearest PYTHON frame --
     ; and this is registered as the generator's own __next__, so
@@ -391,7 +405,7 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; `type("C", (), {"__next__": gen().__next__})` never terminated a loop.
     ; op_call propagates a NULL with an exception pending, so the Python-level
     ; `next(it)` is unchanged.
-    mov rdi, rax
+    mov rdi, rbx
     extern exc_install
     call exc_install            ; takes ownership of the reference
     jmp .next_got_val_null

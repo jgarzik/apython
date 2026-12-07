@@ -39,8 +39,6 @@ extern dict_get
 extern tuple_new
 extern list_new
 extern str_new_heap
-extern bytes_new
-extern bytearray_new
 extern obj_incref
 extern obj_decref
 extern obj_as_index
@@ -59,11 +57,7 @@ extern slice_type
 section .text
 
 ;; ============================================================================
-;; ir_iter_builtin() -> rax = the `iter` builtin object, borrowed, or 0
-;;
-;; Every sequence and mapping iterator names `iter` as the callable half of its
-;; reduce, so it is looked up once and kept.  Borrowed: builtins holds it for
-;; the life of the interpreter.
+;; ir_iter_builtin() -> rax = the `iter` builtin Value (OWNED), or 0 (exc set)
 ;; ============================================================================
 IIB_DICT  equ 8
 IIB_NAME  equ 16
@@ -92,48 +86,33 @@ DEF_FUNC ir_iter_builtin, IIB_FRAME
     call obj_decref
     mov rax, [rbp - IIB_DICT]
     test rax, rax
-    jnz .iib_custom_found
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .iib_none
-    extern exc_AttributeError_type
-    SET_EXC exc_AttributeError_type, "iter"
-    jmp .iib_none
-.iib_custom_found:
-    ; Drop ns_mapping_get's extra ref; the builtins mapping owns the entry.
-    mov rdi, rax
-    DECREF_V rdi, rcx
-    mov rax, [rbp - IIB_DICT]
-    jmp .iib_done
+    jnz .iib_done               ; owned Value from ns_mapping_get
+    jmp .iib_missing
 .iib_default:
-    mov rax, [rel ir_iter_cached]
-    test rax, rax
-    jnz .iib_done
     mov rdi, [rel builtins_dict_global]
     test rdi, rdi
-    jz .iib_none
-    ; Frame slots rather than pushes: a lone push before each of these three
-    ; calls left every one of them eight bytes out, and a misaligned call
-    ; propagates into everything beneath it -- obj_decref reaches obj_dealloc
-    ; and ap_free.
+    jz .iib_missing
     mov [rbp - IIB_DICT], rdi
     CSTRING rdi, "iter"
     call str_from_cstr_heap
     mov [rbp - IIB_NAME], rax
     mov rdi, [rbp - IIB_DICT]
     mov rsi, rax
-    call dict_get       ; err: a 0 goes to .iib_none either way, with whatever is pending
-    mov [rbp - IIB_DICT], rax   ; the answer, borrowed from builtins
+    call dict_get       ; err: 0 checked below (returns owned Value)
+    mov [rbp - IIB_DICT], rax
     mov rdi, [rbp - IIB_NAME]
     call obj_decref             ; the name
     mov rax, [rbp - IIB_DICT]
     test rax, rax
-    jz .iib_none
-    mov [rel ir_iter_cached], rax
-.iib_done:
-    leave
-    ret
+    jnz .iib_done               ; owned Value from dict_get
+.iib_missing:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .iib_none
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "iter"
 .iib_none:
     xor eax, eax
+.iib_done:
     leave
     ret
 END_FUNC ir_iter_builtin
@@ -171,10 +150,8 @@ DEF_FUNC ir_reduce_tuple, IRT_FRAME
     mov rbx, rax
 
     mov rax, [rbp - IRT_CALL]
-    mov rdi, rax
-    call obj_incref
+    INCREF_V rax, rdx
     mov rcx, [rbx + PyTupleObject.ob_item]
-    mov rax, [rbp - IRT_CALL]
     mov [rcx], rax
     mov rax, [rbp - IRT_ARGS]   ; the args tuple's reference is taken
     mov [rcx + 8], rax
@@ -245,8 +222,8 @@ DEF_FUNC_LOCAL seqiter_reduce_core, SRC_FRAME
 
     call ir_iter_builtin
     test rax, rax
-    jz .src_fail
-    mov rbx, rax                ; rbx = the `iter` builtin, borrowed
+    jz .src_fail_no_iter
+    mov rbx, rax                ; rbx = the `iter` builtin Value, owned
 
     mov rdi, [rbp - SRC_SELF]
     mov rdi, [rdi + PyListIterObject.it_seq]
@@ -278,6 +255,10 @@ DEF_FUNC_LOCAL seqiter_reduce_core, SRC_FRAME
     mov rsi, [rbp - SRC_ARGS]
     mov ecx, 1
     call ir_reduce_tuple
+    mov [rbp - SRC_ARGS], rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SRC_ARGS]
     pop rbx
     leave
     ret
@@ -297,11 +278,18 @@ DEF_FUNC_LOCAL seqiter_reduce_core, SRC_FRAME
     xor edx, edx
     xor ecx, ecx
     call ir_reduce_tuple
+    mov [rbp - SRC_ARGS], rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SRC_ARGS]
     pop rbx
     leave
     ret
 
 .src_fail:
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+.src_fail_no_iter:
     xor eax, eax
     pop rbx
     leave
@@ -311,8 +299,7 @@ END_FUNC seqiter_reduce_core
 ;; ============================================================================
 ;; The per-type empties.  Each answers a NEW object where the type is mutable
 ;; and may answer a shared one where it is not; tuple_new(0), list_new(0),
-;; str_new_heap("", 0), bytes_new(0) and bytearray_new(0, 0) all do the right
-;; thing for their own type.
+;; and str_new_heap("", 0) all do the right thing for their own type.
 ;;
 ;; ir_empty_list() -> rax = []
 ;; ============================================================================
@@ -340,23 +327,6 @@ DEF_FUNC_LOCAL ir_empty_str
     ret
 END_FUNC ir_empty_str
 
-;; ir_empty_bytes() -> rax = b''
-DEF_FUNC_LOCAL ir_empty_bytes
-    xor edi, edi
-    call bytes_new
-    leave
-    ret
-END_FUNC ir_empty_bytes
-
-;; ir_empty_bytearray() -> rax = bytearray(b'')
-DEF_FUNC_LOCAL ir_empty_bytearray
-    xor edi, edi
-    xor esi, esi
-    call bytearray_new
-    leave
-    ret
-END_FUNC ir_empty_bytearray
-
 ;; ============================================================================
 ;; The five sequence iterators' __reduce__, as builtin methods: each takes
 ;; (args Value[], nargs) and answers one Value.
@@ -382,8 +352,8 @@ END_FUNC %1_reduce
 DEF_SEQITER_REDUCE list_iter,      ir_empty_list,      0
 DEF_SEQITER_REDUCE tuple_iter,     ir_empty_tuple,     0
 DEF_SEQITER_REDUCE str_iter,       ir_empty_str,       1
-DEF_SEQITER_REDUCE bytes_iter,     ir_empty_bytes,     0
-DEF_SEQITER_REDUCE bytearray_iter, ir_empty_bytearray, 0
+DEF_SEQITER_REDUCE bytes_iter,     ir_empty_tuple,     0
+DEF_SEQITER_REDUCE bytearray_iter, ir_empty_tuple,     0
 DEF_SEQITER_REDUCE seq_iter,       ir_empty_tuple,     0
 
 ;; ============================================================================
@@ -888,6 +858,8 @@ END_FUNC notimpl_reduce
 ;; what is left.  The state is None, which pickle skips -- __setstate__ is
 ;; there for a program that calls it, not for the round trip.
 ;; ============================================================================
+RIR_ITER  equ 8
+RIR_RES   equ 16
 RIR_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC range_iter_reduce, RIR_FRAME
     push rbx
@@ -897,37 +869,36 @@ DEF_FUNC range_iter_reduce, RIR_FRAME
 
     call ir_iter_builtin
     test rax, rax
-    jz .rir_fail
-    mov rdx, rax                ; the `iter` builtin
+    jz .rir_fail_no_iter
+    mov [rbp - RIR_ITER], rax   ; owned Value
 
-    push rdx
-    push rdx
     mov rdi, [rbx + PyRangeIterObject.it_current]
     mov rsi, [rbx + PyRangeIterObject.it_stop]
     mov rdx, [rbx + PyRangeIterObject.it_step]
     call range_new
-    pop rdx
-    pop rdx
     test rax, rax
     jz .rir_fail
-    push rdx
-    push rdx
     mov rdi, rax
     call ir_one_tuple
-    pop rdx
-    pop rdx
     test rax, rax
     jz .rir_fail
 
-    mov rdi, rdx                ; the `iter` builtin
+    mov rdi, [rbp - RIR_ITER]   ; the `iter` builtin Value
     mov rsi, rax                ; (range,)
     LOAD_NONE rdx
     mov ecx, 1                  ; there IS a state, and it is None
     call ir_reduce_tuple
+    mov [rbp - RIR_RES], rax
+    mov rdi, [rbp - RIR_ITER]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - RIR_RES]
     pop rbx
     leave
     ret
 .rir_fail:
+    mov rdi, [rbp - RIR_ITER]
+    DECREF_V rdi, rcx
+.rir_fail_no_iter:
     RET_NULL
     pop rbx
     leave
@@ -1108,6 +1079,7 @@ DEF_FUNC longrange_iter_reduce, LRIR_FRAME
     jz .lrir_args
     mov rbx, [rdi]
 
+    mov qword [rbp - LRIR_ITER], 0
     call ir_iter_builtin
     test rax, rax
     jz .lrir_fail
@@ -1156,6 +1128,10 @@ DEF_FUNC longrange_iter_reduce, LRIR_FRAME
     LOAD_NONE rdx
     mov ecx, 1
     call ir_reduce_tuple
+    mov r12, rax
+    mov rdi, [rbp - LRIR_ITER]
+    DECREF_V rdi, rcx
+    mov rax, r12
     pop r13
     pop r12
     pop rbx
@@ -1167,8 +1143,11 @@ DEF_FUNC longrange_iter_reduce, LRIR_FRAME
     call obj_decref
     jmp .lrir_fail
 .lrir_args:
+    mov qword [rbp - LRIR_ITER], 0
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
 .lrir_fail:
+    mov rdi, [rbp - LRIR_ITER]
+    XDECREF_V rdi, rcx
     RET_NULL
     pop r13
     pop r12
@@ -1307,9 +1286,7 @@ DEF_FUNC longrange_iter_length_hint
 END_FUNC longrange_iter_length_hint
 
 section .bss
-ir_iter_cached: resq 1
 ir_getattr_cached: resq 1
-ir_reversed_cached: resq 1
 
 section .text
 
@@ -1449,34 +1426,55 @@ DEF_FUNC_LOCAL dlh_count, 16
 END_FUNC dlh_count
 
 ;; ============================================================================
-;; ir_reversed_builtin() -> rax = the `reversed` builtin object, borrowed, or 0
+;; ir_reversed_builtin() -> rax = the `reversed` builtin Value (OWNED), or 0
 ;; ============================================================================
 DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
-    mov rax, [rel ir_reversed_cached]
+    mov rax, [gs:ThreadState.eval_saved_r12]
     test rax, rax
-    jnz .irb_done
-    mov rdi, [rel builtins_dict_global]
+    jz .irb_default
+    mov rdi, [rax + PyFrame.builtins]
     test rdi, rdi
-    jz .irb_none
+    jz .irb_default
+    cmp rdi, [rel builtins_dict_global]
+    je .irb_default
     mov [rbp - IIB_DICT], rdi
     CSTRING rdi, "reversed"
     call str_from_cstr_heap
     mov [rbp - IIB_NAME], rax
     mov rdi, [rbp - IIB_DICT]
     mov rsi, rax
-    call dict_get       ; err: a 0 goes to .irb_none either way
+    call ns_mapping_get         ; err: 0 checked below
     mov [rbp - IIB_DICT], rax
     mov rdi, [rbp - IIB_NAME]
     call obj_decref
     mov rax, [rbp - IIB_DICT]
     test rax, rax
-    jz .irb_none
-    mov [rel ir_reversed_cached], rax
-.irb_done:
-    leave
-    ret
+    jnz .irb_done               ; owned Value from ns_mapping_get
+    jmp .irb_missing
+.irb_default:
+    mov rdi, [rel builtins_dict_global]
+    test rdi, rdi
+    jz .irb_missing
+    mov [rbp - IIB_DICT], rdi
+    CSTRING rdi, "reversed"
+    call str_from_cstr_heap
+    mov [rbp - IIB_NAME], rax
+    mov rdi, [rbp - IIB_DICT]
+    mov rsi, rax
+    call dict_get       ; err: 0 checked below (returns owned Value)
+    mov [rbp - IIB_DICT], rax
+    mov rdi, [rbp - IIB_NAME]
+    call obj_decref
+    mov rax, [rbp - IIB_DICT]
+    test rax, rax
+    jnz .irb_done               ; owned Value from dict_get
+.irb_missing:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .irb_none
+    SET_EXC exc_AttributeError_type, "reversed"
 .irb_none:
     xor eax, eax
+.irb_done:
     leave
     ret
 END_FUNC ir_reversed_builtin
@@ -1493,6 +1491,7 @@ REVR_FRAME equ 40               ; + 1 push (rbx) = 48, 16-aligned
 global reversed_iter_reduce
 DEF_FUNC reversed_iter_reduce, REVR_FRAME
     push rbx
+    xor ebx, ebx
     test rsi, rsi
     jz .revr_args
     mov rax, [rdi]
@@ -1501,7 +1500,7 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     call ir_reversed_builtin
     test rax, rax
     jz .revr_fail
-    mov rbx, rax                ; rbx = reversed builtin (borrowed)
+    mov rbx, rax                ; rbx = reversed builtin Value (owned)
 
     mov rdi, [rbp - REVR_SELF]
     mov rdi, [rdi + PyListIterObject.it_seq]
@@ -1526,18 +1525,30 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     mov rdx, rax
     mov ecx, 1
     call ir_reduce_tuple
-    push rax
-    sub rsp, 8
+    mov [rbp - REVR_ARGS], rax
     mov rdi, [rbp - REVR_STATE]
     DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, [rbp - REVR_ARGS]
     pop rbx
     leave
     ret
 
 .revr_exhausted:
+    ; list_reverseiterator reduces to (reversed, ([],)) when exhausted; generic
+    ; reversed reduces to (reversed, ((),)).
+    mov rax, [rbp - REVR_SELF]
+    mov rcx, [rax + PyObject.ob_type]
+    extern list_rev_iter_type
+    lea rdx, [rel list_rev_iter_type]
+    cmp rcx, rdx
+    jne .revr_empty_tuple
+    call ir_empty_list
+    jmp .revr_have_empty
+.revr_empty_tuple:
     call ir_empty_tuple
+.revr_have_empty:
     test rax, rax
     jz .revr_fail
     mov rdi, rax
@@ -1549,6 +1560,10 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     xor edx, edx
     xor ecx, ecx
     call ir_reduce_tuple
+    mov [rbp - REVR_ARGS], rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, [rbp - REVR_ARGS]
     pop rbx
     leave
     ret
@@ -1556,6 +1571,8 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
 .revr_args:
     SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
 .revr_fail:
+    mov rdi, rbx
+    XDECREF_V rdi, rcx
     RET_NULL
     pop rbx
     leave
@@ -2036,11 +2053,16 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     call ir_iter_builtin        ; err: tested below
     test rax, rax
     jz .tir_drop_args
-    mov rdi, rax                ; iter builtin (borrowed; ir_reduce_tuple INCREFs)
+    mov rbx, rax                ; iter builtin Value (owned)
+    mov rdi, rax
     mov rsi, r12                ; args tuple (stolen by ir_reduce_tuple)
     xor edx, edx
     xor ecx, ecx                ; 2-tuple (iter, (list,))
     call ir_reduce_tuple
+    mov r12, rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, r12
     jmp .tir_out
 .tir_drop_args:
     mov rdi, r12

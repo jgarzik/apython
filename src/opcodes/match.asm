@@ -39,6 +39,8 @@ extern eval_exception_unwind
 extern obj_decref
 extern prep_reraise_star
 extern tuple_new
+extern tuple_type
+extern str_type
 extern list_type
 extern opcode_table
 
@@ -55,8 +57,10 @@ MK_KEYS    equ 8
 MK_SUBJ    equ 16
 MK_VALS    equ 24
 MK_NKEYS   equ 32
-MK_I       equ 40           ; loop index (in frame; 40 is the 16-byte aligned size)
-MK_FRAME   equ 40
+MK_I       equ 40           ; loop index
+MK_GETFN   equ 48           ; bound subject.get for non-exact-dict mappings
+MK_ARGS    equ 64           ; 2-slot call args [rbp-64], [rbp-56]
+MK_FRAME   equ 72           ; + 0 pushes = 72 (+ push rbp = 80, handler aligned)
 
 ; --- moved to a sibling file by the split ---
 
@@ -1381,12 +1385,12 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
-    ; Try globals
+    ; Try globals (honoring dict subclasses such as __missing__)
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp + 8]         ; name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
     ; DECREF dict (owned ref from TOS) before builtins lookup.  Read, not
@@ -1407,11 +1411,11 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
 
     ; Try builtins
     mov rdi, [r12 + PyFrame.builtins]
-    call dict_get
-    ERR_DICT_GET_JUMP
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
     pop rdi                     ; name
     pop rsi
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found_no_pop
 
     ; Not found: raise NameError with .name set
@@ -1536,29 +1540,12 @@ END_FUNC op_load_from_dict_or_deref
 ;; ============================================================================
 
 DEF_FUNC_BARE op_match_mapping
-    PUBLISH_FRAME
     mov rdi, [r13 - 8]            ; peek TOS
     V_TEST_PTR rdi, rax
     ja .mm_false                   ; an immediate is not a mapping
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    je .mm_true
-
-    ; Having mp_subscript is not enough: a list has one, so a list answered
-    ; yes here and MATCH_KEYS then looked keys up in it and crashed.  CPython
-    ; asks a type flag only real mappings carry; the nearest thing available is
-    ; dict and its subclasses, so anything else that is subscriptable is
-    ; rejected -- the same shape as MATCH_SEQUENCE excluding dict on its side.
-    sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
-                               ; handler, so a call needs an even push list
-    push rdi
-    mov rdi, rax
-    lea rsi, [rel dict_type]
-    call type_is_subtype
-    pop rdi
-    add rsp, 8
-    test eax, eax
+    mov rcx, TYPE_FLAG_MAPPING
+    test [rax + PyTypeObject.tp_flags], rcx
     jz .mm_false
 .mm_true:
     lea rax, [rel bool_true]
@@ -1577,40 +1564,15 @@ END_FUNC op_match_mapping
 ;; Check if TOS is a sequence type.
 ;;
 ;; Opcode 32: MATCH_SEQUENCE
-;; Push True if TOS is list/tuple/sequence (not str/bytes/dict). Don't pop TOS.
+;; Push True if TOS has TYPE_FLAG_SEQUENCE, False otherwise. Don't pop TOS.
 ;; ============================================================================
-extern tuple_type
-extern str_type
-extern bytes_type
-
 DEF_FUNC_BARE op_match_sequence
     mov rdi, [r13 - 8]            ; peek TOS
     V_TEST_PTR rdi, rax
     ja .ms_false                   ; an immediate is not a sequence
     mov rax, [rdi + PyObject.ob_type]
-    ; Exclude str, bytes, dict
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    je .ms_false
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .ms_false
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    je .ms_false
-    ; Check list or tuple type directly
-    lea rcx, [rel list_type]
-    cmp rax, rcx
-    je .ms_true
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    je .ms_true
-    ; Check tp_as_sequence with sq_item
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .ms_false
-    mov rax, [rax + PySequenceMethods.sq_item]
-    test rax, rax
+    mov rcx, TYPE_FLAG_SEQUENCE
+    test [rax + PyTypeObject.tp_flags], rcx
     jz .ms_false
 .ms_true:
     lea rax, [rel bool_true]
@@ -1630,8 +1592,8 @@ END_FUNC op_match_sequence
 ;;
 ;; Opcode 33: MATCH_KEYS
 ;; TOS = keys tuple, TOS1 = subject (mapping)
-;; If all keys in tuple exist in subject, push tuple of values + True
-;; Otherwise push False
+;; If all keys in tuple exist in subject, push tuple of values
+;; Otherwise push None
 ;; ============================================================================
 DEF_FUNC op_match_keys, MK_FRAME
     PUBLISH_FRAME
@@ -1642,6 +1604,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     mov [rbp - MK_KEYS], rax
     mov rax, [r13 - 16]           ; subject (TOS1)
     mov [rbp - MK_SUBJ], rax
+    mov qword [rbp - MK_GETFN], 0
 
     ; Allocate values tuple
     mov rax, [rbp - MK_KEYS]
@@ -1650,9 +1613,58 @@ DEF_FUNC op_match_keys, MK_FRAME
     call tuple_new
     mov [rbp - MK_VALS], rax      ; values tuple
 
-    ; Keep the loop index in frame slot MK_I rather than pushing across dict_get
-    ; so calls remain 16-byte aligned.
+    cmp qword [rbp - MK_NKEYS], 0
+    je .mk_success
+
+    ; Reject runtime duplicate mapping keys (e.g. `{Keys.KEY: y, 'a': z}`)
+    ; with ValueError, matching CPython's MATCH_KEYS.
+    cmp qword [rbp - MK_NKEYS], 2
+    jl .mk_no_dup_check
+    extern set_new
+    extern set_contains
+    extern set_add
+    call set_new
+    mov [rbp - MK_GETFN], rax           ; temporary seen set
     mov qword [rbp - MK_I], 0
+.mk_dup_loop:
+    mov rdx, [rbp - MK_I]
+    cmp rdx, [rbp - MK_NKEYS]
+    jge .mk_dup_done
+    mov rax, [rbp - MK_KEYS]
+    mov rsi, [rax + PyTupleObject.ob_item]
+    mov rsi, [rsi + rdx*8]
+    mov [rbp - MK_ARGS], rsi
+    mov rdi, [rbp - MK_GETFN]
+    call set_contains
+    ERR_M1 .mk_error
+    test eax, eax
+    jnz .mk_dup_key_err
+    mov rdi, [rbp - MK_GETFN]
+    mov rsi, [rbp - MK_ARGS]
+    call set_add
+    ERR_M1 .mk_error
+    inc qword [rbp - MK_I]
+    jmp .mk_dup_loop
+.mk_dup_key_err:
+    extern exc_ValueError_type
+    SET_EXC exc_ValueError_type, "mapping pattern checks duplicate key"
+    jmp .mk_error
+.mk_dup_done:
+    mov rdi, [rbp - MK_GETFN]
+    call obj_decref
+    mov qword [rbp - MK_GETFN], 0
+
+.mk_no_dup_check:
+    mov qword [rbp - MK_I], 0
+
+    ; Exact dict cannot override get(), so use dict_get directly.  Dict
+    ; subclasses and Mapping ABCs resolve subject.get once and call
+    ; get(key, dummy_sentinel) per key, matching CPython's MATCH_KEYS.
+    mov rdi, [rbp - MK_SUBJ]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .mk_generic_setup
 
 .mk_loop:
     mov rdx, [rbp - MK_I]
@@ -1680,14 +1692,73 @@ DEF_FUNC op_match_keys, MK_FRAME
     inc qword [rbp - MK_I]
     jmp .mk_loop
 
+.mk_generic_setup:
+    CSTRING rdi, "get"
+    call str_from_cstr_heap
+    mov [rbp - MK_ARGS], rax
+    mov rdi, [rbp - MK_SUBJ]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: checked below after releasing name
+    mov [rbp - MK_GETFN], rax
+    mov rdi, [rbp - MK_ARGS]
+    call obj_decref
+    cmp qword [rbp - MK_GETFN], 0
+    jne .mk_generic_loop
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .mk_error
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "mapping has no 'get' method"
+    jmp .mk_error
+
+.mk_generic_loop:
+    mov rdx, [rbp - MK_I]
+    cmp rdx, [rbp - MK_NKEYS]
+    jge .mk_generic_ok
+
+    mov rax, [rbp - MK_KEYS]
+    mov rsi, [rax + PyTupleObject.ob_item]
+    mov rsi, [rsi + rdx*8]
+    mov [rbp - MK_ARGS], rsi
+    lea rax, [rel mk_dummy_sentinel]
+    mov [rbp - MK_ARGS + 8], rax
+
+    mov rdi, [rbp - MK_GETFN]
+    lea rsi, [rbp - MK_ARGS]
+    mov edx, 2
+    call obj_call_n
+    ERR_NULL .mk_error
+
+    lea rdx, [rel mk_dummy_sentinel]
+    cmp rax, rdx
+    je .mk_fail_sentinel
+
+    mov rdx, [rbp - MK_I]
+    mov rcx, [rbp - MK_VALS]
+    mov r8, [rcx + PyTupleObject.ob_item]
+    mov [r8 + rdx * 8], rax
+
+    inc qword [rbp - MK_I]
+    jmp .mk_generic_loop
+
+.mk_generic_ok:
+    mov rdi, [rbp - MK_GETFN]
+    DECREF_V_VM rdi, rcx
+    mov qword [rbp - MK_GETFN], 0
+
 .mk_success:
     ; Push values tuple on top (stack: subject, keys, values_tuple)
     mov rax, [rbp - MK_VALS]
     VPUSH_PTR rax
     jmp .mk_done
 
+.mk_fail_sentinel:
+    DECREF_V_VM rax, rcx
 .mk_fail:
-    ; No pop: the index is a frame slot now, not a push.
+    mov rdi, [rbp - MK_GETFN]
+    test rdi, rdi
+    jz .mk_fail_vals
+    DECREF_V_VM rdi, rcx
+.mk_fail_vals:
     ; DECREF partial values tuple
     mov rdi, [rbp - MK_VALS]
     call obj_decref
@@ -1700,6 +1771,11 @@ DEF_FUNC op_match_keys, MK_FRAME
     leave
     DISPATCH
 .mk_error:
+    mov rdi, [rbp - MK_GETFN]
+    test rdi, rdi
+    jz .mk_err_vals
+    DECREF_V_VM rdi, rcx
+.mk_err_vals:
     mov rdi, [rbp - MK_VALS]
     call obj_decref
     leave
@@ -1886,6 +1962,61 @@ DEF_FUNC op_match_class, MC_FRAME
     cmp rdx, rax
     jne .mc_bad_element
 
+    ; Reject duplicate attribute names across __match_args__[0..i-1] and
+    ; kw_attrs (e.g. __match_args__ = ('a', 'a') or Class(y, a=z)).
+    ; Compare exact length + bytes (NUL-safe) rather than ap_strcmp.
+    mov [rbp - MC_BADVAL], rsi          ; save current attr PyStrObject*
+    xor r8d, r8d
+.mc_dup_pos:
+    cmp r8, [rbp - MC_IDX]
+    jge .mc_dup_kw_init
+    mov rax, [rbp - MC_MATCHARGS]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdx + r8*8]
+    mov rsi, [rbp - MC_BADVAL]
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [rsi + PyStrObject.ob_size]
+    jne .mc_dup_pos_next
+    add rdi, PyStrObject.data
+    add rsi, PyStrObject.data
+    push r8
+    sub rsp, 8
+    extern memcmp
+    call memcmp
+    add rsp, 8
+    pop r8
+    test eax, eax
+    jz .mc_dup_attr
+.mc_dup_pos_next:
+    inc r8
+    jmp .mc_dup_pos
+.mc_dup_kw_init:
+    xor r8d, r8d
+.mc_dup_kw:
+    mov rax, [rbp - MC_KWATTRS]
+    cmp r8, [rax + PyTupleObject.ob_size]
+    jge .mc_dup_ok
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdx + r8*8]
+    mov rsi, [rbp - MC_BADVAL]
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [rsi + PyStrObject.ob_size]
+    jne .mc_dup_kw_next
+    add rdi, PyStrObject.data
+    add rsi, PyStrObject.data
+    push r8
+    sub rsp, 8
+    call memcmp
+    add rsp, 8
+    pop r8
+    test eax, eax
+    jz .mc_dup_attr
+.mc_dup_kw_next:
+    inc r8
+    jmp .mc_dup_kw
+.mc_dup_ok:
+    mov rsi, [rbp - MC_BADVAL]
+
     ; Resolve attribute through obj_getattr_opt (supports immediate int/float
     ; subjects as well as heap objects, swallowing AttributeError misses).
     mov rdi, [rbp - MC_SUBJ]
@@ -2033,6 +2164,16 @@ DEF_FUNC op_match_class, MC_FRAME
     mov rsi, [rbp - MC_BADTYPE]
     extern raise_type_error_with_typename
     call raise_type_error_with_typename
+
+.mc_dup_attr:
+    call .mc_class_prefix
+    mov rdi, rax
+    CSTRING rsi, "() got multiple sub-patterns for attribute"
+    call .mc_append
+    call .mc_release_all
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - MC_BUF]
+    call raise_exception
 
 .mc_too_few_self:
     mov qword [rbp - MC_BADVAL], 1
@@ -2344,4 +2485,12 @@ END_FUNC typing_call
 section .data
 ; The _typing module, imported on the first PEP 695 intrinsic and kept.
 typing_module: dq 0
+
+; Private immortal sentinel passed as the default to mapping.get(k, dummy).
+extern object_type
+align 8
+mk_dummy_sentinel:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0, ob_mutex=0
+    dq object_type              ; ob_type
 section .text.hot
