@@ -889,8 +889,7 @@ DEF_FUNC_LOCAL pk_make_exc_type, PME_FRAME
     call obj_decref
     mov rdi, [rbp - PME_BASES]
     call obj_decref
-    mov rdi, [rbp - PME_NS]
-    call obj_decref
+    ; PME_NS ownership was consumed by type_from_parts.
     add rsp, 8
     pop rax
     leave

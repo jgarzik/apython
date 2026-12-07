@@ -181,8 +181,11 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
 
     ; An empty dict has no such key, whatever the key: CPython answers before
     ; it hashes, so `{}.pop([])` is a KeyError and `{}.pop([], 0)` is 0.
-    cmp qword [rbx + PyDictObject.ob_size], 0
-    je .dpop2_not_found
+    extern dict_len
+    mov rdi, rbx
+    call dict_len
+    test rax, rax
+    jz .dpop2_not_found
 
     mov rdi, rbx
     mov rsi, r13
