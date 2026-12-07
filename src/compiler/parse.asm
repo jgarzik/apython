@@ -32,6 +32,8 @@
 
 extern complex_from_doubles
 extern ast_at
+extern ast_child
+extern ast_obj_at
 extern ast_commit
 extern ast_make
 extern ast_end_here
@@ -133,7 +135,12 @@ END_FUNC par_advance
 ;; only part of the message that says WHICH of several targets on a line was
 ;; the bad one.  Anything not listed is an "expression", as it is there.
 ;; ============================================================================
-DEF_FUNC_LOCAL par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
+PTN_COMP  equ 8
+PTN_NODE  equ 16
+PTN_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL par_target_noun, PTN_FRAME
+    mov [rbp - PTN_COMP], rdi
+    mov [rbp - PTN_NODE], rsi
     call ast_at
     movzx eax, byte [rax + AstNode.kind]
     cmp eax, AST_CONST
@@ -172,7 +179,41 @@ DEF_FUNC_LOCAL par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
     leave
     ret
 .tn_literal:
+    mov rsi, [rbp - PTN_NODE]
+    mov rdi, [rbp - PTN_COMP]
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, [rbp - PTN_COMP]
+    call ast_obj_at
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .tn_none
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    je .tn_true
+    lea rcx, [rel bool_false]
+    cmp rax, rcx
+    je .tn_false
+    lea rcx, [rel ellipsis_singleton]
+    cmp rax, rcx
+    je .tn_ellipsis
     CSTRING rax, "literal"
+    leave
+    ret
+.tn_none:
+    CSTRING rax, "None"
+    leave
+    ret
+.tn_true:
+    CSTRING rax, "True"
+    leave
+    ret
+.tn_false:
+    CSTRING rax, "False"
+    leave
+    ret
+.tn_ellipsis:
+    CSTRING rax, "ellipsis"
     leave
     ret
 .tn_fstring:
@@ -249,11 +290,99 @@ PBT_CUR  equ 40             ; the append cursor, across par_target_noun
 PBT_LINE equ 48             ; the target's start, across ast_span_at
 PBT_COL  equ 56
 PBT_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+;; ============================================================================
+;; par_find_bad_target(rdi = Comp*, esi = node) -> rax = offending leaf node,
+;;   or 0 if node is a valid assignment target
+;; ============================================================================
+PFB_COMP  equ 8
+PFB_NODE  equ 16
+PFB_I     equ 24
+PFB_N     equ 32
+PFB_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL par_find_bad_target, PFB_FRAME
+    push rbx
+    push r12
+    mov [rbp - PFB_COMP], rdi
+    mov [rbp - PFB_NODE], rsi
+    mov rbx, rdi
+    mov r12d, esi
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_NAME
+    je .pfb_ok
+    cmp ecx, AST_ATTRIBUTE
+    je .pfb_ok
+    cmp ecx, AST_SUBSCRIPT
+    je .pfb_ok
+    cmp ecx, AST_STARRED
+    je .pfb_star
+    cmp ecx, AST_TUPLE
+    je .pfb_seq
+    cmp ecx, AST_LIST
+    je .pfb_seq
+    mov eax, r12d
+    pop r12
+    pop rbx
+    leave
+    ret
+.pfb_star:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call par_find_bad_target
+    pop r12
+    pop rbx
+    leave
+    ret
+.pfb_seq:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PFB_N], rcx
+    mov qword [rbp - PFB_I], 0
+.pfb_loop:
+    mov rax, [rbp - PFB_I]
+    cmp rax, [rbp - PFB_N]
+    jae .pfb_ok
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PFB_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov esi, eax
+    call par_find_bad_target
+    test eax, eax
+    jnz .pfb_ret
+    inc qword [rbp - PFB_I]
+    jmp .pfb_loop
+.pfb_ok:
+    xor eax, eax
+.pfb_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC par_find_bad_target
+
+;; ============================================================================
+;; par_bad_target(rdi = Comp*, esi = target node, rdx = tail or 0) -> rax = 0
+;; ============================================================================
 global par_bad_target
 DEF_FUNC par_bad_target, PBT_FRAME
     mov [rbp - PBT_COMP], rdi
     mov [rbp - PBT_NODE], rsi
     mov [rbp - PBT_TAIL], rdx
+
+    ; Descend into tuple/list/starred targets to report the actual offending
+    ; element, without the top-level '==' hint when it was nested.
+    call par_find_bad_target
+    test eax, eax
+    jz .pbt_have_node
+    cmp eax, [rbp - PBT_NODE]
+    je .pbt_have_node
+    mov [rbp - PBT_NODE], rax
+    mov qword [rbp - PBT_TAIL], 0
+.pbt_have_node:
 
     extern comp_msg_start
     extern comp_msg_cstr
@@ -266,7 +395,32 @@ DEF_FUNC par_bad_target, PBT_FRAME
     mov rdi, [rbp - PBT_COMP]
     mov esi, [rbp - PBT_NODE]
     call par_target_noun
-    mov rsi, rax
+    ; CPython omits the '==' hint for None/True/False keywords.
+    mov r8, rax
+    push r8
+    push r8
+    mov rdi, [rbp - PBT_COMP]
+    mov esi, [rbp - PBT_NODE]
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .pbt_keep_tail
+    mov esi, [rax + AstNode.a]
+    mov rdi, [rbp - PBT_COMP]
+    call ast_obj_at
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .pbt_drop_tail
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    je .pbt_drop_tail
+    lea rcx, [rel bool_false]
+    cmp rax, rcx
+    jne .pbt_keep_tail
+.pbt_drop_tail:
+    mov qword [rbp - PBT_TAIL], 0
+.pbt_keep_tail:
+    pop rsi
+    pop r8
     mov rdi, [rbp - PBT_CUR]
     call comp_msg_cstr
     mov rdi, rax
@@ -3680,7 +3834,28 @@ DEF_FUNC in_walrus, IW_FRAME
     CSTRING rsi, "cannot use assignment expressions with lambda"
     jmp .bt_report
 .bt_literal:
+    mov rdi, rbx
+    mov esi, [rax + AstNode.a]
+    call ast_obj_at
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .bt_none
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    je .bt_true
+    lea rcx, [rel bool_false]
+    cmp rax, rcx
+    je .bt_false
     CSTRING rsi, "cannot use assignment expressions with literal"
+    jmp .bt_report
+.bt_none:
+    CSTRING rsi, "cannot use assignment expressions with None"
+    jmp .bt_report
+.bt_true:
+    CSTRING rsi, "cannot use assignment expressions with True"
+    jmp .bt_report
+.bt_false:
+    CSTRING rsi, "cannot use assignment expressions with False"
 .bt_report:
     mov rdi, rbx
     call par_syntax_error

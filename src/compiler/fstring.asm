@@ -1169,11 +1169,6 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov rdi, [rbx + Comp.err + CompErr.msg]
     test rdi, rdi
     jz .expr_restore_fail
-    CSTRING rsi, "this expression is not supported yet"
-    call ap_strcmp
-    test eax, eax
-    jz .expr_upgrade_msg
-    mov rdi, [rbx + Comp.err + CompErr.msg]
     CSTRING rsi, "invalid syntax"
     call ap_strcmp
     test eax, eax

@@ -1379,7 +1379,7 @@ DEF_FUNC cg_expr, CE_FRAME
     mov r10d, [rax + AstSpan.end_col]
 .cgu_no_span:
     push rdx
-    CSTRING rdx, "this expression is not supported yet"
+    CSTRING rdx, "invalid syntax"
     pop rax
     cmp eax, AST_STARRED
     jne .cgu_have_msg
