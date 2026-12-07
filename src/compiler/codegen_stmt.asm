@@ -246,6 +246,8 @@ DEF_FUNC cg_store, CSV_FRAME
     je .sequence
     cmp eax, AST_LIST
     je .sequence
+    cmp eax, AST_STARRED
+    je .starred_top
     jmp .bad
 
 .name:
@@ -366,11 +368,15 @@ DEF_FUNC cg_store, CSV_FRAME
     call cg_emit
     jmp .store_each
 .unpack_ex:
-    ; The oparg packs the count before the star in the low byte and the count
-    ; after it in the high byte.
+    ; The oparg packs the count before the star in the low byte (0..255) and
+    ; the count after it in the upper 24 bits (0..0xFFFFFF).
+    cmp qword [rbp - CSV_STAR], 256
+    jae .too_many_star
     mov rax, [rbp - CSV_N]
     sub rax, [rbp - CSV_STAR]
     dec rax                             ; elements after the star
+    cmp rax, 0x1000000
+    jae .too_many_star
     shl rax, 8
     or rax, [rbp - CSV_STAR]
     mov rdi, r12
@@ -407,9 +413,20 @@ DEF_FUNC cg_store, CSV_FRAME
     inc qword [rbp - CSV_I]
     jmp .store_loop
 
+.too_many_star:
+    mov rdi, rbx
+    CSTRING rsi, "too many expressions in star-unpacking assignment"
+    call cg_error
+    jmp .fail
+
 .two_stars:
     mov rdi, rbx
-    CSTRING rsi, "two starred expressions in assignment"
+    CSTRING rsi, "multiple starred expressions in assignment"
+    call cg_error
+    jmp .fail
+.starred_top:
+    mov rdi, rbx
+    CSTRING rsi, "starred assignment target must be in a list or tuple"
     call cg_error
     jmp .fail
 .bad:

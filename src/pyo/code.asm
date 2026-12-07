@@ -499,9 +499,14 @@ DEF_FUNC code_getattr, CGA_FRAME
     test eax, eax
     jz .return_varname
 
-    ; co_code is the bytecode, and it lives INSIDE the code object rather
-    ; than behind a pointer -- so it is a copy, made on demand.  dis reads it.
+    ; co_code (and _co_code_adaptive, used by dis(..., adaptive=True)) returns
+    ; a despecialized bytes copy of the code object's bytecode.
     lea rdi, [rel co_n_code]
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .return_code
+    lea rdi, [rel co_n_code_adaptive]
     lea rsi, [r12 + PyStrObject.data]
     call ap_strcmp
     test eax, eax
@@ -878,6 +883,7 @@ co_n_linetable:   db "co_linetable", 0
 co_n_lnotab:      db "co_lnotab", 0
 co_n_exctable:    db "co_exceptiontable", 0
 co_n_code:        db "co_code", 0
+co_n_code_adaptive: db "_co_code_adaptive", 0
 align 8
 code_attr_table:
     dq co_n_name,        PyCodeObject.co_name,        0

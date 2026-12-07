@@ -1892,7 +1892,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_DOUBLESTAR
-    je .dict_unpack                     ; {**m, ...}: a dict, and parse it now
+    je .dict_unpack_first               ; {**m, ...}: a dict, and parse it now
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
@@ -2064,6 +2064,37 @@ DEF_FUNC pf_dictset, PD_FRAME
     mov rsi, rax
     call ast_push
     jmp .more
+.dict_unpack_first:
+    mov rdi, rbx
+    mov esi, BP_NONE
+    call par_expr                       ; pf_starred builds the ** node
+    test rax, rax
+    jz .fail
+    mov [rbp - PD_KEY], rax
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_FOR
+    je .dict_unpack_comp_err
+    cmp eax, TOK_ASYNC
+    jne .dict_unpack_first_push
+    mov rdi, rbx
+    call par_peek_next
+    cmp word [rax + Token.kind], TOK_FOR
+    je .dict_unpack_comp_err
+.dict_unpack_first_push:
+    mov rdi, rbx
+    mov rsi, [rbp - PD_KEY]
+    call ast_push
+    mov rdi, rbx
+    xor esi, esi
+    call ast_push
+    jmp .more
+.dict_unpack_comp_err:
+    mov rdi, rbx
+    mov esi, [rbp - PD_KEY]
+    CSTRING rdx, "dict unpacking cannot be used in dict comprehension"
+    call comp_error_node
+    jmp .fail
 .dict_unpack:
     mov rdi, rbx
     mov esi, BP_NONE
@@ -3010,6 +3041,17 @@ DEF_FUNC_LOCAL par_comprehension, PCM_FRAME
     mov [rbp - PCM_LINE], r8
     mov [rbp - PCM_CLOSE], r9
 
+    ; Starred elements are forbidden in comprehensions (`[*x for ...]` /
+    ; `dict(**x for ...)`).
+    mov rdi, rbx
+    mov esi, [rbp - PCM_ELT]
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    cmp eax, AST_STARRED
+    je .starred_elt_err
+    cmp eax, AST_DOUBLESTARRED
+    je .doublestar_elt_err
+
     mov rdi, rbx
     call ast_mark
     mov [rbp - PCM_MARK], rax
@@ -3149,6 +3191,16 @@ DEF_FUNC_LOCAL par_comprehension, PCM_FRAME
     pop rbx
     leave
     ret
+.starred_elt_err:
+    mov rdi, rbx
+    mov esi, [rbp - PCM_ELT]
+    CSTRING rdx, "iterable unpacking cannot be used in comprehension"
+    call comp_error_node
+    jmp .fail
+.doublestar_elt_err:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx

@@ -1385,12 +1385,12 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
-    ; Try globals
+    ; Try globals (honoring dict subclasses such as __missing__)
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp + 8]         ; name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
     ; DECREF dict (owned ref from TOS) before builtins lookup.  Read, not
@@ -1411,11 +1411,11 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
 
     ; Try builtins
     mov rdi, [r12 + PyFrame.builtins]
-    call dict_get
-    ERR_DICT_GET_JUMP
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
     pop rdi                     ; name
     pop rsi
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found_no_pop
 
     ; Not found: raise NameError with .name set

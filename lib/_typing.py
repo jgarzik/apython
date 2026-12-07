@@ -469,7 +469,19 @@ class Unpack:
         return hash(("Unpack", id(self.__typing_unpacked_tuple_args__)))
 
 
-class TypeAliasType:
+class _ImmutableTypeMeta(type):
+    def __setattr__(cls, name, value):
+        raise TypeError(
+            "cannot set %r attribute of immutable type %r" % (name, cls.__name__)
+        )
+
+    def __delattr__(cls, name):
+        raise TypeError(
+            "cannot set %r attribute of immutable type %r" % (name, cls.__name__)
+        )
+
+
+class TypeAliasType(metaclass=_ImmutableTypeMeta):
     """`type X = ...`, whose value is not evaluated until it is read.
 
     That is the whole point of the statement form: an alias may name another
@@ -514,7 +526,13 @@ class TypeAliasType:
 
     @property
     def __parameters__(self):
-        return self._type_params
+        out = []
+        for p in self._type_params:
+            if isinstance(p, TypeVarTuple):
+                out.append(next(iter(p)))
+            else:
+                out.append(p)
+        return tuple(out)
 
     def __repr__(self):
         return self._name
@@ -526,12 +544,12 @@ class TypeAliasType:
         return GenericAlias(self, args)
 
     def __or__(self, right):
-        import typing
-        return typing.Union[self, right]
+        import _impcore
+        return _impcore._make_union(self, right)
 
     def __ror__(self, left):
-        import typing
-        return typing.Union[left, self]
+        import _impcore
+        return _impcore._make_union(left, self)
 
     def __reduce__(self):
         return self._name

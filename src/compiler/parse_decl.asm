@@ -189,10 +189,22 @@ DEF_FUNC par_params, PP_FRAME
     jmp .param_error
 .posonly_ver_ok:
     ; `/` marks the end of the positional-only run, so it cannot come after
-    ; the `*` that ends the positional one.
+    ; `*`, cannot appear twice, and must have at least one parameter before it.
     cmp qword [rbp - PP_STAR], 0
-    je .posonly_ok
+    jne .posonly_after_star
+    cmp qword [rbp - PP_POSONLY], 0
+    jne .posonly_dup
+    cmp qword [rbp - PP_NPOS], 0
+    je .posonly_empty
+    jmp .posonly_ok
+.posonly_after_star:
     CSTRING rdx, "/ must be ahead of *"
+    jmp .param_error
+.posonly_dup:
+    CSTRING rdx, "/ may appear only once"
+    jmp .param_error
+.posonly_empty:
+    CSTRING rdx, "at least one argument must precede /"
     jmp .param_error
 .posonly_ok:
     ; Everything so far was positional-any.

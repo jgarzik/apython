@@ -346,6 +346,36 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
 END_FUNC impcore_wrap_cfunc
 
 ;; ============================================================================
+;; impcore_make_union(args, nargs) -> types.UnionType or NotImplemented
+;; Fails: 0
+;; Direct entry to union_type_or for Python-defined unionable types (such as
+;; _typing.TypeAliasType) without bypassing type.__or__'s descriptor check.
+;; ============================================================================
+DEF_FUNC_LOCAL impcore_make_union
+    cmp rsi, 2
+    jne .imu_arity
+    mov rax, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    extern union_type_or
+    call union_type_or          ; err: 0 with no exc pending means NotImplemented
+    test rax, rax
+    jnz .imu_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .imu_ret
+    extern notimpl_singleton
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+.imu_ret:
+    leave
+    ret
+.imu_arity:
+    SET_EXC exc_TypeError_type, "_make_union() takes exactly 2 arguments"
+    leave
+    ret
+END_FUNC impcore_make_union
+
+;; ============================================================================
 ;; impcore_module_create() -> rax = the module object
 ;; ============================================================================
 IMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
@@ -358,6 +388,7 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_create_builtin, imc_n_create_builtin
     MODULE_ADD_FUNC impcore_fix_co_filename, imc_n_fix_co_filename
     MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
+    MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
 
     ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
     extern main_unbuffered
@@ -405,3 +436,4 @@ imc_name:               db "_impcore", 0
 imc_n_create_builtin:   db "create_builtin", 0
 imc_n_fix_co_filename:  db "fix_co_filename", 0
 imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
+imc_n_make_union:       db "_make_union", 0
