@@ -777,8 +777,28 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
     jmp .mv_dim_loop
 
 .mv_dims_done:
+    ; Verify source view is C-contiguous and product(shape) * itemsize == mv_len
+    ; (re-checked after obj_as_index calls in case __index__ released args[0]).
     mov rdi, [rbp - MV_ARGS]
     mov rdi, [rdi]
+    MV_LIVE_OR rdi, .mv_bad_val
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .mv_bad_val
+    mov eax, 1
+    xor ecx, ecx
+.mv_prod_loop:
+    cmp rcx, [rbp - MV_NDIM]
+    jge .mv_prod_done
+    imul rax, [rbp - MV_DIMS + rcx*8]
+    jo .mv_bad_val
+    inc rcx
+    jmp .mv_prod_loop
+.mv_prod_done:
+    imul rax, [rbp - MV_ISIZE]
+    jo .mv_bad_val
+    cmp rax, [rdi + PyMemoryViewObject.mv_len]
+    jne .mv_bad_val
+
     call memoryview_alloc_shared
     ERR_NULL .mv_fail
     mov rbx, rax
