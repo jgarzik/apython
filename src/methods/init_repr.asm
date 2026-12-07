@@ -22,17 +22,21 @@
 
 extern dict_new
 extern dict_add_builtin_func
+extern add_method_to_dict_checked
+extern add_class_getitem
 extern type_stamp_methods
 
 extern mn___repr__
+extern object_method_getattribute
+extern object_method_sizeof
+extern object_method_dir
+extern enumerate_iter_type
 
 ;; ============================================================================
-;; repr_types_init() -> nothing; every container gains a __repr__ entry
+;; repr_types_init() -> nothing; installs builtin __repr__ and slot-wrapper
+;; dunder entries from tables.
 ;;
-;; Called from methods_init once every tp_dict it builds is in place.  Four of
-;; these types have no tp_dict at all -- bool, mappingproxy, SimpleNamespace
-;; and the three dict views -- so the loop builds one where it finds none
-;; rather than assuming, and adds into the existing dict where there is one.
+;; Called from methods_init once every tp_dict it builds is in place.
 ;; ============================================================================
 RTI_IDX   equ 8
 RTI_DICT  equ 16
@@ -46,7 +50,7 @@ DEF_FUNC repr_types_init, RTI_FRAME
 .rti_loop:
     mov rax, [rbp - RTI_IDX]
     cmp rax, REPR_TYPE_COUNT
-    jge .rti_done
+    jge .rti_extras
 
     imul rax, rax, REPR_ROW_SIZE
     lea rbx, [rel repr_type_table]
@@ -67,14 +71,52 @@ DEF_FUNC repr_types_init, RTI_FRAME
     mov rdx, [rbx + REPR_ROW_FN]
     call dict_add_builtin_func
 
-    ; type_stamp_methods gives the new entry its func_owner, which is what
-    ; makes builtin_func_call refuse a wrong receiver.  Entries already
-    ; stamped keep the owner they have, so re-running it costs a walk.
     mov rdi, [rbx + REPR_ROW_TYPE]
     call type_stamp_methods
 
     inc qword [rbp - RTI_IDX]
     jmp .rti_loop
+
+.rti_extras:
+    mov qword [rbp - RTI_IDX], 0
+.rti_ex_loop:
+    mov rax, [rbp - RTI_IDX]
+    cmp rax, EXTRA_DUNDER_COUNT
+    jge .rti_enum_cg
+
+    imul rax, rax, EX_ROW_SIZE
+    lea rbx, [rel extra_dunder_table]
+    add rbx, rax
+
+    mov rax, [rbx + EX_ROW_TYPE]
+    mov rax, [rax + PyTypeObject.tp_dict]
+    test rax, rax
+    jnz .rti_ex_have_dict
+    call dict_new
+    mov rcx, [rbx + EX_ROW_TYPE]
+    mov [rcx + PyTypeObject.tp_dict], rax
+.rti_ex_have_dict:
+    mov rdi, rax
+    mov rsi, [rbx + EX_ROW_NAME]
+    mov rdx, [rbx + EX_ROW_FN]
+    mov rcx, [rbx + EX_ROW_MIN]
+    mov r8,  [rbx + EX_ROW_MAX]
+    call add_method_to_dict_checked
+
+    mov rdi, [rbx + EX_ROW_TYPE]
+    call type_stamp_methods
+
+    inc qword [rbp - RTI_IDX]
+    jmp .rti_ex_loop
+
+.rti_enum_cg:
+    lea rax, [rel enumerate_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .rti_done
+    call add_class_getitem
+    lea rdi, [rel enumerate_iter_type]
+    call type_stamp_methods
 
 .rti_done:
     pop rbx
@@ -83,6 +125,19 @@ DEF_FUNC repr_types_init, RTI_FRAME
 END_FUNC repr_types_init
 
 section .rodata
+ir_n_eq:           db "__eq__", 0
+ir_n_ne:           db "__ne__", 0
+ir_n_lt:           db "__lt__", 0
+ir_n_le:           db "__le__", 0
+ir_n_gt:           db "__gt__", 0
+ir_n_ge:           db "__ge__", 0
+ir_n_str:          db "__str__", 0
+ir_n_hash:         db "__hash__", 0
+ir_n_iter:         db "__iter__", 0
+ir_n_sizeof:       db "__sizeof__", 0
+ir_n_getattribute: db "__getattribute__", 0
+ir_n_dir:          db "__dir__", 0
+
 REPR_ROW_TYPE equ 0
 REPR_ROW_FN   equ 8
 REPR_ROW_SIZE equ 16
@@ -112,4 +167,93 @@ repr_type_table:
     REPR_ROW dict_values_view
     REPR_ROW dict_items_view
     REPR_ROW generic_alias
+    REPR_ROW classmethod
+    REPR_ROW staticmethod
+    REPR_ROW super
 REPR_TYPE_COUNT equ ($ - repr_type_table) / REPR_ROW_SIZE
+
+EX_ROW_TYPE equ 0
+EX_ROW_NAME equ 8
+EX_ROW_FN   equ 16
+EX_ROW_MIN  equ 24
+EX_ROW_MAX  equ 32
+EX_ROW_SIZE equ 40
+
+%macro EX_ROW 5
+    dq %1, %2, %3, %4, %5
+%endmacro
+
+%macro EX_RICHCMP6 2            ; %1 = type symbol, %2 = fn prefix
+    extern %2_dunder_eq
+    extern %2_dunder_ne
+    extern %2_dunder_lt
+    extern %2_dunder_le
+    extern %2_dunder_gt
+    extern %2_dunder_ge
+    EX_ROW %1, ir_n_eq, %2_dunder_eq, 2, 2
+    EX_ROW %1, ir_n_ne, %2_dunder_ne, 2, 2
+    EX_ROW %1, ir_n_lt, %2_dunder_lt, 2, 2
+    EX_ROW %1, ir_n_le, %2_dunder_le, 2, 2
+    EX_ROW %1, ir_n_gt, %2_dunder_gt, 2, 2
+    EX_ROW %1, ir_n_ge, %2_dunder_ge, 2, 2
+%endmacro
+
+extern bytes_type
+extern complex_type
+extern filter_iter_type
+extern int_type
+extern map_iter_type
+extern property_type
+extern reversed_iter_type
+extern str_type
+extern zip_iter_type
+extern bytearray_dunder_str
+extern memoryview_dunder_hash
+extern memoryview_dunder_iter
+extern range_dunder_lt
+extern range_dunder_le
+extern range_dunder_gt
+extern range_dunder_ge
+
+align 8
+extra_dunder_table:
+    EX_RICHCMP6 bytearray_type,  bytearray
+    EX_RICHCMP6 complex_type,    complex
+    EX_RICHCMP6 memoryview_type, memoryview
+    EX_RICHCMP6 slice_type,      slice
+    EX_ROW range_obj_type,  ir_n_lt, range_dunder_lt, 2, 2
+    EX_ROW range_obj_type,  ir_n_le, range_dunder_le, 2, 2
+    EX_ROW range_obj_type,  ir_n_gt, range_dunder_gt, 2, 2
+    EX_ROW range_obj_type,  ir_n_ge, range_dunder_ge, 2, 2
+    EX_ROW bytearray_type,  ir_n_str,  bytearray_dunder_str,   1, 1
+    EX_ROW memoryview_type, ir_n_hash, memoryview_dunder_hash, 1, 1
+    EX_ROW memoryview_type, ir_n_iter, memoryview_dunder_iter, 1, 1
+    EX_ROW type_type,       ir_n_dir,  object_method_dir,      1, 1
+    EX_ROW bytearray_type,  ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW dict_type,       ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW frozenset_type,  ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW int_type,        ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW list_type,       ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW set_type,        ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW str_type,        ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW type_type,       ir_n_sizeof, object_method_sizeof, 1, 1
+    EX_ROW bytearray_type,  ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW bytes_type,      ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW complex_type,    ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW dict_type,       ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW enumerate_iter_type, ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW filter_iter_type,    ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW int_type,            ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW list_type,           ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW map_iter_type,       ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW memoryview_type,     ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW property_type,       ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW range_obj_type,      ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW reversed_iter_type,  ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW set_type,            ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW slice_type,          ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW super_type,          ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW tuple_type,          ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW type_type,           ir_n_getattribute, object_method_getattribute, 2, 2
+    EX_ROW zip_iter_type,       ir_n_getattribute, object_method_getattribute, 2, 2
+EXTRA_DUNDER_COUNT equ ($ - extra_dunder_table) / EX_ROW_SIZE

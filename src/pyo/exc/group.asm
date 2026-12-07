@@ -1707,6 +1707,8 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     mov rbx, rax
     mov [rel exc_BaseExceptionGroup_type + PyTypeObject.tp_dict], rbx
 
+    extern exc_method_init
+    EGI_ADD exc_method_init, "__init__"
     EGI_ADD eg_method_str, "__str__"
     EGI_ADD eg_method_split, "split"
     EGI_ADD eg_method_subgroup, "subgroup"

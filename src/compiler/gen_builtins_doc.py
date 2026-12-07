@@ -110,6 +110,19 @@ for tp in core_types:
             continue
         record(tname, attr, val)
 
+# Also record descriptors on all remaining builtin classes (e.g. exception subclasses)
+for name in sorted(dir(builtins)):
+    obj = getattr(builtins, name)
+    if not isinstance(obj, type):
+        continue
+    tname = obj.__name__
+    for attr in sorted(obj.__dict__.keys()):
+        try:
+            val = obj.__dict__[attr]
+        except Exception:
+            continue
+        record(tname, attr, val)
+
 # 3. Native stdlib modules (owner = module name)
 native_mods = [
     ("posix", posix),
