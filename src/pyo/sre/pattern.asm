@@ -14,8 +14,6 @@ extern str_new_heap
 extern dict_new
 extern list_new
 extern tuple_new
-extern set_exception
-extern exc_TypeError_type
 extern type_type
 extern str_type
 extern builtin_func_new
@@ -25,8 +23,6 @@ extern sp_parse_spe
 extern sp_parse_split
 extern sp_parse_sub
 extern method_new
-extern func_type
-extern method_type
 ; SRE engine functions
 extern sre_match
 extern sre_template_parse
@@ -495,8 +491,7 @@ END_FUNC sre_pattern_do_match
 ;; ints, GMP ints, and int subclasses) to int64.
 ;; Clobbers rax, rcx, rdx, rdi, rsi, r8-r11 like any call.
 ;; ============================================================================
-extern int_unwrap
-extern int_to_i64
+extern obj_as_index
 DEF_FUNC sp_arg_i64
     ; Preserves every register except rax; the callers keep the pattern,
     ; the string and the argument count live across these calls.
@@ -508,20 +503,7 @@ DEF_FUNC sp_arg_i64
     push r9
     push r10
     push r11
-    call int_unwrap
-    cmp edx, INT_KIND_I64
-    je .sai_small
-    cmp edx, INT_KIND_GMP
-    jne .sai_type_error
-    call int_to_i64
-    jmp .sai_out
-.sai_type_error:
-    SET_EXC exc_TypeError_type, "an integer is required"
-    mov rax, -1
-    jmp .sai_out
-.sai_small:
-    mov rax, rdi
-.sai_out:
+    call obj_as_index           ; err: -1 with OverflowError/TypeError propagated directly
     pop r11
     pop r10
     pop r9
@@ -1058,30 +1040,13 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
     ERR_NULL .sub_abort_out
     mov [rbp - SUB_REPL], rax
 
-    ; Check if repl is callable by type whitelist
-    ; (tp_call check alone fails because add_builtin_type patches tp_call
-    ;  on str_type/int_type/etc. for constructor use, making all instances
-    ;  appear callable)
+    ; PyCallable_Check: repl is callable iff it is a heap/static object whose
+    ; type has tp_call != 0 (covers functions, methods, classes, partials, etc.).
     mov qword [rbp - SUB_CALLABLE], 0
     mov rax, [rbp - SUB_REPL]
     V_TEST_PTR rax, rcx
     ja .sub_repl_not_callable
-    mov rax, [rax + PyObject.ob_type]  ; type(repl)
-    lea rcx, [rel func_type]
-    cmp rax, rcx
-    je .sub_is_callable
-    lea rcx, [rel method_type]
-    cmp rax, rcx
-    je .sub_is_callable
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .sub_is_callable
-    lea rcx, [rel type_type]
-    cmp rax, rcx
-    je .sub_is_callable
-    ; Heaptype with tp_call (user class with __call__): check tp_call
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .sub_repl_not_callable
-.sub_is_callable:
+    mov rax, [rax + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
     jz .sub_repl_not_callable
@@ -1621,26 +1586,12 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
     ERR_NULL .subn_abort_out
     mov [rbp - SN_REPL], rax
 
-    ; Check if repl is callable by type whitelist
+    ; PyCallable_Check: repl is callable iff type(repl)->tp_call != 0.
     mov qword [rbp - SN_CALLABLE], 0
     mov rax, [rbp - SN_REPL]
     V_TEST_PTR rax, rcx
     ja .subn_repl_not_callable
-    mov rax, [rax + PyObject.ob_type]  ; type(repl)
-    lea rcx, [rel func_type]
-    cmp rax, rcx
-    je .subn_is_callable
-    lea rcx, [rel method_type]
-    cmp rax, rcx
-    je .subn_is_callable
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .subn_is_callable
-    lea rcx, [rel type_type]
-    cmp rax, rcx
-    je .subn_is_callable
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .subn_repl_not_callable
-.subn_is_callable:
+    mov rax, [rax + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
     jz .subn_repl_not_callable

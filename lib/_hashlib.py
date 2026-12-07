@@ -19,6 +19,7 @@ and only falls back to the builtin on AttributeError or ValueError.
 """
 
 import _hashlibcore as _core
+import _thread
 
 __all__ = ("HASH", "HASHXOF", "HMAC", "UnsupportedDigestmodError",
            "new", "openssl_md_meth_names", "get_fips_mode",
@@ -67,7 +68,7 @@ class HASH(metaclass=_HashType):
     `new()` and `copy()` use.
     """
 
-    __slots__ = ("_h", "name", "digest_size", "block_size", "_xof")
+    __slots__ = ("_h", "_lock", "name", "digest_size", "block_size", "_xof")
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create '%s.%s' instances"
@@ -77,6 +78,7 @@ class HASH(metaclass=_HashType):
     def _wrap(cls, handle):
         self = object.__new__(cls)
         self._h = handle
+        self._lock = _thread.allocate_lock()
         name, digest_size, block_size, xof = _core.info(handle)
         self.name = name
         self.digest_size = digest_size
@@ -85,17 +87,22 @@ class HASH(metaclass=_HashType):
         return self
 
     def update(self, data):
-        _core.update(self._h, _bytes_arg(data))
+        buf = _bytes_arg(data)
+        with self._lock:
+            _core.update(self._h, buf)
         return None
 
     def digest(self):
-        return _core.digest(self._h)
+        with self._lock:
+            return _core.digest(self._h)
 
     def hexdigest(self):
-        return _core.digest(self._h).hex()
+        with self._lock:
+            return _core.digest(self._h).hex()
 
     def copy(self):
-        return type(self)._wrap(_core.copy(self._h))
+        with self._lock:
+            return type(self)._wrap(_core.copy(self._h))
 
     def __repr__(self):
         return "<%s _hashlib.%s object @ 0x%x>" % (
@@ -130,10 +137,14 @@ class HASHXOF(HASH):
         return self
 
     def digest(self, length):
-        return _core.xof_digest(self._h, _xof_length(length))
+        n = _xof_length(length)
+        with self._lock:
+            return _core.xof_digest(self._h, n)
 
     def hexdigest(self, length):
-        return _core.xof_digest(self._h, _xof_length(length)).hex()
+        n = _xof_length(length)
+        with self._lock:
+            return _core.xof_digest(self._h, n).hex()
 
 
 class HMAC(metaclass=_HashType):
@@ -144,7 +155,7 @@ class HMAC(metaclass=_HashType):
     things and the core refuses one where the other is wanted.
     """
 
-    __slots__ = ("_h", "name", "digest_size", "block_size")
+    __slots__ = ("_h", "_lock", "name", "digest_size", "block_size")
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create '%s.%s' instances"
@@ -154,6 +165,7 @@ class HMAC(metaclass=_HashType):
     def _wrap(cls, handle):
         self = object.__new__(cls)
         self._h = handle
+        self._lock = _thread.allocate_lock()
         name, digest_size, block_size, _ = _core.hmac_info(handle)
         # CPython reports the HMAC's name as "hmac-sha256", not "sha256".
         self.name = "hmac-" + name
@@ -162,17 +174,22 @@ class HMAC(metaclass=_HashType):
         return self
 
     def update(self, data):
-        _core.hmac_update(self._h, _bytes_arg(data))
+        buf = _bytes_arg(data)
+        with self._lock:
+            _core.hmac_update(self._h, buf)
         return None
 
     def digest(self):
-        return _core.hmac_digest(self._h)
+        with self._lock:
+            return _core.hmac_digest(self._h)
 
     def hexdigest(self):
-        return _core.hmac_digest(self._h).hex()
+        with self._lock:
+            return _core.hmac_digest(self._h).hex()
 
     def copy(self):
-        return HMAC._wrap(_core.hmac_copy(self._h))
+        with self._lock:
+            return HMAC._wrap(_core.hmac_copy(self._h))
 
     def __repr__(self):
         return "<%s _hashlib.HMAC object @ 0x%x>" % (self.name, id(self))

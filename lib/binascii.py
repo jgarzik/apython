@@ -310,8 +310,13 @@ def b2a_qp(data, quotetabs=False, istext=True, header=False):
             width = 3
             enc = b
 
-        # 76 columns including the soft break's own `=`.
-        if linelen + width > 75:
+        # 76 columns max; a line of exactly 76 columns that ends at EOF or
+        # a hard newline needs no soft break.
+        at_line_end = (i + 1 >= n or (istext and (
+            data[i + 1] == 0x0a or
+            (data[i + 1] == 0x0d and i + 2 < n and data[i + 2] == 0x0a)
+        )))
+        if linelen + width > (76 if at_line_end else 75):
             out.append(0x3d)
             out.extend(nl)
             linelen = 0
@@ -346,6 +351,10 @@ def a2b_qp(data, header=False):
                     i += 1
                 if i < n and data[i] == 0x0a:
                     i += 1
+                continue
+            if data[i] == 0x3d:       # '==' collapses to a single '='
+                out.append(0x3d)
+                i += 1
                 continue
             if i + 1 < n:
                 try:
