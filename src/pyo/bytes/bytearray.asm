@@ -80,9 +80,12 @@ DEF_FUNC_LOCAL bytearray_alloc_empty, BAE_FRAME
     sub rcx, PyByteArrayObject_size
     jle .bae_no_tail
     lea rdi, [rbx + PyByteArrayObject_size]
-    shr rcx, 3
     xor eax, eax
-    rep stosq
+.bae_zero_tail:
+    mov [rdi], rax
+    add rdi, 8
+    sub rcx, 8
+    jg .bae_zero_tail
 .bae_no_tail:
     mov rdx, [rbp - BAE_TYPE]
     INCREF rdx

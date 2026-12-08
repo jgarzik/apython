@@ -274,35 +274,78 @@ END_FUNC dict_clear_all
 ;; Allocates the dense entry array (zeroed, so the unused tail reads as empty)
 ;; and the sparse index array (all DICT_IX_EMPTY).  Sets .capacity.
 ;; ============================================================================
-DEF_FUNC dict_alloc_tables, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC dict_alloc_tables
     push rbx
     push r12
-    push r13
     mov rbx, rdi
     mov r12, rsi
     mov [rbx + PyDictObject.capacity], r12
 
-    ; dense entries, zero-filled
-    mov rdi, r12
-    imul rdi, rdi, DICT_ENTRY_SIZE
+    ; dense entries, zero-filled (capacity is a power of 2 >= 8, so
+    ; capacity * DICT_ENTRY_SIZE is a multiple of 64 bytes).
+    imul rdi, r12, DICT_ENTRY_SIZE
     call ap_malloc
     mov [rbx + PyDictObject.entries], rax
+    imul rcx, r12, DICT_ENTRY_SIZE
+    pxor xmm0, xmm0
     mov rdi, rax
-    mov rcx, r12
-    imul rcx, rcx, DICT_ENTRY_SIZE / 8
+    mov rdx, rcx
+    and rdx, -64
+    jz .dat_zero_tail
+    add rdx, rdi
+.dat_zero_64:
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm0
+    movdqu [rdi + 32], xmm0
+    movdqu [rdi + 48], xmm0
+    add rdi, 64
+    cmp rdi, rdx
+    jb .dat_zero_64
+    and ecx, 63
+    jz .dat_alloc_idx
+.dat_zero_tail:
+    test rcx, rcx
+    jz .dat_alloc_idx
     xor eax, eax
-    rep stosq
+.dat_zero_8:
+    mov [rdi], rax
+    add rdi, 8
+    sub rcx, 8
+    jg .dat_zero_8
 
-    ; sparse indices, all empty
+.dat_alloc_idx:
+    ; sparse indices, all DICT_IX_EMPTY (-1 = all 1-bits).
     lea rdi, [r12 * 8]
     call ap_malloc
     mov [rbx + PyDictObject.dk_indices], rax
+    lea rcx, [r12 * 8]
+    pcmpeqd xmm0, xmm0
     mov rdi, rax
-    mov rcx, r12
+    mov rdx, rcx
+    and rdx, -64
+    jz .dat_idx_tail
+    add rdx, rdi
+.dat_idx_64:
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm0
+    movdqu [rdi + 32], xmm0
+    movdqu [rdi + 48], xmm0
+    add rdi, 64
+    cmp rdi, rdx
+    jb .dat_idx_64
+    and ecx, 63
+    jz .dat_done
+.dat_idx_tail:
+    test rcx, rcx
+    jz .dat_done
     mov rax, DICT_IX_EMPTY
-    rep stosq
+.dat_idx_8:
+    mov [rdi], rax
+    add rdi, 8
+    sub rcx, 8
+    jg .dat_idx_8
 
-    pop r13
+.dat_done:
     pop r12
     pop rbx
     leave

@@ -114,14 +114,13 @@ END_FUNC oserror_str
 ;; oserror_zero_fields(rdi = exception) -> void
 ;; The OSError extension and the heap subclass slots above it hold Values.
 DEF_FUNC_BARE oserror_zero_fields
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_basicsize]
-    sub rcx, PyExceptionObject_size
-    shr rcx, 3
+    mov rdx, [rdi + PyObject.ob_type]
+    mov rdx, [rdx + PyTypeObject.tp_basicsize]
+    sub rdx, PyExceptionObject_size
     add rdi, PyExceptionObject_size
-    xor eax, eax
-    rep stosq
-    ret
+    xor esi, esi
+    extern ap_memset
+    jmp ap_memset
 END_FUNC oserror_zero_fields
 
 ;; oserror_traverse(rdi = exception, r14 = visitor) -> void

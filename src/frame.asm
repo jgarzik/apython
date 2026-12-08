@@ -295,17 +295,14 @@ DEF_FUNC frame_new              ; 4 pushes, so rsp is 16-aligned
     mov [r11 + PyFrame.stack_base], rsi
 
     ; Zero the locals (one Value per slot; an empty slot is 0).
-    ;
-    ; `rep stosq` carries twenty to thirty cycles of startup whatever the
-    ; count, and the count here is usually tiny -- a function of one or two
-    ; parameters is the common shape.  Four or fewer slots are stored straight
-    ; through, which is the same argument ap_memcpy's size ladder makes.
+    ; Four or fewer slots store straight through; larger frames use SSE2
+    ; stores to avoid `rep stosq`'s fixed startup cost.
     mov ecx, r8d
     test ecx, ecx
     jz .done
     xor eax, eax
     cmp ecx, 4
-    ja .zero_rep
+    ja .zero_wide
     mov [rdi], rax
     cmp ecx, 1
     je .done
@@ -317,8 +314,16 @@ DEF_FUNC frame_new              ; 4 pushes, so rsp is 16-aligned
     je .done
     mov [rdi + 24], rax
     jmp .done
-.zero_rep:
-    rep stosq               ; store ecx qwords of 0 at [rdi]
+.zero_wide:
+    shl rcx, 3
+    pxor xmm0, xmm0
+    lea rdx, [rdi + rcx - 16]
+.zero_wide_loop:
+    movdqu [rdi], xmm0
+    add rdi, 16
+    cmp rdi, rdx
+    jb .zero_wide_loop
+    movdqu [rdx], xmm0
 
 .done:
     mov rax, r11            ; return frame pointer

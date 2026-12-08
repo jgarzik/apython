@@ -360,14 +360,21 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     jmp .bsib_done
 
 .bsib_set_table:
-    ; A set uses a single flat entry array layout.
+    ; A set uses a single flat entry array layout (128 bytes = 2 * 64B).
     mov edi, DICT_INIT_CAP * SET_ENTRY_SIZE
     call ap_malloc
     mov [rbx + PySetObject.entries], rax
+    pxor xmm0, xmm0
+    mov ecx, DICT_INIT_CAP * SET_ENTRY_SIZE
     mov rdi, rax
-    mov ecx, DICT_INIT_CAP * SET_ENTRY_SIZE / 8
-    xor eax, eax
-    rep stosq
+.bsib_set_zero:
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm0
+    movdqu [rdi + 32], xmm0
+    movdqu [rdi + 48], xmm0
+    add rdi, 64
+    sub ecx, 64
+    jnz .bsib_set_zero
     mov qword [rbx + PySetObject.capacity], DICT_INIT_CAP
     ; A frozenset caches its hash there, and -1 is the not-yet-computed
     ; sentinel; the zeroed instance would otherwise claim a hash of zero.
@@ -541,28 +548,50 @@ DEF_FUNC instance_new
     call gc_alloc
     mov r12, rax                ; r12 = instance (ob_ref_local=1, ob_tid and ob_type set)
 
-    ; Zero-fill body past header (handles slot init to NULL Value)
+    ; Zero-fill body past header (handles __dict__ and __slots__ init to NULL).
+    ; Avoid rep stosq startup latency: most instances have 0..32 bytes of body.
     mov rcx, [rbx + PyTypeObject.tp_basicsize]  ; size in bytes
     sub rcx, OBJ_HEADER_SIZE
     jle .skip_zero
-    lea rdi, [r12 + OBJ_HEADER_SIZE]
-    shr rcx, 3
     xor eax, eax
-    rep stosq
+    cmp rcx, 8
+    je .in_zero_8
+    lea rdi, [r12 + OBJ_HEADER_SIZE]
+    cmp rcx, 32
+    ja .in_zero_wide
+    mov [rdi], rax
+    mov [rdi + rcx - 8], rax
+    cmp rcx, 16
+    jbe .skip_zero
+    mov [rdi + 8], rax
+    mov [rdi + rcx - 16], rax
+    jmp .skip_zero
+.in_zero_8:
+    mov [r12 + OBJ_HEADER_SIZE], rax
+    jmp .skip_zero
+.in_zero_wide:
+    pxor xmm0, xmm0
+    lea rdx, [rdi + rcx - 16]
+.in_zero_loop:
+    movdqu [rdi], xmm0
+    add rdi, 16
+    cmp rdi, rdx
+    jb .in_zero_loop
+    movdqu [rdx], xmm0
 .skip_zero:
 
     ; INCREF type (stored in ob_type)
     mov rdi, rbx
     call obj_incref
 
-    ; The instance dict is NOT created here.  The rep stosq above already left
+    ; The instance dict is NOT created here.  The zeroing above already left
     ; the slot at 0, and NULL is what every consumer of LOAD_INST_DICT already
     ; handles: instance_setattr creates one on the first store and
     ; obj_generic_attr creates and attaches one on the first read of
     ; __dict__.  int subclasses and bytes subclasses have shipped a NULL slot
     ; from the start.
     ;
-    ; It cost a dict_new -- gc_alloc plus two ap_mallocs and two rep stosqs,
+    ; It cost a dict_new -- gc_alloc plus two ap_mallocs and table zeroing,
     ; nearly 300 bytes -- for every instance, including every one that never
     ; gets an attribute.
 .in_no_dict:
