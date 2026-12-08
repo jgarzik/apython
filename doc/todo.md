@@ -17,7 +17,3 @@ Miscellaneous code-health and cleanup items. Delete an item when it is done.
   an immediate once the scratch register is proven dead; a liveness pass
   in lint would make that mechanical. [x86-64.md](x86-64.md) lists the
   open techniques from other interpreters.
-- **Bare-function alignment in lint.** `check_alignment` judges only framed
-  prologues; `tests/align_probe.py` judges bare functions from the binary. A
-  source rule must follow mid-body pushes, and is a known gap in the lint
-  self-test.

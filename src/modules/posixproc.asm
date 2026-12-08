@@ -1415,7 +1415,7 @@ END_FUNC %1
 ;; the jumper's frame and whose `ret` answers the jumper's caller.  Bare: a
 ;; prologue would push a second rbp that nothing ever pops.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL pw_status_exits
+DEF_FUNC_BARE_LOCAL pw_status_exits ; lint: aligned-entry (jumped from framed POSIX_WSTATUS)
 pw_ret_int:
     mov rdi, rax
     call val_from_i64

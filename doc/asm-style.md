@@ -205,7 +205,8 @@ SysV requires `rsp % 16 == 0` at every `call`.
   parities; it starts with `NORETURN_ALIGN` if it never returns, or aligns
   `rsp` itself.
 - Use `; lint: pushes=N` on a `DEF_FUNC` line only when entry pushes happen
-  on a path lint cannot trace.
+  on a path lint cannot trace, and `; lint: aligned-entry` on a
+  `DEF_FUNC_BARE` shared exit reached only by `jmp` from a framed function.
 
 A misaligned call often surfaces far from its cause, for example as a fault
 inside a C library or a spurious out-of-memory error.

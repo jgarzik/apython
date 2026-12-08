@@ -10,6 +10,7 @@ doc/asm-style.md teaches the conventions behind them.
 Run standalone, or as part of `make check`.
 """
 import re, sys, glob, os
+from collections import deque
 
 # .../src/compiler/lint.py -> the repo root is three levels up.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -321,15 +322,195 @@ CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_OBJ', 'DECREF_V', 'XDECREF_V',
 CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
 
 
+# Call-expanding macros whose slow paths call ordinary SysV functions without
+# realigning rsp (as opposed to ABI: preserve helpers like *_p / obj_incref).
+BARE_ALIGNED_MACROS = (
+    'DECREF', 'DECREF_REG', 'DECREF_OBJ', 'DECREF_V', 'XDECREF_V',
+    'DECREF_VM', 'DECREF_REG_VM', 'DECREF_OBJ_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
+    'DECREF_V_LEAF', 'DECREF_OBJ_LEAF',
+    'MODULE_ADD_FUNC', 'MODULE_ADD_FUNC_KW',
+    'RAISE', 'REQUIRE_SELF', 'SET_EXC', 'FAIL',
+    'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
+    'ALLOW_THREADS_BEGIN', 'ALLOW_THREADS_END', 'BLOCKING_CALL',
+    'VISIT_PTR', 'VISIT_V', 'VPUSH_INT',
+)
+_BARE_ALIGNED_RE = re.compile(r'^(?:%s)\b' % '|'.join(BARE_ALIGNED_MACROS))
+_BARE_JCC_RE = re.compile(
+    r'^(?:j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|s|ns|o|no|c|nc|p|np|pe|po|cxz|ecxz|rcxz))\s+(\.?\w+)')
+_BARE_JMP_RE = re.compile(r'^jmp\s+(\.?\w+)')
+
+
+def _find_preserve_helpers(files):
+    """Collect function names marked `;; ABI: preserve` in docblocks."""
+    found = set()
+    scan = set(files)
+    # Include src/ when running on a single fixture so calls to tree helpers resolve.
+    if os.path.isdir('src'):
+        scan |= set(glob.glob('src/**/*.asm', recursive=True))
+    for path in sorted(scan):
+        lines = open(path).read().splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)', line)
+            if not m:
+                continue
+            j = i - 1
+            while j >= 0:
+                s = lines[j].strip()
+                if (not s or s.startswith(('global ', 'extern ', 'align '))
+                        or re.match(r'^\w+\s+equ\b', s)
+                        or (s.startswith(';') and not s.startswith(';;'))):
+                    j -= 1
+                    continue
+                break
+            while j >= 0 and lines[j].startswith(';;'):
+                if re.match(r'^;;\s*ABI:\s*preserve\b', lines[j]):
+                    found.add(m.group(1))
+                    break
+                j -= 1
+    return found
+
+
+def _find_handler_targets():
+    """Handlers in eval.asm dispatch tables plus external bare targets jumped from handlers."""
+    handlers = {'eval_dispatch', 'eval_hook_thunk', 'eval_exception_unwind', 'eval_s1_hook_thunk'}
+    if os.path.isfile('src/eval.asm'):
+        ev = open('src/eval.asm').read()
+        for tbl in ('opcode_table', 'opcode_table_s1'):
+            m = re.search(r'^%s:(.*?)(?:\n\S|\Z)' % tbl, ev, re.M | re.S)
+            if m:
+                handlers |= set(re.findall(r'dq\s+(op_\w+)', m.group(1)))
+    targets = set(handlers)
+    for path in sorted(glob.glob('src/opcodes/*.asm')) + (['src/eval.asm'] if os.path.isfile('src/eval.asm') else []):
+        txt = open(path).read()
+        for m in re.finditer(r'^\s*j[a-z]+\s+([a-zA-Z_]\w*)\b', txt, re.M):
+            targets.add(m.group(1))
+    return handlers, targets
+
+
+def _check_bare_alignment(path, name, body, consts, preserve, base_line):
+    """Walk the intra-function CFG of a call-entered DEF_FUNC_BARE* function,
+    tracking rsp % 16 across mid-body pushes, pops, sub/add rsp, and macros."""
+    insns = []
+    labels = {}
+    for off, line in enumerate(body.splitlines(), 1):
+        s = line.split(';')[0].strip()
+        if not s or s.startswith('%'):
+            continue
+        lm = re.match(r'^(\.?\w+):(.*)$', s)
+        if lm:
+            labels[lm.group(1)] = len(insns)
+            rest = lm.group(2).strip()
+            if rest:
+                insns.append((base_line + off, rest))
+        else:
+            insns.append((base_line + off, s))
+    if not insns:
+        return []
+
+    seen = set()
+    q = deque([(0, 8)])
+    bad = []
+    reported = set()
+    while q:
+        pc, par = q.popleft()
+        if pc < 0 or pc >= len(insns) or (pc, par) in seen:
+            continue
+        seen.add((pc, par))
+        ln, s = insns[pc]
+        if (re.match(r'^NORETURN_ALIGN\b', s)
+                or re.match(r'^and\s+rsp\s*,\s*(?:-16|~15)\b', s)):
+            q.append((pc + 1, 0))
+            continue
+        if re.match(r'^(?:push\s+|pushf|pushfq|pop\s+|popf|popfq|SAVE_EVAL_REGS|RESTORE_EVAL_REGS)\b', s):
+            q.append((pc + 1, (par + 8) % 16 if par is not None else None))
+            continue
+        sm = re.match(r'^(sub|add)\s+rsp\s*,\s*(.+)$', s)
+        if sm:
+            try:
+                val = eval(sm.group(2), {"__builtins__": {}}, dict(consts))
+                npar = (par + val) % 16 if par is not None else None
+            except Exception:
+                npar = None
+            q.append((pc + 1, npar))
+            continue
+        if re.match(r'^lea\s+rsp\s*,', s):
+            lm2 = re.match(r'^lea\s+rsp\s*,\s*\[\s*rsp\s*([+-])\s*(.+)\s*\]$', s)
+            if lm2:
+                try:
+                    val = eval(lm2.group(2), {"__builtins__": {}}, dict(consts))
+                    npar = (par + val) % 16 if par is not None else None
+                except Exception:
+                    npar = None
+            else:
+                npar = None
+            q.append((pc + 1, npar))
+            continue
+        if re.match(r'^mov\s+rsp\s*,', s):
+            q.append((pc + 1, None))
+            continue
+        if re.match(r'^(?:ret|ud2|hlt|DISPATCH|DISPATCH_S1|DISPATCH_SKIP|DISPATCH_S1_SKIP)\b', s):
+            continue
+        if re.match(r'^REQUIRE_SELF_BARE\b', s):
+            if par == 0 and ln not in reported:
+                reported.add(ln)
+                bad.append((path, ln,
+                            "REQUIRE_SELF_BARE expects rsp 8 mod 16 in %s (has 0)" % name,
+                            "invoke REQUIRE_SELF_BARE before pushing, or use REQUIRE_SELF"))
+            q.append((pc + 1, par))
+            continue
+        cm = re.match(r'^call\s+(\S+)', s)
+        if cm:
+            target = cm.group(1)
+            if target not in preserve and target not in labels and par == 8 and ln not in reported:
+                reported.add(ln)
+                bad.append((path, ln,
+                            "rsp misaligned (8 mod 16) at `%s` in bare function %s" % (s, name),
+                            "push an odd number of registers or `sub rsp, 8` before the call"))
+            q.append((pc + 1, par))
+            continue
+        if _BARE_ALIGNED_RE.match(s):
+            if par == 8 and ln not in reported:
+                reported.add(ln)
+                bad.append((path, ln,
+                            "rsp misaligned (8 mod 16) at `%s` in bare function %s" % (s, name),
+                            "push an odd number of registers or `sub rsp, 8` before calling"))
+            if s.startswith(('RAISE', 'FAIL')):
+                continue
+            # Branching call macros (e.g. NO_KEYWORDS_RET ..., .fail)
+            ml = re.search(r'(\.\w+)\s*$', s)
+            if ml and ml.group(1) in labels:
+                q.append((labels[ml.group(1)], par))
+            q.append((pc + 1, par))
+            continue
+        jm = _BARE_JMP_RE.match(s)
+        if jm:
+            if jm.group(1) in labels:
+                q.append((labels[jm.group(1)], par))
+            continue
+        jcm = _BARE_JCC_RE.match(s)
+        if jcm:
+            if jcm.group(1) in labels:
+                q.append((labels[jcm.group(1)], par))
+            q.append((pc + 1, par))
+            continue
+        # Branching macros whose trailing argument is a local label (ERR_*, etc.)
+        ml = re.search(r'(?:^|\s|,)(\.\w+)\s*$', s)
+        if ml and ml.group(1) in labels:
+            q.append((labels[ml.group(1)], par))
+        q.append((pc + 1, par))
+    return bad
+
+
 def check_alignment(files):
-    """In a call-entered function with a frame, (frame + 8*pushes + extra
-    sub rsp) % 16 == 0, so rsp is 16-byte aligned at every call."""
-    # Opcode handlers are reached by `jmp` from the dispatcher, not by `call`,
-    # so they are entered 16-byte ALIGNED and want the OPPOSITE parity from an
-    # ordinary function.  check_handler_alignment below is what judges them;
-    # applying the ordinary rule here as well would demand both at once.
-    handlers = set(re.findall(r'^\s*dq\s+(op_\w+)', open('src/eval.asm').read(),
-                              re.M))
+    """In a call-entered function, rsp must be 16-byte aligned at every call.
+
+    Framed functions (DEF_FUNC / DEF_FUNC_LOCAL) check `(frame + 8*pushes +
+    extra sub rsp) % 16 == 0`.  Bare functions (DEF_FUNC_BARE /
+    DEF_FUNC_BARE_LOCAL) walk the intra-function CFG across mid-body pushes,
+    pops, and rsp adjustments.
+    """
+    handlers, handler_targets = _find_handler_targets()
+    preserve = _find_preserve_helpers(files)
     bad = []
     for path in files:
         src = open(path).read()
@@ -419,6 +600,17 @@ def check_alignment(files):
                             % (name, n, p, " + sub rsp, %d" % extra if extra else ""),
                             "make the frame %d bytes"
                             % (n + (16 - (n + 8 * p + extra) % 16))))
+        for m in re.finditer(r'^(DEF_FUNC_BARE(?:_LOCAL)?)\s+(\w+)([^\n]*)$(.*?)^END_FUNC',
+                             src, re.M | re.S):
+            name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
+            if '%' in hdr_rest or '%' in name:
+                continue
+            if 'lint: aligned-entry' in hdr_rest:
+                continue
+            if name in handlers or name in handler_targets or name in preserve:
+                continue
+            base_line = src[:m.start()].count('\n') + 1
+            bad.extend(_check_bare_alignment(path, name, body, consts, preserve, base_line))
     return bad
 
 REGS = frozenset(

@@ -788,6 +788,7 @@ END_FUNC eval_return
 ;; 16-aligned and eval_frame's push list is counted from rsp being 8 past it.
 ;; ============================================================================
 DEF_FUNC_BARE eval_inline_ret_bug
+    NORETURN_ALIGN
     lea rdi, [rel eval_inline_ret_msg]
     call fatal_error            ; does not return
 END_FUNC eval_inline_ret_bug
