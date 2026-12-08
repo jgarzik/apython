@@ -645,6 +645,8 @@ docstring states its rule, and a failure prints the fix.
 - Lint's reach depends on structure. Keep `DEF_FUNC*` and `END_FUNC` at
   column 0 and give every function a matching `END_FUNC`.
 - Opt-out annotations (`; lint: flags`, `; lint: exported`,
-  `; lint: callee-saved`, `; lint: pushes=N`, `; err: <reason>`) are for cases
-  lint cannot judge. State the reason.
+  `; lint: callee-saved`, `; lint: pushes=N`, `; lint: aligned-entry`,
+  `; lint: mutable`, `; lint: not-a-method`, `; lint: raw-offset`,
+  `; lint: keep-lea`, `; err: <reason>`) are for cases lint cannot judge.
+  State the reason.
 - A new check needs a fixture in `tests/lint_selftest.py`.

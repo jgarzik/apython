@@ -335,9 +335,10 @@ BARE_ALIGNED_MACROS = (
     'VISIT_PTR', 'VISIT_V', 'VPUSH_INT',
 )
 _BARE_ALIGNED_RE = re.compile(r'^(?:%s)\b' % '|'.join(BARE_ALIGNED_MACROS))
-_BARE_JCC_RE = re.compile(
+_CFG_JCC_RE = re.compile(
     r'^(?:j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|s|ns|o|no|c|nc|p|np|pe|po|cxz|ecxz|rcxz))\s+(\.?\w+)')
-_BARE_JMP_RE = re.compile(r'^jmp\s+(\.?\w+)')
+_CFG_JMP_RE = re.compile(r'^jmp\s+(\.?\w+)')
+_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
 
 
 def _find_preserve_helpers(files):
@@ -482,12 +483,12 @@ def _check_bare_alignment(path, name, body, consts, preserve, base_line):
                 q.append((labels[ml.group(1)], par))
             q.append((pc + 1, par))
             continue
-        jm = _BARE_JMP_RE.match(s)
+        jm = _CFG_JMP_RE.match(s)
         if jm:
             if jm.group(1) in labels:
                 q.append((labels[jm.group(1)], par))
             continue
-        jcm = _BARE_JCC_RE.match(s)
+        jcm = _CFG_JCC_RE.match(s)
         if jcm:
             if jcm.group(1) in labels:
                 q.append((labels[jcm.group(1)], par))
@@ -2672,7 +2673,7 @@ def check_rodata_strings(files):
     bad = []
     str_db_re = re.compile(r'\bdb\s+["\']')
     for path in files:
-        section = 'text'
+        section = '.text'
         in_struc = False
         in_macro = False
         for n, line in enumerate(open(path), 1):
@@ -2695,11 +2696,11 @@ def check_rodata_strings(files):
                 continue
             if in_struc:
                 continue
-            m = re.match(r'^section\s+\.(\w+)', code)
+            m = re.match(r'^section\s+(\.\S+)', code)
             if m:
                 section = m.group(1)
                 continue
-            if section == 'data' and str_db_re.search(code):
+            if section == '.data' and str_db_re.search(code):
                 if 'lint: mutable' in line:
                     continue
                 bad.append((path, n,
@@ -2732,10 +2733,6 @@ def check_method_naming(files):
     return bad
 
 
-_ARG_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
-_ARG_JCC_RE = re.compile(
-    r'^(?:j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|s|ns|o|no|c|nc|p|np|pe|po|cxz|ecxz|rcxz))\s+(\.?\w+)')
-_ARG_JMP_RE = re.compile(r'^jmp\s+(\.?\w+)')
 _ARG_RAW_RE = re.compile(
     r'\[\s*(r(?:ax|bx|cx|dx|si|di|8|9|10|11|12|13|14|15))\s*\+\s*(\d+)\s*\]')
 
@@ -2846,7 +2843,7 @@ def _find_arg_slot_sites(path):
                     elif kw:
                         nr.add(kw.group(1))
                     elif re.match(r'^(?:call\s+|DECREF|SET_EXC|FAIL|V_PACK_I64|VPUSH_INT|BLOCKING_CALL|ALLOW_THREADS)', code):
-                        nr -= _ARG_CALLER_SAVED
+                        nr -= _CALLER_SAVED
                     elif re.match(r'^(?:mov|movzx|movsx|movsxd|lea|xor|add|sub|and|or|shl|shr|sar|imul|inc|dec|neg|not|pop)\s+(r\w+|e\w+)', code):
                         r = re.match(r'^\w+\s+(r\w+|e\w+)', code).group(1)
                         if r.startswith('e'):
@@ -2857,12 +2854,12 @@ def _find_arg_slot_sites(path):
                     fr, fs = frozenset(nr), frozenset(ns)
                     if re.match(r'^(?:ret|ud2|hlt|RAISE|FAIL)\b', code):
                         continue
-                    jm = _ARG_JMP_RE.match(code)
+                    jm = _CFG_JMP_RE.match(code)
                     if jm:
                         if jm.group(1) in labels:
                             q.append((labels[jm.group(1)], fr, fs))
                         continue
-                    jcm = _ARG_JCC_RE.match(code)
+                    jcm = _CFG_JCC_RE.match(code)
                     if jcm:
                         if jcm.group(1) in labels:
                             q.append((labels[jcm.group(1)], fr, fs))
@@ -2902,7 +2899,6 @@ def check_arg_slots(files):
 
 _L_GPRS = ('rax', 'rbx', 'rcx', 'rdx', 'rsi', 'rdi', 'rbp', 'rsp',
            'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15')
-_L_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
 _L_SYSV_ARGS = ('rdi', 'rsi', 'rdx', 'rcx', 'r8', 'r9')
 _L_REG_CANON = {r: r for r in _L_GPRS}
 for _b, _als in (
@@ -2992,7 +2988,7 @@ def _inst_use_def(code, callee_info):
             is_pres, args = callee_info[tgt]
             if is_pres:
                 return set(args), set()
-            return set(args), set(_L_CALLER_SAVED) - set(args)
+            return set(args), set(_CALLER_SAVED) - set(args)
         if re.match(r'^[a-zA-Z_]\w*$', tgt):
             return set(_L_SYSV_ARGS) | {'rax'}, {'r10', 'r11'}
         return set(_L_ALL_GPRS), set()
@@ -3140,7 +3136,7 @@ def check_dead_lea_cmp(files):
                         if mn in ('ret', 'ud2', 'hlt', 'DISPATCH', 'DISPATCH_S1',
                                   'DISPATCH_SKIP', 'DISPATCH_S1_SKIP', 'RAISE', 'FAIL'):
                             continue
-                        jm = _ARG_JMP_RE.match(code)
+                        jm = _CFG_JMP_RE.match(code)
                         if jm:
                             t = labels.get(jm.group(1))
                             if t is not None and t < n:
@@ -3148,7 +3144,7 @@ def check_dead_lea_cmp(files):
                             else:
                                 uses[i] = set(_L_ALL_GPRS)
                             continue
-                        jcm = _ARG_JCC_RE.match(code)
+                        jcm = _CFG_JCC_RE.match(code)
                         if jcm:
                             t = labels.get(jcm.group(1))
                             if t is not None and t < n:
