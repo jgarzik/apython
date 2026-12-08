@@ -1666,7 +1666,7 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start
-    mov rdi, [rbx + 8]         ; args[1]
+    mov rdi, [rbx + ARG1]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov rsi, rax               ; stop
@@ -1681,11 +1681,11 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start, kept where the error exit finds it
-    mov rdi, [rbx + 8]         ; args[1]
+    mov rdi, [rbx + ARG1]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov r12, rax               ; stop, likewise: nargs is no longer needed
-    mov rdi, [rbx + 16]        ; args[2]
+    mov rdi, [rbx + ARG2]        ; args[2]
     call range_arg_value
     ERR_NULL .range_fail_stop
     mov rdx, rax               ; step

@@ -1094,7 +1094,7 @@ END_FUNC lru_method_cache_clear
 ;; ============================================================================
 DEF_FUNC_LOCAL lru_method_get
     NO_KEYWORDS_RET "__get__() takes no keyword arguments", .fail
-    mov rax, [rdi + 8]                  ; obj
+    mov rax, [rdi + ARG1]                  ; obj
     LOAD_NONE rcx
     cmp rax, rcx
     je .unbound

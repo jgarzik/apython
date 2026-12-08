@@ -734,7 +734,7 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
     jne .mv_type
 
     ; args[1] must be str
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     V_TEST_PTR rax, rcx
     ja .mv_type
     lea rcx, [rel str_type]
@@ -743,7 +743,7 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
     mov [rbp - MV_FMT], rax
 
     ; args[2] = itemsize (>= 0)
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .mv_fail
     test rax, rax
@@ -752,7 +752,7 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
 
     ; args[3] must be tuple of non-negative ints (ndim <= 64)
     mov rdi, [rbp - MV_ARGS]
-    mov rbx, [rdi + 24]
+    mov rbx, [rdi + ARG3]
     V_TEST_PTR rbx, rcx
     ja .mv_type
     lea rcx, [rel tuple_type]

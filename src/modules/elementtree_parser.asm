@@ -716,7 +716,7 @@ END_FUNC tb_flush
 DEF_FUNC_LOCAL tb_method_data
     NO_KEYWORDS_RET "data() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rax + PyTreeBuilderObject.tb_data]
     test rdi, rdi
     jz .not_init
@@ -749,9 +749,9 @@ DEF_FUNC_LOCAL tb_method_start, TBS_FRAME
     NO_KEYWORDS_RET "start() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - TBS_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBS_TAG], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - TBS_ATTR], rdx
 
     mov rdi, rax
@@ -884,7 +884,7 @@ DEF_FUNC_LOCAL tb_method_end, TBE_FRAME
     NO_KEYWORDS_RET "end() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - TBE_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBE_TAG], rcx
 
     mov rdi, rax
@@ -1041,7 +1041,7 @@ TBC_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL tb_method_comment, TBC_FRAME
     NO_KEYWORDS_RET "comment() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBC_ARG0], rcx
     mov rdi, rax
     mov rsi, [rax + PyTreeBuilderObject.tb_comment_factory]
@@ -1065,12 +1065,12 @@ TBP_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL tb_method_pi, TBP_FRAME
     NO_KEYWORDS_RET "pi() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBP_A0], rcx
     LOAD_NONE rdx
     cmp rsi, 3
     jb .have_text
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
 .have_text:
     mov [rbp - TBP_A1], rdx
     mov rdi, rax
@@ -2785,7 +2785,7 @@ END_FUNC xp_feed_bytes
 ;; xp_method_feed(rdi = args, rsi = nargs) -> None or 0
 DEF_FUNC_LOCAL xp_method_feed
     NO_KEYWORDS_RET "feed() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call xp_feed_bytes
     ERR_M1 .fail
@@ -2947,7 +2947,7 @@ DEF_FUNC_LOCAL xp_method_parse_whole, XPW_FRAME
     NO_KEYWORDS_RET "_parse_whole() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - XPW_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - XPW_FILE], rcx
     cmp qword [rax + PyXmlParserObject.xp_parser], 0
     je .not_init
@@ -3046,12 +3046,12 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     NO_KEYWORDS_RET "_setevents() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - XSE_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - XSE_Q], rcx
     LOAD_NONE rdx
     cmp rsi, 3
     jb .have_evs
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
 .have_evs:
     mov [rbp - XSE_EVS], rdx
 

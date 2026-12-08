@@ -2409,7 +2409,7 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ja .bls_too_many
     ; The encoding argument is checked before the subject, as CPython's is:
     ; bytes(1, 2) complains about the 2, not about the 1.
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     V_TEST_PTR rax, rcx
     ja .bls_enc_bad_encoding
     mov rcx, [rax + PyObject.ob_type]
@@ -2466,7 +2466,7 @@ DEF_FUNC byteslike_source, BLS_FRAME
     FAIL exc_TypeError_type, "encoding without a string argument", .bls_fail
 .bls_enc_bad_encoding:
     mov rdi, [rbp - BLS_ARGS]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rbp - BLS_ENCMSG]
     call set_type_error_with_name
     jmp .bls_fail

@@ -170,7 +170,7 @@ DEF_FUNC builtin_iter_fn
 .iter_sentinel:
     ; iter(callable, sentinel): call until it returns the sentinel
     ; (e.g. `iter(lambda: f.read(4096), b"")`).
-    mov rsi, [rdi + 8]                 ; the sentinel, as a Value
+    mov rsi, [rdi + ARG1]                 ; the sentinel, as a Value
     mov rdi, [rdi]                     ; the callable
     V_TEST_PTR rdi, rax
     ja .iter_not_callable
@@ -236,7 +236,7 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; next(iterator, default) — return default on StopIteration
     mov rax, [rdi]
     mov [rbp - NX_ARG], rax        ; the refusal below names its type
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - NX_DEF], rcx        ; the default Value
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .next_two_type_error
@@ -753,7 +753,7 @@ DEF_FUNC builtin_sum, SM_FRAME
     jmp .sum_iter
 
 .sum_start:
-    mov rax, [rbx + 8]          ; args[1]
+    mov rax, [rbx + ARG1]          ; args[1]
     mov [rbp - SM_ACC], rax
     INCREF_V rax, rcx
     ; CPython refuses a str, bytes or bytearray start and names the better
@@ -2623,7 +2623,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     ; Get format spec (empty string if not provided)
     cmp rbx, 2
     jb .fmt_empty_spec
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - FMT_SPEC], rax
     ; The spec is read as a PyStrObject below, so it has to BE one: `format
     ; (0, 0)` read a small integer's Value as one.  CPython names the
@@ -2971,7 +2971,7 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     ; Save default if present
     cmp rsi, 2
     jb .an_no_default
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AN_DEFAULT], rax
     jmp .an_call
 
@@ -3191,19 +3191,19 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     jl .imp_check_name
     cmp qword [rbp - BIM_GLOBALS], 0
     jne .imp_dup_kw
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - BIM_GLOBALS], rax
     cmp rsi, 4
     jl .imp_check_name
     cmp qword [rbp - BIM_FROMLIST], 0
     jne .imp_dup_kw
-    mov rax, [rdi + 24]
+    mov rax, [rdi + ARG3]
     mov [rbp - BIM_FROMLIST], rax
     cmp rsi, 5
     jl .imp_check_name
     cmp qword [rbp - BIM_LEVEL], 0
     jne .imp_dup_kw
-    mov rax, [rdi + 32]
+    mov rax, [rdi + ARG4]
     mov [rbp - BIM_LEVEL], rax
     jmp .imp_check_name
 .imp_dup_kw:

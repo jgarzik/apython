@@ -396,12 +396,12 @@ DEF_FUNC_LOCAL fh_enable
     mov r12d, eax
     test eax, eax
     js .invalid_fd
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call obj_is_true
     ERR_M1 .fail
     mov esi, eax
     mov edi, r12d
-    mov rdx, [rbx + 16]
+    mov rdx, [rbx + ARG2]
     mov ebx, eax
     call faulthandler_enable_fd
     test eax, eax
@@ -484,7 +484,7 @@ DEF_FUNC_LOCAL fh_dump
     call posix_int32_arg
     ERR_M1 .fail
     mov r12d, eax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call obj_is_true
     ERR_M1 .fail
     mov ebx, eax
@@ -683,24 +683,24 @@ DEF_FUNC_LOCAL fh_register, 8
     cmp ecx, FH_NSIG - 2
     ja .range
     mov r12d, eax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int32_arg
     ERR_M1 .fail
     test eax, eax
     js .fd
     mov r14d, eax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_is_true
     ERR_M1 .fail
     mov r15d, eax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call obj_is_true
     ERR_M1 .fail
     lea eax, [r15d + eax * 2]
     shl rax, 32
     or r14, rax
     bts r14, 63
-    mov r13, [rbx + 32]
+    mov r13, [rbx + ARG4]
     INCREF_V r13, rax
     imul rax, r12, UserSignal_size
     lea rbx, [rel fh_user_slots]
@@ -942,7 +942,7 @@ DEF_FUNC_LOCAL fh_watch, 296
     mov r12d, eax
     test eax, eax
     js .bad_args
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call obj_as_index
     ERR_M1 .fail
     test rax, rax
@@ -951,15 +951,15 @@ DEF_FUNC_LOCAL fh_watch, 296
     cmp rax, rcx
     ja .bad_args
     mov r14, rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_is_true
     ERR_M1 .fail
     mov [rbp - FHW_REPEAT], eax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call obj_is_true
     ERR_M1 .fail
     mov [rbp - FHW_EXIT], eax
-    mov rax, [rbx + 32]
+    mov rax, [rbx + ARG4]
     V_TEST_PTR rax, rcx
     ja .bad_args
     lea rcx, [rel bytes_type]
@@ -968,7 +968,7 @@ DEF_FUNC_LOCAL fh_watch, 296
     cmp qword [rax + PyBytesObject.ob_size], FH_WATCH_TEXT_MAX
     ja .bad_args
     mov [rbp - FHW_HEADER], rax
-    mov r13, [rbx + 40]
+    mov r13, [rbx + ARG5]
     INCREF_V r13, rax
     ; Active hooks already publish other threads before blocking calls.
     ; Refresh the whole world only when arming diagnostics for the first

@@ -201,7 +201,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     jz .arec_not_subtype
 
     ; arg 1: typecode (1-char str, must be a valid array typecode)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     V_TEST_PTR rdi, rax
     ja .arec_bad_tc_type
     mov rax, [rdi + PyObject.ob_type]
@@ -223,7 +223,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     mov [rbp - AREC_DESCR], rax
 
     ; arg 2: mformat_code (int in 0..21; -1 / UNKNOWN_FORMAT is rejected)
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_as_index
     ERR_M1 .arec_fail
     cmp rax, 21
@@ -231,7 +231,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     mov [rbp - AREC_MF], rax
 
     ; arg 3: items (must be bytes or bytes subclass)
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     mov [rbp - AREC_ITEMS], rdi
     V_TEST_PTR rdi, rax
     ja .arec_not_bytes
@@ -559,7 +559,7 @@ DEF_FUNC array_method_reduce_ex, ARE_FRAME
     mov qword [rbp - ARE_ARGS], 0
 
     ; Validate protocol is an int (or int subclass, including bool)
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_IS_INT rdi, rax
     jae .are_proto_int
     V_TEST_PTR rdi, rax

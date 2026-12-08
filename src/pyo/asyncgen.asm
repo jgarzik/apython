@@ -1136,7 +1136,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     mov [rbp - AGSS_SELF], rax
     cmp rsi, 2
     jne .agss_go
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
@@ -1150,7 +1150,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     mov [rbp - AGSS_SELF], rax
     cmp rsi, 2
     jne .agss_go
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
@@ -1298,7 +1298,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; owns it, and the flag is what keeps a later drive from throwing it.
     mov dword [rax + AsyncGenASend.ags_started], 1
 
-    mov rsi, [rdi + 8]          ; the exception, a class or an instance
+    mov rsi, [rdi + ARG1]          ; the exception, a class or an instance
     mov rdi, rcx
     call gen_throw
     test rax, rax
@@ -1516,7 +1516,7 @@ DEF_FUNC_LOCAL _agen_asend_impl
     push rbx
     push r12
     mov rbx, rax
-    mov r12, [rdi + 8]          ; the value to resume with, borrowed
+    mov r12, [rdi + ARG1]          ; the value to resume with, borrowed
 
     mov rdi, rbx
     call async_gen_iternext     ; the wrapper, with ags_sendval clear
@@ -1904,7 +1904,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     cmp rsi, 2
     jne .aams_arity
     mov rbx, [rdi]              ; self
-    mov r12, [rdi + 8]          ; value to send
+    mov r12, [rdi + ARG1]          ; value to send
     mov [rbp - AAMS_SELF], rbx
     mov [rbp - AAMS_VAL], r12
 
@@ -2204,7 +2204,7 @@ DEF_FUNC aa_method_throw, 56
 .aamt_raise_direct:
     mov qword [rbx + AnextAwaitable.aa_done], 1
     mov rdi, [rbp - AAMT_ARGS]
-    mov rdi, [rdi + 8]          ; exc or exc type
+    mov rdi, [rdi + ARG1]          ; exc or exc type
     V_TEST_PTR rdi, rax
     ja .aamt_bad_exc
     mov rax, [rdi + PyObject.ob_type]

@@ -1150,7 +1150,7 @@ DEF_FUNC_LOCAL rl_append_history_file_fn, RAHF_FRAME
     cmp qword [rbp - RAHF_NARGS], 2
     jb .rahf_call
     mov rax, [rbp - RAHF_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     lea rsi, [rbp - RAHF_OWN]
     call rl_expect_opt_path
     cmp rax, -1
@@ -1340,7 +1340,7 @@ DEF_FUNC_LOCAL rl_replace_history_item_fn, RRPL_FRAME
     js .rrpl_neg
     mov [rbp - RRPL_POS], rax
     mov rax, [rbp - RRPL_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call rl_expect_str
     ERR_NULL .rrpl_fail
     mov edi, [rbp - RRPL_POS]

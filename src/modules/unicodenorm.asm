@@ -984,7 +984,7 @@ DEF_FUNC_LOCAL udn_normalize_body
     cmp rsi, 2
     jne .arity
     mov rax, [rdi]                      ; the form
-    mov r10, [rdi + 8]                  ; the string
+    mov r10, [rdi + ARG1]                  ; the string
     V_TEST_PTR rax, rcx
     ja .bad_form
     mov rcx, [rax + PyObject.ob_type]
@@ -1103,7 +1103,7 @@ DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     mov [rbp - INZ_FN], rax
     cmp rsi, 2
     jne .inz_arity
-    mov r10, [rdi + 8]              ; the string, checked by the shared body
+    mov r10, [rdi + ARG1]              ; the string, checked by the shared body
     mov [rbp - INZ_STR], r10
     ; Through the THUNK, not the shared body: the thunk is what names the
     ; database, and entering the body directly left udn_pending_tables holding

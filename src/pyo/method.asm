@@ -183,7 +183,7 @@ DEF_FUNC_LOCAL method_construct, MTN_FRAME
     ; method_new's INCREF_V already handles immediates.  None is rejected --
     ; CPython refuses `MethodType(f, None)` explicitly (unbound methods do not
     ; exist in Python 3).
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     test rsi, rsi
     jz .mtn_none
     LOAD_NONE rax

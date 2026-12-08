@@ -153,11 +153,11 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov [rbp - SB_OBJ], rax
     cmp rcx, 2
     jl .str_bound
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - SB_ENC], rax
     cmp rcx, 3
     jl .str_bound
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - SB_ERR], rax
 
 .str_bound:

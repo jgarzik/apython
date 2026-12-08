@@ -753,7 +753,7 @@ DEF_FUNC_LOCAL sre_match_group_method, MG_FRAME
     push r13
 
     mov rbx, [rdi]             ; self = args[0] payload
-    lea r12, [rdi + 8]         ; user args start at args[1]
+    lea r12, [rdi + ARG1]         ; user args start at args[1]
     lea r13, [rsi - 1]         ; user nargs
 
     ; No args: return group(0)
@@ -862,7 +862,7 @@ DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     push r15
 
     mov rbx, [rdi]             ; self = args[0] payload
-    lea r12, [rdi + 8]         ; user args
+    lea r12, [rdi + ARG1]         ; user args
     lea r13, [rsi - 1]         ; user nargs
 
     ; default arg (default = None)
@@ -945,7 +945,7 @@ DEF_FUNC_LOCAL sre_match_start_method, 8            ; 1 pushes, so rsp is 16-ali
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
-    lea rcx, [rdi + 8]         ; user args
+    lea rcx, [rdi + ARG1]         ; user args
     lea rdx, [rsi - 1]         ; user nargs
 
     ; Get group index (default 0)
@@ -992,7 +992,7 @@ DEF_FUNC_LOCAL sre_match_end_method, 8            ; 1 pushes, so rsp is 16-align
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
-    lea rcx, [rdi + 8]         ; user args
+    lea rcx, [rdi + ARG1]         ; user args
     lea rdx, [rsi - 1]         ; user nargs
 
     ; Get group index (default 0)
@@ -1241,7 +1241,7 @@ DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
     jne .ex_args
     mov rax, [rdi]
     mov [rbp - EX_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - EX_TMPL], rax
 
     V_TEST_PTR rax, rcx

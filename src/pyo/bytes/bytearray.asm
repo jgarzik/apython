@@ -370,7 +370,7 @@ DEF_FUNC bytearray_method_init
     jz .bdi_type
     mov rdx, rsi
     dec rdx
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     call bytearray_init_from_args       ; err: returns 0 on error, checked below
     test eax, eax
@@ -1445,7 +1445,7 @@ DEF_FUNC bytearray_method_append, BAM_FRAME
     jne .bap_argerr
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call bytearray_index_arg
     ERR_M1 .bap_oom
     mov [rbp - BAM_ARG], rax
@@ -1553,7 +1553,7 @@ END_FUNC bytearray_extend_from
 DEF_FUNC bytearray_method_extend, BAM_FRAME
     cmp rsi, 2
     jne .bex_argerr
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_extend_from
     ERR_NULL .bex_oom
@@ -1580,12 +1580,12 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
     mov [rbp - BAM_ARG], rdi
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - BAM_IDX], rax
     mov rdi, [rbp - BAM_ARG]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call bytearray_index_arg
     ERR_M1 .idx_fail
     mov [rbp - BAM_ARG], rax
@@ -1661,7 +1661,7 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     mov qword [rbp - BAM_IDX], -1
     cmp rsi, 2
     jne .bpo_lock
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .bpo_fail
     mov [rbp - BAM_IDX], rax
@@ -1731,7 +1731,7 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     jne .brm_argerr
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call bytearray_index_arg
     ERR_M1 .brm_fail
     mov [rbp - BAM_ARG], rax

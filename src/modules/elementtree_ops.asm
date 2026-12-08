@@ -192,9 +192,9 @@ DEF_FUNC_LOCAL et_method_set, ES_FRAME
     NO_KEYWORDS_RET "set() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ES_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ES_KEY], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - ES_VAL], rdx
 
     mov rdi, [rax + PyElementObject.el_attrib]
@@ -354,7 +354,7 @@ DEF_FUNC_LOCAL et_method_append, EA_FRAME
     NO_KEYWORDS_RET "append() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EA_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EA_SUB], rcx
 
     mov rdi, rcx
@@ -392,7 +392,7 @@ DEF_FUNC_LOCAL et_method_extend, EX_FRAME
     NO_KEYWORDS_RET "extend() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EX_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
 
     ; Collect via iterator (handles self.extend(self) safely by snapshotting
     ; if rcx == self!)
@@ -494,9 +494,9 @@ DEF_FUNC_LOCAL et_method_insert, EINS_FRAME
     NO_KEYWORDS_RET "insert() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EINS_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EINS_IDX], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - EINS_SUB], rdx
 
     mov rdi, rdx
@@ -563,7 +563,7 @@ DEF_FUNC_LOCAL et_method_remove, ERM_FRAME
     NO_KEYWORDS_RET "remove() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ERM_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ERM_SUB], rcx
 
     mov rdx, [rax + PyElementObject.el_children]
@@ -617,8 +617,8 @@ EME_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL et_method_makeelement, EME_FRAME
     NO_KEYWORDS_RET "makeelement() takes no keyword arguments", .fail
     mov rax, [rdi]                      ; self
-    mov rcx, [rdi + 8]                  ; tag
-    mov rdx, [rdi + 16]                 ; attrib
+    mov rcx, [rdi + ARG1]                  ; tag
+    mov rdx, [rdi + ARG2]                 ; attrib
     mov [rbp - EME_A0], rcx
     mov [rbp - EME_A1], rdx
     mov rdi, [rax + PyObject.ob_type]
@@ -995,7 +995,7 @@ DEF_FUNC_LOCAL et_method_deepcopy, EDC_FRAME
     NO_KEYWORDS_RET "__deepcopy__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EDC_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EDC_MEMO], rcx
 
     ; Import copy.deepcopy
@@ -1311,7 +1311,7 @@ DEF_FUNC_LOCAL et_method_setstate, ESS_FRAME
     NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ESS_SELF], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov [rbp - ESS_STATE], rsi
 
     V_TEST_PTR rsi, rax

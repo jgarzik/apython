@@ -65,21 +65,21 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     mov [rbp - SC_PATTERN], rax
 
     ; args[2] = code (list of ints)
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - SC_CODE], rax
 
     ; args[1] = flags, args[3] = groups — both ints, immediate or boxed
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call val_to_i64
     mov [rbp - SC_FLAGS], rax
     mov rdi, [rbp - SC_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     call val_to_i64
     mov [rbp - SC_GROUPS], rax
     mov rdi, [rbp - SC_ARGS]
 
     ; args[4] = groupindex (dict or None)
-    mov rax, [rdi + 32]
+    mov rax, [rdi + ARG4]
     IS_NONE rax, rcx
     jne .have_groupindex
     xor eax, eax               ; NULL for None
@@ -87,7 +87,7 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     mov [rbp - SC_GINDEX], rax
 
     ; args[5] = indexgroup (tuple or None)
-    mov rax, [rdi + 40]
+    mov rax, [rdi + ARG5]
     IS_NONE rax, rcx
     jne .have_indexgroup
     xor eax, eax
@@ -441,7 +441,7 @@ DEF_FUNC_LOCAL sre_getlower_func, SGF_FRAME
     call val_to_i64
     mov rdi, [rbp - SGF_S1]
     mov [rbp - SGF_S1], rax
-    mov rdi, [rdi + 8]         ; args[1] = flags
+    mov rdi, [rdi + ARG1]         ; args[1] = flags
     call val_to_i64
     mov ecx, eax
     mov rax, [rbp - SGF_S1] ; char
@@ -480,7 +480,7 @@ DEF_FUNC_LOCAL sre_template_func, 8     ; + 3 pushes = 32, 16-aligned
     push r13
     cmp rsi, 2
     jne .tmpl_error
-    mov rbx, [rdi + 8]          ; args[1] = template
+    mov rbx, [rdi + ARG1]          ; args[1] = template
     V_TEST_PTR rbx, rax
     ja .tmpl_not_list
     lea rcx, [rel list_type]

@@ -119,13 +119,13 @@ DEF_FUNC_LOCAL ft_reduce_fn, FR_FRSZ
     ; Save initial if nargs == 3
     cmp rsi, 3
     jl .no_init
-    mov rax, [rbx + 16]
+    mov rax, [rbx + ARG2]
     INCREF_V rax, rcx
     mov [rbp - FR_ACC], rax
 .no_init:
 
     ; iter = get_iterator(iterable)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call get_iterator
     ERR_NULL .fail_acc
     mov [rbp - FR_ITER], rax
@@ -1604,7 +1604,7 @@ DEF_FUNC_LOCAL partial_method_setstate, PST_FRAME
     push rbx
     NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    mov rsi, [rdi + 8]                  ; state
+    mov rsi, [rdi + ARG1]                  ; state
 
     V_TEST_PTR rsi, rax
     ja .bad_state

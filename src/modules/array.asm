@@ -1115,7 +1115,7 @@ DEF_FUNC array_type_new, ATN_FRAME
     cmp qword [rbp - ATN_NARGS], 2
     jb .atn_done
     mov rsi, [rbp - ATN_ARGS]
-    mov rsi, [rsi + 8]          ; args[1], one Value per slot
+    mov rsi, [rsi + ARG1]          ; args[1], one Value per slot
 
     ; Dispatch initializer like CPython's array_new:
     ;   - bytes / bytearray -> frombytes (raw scalar bytes)
@@ -1750,7 +1750,7 @@ section .text
 DEF_FUNC array_method_append
     cmp rsi, 2
     jne .ama_arity
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rdx
     call array_append_value
@@ -1771,7 +1771,7 @@ END_FUNC array_method_append
 DEF_FUNC array_method_extend
     cmp rsi, 2
     jne .ame_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     ; Extending with another array of a DIFFERENT typecode is a TypeError
     ; (unlike the constructor array(tc1, array(tc2, ...)), which iterates).
@@ -1826,7 +1826,7 @@ DEF_FUNC array_method_fromlist, AMFL_FRAME
     jne .amfl_arity
     mov rax, [rdi]
     mov [rbp - AMFL_ARR], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .amfl_not_list
     mov rcx, [rsi + PyObject.ob_type]
@@ -1985,7 +1985,7 @@ global array_method_frombytes
 DEF_FUNC array_method_frombytes
     cmp rsi, 2
     jne .amfb_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_frombytes_raw
     ERR_NULL .amfb_fail
@@ -2135,7 +2135,7 @@ END_FUNC array_fromunicode_str
 DEF_FUNC array_method_fromunicode
     cmp rsi, 2
     jne .amfu_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_fromunicode_str
     ERR_NULL .amfu_fail
@@ -2433,11 +2433,11 @@ DEF_FUNC array_method_fromfile, AFF_FRAME
     jne .aff_arity
     mov rax, [rdi]
     mov [rbp - AFF_ARR], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AFF_FILE], rax
 
     ; The count, before anything is read or even looked up.
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index           ; an i64, or it raises and does not return
     ERR_M1 .idx_fail
     test rax, rax
@@ -2627,7 +2627,7 @@ DEF_FUNC array_method_tofile, ATF_FRAME
     jne .atf_arity
     mov rax, [rdi]
     mov [rbp - ATF_ARR], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ATF_FILE], rcx
     cmp qword [rax + PyArrayObject.ob_size], 0
     jle .atf_done
@@ -3118,7 +3118,7 @@ END_FUNC array_tp_iter
 DEF_FUNC array_method_getitem
     cmp rsi, 2
     jne .amg_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     leave
     jmp array_subscript_full
@@ -3134,8 +3134,8 @@ END_FUNC array_method_getitem
 DEF_FUNC array_method_setitem
     cmp rsi, 3
     jne .ams_arity
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_ass_subscript_full
     test eax, eax

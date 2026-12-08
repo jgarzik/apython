@@ -289,7 +289,7 @@ HPU_ITEM  equ 16
 HPU_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL hq_heappush_fn, HPU_FRAME
     NO_KEYWORDS_RET "heappush() takes no keyword arguments", .fail
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - HPU_ITEM], rax
     mov rdi, [rdi]
     call hq_check_list
@@ -460,7 +460,7 @@ END_FUNC hq_heapreplace_common
 ;; ============================================================================
 DEF_FUNC_LOCAL hq_heapreplace_fn
     NO_KEYWORDS_RET "heapreplace() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx
     call hq_heapreplace_common
@@ -477,7 +477,7 @@ END_FUNC hq_heapreplace_fn
 ;; ============================================================================
 DEF_FUNC_LOCAL hq_heapreplace_max_fn
     NO_KEYWORDS_RET "_heapreplace_max() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     mov edx, 1
     call hq_heapreplace_common
@@ -500,7 +500,7 @@ HPP_RET   equ 32
 HPP_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL hq_heappushpop_fn, HPP_FRAME
     NO_KEYWORDS_RET "heappushpop() takes no keyword arguments", .fail
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - HPP_ITEM], rax
     mov rdi, [rdi]
     call hq_check_list

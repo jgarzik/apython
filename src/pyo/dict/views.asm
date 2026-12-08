@@ -916,7 +916,7 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     jne .dvj_args
     mov rax, [rdi]
     mov [rbp - DVJ_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
 
     ; get_iterator takes an unpacked (payload, tag) pair.
     call get_iterator

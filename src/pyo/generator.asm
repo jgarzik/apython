@@ -2596,7 +2596,7 @@ DEF_FUNC _gen_send_impl, GSI_FRAME
 
     mov rax, rdi               ; save args ptr
     mov rbx, [rax]            ; rbx = gen (save for return value access)
-    mov rsi, [rax + 8]        ; value = args[1] (Value)
+    mov rsi, [rax + ARG1]        ; value = args[1] (Value)
     mov rdi, rbx              ; gen = args[0]
     call gen_send
     test rax, rax
@@ -3439,7 +3439,7 @@ DEF_FUNC coro_wrapper_send, CWS_FRAME
     mov rax, [rdi]
     mov rax, [rax + PyCoroWrapperObject.cw_coro]
     mov [rbp - CWS_A0], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - CWS_A1], rax
     lea rdi, [rbp - CWS_A0]
     call _gen_send_impl         ; err: propagate
@@ -3468,15 +3468,15 @@ DEF_FUNC coro_wrapper_throw, CWT_FRAME
     mov rax, [rdi]
     mov rax, [rax + PyCoroWrapperObject.cw_coro]
     mov [rbp - CWT_A0], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - CWT_A1], rax
     cmp rsi, 3
     jb .cwt_call
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - CWT_A2], rax
     cmp rsi, 4
     jb .cwt_call
-    mov rax, [rdi + 24]
+    mov rax, [rdi + ARG3]
     mov [rbp - CWT_A3], rax
 .cwt_call:
     lea rdi, [rbp - CWT_A0]

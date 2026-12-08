@@ -540,7 +540,7 @@ DEF_FUNC_LOCAL semlock_method_new, 16
     jz .arity
     mov rdx, rsi
     dec rdx
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call semlock_type_new               ; err: returns 0 with exception pending
     leave
@@ -578,23 +578,23 @@ DEF_FUNC_LOCAL semlock_method_rebuild, SLR_FRAME
     test eax, eax
     jz .bad_cls
 .cls_ok:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call mp_int_arg
     ERR_M1 .fail
     mov [rbp - SLR_HANDLE], rax
 
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLR_KIND], rax
 
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call mp_cint_arg
     ERR_M1 .fail
     mov [rbp - SLR_MAXVAL], rax
 
     ; name: str or None
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     LOAD_NONE rax
     cmp rdi, rax
     je .name_none

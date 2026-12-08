@@ -2976,7 +2976,7 @@ DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligne
     cmp rsi, 2
     jne .vfo_argerr
     mov rbx, [rdi]                      ; self, always a pointer
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index                   ; names the type for a non-integer
     ERR_M1 .vfo_fail
     mov rbx, [rbx + PyCodeObject.co_localsplusnames]

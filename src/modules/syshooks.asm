@@ -337,9 +337,9 @@ SEH_FRAME  equ 64               ; + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_excepthook_func, SEH_FRAME
     cmp rsi, 3
     jl .seh_args
-    mov rax, [rdi + 8]          ; args[1], the exception
+    mov rax, [rdi + ARG1]          ; args[1], the exception
     mov [rbp - SEH_EXC], rax
-    mov rax, [rdi + 16]         ; args[2], the traceback
+    mov rax, [rdi + ARG2]         ; args[2], the traceback
     mov [rbp - SEH_TB], rax
 
     ; Fetch sys.stderr first so both normal reports and the non-exception

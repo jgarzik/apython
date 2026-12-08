@@ -38,7 +38,7 @@ section .text
 DEF_FUNC_BARE tuple_method_getitem
     REQUIRE_SELF_BARE tuple_type, "__getitem__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]      ; the key Value
+    mov rsi, [rdi + ARG1]      ; the key Value
     mov rdi, rax
     jmp tuple_subscript
 END_FUNC tuple_method_getitem
@@ -47,7 +47,7 @@ END_FUNC tuple_method_getitem
 DEF_FUNC tuple_method_contains
     REQUIRE_SELF tuple_type, "__contains__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]      ; the item Value
+    mov rsi, [rdi + ARG1]      ; the item Value
     mov rdi, rax
     call tuple_contains
     ERR_M1 .tdc_fail
@@ -81,7 +81,7 @@ END_FUNC tuple_method_len
 DEF_FUNC_BARE tuple_method_add
     REQUIRE_SELF_BARE tuple_type, "__add__"
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     jmp tuple_concat
 END_FUNC tuple_method_add
@@ -96,7 +96,7 @@ END_FUNC tuple_method_add
 DEF_FUNC_BARE tuple_method_mul
     REQUIRE_SELF_BARE tuple_type, "__mul__"
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     push rsi                    ; one push: rsp is 16-aligned at the call
     call tuple_repeat
@@ -116,7 +116,7 @@ END_FUNC tuple_method_mul
 DEF_FUNC_BARE tuple_method_rmul
     REQUIRE_SELF_BARE tuple_type, "__rmul__"
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     push rsi
     call tuple_repeat
@@ -148,7 +148,7 @@ DEF_FUNC tuple_method_index, TMI_FRAME
     mov [rbp - TMI_ARGS], rdi      ; save args
     mov [rbp - TMI_NARGS], rsi     ; save nargs
     mov rbx, [rdi]          ; self (tuple)
-    mov r12, [rdi + 8]      ; the value to find, as a Value
+    mov r12, [rdi + ARG1]      ; the value to find, as a Value
     mov r13, [rbx + PyTupleObject.ob_size]  ; default stop = size
 
     xor ecx, ecx            ; default start = 0
@@ -157,7 +157,7 @@ DEF_FUNC tuple_method_index, TMI_FRAME
     cmp qword [rbp - TMI_NARGS], 3
     jl .ti_have_bounds
     mov rax, [rbp - TMI_ARGS]
-    mov rdi, [rax + 16]      ; args[2] payload
+    mov rdi, [rax + ARG2]      ; args[2] payload
     call obj_as_slice_index
     ERR_M1 .tindex_error
     mov rcx, rax
@@ -175,7 +175,7 @@ DEF_FUNC tuple_method_index, TMI_FRAME
     jl .ti_have_bounds
     mov rax, [rbp - TMI_ARGS]
     mov [rbp - TMI_START], rcx
-    mov rdi, [rax + 24]      ; args[3] payload
+    mov rdi, [rax + ARG3]      ; args[3] payload
     call obj_as_slice_index
     ERR_M1 .tindex_error
     mov rcx, [rbp - TMI_START]
@@ -254,7 +254,7 @@ DEF_FUNC tuple_method_count, TCT_FRAME
     push r13
 
     mov rbx, [rdi]          ; self (tuple)
-    mov r12, [rdi + 8]      ; the value Value
+    mov r12, [rdi + ARG1]      ; the value Value
     mov r13, [rbx + PyTupleObject.ob_size]
     mov qword [rbp - TCT_IDX], 0
     mov qword [rbp - TCT_COUNT], 0

@@ -493,7 +493,7 @@ DEF_FUNC generic_alias_construct
     ; rdi is the class to build, and it is not always ours: a subclass
     ; reaching super().__new__(cls, ...) has to get an instance of ITSELF, or
     ; its own __repr__ and __getitem__ are never found.
-    mov rcx, [rsi + 8]          ; the argument, whatever it is
+    mov rcx, [rsi + ARG1]          ; the argument, whatever it is
     mov rsi, [rsi]              ; the origin
     V_TEST_PTR rsi, rax
     ja .gac_error
@@ -540,7 +540,7 @@ END_FUNC generic_alias_method_new
 DEF_FUNC generic_alias_class_getitem
     cmp rsi, 2
     jl .gacg_bad
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rax
     call generic_alias_new
@@ -567,7 +567,7 @@ global generic_alias_method_or
 DEF_FUNC generic_alias_method_or
     cmp rsi, 2
     jne .gado_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     leave
     jmp gad_or_common
@@ -586,7 +586,7 @@ DEF_FUNC generic_alias_method_ror
     cmp rsi, 2
     jne .gadr_bad
     mov rax, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov rsi, rax
     leave
     jmp gad_or_common
@@ -3230,7 +3230,7 @@ DEF_FUNC generic_alias_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call generic_alias_subscript
     leave

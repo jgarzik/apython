@@ -2852,7 +2852,7 @@ DEF_FUNC type_method_or
     cmp rsi, 2
     jne .tdo_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     extern union_type_or
     call union_type_or          ; err: NULL with no exc pending means NotImplemented
@@ -2881,7 +2881,7 @@ global type_method_ror
 DEF_FUNC type_method_ror
     cmp rsi, 2
     jne .tdr_arity
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov rsi, [rdi]
     mov rdi, rax
     call union_type_or          ; err: NULL with no exc pending means NotImplemented
@@ -2915,13 +2915,13 @@ DEF_FUNC type_method_setattr
     mov rcx, [rax + PyObject.ob_type]
     test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tds_not_type
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .tds_not_str
     mov rcx, [rsi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .tds_not_str
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call type_setattr
     ERR_M1 .tds_fail
@@ -2958,7 +2958,7 @@ DEF_FUNC type_method_delattr
     mov rcx, [rax + PyObject.ob_type]
     test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tdd_not_type
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .tdd_not_str
     mov rcx, [rsi + PyObject.ob_type]

@@ -701,7 +701,7 @@ DEF_FUNC union_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call union_subscript                ; err: returned directly
     leave
@@ -722,7 +722,7 @@ DEF_FUNC union_method_instancecheck
     cmp rsi, 2
     jne .bad
     sub rsp, 16
-    mov rax, [rdi + 8]                  ; obj
+    mov rax, [rdi + ARG1]                  ; obj
     mov rcx, [rdi]                      ; self (union)
     mov [rsp], rax
     mov [rsp + 8], rcx
@@ -748,7 +748,7 @@ DEF_FUNC union_method_subclasscheck
     cmp rsi, 2
     jne .bad
     sub rsp, 16
-    mov rax, [rdi + 8]                  ; cls
+    mov rax, [rdi + ARG1]                  ; cls
     mov rcx, [rdi]                      ; self (union)
     mov [rsp], rax
     mov [rsp + 8], rcx

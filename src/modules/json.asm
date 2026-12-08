@@ -750,14 +750,14 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     NO_KEYWORDS_RET "scanstring() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - SSF_DOC], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - SSF_END], rcx
     mov qword [rbp - SSF_STRICT], 1
     cmp rsi, 3
     jb .chk_doc
     push rdi
     sub rsp, 8
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_is_true
     add rsp, 8
     pop rdi
@@ -1905,7 +1905,7 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     mov [rbp - SC_SELF], rdi
     mov rax, [rsi]
     mov [rbp - SC_DOC], rax
-    mov rcx, [rsi + 8]
+    mov rcx, [rsi + ARG1]
     mov [rbp - SC_IDX], rcx
 
     mov rdi, rax

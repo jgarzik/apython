@@ -572,7 +572,7 @@ DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
     mov [rbp - SS_OLD], rax
 
     ; The new one.  SIG_DFL and SIG_IGN arrive as the ints 0 and 1.
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     test rdi, rdi
     jz .ss_typeerr
     V_TEST_PTR rdi, rax
@@ -624,7 +624,7 @@ DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
     ; and an entry of 0 means "never set", which reads as SIG_DFL too.
     mov rcx, [rbp - SS_NUM]
     lea rdx, [rel signal_handlers]
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     INCREF_V rax, rsi
     mov [rdx + rcx*8], rax
 .ss_return:
@@ -790,7 +790,7 @@ DEF_FUNC_LOCAL signal_method_siginterrupt, SIR_FRAME
     ERR_M1 .sir_fail
     mov [rbp - SIR_NUM], rax
     mov rdi, [rbp - SIR_FLAG]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call posix_int32_arg
     ERR_M1 .sir_fail
     mov [rbp - SIR_FLAG], rax
@@ -1723,7 +1723,7 @@ DEF_FUNC_LOCAL signal_method_pthread_sigmask, PSM_FRAME
     call obj_as_index
     ERR_M1 .psm_fail
     mov [rbp - PSM_HOW], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     lea rsi, [rbp - PSM_NEW]
     call sig_iterable_to_sigset
     ERR_M1 .psm_fail
@@ -1779,7 +1779,7 @@ DEF_FUNC_LOCAL signal_method_pthread_kill, PK_FRAME
     call obj_as_index
     ERR_M1 .pk_fail
     mov [rbp - PK_TID], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call obj_as_index
     ERR_M1 .pk_fail
     mov rdi, [rbp - PK_TID]
@@ -1982,7 +1982,7 @@ DEF_FUNC_LOCAL signal_method_sigtimedwait, STW_FRAME
     lea rsi, [rbp - STW_SET]
     call sig_iterable_to_sigset
     ERR_M1 .stw_fail
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     lea rsi, [rbp - STW_TS]
     call sig_seconds_to_timespec
     ERR_M1 .stw_fail
@@ -2102,20 +2102,20 @@ DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     ERR_M1 .pfs_fail
     mov [rbp - PFS_PIDFD], rax
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_SIG], rax
 
     cmp r12, 3
     jl .pfs_do
-    mov rax, [rbx + 16]
+    mov rax, [rbx + ARG2]
     LOAD_NONE rcx
     cmp rax, rcx
     jne .pfs_bad_info
     cmp r12, 4
     jl .pfs_do
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_FLAGS], rax

@@ -1006,7 +1006,7 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
 .src_ok:
 
     ; arg 1: filename (str or bytes)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     V_TEST_PTR rdi, rax
     ja .bad_fname
     mov rax, [rdi + PyObject.ob_type]
@@ -1030,7 +1030,7 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov [rbp - STF_FNAME], rdi
 
     ; arg 2: compile_type ("exec", "eval", or "single")
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     V_TEST_PTR rdi, rax
     ja .bad_mode_type
     mov rax, [rdi + PyObject.ob_type]

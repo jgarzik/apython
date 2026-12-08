@@ -842,7 +842,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov qword [rbp - SMI_UPPER], 0
     mov qword [rbp - SMI_STEPNEG], 0
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .smi_failed
@@ -1058,7 +1058,7 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 .stc_two:
     ; slice(start, stop) → slice(start, stop, None)
     mov rdi, [rbx]             ; args[0] = start Value
-    mov rsi, [rbx + 8]         ; args[1] = stop Value
+    mov rsi, [rbx + ARG1]         ; args[1] = stop Value
     LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
@@ -1066,8 +1066,8 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 .stc_three:
     ; slice(start, stop, step)
     mov rdi, [rbx]             ; args[0] = start Value
-    mov rsi, [rbx + 8]         ; args[1] = stop Value
-    mov rdx, [rbx + 16]        ; args[2] = step Value
+    mov rsi, [rbx + ARG1]         ; args[1] = stop Value
+    mov rdx, [rbx + ARG2]        ; args[2] = step Value
     call slice_new
 
 .stc_done:

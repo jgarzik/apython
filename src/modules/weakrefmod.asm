@@ -1708,7 +1708,7 @@ DEF_FUNC_LOCAL wr_proxy_func, WPF_FRAME
     xor ecx, ecx
     cmp rsi, 2
     jl .no_cb
-    mov rcx, [rbx + 8]
+    mov rcx, [rbx + ARG1]
     LOAD_NONE rax
     cmp rcx, rax
     jne .no_cb
@@ -1921,7 +1921,7 @@ DEF_FUNC_LOCAL wr_remove_dead_func, WRD_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .wrd_not_dict
 .wrd_dict:
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     push rdi
     push rsi
     call dict_get       ; err: tested once the two arguments are popped
@@ -3004,7 +3004,7 @@ DEF_FUNC_LOCAL ref_method_eq
     cmp rsi, 2
     jne .rde_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     mov edx, CMP_EQ
     call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below
@@ -3030,7 +3030,7 @@ DEF_FUNC_LOCAL ref_method_ne
     cmp rsi, 2
     jne .rdn_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     mov edx, CMP_NE
     call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below

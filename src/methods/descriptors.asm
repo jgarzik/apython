@@ -45,7 +45,7 @@ DEF_FUNC staticmethod_method_init
     cmp rsi, 2
     jne .smi_bad
     mov rbx, [rdi]                          ; self
-    mov r12, [rdi + 8]                      ; the new callable
+    mov r12, [rdi + ARG1]                      ; the new callable
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
     mov [rbx + PyStaticMethodObject.sm_callable], r12
     INCREF_V r12, rax
@@ -82,7 +82,7 @@ DEF_FUNC classmethod_method_init
     cmp rsi, 2
     jne .cmi_bad
     mov rbx, [rdi]                          ; self
-    mov r12, [rdi + 8]                      ; the new callable
+    mov r12, [rdi + ARG1]                      ; the new callable
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
     mov [rbx + PyClassMethodObject.cm_callable], r12
     INCREF_V r12, rax
@@ -144,7 +144,7 @@ DEF_FUNC property_method_init, PMI_FRAME
 
     mov rdx, rsi
     dec rdx                                 ; the arguments after self
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     lea rdi, [rel property_type]
     call property_construct                 ; -> rax = a parsed property
     ERR_NULL .pmi_fail                      ; refused the arguments
@@ -549,12 +549,12 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     jne .mpgt_bad_self
     mov rcx, [rax + PyMappingProxyObject.mp_mapping]
     mov [rbp - MPGT_MAP], rcx
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - MPGT_ARGS], rcx          ; key
     LOAD_NONE rcx
     cmp rsi, 3
     jne .mpgt_def_set
-    mov rcx, [rdi + 16]
+    mov rcx, [rdi + ARG2]
 .mpgt_def_set:
     mov [rbp - MPGT_ARGS + 8], rcx      ; default
     CSTRING rdi, "get"
@@ -617,7 +617,7 @@ DEF_FUNC_BARE mappingproxy_method_getitem
     cmp rsi, 2
     jne .mpdg_err
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     jmp mappingproxy_subscript
 .mpdg_err:
@@ -679,7 +679,7 @@ DEF_FUNC mappingproxy_method_or, MPDO_FRAME
     cmp rsi, 2
     jne .mpdo_err
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - MPDO_L], rax
     mov [rbp - MPDO_R], rcx
     mov rdi, rax
@@ -712,7 +712,7 @@ DEF_FUNC mappingproxy_method_ror, MPDO_FRAME
     REQUIRE_SELF mappingproxy_type, "__ror__"
     cmp rsi, 2
     jne .mpdr_err
-    mov rax, [rdi + 8]          ; left = other
+    mov rax, [rdi + ARG1]          ; left = other
     mov rcx, [rdi]              ; right = self
     mov [rbp - MPDO_L], rax
     mov [rbp - MPDO_R], rcx
@@ -746,7 +746,7 @@ DEF_FUNC mappingproxy_method_ior
     REQUIRE_SELF mappingproxy_type, "__ior__"
     cmp rsi, 2
     jne .mpdio_err
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call mappingproxy_nb_ior    ; err: 0 returned directly to caller
     leave
@@ -1202,7 +1202,7 @@ DEF_FUNC classmethod_descr_method_call
     jl .cddc_bad
     mov rax, [rdi]
     lea rdx, [rsi - 1]
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     leave
     jmp classmethod_descr_call
@@ -1236,11 +1236,11 @@ DEF_FUNC classmethod_descr_method_get, CDGET_FRAME
     LOAD_NONE rcx
     cmp rsi, 3
     jl .cdget_from_obj
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     cmp rdx, rcx
     jne .cdget_check_type
 .cdget_from_obj:
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     cmp rdx, rcx
     je .cdget_none_none
     test rdx, rdx

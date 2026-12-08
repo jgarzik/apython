@@ -797,11 +797,11 @@ DEF_FUNC_LOCAL cur_newwin, CNW_FRAME
     mov qword [rbp - CNW_BX], 0
     jmp .parse_yx
 .four:
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CNW_BY], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CNW_BX], rax
@@ -812,7 +812,7 @@ DEF_FUNC_LOCAL cur_newwin, CNW_FRAME
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CNW_Y], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CNW_X], rax
@@ -851,7 +851,7 @@ DEF_FUNC_LOCAL cur_newpad, 24           ; + 1 push = 32, 16-aligned
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov esi, eax
@@ -1577,7 +1577,7 @@ DEF_FUNC_LOCAL cur_init_pair, CIP_FRAME
     test edx, edx
     jnz .fail
     mov [rbp - CIP_PAIR], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov rsi, -1
     movsxd rdx, dword [rel COLORS]
     dec rdx
@@ -1586,7 +1586,7 @@ DEF_FUNC_LOCAL cur_init_pair, CIP_FRAME
     test edx, edx
     jnz .fail
     mov [rbp - CIP_FG], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     mov rsi, -1
     movsxd rdx, dword [rel COLORS]
     dec rdx
@@ -1630,7 +1630,7 @@ DEF_FUNC_LOCAL cur_init_color, CIC_FRAME
     test edx, edx
     jnz .fail
     mov [rbp - CIC_COL], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     xor esi, esi
     mov edx, 1000
     CSTRING rcx, "Color component must be between 0 and 1000."
@@ -1638,7 +1638,7 @@ DEF_FUNC_LOCAL cur_init_color, CIC_FRAME
     test edx, edx
     jnz .fail
     mov [rbp - CIC_R], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     xor esi, esi
     mov edx, 1000
     CSTRING rcx, "Color component must be between 0 and 1000."
@@ -1646,7 +1646,7 @@ DEF_FUNC_LOCAL cur_init_color, CIC_FRAME
     test edx, edx
     jnz .fail
     mov [rbp - CIC_G], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     xor esi, esi
     mov edx, 1000
     CSTRING rcx, "Color component must be between 0 and 1000."
@@ -1832,7 +1832,7 @@ DEF_FUNC_LOCAL cur_setsyx, 24           ; + 1 push = 32, 16-aligned
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov rdx, rax
@@ -1876,7 +1876,7 @@ DEF_FUNC_LOCAL cur_resizeterm, 24       ; + 1 push = 32, 16-aligned
     cmp rax, 32767
     jg .overflow
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     cmp rax, -32768
@@ -1921,7 +1921,7 @@ DEF_FUNC_LOCAL cur_resize_term, 24      ; + 1 push = 32, 16-aligned
     cmp rax, 32767
     jg .overflow
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     cmp rax, -32768
@@ -1962,7 +1962,7 @@ DEF_FUNC_LOCAL cur_is_term_resized, 24  ; + 1 push = 32, 16-aligned
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov esi, eax
@@ -2324,19 +2324,19 @@ DEF_FUNC_LOCAL cur_ungetmouse, CUM_FRAME
     call curses_int_arg
     ERR_M1 .fail
     mov word [rbp - CUM_EV], ax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov dword [rbp - CUM_EV + 4], eax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov dword [rbp - CUM_EV + 8], eax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov dword [rbp - CUM_EV + 12], eax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov dword [rbp - CUM_EV + 16], eax

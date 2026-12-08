@@ -884,14 +884,14 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
 
     ; 2. Build argv (args[1])
     mov rax, [rbp - PSC_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call psp_build_argv
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ARGV], rax
 
     ; 3. Build envp (args[2])
     mov rax, [rbp - PSC_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call psp_build_env
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ENVP], rax

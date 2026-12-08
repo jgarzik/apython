@@ -974,7 +974,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     cmp qword [rbp - FI_NPOS], 4
     jl .fi_closefd_parsed
     mov rdi, [rbp - FI_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     call obj_is_true
     ERR_M1 .fi_fail
     mov [rbp - FI_CLOSEFD], rax
@@ -1015,14 +1015,14 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov rax, [rbp - FI_S1]
 .fi_no_old_name:
     mov rdi, [rbp - FI_ARGS]
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - FI_FILE], rax
     mov qword [rbp - FI_MODE], 0
     mov rsi, [rbp - FI_NPOS]    ; reload: the releases above went through
     mov rdi, [rbp - FI_ARGS]    ; obj_decref, which clobbers both
     cmp rsi, 3
     jl .fi_have_mode
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - FI_MODE], rax
 .fi_have_mode:
 
@@ -2172,7 +2172,7 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_fn
     cmp rsi, 2
     jne .fdwf_argerr
     mov rcx, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rcx
     call fileio_dealloc_warn_impl
     LOAD_NONE rax

@@ -126,7 +126,7 @@ DEF_FUNC str_method_partition, PT_FRAME
 
     mov rbx, [rdi]           ; self
     mov [rbp - PT_SELF], rbx
-    mov rdi, [rdi + 8]      ; sep
+    mov rdi, [rdi + ARG1]      ; sep
     CSTRING rsi, `must be str, not \x01`
     call str_require_str
     ERR_NULL .part_fail
@@ -248,7 +248,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
 
     mov rbx, [rdi]           ; self
     mov [rbp - PT_SELF], rbx
-    mov rdi, [rdi + 8]      ; sep
+    mov rdi, [rdi + ARG1]      ; sep
     CSTRING rsi, `must be str, not \x01`
     call str_require_str
     ERR_NULL .rpart_fail
@@ -392,7 +392,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     mov r12, [rbx + PyStrObject.ob_size]
 
     ; Bind optional tabsize= keyword (self is args[0]).
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - ET_ARGS], rax
     mov qword [rbp - ET_KW0], 0
     mov rdi, rax
@@ -590,7 +590,7 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     mov r12, [rbx + PyStrObject.ob_size]
 
     ; Bind optional keepends= keyword (self is args[0]).
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - SL_ARGS], rax
     mov qword [rbp - SL_KW0], 0
     mov rdi, rax
@@ -974,7 +974,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     mov [rbp - TRN_SELF], rax
     mov rcx, [rax + PyStrObject.ob_size]
     mov [rbp - TRN_N], rcx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - TRN_TAB], rax
 
     ; Resolve how to look a key up, once, before the loop.
@@ -1326,7 +1326,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     ; int as a PyStrObject.  The later arguments are checked FIRST, which is
     ; the order CPython's own argument clinic runs in: maketrans(1, 2) is
     ; reported against argument 2, not argument 1.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call smt_is_str
     test eax, eax
     jnz .smt_second_str
@@ -1336,7 +1336,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     cmp qword [rbp - SMT_NARGS], 3
     jne .smt_third_ok
     mov rax, [rbp - SMT_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call smt_is_str
     test eax, eax
     jnz .smt_third_ok
@@ -1355,7 +1355,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     mov rcx, [rdi]                 ; args[0] payload (from str)
     mov [rbp - SMT_FROM], rcx
 
-    mov rcx, [rdi + 8]            ; args[1] payload (to str)
+    mov rcx, [rdi + ARG1]            ; args[1] payload (to str)
     mov [rbp - SMT_TO], rcx
 
     ; Equal lengths in CODE POINTS, and a table keyed by code point.  Both
@@ -1414,7 +1414,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     cmp qword [rbp - SMT_NARGS], 3
     jne .smt_finish
     mov rax, [rbp - SMT_ARGS]
-    mov rax, [rax + 16]
+    mov rax, [rax + ARG2]
     mov [rbp - SMT_TO], rax
     xor r13d, r13d
 .smt_del_loop:
@@ -1700,14 +1700,14 @@ DEF_FUNC str_method_removeprefix
     push r14
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .rp_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .rp_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; prefix
+    mov r12, [rdi + ARG1]     ; prefix
     mov r13, [rbx + PyStrObject.ob_size]   ; self len
     mov r14, [r12 + PyStrObject.ob_size]   ; prefix len
 
@@ -1790,14 +1790,14 @@ DEF_FUNC str_method_removesuffix
     push r14
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .rs_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .rs_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; suffix
+    mov r12, [rdi + ARG1]     ; suffix
     mov r13, [rbx + PyStrObject.ob_size]   ; self len
     mov r14, [r12 + PyStrObject.ob_size]   ; suffix len
 
@@ -1897,7 +1897,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     push rbx
     push r12
     ; args[0] = self, optional encoding= and errors=
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - SE_ARGS], rax
     mov rbx, [rdi]
     mov [rbp - SE_SELF], rbx

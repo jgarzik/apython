@@ -1055,7 +1055,7 @@ global array_method_add
 DEF_FUNC array_method_add
     cmp rsi, 2
     jne .amadd_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_concat           ; err: 0 is this method's own
     leave
@@ -1072,7 +1072,7 @@ global array_method_iadd
 DEF_FUNC array_method_iadd
     cmp rsi, 2
     jne .amiadd_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_inplace_concat   ; err: 0 is this method's own
     leave
@@ -1089,7 +1089,7 @@ global array_method_mul
 DEF_FUNC array_method_mul
     cmp rsi, 2
     jne .ammul_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_repeat           ; err: checked just below
     test rax, rax
@@ -1113,7 +1113,7 @@ global array_method_imul
 DEF_FUNC array_method_imul
     cmp rsi, 2
     jne .amimul_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_inplace_repeat   ; err: checked just below
     test rax, rax
@@ -1137,7 +1137,7 @@ global array_method_contains
 DEF_FUNC array_method_contains
     cmp rsi, 2
     jne .amc_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_contains
     ERR_M1 .amc_fail
@@ -1165,7 +1165,7 @@ global array_method_delitem
 DEF_FUNC array_method_delitem
     cmp rsi, 2
     jne .amd_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx
     call array_ass_subscript_full
@@ -1216,10 +1216,10 @@ DEF_FUNC array_method_insert, AMIN_FRAME
     jne .amins_arity
     mov rbx, [rdi]
     mov [rbp - AMIN_SELF], rbx
-    mov rdx, [rdi + 16]         ; x
+    mov rdx, [rdi + ARG2]         ; x
     push rdx
     sub rsp, 8
-    mov rdi, [rdi + 8]          ; i
+    mov rdi, [rdi + ARG1]          ; i
     call obj_as_index
     add rsp, 8
     pop rdx
@@ -1310,7 +1310,7 @@ DEF_FUNC array_method_pop, AMP_FRAME
     mov qword [rbp - AMP_IDX], -1
     cmp rsi, 2
     jne .ampop_lock
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .ampop_fail
     mov [rbp - AMP_IDX], rax
@@ -1398,7 +1398,7 @@ DEF_FUNC array_method_remove, AMR_FRAME
     jne .amrem_arity
     mov rbx, [rdi]
     mov [rbp - AMR_SELF], rbx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AMR_ITEM], rax
     mov qword [rbp - AMR_IDX], 0
 
@@ -1497,7 +1497,7 @@ DEF_FUNC array_method_index, AMX_FRAME
     mov [rbp - AMX_NARGS], rsi
     mov rbx, [rdi]
     mov [rbp - AMX_SELF], rbx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AMX_ITEM], rax
     mov qword [rbp - AMX_IDX], 0
     mov rax, [rbx + PyArrayObject.ob_size]
@@ -1506,7 +1506,7 @@ DEF_FUNC array_method_index, AMX_FRAME
     cmp qword [rbp - AMX_NARGS], 3
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1521,7 +1521,7 @@ DEF_FUNC array_method_index, AMX_FRAME
     cmp qword [rbp - AMX_NARGS], 4
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
-    mov rdi, [rax + 24]
+    mov rdi, [rax + ARG3]
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1599,7 +1599,7 @@ DEF_FUNC array_method_count, AMCN_FRAME
     jne .amcnt_arity
     mov rbx, [rdi]
     mov [rbp - AMCN_SELF], rbx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AMCN_ITEM], rax
     mov qword [rbp - AMCN_IDX], 0
     mov qword [rbp - AMCN_CNT], 0

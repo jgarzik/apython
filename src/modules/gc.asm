@@ -264,7 +264,7 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     cmp qword [rbp - GST_NARGS], 2
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen1_threshold], rax
@@ -272,7 +272,7 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     cmp qword [rbp - GST_NARGS], 3
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen2_threshold], rax

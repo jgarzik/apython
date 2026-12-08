@@ -72,7 +72,7 @@ DEF_FUNC type_method_new, TMN_FRAME
     cmp qword [rbp - TMN_NPOS], 4
     jne .tmn_arity_error
 
-    mov rsi, [rbx + 8]              ; the name
+    mov rsi, [rbx + ARG1]              ; the name
     V_TEST_PTR rsi, rax
     ja .tmn_bad_name
     mov rax, [rsi + PyObject.ob_type]
@@ -82,14 +82,14 @@ DEF_FUNC type_method_new, TMN_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .tmn_bad_name
 .tmn_name_ok:
-    mov rsi, [rbx + 16]             ; the bases
+    mov rsi, [rbx + ARG2]             ; the bases
     V_TEST_PTR rsi, rax
     ja .tmn_bad_bases
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     jne .tmn_bad_bases
-    mov rsi, [rbx + 24]             ; the namespace
+    mov rsi, [rbx + ARG3]             ; the namespace
     V_TEST_PTR rsi, rax
     ja .tmn_bad_ns
     mov rax, [rsi + PyObject.ob_type]
@@ -105,7 +105,7 @@ DEF_FUNC type_method_new, TMN_FRAME
     mov [rbp - TMN_MCLS], rax
     mov qword [rbp - TMN_I], 0
 .tmn_base_loop:
-    mov rax, [rbx + 16]
+    mov rax, [rbx + ARG2]
     mov rcx, [rbp - TMN_I]
     cmp rcx, [rax + PyTupleObject.ob_size]
     jae .tmn_checked
@@ -137,7 +137,7 @@ DEF_FUNC type_method_new, TMN_FRAME
     ; The metatype is the one __new__ was handed or a base's more derived
     ; one, not the default, and it has to be on the class before its
     ; descriptors' __set_name__ run -- which is inside type_from_parts.
-    lea rdi, [rbx + 8]
+    lea rdi, [rbx + ARG1]
     mov rsi, [rbp - TMN_N]
     dec rsi
     mov rdx, [rbp - TMN_MCLS]
@@ -351,11 +351,11 @@ DEF_FUNC type_new_impl, TNI_FRAME
     ; type_from_parts consumes a reference to the namespace, and borrows the
     ; name and the bases.
     mov rbx, [rbp - TNI_ARGS]
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_incref
     mov rdi, [rbx]
-    mov rsi, [rbx + 8]
-    mov rdx, [rbx + 16]
+    mov rsi, [rbx + ARG1]
+    mov rdx, [rbx + ARG2]
     call type_from_parts            ; err: its 0 is this function's answer too
     mov rbx, rax
 
@@ -448,7 +448,7 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
     jne .tic_error
     mov rax, [rdi]
     mov [rbp - TIC_CLS], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - TIC_OBJ], rax
 
     mov rdi, [rbp - TIC_CLS]
@@ -517,7 +517,7 @@ DEF_FUNC type_method_subclasscheck, TIC_FRAME
     jne .tsc_error
     mov rax, [rdi]
     mov [rbp - TIC_CLS], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - TIC_OBJ], rax
     mov rdi, rax
     call type_check_is_class

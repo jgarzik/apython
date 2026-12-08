@@ -1132,7 +1132,7 @@ DEF_FUNC builtin_func_method_get
     cmp rsi, 3
     jg .bfg_bad
     mov rax, [rdi]              ; args[0] = the method
-    mov rsi, [rdi + 8]          ; args[1] = the instance
+    mov rsi, [rdi + ARG1]          ; args[1] = the instance
     IS_NONE rsi, rcx
     je .bfg_self
     mov rdi, rax

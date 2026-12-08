@@ -809,7 +809,7 @@ DEF_FUNC str_search_window, SSW_FRAME
     jl .ssw_bounds_done
 
     mov rdi, [rbp - SSW_ARGS]
-    mov rdi, [rdi + 16]             ; args[2] = start
+    mov rdi, [rdi + ARG2]             ; args[2] = start
     IS_NONE rdi, rax
     je .ssw_start_done              ; None means the default, as in CPython
     extern obj_as_index_clamped
@@ -828,7 +828,7 @@ DEF_FUNC str_search_window, SSW_FRAME
     cmp qword [rbp - SSW_NARGS], 4
     jl .ssw_bounds_done
     mov rdi, [rbp - SSW_ARGS]
-    mov rdi, [rdi + 24]             ; args[3] = end
+    mov rdi, [rdi + ARG3]             ; args[3] = end
     IS_NONE rdi, rax
     je .ssw_bounds_done
     call obj_as_index_clamped

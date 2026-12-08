@@ -4,9 +4,6 @@ Miscellaneous code-health and cleanup items. Delete an item when it is done.
 
 ## Code health
 
-- **Named argument slots.** Built-ins index their argument vector as raw
-  `[reg + N]`. Name the slots as frame offsets are named, and have lint
-  require it.
 - **Hot-path trims, each to be measured.** `rep stosq` in the allocation
   paths, per-opcode fusion of compare-and-branch, and the `ThreadState`
   save and restore on each call. A generic `CALL` of a type retries

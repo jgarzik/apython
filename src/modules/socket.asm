@@ -321,7 +321,7 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
     call sk_int_arg
     ERR_M1 .sbl_fail
     mov [rbp - SBL_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_bytes_arg           ; rax = data, r10 = length
     ERR_PENDING .sbl_fail
     cmp r10, SOCKADDR_MAX
@@ -434,7 +434,7 @@ DEF_FUNC_LOCAL sock_listen_fn, SLF_FRAME
     call sk_int_arg
     ERR_M1 .sl_fail
     mov [rbp - SLF_S1], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sl_fail
     mov rsi, rax
@@ -469,7 +469,7 @@ DEF_FUNC_LOCAL sock_shutdown_fn, SSH_FRAME
     call sk_int_arg
     ERR_M1 .sh_fail
     mov [rbp - SSH_S1], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sh_fail
     mov rsi, rax
@@ -741,7 +741,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     call sk_int_arg
     ERR_M1 .src_fail
     mov [rbp - SRC_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .src_fail
     test rax, rax
@@ -749,7 +749,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     cmp rax, SOCK_MAX_RECV
     ja .src_toobig
     mov [rbp - SRC_N], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .src_fail
     mov [rbp - SRC_FLAGS], rax
@@ -1346,7 +1346,7 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     call sk_int_arg
     ERR_M1 .srf_fail
     mov [rbp - SRF_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .srf_fail
     test rax, rax
@@ -1354,7 +1354,7 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     cmp rax, SOCK_MAX_RECV
     ja .srf_toobig
     mov [rbp - SRF_N], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .srf_fail
     mov [rbp - SRF_FLAGS], rax
@@ -1596,15 +1596,15 @@ DEF_FUNC_LOCAL sock_getsockopt_fn, SGO_FRAME
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_LEVEL], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_NAME], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call sk_int_arg
     ERR_M1 .sgo_fail
     test rax, rax
@@ -1718,7 +1718,7 @@ DEF_FUNC_LOCAL sock_set_blocking_fn, SSBF_FRAME
     call sk_int_arg
     ERR_M1 .sbk_fail
     mov r12, rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sbk_fail
     mov [rbp - SSBF_S1], rax

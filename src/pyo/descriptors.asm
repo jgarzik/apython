@@ -598,7 +598,7 @@ DEF_FUNC property_method_set_name, PSN_FRAME
     cmp rsi, 3
     jne .psn_arity_err
     mov rax, [rdi]              ; the property
-    mov rdx, [rdi + 16]         ; the name Value (one Value per slot)
+    mov rdx, [rdi + ARG2]         ; the name Value (one Value per slot)
     ; The name goes in the FRAME before anything is released.  It was held in
     ; rdx across the obj_decref below, and rdx is caller-saved: a release that
     ; reached zero ran obj_dealloc, which destroys it, and the garbage left
@@ -1553,7 +1553,7 @@ DEF_FUNC getset_descr_method_get
     cmp rsi, 3
     jg .gdg_bad
     mov rax, [rdi]              ; args[0] = the descriptor
-    mov rsi, [rdi + 8]          ; args[1] = the instance
+    mov rsi, [rdi + ARG1]          ; args[1] = the instance
     ; descr.__get__(None, cls) answers the descriptor itself, as CPython's does
     IS_NONE rsi, rcx
     je .gdg_self
@@ -1577,8 +1577,8 @@ DEF_FUNC getset_descr_method_set
     cmp rsi, 3
     jne .gds_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gds_fail
@@ -1604,7 +1604,7 @@ DEF_FUNC getset_descr_method_delete
     cmp rsi, 2
     jne .gdd_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     xor edx, edx                ; a NULL Value: delete rather than assign
     mov rdi, rax
     call getset_descr_set
@@ -2175,7 +2175,7 @@ DEF_FUNC member_descr_method_get
     jg .mdg_bad
     mov rax, [rdi]              ; the descriptor
     mov rcx, rsi                ; the COUNT, read before rsi becomes the arg
-    mov rsi, [rdi + 8]          ; the instance
+    mov rsi, [rdi + ARG1]          ; the instance
     ; descr.__get__(None, cls) answers the descriptor itself; with no cls it
     ; is CPython's "__get__(None, None) is invalid".
     IS_NONE rsi, rdx
@@ -2211,8 +2211,8 @@ DEF_FUNC member_descr_method_set
     cmp rsi, 3
     jne .mds_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call member_descr_set
     ERR_M1 .mds_fail
@@ -2239,7 +2239,7 @@ DEF_FUNC member_descr_method_delete
     cmp rsi, 2
     jne .mdd_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     xor edx, edx                ; a NULL Value: delete rather than assign
     mov rdi, rax
     call member_descr_set
@@ -2425,7 +2425,7 @@ DEF_FUNC func_method_get
     mov rax, [rdi]                      ; the function itself
     cmp rsi, 2
     jl .fdg_plain
-    mov rdx, [rdi + 8]                  ; the instance
+    mov rdx, [rdi + ARG1]                  ; the instance
     LOAD_NONE rcx
     cmp rdx, rcx
     je .fdg_plain                       ; unbound access through the class
@@ -2471,13 +2471,13 @@ DEF_FUNC classmethod_method_get, 8            ; 1 pushes, so rsp is 16-aligned
     ; CPython's wrap_descr_get maps both Nones to NULL and refuses the pair.
     cmp rsi, 2
     jl .cmg_pair_ok             ; no instance argument at all
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rax, rcx
     jne .cmg_pair_ok
     cmp rsi, 3
     jl .cmg_bad_pair
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     cmp rax, rcx
     je .cmg_bad_pair
 .cmg_pair_ok:
@@ -2486,7 +2486,7 @@ DEF_FUNC classmethod_method_get, 8            ; 1 pushes, so rsp is 16-aligned
     xor edx, edx
     cmp rsi, 3
     jl .cmg_from_inst
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rdx, rcx
     jne .cmg_have_owner
@@ -2494,7 +2494,7 @@ DEF_FUNC classmethod_method_get, 8            ; 1 pushes, so rsp is 16-aligned
 .cmg_from_inst:
     cmp rsi, 2
     jl .cmg_plain
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .cmg_plain
@@ -2547,7 +2547,7 @@ DEF_FUNC property_method_get
     mov rax, [rdi]
     cmp rsi, 2
     jl .pdg2_self
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .pdg2_self                       ; reached through the class
@@ -2571,8 +2571,8 @@ DEF_FUNC property_method_set, PDS2_FRAME
     cmp rsi, 3
     jl .pds2_bad
     mov rax, [rdi]
-    mov rdx, [rdi + 16]                 ; the value, already a Value
-    mov rsi, [rdi + 8]                  ; the instance
+    mov rdx, [rdi + ARG2]                 ; the value, already a Value
+    mov rsi, [rdi + ARG1]                  ; the instance
     mov rdi, rax
     call property_descr_set
     ERR_M1 .pds2_raised
@@ -2599,7 +2599,7 @@ DEF_FUNC property_method_delete, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, [rbx + PyPropertyObject.prop_del]
     test rax, rax
     jz .pdd_no_deleter
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     SPUSH_PTR rdx                       ; args[0] = the instance
     mov rdi, rax
     mov rsi, rsp

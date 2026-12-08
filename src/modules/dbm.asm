@@ -827,11 +827,11 @@ DEF_FUNC_LOCAL dbm_method_get, DGET_FRAME
     LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
 .have_def:
     mov [rbp - DGET_DEF], rax
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     xor esi, esi
     call dbm_parse_datum
     ERR_NULL .fail
@@ -895,11 +895,11 @@ DEF_FUNC_LOCAL dbm_method_setdefault, DSD_FRAME
     xor eax, eax
     cmp rsi, 3
     jl .no_def_arg
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
 .no_def_arg:
     mov [rbp - DSD_DEF], rax
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     xor esi, esi
     call dbm_parse_datum
     ERR_NULL .fail
@@ -1078,7 +1078,7 @@ END_FUNC dbm_method_bool
 ;; ============================================================================
 DEF_FUNC_LOCAL dbm_method_contains
     NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call dbm_contains
     ERR_M1 .fail
@@ -1104,7 +1104,7 @@ END_FUNC dbm_method_contains
 ;; ============================================================================
 DEF_FUNC_LOCAL dbm_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call dbm_subscript
     ERR_NULL .fail
@@ -1121,8 +1121,8 @@ END_FUNC dbm_method_getitem
 ;; ============================================================================
 DEF_FUNC_LOCAL dbm_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call dbm_ass_sub
     ERR_M1 .fail
@@ -1140,7 +1140,7 @@ END_FUNC dbm_method_setitem
 ;; ============================================================================
 DEF_FUNC_LOCAL dbm_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx
     call dbm_ass_sub
@@ -1180,7 +1180,7 @@ DEF_FUNC_LOCAL dbm_open_fn, DOP_FRAME
     ; Optional arg 2: flags ('r', 'w', 'rw', 'c', 'n')
     cmp rsi, 2
     jl .parse_path
-    mov rbx, [rdi + 8]
+    mov rbx, [rdi + ARG1]
     V_TEST_PTR rbx, rax
     ja .bad_flags_type
     mov rax, [rbx + PyObject.ob_type]
@@ -1242,15 +1242,15 @@ DEF_FUNC_LOCAL dbm_open_fn, DOP_FRAME
     cmp qword [rbp - DOP_NARGS], 3
     jl .parse_path
     mov rbx, [rbp - DOP_ARGS]
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .bad_mode_type
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - DOP_MODE], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_fits_i64
     test eax, eax
     jz .mode_overflow

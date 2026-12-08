@@ -539,7 +539,7 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
 .bc_no_base:
 
     mov r13, [rbx]          ; r13 = body_func (args[0])
-    mov r14, [rbx + 8]     ; r14 = class_name (args[1])
+    mov r14, [rbx + ARG1]     ; r14 = class_name (args[1])
 
     ; Neither was checked, and both are dereferenced below: a function's code
     ; object off args[0], a str's characters off args[1].  `__build_class__

@@ -562,7 +562,7 @@ DEF_FUNC super_construct, SN_FRAME
 .sn_two_arg:
     mov rax, [rsi]
     mov [rbp - SN_TYPE], rax
-    mov rax, [rsi + 8]
+    mov rax, [rsi + ARG1]
     mov [rbp - SN_OBJ], rax
     jmp .sn_check_type
 
@@ -1052,7 +1052,7 @@ DEF_FUNC super_method_get, SDG_FRAME
     mov rax, [rdi]              ; self, always a pointer
     cmp rsi, 2
     jl .sdg_as_is
-    mov rcx, [rdi + 8]          ; the instance
+    mov rcx, [rdi + ARG1]          ; the instance
     test rcx, rcx
     jz .sdg_as_is
     LOAD_NONE rdx

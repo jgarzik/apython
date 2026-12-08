@@ -44,6 +44,25 @@
 %include "sync.inc"
 %include "value.inc"
 
+; Named byte offsets into a Value[] argument vector (args[0]..args[15]).
+; Enforced by lint.py (check_arg_slots) in place of raw [reg + 8*N] indexing.
+ARG0  equ 0
+ARG1  equ 8
+ARG2  equ 16
+ARG3  equ 24
+ARG4  equ 32
+ARG5  equ 40
+ARG6  equ 48
+ARG7  equ 56
+ARG8  equ 64
+ARG9  equ 72
+ARG10 equ 80
+ARG11 equ 88
+ARG12 equ 96
+ARG13 equ 104
+ARG14 equ 112
+ARG15 equ 120
+
 ; Standard global function with RBP frame
 %macro DEF_FUNC 1
     global %1:function (%1 %+ .end - %1)

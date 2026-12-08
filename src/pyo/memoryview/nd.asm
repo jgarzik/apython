@@ -61,9 +61,9 @@ DEF_FUNC memoryview_from_flags_fn, MFF_FRAME
     NO_KEYWORDS_RET "_from_flags() takes no keyword arguments", .mff_fail
     cmp rsi, 3
     jne .mff_arity
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - MFF_OBJ], rax
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .mff_fail
     movsxd rcx, eax

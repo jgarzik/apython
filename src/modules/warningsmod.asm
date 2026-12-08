@@ -2502,7 +2502,7 @@ DEF_FUNC_LOCAL wm_warn_resource_fn, WWR_FRAME
     jne .err_arity
     mov rax, [rdi]
     mov [rbp - WWR_MSG], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - WWR_SRC], rax
 
     mov edi, 1

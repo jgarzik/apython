@@ -214,7 +214,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jne .divmod_error
 
     mov rbx, [rdi]              ; args[0] = a (Value)
-    mov r12, [rdi + 8]          ; args[1] = b (Value)
+    mov r12, [rdi + ARG1]          ; args[1] = b (Value)
 
     ; nb_divmod first (with CPython's reflected-first rule for proper
     ; subclasses, then left's nb_divmod, then right's nb_divmod for __rdivmod__)
@@ -1099,7 +1099,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_KWARG0], r9
     cmp r8, 2
     jl .rnd_kw_scan_init
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - RND_KWARG1], r9
 .rnd_kw_scan_init:
     mov r10, [rax + PyTupleObject.ob_item]
@@ -1255,7 +1255,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 
 .rnd_two_arg:
     LOAD_NONE rax
-    cmp [rdi + 8], rax
+    cmp [rdi + ARG1], rax
     je .rnd_one_arg
     mov rbx, rdi                ; args array
     mov rdi, [rbx]
@@ -1263,7 +1263,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call int_unwrap
     mov rbx, rdi
     mov r8d, edx
@@ -2128,7 +2128,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
     cmp qword [rbp - BCX_NARGS], 2
     jne .bcx_first
     mov rdi, [rbp - BCX_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_TEST_PTR rdi, rax
     ja .bcx_first
     mov rax, [rdi + PyObject.ob_type]
@@ -2175,7 +2175,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
 
 .bcx_two:
     mov rdi, [rbp - BCX_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     lea rsi, [rbp - BCX_B]
     xor edx, edx                ; ...and never to the second
     call bcx_coerce
@@ -2235,7 +2235,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
 
 .bcx_bad_second:
     mov rdi, [rbp - BCX_ARGS]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     CSTRING rdi, `complex() second argument must be a number, not '\x01'`
     call set_type_error_with_name
     jmp .bcx_fail

@@ -990,7 +990,7 @@ DEF_FUNC_LOCAL future_method_init, FI_FRAME
     jne .bad_pos
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx]              ; kwname str
-    mov r9, [rdi + 8]           ; kwval
+    mov r9, [rdi + ARG1]           ; kwval
     mov [rbp - FI_LOOP], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_loop]
@@ -1158,7 +1158,7 @@ DEF_FUNC_LOCAL future_method_set_result
     NO_KEYWORDS_RET "set_result() takes no keyword arguments", .failed
     cmp rsi, 2
     jne .arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call future_set_result_impl
     ERR_M1 .failed
@@ -1179,7 +1179,7 @@ DEF_FUNC_LOCAL future_method_set_exception
     NO_KEYWORDS_RET "set_exception() takes no keyword arguments", .failed
     cmp rsi, 2
     jne .arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call future_set_exception_impl
     ERR_M1 .failed
@@ -1218,7 +1218,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
     jne .arity
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx]
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - FC_MSG], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_msg]
@@ -1232,7 +1232,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
     je .do_cancel
     cmp rsi, 2
     jne .arity
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - FC_MSG], r9
 
 .do_cancel:
@@ -1376,9 +1376,9 @@ DEF_FUNC_LOCAL future_method_add_done_callback, FMA_FRAME
     jne .arity
     mov r8, [rdi]
     mov [rbp - FMA_SELF], r8
-    mov r8, [rdi + 8]
+    mov r8, [rdi + ARG1]
     mov [rbp - FMA_FN], r8
-    mov r8, [rdi + 16]
+    mov r8, [rdi + ARG2]
     mov [rbp - FMA_CTX], r8
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx]
@@ -1394,7 +1394,7 @@ DEF_FUNC_LOCAL future_method_add_done_callback, FMA_FRAME
     jne .arity
     mov r8, [rdi]
     mov [rbp - FMA_SELF], r8
-    mov r8, [rdi + 8]
+    mov r8, [rdi + ARG1]
     mov [rbp - FMA_FN], r8
 
 .have_args:
@@ -1453,7 +1453,7 @@ DEF_FUNC_LOCAL future_method_remove_done_callback, FMR_FRAME
     cmp qword [r8 + PyFutureObject.fut_loop], 0
     je .uninit
     mov [rbp - FMR_SELF], r8
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - FMR_FN], rax
     mov qword [rbp - FMR_CLEARED], 0
 
@@ -2245,13 +2245,13 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
 
     mov rax, [rdi]
     mov [rbp - FIT_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - FIT_TYPE], rax
     mov qword [rbp - FIT_VAL], 0
     mov qword [rbp - FIT_TB], 0
     cmp rsi, 3
     jb .args_read
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rax, rcx
     je .check_tb
@@ -2259,7 +2259,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
 .check_tb:
     cmp rsi, 4
     jb .warn_throw
-    mov rax, [rdi + 24]
+    mov rax, [rdi + ARG3]
     LOAD_NONE rcx
     cmp rax, rcx
     je .warn_throw

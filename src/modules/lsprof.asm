@@ -1108,7 +1108,7 @@ DEF_FUNC_LOCAL lsprof_method_pystart, LCB_ERRBUF
     cmp rsi, 3
     jb .bad_arity
     mov rax, [rdi]                      ; self
-    mov rdx, [rdi + 8]                  ; code
+    mov rdx, [rdi + ARG1]                  ; code
     mov rdi, rax
     mov rsi, rdx
     call lsprof_enter_call
@@ -1142,7 +1142,7 @@ DEF_FUNC_LOCAL lsprof_method_pyreturn, LCB_ERRBUF
     cmp rsi, 4
     jb .bad_arity
     mov rax, [rdi]                      ; self
-    mov rsi, [rdi + 8]                  ; code
+    mov rsi, [rdi + ARG1]                  ; code
     mov rdi, rax
     call lsprof_leave_call
     LOAD_NONE rax
@@ -1179,8 +1179,8 @@ DEF_FUNC_LOCAL lsprof_method_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     test qword [rbx + PyProfilerObject.flags], POF_BUILTINS
     jz .ret_none
     mov r12, rdi                        ; save args
-    mov rdi, [r12 + 24]                 ; callable
-    mov rsi, [r12 + 32]                 ; arg0
+    mov rdi, [r12 + ARG3]                 ; callable
+    mov rsi, [r12 + ARG4]                 ; arg0
     call lsprof_resolve_cfunc           ; rax = key (or 0), rdx = userObj
     test rax, rax
     jz .ret_none
@@ -1227,8 +1227,8 @@ DEF_FUNC_LOCAL lsprof_method_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     test qword [rbx + PyProfilerObject.flags], POF_BUILTINS
     jz .ret_none
     mov r12, rdi
-    mov rdi, [r12 + 24]                 ; callable
-    mov rsi, [r12 + 32]                 ; arg0
+    mov rdi, [r12 + ARG3]                 ; callable
+    mov rsi, [r12 + ARG4]                 ; arg0
     call lsprof_resolve_cfunc           ; rax = key (or 0)
     test rax, rax
     jz .ret_none
@@ -1352,7 +1352,7 @@ DEF_FUNC_LOCAL lsprof_method_enable, LEN_FSIZE
     mov qword [rbp - LEN_KW1], 0
 
     ; Parse optional subcalls, builtins (args+1, nargs-1)
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     mov r12, rdi                        ; save user args base
     lea rdx, [rel lsp_enable_kwnames]
@@ -1936,7 +1936,7 @@ END_FUNC lsprof_init_impl
 ;; ============================================================================
 DEF_FUNC_LOCAL lsprof_method_init
     mov rax, [rdi]                      ; self
-    lea rcx, [rdi + 8]                  ; user_args
+    lea rcx, [rdi + ARG1]                  ; user_args
     dec rsi                             ; user_nargs
     mov rdi, rax
     mov rdx, rsi

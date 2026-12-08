@@ -1662,7 +1662,7 @@ DEF_FUNC exc_method_init, EMI_FRAME
 
 .emi_args:
     ; args = the tuple of everything after self
-    lea rbx, [rdi + 8]
+    lea rbx, [rdi + ARG1]
     dec rsi
     mov [rbp - EMI_TUP], rsi
     mov rdi, rsi
@@ -1724,7 +1724,7 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     jne .ewt_arity
     mov rax, [rdi]
     mov [rbp - EWT_SELF], rax
-    mov rdx, [rdi + 8]              ; the traceback, as a Value
+    mov rdx, [rdi + ARG1]              ; the traceback, as a Value
 
     LOAD_NONE rcx
     cmp rdx, rcx
@@ -1947,7 +1947,7 @@ DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     jne .ean_arity
     mov rax, [rdi]
     mov [rbp - EAN_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - EAN_NOTE], rax
     mov qword [rbp - EAN_NAME], 0
 

@@ -276,7 +276,7 @@ DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
     lea rcx, [rel code_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .ifc_type
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .ifc_type
     lea rcx, [rel str_type]
@@ -297,7 +297,7 @@ DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
     mov [rbp - IFC_OLD], rsi
     mov rdi, rax
     mov rdx, [rbp - IFC_ARGS]
-    mov rdx, [rdx + 8]
+    mov rdx, [rdx + ARG1]
     call icf_update
     mov rdi, [rbp - IFC_OLD]
     call obj_decref
@@ -339,7 +339,7 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     xor r8d, r8d                        ; modname = NULL
     cmp rsi, 2
     jb .iwc_make
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .iwc_make
@@ -381,7 +381,7 @@ DEF_FUNC_LOCAL impcore_make_union
     cmp rsi, 2
     jne .imu_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     extern union_type_or
     call union_type_or          ; err: 0 with no exc pending means NotImplemented

@@ -167,11 +167,13 @@ Every function has a docblock between heavy separators of exactly 79 columns
 - `*_steal*` helpers take ownership of their argument only on success; on
   failure the caller still owns it.
 
-### Named frame slots
+### Named frame and argument slots
 
-Never write a raw `[rbp - N]`. Define `equ` constants with a 2-3 letter prefix
+Never write a raw `[rbp - N]` or index a `Value[]` argument vector as raw
+`[reg + 8]`. Define frame-slot `equ` constants with a 2-3 letter prefix
 between the docblock and `DEF_FUNC`, and give the frame size a comment with
-the alignment arithmetic:
+the alignment arithmetic. Index `args` with `ARG0`..`ARG15` from `macros.inc`
+(or per-function semantic `equ`s); lint enforces both.
 
 ```nasm
 SA_OBJ    equ 8

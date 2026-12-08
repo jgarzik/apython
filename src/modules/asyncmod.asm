@@ -306,7 +306,7 @@ DEF_FUNC asyncio_wait_fd_func, AWFF_FRAME
     mov ebx, ebx                    ; zero-extend: same as and 0xffffffff
 
     mov rdi, [rbp - AWF_ARGS]
-    mov rdi, [rdi + 8]          ; the poll mask
+    mov rdi, [rdi + ARG1]          ; the poll mask
     call obj_as_index
     ERR_M1 .awf_fail
     shl rax, 32
@@ -402,7 +402,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
 
     ; Convert timeout (args[1]) to nanoseconds
     mov rdi, [rbp - WF_S1] ; restore args
-    mov rax, [rdi + 8]       ; args[1] payload
+    mov rax, [rdi + ARG1]       ; args[1] payload
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
     ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     extern int_unwrap

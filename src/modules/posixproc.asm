@@ -1139,7 +1139,7 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     mov [rbp - PPE_NAME], rax
     mov [rbp - PPE_ON], rdx
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     CSTRING rsi, "putenv: value"
     mov edx, POSIX_PATH_KIND_PLAIN
     call posix_path_arg

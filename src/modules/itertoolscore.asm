@@ -131,7 +131,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     jne .isn_34
 
     ; 2-arg form: islice(iterable, stop)
-    mov rdi, [rsi + 8]
+    mov rdi, [rsi + ARG1]
     IS_NONE rdi, rcx
     je .isn_check_indices
     call islice_parse_index
@@ -145,7 +145,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 
 .isn_34:
     ; 3/4-arg form: islice(iterable, start, stop[, step])
-    mov rdi, [rsi + 8]
+    mov rdi, [rsi + ARG1]
     IS_NONE rdi, rcx
     je .isn_parse_stop34
     call islice_parse_index
@@ -155,7 +155,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 
 .isn_parse_stop34:
     mov rsi, [rbp - ISN_ARGS]
-    mov rdi, [rsi + 16]
+    mov rdi, [rsi + ARG2]
     IS_NONE rdi, rcx
     je .isn_check_indices
     call islice_parse_index
@@ -176,7 +176,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     cmp qword [rbp - ISN_NARGS], 4
     jb .isn_have_args
     mov rsi, [rbp - ISN_ARGS]
-    mov rdi, [rsi + 24]
+    mov rdi, [rsi + ARG3]
     IS_NONE rdi, rcx
     je .isn_have_args
     call islice_parse_index
@@ -591,7 +591,7 @@ DEF_FUNC_LOCAL islice_setstate, ISS_FRAME
     jne .iss_arity
     mov rax, [rdi]
     mov [rbp - ISS_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - ISS_STATE], rax
 
     lea rdi, [rel is_pickle_warn_msg]

@@ -1047,7 +1047,7 @@ DEF_FUNC_LOCAL tc_winner_metatype, TWM_FRAME
     mov [rbp - TWM_ARGS], rdi
     mov qword [rbp - TWM_WIN], 0
 
-    mov rbx, [rdi + 8]                  ; the bases tuple
+    mov rbx, [rdi + ARG1]                  ; the bases tuple
     V_TEST_PTR rbx, rax
     ja .twm_done
     mov rax, [rbx + PyObject.ob_type]

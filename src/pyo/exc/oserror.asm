@@ -317,7 +317,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
 
     mov rax, [rsi]
     mov [rbp - ONW_ERRNO], rax
-    mov rax, [rsi + 8]
+    mov rax, [rsi + ARG1]
     mov [rbp - ONW_STRERR], rax
 
     ; Remap before interpreting the third argument. Only exact OSError may
@@ -353,7 +353,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     cmp qword [rbp - ONW_EFFN], 3
     jl .allocate
     mov rax, [rbp - ONW_ARGS]
-    mov r12, [rax + 16]
+    mov r12, [rax + ARG2]
     LOAD_NONE rsi
     cmp r12, rsi
     je .allocate
@@ -376,7 +376,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     cmp qword [rbp - ONW_EFFN], 5
     jne .trim
     mov rax, [rbp - ONW_ARGS]
-    mov rcx, [rax + 32]         ; args[3] is the Windows-only winerror
+    mov rcx, [rax + ARG4]         ; args[3] is the Windows-only winerror
     LOAD_NONE rsi
     cmp rcx, rsi
     je .trim
@@ -473,7 +473,7 @@ DEF_FUNC oserror_method_new, 8
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jz .not_oserror
     lea rdx, [rsi - 1]
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     test rbx, rbx
     jz .construct

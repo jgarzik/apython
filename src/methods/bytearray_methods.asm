@@ -451,7 +451,7 @@ DEF_FUNC bytearray_method_getitem
     REQUIRE_SELF bytearray_type, "__getitem__"
     cmp rsi, 2
     jne .badg_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_subscript  ; err: its 0 is this method's own answer
     leave
@@ -472,8 +472,8 @@ DEF_FUNC bytearray_method_setitem
     REQUIRE_SELF bytearray_type, "__setitem__"
     cmp rsi, 3
     jne .bads_bad
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_ass_subscript
     ERR_M1 .bads_fail
@@ -497,7 +497,7 @@ DEF_FUNC bytearray_method_delitem
     REQUIRE_SELF bytearray_type, "__delitem__"
     cmp rsi, 2
     jne .badd_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx                ; a NULL value Value means delete
     call bytearray_ass_subscript
@@ -522,7 +522,7 @@ DEF_FUNC bytearray_method_contains
     REQUIRE_SELF bytearray_type, "__contains__"
     cmp rsi, 2
     jne .badc_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_contains
     ERR_M1 .badc_fail

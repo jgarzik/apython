@@ -976,7 +976,7 @@ DEF_FUNC_LOCAL gdbm_method_nextkey, GNK_FRAME
     push rbx
     NO_KEYWORDS_RET "nextkey() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     xor esi, esi
     call gdbm_parse_datum
     ERR_NULL .fail
@@ -1119,11 +1119,11 @@ DEF_FUNC_LOCAL gdbm_method_get, GGET_FRAME
     LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
 .have_def:
     mov [rbp - GGET_DEF], rax
 
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call gdbm_subscript                 ; err: KeyError is caught below
     test rax, rax
@@ -1165,12 +1165,12 @@ DEF_FUNC_LOCAL gdbm_method_setdefault, GSD_FRAME
     NO_KEYWORDS_RET "setdefault() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GSD_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - GSD_KEY], rax
     LOAD_NONE rax
     cmp rsi, 3
     jl .have_def
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
 .have_def:
     mov [rbp - GSD_DEF], rax
 
@@ -1290,7 +1290,7 @@ END_FUNC gdbm_method_bool
 ;; ============================================================================
 DEF_FUNC_LOCAL gdbm_method_contains
     NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call gdbm_contains
     ERR_M1 .fail
@@ -1316,7 +1316,7 @@ END_FUNC gdbm_method_contains
 ;; ============================================================================
 DEF_FUNC_LOCAL gdbm_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call gdbm_subscript
     ERR_NULL .fail
@@ -1333,8 +1333,8 @@ END_FUNC gdbm_method_getitem
 ;; ============================================================================
 DEF_FUNC_LOCAL gdbm_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call gdbm_ass_sub
     ERR_M1 .fail
@@ -1352,7 +1352,7 @@ END_FUNC gdbm_method_setitem
 ;; ============================================================================
 DEF_FUNC_LOCAL gdbm_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx
     call gdbm_ass_sub
@@ -1394,7 +1394,7 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     ; Optional arg 2: flags (default 'r')
     cmp rsi, 2
     jl .parse_path
-    mov rbx, [rdi + 8]
+    mov rbx, [rdi + ARG1]
     V_TEST_PTR rbx, rax
     ja .bad_flags_type
     mov rax, [rbx + PyObject.ob_type]
@@ -1481,15 +1481,15 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     cmp qword [rbp - GOP_NARGS], 3
     jl .parse_path
     mov rbx, [rbp - GOP_ARGS]
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .bad_mode_type
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - GOP_MODE], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_fits_i64
     test eax, eax
     jz .mode_overflow

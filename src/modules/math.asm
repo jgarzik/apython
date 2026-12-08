@@ -2310,7 +2310,7 @@ DEF_FUNC_LOCAL math_log, MLG_FRAME
     movsd [rbp - MLG_X], xmm0
 
     mov rdi, [rbp - MLG_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call mlg_natural_log
     ERR_M1 .mlg_fail
     test eax, eax
@@ -2366,7 +2366,7 @@ DEF_FUNC_LOCAL math_log, MLG_FRAME
     jmp .mlg_type
 .mlg_type1:
     mov rsi, [rbp - MLG_ARGS]
-    mov rsi, [rsi + 8]
+    mov rsi, [rsi + ARG1]
 .mlg_type:
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
@@ -3102,7 +3102,7 @@ DEF_FUNC_LOCAL math_sumprod, MSP_FRAME
     jz .msp_p_not_iter
     mov [rbp - MSP_IP], rax
     mov rdi, [rbp - MSP_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_TEST_PTR rdi, rax
     ja .msp_q_not_iter
     call get_iterator_opt       ; err: .msp_q_not_iter asks whether it raised
@@ -3303,7 +3303,7 @@ DEF_FUNC_LOCAL math_sumprod, MSP_FRAME
     mov rdi, [rbp - MSP_IP]
     call obj_decref
     mov rsi, [rbp - MSP_ARGS]
-    mov rsi, [rsi + 8]
+    mov rsi, [rsi + ARG1]
     CSTRING rdi, `'\x01' object is not iterable`
     call set_type_error_with_name
     leave

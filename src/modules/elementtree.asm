@@ -668,13 +668,13 @@ DEF_FUNC_LOCAL et_element_method_init, EI_FRAME
     ja .too_many
 
     mov r8, [rbp - EI_ARGS]
-    mov rdx, [r8 + 8]                   ; tag
+    mov rdx, [r8 + ARG1]                   ; tag
     mov [rbp - EI_TAG], rdx
 
     xor edi, edi                        ; attrib = 0 (default empty)
     cmp rax, 3
     jb .do_merge
-    mov rdi, [r8 + 16]                  ; positional attrib
+    mov rdi, [r8 + ARG2]                  ; positional attrib
 .do_merge:
     mov rsi, [rbp - EI_KWN]
     mov rax, [rbp - EI_NPOS]
@@ -1051,7 +1051,7 @@ END_FUNC et_elem_tp_iter
 DEF_FUNC_LOCAL et_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rcx
     call et_elem_subscript
     leave
@@ -1066,8 +1066,8 @@ END_FUNC et_method_getitem
 DEF_FUNC_LOCAL et_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rcx
     call et_elem_ass_subscript
     ERR_M1 .fail
@@ -1085,7 +1085,7 @@ END_FUNC et_method_setitem
 DEF_FUNC_LOCAL et_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     xor edx, edx
     mov rdi, rcx
     call et_elem_ass_subscript

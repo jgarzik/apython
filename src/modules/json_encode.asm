@@ -740,27 +740,27 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
 
 .chk_seps:
     ; arg 4 (key_separator) and arg 5 (item_separator) must be str
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call je_is_str
     test eax, eax
     jz .bad_ksep
-    mov rdi, [rbx + 40]
+    mov rdi, [rbx + ARG5]
     call je_is_str
     test eax, eax
     jz .bad_isep
 
     ; arg 6 (sort_keys), arg 7 (skipkeys), arg 8 (allow_nan) -> bool
-    mov rdi, [rbx + 48]
+    mov rdi, [rbx + ARG6]
     call obj_is_true
     ERR_M1 .fail
     mov [rbp - ETN_SORT], rax
 
-    mov rdi, [rbx + 56]
+    mov rdi, [rbx + ARG7]
     call obj_is_true
     ERR_M1 .fail
     mov [rbp - ETN_SKIP], rax
 
-    mov rdi, [rbx + 64]
+    mov rdi, [rbx + ARG8]
     call obj_is_true
     ERR_M1 .fail
     mov [rbp - ETN_NAN], rax
@@ -776,19 +776,19 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     mov rcx, [rbx]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_markers], rcx
-    mov rcx, [rbx + 8]
+    mov rcx, [rbx + ARG1]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_default], rcx
-    mov rcx, [rbx + 16]
+    mov rcx, [rbx + ARG2]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_encoder], rcx
-    mov rcx, [rbx + 24]
+    mov rcx, [rbx + ARG3]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_indent], rcx
-    mov rcx, [rbx + 32]
+    mov rcx, [rbx + ARG4]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_key_sep], rcx
-    mov rcx, [rbx + 40]
+    mov rcx, [rbx + ARG5]
     INCREF_V rcx, rdx
     mov [rax + PyJsonEncoderObject.je_item_sep], rcx
 
@@ -801,7 +801,7 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
 
     ; Detect fast path when encoder is native encode_basestring(_ascii)
     mov qword [rax + PyJsonEncoderObject.je_fast_mode], 0
-    mov rcx, [rbx + 16]
+    mov rcx, [rbx + ARG2]
     V_TEST_PTR rcx, rdx
     ja .track
     extern builtin_func_type

@@ -76,7 +76,7 @@ DEF_FUNC_LOCAL scalar_method_new
     test rsi, rsi
     jz .sdn_bad
     mov rbx, [rdi]                      ; cls
-    lea r12, [rdi + 8]                  ; the rest of the arguments
+    lea r12, [rdi + ARG1]                  ; the rest of the arguments
     dec rsi
     V_TEST_PTR rbx, rax
     ja .sdn_bad
@@ -189,7 +189,7 @@ extern format_apply_spec
 DEF_FUNC builtin_method_format
     cmp rsi, 2
     jne .bmf_bad
-    mov rax, [rdi + 8]                  ; the format spec
+    mov rax, [rdi + ARG1]                  ; the format spec
     V_TEST_PTR rax, rcx
     ja .bmf_bad_spec
     mov rcx, [rax + PyObject.ob_type]
@@ -224,7 +224,7 @@ END_FUNC builtin_method_format
 DEF_FUNC object_method_format
     cmp rsi, 2
     jne .omf_bad
-    mov rax, [rdi + 8]                  ; the format spec
+    mov rax, [rdi + ARG1]                  ; the format spec
     V_TEST_PTR rax, rcx
     ja .omf_bad_spec
     mov rcx, [rax + PyObject.ob_type]
@@ -360,7 +360,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     mov [rbp - ORX_ARGS], rax   ; args[0] = self
     push rdi
     sub rsp, 8
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     extern obj_as_index
     call obj_as_index
     ERR_M1 .orx_fail
@@ -2320,7 +2320,7 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 2
     jne .ome_error
-    mov rbx, [rdi + 8]          ; other
+    mov rbx, [rdi + ARG1]          ; other
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
     ja .ome_identity
@@ -2386,7 +2386,7 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 2
     jne .omn_error
-    mov rbx, [rdi + 8]          ; other
+    mov rbx, [rdi + ARG1]          ; other
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
     ja .omn_identity
@@ -2721,7 +2721,7 @@ DEF_FUNC generic_method_contains
     mov rcx, [rcx + PySequenceMethods.sq_contains]
     test rcx, rcx
     jz .gmc_error
-    mov rsi, [rdi + 8]          ; the item, as a Value
+    mov rsi, [rdi + ARG1]          ; the item, as a Value
     mov rdi, rax
     call rcx
     movsxd rax, eax             ; 0 or 1, or -1 with it raised
@@ -2925,7 +2925,7 @@ DEF_FUNC new_from_slot, 8               ; 3 pushes, so rsp is 16-aligned
     jz .nfs_no_ctor                     ; an owner with no constructor at all
 
     mov rdi, [r12]                      ; cls
-    lea rsi, [r12 + 8]                  ; the arguments after cls
+    lea rsi, [r12 + ARG1]                  ; the arguments after cls
     lea rdx, [r13 - 1]
     pop r13
     pop r12
@@ -3036,7 +3036,7 @@ DEF_FUNC bytes_method_new
     call new_check_class
     ERR_NULL .failed
     mov rdi, rax
-    lea rsi, [rbx + 8]
+    lea rsi, [rbx + ARG1]
     lea rdx, [r12 - 1]
     call bytes_type_call        ; err: its 0 is also this wrapper's failure
     jmp .out

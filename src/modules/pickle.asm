@@ -491,7 +491,7 @@ DEF_FUNC_LOCAL pickler_method_dump, PMD_FRAME
     jz .pmd_uninit
     mov [rbp - PMD_A0], rax
     mov [rbp - PMD_A0 + 8], rcx
-    mov rdx, [rdi + 8]          ; obj
+    mov rdx, [rdi + ARG1]          ; obj
     mov [rbp - PMD_A0 + 16], rdx
     lea rdi, [rel pk_bf_pickler_dump]
     lea rsi, [rbp - PMD_A0]
@@ -615,9 +615,9 @@ DEF_FUNC_LOCAL unpickler_method_find_class, UMF_FRAME
     LOAD_NONE rcx
 .umf_have_impl:
     mov [rbp - UMF_A0], rcx
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     mov [rbp - UMF_A0 + 8], rdx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - UMF_A0 + 16], rdx
     lea rdi, [rel pk_bf_unpickler_find_class]
     lea rsi, [rbp - UMF_A0]

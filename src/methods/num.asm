@@ -484,14 +484,14 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     jl .itb_have_args
     ; obj_as_index, not a int immediate test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
-    mov rdi, [rbx + 8]                          ; args[1] = length
+    mov rdi, [rbx + ARG1]                          ; args[1] = length
     call obj_as_index
     ERR_M1 .itb_fail
     mov [rbp - ITB_LEN], rax
 
     cmp r12, 3
     jl .itb_have_args
-    mov rdi, [rbx + 16]                         ; args[2] = byteorder
+    mov rdi, [rbx + ARG2]                         ; args[2] = byteorder
     call itb_order_from_str
     test rax, rax
     jz .itb_order_error
@@ -691,7 +691,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     test rax, rax
     jnz .ifb_have_value
     mov rdi, [rbp - IFB_ARGS]
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
 .ifb_have_value:
     V_TEST_PTR rax, rcx
     ja .ifb_convert
@@ -729,7 +729,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     cmp rsi, 3
     jl .ifb_have_order
     mov rdi, [rbp - IFB_ARGS]
-    mov rdi, [rdi + 16]            ; args[2] = byteorder
+    mov rdi, [rdi + ARG2]            ; args[2] = byteorder
     mov [rbp - IFB_NARGS], rsi
     call itb_order_from_str
     mov rsi, [rbp - IFB_NARGS]
@@ -1413,7 +1413,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 
     ; Read as a PyStrObject whatever it was, so `float.fromhex(0)` refuses the
     ; TYPE rather than reading a small integer's Value as a pointer.
-    mov rdi, [rdi + 8]              ; args[1]
+    mov rdi, [rdi + ARG1]              ; args[1]
     CSTRING rsi, "bad argument type for built-in operation"
     call str_require_str
     ERR_NULL .ffh_fail
@@ -1937,7 +1937,7 @@ END_FUNC float_classmethod_fromhex
 DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
     push rbx
 
-    mov rdi, [rdi + 8]              ; args[1]
+    mov rdi, [rdi + ARG1]              ; args[1]
     ; CPython's _PyArg_BadArgument names None as "None" and every other type by
     ; tp_name, so the \x01 composer -- which always answers tp_name, and is
     ; right to, since "'NoneType' object is not callable" is CPython's own

@@ -133,7 +133,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     jl .bh_no_sep
     push rdi
     push rsi
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call bh_sep_char             ; refuses anything but a 1-char str
     pop rsi
     pop rdi
@@ -384,7 +384,7 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     jne .bfh_args
     mov rax, [rdi]
     mov [rbp - BFH_TYPE], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_TEST_PTR rdi, rax
     ja .bfh_type
     mov rax, [rdi + PyObject.ob_type]
@@ -716,7 +716,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp rsi, 4
     jg .baf_argerr
     mov [rbp - BAF_END], rdx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - BAF_ARG], rax
 
     ; The subject: a bytearray keeps its bytes out of line, so reading data
@@ -736,7 +736,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp qword [rbp - BAF_NARGS], 3
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     LOAD_NONE rax
     cmp rdi, rax
     je .baf_start_clamped
@@ -757,7 +757,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp qword [rbp - BAF_NARGS], 4
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     LOAD_NONE rax
     cmp rdi, rax
     je .baf_window
@@ -1002,7 +1002,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jg .bc_error
 
     mov rax, [rdi]              ; self
-    mov rcx, [rdi + 8]         ; sub
+    mov rcx, [rdi + ARG1]         ; sub
     mov [rbp - BC_SELF], rax
     mov [rbp - BC_SUB], rcx
     mov [rbp - BC_ARGS], rdi
@@ -1045,7 +1045,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     cmp qword [rbp - BC_NARGS], 3
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     LOAD_NONE rax
     cmp rdi, rax
     je .bc_start_ok
@@ -1067,7 +1067,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     cmp qword [rbp - BC_NARGS], 4
     jl .bc_have_range
     mov rdi, [rbp - BC_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     LOAD_NONE rax
     cmp rdi, rax
     je .bc_have_range
@@ -1243,7 +1243,7 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     jg .bf_error
 
     mov rax, [rdi]              ; self
-    mov rcx, [rdi + 8]         ; sub
+    mov rcx, [rdi + ARG1]         ; sub
     mov [rbp - BF_SELF], rax
     mov [rbp - BF_SUB], rcx
     mov [rbp - BF_ARGS], rdi
@@ -1278,7 +1278,7 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     cmp qword [rbp - BF_NARGS], 3
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     LOAD_NONE rax
     cmp rdi, rax
     je .bf_start_ok
@@ -1295,7 +1295,7 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     cmp qword [rbp - BF_NARGS], 4
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     LOAD_NONE rax
     cmp rdi, rax
     je .bf_have_range
@@ -1953,7 +1953,7 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     je .br_no_count
     cmp rsi, 4
     jne .br_error
-    mov rax, [rdi + 24]
+    mov rax, [rdi + ARG3]
     mov [rbp - BR_COUNT], rax   ; the raw Value; converted once the operands are
     jmp .br_have_count          ; out, because obj_as_index can raise
 .br_no_count:
@@ -1961,8 +1961,8 @@ DEF_FUNC bytes_method_replace, BR_FRAME
 .br_have_count:
 
     mov rax, [rdi]              ; self
-    mov rcx, [rdi + 8]         ; old
-    mov rdx, [rdi + 16]         ; new
+    mov rcx, [rdi + ARG1]         ; old
+    mov rdx, [rdi + ARG2]         ; new
     mov [rbp - BR_SELF], rax
     mov [rbp - BR_OLD], rcx
     mov [rbp - BR_NEW], rdx
@@ -2285,11 +2285,11 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
 .bsp_pos_args:
     cmp r13, 2
     jl .bsp_kw_args
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - BSP_SEPV], rax
     cmp r13, 3
     jl .bsp_kw_args
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - BSP_MAXV], rax
 .bsp_kw_args:
     test r12, r12
@@ -2793,7 +2793,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     jne .bj_error
 
     mov rax, [rdi]              ; self = separator bytes
-    mov rcx, [rdi + 8]         ; the sequence Value
+    mov rcx, [rdi + ARG1]         ; the sequence Value
     mov [rbp - BJ_SEP], rax
     mov [rbp - BJ_LIST], rcx
     mov qword [rbp - BJ_TMP], 0
@@ -2806,7 +2806,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ; The loop below indexes ob_item directly, so check that the operand is a
     ; heap pointer to a list or tuple before dereferencing ob_type; any other
     ; iterable (or non-pointer immediate) goes through .bj_materialise.
-    V_TEST_PTR_M [rdi + 8], rdx
+    V_TEST_PTR_M [rdi + ARG1], rdx
     ja .bj_materialise
     mov rdx, [rcx + PyObject.ob_type]
     lea r8, [rel list_type]
@@ -2820,7 +2820,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ; iterable", not the generic one tuple() would raise, so the question is
     ; asked before the tuple is built.
     mov [rbp - BJ_ARGS], rdi
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_TEST_PTR rdi, rax
     ja .bj_not_iterable_pop
     extern get_iterator_opt
@@ -2831,7 +2831,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov rdi, rax
     call obj_decref
     mov rdi, [rbp - BJ_ARGS]
-    lea rsi, [rdi + 8]          ; &args[1]
+    lea rsi, [rdi + ARG1]          ; &args[1]
     lea rdi, [rel tuple_type]
     mov edx, 1
     call tuple_type_call        ; raises for a non-iterable, as CPython does -- err: the 0 is tested just below

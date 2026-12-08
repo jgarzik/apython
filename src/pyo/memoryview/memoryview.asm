@@ -1419,7 +1419,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     jz .mvt_argerr
     mov rax, [rdi]
     mov [rbp - MVM_SELF], rax
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - MVM_ARG], rax
     mov qword [rbp - MVM_TMP], 0
     mov rdi, rax
@@ -1586,7 +1586,7 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     jz .mvc_argerr
     mov rax, [rdi]
     mov [rbp - MVC_SELF], rax
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - MVC_ARGS], rax
     mov qword [rbp - MVC_KW0], 0
     mov qword [rbp - MVC_KW1], 0
@@ -1769,7 +1769,7 @@ DEF_FUNC memoryview_method_hex, MVH_FRAME
     cmp rsi, 3
     ja .mvh_too_many
     lea rdx, [rsi - 1]          ; how many beyond self
-    lea rsi, [rdi + 8]          ; and where they start
+    lea rsi, [rdi + ARG1]          ; and where they start
     mov rdi, [rdi]
     MV_LIVE_OR rdi, .mvh_released
     call memoryview_method_hex_self   ; err: its 0 is this method's own answer
@@ -2620,7 +2620,7 @@ DEF_FUNC memoryview_method_getitem
     REQUIRE_SELF memoryview_type, "__getitem__"
     cmp rsi, 2
     jne .mdg_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call memoryview_subscript ; err: its 0 is this method's own answer
     leave
@@ -2638,8 +2638,8 @@ DEF_FUNC memoryview_method_setitem
     REQUIRE_SELF memoryview_type, "__setitem__"
     cmp rsi, 3
     jne .mds_bad
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call memoryview_ass_subscript
     ERR_M1 .mds_fail

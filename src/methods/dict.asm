@@ -68,7 +68,7 @@ DEF_FUNC dict_method_get, DMG_FRAME
 
     ; dict_get(self, key)
     mov rdi, rbx
-    mov rsi, [rax + 8]      ; key Value -- dict_get unpacks it itself, so
+    mov rsi, [rax + ARG1]      ; key Value -- dict_get unpacks it itself, so
     call dict_get       ; decoding here would hand it a bare payload
     ERR_PENDING .dg_fail
     test rax, rax               ; a Value, and 0 is the only miss
@@ -78,7 +78,7 @@ DEF_FUNC dict_method_get, DMG_FRAME
     mov rcx, [rbp - DMG_ARGS]
     cmp r12, 3
     jl .dg_ret_none
-    mov rax, [rcx + 16]     ; args[2], the default
+    mov rax, [rcx + ARG2]     ; args[2], the default
     INCREF_V rax, rdx
     pop r12
     pop rbx
@@ -177,7 +177,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     mov r14, rdi            ; r14 = args
     mov rbx, [r14]          ; self
     mov r12, rsi            ; nargs
-    mov r13, [r14 + 8]      ; args[1], the key Value
+    mov r13, [r14 + ARG1]      ; args[1], the key Value
 
     ; An empty dict has no such key, whatever the key: CPython answers before
     ; it hashes, so `{}.pop([])` is a KeyError and `{}.pop([], 0)` is 0.
@@ -208,7 +208,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
 .dpop2_not_found:
     cmp r12, 3
     jl .dpop2_error
-    mov rax, [r14 + 16]     ; args[2], the default
+    mov rax, [r14 + ARG2]     ; args[2], the default
     INCREF_V rax, rdx
     pop r15
     pop r14
@@ -219,7 +219,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     ret
 
 .dpop2_error:
-    mov rdi, [r14 + 8]         ; the key Value, still in the argument array
+    mov rdi, [r14 + ARG1]         ; the key Value, still in the argument array
     call set_key_error
 .dpop2_fail:
     RET_NULL
@@ -355,7 +355,7 @@ DEF_FUNC dict_method_update, DU_FRAME
 
     ; ---- positional argument: a mapping, or an iterable of pairs ----------
     mov rdi, [rbp - DU_ARGS]
-    mov r12, [rdi + 8]
+    mov r12, [rdi + ARG1]
     V_TEST_PTR r12, rax
     ja .du_from_pairs               ; an immediate is not a mapping; let the
                                     ; iterator protocol produce the TypeError
@@ -855,10 +855,10 @@ DEF_FUNC_BARE dict_method_setdefault
     mov rax, rdi            ; args
     mov rdi, [rax]          ; self (dict)
     mov rdx, rsi            ; nargs
-    mov rsi, [rax + 8]      ; key Value
+    mov rsi, [rax + ARG1]      ; key Value
     cmp rdx, 3
     jl .dms_none
-    mov rdx, [rax + 16]     ; default Value
+    mov rdx, [rax + ARG2]     ; default Value
     jmp dict_setdefault
 .dms_none:
     LOAD_NONE rdx
@@ -904,7 +904,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; If nargs >= 3, use args[2] as value
     cmp rsi, 3
     jl .dfk_check_fast
-    mov rax, [rdi + 16]            ; args[2] Value
+    mov rax, [rdi + ARG2]            ; args[2] Value
     mov [rbp - DFK_VAL], rax
 
 .dfk_check_fast:
@@ -914,7 +914,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     lea rcx, [rel dict_type]
     cmp rax, rcx
     jne .dfk_get_iter
-    mov rbx, [rdi + 8]             ; args[1] = iterable
+    mov rbx, [rdi + ARG1]             ; args[1] = iterable
     V_TEST_PTR rbx, rax
     ja .dfk_get_iter
     mov rax, [rbx + PyObject.ob_type]
@@ -954,7 +954,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; Get iterator from args[1] (iterable)
     ; One Value per argument slot, so args[1] is at +8 and args[2] at +16.
     mov rax, rdi                   ; save args ptr
-    mov rdi, [rax + 8]            ; args[1], the iterable
+    mov rdi, [rax + ARG1]            ; args[1], the iterable
     extern get_iterator
     call get_iterator
     ERR_NULL .dfk_no_iter
@@ -1361,7 +1361,7 @@ DEF_FUNC_BARE dict_method_getitem
     ja .ddg_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddg_error
-    mov rsi, [rdi + 8]          ; the key Value
+    mov rsi, [rdi + ARG1]          ; the key Value
     mov rdi, rax
     jmp dict_subscript
 .ddg_error:
@@ -1382,8 +1382,8 @@ DEF_FUNC dict_method_setitem
     ja .dds_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .dds_error
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call dict_set
     ERR_M1 .dds_fail
@@ -1409,7 +1409,7 @@ DEF_FUNC dict_method_delitem
     ja .ddd_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddd_error
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call dict_del
     ERR_M1 .ddd_fail
@@ -1439,7 +1439,7 @@ DEF_FUNC dict_method_contains
     ja .ddc_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddc_error
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     extern dict_contains
     call dict_contains

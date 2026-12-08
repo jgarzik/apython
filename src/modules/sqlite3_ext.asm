@@ -172,7 +172,7 @@ DEF_FUNC sq_create_function, SCF_FRAME
     mov [rbp - SCF_DB], rcx
 
     mov rdi, [rbp - SCF_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SCF_NAME], rax
@@ -190,7 +190,7 @@ DEF_FUNC sq_create_function, SCF_FRAME
     mov [rbp - SCF_FLAGS], rax
 
     mov rax, [rbp - SCF_ARGS]
-    mov rdi, [rax + 32]
+    mov rdi, [rax + ARG4]
     mov [rbp - SCF_FN], rdi
     LOAD_NONE rcx
     cmp rdi, rcx
@@ -277,7 +277,7 @@ DEF_FUNC sq_create_aggregate, SCAG_FRAME
     mov [rbp - SCAG_DB], rcx
 
     mov rdi, [rbp - SCAG_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SCAG_NAME], rax
@@ -289,7 +289,7 @@ DEF_FUNC sq_create_aggregate, SCAG_FRAME
     mov [rbp - SCAG_NARG], rax
 
     mov rax, [rbp - SCAG_ARGS]
-    mov rdi, [rax + 24]
+    mov rdi, [rax + ARG3]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_agg
@@ -379,7 +379,7 @@ DEF_FUNC sq_create_window, SCW_FRAME
     mov [rbp - SCW_DB], rcx
 
     mov rdi, [rbp - SCW_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SCW_NAME], rax
@@ -391,7 +391,7 @@ DEF_FUNC sq_create_window, SCW_FRAME
     mov [rbp - SCW_NARG], rax
 
     mov rax, [rbp - SCW_ARGS]
-    mov rdi, [rax + 24]
+    mov rdi, [rax + ARG3]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_win
@@ -485,13 +485,13 @@ DEF_FUNC sq_create_collation, SCC_FRAME
     mov [rbp - SCC_DB], rcx
 
     mov rdi, [rbp - SCC_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SCC_NAME], rax
 
     mov rax, [rbp - SCC_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_coll
@@ -572,7 +572,7 @@ DEF_FUNC sq_set_authorizer, SSA_FRAME
     mov [rbp - SSA_NODE], rax
 
     mov rax, [rbp - SSA_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_auth
@@ -669,7 +669,7 @@ DEF_FUNC sq_set_progress, SSP_FRAME
     mov [rbp - SSP_N], rax
 
     mov rax, [rbp - SSP_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_prog
@@ -748,7 +748,7 @@ DEF_FUNC sq_set_trace, SSTC_FRAME
     mov [rbp - SSTC_NODE], rax
 
     mov rax, [rbp - SSTC_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .clear_trace
@@ -946,7 +946,7 @@ DEF_FUNC sq_serialize, SSER_FRAME
     mov [rbp - SSER_DB], rcx
 
     mov rdi, [rbp - SSER_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SSER_NAME], rax
@@ -1038,13 +1038,13 @@ DEF_FUNC sq_deserialize, SDES_FRAME
     mov [rbp - SDES_DB], rcx
 
     mov rdi, [rbp - SDES_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SDES_NAME], rax
 
     mov rdi, [rbp - SDES_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call sq_arg_bytes_like
     ERR_NULL .fail
     mov [rbp - SDES_SRC], rax
@@ -1173,13 +1173,13 @@ DEF_FUNC sq_load_ext, SLE_FRAME
     mov [rbp - SLE_DB], rcx
 
     mov rdi, [rbp - SLE_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SLE_PATH], rax
 
     mov rax, [rbp - SLE_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .no_entry
@@ -1270,25 +1270,25 @@ DEF_FUNC sq_blob_open, SBO_FRAME
     mov [rbp - SBO_DB], rcx
 
     mov rdi, [rbp - SBO_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBO_DBN], rax
 
     mov rdi, [rbp - SBO_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBO_TBL], rax
 
     mov rdi, [rbp - SBO_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBO_COL], rax
 
     mov rdi, [rbp - SBO_ARGS]
-    mov rdi, [rdi + 32]
+    mov rdi, [rdi + ARG4]
     call sq_arg_int64_strict
     ERR_M1 .fail
     mov [rbp - SBO_ROWID], rax
@@ -1597,7 +1597,7 @@ DEF_FUNC sq_blob_write, SBW_FRAME
     mov [rbp - SBW_BLOB], rcx
 
     mov rdi, [rbp - SBW_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_bytes_like
     ERR_NULL .fail
     mov [rbp - SBW_SRC], rax
@@ -1686,7 +1686,7 @@ DEF_FUNC sq_backup_init, SBI2_FRAME
     mov [rbp - SBI2_DST], rcx
 
     mov rdi, [rbp - SBI2_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBI2_DN], rax
@@ -1704,7 +1704,7 @@ DEF_FUNC sq_backup_init, SBI2_FRAME
     mov [rbp - SBI2_SRC], rcx
 
     mov rdi, [rbp - SBI2_ARGS]
-    mov rdi, [rdi + 24]
+    mov rdi, [rdi + ARG3]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBI2_SN], rax

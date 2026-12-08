@@ -460,7 +460,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     jne .enum_get_iter
 
     ; start = index(args[1]) (positional, arbitrary-precision int Value)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov [rbp - EN_BADVAL], rdi
     call enum_parse_start
     ERR_PENDING .enum_fail
@@ -1749,7 +1749,7 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
 
 .filter_get_iter:
     ; Get iterator from args[1]
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call get_iterator
     ERR_NULL .filter_iter_failed
     mov rbx, rax             ; rbx = underlying iterator

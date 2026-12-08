@@ -153,7 +153,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 
     mov rax, [rdi]
     mov [rbp - ISI_OBJ], rax   ; the object as a Value, for __instancecheck__
-    mov rcx, [rdi + 8]         ; rcx = args[1] = type_to_check Value
+    mov rcx, [rdi + ARG1]         ; rcx = args[1] = type_to_check Value
 
     ; Get obj's type (immediate-aware)
     V_IS_INT rax, r8
@@ -443,7 +443,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
 
     mov rdx, [rdi]             ; rdx = args[0] = cls Value
     mov [rbp - ISC_CLS], rdx
-    mov rcx, [rdi + 8]         ; rcx = args[1] = parent Value
+    mov rcx, [rdi + ARG1]         ; rcx = args[1] = parent Value
 
     ; The SECOND argument decides first:
     V_TEST_PTR rcx, rax

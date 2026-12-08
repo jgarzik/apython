@@ -45,7 +45,7 @@ DEF_FUNC set_method_add
 
     mov rax, rdi            ; args ptr
     mov rdi, [rax]          ; self (set)
-    mov rsi, [rax + 8]     ; elem payload
+    mov rsi, [rax + ARG1]     ; elem payload
     call set_add
     ERR_M1 .sma_fail
 
@@ -77,7 +77,7 @@ DEF_FUNC set_method_remove, 8           ; + 1 push = 16-aligned
 
     mov rax, rdi
     mov rdi, [rax]          ; self
-    mov rsi, [rax + 8]      ; elem Value
+    mov rsi, [rax + ARG1]      ; elem Value
     mov rbx, rsi            ; keep elem for KeyError(elem) if absent
     call set_remove
     ERR_M1 .smr_fail
@@ -123,7 +123,7 @@ DEF_FUNC set_method_discard
 
     mov rax, rdi
     mov rdi, [rax]          ; self
-    mov rsi, [rax + 8]     ; elem payload
+    mov rsi, [rax + ARG1]     ; elem payload
     call set_remove
     ERR_M1 .smd_fail
     ; Ignore return value (don't care if not found)
@@ -349,7 +349,7 @@ DEF_FUNC_LOCAL set_binop_union
     cmp rsi, 2
     jne .smu_error
     mov r12, [rdi]
-    mov r13, [rdi + 8]
+    mov r13, [rdi + ARG1]
     xor r14d, r14d
     V_TEST_PTR r13, rax
     ja .smu_coerce
@@ -434,7 +434,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     cmp rsi, 2
     jl .supd_done
 
-    mov r12, [rdi + 8]      ; the source Value
+    mov r12, [rdi + ARG1]      ; the source Value
     V_TEST_PTR r12, rax
     ja .supd_materialise
     mov rax, [r12 + PyObject.ob_type]
@@ -495,7 +495,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 
 .supd_materialise:
     ; Any other iterable: materialise it and add the elements one by one.
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     lea rdi, [rel tuple_type]
     mov edx, 1
     call tuple_type_call        ; raises for a non-iterable -- err: the 0 is tested just below
@@ -593,7 +593,7 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     ; This read the argument as a PyDictObject whatever it was, so
     ; s.difference([1]) walked a list's header as a hash table, found nothing
     ; occupied, and answered s unchanged.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smi_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -748,7 +748,7 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     ; This read the argument as a PyDictObject whatever it was, so
     ; s.difference([1]) walked a list's header as a hash table, found nothing
     ; occupied, and answered s unchanged.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smdf_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -1246,7 +1246,7 @@ DEF_FUNC set_method_symmetric_difference, 8  ; + 3 pushes = 32, 16-aligned
     cmp rsi, 2
     jne .smsd_error
     mov r12, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand
     ERR_NULL .smsd_fail
     mov r13, rax
@@ -1315,7 +1315,7 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     ; answered True for everything -- and a two-element list made the probe run
     ; off the end of a table it had measured wrong, into "set: hash table
     ; full", which is a fatal_error and not an exception.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smss_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -1438,7 +1438,7 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     jne .smis_error
 
     mov r15, [rdi]          ; self (check contains)
-    mov rdi, [rdi + 8]     ; other (iterate this); see issubset above
+    mov rdi, [rdi + ARG1]     ; other (iterate this); see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smis_fail
     mov r14, rax            ; owned
@@ -1561,7 +1561,7 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     jne .smdj_error
 
     mov r14, [rdi]          ; self
-    mov rdi, [rdi + 8]     ; other; see issubset above
+    mov rdi, [rdi + ARG1]     ; other; see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smdj_fail
     mov r15, rax            ; owned

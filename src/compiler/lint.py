@@ -2732,6 +2732,174 @@ def check_method_naming(files):
     return bad
 
 
+_ARG_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
+_ARG_JCC_RE = re.compile(
+    r'^(?:j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|s|ns|o|no|c|nc|p|np|pe|po|cxz|ecxz|rcxz))\s+(\.?\w+)')
+_ARG_JMP_RE = re.compile(r'^jmp\s+(\.?\w+)')
+_ARG_RAW_RE = re.compile(
+    r'\[\s*(r(?:ax|bx|cx|dx|si|di|8|9|10|11|12|13|14|15))\s*\+\s*(\d+)\s*\]')
+
+
+def _find_entry_arg_reg(fn, doc_lines):
+    """Return 'rdi' or 'rsi' if fn receives a Value* args vector, else None."""
+    doc = '\n'.join(doc_lines)
+    if re.search(r'\brsi\s*=\s*(?:[^,\n]*\b)?args\b', doc):
+        return 'rsi'
+    if re.search(r'\brdi\s*=\s*(?:[^,\n]*\b)?args\b', doc):
+        return 'rdi'
+    if re.search(r'\(\s*(?:[^,)]*\b)?args\b', doc):
+        return 'rdi'
+    if re.search(r'\(\s*[^,)]+,\s*(?:[^,)]*\b)?args\b', doc):
+        return 'rsi'
+    if (fn.startswith('builtin_') or '_method_' in fn) and not re.search(r'\brdi\s*=', doc):
+        if (not fn.startswith(('builtin_func_', 'builtin_module_'))
+                and not re.search(
+                    r'\(\s*(?:self|obj|type|cls|str|dict|list|tuple|set|name|impl|fn|func)\b',
+                    doc)):
+            return 'rdi'
+        if '_method_' in fn and re.search(r'\(\s*self\b', doc):
+            return 'rdi'
+    return None
+
+
+def _find_arg_slot_sites(path):
+    """Find raw `[reg + 8*N]` accesses on registers provably holding `args`."""
+    lines = open(path).read().splitlines()
+    hits = []
+    i = 0
+    while i < len(lines):
+        m = re.match(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', lines[i])
+        if not m:
+            i += 1
+            continue
+        fn = m.group(1)
+        j = i - 1
+        while j >= 0:
+            s = lines[j].strip()
+            if (not s or s.startswith(('global ', 'extern ', 'align '))
+                    or re.match(r'^\w+\s+equ\b', s)
+                    or (s.startswith(';') and not s.startswith(';;'))):
+                j -= 1
+                continue
+            break
+        doc = []
+        while j >= 0 and lines[j].startswith(';;'):
+            doc.append(lines[j])
+            j -= 1
+        arg_reg = _find_entry_arg_reg(fn, doc)
+        end = i + 1
+        while end < len(lines) and not lines[end].startswith('END_FUNC'):
+            end += 1
+        if arg_reg:
+            insns = []
+            labels = {}
+            for k in range(i + 1, end):
+                code = lines[k].split(';')[0].strip()
+                if not code or code.startswith('%'):
+                    continue
+                lm = re.match(r'^(\.?\w+):(.*)$', code)
+                if lm:
+                    labels[lm.group(1)] = len(insns)
+                    rest = lm.group(2).strip()
+                    if rest:
+                        insns.append((k + 1, rest, lines[k]))
+                else:
+                    insns.append((k + 1, code, lines[k]))
+            if insns:
+                in_state = {}
+                q = deque([(0, frozenset([arg_reg]), frozenset())])
+                while q:
+                    pc, regs, slots = q.popleft()
+                    if pc < 0 or pc >= len(insns):
+                        continue
+                    if pc in in_state:
+                        old_r, old_s = in_state[pc]
+                        nr, ns = old_r & regs, old_s & slots
+                        if (nr, ns) == (old_r, old_s):
+                            continue
+                        regs, slots = nr, ns
+                    in_state[pc] = (regs, slots)
+                    ln, code, raw = insns[pc]
+                    nr, ns = set(regs), set(slots)
+                    sm = re.match(r'^mov\s+(?:qword\s+)?(\[rbp\s*-\s*[^\]]+\])\s*,\s*(r\w+)$', code)
+                    lm = re.match(r'^mov\s+(r\w+)\s*,\s*(?:qword\s+)?(\[rbp\s*-\s*[^\]]+\])$', code)
+                    mm = re.match(r'^mov\s+(r\w+)\s*,\s*(r\w+)$', code)
+                    kw = re.match(r'^lea\s+(r\w+)\s*,\s*\[rbp\s*-\s*\w*KW\w*\]$', code)
+                    if sm:
+                        slot, src = re.sub(r'\s+', '', sm.group(1)), sm.group(2)
+                        if src in nr:
+                            ns.add(slot)
+                        else:
+                            ns.discard(slot)
+                    elif lm:
+                        dst, slot = lm.group(1), re.sub(r'\s+', '', lm.group(2))
+                        if slot in ns:
+                            nr.add(dst)
+                        else:
+                            nr.discard(dst)
+                    elif mm:
+                        dst, src = mm.group(1), mm.group(2)
+                        if src in nr:
+                            nr.add(dst)
+                        else:
+                            nr.discard(dst)
+                    elif kw:
+                        nr.add(kw.group(1))
+                    elif re.match(r'^(?:call\s+|DECREF|SET_EXC|FAIL|V_PACK_I64|VPUSH_INT|BLOCKING_CALL|ALLOW_THREADS)', code):
+                        nr -= _ARG_CALLER_SAVED
+                    elif re.match(r'^(?:mov|movzx|movsx|movsxd|lea|xor|add|sub|and|or|shl|shr|sar|imul|inc|dec|neg|not|pop)\s+(r\w+|e\w+)', code):
+                        r = re.match(r'^\w+\s+(r\w+|e\w+)', code).group(1)
+                        if r.startswith('e'):
+                            r = 'r' + r[1:]
+                        elif r.endswith('d') and r.startswith('r'):
+                            r = r[:-1]
+                        nr.discard(r)
+                    fr, fs = frozenset(nr), frozenset(ns)
+                    if re.match(r'^(?:ret|ud2|hlt|RAISE|FAIL)\b', code):
+                        continue
+                    jm = _ARG_JMP_RE.match(code)
+                    if jm:
+                        if jm.group(1) in labels:
+                            q.append((labels[jm.group(1)], fr, fs))
+                        continue
+                    jcm = _ARG_JCC_RE.match(code)
+                    if jcm:
+                        if jcm.group(1) in labels:
+                            q.append((labels[jcm.group(1)], fr, fs))
+                        q.append((pc + 1, fr, fs))
+                        continue
+                    ml = re.search(r'(?:^|\s|,)(\.\w+)\s*$', code)
+                    if ml and ml.group(1) in labels:
+                        q.append((labels[ml.group(1)], fr, fs))
+                    q.append((pc + 1, fr, fs))
+                for pc, (regs, _) in sorted(in_state.items()):
+                    ln, code, raw = insns[pc]
+                    if 'lint: raw-offset' in raw:
+                        continue
+                    for rm in _ARG_RAW_RE.finditer(code):
+                        reg, off = rm.group(1), int(rm.group(2))
+                        if reg in regs and off % 8 == 0 and 0 < off <= 120:
+                            hits.append((path, ln, fn, reg, off))
+        i = end + 1
+    return hits
+
+
+def check_arg_slots(files):
+    """Built-ins and methods must index `args` with named ARG1..ARG15 constants,
+    not raw `[reg + 8*N]` offsets.
+
+    Uses a conservative must-hold CFG pass over `args` registers and frame
+    slots.  Waive non-arg buffer arithmetic with `; lint: raw-offset`.
+    """
+    bad = []
+    for path in files:
+        for p, ln, fn, reg, off in _find_arg_slot_sites(path):
+            bad.append((p, ln,
+                        "raw argument-vector offset [%s + %d] in %s" % (reg, off, fn),
+                        "use [%s + ARG%d] (or a named equ)" % (reg, off // 8)))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2824,6 +2992,7 @@ def main():
                 + check_narrow_exports(everything)
                 + check_rodata_strings(everything)
                 + check_method_naming(everything)
+                + check_arg_slots(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

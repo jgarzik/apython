@@ -1475,7 +1475,7 @@ global sys_call_tracing_func
 DEF_FUNC sys_call_tracing_func, SCT_FRAME
     cmp rsi, 2
     jne .sct_arity
-    mov rdx, [rdi + 8]              ; the args tuple
+    mov rdx, [rdi + ARG1]              ; the args tuple
     mov rdi, [rdi]                  ; the callable
     ; It is a VALUE, and an int is an immediate: `sys.call_tracing(type, 2)`
     ; -- which is the whole of CPython's own test for this function -- read

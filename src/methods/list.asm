@@ -55,7 +55,7 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE list_method_append
     mov rdx, [rdi]          ; self (list)
-    mov rsi, [rdi + 8]      ; item Value (args[1])
+    mov rsi, [rdi + ARG1]      ; item Value (args[1])
     OBJ_LOCK rdx
     mov rcx, [rdx + PyListObject.ob_item]
     test rcx, rcx
@@ -118,7 +118,7 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .pop_do_locked
 
 .pop_idx:
-    mov rdi, [rax + 8]    ; args[1]
+    mov rdi, [rax + ARG1]    ; args[1]
     V_IS_INT rdi, rcx
     jb .pop_idx_slow
     mov r13, rdi
@@ -205,12 +205,12 @@ DEF_FUNC list_method_insert
     cmp qword [rbx + PyListObject.ob_item], 0
     je .ins_sorting
     ; Get index (SmallInt fast path avoids obj_as_index call)
-    mov rdi, [rax + 8]     ; args[1] Value
+    mov rdi, [rax + ARG1]     ; args[1] Value
     V_IS_INT rdi, rcx
     jb .ins_idx_slow
     mov r12, rdi
     V_TO_I64 r12
-    mov r13, [rax + 16]    ; item = args[2] Value
+    mov r13, [rax + ARG2]    ; item = args[2] Value
     jmp .ins_have_idx
 .ins_idx_slow:
     push rax
@@ -816,7 +816,7 @@ DEF_FUNC list_method_index, LI_FRAME
     mov [rbp - LI_NARGS], rsi ; save nargs
     mov rax, [rdi]           ; self
     mov [rbp - LI_LIST], rax
-    mov rax, [rdi + 8]      ; args[1], the value to find
+    mov rax, [rdi + ARG1]      ; args[1], the value to find
     mov [rbp - LI_VPAY], rax    ; kept whole: obj_richcompare_bool takes a Value
     mov rcx, [rbp - LI_LIST]
     mov rcx, [rcx + PyListObject.ob_size]
@@ -832,7 +832,7 @@ DEF_FUNC list_method_index, LI_FRAME
     jl .li_have_bounds
     ; Get start from args[2]
     mov rax, [rbp - LI_ARGS]
-    mov rdi, [rax + 16]      ; args[2] payload
+    mov rdi, [rax + ARG2]      ; args[2] payload
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative start
@@ -850,7 +850,7 @@ DEF_FUNC list_method_index, LI_FRAME
     jl .li_have_bounds
     ; Get stop from args[3]
     mov rax, [rbp - LI_ARGS]
-    mov rdi, [rax + 24]      ; args[3] payload
+    mov rdi, [rax + ARG3]      ; args[3] payload
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative stop
@@ -952,7 +952,7 @@ DEF_FUNC list_method_count, LC_FRAME
     push r14
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]      ; the value Value
+    mov r12, [rdi + ARG1]      ; the value Value
     xor r14d, r14d          ; count = 0
     mov qword [rbp - LC_IDX], 0
 
@@ -1057,7 +1057,7 @@ extern list_subscript
 DEF_FUNC_BARE list_method_getitem
     REQUIRE_SELF_BARE list_type, "__getitem__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]     ; key payload
+    mov rsi, [rdi + ARG1]     ; key payload
     mov rdi, rax
     jmp list_subscript
 END_FUNC list_method_getitem
@@ -1069,8 +1069,8 @@ extern list_ass_subscript
 DEF_FUNC list_method_setitem
     REQUIRE_SELF list_type, "__setitem__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]      ; args[1] = key   (already a Value)
-    mov rdx, [rdi + 16]     ; args[2] = value (already a Value)
+    mov rsi, [rdi + ARG1]      ; args[1] = key   (already a Value)
+    mov rdx, [rdi + ARG2]     ; args[2] = value (already a Value)
     mov rdi, rax
     call list_ass_subscript
     ERR_M1 .ldsi_fail
@@ -1090,7 +1090,7 @@ END_FUNC list_method_setitem
 DEF_FUNC list_method_delitem
     REQUIRE_SELF list_type, "__delitem__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]     ; key payload
+    mov rsi, [rdi + ARG1]     ; key payload
     xor edx, edx            ; a NULL value Value means "delete"
     mov rdi, rax
     call list_ass_subscript
@@ -1111,7 +1111,7 @@ extern list_contains
 DEF_FUNC list_method_contains
     REQUIRE_SELF list_type, "__contains__"
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]     ; item payload
+    mov rsi, [rdi + ARG1]     ; item payload
     mov rdi, rax
     call list_contains
     ERR_M1 .ldc_fail
@@ -1156,7 +1156,7 @@ DEF_FUNC_BARE list_method_iadd
     ; Value belonged -- `[1].__iadd__(0)` named no type at all, because the
     ; payload of 0 is 0 and nothing has that type.
     mov rax, [rdi]          ; self
-    mov rsi, [rdi + 8]      ; other
+    mov rsi, [rdi + ARG1]      ; other
     mov rdi, rax
     jmp list_inplace_concat
 END_FUNC list_method_iadd
@@ -1209,7 +1209,7 @@ DEF_FUNC container_method_new, CDN_FRAME
     test rcx, TYPE_FLAG_TUPLE_SUBCLASS
     jz .cdn_check_frozen
     mov rdi, rax
-    lea rsi, [r12 + 8]          ; the arguments after cls
+    lea rsi, [r12 + ARG1]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call tuple_sub_fill
     ERR_M1 .cdn_fill_failed
@@ -1230,7 +1230,7 @@ DEF_FUNC container_method_new, CDN_FRAME
     test eax, eax
     jz .cdn_not_frozen
     mov rdi, [rbp - CDN_INST]
-    lea rsi, [r12 + 8]          ; the arguments after cls
+    lea rsi, [r12 + ARG1]          ; the arguments after cls
     lea rdx, [r13 - 1]
     call set_sub_fill
     ERR_M1 .cdn_fill_failed
@@ -1402,7 +1402,7 @@ DEF_FUNC list_method_extend, LE_FRAME
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .extend_sorting
-    mov r12, [rdi + 8]      ; iterable Value
+    mov r12, [rdi + ARG1]      ; iterable Value
     mov [rbp - LE_SELF], rbx
 
     ; Check iterable type for fast paths
@@ -1638,7 +1638,7 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .lremove_sorting
-    mov r12, [rdi + 8]      ; the value Value
+    mov r12, [rdi + ARG1]      ; the value Value
     xor r14d, r14d          ; index = 0
 
 .lremove_loop:

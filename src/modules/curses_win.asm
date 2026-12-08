@@ -377,7 +377,7 @@ DEF_FUNC_LOCAL cwm_%1, 8
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rbx, [rax + CURSES_WIN_PTR]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_is_true
     ERR_M1 .fail
     mov rdi, rbx
@@ -404,7 +404,7 @@ DEF_FUNC_LOCAL cwm_%1, 8
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rbx, [rax + CURSES_WIN_PTR]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_is_true
     ERR_M1 .fail
     mov rdi, rbx
@@ -431,7 +431,7 @@ DEF_FUNC_LOCAL cwm_%1, 8
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rbx, [rax + CURSES_WIN_PTR]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov rdi, rbx
@@ -457,11 +457,11 @@ DEF_FUNC_LOCAL cwm_%1, 24               ; + 1 push = 32, 16-aligned
     push rbx
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rbx, rdi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -576,7 +576,7 @@ DEF_FUNC_LOCAL cwm_timeout, 8
     NO_KEYWORDS_RET "timeout() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rbx, [rax + CURSES_WIN_PTR]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov rdi, rbx
@@ -604,7 +604,7 @@ DEF_FUNC_LOCAL cwm_scroll, 8
     mov eax, 1
     cmp rsi, 2
     jl .do_call
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call curses_int_arg
     ERR_M1 .fail
 .do_call:
@@ -628,11 +628,11 @@ DEF_FUNC_LOCAL cwm_enclose, 24          ; + 1 push = 32, 16-aligned
     push rbx
     NO_KEYWORDS_RET "enclose() takes no keyword arguments", .fail
     mov rbx, rdi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -715,18 +715,18 @@ DEF_FUNC_LOCAL cwm_touchline, 24        ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "touchline() takes no keyword arguments", .fail
     mov rbx, rdi
     mov [rbp - CF_S24], rsi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
     mov ecx, 1
     cmp qword [rbp - CF_S24], 4
     jl .do_call
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call obj_is_true
     ERR_M1 .fail
     mov ecx, eax
@@ -777,7 +777,7 @@ DEF_FUNC_LOCAL cwm_is_linetouched, 24   ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "is_linetouched() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rbx, [rax + CURSES_WIN_PTR]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
@@ -837,13 +837,13 @@ DEF_FUNC_LOCAL cwm_bkgd, 24             ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "bkgd() takes no keyword arguments", .fail
     mov rbx, rdi
     mov [rbp - CF_S16], rsi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
     cmp qword [rbp - CF_S16], 3
     jl .do_call
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CF_S8], rax
@@ -871,13 +871,13 @@ DEF_FUNC_LOCAL cwm_bkgdset, 24          ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "bkgdset() takes no keyword arguments", .fail
     mov rbx, rdi
     mov [rbp - CF_S16], rsi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
     cmp qword [rbp - CF_S16], 3
     jl .do_call
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CF_S8], rax
@@ -910,11 +910,11 @@ DEF_FUNC_LOCAL cwm_box, 24              ; + 1 push = 32, 16-aligned
     je .do_call
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
@@ -1020,51 +1020,51 @@ DEF_FUNC_LOCAL cwm_addch, CAC_FRAME
     je .a4
     FAIL exc_TypeError_type, "addch() requires 1 to 4 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CAC_CH], rax
     jmp .do_call
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CAC_CH], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CAC_CH], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CAC_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CAC_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CAC_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CAC_CH], rax
     jmp .do_call
 .a4:
     mov qword [rbp - CAC_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CAC_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CAC_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CAC_CH], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CAC_CH], rax
@@ -1101,12 +1101,12 @@ DEF_FUNC_LOCAL cwm_echochar, 24         ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "echochar() takes no keyword arguments", .fail
     mov rbx, rdi
     mov [rbp - CF_S16], rsi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
     ; echochar only accepts single-byte characters (not multi-byte Unicode str)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     V_TEST_PTR rdi, rax
     ja .chk_attr
     mov rax, [rdi + PyObject.ob_type]
@@ -1121,7 +1121,7 @@ DEF_FUNC_LOCAL cwm_echochar, 24         ; + 1 push = 32, 16-aligned
 .chk_attr:
     cmp qword [rbp - CF_S16], 3
     jl .do_call
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CF_S8], rax
@@ -1166,51 +1166,51 @@ DEF_FUNC_LOCAL cwm_insch, CIC2_FRAME
     je .a4
     FAIL exc_TypeError_type, "insch() requires 1 to 4 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CIC2_CH], rax
     jmp .do_call
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CIC2_CH], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CIC2_CH], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CIC2_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CIC2_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CIC2_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CIC2_CH], rax
     jmp .do_call
 .a4:
     mov qword [rbp - CIC2_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CIC2_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CIC2_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CIC2_CH], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CIC2_CH], rax
@@ -1260,17 +1260,17 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     je .a4
     FAIL exc_TypeError_type, "%1() requires 1 to 4 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
     jmp .do_call
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S48], rax
@@ -1278,15 +1278,15 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     jmp .do_call
 .a3:
     mov qword [rbp - CF_S32], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
@@ -1294,19 +1294,19 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
 .a4:
     mov qword [rbp - CF_S32], 1
     mov qword [rbp - CF_S40], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S48], rax
@@ -1375,45 +1375,45 @@ DEF_FUNC_LOCAL cwm_%1, 72               ; + 1 push = 80, 16-aligned
     je .a5
     FAIL exc_TypeError_type, "%1() requires 2 to 5 arguments", .fail
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CF_S48], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S56], rax
     jmp .do_call
 .a4:
     mov qword [rbp - CF_S40], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
@@ -1421,23 +1421,23 @@ DEF_FUNC_LOCAL cwm_%1, 72               ; + 1 push = 80, 16-aligned
 .a5:
     mov qword [rbp - CF_S40], 1
     mov qword [rbp - CF_S48], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_bytes_or_str
     ERR_NULL .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
-    mov rdi, [rbx + 40]
+    mov rdi, [rbx + ARG5]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S56], rax
@@ -1506,67 +1506,67 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     je .a5
     FAIL exc_TypeError_type, "%1() requires 2 to 5 arguments", .fail
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
     jmp .do_call
 .a3:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CF_S24], rax
     jmp .do_call
 .a4:
     mov qword [rbp - CF_S40], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
     jmp .do_call
 .a5:
     mov qword [rbp - CF_S40], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_ch_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
-    mov rdi, [rbx + 40]
+    mov rdi, [rbx + ARG5]
     call curses_int_arg
     ERR_M1 .fail
     or [rbp - CF_S24], rax
@@ -1626,51 +1626,51 @@ DEF_FUNC_LOCAL cwm_chgat, CGA_FRAME
     je .a4
     FAIL exc_TypeError_type, "chgat() requires 1 to 4 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_ATTR], rax
     jmp .do_call
 .a2:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_NUM], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_ATTR], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CGA_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_ATTR], rax
     jmp .do_call
 .a4:
     mov qword [rbp - CGA_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_NUM], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGA_ATTR], rax
@@ -1724,11 +1724,11 @@ DEF_FUNC_LOCAL cwm_delch, 24            ; + 1 push = 32, 16-aligned
     je .no_yx
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -1766,11 +1766,11 @@ DEF_FUNC_LOCAL cwm_inch, 24             ; + 1 push = 32, 16-aligned
     je .no_yx
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -1808,11 +1808,11 @@ DEF_FUNC_LOCAL cwm_getch, 24            ; + 1 push = 32, 16-aligned
     je .no_yx
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -1855,11 +1855,11 @@ DEF_FUNC_LOCAL cwm_get_wch, CGWC_FRAME
     je .no_yx
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGWC_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -1971,11 +1971,11 @@ DEF_FUNC_LOCAL cwm_getkey, 24           ; + 1 push = 32, 16-aligned
     je .no_yx
     cmp rsi, 3
     jne .bad_arity
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -2055,33 +2055,33 @@ DEF_FUNC_LOCAL cwm_getstr, CGS_FRAME
     je .a3
     FAIL exc_TypeError_type, "getstr() takes at most 3 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_N], rax
     jmp .do_call
 .a2:
     mov qword [rbp - CGS_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_X], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CGS_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_N], rax
@@ -2154,33 +2154,33 @@ DEF_FUNC_LOCAL cwm_instr, CGS_FRAME
     je .a3
     FAIL exc_TypeError_type, "instr() takes at most 3 arguments", .fail
 .a1:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_N], rax
     jmp .do_call
 .a2:
     mov qword [rbp - CGS_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_X], rax
     jmp .do_call
 .a3:
     mov qword [rbp - CGS_USEYX], 1
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_Y], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_X], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CGS_N], rax
@@ -2315,29 +2315,29 @@ DEF_FUNC_LOCAL cwm_%1, 40               ; + 1 push = 48, 16-aligned
 .a2:
     mov qword [rbp - CF_S8], 0
     mov qword [rbp - CF_S16], 0
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
     jmp .do_call
 .a4:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S16], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S24], rax
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S32], rax
@@ -2380,7 +2380,7 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     NO_KEYWORDS_RET "%1() takes no keyword arguments", .fail
     mov rbx, rdi
     ; Validate destwin is a _curses.window
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     V_TEST_PTR rax, rcx
     ja .bad_win
     lea rcx, [rel curses_win_type]
@@ -2415,7 +2415,7 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     mov qword [rsp + 16], %3            ; overlay flag
     mov rax, [rbx]
     mov rdi, [rax + CURSES_WIN_PTR]
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     mov rsi, [rax + CURSES_WIN_PTR]
     mov edx, dword [rbp - CF_S48]           ; sminr
     mov ecx, dword [rbp - CF_S40]           ; sminc
@@ -2427,7 +2427,7 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
 .simple:
     mov rax, [rbx]
     mov rdi, [rax + CURSES_WIN_PTR]
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     mov rsi, [rax + CURSES_WIN_PTR]
     call %2 wrt ..plt
 .chk:
@@ -2466,7 +2466,7 @@ DEF_FUNC_LOCAL cwm_putwin, CPW_FRAME
     push rbx
     NO_KEYWORDS_RET "putwin() takes no keyword arguments", .fail
     mov rbx, [rdi]                      ; self win
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - CPW_FILE], rax
 
     call tmpfile wrt ..plt

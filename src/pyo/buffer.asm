@@ -1209,7 +1209,7 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
     jne .wbc_arity
     mov rax, [rdi]
     mov [rbp - WBC_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .wbc_fail
     ; Must fit in C int (INT_MIN..INT_MAX)
@@ -1294,7 +1294,7 @@ DEF_FUNC wrap_releasebuffer, WRB_FRAME
     jne .wrb_arity
     mov rax, [rdi]
     mov [rbp - WRB_SELF], rax
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     V_TEST_PTR rdx, rcx
     ja .wrb_not_mv
     lea rcx, [rel memoryview_type]

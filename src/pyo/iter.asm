@@ -1586,7 +1586,7 @@ DEF_FUNC range_method_index, RMI_FRAME
     cmp rsi, 2
     jne .rmi_arity
     mov rbx, [rdi]              ; self
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov [rbp - RMI_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmi_wide
@@ -1684,7 +1684,7 @@ DEF_FUNC range_method_count, RMC_FRAME
     cmp rsi, 2
     jne .rmc_arity
     mov rbx, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov [rbp - RMC_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmc_wide
@@ -1772,7 +1772,7 @@ DEF_FUNC range_method_getitem
     cmp rsi, 2
     jne .rdg_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call range_obj_mp_subscript ; err: its 0 is this builtin's own answer
     leave

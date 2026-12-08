@@ -188,7 +188,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
     ; args[0] = msg (must be str), args[1] = excs (list or tuple)
     mov rbx, [rsi]          ; msg
-    mov r12, [rsi + 8]     ; excs
+    mov r12, [rsi + ARG1]     ; excs
     mov [rbp - EGC_ORIG], r12
 
     ; The message has to BE a str, and CPython says which argument and what
@@ -1504,7 +1504,7 @@ DEF_FUNC_LOCAL eg_method_derive, EMD_FRAME
     cmp rsi, 2
     jne .emd_arity
     mov rax, [rdi]                  ; self
-    mov rcx, [rdi + 8]              ; excs
+    mov rcx, [rdi + ARG1]              ; excs
     mov [rbp - EMD_EXCS], rcx
     mov rax, [rax + PyExceptionGroupObject.exc_value]
     mov [rbp - EMD_MSG], rax
@@ -1541,7 +1541,7 @@ DEF_FUNC_LOCAL eg_method_split, EMS_FRAME
     jne .ems_arity
     mov rax, [rdi]
     mov [rbp - EMS_SELF], rax
-    mov rsi, [rdi + 8]              ; the condition
+    mov rsi, [rdi + ARG1]              ; the condition
     mov rdi, rax
     call eg_split
     ERR_PENDING .ems_out
@@ -1608,7 +1608,7 @@ DEF_FUNC_LOCAL eg_method_subgroup, ESG_FRAME
     cmp rsi, 2
     jne .esg_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call eg_split
     ERR_PENDING .esg_fail

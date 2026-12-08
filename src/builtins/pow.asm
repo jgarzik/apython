@@ -193,7 +193,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     cmp rsi, 3
     jne .pow_error
     ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rax, rcx
     je .pow_two
@@ -202,7 +202,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 .pow_two:
     ; pow(base, exp) — extract operands and delegate to int_power/float path
     mov r12, [rdi]              ; args[0] = base Value
-    mov r13, [rdi + 8]          ; args[1] = exp Value
+    mov r13, [rdi + ARG1]          ; args[1] = exp Value
 
     ; Both integers?  Delegate to int_power, which handles SmallInt, heap
     ; ints and int subclasses (and GMP overflow) itself.
@@ -273,11 +273,11 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call int_unwrap
     mov [rbp - POW_BASE], rdi
     mov [rbp - POW_BTAG], rdx
-    mov rdi, [r13 + 8]
+    mov rdi, [r13 + ARG1]
     call int_unwrap
     mov [rbp - POW_EXP], rdi
     mov [rbp - POW_ETAG], rdx
-    mov rdi, [r13 + 16]
+    mov rdi, [r13 + ARG2]
     call int_unwrap
     mov [rbp - POW_MOD], rdi
     mov [rbp - POW_MTAG], rdx

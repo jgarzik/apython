@@ -515,7 +515,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     jmp .bd_utf8
 
 .bd_full_args:
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - BD_ARGS], rax
     mov qword [rbp - BD_KW0], 0
     mov qword [rbp - BD_KW1], 0
