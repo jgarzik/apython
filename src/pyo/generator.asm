@@ -3174,7 +3174,7 @@ gd_ignored_len  equ $ - gd_ignored_msg - 1
 section .text
 
 ;; ============================================================================
-;; async_gen_dunder_aiter(rdi = args Value[], rsi = nargs)
+;; async_gen_method_aiter(rdi = args Value[], rsi = nargs)
 ;;   -> (rax = args[0], rdx = heap ptr) -- an async generator is its own
 ;;      async iterator
 ;;
@@ -3184,8 +3184,8 @@ section .text
 ;; and aiter(g) refused a genuine async generator.
 ;; Fails: 0
 ;; ============================================================================
-global async_gen_dunder_aiter
-DEF_FUNC async_gen_dunder_aiter
+global async_gen_method_aiter
+DEF_FUNC async_gen_method_aiter
     test rsi, rsi
     jz .agda_error
     mov rax, [rdi]
@@ -3199,15 +3199,15 @@ DEF_FUNC async_gen_dunder_aiter
     SET_EXC exc_TypeError_type, "__aiter__() takes exactly one argument"
     leave
     ret
-END_FUNC async_gen_dunder_aiter
+END_FUNC async_gen_method_aiter
 
 ;; ============================================================================
-;; async_gen_dunder_anext(rdi = args Value[], rsi = nargs)
+;; async_gen_method_anext(rdi = args Value[], rsi = nargs)
 ;;   -> the awaitable the next value comes from, as tp_iternext gives it
 ;; Fails: 0
 ;; ============================================================================
-global async_gen_dunder_anext
-DEF_FUNC async_gen_dunder_anext
+global async_gen_method_anext
+DEF_FUNC async_gen_method_anext
     test rsi, rsi
     jz .agdn_error
     mov rdi, [rdi]
@@ -3218,7 +3218,7 @@ DEF_FUNC async_gen_dunder_anext
     SET_EXC exc_TypeError_type, "__anext__() takes exactly one argument"
     leave
     ret
-END_FUNC async_gen_dunder_anext
+END_FUNC async_gen_method_anext
 
 ;; ============================================================================
 ;; gen_get_yieldfrom(rdi = the generator) -> rax = the sub-iterator, owned,
@@ -3337,9 +3337,9 @@ DEF_FUNC_LOCAL coro_wrapper_new, 8
     ret
 END_FUNC coro_wrapper_new
 
-;; coro_dunder_await(rdi = args, rsi = nargs) -> owned PyCoroWrapperObject*
+;; coro_method_await(rdi = args, rsi = nargs) -> owned PyCoroWrapperObject*
 ;; Fails: 0
-DEF_FUNC coro_dunder_await
+DEF_FUNC coro_method_await
     NO_KEYWORDS_RET "__await__() takes no keyword arguments", .cda_fail
     cmp rsi, 1
     jne .cda_arity
@@ -3353,7 +3353,7 @@ DEF_FUNC coro_dunder_await
     RET_NULL
     leave
     ret
-END_FUNC coro_dunder_await
+END_FUNC coro_method_await
 
 ;; coro_wrapper_iter(rdi = self) -> owned self
 DEF_FUNC_LOCAL coro_wrapper_iter
@@ -3513,9 +3513,9 @@ DEF_FUNC coro_wrapper_close, CWC_FRAME
     ret
 END_FUNC coro_wrapper_close
 
-;; coro_wrapper_dunder_iter(rdi = args, rsi = nargs) -> self
+;; coro_wrapper_method_iter(rdi = args, rsi = nargs) -> self
 ;; Fails: 0
-DEF_FUNC coro_wrapper_dunder_iter
+DEF_FUNC coro_wrapper_method_iter
     NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .cwdi_fail
     cmp rsi, 1
     jne .cwdi_bad
@@ -3529,7 +3529,7 @@ DEF_FUNC coro_wrapper_dunder_iter
     RET_NULL
     leave
     ret
-END_FUNC coro_wrapper_dunder_iter
+END_FUNC coro_wrapper_method_iter
 
 section .rodata
 coro_wrapper_name: db "coroutine_wrapper", 0

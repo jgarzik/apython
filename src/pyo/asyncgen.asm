@@ -1818,12 +1818,12 @@ DEF_FUNC_LOCAL aa_getattr_cstr, AAGC_FRAME
 END_FUNC aa_getattr_cstr
 
 ;; ============================================================================
-;; aa_dunder_iter(rdi = args, rsi = nargs) -> rax = self (Value, owned)
+;; aa_method_iter(rdi = args, rsi = nargs) -> rax = self (Value, owned)
 ;; anext_awaitable.__iter__() and __await__() both return self.
 ;; Fails: 0
 ;; ============================================================================
-global aa_dunder_iter
-DEF_FUNC aa_dunder_iter
+global aa_method_iter
+DEF_FUNC aa_method_iter
     cmp rsi, 1
     jne .aadi_arity
     mov rax, [rdi]
@@ -1835,17 +1835,17 @@ DEF_FUNC aa_dunder_iter
     RET_NULL
     leave
     ret
-END_FUNC aa_dunder_iter
+END_FUNC aa_method_iter
 
 ;; ============================================================================
-;; aa_dunder_next(rdi = args, rsi = nargs) -> rax = Value or 0 (StopIteration)
+;; aa_method_next(rdi = args, rsi = nargs) -> rax = Value or 0 (StopIteration)
 ;; Fails: 0
 ;; ============================================================================
 AADN_SELF  equ 8
 AADN_VAL   equ 16
 AADN_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
-global aa_dunder_next
-DEF_FUNC aa_dunder_next, AADN_FRAME
+global aa_method_next
+DEF_FUNC aa_method_next, AADN_FRAME
     cmp rsi, 1
     jne .aadn_arity
     mov rdi, [rdi]
@@ -1886,7 +1886,7 @@ DEF_FUNC aa_dunder_next, AADN_FRAME
     RET_NULL
     leave
     ret
-END_FUNC aa_dunder_next
+END_FUNC aa_method_next
 
 ;; ============================================================================
 ;; aa_method_send(rdi = args, rsi = nargs) -> rax = Value or 0
@@ -1914,7 +1914,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     jne .aams_non_none
     lea rdi, [rbp - AAMS_SELF]
     mov esi, 1
-    call aa_dunder_next         ; err: 0 propagates as-is
+    call aa_method_next         ; err: 0 propagates as-is
     jmp .aams_out
 
 .aams_non_none:

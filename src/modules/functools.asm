@@ -1518,13 +1518,13 @@ DEF_FUNC_LOCAL partial_set_dict, 8      ; + 1 push = 16, 16-aligned
 END_FUNC partial_set_dict
 
 ;; ============================================================================
-;; partial_m_reduce(rdi = args, rsi = nargs) -> 3-tuple
+;; partial_method_reduce(rdi = args, rsi = nargs) -> 3-tuple
 ;; (type(self), (func,), (func, args, kw_or_None, dict_or_None))
 ;; ============================================================================
 PRD_T1    equ 8
 PRD_STATE equ 16
 PRD_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
+DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     push rbx
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1590,17 +1590,17 @@ DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
     pop rbx
     leave
     ret
-END_FUNC partial_m_reduce
+END_FUNC partial_method_reduce
 
 ;; ============================================================================
-;; partial_m_setstate(rdi = args, rsi = nargs) -> None or 0
+;; partial_method_setstate(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
 PST_FUNC  equ 8
 PST_ARGS  equ 16
 PST_KW    equ 24
 PST_DICT  equ 32
 PST_FRAME equ 40                        ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
+DEF_FUNC_LOCAL partial_method_setstate, PST_FRAME
     push rbx
     NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1781,7 +1781,7 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
     pop rbx
     leave
     ret
-END_FUNC partial_m_setstate
+END_FUNC partial_method_setstate
 
 ;; ============================================================================
 ;; functools_module_create() -> rax = PyModuleObject*, or 0 on error
@@ -1922,14 +1922,14 @@ DEF_FUNC functools_module_create, FMC_FRAME
     ; Methods: __reduce__, __setstate__, __class_getitem__
     mov rdi, rbx
     lea rsi, [rel ft_n_reduce_m]
-    lea rdx, [rel partial_m_reduce]
+    lea rdx, [rel partial_method_reduce]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel ft_n_setstate]
-    lea rdx, [rel partial_m_setstate]
+    lea rdx, [rel partial_method_setstate]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked

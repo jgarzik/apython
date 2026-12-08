@@ -72,7 +72,7 @@ section .text
 ;; ============================================================================
 IDI_VERDICT equ 8
 IDI_FRAME   equ 16          ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL int_dunder_invoke, IDI_FRAME
+DEF_FUNC_LOCAL int_dunder_invoke, IDI_FRAME ; lint: not-a-method (internal helper)
     mov [rbp - IDI_VERDICT], rdx
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]

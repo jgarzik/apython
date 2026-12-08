@@ -2708,6 +2708,30 @@ def check_rodata_strings(files):
     return bad
 
 
+def check_method_naming(files):
+    """Type and module methods use `<type>_method_<name>`, not `_m_` or `_dunder_`.
+
+    Keeping one naming scheme makes methods searchable across files.  Waive a
+    genuine internal helper whose name happens to contain `_dunder_` or `_m_`
+    with `; lint: not-a-method`.
+    """
+    bad = []
+    def_re = re.compile(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+([^\s,;]+)')
+    for path in files:
+        for n, line in enumerate(open(path), 1):
+            m = def_re.match(line)
+            if not m:
+                continue
+            if 'lint: not-a-method' in line:
+                continue
+            name = m.group(1)
+            if '_m_' in name or '_dunder_' in name:
+                bad.append((path, n,
+                            "method %s uses legacy `_m_` or `_dunder_` naming" % name,
+                            "rename it to `<type>_method_<name>` (or waive helper with `; lint: not-a-method`)"))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2799,6 +2823,7 @@ def main():
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)
                 + check_rodata_strings(everything)
+                + check_method_naming(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

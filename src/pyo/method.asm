@@ -1165,8 +1165,8 @@ END_FUNC method_clear
 ;; must stay the method it already is.
 ;; Fails: 0
 ;; ============================================================================
-global method_dunder_get
-DEF_FUNC method_dunder_get
+global method_method_get
+DEF_FUNC method_method_get
     cmp rsi, 2
     jl .mdg_arity
     cmp rsi, 3
@@ -1179,12 +1179,12 @@ DEF_FUNC method_dunder_get
     SET_EXC exc_TypeError_type, "__get__() takes 2 or 3 arguments"
     leave
     ret
-END_FUNC method_dunder_get
+END_FUNC method_method_get
 
 extern new_from_slot
 
 ;; ============================================================================
-;; method_dunder_new(args, nargs) -> Value    -- method.__new__
+;; method_method_new(args, nargs) -> Value    -- method.__new__
 ;;
 ;; method keeps its constructor in tp_new and had no entry of its own in
 ;; tp_dict, so `method.__new__` resolved along the MRO to object.__new__ and
@@ -1193,12 +1193,12 @@ extern new_from_slot
 ;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
 ;; subclass defining __new__ does not re-enter itself.
 ;; ============================================================================
-DEF_FUNC method_dunder_new
+DEF_FUNC method_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel method_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC method_dunder_new
+END_FUNC method_method_new
 

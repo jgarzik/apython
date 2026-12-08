@@ -1103,7 +1103,7 @@ END_FUNC lsprof_resolve_cfunc
 ;; Profiler._pystart_callback(self, code, offset) -> None
 ;; ============================================================================
 LCB_ERRBUF equ 64
-DEF_FUNC_LOCAL lsprof_m_pystart, LCB_ERRBUF
+DEF_FUNC_LOCAL lsprof_method_pystart, LCB_ERRBUF
     NO_KEYWORDS_RET "_pystart_callback() takes no keyword arguments", .fail
     cmp rsi, 3
     jb .bad_arity
@@ -1132,12 +1132,12 @@ DEF_FUNC_LOCAL lsprof_m_pystart, LCB_ERRBUF
     xor eax, eax
     leave
     ret
-END_FUNC lsprof_m_pystart
+END_FUNC lsprof_method_pystart
 
 ;; ============================================================================
 ;; Profiler._pyreturn_callback(self, code, offset, retval) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_pyreturn, LCB_ERRBUF
+DEF_FUNC_LOCAL lsprof_method_pyreturn, LCB_ERRBUF
     NO_KEYWORDS_RET "_pyreturn_callback() takes no keyword arguments", .fail
     cmp rsi, 4
     jb .bad_arity
@@ -1164,12 +1164,12 @@ DEF_FUNC_LOCAL lsprof_m_pyreturn, LCB_ERRBUF
     xor eax, eax
     leave
     ret
-END_FUNC lsprof_m_pyreturn
+END_FUNC lsprof_method_pyreturn
 
 ;; ============================================================================
 ;; Profiler._ccall_callback(self, code, offset, callable, arg0) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL lsprof_method_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     push rbx
     push r12
     NO_KEYWORDS_RET "_ccall_callback() takes no keyword arguments", .fail
@@ -1212,12 +1212,12 @@ DEF_FUNC_LOCAL lsprof_m_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_ccall
+END_FUNC lsprof_method_ccall
 
 ;; ============================================================================
 ;; Profiler._creturn_callback(self, code, offset, callable, arg0) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL lsprof_method_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     push rbx
     push r12
     NO_KEYWORDS_RET "_creturn_callback() takes no keyword arguments", .fail
@@ -1259,7 +1259,7 @@ DEF_FUNC_LOCAL lsprof_m_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_creturn
+END_FUNC lsprof_method_creturn
 
 ;; ============================================================================
 ;; Monitoring teardown helper: unregister callbacks, clear events, free tool_id.
@@ -1342,7 +1342,7 @@ LEN_ALL    equ 32
 LEN_CB     equ 40
 LEN_ARGS   equ 64                       ; 3 Values at [rbp - 64]
 LEN_FSIZE  equ 80                       ; + 2 pushes = 96, 16-aligned
-DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
+DEF_FUNC_LOCAL lsprof_method_enable, LEN_FSIZE
     push rbx
     push r12
 
@@ -1517,12 +1517,12 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_enable
+END_FUNC lsprof_method_enable
 
 ;; ============================================================================
 ;; Profiler.disable(self) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_disable, 8      ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL lsprof_method_disable, 8      ; + 1 push = 16, 16-aligned
     push rbx
     NO_KEYWORDS_RET "disable() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1552,12 +1552,12 @@ DEF_FUNC_LOCAL lsprof_m_disable, 8      ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_disable
+END_FUNC lsprof_method_disable
 
 ;; ============================================================================
 ;; Profiler.clear(self) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_clear, 8        ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL lsprof_method_clear, 8        ; + 1 push = 16, 16-aligned
     push rbx
     NO_KEYWORDS_RET "clear() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1577,7 +1577,7 @@ DEF_FUNC_LOCAL lsprof_m_clear, 8        ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_clear
+END_FUNC lsprof_method_clear
 
 ;; ============================================================================
 ;; lsprof_stats_subentry_cb(rdi = ProfilerSubEntry*, rsi = StatsCollector*)
@@ -1766,7 +1766,7 @@ END_FUNC lsprof_stats_entry_cb
 ;; ============================================================================
 LGS_COL   equ 32                        ; StatsCollector (24 bytes) at [rbp - 32]
 LGS_FSIZE equ 40                        ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL lsprof_m_getstats, LGS_FSIZE
+DEF_FUNC_LOCAL lsprof_method_getstats, LGS_FSIZE
     push rbx
     NO_KEYWORDS_RET "getstats() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1811,7 +1811,7 @@ DEF_FUNC_LOCAL lsprof_m_getstats, LGS_FSIZE
     pop rbx
     leave
     ret
-END_FUNC lsprof_m_getstats
+END_FUNC lsprof_method_getstats
 
 ;; ============================================================================
 ;; lsprof_init_impl(rdi = PyProfilerObject*, rsi = user_args, rdx = user_nargs)
@@ -1934,7 +1934,7 @@ END_FUNC lsprof_init_impl
 ;; Profiler.__init__(self, timer=None, timeunit=0.0, subcalls=True, builtins=True)
 ;;   -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_init
+DEF_FUNC_LOCAL lsprof_method_init
     mov rax, [rdi]                      ; self
     lea rcx, [rdi + 8]                  ; user_args
     dec rsi                             ; user_nargs
@@ -1951,7 +1951,7 @@ DEF_FUNC_LOCAL lsprof_m_init
     xor eax, eax
     leave
     ret
-END_FUNC lsprof_m_init
+END_FUNC lsprof_method_init
 
 ;; ============================================================================
 ;; lsprof_tp_new(rdi = cls, rsi = args, rdx = nargs) -> PyProfilerObject* or 0
@@ -2173,63 +2173,63 @@ DEF_FUNC lsprof_module_create, LMC_FSIZE
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_init]
-    lea rdx, [rel lsprof_m_init]
+    lea rdx, [rel lsprof_method_init]
     mov ecx, 1
     mov r8, -7                          ; max_args=5 (self + 4), keywords ok
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_enable]
-    lea rdx, [rel lsprof_m_enable]
+    lea rdx, [rel lsprof_method_enable]
     mov ecx, 1
     mov r8, -5                          ; max_args=3 (self + 2), keywords ok
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_disable]
-    lea rdx, [rel lsprof_m_disable]
+    lea rdx, [rel lsprof_method_disable]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_clear]
-    lea rdx, [rel lsprof_m_clear]
+    lea rdx, [rel lsprof_method_clear]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_getstats]
-    lea rdx, [rel lsprof_m_getstats]
+    lea rdx, [rel lsprof_method_getstats]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_pystart]
-    lea rdx, [rel lsprof_m_pystart]
+    lea rdx, [rel lsprof_method_pystart]
     xor ecx, ecx
     mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_pyreturn]
-    lea rdx, [rel lsprof_m_pyreturn]
+    lea rdx, [rel lsprof_method_pyreturn]
     xor ecx, ecx
     mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_ccall]
-    lea rdx, [rel lsprof_m_ccall]
+    lea rdx, [rel lsprof_method_ccall]
     xor ecx, ecx
     mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lsp_n_creturn]
-    lea rdx, [rel lsprof_m_creturn]
+    lea rdx, [rel lsprof_method_creturn]
     xor ecx, ecx
     mov r8, -1
     call add_method_to_dict_checked

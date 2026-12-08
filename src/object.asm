@@ -1144,7 +1144,7 @@ END_FUNC type_name_message
 ;; type_is_subtype rather than a pointer compare.
 ;;
 ;; The second type supports sibling types that genuinely share one function
-;; (such as set and frozenset sharing set_dunder_len).
+;; (such as set and frozenset sharing set_method_len).
 ;; ============================================================================
 DRS_SELF  equ 8
 DRS_TYPE  equ 16

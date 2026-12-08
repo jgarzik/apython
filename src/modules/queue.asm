@@ -472,7 +472,7 @@ DEF_FUNC_LOCAL sq_pop_item
 END_FUNC sq_pop_item
 
 ;; ============================================================================
-;; sq_m_put(rdi = args, rsi = nargs) -> None or 0
+;; sq_method_put(rdi = args, rsi = nargs) -> None or 0
 ;; SimpleQueue.put(self, item, block=True, timeout=None)
 ;; ============================================================================
 SMP_SELF  equ 8
@@ -481,7 +481,7 @@ SMP_KW2   equ 24                        ; timeout (out[2])
 SMP_KW1   equ 32                        ; block   (out[1])
 SMP_KW0   equ 40                        ; item    (out[0], lowest addr)
 SMP_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL sq_m_put, SMP_FRAME
+DEF_FUNC_LOCAL sq_method_put, SMP_FRAME
     mov rax, [rdi]
     mov [rbp - SMP_SELF], rax
     add rdi, 8
@@ -539,17 +539,17 @@ DEF_FUNC_LOCAL sq_m_put, SMP_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC sq_m_put
+END_FUNC sq_method_put
 
 ;; ============================================================================
-;; sq_m_put_nowait(rdi = args, rsi = nargs) -> None or 0
+;; sq_method_put_nowait(rdi = args, rsi = nargs) -> None or 0
 ;; SimpleQueue.put_nowait(self, item)
 ;; ============================================================================
 SPN_SELF  equ 8
 SPN_ARGS  equ 16
 SPN_KW0   equ 24
 SPN_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL sq_m_put_nowait, SPN_FRAME
+DEF_FUNC_LOCAL sq_method_put_nowait, SPN_FRAME
     mov rax, [rdi]
     mov [rbp - SPN_SELF], rax
     add rdi, 8
@@ -592,10 +592,10 @@ DEF_FUNC_LOCAL sq_m_put_nowait, SPN_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC sq_m_put_nowait
+END_FUNC sq_method_put_nowait
 
 ;; ============================================================================
-;; sq_m_get(rdi = args, rsi = nargs) -> Value or 0
+;; sq_method_get(rdi = args, rsi = nargs) -> Value or 0
 ;; SimpleQueue.get(self, block=True, timeout=None)
 ;; ============================================================================
 SMG_SELF    equ 8
@@ -608,7 +608,7 @@ SMG_TMO_NS  equ 56                      ; timeout in nanoseconds (int64)
 SMG_TS      equ 72                      ; struct timespec (16 bytes: -72 tv_sec, -64 tv_nsec)
 SMG_ERR     equ 80                      ; saved errno
 SMG_FRAME   equ 88                      ; + 1 push = 96, 16-aligned
-DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
+DEF_FUNC_LOCAL sq_method_get, SMG_FRAME
     push rbx
     mov rbx, [rdi]
     mov [rbp - SMG_SELF], rbx
@@ -769,13 +769,13 @@ DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
     pop rbx
     leave
     ret
-END_FUNC sq_m_get
+END_FUNC sq_method_get
 
 ;; ============================================================================
-;; sq_m_get_nowait(rdi = args, rsi = nargs) -> Value or 0
+;; sq_method_get_nowait(rdi = args, rsi = nargs) -> Value or 0
 ;; SimpleQueue.get_nowait(self)
 ;; ============================================================================
-DEF_FUNC_LOCAL sq_m_get_nowait, 8       ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL sq_method_get_nowait, 8       ; + 1 push = 16, 16-aligned
     push rbx
     NO_KEYWORDS_RET "get_nowait() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -798,13 +798,13 @@ DEF_FUNC_LOCAL sq_m_get_nowait, 8       ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC sq_m_get_nowait
+END_FUNC sq_method_get_nowait
 
 ;; ============================================================================
-;; sq_m_empty(rdi = args, rsi = nargs) -> bool
+;; sq_method_empty(rdi = args, rsi = nargs) -> bool
 ;; SimpleQueue.empty(self)
 ;; ============================================================================
-DEF_FUNC_LOCAL sq_m_empty
+DEF_FUNC_LOCAL sq_method_empty
     NO_KEYWORDS_RET "empty() takes no keyword arguments", .fail
     mov rcx, [rdi]
     OBJ_LOCK rcx
@@ -822,13 +822,13 @@ DEF_FUNC_LOCAL sq_m_empty
     xor eax, eax
     leave
     ret
-END_FUNC sq_m_empty
+END_FUNC sq_method_empty
 
 ;; ============================================================================
-;; sq_m_qsize(rdi = args, rsi = nargs) -> int
+;; sq_method_qsize(rdi = args, rsi = nargs) -> int
 ;; SimpleQueue.qsize(self)
 ;; ============================================================================
-DEF_FUNC_LOCAL sq_m_qsize
+DEF_FUNC_LOCAL sq_method_qsize
     NO_KEYWORDS_RET "qsize() takes no keyword arguments", .fail
     mov rcx, [rdi]
     OBJ_LOCK rcx
@@ -841,7 +841,7 @@ DEF_FUNC_LOCAL sq_m_qsize
     xor eax, eax
     leave
     ret
-END_FUNC sq_m_qsize
+END_FUNC sq_method_qsize
 
 ;; ============================================================================
 ;; queue_make_empty_type() -> PyTypeObject* (_queue.Empty(Exception)) or 0
@@ -926,42 +926,42 @@ DEF_FUNC queue_module_create, QMC_FRAME
 
     mov rdi, rbx
     lea rsi, [rel sq_n_put]
-    lea rdx, [rel sq_m_put]
+    lea rdx, [rel sq_method_put]
     mov ecx, 1
     mov r8, -6                  ; max_args=4, accepts keywords (-(4+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_put_nowait]
-    lea rdx, [rel sq_m_put_nowait]
+    lea rdx, [rel sq_method_put_nowait]
     mov ecx, 1
     mov r8, -4                  ; max_args=2, accepts keywords (-(2+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_get]
-    lea rdx, [rel sq_m_get]
+    lea rdx, [rel sq_method_get]
     mov ecx, 1
     mov r8, -5                  ; max_args=3, accepts keywords (-(3+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_get_nowait]
-    lea rdx, [rel sq_m_get_nowait]
+    lea rdx, [rel sq_method_get_nowait]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_empty]
-    lea rdx, [rel sq_m_empty]
+    lea rdx, [rel sq_method_empty]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_qsize]
-    lea rdx, [rel sq_m_qsize]
+    lea rdx, [rel sq_method_qsize]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked

@@ -2469,45 +2469,45 @@ END_FUNC filter_type_call
 
 extern new_from_slot
 
-;; enumerate_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC enumerate_dunder_new
+;; enumerate_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC enumerate_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel enumerate_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC enumerate_dunder_new
+END_FUNC enumerate_method_new
 
-;; zip_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC zip_dunder_new
+;; zip_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC zip_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel zip_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC zip_dunder_new
+END_FUNC zip_method_new
 
-;; map_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC map_dunder_new
+;; map_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC map_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel map_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC map_dunder_new
+END_FUNC map_method_new
 
-;; filter_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC filter_dunder_new
+;; filter_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC filter_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel filter_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC filter_dunder_new
+END_FUNC filter_method_new
 
 ;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call

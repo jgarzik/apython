@@ -1050,9 +1050,9 @@ END_FUNC array_ass_subscript_full
 ;; Dunder method wrappers registered in array_type.tp_dict
 ;; ============================================================================
 
-;; array_m_add(rdi = args, rsi = nargs) -> rax = new array or 0
-global array_m_add
-DEF_FUNC array_m_add
+;; array_method_add(rdi = args, rsi = nargs) -> rax = new array or 0
+global array_method_add
+DEF_FUNC array_method_add
     cmp rsi, 2
     jne .amadd_arity
     mov rsi, [rdi + 8]
@@ -1065,11 +1065,11 @@ DEF_FUNC array_m_add
     xor eax, eax
     leave
     ret
-END_FUNC array_m_add
+END_FUNC array_method_add
 
-;; array_m_iadd(rdi = args, rsi = nargs) -> rax = self or 0
-global array_m_iadd
-DEF_FUNC array_m_iadd
+;; array_method_iadd(rdi = args, rsi = nargs) -> rax = self or 0
+global array_method_iadd
+DEF_FUNC array_method_iadd
     cmp rsi, 2
     jne .amiadd_arity
     mov rsi, [rdi + 8]
@@ -1082,11 +1082,11 @@ DEF_FUNC array_m_iadd
     xor eax, eax
     leave
     ret
-END_FUNC array_m_iadd
+END_FUNC array_method_iadd
 
-;; array_m_mul(rdi = args, rsi = nargs) -> rax = new array or 0 (also __rmul__)
-global array_m_mul
-DEF_FUNC array_m_mul
+;; array_method_mul(rdi = args, rsi = nargs) -> rax = new array or 0 (also __rmul__)
+global array_method_mul
+DEF_FUNC array_method_mul
     cmp rsi, 2
     jne .ammul_arity
     mov rsi, [rdi + 8]
@@ -1106,11 +1106,11 @@ DEF_FUNC array_m_mul
     xor eax, eax
     leave
     ret
-END_FUNC array_m_mul
+END_FUNC array_method_mul
 
-;; array_m_imul(rdi = args, rsi = nargs) -> rax = self or 0
-global array_m_imul
-DEF_FUNC array_m_imul
+;; array_method_imul(rdi = args, rsi = nargs) -> rax = self or 0
+global array_method_imul
+DEF_FUNC array_method_imul
     cmp rsi, 2
     jne .amimul_arity
     mov rsi, [rdi + 8]
@@ -1130,11 +1130,11 @@ DEF_FUNC array_m_imul
     xor eax, eax
     leave
     ret
-END_FUNC array_m_imul
+END_FUNC array_method_imul
 
-;; array_m_contains(rdi = args, rsi = nargs) -> rax = bool Value or 0
-global array_m_contains
-DEF_FUNC array_m_contains
+;; array_method_contains(rdi = args, rsi = nargs) -> rax = bool Value or 0
+global array_method_contains
+DEF_FUNC array_method_contains
     cmp rsi, 2
     jne .amc_arity
     mov rsi, [rdi + 8]
@@ -1158,11 +1158,11 @@ DEF_FUNC array_m_contains
     xor eax, eax
     leave
     ret
-END_FUNC array_m_contains
+END_FUNC array_method_contains
 
-;; array_m_delitem(rdi = args, rsi = nargs) -> rax = None or 0
-global array_m_delitem
-DEF_FUNC array_m_delitem
+;; array_method_delitem(rdi = args, rsi = nargs) -> rax = None or 0
+global array_method_delitem
+DEF_FUNC array_method_delitem
     cmp rsi, 2
     jne .amd_arity
     mov rsi, [rdi + 8]
@@ -1181,11 +1181,11 @@ DEF_FUNC array_m_delitem
     xor eax, eax
     leave
     ret
-END_FUNC array_m_delitem
+END_FUNC array_method_delitem
 
-;; array_m_iter(rdi = args, rsi = nargs) -> rax = iterator or 0
-global array_m_iter
-DEF_FUNC array_m_iter
+;; array_method_iter(rdi = args, rsi = nargs) -> rax = iterator or 0
+global array_method_iter
+DEF_FUNC array_method_iter
     cmp rsi, 1
     jne .amit_arity
     mov rdi, [rdi]
@@ -1197,10 +1197,10 @@ DEF_FUNC array_m_iter
     xor eax, eax
     leave
     ret
-END_FUNC array_m_iter
+END_FUNC array_method_iter
 
 ;; ============================================================================
-;; array_m_insert(rdi = args, rsi = nargs) -> rax = None or 0
+;; array_method_insert(rdi = args, rsi = nargs) -> rax = None or 0
 ;; a.insert(i, x): inserts x before index i (clamped like list.insert).
 ;; Appends via array_append_value first (enforcing export lock & type/range
 ;; validation before shifting), then rotates the appended item into slot i.
@@ -1209,8 +1209,8 @@ AMIN_SELF equ 8
 AMIN_IDX  equ 16
 AMIN_TMP  equ 24
 AMIN_FRAME equ 40               ; + 1 push (rbx) = 48, 16-aligned
-global array_m_insert
-DEF_FUNC array_m_insert, AMIN_FRAME
+global array_method_insert
+DEF_FUNC array_method_insert, AMIN_FRAME
     push rbx
     cmp rsi, 3
     jne .amins_arity
@@ -1288,18 +1288,18 @@ DEF_FUNC array_m_insert, AMIN_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_insert
+END_FUNC array_method_insert
 
 ;; ============================================================================
-;; array_m_pop(rdi = args, rsi = nargs) -> rax = popped Value or 0
+;; array_method_pop(rdi = args, rsi = nargs) -> rax = popped Value or 0
 ;; a.pop([i=-1]): removes and returns element at i.
 ;; ============================================================================
 AMP_SELF  equ 8
 AMP_IDX   equ 16
 AMP_VAL   equ 24
 AMP_FRAME equ 40                ; + 1 push (rbx) = 48, 16-aligned
-global array_m_pop
-DEF_FUNC array_m_pop, AMP_FRAME
+global array_method_pop
+DEF_FUNC array_method_pop, AMP_FRAME
     push rbx
     cmp rsi, 1
     jb .ampop_arity
@@ -1380,10 +1380,10 @@ DEF_FUNC array_m_pop, AMP_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_pop
+END_FUNC array_method_pop
 
 ;; ============================================================================
-;; array_m_remove(rdi = args, rsi = nargs) -> rax = None or 0
+;; array_method_remove(rdi = args, rsi = nargs) -> rax = None or 0
 ;; a.remove(x): removes the first occurrence of x, or raises ValueError.
 ;; ============================================================================
 AMR_SELF  equ 8
@@ -1391,8 +1391,8 @@ AMR_ITEM  equ 16
 AMR_IDX   equ 24
 AMR_ELEM  equ 32
 AMR_FRAME equ 40                ; + 1 push (rbx) = 48, 16-aligned
-global array_m_remove
-DEF_FUNC array_m_remove, AMR_FRAME
+global array_method_remove
+DEF_FUNC array_method_remove, AMR_FRAME
     push rbx
     cmp rsi, 2
     jne .amrem_arity
@@ -1472,10 +1472,10 @@ DEF_FUNC array_m_remove, AMR_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_remove
+END_FUNC array_method_remove
 
 ;; ============================================================================
-;; array_m_index(rdi = args, rsi = nargs) -> rax = index int Value or 0
+;; array_method_index(rdi = args, rsi = nargs) -> rax = index int Value or 0
 ;; a.index(x[, start[, stop]]): first index of x in [start, stop).
 ;; ============================================================================
 AMX_SELF  equ 8
@@ -1486,8 +1486,8 @@ AMX_ELEM  equ 40
 AMX_ARGS  equ 48
 AMX_NARGS equ 56
 AMX_FRAME equ 72                ; + 1 push (rbx) = 80, 16-aligned
-global array_m_index
-DEF_FUNC array_m_index, AMX_FRAME
+global array_method_index
+DEF_FUNC array_method_index, AMX_FRAME
     push rbx
     cmp rsi, 2
     jb .amidx_arity
@@ -1580,10 +1580,10 @@ DEF_FUNC array_m_index, AMX_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_index
+END_FUNC array_method_index
 
 ;; ============================================================================
-;; array_m_count(rdi = args, rsi = nargs) -> rax = count int Value or 0
+;; array_method_count(rdi = args, rsi = nargs) -> rax = count int Value or 0
 ;; a.count(x): number of occurrences of x in the array.
 ;; ============================================================================
 AMCN_SELF  equ 8
@@ -1592,8 +1592,8 @@ AMCN_IDX   equ 24
 AMCN_CNT   equ 32
 AMCN_ELEM  equ 40
 AMCN_FRAME equ 56               ; + 1 push (rbx) = 64, 16-aligned
-global array_m_count
-DEF_FUNC array_m_count, AMCN_FRAME
+global array_method_count
+DEF_FUNC array_method_count, AMCN_FRAME
     push rbx
     cmp rsi, 2
     jne .amcnt_arity
@@ -1647,14 +1647,14 @@ DEF_FUNC array_m_count, AMCN_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_count
+END_FUNC array_method_count
 
 ;; ============================================================================
-;; array_m_reverse(rdi = args, rsi = nargs) -> rax = None or 0
+;; array_method_reverse(rdi = args, rsi = nargs) -> rax = None or 0
 ;; a.reverse(): reverses the order of items in the array in place.
 ;; ============================================================================
-global array_m_reverse
-DEF_FUNC array_m_reverse, 8     ; + 1 push (rbx) = 16, 16-aligned
+global array_method_reverse
+DEF_FUNC array_method_reverse, 8     ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     cmp rsi, 1
     jne .amrev_arity
@@ -1727,17 +1727,17 @@ DEF_FUNC array_m_reverse, 8     ; + 1 push (rbx) = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC array_m_reverse
+END_FUNC array_method_reverse
 
 ;; ============================================================================
-;; array_m_copy(rdi = args, rsi = nargs) -> rax = shallow copy array or 0
-;; Also invoked by array_m_deepcopy.
+;; array_method_copy(rdi = args, rsi = nargs) -> rax = shallow copy array or 0
+;; Also invoked by array_method_deepcopy.
 ;; ============================================================================
 AMCP_SELF  equ 8
 AMCP_OUT   equ 16
 AMCP_FRAME equ 24               ; + 1 push (rbx) = 32, 16-aligned
-global array_m_copy
-DEF_FUNC array_m_copy, AMCP_FRAME
+global array_method_copy
+DEF_FUNC array_method_copy, AMCP_FRAME
     push rbx
     cmp rsi, 1
     jne .amcpy_arity
@@ -1783,24 +1783,24 @@ DEF_FUNC array_m_copy, AMCP_FRAME
     pop rbx
     leave
     ret
-END_FUNC array_m_copy
+END_FUNC array_method_copy
 
 ;; ============================================================================
-;; array_m_deepcopy(rdi = args, rsi = nargs) -> rax = shallow copy array or 0
+;; array_method_deepcopy(rdi = args, rsi = nargs) -> rax = shallow copy array or 0
 ;; ============================================================================
-global array_m_deepcopy
-DEF_FUNC array_m_deepcopy
+global array_method_deepcopy
+DEF_FUNC array_method_deepcopy
     cmp rsi, 2
     jne .amdcpy_arity
     mov esi, 1
     leave
-    jmp array_m_copy
+    jmp array_method_copy
 .amdcpy_arity:
     SET_EXC exc_TypeError_type, "__deepcopy__() takes exactly one argument"
     xor eax, eax
     leave
     ret
-END_FUNC array_m_deepcopy
+END_FUNC array_method_deepcopy
 
 ;; ============================================================================
 ;; array_float_arg(rdi = Value) -> xmm0 = double, eax = 1 on success or 0 raising

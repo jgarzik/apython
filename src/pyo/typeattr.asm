@@ -2843,12 +2843,12 @@ DEF_FUNC type_doc_row_lookup, 8         ; + 1 push = 16, 16-aligned
 END_FUNC type_doc_row_lookup
 
 ;; ============================================================================
-;; type_dunder_or(rdi = Value *args, rsi = nargs) -> Value
+;; type_method_or(rdi = Value *args, rsi = nargs) -> Value
 ;; type.__or__(self, other) -> UnionType or NotImplemented
 ;; Fails: 0
 ;; ============================================================================
-global type_dunder_or
-DEF_FUNC type_dunder_or
+global type_method_or
+DEF_FUNC type_method_or
     cmp rsi, 2
     jne .tdo_arity
     mov rax, [rdi]
@@ -2870,15 +2870,15 @@ DEF_FUNC type_dunder_or
     SET_EXC exc_TypeError_type, "descriptor '__or__' of 'type' object needs an argument"
     leave
     ret
-END_FUNC type_dunder_or
+END_FUNC type_method_or
 
 ;; ============================================================================
-;; type_dunder_ror(rdi = Value *args, rsi = nargs) -> Value
+;; type_method_ror(rdi = Value *args, rsi = nargs) -> Value
 ;; type.__ror__(self, other) -> UnionType or NotImplemented
 ;; Fails: 0
 ;; ============================================================================
-global type_dunder_ror
-DEF_FUNC type_dunder_ror
+global type_method_ror
+DEF_FUNC type_method_ror
     cmp rsi, 2
     jne .tdr_arity
     mov rax, [rdi + 8]
@@ -2898,15 +2898,15 @@ DEF_FUNC type_dunder_ror
     SET_EXC exc_TypeError_type, "descriptor '__ror__' of 'type' object needs an argument"
     leave
     ret
-END_FUNC type_dunder_ror
+END_FUNC type_method_ror
 
 ;; ============================================================================
-;; type_dunder_setattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
+;; type_method_setattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
 ;; type.__setattr__(self, name, value)
 ;; Fails: 0
 ;; ============================================================================
-global type_dunder_setattr
-DEF_FUNC type_dunder_setattr
+global type_method_setattr
+DEF_FUNC type_method_setattr
     cmp rsi, 3
     jne .tds_arity
     mov rax, [rdi]
@@ -2941,15 +2941,15 @@ DEF_FUNC type_dunder_setattr
     RET_NULL
     leave
     ret
-END_FUNC type_dunder_setattr
+END_FUNC type_method_setattr
 
 ;; ============================================================================
-;; type_dunder_delattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
+;; type_method_delattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
 ;; type.__delattr__(self, name)
 ;; Fails: 0
 ;; ============================================================================
-global type_dunder_delattr
-DEF_FUNC type_dunder_delattr
+global type_method_delattr
+DEF_FUNC type_method_delattr
     cmp rsi, 2
     jne .tdd_arity
     mov rax, [rdi]
@@ -2984,7 +2984,7 @@ DEF_FUNC type_dunder_delattr
     RET_NULL
     leave
     ret
-END_FUNC type_dunder_delattr
+END_FUNC type_method_delattr
 
 ;; ============================================================================
 ;; ts_meta_descr_set(rdi = a class, rsi = the name, rdx = the value Value, or

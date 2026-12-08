@@ -1247,37 +1247,37 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
     ret
 END_FUNC wrap_buffer_common
 
-;; bytes_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; bytes_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global bytes_dunder_buffer
-DEF_FUNC_BARE bytes_dunder_buffer
+global bytes_method_buffer
+DEF_FUNC_BARE bytes_method_buffer
     lea rdx, [rel bytes_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC bytes_dunder_buffer
+END_FUNC bytes_method_buffer
 
-;; bytearray_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; bytearray_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global bytearray_dunder_buffer
-DEF_FUNC_BARE bytearray_dunder_buffer
+global bytearray_method_buffer
+DEF_FUNC_BARE bytearray_method_buffer
     lea rdx, [rel bytearray_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC bytearray_dunder_buffer
+END_FUNC bytearray_method_buffer
 
-;; memoryview_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; memoryview_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global memoryview_dunder_buffer
-DEF_FUNC_BARE memoryview_dunder_buffer
+global memoryview_method_buffer
+DEF_FUNC_BARE memoryview_method_buffer
     lea rdx, [rel memoryview_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC memoryview_dunder_buffer
+END_FUNC memoryview_method_buffer
 
-;; array_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; array_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global array_dunder_buffer
-DEF_FUNC_BARE array_dunder_buffer
+global array_method_buffer
+DEF_FUNC_BARE array_method_buffer
     lea rdx, [rel array_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC array_dunder_buffer
+END_FUNC array_method_buffer
 
 ;; ============================================================================
 ;; wrap_releasebuffer(rdi = args, rsi = nargs) -> None or 0

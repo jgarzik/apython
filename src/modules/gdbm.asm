@@ -777,11 +777,11 @@ DEF_FUNC_LOCAL gdbm_contains, GCON_FRAME
 END_FUNC gdbm_contains
 
 ;; ============================================================================
-;; gdbm_m_close(rdi = args, rsi = nargs) -> None
+;; gdbm_method_close(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
 GCL_DBM   equ 8
 GCL_FRAME equ 8                         ; + 1 push = 16, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_close, GCL_FRAME
+DEF_FUNC_LOCAL gdbm_method_close, GCL_FRAME
     push rbx
     NO_KEYWORDS_RET "close() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -808,10 +808,10 @@ DEF_FUNC_LOCAL gdbm_m_close, GCL_FRAME
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_close
+END_FUNC gdbm_method_close
 
 ;; ============================================================================
-;; gdbm_m_keys(rdi = args, rsi = nargs) -> list[bytes]
+;; gdbm_method_keys(rdi = args, rsi = nargs) -> list[bytes]
 ;; ============================================================================
 GK_LIST   equ 8
 GK_KPTR   equ 16
@@ -820,7 +820,7 @@ GK_NPTR   equ 32
 GK_NLEN   equ 40
 GK_ITEM   equ 48
 GK_FRAME  equ 56                        ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_keys, GK_FRAME
+DEF_FUNC_LOCAL gdbm_method_keys, GK_FRAME
     push rbx
     NO_KEYWORDS_RET "keys() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -911,16 +911,16 @@ DEF_FUNC_LOCAL gdbm_m_keys, GK_FRAME
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_keys
+END_FUNC gdbm_method_keys
 
 ;; ============================================================================
-;; gdbm_m_firstkey(rdi = args, rsi = nargs) -> bytes | None
+;; gdbm_method_firstkey(rdi = args, rsi = nargs) -> bytes | None
 ;; ============================================================================
 GFK_DPTR  equ 8
 GFK_DSIZE equ 16
 GFK_RES   equ 24
 GFK_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_firstkey, GFK_FRAME
+DEF_FUNC_LOCAL gdbm_method_firstkey, GFK_FRAME
     push rbx
     NO_KEYWORDS_RET "firstkey() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -961,10 +961,10 @@ DEF_FUNC_LOCAL gdbm_m_firstkey, GFK_FRAME
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_firstkey
+END_FUNC gdbm_method_firstkey
 
 ;; ============================================================================
-;; gdbm_m_nextkey(rdi = args, rsi = nargs) -> bytes | None
+;; gdbm_method_nextkey(rdi = args, rsi = nargs) -> bytes | None
 ;; ============================================================================
 GNK_KPTR  equ 8
 GNK_KLEN  equ 16
@@ -972,7 +972,7 @@ GNK_DPTR  equ 24
 GNK_DSIZE equ 32
 GNK_RES   equ 40
 GNK_FRAME equ 40                        ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_nextkey, GNK_FRAME
+DEF_FUNC_LOCAL gdbm_method_nextkey, GNK_FRAME
     push rbx
     NO_KEYWORDS_RET "nextkey() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1022,15 +1022,15 @@ DEF_FUNC_LOCAL gdbm_m_nextkey, GNK_FRAME
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_nextkey
+END_FUNC gdbm_method_nextkey
 
 ;; ============================================================================
-;; gdbm_m_reorganize(rdi = args, rsi = nargs) -> None
+;; gdbm_method_reorganize(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
 GRG_ERRNO equ 8
 GRG_GERR  equ 16
 GRG_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_reorganize, GRG_FRAME
+DEF_FUNC_LOCAL gdbm_method_reorganize, GRG_FRAME
     push rbx
     NO_KEYWORDS_RET "reorganize() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1078,12 +1078,12 @@ DEF_FUNC_LOCAL gdbm_m_reorganize, GRG_FRAME
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_reorganize
+END_FUNC gdbm_method_reorganize
 
 ;; ============================================================================
-;; gdbm_m_sync(rdi = args, rsi = nargs) -> None
+;; gdbm_method_sync(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_sync, 8           ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL gdbm_method_sync, 8           ; + 1 push = 16, 16-aligned
     push rbx
     NO_KEYWORDS_RET "sync() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1106,15 +1106,15 @@ DEF_FUNC_LOCAL gdbm_m_sync, 8           ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC gdbm_m_sync
+END_FUNC gdbm_method_sync
 
 ;; ============================================================================
-;; gdbm_m_get(rdi = args, rsi = nargs) -> bytes | default
+;; gdbm_method_get(rdi = args, rsi = nargs) -> bytes | default
 ;; get(key, default=None)
 ;; ============================================================================
 GGET_DEF   equ 8
 GGET_FRAME equ 16                       ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_get, GGET_FRAME
+DEF_FUNC_LOCAL gdbm_method_get, GGET_FRAME
     NO_KEYWORDS_RET "get() takes no keyword arguments", .fail
     LOAD_NONE rax
     cmp rsi, 3
@@ -1151,17 +1151,17 @@ DEF_FUNC_LOCAL gdbm_m_get, GGET_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_get
+END_FUNC gdbm_method_get
 
 ;; ============================================================================
-;; gdbm_m_setdefault(rdi = args, rsi = nargs) -> bytes
+;; gdbm_method_setdefault(rdi = args, rsi = nargs) -> bytes
 ;; setdefault(key, default=None)
 ;; ============================================================================
 GSD_SELF  equ 8
 GSD_KEY   equ 16
 GSD_DEF   equ 24
 GSD_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL gdbm_m_setdefault, GSD_FRAME
+DEF_FUNC_LOCAL gdbm_method_setdefault, GSD_FRAME
     NO_KEYWORDS_RET "setdefault() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GSD_SELF], rax
@@ -1210,12 +1210,12 @@ DEF_FUNC_LOCAL gdbm_m_setdefault, GSD_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_setdefault
+END_FUNC gdbm_method_setdefault
 
 ;; ============================================================================
-;; gdbm_m_enter(rdi = args, rsi = nargs) -> self
+;; gdbm_method_enter(rdi = args, rsi = nargs) -> self
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_enter
+DEF_FUNC_LOCAL gdbm_method_enter
     NO_KEYWORDS_RET "__enter__() takes no keyword arguments", .fail
     mov rax, [rdi]
     INCREF rax
@@ -1225,27 +1225,27 @@ DEF_FUNC_LOCAL gdbm_m_enter
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_enter
+END_FUNC gdbm_method_enter
 
 ;; ============================================================================
-;; gdbm_m_exit(rdi = args, rsi = nargs) -> None
+;; gdbm_method_exit(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_exit
+DEF_FUNC_LOCAL gdbm_method_exit
     NO_KEYWORDS_RET "__exit__() takes no keyword arguments", .fail
     mov esi, 1
-    call gdbm_m_close                   ; err: propagated directly
+    call gdbm_method_close                   ; err: propagated directly
     leave
     ret
 .fail:
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_exit
+END_FUNC gdbm_method_exit
 
 ;; ============================================================================
-;; gdbm_m_len(rdi = args, rsi = nargs) -> int Value or 0
+;; gdbm_method_len(rdi = args, rsi = nargs) -> int Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_len
+DEF_FUNC_LOCAL gdbm_method_len
     NO_KEYWORDS_RET "__len__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call gdbm_length
@@ -1258,12 +1258,12 @@ DEF_FUNC_LOCAL gdbm_m_len
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_len
+END_FUNC gdbm_method_len
 
 ;; ============================================================================
-;; gdbm_m_bool(rdi = args, rsi = nargs) -> bool or 0
+;; gdbm_method_bool(rdi = args, rsi = nargs) -> bool or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_bool
+DEF_FUNC_LOCAL gdbm_method_bool
     NO_KEYWORDS_RET "__bool__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call gdbm_bool
@@ -1283,12 +1283,12 @@ DEF_FUNC_LOCAL gdbm_m_bool
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_bool
+END_FUNC gdbm_method_bool
 
 ;; ============================================================================
-;; gdbm_m_contains(rdi = args, rsi = nargs) -> bool or 0
+;; gdbm_method_contains(rdi = args, rsi = nargs) -> bool or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_contains
+DEF_FUNC_LOCAL gdbm_method_contains
     NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1309,12 +1309,12 @@ DEF_FUNC_LOCAL gdbm_m_contains
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_contains
+END_FUNC gdbm_method_contains
 
 ;; ============================================================================
-;; gdbm_m_getitem(rdi = args, rsi = nargs) -> bytes or 0
+;; gdbm_method_getitem(rdi = args, rsi = nargs) -> bytes or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_getitem
+DEF_FUNC_LOCAL gdbm_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1326,12 +1326,12 @@ DEF_FUNC_LOCAL gdbm_m_getitem
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_getitem
+END_FUNC gdbm_method_getitem
 
 ;; ============================================================================
-;; gdbm_m_setitem(rdi = args, rsi = nargs) -> None or 0
+;; gdbm_method_setitem(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_setitem
+DEF_FUNC_LOCAL gdbm_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
     mov rdx, [rdi + 16]
     mov rsi, [rdi + 8]
@@ -1345,12 +1345,12 @@ DEF_FUNC_LOCAL gdbm_m_setitem
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_setitem
+END_FUNC gdbm_method_setitem
 
 ;; ============================================================================
-;; gdbm_m_delitem(rdi = args, rsi = nargs) -> None or 0
+;; gdbm_method_delitem(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL gdbm_m_delitem
+DEF_FUNC_LOCAL gdbm_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1364,7 +1364,7 @@ DEF_FUNC_LOCAL gdbm_m_delitem
     xor eax, eax
     leave
     ret
-END_FUNC gdbm_m_delitem
+END_FUNC gdbm_method_delitem
 
 ;; ============================================================================
 ;; gdbm_open_fn(rdi = args, rsi = nargs) -> PyGdbmObject* or 0
@@ -1677,112 +1677,112 @@ DEF_FUNC gdbm_module_create, GMC_FRAME
     ; add_method_to_dict_checked(dict, name, fn, min_args, max_args)
     mov rdi, rbx
     lea rsi, [rel gd_n_close]
-    lea rdx, [rel gdbm_m_close]
+    lea rdx, [rel gdbm_method_close]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_keys]
-    lea rdx, [rel gdbm_m_keys]
+    lea rdx, [rel gdbm_method_keys]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_firstkey]
-    lea rdx, [rel gdbm_m_firstkey]
+    lea rdx, [rel gdbm_method_firstkey]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_nextkey]
-    lea rdx, [rel gdbm_m_nextkey]
+    lea rdx, [rel gdbm_method_nextkey]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_reorganize]
-    lea rdx, [rel gdbm_m_reorganize]
+    lea rdx, [rel gdbm_method_reorganize]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_sync]
-    lea rdx, [rel gdbm_m_sync]
+    lea rdx, [rel gdbm_method_sync]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_get]
-    lea rdx, [rel gdbm_m_get]
+    lea rdx, [rel gdbm_method_get]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_setdefault]
-    lea rdx, [rel gdbm_m_setdefault]
+    lea rdx, [rel gdbm_method_setdefault]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_enter]
-    lea rdx, [rel gdbm_m_enter]
+    lea rdx, [rel gdbm_method_enter]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_exit]
-    lea rdx, [rel gdbm_m_exit]
+    lea rdx, [rel gdbm_method_exit]
     mov ecx, 1
     mov r8d, 4
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_len]
-    lea rdx, [rel gdbm_m_len]
+    lea rdx, [rel gdbm_method_len]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_bool]
-    lea rdx, [rel gdbm_m_bool]
+    lea rdx, [rel gdbm_method_bool]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_contains]
-    lea rdx, [rel gdbm_m_contains]
+    lea rdx, [rel gdbm_method_contains]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_getitem]
-    lea rdx, [rel gdbm_m_getitem]
+    lea rdx, [rel gdbm_method_getitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_setitem]
-    lea rdx, [rel gdbm_m_setitem]
+    lea rdx, [rel gdbm_method_setitem]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel gd_n_delitem]
-    lea rdx, [rel gdbm_m_delitem]
+    lea rdx, [rel gdbm_method_delitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked

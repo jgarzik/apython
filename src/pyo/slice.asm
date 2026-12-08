@@ -1190,7 +1190,7 @@ END_FUNC slice_clear_gc
 extern new_from_slot
 
 ;; ============================================================================
-;; slice_dunder_new(args, nargs) -> Value    -- slice.__new__
+;; slice_method_new(args, nargs) -> Value    -- slice.__new__
 ;;
 ;; slice keeps its constructor in tp_new and had no entry of its own in
 ;; tp_dict, so `slice.__new__` resolved along the MRO to object.__new__ and
@@ -1199,12 +1199,12 @@ extern new_from_slot
 ;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
 ;; subclass defining __new__ does not re-enter itself.
 ;; ============================================================================
-DEF_FUNC slice_dunder_new
+DEF_FUNC slice_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel slice_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC slice_dunder_new
+END_FUNC slice_method_new
 

@@ -122,6 +122,7 @@ RULES = {
     'hand_inlined':      one(lint.check_hand_inlined),
     'narrow_exports':    one(lint.check_narrow_exports),
     'rodata_strings':    one(lint.check_rodata_strings),
+    'method_naming':     one(lint.check_method_naming),
     'duplicate_externs': one(lint.check_duplicate_externs),
 }
 

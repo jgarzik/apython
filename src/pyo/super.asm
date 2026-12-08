@@ -1015,23 +1015,23 @@ DEF_FUNC_BARE super_getattr_value
 END_FUNC super_getattr_value
 
 ;; ============================================================================
-;; super_dunder_new(args, nargs) -> Value    -- super.__new__
+;; super_method_new(args, nargs) -> Value    -- super.__new__
 ;;
 ;; super keeps its constructor in tp_new, so `super.__new__` was
 ;; object.__new__ and a subclass could not reach it by name.
 ;; ============================================================================
 extern new_from_slot
-DEF_FUNC super_dunder_new
+DEF_FUNC super_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel super_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC super_dunder_new
+END_FUNC super_method_new
 
 ;; ============================================================================
-;; super_dunder_get(args, nargs) -> Value    -- super.__get__(obj[, owner])
+;; super_method_get(args, nargs) -> Value    -- super.__get__(obj[, owner])
 ;;
 ;; An unbound super binds itself to the instance on the way out, exactly as a
 ;; function does, which is what makes `C._C__super = super(C)` and then
@@ -1047,8 +1047,8 @@ END_FUNC super_dunder_new
 ;; ============================================================================
 SDG_ARGS  equ 16            ; the two-element array super_construct reads
 SDG_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-global super_dunder_get
-DEF_FUNC super_dunder_get, SDG_FRAME
+global super_method_get
+DEF_FUNC super_method_get, SDG_FRAME
     mov rax, [rdi]              ; self, always a pointer
     cmp rsi, 2
     jl .sdg_as_is
@@ -1086,7 +1086,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     INCREF rax
     leave
     ret
-END_FUNC super_dunder_get
+END_FUNC super_method_get
 
 ;; ============================================================================
 ;; super_tp_descr_get(rdi = super, rsi = obj_or_0, rdx = owner) -> rax Value|0

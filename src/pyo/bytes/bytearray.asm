@@ -98,13 +98,13 @@ DEF_FUNC_LOCAL bytearray_alloc_empty, BAE_FRAME
 END_FUNC bytearray_alloc_empty
 
 ;; ============================================================================
-;; bytearray_dunder_new(rdi = args including cls, rsi = total count) -> Value
+;; bytearray_method_new(rdi = args including cls, rsi = total count) -> Value
 ;; Fails: 0
 ;; bytearray.__new__(cls, *args, **kwargs) ignores constructor args and returns
 ;; an empty instance; bytearray.__init__ populates it.
 ;; ============================================================================
-global bytearray_dunder_new
-DEF_FUNC bytearray_dunder_new
+global bytearray_method_new
+DEF_FUNC bytearray_method_new
     push rbx
     push r12
     mov rbx, rdi
@@ -132,7 +132,7 @@ DEF_FUNC bytearray_dunder_new
     pop rbx
     leave
     ret
-END_FUNC bytearray_dunder_new
+END_FUNC bytearray_method_new
 
 ;; ============================================================================
 ;; bytearray_init_from_args(rdi = self, rsi = args, rdx = nargs)
@@ -354,12 +354,12 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
 END_FUNC bytearray_init_from_args
 
 ;; ============================================================================
-;; bytearray_dunder_init(args, nargs) -> None
+;; bytearray_method_init(args, nargs) -> None
 ;; Fails: 0
 ;; bytearray.__init__(self, *args, **kwargs)
 ;; ============================================================================
-global bytearray_dunder_init
-DEF_FUNC bytearray_dunder_init
+global bytearray_method_init
+DEF_FUNC bytearray_method_init
     test rsi, rsi
     jz .bdi_type
     mov rax, [rdi]
@@ -386,7 +386,7 @@ DEF_FUNC bytearray_dunder_init
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_init
+END_FUNC bytearray_method_init
 
 ;; ============================================================================
 ;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, heap ptr

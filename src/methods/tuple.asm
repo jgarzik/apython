@@ -34,17 +34,17 @@ extern tuple_subscript
 
 section .text
 
-;; tuple_dunder_getitem(rdi = args, rsi = nargs) -> rax = element/slice Value
-DEF_FUNC_BARE tuple_dunder_getitem
+;; tuple_method_getitem(rdi = args, rsi = nargs) -> rax = element/slice Value
+DEF_FUNC_BARE tuple_method_getitem
     REQUIRE_SELF_BARE tuple_type, "__getitem__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]      ; the key Value
     mov rdi, rax
     jmp tuple_subscript
-END_FUNC tuple_dunder_getitem
+END_FUNC tuple_method_getitem
 
-;; tuple_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value
-DEF_FUNC tuple_dunder_contains
+;; tuple_method_contains(rdi = args, rsi = nargs) -> rax = bool Value
+DEF_FUNC tuple_method_contains
     REQUIRE_SELF tuple_type, "__contains__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]      ; the item Value
@@ -65,35 +65,35 @@ DEF_FUNC tuple_dunder_contains
     xor eax, eax                ; an element's __eq__ raised
     leave
     ret
-END_FUNC tuple_dunder_contains
+END_FUNC tuple_method_contains
 
-;; tuple_dunder_len(rdi = args, rsi = nargs) -> rax = int Value
-DEF_FUNC tuple_dunder_len
+;; tuple_method_len(rdi = args, rsi = nargs) -> rax = int Value
+DEF_FUNC tuple_method_len
     REQUIRE_SELF tuple_type, "__len__"
     mov rax, [rdi]          ; self
     mov rdi, [rax + PyTupleObject.ob_size]
     call val_from_i64
     leave
     ret
-END_FUNC tuple_dunder_len
+END_FUNC tuple_method_len
 
-;; tuple_dunder_add(rdi = args, rsi = nargs) -> rax = tuple Value
-DEF_FUNC_BARE tuple_dunder_add
+;; tuple_method_add(rdi = args, rsi = nargs) -> rax = tuple Value
+DEF_FUNC_BARE tuple_method_add
     REQUIRE_SELF_BARE tuple_type, "__add__"
     mov rax, [rdi]
     mov rsi, [rdi + 8]
     mov rdi, rax
     jmp tuple_concat
-END_FUNC tuple_dunder_add
+END_FUNC tuple_method_add
 
-;; tuple_dunder_mul(rdi = args, rsi = nargs) -> rax = tuple Value
+;; tuple_method_mul(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; tuple_repeat DECLINES a count that is not an index -- it answers a NULL
 ;; Value, so that `(1,) * R()` can still reach R.__rmul__ -- and a tail jump
 ;; would have handed that NULL back as the dunder's own answer: `x = (1,)
 ;; .__mul__("x")` raised nothing and bound nothing, and the NameError came
 ;; from the next line.  Both call, and turn the decline into the refusal
 ;; CPython's wrapper gives.
-DEF_FUNC_BARE tuple_dunder_mul
+DEF_FUNC_BARE tuple_method_mul
     REQUIRE_SELF_BARE tuple_type, "__mul__"
     mov rax, [rdi]
     mov rsi, [rdi + 8]
@@ -108,12 +108,12 @@ DEF_FUNC_BARE tuple_dunder_mul
 .tdm_fail:
     pop rsi                     ; the count raised, or was too large: rax is 0
     ret
-END_FUNC tuple_dunder_mul
+END_FUNC tuple_method_mul
 
-;; tuple_dunder_rmul(rdi = args, rsi = nargs) -> rax = tuple Value
+;; tuple_method_rmul(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; __rmul__ has the operands the other way round, and tuple_repeat wants the
 ;; sequence first.
-DEF_FUNC_BARE tuple_dunder_rmul
+DEF_FUNC_BARE tuple_method_rmul
     REQUIRE_SELF_BARE tuple_type, "__rmul__"
     mov rax, [rdi]
     mov rsi, [rdi + 8]
@@ -128,7 +128,7 @@ DEF_FUNC_BARE tuple_dunder_rmul
 .tdr_fail:
     pop rsi
     ret
-END_FUNC tuple_dunder_rmul
+END_FUNC tuple_method_rmul
 
 ;; ============================================================================
 ;; tuple_method_index(args, nargs) -> SmallInt index

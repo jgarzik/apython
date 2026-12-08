@@ -532,10 +532,10 @@ DEF_FUNC_LOCAL semlock_type_new, SLN_FRAME
 END_FUNC semlock_type_new
 
 ;; ============================================================================
-;; semlock_m_new(rdi = args, rsi = nargs) -> rax = SemLock, or 0 on error
+;; semlock_method_new(rdi = args, rsi = nargs) -> rax = SemLock, or 0 on error
 ;; Bound to SemLock.__new__ via add_new_staticmethod.
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_new, 16
+DEF_FUNC_LOCAL semlock_method_new, 16
     test rsi, rsi
     jz .arity
     mov rdx, rsi
@@ -550,10 +550,10 @@ DEF_FUNC_LOCAL semlock_m_new, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_new
+END_FUNC semlock_method_new
 
 ;; ============================================================================
-;; semlock_m_rebuild(rdi = args, rsi = nargs) -> rax = SemLock, or 0 on error
+;; semlock_method_rebuild(rdi = args, rsi = nargs) -> rax = SemLock, or 0 on error
 ;; @classmethod SemLock._rebuild(cls, handle, kind, maxvalue, name, /)
 ;; ============================================================================
 SLR_CLS    equ 8
@@ -562,7 +562,7 @@ SLR_KIND   equ 24
 SLR_MAXVAL equ 32
 SLR_NAME   equ 40
 SLR_FRAME  equ 40                       ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL semlock_m_rebuild, SLR_FRAME
+DEF_FUNC_LOCAL semlock_method_rebuild, SLR_FRAME
     push rbx
     NO_KEYWORDS_RET "_rebuild() takes no keyword arguments", .fail
     cmp rsi, 5
@@ -650,10 +650,10 @@ DEF_FUNC_LOCAL semlock_m_rebuild, SLR_FRAME
     pop rbx
     leave
     ret
-END_FUNC semlock_m_rebuild
+END_FUNC semlock_method_rebuild
 
 ;; ============================================================================
-;; semlock_m_acquire(rdi = args, rsi = nargs) -> rax = True/False, or 0 on err
+;; semlock_method_acquire(rdi = args, rsi = nargs) -> rax = True/False, or 0 on err
 ;; SemLock.acquire(self, block=True, timeout=None) -> bool
 ;; ============================================================================
 SLA_ARGS   equ 8
@@ -667,7 +667,7 @@ SLA_TS     equ 72                       ; struct timespec (16 bytes: tv_sec, tv_
 SLA_RES    equ 80                       ; int return code from wait
 SLA_ERR    equ 88                       ; int errno from wait
 SLA_FRAME  equ 88                       ; + 1 push = 96, 16-aligned
-DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
+DEF_FUNC_LOCAL semlock_method_acquire, SLA_FRAME
     push rbx
     test rsi, rsi
     jz .arity
@@ -896,7 +896,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     pop rbx
     leave
     ret
-END_FUNC semlock_m_acquire
+END_FUNC semlock_method_acquire
 
 ;; ============================================================================
 ;; semlock_release_impl(rdi = PySemLockObject*) -> rax = None, or 0 on error
@@ -982,9 +982,9 @@ DEF_FUNC_LOCAL semlock_release_impl, SRL_FRAME
 END_FUNC semlock_release_impl
 
 ;; ============================================================================
-;; semlock_m_release(rdi = args, rsi = nargs) -> rax = None, or 0 on error
+;; semlock_method_release(rdi = args, rsi = nargs) -> rax = None, or 0 on error
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_release, 16
+DEF_FUNC_LOCAL semlock_method_release, 16
     NO_KEYWORDS_RET "release() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
@@ -1001,16 +1001,16 @@ DEF_FUNC_LOCAL semlock_m_release, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_release
+END_FUNC semlock_method_release
 
 ;; ============================================================================
-;; semlock_m_enter(rdi = args, rsi = nargs) -> rax = True/False, or 0 on error
+;; semlock_method_enter(rdi = args, rsi = nargs) -> rax = True/False, or 0 on error
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_enter, 16
+DEF_FUNC_LOCAL semlock_method_enter, 16
     NO_KEYWORDS_RET "__enter__() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
-    call semlock_m_acquire              ; err: propagate
+    call semlock_method_acquire              ; err: propagate
     leave
     ret
 .arity:
@@ -1019,13 +1019,13 @@ DEF_FUNC_LOCAL semlock_m_enter, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_enter
+END_FUNC semlock_method_enter
 
 ;; ============================================================================
-;; semlock_m_exit(rdi = args, rsi = nargs) -> rax = None, or 0 on error
+;; semlock_method_exit(rdi = args, rsi = nargs) -> rax = None, or 0 on error
 ;; Accepts (self[, exc_type[, exc_val[, exc_tb]]]).
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_exit, 16
+DEF_FUNC_LOCAL semlock_method_exit, 16
     NO_KEYWORDS_RET "__exit__() takes no keyword arguments", .fail
     cmp rsi, 1
     jb .arity
@@ -1044,12 +1044,12 @@ DEF_FUNC_LOCAL semlock_m_exit, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_exit
+END_FUNC semlock_method_exit
 
 ;; ============================================================================
-;; semlock_m_count(rdi = args, rsi = nargs) -> rax = int Value
+;; semlock_method_count(rdi = args, rsi = nargs) -> rax = int Value
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_count, 16
+DEF_FUNC_LOCAL semlock_method_count, 16
     NO_KEYWORDS_RET "_count() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
@@ -1066,12 +1066,12 @@ DEF_FUNC_LOCAL semlock_m_count, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_count
+END_FUNC semlock_method_count
 
 ;; ============================================================================
-;; semlock_m_is_mine(rdi = args, rsi = nargs) -> rax = bool Value
+;; semlock_method_is_mine(rdi = args, rsi = nargs) -> rax = bool Value
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_is_mine, 8     ; + 1 push = 16-aligned
+DEF_FUNC_LOCAL semlock_method_is_mine, 8     ; + 1 push = 16-aligned
     push rbx
     NO_KEYWORDS_RET "_is_mine() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1104,14 +1104,14 @@ DEF_FUNC_LOCAL semlock_m_is_mine, 8     ; + 1 push = 16-aligned
     pop rbx
     leave
     ret
-END_FUNC semlock_m_is_mine
+END_FUNC semlock_method_is_mine
 
 ;; ============================================================================
-;; semlock_m_get_value(rdi = args, rsi = nargs) -> rax = int Value
+;; semlock_method_get_value(rdi = args, rsi = nargs) -> rax = int Value
 ;; ============================================================================
 SGV_VAL   equ 8
 SGV_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL semlock_m_get_value, SGV_FRAME
+DEF_FUNC_LOCAL semlock_method_get_value, SGV_FRAME
     NO_KEYWORDS_RET "_get_value() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
@@ -1142,14 +1142,14 @@ DEF_FUNC_LOCAL semlock_m_get_value, SGV_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_get_value
+END_FUNC semlock_method_get_value
 
 ;; ============================================================================
-;; semlock_m_is_zero(rdi = args, rsi = nargs) -> rax = bool Value
+;; semlock_method_is_zero(rdi = args, rsi = nargs) -> rax = bool Value
 ;; ============================================================================
 SIZ_VAL   equ 8
 SIZ_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL semlock_m_is_zero, SIZ_FRAME
+DEF_FUNC_LOCAL semlock_method_is_zero, SIZ_FRAME
     NO_KEYWORDS_RET "_is_zero() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
@@ -1180,12 +1180,12 @@ DEF_FUNC_LOCAL semlock_m_is_zero, SIZ_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_is_zero
+END_FUNC semlock_method_is_zero
 
 ;; ============================================================================
-;; semlock_m_after_fork(rdi = args, rsi = nargs) -> rax = None
+;; semlock_method_after_fork(rdi = args, rsi = nargs) -> rax = None
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_m_after_fork, 16
+DEF_FUNC_LOCAL semlock_method_after_fork, 16
     NO_KEYWORDS_RET "_after_fork() takes no keyword arguments", .fail
     cmp rsi, 1
     jne .arity
@@ -1203,7 +1203,7 @@ DEF_FUNC_LOCAL semlock_m_after_fork, 16
     xor eax, eax
     leave
     ret
-END_FUNC semlock_m_after_fork
+END_FUNC semlock_method_after_fork
 
 ;; ============================================================================
 ;; Readonly getset getters: handle, kind, maxvalue, name
@@ -1359,15 +1359,15 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     jz .fail
     mov rbx, rax
 
-    SL_ADD_METHOD_KW semlock_m_acquire, "acquire"
-    SL_ADD_METHOD semlock_m_release,    "release"
-    SL_ADD_METHOD semlock_m_enter,      "__enter__"
-    SL_ADD_METHOD semlock_m_exit,       "__exit__"
-    SL_ADD_METHOD semlock_m_count,      "_count"
-    SL_ADD_METHOD semlock_m_is_mine,    "_is_mine"
-    SL_ADD_METHOD semlock_m_get_value,  "_get_value"
-    SL_ADD_METHOD semlock_m_is_zero,    "_is_zero"
-    SL_ADD_METHOD semlock_m_after_fork, "_after_fork"
+    SL_ADD_METHOD_KW semlock_method_acquire, "acquire"
+    SL_ADD_METHOD semlock_method_release,    "release"
+    SL_ADD_METHOD semlock_method_enter,      "__enter__"
+    SL_ADD_METHOD semlock_method_exit,       "__exit__"
+    SL_ADD_METHOD semlock_method_count,      "_count"
+    SL_ADD_METHOD semlock_method_is_mine,    "_is_mine"
+    SL_ADD_METHOD semlock_method_get_value,  "_get_value"
+    SL_ADD_METHOD semlock_method_is_zero,    "_is_zero"
+    SL_ADD_METHOD semlock_method_after_fork, "_after_fork"
 
     SL_ADD_GETSET semlock_get_handle,   "handle"
     SL_ADD_GETSET semlock_get_kind,     "kind"
@@ -1376,11 +1376,11 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
 
     ; __new__ staticmethod
     mov rdi, rbx
-    lea rsi, [rel semlock_m_new]
+    lea rsi, [rel semlock_method_new]
     call add_new_staticmethod
 
     ; _rebuild classmethod
-    lea rdi, [rel semlock_m_rebuild]
+    lea rdi, [rel semlock_method_rebuild]
     lea rsi, [rel mp_n_rebuild]
     call builtin_func_new
     mov [rbp - MPM_VAL], rax

@@ -355,9 +355,9 @@ END_FUNC pk_alloc_common
 ;; ============================================================================
 ;; Pickler / Unpickler __new__ staticmethods and methods
 ;; ============================================================================
-;; pickler_dunder_new(rdi = args, rsi = nargs) -> PyPicklerObject* or 0
+;; pickler_method_new(rdi = args, rsi = nargs) -> PyPicklerObject* or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL pickler_dunder_new
+DEF_FUNC_LOCAL pickler_method_new
     mov qword [gs:ThreadState.kw_names_pending], 0
     cmp rsi, 1
     jb .pdn_arity
@@ -377,11 +377,11 @@ DEF_FUNC_LOCAL pickler_dunder_new
     RET_NULL
     leave
     ret
-END_FUNC pickler_dunder_new
+END_FUNC pickler_method_new
 
-;; unpickler_dunder_new(rdi = args, rsi = nargs) -> PyUnpicklerObject* or 0
+;; unpickler_method_new(rdi = args, rsi = nargs) -> PyUnpicklerObject* or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL unpickler_dunder_new
+DEF_FUNC_LOCAL unpickler_method_new
     mov qword [gs:ThreadState.kw_names_pending], 0
     cmp rsi, 1
     jb .udn_arity
@@ -401,13 +401,13 @@ DEF_FUNC_LOCAL unpickler_dunder_new
     RET_NULL
     leave
     ret
-END_FUNC unpickler_dunder_new
+END_FUNC unpickler_method_new
 
-;; pickler_m_init(rdi = args, rsi = nargs) -> None or 0
+;; pickler_method_init(rdi = args, rsi = nargs) -> None or 0
 ;; Fails: 0
 PMI_SELF  equ 8
 PMI_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL pickler_m_init, PMI_FRAME
+DEF_FUNC_LOCAL pickler_method_init, PMI_FRAME
     cmp rsi, 1
     jb .pmi_arity
     mov rax, [rdi]
@@ -447,11 +447,11 @@ DEF_FUNC_LOCAL pickler_m_init, PMI_FRAME
     RET_NULL
     leave
     ret
-END_FUNC pickler_m_init
+END_FUNC pickler_method_init
 
-;; unpickler_m_init(rdi = args, rsi = nargs) -> None or 0
+;; unpickler_method_init(rdi = args, rsi = nargs) -> None or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL unpickler_m_init, PMI_FRAME
+DEF_FUNC_LOCAL unpickler_method_init, PMI_FRAME
     cmp rsi, 1
     jb .umi_arity
     mov rax, [rdi]
@@ -474,14 +474,14 @@ DEF_FUNC_LOCAL unpickler_m_init, PMI_FRAME
     RET_NULL
     leave
     ret
-END_FUNC unpickler_m_init
+END_FUNC unpickler_method_init
 
-;; pickler_m_dump(rdi = args, rsi = nargs) -> None or 0
+;; pickler_method_dump(rdi = args, rsi = nargs) -> None or 0
 ;; Pickler.dump(self, obj, /)
 ;; Fails: 0
 PMD_A0    equ 24                ; 3-element argv [owner, impl, obj] at [rbp-24..rbp-8]
 PMD_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL pickler_m_dump, PMD_FRAME
+DEF_FUNC_LOCAL pickler_method_dump, PMD_FRAME
     NO_KEYWORDS_RET "dump() takes no keyword arguments", .pmd_fail
     cmp rsi, 2
     jne .pmd_arity
@@ -510,13 +510,13 @@ DEF_FUNC_LOCAL pickler_m_dump, PMD_FRAME
     RET_NULL
     leave
     ret
-END_FUNC pickler_m_dump
+END_FUNC pickler_method_dump
 
-;; pickler_m_clear_memo(rdi = args, rsi = nargs) -> None or 0
+;; pickler_method_clear_memo(rdi = args, rsi = nargs) -> None or 0
 ;; Fails: 0
 PMC_A0    equ 8
 PMC_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL pickler_m_clear_memo, PMC_FRAME
+DEF_FUNC_LOCAL pickler_method_clear_memo, PMC_FRAME
     NO_KEYWORDS_RET "clear_memo() takes no keyword arguments", .pmc_fail
     cmp rsi, 1
     jne .pmc_arity
@@ -541,12 +541,12 @@ DEF_FUNC_LOCAL pickler_m_clear_memo, PMC_FRAME
     RET_NULL
     leave
     ret
-END_FUNC pickler_m_clear_memo
+END_FUNC pickler_method_clear_memo
 
-;; pk_m_sizeof(rdi = args, rsi = nargs) -> int Value or 0
+;; pk_method_sizeof(rdi = args, rsi = nargs) -> int Value or 0
 ;; Shared __sizeof__ for Pickler and Unpickler.
 ;; Fails: 0
-DEF_FUNC_LOCAL pk_m_sizeof
+DEF_FUNC_LOCAL pk_method_sizeof
     NO_KEYWORDS_RET "__sizeof__() takes no keyword arguments", .pks_fail
     cmp rsi, 1
     jne .pks_arity
@@ -562,14 +562,14 @@ DEF_FUNC_LOCAL pk_m_sizeof
     RET_NULL
     leave
     ret
-END_FUNC pk_m_sizeof
+END_FUNC pk_method_sizeof
 
-;; unpickler_m_load(rdi = args, rsi = nargs) -> Value or 0
+;; unpickler_method_load(rdi = args, rsi = nargs) -> Value or 0
 ;; Unpickler.load(self, /)
 ;; Fails: 0
 UML_A0    equ 16                ; 2-element argv [owner, impl]
 UML_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL unpickler_m_load, UML_FRAME
+DEF_FUNC_LOCAL unpickler_method_load, UML_FRAME
     NO_KEYWORDS_RET "load() takes no keyword arguments", .uml_fail
     cmp rsi, 1
     jne .uml_arity
@@ -596,15 +596,15 @@ DEF_FUNC_LOCAL unpickler_m_load, UML_FRAME
     RET_NULL
     leave
     ret
-END_FUNC unpickler_m_load
+END_FUNC unpickler_method_load
 
-;; unpickler_m_find_class(rdi = args, rsi = nargs) -> Value or 0
+;; unpickler_method_find_class(rdi = args, rsi = nargs) -> Value or 0
 ;; Unpickler.find_class(self, module_name, global_name, /)
 ;; Works even on an uninitialized Unpickler (passing None for impl).
 ;; Fails: 0
 UMF_A0    equ 24                ; 3-element argv [impl_or_None, mod, name]
 UMF_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL unpickler_m_find_class, UMF_FRAME
+DEF_FUNC_LOCAL unpickler_method_find_class, UMF_FRAME
     NO_KEYWORDS_RET "find_class() takes no keyword arguments", .umf_fail
     cmp rsi, 3
     jne .umf_arity
@@ -631,7 +631,7 @@ DEF_FUNC_LOCAL unpickler_m_find_class, UMF_FRAME
     RET_NULL
     leave
     ret
-END_FUNC unpickler_m_find_class
+END_FUNC unpickler_method_find_class
 
 ;; ============================================================================
 ;; Getset descriptor helpers for Pickler and Unpickler
@@ -1033,27 +1033,27 @@ DEF_FUNC pickle_module_create, PKM_FRAME
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel pickler_dunder_new]
+    lea rsi, [rel pickler_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
     lea rsi, [rel pk_n_init]
-    lea rdx, [rel pickler_m_init]
+    lea rdx, [rel pickler_method_init]
     call pk_add_kw_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_dump]
-    lea rdx, [rel pickler_m_dump]
+    lea rdx, [rel pickler_method_dump]
     call dict_add_builtin_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_clear_memo]
-    lea rdx, [rel pickler_m_clear_memo]
+    lea rdx, [rel pickler_method_clear_memo]
     call dict_add_builtin_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_sizeof]
-    lea rdx, [rel pk_m_sizeof]
+    lea rdx, [rel pk_method_sizeof]
     call dict_add_builtin_func
 
     mov rdi, rbx
@@ -1104,27 +1104,27 @@ DEF_FUNC pickle_module_create, PKM_FRAME
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel unpickler_dunder_new]
+    lea rsi, [rel unpickler_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
     lea rsi, [rel pk_n_init]
-    lea rdx, [rel unpickler_m_init]
+    lea rdx, [rel unpickler_method_init]
     call pk_add_kw_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_load]
-    lea rdx, [rel unpickler_m_load]
+    lea rdx, [rel unpickler_method_load]
     call dict_add_builtin_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_find_class]
-    lea rdx, [rel unpickler_m_find_class]
+    lea rdx, [rel unpickler_method_find_class]
     call dict_add_builtin_func
 
     mov rdi, rbx
     lea rsi, [rel pk_n_sizeof]
-    lea rdx, [rel pk_m_sizeof]
+    lea rdx, [rel pk_method_sizeof]
     call dict_add_builtin_func
 
     mov rdi, rbx

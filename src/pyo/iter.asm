@@ -1766,9 +1766,9 @@ DEF_RANGE_GETTER step
 ;; tp_dict at all -- every one of these lived only in a slot.  The stdlib asks
 ;; by name: collections.abc.Sequence.register(range) leans on __getitem__ and
 ;; __len__ being there, and reversed(range(n)) goes through __reversed__.
-;; range_dunder_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
+;; range_method_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
 ;; Fails: 0
-DEF_FUNC range_dunder_getitem
+DEF_FUNC range_method_getitem
     cmp rsi, 2
     jne .rdg_bad
     mov rax, [rdi]
@@ -1781,12 +1781,12 @@ DEF_FUNC range_dunder_getitem
     SET_EXC exc_TypeError_type, "__getitem__() takes exactly one argument"
     leave
     ret
-END_FUNC range_dunder_getitem
+END_FUNC range_method_getitem
 
 ;; ============================================================================
-;; range_dunder_reversed(rdi = args, rsi = nargs) -> rax = Value or 0
+;; range_method_reversed(rdi = args, rsi = nargs) -> rax = Value or 0
 ;; ============================================================================
-DEF_FUNC range_dunder_reversed
+DEF_FUNC range_method_reversed
     test rsi, rsi
     jz .rdr_bad
     mov rdi, [rdi]
@@ -1797,7 +1797,7 @@ DEF_FUNC range_dunder_reversed
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
     leave
     ret
-END_FUNC range_dunder_reversed
+END_FUNC range_method_reversed
 
 ;; ============================================================================
 ;; range_binop(Value left, Value right, int op) -> rax = Value, owned, or 0

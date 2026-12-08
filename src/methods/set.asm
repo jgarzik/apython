@@ -1069,7 +1069,7 @@ DEF_FUNC set_method_update, SUV_FRAME
 END_FUNC set_method_update
 
 ;; ============================================================================
-;; set_dunder_init(args, nargs) -> None    -- set.__init__
+;; set_method_init(args, nargs) -> None    -- set.__init__
 ;;
 ;; Clears self first (matching CPython's set_init), enforces 0 or 1 iterable
 ;; argument, and refuses keywords outright.
@@ -1078,7 +1078,7 @@ END_FUNC set_method_update
 SDI_ARGS  equ 8
 SDI_NARGS equ 16
 SDI_FRAME equ 16            ; + 0 pushes = 16-aligned
-DEF_FUNC set_dunder_init, SDI_FRAME
+DEF_FUNC set_method_init, SDI_FRAME
     NO_KEYWORDS_RET "set() takes no keyword arguments", .sdi_fail
     cmp rsi, 1
     jl .sdi_arity
@@ -1105,7 +1105,7 @@ DEF_FUNC set_dunder_init, SDI_FRAME
     RET_NULL
     leave
     ret
-END_FUNC set_dunder_init
+END_FUNC set_method_init
 
 ;; ============================================================================
 ;; The three in-place method forms: intersection_update, difference_update and
@@ -1688,8 +1688,8 @@ END_FUNC set_method_isdisjoint
 ;; subclass's method instead of naming the type it was reached through.
 ;; Fails: 0
 ;; ============================================================================
-global frozenset_dunder_hash
-DEF_FUNC frozenset_dunder_hash
+global frozenset_method_hash
+DEF_FUNC frozenset_method_hash
     REQUIRE_SELF frozenset_type, "__hash__"
     cmp rsi, 1
     jne .fdh_error
@@ -1707,7 +1707,7 @@ DEF_FUNC frozenset_dunder_hash
     RET_NULL
     leave
     ret
-END_FUNC frozenset_dunder_hash
+END_FUNC frozenset_method_hash
 
 ;; ============================================================================
 ;; set_sub_fill(rdi = the new instance, rsi = the args after cls, rdx = count)
@@ -1715,7 +1715,7 @@ END_FUNC frozenset_dunder_hash
 ;; Fails: -1
 ;;
 ;; Fills a frozenset subclass from its constructor argument.  frozenset is
-;; immutable, so -- exactly like tuple, which container_dunder_new already
+;; immutable, so -- exactly like tuple, which container_method_new already
 ;; special-cases for this reason -- its contents have to arrive through
 ;; __new__.  It has no __init__ of its own, as CPython's has none; a SET
 ;; subclass does, and fills there, which is why only the frozen side needs

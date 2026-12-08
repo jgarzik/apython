@@ -695,9 +695,9 @@ DEF_FUNC union_subscript, USUB_FRAME
     ret
 END_FUNC union_subscript
 
-;; union_dunder_getitem(rdi = args, rsi = nargs) -> Value or 0
-global union_dunder_getitem
-DEF_FUNC union_dunder_getitem
+;; union_method_getitem(rdi = args, rsi = nargs) -> Value or 0
+global union_method_getitem
+DEF_FUNC union_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad
@@ -713,11 +713,11 @@ DEF_FUNC union_dunder_getitem
     xor eax, eax
     leave
     ret
-END_FUNC union_dunder_getitem
+END_FUNC union_method_getitem
 
-;; union_dunder_instancecheck(rdi = args, rsi = nargs) -> bool Value or 0
-global union_dunder_instancecheck
-DEF_FUNC union_dunder_instancecheck
+;; union_method_instancecheck(rdi = args, rsi = nargs) -> bool Value or 0
+global union_method_instancecheck
+DEF_FUNC union_method_instancecheck
     NO_KEYWORDS_RET "__instancecheck__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad
@@ -739,11 +739,11 @@ DEF_FUNC union_dunder_instancecheck
     xor eax, eax
     leave
     ret
-END_FUNC union_dunder_instancecheck
+END_FUNC union_method_instancecheck
 
-;; union_dunder_subclasscheck(rdi = args, rsi = nargs) -> bool Value or 0
-global union_dunder_subclasscheck
-DEF_FUNC union_dunder_subclasscheck
+;; union_method_subclasscheck(rdi = args, rsi = nargs) -> bool Value or 0
+global union_method_subclasscheck
+DEF_FUNC union_method_subclasscheck
     NO_KEYWORDS_RET "__subclasscheck__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad
@@ -765,4 +765,4 @@ DEF_FUNC union_dunder_subclasscheck
     xor eax, eax
     leave
     ret
-END_FUNC union_dunder_subclasscheck
+END_FUNC union_method_subclasscheck

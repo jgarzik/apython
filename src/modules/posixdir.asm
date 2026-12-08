@@ -482,8 +482,8 @@ END_FUNC direntry_kind
 ;; The methods.  Each is a builtin bound to the entry, so args[0] is self.
 ;; ============================================================================
 
-;; direntry_m_is_dir(rdi = args, rsi = nargs) -> rax = Value, True or False
-DEF_FUNC_LOCAL direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
+;; direntry_method_is_dir(rdi = args, rsi = nargs) -> rax = Value, True or False
+DEF_FUNC_LOCAL direntry_method_is_dir, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -501,10 +501,10 @@ DEF_FUNC_LOCAL direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC direntry_m_is_dir
+END_FUNC direntry_method_is_dir
 
-;; direntry_m_is_file(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC_LOCAL direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
+;; direntry_method_is_file(rdi = args, rsi = nargs) -> Value (True / False)
+DEF_FUNC_LOCAL direntry_method_is_file, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -522,10 +522,10 @@ DEF_FUNC_LOCAL direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC direntry_m_is_file
+END_FUNC direntry_method_is_file
 
-;; direntry_m_is_symlink(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC_LOCAL direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
+;; direntry_method_is_symlink(rdi = args, rsi = nargs) -> Value (True / False)
+DEF_FUNC_LOCAL direntry_method_is_symlink, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, rbx
@@ -536,53 +536,53 @@ DEF_FUNC_LOCAL direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC direntry_m_is_symlink
+END_FUNC direntry_method_is_symlink
 
-;; direntry_m_is_junction(rdi = args, rsi = nargs) -> rax = Value, always False
+;; direntry_method_is_junction(rdi = args, rsi = nargs) -> rax = Value, always False
 ;; A junction is an NTFS reparse point.  CPython gives DirEntry the method on
 ;; every platform and answers False off Windows, and os.walk calls it beside
 ;; is_dir() on every entry it sees.
-DEF_FUNC_LOCAL direntry_m_is_junction
+DEF_FUNC_LOCAL direntry_method_is_junction
     lea rax, [rel bool_false]
     INCREF rax
     leave
     ret
-END_FUNC direntry_m_is_junction
+END_FUNC direntry_method_is_junction
 
-;; direntry_m_inode(rdi = args, rsi = nargs) -> Value (int)
-DEF_FUNC_LOCAL direntry_m_inode
+;; direntry_method_inode(rdi = args, rsi = nargs) -> Value (int)
+DEF_FUNC_LOCAL direntry_method_inode
     mov rdi, [rdi]
     mov rdi, [rdi + PyDirEntryObject.de_ino]
     call val_from_i64
     leave
     ret
-END_FUNC direntry_m_inode
+END_FUNC direntry_method_inode
 
-;; direntry_m_fspath(rdi = args, rsi = nargs) -> Value (the path str)
-DEF_FUNC_LOCAL direntry_m_fspath
+;; direntry_method_fspath(rdi = args, rsi = nargs) -> Value (the path str)
+DEF_FUNC_LOCAL direntry_method_fspath
     mov rdi, [rdi]
     mov rax, [rdi + PyDirEntryObject.de_path]
     INCREF rax
     leave
     ret
-END_FUNC direntry_m_fspath
+END_FUNC direntry_method_fspath
 
-;; direntry_m_reduce(rdi = args, rsi = nargs) -> 0 (TypeError: cannot pickle)
-DEF_FUNC_LOCAL direntry_m_reduce
+;; direntry_method_reduce(rdi = args, rsi = nargs) -> 0 (TypeError: cannot pickle)
+DEF_FUNC_LOCAL direntry_method_reduce
     SET_EXC exc_TypeError_type, "cannot pickle 'posix.DirEntry' object"
     xor eax, eax
     leave
     ret
-END_FUNC direntry_m_reduce
+END_FUNC direntry_method_reduce
 
-;; direntry_m_stat(rdi = args, rsi = nargs) -> Value (os.stat_result)
+;; direntry_method_stat(rdi = args, rsi = nargs) -> Value (os.stat_result)
 ;; Fails: 0
 ;; OSError, as os.stat's is, when the path cannot be stat'd -- which is what a
 ;; dangling symlink is, and what tells it apart from is_file()'s False.
 DMS_SELF  equ 8
 DMS_BUF   equ 16 + StatBuf_size
 DMS_FRAME equ 16 + StatBuf_size
-DEF_FUNC_LOCAL direntry_m_stat, DMS_FRAME
+DEF_FUNC_LOCAL direntry_method_stat, DMS_FRAME
     mov rax, [rdi]                  ; self -- rdi is still the argument array,
     mov [rbp - DMS_SELF], rax       ; which is what reads the keyword below
     call posixdir_follow_arg
@@ -608,7 +608,7 @@ DEF_FUNC_LOCAL direntry_m_stat, DMS_FRAME
     RET_NULL
     leave
     ret
-END_FUNC direntry_m_stat
+END_FUNC direntry_method_stat
 
 ;; ============================================================================
 ;; direntry_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
@@ -746,10 +746,10 @@ DEF_FUNC_LOCAL scandir_iter_next
     ret
 END_FUNC scandir_iter_next
 
-;; scandir_iter_m_close(rdi = args, rsi = nargs) -> Value (None)
+;; scandir_iter_method_close(rdi = args, rsi = nargs) -> Value (None)
 ;; Drops the entries.  Closing twice, and closing an exhausted iterator, are
 ;; both fine -- shutil and pathlib do both.
-DEF_FUNC_LOCAL scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_method_close, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, [rbx + PyScandirIterObject.sd_list]
@@ -763,26 +763,26 @@ DEF_FUNC_LOCAL scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC scandir_iter_m_close
+END_FUNC scandir_iter_method_close
 
-;; scandir_iter_m_enter(rdi = args, rsi = nargs) -> Value (self)
-DEF_FUNC_LOCAL scandir_iter_m_enter
+;; scandir_iter_method_enter(rdi = args, rsi = nargs) -> Value (self)
+DEF_FUNC_LOCAL scandir_iter_method_enter
     mov rax, [rdi]
     INCREF rax
     leave
     ret
-END_FUNC scandir_iter_m_enter
+END_FUNC scandir_iter_method_enter
 
-;; scandir_iter_m_exit(rdi = args, rsi = nargs) -> Value (None)
-DEF_FUNC_LOCAL scandir_iter_m_exit, 8            ; + 1 push = 16, 16-aligned
+;; scandir_iter_method_exit(rdi = args, rsi = nargs) -> Value (None)
+DEF_FUNC_LOCAL scandir_iter_method_exit, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov esi, 1
-    call scandir_iter_m_close
+    call scandir_iter_method_close
     pop rbx
     leave
     ret
-END_FUNC scandir_iter_m_exit
+END_FUNC scandir_iter_method_exit
 
 ;; ============================================================================
 ;; scandir_iter_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
@@ -1177,15 +1177,15 @@ DEF_FUNC posixdir_register, PDR_FRAME
     mov rbx, rax
     lea rcx, [rel direntry_type]
     mov [rcx + PyTypeObject.tp_dict], rax
-    PD_ADD_FN_KW de_n_is_dir,     direntry_m_is_dir
-    PD_ADD_FN_KW de_n_is_file,    direntry_m_is_file
-    PD_ADD_FN de_n_is_symlink, direntry_m_is_symlink
-    PD_ADD_FN_KW de_n_stat,       direntry_m_stat
-    PD_ADD_FN de_n_inode,      direntry_m_inode
-    PD_ADD_FN_KW de_n_is_junction, direntry_m_is_junction
-    PD_ADD_FN de_n_fspath,     direntry_m_fspath
-    PD_ADD_FN de_n_reduce,     direntry_m_reduce
-    PD_ADD_FN de_n_reduce_ex,  direntry_m_reduce
+    PD_ADD_FN_KW de_n_is_dir,     direntry_method_is_dir
+    PD_ADD_FN_KW de_n_is_file,    direntry_method_is_file
+    PD_ADD_FN de_n_is_symlink, direntry_method_is_symlink
+    PD_ADD_FN_KW de_n_stat,       direntry_method_stat
+    PD_ADD_FN de_n_inode,      direntry_method_inode
+    PD_ADD_FN_KW de_n_is_junction, direntry_method_is_junction
+    PD_ADD_FN de_n_fspath,     direntry_method_fspath
+    PD_ADD_FN de_n_reduce,     direntry_method_reduce
+    PD_ADD_FN de_n_reduce_ex,  direntry_method_reduce
     mov rdi, rbx
     extern add_class_getitem
     call add_class_getitem
@@ -1196,18 +1196,18 @@ DEF_FUNC posixdir_register, PDR_FRAME
     mov rbx, rax
     lea rcx, [rel scandir_iter_type]
     mov [rcx + PyTypeObject.tp_dict], rax
-    PD_ADD_FN sd_n_close, scandir_iter_m_close
-    PD_ADD_FN sd_n_enter, scandir_iter_m_enter
-    PD_ADD_FN sd_n_exit,  scandir_iter_m_exit
+    PD_ADD_FN sd_n_close, scandir_iter_method_close
+    PD_ADD_FN sd_n_enter, scandir_iter_method_enter
+    PD_ADD_FN sd_n_exit,  scandir_iter_method_exit
     ; ...and the two the iterator protocol is asked for BY NAME.  init_iter's
     ; table leaves this type out because it already has a tp_dict, and its
     ; header says the two entries are added "in the block that built it" --
     ; which is this one, and they were not: hasattr(os.scandir('.'),
     ; '__next__') was False and both thunks were dead code.
-    extern scandir_iter_dunder_next
-    extern scandir_iter_dunder_iter
-    PD_ADD_FN sd_n_next, scandir_iter_dunder_next
-    PD_ADD_FN sd_n_iter, scandir_iter_dunder_iter
+    extern scandir_iter_method_next
+    extern scandir_iter_method_iter
+    PD_ADD_FN sd_n_next, scandir_iter_method_next
+    PD_ADD_FN sd_n_iter, scandir_iter_method_iter
 
     ; Stamp both, as every type built in src/methods/init.asm is stamped.
     ; Without it a method here is indistinguishable from a module-level

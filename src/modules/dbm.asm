@@ -689,11 +689,11 @@ DEF_FUNC_LOCAL dbm_contains, DCON_FRAME
 END_FUNC dbm_contains
 
 ;; ============================================================================
-;; dbm_m_close(rdi = args, rsi = nargs) -> None
+;; dbm_method_close(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
 DCL_DBM   equ 8
 DCL_FRAME equ 8                         ; + 1 push = 16, 16-aligned
-DEF_FUNC_LOCAL dbm_m_close, DCL_FRAME
+DEF_FUNC_LOCAL dbm_method_close, DCL_FRAME
     push rbx
     NO_KEYWORDS_RET "close() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -720,15 +720,15 @@ DEF_FUNC_LOCAL dbm_m_close, DCL_FRAME
     pop rbx
     leave
     ret
-END_FUNC dbm_m_close
+END_FUNC dbm_method_close
 
 ;; ============================================================================
-;; dbm_m_keys(rdi = args, rsi = nargs) -> list[bytes]
+;; dbm_method_keys(rdi = args, rsi = nargs) -> list[bytes]
 ;; ============================================================================
 DK_LIST   equ 8
 DK_ITEM   equ 16
 DK_FRAME  equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL dbm_m_keys, DK_FRAME
+DEF_FUNC_LOCAL dbm_method_keys, DK_FRAME
     push rbx
     NO_KEYWORDS_RET "keys() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -809,10 +809,10 @@ DEF_FUNC_LOCAL dbm_m_keys, DK_FRAME
     pop rbx
     leave
     ret
-END_FUNC dbm_m_keys
+END_FUNC dbm_method_keys
 
 ;; ============================================================================
-;; dbm_m_get(rdi = args, rsi = nargs) -> bytes | default
+;; dbm_method_get(rdi = args, rsi = nargs) -> bytes | default
 ;; get(key, default=None)
 ;; ============================================================================
 DGET_DEF   equ 8
@@ -820,7 +820,7 @@ DGET_KPTR  equ 16
 DGET_KLEN  equ 24
 DGET_RES   equ 32
 DGET_FRAME equ 40                       ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL dbm_m_get, DGET_FRAME
+DEF_FUNC_LOCAL dbm_method_get, DGET_FRAME
     push rbx
     NO_KEYWORDS_RET "get() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -873,10 +873,10 @@ DEF_FUNC_LOCAL dbm_m_get, DGET_FRAME
     pop rbx
     leave
     ret
-END_FUNC dbm_m_get
+END_FUNC dbm_method_get
 
 ;; ============================================================================
-;; dbm_m_setdefault(rdi = args, rsi = nargs) -> bytes | default
+;; dbm_method_setdefault(rdi = args, rsi = nargs) -> bytes | default
 ;; setdefault(key, default=b'')
 ;; ============================================================================
 DSD_NARGS equ 8
@@ -887,7 +887,7 @@ DSD_VPTR  equ 40
 DSD_VLEN  equ 48
 DSD_RES   equ 56
 DSD_FRAME equ 56                        ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL dbm_m_setdefault, DSD_FRAME
+DEF_FUNC_LOCAL dbm_method_setdefault, DSD_FRAME
     push rbx
     NO_KEYWORDS_RET "setdefault() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -998,12 +998,12 @@ DEF_FUNC_LOCAL dbm_m_setdefault, DSD_FRAME
     pop rbx
     leave
     ret
-END_FUNC dbm_m_setdefault
+END_FUNC dbm_method_setdefault
 
 ;; ============================================================================
-;; dbm_m_enter(rdi = args, rsi = nargs) -> self
+;; dbm_method_enter(rdi = args, rsi = nargs) -> self
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_enter
+DEF_FUNC_LOCAL dbm_method_enter
     NO_KEYWORDS_RET "__enter__() takes no keyword arguments", .fail
     mov rax, [rdi]
     INCREF rax
@@ -1013,27 +1013,27 @@ DEF_FUNC_LOCAL dbm_m_enter
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_enter
+END_FUNC dbm_method_enter
 
 ;; ============================================================================
-;; dbm_m_exit(rdi = args, rsi = nargs) -> None
+;; dbm_method_exit(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_exit
+DEF_FUNC_LOCAL dbm_method_exit
     NO_KEYWORDS_RET "__exit__() takes no keyword arguments", .fail
     mov esi, 1
-    call dbm_m_close                    ; err: propagated directly
+    call dbm_method_close                    ; err: propagated directly
     leave
     ret
 .fail:
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_exit
+END_FUNC dbm_method_exit
 
 ;; ============================================================================
-;; dbm_m_len(rdi = args, rsi = nargs) -> int Value or 0
+;; dbm_method_len(rdi = args, rsi = nargs) -> int Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_len
+DEF_FUNC_LOCAL dbm_method_len
     NO_KEYWORDS_RET "__len__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call dbm_length
@@ -1046,12 +1046,12 @@ DEF_FUNC_LOCAL dbm_m_len
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_len
+END_FUNC dbm_method_len
 
 ;; ============================================================================
-;; dbm_m_bool(rdi = args, rsi = nargs) -> bool or 0
+;; dbm_method_bool(rdi = args, rsi = nargs) -> bool or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_bool
+DEF_FUNC_LOCAL dbm_method_bool
     NO_KEYWORDS_RET "__bool__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call dbm_bool
@@ -1071,12 +1071,12 @@ DEF_FUNC_LOCAL dbm_m_bool
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_bool
+END_FUNC dbm_method_bool
 
 ;; ============================================================================
-;; dbm_m_contains(rdi = args, rsi = nargs) -> bool or 0
+;; dbm_method_contains(rdi = args, rsi = nargs) -> bool or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_contains
+DEF_FUNC_LOCAL dbm_method_contains
     NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1097,12 +1097,12 @@ DEF_FUNC_LOCAL dbm_m_contains
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_contains
+END_FUNC dbm_method_contains
 
 ;; ============================================================================
-;; dbm_m_getitem(rdi = args, rsi = nargs) -> bytes or 0
+;; dbm_method_getitem(rdi = args, rsi = nargs) -> bytes or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_getitem
+DEF_FUNC_LOCAL dbm_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1114,12 +1114,12 @@ DEF_FUNC_LOCAL dbm_m_getitem
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_getitem
+END_FUNC dbm_method_getitem
 
 ;; ============================================================================
-;; dbm_m_setitem(rdi = args, rsi = nargs) -> None or 0
+;; dbm_method_setitem(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_setitem
+DEF_FUNC_LOCAL dbm_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
     mov rdx, [rdi + 16]
     mov rsi, [rdi + 8]
@@ -1133,12 +1133,12 @@ DEF_FUNC_LOCAL dbm_m_setitem
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_setitem
+END_FUNC dbm_method_setitem
 
 ;; ============================================================================
-;; dbm_m_delitem(rdi = args, rsi = nargs) -> None or 0
+;; dbm_method_delitem(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL dbm_m_delitem
+DEF_FUNC_LOCAL dbm_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
@@ -1152,7 +1152,7 @@ DEF_FUNC_LOCAL dbm_m_delitem
     xor eax, eax
     leave
     ret
-END_FUNC dbm_m_delitem
+END_FUNC dbm_method_delitem
 
 ;; ============================================================================
 ;; dbm_open_fn(rdi = args, rsi = nargs) -> PyDbmObject* or 0
@@ -1419,84 +1419,84 @@ DEF_FUNC dbm_module_create, DMC_FRAME
 
     mov rdi, rbx
     lea rsi, [rel db_n_close]
-    lea rdx, [rel dbm_m_close]
+    lea rdx, [rel dbm_method_close]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_keys]
-    lea rdx, [rel dbm_m_keys]
+    lea rdx, [rel dbm_method_keys]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_get]
-    lea rdx, [rel dbm_m_get]
+    lea rdx, [rel dbm_method_get]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_setdefault]
-    lea rdx, [rel dbm_m_setdefault]
+    lea rdx, [rel dbm_method_setdefault]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_enter]
-    lea rdx, [rel dbm_m_enter]
+    lea rdx, [rel dbm_method_enter]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_exit]
-    lea rdx, [rel dbm_m_exit]
+    lea rdx, [rel dbm_method_exit]
     mov ecx, 1
     mov r8d, 4
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_len]
-    lea rdx, [rel dbm_m_len]
+    lea rdx, [rel dbm_method_len]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_bool]
-    lea rdx, [rel dbm_m_bool]
+    lea rdx, [rel dbm_method_bool]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_contains]
-    lea rdx, [rel dbm_m_contains]
+    lea rdx, [rel dbm_method_contains]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_getitem]
-    lea rdx, [rel dbm_m_getitem]
+    lea rdx, [rel dbm_method_getitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_setitem]
-    lea rdx, [rel dbm_m_setitem]
+    lea rdx, [rel dbm_method_setitem]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel db_n_delitem]
-    lea rdx, [rel dbm_m_delitem]
+    lea rdx, [rel dbm_method_delitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked

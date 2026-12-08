@@ -15,7 +15,7 @@ extern array_reserve
 extern array_frombytes_raw
 extern array_append_value
 extern array_tolist
-extern array_m_tobytes
+extern array_method_tobytes
 
 extern ap_memcpy
 extern obj_decref
@@ -531,7 +531,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
 END_FUNC array__array_reconstructor
 
 ;; ============================================================================
-;; array_m_reduce_ex(rdi = args, rsi = nargs) -> rax = 3-tuple or 0
+;; array_method_reduce_ex(rdi = args, rsi = nargs) -> rax = 3-tuple or 0
 ;; a.__reduce_ex__(protocol):
 ;;   protocol < 3  -> (type(self), (typecode, self.tolist()), dict_or_None)
 ;;   protocol >= 3 -> (_array_reconstructor, (type(self), typecode, mformat,
@@ -546,8 +546,8 @@ ARE_ARGS  equ 48
 ARE_OUT   equ 56
 ARE_CH    equ 64
 ARE_FRAME equ 72                ; + 1 push (rbx) = 80, 16-aligned
-global array_m_reduce_ex
-DEF_FUNC array_m_reduce_ex, ARE_FRAME
+global array_method_reduce_ex
+DEF_FUNC array_method_reduce_ex, ARE_FRAME
     push rbx
     cmp rsi, 2
     jne .are_arity
@@ -607,7 +607,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     ; Protocol >= 3: (_array_reconstructor, (type(self), tc, mf, tobytes), dict)
     lea rdi, [rbp - ARE_SELF]
     mov esi, 1
-    call array_m_tobytes        ; err: checked via test rax, rax below
+    call array_method_tobytes        ; err: checked via test rax, rax below
     test rax, rax
     jz .are_drop_fail
     mov [rbp - ARE_PAYLOAD], rax
@@ -719,7 +719,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     FAIL exc_TypeError_type, "__reduce_ex__() takes exactly one argument", .are_fail
 .are_bad_proto:
     FAIL exc_TypeError_type, "__reduce_ex__ argument should be an integer", .are_fail
-END_FUNC array_m_reduce_ex
+END_FUNC array_method_reduce_ex
 
 ;; ============================================================================
 ;; array_register_abc() -> void

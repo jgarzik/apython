@@ -1346,8 +1346,8 @@ section .text
 ;; dict's subscript dunders, which lived in methods/object.asm
 ;; ============================================================================
 
-;; dict_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
-DEF_FUNC_BARE dict_dunder_getitem
+;; dict_method_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
+DEF_FUNC_BARE dict_method_getitem
     REQUIRE_SELF_BARE dict_type, "__getitem__"
     ; The same guards its two siblings carry.  builtin_func_call validates
     ; neither the count nor the type for these -- add_method_to_dict registers
@@ -1370,10 +1370,10 @@ DEF_FUNC_BARE dict_dunder_getitem
     add rsp, 8
     xor eax, eax
     ret
-END_FUNC dict_dunder_getitem
+END_FUNC dict_method_getitem
 
-;; dict_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
-DEF_FUNC dict_dunder_setitem
+;; dict_method_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+DEF_FUNC dict_method_setitem
     REQUIRE_SELF dict_type, "__setitem__"
     cmp rsi, 3
     jne .dds_error
@@ -1397,10 +1397,10 @@ DEF_FUNC dict_dunder_setitem
     xor eax, eax
     leave
     ret
-END_FUNC dict_dunder_setitem
+END_FUNC dict_method_setitem
 
-;; dict_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
-DEF_FUNC dict_dunder_delitem
+;; dict_method_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+DEF_FUNC dict_method_delitem
     REQUIRE_SELF dict_type, "__delitem__"
     cmp rsi, 2
     jne .ddd_error
@@ -1423,14 +1423,14 @@ DEF_FUNC dict_dunder_delitem
     xor eax, eax
     leave
     ret
-END_FUNC dict_dunder_delitem
+END_FUNC dict_method_delitem
 
-;; dict_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
+;; dict_method_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 ;; Calls dict_contains directly so dict subclasses overriding __contains__ can
 ;; delegate to dict.__contains__(self, key) without recursing through sq_contains.
 ;; Fails: 0
-global dict_dunder_contains
-DEF_FUNC dict_dunder_contains
+global dict_method_contains
+DEF_FUNC dict_method_contains
     REQUIRE_SELF dict_type, "__contains__"
     cmp rsi, 2
     jne .ddc_error
@@ -1460,4 +1460,4 @@ DEF_FUNC dict_dunder_contains
     RET_NULL
     leave
     ret
-END_FUNC dict_dunder_contains
+END_FUNC dict_method_contains

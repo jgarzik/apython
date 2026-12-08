@@ -826,37 +826,37 @@ section .text
 extern new_from_slot
 
 ;; ============================================================================
-;; none_dunder_new(args, nargs) -> Value    -- NoneType.__new__
+;; none_method_new(args, nargs) -> Value    -- NoneType.__new__
 ;; ============================================================================
-DEF_FUNC none_dunder_new
+DEF_FUNC none_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel none_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC none_dunder_new
+END_FUNC none_method_new
 
 ;; ============================================================================
-;; notimpl_dunder_new(args, nargs) -> Value  -- NotImplementedType.__new__
+;; notimpl_method_new(args, nargs) -> Value  -- NotImplementedType.__new__
 ;; ============================================================================
-DEF_FUNC notimpl_dunder_new
+DEF_FUNC notimpl_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel notimpl_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC notimpl_dunder_new
+END_FUNC notimpl_method_new
 
 ;; ============================================================================
-;; ellipsis_dunder_new(args, nargs) -> Value  -- EllipsisType.__new__
+;; ellipsis_method_new(args, nargs) -> Value  -- EllipsisType.__new__
 ;; ============================================================================
-DEF_FUNC ellipsis_dunder_new
+DEF_FUNC ellipsis_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel ellipsis_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC ellipsis_dunder_new
+END_FUNC ellipsis_method_new

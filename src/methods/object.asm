@@ -56,7 +56,7 @@ section .text
 ;; derives straight from object needs the first one anyway.
 
 ;; ============================================================================
-;; scalar_dunder_new(args, nargs) -> Value   -- int.__new__ / str.__new__
+;; scalar_method_new(args, nargs) -> Value   -- int.__new__ / str.__new__
 ;;
 ;; `int.__new__(cls, v)` builds an instance of cls carrying v, WITHOUT going
 ;; back through cls.__new__.  That distinction is the whole reason it has to
@@ -70,7 +70,7 @@ section .text
 ;; ============================================================================
 extern int_sub_new
 extern str_sub_new
-DEF_FUNC scalar_dunder_new
+DEF_FUNC_LOCAL scalar_method_new
     push rbx
     push r12
     test rsi, rsi
@@ -171,7 +171,7 @@ DEF_FUNC scalar_dunder_new
     pop rbx
     leave
     ret
-END_FUNC scalar_dunder_new
+END_FUNC scalar_method_new
 
 ;; ============================================================================
 ;; ============================================================================
@@ -623,7 +623,7 @@ END_FUNC object_method_init_subclass
 ;; ob_type to read a slot from, so it goes through obj_repr, which knows them.
 ;; ============================================================================
 %macro DEF_DUNDER_STRREPR 3     ; %1 = type prefix, %2 = tp_str or tp_repr, %3 = the dunder's own name
-DEF_FUNC %1_dunder_%2
+DEF_FUNC %1_method_%2
     cmp rsi, 1                  ; exactly self; an extra was accepted
     jne %%bad
     mov rdi, [rdi]
@@ -657,7 +657,7 @@ DEF_FUNC %1_dunder_%2
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; A builtin container's __len__ and __iter__, reachable by name.  They were
@@ -666,7 +666,7 @@ END_FUNC %1_dunder_%2
 ;; the str/repr thunks these read the *defining* type's slot, so a subclass
 ;; inherits the base's behaviour rather than re-dispatching into itself.
 %macro DEF_DUNDER_LEN 1-2 0
-DEF_FUNC %1_dunder_len
+DEF_FUNC %1_method_len
     cmp rsi, 1                  ; exactly self: an extra argument
     jne %%arity                 ; was silently accepted
     mov rdi, [rdi]
@@ -720,7 +720,7 @@ DEF_FUNC %1_dunder_len
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_len
+END_FUNC %1_method_len
 %endmacro
 
 ;; ============================================================================
@@ -743,7 +743,7 @@ DDC_ARGS  equ 8
 DDC_N     equ 16
 DDC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 %macro DEF_DUNDER_CALL 1
-DEF_FUNC %1_dunder_call, DDC_FRAME
+DEF_FUNC %1_method_call, DDC_FRAME
     test rsi, rsi
     jz %%noself
     mov [rbp - DDC_ARGS], rdi
@@ -783,7 +783,7 @@ DEF_FUNC %1_dunder_call, DDC_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_call
+END_FUNC %1_method_call
 %endmacro
 
 ; The callable builtins.  Every type with a tp_call needs one, or the ABC
@@ -806,7 +806,7 @@ DEF_DUNDER_CALL staticmethod
 DEF_DUNDER_CALL type
 
 %macro DEF_DUNDER_ITER 1-2 0
-DEF_FUNC %1_dunder_iter
+DEF_FUNC %1_method_iter
     cmp rsi, 1                  ; exactly self: an extra argument
     jne %%arity                 ; was silently accepted
     mov rdi, [rdi]
@@ -849,7 +849,7 @@ DEF_FUNC %1_dunder_iter
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_iter
+END_FUNC %1_method_iter
 %endmacro
 
 ; range's type symbol is range_obj_type, so the generators that build
@@ -861,7 +861,7 @@ extern range_obj_type
 DEF_DUNDER_LEN dict
 DEF_DUNDER_LEN str
 ;; ============================================================================
-;; DEF_DUNDER_NEXT %1 -- generates %1_dunder_next, the tp_dict entry for
+;; DEF_DUNDER_NEXT %1 -- generates %1_method_next, the tp_dict entry for
 ;; %1_type's __next__.  (rdi = args, rsi = nargs) -> rax = a Value
 ;;
 ;; The stdlib asks for __next__ by NAME -- heapq.py does `next = it.__next__`
@@ -895,7 +895,7 @@ DN_FRAME equ 32             ; + 0 pushes = 32, 16-aligned.  It was 24, so
                             ; so nothing saw it.
 
 %macro DEF_DUNDER_NEXT 1
-DEF_FUNC %1_dunder_next, DN_FRAME
+DEF_FUNC %1_method_next, DN_FRAME
     cmp rsi, 1                  ; exactly self
     jne %%arity
     mov rdi, [rdi]
@@ -948,7 +948,7 @@ DEF_FUNC %1_dunder_next, DN_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_next
+END_FUNC %1_method_next
 %endmacro
 
 DEF_DUNDER_LEN set
@@ -965,7 +965,7 @@ DEF_DUNDER_LEN range
 DEF_DUNDER_ITER range
 
 ;; ============================================================================
-;; bytes_dunder_bytes(rdi = args, rsi = nargs) -> rax = a bytes, as a Value
+;; bytes_method_bytes(rdi = args, rsi = nargs) -> rax = a bytes, as a Value
 ;;
 ;; `bytes.__bytes__`, which CPython added in 3.11 so that bytes() over a
 ;; bytes-like object has a protocol to ask rather than a type to recognise.
@@ -973,7 +973,7 @@ DEF_DUNDER_ITER range
 ;; as CPython's bytes_bytes does.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_dunder_bytes
+DEF_FUNC bytes_method_bytes
     cmp rsi, 1
     jne .bdb_bad
     mov rdi, [rdi]
@@ -1006,7 +1006,7 @@ DEF_FUNC bytes_dunder_bytes
     RET_NULL
     leave
     ret
-END_FUNC bytes_dunder_bytes
+END_FUNC bytes_method_bytes
 
 ;; The builtin iterators, which had a tp_iternext and a tp_iter and no way
 ;; to reach either by name.  heapq.py's `next = it.__next__` and
@@ -1104,7 +1104,7 @@ DEF_DUNDER_ITER coro
 ;; Like the str/repr thunks these call the *defining* type's slot rather than
 ;; the argument's, which is what keeps a subclass out of its own recursion.
 %macro DEF_DUNDER_UNARY 3       ; %1 = type prefix, %2 = suffix, %3 = nb_ field
-DEF_FUNC %1_dunder_%2
+DEF_FUNC %1_method_%2
     cmp rsi, 1
     jne %%bad
     mov rdi, [rdi]              ; args[0] = self, a Value
@@ -1135,7 +1135,7 @@ DEF_FUNC %1_dunder_%2
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; ============================================================================
@@ -1159,7 +1159,7 @@ END_FUNC %1_dunder_%2
 ;; ============================================================================
 %macro DEF_SEQ_DUNDER 3-4       ; %1 prefix, %2 suffix, %3 implementation,
                                 ; %4 present = decline as NotImplemented
-DEF_FUNC %1_dunder_%2, DB_FRAME
+DEF_FUNC %1_method_%2, DB_FRAME
     cmp rsi, 2
     jne %%bad
     mov rsi, [rdi + 8]
@@ -1213,7 +1213,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
 %%out:
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; The reflected sequence form: self is the RIGHT operand, and the slot is
@@ -1221,7 +1221,7 @@ END_FUNC %1_dunder_%2
 ;; list.__rmul__(L, 2), and sq_repeat wants (L, 2).
 %macro DEF_SEQ_RDUNDER 3-4      ; %1 prefix, %2 suffix, %3 implementation,
                                 ; %4 = count: a decline is a bad count
-DEF_FUNC %1_dunder_%2, DB_FRAME
+DEF_FUNC %1_method_%2, DB_FRAME
     cmp rsi, 2
     jne %%bad
     mov rsi, [rdi + 8]
@@ -1257,7 +1257,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
 %%out:
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; dunder_operand_is_str(rdi = Value) -> eax = 1 if str or subclass, else 0
@@ -1425,7 +1425,7 @@ DB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 ;; `int.__pow__(5, 3)` is `pow(2, 5, 3)`.  It takes (args, nargs) as a builtin
 ;; does, so the reflected case has only to swap the first two before the call.
 %macro DEF_DUNDER_BINARY 5-8 0, 0, 0 ; %1 prefix, %2 suffix, %3 nb_ field, %4 reflected, %5 operand check, %6 self check, %7 3-arg form, %8 check the operand in it
-DEF_FUNC %1_dunder_%2, DB_FRAME
+DEF_FUNC %1_method_%2, DB_FRAME
 %ifnum %7
     cmp rsi, 2
     jne %%bad
@@ -1557,7 +1557,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; ============================================================================
@@ -1570,7 +1570,7 @@ END_FUNC %1_dunder_%2
 ;; not a TypeError, so the caller can try the reflected form.
 ;; ============================================================================
 %macro DEF_DUNDER_DIVMOD 4      ; %1 prefix, %2 suffix, %3 reflected, %4 operand check
-DEF_FUNC %1_dunder_%2, 16
+DEF_FUNC %1_method_%2, 16
     cmp rsi, 2
     jne %%bad
     sub rsp, 16
@@ -1633,12 +1633,12 @@ DEF_FUNC %1_dunder_%2, 16
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; __bool__ is the odd one: nb_bool answers 0 or 1 in eax, not a Value.
 %macro DEF_DUNDER_BOOL 1
-DEF_FUNC %1_dunder_bool
+DEF_FUNC %1_method_bool
     cmp rsi, 1
     jne %%bad
     mov rdi, [rdi]
@@ -1686,7 +1686,7 @@ DEF_FUNC %1_dunder_bool
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_bool
+END_FUNC %1_method_bool
 %endmacro
 
 DEF_DUNDER_UNARY int, neg, nb_negative
@@ -2157,11 +2157,11 @@ DEF_DUNDER_BINARY frozenset, rxor, nb_xor,      1, dunder_operand_any
 DEF_DUNDER_BINARY frozenset, or,   nb_or,       0, dunder_operand_any
 DEF_DUNDER_BINARY frozenset, ror,  nb_or,       1, dunder_operand_any
 
-;; int_dunder_bool(rdi = args, rsi = nargs) -> rax = bool Value
+;; int_method_bool(rdi = args, rsi = nargs) -> rax = bool Value
 ;; int's nb_bool takes the (payload, tag) pair rather than a Value -- it hands
 ;; the pair straight to int_unwrap -- so it cannot go through the macro.
 ;; Fails: 0
-DEF_FUNC int_dunder_bool
+DEF_FUNC int_method_bool
     REQUIRE_SELF int_type, "__bool__"
     cmp rsi, 1
     jne .idb_bad
@@ -2189,7 +2189,7 @@ DEF_FUNC int_dunder_bool
     RET_NULL
     leave
     ret
-END_FUNC int_dunder_bool
+END_FUNC int_method_bool
 
 DEF_DUNDER_STRREPR str, str, "__str__"
 DEF_DUNDER_STRREPR str, repr, "__repr__"
@@ -2549,7 +2549,7 @@ END_FUNC generic_method_hash
 ;; ordinary -- and got object's every time.
 ;; ============================================================================
 %macro DEF_DUNDER_HASH 1
-DEF_FUNC %1_dunder_hash
+DEF_FUNC %1_method_hash
     test rsi, rsi
     jz %%bad
     cmp rsi, 1
@@ -2589,7 +2589,7 @@ DEF_FUNC %1_dunder_hash
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_hash
+END_FUNC %1_method_hash
 %endmacro
 
 ;; ============================================================================
@@ -2608,7 +2608,7 @@ END_FUNC %1_dunder_hash
 ;; `__eq__ = dict.__eq__` in a mixin is ordinary.
 ;; ============================================================================
 %macro DEF_DUNDER_RICHCMP 3     ; %1 prefix, %2 suffix, %3 the PY_ op
-DEF_FUNC %1_dunder_%2, DB_FRAME
+DEF_FUNC %1_method_%2, DB_FRAME
     cmp rsi, 2
     jne %%bad
     mov rsi, [rdi + 8]
@@ -2653,7 +2653,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC %1_dunder_%2
+END_FUNC %1_method_%2
 %endmacro
 
 ;; All six, because every one of them is the same call with a different op
@@ -2950,8 +2950,8 @@ END_FUNC new_from_slot
 ;; ============================================================================
 ;; The per-type __new__ entry points.
 ;;
-;; container_dunder_new serves list, tuple, dict, set and frozenset, and
-;; scalar_dunder_new serves int, str, float and complex: one body each,
+;; container_method_new serves list, tuple, dict, set and frozenset, and
+;; scalar_method_new serves int, str, float and complex: one body each,
 ;; because what they do is decided by the class argument's own flags.  That is
 ;; also why neither could check the argument -- a shared body does not know
 ;; which type's dict it was reached through, and "is dict a subtype of list"
@@ -3003,23 +3003,23 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
 END_FUNC %1
 %endmacro
 
-extern container_dunder_new
+extern container_method_new
 extern module_type
-extern module_method_new
-NEW_THUNK list_dunder_new,      list_type,      container_dunder_new
-NEW_THUNK tuple_dunder_new,     tuple_type,     container_dunder_new, "tuple() takes no keyword arguments"
-NEW_THUNK dict_dunder_new,      dict_type,      container_dunder_new
-NEW_THUNK set_dunder_new,       set_type,       container_dunder_new
-NEW_THUNK frozenset_dunder_new, frozenset_type, container_dunder_new, "frozenset() takes no keyword arguments"
-NEW_THUNK int_dunder_new,       int_type,       scalar_dunder_new
-NEW_THUNK str_dunder_new,       str_type,       scalar_dunder_new
-NEW_THUNK float_dunder_new,     float_type,     scalar_dunder_new, "float() takes no keyword arguments"
-NEW_THUNK complex_dunder_new,   complex_type,   scalar_dunder_new
-NEW_THUNK module_dunder_new,    module_type,    module_method_new
+extern module_tp_new
+NEW_THUNK list_method_new,      list_type,      container_method_new
+NEW_THUNK tuple_method_new,     tuple_type,     container_method_new, "tuple() takes no keyword arguments"
+NEW_THUNK dict_method_new,      dict_type,      container_method_new
+NEW_THUNK set_method_new,       set_type,       container_method_new
+NEW_THUNK frozenset_method_new, frozenset_type, container_method_new, "frozenset() takes no keyword arguments"
+NEW_THUNK int_method_new,       int_type,       scalar_method_new
+NEW_THUNK str_method_new,       str_type,       scalar_method_new
+NEW_THUNK float_method_new,     float_type,     scalar_method_new, "float() takes no keyword arguments"
+NEW_THUNK complex_method_new,   complex_type,   scalar_method_new
+NEW_THUNK module_method_new,    module_type,    module_tp_new
 
-;; bytes_dunder_new(rdi = args including cls, rsi = total count) -> Value
+;; bytes_method_new(rdi = args including cls, rsi = total count) -> Value
 ;; The native constructor binds the keyword tail after the class is removed.
-DEF_FUNC bytes_dunder_new
+DEF_FUNC bytes_method_new
     push rbx
     push r12
     mov rbx, rdi
@@ -3047,5 +3047,5 @@ DEF_FUNC bytes_dunder_new
     pop rbx
     leave
     ret
-END_FUNC bytes_dunder_new
+END_FUNC bytes_method_new
 

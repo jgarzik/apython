@@ -24,9 +24,9 @@ extern memoryview_method_enter
 extern memoryview_method_exit
 extern memoryview_method_hex
 extern memoryview_method_toreadonly
-extern memoryview_dunder_getitem
-extern memoryview_dunder_setitem
-extern memoryview_dunder_len
+extern memoryview_method_getitem
+extern memoryview_method_setitem
+extern memoryview_method_len
 extern memoryview_type
 extern bytearray_method_append
 extern bytearray_method_extend
@@ -46,12 +46,12 @@ extern ba_shared_split
 extern ba_shared_join
 extern ba_shared_decode
 extern builtin_method_format
-extern bytearray_dunder_len
-extern bytearray_dunder_iter
-extern bytearray_dunder_setitem
-extern bytearray_dunder_delitem
-extern bytearray_dunder_getitem
-extern bytearray_dunder_contains
+extern bytearray_method_len
+extern bytearray_method_iter
+extern bytearray_method_setitem
+extern bytearray_method_delitem
+extern bytearray_method_getitem
+extern bytearray_method_contains
 extern bytearray_type
 extern gc_alloc
 extern gc_track
@@ -67,78 +67,78 @@ extern set_type
 extern object_type
 extern object_new_fn
 extern staticmethod_type
-extern bytes_dunder_iter
-extern bytes_dunder_len
-extern bytes_dunder_repr
-extern bytes_dunder_str
+extern bytes_method_iter
+extern bytes_method_len
+extern bytes_method_repr
+extern bytes_method_str
 extern bytes_type
 extern classmethod_descriptor_type
-extern dict_dunder_iter
-extern dict_dunder_len
+extern dict_method_iter
+extern dict_method_len
 extern frozenset_type
-extern list_dunder_iter
-extern set_dunder_iter
-extern frozenset_dunder_hash
-extern list_dunder_add
-extern list_dunder_mul
-extern list_dunder_rmul
-extern list_dunder_imul
-extern str_dunder_add
-extern str_dunder_mul
-extern str_dunder_rmul
-extern str_dunder_mod
-extern str_dunder_rmod
-extern str_dunder_getitem
-extern bytes_dunder_add
-extern bytes_dunder_mul
-extern bytes_dunder_rmul
-extern bytes_dunder_mod
-extern bytes_dunder_rmod
-extern bytes_dunder_getitem
-extern bytearray_dunder_add
-extern bytearray_dunder_mul
-extern bytearray_dunder_rmul
-extern bytearray_dunder_iadd
-extern bytearray_dunder_imul
-extern bytearray_dunder_mod
-extern bytearray_dunder_rmod
-extern dict_dunder_or
-extern dict_dunder_ror
-extern dict_dunder_ior
-extern set_dunder_sub
-extern set_dunder_and
-extern set_dunder_xor
-extern set_dunder_or
-extern set_dunder_rsub
-extern set_dunder_rand
-extern set_dunder_rxor
-extern set_dunder_ror
-extern set_dunder_iand
-extern set_dunder_ior
-extern set_dunder_isub
-extern set_dunder_ixor
+extern list_method_iter
+extern set_method_iter
+extern frozenset_method_hash
+extern list_method_add
+extern list_method_mul
+extern list_method_rmul
+extern list_method_imul
+extern str_method_add
+extern str_method_mul
+extern str_method_rmul
+extern str_method_mod
+extern str_method_rmod
+extern str_method_getitem
+extern bytes_method_add
+extern bytes_method_mul
+extern bytes_method_rmul
+extern bytes_method_mod
+extern bytes_method_rmod
+extern bytes_method_getitem
+extern bytearray_method_add
+extern bytearray_method_mul
+extern bytearray_method_rmul
+extern bytearray_method_iadd
+extern bytearray_method_imul
+extern bytearray_method_mod
+extern bytearray_method_rmod
+extern dict_method_or
+extern dict_method_ror
+extern dict_method_ior
+extern set_method_sub
+extern set_method_and
+extern set_method_xor
+extern set_method_or
+extern set_method_rsub
+extern set_method_rand
+extern set_method_rxor
+extern set_method_ror
+extern set_method_iand
+extern set_method_ior
+extern set_method_isub
+extern set_method_ixor
 extern type_stamp_methods
-extern frozenset_dunder_len
-extern frozenset_dunder_iter
-extern frozenset_dunder_sub
-extern frozenset_dunder_and
-extern frozenset_dunder_xor
-extern frozenset_dunder_or
-extern frozenset_dunder_rsub
-extern frozenset_dunder_rand
-extern frozenset_dunder_rxor
-extern frozenset_dunder_ror
+extern frozenset_method_len
+extern frozenset_method_iter
+extern frozenset_method_sub
+extern frozenset_method_and
+extern frozenset_method_xor
+extern frozenset_method_or
+extern frozenset_method_rsub
+extern frozenset_method_rand
+extern frozenset_method_rxor
+extern frozenset_method_ror
 extern object_method_setattr
 extern object_method_delattr
 extern object_method_getattribute
 extern object_method_getstate
 extern object_method_subclasshook
-extern set_dunder_len
-extern str_dunder_iter
-extern str_dunder_len
-extern str_dunder_repr
-extern str_dunder_str
-extern tuple_dunder_iter
+extern set_method_len
+extern str_method_iter
+extern str_method_len
+extern str_method_repr
+extern str_method_str
+extern tuple_method_iter
 
 ; Set entry layout constants (must match set.asm)
 
@@ -151,18 +151,18 @@ extern bytes_method_join
 extern bytes_method_replace
 extern bytes_method_split
 extern bytes_method_startswith
-extern list_dunder_new
-extern tuple_dunder_new
-extern dict_dunder_new
-extern set_dunder_new
-extern frozenset_dunder_new
-extern str_dunder_new
-extern module_dunder_new
+extern list_method_new
+extern tuple_method_new
+extern dict_method_new
+extern set_method_new
+extern frozenset_method_new
+extern str_method_new
+extern module_method_new
 extern memoryview_getattr
 extern dict_classmethod_fromkeys
-extern dict_dunder_delitem
-extern dict_dunder_getitem
-extern dict_dunder_setitem
+extern dict_method_delitem
+extern dict_method_getitem
+extern dict_method_setitem
 extern dict_method_clear
 extern dict_method_copy
 extern dict_method_get
@@ -175,13 +175,13 @@ extern dict_method_update
 extern dict_method_values
 extern generic_method_contains
 extern generic_method_hash
-extern list_dunder_contains
-extern list_dunder_delitem
-extern list_dunder_getitem
-extern list_dunder_iadd
-extern list_dunder_init
-extern list_dunder_len
-extern list_dunder_setitem
+extern list_method_contains
+extern list_method_delitem
+extern list_method_getitem
+extern list_method_iadd
+extern list_method_init
+extern list_method_len
+extern list_method_setitem
 extern list_method_append
 extern list_method_clear
 extern list_method_copy
@@ -269,12 +269,12 @@ extern str_method_translate
 extern str_method_upper
 extern str_method_zfill
 extern str_staticmethod_maketrans
-extern tuple_dunder_add
-extern tuple_dunder_contains
-extern tuple_dunder_getitem
-extern tuple_dunder_len
-extern tuple_dunder_mul
-extern tuple_dunder_rmul
+extern tuple_method_add
+extern tuple_method_contains
+extern tuple_method_getitem
+extern tuple_method_len
+extern tuple_method_mul
+extern tuple_method_rmul
 extern tuple_method_count
 extern tuple_method_index
 
@@ -904,14 +904,14 @@ DEF_FUNC methods_init, MI_FRAME
     mov rbx, rax            ; rbx = str method dict
 
     ; str's own __str__ and __repr__, by name.  See DEF_DUNDER_STRREPR.
-    ADD_FN_N mn___str__, str_dunder_str, 1, 1
-    ADD_FN_N mn___repr__, str_dunder_repr, 1, 1
+    ADD_FN_N mn___str__, str_method_str, 1, 1
+    ADD_FN_N mn___repr__, str_method_repr, 1, 1
 
     ; int.__new__ / str.__new__: enum builds each member with
     ; `member_type.__new__(cls, *args)`, and decides which base is the data
     ; type by asking whether __new__ is in its __dict__.
     mov rdi, rbx
-    lea rsi, [rel str_dunder_new]
+    lea rsi, [rel str_method_new]
     call add_new_staticmethod
 
     ADD_FN_N mn_upper, str_method_upper, 1, 1
@@ -1015,35 +1015,35 @@ DEF_FUNC methods_init, MI_FRAME
     ; Store dict in str_type.tp_dict
 
     ; the slots, reachable by name: the stdlib reaches for them directly.
-    ADD_FN_N mn___len__, str_dunder_len, 1, 1
-    ADD_FN_N mn___iter__, str_dunder_iter, 1, 1
+    ADD_FN_N mn___len__, str_method_len, 1, 1
+    ADD_FN_N mn___iter__, str_method_iter, 1, 1
 
     ADD_FN_N mn___format__, builtin_method_format, 2, 2
 
     ; The operators, by name.
-    ADD_FN_N mn___add__, str_dunder_add, 2, 2
-    ADD_FN_N mn___mul__, str_dunder_mul, 2, 2
-    ADD_FN_N mn___rmul__, str_dunder_rmul, 2, 2
-    ADD_FN_N mn___mod__, str_dunder_mod, 2, 2
-    ADD_FN_N mn___rmod__, str_dunder_rmod, 2, 2
-    ADD_FN_N mn___getitem__, str_dunder_getitem, 2, 2
+    ADD_FN_N mn___add__, str_method_add, 2, 2
+    ADD_FN_N mn___mul__, str_method_mul, 2, 2
+    ADD_FN_N mn___rmul__, str_method_rmul, 2, 2
+    ADD_FN_N mn___mod__, str_method_mod, 2, 2
+    ADD_FN_N mn___rmod__, str_method_rmod, 2, 2
+    ADD_FN_N mn___getitem__, str_method_getitem, 2, 2
     ADD_FN_N mn___contains__, generic_method_contains, 2, 2
 
-    extern str_dunder_hash
-    ADD_FN_N mn___hash__, str_dunder_hash, 1, 1
+    extern str_method_hash
+    ADD_FN_N mn___hash__, str_method_hash, 1, 1
 
-    extern str_dunder_lt
-    ADD_FN_N mn___lt__, str_dunder_lt, 2, 2
-    extern str_dunder_le
-    ADD_FN_N mn___le__, str_dunder_le, 2, 2
-    extern str_dunder_gt
-    ADD_FN_N mn___gt__, str_dunder_gt, 2, 2
-    extern str_dunder_ge
-    ADD_FN_N mn___ge__, str_dunder_ge, 2, 2
-    extern str_dunder_eq
-    ADD_FN_N mn___eq__, str_dunder_eq, 2, 2
-    extern str_dunder_ne
-    ADD_FN_N mn___ne__, str_dunder_ne, 2, 2
+    extern str_method_lt
+    ADD_FN_N mn___lt__, str_method_lt, 2, 2
+    extern str_method_le
+    ADD_FN_N mn___le__, str_method_le, 2, 2
+    extern str_method_gt
+    ADD_FN_N mn___gt__, str_method_gt, 2, 2
+    extern str_method_ge
+    ADD_FN_N mn___ge__, str_method_ge, 2, 2
+    extern str_method_eq
+    ADD_FN_N mn___eq__, str_method_eq, 2, 2
+    extern str_method_ne
+    ADD_FN_N mn___ne__, str_method_ne, 2, 2
 
     extern str_method_getnewargs
     ADD_FN_N mn___getnewargs__, str_method_getnewargs, 1, 1
@@ -1064,21 +1064,21 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn_index, range_method_index, 2, 2
     extern range_method_count
     ADD_FN_N mn_count, range_method_count, 2, 2
-    extern range_dunder_getitem
-    ADD_FN_N mn___getitem__, range_dunder_getitem, 2, 2
-    extern range_dunder_reversed
-    ADD_FN_N mn___reversed__, range_dunder_reversed, 1, 1
+    extern range_method_getitem
+    ADD_FN_N mn___getitem__, range_method_getitem, 2, 2
+    extern range_method_reversed
+    ADD_FN_N mn___reversed__, range_method_reversed, 1, 1
     ADD_FN_N mn___contains__, generic_method_contains, 2, 2
-    extern range_dunder_len
-    ADD_FN_N mn___len__, range_dunder_len, 1, 1
-    extern range_dunder_iter
-    ADD_FN_N mn___iter__, range_dunder_iter, 1, 1
-    extern range_dunder_eq
-    ADD_FN_N mn___eq__, range_dunder_eq, 2, 2
-    extern range_dunder_ne
-    ADD_FN_N mn___ne__, range_dunder_ne, 2, 2
-    extern range_dunder_hash
-    ADD_FN_N mn___hash__, range_dunder_hash, 1, 1
+    extern range_method_len
+    ADD_FN_N mn___len__, range_method_len, 1, 1
+    extern range_method_iter
+    ADD_FN_N mn___iter__, range_method_iter, 1, 1
+    extern range_method_eq
+    ADD_FN_N mn___eq__, range_method_eq, 2, 2
+    extern range_method_ne
+    ADD_FN_N mn___ne__, range_method_ne, 2, 2
+    extern range_method_hash
+    ADD_FN_N mn___hash__, range_method_hash, 1, 1
 
     ; start, stop and step are read-only: a range is immutable.
     mov rdi, rbx
@@ -1103,8 +1103,8 @@ DEF_FUNC methods_init, MI_FRAME
     extern range_reduce
     ADD_FN_N mn___reduce__, range_reduce, 1, 1
     ; nb_bool by name: `bool(range(0))` always worked, `range.__bool__` did not.
-    extern range_dunder_bool
-    ADD_FN_N mn___bool__, range_dunder_bool, 1, 1
+    extern range_method_bool
+    ADD_FN_N mn___bool__, range_method_bool, 1, 1
     extern range_obj_type
     lea rax, [rel range_obj_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1144,11 +1144,11 @@ DEF_FUNC methods_init, MI_FRAME
     extern slice_type
     ; slice keeps its constructor in tp_new; without an entry here
     ; `slice.__new__` resolved to object.__new__ and was refused.
-    extern slice_dunder_hash
-    ADD_FN_N mn___hash__, slice_dunder_hash, 1, 1
-    extern slice_dunder_new
+    extern slice_method_hash
+    ADD_FN_N mn___hash__, slice_method_hash, 1, 1
+    extern slice_method_new
     mov rdi, rbx
-    lea rsi, [rel slice_dunder_new]
+    lea rsi, [rel slice_method_new]
     call add_new_staticmethod
     lea rax, [rel slice_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1165,20 +1165,20 @@ DEF_FUNC methods_init, MI_FRAME
     ;; `collections.abc.Callable[[int], int]` was a TypeError outright.
     call dict_new
     mov rbx, rax
-    extern generic_alias_dunder_new
+    extern generic_alias_method_new
     mov rdi, rbx
-    lea rsi, [rel generic_alias_dunder_new]
+    lea rsi, [rel generic_alias_method_new]
     call add_new_staticmethod
     extern generic_alias_mro_entries
     ADD_FN ga_n_mro_entries, generic_alias_mro_entries
-    extern generic_alias_dunder_or, generic_alias_dunder_ror
-    ADD_FN ga_n_or, generic_alias_dunder_or
-    ADD_FN ga_n_ror, generic_alias_dunder_ror
-    extern generic_alias_dunder_reduce, generic_alias_dunder_getitem, generic_alias_dunder_dir, generic_alias_dunder_iter
-    ADD_FN ga_n_reduce, generic_alias_dunder_reduce
-    ADD_FN ga_n_getitem, generic_alias_dunder_getitem
-    ADD_FN ga_n_dir, generic_alias_dunder_dir
-    ADD_FN ga_n_iter, generic_alias_dunder_iter
+    extern generic_alias_method_or, generic_alias_method_ror
+    ADD_FN ga_n_or, generic_alias_method_or
+    ADD_FN ga_n_ror, generic_alias_method_ror
+    extern generic_alias_method_reduce, generic_alias_method_getitem, generic_alias_method_dir, generic_alias_method_iter
+    ADD_FN ga_n_reduce, generic_alias_method_reduce
+    ADD_FN ga_n_getitem, generic_alias_method_getitem
+    ADD_FN ga_n_dir, generic_alias_method_dir
+    ADD_FN ga_n_iter, generic_alias_method_iter
     extern generic_alias_type
     lea rax, [rel generic_alias_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1187,12 +1187,12 @@ DEF_FUNC methods_init, MI_FRAME
 
     call dict_new
     mov rbx, rax
-    ADD_FN ga_n_or, generic_alias_dunder_or
-    ADD_FN ga_n_ror, generic_alias_dunder_ror
-    extern union_dunder_getitem, union_dunder_instancecheck, union_dunder_subclasscheck
-    ADD_FN ga_n_getitem, union_dunder_getitem
-    ADD_FN ga_n_instancecheck, union_dunder_instancecheck
-    ADD_FN ga_n_subclasscheck, union_dunder_subclasscheck
+    ADD_FN ga_n_or, generic_alias_method_or
+    ADD_FN ga_n_ror, generic_alias_method_ror
+    extern union_method_getitem, union_method_instancecheck, union_method_subclasscheck
+    ADD_FN ga_n_getitem, union_method_getitem
+    ADD_FN ga_n_instancecheck, union_method_instancecheck
+    ADD_FN ga_n_subclasscheck, union_method_subclasscheck
     extern union_type
     lea rax, [rel union_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1201,9 +1201,9 @@ DEF_FUNC methods_init, MI_FRAME
 
     call dict_new
     mov rbx, rax
-    extern namespace_dunder_new
+    extern namespace_method_new
     mov rdi, rbx
-    lea rsi, [rel namespace_dunder_new]
+    lea rsi, [rel namespace_method_new]
     call add_new_staticmethod
     extern namespace_method_reduce
     ADD_FN_N mn___reduce__, namespace_method_reduce, 1, 1
@@ -1215,9 +1215,9 @@ DEF_FUNC methods_init, MI_FRAME
 
     call dict_new
     mov rbx, rax
-    extern mappingproxy_dunder_new
+    extern mappingproxy_method_new
     mov rdi, rbx
-    lea rsi, [rel mappingproxy_dunder_new]
+    lea rsi, [rel mappingproxy_method_new]
     call add_new_staticmethod
     mov rdi, rbx
     call add_class_getitem
@@ -1227,12 +1227,12 @@ DEF_FUNC methods_init, MI_FRAME
     extern mappingproxy_method_items
     extern mappingproxy_method_copy
     extern mappingproxy_method_reversed
-    extern mappingproxy_dunder_getitem
-    extern mappingproxy_dunder_len
-    extern mappingproxy_dunder_iter
-    extern mappingproxy_dunder_or
-    extern mappingproxy_dunder_ror
-    extern mappingproxy_dunder_ior
+    extern mappingproxy_method_getitem
+    extern mappingproxy_method_len
+    extern mappingproxy_method_iter
+    extern mappingproxy_method_or
+    extern mappingproxy_method_ror
+    extern mappingproxy_method_ior
     ADD_FN_N mn_get, mappingproxy_method_get, 2, 3
     ADD_FN_N mn_keys, mappingproxy_method_keys, 1, 1
     ADD_FN_N mn_values, mappingproxy_method_values, 1, 1
@@ -1240,12 +1240,12 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn_copy, mappingproxy_method_copy, 1, 1
     ADD_FN_N mn___reversed__, mappingproxy_method_reversed, 1, 1
     ADD_FN_N mn___contains__, generic_method_contains, 2, 2
-    ADD_FN_N mn___getitem__, mappingproxy_dunder_getitem, 2, 2
-    ADD_FN_N mn___len__, mappingproxy_dunder_len, 1, 1
-    ADD_FN_N mn___iter__, mappingproxy_dunder_iter, 1, 1
-    ADD_FN_N mn___or__, mappingproxy_dunder_or, 2, 2
-    ADD_FN_N mn___ror__, mappingproxy_dunder_ror, 2, 2
-    ADD_FN_N mn___ior__, mappingproxy_dunder_ior, 2, 2
+    ADD_FN_N mn___getitem__, mappingproxy_method_getitem, 2, 2
+    ADD_FN_N mn___len__, mappingproxy_method_len, 1, 1
+    ADD_FN_N mn___iter__, mappingproxy_method_iter, 1, 1
+    ADD_FN_N mn___or__, mappingproxy_method_or, 2, 2
+    ADD_FN_N mn___ror__, mappingproxy_method_ror, 2, 2
+    ADD_FN_N mn___ior__, mappingproxy_method_ior, 2, 2
     extern mappingproxy_type
     lea rax, [rel mappingproxy_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1262,7 +1262,7 @@ DEF_FUNC methods_init, MI_FRAME
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel module_dunder_new]
+    lea rsi, [rel module_method_new]
     call add_new_staticmethod       ; __new__ takes the class, not an instance
     extern module_method_init
     ADD_FN mn___init__, module_method_init
@@ -1270,8 +1270,8 @@ DEF_FUNC methods_init, MI_FRAME
     ; builtin_dir's type-side lookup cannot see it.  module.__dir__ is what
     ; does the probe, and having it here is also what makes
     ; hasattr(m, "__dir__") answer True, as CPython's does.
-    extern module_dunder_dir
-    ADD_FN_N mn___dir__, module_dunder_dir, 1, 1
+    extern module_method_dir
+    ADD_FN_N mn___dir__, module_method_dir, 1, 1
 
     extern module_type
     lea rax, [rel module_type]
@@ -1288,8 +1288,8 @@ DEF_FUNC methods_init, MI_FRAME
 
     extern builtin_next_fn
     ADD_FN mn___next__, builtin_next_fn
-    extern gen_dunder_iter
-    ADD_FN mn___iter__, gen_dunder_iter
+    extern gen_method_iter
+    ADD_FN mn___iter__, gen_method_iter
     extern _gen_send_impl
     ADD_FN mn_send, _gen_send_impl
     extern _gen_throw_impl
@@ -1338,9 +1338,9 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN mn_close, _ags_close_impl
     extern _agt_throw_impl
     ADD_FN mn_throw, _agt_throw_impl    ; see the athrow block below
-    extern async_gen_asend_dunder_iter
-    ADD_FN mn___iter__, async_gen_asend_dunder_iter
-    ADD_FN mn___await__, async_gen_asend_dunder_iter
+    extern async_gen_asend_method_iter
+    ADD_FN mn___iter__, async_gen_asend_method_iter
+    ADD_FN mn___await__, async_gen_asend_method_iter
 
     extern async_gen_asend_type
     lea rax, [rel async_gen_asend_type]
@@ -1361,9 +1361,9 @@ DEF_FUNC methods_init, MI_FRAME
     ; and __await__, and asyncio's create_task makes it: without `throw` the
     ; object agen.aclose() answers was "not a coroutine" there.
     ADD_FN mn_throw, _agt_throw_impl
-    extern async_gen_athrow_dunder_iter
-    ADD_FN mn___iter__, async_gen_athrow_dunder_iter
-    ADD_FN mn___await__, async_gen_athrow_dunder_iter
+    extern async_gen_athrow_method_iter
+    ADD_FN mn___iter__, async_gen_athrow_method_iter
+    ADD_FN mn___await__, async_gen_athrow_method_iter
 
     extern async_gen_athrow_type
     lea rax, [rel async_gen_athrow_type]
@@ -1375,14 +1375,14 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    extern aa_dunder_iter
-    extern aa_dunder_next
+    extern aa_method_iter
+    extern aa_method_next
     extern aa_method_send
     extern aa_method_close
     extern aa_method_throw
-    ADD_FN mn___iter__, aa_dunder_iter
-    ADD_FN mn___await__, aa_dunder_iter
-    ADD_FN mn___next__, aa_dunder_next
+    ADD_FN mn___iter__, aa_method_iter
+    ADD_FN mn___await__, aa_method_iter
+    ADD_FN mn___next__, aa_method_next
     ADD_FN mn_send, aa_method_send
     ADD_FN mn_close, aa_method_close
     ADD_FN mn_throw, aa_method_throw
@@ -1422,8 +1422,8 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    extern coro_dunder_await
-    ADD_FN mn___await__, coro_dunder_await
+    extern coro_method_await
+    ADD_FN mn___await__, coro_method_await
     ADD_FN mn_send, _gen_send_impl
     ADD_FN mn_throw, _gen_throw_impl
     ADD_FN mn_close, _gen_close_impl
@@ -1448,11 +1448,11 @@ DEF_FUNC methods_init, MI_FRAME
     ;; coroutine_wrapper — iterator returned by coroutine.__await__()
     call dict_new
     mov rbx, rax
-    extern coro_wrapper_dunder_iter
+    extern coro_wrapper_method_iter
     extern coro_wrapper_send
     extern coro_wrapper_throw
     extern coro_wrapper_close
-    ADD_FN mn___iter__, coro_wrapper_dunder_iter
+    ADD_FN mn___iter__, coro_wrapper_method_iter
     ADD_FN mn___next__, builtin_next_fn
     ADD_FN mn_send, coro_wrapper_send
     ADD_FN mn_throw, coro_wrapper_throw
@@ -1471,10 +1471,10 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    extern async_gen_dunder_aiter
-    ADD_FN_N mn___aiter__, async_gen_dunder_aiter, 1, 1
-    extern async_gen_dunder_anext
-    ADD_FN_N mn___anext__, async_gen_dunder_anext, 1, 1
+    extern async_gen_method_aiter
+    ADD_FN_N mn___aiter__, async_gen_method_aiter, 1, 1
+    extern async_gen_method_anext
+    ADD_FN_N mn___anext__, async_gen_method_anext, 1, 1
 
     ;; The same five a generator and a coroutine answer, under the names an
     ;; async generator spells them with.  The object IS a PyGenObject, so the
@@ -1528,22 +1528,22 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___reversed__, list_method_reversed, 1, 1
 
     ;; list dunder methods
-    ADD_FN_N mn___getitem__, list_dunder_getitem, 2, 2
+    ADD_FN_N mn___getitem__, list_method_getitem, 2, 2
 
-    ADD_FN_N mn___setitem__, list_dunder_setitem, 3, 3
+    ADD_FN_N mn___setitem__, list_method_setitem, 3, 3
 
-    ADD_FN_N mn___delitem__, list_dunder_delitem, 2, 2
+    ADD_FN_N mn___delitem__, list_method_delitem, 2, 2
 
-    ADD_FN_N mn___contains__, list_dunder_contains, 2, 2
+    ADD_FN_N mn___contains__, list_method_contains, 2, 2
 
-    ADD_FN_N mn___len__, list_dunder_len, 1, 1
+    ADD_FN_N mn___len__, list_method_len, 1, 1
 
-    ADD_FN_N mn___iadd__, list_dunder_iadd, 2, 2
+    ADD_FN_N mn___iadd__, list_method_iadd, 2, 2
 
-    ADD_FN_NK mn___init__, list_dunder_init, 1, -1
+    ADD_FN_NK mn___init__, list_method_init, 1, -1
 
     mov rdi, rbx
-    lea rsi, [rel list_dunder_new]
+    lea rsi, [rel list_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
@@ -1552,31 +1552,31 @@ DEF_FUNC methods_init, MI_FRAME
     ; Store in list_type.tp_dict
 
     ; the slots, reachable by name: the stdlib reaches for them directly.
-    ADD_FN_N mn___iter__, list_dunder_iter, 1, 1
+    ADD_FN_N mn___iter__, list_method_iter, 1, 1
 
     ; The operators, by name.  The slots were there and the names were not.
-    ADD_FN_N mn___add__, list_dunder_add, 2, 2
-    ADD_FN_N mn___mul__, list_dunder_mul, 2, 2
-    ADD_FN_N mn___rmul__, list_dunder_rmul, 2, 2
-    ADD_FN_N mn___imul__, list_dunder_imul, 2, 2
+    ADD_FN_N mn___add__, list_method_add, 2, 2
+    ADD_FN_N mn___mul__, list_method_mul, 2, 2
+    ADD_FN_N mn___rmul__, list_method_rmul, 2, 2
+    ADD_FN_N mn___imul__, list_method_imul, 2, 2
 
     ; Unhashable: the name has to BE None, not resolve to object's.
     mov rdi, rbx
     lea rsi, [rel mn___hash__]
     call dict_add_none
 
-    extern list_dunder_lt
-    ADD_FN_N mn___lt__, list_dunder_lt, 2, 2
-    extern list_dunder_le
-    ADD_FN_N mn___le__, list_dunder_le, 2, 2
-    extern list_dunder_gt
-    ADD_FN_N mn___gt__, list_dunder_gt, 2, 2
-    extern list_dunder_ge
-    ADD_FN_N mn___ge__, list_dunder_ge, 2, 2
-    extern list_dunder_eq
-    ADD_FN_N mn___eq__, list_dunder_eq, 2, 2
-    extern list_dunder_ne
-    ADD_FN_N mn___ne__, list_dunder_ne, 2, 2
+    extern list_method_lt
+    ADD_FN_N mn___lt__, list_method_lt, 2, 2
+    extern list_method_le
+    ADD_FN_N mn___le__, list_method_le, 2, 2
+    extern list_method_gt
+    ADD_FN_N mn___gt__, list_method_gt, 2, 2
+    extern list_method_ge
+    ADD_FN_N mn___ge__, list_method_ge, 2, 2
+    extern list_method_eq
+    ADD_FN_N mn___eq__, list_method_eq, 2, 2
+    extern list_method_ne
+    ADD_FN_N mn___ne__, list_method_ne, 2, 2
 
     lea rax, [rel list_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1617,17 +1617,17 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_CLASSMETHOD_N mn_fromkeys, dict_classmethod_fromkeys, 2, 3
 
     mov rdi, rbx
-    lea rsi, [rel dict_dunder_new]
+    lea rsi, [rel dict_method_new]
     call add_new_staticmethod
 
-    extern dict_dunder_contains
-    ADD_FN_N mn___contains__, dict_dunder_contains, 2, 2
+    extern dict_method_contains
+    ADD_FN_N mn___contains__, dict_method_contains, 2, 2
 
-    ADD_FN_N mn___setitem__, dict_dunder_setitem, 3, 3
+    ADD_FN_N mn___setitem__, dict_method_setitem, 3, 3
 
-    ADD_FN_N mn___delitem__, dict_dunder_delitem, 2, 2
+    ADD_FN_N mn___delitem__, dict_method_delitem, 2, 2
 
-    ADD_FN_N mn___getitem__, dict_dunder_getitem, 2, 2
+    ADD_FN_N mn___getitem__, dict_method_getitem, 2, 2
 
     mov rdi, rbx
     call add_class_getitem
@@ -1635,31 +1635,31 @@ DEF_FUNC methods_init, MI_FRAME
     ; Store in dict_type.tp_dict
 
     ; the slots, reachable by name: the stdlib reaches for them directly.
-    ADD_FN_N mn___len__, dict_dunder_len, 1, 1
-    ADD_FN_N mn___iter__, dict_dunder_iter, 1, 1
+    ADD_FN_N mn___len__, dict_method_len, 1, 1
+    ADD_FN_N mn___iter__, dict_method_iter, 1, 1
 
     ; The union operators, by name.
-    ADD_FN_N mn___or__, dict_dunder_or, 2, 2
-    ADD_FN_N mn___ror__, dict_dunder_ror, 2, 2
-    ADD_FN_N mn___ior__, dict_dunder_ior, 2, 2
+    ADD_FN_N mn___or__, dict_method_or, 2, 2
+    ADD_FN_N mn___ror__, dict_method_ror, 2, 2
+    ADD_FN_N mn___ior__, dict_method_ior, 2, 2
 
     ; Unhashable: the name has to BE None, not resolve to object's.
     mov rdi, rbx
     lea rsi, [rel mn___hash__]
     call dict_add_none
 
-    extern dict_dunder_lt
-    ADD_FN_N mn___lt__, dict_dunder_lt, 2, 2
-    extern dict_dunder_le
-    ADD_FN_N mn___le__, dict_dunder_le, 2, 2
-    extern dict_dunder_gt
-    ADD_FN_N mn___gt__, dict_dunder_gt, 2, 2
-    extern dict_dunder_ge
-    ADD_FN_N mn___ge__, dict_dunder_ge, 2, 2
-    extern dict_dunder_eq
-    ADD_FN_N mn___eq__, dict_dunder_eq, 2, 2
-    extern dict_dunder_ne
-    ADD_FN_N mn___ne__, dict_dunder_ne, 2, 2
+    extern dict_method_lt
+    ADD_FN_N mn___lt__, dict_method_lt, 2, 2
+    extern dict_method_le
+    ADD_FN_N mn___le__, dict_method_le, 2, 2
+    extern dict_method_gt
+    ADD_FN_N mn___gt__, dict_method_gt, 2, 2
+    extern dict_method_ge
+    ADD_FN_N mn___ge__, dict_method_ge, 2, 2
+    extern dict_method_eq
+    ADD_FN_N mn___eq__, dict_method_eq, 2, 2
+    extern dict_method_ne
+    ADD_FN_N mn___ne__, dict_method_ne, 2, 2
 
     lea rax, [rel dict_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1676,20 +1676,20 @@ DEF_FUNC methods_init, MI_FRAME
 
     ADD_FN_N mn_count, tuple_method_count, 2, 2
 
-    ADD_FN_N mn___getitem__, tuple_dunder_getitem, 2, 2
+    ADD_FN_N mn___getitem__, tuple_method_getitem, 2, 2
 
-    ADD_FN_N mn___contains__, tuple_dunder_contains, 2, 2
+    ADD_FN_N mn___contains__, tuple_method_contains, 2, 2
 
-    ADD_FN_N mn___len__, tuple_dunder_len, 1, 1
+    ADD_FN_N mn___len__, tuple_method_len, 1, 1
 
-    ADD_FN_N mn___add__, tuple_dunder_add, 2, 2
+    ADD_FN_N mn___add__, tuple_method_add, 2, 2
 
-    ADD_FN_N mn___mul__, tuple_dunder_mul, 2, 2
+    ADD_FN_N mn___mul__, tuple_method_mul, 2, 2
 
-    ADD_FN_N mn___rmul__, tuple_dunder_rmul, 2, 2
+    ADD_FN_N mn___rmul__, tuple_method_rmul, 2, 2
 
     mov rdi, rbx
-    lea rsi, [rel tuple_dunder_new]
+    lea rsi, [rel tuple_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
@@ -1698,23 +1698,23 @@ DEF_FUNC methods_init, MI_FRAME
     ; Store in tuple_type.tp_dict
 
     ; the slots, reachable by name: the stdlib reaches for them directly.
-    ADD_FN_N mn___iter__, tuple_dunder_iter, 1, 1
+    ADD_FN_N mn___iter__, tuple_method_iter, 1, 1
 
-    extern tuple_dunder_hash
-    ADD_FN_N mn___hash__, tuple_dunder_hash, 1, 1
+    extern tuple_method_hash
+    ADD_FN_N mn___hash__, tuple_method_hash, 1, 1
 
-    extern tuple_dunder_lt
-    ADD_FN_N mn___lt__, tuple_dunder_lt, 2, 2
-    extern tuple_dunder_le
-    ADD_FN_N mn___le__, tuple_dunder_le, 2, 2
-    extern tuple_dunder_gt
-    ADD_FN_N mn___gt__, tuple_dunder_gt, 2, 2
-    extern tuple_dunder_ge
-    ADD_FN_N mn___ge__, tuple_dunder_ge, 2, 2
-    extern tuple_dunder_eq
-    ADD_FN_N mn___eq__, tuple_dunder_eq, 2, 2
-    extern tuple_dunder_ne
-    ADD_FN_N mn___ne__, tuple_dunder_ne, 2, 2
+    extern tuple_method_lt
+    ADD_FN_N mn___lt__, tuple_method_lt, 2, 2
+    extern tuple_method_le
+    ADD_FN_N mn___le__, tuple_method_le, 2, 2
+    extern tuple_method_gt
+    ADD_FN_N mn___gt__, tuple_method_gt, 2, 2
+    extern tuple_method_ge
+    ADD_FN_N mn___ge__, tuple_method_ge, 2, 2
+    extern tuple_method_eq
+    ADD_FN_N mn___eq__, tuple_method_eq, 2, 2
+    extern tuple_method_ne
+    ADD_FN_N mn___ne__, tuple_method_ne, 2, 2
 
     extern tuple_method_getnewargs
     ADD_FN_N mn___getnewargs__, tuple_method_getnewargs, 1, 1
@@ -1742,11 +1742,11 @@ DEF_FUNC methods_init, MI_FRAME
 
     ; set() has no __init__, so a subclass had nothing to fill it from.
     ; update() already takes (self, iterable) and returns None.
-    extern set_dunder_init
-    ADD_FN_NK mn___init__, set_dunder_init, 1, -1
+    extern set_method_init
+    ADD_FN_NK mn___init__, set_method_init, 1, -1
 
     mov rdi, rbx
-    lea rsi, [rel set_dunder_new]
+    lea rsi, [rel set_method_new]
     call add_new_staticmethod
     mov rdi, rbx
     call set_add_shared_methods
@@ -1766,28 +1766,28 @@ DEF_FUNC methods_init, MI_FRAME
     ; four go on set alone: they mutate, and frozenset cannot.  They are not
     ; in set_operator_names for exactly that reason -- that table is walked
     ; for both types.
-    ADD_FN_N mn___iand__, set_dunder_iand, 2, 2
-    ADD_FN_N mn___ior__, set_dunder_ior, 2, 2
-    ADD_FN_N mn___isub__, set_dunder_isub, 2, 2
-    ADD_FN_N mn___ixor__, set_dunder_ixor, 2, 2
+    ADD_FN_N mn___iand__, set_method_iand, 2, 2
+    ADD_FN_N mn___ior__, set_method_ior, 2, 2
+    ADD_FN_N mn___isub__, set_method_isub, 2, 2
+    ADD_FN_N mn___ixor__, set_method_ixor, 2, 2
 
     ; Unhashable: the name has to BE None, not resolve to object's.
     mov rdi, rbx
     lea rsi, [rel mn___hash__]
     call dict_add_none
 
-    extern set_dunder_lt
-    ADD_FN_N mn___lt__, set_dunder_lt, 2, 2
-    extern set_dunder_le
-    ADD_FN_N mn___le__, set_dunder_le, 2, 2
-    extern set_dunder_gt
-    ADD_FN_N mn___gt__, set_dunder_gt, 2, 2
-    extern set_dunder_ge
-    ADD_FN_N mn___ge__, set_dunder_ge, 2, 2
-    extern set_dunder_eq
-    ADD_FN_N mn___eq__, set_dunder_eq, 2, 2
-    extern set_dunder_ne
-    ADD_FN_N mn___ne__, set_dunder_ne, 2, 2
+    extern set_method_lt
+    ADD_FN_N mn___lt__, set_method_lt, 2, 2
+    extern set_method_le
+    ADD_FN_N mn___le__, set_method_le, 2, 2
+    extern set_method_gt
+    ADD_FN_N mn___gt__, set_method_gt, 2, 2
+    extern set_method_ge
+    ADD_FN_N mn___ge__, set_method_ge, 2, 2
+    extern set_method_eq
+    ADD_FN_N mn___eq__, set_method_eq, 2, 2
+    extern set_method_ne
+    ADD_FN_N mn___ne__, set_method_ne, 2, 2
 
     ; Registered per type rather than through the shared helper: each call
     ; builds its own builtin object, so type_stamp_methods gives each its own
@@ -1811,7 +1811,7 @@ DEF_FUNC methods_init, MI_FRAME
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel frozenset_dunder_new]
+    lea rsi, [rel frozenset_method_new]
     call add_new_staticmethod
     mov rdi, rbx
     call set_add_shared_methods
@@ -1827,20 +1827,20 @@ DEF_FUNC methods_init, MI_FRAME
     ; frozenset.__hash__(f) and hash(f) disagreed on the one type that exists
     ; to be a dict key.  It cannot go through obj_hash either: that reads
     ; tp_hash, and a subclass defining __hash__ would re-enter itself.
-    ADD_FN_N mn___hash__, frozenset_dunder_hash, 1, 1
+    ADD_FN_N mn___hash__, frozenset_method_hash, 1, 1
 
-    extern frozenset_dunder_lt
-    ADD_FN_N mn___lt__, frozenset_dunder_lt, 2, 2
-    extern frozenset_dunder_le
-    ADD_FN_N mn___le__, frozenset_dunder_le, 2, 2
-    extern frozenset_dunder_gt
-    ADD_FN_N mn___gt__, frozenset_dunder_gt, 2, 2
-    extern frozenset_dunder_ge
-    ADD_FN_N mn___ge__, frozenset_dunder_ge, 2, 2
-    extern frozenset_dunder_eq
-    ADD_FN_N mn___eq__, frozenset_dunder_eq, 2, 2
-    extern frozenset_dunder_ne
-    ADD_FN_N mn___ne__, frozenset_dunder_ne, 2, 2
+    extern frozenset_method_lt
+    ADD_FN_N mn___lt__, frozenset_method_lt, 2, 2
+    extern frozenset_method_le
+    ADD_FN_N mn___le__, frozenset_method_le, 2, 2
+    extern frozenset_method_gt
+    ADD_FN_N mn___gt__, frozenset_method_gt, 2, 2
+    extern frozenset_method_ge
+    ADD_FN_N mn___ge__, frozenset_method_ge, 2, 2
+    extern frozenset_method_eq
+    ADD_FN_N mn___eq__, frozenset_method_eq, 2, 2
+    extern frozenset_method_ne
+    ADD_FN_N mn___ne__, frozenset_method_ne, 2, 2
 
     ; Registered per type rather than through the shared helper: each call
     ; builds its own builtin object, so type_stamp_methods gives each its own
@@ -1862,9 +1862,9 @@ DEF_FUNC methods_init, MI_FRAME
     TYPE_GETATTR mn___self__, super_getattr_value
     TYPE_GETATTR mn___self_class__, super_getattr_value
     TYPE_GETATTR mn___thisclass__, super_getattr_value
-    extern super_dunder_new
+    extern super_method_new
     mov rdi, rbx
-    lea rsi, [rel super_dunder_new]
+    lea rsi, [rel super_method_new]
     call add_new_staticmethod
     extern super_method_init
     ADD_FN_KW mn___init__, super_method_init
@@ -1872,8 +1872,8 @@ DEF_FUNC methods_init, MI_FRAME
     ;; class attribute was read from.  The name has to be in the dict as well
     ;; as reachable from the flag, because the stdlib asks by name --
     ;; `hasattr(x, '__get__')` is how inspect and functools decide.
-    extern super_dunder_get
-    ADD_FN_N mn___get__, super_dunder_get, 2, 3
+    extern super_method_get
+    ADD_FN_N mn___get__, super_method_get, 2, 3
     extern super_type
     lea rax, [rel super_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1888,14 +1888,14 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN mn___hash__, generic_method_hash
     ; ref's constructor lives in tp_new, so a subclass reaching for it by name
     ; -- weakref.KeyedRef does -- found object.__new__ and was refused.
-    extern ref_dunder_new
+    extern ref_method_new
     mov rdi, rbx
-    lea rsi, [rel ref_dunder_new]
+    lea rsi, [rel ref_method_new]
     call add_new_staticmethod
-    extern ref_dunder_init
-    ADD_FN_NK mn___init__, ref_dunder_init, 1, 3
-    extern ref_dunder_call
-    ADD_FN_N mn___call__, ref_dunder_call, 1, 1
+    extern ref_method_init
+    ADD_FN_NK mn___init__, ref_method_init, 1, 3
+    extern ref_method_call
+    ADD_FN_N mn___call__, ref_method_call, 1, 1
     mov rdi, rbx
     call add_class_getitem
     extern weakref_type
@@ -2123,8 +2123,8 @@ DEF_FUNC methods_init, MI_FRAME
     mov [rbp - MI_SAVED], rbx
     call dict_new
     mov rbx, rax
-    extern bool_dunder_new
-    lea rdi, [rel bool_dunder_new]
+    extern bool_method_new
+    lea rdi, [rel bool_method_new]
     lea rsi, [rel mn___new__]
     call builtin_func_new
     lea rcx, [rel bool_type]
@@ -2142,20 +2142,20 @@ DEF_FUNC methods_init, MI_FRAME
     call obj_decref
     mov rdi, [rbp - MI_VAL]
     call obj_decref
-    extern bool_dunder_and
-    extern bool_dunder_or
-    extern bool_dunder_xor
-    extern bool_dunder_rand
-    extern bool_dunder_ror
-    extern bool_dunder_rxor
-    extern bool_dunder_invert
-    ADD_FN_N mn___and__,  bool_dunder_and,  2, 2
-    ADD_FN_N mn___or__,   bool_dunder_or,   2, 2
-    ADD_FN_N mn___xor__,  bool_dunder_xor,  2, 2
-    ADD_FN_N mn___rand__, bool_dunder_rand, 2, 2
-    ADD_FN_N mn___ror__,  bool_dunder_ror,  2, 2
-    ADD_FN_N mn___rxor__, bool_dunder_rxor, 2, 2
-    ADD_FN_N mn___invert__, bool_dunder_invert, 1, 1
+    extern bool_method_and
+    extern bool_method_or
+    extern bool_method_xor
+    extern bool_method_rand
+    extern bool_method_ror
+    extern bool_method_rxor
+    extern bool_method_invert
+    ADD_FN_N mn___and__,  bool_method_and,  2, 2
+    ADD_FN_N mn___or__,   bool_method_or,   2, 2
+    ADD_FN_N mn___xor__,  bool_method_xor,  2, 2
+    ADD_FN_N mn___rand__, bool_method_rand, 2, 2
+    ADD_FN_N mn___ror__,  bool_method_ror,  2, 2
+    ADD_FN_N mn___rxor__, bool_method_rxor, 2, 2
+    ADD_FN_N mn___invert__, bool_method_invert, 1, 1
     lea rax, [rel bool_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -2176,16 +2176,16 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, rbx
     call type_dict_add_attrs
     ; A class is callable, and isinstance(int, Callable) asks by name.
-    extern type_dunder_call
-    ADD_FN_KW mn___call__, type_dunder_call
-    extern type_dunder_or
-    extern type_dunder_ror
-    extern type_dunder_setattr
-    extern type_dunder_delattr
-    ADD_FN_N mn___or__, type_dunder_or, 2, 2
-    ADD_FN_N mn___ror__, type_dunder_ror, 2, 2
-    ADD_FN_N mn___setattr__, type_dunder_setattr, 3, 3
-    ADD_FN_N mn___delattr__, type_dunder_delattr, 2, 2
+    extern type_method_call
+    ADD_FN_KW mn___call__, type_method_call
+    extern type_method_or
+    extern type_method_ror
+    extern type_method_setattr
+    extern type_method_delattr
+    ADD_FN_N mn___or__, type_method_or, 2, 2
+    ADD_FN_N mn___ror__, type_method_ror, 2, 2
+    ADD_FN_N mn___setattr__, type_method_setattr, 3, 3
+    ADD_FN_N mn___delattr__, type_method_delattr, 2, 2
 
     lea rax, [rel type_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2206,8 +2206,8 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn___str__, bytes_dunder_str, 1, 1
-    ADD_FN_N mn___repr__, bytes_dunder_repr, 1, 1
+    ADD_FN_N mn___str__, bytes_method_str, 1, 1
+    ADD_FN_N mn___repr__, bytes_method_repr, 1, 1
 
     ADD_FN_N mn_hex, bytes_method_hex, 1, 3
 
@@ -2304,10 +2304,10 @@ DEF_FUNC methods_init, MI_FRAME
     ; Store in bytes_type.tp_dict
 
     ; the slots, reachable by name: the stdlib reaches for them directly.
-    ADD_FN_N mn___len__, bytes_dunder_len, 1, 1
-    ADD_FN_N mn___iter__, bytes_dunder_iter, 1, 1
-    extern bytes_dunder_bytes
-    ADD_FN_N mn___bytes__, bytes_dunder_bytes, 1, 1
+    ADD_FN_N mn___len__, bytes_method_len, 1, 1
+    ADD_FN_N mn___iter__, bytes_method_iter, 1, 1
+    extern bytes_method_bytes
+    ADD_FN_N mn___bytes__, bytes_method_bytes, 1, 1
 
     mov rdi, rbx
     lea rsi, [rel mn_maketrans]
@@ -2316,36 +2316,36 @@ DEF_FUNC methods_init, MI_FRAME
     call add_staticmethod
 
     ; The operators, by name.
-    ADD_FN_N mn___add__, bytes_dunder_add, 2, 2
-    ADD_FN_N mn___mul__, bytes_dunder_mul, 2, 2
-    ADD_FN_N mn___rmul__, bytes_dunder_rmul, 2, 2
-    ADD_FN_N mn___mod__, bytes_dunder_mod, 2, 2
-    ADD_FN_N mn___rmod__, bytes_dunder_rmod, 2, 2
+    ADD_FN_N mn___add__, bytes_method_add, 2, 2
+    ADD_FN_N mn___mul__, bytes_method_mul, 2, 2
+    ADD_FN_N mn___rmul__, bytes_method_rmul, 2, 2
+    ADD_FN_N mn___mod__, bytes_method_mod, 2, 2
+    ADD_FN_N mn___rmod__, bytes_method_rmod, 2, 2
     ADD_FN_N mn___contains__, generic_method_contains, 2, 2
-    ADD_FN_N mn___getitem__, bytes_dunder_getitem, 2, 2
+    ADD_FN_N mn___getitem__, bytes_method_getitem, 2, 2
 
-    extern bytes_dunder_hash
-    ADD_FN_N mn___hash__, bytes_dunder_hash, 1, 1
+    extern bytes_method_hash
+    ADD_FN_N mn___hash__, bytes_method_hash, 1, 1
 
-    extern bytes_dunder_lt
-    ADD_FN_N mn___lt__, bytes_dunder_lt, 2, 2
-    extern bytes_dunder_le
-    ADD_FN_N mn___le__, bytes_dunder_le, 2, 2
-    extern bytes_dunder_gt
-    ADD_FN_N mn___gt__, bytes_dunder_gt, 2, 2
-    extern bytes_dunder_ge
-    ADD_FN_N mn___ge__, bytes_dunder_ge, 2, 2
-    extern bytes_dunder_eq
-    ADD_FN_N mn___eq__, bytes_dunder_eq, 2, 2
-    extern bytes_dunder_ne
-    ADD_FN_N mn___ne__, bytes_dunder_ne, 2, 2
+    extern bytes_method_lt
+    ADD_FN_N mn___lt__, bytes_method_lt, 2, 2
+    extern bytes_method_le
+    ADD_FN_N mn___le__, bytes_method_le, 2, 2
+    extern bytes_method_gt
+    ADD_FN_N mn___gt__, bytes_method_gt, 2, 2
+    extern bytes_method_ge
+    ADD_FN_N mn___ge__, bytes_method_ge, 2, 2
+    extern bytes_method_eq
+    ADD_FN_N mn___eq__, bytes_method_eq, 2, 2
+    extern bytes_method_ne
+    ADD_FN_N mn___ne__, bytes_method_ne, 2, 2
 
     extern bytes_method_getnewargs
     ADD_FN_N mn___getnewargs__, bytes_method_getnewargs, 1, 1
 
-    extern bytes_dunder_new
+    extern bytes_method_new
     mov rdi, rbx
-    lea rsi, [rel bytes_dunder_new]
+    lea rsi, [rel bytes_method_new]
     call add_new_staticmethod
 
     lea rax, [rel bytes_type]
@@ -2445,25 +2445,25 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn_removesuffix, ba_shared_removesuffix, 2, 2
     ADD_FN_N mn_join, ba_shared_join, 2, 2
     ADD_FN_NK mn_decode, ba_shared_decode, 1, 3
-    ADD_FN_N mn___len__, bytearray_dunder_len, 1, 1
-    ADD_FN_N mn___iter__, bytearray_dunder_iter, 1, 1
-    ADD_FN_N mn___setitem__, bytearray_dunder_setitem, 3, 3
-    ADD_FN_N mn___delitem__, bytearray_dunder_delitem, 2, 2
-    ADD_FN_N mn___getitem__, bytearray_dunder_getitem, 2, 2
-    ADD_FN_N mn___contains__, bytearray_dunder_contains, 2, 2
+    ADD_FN_N mn___len__, bytearray_method_len, 1, 1
+    ADD_FN_N mn___iter__, bytearray_method_iter, 1, 1
+    ADD_FN_N mn___setitem__, bytearray_method_setitem, 3, 3
+    ADD_FN_N mn___delitem__, bytearray_method_delitem, 2, 2
+    ADD_FN_N mn___getitem__, bytearray_method_getitem, 2, 2
+    ADD_FN_N mn___contains__, bytearray_method_contains, 2, 2
     mov rdi, rbx
     lea rsi, [rel mn_maketrans]
     lea rdx, [rel bytes_staticmethod_maketrans]
     call add_staticmethod
 
     ; The operators, by name.
-    ADD_FN_N mn___add__, bytearray_dunder_add, 2, 2
-    ADD_FN_N mn___mul__, bytearray_dunder_mul, 2, 2
-    ADD_FN_N mn___rmul__, bytearray_dunder_rmul, 2, 2
-    ADD_FN_N mn___iadd__, bytearray_dunder_iadd, 2, 2
-    ADD_FN_N mn___imul__, bytearray_dunder_imul, 2, 2
-    ADD_FN_N mn___mod__, bytearray_dunder_mod, 2, 2
-    ADD_FN_N mn___rmod__, bytearray_dunder_rmod, 2, 2
+    ADD_FN_N mn___add__, bytearray_method_add, 2, 2
+    ADD_FN_N mn___mul__, bytearray_method_mul, 2, 2
+    ADD_FN_N mn___rmul__, bytearray_method_rmul, 2, 2
+    ADD_FN_N mn___iadd__, bytearray_method_iadd, 2, 2
+    ADD_FN_N mn___imul__, bytearray_method_imul, 2, 2
+    ADD_FN_N mn___mod__, bytearray_method_mod, 2, 2
+    ADD_FN_N mn___rmod__, bytearray_method_rmod, 2, 2
 
     ; Unhashable: the name has to BE None, not resolve to object's.
     mov rdi, rbx
@@ -2477,11 +2477,11 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___reduce__, bytearray_method_reduce, 1, 1
     extern bytearray_method_alloc
     ADD_FN_N mn___alloc__, bytearray_method_alloc, 1, 1
-    extern bytearray_dunder_init
-    ADD_FN_NK mn___init__, bytearray_dunder_init, 1, -1
-    extern bytearray_dunder_new
+    extern bytearray_method_init
+    ADD_FN_NK mn___init__, bytearray_method_init, 1, -1
+    extern bytearray_method_new
     mov rdi, rbx
-    lea rsi, [rel bytearray_dunder_new]
+    lea rsi, [rel bytearray_method_new]
     call add_new_staticmethod
 
     lea rax, [rel bytearray_type]
@@ -2514,9 +2514,9 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___enter__, memoryview_method_enter, 1, 1
     ADD_FN_N mn___exit__, memoryview_method_exit, 1, -1
     ADD_FN_N mn_hex, memoryview_method_hex, 1, 3
-    ADD_FN_N mn___getitem__, memoryview_dunder_getitem, 2, 2
-    ADD_FN_N mn___setitem__, memoryview_dunder_setitem, 3, 3
-    ADD_FN_N mn___len__, memoryview_dunder_len, 1, 1
+    ADD_FN_N mn___getitem__, memoryview_method_getitem, 2, 2
+    ADD_FN_N mn___setitem__, memoryview_method_setitem, 3, 3
+    ADD_FN_N mn___len__, memoryview_method_len, 1, 1
     extern memoryview_from_flags_fn
     ADD_CLASSMETHOD_N mn__from_flags, memoryview_from_flags_fn, 3, 3
     ; Twelve attributes memoryview_getattr already answers.  They read
@@ -2895,28 +2895,28 @@ set_operator_names:
     dq mn___ror__
 
 set_operator_fns:
-    dq set_dunder_len
-    dq set_dunder_iter
-    dq set_dunder_sub
-    dq set_dunder_and
-    dq set_dunder_xor
-    dq set_dunder_or
-    dq set_dunder_rsub
-    dq set_dunder_rand
-    dq set_dunder_rxor
-    dq set_dunder_ror
+    dq set_method_len
+    dq set_method_iter
+    dq set_method_sub
+    dq set_method_and
+    dq set_method_xor
+    dq set_method_or
+    dq set_method_rsub
+    dq set_method_rand
+    dq set_method_rxor
+    dq set_method_ror
 
 frozenset_operator_fns:
-    dq frozenset_dunder_len
-    dq frozenset_dunder_iter
-    dq frozenset_dunder_sub
-    dq frozenset_dunder_and
-    dq frozenset_dunder_xor
-    dq frozenset_dunder_or
-    dq frozenset_dunder_rsub
-    dq frozenset_dunder_rand
-    dq frozenset_dunder_rxor
-    dq frozenset_dunder_ror
+    dq frozenset_method_len
+    dq frozenset_method_iter
+    dq frozenset_method_sub
+    dq frozenset_method_and
+    dq frozenset_method_xor
+    dq frozenset_method_or
+    dq frozenset_method_rsub
+    dq frozenset_method_rand
+    dq frozenset_method_rxor
+    dq frozenset_method_ror
 
 section .rodata
 ga_n_mro_entries:   db "__mro_entries__", 0

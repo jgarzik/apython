@@ -316,7 +316,7 @@ DEF_FUNC_LOCAL mg_dir_name
 END_FUNC mg_dir_name
 
 ;; ============================================================================
-;; module_dunder_dir(rdi = args Value*, rsi = nargs) -> rax = a list, as a Value
+;; module_method_dir(rdi = args Value*, rsi = nargs) -> rax = a list, as a Value
 ;;   args[0] = the module
 ;;
 ;; PEP 562's other half.  A module may define its own __dir__ as a plain
@@ -339,7 +339,7 @@ MDD_DICT  equ 24             ; self.__dict__ (owned)
 MDD_IDX   equ 32             ; entry scan index
 MDD_LIST  equ 40             ; result list
 MDD_FRAME equ 48             ; + 2 pushes = 64, 16-aligned
-DEF_FUNC module_dunder_dir, MDD_FRAME
+DEF_FUNC module_method_dir, MDD_FRAME
     push rbx
     push r12
     mov rbx, [rdi]              ; args[0] = self
@@ -478,7 +478,7 @@ DEF_FUNC module_dunder_dir, MDD_FRAME
     pop rbx
     leave
     ret
-END_FUNC module_dunder_dir
+END_FUNC module_method_dir
 
 ;; ============================================================================
 ;; module_getattr(PyObject *self, PyObject *name_str) -> rax = Value
@@ -1975,7 +1975,7 @@ END_FUNC module_type_new
 
 
 ;; ============================================================================
-;; module_method_new(rdi = args, rsi = nargs) -> a Value
+;; module_tp_new(rdi = args, rsi = nargs) -> a Value
 ;;
 ;; `module.__new__(cls, *args)`.  CPython's is PyType_GenericNew: it allocates
 ;; and nothing more, and module.__init__ is what writes the name.  The split
@@ -1993,7 +1993,7 @@ END_FUNC module_type_new
 MMN_TYPE  equ 8
 MMN_TMP   equ 16            ; the name, then the module, across a call
 MMN_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC module_method_new, MMN_FRAME
+DEF_FUNC module_tp_new, MMN_FRAME
     test rsi, rsi
     jle .mmn_no_args
     mov rdi, [rdi]              ; args[0], the class
@@ -2035,7 +2035,7 @@ DEF_FUNC module_method_new, MMN_FRAME
     RET_NULL
     leave
     ret
-END_FUNC module_method_new
+END_FUNC module_tp_new
 
 ;; ============================================================================
 ;; module_method_init(rdi = args, rsi = nargs) -> a Value (None)
@@ -2131,7 +2131,7 @@ END_FUNC module_method_init
 extern new_from_slot
 
 ;; ============================================================================
-;; namespace_dunder_new(args, nargs) -> Value    -- types.SimpleNamespace.__new__
+;; namespace_method_new(args, nargs) -> Value    -- types.SimpleNamespace.__new__
 ;;
 ;; types.SimpleNamespace keeps its constructor in tp_new and had no entry of its own in
 ;; tp_dict, so `types.SimpleNamespace.__new__` resolved along the MRO to object.__new__ and
@@ -2140,14 +2140,14 @@ extern new_from_slot
 ;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
 ;; subclass defining __new__ does not re-enter itself.
 ;; ============================================================================
-DEF_FUNC namespace_dunder_new
+DEF_FUNC namespace_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel namespace_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC namespace_dunder_new
+END_FUNC namespace_method_new
 
 ;; ============================================================================
 ;; namespace_method_reduce(rdi = args, rsi = nargs) -> (type(self), (), self.__dict__)

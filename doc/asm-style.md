@@ -103,6 +103,7 @@ section .text
 | Kind | Convention | Examples |
 |------|-----------|----------|
 | Global functions | `snake_case` | `type_call`, `str_from_cstr` |
+| Type methods (regular and dunder) | `<type>_method_<name>` | `list_method_append`, `dict_method_len` |
 | Local labels | `.dot_prefixed` | `.fail`, `.done`, `.not_found` |
 | Constants and `equ` | `UPPER_SNAKE` | `V_INT_LO`, `OBJ_HEADER_SIZE` |
 | Frame-layout `equ` | 2-3 letter prefix + field | `CL_NARGS`, `LA_OBJ` |

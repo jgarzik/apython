@@ -474,7 +474,7 @@ END_FUNC et_element_repr
 ;; ============================================================================
 ;; Element.__new__(cls, *args, **kwargs) -> bare PyElementObject*
 ;; ============================================================================
-DEF_FUNC_LOCAL et_element_dunder_new
+DEF_FUNC_LOCAL et_element_method_new
     ; Consume any pending keyword names (will be handled by __init__)
     mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
@@ -489,7 +489,7 @@ DEF_FUNC_LOCAL et_element_dunder_new
     xor eax, eax
     leave
     ret
-END_FUNC et_element_dunder_new
+END_FUNC et_element_method_new
 
 ;; ============================================================================
 ;; et_merge_attrib(rdi = attrib Value or 0, rsi = kw_names tuple or 0,
@@ -643,7 +643,7 @@ EI_NKW    equ 40
 EI_TAG    equ 48
 EI_ATTR   equ 56
 EI_FRAME  equ 64                        ; + 0 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL et_element_m_init, EI_FRAME
+DEF_FUNC_LOCAL et_element_method_init, EI_FRAME
     mov [rbp - EI_ARGS], rdi
     mov rax, [rdi]
     mov [rbp - EI_SELF], rax
@@ -709,7 +709,7 @@ DEF_FUNC_LOCAL et_element_m_init, EI_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_element_m_init
+END_FUNC et_element_method_init
 
 ;; ============================================================================
 ;; Getsets for Element: tag, text, tail, attrib (reject del with AttributeError)
@@ -1047,8 +1047,8 @@ DEF_FUNC_LOCAL et_elem_tp_iter
     ret
 END_FUNC et_elem_tp_iter
 
-;; et_m_getitem(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC_LOCAL et_m_getitem
+;; et_method_getitem(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC_LOCAL et_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov rsi, [rdi + 8]
@@ -1060,10 +1060,10 @@ DEF_FUNC_LOCAL et_m_getitem
     xor eax, eax
     leave
     ret
-END_FUNC et_m_getitem
+END_FUNC et_method_getitem
 
-;; et_m_setitem(rdi = args, rsi = nargs) -> None or 0
-DEF_FUNC_LOCAL et_m_setitem
+;; et_method_setitem(rdi = args, rsi = nargs) -> None or 0
+DEF_FUNC_LOCAL et_method_setitem
     NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov rsi, [rdi + 8]
@@ -1079,10 +1079,10 @@ DEF_FUNC_LOCAL et_m_setitem
     xor eax, eax
     leave
     ret
-END_FUNC et_m_setitem
+END_FUNC et_method_setitem
 
-;; et_m_delitem(rdi = args, rsi = nargs) -> None or 0
-DEF_FUNC_LOCAL et_m_delitem
+;; et_method_delitem(rdi = args, rsi = nargs) -> None or 0
+DEF_FUNC_LOCAL et_method_delitem
     NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov rsi, [rdi + 8]
@@ -1098,10 +1098,10 @@ DEF_FUNC_LOCAL et_m_delitem
     xor eax, eax
     leave
     ret
-END_FUNC et_m_delitem
+END_FUNC et_method_delitem
 
-;; et_m_len(rdi = args, rsi = nargs) -> int Value or 0
-DEF_FUNC_LOCAL et_m_len
+;; et_method_len(rdi = args, rsi = nargs) -> int Value or 0
+DEF_FUNC_LOCAL et_method_len
     NO_KEYWORDS_RET "__len__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call et_elem_length
@@ -1113,10 +1113,10 @@ DEF_FUNC_LOCAL et_m_len
     xor eax, eax
     leave
     ret
-END_FUNC et_m_len
+END_FUNC et_method_len
 
-;; et_m_bool(rdi = args, rsi = nargs) -> bool Value or 0
-DEF_FUNC_LOCAL et_m_bool
+;; et_method_bool(rdi = args, rsi = nargs) -> bool Value or 0
+DEF_FUNC_LOCAL et_method_bool
     NO_KEYWORDS_RET "__bool__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call et_elem_bool
@@ -1136,10 +1136,10 @@ DEF_FUNC_LOCAL et_m_bool
     xor eax, eax
     leave
     ret
-END_FUNC et_m_bool
+END_FUNC et_method_bool
 
-;; et_m_repr(rdi = args, rsi = nargs) -> str Value or 0
-DEF_FUNC_LOCAL et_m_repr
+;; et_method_repr(rdi = args, rsi = nargs) -> str Value or 0
+DEF_FUNC_LOCAL et_method_repr
     NO_KEYWORDS_RET "__repr__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call et_element_repr                ; err: returned directly
@@ -1149,7 +1149,7 @@ DEF_FUNC_LOCAL et_m_repr
     xor eax, eax
     leave
     ret
-END_FUNC et_m_repr
+END_FUNC et_method_repr
 
 ;; ============================================================================
 ;; ElementIter (preorder Element/text iterator; non-instantiable)
@@ -1853,12 +1853,12 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel et_element_dunder_new]
+    lea rsi, [rel et_element_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
     lea rsi, [rel et_n_init]
-    lea rdx, [rel et_element_m_init]
+    lea rdx, [rel et_element_method_init]
     mov ecx, 2
     mov r8, -1
     extern add_method_to_dict_checked_kw
@@ -1867,42 +1867,42 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     ; Dunder methods (needed for subclass slot inheritance, e.g. sequence iter)
     mov rdi, rbx
     lea rsi, [rel et_n_getitem]
-    lea rdx, [rel et_m_getitem]
+    lea rdx, [rel et_method_getitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_setitem]
-    lea rdx, [rel et_m_setitem]
+    lea rdx, [rel et_method_setitem]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_delitem]
-    lea rdx, [rel et_m_delitem]
+    lea rdx, [rel et_method_delitem]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_len]
-    lea rdx, [rel et_m_len]
+    lea rdx, [rel et_method_len]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_bool]
-    lea rdx, [rel et_m_bool]
+    lea rdx, [rel et_method_bool]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_repr]
-    lea rdx, [rel et_m_repr]
+    lea rdx, [rel et_method_repr]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked

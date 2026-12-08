@@ -1053,20 +1053,20 @@ extern list_subscript
 
 
 
-;; list_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
-DEF_FUNC_BARE list_dunder_getitem
+;; list_method_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
+DEF_FUNC_BARE list_method_getitem
     REQUIRE_SELF_BARE list_type, "__getitem__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]     ; key payload
     mov rdi, rax
     jmp list_subscript
-END_FUNC list_dunder_getitem
+END_FUNC list_method_getitem
 
 ;; ============================================================================
-;; list_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+;; list_method_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
 extern list_ass_subscript
-DEF_FUNC list_dunder_setitem
+DEF_FUNC list_method_setitem
     REQUIRE_SELF list_type, "__setitem__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]      ; args[1] = key   (already a Value)
@@ -1082,12 +1082,12 @@ DEF_FUNC list_dunder_setitem
     xor eax, eax
     leave
     ret
-END_FUNC list_dunder_setitem
+END_FUNC list_method_setitem
 
 ;; ============================================================================
-;; list_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+;; list_method_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
-DEF_FUNC list_dunder_delitem
+DEF_FUNC list_method_delitem
     REQUIRE_SELF list_type, "__delitem__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]     ; key payload
@@ -1102,13 +1102,13 @@ DEF_FUNC list_dunder_delitem
     xor eax, eax
     leave
     ret
-END_FUNC list_dunder_delitem
+END_FUNC list_method_delitem
 
 ;; ============================================================================
-;; list_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
+;; list_method_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 ;; ============================================================================
 extern list_contains
-DEF_FUNC list_dunder_contains
+DEF_FUNC list_method_contains
     REQUIRE_SELF list_type, "__contains__"
     mov rax, [rdi]          ; self
     mov rsi, [rdi + 8]     ; item payload
@@ -1130,12 +1130,12 @@ DEF_FUNC list_dunder_contains
     xor eax, eax                ; an element's __eq__ raised
     leave
     ret
-END_FUNC list_dunder_contains
+END_FUNC list_method_contains
 
 ;; ============================================================================
-;; list_dunder_len(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
+;; list_method_len(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
 ;; ============================================================================
-DEF_FUNC list_dunder_len
+DEF_FUNC list_method_len
     REQUIRE_SELF list_type, "__len__"
     mov rax, [rdi]          ; self
     mov rax, [rax + PyListObject.ob_size]
@@ -1143,13 +1143,13 @@ DEF_FUNC list_dunder_len
     call val_from_i64
     leave
     ret
-END_FUNC list_dunder_len
+END_FUNC list_method_len
 
 ;; ============================================================================
-;; list_dunder_iadd(rdi = args, rsi = nargs) -> rax = self Value, or 0 on error
+;; list_method_iadd(rdi = args, rsi = nargs) -> rax = self Value, or 0 on error
 ;; ============================================================================
 extern list_inplace_concat
-DEF_FUNC_BARE list_dunder_iadd
+DEF_FUNC_BARE list_method_iadd
     REQUIRE_SELF_BARE list_type, "__iadd__"
     ; Both operands go through as VALUES: list_inplace_concat unpacks them
     ; itself, and unpacking here first left an immediate's payload where a
@@ -1159,14 +1159,14 @@ DEF_FUNC_BARE list_dunder_iadd
     mov rsi, [rdi + 8]      ; other
     mov rdi, rax
     jmp list_inplace_concat
-END_FUNC list_dunder_iadd
+END_FUNC list_method_iadd
 
 ;; ============================================================================
 ;; list.__init__(self, [iterable]) → re-initialize list
 ;; Uses list_extend to populate from iterable after clearing.
 ;; ============================================================================
 ;; ============================================================================
-;; container_dunder_new(args, nargs) -> a new empty instance of args[0]
+;; container_method_new(args, nargs) -> a new empty instance of args[0]
 ;;
 ;; list, tuple, dict and set had no __new__ in their type dicts, so
 ;; super().__new__(cls, seq) inside a subclass's own __new__ found nothing.
@@ -1182,7 +1182,7 @@ extern frozenset_type
 extern type_is_subtype
 CDN_INST  equ 8             ; the new instance, until it is returned
 CDN_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
-DEF_FUNC container_dunder_new, CDN_FRAME
+DEF_FUNC container_method_new, CDN_FRAME
     push rbx
     push r12
     push r13
@@ -1257,10 +1257,10 @@ DEF_FUNC container_dunder_new, CDN_FRAME
     pop rbx
     leave
     ret
-END_FUNC container_dunder_new
+END_FUNC container_method_new
 
 ;; ============================================================================
-;; list_dunder_init(args, nargs) -> None    -- list.__init__
+;; list_method_init(args, nargs) -> None    -- list.__init__
 ;;
 ;; `list()` takes no keyword arguments, and CPython refuses them here with one
 ;; carve-out that its generated code spells out: the refusal applies only when
@@ -1278,7 +1278,7 @@ LDI_ARGS  equ 8
 LDI_NARGS equ 16
 LDI_OWNER equ 24
 LDI_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
-DEF_FUNC list_dunder_init, LDI_FRAME
+DEF_FUNC list_method_init, LDI_FRAME
     push rbx
     push r12
 
@@ -1350,7 +1350,7 @@ DEF_FUNC list_dunder_init, LDI_FRAME
     pop rbx
     leave
     ret
-END_FUNC list_dunder_init
+END_FUNC list_method_init
 
 ;; ============================================================================
 ;; list_method_clear(args, nargs) -> None

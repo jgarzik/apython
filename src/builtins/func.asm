@@ -457,7 +457,7 @@ DEF_FUNC_LOCAL bfg_get_builtin
     mov rax, [rel bfg_get_cached]
     test rax, rax
     jnz .bgb_done
-    lea rdi, [rel builtin_func_dunder_get]
+    lea rdi, [rel builtin_func_method_get]
     CSTRING rsi, "__get__"
     call builtin_func_new
     test rax, rax
@@ -1111,7 +1111,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
 END_FUNC type_stamp_methods
 
 ;; ============================================================================
-;; builtin_func_dunder_get(args, nargs) -- method.__get__(obj[, type])
+;; builtin_func_method_get(args, nargs) -- method.__get__(obj[, type])
 ;;
 ;; A method descriptor is a NON-data descriptor: hasattr(int.bit_length,
 ;; '__get__') is True and __set__ is absent, and that pair is exactly how
@@ -1125,8 +1125,8 @@ END_FUNC type_stamp_methods
 ;;      the instance is None; 0 with an exception pending on a bad arity
 ;; Fails: 0
 ;;
-global builtin_func_dunder_get
-DEF_FUNC builtin_func_dunder_get
+global builtin_func_method_get
+DEF_FUNC builtin_func_method_get
     cmp rsi, 2
     jl .bfg_bad
     cmp rsi, 3
@@ -1147,7 +1147,7 @@ DEF_FUNC builtin_func_dunder_get
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
     leave
     ret
-END_FUNC builtin_func_dunder_get
+END_FUNC builtin_func_method_get
 
 ;; ============================================================================
 ;; builtin_kind_of(rdi = the owning type, rsi = the name string)

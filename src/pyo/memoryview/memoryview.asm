@@ -2616,7 +2616,7 @@ END_FUNC memoryview_len
 ;; __setitem__ through the abstract base classes rather than the syntax.
 ;; memoryview.__getitem__: (rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_getitem
+DEF_FUNC memoryview_method_getitem
     REQUIRE_SELF memoryview_type, "__getitem__"
     cmp rsi, 2
     jne .mdg_bad
@@ -2630,11 +2630,11 @@ DEF_FUNC memoryview_dunder_getitem
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_getitem
+END_FUNC memoryview_method_getitem
 
 ;; memoryview.__setitem__: (rdi = args, rsi = nargs) -> rax = None
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_setitem
+DEF_FUNC memoryview_method_setitem
     REQUIRE_SELF memoryview_type, "__setitem__"
     cmp rsi, 3
     jne .mds_bad
@@ -2652,11 +2652,11 @@ DEF_FUNC memoryview_dunder_setitem
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_setitem
+END_FUNC memoryview_method_setitem
 
 ;; memoryview.__len__: (rdi = args, rsi = nargs) -> rax = an int Value
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_len
+DEF_FUNC memoryview_method_len
     REQUIRE_SELF memoryview_type, "__len__"
     test rsi, rsi
     jz .mdl_bad
@@ -2674,7 +2674,7 @@ DEF_FUNC memoryview_dunder_len
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_len
+END_FUNC memoryview_method_len
 
 ;; ============================================================================
 ;; Type object

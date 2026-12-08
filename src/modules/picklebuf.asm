@@ -115,22 +115,22 @@ DEF_FUNC_BARE_LOCAL picklebuf_bf_releasebuffer
 END_FUNC picklebuf_bf_releasebuffer
 
 ;; ============================================================================
-;; picklebuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; picklebuf_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL picklebuf_dunder_buffer
+DEF_FUNC_BARE_LOCAL picklebuf_method_buffer
     lea rdx, [rel picklebuf_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC picklebuf_dunder_buffer
+END_FUNC picklebuf_method_buffer
 
 ;; ============================================================================
-;; picklebuf_m_raw(rdi = args, rsi = nargs) -> memoryview or 0
+;; picklebuf_method_raw(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
 ;; Returns a new 1-D unsigned-byte memoryview over the contiguous raw buffer.
 ;; ============================================================================
 PBR_SELF  equ 8
 PBR_FRAME equ 8                 ; + 1 push (rbx) = 16, 16-aligned
-DEF_FUNC_LOCAL picklebuf_m_raw, PBR_FRAME
+DEF_FUNC_LOCAL picklebuf_method_raw, PBR_FRAME
     push rbx
     NO_KEYWORDS_RET "raw() takes no keyword arguments", .pbr_fail
     cmp rsi, 1
@@ -191,13 +191,13 @@ DEF_FUNC_LOCAL picklebuf_m_raw, PBR_FRAME
     pop rbx
     leave
     ret
-END_FUNC picklebuf_m_raw
+END_FUNC picklebuf_method_raw
 
 ;; ============================================================================
-;; picklebuf_m_release(rdi = args, rsi = nargs) -> None or 0
+;; picklebuf_method_release(rdi = args, rsi = nargs) -> None or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL picklebuf_m_release
+DEF_FUNC_LOCAL picklebuf_method_release
     NO_KEYWORDS_RET "release() takes no keyword arguments", .pbrel_fail
     cmp rsi, 1
     jne .pbrel_arity
@@ -214,7 +214,7 @@ DEF_FUNC_LOCAL picklebuf_m_release
     RET_NULL
     leave
     ret
-END_FUNC picklebuf_m_release
+END_FUNC picklebuf_method_release
 
 ;; ============================================================================
 ;; GC traverse / clear / dealloc
@@ -266,15 +266,15 @@ DEF_FUNC picklebuf_init_type, 8 ; + 1 push (rbx) = 16, 16-aligned
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel pb_m_raw]
-    lea rdx, [rel picklebuf_m_raw]
+    lea rdx, [rel picklebuf_method_raw]
     call dict_add_builtin_func
     mov rdi, rbx
     lea rsi, [rel pb_m_release]
-    lea rdx, [rel picklebuf_m_release]
+    lea rdx, [rel picklebuf_method_release]
     call dict_add_builtin_func
     mov rdi, rbx
     lea rsi, [rel pb_m_buffer]
-    lea rdx, [rel picklebuf_dunder_buffer]
+    lea rdx, [rel picklebuf_method_buffer]
     call dict_add_builtin_func
     mov rdi, rbx
     lea rsi, [rel pb_m_relbuf]
