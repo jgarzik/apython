@@ -760,8 +760,7 @@ DEF_FUNC print_sink_write, PSW_FRAME
 
     extern file_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel file_type]
-    cmp rax, rcx
+    IS_TYPE rax, file_type
     jne .psw_object
 
     cmp qword [rbp - PSW_LEN], 0
@@ -902,8 +901,7 @@ DEF_FUNC_LOCAL print_sink_flush, PSF_FRAME
     mov [rbp - PSF_SINK], rdi
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel file_type]
-    cmp rax, rcx
+    IS_TYPE rax, file_type
     jne .psf_object
     extern fileobj_drain
     call fileobj_drain
@@ -1103,8 +1101,7 @@ DEF_FUNC builtin_print, PR_FRAME
     V_TEST_PTR rax, rcx
     ja .print_loop
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel file_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, file_type
     jne .print_loop
 .print_sink_buffered:
     mov qword [rbp - PR_DIRECT], 0
@@ -1593,8 +1590,7 @@ DEF_FUNC_LOCAL range_arg_value, RAV_FRAME
     V_TEST_PTR rdi, rax
     ja .rav_index               ; a float: __index__ will refuse it by name
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     jne .rav_index
 .rav_keep:
     mov rdi, [rbp - RAV_ARG]
@@ -1666,7 +1662,7 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start
-    mov rdi, [rbx + 8]         ; args[1]
+    mov rdi, [rbx + ARG1]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov rsi, rax               ; stop
@@ -1681,11 +1677,11 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start, kept where the error exit finds it
-    mov rdi, [rbx + 8]         ; args[1]
+    mov rdi, [rbx + ARG1]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov r12, rax               ; stop, likewise: nargs is no longer needed
-    mov rdi, [rbx + 16]        ; args[2]
+    mov rdi, [rbx + ARG2]        ; args[2]
     call range_arg_value
     ERR_NULL .range_fail_stop
     mov rdx, rax               ; step
@@ -1856,13 +1852,11 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_check_text:
     ; str / bytes / bytearray (and subclasses), plus contiguous buffers
     ; (memoryview, array.array) parse as numeric strings.
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .float_from_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .float_from_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .float_from_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .float_from_bytes
@@ -1873,8 +1867,7 @@ DEF_FUNC builtin_float, BF_FRAME
     cmp rax, rcx
     je .float_from_memoryview
     extern array_type
-    lea rcx, [rel array_type]
-    cmp rax, rcx
+    IS_TYPE rax, array_type
     je .float_from_array
     ; Check bytearray / array subclasses via type_is_subtype
     mov [rbp - BF_ARG], rdi

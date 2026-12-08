@@ -584,8 +584,7 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     V_TEST_PTR rax, rcx
     ja .inner_iter_loop
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .inner_iter_loop
     cmp qword [rax + PyTupleObject.ob_size], 1
     jne .inner_iter_loop
@@ -1250,8 +1249,7 @@ DEF_FUNC cg_e_joinedstr, CJ2_FRAME
     V_TEST_PTR rax, rcx
     ja .emit_build_str
     extern str_type
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     je .skip_build_str
 .emit_build_str:
     mov rdi, r12

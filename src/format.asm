@@ -396,17 +396,13 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; first, and only then whether it derives from one.
     test r15, r15
     jz .fs_family_done
-    lea rax, [rel complex_type]
-    cmp r15, rax
+    IS_TYPE r15, complex_type
     je .fs_family_done
-    lea rax, [rel float_type]
-    cmp r15, rax
+    IS_TYPE r15, float_type
     je .fs_family_done
-    lea rax, [rel int_type]
-    cmp r15, rax
+    IS_TYPE r15, int_type
     je .fs_family_done
-    lea rax, [rel str_type]
-    cmp r15, rax
+    IS_TYPE r15, str_type
     je .fs_family_done
     mov rdx, [r15 + PyTypeObject.tp_flags]
     ; For any non-exact builtin subclass (bool, int/float/str/complex subclass,
@@ -416,8 +412,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp qword [rbp - FS_SPECLEN], 0
     je .fs_body_str
 .fs_sub_nonempty:
-    lea rax, [rel bool_type]
-    cmp r15, rax
+    IS_TYPE r15, bool_type
     je .fs_bool
 
     test rdx, TYPE_FLAG_COMPLEX_SUBCLASS
@@ -491,8 +486,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; complex is asked first: format(1+2j, 's') is a ValueError in CPython, so
     ; it must not reach the 's' short-circuit below.
     extern complex_type
-    lea rax, [rel complex_type]
-    cmp r15, rax
+    IS_TYPE r15, complex_type
     je .fs_typed
     cmp rcx, 's'
     je .fs_str_code             ; not straight to the body: a string
@@ -500,23 +494,18 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jnz .fs_typed
 
     ; No type letter: a str formats as a string, a number as itself.
-    lea rax, [rel str_type]
-    cmp r15, rax
+    IS_TYPE r15, str_type
     je .fs_str_code
-    lea rax, [rel float_type]
-    cmp r15, rax
+    IS_TYPE r15, float_type
     je .fs_body_float
-    lea rax, [rel complex_type]
-    cmp r15, rax
+    IS_TYPE r15, complex_type
     je .fs_body_complex
     ; Through .fs_int_code, not straight to the body: an integer presentation
     ; takes no precision whether or not a letter was written, so
     ; format(255, "#020.7") has to be refused here as well.
-    lea rax, [rel int_type]
-    cmp r15, rax
+    IS_TYPE r15, int_type
     je .fs_int_code
-    lea rax, [rel bool_type]
-    cmp r15, rax
+    IS_TYPE r15, bool_type
     je .fs_int_code
     ; Anything else uses object.__format__, which accepts only an empty
     ; spec.  format(None, ">5") padded None instead of raising.
@@ -608,8 +597,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_typed:
     ; complex is checked before the 's' arm: format(1+2j, 's') is a ValueError
     ; in CPython, not a string.  The accepted letters are exactly e E f F g G n.
-    lea rax, [rel complex_type]
-    cmp r15, rax
+    IS_TYPE r15, complex_type
     jne .fs_typed_not_complex
     test rcx, rcx
     jz .fs_body_complex             ; no type letter: repr, handled there
@@ -636,8 +624,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jne .fs_bad_group
     jmp .fs_str_code
 .fs_not_s_code:
-    lea rax, [rel str_type]
-    cmp r15, rax
+    IS_TYPE r15, str_type
     je .fs_bad_numeric_type
 
     ; `,` names a thousands separator, and a base that is not ten has no
@@ -676,8 +663,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ;
     ; `n` is not in this list: it is the one code both families accept, and
     ; CPython formats a float with it as a float.
-    lea rax, [rel float_type]
-    cmp r15, rax
+    IS_TYPE r15, float_type
     jne .fs_not_float_value
     cmp rcx, 'b'
     je .fs_bad_numeric_type
@@ -769,8 +755,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jne .fs_str_typed_ok
     cmp qword [rbp - FS_GROUP], 0
     jne .fs_bad_group
-    lea rax, [rel str_type]
-    cmp r15, rax
+    IS_TYPE r15, str_type
     je .fs_str_typed_ok
     test qword [r15 + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .fs_unknown_code
@@ -828,8 +813,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ;
     ; A float never reaches the integer formatter at all in CPython, so it
     ; gets the type's own complaint rather than the index protocol's.
-    lea rax, [rel float_type]
-    cmp r15, rax
+    IS_TYPE r15, float_type
     je .fs_bad_numeric_type
     cmp qword [rbp - FS_SIGNGIVEN], 0
     jne .fs_char_sign
@@ -1001,8 +985,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_align_by_value:
     mov rdi, [rbp - FS_VALUE]
     call value_type
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .fs_have_align_lt
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .fs_have_align_lt
@@ -1159,20 +1142,15 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; non-empty spec without looking at it.  So the message for a list is
     ; "unsupported format string passed to list.__format__" and not a report
     ; about the spec, however malformed the spec is.
-    lea rax, [rel str_type]
-    cmp r14, rax
+    IS_TYPE r14, str_type
     je .fs_bad_spec_report
-    lea rax, [rel int_type]
-    cmp r14, rax
+    IS_TYPE r14, int_type
     je .fs_bad_spec_report
-    lea rax, [rel bool_type]
-    cmp r14, rax
+    IS_TYPE r14, bool_type
     je .fs_bad_spec_report
-    lea rax, [rel float_type]
-    cmp r14, rax
+    IS_TYPE r14, float_type
     je .fs_bad_spec_report
-    lea rax, [rel complex_type]
-    cmp r14, rax
+    IS_TYPE r14, complex_type
     jne .fs_unsupported
 .fs_bad_spec_report:
     sub rsp, 256
@@ -3391,8 +3369,7 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     V_TEST_PTR rdi, rax
     ja .fpc_aif_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .fpc_aif_yes
     mov rdi, rax
     lea rsi, [rel float_type]

@@ -750,14 +750,14 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     NO_KEYWORDS_RET "scanstring() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - SSF_DOC], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - SSF_END], rcx
     mov qword [rbp - SSF_STRICT], 1
     cmp rsi, 3
     jb .chk_doc
     push rdi
     sub rsp, 8
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_is_true
     add rsp, 8
     pop rdi
@@ -1571,8 +1571,7 @@ DEF_FUNC_LOCAL js_parse_array, JPA_FRAME
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .fail_list
-    lea rcx, [rel exc_StopIteration_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, exc_StopIteration_type
     jne .fail_list
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rax
@@ -1829,8 +1828,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .fail_acc
-    lea rcx, [rel exc_StopIteration_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, exc_StopIteration_type
     jne .fail_acc
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rax
@@ -1905,7 +1903,7 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     mov [rbp - SC_SELF], rdi
     mov rax, [rsi]
     mov [rbp - SC_DOC], rax
-    mov rcx, [rsi + 8]
+    mov rcx, [rsi + ARG1]
     mov [rbp - SC_IDX], rcx
 
     mov rdi, rax

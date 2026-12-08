@@ -14,8 +14,8 @@ extern add_new_staticmethod
 extern builtin_func_new_checked
 extern builtin_method_format
 extern classmethod_descriptor_type
-extern complex_dunder_new
-extern complex_dunder_repr
+extern complex_method_new
+extern complex_method_repr
 extern complex_method_complex
 extern complex_method_conjugate
 extern complex_method_getnewargs
@@ -24,8 +24,8 @@ extern dict_add_getset
 extern dict_new
 extern float_classmethod_fromhex
 extern float_classmethod_getformat
-extern float_dunder_new
-extern float_dunder_repr
+extern float_method_new
+extern float_method_repr
 extern float_method_as_integer_ratio
 extern float_method_conjugate
 extern float_method_hex
@@ -38,8 +38,8 @@ extern gs_imag
 extern gs_numerator
 extern gs_real
 extern int_classmethod_from_bytes
-extern int_dunder_new
-extern int_dunder_repr
+extern int_method_new
+extern int_method_repr
 extern int_method_bit_count
 extern int_method_bit_length
 extern int_method_conjugate
@@ -128,13 +128,13 @@ DEF_FUNC init_num_types, INN_FRAME
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn___repr__, int_dunder_repr, 1, 1
+    ADD_FN_N mn___repr__, int_method_repr, 1, 1
 
     ; int.__new__ / str.__new__: enum builds each member with
     ; `member_type.__new__(cls, *args)`, and decides which base is the data
     ; type by asking whether __new__ is in its __dict__.
     mov rdi, rbx
-    lea rsi, [rel int_dunder_new]
+    lea rsi, [rel int_method_new]
     call add_new_staticmethod
 
     ADD_FN_N mn_bit_length, int_method_bit_length, 1, 1
@@ -205,78 +205,78 @@ DEF_FUNC init_num_types, INN_FRAME
     ;; __invert__ on `class I(int, M)` could not find int's before M's, since
     ;; int had nothing in its dict to find, and type_install_slots wrote M's
     ;; wrapper over the nb_invert the class had already inherited.
-    extern int_dunder_neg
-    ADD_FN_N mn___neg__, int_dunder_neg, 1, 1
-    extern int_dunder_pos
-    ADD_FN_N mn___pos__, int_dunder_pos, 1, 1
-    extern int_dunder_abs
-    ADD_FN_N mn___abs__, int_dunder_abs, 1, 1
-    extern int_dunder_invert
-    ADD_FN_N mn___invert__, int_dunder_invert, 1, 1
-    extern int_dunder_int
-    ADD_FN_N mn___int__, int_dunder_int, 1, 1
-    extern int_dunder_float
-    ADD_FN_N mn___float__, int_dunder_float, 1, 1
-    extern int_dunder_index
-    ADD_FN_N mn___index__, int_dunder_index, 1, 1
-    extern int_dunder_trunc
-    ADD_FN_N mn___trunc__, int_dunder_trunc, 1, 1
-    extern int_dunder_bool
-    ADD_FN_N mn___bool__, int_dunder_bool, 1, 1
+    extern int_method_neg
+    ADD_FN_N mn___neg__, int_method_neg, 1, 1
+    extern int_method_pos
+    ADD_FN_N mn___pos__, int_method_pos, 1, 1
+    extern int_method_abs
+    ADD_FN_N mn___abs__, int_method_abs, 1, 1
+    extern int_method_invert
+    ADD_FN_N mn___invert__, int_method_invert, 1, 1
+    extern int_method_int
+    ADD_FN_N mn___int__, int_method_int, 1, 1
+    extern int_method_float
+    ADD_FN_N mn___float__, int_method_float, 1, 1
+    extern int_method_index
+    ADD_FN_N mn___index__, int_method_index, 1, 1
+    extern int_method_trunc
+    ADD_FN_N mn___trunc__, int_method_trunc, 1, 1
+    extern int_method_bool
+    ADD_FN_N mn___bool__, int_method_bool, 1, 1
 
     ;; and the binary family, forward and reflected.
-    extern int_dunder_add
-    ADD_FN_N mn___add__, int_dunder_add, 2, 2
-    extern int_dunder_sub
-    ADD_FN_N mn___sub__, int_dunder_sub, 2, 2
-    extern int_dunder_mul
-    ADD_FN_N mn___mul__, int_dunder_mul, 2, 2
-    extern int_dunder_mod
-    ADD_FN_N mn___mod__, int_dunder_mod, 2, 2
-    extern int_dunder_divmod
-    ADD_FN_N mn___divmod__, int_dunder_divmod, 2, 2
-    extern int_dunder_pow
-    ADD_FN_N mn___pow__, int_dunder_pow, 2, 3
-    extern int_dunder_lshift
-    ADD_FN_N mn___lshift__, int_dunder_lshift, 2, 2
-    extern int_dunder_rshift
-    ADD_FN_N mn___rshift__, int_dunder_rshift, 2, 2
-    extern int_dunder_and
-    ADD_FN_N mn___and__, int_dunder_and, 2, 2
-    extern int_dunder_xor
-    ADD_FN_N mn___xor__, int_dunder_xor, 2, 2
-    extern int_dunder_or
-    ADD_FN_N mn___or__, int_dunder_or, 2, 2
-    extern int_dunder_floordiv
-    ADD_FN_N mn___floordiv__, int_dunder_floordiv, 2, 2
-    extern int_dunder_truediv
-    ADD_FN_N mn___truediv__, int_dunder_truediv, 2, 2
-    extern int_dunder_radd
-    ADD_FN_N mn___radd__, int_dunder_radd, 2, 2
-    extern int_dunder_rsub
-    ADD_FN_N mn___rsub__, int_dunder_rsub, 2, 2
-    extern int_dunder_rmul
-    ADD_FN_N mn___rmul__, int_dunder_rmul, 2, 2
-    extern int_dunder_rmod
-    ADD_FN_N mn___rmod__, int_dunder_rmod, 2, 2
-    extern int_dunder_rdivmod
-    ADD_FN_N mn___rdivmod__, int_dunder_rdivmod, 2, 2
-    extern int_dunder_rpow
-    ADD_FN_N mn___rpow__, int_dunder_rpow, 2, 3
-    extern int_dunder_rlshift
-    ADD_FN_N mn___rlshift__, int_dunder_rlshift, 2, 2
-    extern int_dunder_rrshift
-    ADD_FN_N mn___rrshift__, int_dunder_rrshift, 2, 2
-    extern int_dunder_rand
-    ADD_FN_N mn___rand__, int_dunder_rand, 2, 2
-    extern int_dunder_rxor
-    ADD_FN_N mn___rxor__, int_dunder_rxor, 2, 2
-    extern int_dunder_ror
-    ADD_FN_N mn___ror__, int_dunder_ror, 2, 2
-    extern int_dunder_rfloordiv
-    ADD_FN_N mn___rfloordiv__, int_dunder_rfloordiv, 2, 2
-    extern int_dunder_rtruediv
-    ADD_FN_N mn___rtruediv__, int_dunder_rtruediv, 2, 2
+    extern int_method_add
+    ADD_FN_N mn___add__, int_method_add, 2, 2
+    extern int_method_sub
+    ADD_FN_N mn___sub__, int_method_sub, 2, 2
+    extern int_method_mul
+    ADD_FN_N mn___mul__, int_method_mul, 2, 2
+    extern int_method_mod
+    ADD_FN_N mn___mod__, int_method_mod, 2, 2
+    extern int_method_divmod
+    ADD_FN_N mn___divmod__, int_method_divmod, 2, 2
+    extern int_method_pow
+    ADD_FN_N mn___pow__, int_method_pow, 2, 3
+    extern int_method_lshift
+    ADD_FN_N mn___lshift__, int_method_lshift, 2, 2
+    extern int_method_rshift
+    ADD_FN_N mn___rshift__, int_method_rshift, 2, 2
+    extern int_method_and
+    ADD_FN_N mn___and__, int_method_and, 2, 2
+    extern int_method_xor
+    ADD_FN_N mn___xor__, int_method_xor, 2, 2
+    extern int_method_or
+    ADD_FN_N mn___or__, int_method_or, 2, 2
+    extern int_method_floordiv
+    ADD_FN_N mn___floordiv__, int_method_floordiv, 2, 2
+    extern int_method_truediv
+    ADD_FN_N mn___truediv__, int_method_truediv, 2, 2
+    extern int_method_radd
+    ADD_FN_N mn___radd__, int_method_radd, 2, 2
+    extern int_method_rsub
+    ADD_FN_N mn___rsub__, int_method_rsub, 2, 2
+    extern int_method_rmul
+    ADD_FN_N mn___rmul__, int_method_rmul, 2, 2
+    extern int_method_rmod
+    ADD_FN_N mn___rmod__, int_method_rmod, 2, 2
+    extern int_method_rdivmod
+    ADD_FN_N mn___rdivmod__, int_method_rdivmod, 2, 2
+    extern int_method_rpow
+    ADD_FN_N mn___rpow__, int_method_rpow, 2, 3
+    extern int_method_rlshift
+    ADD_FN_N mn___rlshift__, int_method_rlshift, 2, 2
+    extern int_method_rrshift
+    ADD_FN_N mn___rrshift__, int_method_rrshift, 2, 2
+    extern int_method_rand
+    ADD_FN_N mn___rand__, int_method_rand, 2, 2
+    extern int_method_rxor
+    ADD_FN_N mn___rxor__, int_method_rxor, 2, 2
+    extern int_method_ror
+    ADD_FN_N mn___ror__, int_method_ror, 2, 2
+    extern int_method_rfloordiv
+    ADD_FN_N mn___rfloordiv__, int_method_rfloordiv, 2, 2
+    extern int_method_rtruediv
+    ADD_FN_N mn___rtruediv__, int_method_rtruediv, 2, 2
 
     ;; real, imag, numerator and denominator, as getset descriptors.  int's
     ;; tp_getattr answers an instance read before this dict is consulted;
@@ -309,21 +309,21 @@ DEF_FUNC init_num_types, INN_FRAME
     ; Store in int_type.tp_dict
     ADD_FN_N mn___format__, builtin_method_format, 2, 2
 
-    extern int_dunder_hash
-    ADD_FN_N mn___hash__, int_dunder_hash, 1, 1
+    extern int_method_hash
+    ADD_FN_N mn___hash__, int_method_hash, 1, 1
 
-    extern int_dunder_lt
-    ADD_FN_N mn___lt__, int_dunder_lt, 2, 2
-    extern int_dunder_le
-    ADD_FN_N mn___le__, int_dunder_le, 2, 2
-    extern int_dunder_gt
-    ADD_FN_N mn___gt__, int_dunder_gt, 2, 2
-    extern int_dunder_ge
-    ADD_FN_N mn___ge__, int_dunder_ge, 2, 2
-    extern int_dunder_eq
-    ADD_FN_N mn___eq__, int_dunder_eq, 2, 2
-    extern int_dunder_ne
-    ADD_FN_N mn___ne__, int_dunder_ne, 2, 2
+    extern int_method_lt
+    ADD_FN_N mn___lt__, int_method_lt, 2, 2
+    extern int_method_le
+    ADD_FN_N mn___le__, int_method_le, 2, 2
+    extern int_method_gt
+    ADD_FN_N mn___gt__, int_method_gt, 2, 2
+    extern int_method_ge
+    ADD_FN_N mn___ge__, int_method_ge, 2, 2
+    extern int_method_eq
+    ADD_FN_N mn___eq__, int_method_eq, 2, 2
+    extern int_method_ne
+    ADD_FN_N mn___ne__, int_method_ne, 2, 2
 
     lea rax, [rel int_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -341,10 +341,10 @@ DEF_FUNC init_num_types, INN_FRAME
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn___repr__, complex_dunder_repr, 1, 1
+    ADD_FN_N mn___repr__, complex_method_repr, 1, 1
 
     mov rdi, rbx
-    lea rsi, [rel complex_dunder_new]
+    lea rsi, [rel complex_method_new]
     call add_new_staticmethod
 
     ADD_FN_N mn_conjugate, complex_method_conjugate, 1, 1
@@ -402,42 +402,42 @@ DEF_FUNC init_num_types, INN_FRAME
     call obj_decref
     add rsp, 16
 
-    extern complex_dunder_hash
-    ADD_FN_N mn___hash__, complex_dunder_hash, 1, 1
+    extern complex_method_hash
+    ADD_FN_N mn___hash__, complex_method_hash, 1, 1
 
-    extern complex_dunder_bool
-    ADD_FN_N mn___bool__, complex_dunder_bool, 1, 1
+    extern complex_method_bool
+    ADD_FN_N mn___bool__, complex_method_bool, 1, 1
 
     ;; The binary family, forward and reflected, and the unary three.  They
     ;; went through the slots and nothing else, so `complex(1,2).__add__` did
     ;; not exist -- and a class that dispatches on NotImplemented, as the
     ;; numeric tower does, cannot ask a type that has no __add__ to try.
-    extern complex_dunder_add
-    ADD_FN_N mn___add__, complex_dunder_add, 2, 2
-    extern complex_dunder_sub
-    ADD_FN_N mn___sub__, complex_dunder_sub, 2, 2
-    extern complex_dunder_mul
-    ADD_FN_N mn___mul__, complex_dunder_mul, 2, 2
-    extern complex_dunder_truediv
-    ADD_FN_N mn___truediv__, complex_dunder_truediv, 2, 2
-    extern complex_dunder_pow
-    ADD_FN_N mn___pow__, complex_dunder_pow, 2, 3
-    extern complex_dunder_radd
-    ADD_FN_N mn___radd__, complex_dunder_radd, 2, 2
-    extern complex_dunder_rsub
-    ADD_FN_N mn___rsub__, complex_dunder_rsub, 2, 2
-    extern complex_dunder_rmul
-    ADD_FN_N mn___rmul__, complex_dunder_rmul, 2, 2
-    extern complex_dunder_rtruediv
-    ADD_FN_N mn___rtruediv__, complex_dunder_rtruediv, 2, 2
-    extern complex_dunder_rpow
-    ADD_FN_N mn___rpow__, complex_dunder_rpow, 2, 3
-    extern complex_dunder_neg
-    ADD_FN_N mn___neg__, complex_dunder_neg, 1, 1
-    extern complex_dunder_pos
-    ADD_FN_N mn___pos__, complex_dunder_pos, 1, 1
-    extern complex_dunder_abs
-    ADD_FN_N mn___abs__, complex_dunder_abs, 1, 1
+    extern complex_method_add
+    ADD_FN_N mn___add__, complex_method_add, 2, 2
+    extern complex_method_sub
+    ADD_FN_N mn___sub__, complex_method_sub, 2, 2
+    extern complex_method_mul
+    ADD_FN_N mn___mul__, complex_method_mul, 2, 2
+    extern complex_method_truediv
+    ADD_FN_N mn___truediv__, complex_method_truediv, 2, 2
+    extern complex_method_pow
+    ADD_FN_N mn___pow__, complex_method_pow, 2, 3
+    extern complex_method_radd
+    ADD_FN_N mn___radd__, complex_method_radd, 2, 2
+    extern complex_method_rsub
+    ADD_FN_N mn___rsub__, complex_method_rsub, 2, 2
+    extern complex_method_rmul
+    ADD_FN_N mn___rmul__, complex_method_rmul, 2, 2
+    extern complex_method_rtruediv
+    ADD_FN_N mn___rtruediv__, complex_method_rtruediv, 2, 2
+    extern complex_method_rpow
+    ADD_FN_N mn___rpow__, complex_method_rpow, 2, 3
+    extern complex_method_neg
+    ADD_FN_N mn___neg__, complex_method_neg, 1, 1
+    extern complex_method_pos
+    ADD_FN_N mn___pos__, complex_method_pos, 1, 1
+    extern complex_method_abs
+    ADD_FN_N mn___abs__, complex_method_abs, 1, 1
 
     lea rax, [rel complex_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -448,13 +448,13 @@ DEF_FUNC init_num_types, INN_FRAME
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn___repr__, float_dunder_repr, 1, 1
+    ADD_FN_N mn___repr__, float_method_repr, 1, 1
 
     ; float.__new__, for the same reason int and str carry one: a subclass
     ; that overrides __new__ reaches the base's through super(), and enum
     ; looks the name up in __dict__ to pick its data type.
     mov rdi, rbx
-    lea rsi, [rel float_dunder_new]
+    lea rsi, [rel float_method_new]
     call add_new_staticmethod
 
     ADD_FN_N mn_is_integer, float_method_is_integer, 1, 1
@@ -486,54 +486,54 @@ DEF_FUNC init_num_types, INN_FRAME
 
     ADD_FN_N mn___format__, builtin_method_format, 2, 2
 
-    extern float_dunder_neg
-    ADD_FN_N mn___neg__, float_dunder_neg, 1, 1
-    extern float_dunder_pos
-    ADD_FN_N mn___pos__, float_dunder_pos, 1, 1
-    extern float_dunder_abs
-    ADD_FN_N mn___abs__, float_dunder_abs, 1, 1
-    extern float_dunder_int
-    ADD_FN_N mn___int__, float_dunder_int, 1, 1
-    extern float_dunder_float
-    ADD_FN_N mn___float__, float_dunder_float, 1, 1
+    extern float_method_neg
+    ADD_FN_N mn___neg__, float_method_neg, 1, 1
+    extern float_method_pos
+    ADD_FN_N mn___pos__, float_method_pos, 1, 1
+    extern float_method_abs
+    ADD_FN_N mn___abs__, float_method_abs, 1, 1
+    extern float_method_int
+    ADD_FN_N mn___int__, float_method_int, 1, 1
+    extern float_method_float
+    ADD_FN_N mn___float__, float_method_float, 1, 1
 
     ;; the binary family, forward and reflected.
-    extern float_dunder_add
-    ADD_FN_N mn___add__, float_dunder_add, 2, 2
-    extern float_dunder_sub
-    ADD_FN_N mn___sub__, float_dunder_sub, 2, 2
-    extern float_dunder_mul
-    ADD_FN_N mn___mul__, float_dunder_mul, 2, 2
-    extern float_dunder_mod
-    ADD_FN_N mn___mod__, float_dunder_mod, 2, 2
-    extern float_dunder_divmod
-    ADD_FN_N mn___divmod__, float_dunder_divmod, 2, 2
-    extern float_dunder_pow
-    ADD_FN_N mn___pow__, float_dunder_pow, 2, 3
-    extern float_dunder_floordiv
-    ADD_FN_N mn___floordiv__, float_dunder_floordiv, 2, 2
-    extern float_dunder_truediv
-    ADD_FN_N mn___truediv__, float_dunder_truediv, 2, 2
-    extern float_dunder_radd
-    ADD_FN_N mn___radd__, float_dunder_radd, 2, 2
-    extern float_dunder_rsub
-    ADD_FN_N mn___rsub__, float_dunder_rsub, 2, 2
-    extern float_dunder_rmul
-    ADD_FN_N mn___rmul__, float_dunder_rmul, 2, 2
-    extern float_dunder_rmod
-    ADD_FN_N mn___rmod__, float_dunder_rmod, 2, 2
-    extern float_dunder_rdivmod
-    ADD_FN_N mn___rdivmod__, float_dunder_rdivmod, 2, 2
-    extern float_dunder_rpow
-    ADD_FN_N mn___rpow__, float_dunder_rpow, 2, 3
-    extern float_dunder_rfloordiv
-    ADD_FN_N mn___rfloordiv__, float_dunder_rfloordiv, 2, 2
-    extern float_dunder_rtruediv
-    ADD_FN_N mn___rtruediv__, float_dunder_rtruediv, 2, 2
-    extern float_dunder_trunc
-    ADD_FN_N mn___trunc__, float_dunder_trunc, 1, 1
-    extern float_dunder_bool
-    ADD_FN_N mn___bool__, float_dunder_bool, 1, 1
+    extern float_method_add
+    ADD_FN_N mn___add__, float_method_add, 2, 2
+    extern float_method_sub
+    ADD_FN_N mn___sub__, float_method_sub, 2, 2
+    extern float_method_mul
+    ADD_FN_N mn___mul__, float_method_mul, 2, 2
+    extern float_method_mod
+    ADD_FN_N mn___mod__, float_method_mod, 2, 2
+    extern float_method_divmod
+    ADD_FN_N mn___divmod__, float_method_divmod, 2, 2
+    extern float_method_pow
+    ADD_FN_N mn___pow__, float_method_pow, 2, 3
+    extern float_method_floordiv
+    ADD_FN_N mn___floordiv__, float_method_floordiv, 2, 2
+    extern float_method_truediv
+    ADD_FN_N mn___truediv__, float_method_truediv, 2, 2
+    extern float_method_radd
+    ADD_FN_N mn___radd__, float_method_radd, 2, 2
+    extern float_method_rsub
+    ADD_FN_N mn___rsub__, float_method_rsub, 2, 2
+    extern float_method_rmul
+    ADD_FN_N mn___rmul__, float_method_rmul, 2, 2
+    extern float_method_rmod
+    ADD_FN_N mn___rmod__, float_method_rmod, 2, 2
+    extern float_method_rdivmod
+    ADD_FN_N mn___rdivmod__, float_method_rdivmod, 2, 2
+    extern float_method_rpow
+    ADD_FN_N mn___rpow__, float_method_rpow, 2, 3
+    extern float_method_rfloordiv
+    ADD_FN_N mn___rfloordiv__, float_method_rfloordiv, 2, 2
+    extern float_method_rtruediv
+    ADD_FN_N mn___rtruediv__, float_method_rtruediv, 2, 2
+    extern float_method_trunc
+    ADD_FN_N mn___trunc__, float_method_trunc, 1, 1
+    extern float_method_bool
+    ADD_FN_N mn___bool__, float_method_bool, 1, 1
 
     ; real and imag; float has no numerator or denominator, as CPython has not
     mov rdi, rbx
@@ -550,21 +550,21 @@ DEF_FUNC init_num_types, INN_FRAME
     call dict_add_getset
 
     ; Store in float_type.tp_dict
-    extern float_dunder_hash
-    ADD_FN_N mn___hash__, float_dunder_hash, 1, 1
+    extern float_method_hash
+    ADD_FN_N mn___hash__, float_method_hash, 1, 1
 
-    extern float_dunder_lt
-    ADD_FN_N mn___lt__, float_dunder_lt, 2, 2
-    extern float_dunder_le
-    ADD_FN_N mn___le__, float_dunder_le, 2, 2
-    extern float_dunder_gt
-    ADD_FN_N mn___gt__, float_dunder_gt, 2, 2
-    extern float_dunder_ge
-    ADD_FN_N mn___ge__, float_dunder_ge, 2, 2
-    extern float_dunder_eq
-    ADD_FN_N mn___eq__, float_dunder_eq, 2, 2
-    extern float_dunder_ne
-    ADD_FN_N mn___ne__, float_dunder_ne, 2, 2
+    extern float_method_lt
+    ADD_FN_N mn___lt__, float_method_lt, 2, 2
+    extern float_method_le
+    ADD_FN_N mn___le__, float_method_le, 2, 2
+    extern float_method_gt
+    ADD_FN_N mn___gt__, float_method_gt, 2, 2
+    extern float_method_ge
+    ADD_FN_N mn___ge__, float_method_ge, 2, 2
+    extern float_method_eq
+    ADD_FN_N mn___eq__, float_method_eq, 2, 2
+    extern float_method_ne
+    ADD_FN_N mn___ne__, float_method_ne, 2, 2
 
     lea rax, [rel float_type]
     mov [rax + PyTypeObject.tp_dict], rbx

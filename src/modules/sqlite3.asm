@@ -541,11 +541,9 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     V_TEST_PTR rdi, rcx
     ja .bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .is_bytearray
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
@@ -1131,7 +1129,7 @@ DEF_FUNC_LOCAL sq_prepare, SP_FRAME
     mov [rbp - SP_DB], rcx
 
     mov rdi, [rbp - SP_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SP_SQL], rax
@@ -1871,7 +1869,7 @@ DEF_FUNC_LOCAL sq_bind_int64, SBI_FRAME
     ERR_M1 .fail
     mov [rbp - SBI_IDX], rax
     mov rdi, [rbp - SBI_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call sq_arg_int64_strict
     ERR_M1 .fail
     mov [rbp - SBI_VAL], rax
@@ -1921,7 +1919,7 @@ DEF_FUNC_LOCAL sq_bind_double, SBD_FRAME
     ERR_M1 .fail
     mov [rbp - SBD_IDX], rax
     mov rdi, [rbp - SBD_ARGS]
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     V_IS_FLOAT rax, rcx
     jae .bad_float
     V_TO_F64 rax
@@ -1978,7 +1976,7 @@ DEF_FUNC_LOCAL sq_bind_text, SBTX_FRAME
     ERR_M1 .fail
     mov [rbp - SBTX_IDX], rax
     mov rdi, [rbp - SBTX_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call sq_arg_exact_bytes
     ERR_NULL .fail
     mov [rbp - SBTX_PTR], rax
@@ -2040,7 +2038,7 @@ DEF_FUNC_LOCAL sq_bind_blob, SBBL_FRAME
     ERR_M1 .fail
     mov [rbp - SBBL_IDX], rax
     mov rdi, [rbp - SBBL_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call sq_arg_bytes_like
     ERR_NULL .fail
     mov [rbp - SBBL_PTR], rax

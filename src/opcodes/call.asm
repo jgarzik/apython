@@ -139,8 +139,7 @@ DEF_FUNC op_call, CL_FRAME
 .cl_spec_callable:
     V_TEST_PTR r9, rax
     ja .cl_no_spec
-    lea rax, [rel func_type]
-    cmp [r9 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r9, func_type
     jne .cl_spec_try_builtin
     OBJ_LOCK r9
     mov rax, [r9 + PyFuncObject.func_code]
@@ -161,14 +160,11 @@ DEF_FUNC op_call, CL_FRAME
     extern method_descriptor_type
     extern wrapper_descriptor_type
     mov rdx, [r9 + PyObject.ob_type]
-    lea rax, [rel method_descriptor_type]
-    cmp rdx, rax
+    IS_TYPE rdx, method_descriptor_type
     je .cl_spec_bi_type_ok
-    lea rax, [rel builtin_func_type]
-    cmp rdx, rax
+    IS_TYPE rdx, builtin_func_type
     je .cl_spec_bi_type_ok
-    lea rax, [rel wrapper_descriptor_type]
-    cmp rdx, rax
+    IS_TYPE rdx, wrapper_descriptor_type
     jne .cl_no_spec
 .cl_spec_bi_type_ok:
     cmp qword [r9 + PyBuiltinObject.func_self], 0
@@ -755,8 +751,7 @@ DEF_FUNC op_call_function_ex
     cmp qword [rax + PyVarObject.ob_size], 0
     je .cfex_mon_missing
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .cfex_mon_tuple
     mov rcx, [rax + PyListObject.ob_item]
     mov rcx, [rcx]
@@ -805,8 +800,7 @@ DEF_FUNC op_call_function_ex
     ; Value array, which is exactly what tp_call wants, so pass it straight in.
     mov rsi, [rbp - CFX_ARGS]                  ; args sequence
     mov rcx, [rsi + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .cfex_tuple_args
     mov rsi, [rsi + PyListObject.ob_item]
     jmp .cfex_args_ready
@@ -869,8 +863,7 @@ DEF_FUNC op_call_function_ex
     V_TEST_PTR rax, rdx
     ja .cfex_kwkey_bad
     mov rdx, [rax + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rdx, rdi
+    IS_TYPE rdx, str_type
     je .cfex_kwkey_next
     ; A str SUBCLASS is a string, which is what CPython's check accepts.
     test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
@@ -907,8 +900,7 @@ DEF_FUNC op_call_function_ex
     ; Copy positional args from tuple to merged buffer
     mov rsi, [rbp - CFX_ARGS]
     mov rcx, [rsi + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .cfex_merge_tuple_src
     mov rsi, [rsi + PyListObject.ob_item]
     jmp .cfex_merge_copy_pos

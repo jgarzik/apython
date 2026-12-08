@@ -319,10 +319,10 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
 
     cmp rsi, 2
     jl .ssi_have_chars
-    mov rax, [rdi + 8]          ; the chars argument
+    mov rax, [rdi + ARG1]          ; the chars argument
     ; None is the DEFAULT, not a refusal: `" a ".strip(None)` is " a ".strip()
     ; in CPython and was a TypeError here.
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .ssi_have_chars
     V_TEST_PTR rax, rcx
     ja .ssi_type_error
@@ -523,7 +523,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
 
     cmp rsi, 2
     jl .sad_single
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     V_TEST_PTR rax, rcx
     ja .sad_first_arg
     mov rcx, [rax + PyObject.ob_type]
@@ -538,7 +538,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     jmp .sad_single
 .sad_first_arg:
     mov rsi, [rbp - SAD_ARGS]
-    mov rsi, [rsi + 8]
+    mov rsi, [rsi + ARG1]
     mov rdi, [rbp - SAD_NAME]
     call set_type_error_with_name
     RET_NULL
@@ -566,11 +566,11 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     mov r10, [rbp - SAD_NARGS]
     cmp r10, 3
     jl .sad_no_extra
-    mov r8, [rdx + 16]
+    mov r8, [rdx + ARG2]
     mov [rsp + 16], r8
     cmp r10, 4
     jl .sad_no_extra
-    mov r8, [rdx + 24]
+    mov r8, [rdx + ARG3]
     mov [rsp + 24], r8
 .sad_no_extra:
     mov rdi, rsp
@@ -579,8 +579,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     add rsp, 64
     ERR_NULL .sad_fail                  ; a candidate that is not a str
 
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .sad_true
 
     inc qword [rbp - SAD_IDX]
@@ -627,14 +626,14 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     mov [rbp - AFF_NARGS], rsi
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .sw_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .sw_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; prefix (args[1])
+    mov r12, [rdi + ARG1]     ; prefix (args[1])
 
     mov r13, [r12 + PyStrObject.ob_size]  ; prefix length
 
@@ -705,7 +704,7 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     ; dispatcher hands a tuple's elements here one at a time, so this is the
     ; element wording, and the dispatcher itself has the other.
     mov rsi, [rbp - AFF_ARGS]
-    mov rsi, [rsi + 8]
+    mov rsi, [rsi + ARG1]
     CSTRING rdi, `tuple for startswith must only contain str, not \x01`
     call set_type_error_with_name
 .sw_fail:
@@ -744,14 +743,14 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     mov [rbp - AFF_NARGS], rsi
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .ew_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .ew_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; suffix
+    mov r12, [rdi + ARG1]     ; suffix
     mov r13, [r12 + PyStrObject.ob_size]  ; suffix length
     mov r14, [rbx + PyStrObject.ob_size]  ; self length
 
@@ -818,7 +817,7 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     ; dispatcher hands a tuple's elements here one at a time, so this is the
     ; element wording, and the dispatcher itself has the other.
     mov rsi, [rbp - AFF_ARGS]
-    mov rsi, [rsi + 8]
+    mov rsi, [rsi + ARG1]
     CSTRING rdi, `tuple for endswith must only contain str, not \x01`
     call set_type_error_with_name
 .ew_fail:
@@ -871,7 +870,7 @@ DEF_FUNC str_find_impl, FND_FRAME
     mov [rbp - FND_NARGS], rsi
     mov [rbp - FND_DIR], rdx
 
-    mov rax, [rdi + 8]              ; args[1]
+    mov rax, [rdi + ARG1]              ; args[1]
     V_TEST_PTR rax, rcx
     ja .find_type_error
     mov rcx, [rax + PyObject.ob_type]
@@ -892,7 +891,7 @@ DEF_FUNC str_find_impl, FND_FRAME
     mov rdi, [rbp - FND_WPTR]
     mov rsi, [rbp - FND_WLEN]
     mov rdx, [rbp - FND_ARGS]
-    mov rdx, [rdx + 8]              ; the needle
+    mov rdx, [rdx + ARG1]              ; the needle
     mov rcx, [rdx + PyStrObject.ob_size]
     lea rdx, [rdx + PyStrObject.data]
     test qword [rbp - FND_DIR], 1
@@ -971,14 +970,14 @@ DEF_FUNC str_method_replace
     sub rsp, RPL_LOCALS
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .repl_type_error1
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .repl_type_error1
 
     ; Validate args[2] is a string
-    mov rax, [rdi + 16]         ; args[2]
+    mov rax, [rdi + ARG2]         ; args[2]
     V_TEST_PTR rax, rcx
     ja .repl_type_error2
     mov rcx, [rax + PyObject.ob_type]
@@ -991,7 +990,7 @@ DEF_FUNC str_method_replace
     cmp rsi, 4
     jl .repl_count_done
     mov [rbp - RPL_ARGS], rdi
-    mov rdi, [rdi + 24]         ; args[3]
+    mov rdi, [rdi + ARG3]         ; args[3]
     call obj_as_index
     ERR_M1 .repl_fail
     mov rdi, [rbp - RPL_ARGS]
@@ -1002,14 +1001,13 @@ DEF_FUNC str_method_replace
 
     ; rbx = self, r12 = old_str, r13 = new_str, r14 = self_len, r15 = scan_pos
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; old
-    mov r13, [rdi + 16]     ; new
+    mov r12, [rdi + ARG1]     ; old
+    mov r13, [rdi + ARG2]     ; new
     mov r14, [rbx + PyStrObject.ob_size]
     mov [rbp - RPL_SLEN], r14
 
     ; Exact str no-op fast path: count == 0 or (old == new)
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .replace_not_noop
     cmp qword [rbp - RPL_LEFT], 0
     je .replace_ret_self
@@ -1132,8 +1130,7 @@ DEF_FUNC str_method_replace
     ; No match found at all: return exact str self without allocating
     test r15, r15
     jnz .replace_do_tail
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .replace_do_tail
     mov rdi, [rbp - RPL_BUF]
     call ap_free
@@ -1329,26 +1326,24 @@ DEF_FUNC str_method_join
     mov r15, rdi             ; save args ptr (r15 free until later)
     mov rbx, [rdi]           ; self (separator)
     INCREF rbx               ; borrow → own
-    mov r12, [r15 + 8]       ; args[1] = the sequence Value
+    mov r12, [r15 + ARG1]       ; args[1] = the sequence Value
 
     ; The loop below indexes ob_item directly, which only a list or a tuple
     ; has.  join() takes any iterable, so materialise anything else (generators,
     ; sets, strs, dicts, etc.) before walking it.
     mov qword [rbp - SJ_TMP], 0
-    V_TEST_PTR_M [r15 + 8], rax
+    V_TEST_PTR_M [r15 + ARG1], rax
     ja .join_materialise
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .join_seq_ready
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .join_seq_ready
 .join_materialise:
     ; A non-iterable is join's own refusal, not the iterator protocol's:
     ; CPython says "can only join an iterable" where tuple() would say
     ; "'int' object is not iterable".
-    mov rdi, [r15 + 8]
+    mov rdi, [r15 + ARG1]
     extern get_iterator_opt
     call get_iterator_opt       ; err: 0 when there is no iterator to be had; .join_iter_miss tells that from a raise
     test rax, rax
@@ -1356,7 +1351,7 @@ DEF_FUNC str_method_join
     mov rdi, rax
     call obj_decref             ; only the answer was wanted
     lea rdi, [rel tuple_type]
-    lea rsi, [r15 + 8]
+    lea rsi, [r15 + ARG1]
     mov edx, 1
     call tuple_type_call      ; err: the 0 is tested just below
     ; It can fail: draining the iterable runs whatever produced it, and a
@@ -1754,11 +1749,11 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_pos_args:
     cmp r13, 2
     jl .spi_kw_args
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - SPI_SEPV], rax
     cmp r13, 3
     jl .spi_kw_args
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - SPI_MAXV], rax
 .spi_kw_args:
     test r12, r12
@@ -2596,8 +2591,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov r12, [rbp - SF_STATE]
     mov r13, [rbp - SF_STATE + 8]
     mov r15, [rbx]              ; self
-    lea rax, [rel str_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, str_type
     jne .fm_chk_arg0
     cmp [r15 + PyStrObject.ob_size], r13
     jne .fm_chk_arg0
@@ -2612,11 +2606,10 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_chk_arg0:
     cmp qword [rbp - SF_NPOS], 1
     jl .fm_alloc_res
-    mov r15, [rbx + 8]          ; args[1]
+    mov r15, [rbx + ARG1]          ; args[1]
     V_TEST_PTR r15, rax
     ja .fm_alloc_res
-    lea rax, [rel str_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, str_type
     jne .fm_alloc_res
     cmp [r15 + PyStrObject.ob_size], r13
     jne .fm_alloc_res
@@ -2729,7 +2722,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     call str_new_heap
     mov rbx, rax                ; key str (owned)
     mov rax, [rbp - RF_ARGS]
-    mov rdi, [rax + 8]          ; mapping = args[1]
+    mov rdi, [rax + ARG1]          ; mapping = args[1]
     mov rsi, rbx
     call fm_lookup
     mov r12, rax

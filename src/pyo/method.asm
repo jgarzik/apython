@@ -183,7 +183,7 @@ DEF_FUNC_LOCAL method_construct, MTN_FRAME
     ; method_new's INCREF_V already handles immediates.  None is rejected --
     ; CPython refuses `MethodType(f, None)` explicitly (unbound methods do not
     ; exist in Python 3).
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     test rsi, rsi
     jz .mtn_none
     LOAD_NONE rax
@@ -410,11 +410,9 @@ DEF_FUNC method_getattr, MG_FRAME
     V_TEST_PTR rax, rcx
     ja .mg_on_type_drop
     extern getset_descr_type
-    lea rcx, [rel getset_descr_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, getset_descr_type
     jne .mg_on_type_drop
-    lea rcx, [rel method_getattr]
-    cmp [rax + PyGetSetDescrObject.gs_get], rcx
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], method_getattr
     jne .mg_on_type_drop
     mov rdi, rax
     call obj_decref
@@ -516,8 +514,7 @@ DEF_FUNC method_repr, MR_FRAME
     ; A qualified name is what CPython shows; the code object carries one,
     ; and a builtin has only its own name field.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel func_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, func_type
     jne .mr_builtin_name
     extern func_qualname_owned
     mov rdi, rax
@@ -921,11 +918,12 @@ DEF_FUNC_LOCAL method_hash, 16    ; + 2 pushes = 32, 16-aligned
     ret
 END_FUNC method_hash
 
-section .data
+section .rodata
 
 method_name_str:         db "method", 0
 method_wrapper_name_str: db "method-wrapper", 0
 
+section .data
 ; method_wrapper_type - bound slot wrapper (e.g. (1).__add__, str.upper.__get__)
 align 8
 method_wrapper_type:
@@ -1164,8 +1162,8 @@ END_FUNC method_clear
 ;; must stay the method it already is.
 ;; Fails: 0
 ;; ============================================================================
-global method_dunder_get
-DEF_FUNC method_dunder_get
+global method_method_get
+DEF_FUNC method_method_get
     cmp rsi, 2
     jl .mdg_arity
     cmp rsi, 3
@@ -1178,12 +1176,12 @@ DEF_FUNC method_dunder_get
     SET_EXC exc_TypeError_type, "__get__() takes 2 or 3 arguments"
     leave
     ret
-END_FUNC method_dunder_get
+END_FUNC method_method_get
 
 extern new_from_slot
 
 ;; ============================================================================
-;; method_dunder_new(args, nargs) -> Value    -- method.__new__
+;; method_method_new(args, nargs) -> Value    -- method.__new__
 ;;
 ;; method keeps its constructor in tp_new and had no entry of its own in
 ;; tp_dict, so `method.__new__` resolved along the MRO to object.__new__ and
@@ -1192,12 +1190,12 @@ extern new_from_slot
 ;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
 ;; subclass defining __new__ does not re-enter itself.
 ;; ============================================================================
-DEF_FUNC method_dunder_new
+DEF_FUNC method_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel method_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC method_dunder_new
+END_FUNC method_method_new
 

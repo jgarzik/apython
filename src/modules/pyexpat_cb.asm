@@ -101,8 +101,7 @@ DEF_FUNC px_cb_encoding, UE_FRAME
     jz .error
     V_TEST_PTR rax, rcx
     ja .bad_map
-    lea rcx, [rel bytes_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, bytes_type
     jne .bad_map
     cmp qword [rax + PyBytesObject.ob_size], PX_ENCODING_DATA
     jne .bad_map

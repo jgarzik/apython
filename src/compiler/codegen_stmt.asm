@@ -1850,8 +1850,7 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     V_TEST_PTR rax, rcx
     ja .csa_no_warn
     extern tuple_type
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .csa_no_warn
     cmp qword [rax + PyTupleObject.ob_size], 0
     je .csa_no_warn

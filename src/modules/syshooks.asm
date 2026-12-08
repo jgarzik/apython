@@ -161,8 +161,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     jz .sdh_enc_fallback
     V_TEST_PTR rax, rcx
     ja .sdh_enc_drop
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     je .sdh_have_enc
 .sdh_enc_drop:
     mov rdi, rax
@@ -337,9 +336,9 @@ SEH_FRAME  equ 64               ; + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_excepthook_func, SEH_FRAME
     cmp rsi, 3
     jl .seh_args
-    mov rax, [rdi + 8]          ; args[1], the exception
+    mov rax, [rdi + ARG1]          ; args[1], the exception
     mov [rbp - SEH_EXC], rax
-    mov rax, [rdi + 16]         ; args[2], the traceback
+    mov rax, [rdi + ARG2]         ; args[2], the traceback
     mov [rbp - SEH_TB], rax
 
     ; Fetch sys.stderr first so both normal reports and the non-exception
@@ -390,8 +389,7 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     mov rcx, [rbp - SEH_TB]
     V_TEST_PTR rcx, rdx
     ja .seh_native
-    lea rdx, [rel traceback_type]
-    cmp [rcx + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rcx, traceback_type
     jne .seh_native
     INCREF rcx
     mov [rax + PyExceptionObject.exc_tb], rcx
@@ -468,8 +466,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     V_TEST_PTR rdi, rax
     ja .suh_bad_type
     extern unraisable_args_type
-    lea rax, [rel unraisable_args_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, unraisable_args_type
     jne .suh_bad_type
     mov [rbp - UNH_EXC], rdi
     mov [rbp - UNH_ARG], rdi

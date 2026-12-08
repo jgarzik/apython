@@ -202,11 +202,9 @@ DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
     V_TEST_PTR rdi, rax
     ja .tn_not_awaitable
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .tn_ok
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .tn_ok
     lea rcx, [rel async_gen_type]
     cmp rax, rcx
@@ -602,12 +600,10 @@ DEF_FUNC task_step, TS_FRAME
     ; rcx/rsi are scratch here; r13 must not be touched -- it is the VM value
     ; stack pointer and task_step does not save it.
     mov rcx, [rax + PyObject.ob_type]
-    lea rsi, [rel task_type]
-    cmp rcx, rsi
+    IS_TYPE rcx, task_type
     je .ts_await_task
     extern wait_for_awaitable_type
-    lea rsi, [rel wait_for_awaitable_type]
-    cmp rcx, rsi
+    IS_TYPE rcx, wait_for_awaitable_type
     je .ts_wait_for
 .ts_plain_value:
 
@@ -1337,11 +1333,12 @@ END_FUNC _get_task_cancelled_builtin
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 task_name_str:  db "Task", 0
 task_repr_str:  db "<Task>", 0
 
+section .data
 align 8
 _task_done_cache: dq 0
 _task_result_cache: dq 0

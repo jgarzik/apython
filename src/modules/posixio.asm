@@ -121,14 +121,14 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     test qword [rbp - IOV_MODE], 2
     jz .iov_alloc
     mov rax, [rbp - IOV_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call obj_as_index
     ERR_M1 .iov_fail
     mov [rbp - IOV_OFF], rax
     cmp qword [rbp - IOV_NARGS], 4
     jl .iov_alloc
     mov rax, [rbp - IOV_ARGS]
-    mov rdi, [rax + 24]
+    mov rdi, [rax + ARG3]
     call obj_as_index
     ERR_M1 .iov_fail
     mov [rbp - IOV_FLAGS], rax
@@ -146,7 +146,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     mov [rbp - IOV_REFS], rax
 
     mov rax, [rbp - IOV_ARGS]
-    mov rdi, [rax + 8]          ; buffers iterable
+    mov rdi, [rax + ARG1]          ; buffers iterable
     call get_iterator
     ERR_NULL .iov_fail
     mov [rbp - IOV_ITER], rax
@@ -462,15 +462,15 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rax, [rbp - ZC_ARGS]
     cmp rdx, 4
     jl .zc_parse_kw
-    mov rcx, [rax + 24]
+    mov rcx, [rax + ARG3]
     mov [rbp - ZC_OSRC_V], rcx
     cmp rdx, 5
     jl .zc_parse_kw
-    mov rcx, [rax + 32]
+    mov rcx, [rax + ARG4]
     mov [rbp - ZC_ODST_V], rcx
     cmp rdx, 6
     jl .zc_parse_kw
-    mov rcx, [rax + 40]
+    mov rcx, [rax + ARG5]
     mov [rbp - ZC_FLG_V], rcx
 
 .zc_parse_kw:
@@ -538,13 +538,13 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov [rbp - ZC_SRC], rax
 
     mov rax, [rbp - ZC_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_DST], rax
 
     mov rax, [rbp - ZC_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call obj_as_index
     ERR_M1 .zc_fail
     test rax, rax

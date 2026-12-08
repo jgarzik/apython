@@ -72,7 +72,7 @@ section .text
 ;; ============================================================================
 IDI_VERDICT equ 8
 IDI_FRAME   equ 16          ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL int_dunder_invoke, IDI_FRAME
+DEF_FUNC_LOCAL int_dunder_invoke, IDI_FRAME ; lint: not-a-method (internal helper)
     mov [rbp - IDI_VERDICT], rdx
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]
@@ -185,12 +185,10 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 
     mov rax, [rbx + PyObject.ob_type]
 
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .int_from_bool
 
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .int_from_int
 
     ; Check int subclass (TYPE_FLAG_INT_SUBCLASS) — e.g. class MyInt(int)
@@ -198,16 +196,14 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     test rdx, TYPE_FLAG_INT_SUBCLASS
     jnz .int_from_int_subclass
 
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .int_from_float
     ; A float subclass keeps its double inline; .int_from_float reads it
     ; through float_int, which unwraps one.
     test rdx, TYPE_FLAG_FLOAT_SUBCLASS
     jnz .int_from_float
 
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .int_from_str
     ; Check str subclass via flag
     mov rdx, [rax + PyTypeObject.tp_flags]
@@ -221,11 +217,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jne .int_chain_have_origin
     mov [rbp - BI_ORIGIN], rcx
 .int_chain_have_origin:
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .int_from_bytes
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytearray_type
     je .int_from_bytearray
     lea rdx, [rel memoryview_type]
     cmp rcx, rdx
@@ -451,8 +445,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_ret_val
 
 .int_from_bool:
-    lea rax, [rel bool_true]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_true
     je .int_bool_true
     mov rax, V_INT(0)
     jmp .int_ret
@@ -490,11 +483,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_PTR rax, rcx
     ja .int_dunder_returned_float
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
+    IS_TYPE rcx, int_type
     je .int_ret                  ; exact int — OK
-    lea r8, [rel bool_type]
-    cmp rcx, r8
+    IS_TYPE rcx, bool_type
     je .int_subclass_result      ; bool is a strict subclass of int
     mov r8, [rcx + PyTypeObject.tp_flags]
     test r8, TYPE_FLAG_INT_SUBCLASS
@@ -603,11 +594,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_PTR rax, rcx
     ja .int_dunder_returned_float
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
+    IS_TYPE rcx, int_type
     je .int_ret                  ; exact int — OK
-    lea r8, [rel bool_type]
-    cmp rcx, r8
+    IS_TYPE rcx, bool_type
     je .int_subclass_result      ; bool is a strict subclass of int
     mov r8, [rcx + PyTypeObject.tp_flags]
     test r8, TYPE_FLAG_INT_SUBCLASS
@@ -632,8 +621,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     test eax, eax
     jz .int_sub_warn_raised
     mov rax, [rbp - BI_ARGS]
-    lea rcx, [rel bool_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, bool_type
     je .int_convert_bool_result
 
     ; ...and the value comes back as an EXACT int.
@@ -677,11 +665,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_PTR rax, rcx
     ja .int_trunc_nonint_error   ; non-pointer (Float) — not int
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
+    IS_TYPE rcx, int_type
     je .int_ret
-    lea r8, [rel bool_type]
-    cmp rcx, r8
+    IS_TYPE rcx, bool_type
     je .int_convert_bool_result
     mov r8, [rcx + PyTypeObject.tp_flags]
     test r8, TYPE_FLAG_INT_SUBCLASS
@@ -736,11 +722,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_PTR rax, rcx
     ja .int_index_nonint_error   ; non-pointer (Float) — not int
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
+    IS_TYPE rcx, int_type
     je .int_ret
-    lea r8, [rel bool_type]
-    cmp rcx, r8
+    IS_TYPE rcx, bool_type
     je .int_convert_bool_result
     mov r8, [rcx + PyTypeObject.tp_flags]
     test r8, TYPE_FLAG_INT_SUBCLASS
@@ -825,8 +809,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 
 .int_convert_bool_result:
     ; rax = bool_true or bool_false, convert to SmallInt
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .int_bool_result_true
     mov rax, V_INT(0)
     jmp .int_ret
@@ -953,8 +936,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .int_base_type_error_str
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .int_base_from_str
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_STR_SUBCLASS
@@ -966,8 +948,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jne .int_base_chain_have_origin
     mov [rbp - BI_ORIGIN], rcx
 .int_base_chain_have_origin:
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .int_base_from_bytes
     lea rdx, [rel bytearray_type]
     cmp rcx, rdx
@@ -1149,8 +1130,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; reports b'x' -- so a temporary stands in for it.
     mov rdi, [rbp - BI_OBJ]
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .ile_repr_src
     mov rsi, [rdi + PyByteArrayObject.ob_size]
     mov rdi, [rdi + PyByteArrayObject.ob_bytes]

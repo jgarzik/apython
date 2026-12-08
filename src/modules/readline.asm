@@ -182,8 +182,7 @@ DEF_FUNC_LOCAL rl_expect_str
     V_TEST_PTR rdi, rax
     ja .res_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .res_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .res_bad
@@ -214,13 +213,11 @@ DEF_FUNC_LOCAL rl_expect_opt_path, ROP_FRAME
     V_TEST_PTR rdi, rax
     ja .rop_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .rop_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .rop_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .rop_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .rop_bytes
@@ -263,13 +260,11 @@ DEF_FUNC_LOCAL rl_expect_opt_path, ROP_FRAME
     V_TEST_PTR rdi, rax
     ja .rop_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .rop_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .rop_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .rop_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .rop_bytes
@@ -1150,7 +1145,7 @@ DEF_FUNC_LOCAL rl_append_history_file_fn, RAHF_FRAME
     cmp qword [rbp - RAHF_NARGS], 2
     jb .rahf_call
     mov rax, [rbp - RAHF_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     lea rsi, [rbp - RAHF_OWN]
     call rl_expect_opt_path
     cmp rax, -1
@@ -1340,7 +1335,7 @@ DEF_FUNC_LOCAL rl_replace_history_item_fn, RRPL_FRAME
     js .rrpl_neg
     mov [rbp - RRPL_POS], rax
     mov rax, [rbp - RRPL_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call rl_expect_str
     ERR_NULL .rrpl_fail
     mov edi, [rbp - RRPL_POS]

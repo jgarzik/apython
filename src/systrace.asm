@@ -325,20 +325,15 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov [rbp - SI_PREV_EV], rax
     mov rdx, [rbp - SI_EVENT]
     xor ecx, ecx
-    lea r8, [rel ev_call]
-    cmp rdx, r8
+    CMP_SYM rdx, ev_call
     je .si_ev_call
-    lea r8, [rel ev_line]
-    cmp rdx, r8
+    CMP_SYM rdx, ev_line
     je .si_ev_line
-    lea r8, [rel ev_return]
-    cmp rdx, r8
+    CMP_SYM rdx, ev_return
     je .si_ev_ret
-    lea r8, [rel ev_exception]
-    cmp rdx, r8
+    CMP_SYM rdx, ev_exception
     je .si_ev_exc
-    lea r8, [rel ev_opcode]
-    cmp rdx, r8
+    CMP_SYM rdx, ev_opcode
     jne .si_ev_set
     mov ecx, 5
     jmp .si_ev_set
@@ -1091,17 +1086,13 @@ DEF_FUNC systrace_stop_iteration, STSI_FSIZE
     ja .stsi_ok
     mov rax, [rdx + PyObject.ob_type]
     extern gen_type, coro_type, coro_wrapper_type, async_gen_asend_type
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .stsi_is_gen
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .stsi_is_gen
-    lea rcx, [rel async_gen_asend_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_asend_type
     je .stsi_is_gen
-    lea rcx, [rel coro_wrapper_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_wrapper_type
     jne .stsi_ok
     mov rdx, [rdx + PyCoroWrapperObject.cw_coro]
     test rdx, rdx
@@ -1475,7 +1466,7 @@ global sys_call_tracing_func
 DEF_FUNC sys_call_tracing_func, SCT_FRAME
     cmp rsi, 2
     jne .sct_arity
-    mov rdx, [rdi + 8]              ; the args tuple
+    mov rdx, [rdi + ARG1]              ; the args tuple
     mov rdi, [rdi]                  ; the callable
     ; It is a VALUE, and an int is an immediate: `sys.call_tracing(type, 2)`
     ; -- which is the whole of CPython's own test for this function -- read
@@ -1485,8 +1476,7 @@ DEF_FUNC sys_call_tracing_func, SCT_FRAME
     ja .sct_not_tuple
     mov rcx, [rdx + PyObject.ob_type]
     extern tuple_type
-    lea rax, [rel tuple_type]
-    cmp rcx, rax
+    IS_TYPE rcx, tuple_type
     jne .sct_not_tuple
 
     mov rax, [gs:ThreadState.tracing_depth]

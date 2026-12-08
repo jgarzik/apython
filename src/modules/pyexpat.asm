@@ -716,8 +716,7 @@ DEF_FUNC_LOCAL px_parser_child, EC_FRAME
     mov rcx, [rcx + 24]
     V_TEST_PTR rcx, rax
     ja .bad_list
-    lea rax, [rel list_type]
-    cmp [rcx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rcx, list_type
     jne .bad_list
     cmp qword [rcx + PyListObject.ob_size], PX_H_COUNT
     jne .bad_list
@@ -1337,14 +1336,11 @@ DEF_FUNC_LOCAL px_parse, PP_FRAME
     V_TEST_PTR rdi, rax
     ja .bad_data
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .is_bytearray
     ; A subclass of any of the three is still usable, and the layout is the
     ; base's: str and bytes keep their data inline and a subclass's dict goes

@@ -45,7 +45,7 @@ DEF_FUNC staticmethod_method_init
     cmp rsi, 2
     jne .smi_bad
     mov rbx, [rdi]                          ; self
-    mov r12, [rdi + 8]                      ; the new callable
+    mov r12, [rdi + ARG1]                      ; the new callable
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
     mov [rbx + PyStaticMethodObject.sm_callable], r12
     INCREF_V r12, rax
@@ -82,7 +82,7 @@ DEF_FUNC classmethod_method_init
     cmp rsi, 2
     jne .cmi_bad
     mov rbx, [rdi]                          ; self
-    mov r12, [rdi + 8]                      ; the new callable
+    mov r12, [rdi + ARG1]                      ; the new callable
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
     mov [rbx + PyClassMethodObject.cm_callable], r12
     INCREF_V r12, rax
@@ -144,7 +144,7 @@ DEF_FUNC property_method_init, PMI_FRAME
 
     mov rdx, rsi
     dec rdx                                 ; the arguments after self
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     lea rdi, [rel property_type]
     call property_construct                 ; -> rax = a parsed property
     ERR_NULL .pmi_fail                      ; refused the arguments
@@ -162,8 +162,7 @@ DEF_FUNC property_method_init, PMI_FRAME
     ; doc or None); if that raises AttributeError and the doc did NOT come
     ; from fget.__doc__ (getter_doc == 0), clear the error and drop prop_doc.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel property_type]
-    cmp rax, rcx
+    IS_TYPE rax, property_type
     je .pmi_done
     mov r13, [rbx + PyPropertyObject.prop_doc]
     test r13, r13
@@ -376,8 +375,7 @@ DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
     call rcx
     test rax, rax
     jz .mpor_chk_l_exc
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     jne .mpor_done
     mov rdi, rax
     call obj_decref
@@ -403,8 +401,7 @@ DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
     call dunder_call_2          ; err: 0 returned directly to caller
     test rax, rax
     jz .mpor_done
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     jne .mpor_done
     mov rdi, rax
     call obj_decref
@@ -431,8 +428,7 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .mpc0_bad_self
-    lea rcx, [rel mappingproxy_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, mappingproxy_type
     jne .mpc0_bad_self
     mov rax, [rax + PyMappingProxyObject.mp_mapping]
     mov [rbp - MPC0_MAP], rax
@@ -544,17 +540,16 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .mpgt_bad_self
-    lea rcx, [rel mappingproxy_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, mappingproxy_type
     jne .mpgt_bad_self
     mov rcx, [rax + PyMappingProxyObject.mp_mapping]
     mov [rbp - MPGT_MAP], rcx
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - MPGT_ARGS], rcx          ; key
     LOAD_NONE rcx
     cmp rsi, 3
     jne .mpgt_def_set
-    mov rcx, [rdi + 16]
+    mov rcx, [rdi + ARG2]
 .mpgt_def_set:
     mov [rbp - MPGT_ARGS + 8], rcx      ; default
     CSTRING rdi, "get"
@@ -611,13 +606,13 @@ END_FUNC mappingproxy_method_get
 ;; ============================================================================
 ;; mappingproxy.__getitem__(self, key) -> value
 ;; Fails: 0
-global mappingproxy_dunder_getitem
-DEF_FUNC_BARE mappingproxy_dunder_getitem
+global mappingproxy_method_getitem
+DEF_FUNC_BARE mappingproxy_method_getitem
     REQUIRE_SELF_BARE mappingproxy_type, "__getitem__"
     cmp rsi, 2
     jne .mpdg_err
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     jmp mappingproxy_subscript
 .mpdg_err:
@@ -626,12 +621,12 @@ DEF_FUNC_BARE mappingproxy_dunder_getitem
     add rsp, 8
     RET_NULL
     ret
-END_FUNC mappingproxy_dunder_getitem
+END_FUNC mappingproxy_method_getitem
 
 ;; mappingproxy.__len__(self) -> int
 ;; Fails: 0
-global mappingproxy_dunder_len
-DEF_FUNC mappingproxy_dunder_len
+global mappingproxy_method_len
+DEF_FUNC mappingproxy_method_len
     REQUIRE_SELF mappingproxy_type, "__len__"
     cmp rsi, 1
     jne .mpdl_err
@@ -649,12 +644,12 @@ DEF_FUNC mappingproxy_dunder_len
     RET_NULL
     leave
     ret
-END_FUNC mappingproxy_dunder_len
+END_FUNC mappingproxy_method_len
 
 ;; mappingproxy.__iter__(self) -> iterator
 ;; Fails: 0
-global mappingproxy_dunder_iter
-DEF_FUNC_BARE mappingproxy_dunder_iter
+global mappingproxy_method_iter
+DEF_FUNC_BARE mappingproxy_method_iter
     REQUIRE_SELF_BARE mappingproxy_type, "__iter__"
     cmp rsi, 1
     jne .mpdi_err
@@ -666,20 +661,20 @@ DEF_FUNC_BARE mappingproxy_dunder_iter
     add rsp, 8
     RET_NULL
     ret
-END_FUNC mappingproxy_dunder_iter
+END_FUNC mappingproxy_method_iter
 
 ;; mappingproxy.__or__(self, other) -> merged mapping
 ;; Fails: 0
 MPDO_L     equ 8
 MPDO_R     equ 16
 MPDO_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
-global mappingproxy_dunder_or
-DEF_FUNC mappingproxy_dunder_or, MPDO_FRAME
+global mappingproxy_method_or
+DEF_FUNC mappingproxy_method_or, MPDO_FRAME
     REQUIRE_SELF mappingproxy_type, "__or__"
     cmp rsi, 2
     jne .mpdo_err
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - MPDO_L], rax
     mov [rbp - MPDO_R], rcx
     mov rdi, rax
@@ -703,16 +698,16 @@ DEF_FUNC mappingproxy_dunder_or, MPDO_FRAME
     RET_NULL
     leave
     ret
-END_FUNC mappingproxy_dunder_or
+END_FUNC mappingproxy_method_or
 
 ;; mappingproxy.__ror__(self, other) -> merged mapping
 ;; Fails: 0
-global mappingproxy_dunder_ror
-DEF_FUNC mappingproxy_dunder_ror, MPDO_FRAME
+global mappingproxy_method_ror
+DEF_FUNC mappingproxy_method_ror, MPDO_FRAME
     REQUIRE_SELF mappingproxy_type, "__ror__"
     cmp rsi, 2
     jne .mpdr_err
-    mov rax, [rdi + 8]          ; left = other
+    mov rax, [rdi + ARG1]          ; left = other
     mov rcx, [rdi]              ; right = self
     mov [rbp - MPDO_L], rax
     mov [rbp - MPDO_R], rcx
@@ -737,16 +732,16 @@ DEF_FUNC mappingproxy_dunder_ror, MPDO_FRAME
     RET_NULL
     leave
     ret
-END_FUNC mappingproxy_dunder_ror
+END_FUNC mappingproxy_method_ror
 
 ;; mappingproxy.__ior__(self, other) -> raises TypeError
 ;; Fails: 0
-global mappingproxy_dunder_ior
-DEF_FUNC mappingproxy_dunder_ior
+global mappingproxy_method_ior
+DEF_FUNC mappingproxy_method_ior
     REQUIRE_SELF mappingproxy_type, "__ior__"
     cmp rsi, 2
     jne .mpdio_err
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call mappingproxy_nb_ior    ; err: 0 returned directly to caller
     leave
@@ -756,7 +751,7 @@ DEF_FUNC mappingproxy_dunder_ior
     RET_NULL
     leave
     ret
-END_FUNC mappingproxy_dunder_ior
+END_FUNC mappingproxy_method_ior
 
 ;; ============================================================================
 ;; object_get_class(rdi = self Value) -> rax = type(self) (owned)
@@ -819,21 +814,21 @@ DEF_FUNC object_set_class, OSC_FRAME
 END_FUNC object_set_class
 
 ;; ============================================================================
-;; bool_dunder_new(rdi = args, rsi = nargs) -> bool Value
+;; bool_method_new(rdi = args, rsi = nargs) -> bool Value
 ;; bool.__new__(cls, x=False) registered directly in bool.__dict__.
 ;; Fails: 0
 ;; ============================================================================
 extern bool_type
 extern new_from_slot
-global bool_dunder_new
-DEF_FUNC bool_dunder_new
+global bool_method_new
+DEF_FUNC bool_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel bool_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC bool_dunder_new
+END_FUNC bool_method_new
 
 ;; ============================================================================
 ;; getset_descriptor attribute getters for getset_descr_type.tp_dict
@@ -932,18 +927,18 @@ DEF_FUNC %1
 END_FUNC %1
 %endmacro
 
-DEF_BOOL_BITOP bool_dunder_and,  bool_and, 0, "__and__"
-DEF_BOOL_BITOP bool_dunder_or,   bool_or,  0, "__or__"
-DEF_BOOL_BITOP bool_dunder_xor,  bool_xor, 0, "__xor__"
-DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1, "__rand__"
-DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1, "__ror__"
-DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1, "__rxor__"
+DEF_BOOL_BITOP bool_method_and,  bool_and, 0, "__and__"
+DEF_BOOL_BITOP bool_method_or,   bool_or,  0, "__or__"
+DEF_BOOL_BITOP bool_method_xor,  bool_xor, 0, "__xor__"
+DEF_BOOL_BITOP bool_method_rand, bool_and, 1, "__rand__"
+DEF_BOOL_BITOP bool_method_ror,  bool_or,  1, "__ror__"
+DEF_BOOL_BITOP bool_method_rxor, bool_xor, 1, "__rxor__"
 
-;; bool_dunder_invert(args, nargs) -> int Value
+;; bool_method_invert(args, nargs) -> int Value
 ;; Fails: 0
 extern bool_invert
-global bool_dunder_invert
-DEF_FUNC bool_dunder_invert
+global bool_method_invert
+DEF_FUNC bool_method_invert
     REQUIRE_SELF bool_type, "__invert__"
     cmp rsi, 1
     jne .bdi_arity
@@ -956,7 +951,7 @@ DEF_FUNC bool_dunder_invert
     RET_NULL
     leave
     ret
-END_FUNC bool_dunder_invert
+END_FUNC bool_method_invert
 
 ;; ============================================================================
 ;; classmethod_descriptor_type methods (types.ClassMethodDescriptorType)
@@ -1187,11 +1182,11 @@ DEF_FUNC classmethod_descr_call, CDC_FRAME
     ret
 END_FUNC classmethod_descr_call
 
-;; classmethod_descr_dunder_call(rdi = args, rsi = nargs) -> Value or 0
+;; classmethod_descr_method_call(rdi = args, rsi = nargs) -> Value or 0
 ;; __call__ wrapper for classmethod_descriptor_type.tp_dict.
 ;; Fails: 0
-global classmethod_descr_dunder_call
-DEF_FUNC classmethod_descr_dunder_call
+global classmethod_descr_method_call
+DEF_FUNC classmethod_descr_method_call
     mov rcx, rsi
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
@@ -1202,7 +1197,7 @@ DEF_FUNC classmethod_descr_dunder_call
     jl .cddc_bad
     mov rax, [rdi]
     lea rdx, [rsi - 1]
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     leave
     jmp classmethod_descr_call
@@ -1212,15 +1207,15 @@ DEF_FUNC classmethod_descr_dunder_call
     RET_NULL
     leave
     ret
-END_FUNC classmethod_descr_dunder_call
+END_FUNC classmethod_descr_method_call
 
-;; classmethod_descr_dunder_get(rdi = args, rsi = nargs) -> Value or 0
+;; classmethod_descr_method_get(rdi = args, rsi = nargs) -> Value or 0
 ;; __get__(self, obj, type=None) for classmethod_descriptor_type.
 ;; Validates type is a subtype of __objclass__ and binds cm_callable to type.
 ;; Fails: 0
 CDGET_FRAME equ 8                       ; 8 + 1 push (rbx) = 16 (16-aligned)
-global classmethod_descr_dunder_get
-DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
+global classmethod_descr_method_get
+DEF_FUNC classmethod_descr_method_get, CDGET_FRAME
     push rbx
     cmp rsi, 2
     jl .cdget_arity
@@ -1236,11 +1231,11 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     LOAD_NONE rcx
     cmp rsi, 3
     jl .cdget_from_obj
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     cmp rdx, rcx
     jne .cdget_check_type
 .cdget_from_obj:
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     cmp rdx, rcx
     je .cdget_none_none
     test rdx, rdx
@@ -1300,7 +1295,7 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     pop rbx
     leave
     ret
-END_FUNC classmethod_descr_dunder_get
+END_FUNC classmethod_descr_method_get
 
 ;; ============================================================================
 ;; classmethod_descr_tp_descr_get(rdi = cmd, rsi = obj_or_0, rdx = owner)

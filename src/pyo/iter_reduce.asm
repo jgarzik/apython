@@ -373,7 +373,7 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
     cmp rsi, 2
     jl .sss_args
     mov rbx, [rdi]              ; the iterator
-    mov rdi, [rdi + 8]          ; the state
+    mov rdi, [rdi + ARG1]          ; the state
     call obj_as_index
     ERR_M1 .sss_fail
     ; obj_as_index raises for anything that is not an index, so rax is one.
@@ -385,8 +385,7 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
     test rdi, rdi
     jz .sss_done                ; already exhausted: nothing to point into
     mov rdx, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_iter_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, str_iter_type
     jne .sss_store
     ; A str iterator: the state counts code points and it_index counts bytes.
     mov rsi, rax
@@ -431,8 +430,7 @@ DEF_FUNC seqiter_length_hint, SLH_FRAME
     ; of the subtraction have to be in the same units.  Every other sequence
     ; here keeps its length in ob_size and indexes it directly.
     mov rdx, [rdi + PyObject.ob_type]
-    lea rax, [rel str_iter_type]
-    cmp rdx, rax
+    IS_TYPE rdx, str_iter_type
     je .slh_str
     mov rax, [rcx + PyListObject.ob_size]
     sub rax, [rdi + PyListIterObject.it_index]
@@ -965,7 +963,7 @@ DEF_FUNC range_iter_setstate, RIS_FRAME
     mov rbx, [rdi]
     mov [rbp - RIS_SELF], rbx
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .ris_fail
@@ -1170,7 +1168,7 @@ DEF_FUNC longrange_iter_setstate, LRIS_FRAME
     jne .lris_args
     mov rbx, [rdi]
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index_object
     ERR_NULL .lris_fail
     mov r12, rax                ; owned exact int index
@@ -1543,8 +1541,7 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     mov rax, [rbp - REVR_SELF]
     mov rcx, [rax + PyObject.ob_type]
     extern list_rev_iter_type
-    lea rdx, [rel list_rev_iter_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_rev_iter_type
     jne .revr_empty_tuple
     call ir_empty_list
     jmp .revr_have_empty
@@ -1592,7 +1589,7 @@ DEF_FUNC reversed_iter_setstate, SSS_FRAME
     cmp rsi, 2
     jl .riss_args
     mov rbx, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .riss_fail
     cmp qword [rbx + PyListIterObject.it_seq], 0
@@ -1898,7 +1895,7 @@ DEF_FUNC zip_iter_setstate, 8
     cmp rsi, 2
     jl .ziss_args
     mov rbx, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     extern obj_is_true
     call obj_is_true
     ERR_M1 .ziss_fail

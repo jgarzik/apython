@@ -61,8 +61,7 @@ DEF_FUNC_LOCAL ucd32_one_codepoint
     V_TEST_PTR rdi, rax
     ja .no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     ; A str SUBCLASS is a str, as in unicodenorm.asm.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
@@ -166,8 +165,7 @@ DEF_FUNC_LOCAL ucd32_lookup, U32L_FRAME
     V_TEST_PTR rdi, rax
     ja .u32l_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .u32l_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .u32l_type

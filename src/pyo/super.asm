@@ -562,7 +562,7 @@ DEF_FUNC super_construct, SN_FRAME
 .sn_two_arg:
     mov rax, [rsi]
     mov [rbp - SN_TYPE], rax
-    mov rax, [rsi + 8]
+    mov rax, [rsi + ARG1]
     mov [rbp - SN_OBJ], rax
     jmp .sn_check_type
 
@@ -1015,23 +1015,23 @@ DEF_FUNC_BARE super_getattr_value
 END_FUNC super_getattr_value
 
 ;; ============================================================================
-;; super_dunder_new(args, nargs) -> Value    -- super.__new__
+;; super_method_new(args, nargs) -> Value    -- super.__new__
 ;;
 ;; super keeps its constructor in tp_new, so `super.__new__` was
 ;; object.__new__ and a subclass could not reach it by name.
 ;; ============================================================================
 extern new_from_slot
-DEF_FUNC super_dunder_new
+DEF_FUNC super_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel super_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC super_dunder_new
+END_FUNC super_method_new
 
 ;; ============================================================================
-;; super_dunder_get(args, nargs) -> Value    -- super.__get__(obj[, owner])
+;; super_method_get(args, nargs) -> Value    -- super.__get__(obj[, owner])
 ;;
 ;; An unbound super binds itself to the instance on the way out, exactly as a
 ;; function does, which is what makes `C._C__super = super(C)` and then
@@ -1047,12 +1047,12 @@ END_FUNC super_dunder_new
 ;; ============================================================================
 SDG_ARGS  equ 16            ; the two-element array super_construct reads
 SDG_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-global super_dunder_get
-DEF_FUNC super_dunder_get, SDG_FRAME
+global super_method_get
+DEF_FUNC super_method_get, SDG_FRAME
     mov rax, [rdi]              ; self, always a pointer
     cmp rsi, 2
     jl .sdg_as_is
-    mov rcx, [rdi + 8]          ; the instance
+    mov rcx, [rdi + ARG1]          ; the instance
     test rcx, rcx
     jz .sdg_as_is
     LOAD_NONE rdx
@@ -1065,8 +1065,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     mov [rbp - SDG_ARGS], rdx
     mov [rbp - SDG_ARGS + 8], rcx
     mov rdi, [rax + PyObject.ob_type]
-    lea r8, [rel super_type]
-    cmp rdi, r8
+    IS_TYPE rdi, super_type
     jne .sdg_subclass
     lea rsi, [rbp - SDG_ARGS]
     mov edx, 2
@@ -1086,7 +1085,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     INCREF rax
     leave
     ret
-END_FUNC super_dunder_get
+END_FUNC super_method_get
 
 ;; ============================================================================
 ;; super_tp_descr_get(rdi = super, rsi = obj_or_0, rdx = owner) -> rax Value|0
@@ -1104,8 +1103,7 @@ DEF_FUNC_LOCAL super_tp_descr_get, STDG_FRAME
     mov [rbp - STDG_ARGS], rdx
     mov [rbp - STDG_ARGS + 8], rsi
     mov rdi, [rax + PyObject.ob_type]
-    lea r8, [rel super_type]
-    cmp rdi, r8
+    IS_TYPE rdi, super_type
     jne .stdg_subclass
     lea rsi, [rbp - STDG_ARGS]
     mov edx, 2
@@ -1380,6 +1378,7 @@ super_type:
     dq super_tp_descr_get       ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 sup_msg_nargs:     db "super() expected at most 2 arguments, got ", 1, 0
 sup_msg_noattr:    db "'super' object has no attribute '", 1, "'", 0
 sup_msg_argtype:   db "super() argument 1 must be a type, not ", 1, 0

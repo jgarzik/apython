@@ -1178,14 +1178,11 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .bt_none
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .bt_true
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     je .bt_false
-    lea rcx, [rel ellipsis_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, ellipsis_singleton
     je .bt_ellipsis
     CSTRING rsi, "cannot delete literal"
     jmp .bt_report

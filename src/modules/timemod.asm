@@ -2206,7 +2206,7 @@ DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     ERR_M1 .tcs_fail
     mov [rbp - TCS_CLK], rax
     mov rax, [rbp - TCS_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     V_IS_FLOAT rdi, rcx
     jb .tcs_float
     call obj_as_index
@@ -2282,7 +2282,7 @@ DEF_FUNC_LOCAL time_clock_settime_ns_func, TCS_FRAME
     ERR_M1 .tcsn_fail
     mov [rbp - TCS_CLK], rax
     mov rax, [rbp - TCS_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call obj_as_index
     ERR_M1 .tcsn_fail
     cqo

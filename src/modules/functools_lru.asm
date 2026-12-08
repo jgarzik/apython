@@ -333,11 +333,9 @@ DEF_FUNC_LOCAL lru_make_key, LMK_FRAME
     V_TEST_PTR rax, rdx
     ja .pos_tuple
     mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, str_type
     je .ret_scalar
-    lea rcx, [rel int_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, int_type
     je .ret_scalar
     jmp .pos_tuple
 
@@ -966,7 +964,7 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
 END_FUNC lru_cache_type_new
 
 ;; ============================================================================
-;; lru_m_cache_info(rdi = args, rsi = nargs) -> _CacheInfo instance or 0
+;; lru_method_cache_info(rdi = args, rsi = nargs) -> _CacheInfo instance or 0
 ;; ============================================================================
 LCI_A3    equ 8                         ; args[3] = currsize
 LCI_A2    equ 16                        ; args[2] = maxsize or None
@@ -978,7 +976,7 @@ LCI_S2    equ 56
 LCI_S3    equ 64
 LCI_S4    equ 72
 LCI_FRAME equ 72            ; 40 + 32 slots, + 1 push = 80, 16-aligned
-DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
+DEF_FUNC_LOCAL lru_method_cache_info, LCI_FRAME
     push rbx
     NO_KEYWORDS_RET "cache_info() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1043,15 +1041,15 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     pop rbx
     leave
     ret
-END_FUNC lru_m_cache_info
+END_FUNC lru_method_cache_info
 
 ;; ============================================================================
-;; lru_m_cache_clear(rdi = args, rsi = nargs) -> None
+;; lru_method_cache_clear(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
 LMC_OLD   equ 8
 LMC_RING  equ 16
 LMC_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL lru_m_cache_clear, LMC_FRAME
+DEF_FUNC_LOCAL lru_method_cache_clear, LMC_FRAME
     push rbx
     NO_KEYWORDS_RET "cache_clear() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1086,15 +1084,15 @@ DEF_FUNC_LOCAL lru_m_cache_clear, LMC_FRAME
     pop rbx
     leave
     ret
-END_FUNC lru_m_cache_clear
+END_FUNC lru_method_cache_clear
 
 ;; ============================================================================
-;; lru_m_get(rdi = args, rsi = nargs) -> self or bound method
+;; lru_method_get(rdi = args, rsi = nargs) -> self or bound method
 ;; __get__(self, obj, objtype=None)
 ;; ============================================================================
-DEF_FUNC_LOCAL lru_m_get
+DEF_FUNC_LOCAL lru_method_get
     NO_KEYWORDS_RET "__get__() takes no keyword arguments", .fail
-    mov rax, [rdi + 8]                  ; obj
+    mov rax, [rdi + ARG1]                  ; obj
     LOAD_NONE rcx
     cmp rax, rcx
     je .unbound
@@ -1114,7 +1112,7 @@ DEF_FUNC_LOCAL lru_m_get
     xor eax, eax
     leave
     ret
-END_FUNC lru_m_get
+END_FUNC lru_method_get
 
 ;; ============================================================================
 ;; lru_tp_descr_get(rdi = lru, rsi = obj_or_0, rdx = owner) -> rax Value
@@ -1130,10 +1128,10 @@ DEF_FUNC_BARE_LOCAL lru_tp_descr_get
 END_FUNC lru_tp_descr_get
 
 ;; ============================================================================
-;; lru_m_copy(rdi = args, rsi = nargs) -> self
+;; lru_method_copy(rdi = args, rsi = nargs) -> self
 ;; __copy__(self) / __deepcopy__(self, memo)
 ;; ============================================================================
-DEF_FUNC_LOCAL lru_m_copy
+DEF_FUNC_LOCAL lru_method_copy
     NO_KEYWORDS_RET "__copy__() takes no keyword arguments", .fail
     mov rax, [rdi]
     INCREF rax
@@ -1143,16 +1141,16 @@ DEF_FUNC_LOCAL lru_m_copy
     xor eax, eax
     leave
     ret
-END_FUNC lru_m_copy
+END_FUNC lru_method_copy
 
 ;; ============================================================================
-;; lru_m_reduce(rdi = args, rsi = nargs) -> self.__qualname__ or 0
+;; lru_method_reduce(rdi = args, rsi = nargs) -> self.__qualname__ or 0
 ;; __reduce__(self) -> getattr(self, "__qualname__")
 ;; ============================================================================
 LMR_SELF  equ 8
 LMR_NAME  equ 16
 LMR_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL lru_m_reduce, LMR_FRAME
+DEF_FUNC_LOCAL lru_method_reduce, LMR_FRAME
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - LMR_SELF], rax
@@ -1174,7 +1172,7 @@ DEF_FUNC_LOCAL lru_m_reduce, LMR_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC lru_m_reduce
+END_FUNC lru_method_reduce
 
 ;; ============================================================================
 ;; lru_init_type() -> void
@@ -1188,42 +1186,42 @@ DEF_FUNC lru_init_type, 8               ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel lru_n_cache_info]
-    lea rdx, [rel lru_m_cache_info]
+    lea rdx, [rel lru_method_cache_info]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lru_n_cache_clear]
-    lea rdx, [rel lru_m_cache_clear]
+    lea rdx, [rel lru_method_cache_clear]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lru_n_get]
-    lea rdx, [rel lru_m_get]
+    lea rdx, [rel lru_method_get]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lru_n_reduce]
-    lea rdx, [rel lru_m_reduce]
+    lea rdx, [rel lru_method_reduce]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lru_n_copy]
-    lea rdx, [rel lru_m_copy]
+    lea rdx, [rel lru_method_copy]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel lru_n_deepcopy]
-    lea rdx, [rel lru_m_copy]
+    lea rdx, [rel lru_method_copy]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked

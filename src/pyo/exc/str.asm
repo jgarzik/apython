@@ -1054,7 +1054,7 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     jne .ess_arity
     mov rax, [rdi]
     mov [rbp - ESS_SELF], rax
-    mov rbx, [rdi + 8]
+    mov rbx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rbx, rcx
     je .ess_none
@@ -1145,8 +1145,7 @@ DEF_FUNC_BARE_LOCAL evca_is_str
     V_TEST_PTR rdi, rax
     ja .eis_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .eis_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .eis_yes
@@ -1182,19 +1181,16 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     test eax, eax
     jz .evca_chk_uni
     mov rax, [rbp - EVCA_ARGS]
-    mov rbx, [rax + 8]                  ; args[1] = info sequence
+    mov rbx, [rax + ARG1]                  ; args[1] = info sequence
     V_TEST_PTR rbx, rcx
     ja .evca_ok
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .evca_chk_len
     extern list_type
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .evca_chk_len
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .evca_ok
 .evca_chk_len:
     ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
@@ -1256,19 +1252,19 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
@@ -1290,15 +1286,15 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
@@ -1320,25 +1316,24 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call int_is_integer
     test eax, eax
     jz .evca_uni_type
-    mov rdi, [rbx + 32]
+    mov rdi, [rbx + ARG4]
     call evca_is_str
     test eax, eax
     jz .evca_uni_type
-    mov rbx, [rbx + 8]                  ; args[1] = object
+    mov rbx, [rbx + ARG1]                  ; args[1] = object
     V_TEST_PTR rbx, rcx
     ja .evca_ude_bad
     mov rax, [rbx + PyObject.ob_type]
     extern bytes_like_ptr_len, bytes_from_data
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .evca_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .evca_ok
@@ -1396,7 +1391,7 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     jz .eki_none
     mov rbx, [rdi]
     mov [rbp - EKI_SELF], rbx
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - EKI_ARGS], rax
     dec rsi
     mov [rbp - EKI_NPOS], rsi

@@ -521,7 +521,7 @@ DEF_FUNC posix_listdir, PLD_FRAME
     test rsi, rsi
     jz .pld_dot
     mov rdi, [rdi]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .pld_dot
     mov [rbp - PLD_PATH], rdi
     CSTRING rsi, "listdir: path"
@@ -846,7 +846,7 @@ DEF_FUNC_LOCAL posix_mkdir, P1_FRAME
     mov esi, 0o777
     cmp r12, 2
     jl .pmk_have_mode
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .pmk_fail
     mov rsi, rax
@@ -890,7 +890,7 @@ DEF_FUNC_LOCAL posix_chmod, P1_FRAME
     push rbx
     push r12
     mov rbx, rdi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg          ; the mode first: see mkdir
     ERR_M1 .pch_fail
     mov [rbp - P1_MODE], rax
@@ -952,7 +952,7 @@ DEF_FUNC_LOCAL posix_rename, PRN_FRAME
     ERR_NULL .prn_fail
     mov [rbp - PRN_SPTR], rax
     mov [rbp - PRN_SOWN], rdx
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov [rbp - PRN_DST], rdi
     CSTRING rsi, "rename: dst"
     mov edx, POSIX_PATH_KIND_PLAIN
@@ -1028,7 +1028,7 @@ DEF_FUNC_LOCAL posix_symlink, PSL_FRAME
     ERR_NULL .psl_fail
     mov [rbp - PSL_SPTR], rax
     mov [rbp - PSL_SOWN], rdx
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov [rbp - PSL_DST], rdi
     CSTRING rsi, "symlink: dst"
     mov edx, POSIX_PATH_KIND_PLAIN
@@ -1182,14 +1182,14 @@ DEF_FUNC_LOCAL posix_open, POP_FRAME
     ; The flags and the mode are converted FIRST: posix_int_arg raises for a
     ; bad one, and a raise abandons the C stack, so resolving the path before
     ; them would strand the string __fspath__ built.
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .pop_fail
     mov [rbp - POP_FLAGS], rax
     mov qword [rbp - POP_MODE], 0o777
     cmp r12, 3
     jl .pop_have_mode
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call posix_int_arg
     ERR_M1 .pop_fail
     mov [rbp - POP_MODE], rax
@@ -1760,11 +1760,9 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     V_TEST_PTR rdi, rax
     ja .pio_int_arg                 ; an immediate: an integer argument
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .pio_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .pio_int_arg
     mov rsi, [rdi + PyByteArrayObject.ob_bytes]
     mov rdx, [rdi + PyByteArrayObject.ob_size]
@@ -1885,7 +1883,7 @@ DEF_FUNC_LOCAL posix_ftruncate, PFT_FRAME
     call posix_int_arg
     ERR_M1 .pft_fail
     mov [rbp - PFT_ARG], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .pft_fail
     mov rsi, rax
@@ -1922,7 +1920,7 @@ DEF_FUNC_LOCAL posix_truncate, PTR_FRAME
     mov rbx, rdi
     ; The length is converted first: a raise abandons the C stack, and doing
     ; it after the path would strand whatever __fspath__ built.
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .ptr_fail
     mov [rbp - PTR_LEN], rax
@@ -1973,7 +1971,7 @@ DEF_FUNC_LOCAL posix_link, PLK_FRAME
     ERR_NULL .plk_fail
     mov [rbp - PLK_SPTR], rax
     mov [rbp - PLK_SOWN], rdx
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov [rbp - PLK_DST], rdi
     CSTRING rsi, "link: dst"
     mov edx, POSIX_PATH_KIND_PLAIN
@@ -2037,11 +2035,11 @@ DEF_FUNC_LOCAL posix_chown, PCH_FRAME
     cmp rsi, 3
     jl .pch_argerr
     mov rbx, rdi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .pch_fail
     mov [rbp - PCH_UID], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call posix_int_arg
     ERR_M1 .pch_fail
     mov [rbp - PCH_GID], rax
@@ -2163,7 +2161,7 @@ DEF_FUNC_LOCAL posix_utime, PUT_FRAME
     xor r9d, r9d
     cmp r8, 2
     jl .put_have_times
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     LOAD_NONE rax
     cmp rdi, rax
     je .put_have_times
@@ -2172,8 +2170,7 @@ DEF_FUNC_LOCAL posix_utime, PUT_FRAME
     V_TEST_PTR rdi, rax
     ja .put_bad_times
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .put_bad_times
     cmp qword [rdi + PyTupleObject.ob_size], 2
     jne .put_bad_times
@@ -2300,7 +2297,7 @@ PSI_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL posix_set_inheritable, PSI_FRAME
     cmp rsi, 2
     jl .psi_argerr
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     mov [rbp - PSI_WANT], rsi
     call posix_int_arg
@@ -2554,8 +2551,7 @@ DEF_FUNC_LOCAL posix_fspath, PFS_FRAME
     V_TEST_PTR rdi, rax
     ja .pfs_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .pfs_self
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .pfs_self

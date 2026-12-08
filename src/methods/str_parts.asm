@@ -126,7 +126,7 @@ DEF_FUNC str_method_partition, PT_FRAME
 
     mov rbx, [rdi]           ; self
     mov [rbp - PT_SELF], rbx
-    mov rdi, [rdi + 8]      ; sep
+    mov rdi, [rdi + ARG1]      ; sep
     CSTRING rsi, `must be str, not \x01`
     call str_require_str
     ERR_NULL .part_fail
@@ -248,7 +248,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
 
     mov rbx, [rdi]           ; self
     mov [rbp - PT_SELF], rbx
-    mov rdi, [rdi + 8]      ; sep
+    mov rdi, [rdi + ARG1]      ; sep
     CSTRING rsi, `must be str, not \x01`
     call str_require_str
     ERR_NULL .rpart_fail
@@ -392,7 +392,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     mov r12, [rbx + PyStrObject.ob_size]
 
     ; Bind optional tabsize= keyword (self is args[0]).
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - ET_ARGS], rax
     mov qword [rbp - ET_KW0], 0
     mov rdi, rax
@@ -474,8 +474,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     ; Exact str with no tabs needs no allocation or copy
     test r9d, r9d
     jnz .et_alloc
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .et_alloc
     INCREF rbx
     mov rax, rbx
@@ -590,7 +589,7 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     mov r12, [rbx + PyStrObject.ob_size]
 
     ; Bind optional keepends= keyword (self is args[0]).
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - SL_ARGS], rax
     mov qword [rbp - SL_KW0], 0
     mov rdi, rax
@@ -974,7 +973,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     mov [rbp - TRN_SELF], rax
     mov rcx, [rax + PyStrObject.ob_size]
     mov [rbp - TRN_N], rcx
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - TRN_TAB], rax
 
     ; Resolve how to look a key up, once, before the loop.
@@ -997,8 +996,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     V_TEST_PTR rax, rcx
     ja .trn_not_subscriptable       ; an immediate has no subscript
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel dict_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, dict_type
     je .trn_have_lookup             ; a dict: TRN_SUB stays 0
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .trn_not_dict
@@ -1038,17 +1036,13 @@ DEF_FUNC str_method_translate, TRN_FRAME
     ; A builtin sequence: take its length as the bound.  Only these, by name:
     ; a user class with both __len__ and __getitem__ gets an sq_length too,
     ; and for a mapping its length is not an index bound either.
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     je .trn_bounded
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .trn_bounded
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .trn_bounded
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .trn_bounded
     lea rdx, [rel bytearray_type]
     cmp rcx, rdx
@@ -1164,7 +1158,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     ; rax = the mapped value, owned.  None deletes, an int is an ordinal, a
     ; str is substituted whole.
     mov r12, rax
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .trn_drop
     ; int_is_integer, not V_IS_INT: the mapped value may be a heap int, a bool
     ; or an int subclass, and an immediate-only test called all three "not an
@@ -1177,8 +1171,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     V_TEST_PTR rax, rcx
     ja .trn_bad_value
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .trn_append_r12
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .trn_bad_value
@@ -1326,7 +1319,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     ; int as a PyStrObject.  The later arguments are checked FIRST, which is
     ; the order CPython's own argument clinic runs in: maketrans(1, 2) is
     ; reported against argument 2, not argument 1.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call smt_is_str
     test eax, eax
     jnz .smt_second_str
@@ -1336,7 +1329,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     cmp qword [rbp - SMT_NARGS], 3
     jne .smt_third_ok
     mov rax, [rbp - SMT_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call smt_is_str
     test eax, eax
     jnz .smt_third_ok
@@ -1355,7 +1348,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     mov rcx, [rdi]                 ; args[0] payload (from str)
     mov [rbp - SMT_FROM], rcx
 
-    mov rcx, [rdi + 8]            ; args[1] payload (to str)
+    mov rcx, [rdi + ARG1]            ; args[1] payload (to str)
     mov [rbp - SMT_TO], rcx
 
     ; Equal lengths in CODE POINTS, and a table keyed by code point.  Both
@@ -1414,7 +1407,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     cmp qword [rbp - SMT_NARGS], 3
     jne .smt_finish
     mov rax, [rbp - SMT_ARGS]
-    mov rax, [rax + 16]
+    mov rax, [rax + ARG2]
     mov [rbp - SMT_TO], rax
     xor r13d, r13d
 .smt_del_loop:
@@ -1457,8 +1450,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     ja .smt_one_not_dict
     ; CPython takes an exact dict here, not a subclass of one.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .smt_one_not_dict
     call dict_new
     mov r12, rax                    ; the table being built
@@ -1487,16 +1479,13 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     V_TEST_PTR rdi, rax
     ja .smt_key_bad_pop
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .smt_key_int_obj
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .smt_key_int_obj
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .smt_key_int_obj
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .smt_key_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .smt_key_str
@@ -1611,8 +1600,7 @@ DEF_FUNC_BARE_LOCAL smt_is_str
     V_TEST_PTR rdi, rax
     ja .sis_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .sis_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .sis_yes
@@ -1700,14 +1688,14 @@ DEF_FUNC str_method_removeprefix
     push r14
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .rp_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .rp_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; prefix
+    mov r12, [rdi + ARG1]     ; prefix
     mov r13, [rbx + PyStrObject.ob_size]   ; self len
     mov r14, [r12 + PyStrObject.ob_size]   ; prefix len
 
@@ -1741,8 +1729,7 @@ DEF_FUNC str_method_removeprefix
     ret
 
 .rmpfx_return_self:
-    lea rcx, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, str_type
     jne .rmpfx_copy_base
     mov rax, rbx
     INCREF rax
@@ -1790,14 +1777,14 @@ DEF_FUNC str_method_removesuffix
     push r14
 
     ; Validate args[1] is a string
-    mov rax, [rdi + 8]         ; args[1]
+    mov rax, [rdi + ARG1]         ; args[1]
     V_TEST_PTR rax, rcx
     ja .rs_type_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rcx, rdx, .rs_type_error
 
     mov rbx, [rdi]          ; self
-    mov r12, [rdi + 8]     ; suffix
+    mov r12, [rdi + ARG1]     ; suffix
     mov r13, [rbx + PyStrObject.ob_size]   ; self len
     mov r14, [r12 + PyStrObject.ob_size]   ; suffix len
 
@@ -1837,8 +1824,7 @@ DEF_FUNC str_method_removesuffix
     ret
 
 .rmsfx_return_self:
-    lea rcx, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, str_type
     jne .rmsfx_copy_base
     mov rax, rbx
     INCREF rax
@@ -1897,7 +1883,7 @@ DEF_FUNC str_method_encode, SE_FRAME
     push rbx
     push r12
     ; args[0] = self, optional encoding= and errors=
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - SE_ARGS], rax
     mov rbx, [rdi]
     mov [rbp - SE_SELF], rbx

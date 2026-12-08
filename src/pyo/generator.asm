@@ -447,8 +447,7 @@ DEF_FUNC gen_iternext
 
 .exhausted:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .exhausted_plain
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
 .exhausted_plain:
@@ -488,8 +487,7 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
 
     ; Check if async_gen_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     je .p479_async
 
     ; gen_type or coro_type: check StopIteration
@@ -501,8 +499,7 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
     jz .p479_done
 
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .p479_coro_msg
     CSTRING r13, "generator raised StopIteration"
     jmp .p479_wrap
@@ -564,11 +561,9 @@ END_FUNC gen_pep479_check
 ;; gen_ignored_exit_error(rdi = PyGenObject *gen) -> void (sets RuntimeError)
 DEF_FUNC_LOCAL gen_ignored_exit_error
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gie_coro
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     je .gie_agen
     SET_EXC exc_RuntimeError_type, "generator ignored GeneratorExit"
     leave
@@ -762,8 +757,7 @@ DEF_FUNC_LOCAL gen_dealloc_close, GDC_FRAME
     test rax, rax
     jz .gdc_free
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_GeneratorExit_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_GeneratorExit_type
     je .gdc_swallow
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
@@ -1068,8 +1062,7 @@ DEF_FUNC gen_dealloc, GD_FRAME
     jz .no_frame
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gd_check_suspended
-    lea rax, [rel coro_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, coro_type
     jne .gd_just_free
     mov rdi, rbx
     extern gc_mark_finalized
@@ -1410,8 +1403,7 @@ DEF_FUNC gen_send
 
 .gs_exhausted:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .gs_exhausted_plain
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
 .gs_exhausted_plain:
@@ -1425,8 +1417,7 @@ DEF_FUNC gen_send
 
 .gs_just_started_err:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gs_just_started_coro
     SET_EXC exc_TypeError_type, "can't send non-None value to a just-started generator"
     jmp .gs_just_started_ret
@@ -1465,14 +1456,11 @@ DEF_FUNC_LOCAL gt_is_generator_exit
     V_TEST_PTR rdi, rax
     ja .gige_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gige_class
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gige_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .gige_class
     mov rdi, rax                ; an instance: ask about its type
 .gige_class:
@@ -1634,11 +1622,9 @@ DEF_FUNC gen_throw, GT_FRAME
     V_TEST_PTR rax, rcx
     ja .gt_unlink_local             ; an immediate has no throw
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel gen_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, gen_type
     je .gt_forward_gen
-    lea rdx, [rel coro_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, coro_type
     je .gt_forward_gen
     lea rdx, [rel async_gen_type]
     cmp rcx, rdx
@@ -1723,12 +1709,10 @@ DEF_FUNC gen_throw, GT_FRAME
     ; re-raise.
     mov rax, [r12 + PyObject.ob_type]
     extern exc_metatype
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gt_from_class
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gt_from_class
     lea rcx, [rel type_type]
     cmp rax, rcx
@@ -1881,8 +1865,7 @@ DEF_FUNC gen_throw, GT_FRAME
     ; An already-exhausted coroutine rejects throw() with RuntimeError just
     ; like send(), rather than re-raising the thrown exception.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .gt_exh_not_coro
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
     RET_NULL
@@ -1900,14 +1883,11 @@ DEF_FUNC gen_throw, GT_FRAME
     ; tp_base off it -- a segfault in type_mro_next, several frames away.
     ; The live path above learned this; this one had not.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gt_exh_from_class
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gt_exh_from_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .gt_exh_from_class
     ; Already an instance: raise it as it stands.
     mov rdi, r12
@@ -2018,14 +1998,11 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     mov [rbp - GCI_IT], rdi
     mov [rbp - GCI_ORIG], rdi
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .gci_generator
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gci_generator
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     jne .gci_by_name
 .gci_generator:
     mov rdi, [rbp - GCI_IT]
@@ -2157,8 +2134,7 @@ DEF_FUNC gen_close_impl, GC_FRAME
     test rax, rax
     jz .gc_done
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_GeneratorExit_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_GeneratorExit_type
     je .gc_swallow
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
@@ -2596,7 +2572,7 @@ DEF_FUNC _gen_send_impl, GSI_FRAME
 
     mov rax, rdi               ; save args ptr
     mov rbx, [rax]            ; rbx = gen (save for return value access)
-    mov rsi, [rax + 8]        ; value = args[1] (Value)
+    mov rsi, [rax + ARG1]        ; value = args[1] (Value)
     mov rdi, rbx              ; gen = args[0]
     call gen_send
     test rax, rax
@@ -2796,7 +2772,7 @@ END_FUNC _get_gen_throw_builtin
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 gen_name_str:       db "generator", 0
 gen_repr_str:       db "generator object", 0
@@ -2805,6 +2781,7 @@ coro_repr_str:      db "coroutine object", 0
 async_gen_name_str: db "async_generator", 0
 async_gen_repr_str: db "async_generator object", 0
 
+section .data
 ; Cached builtin singletons for gen methods
 align 8
 _gen_send_cache: dq 0
@@ -2923,10 +2900,12 @@ async_gen_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 ags_name_str: db "async_generator_asend", 0
 
 align 8
 agw_name_str: db "async_generator_wrapped_value", 0
+section .data
 align 8
 global async_gen_wrapped_type
 async_gen_wrapped_type:
@@ -2978,7 +2957,9 @@ async_gen_asend_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 agt_name_str: db "async_generator_athrow", 0
+section .data
 align 8
 global async_gen_athrow_type
 async_gen_athrow_type:
@@ -3169,7 +3150,7 @@ gd_ignored_len  equ $ - gd_ignored_msg - 1
 section .text
 
 ;; ============================================================================
-;; async_gen_dunder_aiter(rdi = args Value[], rsi = nargs)
+;; async_gen_method_aiter(rdi = args Value[], rsi = nargs)
 ;;   -> (rax = args[0], rdx = heap ptr) -- an async generator is its own
 ;;      async iterator
 ;;
@@ -3179,8 +3160,8 @@ section .text
 ;; and aiter(g) refused a genuine async generator.
 ;; Fails: 0
 ;; ============================================================================
-global async_gen_dunder_aiter
-DEF_FUNC async_gen_dunder_aiter
+global async_gen_method_aiter
+DEF_FUNC async_gen_method_aiter
     test rsi, rsi
     jz .agda_error
     mov rax, [rdi]
@@ -3194,15 +3175,15 @@ DEF_FUNC async_gen_dunder_aiter
     SET_EXC exc_TypeError_type, "__aiter__() takes exactly one argument"
     leave
     ret
-END_FUNC async_gen_dunder_aiter
+END_FUNC async_gen_method_aiter
 
 ;; ============================================================================
-;; async_gen_dunder_anext(rdi = args Value[], rsi = nargs)
+;; async_gen_method_anext(rdi = args Value[], rsi = nargs)
 ;;   -> the awaitable the next value comes from, as tp_iternext gives it
 ;; Fails: 0
 ;; ============================================================================
-global async_gen_dunder_anext
-DEF_FUNC async_gen_dunder_anext
+global async_gen_method_anext
+DEF_FUNC async_gen_method_anext
     test rsi, rsi
     jz .agdn_error
     mov rdi, [rdi]
@@ -3213,7 +3194,7 @@ DEF_FUNC async_gen_dunder_anext
     SET_EXC exc_TypeError_type, "__anext__() takes exactly one argument"
     leave
     ret
-END_FUNC async_gen_dunder_anext
+END_FUNC async_gen_method_anext
 
 ;; ============================================================================
 ;; gen_get_yieldfrom(rdi = the generator) -> rax = the sub-iterator, owned,
@@ -3332,9 +3313,9 @@ DEF_FUNC_LOCAL coro_wrapper_new, 8
     ret
 END_FUNC coro_wrapper_new
 
-;; coro_dunder_await(rdi = args, rsi = nargs) -> owned PyCoroWrapperObject*
+;; coro_method_await(rdi = args, rsi = nargs) -> owned PyCoroWrapperObject*
 ;; Fails: 0
-DEF_FUNC coro_dunder_await
+DEF_FUNC coro_method_await
     NO_KEYWORDS_RET "__await__() takes no keyword arguments", .cda_fail
     cmp rsi, 1
     jne .cda_arity
@@ -3348,7 +3329,7 @@ DEF_FUNC coro_dunder_await
     RET_NULL
     leave
     ret
-END_FUNC coro_dunder_await
+END_FUNC coro_method_await
 
 ;; coro_wrapper_iter(rdi = self) -> owned self
 DEF_FUNC_LOCAL coro_wrapper_iter
@@ -3434,7 +3415,7 @@ DEF_FUNC coro_wrapper_send, CWS_FRAME
     mov rax, [rdi]
     mov rax, [rax + PyCoroWrapperObject.cw_coro]
     mov [rbp - CWS_A0], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - CWS_A1], rax
     lea rdi, [rbp - CWS_A0]
     call _gen_send_impl         ; err: propagate
@@ -3463,15 +3444,15 @@ DEF_FUNC coro_wrapper_throw, CWT_FRAME
     mov rax, [rdi]
     mov rax, [rax + PyCoroWrapperObject.cw_coro]
     mov [rbp - CWT_A0], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - CWT_A1], rax
     cmp rsi, 3
     jb .cwt_call
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     mov [rbp - CWT_A2], rax
     cmp rsi, 4
     jb .cwt_call
-    mov rax, [rdi + 24]
+    mov rax, [rdi + ARG3]
     mov [rbp - CWT_A3], rax
 .cwt_call:
     lea rdi, [rbp - CWT_A0]
@@ -3508,9 +3489,9 @@ DEF_FUNC coro_wrapper_close, CWC_FRAME
     ret
 END_FUNC coro_wrapper_close
 
-;; coro_wrapper_dunder_iter(rdi = args, rsi = nargs) -> self
+;; coro_wrapper_method_iter(rdi = args, rsi = nargs) -> self
 ;; Fails: 0
-DEF_FUNC coro_wrapper_dunder_iter
+DEF_FUNC coro_wrapper_method_iter
     NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .cwdi_fail
     cmp rsi, 1
     jne .cwdi_bad
@@ -3524,7 +3505,7 @@ DEF_FUNC coro_wrapper_dunder_iter
     RET_NULL
     leave
     ret
-END_FUNC coro_wrapper_dunder_iter
+END_FUNC coro_wrapper_method_iter
 
 section .rodata
 coro_wrapper_name: db "coroutine_wrapper", 0

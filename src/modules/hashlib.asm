@@ -390,11 +390,9 @@ DEF_FUNC_LOCAL hc_buffer, HB_FRAME
     V_TEST_PTR rdi, rax
     ja .bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .is_bytearray
 
     ; A SUBCLASS of either is bytes-like too, and refusing one is not a
@@ -457,8 +455,7 @@ DEF_FUNC_LOCAL hc_lookup, HL_FRAME
     mov rbx, rdi                ; the wanted name
     lea r12, [rel hc_name_table]
 .row:
-    lea rax, [rel hc_name_table_end]
-    cmp r12, rax
+    CMP_SYM r12, hc_name_table_end
     jae .miss
     mov rdi, rbx
     mov rsi, [r12]              ; the Python-side spelling

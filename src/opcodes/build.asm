@@ -225,8 +225,7 @@ DEF_FUNC_BARE op_binary_subscr
     ; is what typing and the ABCs read to decide whether something is
     ; subscriptable at all.
     mov rdi, [rsp + BSUB_OBJ]
-    lea rax, [rel type_type]
-    cmp rdi, rax
+    IS_TYPE rdi, type_type
     jne .cgi_lookup
     mov rsi, [rsp + BSUB_KEY]       ; key Value
     extern generic_alias_new
@@ -247,12 +246,10 @@ DEF_FUNC_BARE op_binary_subscr
 
     ; Check if it's a classmethod wrapper — unwrap keeping an owned ref.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_type
     je .cgi_unwrap_cm
     extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_descriptor_type
     jne .cgi_not_classmethod
 .cgi_unwrap_cm:
 
@@ -1164,12 +1161,10 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; Get iterable type to extract items
     mov rax, [rsi + PyObject.ob_type]
 
-    lea rdx, [rel tuple_type]
-    cmp rax, rdx
+    IS_TYPE rax, tuple_type
     je .extend_tuple
 
-    lea rdx, [rel list_type]
-    cmp rax, rdx
+    IS_TYPE rax, list_type
     je .extend_list
 
     ; Generic iterable: use tp_iter/tp_iternext
@@ -1476,7 +1471,7 @@ DEF_FUNC_BARE op_contains_op
     call dunder_lookup
     test rax, rax               ; owned Value; 0 is the miss
     jz .contains_iter_fallback  ; genuinely not defined
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .contains_type_error
     DECREF_V_VM rax, rcx
 
@@ -1749,8 +1744,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     V_TEST_PTR rax, rcx
     ja .bslc_slow
     extern str_type
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     jne .bslc_slow
     mov r8, [rax + PyStrObject.ob_size]
     cmp r8, [rax + PyStrObject.ob_length]
@@ -2100,12 +2094,10 @@ DEF_FUNC op_dict_update
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rdx, .du_mapping
     extern dict_tp_iter
-    lea rdx, [rel dict_tp_iter]
-    cmp [rax + PyTypeObject.tp_iter], rdx
+    CMP_SYM qword [rax + PyTypeObject.tp_iter], dict_tp_iter
     jne .du_mapping
 
-    lea rdx, [rel dict_type]
-    cmp rax, rdx
+    IS_TYPE rax, dict_type
     jne .du_reserve
 
     mov rdi, [rbp - DU_DICT]
@@ -2343,13 +2335,11 @@ DEF_FUNC op_dict_merge
     ; __iter__ (e.g. OrderedDict) and non-dict mappings go through keys() and
     ; indexing so custom ordering is honored.
     REQUIRE_DICT_TYPE rax, rdx, .dm_try_mapping
-    lea rdx, [rel dict_tp_iter]
-    cmp [rax + PyTypeObject.tp_iter], rdx
+    CMP_SYM qword [rax + PyTypeObject.tp_iter], dict_tp_iter
     jne .dm_try_mapping
 .dm_have_dict:
 
-    lea rdx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rsi, dict_type
     jne .dm_reserve
 
     mov rdi, [rbp - DM_DICT]
@@ -2738,11 +2728,9 @@ DEF_FUNC op_set_update
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .su_from_set
     ; Exact lists and tuples expose their size without invoking Python.
-    lea rdx, [rel list_type]
-    cmp rax, rdx
+    IS_TYPE rax, list_type
     je .su_presize
-    lea rdx, [rel tuple_type]
-    cmp rax, rdx
+    IS_TYPE rax, tuple_type
     jne .su_sized
 .su_presize:
     mov rsi, [rsi + PyVarObject.ob_size]

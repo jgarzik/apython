@@ -719,11 +719,9 @@ DEF_FUNC_BARE int_unwrap
     V_TEST_PTR rdi, rax
     ja .none
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .exact
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .exact
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .none

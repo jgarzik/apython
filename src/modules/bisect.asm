@@ -115,8 +115,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
     mov rcx, [rdi + PyObject.ob_type]
 
     ; Fast path: exact list
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     jne .chk_tuple
     cmp rsi, [rdi + PyListObject.ob_size]
     jae .oob
@@ -127,8 +126,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
     ret
 
 .chk_tuple:
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .chk_general
     cmp rsi, [rdi + PyTupleObject.ob_size]
     jae .oob
@@ -140,8 +138,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
 
 .chk_general:
     ; Reject exact dict (not a sequence)
-    lea rdx, [rel dict_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, dict_type
     je .not_seq
 
     ; Prefer mp_subscript (covers custom __getitem__, str, bytes, range, array, UserList, etc.)

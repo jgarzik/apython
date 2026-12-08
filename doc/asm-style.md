@@ -103,6 +103,7 @@ section .text
 | Kind | Convention | Examples |
 |------|-----------|----------|
 | Global functions | `snake_case` | `type_call`, `str_from_cstr` |
+| Type methods (regular and dunder) | `<type>_method_<name>` | `list_method_append`, `dict_method_len` |
 | Local labels | `.dot_prefixed` | `.fail`, `.done`, `.not_found` |
 | Constants and `equ` | `UPPER_SNAKE` | `V_INT_LO`, `OBJ_HEADER_SIZE` |
 | Frame-layout `equ` | 2-3 letter prefix + field | `CL_NARGS`, `LA_OBJ` |
@@ -166,11 +167,13 @@ Every function has a docblock between heavy separators of exactly 79 columns
 - `*_steal*` helpers take ownership of their argument only on success; on
   failure the caller still owns it.
 
-### Named frame slots
+### Named frame and argument slots
 
-Never write a raw `[rbp - N]`. Define `equ` constants with a 2-3 letter prefix
+Never write a raw `[rbp - N]` or index a `Value[]` argument vector as raw
+`[reg + 8]`. Define frame-slot `equ` constants with a 2-3 letter prefix
 between the docblock and `DEF_FUNC`, and give the frame size a comment with
-the alignment arithmetic:
+the alignment arithmetic. Index `args` with `ARG0`..`ARG15` from `macros.inc`
+(or per-function semantic `equ`s); lint enforces both.
 
 ```nasm
 SA_OBJ    equ 8
@@ -205,7 +208,8 @@ SysV requires `rsp % 16 == 0` at every `call`.
   parities; it starts with `NORETURN_ALIGN` if it never returns, or aligns
   `rsp` itself.
 - Use `; lint: pushes=N` on a `DEF_FUNC` line only when entry pushes happen
-  on a path lint cannot trace.
+  on a path lint cannot trace, and `; lint: aligned-entry` on a
+  `DEF_FUNC_BARE` shared exit reached only by `jmp` from a framed function.
 
 A misaligned call often surfaces far from its cause, for example as a fault
 inside a C library or a spurious out-of-memory error.
@@ -337,7 +341,8 @@ my_type:
 - A static type object is a flat run of `dq` in `PyTypeObject` order with a
   trailing `; tp_field` comment on each line. Lint checks the count.
 - Use `alignb`, not `align`, inside `section .bss`.
-- NUL-terminate C strings. Put constant strings in `.rodata`.
+- NUL-terminate C strings. Put constant strings in `.rodata` (enforced by
+  lint; waive genuinely writable inline payloads with `; lint: mutable`).
 - Write an explicit `section .text` before any function that follows data.
 
 ## Macro API
@@ -385,7 +390,10 @@ operands must be distinct registers.
 | `V_PACK_I64 i, scratch` | int64 to `Value`, boxing out of range. Contains a `call`; scratch is not `rax` |
 | `V_INT(n)` | Assemble-time `Value` constant: `mov rdx, V_INT(0)` |
 | `VALUE_EQ_FAST elem, needle, scratch, eq_lbl, ne_lbl` | Identity and immediate equality fast path for containers |
-| `IS_NONE v, scratch` | `ZF = 1` if `v` is `None`; `v` may be memory |
+| `IS_NONE v` | `ZF = 1` if register `v` is `None` (immediate compare, no scratch clobbered) |
+| `IS_TYPE reg, type_sym` | Compare a type-pointer register against a `PyTypeObject` symbol address |
+| `IS_OBJ_TYPE obj, type_sym` | Compare `[obj + PyObject.ob_type]` directly against a `PyTypeObject` symbol |
+| `CMP_SYM lhs, sym` | Compare a 64-bit register or `qword [mem]` against a link-time symbol address |
 | `LOAD_NONE dst` | Load `None`; immortal, so no refcount write |
 | `INT_OBJ_LIMBS dst, obj`, `INT_OBJ_I64 obj, scratch, wide_lbl` | A heap int's limb pointer, or its value when it fits an int64 |
 
@@ -591,7 +599,7 @@ Prefer the shorter encoding when it is equivalent:
 | `mov eax, 5` | `mov rax, 5` | A 32-bit write zero-extends |
 | `mov edi, edi` | `and rdi, 0xffffffff` | Same zero-extension |
 | `lea` | `shl` + `add` | Preserves flags |
-| `cmp reg, symbol` | `lea tmp, [rel symbol]` + `cmp reg, tmp` | One instruction, no scratch; an address is a 32-bit immediate |
+| `IS_TYPE` / `IS_OBJ_TYPE` / `CMP_SYM` | `lea tmp, [rel symbol]` + `cmp lhs, tmp` | One instruction, no scratch; an address is a 32-bit immediate (enforced by lint when `tmp` is dead) |
 
 Lint enforces the first four. When live flags require the longer form,
 annotate the line with `; lint: flags` and name the live flag.
@@ -637,6 +645,8 @@ docstring states its rule, and a failure prints the fix.
 - Lint's reach depends on structure. Keep `DEF_FUNC*` and `END_FUNC` at
   column 0 and give every function a matching `END_FUNC`.
 - Opt-out annotations (`; lint: flags`, `; lint: exported`,
-  `; lint: callee-saved`, `; lint: pushes=N`, `; err: <reason>`) are for cases
-  lint cannot judge. State the reason.
+  `; lint: callee-saved`, `; lint: pushes=N`, `; lint: aligned-entry`,
+  `; lint: mutable`, `; lint: not-a-method`, `; lint: raw-offset`,
+  `; lint: keep-lea`, `; err: <reason>`) are for cases lint cannot judge.
+  State the reason.
 - A new check needs a fixture in `tests/lint_selftest.py`.

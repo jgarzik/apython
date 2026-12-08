@@ -1146,8 +1146,7 @@ DEF_FUNC_LOCAL range_obj_richcompare, RRC_FRAME
     V_TEST_PTR r12, rax
     ja .rrc_notimpl
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel range_obj_type]
-    cmp rax, rcx
+    IS_TYPE rax, range_obj_type
     jne .rrc_notimpl
 
     ; A wide range on either side is compared over objects: neither its
@@ -1353,11 +1352,9 @@ DEF_FUNC_BARE_LOCAL range_is_exact_int_or_bool
     V_TEST_PTR rdi, rax
     ja .rie_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .rie_yes
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .rie_yes
 .rie_no:
     xor eax, eax
@@ -1386,11 +1383,9 @@ DEF_FUNC_LOCAL range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     V_TEST_PTR rdi, rax
     ja .rai_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .rai_exact_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     jne .rai_no
 .rai_exact_int:
     push rdi
@@ -1586,7 +1581,7 @@ DEF_FUNC range_method_index, RMI_FRAME
     cmp rsi, 2
     jne .rmi_arity
     mov rbx, [rdi]              ; self
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov [rbp - RMI_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmi_wide
@@ -1684,7 +1679,7 @@ DEF_FUNC range_method_count, RMC_FRAME
     cmp rsi, 2
     jne .rmc_arity
     mov rbx, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov [rbp - RMC_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmc_wide
@@ -1766,13 +1761,13 @@ DEF_RANGE_GETTER step
 ;; tp_dict at all -- every one of these lived only in a slot.  The stdlib asks
 ;; by name: collections.abc.Sequence.register(range) leans on __getitem__ and
 ;; __len__ being there, and reversed(range(n)) goes through __reversed__.
-;; range_dunder_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
+;; range_method_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
 ;; Fails: 0
-DEF_FUNC range_dunder_getitem
+DEF_FUNC range_method_getitem
     cmp rsi, 2
     jne .rdg_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call range_obj_mp_subscript ; err: its 0 is this builtin's own answer
     leave
@@ -1781,12 +1776,12 @@ DEF_FUNC range_dunder_getitem
     SET_EXC exc_TypeError_type, "__getitem__() takes exactly one argument"
     leave
     ret
-END_FUNC range_dunder_getitem
+END_FUNC range_method_getitem
 
 ;; ============================================================================
-;; range_dunder_reversed(rdi = args, rsi = nargs) -> rax = Value or 0
+;; range_method_reversed(rdi = args, rsi = nargs) -> rax = Value or 0
 ;; ============================================================================
-DEF_FUNC range_dunder_reversed
+DEF_FUNC range_method_reversed
     test rsi, rsi
     jz .rdr_bad
     mov rdi, [rdi]
@@ -1797,7 +1792,7 @@ DEF_FUNC range_dunder_reversed
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
     leave
     ret
-END_FUNC range_dunder_reversed
+END_FUNC range_method_reversed
 
 ;; ============================================================================
 ;; range_binop(Value left, Value right, int op) -> rax = Value, owned, or 0
@@ -2285,7 +2280,7 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov [rbp - RCB_UPPER], rcx
     mov [rbp - RCB_NEG], r8
 
-    IS_NONE rdi, rax
+    IS_NONE rdi
     jne .rcb_given
     ; None: the end the step comes from.
     cmp qword [rbp - RCB_NEG], 0
@@ -2401,7 +2396,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     ; The slice's own step, defaulting to 1.
     mov rsi, [rbp - RWS_SLICE]
     mov rdi, [rsi + PySliceObject.step]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     jne .rws_step_given
     mov rax, V_INT(1)
     mov rdi, rax
@@ -2915,7 +2910,7 @@ END_FUNC init_iter_types
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 list_iter_name: db "list_iterator", 0
 tuple_iter_name: db "tuple_iterator", 0
@@ -2923,6 +2918,7 @@ range_iter_name: db "range_iterator", 0
 longrange_iter_name: db "longrange_iterator", 0
 range_obj_name: db "range", 0
 
+section .data
 ; List iterator type
 align 8
 global list_iter_type

@@ -182,8 +182,7 @@ DEF_FUNC type_apply_set_name, TSN_FRAME
     V_TEST_PTR r8, r9
     ja .tsn_note_qname
     mov r9, [r8 + PyObject.ob_type]
-    lea r10, [rel str_type]
-    cmp r9, r10
+    IS_TYPE r9, str_type
     jne .tsn_note_qname
     lea r8, [r8 + PyStrObject.data]
     jmp .tsn_note_cls
@@ -492,8 +491,7 @@ DEF_FUNC type_wrap_implicit_classmethods, TWI_FRAME
     ja .twi_release
     mov rcx, [rax + PyObject.ob_type]
     extern func_type
-    lea rdx, [rel func_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, func_type
     jne .twi_drop_release
 
     push rax                    ; [rsp + 8] is the one-element argument array (owned func)

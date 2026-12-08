@@ -324,8 +324,7 @@ DEF_FUNC_BARE_LOCAL sort_scan_types
     mov r8, [rdi]
     V_TEST_PTR r8, rax
     ja .sst_scan
-    lea rax, [rel tuple_type]
-    cmp [r8 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r8, tuple_type
     jne .sst_scan
     cmp qword [r8 + PyTupleObject.ob_size], 0
     jle .sst_scan
@@ -368,8 +367,7 @@ DEF_FUNC_BARE_LOCAL sort_scan_types
 .sst_not_float:
     V_TEST_PTR r8, rcx
     ja .sst_have_kind
-    lea rcx, [rel str_type]
-    cmp [r8 + PyObject.ob_type], rcx
+    IS_OBJ_TYPE r8, str_type
     jne .sst_have_kind
     mov eax, 3
 .sst_have_kind:

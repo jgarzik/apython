@@ -377,8 +377,7 @@ DEF_FUNC_BARE op_load_name
     test rdi, rdi
     jz .try_globals
 
-    lea rdx, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rdi, dict_type
     jne .locals_mapping
 
     ; Try locals first: dict_get(locals, name)
@@ -594,8 +593,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; metatype's -- and the property arm below needs to know.
     extern type_getattr
     extern type_getattr_meta
-    lea rdx, [rel type_getattr]
-    cmp rax, rdx
+    CMP_SYM rax, type_getattr
     je .la_call_type_getattr
     ; A heaptype instance answers through instance_getattr_where so we know
     ; whether the result came from the INSTANCE dict: values stored in an
@@ -603,13 +601,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern instance_getattr
     extern instance_getattr_where
     lea r10, [rel instance_getattr_where]
-    lea rdx, [rel instance_getattr]
-    cmp rax, rdx
+    CMP_SYM rax, instance_getattr
     je .la_call_where
     extern exc_getattr
     extern exc_getattr_where
-    lea rdx, [rel exc_getattr]
-    cmp rax, rdx
+    CMP_SYM rax, exc_getattr
     jne .la_call_getattr
     lea r10, [rel exc_getattr_where]
 .la_call_where:
@@ -789,16 +785,13 @@ DEF_FUNC op_load_attr, LA_FRAME
     ja .la_check_flag          ; not a heap pointer — skip descriptor check
     mov rcx, [rax + PyObject.ob_type]
 
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, staticmethod_type
     je .la_handle_staticmethod
 
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_type
     je .la_handle_classmethod
     extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_descriptor_type
     je .la_handle_classmethod
 
     lea rdx, [rel property_type]
@@ -1088,16 +1081,14 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; If attr is a bound method from tp_getattr (e.g. super().method, property,
     ; __getattr__), keep [NULL, bound_method] as CPython's _PyObject_GetMethod
     ; does so sys.monitoring CALL sees (bound_method, arg0) instead of self.
-    lea rdx, [rel method_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_type
     jne .la_not_py_method
     cmp qword [rbp - LA_FROM_TYPE], 0
     je .la_not_method
     jmp .la_unwrap_bound_method
 .la_not_py_method:
     extern method_wrapper_type
-    lea rdx, [rel method_wrapper_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_wrapper_type
     je .la_unwrap_bound_method
     ; A bound builtin_function_or_method (func_self != 0) or PYWRAP is already
     ; complete and must NOT push LA_OBJ as an extra self argument.
@@ -1151,42 +1142,31 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Static types using instance_getattr (e.g. partial, _lru_cache_wrapper)
     ; already bound methods into PyMethodObject above; anything else returned
     ; came from the instance __dict__ and must not bind self.
-    lea rcx, [rel instance_getattr]
-    cmp [rax + PyTypeObject.tp_getattr], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_getattr], instance_getattr
     je .la_not_method
     ; Module, function, descriptor wrappers, super, and bound methods answer
     ; from their own namespace rather than binding self.
-    lea rcx, [rel module_getattr]
-    cmp [rax + PyTypeObject.tp_getattr], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_getattr], module_getattr
     je .la_not_method
-    lea rcx, [rel func_type]
-    cmp rax, rcx
+    IS_TYPE rax, func_type
     je .la_not_method
-    lea rcx, [rel classmethod_type]
-    cmp rax, rcx
+    IS_TYPE rax, classmethod_type
     je .la_not_method
-    lea rcx, [rel classmethod_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, classmethod_descriptor_type
     je .la_not_method
     extern generic_alias_type
-    lea rcx, [rel generic_alias_type]
-    cmp rax, rcx
+    IS_TYPE rax, generic_alias_type
     je .la_not_method
-    lea rcx, [rel staticmethod_type]
-    cmp rax, rcx
+    IS_TYPE rax, staticmethod_type
     je .la_not_method
     extern super_type
-    lea rcx, [rel super_type]
-    cmp rax, rcx
+    IS_TYPE rax, super_type
     je .la_not_method
-    lea rcx, [rel method_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_type
     je .la_not_method
-    lea rcx, [rel method_wrapper_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_wrapper_type
     je .la_not_method
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
+    IS_TYPE rax, builtin_func_type
     je .la_not_method
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
 
@@ -1410,8 +1390,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp r8, [rbp - LA_ATTR]
     jne .la_prop_drop_call         ; a different answer: do not cache this one
     ; Exactly property, not a subclass of it: a subclass may define __get__.
-    lea rcx, [rel property_type]
-    cmp [r8 + PyObject.ob_type], rcx
+    IS_OBJ_TYPE r8, property_type
     jne .la_prop_drop_call
     mov rax, [r8 + PyPropertyObject.prop_get]
     push rax
@@ -1431,8 +1410,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The getter has to be a shape the handler can run inline.  Checking it
     ; here as well as at every hit is what keeps a lambda with a default, a
     ; builtin or a generator from installing and deopting for ever.
-    lea rcx, [rel func_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, func_type
     jne .la_prop_call
     OBJ_LOCK rax
     mov rcx, [rax + PyFuncObject.func_code]
@@ -1582,8 +1560,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     V_TEST_PTR rax, rcx
     ja .la_cm_flag1_bind
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel func_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, func_type
     je .la_cm_flag1_fast
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .la_cm_flag1_bind
@@ -1839,8 +1816,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super
-    lea rcx, [rel super_type]
-    cmp rax, rcx
+    IS_TYPE rax, super_type
     jne .lsa_shadowed
     extern eval_hook_mask
     test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
@@ -1913,7 +1889,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; object, whose constructor owns the declared class for as long as it
     ; lives.  Only a proxy ever reaches there.
     mov rdi, [rbp - LSA_SELF]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .lsa_unbound                 ; super(C, None) is CPython's UNBOUND super
     extern obj_declared_class
     call obj_declared_class
@@ -2214,11 +2190,9 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     V_TEST_PTR rax, rcx
     ja .lsa_check_flag
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, staticmethod_type
     je .lsa_staticmethod
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_type
     je .lsa_classmethod
     lea rdx, [rel classmethod_descriptor_type]
     cmp rcx, rdx
@@ -2334,8 +2308,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     V_TEST_PTR rax, rcx
     ja .lsa_attr_value
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel property_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, property_type
     je .lsa_attr_property
 .lsa_attr_value:
     mov [rbp - LSA_ATTR], rax
@@ -2583,8 +2556,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ; metatype's -- and the descriptor protocol below needs to know: a
     ; property found on the class is the property, one found on the metatype
     ; runs.  Nothing else has anything to report.
-    lea rdx, [rel type_getattr]
-    cmp rcx, rdx
+    CMP_SYM rcx, type_getattr
     je .ga_call_type_getattr
     ; The same question op_load_attr asks, and it has to get the same answer:
     ; tests/test_getattr_descriptors.py pins the two together.
@@ -2592,8 +2564,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     lea r10, [rel instance_getattr_where]
     cmp rcx, rdx
     je .ga_call_where
-    lea rdx, [rel exc_getattr]
-    cmp rcx, rdx
+    CMP_SYM rcx, exc_getattr
     jne .ga_call_getattr
     lea r10, [rel exc_getattr_where]
 .ga_call_where:

@@ -1070,8 +1070,7 @@ DEF_FUNC array_type_new, ATN_FRAME
     test rax, rax
     jz .atn_no_kw
     mov qword [gs:ThreadState.kw_names_pending], 0
-    lea rcx, [rel array_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, array_type
     je .atn_kw_err
     mov rcx, [rax + PyTupleObject.ob_size]
     sub rdx, rcx
@@ -1115,7 +1114,7 @@ DEF_FUNC array_type_new, ATN_FRAME
     cmp qword [rbp - ATN_NARGS], 2
     jb .atn_done
     mov rsi, [rbp - ATN_ARGS]
-    mov rsi, [rsi + 8]          ; args[1], one Value per slot
+    mov rsi, [rsi + ARG1]          ; args[1], one Value per slot
 
     ; Dispatch initializer like CPython's array_new:
     ;   - bytes / bytearray -> frombytes (raw scalar bytes)
@@ -1421,22 +1420,22 @@ extern array_inplace_repeat
 extern array_contains
 extern array_subscript_full
 extern array_ass_subscript_full
-extern array_m_add
-extern array_m_iadd
-extern array_m_mul
-extern array_m_imul
-extern array_m_contains
-extern array_m_delitem
-extern array_m_iter
-extern array_m_insert
-extern array_m_pop
-extern array_m_remove
-extern array_m_index
-extern array_m_count
-extern array_m_reverse
-extern array_m_copy
-extern array_m_deepcopy
-extern array_m_reduce_ex
+extern array_method_add
+extern array_method_iadd
+extern array_method_mul
+extern array_method_imul
+extern array_method_contains
+extern array_method_delitem
+extern array_method_iter
+extern array_method_insert
+extern array_method_pop
+extern array_method_remove
+extern array_method_index
+extern array_method_count
+extern array_method_reverse
+extern array_method_copy
+extern array_method_deepcopy
+extern array_method_reduce_ex
 extern array__array_reconstructor
 extern array_reconstructor_func
 extern array_str___dict__
@@ -1746,11 +1745,11 @@ section .text
 ;; The methods, each (args, nargs) with args[0] the array.
 ;; ============================================================================
 
-;; array_m_append(args, nargs) -> None, or 0 raising
-DEF_FUNC array_m_append
+;; array_method_append(args, nargs) -> None, or 0 raising
+DEF_FUNC array_method_append
     cmp rsi, 2
     jne .ama_arity
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rdx
     call array_append_value
@@ -1765,13 +1764,13 @@ DEF_FUNC array_m_append
     ret
 .ama_arity:
     FAIL exc_TypeError_type, "append() takes exactly one argument", .ama_fail
-END_FUNC array_m_append
+END_FUNC array_method_append
 
-;; array_m_extend(args, nargs) -> None, or 0 raising
-DEF_FUNC array_m_extend
+;; array_method_extend(args, nargs) -> None, or 0 raising
+DEF_FUNC array_method_extend
     cmp rsi, 2
     jne .ame_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     ; Extending with another array of a DIFFERENT typecode is a TypeError
     ; (unlike the constructor array(tc1, array(tc2, ...)), which iterates).
@@ -1798,10 +1797,10 @@ DEF_FUNC array_m_extend
     ret
 .ame_arity:
     FAIL exc_TypeError_type, "extend() takes exactly one argument", .ame_fail
-END_FUNC array_m_extend
+END_FUNC array_method_extend
 
-;; array_m_tolist(args, nargs) -> a list of the items
-DEF_FUNC array_m_tolist
+;; array_method_tolist(args, nargs) -> a list of the items
+DEF_FUNC array_method_tolist
     cmp rsi, 1
     jne .amt_arity
     mov rdi, [rdi]
@@ -1813,20 +1812,20 @@ DEF_FUNC array_m_tolist
     xor eax, eax
     leave
     ret
-END_FUNC array_m_tolist
+END_FUNC array_method_tolist
 
-;; array_m_fromlist(args, nargs) -> None, or 0 raising
+;; array_method_fromlist(args, nargs) -> None, or 0 raising
 ;; Requires a list (or list subclass) and rolls back partial appends on error.
 AMFL_ARR  equ 8
 AMFL_OLD  equ 16
 AMFL_FRAME equ 16               ; 0 pushes, 16-aligned
 extern list_type
-DEF_FUNC array_m_fromlist, AMFL_FRAME
+DEF_FUNC array_method_fromlist, AMFL_FRAME
     cmp rsi, 2
     jne .amfl_arity
     mov rax, [rdi]
     mov [rbp - AMFL_ARR], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .amfl_not_list
     mov rcx, [rsi + PyObject.ob_type]
@@ -1864,11 +1863,11 @@ DEF_FUNC array_m_fromlist, AMFL_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC array_m_fromlist
+END_FUNC array_method_fromlist
 
-;; array_m_tobytes(args, nargs) -> the raw buffer as bytes
-global array_m_tobytes
-DEF_FUNC array_m_tobytes, 8
+;; array_method_tobytes(args, nargs) -> the raw buffer as bytes
+global array_method_tobytes
+DEF_FUNC array_method_tobytes, 8
     push rbx
     cmp rsi, 1
     jne .amb_arity
@@ -1893,7 +1892,7 @@ DEF_FUNC array_m_tobytes, 8
     pop rbx
     leave
     ret
-END_FUNC array_m_tobytes
+END_FUNC array_method_tobytes
 
 ;; ============================================================================
 ;; array_frombytes_raw(rdi = arr, rsi = bytes-like Value) -> eax = 1 or 0
@@ -1980,12 +1979,12 @@ DEF_FUNC array_frombytes_raw, AFB_FRAME
     jmp .afb_rel_fail
 END_FUNC array_frombytes_raw
 
-;; array_m_frombytes(args, nargs) -> None
-global array_m_frombytes
-DEF_FUNC array_m_frombytes
+;; array_method_frombytes(args, nargs) -> None
+global array_method_frombytes
+DEF_FUNC array_method_frombytes
     cmp rsi, 2
     jne .amfb_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_frombytes_raw
     ERR_NULL .amfb_fail
@@ -1999,7 +1998,7 @@ DEF_FUNC array_m_frombytes
     xor eax, eax
     leave
     ret
-END_FUNC array_m_frombytes
+END_FUNC array_method_frombytes
 
 ;; ============================================================================
 ;; array_fromunicode_str(rdi = arr, rsi = str Value) -> eax = 1 or 0
@@ -2021,8 +2020,7 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     V_TEST_PTR rsi, rax
     ja .afu_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .afu_str_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .afu_not_str
@@ -2131,11 +2129,11 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     FAIL exc_TypeError_type, "fromunicode() argument must be str", .afu_fail
 END_FUNC array_fromunicode_str
 
-;; array_m_fromunicode(args, nargs) -> None
-DEF_FUNC array_m_fromunicode
+;; array_method_fromunicode(args, nargs) -> None
+DEF_FUNC array_method_fromunicode
     cmp rsi, 2
     jne .amfu_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_fromunicode_str
     ERR_NULL .amfu_fail
@@ -2149,7 +2147,7 @@ DEF_FUNC array_m_fromunicode
     xor eax, eax
     leave
     ret
-END_FUNC array_m_fromunicode
+END_FUNC array_method_fromunicode
 
 ;; ============================================================================
 ;; array_tounicode_str(rdi = arr) -> rax = PyStrObject*, or 0
@@ -2316,8 +2314,8 @@ DEF_FUNC array_tounicode_str, ATU_FRAME
     ret
 END_FUNC array_tounicode_str
 
-;; array_m_tounicode(args, nargs) -> str
-DEF_FUNC array_m_tounicode
+;; array_method_tounicode(args, nargs) -> str
+DEF_FUNC array_method_tounicode
     cmp rsi, 1
     jne .amtu_arity
     mov rdi, [rdi]
@@ -2329,13 +2327,13 @@ DEF_FUNC array_m_tounicode
     xor eax, eax
     leave
     ret
-END_FUNC array_m_tounicode
+END_FUNC array_method_tounicode
 
-;; array_m_new(args, nargs) -> array.array.__new__(cls, typecode[, init])
+;; array_method_new(args, nargs) -> array.array.__new__(cls, typecode[, init])
 AMN_ARGS  equ 8
 AMN_NARGS equ 16
 AMN_FRAME equ 16            ; 0 pushes, 16-aligned
-DEF_FUNC array_m_new, AMN_FRAME
+DEF_FUNC array_method_new, AMN_FRAME
     mov [rbp - AMN_ARGS], rdi
     mov [rbp - AMN_NARGS], rsi
     mov rdx, rsi
@@ -2355,12 +2353,12 @@ DEF_FUNC array_m_new, AMN_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC array_m_new
+END_FUNC array_method_new
 
-;; array_m_init(args, nargs) -> None
+;; array_method_init(args, nargs) -> None
 ;; Matches object.__init__ on array.array (allows subclass __init__ calling
 ;; array.array.__init__(self) or default init forwarding).
-DEF_FUNC array_m_init
+DEF_FUNC array_method_init
     mov qword [gs:ThreadState.kw_names_pending], 0
     cmp rsi, 1
     jb .ami_arity
@@ -2373,7 +2371,7 @@ DEF_FUNC array_m_init
     xor eax, eax
     leave
     ret
-END_FUNC array_m_init
+END_FUNC array_method_init
 
 ;; ============================================================================
 ;; The two names fromfile and tofile look up, built once by
@@ -2396,7 +2394,7 @@ extern type_is_subtype
 extern exc_EOFError_type
 
 ;; ============================================================================
-;; array_m_fromfile(args, nargs) -> None, or 0 with an exception pending
+;; array_method_fromfile(args, nargs) -> None, or 0 with an exception pending
 ;;
 ;; `a.fromfile(f, n)` reads n ITEMS -- n * itemsize bytes -- with ONE call to
 ;; the file object's own read(), and APPENDS what came back to what the array
@@ -2428,16 +2426,16 @@ AFF_ARG    equ 48           ; the one-element argument array obj_call_n reads
 AFF_GOT    equ 56           ; how many bytes actually arrived
 AFF_ITEMS  equ 64           ; and how many whole items that is
 AFF_FRAME  equ 64           ; + 0 pushes = 64, 16-aligned
-DEF_FUNC array_m_fromfile, AFF_FRAME
+DEF_FUNC array_method_fromfile, AFF_FRAME
     cmp rsi, 3
     jne .aff_arity
     mov rax, [rdi]
     mov [rbp - AFF_ARR], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - AFF_FILE], rax
 
     ; The count, before anything is read or even looked up.
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index           ; an i64, or it raises and does not return
     ERR_M1 .idx_fail
     test rax, rax
@@ -2595,10 +2593,10 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC array_m_fromfile
+END_FUNC array_method_fromfile
 
 ;; ============================================================================
-;; array_m_tofile(args, nargs) -> None, or 0 with an exception pending
+;; array_method_tofile(args, nargs) -> None, or 0 with an exception pending
 ;;
 ;; tobytes() handed to the file object's own write().  It frames nothing, so
 ;; two tofile()s to one stream concatenate and only the reader's own typecode
@@ -2622,12 +2620,12 @@ ATF_FN    equ 24             ; the bound write, owned
 ATF_ARG   equ 32             ; the bytes, owned, and the argument array
 ATF_RES   equ 40             ; what write() answered, owned
 ATF_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
-DEF_FUNC array_m_tofile, ATF_FRAME
+DEF_FUNC array_method_tofile, ATF_FRAME
     cmp rsi, 2
     jne .atf_arity
     mov rax, [rdi]
     mov [rbp - ATF_ARR], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ATF_FILE], rcx
     cmp qword [rax + PyArrayObject.ob_size], 0
     jle .atf_done
@@ -2698,10 +2696,10 @@ DEF_FUNC array_m_tofile, ATF_FRAME
     call set_type_error_counted
     leave
     ret
-END_FUNC array_m_tofile
+END_FUNC array_method_tofile
 
 ;; ============================================================================
-;; array_m_byteswap(args, nargs) -> None, or 0 with an exception pending
+;; array_method_byteswap(args, nargs) -> None, or 0 with an exception pending
 ;;
 ;; Reverses the bytes of every item in place.  It is what reads a file written
 ;; on the other endianness, and it is the next thing every fromfile() caller
@@ -2713,7 +2711,7 @@ END_FUNC array_m_tofile
 ;; size, so it is unreachable until one does.
 ;; ============================================================================
 extern exc_RuntimeError_type
-DEF_FUNC array_m_byteswap, 8
+DEF_FUNC array_method_byteswap, 8
     push rbx
     cmp rsi, 1
     jne .abs_arity
@@ -2782,11 +2780,11 @@ DEF_FUNC array_m_byteswap, 8
     pop rbx
     leave
     ret
-END_FUNC array_m_byteswap
+END_FUNC array_method_byteswap
 
-;; array_m_buffer_info(args, nargs) -> (address, length)
+;; array_method_buffer_info(args, nargs) -> (address, length)
 ABI_TUP   equ 8
-DEF_FUNC array_m_buffer_info, 24
+DEF_FUNC array_method_buffer_info, 24
     push rbx
     cmp rsi, 1
     jne .abi_arity
@@ -2823,7 +2821,7 @@ DEF_FUNC array_m_buffer_info, 24
     pop rbx
     leave
     ret
-END_FUNC array_m_buffer_info
+END_FUNC array_method_buffer_info
 
 section .rodata
 array_empty_byte: db 0
@@ -2930,45 +2928,45 @@ DEF_FUNC array_module_create, AMC_FRAME
     test rax, rax
     jz .amc_out
     mov rbx, rax
-    AM_ADD_METHOD array_m_append,      "append"
-    AM_ADD_METHOD array_m_extend,      "extend"
-    AM_ADD_METHOD array_m_tolist,      "tolist"
-    AM_ADD_METHOD array_m_fromlist,    "fromlist"
-    AM_ADD_METHOD array_m_tobytes,     "tobytes"
-    AM_ADD_METHOD array_m_frombytes,   "frombytes"
-    AM_ADD_METHOD array_m_fromunicode, "fromunicode"
-    AM_ADD_METHOD array_m_tounicode,   "tounicode"
-    AM_ADD_METHOD array_m_tofile,      "tofile"
-    AM_ADD_METHOD array_m_fromfile,    "fromfile"
-    AM_ADD_METHOD array_m_byteswap,    "byteswap"
-    AM_ADD_METHOD array_m_buffer_info, "buffer_info"
-    AM_ADD_METHOD array_m_insert,      "insert"
-    AM_ADD_METHOD array_m_pop,         "pop"
-    AM_ADD_METHOD array_m_remove,      "remove"
-    AM_ADD_METHOD array_m_index,       "index"
-    AM_ADD_METHOD array_m_count,       "count"
-    AM_ADD_METHOD array_m_reverse,     "reverse"
-    AM_ADD_METHOD array_m_copy,        "__copy__"
-    AM_ADD_METHOD array_m_deepcopy,    "__deepcopy__"
-    AM_ADD_METHOD array_m_reduce_ex,   "__reduce_ex__"
-    AM_ADD_METHOD array_m_getitem,     "__getitem__"
-    AM_ADD_METHOD array_m_setitem,     "__setitem__"
-    AM_ADD_METHOD array_m_delitem,     "__delitem__"
-    AM_ADD_METHOD array_m_len,         "__len__"
-    extern array_dunder_buffer
+    AM_ADD_METHOD array_method_append,      "append"
+    AM_ADD_METHOD array_method_extend,      "extend"
+    AM_ADD_METHOD array_method_tolist,      "tolist"
+    AM_ADD_METHOD array_method_fromlist,    "fromlist"
+    AM_ADD_METHOD array_method_tobytes,     "tobytes"
+    AM_ADD_METHOD array_method_frombytes,   "frombytes"
+    AM_ADD_METHOD array_method_fromunicode, "fromunicode"
+    AM_ADD_METHOD array_method_tounicode,   "tounicode"
+    AM_ADD_METHOD array_method_tofile,      "tofile"
+    AM_ADD_METHOD array_method_fromfile,    "fromfile"
+    AM_ADD_METHOD array_method_byteswap,    "byteswap"
+    AM_ADD_METHOD array_method_buffer_info, "buffer_info"
+    AM_ADD_METHOD array_method_insert,      "insert"
+    AM_ADD_METHOD array_method_pop,         "pop"
+    AM_ADD_METHOD array_method_remove,      "remove"
+    AM_ADD_METHOD array_method_index,       "index"
+    AM_ADD_METHOD array_method_count,       "count"
+    AM_ADD_METHOD array_method_reverse,     "reverse"
+    AM_ADD_METHOD array_method_copy,        "__copy__"
+    AM_ADD_METHOD array_method_deepcopy,    "__deepcopy__"
+    AM_ADD_METHOD array_method_reduce_ex,   "__reduce_ex__"
+    AM_ADD_METHOD array_method_getitem,     "__getitem__"
+    AM_ADD_METHOD array_method_setitem,     "__setitem__"
+    AM_ADD_METHOD array_method_delitem,     "__delitem__"
+    AM_ADD_METHOD array_method_len,         "__len__"
+    extern array_method_buffer
     extern wrap_releasebuffer
-    AM_ADD_METHOD array_dunder_buffer, "__buffer__"
+    AM_ADD_METHOD array_method_buffer, "__buffer__"
     AM_ADD_METHOD wrap_releasebuffer,  "__release_buffer__"
-    AM_ADD_METHOD array_m_iter,        "__iter__"
-    AM_ADD_METHOD array_m_contains,    "__contains__"
-    AM_ADD_METHOD array_m_add,         "__add__"
-    AM_ADD_METHOD array_m_iadd,        "__iadd__"
-    AM_ADD_METHOD array_m_mul,         "__mul__"
-    AM_ADD_METHOD array_m_mul,         "__rmul__"
-    AM_ADD_METHOD array_m_imul,        "__imul__"
-    AM_ADD_METHOD array_m_init,        "__init__"
+    AM_ADD_METHOD array_method_iter,        "__iter__"
+    AM_ADD_METHOD array_method_contains,    "__contains__"
+    AM_ADD_METHOD array_method_add,         "__add__"
+    AM_ADD_METHOD array_method_iadd,        "__iadd__"
+    AM_ADD_METHOD array_method_mul,         "__mul__"
+    AM_ADD_METHOD array_method_mul,         "__rmul__"
+    AM_ADD_METHOD array_method_imul,        "__imul__"
+    AM_ADD_METHOD array_method_init,        "__init__"
     mov rdi, rbx
-    lea rsi, [rel array_m_new]
+    lea rsi, [rel array_method_new]
     call add_new_staticmethod
     mov rdi, rbx
     extern add_class_getitem
@@ -3110,15 +3108,15 @@ DEF_FUNC array_tp_iter
 END_FUNC array_tp_iter
 
 ;; ============================================================================
-;; array_m_getitem(args, nargs) -> the item at args[1], as a Value
+;; array_method_getitem(args, nargs) -> the item at args[1], as a Value
 ;;
 ;; The sequence iterator walks through `__getitem__` by NAME, and the stdlib
 ;; asks by name too, so the slot is not enough on its own.
 ;; ============================================================================
-DEF_FUNC array_m_getitem
+DEF_FUNC array_method_getitem
     cmp rsi, 2
     jne .amg_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     leave
     jmp array_subscript_full
@@ -3126,16 +3124,16 @@ DEF_FUNC array_m_getitem
     SET_EXC exc_TypeError_type, "__getitem__() takes exactly one argument"
     leave
     ret
-END_FUNC array_m_getitem
+END_FUNC array_method_getitem
 
 ;; ============================================================================
-;; array_m_setitem(args, nargs) -> None, or 0 raising
+;; array_method_setitem(args, nargs) -> None, or 0 raising
 ;; ============================================================================
-DEF_FUNC array_m_setitem
+DEF_FUNC array_method_setitem
     cmp rsi, 3
     jne .ams_arity
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call array_ass_subscript_full
     test eax, eax
@@ -3150,12 +3148,12 @@ DEF_FUNC array_m_setitem
     ret
 .ams_arity:
     FAIL exc_TypeError_type, "__setitem__() takes exactly two arguments", .ams_fail
-END_FUNC array_m_setitem
+END_FUNC array_method_setitem
 
 ;; ============================================================================
-;; array_m_len(args, nargs) -> the item count, as a Value
+;; array_method_len(args, nargs) -> the item count, as a Value
 ;; ============================================================================
-DEF_FUNC array_m_len
+DEF_FUNC array_method_len
     cmp rsi, 1
     jne .aml_arity
     mov rdi, [rdi]
@@ -3168,4 +3166,4 @@ DEF_FUNC array_m_len
     xor eax, eax
     leave
     ret
-END_FUNC array_m_len
+END_FUNC array_method_len

@@ -11,17 +11,17 @@
 
 extern add_method_to_dict_checked
 extern add_new_staticmethod
-extern builtin_func_dunder_call
-extern method_descriptor_dunder_call
-extern wrapper_descriptor_dunder_call
-extern builtin_func_dunder_get
+extern builtin_func_method_call
+extern method_descriptor_method_call
+extern wrapper_descriptor_method_call
+extern builtin_func_method_get
 extern builtin_func_reduce
 extern builtin_func_type
-extern classmethod_descr_dunder_call
-extern classmethod_descr_dunder_get
+extern classmethod_descr_method_call
+extern classmethod_descr_method_get
 extern classmethod_descriptor_type
-extern classmethod_dunder_get
-extern classmethod_dunder_new
+extern classmethod_method_get
+extern classmethod_method_new
 extern classmethod_method_init
 extern classmethod_type
 extern descr_func_attr
@@ -31,43 +31,43 @@ extern dict_add_getattr
 extern dict_add_getset
 extern dict_new
 extern dict_set_str
-extern func_dunder_call
-extern func_dunder_get
+extern func_method_call
+extern func_method_get
 extern func_type
-extern getset_descr_dunder_delete
-extern getset_descr_dunder_get
-extern getset_descr_dunder_set
+extern getset_descr_method_delete
+extern getset_descr_method_get
+extern getset_descr_method_set
 extern getset_descr_new
 extern getset_descr_type
 extern gsd_get_name
 extern gsd_get_objclass
 extern gsd_get_qualname
-extern member_descr_dunder_delete
-extern member_descr_dunder_get
-extern member_descr_dunder_set
+extern member_descr_method_delete
+extern member_descr_method_get
+extern member_descr_method_set
 extern member_descr_new
 extern member_descr_type
 extern method_descriptor_type
-extern method_dunder_call
-extern method_wrapper_dunder_call
-extern method_dunder_get
-extern method_dunder_new
+extern method_method_call
+extern method_wrapper_method_call
+extern method_method_get
+extern method_method_new
 extern method_reduce
 extern method_type
 extern method_wrapper_type
 extern obj_decref
-extern property_dunder_delete
-extern property_dunder_get
-extern property_dunder_new
-extern property_dunder_set
-extern property_dunder_set_name
+extern property_method_delete
+extern property_method_get
+extern property_method_new
+extern property_method_set
+extern property_method_set_name
 extern property_getattr
 extern property_isabstract
 extern property_method_init
 extern property_type
-extern staticmethod_dunder_call
-extern staticmethod_dunder_get
-extern staticmethod_dunder_new
+extern staticmethod_method_call
+extern staticmethod_method_get
+extern staticmethod_method_new
 extern staticmethod_method_init
 extern staticmethod_type
 extern str_intern_cstr
@@ -109,11 +109,11 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method: a bound method is callable, and says so by name ---
     call dict_new
     mov rbx, rax
-    ADD_FN_KW dm___call__, method_dunder_call
-    ADD_FN_N dm___get__, method_dunder_get, 2, 3
+    ADD_FN_KW dm___call__, method_method_call
+    ADD_FN_N dm___get__, method_method_get, 2, 3
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     mov rdi, rbx
-    lea rsi, [rel method_dunder_new]
+    lea rsi, [rel method_method_new]
     call add_new_staticmethod
     lea rax, [rel method_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -162,8 +162,8 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     mov rdi, r12
     call obj_decref
 
-    ADD_FN dm___get__, func_dunder_get
-    ADD_FN_KW dm___call__, func_dunder_call
+    ADD_FN dm___get__, func_method_get
+    ADD_FN_KW dm___call__, func_method_call
 
     lea rax, [rel func_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -173,14 +173,14 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- staticmethod, classmethod, classmethod_descriptor ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, staticmethod_dunder_get
+    ADD_FN dm___get__, staticmethod_method_get
     ADD_FN dm___init__, staticmethod_method_init
-    ADD_FN_KW dm___call__, staticmethod_dunder_call
+    ADD_FN_KW dm___call__, staticmethod_method_call
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
-    lea rsi, [rel staticmethod_dunder_new]
+    lea rsi, [rel staticmethod_method_new]
     call add_new_staticmethod
     lea rax, [rel staticmethod_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -189,13 +189,13 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
 
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, classmethod_dunder_get
+    ADD_FN dm___get__, classmethod_method_get
     ADD_FN dm___init__, classmethod_method_init
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
-    lea rsi, [rel classmethod_dunder_new]
+    lea rsi, [rel classmethod_method_new]
     call add_new_staticmethod
     lea rax, [rel classmethod_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -204,8 +204,8 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
 
     call dict_new
     mov rbx, rax
-    ADD_FN_N dm___get__, classmethod_descr_dunder_get, 2, 3
-    ADD_FN_KW dm___call__, classmethod_descr_dunder_call
+    ADD_FN_N dm___get__, classmethod_descr_method_get, 2, 3
+    ADD_FN_KW dm___call__, classmethod_descr_method_call
     lea rax, [rel classmethod_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -214,11 +214,11 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- property ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, property_dunder_get
+    ADD_FN dm___get__, property_method_get
     ADD_FN_KW dm___init__, property_method_init
-    ADD_FN dm___set__, property_dunder_set
-    ADD_FN dm___delete__, property_dunder_delete
-    ADD_FN dm___set_name__, property_dunder_set_name
+    ADD_FN dm___set__, property_method_set
+    ADD_FN dm___delete__, property_method_delete
+    ADD_FN dm___set_name__, property_method_set_name
     PROP_GETATTR dm_fget
     PROP_GETATTR dm_fset
     PROP_GETATTR dm_fdel
@@ -227,7 +227,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     PROP_GETATTR dm_deleter
     TYPE_GETATTR dm___isabstractmethod__, property_isabstract
     mov rdi, rbx
-    lea rsi, [rel property_dunder_new]
+    lea rsi, [rel property_method_new]
     call add_new_staticmethod
     lea rax, [rel property_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -237,9 +237,9 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- getset_descriptor ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, getset_descr_dunder_get
-    ADD_FN dm___set__, getset_descr_dunder_set
-    ADD_FN dm___delete__, getset_descr_dunder_delete
+    ADD_FN dm___get__, getset_descr_method_get
+    ADD_FN dm___set__, getset_descr_method_set
+    ADD_FN dm___delete__, getset_descr_method_delete
     mov rdi, rbx
     CSTRING rsi, "__name__"
     lea rdx, [rel gsd_get_name]
@@ -263,9 +263,9 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- member_descriptor ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, member_descr_dunder_get
-    ADD_FN dm___set__, member_descr_dunder_set
-    ADD_FN dm___delete__, member_descr_dunder_delete
+    ADD_FN dm___get__, member_descr_method_get
+    ADD_FN dm___set__, member_descr_method_set
+    ADD_FN dm___delete__, member_descr_method_delete
     lea rax, [rel member_descr_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -274,7 +274,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- builtin_function_or_method ---
     call dict_new
     mov rbx, rax
-    ADD_FN_KW dm___call__, builtin_func_dunder_call
+    ADD_FN_KW dm___call__, builtin_func_method_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
     lea rax, [rel builtin_func_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -284,9 +284,9 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method_descriptor_type & wrapper_descriptor_type ---
     call dict_new
     mov rbx, rax
-    ADD_FN_KW dm___call__, method_descriptor_dunder_call
+    ADD_FN_KW dm___call__, method_descriptor_method_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
-    ADD_FN dm___get__, builtin_func_dunder_get
+    ADD_FN dm___get__, builtin_func_method_get
     lea rax, [rel method_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -294,9 +294,9 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
 
     call dict_new
     mov rbx, rax
-    ADD_FN_KW dm___call__, wrapper_descriptor_dunder_call
+    ADD_FN_KW dm___call__, wrapper_descriptor_method_call
     ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
-    ADD_FN dm___get__, builtin_func_dunder_get
+    ADD_FN dm___get__, builtin_func_method_get
     lea rax, [rel wrapper_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -305,7 +305,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
     call dict_new
     mov rbx, rax
-    ADD_FN_KW dm___call__, method_wrapper_dunder_call
+    ADD_FN_KW dm___call__, method_wrapper_method_call
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     lea rax, [rel method_wrapper_type]
     mov [rax + PyTypeObject.tp_dict], rbx

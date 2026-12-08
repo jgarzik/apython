@@ -154,11 +154,9 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE set_result_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .srt_frozen
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .srt_plain
     ; A subclass: which base does it descend from?  frozenset_type carries
     ; TYPE_FLAG_SET_SUBCLASS itself, so the flag cannot answer this; the MRO
@@ -1747,8 +1745,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     ; Negate: if bool_true → return bool_false, vice versa
     test rax, rax
     jz .src_not_impl           ; NULL result → propagate
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .src_false              ; EQ was True → NE is False
 
 .src_true:
@@ -1925,8 +1922,7 @@ DEF_FUNC set_dealloc, 8         ; + 5 pushes = 48, 16-aligned
 
 .dealloc_entries_done:
     ; Free entries array, unless it is the shared one
-    lea rax, [rel set_empty_entries]
-    cmp r12, rax
+    CMP_SYM r12, set_empty_entries
     je .dealloc_freed
     mov rdi, r12
     call ap_free
@@ -1991,17 +1987,13 @@ DEF_FUNC set_type_call, STC_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .stc_clone
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .stc_from_dict
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .stc_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .stc_from_tuple
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .stc_sized_done
     mov rcx, [r12 + PyStrObject.ob_size]
     cmp rcx, [r12 + PyStrObject.ob_length]
@@ -2364,8 +2356,7 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ; CPython's make_new_set.  Exact type only, since a subclass may carry
     ; extra state.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     jne .ftc_build
     INCREF r12
     mov rax, r12
@@ -2389,17 +2380,13 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ; of them to the table.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .ftc_clone
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .ftc_from_dict
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ftc_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ftc_from_tuple
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ftc_sized_done
     mov rcx, [r12 + PyStrObject.ob_size]
     cmp rcx, [r12 + PyStrObject.ob_length]
@@ -2647,8 +2634,7 @@ DEF_FUNC set_nb_ior, SNB_FRAME
     mov [rbp - SNB_LEFT], rdi
     mov [rbp - SNB_RIGHT], rsi
     call set_result_type
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .decline
     mov rdi, [rbp - SNB_LEFT]
     mov rsi, [rbp - SNB_RIGHT]
@@ -2761,7 +2747,7 @@ END_FUNC set_nb_xor
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 ; set_repr_str removed - repr now in src/repr.asm
 set_iter_name: db "set_iterator", 0
@@ -2769,6 +2755,7 @@ set_iter_name: db "set_iterator", 0
 set_name_str: db "set", 0
 frozenset_name_str: db "frozenset", 0
 
+section .data
 ; Set number methods (for |, &, -, ^ operators)
 align 8
 set_number_methods:

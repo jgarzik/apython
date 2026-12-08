@@ -466,11 +466,11 @@ DEF_FUNC_LOCAL cpm_move, 24             ; + 1 push = 32, 16-aligned
     push rbx
     NO_KEYWORDS_RET "move() takes no keyword arguments", .fail
     mov rbx, rdi
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call curses_int_arg
     ERR_M1 .fail
     mov [rbp - CF_S8], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call curses_int_arg
     ERR_M1 .fail
     mov edx, eax
@@ -495,11 +495,10 @@ DEF_FUNC_LOCAL cpm_replace, 24          ; + 1 push = 32, 16-aligned
     push rbx
     NO_KEYWORDS_RET "replace() takes no keyword arguments", .fail
     mov rbx, rdi
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     V_TEST_PTR rax, rcx
     ja .bad_win
-    lea rcx, [rel curses_win_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, curses_win_type
     jne .bad_win
     mov rcx, [rbx]
     mov rdi, [rcx + PAN_PTR]
@@ -509,7 +508,7 @@ DEF_FUNC_LOCAL cpm_replace, 24          ; + 1 push = 32, 16-aligned
     je .err
     ; Swap PAN_WIN safely before decref
     mov rcx, [rbx]
-    mov rdx, [rbx + 8]
+    mov rdx, [rbx + ARG1]
     INCREF rdx
     mov rdi, [rcx + PAN_WIN]
     mov [rcx + PAN_WIN], rdx
@@ -541,7 +540,7 @@ DEF_FUNC_LOCAL cpm_set_userptr, 8
     push rbx
     NO_KEYWORDS_RET "set_userptr() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     INCREF_V rax, rcx
     mov rdx, [rbx + PAN_USERPTR]
     mov [rbx + PAN_USERPTR], rax

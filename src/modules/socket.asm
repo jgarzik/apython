@@ -171,17 +171,14 @@ DEF_FUNC_LOCAL sk_wbuf_acquire, 8       ; + 1 push = 16, 16-aligned
     test rdi, rdi
     jz .swa_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_TypeError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_TypeError_type
     je .swa_replace
     extern exc_BufferError_type
-    lea rcx, [rel exc_BufferError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_BufferError_type
     jne .swa_err
     V_TEST_PTR rbx, rcx
     ja .swa_replace
-    lea rcx, [rel memoryview_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, memoryview_type
     jne .swa_replace
     cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
     je .swa_err
@@ -321,7 +318,7 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
     call sk_int_arg
     ERR_M1 .sbl_fail
     mov [rbp - SBL_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_bytes_arg           ; rax = data, r10 = length
     ERR_PENDING .sbl_fail
     cmp r10, SOCKADDR_MAX
@@ -434,7 +431,7 @@ DEF_FUNC_LOCAL sock_listen_fn, SLF_FRAME
     call sk_int_arg
     ERR_M1 .sl_fail
     mov [rbp - SLF_S1], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sl_fail
     mov rsi, rax
@@ -469,7 +466,7 @@ DEF_FUNC_LOCAL sock_shutdown_fn, SSH_FRAME
     call sk_int_arg
     ERR_M1 .sh_fail
     mov [rbp - SSH_S1], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sh_fail
     mov rsi, rax
@@ -741,7 +738,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     call sk_int_arg
     ERR_M1 .src_fail
     mov [rbp - SRC_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .src_fail
     test rax, rax
@@ -749,7 +746,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     cmp rax, SOCK_MAX_RECV
     ja .src_toobig
     mov [rbp - SRC_N], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .src_fail
     mov [rbp - SRC_FLAGS], rax
@@ -875,8 +872,7 @@ DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     V_TEST_PTR rax, rcx
     ja .smg_badlist
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     jne .smg_badlist
     mov [rbp - SMG_LIST], rax
     mov rcx, [rax + PyListObject.ob_size]
@@ -1066,8 +1062,7 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     V_TEST_PTR rax, rcx
     ja .rmg_badlist
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     jne .rmg_badlist
     mov [rbp - RMG_LIST], rax
     mov rcx, [rax + PyListObject.ob_size]
@@ -1346,7 +1341,7 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     call sk_int_arg
     ERR_M1 .srf_fail
     mov [rbp - SRF_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .srf_fail
     test rax, rax
@@ -1354,7 +1349,7 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     cmp rax, SOCK_MAX_RECV
     ja .srf_toobig
     mov [rbp - SRF_N], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .srf_fail
     mov [rbp - SRF_FLAGS], rax
@@ -1596,15 +1591,15 @@ DEF_FUNC_LOCAL sock_getsockopt_fn, SGO_FRAME
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_FD], rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_LEVEL], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .sgo_fail
     mov [rbp - SGO_NAME], rax
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     call sk_int_arg
     ERR_M1 .sgo_fail
     test rax, rax
@@ -1718,7 +1713,7 @@ DEF_FUNC_LOCAL sock_set_blocking_fn, SSBF_FRAME
     call sk_int_arg
     ERR_M1 .sbk_fail
     mov r12, rax
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call sk_int_arg
     ERR_M1 .sbk_fail
     mov [rbp - SSBF_S1], rax
@@ -1835,8 +1830,7 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     V_TEST_PTR rdi, rax
     ja .spl_badlist
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .spl_badlist
     mov [rbp - SPL_LIST], rdi
     mov rax, [rdi + PyListObject.ob_size]

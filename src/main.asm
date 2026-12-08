@@ -691,14 +691,11 @@ DEF_FUNC main, 8
     cmp qword [rel cmd_is_stdin], 0
     jne .cmd_utf8_ok
     mov rax, [rel cmd_source]
-    lea rcx, [rel main_repl_cmd]
-    cmp rax, rcx
+    CMP_SYM rax, main_repl_cmd
     je .cmd_utf8_ok
-    lea rcx, [rel main_runmodule_cmd]
-    cmp rax, rcx
+    CMP_SYM rax, main_runmodule_cmd
     je .cmd_utf8_ok
-    lea rcx, [rel main_runpath_cmd]
-    cmp rax, rcx
+    CMP_SYM rax, main_runpath_cmd
     je .cmd_utf8_ok
     mov rdi, rax
     mov rsi, r13
@@ -951,8 +948,7 @@ DEF_FUNC main, 8
     ; site.abs_paths() does not turn "<stdin>" into "<cwd>/<stdin>".
     cmp qword [rel cmd_is_stdin], 0
     je .stdin_meta_done
-    lea rax, [rel main_repl_cmd]
-    cmp [rel cmd_source], rax
+    CMP_SYM qword [rel cmd_source], main_repl_cmd
     je .stdin_meta_done
     lea rdi, [rel __file__cstr]
     call str_from_cstr_heap
@@ -991,8 +987,7 @@ DEF_FUNC main, 8
     jmp .path0_have
 .path0_not_script:
     CSTRING rdi, ""
-    lea rcx, [rel main_runmodule_cmd]
-    cmp rax, rcx
+    CMP_SYM rax, main_runmodule_cmd
     jne .path0_have
     extern pathconfig_cwd_dir
     call pathconfig_cwd_dir
@@ -1018,8 +1013,7 @@ DEF_FUNC main, 8
     ; Clean up
     mov rdi, rbx
     call frame_free
-    lea rax, [rel main_repl_cmd]
-    cmp [rel cmd_source], rax
+    CMP_SYM qword [rel cmd_source], main_repl_cmd
     je .check_uncaught
     cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
     jne .enter_repl_after
@@ -1124,13 +1118,11 @@ DEF_FUNC main, 8
     ja .se_print_val                ; float / non-int value: print str(val) to stderr
     mov rcx, [rax + PyObject.ob_type]
     extern int_type
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .se_bigint
     ; True and False are ints: sys.exit(False) exits 0, not 1.
     extern bool_type
-    lea rdx, [rel bool_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bool_type
     je .se_bigint
 .se_print_val:
     ; Flush stdout, convert value to str, write str + '\n' to stderr, exit 1.

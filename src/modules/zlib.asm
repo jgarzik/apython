@@ -258,11 +258,9 @@ DEF_FUNC_BARE_LOCAL zc_buffer
     V_TEST_PTR rdi, rax
     ja .zb_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .zb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .zb_no
     mov rdx, [rdi + PyByteArrayObject.ob_size]
     mov rax, [rdi + PyByteArrayObject.ob_bytes]

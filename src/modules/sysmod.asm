@@ -1852,8 +1852,7 @@ DEF_FUNC_LOCAL sys_exit_func
     ja .se_raise
     mov rax, [rdx + PyObject.ob_type]
     extern tuple_type
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .se_tuple
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
     jz .se_raise

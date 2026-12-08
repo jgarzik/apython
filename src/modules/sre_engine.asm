@@ -423,8 +423,7 @@ extern bytes_new
     ja .srs_not_string
     mov rax, [rdi + PyObject.ob_type]
 
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .srs_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .srs_is_str

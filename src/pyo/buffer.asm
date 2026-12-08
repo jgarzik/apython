@@ -879,8 +879,7 @@ DEF_FUNC_LOCAL bufferwrapper_releasebuf, BWR_FRAME
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax
     jz .bwr_drop_mv
-    lea rdx, [rel slot_bf_releasebuffer]
-    cmp [rax + PyBufferProcs.bf_releasebuffer], rdx
+    CMP_SYM qword [rax + PyBufferProcs.bf_releasebuffer], slot_bf_releasebuffer
     jne .bwr_drop_mv
     mov rdi, rcx
     mov rsi, [rbp - BWR_VIEW]
@@ -1039,8 +1038,7 @@ DEF_FUNC_LOCAL releasebuffer_call_python, RCP_FRAME
     xor ecx, ecx
     test rax, rax
     jz .rcp_not_bw
-    lea rdx, [rel bufferwrapper_type]
-    cmp [rax + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rax, bufferwrapper_type
     jne .rcp_not_bw
     mov ecx, 1
     mov [rbp - RCP_ISBW], rcx
@@ -1209,7 +1207,7 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
     jne .wbc_arity
     mov rax, [rdi]
     mov [rbp - WBC_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .wbc_fail
     ; Must fit in C int (INT_MIN..INT_MAX)
@@ -1247,37 +1245,37 @@ DEF_FUNC wrap_buffer_common, WBC_FRAME
     ret
 END_FUNC wrap_buffer_common
 
-;; bytes_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; bytes_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global bytes_dunder_buffer
-DEF_FUNC_BARE bytes_dunder_buffer
+global bytes_method_buffer
+DEF_FUNC_BARE bytes_method_buffer
     lea rdx, [rel bytes_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC bytes_dunder_buffer
+END_FUNC bytes_method_buffer
 
-;; bytearray_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; bytearray_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global bytearray_dunder_buffer
-DEF_FUNC_BARE bytearray_dunder_buffer
+global bytearray_method_buffer
+DEF_FUNC_BARE bytearray_method_buffer
     lea rdx, [rel bytearray_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC bytearray_dunder_buffer
+END_FUNC bytearray_method_buffer
 
-;; memoryview_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; memoryview_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global memoryview_dunder_buffer
-DEF_FUNC_BARE memoryview_dunder_buffer
+global memoryview_method_buffer
+DEF_FUNC_BARE memoryview_method_buffer
     lea rdx, [rel memoryview_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC memoryview_dunder_buffer
+END_FUNC memoryview_method_buffer
 
-;; array_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
+;; array_method_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global array_dunder_buffer
-DEF_FUNC_BARE array_dunder_buffer
+global array_method_buffer
+DEF_FUNC_BARE array_method_buffer
     lea rdx, [rel array_bf_getbuffer]
     jmp wrap_buffer_common
-END_FUNC array_dunder_buffer
+END_FUNC array_method_buffer
 
 ;; ============================================================================
 ;; wrap_releasebuffer(rdi = args, rsi = nargs) -> None or 0
@@ -1294,11 +1292,10 @@ DEF_FUNC wrap_releasebuffer, WRB_FRAME
     jne .wrb_arity
     mov rax, [rdi]
     mov [rbp - WRB_SELF], rax
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     V_TEST_PTR rdx, rcx
     ja .wrb_not_mv
-    lea rcx, [rel memoryview_type]
-    cmp [rdx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdx, memoryview_type
     jne .wrb_not_mv
     mov [rbp - WRB_MV], rdx
 

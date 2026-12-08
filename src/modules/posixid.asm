@@ -711,8 +711,7 @@ DEF_FUNC_LOCAL posixid_buffer_arg, 16
     V_TEST_PTR rdi, rcx
     ja .pba_bad
     mov rcx, [rdi + PyObject.ob_type]
-    lea rax, [rel bytes_type]
-    cmp rcx, rax
+    IS_TYPE rcx, bytes_type
     je .pba_bytes
     lea rax, [rel bytearray_type]
     cmp rcx, rax
@@ -1248,8 +1247,7 @@ DEF_FUNC_LOCAL posixid_sysconf, 16
     V_TEST_PTR rbx, rax
     ja .psc_int
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .psc_int
     ; Look up str in pid_sysconf_table
     lea r12, [rel pid_sysconf_table]
@@ -1531,8 +1529,9 @@ pid_n_sched_setaffinity: db "sched_setaffinity", 0
 align 8
 pid_1e9: dq 1000000000.0
 
-section .data
+section .rodata
 sp_f0: db "sched_priority", 0
+section .data
 align 8
 sp_fields:
     dq sp_f0, 0
@@ -1541,8 +1540,10 @@ sp_desc:
     dq 1
     dq 1
     dq sp_fields
+section .rodata
 sp_type_name: db "posix.sched_param", 0
 
+section .data
 align 8
 global sched_param_type
 sched_param_type:
@@ -2221,8 +2222,7 @@ DEF_FUNC_LOCAL posixid_initgroups, 16
     V_TEST_PTR r12, rax
     ja .ig_type
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ig_type
     mov rdi, [rbx + 8]
     call pid_parse_uid          ; err: -2 checked below
@@ -2280,8 +2280,7 @@ DEF_FUNC_LOCAL posixid_getgrouplist, GGL_FRAME
     V_TEST_PTR r12, rax
     ja .ggl_type
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ggl_type
     mov [rbp - GGL_USER], r12
     mov rdi, [rbx + 8]
@@ -2420,11 +2419,9 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
     V_TEST_PTR rdi, rcx
     ja .spn_store
     mov rcx, [rdi + PyObject.ob_type]
-    lea r8, [rel tuple_type]
-    cmp rcx, r8
+    IS_TYPE rcx, tuple_type
     je .spn_seq
-    lea r8, [rel list_type]
-    cmp rcx, r8
+    IS_TYPE rcx, list_type
     jne .spn_store
 .spn_seq:
     cmp qword [rdi + PyTupleObject.ob_size], 1
@@ -2471,8 +2468,7 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     V_TEST_PTR rdi, rax
     ja .pesp_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel sched_param_type]
-    cmp rax, rcx
+    IS_TYPE rax, sched_param_type
     jne .pesp_type
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]

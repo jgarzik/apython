@@ -944,7 +944,7 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
 
     ; Bind optional keepends= keyword (self is args[0]).
     mov qword [rbp - BSL_KW0], 0
-    lea rdi, [r15 + 8]
+    lea rdi, [r15 + ARG1]
     dec rsi
     lea rdx, [rel bs_splitlines_kwnames]
     lea rcx, [rbp - BSL_KW0]
@@ -957,7 +957,7 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
     jz .bsl_chk_kw
     cmp qword [rbp - BSL_KW0], 0
     jne .bsl_args
-    mov rax, [r15 + 8]
+    mov rax, [r15 + ARG1]
     mov [rbp - BSL_KW0], rax
 .bsl_chk_kw:
     ; keepends is a truth value, not an index: CPython takes anything and
@@ -1297,12 +1297,12 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     mov [rbp - BMT_FLEN], r10
 
     mov r8, [rbp - BMT_ARGS]
-    mov rdi, [r8 + 8]
+    mov rdi, [r8 + ARG1]
     call PyObject_CheckBuffer
     test eax, eax
     jz .bmt_type
     mov r8, [rbp - BMT_ARGS]
-    mov rdi, [r8 + 8]
+    mov rdi, [r8 + ARG1]
     lea rsi, [rbp - BMT_V2]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer

@@ -546,8 +546,7 @@ DEF_FUNC_LOCAL task_is_coroutine, TIC_FRAME
     V_TEST_PTR rdi, rax
     ja .slow
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .slow
     mov eax, 1
     leave
@@ -823,11 +822,9 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
     V_TEST_PTR rax, rcx
     ja .generic_coro
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel coro_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, coro_type
     je .native_coro
-    lea rdx, [rel gen_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, gen_type
     jne .generic_coro
 
 .native_coro:
@@ -1768,7 +1765,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     mov qword [rbp - TI_CORO], 0
     cmp rsi, 2
     jne .parse_kw
-    mov r8, [rdi + 8]           ; coro
+    mov r8, [rdi + ARG1]           ; coro
     mov [rbp - TI_CORO], r8
 
 .parse_kw:
@@ -1929,8 +1926,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     V_TEST_PTR rax, rcx
     ja .conv_name
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .conv_name
     INCREF rax
     jmp .store_name
@@ -1961,8 +1957,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     xor ecx, ecx
     call async_call_method
     ERR_NULL .failed
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     sete r8b
     push r8
     sub rsp, 8
@@ -2127,7 +2122,7 @@ DEF_FUNC_LOCAL task_method_cancel, TC_FRAME
     jz .no_kw
     cmp rsi, 2
     jne .arity
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - TC_MSG], r9
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx]
@@ -2143,7 +2138,7 @@ DEF_FUNC_LOCAL task_method_cancel, TC_FRAME
     je .do_cancel
     cmp rsi, 2
     jne .arity
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - TC_MSG], r9
 
 .do_cancel:
@@ -2382,12 +2377,11 @@ DEF_FUNC_LOCAL task_method_set_name, TSN_FRAME
     jne .arity
     mov rax, [rdi]
     mov [rbp - TSN_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     V_TEST_PTR rax, rcx
     ja .conv
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .conv
     INCREF rax
     jmp .store
@@ -2433,7 +2427,7 @@ DEF_FUNC_LOCAL task_method_get_stack, TGS_FRAME
     jz .no_kw
     cmp rsi, 2
     jne .arity
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - TGS_A1], r9
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx]

@@ -153,7 +153,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 
     mov rax, [rdi]
     mov [rbp - ISI_OBJ], rax   ; the object as a Value, for __instancecheck__
-    mov rcx, [rdi + 8]         ; rcx = args[1] = type_to_check Value
+    mov rcx, [rdi + ARG1]         ; rcx = args[1] = type_to_check Value
 
     ; Get obj's type (immediate-aware)
     V_IS_INT rax, r8
@@ -178,19 +178,16 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     V_TEST_PTR rcx, rax
     ja .isinstance_type_error
     mov rax, [rcx + PyObject.ob_type]
-    lea r8, [rel tuple_type]
-    cmp rax, r8
+    IS_TYPE rax, tuple_type
     je .isinstance_tuple
     ; A parameterized generic has its own refusal in CPython, and saying only
     ; that it is not a type buries which of the two mistakes it was.
-    lea r8, [rel generic_alias_type]
-    cmp rax, r8
+    IS_TYPE rax, generic_alias_type
     je .isinstance_generic
     ; A union is its members, and isinstance over one is isinstance over
     ; them: CPython treats `int | str` exactly as it treats `(int, str)`.
     ; The message here has always said "or a union"; nothing accepted one.
-    lea r8, [rel union_type]
-    cmp rax, r8
+    IS_TYPE rax, union_type
     jne .isinstance_not_union
     mov rcx, [rcx + PyGenericAliasObject.ga_args]
     jmp .isinstance_tuple
@@ -350,8 +347,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     call builtin_isinstance             ; err: checked via test rax, rax below
     ERR_NULL .isinstance_tuple_fail
     add rsp, 16
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     pop rsi
     pop rsi
     pop r8
@@ -443,23 +439,20 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
 
     mov rdx, [rdi]             ; rdx = args[0] = cls Value
     mov [rbp - ISC_CLS], rdx
-    mov rcx, [rdi + 8]         ; rcx = args[1] = parent Value
+    mov rcx, [rdi + ARG1]         ; rcx = args[1] = parent Value
 
     ; The SECOND argument decides first:
     V_TEST_PTR rcx, rax
     ja .issubclass_check_arg1
     mov rax, [rcx + PyObject.ob_type]
-    lea r10, [rel tuple_type]
-    cmp rax, r10
+    IS_TYPE rax, tuple_type
     je .issubclass_tuple
-    lea r10, [rel union_type]
-    cmp rax, r10
+    IS_TYPE rax, union_type
     jne .issubclass_not_union
     mov rcx, [rcx + PyGenericAliasObject.ga_args]
     jmp .issubclass_tuple
 .issubclass_not_union:
-    lea r10, [rel generic_alias_type]
-    cmp rax, r10
+    IS_TYPE rax, generic_alias_type
     je .issubclass_generic
 
     ; Custom __subclasscheck__ on type(arg2) before checking arg1/arg2 are types
@@ -600,8 +593,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     call builtin_issubclass             ; err: checked via test rax, rax below
     ERR_NULL .issubclass_tuple_fail
     add rsp, 16
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     pop r8
     pop rsi
     je .issubclass_tuple_true
@@ -717,8 +709,7 @@ DEF_FUNC_LOCAL abstract_get_bases, AGB_FRAME
 .have_val:
     V_TEST_PTR rax, rcx
     ja .drop_val
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     je .ok
     mov rdi, rax
     call obj_decref

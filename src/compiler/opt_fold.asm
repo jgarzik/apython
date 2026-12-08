@@ -114,14 +114,11 @@ DEF_FUNC_BARE_LOCAL opt_num_methods
     test rdi, rdi
     jz .none
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .is_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .is_bool
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .is_complex
 .none:
     xor eax, eax
@@ -149,11 +146,9 @@ DEF_FUNC_BARE_LOCAL opt_is_int_like
     V_TEST_PTR rdi, rcx
     ja .no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .yes
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .yes
 .no:
     xor eax, eax
@@ -173,11 +168,9 @@ DEF_FUNC_LOCAL opt_val_to_i64, 16
     V_TEST_PTR rdi, rcx
     ja .fail
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .is_bool
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     jne .fail
     ; int_fits_i64(rdi = PyIntObject*) -> rax = value, edx = 1 if fits
     call int_fits_i64
@@ -191,8 +184,7 @@ DEF_FUNC_LOCAL opt_val_to_i64, 16
     ret
 .is_bool:
     xor eax, eax
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     sete al
     mov edx, 1
     leave
@@ -236,8 +228,7 @@ DEF_FUNC_BARE_LOCAL opt_int_within_cap
     V_TEST_PTR rdi, rcx
     ja .ok
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     jne .ok
     ; Heap PyIntObject: check signed limb count at PyIntObject.size (<= 2 limbs = 128 bits).
     mov eax, [rdi + PyIntObject.size]
@@ -268,32 +259,23 @@ DEF_FUNC_BARE opt_const_truthy
     test rdi, rdi
     jz .unknown
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel none_type]
-    cmp rax, rcx
+    IS_TYPE rax, none_type
     je .ret_false
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .is_bool
-    lea rcx, [rel ellipsis_type]
-    cmp rax, rcx
+    IS_TYPE rax, ellipsis_type
     je .ret_true
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .heap_int
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .check_ob_size
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .check_ob_size
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .check_ob_size
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .check_ob_size
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .is_complex
 .unknown:
     mov eax, -1
@@ -314,8 +296,7 @@ DEF_FUNC_BARE opt_const_truthy
     jne .ret_true
     jmp .ret_false
 .is_bool:
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     sete al
     movzx eax, al
     ret
@@ -560,14 +541,11 @@ DEF_FUNC_BARE_LOCAL opt_seq_kind
     V_TEST_PTR rdi, rcx
     ja .none
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bytes
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .tuple
 .none:
     xor eax, eax

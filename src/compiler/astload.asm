@@ -100,8 +100,7 @@ DEF_FUNC_LOCAL al_obj, ALO_FRAME
     V_TEST_PTR rsi, rax
     ja .alo_keep                ; an int or float immediate
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .alo_keep
     lea rdi, [rsi + PyStrObject.data]
     mov rsi, [rsi + PyStrObject.ob_size]
@@ -341,8 +340,7 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     V_TEST_PTR rsi, rax
     ja .aln_fail
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .aln_fail
     mov [rbp - ALN_LIST], rsi
     mov rax, [rsi + PyListObject.ob_size]
@@ -635,8 +633,7 @@ DEF_FUNC compile_ast_input, CAI_FRAME
 
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdx, [rcx + 8]
-    lea rsi, [rel bool_true]
-    cmp rdx, rsi
+    CMP_SYM rdx, bool_true
     jne .cai_no_future
     mov qword [gs:ThreadState.comp_inherit_future], 1
 .cai_no_future:

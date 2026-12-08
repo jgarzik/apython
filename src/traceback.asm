@@ -341,8 +341,7 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
     jz .a2c_none
     mov rax, [r14 + PyObject.ob_type]
     extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .a2c_none
 
     mov eax, [rdi + PyCodeObject.co_firstlineno]
@@ -682,8 +681,7 @@ DEF_FUNC tb_write_str
     test rdi, rdi
     jz .ws_out
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ws_out
     mov rsi, [rdi + PyStrObject.ob_size]
     add rdi, PyStrObject.data
@@ -1767,8 +1765,7 @@ DEF_FUNC tb_write_source, TS_FRAME
     test rdi, rdi
     jz .ts_out
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ts_out
     mov rdx, [rdi + PyStrObject.ob_size]
     cmp rdx, TB_PATH - 1

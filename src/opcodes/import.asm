@@ -477,8 +477,7 @@ DEF_FUNC_LOCAL ife_str_field, ISF_FRAME
     V_TEST_PTR rbx, rax
     ja .isf_none                    ; an immediate is not a str
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .isf_drop_none
     mov rax, rbx
     pop rbx

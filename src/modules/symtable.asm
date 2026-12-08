@@ -954,16 +954,13 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     V_TEST_PTR rdi, rax
     ja .bad_src
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .src_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .src_is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .src_is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .src_is_ba
     jmp .bad_src
 .src_is_str:
@@ -1006,17 +1003,15 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
 .src_ok:
 
     ; arg 1: filename (str or bytes)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     V_TEST_PTR rdi, rax
     ja .bad_fname
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .fname_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .fname_ok
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .bad_fname
     lea rsi, [rdi + PyBytesObject.ob_size]
     mov rsi, [rsi]
@@ -1030,12 +1025,11 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov [rbp - STF_FNAME], rdi
 
     ; arg 2: compile_type ("exec", "eval", or "single")
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     V_TEST_PTR rdi, rax
     ja .bad_mode_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .mode_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_mode_type

@@ -483,8 +483,7 @@ DEF_FUNC_LOCAL mon_dispatch_tools, MDT_FRAME
     test rax, rax
     jz .mdt_fail
 
-    lea rdx, [rel mon_disable_obj]
-    cmp rax, rdx
+    CMP_SYM rax, mon_disable_obj
     je .mdt_disable
     DECREF_V rax, rdx
     jmp .mdt_loop
@@ -901,11 +900,9 @@ DEF_FUNC mon_eval_branch, MEB_FSIZE
     je .meb_not_none
 
     ; POP_JUMP_IF_FALSE (114) / POP_JUMP_IF_TRUE (115)
-    lea rax, [rel bool_true]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_true
     je .meb_is_true
-    lea rax, [rel bool_false]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_false
     je .meb_is_false
     mov rdi, rbx
     call obj_is_true
@@ -1072,11 +1069,9 @@ DEF_FUNC mon_on_call_done
     V_TEST_PTR rdx, rax
     ja .mocd_not_py
     mov rax, [rdx + PyObject.ob_type]
-    lea r9, [rel func_type]
-    cmp rax, r9
+    IS_TYPE rax, func_type
     je .mocd_ok
-    lea r9, [rel method_type]
-    cmp rax, r9
+    IS_TYPE rax, method_type
     je .mocd_ok
 .mocd_not_py:
     mov rdi, [rdi + PyFrame.code]
@@ -1124,14 +1119,11 @@ DEF_FUNC mon_on_stop_iteration, MSI_FSIZE
     V_TEST_PTR rdx, rax
     ja .msi_ok
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .msi_is_gen
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .msi_is_gen
-    lea rcx, [rel coro_wrapper_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_wrapper_type
     jne .msi_ok
     mov rdx, [rdx + PyCoroWrapperObject.cw_coro]
     test rdx, rdx
@@ -1233,8 +1225,7 @@ DEF_FUNC mon_load_super_obj, MLSO_FSIZE
     mov r12d, eax               ; 1 if CALL was active before super()
 
     mov rdi, [rbp - MLSO_SUPER]
-    lea rax, [rel super_type]
-    cmp rdi, rax
+    IS_TYPE rdi, super_type
     jne .mlso_custom
     lea rsi, [rbp - MLSO_ARGS]
     mov edx, 2
@@ -1777,8 +1768,7 @@ DEF_FUNC_LOCAL mon_get_local_events_fn, 0   ; + 2 pushes = 16-aligned
     mov r12, [rbx + 8]
     V_TEST_PTR r12, rax
     ja .mgle_not_code
-    lea rax, [rel code_type]
-    cmp [r12 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r12, code_type
     jne .mgle_not_code
 
     mov rdi, [rbx]
@@ -1834,8 +1824,7 @@ DEF_FUNC_LOCAL mon_set_local_events_fn, MSLE_FRAME
     mov r12, [rbx + 8]          ; code
     V_TEST_PTR r12, rax
     ja .msle_not_code
-    lea rax, [rel code_type]
-    cmp [r12 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r12, code_type
     jne .msle_not_code
     mov [rbp - MSLE_CODE], r12
 

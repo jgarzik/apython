@@ -253,8 +253,7 @@ DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
     jz .bsf_none_or_raised
 
     extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .bsf_drop_notimpl
     mov ecx, 1
     leave
@@ -373,8 +372,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     call dunder_call_2          ; err: 0, absent or raised, goes to .csf_none_or_raised
     test rax, rax
     jz .csf_none_or_raised
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .csf_drop_notimpl
     mov edx, 1
     leave
@@ -393,8 +391,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     call rax
     test rax, rax
     jz .csf_slot_none_or_raised
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .csf_drop_notimpl
     mov edx, 1
     leave
@@ -1236,7 +1233,7 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_left_dunder
     V_TEST_PTR rax, rcx
     ja .binop_no_method
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .binop_no_method
     push r9
     sub rsp, 8
@@ -1382,8 +1379,7 @@ DEF_FUNC_BARE op_binary_op
     ja .bnm_no_print_hint
     mov rcx, [rax + PyObject.ob_type]
     extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, builtin_func_type
     jne .bnm_no_print_hint
     mov rcx, [rax + PyBuiltinObject.func_ptr]
     extern builtin_print
@@ -1467,16 +1463,14 @@ DEF_FUNC_BARE op_binary_op
     jae .bha_l_ok
     V_TEST_PTR rdi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rdi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rdi, int_type
     jne .binop_generic
 .bha_l_ok:
     V_IS_INT rsi, r10
     jae .bha_r_ok
     V_TEST_PTR rsi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rsi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rsi, int_type
     jne .binop_generic
 .bha_r_ok:
     mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
@@ -1517,16 +1511,14 @@ DEF_FUNC_BARE op_binary_op
     jae .bhs_l_ok
     V_TEST_PTR rdi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rdi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rdi, int_type
     jne .binop_generic
 .bhs_l_ok:
     V_IS_INT rsi, r10
     jae .bhs_r_ok
     V_TEST_PTR rsi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rsi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rsi, int_type
     jne .binop_generic
 .bhs_r_ok:
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
@@ -1559,16 +1551,14 @@ DEF_FUNC_BARE op_binary_op
     jae .bhm_l_ok
     V_TEST_PTR rdi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rdi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rdi, int_type
     jne .binop_generic
 .bhm_l_ok:
     V_IS_INT rsi, r10
     jae .bhm_r_ok
     V_TEST_PTR rsi, r10
     ja .binop_generic
-    lea r10, [rel int_type]
-    cmp [rsi + PyObject.ob_type], r10
+    IS_OBJ_TYPE rsi, int_type
     jne .binop_generic
 .bhm_r_ok:
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
@@ -1817,8 +1807,7 @@ DEF_FUNC_BARE op_compare_op
     jne .cmp_decline_left
 
 .cmp_have_dunder_result:
-    lea r8, [rel notimpl_singleton]
-    cmp rax, r8
+    CMP_SYM rax, notimpl_singleton
     jne .cmp_do_call_result
     push rcx
     sub rsp, 8
@@ -1849,8 +1838,7 @@ DEF_FUNC_BARE op_compare_op
     jnz .cmp_ne_from_eq_have
     CMP_DECLINED_OR_RAISED 0, .cmp_decline_left
 .cmp_ne_from_eq_have:
-    lea r8, [rel notimpl_singleton]
-    cmp rax, r8
+    CMP_SYM rax, notimpl_singleton
     jne .cmp_ne_negate
     push rcx
     sub rsp, 8
@@ -1861,11 +1849,9 @@ DEF_FUNC_BARE op_compare_op
     jmp .cmp_decline_left
 .cmp_ne_negate:
     ; Negate __eq__ result if it is a bool singleton
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .ne_return_false
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     je .ne_return_true
     jmp .cmp_do_call_result
 .ne_return_false:
@@ -1971,8 +1957,7 @@ DEF_FUNC_BARE op_compare_op
     jnz .cmp_right_dunder_have
     CMP_DECLINED_OR_RAISED 0, .cmp_identity
 .cmp_right_dunder_have:
-    lea r8, [rel notimpl_singleton]
-    cmp rax, r8
+    CMP_SYM rax, notimpl_singleton
     jne .cmp_do_call_result
     push rcx
     sub rsp, 8
@@ -2216,11 +2201,9 @@ END_FUNC op_unary_invert
 DEF_FUNC_BARE op_unary_not
     mov rdi, [r13 - 8]          ; peek operand so disp_sp stays entry depth on slow path
 
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .not_of_true
-    lea rax, [rel bool_false]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_false
     je .not_of_false
 
     PUBLISH_FRAME

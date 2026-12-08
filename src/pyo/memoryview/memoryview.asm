@@ -436,8 +436,7 @@ DEF_FUNC memoryview_from_object, MFO_MV_FRAME
     mov [rbp - MFO_MV_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .mfo_not_buf
-    lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, memoryview_type
     je .mfo_from_mv
 
     call PyObject_CheckBuffer
@@ -1120,16 +1119,14 @@ DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
     ; If either operand is a memoryview with ndim != 1, delegate to N-D eq
     V_TEST_PTR rdi, rax
     ja .mrc_chk_r_nd
-    lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, memoryview_type
     jne .mrc_chk_r_nd
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
     jne .mrc_do_nd_l
 .mrc_chk_r_nd:
     V_TEST_PTR rsi, rax
     ja .mrc_1d
-    lea rcx, [rel memoryview_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, memoryview_type
     jne .mrc_1d
     cmp qword [rsi + PyMemoryViewObject.mv_ndim], 1
     je .mrc_1d
@@ -1419,7 +1416,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     jz .mvt_argerr
     mov rax, [rdi]
     mov [rbp - MVM_SELF], rax
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - MVM_ARG], rax
     mov qword [rbp - MVM_TMP], 0
     mov rdi, rax
@@ -1449,8 +1446,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     V_TEST_PTR rcx, rax
     ja .mvt_order_type
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .mvt_order_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .mvt_order_type
@@ -1586,7 +1582,7 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     jz .mvc_argerr
     mov rax, [rdi]
     mov [rbp - MVC_SELF], rax
-    lea rax, [rdi + 8]
+    lea rax, [rdi + ARG1]
     mov [rbp - MVC_ARGS], rax
     mov qword [rbp - MVC_KW0], 0
     mov qword [rbp - MVC_KW1], 0
@@ -1626,8 +1622,7 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     V_TEST_PTR rcx, rax
     ja .mvc_badfmt
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     jne .mvc_badfmt
     cmp qword [rcx + PyStrObject.ob_size], 1
     je .mvc_len1
@@ -1769,7 +1764,7 @@ DEF_FUNC memoryview_method_hex, MVH_FRAME
     cmp rsi, 3
     ja .mvh_too_many
     lea rdx, [rsi - 1]          ; how many beyond self
-    lea rsi, [rdi + 8]          ; and where they start
+    lea rsi, [rdi + ARG1]          ; and where they start
     mov rdi, [rdi]
     MV_LIVE_OR rdi, .mvh_released
     call memoryview_method_hex_self   ; err: its 0 is this method's own answer
@@ -2430,8 +2425,7 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     test rsi, rsi
     jz .ma_key_type
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel slice_type]
-    cmp rax, rcx
+    IS_TYPE rax, slice_type
     je .ma_is_slice
     jmp .ma_int_key
 .ma_is_slice:
@@ -2616,11 +2610,11 @@ END_FUNC memoryview_len
 ;; __setitem__ through the abstract base classes rather than the syntax.
 ;; memoryview.__getitem__: (rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_getitem
+DEF_FUNC memoryview_method_getitem
     REQUIRE_SELF memoryview_type, "__getitem__"
     cmp rsi, 2
     jne .mdg_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call memoryview_subscript ; err: its 0 is this method's own answer
     leave
@@ -2630,16 +2624,16 @@ DEF_FUNC memoryview_dunder_getitem
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_getitem
+END_FUNC memoryview_method_getitem
 
 ;; memoryview.__setitem__: (rdi = args, rsi = nargs) -> rax = None
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_setitem
+DEF_FUNC memoryview_method_setitem
     REQUIRE_SELF memoryview_type, "__setitem__"
     cmp rsi, 3
     jne .mds_bad
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call memoryview_ass_subscript
     ERR_M1 .mds_fail
@@ -2652,11 +2646,11 @@ DEF_FUNC memoryview_dunder_setitem
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_setitem
+END_FUNC memoryview_method_setitem
 
 ;; memoryview.__len__: (rdi = args, rsi = nargs) -> rax = an int Value
 ;; Fails: 0
-DEF_FUNC memoryview_dunder_len
+DEF_FUNC memoryview_method_len
     REQUIRE_SELF memoryview_type, "__len__"
     test rsi, rsi
     jz .mdl_bad
@@ -2674,7 +2668,7 @@ DEF_FUNC memoryview_dunder_len
     RET_NULL
     leave
     ret
-END_FUNC memoryview_dunder_len
+END_FUNC memoryview_method_len
 
 ;; ============================================================================
 ;; Type object
@@ -2748,11 +2742,12 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     ret
 END_FUNC memoryview_sq_item
 
-section .data
+section .rodata
 
 align 8
 mv_name_str:  db "memoryview", 0
 
+section .data
 align 8
 memoryview_seq_methods:
     dq memoryview_len       ; +0: sq_length

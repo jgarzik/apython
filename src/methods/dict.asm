@@ -68,7 +68,7 @@ DEF_FUNC dict_method_get, DMG_FRAME
 
     ; dict_get(self, key)
     mov rdi, rbx
-    mov rsi, [rax + 8]      ; key Value -- dict_get unpacks it itself, so
+    mov rsi, [rax + ARG1]      ; key Value -- dict_get unpacks it itself, so
     call dict_get       ; decoding here would hand it a bare payload
     ERR_PENDING .dg_fail
     test rax, rax               ; a Value, and 0 is the only miss
@@ -78,7 +78,7 @@ DEF_FUNC dict_method_get, DMG_FRAME
     mov rcx, [rbp - DMG_ARGS]
     cmp r12, 3
     jl .dg_ret_none
-    mov rax, [rcx + 16]     ; args[2], the default
+    mov rax, [rcx + ARG2]     ; args[2], the default
     INCREF_V rax, rdx
     pop r12
     pop rbx
@@ -177,7 +177,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     mov r14, rdi            ; r14 = args
     mov rbx, [r14]          ; self
     mov r12, rsi            ; nargs
-    mov r13, [r14 + 8]      ; args[1], the key Value
+    mov r13, [r14 + ARG1]      ; args[1], the key Value
 
     ; An empty dict has no such key, whatever the key: CPython answers before
     ; it hashes, so `{}.pop([])` is a KeyError and `{}.pop([], 0)` is 0.
@@ -208,7 +208,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
 .dpop2_not_found:
     cmp r12, 3
     jl .dpop2_error
-    mov rax, [r14 + 16]     ; args[2], the default
+    mov rax, [r14 + ARG2]     ; args[2], the default
     INCREF_V rax, rdx
     pop r15
     pop r14
@@ -219,7 +219,7 @@ DEF_FUNC dict_method_pop, 8            ; 5 pushes, so rsp is 16-aligned
     ret
 
 .dpop2_error:
-    mov rdi, [r14 + 8]         ; the key Value, still in the argument array
+    mov rdi, [r14 + ARG1]         ; the key Value, still in the argument array
     call set_key_error
 .dpop2_fail:
     RET_NULL
@@ -277,12 +277,10 @@ DEF_FUNC_LOCAL du_as_sequence, DAS_FRAME
     V_TEST_PTR rdi, rax
     ja .das_build
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .das_keep
     extern list_type
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .das_build
 .das_keep:
     INCREF_V rdi, rax
@@ -355,13 +353,12 @@ DEF_FUNC dict_method_update, DU_FRAME
 
     ; ---- positional argument: a mapping, or an iterable of pairs ----------
     mov rdi, [rbp - DU_ARGS]
-    mov r12, [rdi + 8]
+    mov r12, [rdi + ARG1]
     V_TEST_PTR r12, rax
     ja .du_from_pairs               ; an immediate is not a mapping; let the
                                     ; iterator protocol produce the TypeError
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .du_from_pairs
 
     ; ---- other is a dict: walk its DENSE array ----------------------------
@@ -855,10 +852,10 @@ DEF_FUNC_BARE dict_method_setdefault
     mov rax, rdi            ; args
     mov rdi, [rax]          ; self (dict)
     mov rdx, rsi            ; nargs
-    mov rsi, [rax + 8]      ; key Value
+    mov rsi, [rax + ARG1]      ; key Value
     cmp rdx, 3
     jl .dms_none
-    mov rdx, [rax + 16]     ; default Value
+    mov rdx, [rax + ARG2]     ; default Value
     jmp dict_setdefault
 .dms_none:
     LOAD_NONE rdx
@@ -904,17 +901,16 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; If nargs >= 3, use args[2] as value
     cmp rsi, 3
     jl .dfk_check_fast
-    mov rax, [rdi + 16]            ; args[2] Value
+    mov rax, [rdi + ARG2]            ; args[2] Value
     mov [rbp - DFK_VAL], rax
 
 .dfk_check_fast:
     ; Fast path: dict.fromkeys(source, val) on exact dict/set/frozenset reuses
     ; each entry's cached hash without invoking __hash__ again.
     mov rax, [rbp - DFK_CLS]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .dfk_get_iter
-    mov rbx, [rdi + 8]             ; args[1] = iterable
+    mov rbx, [rdi + ARG1]             ; args[1] = iterable
     V_TEST_PTR rbx, rax
     ja .dfk_get_iter
     mov rax, [rbx + PyObject.ob_type]
@@ -954,7 +950,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; Get iterator from args[1] (iterable)
     ; One Value per argument slot, so args[1] is at +8 and args[2] at +16.
     mov rax, rdi                   ; save args ptr
-    mov rdi, [rax + 8]            ; args[1], the iterable
+    mov rdi, [rax + ARG1]            ; args[1], the iterable
     extern get_iterator
     call get_iterator
     ERR_NULL .dfk_no_iter
@@ -967,8 +963,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; arguments, which is what CPython does, and is why a subclass whose
     ; __init__ demands one cannot be fromkeys'd there either.
     mov rax, [rbp - DFK_CLS]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .dfk_exact
     mov rdi, rax
     xor esi, esi
@@ -1198,8 +1193,7 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     ja .dfkt_clear_kind
     mov rax, [rsi + PyObject.ob_type]
     extern str_type
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .dfkt_kind_ok
 .dfkt_clear_kind:
     mov dword [rbx + PyDictObject.dk_kind], 0
@@ -1346,8 +1340,8 @@ section .text
 ;; dict's subscript dunders, which lived in methods/object.asm
 ;; ============================================================================
 
-;; dict_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
-DEF_FUNC_BARE dict_dunder_getitem
+;; dict_method_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
+DEF_FUNC_BARE dict_method_getitem
     REQUIRE_SELF_BARE dict_type, "__getitem__"
     ; The same guards its two siblings carry.  builtin_func_call validates
     ; neither the count nor the type for these -- add_method_to_dict registers
@@ -1361,7 +1355,7 @@ DEF_FUNC_BARE dict_dunder_getitem
     ja .ddg_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddg_error
-    mov rsi, [rdi + 8]          ; the key Value
+    mov rsi, [rdi + ARG1]          ; the key Value
     mov rdi, rax
     jmp dict_subscript
 .ddg_error:
@@ -1370,10 +1364,10 @@ DEF_FUNC_BARE dict_dunder_getitem
     add rsp, 8
     xor eax, eax
     ret
-END_FUNC dict_dunder_getitem
+END_FUNC dict_method_getitem
 
-;; dict_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
-DEF_FUNC dict_dunder_setitem
+;; dict_method_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+DEF_FUNC dict_method_setitem
     REQUIRE_SELF dict_type, "__setitem__"
     cmp rsi, 3
     jne .dds_error
@@ -1382,8 +1376,8 @@ DEF_FUNC dict_dunder_setitem
     ja .dds_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .dds_error
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call dict_set
     ERR_M1 .dds_fail
@@ -1397,10 +1391,10 @@ DEF_FUNC dict_dunder_setitem
     xor eax, eax
     leave
     ret
-END_FUNC dict_dunder_setitem
+END_FUNC dict_method_setitem
 
-;; dict_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
-DEF_FUNC dict_dunder_delitem
+;; dict_method_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
+DEF_FUNC dict_method_delitem
     REQUIRE_SELF dict_type, "__delitem__"
     cmp rsi, 2
     jne .ddd_error
@@ -1409,7 +1403,7 @@ DEF_FUNC dict_dunder_delitem
     ja .ddd_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddd_error
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call dict_del
     ERR_M1 .ddd_fail
@@ -1423,14 +1417,14 @@ DEF_FUNC dict_dunder_delitem
     xor eax, eax
     leave
     ret
-END_FUNC dict_dunder_delitem
+END_FUNC dict_method_delitem
 
-;; dict_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
+;; dict_method_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 ;; Calls dict_contains directly so dict subclasses overriding __contains__ can
 ;; delegate to dict.__contains__(self, key) without recursing through sq_contains.
 ;; Fails: 0
-global dict_dunder_contains
-DEF_FUNC dict_dunder_contains
+global dict_method_contains
+DEF_FUNC dict_method_contains
     REQUIRE_SELF dict_type, "__contains__"
     cmp rsi, 2
     jne .ddc_error
@@ -1439,7 +1433,7 @@ DEF_FUNC dict_dunder_contains
     ja .ddc_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddc_error
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     extern dict_contains
     call dict_contains
@@ -1460,4 +1454,4 @@ DEF_FUNC dict_dunder_contains
     RET_NULL
     leave
     ret
-END_FUNC dict_dunder_contains
+END_FUNC dict_method_contains

@@ -224,8 +224,7 @@ DEF_FUNC_LOCAL bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-align
     V_TEST_PTR rdi, rax
     ja .bfb_passthrough
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .bfb_passthrough        ; not a bytes: hand it back untouched
     mov rsi, [rbx + PyBytesObject.ob_size]
     lea rdi, [rbx + PyBytesObject.data]
@@ -399,14 +398,14 @@ BA_SHARED rpartition, bytes_method_rpartition, 2
 BA_SHARED join, bytes_method_join, 1
 
 ;; ============================================================================
-;; bytearray_dunder_len(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_len(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;;
 ;; The slots, reachable by name.  __setitem__ and __delitem__ especially:
 ;; CPython's own code calls them directly, and `del b[i]` compiles to
 ;; DELETE_SUBSCR but `b.__delitem__(i)` does not.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_len
+DEF_FUNC bytearray_method_len
     REQUIRE_SELF bytearray_type, "__len__"
     test rsi, rsi
     jz .badl_bad
@@ -420,14 +419,14 @@ DEF_FUNC bytearray_dunder_len
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_len
+END_FUNC bytearray_method_len
 
 ;; ============================================================================
-;; bytearray_dunder_iter(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_iter(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;; bytearray.__iter__, reached by name rather than through the slot.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_iter
+DEF_FUNC bytearray_method_iter
     REQUIRE_SELF bytearray_type, "__iter__"
     test rsi, rsi
     jz .badi_bad
@@ -440,18 +439,18 @@ DEF_FUNC bytearray_dunder_iter
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_iter
+END_FUNC bytearray_method_iter
 
 ;; ============================================================================
-;; bytearray_dunder_getitem(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_getitem(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;; bytearray.__getitem__, reached by name rather than through the slot.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_getitem
+DEF_FUNC bytearray_method_getitem
     REQUIRE_SELF bytearray_type, "__getitem__"
     cmp rsi, 2
     jne .badg_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_subscript  ; err: its 0 is this method's own answer
     leave
@@ -461,19 +460,19 @@ DEF_FUNC bytearray_dunder_getitem
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_getitem
+END_FUNC bytearray_method_getitem
 
 ;; ============================================================================
-;; bytearray_dunder_setitem(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_setitem(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;; bytearray.__setitem__, reached by name rather than through the slot.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_setitem
+DEF_FUNC bytearray_method_setitem
     REQUIRE_SELF bytearray_type, "__setitem__"
     cmp rsi, 3
     jne .bads_bad
-    mov rdx, [rdi + 16]
-    mov rsi, [rdi + 8]
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_ass_subscript
     ERR_M1 .bads_fail
@@ -486,18 +485,18 @@ DEF_FUNC bytearray_dunder_setitem
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_setitem
+END_FUNC bytearray_method_setitem
 
 ;; ============================================================================
-;; bytearray_dunder_delitem(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_delitem(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;; bytearray.__delitem__, reached by name rather than through the slot.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_delitem
+DEF_FUNC bytearray_method_delitem
     REQUIRE_SELF bytearray_type, "__delitem__"
     cmp rsi, 2
     jne .badd_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     xor edx, edx                ; a NULL value Value means delete
     call bytearray_ass_subscript
@@ -511,18 +510,18 @@ DEF_FUNC bytearray_dunder_delitem
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_delitem
+END_FUNC bytearray_method_delitem
 
 ;; ============================================================================
-;; bytearray_dunder_contains(rdi = args, rsi = nargs) -> rax = Value
+;; bytearray_method_contains(rdi = args, rsi = nargs) -> rax = Value
 ;; Fails: 0
 ;; bytearray.__contains__, reached by name rather than through the slot.
 ;; ============================================================================
-DEF_FUNC bytearray_dunder_contains
+DEF_FUNC bytearray_method_contains
     REQUIRE_SELF bytearray_type, "__contains__"
     cmp rsi, 2
     jne .badc_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_contains
     ERR_M1 .badc_fail
@@ -542,7 +541,7 @@ DEF_FUNC bytearray_dunder_contains
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_contains
+END_FUNC bytearray_method_contains
 
 ;; ============================================================================
 ;; bytearray's share of the string-shaped methods in methods/bytes_str.asm.

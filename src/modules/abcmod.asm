@@ -201,8 +201,7 @@ DEF_FUNC_BARE abc_deref
     ja .ad_none
     mov rax, [rdi + PyObject.ob_type]
     extern weakref_type
-    lea rcx, [rel weakref_type]
-    cmp rax, rcx
+    IS_TYPE rax, weakref_type
     jne .ad_itself
     mov rax, [rdi + PyWeakRefObject.wr_object]
     ret
@@ -462,12 +461,10 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     ; the getset descriptor itself, not a set of abstract method names.
     mov rax, [r12 + PyObject.ob_type]
     extern set_type
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .ca_is_set
     extern frozenset_type
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     jne .ca_base_drop
 .ca_is_set:
     mov qword [rbp - CA_IDX], 0
@@ -942,12 +939,10 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     ; class explicitly, which is what binding would have done.
     mov rcx, [rax + PyObject.ob_type]
     extern classmethod_type
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_type
     je .hook_cm
     extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_descriptor_type
     jne .hook_plain
 .hook_cm:
     mov rdx, [rax + PyClassMethodObject.cm_callable]
@@ -984,8 +979,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     test rbx, rbx
     jz .error
 
-    lea rax, [rel notimpl_singleton]
-    cmp rbx, rax
+    CMP_SYM rbx, notimpl_singleton
     je .hook_undecided
     mov rdi, rbx
     call obj_is_true            ; err: tested as r12 below, once the answer is released

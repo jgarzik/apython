@@ -317,13 +317,12 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
 
     mov rax, [rsi]
     mov [rbp - ONW_ERRNO], rax
-    mov rax, [rsi + 8]
+    mov rax, [rsi + ARG1]
     mov [rbp - ONW_STRERR], rax
 
     ; Remap before interpreting the third argument. Only exact OSError may
     ; turn into BlockingIOError and treat that argument as a write count.
-    lea rcx, [rel exc_OSError_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, exc_OSError_type
     jne .third
     mov r12, [rbp - ONW_ERRNO]
     mov rdi, r12
@@ -353,12 +352,11 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     cmp qword [rbp - ONW_EFFN], 3
     jl .allocate
     mov rax, [rbp - ONW_ARGS]
-    mov r12, [rax + 16]
+    mov r12, [rax + ARG2]
     LOAD_NONE rsi
     cmp r12, rsi
     je .allocate
-    lea rcx, [rel exc_BlockingIOError_type]
-    cmp [rbp - ONW_TYPE], rcx
+    CMP_SYM qword [rbp - ONW_TYPE], exc_BlockingIOError_type
     jne .filename
     mov rdi, r12
     call oserror_is_number
@@ -376,7 +374,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     cmp qword [rbp - ONW_EFFN], 5
     jne .trim
     mov rax, [rbp - ONW_ARGS]
-    mov rcx, [rax + 32]         ; args[3] is the Windows-only winerror
+    mov rcx, [rax + ARG4]         ; args[3] is the Windows-only winerror
     LOAD_NONE rsi
     cmp rcx, rsi
     je .trim
@@ -473,7 +471,7 @@ DEF_FUNC oserror_method_new, 8
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jz .not_oserror
     lea rdx, [rsi - 1]
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     test rbx, rbx
     jz .construct
@@ -967,6 +965,7 @@ oserror_attr_names:
     dq oserror_n_filename
     dq oserror_n_filename2
     dq 0
+section .rodata
 oserror_n_errno:     db "errno", 0
 oserror_n_strerror:  db "strerror", 0
 oserror_n_filename:  db "filename", 0

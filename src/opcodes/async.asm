@@ -78,12 +78,10 @@ DEF_FUNC async_awaitable_iter, AAI_FRAME
     ja .aai_no
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .aai_self
 
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     jne .aai_await
     mov rcx, [rdi + PyGenObject.gi_frame]
     test rcx, rcx
@@ -149,8 +147,7 @@ DEF_FUNC async_awaitable_iter, AAI_FRAME
     V_TEST_PTR rax, rcx
     ja .aai_not_iter
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel coro_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, coro_type
     je .aai_coro
     cmp qword [rcx + PyTypeObject.tp_iternext], 0
     je .aai_not_iter
@@ -236,8 +233,7 @@ DEF_FUNC_BARE op_get_awaitable
     ; finished (`cr_frame is None`), reject with "cannot reuse already awaited
     ; coroutine"; if awaiting another awaitable (`cr_await is not None`), reject
     ; with "coroutine is being awaited already".
-    lea rcx, [rel coro_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, coro_type
     jne .gaw_push
     cmp qword [rax + PyGenObject.gi_frame], 0
     jne .gaw_check_yf

@@ -193,7 +193,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     cmp rsi, 3
     jne .pow_error
     ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rax, rcx
     je .pow_two
@@ -202,7 +202,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 .pow_two:
     ; pow(base, exp) — extract operands and delegate to int_power/float path
     mov r12, [rdi]              ; args[0] = base Value
-    mov r13, [rdi + 8]          ; args[1] = exp Value
+    mov r13, [rdi + ARG1]          ; args[1] = exp Value
 
     ; Both integers?  Delegate to int_power, which handles SmallInt, heap
     ; ints and int subclasses (and GMP overflow) itself.
@@ -273,11 +273,11 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call int_unwrap
     mov [rbp - POW_BASE], rdi
     mov [rbp - POW_BTAG], rdx
-    mov rdi, [r13 + 8]
+    mov rdi, [r13 + ARG1]
     call int_unwrap
     mov [rbp - POW_EXP], rdi
     mov [rbp - POW_ETAG], rdx
-    mov rdi, [r13 + 16]
+    mov rdi, [r13 + ARG2]
     call int_unwrap
     mov [rbp - POW_MOD], rdi
     mov [rbp - POW_MTAG], rdx
@@ -416,8 +416,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; modulus is ValueError "complex modulo", and complex.__pow__ is the
     ; generated three-argument wrapper, which calls this -- so looking it up
     ; would be a recursion with no floor.
-    lea rcx, [rel complex_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, complex_type
     je .pow_complex_modulo
     mov [rbp - POW_S1], rdi
     lea rsi, [rel complex_type]
@@ -438,11 +437,9 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .pow_three_not_int_bi
     extern method_wrapper_type
-    lea rdx, [rel method_wrapper_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_wrapper_type
     je .pow_three_not_int_bi
-    lea rdx, [rel int_type]
-    cmp [rax + PyBuiltinObject.func_owner], rdx
+    CMP_SYM qword [rax + PyBuiltinObject.func_owner], int_type
     jne .pow_three_not_int_bi
     mov rdi, rax
     call obj_decref
@@ -472,8 +469,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; NotImplemented from a by-name call means the type declined; if all three
     ; operands are integers, fall back to GMP modular pow.
     extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .pow_three_declined
     pop r13
     pop r12

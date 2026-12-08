@@ -252,8 +252,7 @@ DEF_FUNC_LOCAL wm_strip_py_suffix, WSP_FRAME
     V_TEST_PTR rdi, rax
     ja .keep
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .keep
     mov rcx, [rdi + PyStrObject.ob_size]
     cmp rcx, 3
@@ -526,8 +525,7 @@ DEF_FUNC_LOCAL wm_find_caller, WFC_FRAME
     V_TEST_PTR rdi, rax
     ja .reg_none
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .reg_none
     call wm_get_or_init_registry
     ERR_NULL .fail_fn_mod
@@ -760,11 +758,9 @@ DEF_FUNC_LOCAL wm_unpack_filter5, WUF_FRAME
     V_TEST_PTR rdi, rax
     ja .generic
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .tuple_fast
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .generic
     cmp qword [rdi + PyListObject.ob_size], 5
     jne .bad_len
@@ -1090,8 +1086,7 @@ DEF_FUNC_LOCAL wm_already_warned, WAW_FRAME
     V_TEST_PTR rax, rcx
     ja .ver_mismatch_dec
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     jne .ver_mismatch_dec
     mov rdi, rax
     call int_to_i64
@@ -1706,8 +1701,7 @@ DEF_FUNC_LOCAL wm_show_warning, WSW_FRAME
     V_TEST_PTR rax, rcx
     ja .ok
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel str_type]
-    cmp rcx, r8
+    IS_TYPE rcx, str_type
     jne .ok
     mov edi, 2
     lea rsi, [rax + PyStrObject.data]
@@ -2342,8 +2336,7 @@ DEF_FUNC_LOCAL wm_warn_fn, WWN_FRAME
     V_TEST_PTR rax, rcx
     ja .err_skip_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .err_skip_type
     mov rdx, [rax + PyTupleObject.ob_size]
     test rdx, rdx
@@ -2502,7 +2495,7 @@ DEF_FUNC_LOCAL wm_warn_resource_fn, WWR_FRAME
     jne .err_arity
     mov rax, [rdi]
     mov [rbp - WWR_MSG], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - WWR_SRC], rax
 
     mov edi, 1

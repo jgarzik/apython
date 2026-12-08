@@ -218,8 +218,7 @@ DEF_FUNC_LOCAL spwd_getspnam_fn, GSN_FRAME
     V_TEST_PTR rbx, rax
     ja .bad_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_type

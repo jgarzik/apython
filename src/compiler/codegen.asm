@@ -456,11 +456,9 @@ DEF_FUNC cg_const, CGC_FRAME
     V_TEST_PTR rsi, rcx
     ja .scan_start
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .scan_start
     mov [rbp - CGC_TYPE], rax
     mov rax, [rsi + PyBytesObject.ob_size]
@@ -492,8 +490,7 @@ DEF_FUNC cg_const, CGC_FRAME
     ja .next
     cmp [rdi + PyObject.ob_type], rcx
     jne .next
-    lea rax, [rel str_type]
-    cmp rcx, rax
+    IS_TYPE rcx, str_type
     jne .cmp_bytes
     mov rdx, [rdi + PyStrObject.ob_size]
     cmp rdx, [rbp - CGC_LEN]
@@ -1976,32 +1973,23 @@ DEF_FUNC_LOCAL cg_literal_type_name, 8
     mov rcx, [rax + PyObject.ob_type]
     extern int_type, float_type, complex_type
     extern bool_type, none_type, ellipsis_type, tuple_type
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .clt_tuple
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .clt_str
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .clt_bytes
-    lea rdx, [rel bool_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bool_type
     je .clt_bool
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .clt_int
-    lea rdx, [rel float_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, float_type
     je .clt_float
-    lea rdx, [rel complex_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, complex_type
     je .clt_complex
-    lea rdx, [rel none_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, none_type
     je .clt_nonetype
-    lea rdx, [rel ellipsis_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, ellipsis_type
     je .clt_ellipsis
     jmp .clt_none
 
@@ -2249,11 +2237,9 @@ DEF_FUNC_LOCAL cg_warn_is_literal, CWIL_FRAME
     jz .cwil_no
     mov rax, [rax + PyObject.ob_type]
     ; None, True and False are what `is` exists for.
-    lea rcx, [rel none_type]
-    cmp rax, rcx
+    IS_TYPE rax, none_type
     je .cwil_no
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .cwil_no
     lea rcx, [rel ellipsis_type]
     cmp rax, rcx

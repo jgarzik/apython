@@ -59,8 +59,7 @@ DEF_FUNC_BARE float_to_f64
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .from_gmp_int           ; bool singletons have embedded mpz
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .from_float_sub
     ; An int subclass wraps its value; unwrap and retry, or 1.0 == MyInt(1)
     ; came out False.
@@ -678,17 +677,14 @@ DEF_FUNC_BARE float_binop_accepts
     V_TEST_PTR rdi, rax
     ja .fba_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .fba_yes
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .fba_yes
     ; A bool is an int, and float_to_f64 already handles one; only the
     ; whitelist was missing it, so True < 2.5 raised and 1.0 == True was
     ; False -- which also put True and 1.0 in different dict slots.
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .fba_yes
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
@@ -2391,7 +2387,7 @@ fp_pow10_exact:
 ;; ============================================================================
 ;; Data
 ;; ============================================================================
-section .data
+section .rodata
 
 float_name_str: db "float", 0
 str_zero: db "0.0", 0
@@ -2417,6 +2413,7 @@ fmt_E: db "%.*E", 0
 fmt_F: db "%.*F", 0
 fmt_G: db "%.*G", 0
 
+section .data
 align 8
 fi_two63:     dq 0x43e0000000000000   ; 2.0**63
 fi_neg_two63: dq 0xc3e0000000000000   ; -(2.0**63)

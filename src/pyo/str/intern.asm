@@ -382,8 +382,7 @@ DEF_FUNC str_intern, SINT_FRAME
     test rbx, rbx
     jz .sint_asis
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .sint_asis
 
     mov [rbp - SINT_SELF], rbx

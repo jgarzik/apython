@@ -484,14 +484,14 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     jl .itb_have_args
     ; obj_as_index, not a int immediate test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
-    mov rdi, [rbx + 8]                          ; args[1] = length
+    mov rdi, [rbx + ARG1]                          ; args[1] = length
     call obj_as_index
     ERR_M1 .itb_fail
     mov [rbp - ITB_LEN], rax
 
     cmp r12, 3
     jl .itb_have_args
-    mov rdi, [rbx + 16]                         ; args[2] = byteorder
+    mov rdi, [rbx + ARG2]                         ; args[2] = byteorder
     call itb_order_from_str
     test rax, rax
     jz .itb_order_error
@@ -691,13 +691,12 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     test rax, rax
     jnz .ifb_have_value
     mov rdi, [rbp - IFB_ARGS]
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
 .ifb_have_value:
     V_TEST_PTR rax, rcx
     ja .ifb_convert
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .ifb_have_bytes
 .ifb_convert:
     ; int.from_bytes(0, 'big') must raise TypeError, not call bytes(0).
@@ -729,7 +728,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     cmp rsi, 3
     jl .ifb_have_order
     mov rdi, [rbp - IFB_ARGS]
-    mov rdi, [rdi + 16]            ; args[2] = byteorder
+    mov rdi, [rdi + ARG2]            ; args[2] = byteorder
     mov [rbp - IFB_NARGS], rsi
     call itb_order_from_str
     mov rsi, [rbp - IFB_NARGS]
@@ -760,8 +759,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rax, [rbp - IFB_CLS]
     V_TEST_PTR rax, rcx
     ja .ifb_plain
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .ifb_plain
     mov rdi, rax
     lea rsi, [rbp - IFB_VAL]
@@ -890,8 +888,7 @@ DEF_FUNC_BARE_LOCAL float_self_bits
     V_TEST_PTR rdi, rax
     ja .fsb_zero                ; an int immediate: 0.0 is as good as anything
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .fsb_inline
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jz .fsb_zero
@@ -1413,7 +1410,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 
     ; Read as a PyStrObject whatever it was, so `float.fromhex(0)` refuses the
     ; TYPE rather than reading a small integer's Value as a pointer.
-    mov rdi, [rdi + 8]              ; args[1]
+    mov rdi, [rdi + ARG1]              ; args[1]
     CSTRING rsi, "bad argument type for built-in operation"
     call str_require_str
     ERR_NULL .ffh_fail
@@ -1882,8 +1879,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 .ffh_finish:
     ; A subclass gets cls(result), as CPython's does.
     mov rax, [rbp - FFH_CLS]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     jne .ffh_wrap
     mov rax, [rbp - FFH_RES]
     V_FROM_F64 rax, rdx
@@ -1937,7 +1933,7 @@ END_FUNC float_classmethod_fromhex
 DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
     push rbx
 
-    mov rdi, [rdi + 8]              ; args[1]
+    mov rdi, [rdi + ARG1]              ; args[1]
     ; CPython's _PyArg_BadArgument names None as "None" and every other type by
     ; tp_name, so the \x01 composer -- which always answers tp_name, and is
     ; right to, since "'NoneType' object is not callable" is CPython's own
@@ -2003,8 +1999,7 @@ END_FUNC complex_method_conjugate
 DEF_FUNC complex_method_complex
     mov rdi, [rdi]
     extern complex_type
-    lea rcx, [rel complex_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, complex_type
     jne .cmc_sub
     push rdi
     extern obj_incref

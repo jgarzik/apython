@@ -99,8 +99,7 @@ DEF_FUNC generic_alias_new_for
     jz .gan_args_ready
     V_TEST_PTR r12, rax
     ja .gan_wrap_arg
-    lea rcx, [rel tuple_type]
-    cmp [r12 + PyObject.ob_type], rcx
+    IS_OBJ_TYPE r12, tuple_type
     je .gan_args_ready
 .gan_wrap_arg:
     mov edi, 1
@@ -133,8 +132,7 @@ DEF_FUNC generic_alias_new_for
     INCREF_V rax, rcx
 .gan_args_owned:
     ; A heaptype subclass is named by its instances and must be held.
-    lea rcx, [rel generic_alias_type]
-    cmp r13, rcx
+    IS_TYPE r13, generic_alias_type
     je .gan_done
     mov rdi, r13
     call obj_incref
@@ -343,10 +341,10 @@ DEF_FUNC_LOCAL ga_iter_iternext, 8
 END_FUNC ga_iter_iternext
 
 ;; ============================================================================
-;; generic_alias_dunder_iter(rdi = args, rsi = nargs) -> _generic_alias_iterator
+;; generic_alias_method_iter(rdi = args, rsi = nargs) -> _generic_alias_iterator
 ;; ============================================================================
-global generic_alias_dunder_iter
-DEF_FUNC generic_alias_dunder_iter
+global generic_alias_method_iter
+DEF_FUNC generic_alias_method_iter
     NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call generic_alias_iter
@@ -356,13 +354,13 @@ DEF_FUNC generic_alias_dunder_iter
     xor eax, eax
     leave
     ret
-END_FUNC generic_alias_dunder_iter
+END_FUNC generic_alias_method_iter
 
 ;; ============================================================================
-;; ga_iter_dunder_iter(rdi = args, rsi = nargs) -> self
+;; ga_iter_method_iter(rdi = args, rsi = nargs) -> self
 ;; ============================================================================
-global ga_iter_dunder_iter
-DEF_FUNC ga_iter_dunder_iter
+global ga_iter_method_iter
+DEF_FUNC ga_iter_method_iter
     NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .fail
     mov rax, [rdi]
     INCREF rax
@@ -372,13 +370,13 @@ DEF_FUNC ga_iter_dunder_iter
     xor eax, eax
     leave
     ret
-END_FUNC ga_iter_dunder_iter
+END_FUNC ga_iter_method_iter
 
 ;; ============================================================================
-;; ga_iter_dunder_next(rdi = args, rsi = nargs) -> next Value or StopIteration
+;; ga_iter_method_next(rdi = args, rsi = nargs) -> next Value or StopIteration
 ;; ============================================================================
-global ga_iter_dunder_next
-DEF_FUNC ga_iter_dunder_next
+global ga_iter_method_next
+DEF_FUNC ga_iter_method_next
     NO_KEYWORDS_RET "__next__() takes no keyword arguments", .fail
     mov rdi, [rdi]
     call ga_iter_iternext               ; err: StopIteration raised on 0 when no exc pending
@@ -394,7 +392,7 @@ DEF_FUNC ga_iter_dunder_next
     xor eax, eax
     leave
     ret
-END_FUNC ga_iter_dunder_next
+END_FUNC ga_iter_method_next
 
 ;; ============================================================================
 ;; ga_iter_reduce(rdi = args, rsi = nargs) -> (iter, (unstarred_ga,)) or (iter, ((),))
@@ -493,7 +491,7 @@ DEF_FUNC generic_alias_construct
     ; rdi is the class to build, and it is not always ours: a subclass
     ; reaching super().__new__(cls, ...) has to get an instance of ITSELF, or
     ; its own __repr__ and __getitem__ are never found.
-    mov rcx, [rsi + 8]          ; the argument, whatever it is
+    mov rcx, [rsi + ARG1]          ; the argument, whatever it is
     mov rsi, [rsi]              ; the origin
     V_TEST_PTR rsi, rax
     ja .gac_error
@@ -512,7 +510,7 @@ DEF_FUNC generic_alias_construct
 END_FUNC generic_alias_construct
 
 ;; ============================================================================
-;; generic_alias_dunder_new(args, nargs) -> Value    -- types.GenericAlias.__new__
+;; generic_alias_method_new(args, nargs) -> Value    -- types.GenericAlias.__new__
 ;;
 ;; The constructor lives in tp_new and the type had no tp_dict at all, so
 ;; `super().__new__(cls, ...)` in a subclass walked past it to object.__new__
@@ -521,14 +519,14 @@ END_FUNC generic_alias_construct
 ;; TypeError outright.
 ;; ============================================================================
 extern new_from_slot
-DEF_FUNC generic_alias_dunder_new
+DEF_FUNC generic_alias_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel generic_alias_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC generic_alias_dunder_new
+END_FUNC generic_alias_method_new
 
 ;; ============================================================================
 ;; generic_alias_class_getitem(rdi = args, rsi = nargs) -> Value: the alias
@@ -540,7 +538,7 @@ END_FUNC generic_alias_dunder_new
 DEF_FUNC generic_alias_class_getitem
     cmp rsi, 2
     jl .gacg_bad
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rax
     call generic_alias_new
@@ -553,7 +551,7 @@ DEF_FUNC generic_alias_class_getitem
 END_FUNC generic_alias_class_getitem
 
 ;; ============================================================================
-;; generic_alias_dunder_or(args = (self, other), nargs) -> a UnionType, or
+;; generic_alias_method_or(args = (self, other), nargs) -> a UnionType, or
 ;;   NotImplemented
 ;;
 ;; `list[int] | None` was answered by the nb_or slot alone, and a slot is not
@@ -563,11 +561,11 @@ END_FUNC generic_alias_class_getitem
 ;; first thing, was a TypeError.  Published by name, they are inherited.
 ;; Fails: 0
 ;; ============================================================================
-global generic_alias_dunder_or
-DEF_FUNC generic_alias_dunder_or
+global generic_alias_method_or
+DEF_FUNC generic_alias_method_or
     cmp rsi, 2
     jne .gado_bad
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     leave
     jmp gad_or_common
@@ -575,18 +573,18 @@ DEF_FUNC generic_alias_dunder_or
     SET_EXC exc_TypeError_type, "__or__() takes exactly one argument"
     leave
     ret
-END_FUNC generic_alias_dunder_or
+END_FUNC generic_alias_method_or
 
 ;; ============================================================================
-;; generic_alias_dunder_ror(args = (self, other), nargs) -> other | self
+;; generic_alias_method_ror(args = (self, other), nargs) -> other | self
 ;; Fails: 0
 ;; ============================================================================
-global generic_alias_dunder_ror
-DEF_FUNC generic_alias_dunder_ror
+global generic_alias_method_ror
+DEF_FUNC generic_alias_method_ror
     cmp rsi, 2
     jne .gadr_bad
     mov rax, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     mov rsi, rax
     leave
     jmp gad_or_common
@@ -594,7 +592,7 @@ DEF_FUNC generic_alias_dunder_ror
     SET_EXC exc_TypeError_type, "__ror__() takes exactly one argument"
     leave
     ret
-END_FUNC generic_alias_dunder_ror
+END_FUNC generic_alias_method_ror
 
 ;; ============================================================================
 ;; gad_or_common(rdi = left, rsi = right) -> a UnionType, or NotImplemented
@@ -830,8 +828,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     V_TEST_PTR rax, rdx
     ja .gq_module_from_name
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gq_mod_drop_fallback
     lea rsi, [rax + PyStrObject.data]
     mov rdi, rsi
@@ -976,14 +973,14 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
 END_FUNC generic_alias_repr
 
 ;; ============================================================================
-;; generic_alias_dunder_repr(rdi = args, rsi = nargs) -> str Value or 0
+;; generic_alias_method_repr(rdi = args, rsi = nargs) -> str Value or 0
 ;; Registered in generic_alias_type.tp_dict so subclasses (such as
 ;; collections.abc._CallableGenericAlias) reach GenericAlias.__repr__ via
 ;; super().__repr__() instead of falling through to object.__repr__.
 ;; Fails: 0
 ;; ============================================================================
-global generic_alias_dunder_repr
-DEF_FUNC generic_alias_dunder_repr
+global generic_alias_method_repr
+DEF_FUNC generic_alias_method_repr
     NO_KEYWORDS_RET "__repr__() takes no keyword arguments", .gadr_fail
     cmp rsi, 1
     jne .gadr_arity
@@ -1016,7 +1013,7 @@ DEF_FUNC generic_alias_dunder_repr
     RET_NULL
     leave
     ret
-END_FUNC generic_alias_dunder_repr
+END_FUNC generic_alias_method_repr
 
 ;; ============================================================================
 ;; generic_alias_call(rdi = the alias, rsi = args, rdx = nargs) -> Value
@@ -1198,8 +1195,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
     je .gag_uta_none
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .gag_uta_none
     jmp .gag_args
 .gag_uta_none:
@@ -1615,8 +1611,7 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     je .gas_append_one
     V_TEST_PTR rax, rcx
     ja .gas_append_one
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gas_append_one
     mov r12, rax                        ; owned tuple to splice
     xor ebx, ebx
@@ -1838,8 +1833,7 @@ DEF_FUNC_BARE gas_as_tuple
     jz .gast_wrap
     V_TEST_PTR rbx, rcx
     ja .gast_wrap
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .gast_wrap
     mov rdi, rbx
     call obj_incref
@@ -2036,8 +2030,7 @@ DEF_FUNC_LOCAL gas_is_unpacked_tvt, 8
     mov rbx, rdi
     ; Builtin/user types never carry __typing_is_unpacked_typevartuple__
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .false
     mov rdi, rbx
     CSTRING rsi, "__typing_is_unpacked_typevartuple__"
@@ -2101,18 +2094,15 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     ja .keep
     ; Skip real type objects
     mov rax, [rbx + PyObject.ob_type]
-    lea rdx, [rel type_type]
-    cmp rax, rdx
+    IS_TYPE rax, type_type
     je .keep
     ; Fast path: starred tuple GenericAlias
-    lea rdx, [rel generic_alias_type]
-    cmp rax, rdx
+    IS_TYPE rax, generic_alias_type
     jne .lookup_attr
     cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
     je .keep
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    lea rdx, [rel tuple_type]
-    cmp rax, rdx
+    IS_TYPE rax, tuple_type
     jne .keep
     mov rax, [rbx + PyGenericAliasObject.ga_args]
     INCREF rax
@@ -2127,8 +2117,7 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     jmp .keep
 .have_sub:
     mov [rbp - GUA_SUB], rax
-    lea rdx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rax, tuple_type
     jne .drop_sub_keep
     ; Do not unpack variable-length tuple[T, ...] (last item is Ellipsis)
     mov rcx, [rax + PyTupleObject.ob_size]
@@ -2136,8 +2125,7 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     jz .do_splice
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx + rcx*8 - 8]
-    lea r8, [rel ellipsis_singleton]
-    cmp rdx, r8
+    CMP_SYM rdx, ellipsis_singleton
     je .drop_sub_keep
 .do_splice:
     xor ebx, ebx
@@ -2217,8 +2205,7 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     test rax, rax
     jz .gsn_keep
     mov [rbp - GSN_SUB], rax
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gsn_keep
     mov rdi, [rax + PyTupleObject.ob_size]
     test rdi, rdi
@@ -2252,8 +2239,7 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     sub rsp, 8
     V_TEST_PTR rax, rcx
     ja .gsn_append_single
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gsn_append_single
     mov rdi, [rbp - GSN_PARAM]
     V_TEST_PTR rdi, rcx
@@ -2422,8 +2408,7 @@ DEF_FUNC_BARE gap_collect
     mov rbx, r13
     V_TEST_PTR rbx, rcx
     ja .gapc_have_arg
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .gapc_have_arg
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rbx, [rax + r14*8]
@@ -2460,8 +2445,7 @@ DEF_FUNC_BARE gap_collect
     jz .gapc_plain
     V_TEST_PTR rax, rcx
     ja .gapc_drop_params_val
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gapc_drop_params_obj
     push rax
     mov r15, rax
@@ -2609,8 +2593,7 @@ DEF_FUNC_BARE gap_already
     mov rax, [rax + PyGenericAliasObject.ga_args]
     V_TEST_PTR rax, rcx
     ja .gapa_no
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gapa_no
     mov rax, [rax + PyTupleObject.ob_item]
     xor edx, edx
@@ -2644,8 +2627,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     mov r13, rdx
     mov r12, rdi
 
-    lea rax, [rel ellipsis_singleton]
-    cmp r12, rax
+    CMP_SYM r12, ellipsis_singleton
     jne .gen_not_ellipsis
     cmp r13, 240
     jae .gen_out
@@ -2658,8 +2640,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 .gen_not_ellipsis:
     ; NoneType prints as None, in a union and in a subscript alike:
     ; `int | None` and `list[None]` are what CPython spells these.
-    lea rax, [rel none_type]
-    cmp r12, rax
+    IS_TYPE r12, none_type
     jne .gen_not_none
     cmp r13, 240
     jae .gen_out
@@ -2676,8 +2657,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     ; A list argument inside GenericAlias (e.g. Callable[[int, str], float])
     ; formats each element via ga_emit_name so types print as `int`, not `<class 'int'>`.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .gen_list
     ; Any class, whichever metatype made it -- a class built by a metaclass of
     ; its own is still a class, and comparing ob_type against the two
@@ -2723,8 +2703,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax                        ; save owned __module__ ref (+8; sub 8 below)
     sub rsp, 8
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gen_mod_drop_no
     mov rcx, [rax + PyStrObject.ob_size]
     test rcx, rcx
@@ -2781,8 +2760,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax
     sub rsp, 8
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gen_qn_drop
     mov rcx, [rax + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data]
@@ -3097,7 +3075,7 @@ DEF_FUNC_LOCAL ga_is_attr_exception, 8  ; + 1 push = 16, 16-aligned
 END_FUNC ga_is_attr_exception
 
 ;; ============================================================================
-;; generic_alias_dunder_reduce(rdi = args, rsi = nargs) ->
+;; generic_alias_method_reduce(rdi = args, rsi = nargs) ->
 ;;   (cls, (origin, args)) when unstarred, or (next, (ga_iter(unstarred),))
 ;;   when starred (matching CPython's ga_reduce).
 ;; ============================================================================
@@ -3105,8 +3083,8 @@ GARED_SELF  equ 8
 GARED_ARGS  equ 16
 GARED_NEXT  equ 24
 GARED_FRAME equ 32                      ; + 0 pushes = 32, 16-aligned
-global generic_alias_dunder_reduce
-DEF_FUNC generic_alias_dunder_reduce, GARED_FRAME
+global generic_alias_method_reduce
+DEF_FUNC generic_alias_method_reduce, GARED_FRAME
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GARED_SELF], rax
@@ -3220,17 +3198,17 @@ DEF_FUNC generic_alias_dunder_reduce, GARED_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC generic_alias_dunder_reduce
+END_FUNC generic_alias_method_reduce
 
 ;; ============================================================================
-;; generic_alias_dunder_getitem(rdi = args, rsi = nargs) -> Value or 0
+;; generic_alias_method_getitem(rdi = args, rsi = nargs) -> Value or 0
 ;; ============================================================================
-global generic_alias_dunder_getitem
-DEF_FUNC generic_alias_dunder_getitem
+global generic_alias_method_getitem
+DEF_FUNC generic_alias_method_getitem
     NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
     cmp rsi, 2
     jne .bad_arity
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call generic_alias_subscript
     leave
@@ -3241,16 +3219,16 @@ DEF_FUNC generic_alias_dunder_getitem
     xor eax, eax
     leave
     ret
-END_FUNC generic_alias_dunder_getitem
+END_FUNC generic_alias_method_getitem
 
 ;; ============================================================================
-;; generic_alias_dunder_dir(rdi = args, rsi = nargs) -> list of attr names
+;; generic_alias_method_dir(rdi = args, rsi = nargs) -> list of attr names
 ;; ============================================================================
 GADIR_SELF  equ 8
 GADIR_LIST  equ 16
 GADIR_FRAME equ 16                      ; + 0 pushes = 16, 16-aligned
-global generic_alias_dunder_dir
-DEF_FUNC generic_alias_dunder_dir, GADIR_FRAME
+global generic_alias_method_dir
+DEF_FUNC generic_alias_method_dir, GADIR_FRAME
     NO_KEYWORDS_RET "__dir__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - GADIR_SELF], rax
@@ -3295,7 +3273,7 @@ DEF_FUNC generic_alias_dunder_dir, GADIR_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC generic_alias_dunder_dir
+END_FUNC generic_alias_method_dir
 
 section .rodata
 ga_ae_class:     db "__class__", 0

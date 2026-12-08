@@ -971,7 +971,7 @@ code_attr_table:
 section .text
 
 
-section .data
+section .rodata
 
 co_attr_kwonlyargcount: db "co_kwonlyargcount", 0
 co_attr_argcount:       db "co_argcount", 0
@@ -980,6 +980,7 @@ co_attr_cellvars:       db "co_cellvars", 0
 co_attr_freevars:       db "co_freevars", 0
 code_type_name: db "code", 0
 
+section .data
 ; code type object
 align 8
 global code_type
@@ -1529,8 +1530,7 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     cmp rax, rdx
     jne .ne
 
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     jne .not_float
     cmp rdi, rsi
     jne .ne
@@ -1542,8 +1542,7 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     jmp .eq
 
 .not_float:
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     jne .not_complex
     mov rax, [rdi + PyComplexObject.cval_real]
     cmp rax, [rsi + PyComplexObject.cval_real]
@@ -1563,8 +1562,7 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     cmp rdi, rsi
     je .eq
 
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .not_tuple
     mov rcx, [rdi + PyTupleObject.ob_size]
     cmp rcx, [rsi + PyTupleObject.ob_size]
@@ -1588,8 +1586,7 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     jmp .tup_loop
 
 .not_tuple:
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     jne .generic
     mov rcx, [rdi + PyDictObject.ob_size]
     cmp rcx, [rsi + PyDictObject.ob_size]
@@ -1691,8 +1688,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     V_TEST_PTR rsi, rax
     ja .crc_notimpl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     jne .crc_notimpl
 
     mov [rbp - CRC_LEFT], rdi
@@ -1924,8 +1920,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .ctn_bad_type
     lea rax, [rdi + PyBytesObject.data]
     mov [r12 + CodeSpec.code_bytes], rax
@@ -1936,8 +1931,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 7*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, tuple_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.consts], rdi
     call obj_incref
@@ -1945,8 +1939,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 8*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, tuple_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.names], rdi
     call obj_incref
@@ -1954,16 +1947,14 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 9*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, tuple_type
     jne .ctn_bad_type
 
     ; 10: filename (str), 11: name (str), 12: qualname (str)
     mov rdi, [rbx + 10*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, str_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.filename], rdi
     call obj_incref
@@ -1971,8 +1962,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 11*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, str_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.name], rdi
     call obj_incref
@@ -1980,8 +1970,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 12*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, str_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.qualname], rdi
     call obj_incref
@@ -1990,8 +1979,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 14*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel bytes_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, bytes_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.linetable], rdi
     call obj_incref
@@ -2002,8 +1990,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, [rbx + 15*8]
     V_TEST_PTR rdi, rax
     ja .ctn_bad_type
-    lea rcx, [rel bytes_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, bytes_type
     jne .ctn_bad_type
     mov [r12 + CodeSpec.exceptiontable], rdi
     call obj_incref
@@ -2020,8 +2007,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov r13, [rbx + 16*8]
     V_TEST_PTR r13, rax
     ja .ctn_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [r13 + PyObject.ob_type], rcx
+    IS_OBJ_TYPE r13, tuple_type
     jne .ctn_bad_type
     jmp .ctn_get_cell
 .ctn_default_free:
@@ -2037,8 +2023,7 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rsi, [rbx + 17*8]
     V_TEST_PTR rsi, rax
     ja .ctn_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .ctn_bad_type
     jmp .ctn_validate
 .ctn_default_cell:
@@ -2314,8 +2299,7 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
     V_TEST_PTR rdi, rax
     ja .cr_bad_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .cr_bad_type
     lea rax, [rdi + PyBytesObject.data]
     mov [r12 + CodeSpec.code_bytes], rax
@@ -2348,8 +2332,7 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_varnames:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .cr_bad_type
     mov [rbp - CR_VARNAMES], rbx
     jmp .cr_kw_next
@@ -2357,8 +2340,7 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_freevars:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .cr_bad_type
     mov [rbp - CR_FREEVARS], rbx
     jmp .cr_kw_next
@@ -2366,8 +2348,7 @@ DEF_FUNC_LOCAL code_method_replace, CR_FRAME
 .cr_set_cellvars:
     V_TEST_PTR rbx, rax
     ja .cr_bad_type
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .cr_bad_type
     mov [rbp - CR_CELLVARS], rbx
     jmp .cr_kw_next
@@ -2975,7 +2956,7 @@ DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligne
     cmp rsi, 2
     jne .vfo_argerr
     mov rbx, [rdi]                      ; self, always a pointer
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index                   ; names the type for a non-integer
     ERR_M1 .vfo_fail
     mov rbx, [rbx + PyCodeObject.co_localsplusnames]

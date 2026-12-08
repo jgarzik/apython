@@ -2365,7 +2365,7 @@ DEF_FUNC_LOCAL ev_resolve_ns, NS_FRAME
 
     cmp rsi, 2
     jb .defaults
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     LOAD_NONE rcx    ; a pointer is its own Value
     cmp rax, rcx
     je .check_locals
@@ -2374,7 +2374,7 @@ DEF_FUNC_LOCAL ev_resolve_ns, NS_FRAME
     cmp qword [rbp - NS_NARGS], 3
     jb .defaults
     mov rdi, [rbp - NS_ARGS]
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rax, rcx
     je .defaults
@@ -2717,8 +2717,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     V_TEST_PTR rbx, rax
     ja .bad_source
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]
@@ -2922,8 +2921,7 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     V_TEST_PTR rbx, rax                 ; an immediate has no ob_type; see eval
     ja .bad_source
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]

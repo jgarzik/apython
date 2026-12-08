@@ -289,7 +289,7 @@ DEF_FUNC_BARE op_store_subscr_list_int
     mov rdi, [r13 - 16]             ; the container Value
     V_TEST_PTR rdi, rdx
     ja .ssl_deopt
-    cmp qword [rdi + PyObject.ob_type], list_type
+    IS_OBJ_TYPE rdi, list_type
     jne .ssl_deopt
 
     V_TO_I64 rax
@@ -438,7 +438,7 @@ END_FUNC op_unpack_sequence_two_tuple
 ;; ============================================================================
 DEF_FUNC_BARE op_for_iter_range_store_fast
     VPEEK rdi
-    cmp qword [rdi + PyObject.ob_type], range_iter_type
+    IS_OBJ_TYPE rdi, range_iter_type
     jne .firs_deopt
 
     mov rax, [rdi + PyRangeIterObject.it_current]

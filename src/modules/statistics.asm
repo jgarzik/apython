@@ -64,13 +64,13 @@ DEF_FUNC_LOCAL stat_normal_inv_cdf_fn, NIC_FRAME
     movsd [rbp - NIC_P], xmm0
 
     mov rdi, [rbp - NIC_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call math_to_double
     ERR_M1 .fail
     movsd [rbp - NIC_MU], xmm0
 
     mov rdi, [rbp - NIC_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call math_to_double
     ERR_M1 .fail
     movsd [rbp - NIC_SIG], xmm0

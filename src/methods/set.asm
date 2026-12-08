@@ -45,7 +45,7 @@ DEF_FUNC set_method_add
 
     mov rax, rdi            ; args ptr
     mov rdi, [rax]          ; self (set)
-    mov rsi, [rax + 8]     ; elem payload
+    mov rsi, [rax + ARG1]     ; elem payload
     call set_add
     ERR_M1 .sma_fail
 
@@ -77,7 +77,7 @@ DEF_FUNC set_method_remove, 8           ; + 1 push = 16-aligned
 
     mov rax, rdi
     mov rdi, [rax]          ; self
-    mov rsi, [rax + 8]      ; elem Value
+    mov rsi, [rax + ARG1]      ; elem Value
     mov rbx, rsi            ; keep elem for KeyError(elem) if absent
     call set_remove
     ERR_M1 .smr_fail
@@ -123,7 +123,7 @@ DEF_FUNC set_method_discard
 
     mov rax, rdi
     mov rdi, [rax]          ; self
-    mov rsi, [rax + 8]     ; elem payload
+    mov rsi, [rax + ARG1]     ; elem payload
     call set_remove
     ERR_M1 .smd_fail
     ; Ignore return value (don't care if not found)
@@ -282,8 +282,7 @@ DEF_FUNC set_method_copy
     ; An exact frozenset is immutable, so CPython hands the argument straight
     ; back rather than copying it -- f.copy() is f.
     mov rax, [r14 + PyObject.ob_type]
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     jne .smcp_build
     INCREF r14
     mov rax, r14
@@ -349,13 +348,12 @@ DEF_FUNC_LOCAL set_binop_union
     cmp rsi, 2
     jne .smu_error
     mov r12, [rdi]
-    mov r13, [rdi + 8]
+    mov r13, [rdi + ARG1]
     xor r14d, r14d
     V_TEST_PTR r13, rax
     ja .smu_coerce
     extern list_type
-    lea rax, [rel list_type]
-    cmp [r13 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r13, list_type
     jne .smu_coerce
     mov r14d, 1                   ; an exact list can feed the result directly
     INCREF r13
@@ -434,7 +432,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     cmp rsi, 2
     jl .supd_done
 
-    mov r12, [rdi + 8]      ; the source Value
+    mov r12, [rdi + ARG1]      ; the source Value
     V_TEST_PTR r12, rax
     ja .supd_materialise
     mov rax, [r12 + PyObject.ob_type]
@@ -447,8 +445,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .supd_from_set
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .supd_try_seq
     mov rdi, rbx
     mov rsi, r12
@@ -458,15 +455,12 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     jmp .supd_done
 
 .supd_try_seq:
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .supd_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .supd_from_tuple
     extern str_type
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .supd_materialise
     mov rcx, [r12 + PyStrObject.ob_size]
     cmp rcx, [r12 + PyStrObject.ob_length]
@@ -495,7 +489,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 
 .supd_materialise:
     ; Any other iterable: materialise it and add the elements one by one.
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     lea rdi, [rel tuple_type]
     mov edx, 1
     call tuple_type_call        ; raises for a non-iterable -- err: the 0 is tested just below
@@ -593,7 +587,7 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     ; This read the argument as a PyDictObject whatever it was, so
     ; s.difference([1]) walked a list's header as a hash table, found nothing
     ; occupied, and answered s unchanged.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smi_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -748,7 +742,7 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     ; This read the argument as a PyDictObject whatever it was, so
     ; s.difference([1]) walked a list's header as a hash table, found nothing
     ; occupied, and answered s unchanged.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smdf_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -1069,7 +1063,7 @@ DEF_FUNC set_method_update, SUV_FRAME
 END_FUNC set_method_update
 
 ;; ============================================================================
-;; set_dunder_init(args, nargs) -> None    -- set.__init__
+;; set_method_init(args, nargs) -> None    -- set.__init__
 ;;
 ;; Clears self first (matching CPython's set_init), enforces 0 or 1 iterable
 ;; argument, and refuses keywords outright.
@@ -1078,7 +1072,7 @@ END_FUNC set_method_update
 SDI_ARGS  equ 8
 SDI_NARGS equ 16
 SDI_FRAME equ 16            ; + 0 pushes = 16-aligned
-DEF_FUNC set_dunder_init, SDI_FRAME
+DEF_FUNC set_method_init, SDI_FRAME
     NO_KEYWORDS_RET "set() takes no keyword arguments", .sdi_fail
     cmp rsi, 1
     jl .sdi_arity
@@ -1105,7 +1099,7 @@ DEF_FUNC set_dunder_init, SDI_FRAME
     RET_NULL
     leave
     ret
-END_FUNC set_dunder_init
+END_FUNC set_method_init
 
 ;; ============================================================================
 ;; The three in-place method forms: intersection_update, difference_update and
@@ -1246,7 +1240,7 @@ DEF_FUNC set_method_symmetric_difference, 8  ; + 3 pushes = 32, 16-aligned
     cmp rsi, 2
     jne .smsd_error
     mov r12, [rdi]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand
     ERR_NULL .smsd_fail
     mov r13, rax
@@ -1315,7 +1309,7 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     ; answered True for everything -- and a two-element list made the probe run
     ; off the end of a table it had measured wrong, into "set: hash table
     ; full", which is a fatal_error and not an exception.
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smss_fail
     mov r15, rax            ; owned: the set itself, or one built from it
@@ -1438,7 +1432,7 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     jne .smis_error
 
     mov r15, [rdi]          ; self (check contains)
-    mov rdi, [rdi + 8]     ; other (iterate this); see issubset above
+    mov rdi, [rdi + ARG1]     ; other (iterate this); see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smis_fail
     mov r14, rax            ; owned
@@ -1561,7 +1555,7 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     jne .smdj_error
 
     mov r14, [rdi]          ; self
-    mov rdi, [rdi + 8]     ; other; see issubset above
+    mov rdi, [rdi + ARG1]     ; other; see issubset above
     call set_coerce_operand      ; err: the 0 is tested just below
     ERR_NULL .smdj_fail
     mov r15, rax            ; owned
@@ -1688,8 +1682,8 @@ END_FUNC set_method_isdisjoint
 ;; subclass's method instead of naming the type it was reached through.
 ;; Fails: 0
 ;; ============================================================================
-global frozenset_dunder_hash
-DEF_FUNC frozenset_dunder_hash
+global frozenset_method_hash
+DEF_FUNC frozenset_method_hash
     REQUIRE_SELF frozenset_type, "__hash__"
     cmp rsi, 1
     jne .fdh_error
@@ -1707,7 +1701,7 @@ DEF_FUNC frozenset_dunder_hash
     RET_NULL
     leave
     ret
-END_FUNC frozenset_dunder_hash
+END_FUNC frozenset_method_hash
 
 ;; ============================================================================
 ;; set_sub_fill(rdi = the new instance, rsi = the args after cls, rdx = count)
@@ -1715,7 +1709,7 @@ END_FUNC frozenset_dunder_hash
 ;; Fails: -1
 ;;
 ;; Fills a frozenset subclass from its constructor argument.  frozenset is
-;; immutable, so -- exactly like tuple, which container_dunder_new already
+;; immutable, so -- exactly like tuple, which container_method_new already
 ;; special-cases for this reason -- its contents have to arrive through
 ;; __new__.  It has no __init__ of its own, as CPython's has none; a SET
 ;; subclass does, and fills there, which is why only the frozen side needs

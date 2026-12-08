@@ -57,14 +57,11 @@ DEF_FUNC comp_attach_location, AL_FRAME
 
     ; Only the syntax errors carry a position.
     mov rax, [rbx + Comp.err + CompErr.type]
-    lea rcx, [rel exc_SyntaxError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_SyntaxError_type
     je .go
-    lea rcx, [rel exc_IndentationError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_IndentationError_type
     je .go
-    lea rcx, [rel exc_TabError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_TabError_type
     jne .done
 .go:
     mov edi, 6
@@ -1655,13 +1652,11 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     ja .cdf_bad_type
     extern str_type, bytes_type, dunder_call_1
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .cdf_str_borrowed
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .cdf_str_borrowed
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .cdf_from_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .cdf_from_bytes
@@ -1677,8 +1672,7 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     V_TEST_PTR rbx, rax
     ja .cdf_bad_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .cdf_str_owned
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .cdf_str_owned
@@ -1856,8 +1850,7 @@ DEF_FUNC comp_extract_source_buf, CESB_FRAME
     V_TEST_PTR rbx, rax
     ja .cesb_not_text
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .cesb_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .cesb_str

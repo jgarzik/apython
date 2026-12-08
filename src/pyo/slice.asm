@@ -475,7 +475,7 @@ sli_body:
     ; --- convert, which is where user code may run -------------------------
     ; step (default 1)
     mov rdi, [rbx + PySliceObject.step]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .step_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -493,7 +493,7 @@ sli_body:
     ; start
     mov qword [rbp - SLI_SNONE], 0
     mov rdi, [rbx + PySliceObject.start]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .start_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -507,7 +507,7 @@ sli_body:
     ; stop
     mov qword [rbp - SLI_TNONE], 0
     mov rdi, [rbx + PySliceObject.stop]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .stop_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -747,8 +747,7 @@ DEF_FUNC_LOCAL smi_clamp_bound, SMCB_FRAME
     extern int_compare
     call int_compare
     extern bool_true
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     jne .smcb_done
     mov rdi, [rbp - SMCB_VAL]
     DECREF_V rdi, rcx
@@ -762,8 +761,7 @@ DEF_FUNC_LOCAL smi_clamp_bound, SMCB_FRAME
     mov rsi, [rbp - SMCB_HIGH]
     mov edx, 4                  ; PY_GT = 4
     call int_compare
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     jne .smcb_done
     mov rdi, [rbp - SMCB_VAL]
     DECREF_V rdi, rcx
@@ -791,8 +789,7 @@ DEF_FUNC_LOCAL smi_bound_index
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .sbi_ok
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .sbi_ok
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
@@ -842,7 +839,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov qword [rbp - SMI_UPPER], 0
     mov qword [rbp - SMI_STEPNEG], 0
 
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .smi_failed
@@ -855,7 +852,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     ; step (default 1)
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.step]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_step_none
     call smi_bound_index
     ERR_NULL .smi_failed
@@ -903,7 +900,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
 .smi_do_start:
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.start]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_start_none
     call smi_bound_index
     ERR_NULL .smi_failed
@@ -926,7 +923,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
 .smi_do_stop:
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.stop]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_stop_none
     call smi_bound_index
     ERR_NULL .smi_failed
@@ -1058,7 +1055,7 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 .stc_two:
     ; slice(start, stop) → slice(start, stop, None)
     mov rdi, [rbx]             ; args[0] = start Value
-    mov rsi, [rbx + 8]         ; args[1] = stop Value
+    mov rsi, [rbx + ARG1]         ; args[1] = stop Value
     LOAD_NONE rdx    ; step = None
     call slice_new
     jmp .stc_done
@@ -1066,8 +1063,8 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 .stc_three:
     ; slice(start, stop, step)
     mov rdi, [rbx]             ; args[0] = start Value
-    mov rsi, [rbx + 8]         ; args[1] = stop Value
-    mov rdx, [rbx + 16]        ; args[2] = step Value
+    mov rsi, [rbx + ARG1]         ; args[1] = stop Value
+    mov rdx, [rbx + ARG2]        ; args[2] = step Value
     call slice_new
 
 .stc_done:
@@ -1095,11 +1092,12 @@ END_FUNC slice_type_call
 ;; ============================================================================
 ;; Data
 ;; ============================================================================
-section .data
+section .rodata
 
 slice_name_str: db "slice", 0
 slice_repr_str: db "slice", 0
 
+section .data
 align 8
 global slice_type
 slice_type:
@@ -1189,7 +1187,7 @@ END_FUNC slice_clear_gc
 extern new_from_slot
 
 ;; ============================================================================
-;; slice_dunder_new(args, nargs) -> Value    -- slice.__new__
+;; slice_method_new(args, nargs) -> Value    -- slice.__new__
 ;;
 ;; slice keeps its constructor in tp_new and had no entry of its own in
 ;; tp_dict, so `slice.__new__` resolved along the MRO to object.__new__ and
@@ -1198,12 +1196,12 @@ extern new_from_slot
 ;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
 ;; subclass defining __new__ does not re-enter itself.
 ;; ============================================================================
-DEF_FUNC slice_dunder_new
+DEF_FUNC slice_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel slice_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC slice_dunder_new
+END_FUNC slice_method_new
 

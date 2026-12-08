@@ -206,7 +206,7 @@ DEF_FUNC_LOCAL async_task_switch, ATS_FRAME
     mov [rbp - ATS_MODE], rdx
     mov rsi, [rdi]
     mov [rbp - ATS_LOOP], rsi
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - ATS_TASK], rax
     mov rdi, [rel async_current_tasks]
     call dict_get

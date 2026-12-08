@@ -344,12 +344,10 @@ DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
     ja .eps_not_int
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .eps_exact_int
     extern bool_type
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .eps_bool
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .eps_int_sub
@@ -389,8 +387,7 @@ DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
     jmp .eps_done
 .eps_bool:
     mov rax, V_INT(0)
-    lea rcx, [rel bool_true]
-    cmp rbx, rcx
+    CMP_SYM rbx, bool_true
     jne .eps_done
     mov rax, V_INT(1)
     jmp .eps_done
@@ -460,7 +457,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     jne .enum_get_iter
 
     ; start = index(args[1]) (positional, arbitrary-precision int Value)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     mov [rbp - EN_BADVAL], rdi
     call enum_parse_start
     ERR_PENDING .enum_fail
@@ -624,8 +621,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
 
     ; Exact enumerate_iter_type needs gc_track here; builtin_sub_alloc
     ; already tracked subclass instances.
-    lea rcx, [rel enumerate_iter_type]
-    cmp [rbp - EN_TYPE], rcx
+    CMP_SYM qword [rbp - EN_TYPE], enumerate_iter_type
     jne .enum_tracked
     mov [rbp - EN_S1], rax
     mov rdi, rax
@@ -1111,8 +1107,7 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     mov [rax + ZIP_STRICT], rcx      ; strict flag
     ; Exact zip_iter_type needs gc_track here; builtin_sub_alloc already
     ; tracked subclass instances.
-    lea rcx, [rel zip_iter_type]
-    cmp [rbp - ZP_TYPE], rcx
+    CMP_SYM qword [rbp - ZP_TYPE], zip_iter_type
     jne .zip_create_tracked
     mov [rbp - ZP_S1], rax
     mov rdi, rax
@@ -1161,8 +1156,7 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     mov qword [rax + IT_FIELD1], 0   ; NULL iters array
     mov qword [rax + IT_FIELD2], 0   ; 0 iterators
     mov qword [rax + ZIP_STRICT], 0  ; not strict
-    lea rcx, [rel zip_iter_type]
-    cmp [rbp - ZP_TYPE], rcx
+    CMP_SYM qword [rbp - ZP_TYPE], zip_iter_type
     jne .zip_zero_tracked
     mov [rbp - ZP_S1], rax
     mov rdi, rax
@@ -1483,8 +1477,7 @@ DEF_FUNC_LOCAL builtin_map_for_type, BM_FRAME
     mov [rax + MAP_FUNC], r13        ; it_func
     mov [rax + MAP_ITERS], rbx       ; it_iters (array ptr)
     mov [rax + MAP_COUNT], r14       ; it_count
-    lea rcx, [rel map_iter_type]
-    cmp [rbp - BM_TYPE], rcx
+    CMP_SYM qword [rbp - BM_TYPE], map_iter_type
     jne .map_tracked
     mov [rbp - BM_S1], rax
     mov rdi, rax
@@ -1749,7 +1742,7 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
 
 .filter_get_iter:
     ; Get iterator from args[1]
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call get_iterator
     ERR_NULL .filter_iter_failed
     mov rbx, rax             ; rbx = underlying iterator
@@ -1762,8 +1755,7 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
 
     mov [rax + IT_FIELD1], r13       ; it_func (or NULL)
     mov [rax + IT_FIELD2], rbx       ; it_iter
-    lea rcx, [rel filter_iter_type]
-    cmp [rbp - BF_TYPE], rcx
+    CMP_SYM qword [rbp - BF_TYPE], filter_iter_type
     jne .filter_tracked
     mov [rbp - BF_S1], rax
     mov rdi, rax
@@ -1954,8 +1946,7 @@ DEF_FUNC builtin_reversed, BR_FRAME
     ; Check for range_obj_type — use specialized __reversed__
     mov rax, [r12 + PyObject.ob_type]
     extern range_obj_type
-    lea rcx, [rel range_obj_type]
-    cmp rax, rcx
+    IS_TYPE rax, range_obj_type
     je .rev_range
 
     ; Check for __reversed__ dunder (heaptypes and builtins)
@@ -1968,7 +1959,7 @@ DEF_FUNC builtin_reversed, BR_FRAME
     jz .rev_no_dunder      ; not found at all
 
     ; Found __reversed__.  Setting it to None blocks reversal.
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .rev_type_error
     DECREF_V rax, rcx
 
@@ -2175,8 +2166,7 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     jz .revi_exhausted
     mov rcx, [rax + PyObject.ob_type]
     extern exc_IndexError_type
-    lea rdx, [rel exc_IndexError_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_IndexError_type
     je .revi_clear_exc
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
@@ -2469,45 +2459,45 @@ END_FUNC filter_type_call
 
 extern new_from_slot
 
-;; enumerate_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC enumerate_dunder_new
+;; enumerate_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC enumerate_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel enumerate_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC enumerate_dunder_new
+END_FUNC enumerate_method_new
 
-;; zip_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC zip_dunder_new
+;; zip_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC zip_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel zip_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC zip_dunder_new
+END_FUNC zip_method_new
 
-;; map_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC map_dunder_new
+;; map_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC map_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel map_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC map_dunder_new
+END_FUNC map_method_new
 
-;; filter_dunder_new(rdi = args, rsi = nargs) -> Value or 0
-DEF_FUNC filter_dunder_new
+;; filter_method_new(rdi = args, rsi = nargs) -> Value or 0
+DEF_FUNC filter_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel filter_iter_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC filter_dunder_new
+END_FUNC filter_method_new
 
 ;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call
@@ -2894,8 +2884,7 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     test rax, rax
     jz .si_drop_seq                ; no exception, clean exhaustion
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_IndexError_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_IndexError_type
     je .si_clear_exc               ; IndexError → normal exhaustion
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
@@ -2960,7 +2949,7 @@ END_FUNC seq_iter_dealloc
 ;; ============================================================================
 ;; Data section - type name strings and type objects
 ;; ============================================================================
-section .data
+section .rodata
 
 enumerate_iter_name: db "enumerate", 0
 zip_iter_name:       db "zip", 0
@@ -2971,6 +2960,7 @@ seq_iter_name:       db "iterator", 0
 callable_iter_name:  db "callable_iterator", 0
 list_rev_iter_name:  db "list_reverseiterator", 0
 
+section .data
 ; Enumerate iterator type
 align 8
 global enumerate_iter_type

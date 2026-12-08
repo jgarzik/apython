@@ -395,7 +395,7 @@ DEF_FUNC_LOCAL bytesio_read_fn, BR_FRAME
     mov r8, -1
     cmp rsi, 2
     jl .br_have_size
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     LOAD_NONE rax
     cmp rcx, rax
     je .br_have_size
@@ -452,7 +452,7 @@ DEF_FUNC_LOCAL bytesio_readline_fn, BR_FRAME
     mov r8, -1
     cmp rsi, 2
     jl .brl_have_size
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     LOAD_NONE rax
     cmp rcx, rax
     je .brl_have_size
@@ -517,7 +517,7 @@ DEF_FUNC_LOCAL bytesio_readinto_fn, BRI_FRAME
     jl .bri_argerr
     mov rax, [rdi]
     mov [rbp - BRI_SELF], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call bytesio_check
     ERR_M1 .fail
@@ -580,7 +580,7 @@ DEF_FUNC_LOCAL bytesio_write_fn, BW_FRAME
     jl .bw_argerr
     mov rax, [rdi]
     mov [rbp - BW_SELF], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov [rbp - BW_ARG], rsi
     mov rdi, rax
     call bytesio_check
@@ -696,7 +696,7 @@ DEF_FUNC_LOCAL bytesio_seek_fn, BS_FRAME
     mov [rbp - BS_SELF], rax
     mov [rbp - BS_ARGS], rdi
     mov [rbp - BS_NARGS], rsi
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - BS_POS], rax
@@ -705,7 +705,7 @@ DEF_FUNC_LOCAL bytesio_seek_fn, BS_FRAME
     xor r8d, r8d
     cmp rsi, 3
     jl .bs_have_whence
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -811,7 +811,7 @@ DEF_FUNC_LOCAL bytesio_truncate_fn, BTR_FRAME
     mov qword [rbp - BTR_SIZE], -1
     cmp rsi, 2
     jl .btr_have_size
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     LOAD_NONE rax
     cmp rcx, rax
     je .btr_have_size

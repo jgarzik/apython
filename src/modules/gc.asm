@@ -264,7 +264,7 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     cmp qword [rbp - GST_NARGS], 2
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen1_threshold], rax
@@ -272,7 +272,7 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     cmp qword [rbp - GST_NARGS], 3
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen2_threshold], rax
@@ -853,17 +853,13 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     ; Built-in containers can hold NaN-boxed immediate Values (ints, floats,
     ; bools, None) that tp_traverse skips via VISIT_V.  Walk their entries
     ; directly so gc.get_referents([1, 3, 5]) reports all elements like CPython.
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ggr_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ggr_tuple
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .ggr_dict
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .ggr_set
     lea rcx, [rel frozenset_type]
     cmp rax, rcx

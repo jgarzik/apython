@@ -156,8 +156,7 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     test rax, rax
     jz .tpe_quote_str
     mov rax, [rax + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .tpe_quote_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .tpe_quote_str
@@ -365,13 +364,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     ; both.
     xor ecx, ecx
     mov rax, [rdi + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .tp_str_data
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .tp_str_data
-    lea rdx, [rel bytes_type]
-    cmp rax, rdx
+    IS_TYPE rax, bytes_type
     je .tp_kind_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .tp_kind_bytes
@@ -746,8 +743,7 @@ DEF_FUNC sre_template_parse, TP_FRAME
     mov esi, 1
     call str_method_isidentifier
     add rsp, 16
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     je .tp_bad_ident
     mov rdi, rax
     call obj_decref
@@ -1073,8 +1069,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     mov rcx, [rdi + PyListObject.ob_item]
     mov rcx, [rcx]
     mov rcx, [rcx + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     sete al
     mov [rbp - TE_ISBYTES], rax
 
@@ -1100,11 +1095,9 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ; only for str sent every bytes literal down the group branch, where it
     ; was read as an index.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .te_literal
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     jne .te_group
 .te_literal:
 

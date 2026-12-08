@@ -257,7 +257,7 @@ DEF_FUNC_LOCAL slot_tp_hash, STH_FRAME
     mov rdi, [rbp - STH_SELF]
     test rax, rax
     jz .sth_go
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .sth_unhashable
     DECREF_V rax, rdx
     mov rdi, [rbp - STH_SELF]
@@ -277,8 +277,7 @@ DEF_FUNC_LOCAL slot_tp_hash, STH_FRAME
     ja .sth_not_int
     mov rcx, [rax + PyObject.ob_type]
     extern int_type, bool_type
-    lea rdx, [rel bool_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bool_type
     je .sth_bool
     lea rdx, [rel int_type]
     cmp rcx, rdx
@@ -406,8 +405,7 @@ DEF_FUNC_LOCAL slot_nb_bool
     jz .failed
 
     extern bool_false
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .is_true
     lea rcx, [rel bool_false]
     cmp rax, rcx
@@ -630,7 +628,7 @@ DEF_FUNC slot_tp_richcompare, STRC_FRAME
     jz .rc_notimplemented
     V_TEST_PTR rax, r9
     ja .rc_notimpl_raw
-    IS_NONE rax, r9
+    IS_NONE rax
     je .rc_notimpl_raw
 
     ; Bind descriptor (e.g. function, property, custom __get__).
@@ -679,8 +677,7 @@ DEF_FUNC slot_tp_richcompare, STRC_FRAME
     jz .rc_notimplemented
 
     extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .rc_drop_notimpl
 
     pop r12
@@ -1053,8 +1050,7 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     test rax, rax
     jz .sbr_none_or_raised
 
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .sbr_drop_notimpl
     mov ecx, 1
     leave
@@ -1371,7 +1367,7 @@ DEF_FUNC slot_tp_iter, STI_FRAME
     mov rdi, [rbp - STI_SELF]
     test rax, rax
     jz .sti_go                  ; absent: the ordinary path reports it
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .sti_disabled
     DECREF_V rax, rdx
     mov rdi, [rbp - STI_SELF]
@@ -1857,8 +1853,7 @@ DEF_FUNC type_install_slots, TIS_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .own_definition_drop
     extern method_wrapper_type
-    lea rdx, [rel method_wrapper_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_wrapper_type
     je .own_definition_drop     ; bound method-wrapper is a PyMethodObject, not PyBuiltinObject
     ; Check that the builtin method's own name matches this slot's dunder name:
     ; assigning an unrelated builtin (e.g. `__setattr__ = dict.__setitem__` or
@@ -1961,8 +1956,7 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; type_from_parts already installed.  Writing object's over them made
     ; every plain `self.x = 1` answer "cannot set attribute".
     mov rcx, [rbp - TIS_OWNER]
-    lea rax, [rel object_type]
-    cmp rcx, rax
+    IS_TYPE rcx, object_type
     jne .from_builtin_have_src
     mov rcx, [rbp - TIS_TYPE]   ; leave this type's own slot as it stands
 .from_builtin_have_src:

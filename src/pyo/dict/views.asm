@@ -434,8 +434,7 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     V_TEST_PTR rdi, rax
     ja .dvs_build
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     jne .dvs_build
 .dvs_keep:
     mov rax, [rbp - DVS_ARG]
@@ -640,17 +639,13 @@ DEF_FUNC_LOCAL dict_view_richcompare, DVC_FRAME
     V_TEST_PTR rsi, rax
     ja .dvc_notimpl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .dvc_ok
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .dvc_ok
-    lea rcx, [rel dict_keys_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_keys_view_type
     je .dvc_ok
-    lea rcx, [rel dict_items_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_items_view_type
     jne .dvc_notimpl
 .dvc_ok:
     mov rdi, [rbp - DVC_SELF]
@@ -734,12 +729,13 @@ DEF_FUNC_LOCAL dict_view_richcompare, DVC_FRAME
     ret
 END_FUNC dict_view_richcompare
 
-section .data
+section .rodata
 
 dict_keys_view_name: db "dict_keys", 0
 dict_values_view_name: db "dict_values", 0
 dict_items_view_name: db "dict_items", 0
 
+section .data
 ; Dict keys view sequence methods (len + contains)
 align 8
 dict_keys_view_seq_methods:
@@ -915,7 +911,7 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     jne .dvj_args
     mov rax, [rdi]
     mov [rbp - DVJ_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
 
     ; get_iterator takes an unpacked (payload, tag) pair.
     call get_iterator

@@ -144,8 +144,8 @@ REPR_ROW_SIZE equ 16
 
 %macro REPR_ROW 1
     extern %1_type
-    extern %1_dunder_repr
-    dq %1_type, %1_dunder_repr
+    extern %1_method_repr
+    dq %1_type, %1_method_repr
 %endmacro
 
 align 8
@@ -184,18 +184,18 @@ EX_ROW_SIZE equ 40
 %endmacro
 
 %macro EX_RICHCMP6 2            ; %1 = type symbol, %2 = fn prefix
-    extern %2_dunder_eq
-    extern %2_dunder_ne
-    extern %2_dunder_lt
-    extern %2_dunder_le
-    extern %2_dunder_gt
-    extern %2_dunder_ge
-    EX_ROW %1, ir_n_eq, %2_dunder_eq, 2, 2
-    EX_ROW %1, ir_n_ne, %2_dunder_ne, 2, 2
-    EX_ROW %1, ir_n_lt, %2_dunder_lt, 2, 2
-    EX_ROW %1, ir_n_le, %2_dunder_le, 2, 2
-    EX_ROW %1, ir_n_gt, %2_dunder_gt, 2, 2
-    EX_ROW %1, ir_n_ge, %2_dunder_ge, 2, 2
+    extern %2_method_eq
+    extern %2_method_ne
+    extern %2_method_lt
+    extern %2_method_le
+    extern %2_method_gt
+    extern %2_method_ge
+    EX_ROW %1, ir_n_eq, %2_method_eq, 2, 2
+    EX_ROW %1, ir_n_ne, %2_method_ne, 2, 2
+    EX_ROW %1, ir_n_lt, %2_method_lt, 2, 2
+    EX_ROW %1, ir_n_le, %2_method_le, 2, 2
+    EX_ROW %1, ir_n_gt, %2_method_gt, 2, 2
+    EX_ROW %1, ir_n_ge, %2_method_ge, 2, 2
 %endmacro
 
 extern bytes_type
@@ -207,13 +207,13 @@ extern property_type
 extern reversed_iter_type
 extern str_type
 extern zip_iter_type
-extern bytearray_dunder_str
-extern memoryview_dunder_hash
-extern memoryview_dunder_iter
-extern range_dunder_lt
-extern range_dunder_le
-extern range_dunder_gt
-extern range_dunder_ge
+extern bytearray_method_str
+extern memoryview_method_hash
+extern memoryview_method_iter
+extern range_method_lt
+extern range_method_le
+extern range_method_gt
+extern range_method_ge
 
 align 8
 extra_dunder_table:
@@ -221,13 +221,13 @@ extra_dunder_table:
     EX_RICHCMP6 complex_type,    complex
     EX_RICHCMP6 memoryview_type, memoryview
     EX_RICHCMP6 slice_type,      slice
-    EX_ROW range_obj_type,  ir_n_lt, range_dunder_lt, 2, 2
-    EX_ROW range_obj_type,  ir_n_le, range_dunder_le, 2, 2
-    EX_ROW range_obj_type,  ir_n_gt, range_dunder_gt, 2, 2
-    EX_ROW range_obj_type,  ir_n_ge, range_dunder_ge, 2, 2
-    EX_ROW bytearray_type,  ir_n_str,  bytearray_dunder_str,   1, 1
-    EX_ROW memoryview_type, ir_n_hash, memoryview_dunder_hash, 1, 1
-    EX_ROW memoryview_type, ir_n_iter, memoryview_dunder_iter, 1, 1
+    EX_ROW range_obj_type,  ir_n_lt, range_method_lt, 2, 2
+    EX_ROW range_obj_type,  ir_n_le, range_method_le, 2, 2
+    EX_ROW range_obj_type,  ir_n_gt, range_method_gt, 2, 2
+    EX_ROW range_obj_type,  ir_n_ge, range_method_ge, 2, 2
+    EX_ROW bytearray_type,  ir_n_str,  bytearray_method_str,   1, 1
+    EX_ROW memoryview_type, ir_n_hash, memoryview_method_hash, 1, 1
+    EX_ROW memoryview_type, ir_n_iter, memoryview_method_iter, 1, 1
     EX_ROW type_type,       ir_n_dir,  object_method_dir,      1, 1
     EX_ROW bytearray_type,  ir_n_sizeof, object_method_sizeof, 1, 1
     EX_ROW dict_type,       ir_n_sizeof, object_method_sizeof, 1, 1

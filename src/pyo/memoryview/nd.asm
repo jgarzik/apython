@@ -61,9 +61,9 @@ DEF_FUNC memoryview_from_flags_fn, MFF_FRAME
     NO_KEYWORDS_RET "_from_flags() takes no keyword arguments", .mff_fail
     cmp rsi, 3
     jne .mff_arity
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - MFF_OBJ], rax
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .mff_fail
     movsxd rcx, eax
@@ -76,8 +76,7 @@ DEF_FUNC memoryview_from_flags_fn, MFF_FRAME
     mov rdi, [rbp - MFF_OBJ]
     V_TEST_PTR rdi, rax
     ja .mff_via_mbuf
-    lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, memoryview_type
     jne .mff_via_mbuf
     call memoryview_from_object ; err: result propagated directly
     pop rbx
@@ -716,8 +715,7 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     ; Reject slices in tuple keys
     V_TEST_PTR rdi, rcx
     ja .mrtp_not_slice
-    lea rcx, [rel slice_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, slice_type
     je .mrtp_slice_notimpl
 .mrtp_not_slice:
     call obj_as_index
@@ -932,8 +930,7 @@ DEF_FUNC memoryview_nd_subscr_get, MNSG_FRAME
 
     V_TEST_PTR rsi, rax
     ja .mnsg_non_tuple
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .mnsg_non_tuple
 
     call mv_resolve_tuple_ptr
@@ -950,11 +947,9 @@ DEF_FUNC memoryview_nd_subscr_get, MNSG_FRAME
     ; ndim > 1 with non-tuple key
     V_TEST_PTR rsi, rax
     ja .mnsg_chk_idx
-    lea rcx, [rel slice_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, slice_type
     je .mnsg_slice_dim0
-    lea rcx, [rel ellipsis_singleton]
-    cmp rsi, rcx
+    CMP_SYM rsi, ellipsis_singleton
     je .mnsg_bad_key
 .mnsg_chk_idx:
     ; Integer / __index__ key -> NotImplementedError; other types -> TypeError
@@ -972,8 +967,7 @@ DEF_FUNC memoryview_nd_subscr_get, MNSG_FRAME
     ret
 .mnsg_0d_key:
     ; 0-D memoryview[Ellipsis] returns a new 0-D view sharing mbuf
-    lea rcx, [rel ellipsis_singleton]
-    cmp rsi, rcx
+    CMP_SYM rsi, ellipsis_singleton
     jne .mnsg_bad_0d
     call memoryview_alloc_shared ; err: result propagated directly
     leave
@@ -1012,8 +1006,7 @@ DEF_FUNC memoryview_nd_subscr_set, MNSS_FRAME
 
     V_TEST_PTR rsi, rax
     ja .mnss_non_tuple
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .mnss_non_tuple
 
     call mv_resolve_tuple_ptr
@@ -1030,8 +1023,7 @@ DEF_FUNC memoryview_nd_subscr_set, MNSS_FRAME
     je .mnss_bad_0d
     V_TEST_PTR rsi, rax
     ja .mnss_subview
-    lea rcx, [rel slice_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, slice_type
     je .mnss_slice_ni
 .mnss_subview:
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
@@ -1155,8 +1147,7 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     pop rdi
     test rdi, rdi
     jz .mneq_fail
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     sete r8b
     push r8
     sub rsp, 8
@@ -1219,8 +1210,7 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     pop rdi
     test rdi, rdi
     jz .mneq_fail
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     sete r8b
     push r8
     sub rsp, 8

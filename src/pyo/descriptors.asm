@@ -46,8 +46,7 @@ DEF_FUNC staticmethod_construct, SMC_FRAME
     ; taking (f, label) reaches this first.  The exact type is strict, because
     ; nothing runs __init__ after it -- type_call's builtin shortcut is tp_new
     ; and nothing else.
-    lea rax, [rel staticmethod_type]
-    cmp rdi, rax
+    IS_TYPE rdi, staticmethod_type
     je .sm_exact
     xor ebx, ebx
     test rdx, rdx
@@ -79,8 +78,7 @@ DEF_FUNC staticmethod_construct, SMC_FRAME
     ; __annotations__) into sm_dict on exact staticmethod() construction
     ; (subclasses populate it via staticmethod.__init__).
     mov rdi, [rbp - SMC_RES]
-    lea rax, [rel staticmethod_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, staticmethod_type
     jne .sm_ret_ok
     mov rsi, rbx
     extern descr_wraps_copy
@@ -190,8 +188,7 @@ DEF_FUNC classmethod_construct, CMC_FRAME
     ; taking (f, label) reaches this first.  The exact type is strict, because
     ; nothing runs __init__ after it -- type_call's builtin shortcut is tp_new
     ; and nothing else.
-    lea rax, [rel classmethod_type]
-    cmp rdi, rax
+    IS_TYPE rdi, classmethod_type
     je .cm_exact
     xor ebx, ebx
     test rdx, rdx
@@ -223,8 +220,7 @@ DEF_FUNC classmethod_construct, CMC_FRAME
     ; Copy wrapper metadata on exact classmethod() construction
     ; (subclasses populate it via classmethod.__init__).
     mov rdi, [rbp - CMC_RES]
-    lea rax, [rel classmethod_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, classmethod_type
     jne .cm_ret_ok
     mov rsi, rbx
     call descr_wraps_copy
@@ -578,7 +574,7 @@ DEF_FUNC property_construct, PC_FRAME
 END_FUNC property_construct
 
 ;; ============================================================================
-;; property_dunder_set_name(args, nargs) -> None, always
+;; property_method_set_name(args, nargs) -> None, always
 ;;   args[0] = the property, args[1] = the owner class, args[2] = the name
 ;;
 ;; CPython's property.__set_name__.  It exists for one purpose: to let the
@@ -592,13 +588,13 @@ END_FUNC property_construct
 PSN_NAME  equ 8          ; the name, held across the release below
 PSN_PROP  equ 16         ; and the property, for the same reason
 PSN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC property_dunder_set_name, PSN_FRAME
+DEF_FUNC property_method_set_name, PSN_FRAME
     cmp qword [gs:ThreadState.kw_names_pending], 0
     jne .psn_kw_err
     cmp rsi, 3
     jne .psn_arity_err
     mov rax, [rdi]              ; the property
-    mov rdx, [rdi + 16]         ; the name Value (one Value per slot)
+    mov rdx, [rdi + ARG2]         ; the name Value (one Value per slot)
     ; The name goes in the FRAME before anything is released.  It was held in
     ; rdx across the obj_decref below, and rdx is caller-saved: a release that
     ; reached zero ran obj_dealloc, which destroys it, and the garbage left
@@ -618,8 +614,7 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     V_TEST_PTR rdx, rcx         ; ja when NULL or an immediate
     ja .psn_done
     mov rcx, [rdx + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rcx, rdi
+    IS_TYPE rcx, str_type
     jne .psn_done
     mov [rax + PyPropertyObject.prop_name], rdx
     mov rdi, rdx
@@ -643,7 +638,7 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC property_dunder_set_name
+END_FUNC property_method_set_name
 
 ;; ============================================================================
 ;; property_set_no_accessor(rdi = the property, rsi = the receiver Value,
@@ -1366,8 +1361,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     test rsi, rsi
     jz .gda_miss
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .gda_miss
 
     lea rdi, [rsi + PyStrObject.data]
@@ -1536,8 +1530,8 @@ DEF_FUNC getset_descr_repr
 END_FUNC getset_descr_repr
 
 ;; ============================================================================
-;; getset_descr_dunder_get(args, nargs) -- descriptor.__get__(obj[, type])
-;; getset_descr_dunder_set(args, nargs) -- descriptor.__set__(obj, value)
+;; getset_descr_method_get(args, nargs) -- descriptor.__get__(obj[, type])
+;; getset_descr_method_set(args, nargs) -- descriptor.__set__(obj, value)
 ;;
 ;; The stdlib decides what a descriptor IS by asking for these by name:
 ;; inspect.isdatadescriptor, and the enum and dataclasses classifiers, walk a
@@ -1546,16 +1540,16 @@ END_FUNC getset_descr_repr
 ;;   -> rax = a Value, or 0 with the exception pending
 ;; Fails: 0
 ;; ============================================================================
-global getset_descr_dunder_get
-DEF_FUNC getset_descr_dunder_get
+global getset_descr_method_get
+DEF_FUNC getset_descr_method_get
     cmp rsi, 2
     jl .gdg_bad
     cmp rsi, 3
     jg .gdg_bad
     mov rax, [rdi]              ; args[0] = the descriptor
-    mov rsi, [rdi + 8]          ; args[1] = the instance
+    mov rsi, [rdi + ARG1]          ; args[1] = the instance
     ; descr.__get__(None, cls) answers the descriptor itself, as CPython's does
-    IS_NONE rsi, rcx
+    IS_NONE rsi
     je .gdg_self
     mov rdi, rax
     call getset_descr_get       ; err: its 0 is this __get__'s own
@@ -1569,16 +1563,16 @@ DEF_FUNC getset_descr_dunder_get
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
     leave
     ret
-END_FUNC getset_descr_dunder_get
+END_FUNC getset_descr_method_get
 
-;; getset_descr_dunder_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
-global getset_descr_dunder_set
-DEF_FUNC getset_descr_dunder_set
+;; getset_descr_method_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
+global getset_descr_method_set
+DEF_FUNC getset_descr_method_set
     cmp rsi, 3
     jne .gds_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call getset_descr_set
     ERR_M1 .gds_fail
@@ -1592,19 +1586,19 @@ DEF_FUNC getset_descr_dunder_set
     xor eax, eax
     leave
     ret
-END_FUNC getset_descr_dunder_set
+END_FUNC getset_descr_method_set
 
-;; getset_descr_dunder_delete(args, nargs) -- descriptor.__delete__(obj)
+;; getset_descr_method_delete(args, nargs) -- descriptor.__delete__(obj)
 ;; A getset is a DATA descriptor whether or not it has a setter, so all three
 ;; names exist; a read-only one refuses when either is called.
 ;;   -> rax = None, or 0 with the exception pending
 ;; Fails: 0
-global getset_descr_dunder_delete
-DEF_FUNC getset_descr_dunder_delete
+global getset_descr_method_delete
+DEF_FUNC getset_descr_method_delete
     cmp rsi, 2
     jne .gdd_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     xor edx, edx                ; a NULL Value: delete rather than assign
     mov rdi, rax
     call getset_descr_set
@@ -1619,7 +1613,7 @@ DEF_FUNC getset_descr_dunder_delete
     RET_NULL
     leave
     ret
-END_FUNC getset_descr_dunder_delete
+END_FUNC getset_descr_method_delete
 
 ;; ============================================================================
 ;; getset_descr_compose(rdi = a leading C string, rsi = the descriptor)
@@ -2055,8 +2049,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     test rsi, rsi
     jz .mda_miss
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .mda_miss
 
     lea rdi, [rsi + PyStrObject.data]
@@ -2158,7 +2151,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
 END_FUNC member_descr_getattr
 
 ;; ============================================================================
-;; member_descr_dunder_get(rdi = args, rsi = nargs) -> rax = Value
+;; member_descr_method_get(rdi = args, rsi = nargs) -> rax = Value
 ;;
 ;; descr.__get__(obj[, type]), the first of the three by NAME.  A __slots__ descriptor worked through attribute access
 ;; and answered "'member_descriptor' object has no attribute '__get__'" to
@@ -2167,18 +2160,18 @@ END_FUNC member_descr_getattr
 ;; type.__dict__ do.
 ;; Fails: 0
 ;; ============================================================================
-global member_descr_dunder_get
-DEF_FUNC member_descr_dunder_get
+global member_descr_method_get
+DEF_FUNC member_descr_method_get
     cmp rsi, 2
     jl .mdg_bad
     cmp rsi, 3
     jg .mdg_bad
     mov rax, [rdi]              ; the descriptor
     mov rcx, rsi                ; the COUNT, read before rsi becomes the arg
-    mov rsi, [rdi + 8]          ; the instance
+    mov rsi, [rdi + ARG1]          ; the instance
     ; descr.__get__(None, cls) answers the descriptor itself; with no cls it
     ; is CPython's "__get__(None, None) is invalid".
-    IS_NONE rsi, rdx
+    IS_NONE rsi
     jne .mdg_go
     cmp rcx, 3
     jl .mdg_none_none
@@ -2198,21 +2191,21 @@ DEF_FUNC member_descr_dunder_get
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
     leave
     ret
-END_FUNC member_descr_dunder_get
+END_FUNC member_descr_method_get
 
 ;; ============================================================================
-;; member_descr_dunder_set(rdi = args, rsi = nargs) -> rax = None
+;; member_descr_method_set(rdi = args, rsi = nargs) -> rax = None
 ;;
 ;; descr.__set__(obj, value).
 ;; Fails: 0
 ;; ============================================================================
-global member_descr_dunder_set
-DEF_FUNC member_descr_dunder_set
+global member_descr_method_set
+DEF_FUNC member_descr_method_set
     cmp rsi, 3
     jne .mds_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
-    mov rdx, [rdi + 16]
+    mov rsi, [rdi + ARG1]
+    mov rdx, [rdi + ARG2]
     mov rdi, rax
     call member_descr_set
     ERR_M1 .mds_fail
@@ -2225,21 +2218,21 @@ DEF_FUNC member_descr_dunder_set
     RET_NULL
     leave
     ret
-END_FUNC member_descr_dunder_set
+END_FUNC member_descr_method_set
 
 ;; ============================================================================
-;; member_descr_dunder_delete(rdi = args, rsi = nargs) -> rax = None
+;; member_descr_method_delete(rdi = args, rsi = nargs) -> rax = None
 ;;
 ;; descr.__delete__(obj).  A __slots__ descriptor is a DATA descriptor
 ;; whether or not the slot has ever been assigned, so all three names exist.
 ;; Fails: 0
 ;; ============================================================================
-global member_descr_dunder_delete
-DEF_FUNC member_descr_dunder_delete
+global member_descr_method_delete
+DEF_FUNC member_descr_method_delete
     cmp rsi, 2
     jne .mdd_bad
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     xor edx, edx                ; a NULL Value: delete rather than assign
     mov rdi, rax
     call member_descr_set
@@ -2253,7 +2246,7 @@ DEF_FUNC member_descr_dunder_delete
     RET_NULL
     leave
     ret
-END_FUNC member_descr_dunder_delete
+END_FUNC member_descr_method_delete
 
 section .rodata
 mcr_for:   db "' for '", 0
@@ -2347,56 +2340,56 @@ END_FUNC getset_descr_dealloc
 extern new_from_slot
 
 ;; ============================================================================
-;; staticmethod_dunder_new(args, nargs) -> Value    -- staticmethod.__new__
+;; staticmethod_method_new(args, nargs) -> Value    -- staticmethod.__new__
 ;; ============================================================================
-DEF_FUNC staticmethod_dunder_new
+DEF_FUNC staticmethod_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel staticmethod_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC staticmethod_dunder_new
+END_FUNC staticmethod_method_new
 
 ;; ============================================================================
-;; classmethod_dunder_new(args, nargs) -> Value    -- classmethod.__new__
+;; classmethod_method_new(args, nargs) -> Value    -- classmethod.__new__
 ;; ============================================================================
-DEF_FUNC classmethod_dunder_new
+DEF_FUNC classmethod_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel classmethod_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC classmethod_dunder_new
+END_FUNC classmethod_method_new
 
 ;; ============================================================================
-;; property_dunder_new(args, nargs) -> Value    -- property.__new__
+;; property_method_new(args, nargs) -> Value    -- property.__new__
 ;; ============================================================================
-DEF_FUNC property_dunder_new
+DEF_FUNC property_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel property_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC property_dunder_new
+END_FUNC property_method_new
 
 ;; ============================================================================
-;; mappingproxy_dunder_new(args, nargs) -> Value    -- mappingproxy.__new__
+;; mappingproxy_method_new(args, nargs) -> Value    -- mappingproxy.__new__
 ;; ============================================================================
-DEF_FUNC mappingproxy_dunder_new
+DEF_FUNC mappingproxy_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel mappingproxy_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC mappingproxy_dunder_new
+END_FUNC mappingproxy_method_new
 
 
 
-section .data
+section .rodata
 
 sm_name_str: db "staticmethod", 0
 align 8
@@ -2408,9 +2401,9 @@ prop_name_str: db "property", 0
 section .text
 
 ;; ============================================================================
-;; func_dunder_get(args, nargs) -> Value
-;; staticmethod_dunder_get(args, nargs) -> Value
-;; classmethod_dunder_get(args, nargs) -> Value
+;; func_method_get(args, nargs) -> Value
+;; staticmethod_method_get(args, nargs) -> Value
+;; classmethod_method_get(args, nargs) -> Value
 ;;
 ;; The binding LOAD_ATTR performs natively, exposed as `__get__` so that a
 ;; function answers hasattr(f, '__get__') the way CPython's does.  enum tells a
@@ -2421,11 +2414,11 @@ section .text
 ;; args[0] is the descriptor, args[1] the instance (None through the class),
 ;; args[2] the owner type when given.
 ;; ============================================================================
-DEF_FUNC func_dunder_get
+DEF_FUNC func_method_get
     mov rax, [rdi]                      ; the function itself
     cmp rsi, 2
     jl .fdg_plain
-    mov rdx, [rdi + 8]                  ; the instance
+    mov rdx, [rdi + ARG1]                  ; the instance
     LOAD_NONE rcx
     cmp rdx, rcx
     je .fdg_plain                       ; unbound access through the class
@@ -2440,10 +2433,10 @@ DEF_FUNC func_dunder_get
     INCREF rax
     leave
     ret
-END_FUNC func_dunder_get
+END_FUNC func_method_get
 
-;; staticmethod_dunder_get(rdi=Value *args, rsi=nargs) -> rax = Value
-DEF_FUNC staticmethod_dunder_get
+;; staticmethod_method_get(rdi=Value *args, rsi=nargs) -> rax = Value
+DEF_FUNC staticmethod_method_get
     mov rax, [rdi]
     mov rax, [rax + PyStaticMethodObject.sm_callable]
     test rax, rax
@@ -2456,10 +2449,10 @@ DEF_FUNC staticmethod_dunder_get
     INCREF rax
     leave
     ret
-END_FUNC staticmethod_dunder_get
+END_FUNC staticmethod_method_get
 
-;; classmethod_dunder_get(rdi=Value *args, rsi=nargs) -> rax = Value or 0
-DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
+;; classmethod_method_get(rdi=Value *args, rsi=nargs) -> rax = Value or 0
+DEF_FUNC classmethod_method_get, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rbx, [rbx + PyClassMethodObject.cm_callable]
@@ -2471,13 +2464,13 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     ; CPython's wrap_descr_get maps both Nones to NULL and refuses the pair.
     cmp rsi, 2
     jl .cmg_pair_ok             ; no instance argument at all
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rax, rcx
     jne .cmg_pair_ok
     cmp rsi, 3
     jl .cmg_bad_pair
-    mov rax, [rdi + 16]
+    mov rax, [rdi + ARG2]
     cmp rax, rcx
     je .cmg_bad_pair
 .cmg_pair_ok:
@@ -2486,7 +2479,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     xor edx, edx
     cmp rsi, 3
     jl .cmg_from_inst
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     LOAD_NONE rcx
     cmp rdx, rcx
     jne .cmg_have_owner
@@ -2494,7 +2487,7 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
 .cmg_from_inst:
     cmp rsi, 2
     jl .cmg_plain
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .cmg_plain
@@ -2535,19 +2528,19 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     pop rbx
     leave
     ret
-END_FUNC classmethod_dunder_get
+END_FUNC classmethod_method_get
 
 ;; ============================================================================
-;; property_dunder_get / _set / _delete(args, nargs) -> Value
+;; property_method_get / _set / _delete(args, nargs) -> Value
 ;;
 ;; The descriptor protocol LOAD_ATTR and STORE_ATTR run natively, exposed by
 ;; name for the same reason the function ones are: `hasattr(p, '__get__')`.
 ;; ============================================================================
-DEF_FUNC property_dunder_get
+DEF_FUNC property_method_get
     mov rax, [rdi]
     cmp rsi, 2
     jl .pdg2_self
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .pdg2_self                       ; reached through the class
@@ -2562,17 +2555,17 @@ DEF_FUNC property_dunder_get
     INCREF rax
     leave
     ret
-END_FUNC property_dunder_get
+END_FUNC property_method_get
 
-;; property_dunder_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
+;; property_method_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
 PDS2_FRAME equ 16
 
-DEF_FUNC property_dunder_set, PDS2_FRAME
+DEF_FUNC property_method_set, PDS2_FRAME
     cmp rsi, 3
     jl .pds2_bad
     mov rax, [rdi]
-    mov rdx, [rdi + 16]                 ; the value, already a Value
-    mov rsi, [rdi + 8]                  ; the instance
+    mov rdx, [rdi + ARG2]                 ; the value, already a Value
+    mov rsi, [rdi + ARG1]                  ; the instance
     mov rdi, rax
     call property_descr_set
     ERR_M1 .pds2_raised
@@ -2588,10 +2581,10 @@ DEF_FUNC property_dunder_set, PDS2_FRAME
     SET_EXC exc_TypeError_type, "__set__() takes exactly 2 arguments"
     leave
     ret
-END_FUNC property_dunder_set
+END_FUNC property_method_set
 
-;; property_dunder_delete(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
-DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
+;; property_method_delete(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
+DEF_FUNC property_method_delete, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
     jl .pdd_no_deleter
@@ -2599,7 +2592,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, [rbx + PyPropertyObject.prop_del]
     test rax, rax
     jz .pdd_no_deleter
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     SPUSH_PTR rdx                       ; args[0] = the instance
     mov rdi, rax
     mov rsi, rsp
@@ -2620,7 +2613,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 .pdd_no_deleter:
     FAIL exc_AttributeError_type, "can't delete attribute", .pdd_failed
-END_FUNC property_dunder_delete
+END_FUNC property_method_delete
 
 section .text
 
@@ -2980,7 +2973,9 @@ extern property_tp_descr_get
     dq property_descr_set       ; tp_descr_set
 
 ; member_descr_type - type descriptor for __slots__ member descriptors
+section .rodata
 md_name_str: db "member_descriptor", 0
+section .data
 align 8
 global member_descr_type
 member_descr_type:
@@ -3020,8 +3015,10 @@ extern member_tp_descr_get
     dq member_descr_set         ; tp_descr_set
 
 align 8
+section .rodata
 u_name_str: db "types.UnionType", 0
 
+section .data
 align 8
 global union_type
 union_type:
@@ -3085,21 +3082,20 @@ generic_alias_as_number:
     dq union_type_or                ; nb_or (+120)
     times 20 dq 0
 
-align 8
-global ga_name_str
+section .rodata
 global ga_name_str
 ga_name_str: db "types.GenericAlias", 0
 
-align 8
 section .text
 
 
-section .data
+section .rodata
 
 
 align 8
 gsd_name_str: db "getset_descriptor", 0
 
+section .data
 align 8
 global getset_descr_type
 getset_descr_type:
@@ -3139,8 +3135,10 @@ extern getset_tp_descr_get
     dq getset_descr_set         ; tp_descr_set
 
 align 8
+section .rodata
 mp_name_str: db "mappingproxy", 0
 
+section .data
 align 8
 global mappingproxy_type
 mappingproxy_type:

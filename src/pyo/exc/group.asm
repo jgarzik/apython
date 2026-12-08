@@ -188,7 +188,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
     ; args[0] = msg (must be str), args[1] = excs (list or tuple)
     mov rbx, [rsi]          ; msg
-    mov r12, [rsi + 8]     ; excs
+    mov r12, [rsi + ARG1]     ; excs
     mov [rbp - EGC_ORIG], r12
 
     ; The message has to BE a str, and CPython says which argument and what
@@ -210,13 +210,11 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
     ; Check if excs is a tuple already
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .have_tuple
 
     ; Check if excs is a list — convert to tuple
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .other_sequence
 
     ; Convert list to tuple
@@ -360,8 +358,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
 .egc_members_ok:
     mov rdi, [rbp - EGC_TYPE]
-    lea rax, [rel exc_BaseExceptionGroup_type]
-    cmp rdi, rax
+    IS_TYPE rdi, exc_BaseExceptionGroup_type
     jne .egc_check_exc_sub
     test r8d, r8d
     jz .egc_have_type
@@ -380,8 +377,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov rdi, r12
     call obj_decref
     mov rsi, [rbp - EGC_TYPE]
-    lea rax, [rel exc_ExceptionGroup_type]
-    cmp rsi, rax
+    IS_TYPE rsi, exc_ExceptionGroup_type
     je .egc_cannot_nest_eg
     CSTRING rdi, `Cannot nest BaseExceptions in '\x01'`
     extern set_type_error_with_typename
@@ -780,15 +776,12 @@ DEF_FUNC_LOCAL eg_is_exc_type
     V_TEST_PTR rdi, rax
     ja .eiet_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .eiet_cls
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .eiet_cls
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .eiet_cls
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .eiet_no
@@ -818,17 +811,14 @@ DEF_FUNC_LOCAL eg_check_condition, 8
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     ; 1. Tuple (or tuple subclass): every element must be a BaseException type.
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ecc_tuple
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
     jnz .ecc_tuple
     ; 2. Type object: must be a BaseException subclass (never treated as callable).
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .ecc_type
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .ecc_type
     lea rcx, [rel user_type_metatype]
     cmp rax, rcx
@@ -1504,7 +1494,7 @@ DEF_FUNC_LOCAL eg_method_derive, EMD_FRAME
     cmp rsi, 2
     jne .emd_arity
     mov rax, [rdi]                  ; self
-    mov rcx, [rdi + 8]              ; excs
+    mov rcx, [rdi + ARG1]              ; excs
     mov [rbp - EMD_EXCS], rcx
     mov rax, [rax + PyExceptionGroupObject.exc_value]
     mov [rbp - EMD_MSG], rax
@@ -1541,7 +1531,7 @@ DEF_FUNC_LOCAL eg_method_split, EMS_FRAME
     jne .ems_arity
     mov rax, [rdi]
     mov [rbp - EMS_SELF], rax
-    mov rsi, [rdi + 8]              ; the condition
+    mov rsi, [rdi + ARG1]              ; the condition
     mov rdi, rax
     call eg_split
     ERR_PENDING .ems_out
@@ -1608,7 +1598,7 @@ DEF_FUNC_LOCAL eg_method_subgroup, ESG_FRAME
     cmp rsi, 2
     jne .esg_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     call eg_split
     ERR_PENDING .esg_fail
@@ -2163,11 +2153,12 @@ END_FUNC prep_reraise_star
 ;; ============================================================================
 ;; Data section - ExceptionGroup type objects
 ;; ============================================================================
-section .data
+section .rodata
 
 exc_name_BaseExceptionGroup: db "BaseExceptionGroup", 0
 exc_name_ExceptionGroup:     db "ExceptionGroup", 0
 
+section .data
 ; BaseExceptionGroup type — base = BaseException
 align 8
 global eg_install_methods

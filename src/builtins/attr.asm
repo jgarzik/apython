@@ -107,12 +107,12 @@ DEF_FUNC builtin_getattr, 32
     ; One lookup, with the descriptor protocol run over it -- the same answer
     ; `obj.name` gives.  Doing it by hand here is what made getattr() hand back
     ; the property object instead of calling it.
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call attr_require_name
     ERR_M1 .getattr_propagate
     DUNDER_EXC_SAVE [rbp - GA_EXC]
     mov rdi, [rbx]                 ; args[0], as a Value
-    mov rsi, [rbx + 8]             ; args[1], the name
+    mov rsi, [rbx + ARG1]             ; args[1], the name
     extern obj_getattr_raw
     call obj_getattr_raw        ; err: .getattr_missing distinguishes miss from raise
     test rax, rax
@@ -132,7 +132,7 @@ DEF_FUNC builtin_getattr, 32
 .getattr_absent:
     cmp r12, 3
     jne .getattr_raise
-    mov rax, [rbx + 16]            ; args[2], the default
+    mov rax, [rbx + ARG2]            ; args[2], the default
     INCREF_V rax, rdx
     pop r12
     pop rbx
@@ -180,7 +180,7 @@ DEF_FUNC builtin_getattr, 32
     ; getattr(o, "zzz") said only "object has no attribute", which is the
     ; sentence with both nouns taken out of it.
     mov rdi, [rbx]
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     xor edx, edx                ; a get, so .name and .obj are filled in
     extern set_attribute_error
     call set_attribute_error
@@ -218,12 +218,12 @@ DEF_FUNC builtin_hasattr, 24
     ; The same lookup getattr() does, so the two cannot disagree about what
     ; exists.  A getter that raises propagates rather than reading as absent,
     ; which is what CPython does for anything but an AttributeError.
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call attr_require_name
     ERR_M1 .hasattr_propagate
     DUNDER_EXC_SAVE [rbp - HA_EXC]
     mov rdi, [rbx]
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     call obj_getattr_raw        ; err: .hasattr_missing distinguishes miss from raise
     test rax, rax
     jz .hasattr_missing
@@ -320,7 +320,7 @@ DEF_FUNC_LOCAL setattr_impl
 
     mov rbx, rdi
 
-    mov rdi, [rbx + 8]           ; the name, before anything reads it as one
+    mov rdi, [rbx + ARG1]           ; the name, before anything reads it as one
     call attr_require_name
     ERR_M1 .setattr_raised
 
@@ -348,8 +348,8 @@ DEF_FUNC_LOCAL setattr_impl
 
     push rax                           ; save the store to call
     mov rdi, [rbx]                     ; args[0] payload (obj)
-    mov rsi, [rbx + 8]               ; args[1] Value (name, 8-byte stride)
-    mov rdx, [rbx + 16]               ; args[2] Value (value, 8-byte stride)
+    mov rsi, [rbx + ARG1]               ; args[1] Value (name, 8-byte stride)
+    mov rdx, [rbx + ARG2]               ; args[2] Value (value, 8-byte stride)
     pop rax                            ; restore tp_setattr
     DUNDER_EXC_SAVE [rbp - SETA_EXC]
     call rax
@@ -378,7 +378,7 @@ DEF_FUNC_LOCAL setattr_impl
     SET_EXC exc_TypeError_type, "can't apply this __setattr__ to type object"
     jmp .setattr_raised
 .setattr_no_attr:
-    mov rax, [rbx + 8]
+    mov rax, [rbx + ARG1]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
     extern ap_strcmp
@@ -391,7 +391,7 @@ DEF_FUNC_LOCAL setattr_impl
     ; CPython reports the missing attribute, not a generic "unsupported":
     ; setattr(5, "x", 1) is AttributeError: 'int' object has no attribute 'x'.
     mov rdi, [rbx]
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     extern set_no_attribute_store
     call set_no_attribute_store
     jmp .setattr_raised
@@ -447,7 +447,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     ; Get obj and name
     mov rax, [rdi]             ; obj payload
     mov [rbp - DA2_OBJ], rax
-    mov rax, [rdi + 8]       ; name payload
+    mov rax, [rdi + ARG1]       ; name payload
     mov [rbp - DA2_NAME], rax
     push rdi
     sub rsp, 8

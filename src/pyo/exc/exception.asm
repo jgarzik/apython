@@ -707,11 +707,9 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ja .eg_type_found
     mov rcx, [rax + PyObject.ob_type]
     extern getset_descr_type
-    lea r8, [rel getset_descr_type]
-    cmp rcx, r8
+    IS_TYPE rcx, getset_descr_type
     jne .eg_type_found
-    lea r8, [rel exc_getattr]
-    cmp [rax + PyGetSetDescrObject.gs_get], r8
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
     jne .eg_type_found
     mov rdi, rax
     call obj_decref
@@ -727,8 +725,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; must consult exc_dict rather than returning the raw descriptor object.
     mov rcx, [r13 + PyObject.ob_type]
     extern member_descr_type
-    lea r8, [rel member_descr_type]
-    cmp rcx, r8
+    IS_TYPE rcx, member_descr_type
     je .eg_try_dict_over_type
     mov rdi, r13
     extern attr_is_data_descr
@@ -910,8 +907,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     V_TEST_PTR rax, rdx
     ja .fit_raw
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, getset_descr_type
     je .fit_getset
     extern func_type
     lea rdx, [rel func_type]
@@ -1407,8 +1403,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jz .esa_field_bad
     jmp .esa_field_store
 .esa_field_tb_check:
-    lea rcx, [rel traceback_type]
-    cmp rax, rcx
+    IS_TYPE rax, traceback_type
     jne .esa_field_bad
 .esa_field_store:
     mov r12, rdx
@@ -1448,11 +1443,9 @@ DEF_FUNC exc_setattr, ESA_FRAME
 .esa_suppress:
     ; CPython's setter takes a bool and nothing else, down to the wording.
     mov rdi, [rbp - ESA_VAL]
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     je .esa_suppress_true
-    lea rcx, [rel bool_false]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_false
     jne .esa_suppress_bad
     xor eax, eax
     jmp .esa_suppress_store
@@ -1543,12 +1536,10 @@ DEF_FUNC_BARE_LOCAL exc_isinstance_one
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
     je .is_exc_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .verify_base_exc
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .verify_base_exc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .not_a_class
@@ -1662,7 +1653,7 @@ DEF_FUNC exc_method_init, EMI_FRAME
 
 .emi_args:
     ; args = the tuple of everything after self
-    lea rbx, [rdi + 8]
+    lea rbx, [rdi + ARG1]
     dec rsi
     mov [rbp - EMI_TUP], rsi
     mov rdi, rsi
@@ -1724,7 +1715,7 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     jne .ewt_arity
     mov rax, [rdi]
     mov [rbp - EWT_SELF], rax
-    mov rdx, [rdi + 8]              ; the traceback, as a Value
+    mov rdx, [rdi + ARG1]              ; the traceback, as a Value
 
     LOAD_NONE rcx
     cmp rdx, rcx
@@ -1734,8 +1725,7 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     V_TEST_PTR rdx, rcx
     ja .ewt_bad
     mov rcx, [rdx + PyObject.ob_type]
-    lea r8, [rel traceback_type]
-    cmp rcx, r8
+    IS_TYPE rcx, traceback_type
     jne .ewt_bad
     INCREF rdx
     jmp .ewt_store
@@ -1947,7 +1937,7 @@ DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     jne .ean_arity
     mov rax, [rdi]
     mov [rbp - EAN_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - EAN_NOTE], rax
     mov qword [rbp - EAN_NAME], 0
 
@@ -2834,8 +2824,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ; ValueError("x")` became "exceptions must derive from BaseException".
     mov rax, rbx
 .etc_find_new:
-    lea rcx, [rel object_type]
-    cmp rax, rcx
+    IS_TYPE rax, object_type
     je .default_exc_create
     mov rcx, [rax + PyTypeObject.tp_new]
     test rcx, rcx
@@ -2967,7 +2956,7 @@ END_FUNC exc_type_call
 ;; ============================================================================
 ;; Data section - Exception type objects and name strings
 ;; ============================================================================
-section .data
+section .rodata
 
 ; Exception type name strings
 exc_name_BaseException:     db "BaseException", 0
@@ -3038,6 +3027,7 @@ exc_name_PendingDeprecationWarning: db "PendingDeprecationWarning", 0
 exc_name_SyntaxWarning:     db "SyntaxWarning", 0
 exc_name_EncodingWarning:   db "EncodingWarning", 0
 
+section .data
 ; Exception metatype - provides tp_call so exception types can be called
 ; e.g., ValueError("msg") works via CALL opcode
 align 8
@@ -3095,11 +3085,13 @@ exc_metatype:
 ; carry a tp_call of its own -- and it says `type`, as user_type_metatype
 ; already did.  Naming itself made `type(ValueError)` print
 ; <class 'exception_metatype'> where CPython prints <class 'type'>.
+section .rodata
 exc_meta_name: db "type", 0
 exc_init_name: db "__init__", 0
 exc_new_name:  db "__new__", 0
 
 
+section .data
 ; Macro to define an exception type singleton
 ; %1 = label, %2 = name string, %3 = tp_base (or 0)
 %macro DEF_EXC_TYPE 3-4 0

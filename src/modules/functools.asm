@@ -119,13 +119,13 @@ DEF_FUNC_LOCAL ft_reduce_fn, FR_FRSZ
     ; Save initial if nargs == 3
     cmp rsi, 3
     jl .no_init
-    mov rax, [rbx + 16]
+    mov rax, [rbx + ARG2]
     INCREF_V rax, rcx
     mov [rbp - FR_ACC], rax
 .no_init:
 
     ; iter = get_iterator(iterable)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call get_iterator
     ERR_NULL .fail_acc
     mov [rbp - FR_ITER], rax
@@ -340,8 +340,7 @@ DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     mov [rbp - KWR_OP], rdx
     V_TEST_PTR rsi, rax
     ja .decline
-    lea rcx, [rel keywrapper_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, keywrapper_type
     jne .decline
 
     mov rax, [rdi + PyKeyWrapperObject.kw_obj]
@@ -651,8 +650,7 @@ DEF_FUNC_LOCAL partial_type_new, PTN_FRAME
 
     ; Flatten if exact functools.partial (matches CPython's partial_new)
     mov rax, [rbp - PTN_FUNC]
-    lea rcx, [rel partial_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, partial_type
     jne .build_args
     ; Only flatten when inner partial has no custom __dict__ or empty __dict__
     mov rdx, [rax + PyPartialObject.p_dict]
@@ -879,8 +877,7 @@ DEF_FUNC_LOCAL partial_call, PCL_FRAME
     V_TEST_PTR rdi, rax
     ja .bad_kw_key
     mov rax, [rdi + PyObject.ob_type]
-    lea r11, [rel str_type]
-    cmp rax, r11
+    IS_TYPE rax, str_type
     je .chk_next
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_kw_key
@@ -1151,8 +1148,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
 
     ; Type name prefix: "functools.partial" for exact partial, else "<mod>.<qualname>"
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel partial_type]
-    cmp rax, rcx
+    IS_TYPE rax, partial_type
     je .exact_name
     ; Heaptype subclass: read __module__ and __qualname__ (or tp_name)
     push rax
@@ -1175,8 +1171,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
     jz .use_tp_name
     V_TEST_PTR rax, rcx
     ja .dec_mod_use_tp
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     jne .dec_mod_use_tp
     ; Append "<module>."
     lea rdi, [rbp - PR_BUF]
@@ -1518,13 +1513,13 @@ DEF_FUNC_LOCAL partial_set_dict, 8      ; + 1 push = 16, 16-aligned
 END_FUNC partial_set_dict
 
 ;; ============================================================================
-;; partial_m_reduce(rdi = args, rsi = nargs) -> 3-tuple
+;; partial_method_reduce(rdi = args, rsi = nargs) -> 3-tuple
 ;; (type(self), (func,), (func, args, kw_or_None, dict_or_None))
 ;; ============================================================================
 PRD_T1    equ 8
 PRD_STATE equ 16
 PRD_FRAME equ 24                        ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
+DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     push rbx
     NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
     mov rbx, [rdi]
@@ -1590,26 +1585,25 @@ DEF_FUNC_LOCAL partial_m_reduce, PRD_FRAME
     pop rbx
     leave
     ret
-END_FUNC partial_m_reduce
+END_FUNC partial_method_reduce
 
 ;; ============================================================================
-;; partial_m_setstate(rdi = args, rsi = nargs) -> None or 0
+;; partial_method_setstate(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
 PST_FUNC  equ 8
 PST_ARGS  equ 16
 PST_KW    equ 24
 PST_DICT  equ 32
 PST_FRAME equ 40                        ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
+DEF_FUNC_LOCAL partial_method_setstate, PST_FRAME
     push rbx
     NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .fail
     mov rbx, [rdi]
-    mov rsi, [rdi + 8]                  ; state
+    mov rsi, [rdi + ARG1]                  ; state
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .bad_state
     cmp qword [rsi + PyTupleObject.ob_size], 4
     jne .bad_state
@@ -1781,7 +1775,7 @@ DEF_FUNC_LOCAL partial_m_setstate, PST_FRAME
     pop rbx
     leave
     ret
-END_FUNC partial_m_setstate
+END_FUNC partial_method_setstate
 
 ;; ============================================================================
 ;; functools_module_create() -> rax = PyModuleObject*, or 0 on error
@@ -1922,14 +1916,14 @@ DEF_FUNC functools_module_create, FMC_FRAME
     ; Methods: __reduce__, __setstate__, __class_getitem__
     mov rdi, rbx
     lea rsi, [rel ft_n_reduce_m]
-    lea rdx, [rel partial_m_reduce]
+    lea rdx, [rel partial_method_reduce]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel ft_n_setstate]
-    lea rdx, [rel partial_m_setstate]
+    lea rdx, [rel partial_method_setstate]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked

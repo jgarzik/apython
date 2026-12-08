@@ -96,8 +96,7 @@ DEF_FUNC int_sub_new, ISN_FRAME
 
     ; int itself takes the bare value; a subclass wraps it.
     mov rbx, [rbp - ISN_TYPE]
-    lea rcx, [rel int_type]
-    cmp rbx, rcx
+    IS_TYPE rbx, int_type
     je .isn_bare
 
     mov edi, PyIntSubclassObject_size
@@ -570,8 +569,7 @@ DEF_FUNC instance_new
     ; Bare `object()` instances have no __dict__, no __slots__, and an
     ; immortal static ob_type, so they can never close a reference cycle and
     ; report gc.is_tracked(object()) == False as in CPython.
-    lea rax, [rel object_type]
-    cmp rbx, rax
+    IS_TYPE rbx, object_type
     je .in_skip_track
     mov rdi, r12
     call gc_track
@@ -814,8 +812,7 @@ DEF_FUNC_BARE_LOCAL object_new_is_safe
     mov rax, [rax + PyTypeObject.tp_base]
     jmp .onis_walk
 .onis_static:
-    lea rcx, [rel object_type]
-    cmp rax, rcx
+    IS_TYPE rax, object_type
     jne .onis_no
 .onis_yes:
     mov eax, 1

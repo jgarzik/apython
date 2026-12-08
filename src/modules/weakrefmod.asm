@@ -596,14 +596,11 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     ; gc_dealloc a pointer sixteen bytes short of the block, and the first
     ; weakref.KeyedRef ever built corrupted the heap.
     mov rdi, [rbp - WM_TYPE]
-    lea rcx, [rel weakref_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, weakref_type
     je .fresh_exact
-    lea rcx, [rel proxy_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, proxy_type
     je .fresh_exact
-    lea rcx, [rel callableproxy_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, callableproxy_type
     je .fresh_exact
     extern builtin_sub_alloc
     call builtin_sub_alloc      ; refcnt, ob_type, the type's reference, zeroed
@@ -648,14 +645,11 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     cmp qword [rbp - WM_CB], 0
     jne .reg_insert
     mov rax, [rbp - WM_TYPE]
-    lea rcx, [rel weakref_type]
-    cmp rax, rcx
+    IS_TYPE rax, weakref_type
     je .reg_recheck_start
-    lea rcx, [rel proxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, proxy_type
     je .reg_recheck_start
-    lea rcx, [rel callableproxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, callableproxy_type
     jne .reg_insert
 .reg_recheck_start:
     mov rdi, [rbp - WM_OBJ]
@@ -1333,7 +1327,7 @@ DEF_FUNC_LOCAL ref_construct, WRC_FRAME
 END_FUNC ref_construct
 
 ;; ============================================================================
-;; ref_dunder_new(args, nargs) -> Value    -- weakref.ref.__new__
+;; ref_method_new(args, nargs) -> Value    -- weakref.ref.__new__
 ;;
 ;; ref keeps its constructor in tp_new, so ref.__dict__ had no __new__ and
 ;; `super().__new__(cls, ob, cb)` in a subclass reached object.__new__, which
@@ -1341,17 +1335,17 @@ END_FUNC ref_construct
 ;; and WeakValueDictionary is built on it.
 ;; ============================================================================
 extern new_from_slot
-DEF_FUNC ref_dunder_new
+DEF_FUNC ref_method_new
     mov rdx, rsi                ; nargs
     mov rsi, rdi                ; args
     lea rdi, [rel weakref_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC ref_dunder_new
+END_FUNC ref_method_new
 
 ;; ============================================================================
-;; ref_dunder_call(rdi = args, rsi = nargs) -> rax = Value, the referent or None
+;; ref_method_call(rdi = args, rsi = nargs) -> rax = Value, the referent or None
 ;;
 ;; ref keeps its dereference in tp_call, so ref.__dict__ had no __call__ and a
 ;; subclass's `super().__call__()` found nothing -- which is how CPython's own
@@ -1359,15 +1353,15 @@ END_FUNC ref_dunder_new
 ;; and not the argument's type's, so a subclass that overrides __call__ does
 ;; not re-enter itself.
 ;; ============================================================================
-DEF_FUNC ref_dunder_call
+DEF_FUNC ref_method_call
     mov rdi, [rdi]
     call ref_deref
     leave
     ret
-END_FUNC ref_dunder_call
+END_FUNC ref_method_call
 
 ;; ============================================================================
-;; ref_dunder_init(args, nargs) -> None    -- weakref.ref.__init__
+;; ref_method_init(args, nargs) -> None    -- weakref.ref.__init__
 ;;
 ;; A no-op that ACCEPTS the constructor's arguments.  ref builds itself in
 ;; __new__, so there is nothing left to initialise -- but weakref.KeyedRef's
@@ -1375,7 +1369,7 @@ END_FUNC ref_dunder_call
 ;; here that reaches object.__init__, which refuses the two extra arguments.
 ;; CPython's ref has the same do-nothing tp_init for the same reason.
 ;; ============================================================================
-DEF_FUNC ref_dunder_init
+DEF_FUNC ref_method_init
     ; ref itself takes no keywords -- `ref(o, callback=cb)` is a TypeError in
     ; CPython, raised HERE rather than in __new__, which is why a subclass
     ; that overrides __init__ never sees this refusal.
@@ -1397,7 +1391,7 @@ DEF_FUNC ref_dunder_init
     SET_EXC exc_TypeError_type, "ref() takes no keyword arguments"
     leave
     ret
-END_FUNC ref_dunder_init
+END_FUNC ref_method_init
 
 ;; ============================================================================
 ;; ref_traverse(rdi = a ref) -> nothing; the collector's visit of what it owns
@@ -1708,7 +1702,7 @@ DEF_FUNC_LOCAL wr_proxy_func, WPF_FRAME
     xor ecx, ecx
     cmp rsi, 2
     jl .no_cb
-    mov rcx, [rbx + 8]
+    mov rcx, [rbx + ARG1]
     LOAD_NONE rax
     cmp rcx, rax
     jne .no_cb
@@ -1921,7 +1915,7 @@ DEF_FUNC_LOCAL wr_remove_dead_func, WRD_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .wrd_not_dict
 .wrd_dict:
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     push rdi
     push rsi
     call dict_get       ; err: tested once the two arguments are popped
@@ -2066,10 +2060,12 @@ weakref_live:  dq 0
 extern notimpl_singleton
 
 align 8
+section .rodata
 wrm_ref_name:   db "weakref.ReferenceType", 0
 wrm_proxy_name: db "weakref.ProxyType", 0
 wrm_cproxy_name: db "weakref.CallableProxyType", 0
 
+section .data
 align 8
 global weakref_type
 weakref_type:
@@ -2280,11 +2276,9 @@ DEF_FUNC_LOCAL proxy_unwrap, 8
     V_TEST_PTR rdi, rax
     ja .pu_keep
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel proxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, proxy_type
     je .pu_deref
-    lea rcx, [rel callableproxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, callableproxy_type
     jne .pu_keep
 .pu_deref:
     call proxy_referent
@@ -2650,12 +2644,12 @@ DEF_FUNC_LOCAL proxy_iternext, 16
 END_FUNC proxy_iternext
 
 ;; ============================================================================
-;; proxy_dunder_reversed(rdi = args, rsi = nargs) -> reversed(referent) or 0
+;; proxy_method_reversed(rdi = args, rsi = nargs) -> reversed(referent) or 0
 ;; Fails: 0
 ;; ============================================================================
 PDR_ARG   equ 8
 PDR_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL proxy_dunder_reversed, PDR_FRAME
+DEF_FUNC_LOCAL proxy_method_reversed, PDR_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -2685,7 +2679,7 @@ DEF_FUNC_LOCAL proxy_dunder_reversed, PDR_FRAME
     pop rbx
     leave
     ret
-END_FUNC proxy_dunder_reversed
+END_FUNC proxy_method_reversed
 
 ;; ============================================================================
 ;; proxy_richcompare(rdi = a, rsi = b, edx = op) -> bool Value or 0
@@ -2994,15 +2988,15 @@ DEF_FUNC_LOCAL proxy_nb_bool, 8
 END_FUNC proxy_nb_bool
 
 ;; ============================================================================
-;; ref_dunder_eq / ref_dunder_ne(rdi = args, rsi = nargs) -> Value or 0
+;; ref_method_eq / ref_method_ne(rdi = args, rsi = nargs) -> Value or 0
 ;; Direct __eq__/__ne__ wrappers on weakref.ref (used by WeakMethod.__eq__/__ne__).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL ref_dunder_eq
+DEF_FUNC_LOCAL ref_method_eq
     cmp rsi, 2
     jne .rde_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     mov edx, CMP_EQ
     call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below
@@ -3020,15 +3014,15 @@ DEF_FUNC_LOCAL ref_dunder_eq
     RET_NULL
     leave
     ret
-END_FUNC ref_dunder_eq
+END_FUNC ref_method_eq
 
-;; ref_dunder_ne(rdi = args, rsi = nargs) -> Value or 0
+;; ref_method_ne(rdi = args, rsi = nargs) -> Value or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL ref_dunder_ne
+DEF_FUNC_LOCAL ref_method_ne
     cmp rsi, 2
     jne .rdn_arity
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, rax
     mov edx, CMP_NE
     call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below
@@ -3046,11 +3040,11 @@ DEF_FUNC_LOCAL ref_dunder_ne
     RET_NULL
     leave
     ret
-END_FUNC ref_dunder_ne
+END_FUNC ref_method_ne
 
-;; proxy_dunder_index(rdi = args, rsi = nargs) -> int Value or 0
+;; proxy_method_index(rdi = args, rsi = nargs) -> int Value or 0
 ;; Fails: 0
-DEF_FUNC_LOCAL proxy_dunder_index, 8
+DEF_FUNC_LOCAL proxy_method_index, 8
     push rbx
     cmp rsi, 1
     jne .pdi_arity
@@ -3090,13 +3084,13 @@ DEF_FUNC_LOCAL proxy_dunder_index, 8
     pop rbx
     leave
     ret
-END_FUNC proxy_dunder_index
+END_FUNC proxy_method_index
 
-;; proxy_dunder_bytes(rdi = args, rsi = nargs) -> bytes Value or 0
+;; proxy_method_bytes(rdi = args, rsi = nargs) -> bytes Value or 0
 ;; Fails: 0
 PDB_ARG   equ 8
 PDB_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL proxy_dunder_bytes, PDB_FRAME
+DEF_FUNC_LOCAL proxy_method_bytes, PDB_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -3127,23 +3121,23 @@ DEF_FUNC_LOCAL proxy_dunder_bytes, PDB_FRAME
     pop rbx
     leave
     ret
-END_FUNC proxy_dunder_bytes
+END_FUNC proxy_method_bytes
 
 ;; proxy_populate_dict(rdi = tp_dict) -> nothing
 DEF_FUNC_LOCAL proxy_populate_dict, 8
     push rbx
     mov rbx, rdi
     CSTRING rsi, "__reversed__"
-    lea rdx, [rel proxy_dunder_reversed]
+    lea rdx, [rel proxy_method_reversed]
     extern dict_add_builtin_func
     call dict_add_builtin_func
     mov rdi, rbx
     CSTRING rsi, "__index__"
-    lea rdx, [rel proxy_dunder_index]
+    lea rdx, [rel proxy_method_index]
     call dict_add_builtin_func
     mov rdi, rbx
     CSTRING rsi, "__bytes__"
-    lea rdx, [rel proxy_dunder_bytes]
+    lea rdx, [rel proxy_method_bytes]
     call dict_add_builtin_func
     CSTRING rdi, "__hash__"
     call str_from_cstr_heap
@@ -3170,11 +3164,11 @@ DEF_FUNC_LOCAL proxy_install_methods, 8
     jz .pim_proxies
     mov rdi, rbx
     CSTRING rsi, "__eq__"
-    lea rdx, [rel ref_dunder_eq]
+    lea rdx, [rel ref_method_eq]
     call dict_add_builtin_func
     mov rdi, rbx
     CSTRING rsi, "__ne__"
-    lea rdx, [rel ref_dunder_ne]
+    lea rdx, [rel ref_method_ne]
     call dict_add_builtin_func
     lea rdi, [rel weakref_type]
     extern type_stamp_methods

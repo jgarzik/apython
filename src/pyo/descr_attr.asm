@@ -367,7 +367,7 @@ DEF_FUNC_LOCAL _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
     ERR_NULL .psi_fail
     mov rdi, [rbx]
     xor esi, esi
-    mov rdx, [rbx + 8]
+    mov rdx, [rbx + ARG1]
     xor ecx, ecx
     call property_copy          ; err: 0 returned as-is
     pop rbx
@@ -392,7 +392,7 @@ DEF_FUNC_LOCAL _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
     call method_one_arg_check
     ERR_NULL .pgi_fail
     mov rdi, [rbx]
-    mov rsi, [rbx + 8]
+    mov rsi, [rbx + ARG1]
     xor edx, edx
     xor ecx, ecx
     call property_copy          ; err: 0 returned as-is
@@ -420,7 +420,7 @@ DEF_FUNC_LOCAL _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
     mov rdi, [rbx]
     xor esi, esi
     xor edx, edx
-    mov rcx, [rbx + 8]
+    mov rcx, [rbx + ARG1]
     call property_copy          ; err: 0 returned as-is
     pop rbx
     leave
@@ -650,8 +650,7 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     ja .dfs_bad_dict
     extern dict_type
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .dfs_dict_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .dfs_bad_dict

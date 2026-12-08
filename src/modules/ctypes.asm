@@ -105,14 +105,11 @@ DEF_FUNC_BARE_LOCAL cx_buffer
     V_TEST_PTR rdi, rax
     ja .cb_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .cb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .cb_bytearray
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     jne .cb_no
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
     jnz .cb_no
@@ -729,21 +726,19 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .mv_type
-    lea rcx, [rel memoryview_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, memoryview_type
     jne .mv_type
 
     ; args[1] must be str
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     V_TEST_PTR rax, rcx
     ja .mv_type
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     jne .mv_type
     mov [rbp - MV_FMT], rax
 
     ; args[2] = itemsize (>= 0)
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call obj_as_index
     ERR_M1 .mv_fail
     test rax, rax
@@ -752,7 +747,7 @@ DEF_FUNC_LOCAL cx_make_view, MV_FRAME
 
     ; args[3] must be tuple of non-negative ints (ndim <= 64)
     mov rdi, [rbp - MV_ARGS]
-    mov rbx, [rdi + 24]
+    mov rbx, [rdi + ARG3]
     V_TEST_PTR rbx, rcx
     ja .mv_type
     lea rcx, [rel tuple_type]

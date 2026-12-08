@@ -44,7 +44,7 @@ str_pad_space:
     dq -1                       ; ob_hash
     dq 1                        ; ob_length, in code points
     dq 0                        ; ob_cp_index
-    db " ", 0, 0, 0, 0, 0, 0, 0
+    db " ", 0, 0, 0, 0, 0, 0, 0 ; lint: mutable (static PyStrObject payload)
 
 section .text
 
@@ -71,7 +71,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     mov [rbp - CNT_ARGS], rdi
     mov [rbp - CNT_NARGS], rsi
 
-    mov rax, [rdi + 8]              ; args[1]
+    mov rax, [rdi + ARG1]              ; args[1]
     V_TEST_PTR rax, rcx
     ja .count_type_error
     mov rcx, [rax + PyObject.ob_type]
@@ -94,7 +94,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     mov r12, [rbp - CNT_WLEN]       ; r12 = bytes left
 
     mov rax, [rbp - CNT_ARGS]
-    mov rax, [rax + 8]
+    mov rax, [rax + ARG1]
     mov rcx, [rax + PyStrObject.ob_size]
     test rcx, rcx
     jz .count_empty_sub
@@ -158,7 +158,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CNT_ARGS]
-    mov rdx, [rdx + 8]
+    mov rdx, [rdx + ARG1]
     mov rcx, [rdx + PyStrObject.ob_size]
     lea rdx, [rdx + PyStrObject.data]
     call ap_memfind
@@ -168,7 +168,7 @@ DEF_FUNC str_method_count, CNT_FRAME
     inc qword [rbp - CNT_N]
     ; Advance past the match; non-overlapping, as CPython counts.
     mov rdx, [rbp - CNT_ARGS]
-    mov rdx, [rdx + 8]
+    mov rdx, [rdx + ARG1]
     mov rdx, [rdx + PyStrObject.ob_size]
     add rax, rdx
     sub r12, rax
@@ -689,7 +689,7 @@ DEF_FUNC str_method_center, PA_FRAME
     mov [rbp - PA_CPLEN], rax
 
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 8]                  ; args[1], the width
+    mov rdi, [rax + ARG1]                  ; args[1], the width
     extern str_pad_width
     xor esi, esi                        ; a width has to fit a C ssize_t
     call str_pad_width
@@ -702,7 +702,7 @@ DEF_FUNC str_method_center, PA_FRAME
     cmp qword [rbp - PA_NARGS], 3
     jl .center_have_fill
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 16]                 ; args[2]
+    mov rdi, [rax + ARG2]                 ; args[2]
     call str_fill_char
     ERR_NULL .center_fail
     mov r12, rax
@@ -769,7 +769,7 @@ DEF_FUNC str_method_ljust, PA_FRAME
     mov [rbp - PA_CPLEN], rax
 
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 8]                  ; args[1], the width
+    mov rdi, [rax + ARG1]                  ; args[1], the width
     xor esi, esi                        ; a width has to fit a C ssize_t
     call str_pad_width
     ERR_M1 .ljust_fail
@@ -781,7 +781,7 @@ DEF_FUNC str_method_ljust, PA_FRAME
     cmp qword [rbp - PA_NARGS], 3
     jl .ljust_have_fill
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 16]                 ; args[2]
+    mov rdi, [rax + ARG2]                 ; args[2]
     call str_fill_char
     ERR_NULL .ljust_fail
     mov r12, rax
@@ -836,7 +836,7 @@ DEF_FUNC str_method_rjust, PA_FRAME
     mov [rbp - PA_CPLEN], rax
 
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 8]                  ; args[1], the width
+    mov rdi, [rax + ARG1]                  ; args[1], the width
     xor esi, esi                        ; a width has to fit a C ssize_t
     call str_pad_width
     ERR_M1 .rjust_fail
@@ -848,7 +848,7 @@ DEF_FUNC str_method_rjust, PA_FRAME
     cmp qword [rbp - PA_NARGS], 3
     jl .rjust_have_fill
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 16]                 ; args[2]
+    mov rdi, [rax + ARG2]                 ; args[2]
     call str_fill_char
     ERR_NULL .rjust_fail
     mov r12, rax
@@ -905,7 +905,7 @@ DEF_FUNC str_method_zfill, PA_FRAME
     mov [rbp - PA_CPLEN], rax
 
     mov rax, [rbp - PA_ARGS]
-    mov rdi, [rax + 8]                  ; args[1], the width
+    mov rdi, [rax + ARG1]                  ; args[1], the width
     xor esi, esi
     call str_pad_width                  ; an index, and one that FITS one:
     ERR_M1 .zfill_fail                  ; obj_as_index alone truncates

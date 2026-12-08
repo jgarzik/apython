@@ -110,7 +110,7 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     cmp qword [rbp - OSE_NPOS], 2
     jb .oparg_is_none
     mov r8, [rbp - OSE_ARGS]
-    mov rdi, [r8 + 8]
+    mov rdi, [r8 + ARG1]
     cmp rdi, r9
     je .oparg_is_none
     ; oparg was provided and is not None
@@ -133,11 +133,9 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .compute
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .j_true
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     jne .bad_jump
     mov qword [rbp - OSE_JUMP], 0
     jmp .compute

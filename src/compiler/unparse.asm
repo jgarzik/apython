@@ -283,15 +283,12 @@ DEF_FUNC_LOCAL unp_const_val, UCV_FRAME
     ; Check pointer types (Ellipsis -> "...", tuple -> recursive; complex -> replace_inf = 1)
     V_TEST_PTR rsi, rax
     ja .ucv_repr
-    lea rcx, [rel ellipsis_singleton]
-    cmp rsi, rcx
+    CMP_SYM rsi, ellipsis_singleton
     je .ucv_ellipsis
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ucv_tuple
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     jne .ucv_repr
 .ucv_set_inf:
     mov qword [rbp - UCV_INF], 1
@@ -1055,8 +1052,7 @@ DEF_FUNC_LOCAL unp_expr, UE_FRAME
     V_TEST_PTR rax, rcx
     ja .ue_attr_dot
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     jne .ue_attr_dot
 .ue_attr_space:
     mov rdi, rbx

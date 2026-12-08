@@ -353,8 +353,7 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 
 .try_pool:
     ; Only pool exact tuple_type with inline ob_item (never subclasses)
-    lea rax, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, tuple_type
     jne .free_self
     lea rax, [rbx + PyTupleObject_size]
     cmp [rbx + PyTupleObject.ob_item], rax
@@ -808,8 +807,7 @@ DEF_FUNC tuple_repeat
     ; subclass instance is not interchangeable with a plain tuple.
     cmp r12, 1
     jne .rep_not_one
-    lea rax, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, tuple_type
     jne .rep_not_one
     mov rax, rbx
     INCREF rax
@@ -1307,9 +1305,10 @@ DEF_FUNC tuple_pool_drain
     ret
 END_FUNC tuple_pool_drain
 
-section .data
+section .rodata
 
 tuple_name_str: db "tuple", 0
+section .data
 ; tuple_repr_str removed - repr now in src/repr.asm
 
 ; Tuple sequence methods

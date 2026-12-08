@@ -56,8 +56,7 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     ; __iter__ (e.g. OrderedDict) go through dict_method_update to honor their
     ; iteration order.
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_tp_iter]
-    cmp [rax + PyTypeObject.tp_iter], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_iter], dict_tp_iter
     jne .dno_left_subclass
     call dict_copy_shallow
     ERR_NULL .nb_or_decline
@@ -79,8 +78,7 @@ DEF_FUNC dict_nb_or, DNO_FRAME
 .dno_check_right:
     mov rsi, [rbp - DNO_RIGHT]
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel dict_tp_iter]
-    cmp [rax + PyTypeObject.tp_iter], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_iter], dict_tp_iter
     jne .dno_right_subclass
 
     ; Then room for the right half in one go, so the merge cannot rebuild
@@ -313,8 +311,7 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     V_TEST_PTR rsi, rcx
     ja .drc_not_impl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .drc_right_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .drc_not_impl

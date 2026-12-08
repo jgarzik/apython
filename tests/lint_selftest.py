@@ -121,6 +121,10 @@ RULES = {
     'syscall_numbers':   one(lint.check_syscall_numbers),
     'hand_inlined':      one(lint.check_hand_inlined),
     'narrow_exports':    one(lint.check_narrow_exports),
+    'rodata_strings':    one(lint.check_rodata_strings),
+    'method_naming':     one(lint.check_method_naming),
+    'arg_slots':         one(lint.check_arg_slots),
+    'dead_lea_cmp':      one(lint.check_dead_lea_cmp),
     'duplicate_externs': one(lint.check_duplicate_externs),
 }
 

@@ -362,8 +362,8 @@ DEF_FUNC_LOCAL tb_traverse, 8           ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC tb_traverse
 
-;; tb_dunder_new(rdi = args, rsi = nargs) -> PyTreeBuilderObject* or 0
-DEF_FUNC_LOCAL tb_dunder_new
+;; tb_method_new(rdi = args, rsi = nargs) -> PyTreeBuilderObject* or 0
+DEF_FUNC_LOCAL tb_method_new
     mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
     jz .missing
@@ -377,10 +377,10 @@ DEF_FUNC_LOCAL tb_dunder_new
     xor eax, eax
     leave
     ret
-END_FUNC tb_dunder_new
+END_FUNC tb_method_new
 
 ;; ============================================================================
-;; tb_m_init(rdi = args, rsi = nargs) -> None or 0
+;; tb_method_init(rdi = args, rsi = nargs) -> None or 0
 ;; TreeBuilder.__init__(self, element_factory=None, *, comment_factory=None,
 ;;                      pi_factory=None, insert_comments=False, insert_pis=False)
 ;; ============================================================================
@@ -392,7 +392,7 @@ TBI_KW2   equ 40                        ; pi_factory      (out[2])
 TBI_KW1   equ 48                        ; comment_factory (out[1])
 TBI_KW0   equ 56                        ; element_factory (out[0], lowest addr)
 TBI_FRAME equ 64                        ; + 0 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
+DEF_FUNC_LOCAL tb_method_init, TBI_FRAME
     mov rax, [rdi]
     mov [rbp - TBI_SELF], rax
     add rdi, 8
@@ -538,7 +538,7 @@ DEF_FUNC_LOCAL tb_m_init, TBI_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_init
+END_FUNC tb_method_init
 
 ;; ============================================================================
 ;; tb_flush(rdi = PyTreeBuilderObject*) -> int (0 ok, -1 error)
@@ -659,8 +659,7 @@ DEF_FUNC_LOCAL tb_flush, TBF_FRAME
     mov r8, [rbp - TBF_SELF]
     mov rdi, [r8 + PyTreeBuilderObject.tb_last]
     ; Fast path when tb_last is exact Element
-    lea rcx, [rel et_element_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, et_element_type
     jne .slow_set
     mov rax, [rbp - TBF_STR]
     cmp qword [r8 + PyTreeBuilderObject.tb_tail], 0
@@ -712,11 +711,11 @@ DEF_FUNC_LOCAL tb_flush, TBF_FRAME
     ret
 END_FUNC tb_flush
 
-;; tb_m_data(rdi = args, rsi = nargs) -> None or 0
-DEF_FUNC_LOCAL tb_m_data
+;; tb_method_data(rdi = args, rsi = nargs) -> None or 0
+DEF_FUNC_LOCAL tb_method_data
     NO_KEYWORDS_RET "data() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rax + PyTreeBuilderObject.tb_data]
     test rdi, rdi
     jz .not_init
@@ -732,10 +731,10 @@ DEF_FUNC_LOCAL tb_m_data
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_data
+END_FUNC tb_method_data
 
 ;; ============================================================================
-;; tb_m_start(rdi = args, rsi = nargs) -> Element or 0
+;; tb_method_start(rdi = args, rsi = nargs) -> Element or 0
 ;; TreeBuilder.start(self, tag, attrs)
 ;; ============================================================================
 TBS_SELF  equ 8
@@ -745,13 +744,13 @@ TBS_ELEM  equ 32
 TBS_A1    equ 40                        ; attrs (args[1])
 TBS_A0    equ 48                        ; tag   (args[0], lowest addr)
 TBS_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL tb_m_start, TBS_FRAME
+DEF_FUNC_LOCAL tb_method_start, TBS_FRAME
     NO_KEYWORDS_RET "start() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - TBS_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBS_TAG], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - TBS_ATTR], rdx
 
     mov rdi, rax
@@ -781,8 +780,7 @@ DEF_FUNC_LOCAL tb_m_start, TBS_FRAME
 
     mov r10, [r9 + PyListObject.ob_item]
     mov rdi, [r10 + rcx*8 - 8]          ; parent = tb_elem[-1]
-    lea r11, [rel et_element_type]
-    cmp [rdi + PyObject.ob_type], r11
+    IS_OBJ_TYPE rdi, et_element_type
     jne .slow_append
     call et_ensure_children
     mov rdi, rax
@@ -868,10 +866,10 @@ DEF_FUNC_LOCAL tb_m_start, TBS_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_start
+END_FUNC tb_method_start
 
 ;; ============================================================================
-;; tb_m_end(rdi = args, rsi = nargs) -> Element or 0
+;; tb_method_end(rdi = args, rsi = nargs) -> Element or 0
 ;; TreeBuilder.end(self, tag)
 ;; ============================================================================
 TBE_SELF  equ 8
@@ -880,11 +878,11 @@ TBE_ELEM  equ 24
 TBE_ETAG  equ 32
 TBE_STR   equ 40
 TBE_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL tb_m_end, TBE_FRAME
+DEF_FUNC_LOCAL tb_method_end, TBE_FRAME
     NO_KEYWORDS_RET "end() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - TBE_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBE_TAG], rcx
 
     mov rdi, rax
@@ -905,8 +903,7 @@ DEF_FUNC_LOCAL tb_m_end, TBE_FRAME
     mov [rbp - TBE_ELEM], rax
 
     ; Verify elem.tag == tag
-    lea r11, [rel et_element_type]
-    cmp [rax + PyObject.ob_type], r11
+    IS_OBJ_TYPE rax, et_element_type
     jne .slow_tag
     mov rdi, [rax + PyElementObject.el_tag]
     mov rsi, [rbp - TBE_TAG]
@@ -972,7 +969,7 @@ DEF_FUNC_LOCAL tb_m_end, TBE_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_end
+END_FUNC tb_method_end
 
 ;; ============================================================================
 ;; tb_handle_single(rdi = self, rsi = factory, rdx = ins_flag, rcx = args, r8d = nargs)
@@ -1035,13 +1032,13 @@ DEF_FUNC_LOCAL tb_handle_single, THS_FRAME
     ret
 END_FUNC tb_handle_single
 
-;; tb_m_comment(rdi = args, rsi = nargs) -> Element or 0
+;; tb_method_comment(rdi = args, rsi = nargs) -> Element or 0
 TBC_ARG0  equ 8
 TBC_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL tb_m_comment, TBC_FRAME
+DEF_FUNC_LOCAL tb_method_comment, TBC_FRAME
     NO_KEYWORDS_RET "comment() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBC_ARG0], rcx
     mov rdi, rax
     mov rsi, [rax + PyTreeBuilderObject.tb_comment_factory]
@@ -1055,22 +1052,22 @@ DEF_FUNC_LOCAL tb_m_comment, TBC_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_comment
+END_FUNC tb_method_comment
 
-;; tb_m_pi(rdi = args, rsi = nargs) -> Element or 0
+;; tb_method_pi(rdi = args, rsi = nargs) -> Element or 0
 ;; TreeBuilder.pi(self, target, text=None)
 TBP_A1    equ 8                         ; text   (args[1])
 TBP_A0    equ 16                        ; target (args[0], lowest addr)
 TBP_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL tb_m_pi, TBP_FRAME
+DEF_FUNC_LOCAL tb_method_pi, TBP_FRAME
     NO_KEYWORDS_RET "pi() takes no keyword arguments", .fail
     mov rax, [rdi]
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - TBP_A0], rcx
     LOAD_NONE rdx
     cmp rsi, 3
     jb .have_text
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
 .have_text:
     mov [rbp - TBP_A1], rdx
     mov rdi, rax
@@ -1085,10 +1082,10 @@ DEF_FUNC_LOCAL tb_m_pi, TBP_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_pi
+END_FUNC tb_method_pi
 
-;; tb_m_close(rdi = args, rsi = nargs) -> root Element or None
-DEF_FUNC_LOCAL tb_m_close
+;; tb_method_close(rdi = args, rsi = nargs) -> root Element or None
+DEF_FUNC_LOCAL tb_method_close
     NO_KEYWORDS_RET "close() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov rdx, [rcx + PyTreeBuilderObject.tb_elem]
@@ -1111,7 +1108,7 @@ DEF_FUNC_LOCAL tb_m_close
     xor eax, eax
     leave
     ret
-END_FUNC tb_m_close
+END_FUNC tb_method_close
 
 ;; ============================================================================
 ;; XMLParser over libexpat
@@ -1282,8 +1279,8 @@ DEF_FUNC_LOCAL xp_traverse, 8           ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC xp_traverse
 
-;; xp_dunder_new(rdi = args, rsi = nargs) -> PyXmlParserObject* or 0
-DEF_FUNC_LOCAL xp_dunder_new
+;; xp_method_new(rdi = args, rsi = nargs) -> PyXmlParserObject* or 0
+DEF_FUNC_LOCAL xp_method_new
     mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
     jz .missing
@@ -1297,7 +1294,7 @@ DEF_FUNC_LOCAL xp_dunder_new
     xor eax, eax
     leave
     ret
-END_FUNC xp_dunder_new
+END_FUNC xp_method_new
 
 ;; ============================================================================
 ;; xp_raise_parseerror(rdi = PyXmlParserObject*, rsi = code (or 0 to query expat),
@@ -1531,8 +1528,7 @@ DEF_FUNC_LOCAL xp_record_event, XRE_FRAME
     mov [rbp - XRE_EVQ], rdi
     V_TEST_PTR rdi, r8
     ja .slow_append
-    lea r8, [rel list_type]
-    cmp [rdi + PyObject.ob_type], r8
+    IS_OBJ_TYPE rdi, list_type
     jne .slow_append
     mov rsi, rax
     call list_append                    ; err: checked via ERR_M1 after decref
@@ -2359,8 +2355,7 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     ; Must be bytes of length 1024 (256 * 4)
     V_TEST_PTR rax, rcx
     ja .drop_res
-    lea rcx, [rel bytes_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, bytes_type
     jne .drop_res
     cmp qword [rax + PyBytesObject.ob_size], 1024
     jne .drop_res
@@ -2503,7 +2498,7 @@ DEF_FUNC_LOCAL xp_cb_doctype, CBDT_FRAME
 END_FUNC xp_cb_doctype
 
 ;; ============================================================================
-;; xp_m_init(rdi = args, rsi = nargs) -> None or 0
+;; xp_method_init(rdi = args, rsi = nargs) -> None or 0
 ;; XMLParser.__init__(self, *, target=None, encoding=None)
 ;; ============================================================================
 XPI_SELF  equ 8
@@ -2513,7 +2508,7 @@ XPI_ENC   equ 32
 XPI_STR   equ 40
 XPI_IDX   equ 48
 XPI_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL xp_m_init, XPI_FRAME
+DEF_FUNC_LOCAL xp_method_init, XPI_FRAME
     mov rax, [rdi]
     mov [rbp - XPI_SELF], rax
     add rdi, 8
@@ -2700,7 +2695,7 @@ DEF_FUNC_LOCAL xp_m_init, XPI_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_init
+END_FUNC xp_method_init
 
 ;; ============================================================================
 ;; xp_feed_bytes(rdi = PyXmlParserObject*, rsi = data Value) -> int (0 ok, -1 err)
@@ -2782,10 +2777,10 @@ DEF_FUNC_LOCAL xp_feed_bytes, XFB_FRAME
     ret
 END_FUNC xp_feed_bytes
 
-;; xp_m_feed(rdi = args, rsi = nargs) -> None or 0
-DEF_FUNC_LOCAL xp_m_feed
+;; xp_method_feed(rdi = args, rsi = nargs) -> None or 0
+DEF_FUNC_LOCAL xp_method_feed
     NO_KEYWORDS_RET "feed() takes no keyword arguments", .fail
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call xp_feed_bytes
     ERR_M1 .fail
@@ -2797,13 +2792,13 @@ DEF_FUNC_LOCAL xp_m_feed
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_feed
+END_FUNC xp_method_feed
 
-;; xp_m_close(rdi = args, rsi = nargs) -> result of target.close() or None
+;; xp_method_close(rdi = args, rsi = nargs) -> result of target.close() or None
 XCL_SELF  equ 8
 XCL_FOUND equ 16
 XCL_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL xp_m_close, XCL_FRAME
+DEF_FUNC_LOCAL xp_method_close, XCL_FRAME
     NO_KEYWORDS_RET "close() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov [rbp - XCL_SELF], rcx
@@ -2863,16 +2858,16 @@ DEF_FUNC_LOCAL xp_m_close, XCL_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_close
+END_FUNC xp_method_close
 
-;; xp_m_flush(rdi = args, rsi = nargs) -> None or 0
+;; xp_method_flush(rdi = args, rsi = nargs) -> None or 0
 ;; Temporarily disables Expat's reparse deferral (Expat >= 2.6.0), calls
 ;; XML_Parse(p, "", 0, 0) to flush buffered tokens, and restores deferral.
 XFL_SELF  equ 8
 XFL_HAD   equ 16
 XFL_OK    equ 24
 XFL_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL xp_m_flush, XFL_FRAME
+DEF_FUNC_LOCAL xp_method_flush, XFL_FRAME
     NO_KEYWORDS_RET "flush() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov [rbp - XFL_SELF], rcx
@@ -2930,10 +2925,10 @@ DEF_FUNC_LOCAL xp_m_flush, XFL_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_flush
+END_FUNC xp_method_flush
 
 ;; ============================================================================
-;; xp_m_parse_whole(rdi = args, rsi = nargs) -> root Element or 0
+;; xp_method_parse_whole(rdi = args, rsi = nargs) -> root Element or 0
 ;; XMLParser._parse_whole(self, file)
 ;; ============================================================================
 XPW_SELF  equ 8
@@ -2943,11 +2938,11 @@ XPW_STR   equ 32
 XPW_CHUNK equ 40
 XPW_ARG   equ 48
 XPW_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL xp_m_parse_whole, XPW_FRAME
+DEF_FUNC_LOCAL xp_method_parse_whole, XPW_FRAME
     NO_KEYWORDS_RET "_parse_whole() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - XPW_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - XPW_FILE], rcx
     cmp qword [rax + PyXmlParserObject.xp_parser], 0
     je .not_init
@@ -3007,10 +3002,10 @@ DEF_FUNC_LOCAL xp_m_parse_whole, XPW_FRAME
     mov rax, [rbp - XPW_READ]
     DECREF_V rax, rcx
 
-    ; Finalize via xp_m_close
+    ; Finalize via xp_method_close
     lea rdi, [rbp - XPW_SELF]
     mov esi, 1
-    call xp_m_close
+    call xp_method_close
     leave
     ret
 
@@ -3029,10 +3024,10 @@ DEF_FUNC_LOCAL xp_m_parse_whole, XPW_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_parse_whole
+END_FUNC xp_method_parse_whole
 
 ;; ============================================================================
-;; xp_m_setevents(rdi = args, rsi = nargs) -> None or 0
+;; xp_method_setevents(rdi = args, rsi = nargs) -> None or 0
 ;; XMLParser._setevents(self, events_queue, events_to_report=None)
 ;; ============================================================================
 XSE_SELF  equ 8
@@ -3042,16 +3037,16 @@ XSE_FLAGS equ 32
 XSE_ITER  equ 40
 XSE_ITEM  equ 48
 XSE_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
+DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     NO_KEYWORDS_RET "_setevents() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - XSE_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - XSE_Q], rcx
     LOAD_NONE rdx
     cmp rsi, 3
     jb .have_evs
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
 .have_evs:
     mov [rbp - XSE_EVS], rdx
 
@@ -3211,7 +3206,7 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC xp_m_setevents
+END_FUNC xp_method_setevents
 
 ;; ============================================================================
 ;; XMLParser getsets: target, entity, version
@@ -3282,12 +3277,12 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel tb_dunder_new]
+    lea rsi, [rel tb_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]
-    lea rdx, [rel tb_m_init]
+    lea rdx, [rel tb_method_init]
     mov ecx, 1
     mov r8, -1
     extern add_method_to_dict_checked_kw
@@ -3295,42 +3290,42 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel etp_n_data]
-    lea rdx, [rel tb_m_data]
+    lea rdx, [rel tb_method_data]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_start]
-    lea rdx, [rel tb_m_start]
+    lea rdx, [rel tb_method_start]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_end]
-    lea rdx, [rel tb_m_end]
+    lea rdx, [rel tb_method_end]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_comment]
-    lea rdx, [rel tb_m_comment]
+    lea rdx, [rel tb_method_comment]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_pi]
-    lea rdx, [rel tb_m_pi]
+    lea rdx, [rel tb_method_pi]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_close]
-    lea rdx, [rel tb_m_close]
+    lea rdx, [rel tb_method_close]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
@@ -3345,47 +3340,47 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
     mov rbx, rax
 
     mov rdi, rbx
-    lea rsi, [rel xp_dunder_new]
+    lea rsi, [rel xp_method_new]
     call add_new_staticmethod
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]
-    lea rdx, [rel xp_m_init]
+    lea rdx, [rel xp_method_init]
     mov ecx, 1
     mov r8, -1
     call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel etp_n_feed]
-    lea rdx, [rel xp_m_feed]
+    lea rdx, [rel xp_method_feed]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_close]
-    lea rdx, [rel xp_m_close]
+    lea rdx, [rel xp_method_close]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_flush]
-    lea rdx, [rel xp_m_flush]
+    lea rdx, [rel xp_method_flush]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_parse_whole]
-    lea rdx, [rel xp_m_parse_whole]
+    lea rdx, [rel xp_method_parse_whole]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel etp_n_setevents]
-    lea rdx, [rel xp_m_setevents]
+    lea rdx, [rel xp_method_setevents]
     mov ecx, 2
     mov r8d, 3
     call add_method_to_dict_checked

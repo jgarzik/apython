@@ -15,7 +15,7 @@ extern array_reserve
 extern array_frombytes_raw
 extern array_append_value
 extern array_tolist
-extern array_m_tobytes
+extern array_method_tobytes
 
 extern ap_memcpy
 extern obj_decref
@@ -201,12 +201,11 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     jz .arec_not_subtype
 
     ; arg 1: typecode (1-char str, must be a valid array typecode)
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     V_TEST_PTR rdi, rax
     ja .arec_bad_tc_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .arec_tc_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .arec_bad_tc_type
@@ -223,7 +222,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     mov [rbp - AREC_DESCR], rax
 
     ; arg 2: mformat_code (int in 0..21; -1 / UNKNOWN_FORMAT is rejected)
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_as_index
     ERR_M1 .arec_fail
     cmp rax, 21
@@ -231,13 +230,12 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     mov [rbp - AREC_MF], rax
 
     ; arg 3: items (must be bytes or bytes subclass)
-    mov rdi, [rbx + 24]
+    mov rdi, [rbx + ARG3]
     mov [rbp - AREC_ITEMS], rdi
     V_TEST_PTR rdi, rax
     ja .arec_not_bytes
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .arec_bytes_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jz .arec_not_bytes
@@ -531,7 +529,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
 END_FUNC array__array_reconstructor
 
 ;; ============================================================================
-;; array_m_reduce_ex(rdi = args, rsi = nargs) -> rax = 3-tuple or 0
+;; array_method_reduce_ex(rdi = args, rsi = nargs) -> rax = 3-tuple or 0
 ;; a.__reduce_ex__(protocol):
 ;;   protocol < 3  -> (type(self), (typecode, self.tolist()), dict_or_None)
 ;;   protocol >= 3 -> (_array_reconstructor, (type(self), typecode, mformat,
@@ -546,8 +544,8 @@ ARE_ARGS  equ 48
 ARE_OUT   equ 56
 ARE_CH    equ 64
 ARE_FRAME equ 72                ; + 1 push (rbx) = 80, 16-aligned
-global array_m_reduce_ex
-DEF_FUNC array_m_reduce_ex, ARE_FRAME
+global array_method_reduce_ex
+DEF_FUNC array_method_reduce_ex, ARE_FRAME
     push rbx
     cmp rsi, 2
     jne .are_arity
@@ -559,7 +557,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     mov qword [rbp - ARE_ARGS], 0
 
     ; Validate protocol is an int (or int subclass, including bool)
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_IS_INT rdi, rax
     jae .are_proto_int
     V_TEST_PTR rdi, rax
@@ -607,7 +605,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     ; Protocol >= 3: (_array_reconstructor, (type(self), tc, mf, tobytes), dict)
     lea rdi, [rbp - ARE_SELF]
     mov esi, 1
-    call array_m_tobytes        ; err: checked via test rax, rax below
+    call array_method_tobytes        ; err: checked via test rax, rax below
     test rax, rax
     jz .are_drop_fail
     mov [rbp - ARE_PAYLOAD], rax
@@ -719,7 +717,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     FAIL exc_TypeError_type, "__reduce_ex__() takes exactly one argument", .are_fail
 .are_bad_proto:
     FAIL exc_TypeError_type, "__reduce_ex__ argument should be an integer", .are_fail
-END_FUNC array_m_reduce_ex
+END_FUNC array_method_reduce_ex
 
 ;; ============================================================================
 ;; array_register_abc() -> void

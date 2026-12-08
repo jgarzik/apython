@@ -131,8 +131,8 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     jne .isn_34
 
     ; 2-arg form: islice(iterable, stop)
-    mov rdi, [rsi + 8]
-    IS_NONE rdi, rcx
+    mov rdi, [rsi + ARG1]
+    IS_NONE rdi
     je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
@@ -145,8 +145,8 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 
 .isn_34:
     ; 3/4-arg form: islice(iterable, start, stop[, step])
-    mov rdi, [rsi + 8]
-    IS_NONE rdi, rcx
+    mov rdi, [rsi + ARG1]
+    IS_NONE rdi
     je .isn_parse_stop34
     call islice_parse_index
     test rdx, rdx
@@ -155,8 +155,8 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 
 .isn_parse_stop34:
     mov rsi, [rbp - ISN_ARGS]
-    mov rdi, [rsi + 16]
-    IS_NONE rdi, rcx
+    mov rdi, [rsi + ARG2]
+    IS_NONE rdi
     je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
@@ -176,8 +176,8 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     cmp qword [rbp - ISN_NARGS], 4
     jb .isn_have_args
     mov rsi, [rbp - ISN_ARGS]
-    mov rdi, [rsi + 24]
-    IS_NONE rdi, rcx
+    mov rdi, [rsi + ARG3]
+    IS_NONE rdi
     je .isn_have_args
     call islice_parse_index
     test rdx, rdx
@@ -591,7 +591,7 @@ DEF_FUNC_LOCAL islice_setstate, ISS_FRAME
     jne .iss_arity
     mov rax, [rdi]
     mov [rbp - ISS_SELF], rax
-    mov rax, [rdi + 8]
+    mov rax, [rdi + ARG1]
     mov [rbp - ISS_STATE], rax
 
     lea rdi, [rel is_pickle_warn_msg]
@@ -642,7 +642,7 @@ DEF_FUNC itertoolscore_module_create, ITC_FRAME
     call dict_add_builtin_func
 
     mov rdi, rbx
-    lea rsi, [rel islice_dunder_new]
+    lea rsi, [rel islice_method_new]
     extern add_new_staticmethod
     call add_new_staticmethod
 
@@ -705,17 +705,17 @@ DEF_FUNC itertoolscore_module_create, ITC_FRAME
 END_FUNC itertoolscore_module_create
 
 ;; ============================================================================
-;; islice_dunder_new(rdi = args, rsi = nargs) -> Value or 0
+;; islice_method_new(rdi = args, rsi = nargs) -> Value or 0
 ;; ============================================================================
 extern new_from_slot
-DEF_FUNC_LOCAL islice_dunder_new
+DEF_FUNC_LOCAL islice_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel islice_type]
     call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
-END_FUNC islice_dunder_new
+END_FUNC islice_method_new
 
 section .rodata
 is_tp_name: db "itertools.islice", 0

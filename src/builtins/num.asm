@@ -76,13 +76,11 @@ DEF_FUNC builtin_abs
     cmp rax, rcx
     je .abs_float
 
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .abs_gmp_check
 
     ; Check bool_type (bool singletons: payload is 0 or 1 in mpz)
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .abs_bool
 
     ; Anything else goes through the numeric protocol (including __abs__ on
@@ -214,7 +212,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jne .divmod_error
 
     mov rbx, [rdi]              ; args[0] = a (Value)
-    mov r12, [rdi + 8]          ; args[1] = b (Value)
+    mov r12, [rdi + ARG1]          ; args[1] = b (Value)
 
     ; nb_divmod first (with CPython's reflected-first rule for proper
     ; subclasses, then left's nb_divmod, then right's nb_divmod for __rdivmod__)
@@ -433,8 +431,7 @@ DEF_FUNC_LOCAL divmod_is_float
     jb .dif_yes
     V_TEST_PTR rdi, rax
     ja .dif_no
-    lea rax, [rel float_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, float_type
     je .dif_yes
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
@@ -459,8 +456,7 @@ DEF_FUNC_LOCAL divmod_is_zero
     jb .diz_raw
     V_TEST_PTR rdi, rax
     ja .diz_no
-    lea rax, [rel float_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, float_type
     je .diz_obj
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
@@ -600,8 +596,7 @@ DEF_FUNC float_type_call, FTC_FRAME
     mov rsi, rdx
     call builtin_float          ; rax = float Value, or 0 on error
     ERR_NULL .ftc_fail
-    lea rcx, [rel float_type]
-    cmp [rbp - FTC_TYPE], rcx
+    CMP_SYM qword [rbp - FTC_TYPE], float_type
     je .ftc_out                 ; float() itself: the immediate Value is the answer
 
     ; A subclass instance carries the double where float_to_f64 reads it,
@@ -644,14 +639,12 @@ DEF_FUNC builtin_ord, ORD_FRAME
     mov rdi, rax                   ; args[0] payload
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .ord_is_str
     ; bytes and bytearray are one byte each in CPython's ord(), and were a
     ; TypeError here: `ord(b"x")` is 120 there and refused by name here.
     extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .ord_bytes
     extern bytearray_type
     lea rcx, [rel bytearray_type]
@@ -811,8 +804,7 @@ DEF_FUNC builtin_chr, BC_FRAME
     V_TEST_PTR rdi, rax
     ja .chr_have_value
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     jne .chr_have_value
     mov [rbp - BC_S1], rdi
     extern int_fits_i64
@@ -1099,7 +1091,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_KWARG0], r9
     cmp r8, 2
     jl .rnd_kw_scan_init
-    mov r9, [rdi + 8]
+    mov r9, [rdi + ARG1]
     mov [rbp - RND_KWARG1], r9
 .rnd_kw_scan_init:
     mov r10, [rax + PyTupleObject.ob_item]
@@ -1255,7 +1247,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 
 .rnd_two_arg:
     LOAD_NONE rax
-    cmp [rdi + 8], rax
+    cmp [rdi + ARG1], rax
     je .rnd_one_arg
     mov rbx, rdi                ; args array
     mov rdi, [rbx]
@@ -1263,7 +1255,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call int_unwrap
     mov rbx, rdi
     mov r8d, edx
@@ -1412,8 +1404,7 @@ DEF_FUNC_LOCAL round_self_double
     jbe .rsd_raw
     V_TEST_PTR rax, rcx
     ja .rsd_no
-    lea rcx, [rel float_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, float_type
     je .rsd_obj
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
@@ -1894,8 +1885,7 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     mov rdi, rsi
     mov rsi, rdx
     call builtin_complex        ; rax = complex Value; err: 0 is tested below
-    lea rcx, [rel complex_type]
-    cmp [rbp - CTC_TYPE], rcx
+    CMP_SYM qword [rbp - CTC_TYPE], complex_type
     je .ctc_out                 ; complex() itself
     test rax, rax
     jz .ctc_out                 ; it raised
@@ -2128,7 +2118,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
     cmp qword [rbp - BCX_NARGS], 2
     jne .bcx_first
     mov rdi, [rbp - BCX_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     V_TEST_PTR rdi, rax
     ja .bcx_first
     mov rax, [rdi + PyObject.ob_type]
@@ -2158,8 +2148,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
     V_TEST_PTR rdi, rax
     ja .bcx_one_build
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     jne .bcx_one_build
     push rdi
     call obj_incref
@@ -2175,7 +2164,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
 
 .bcx_two:
     mov rdi, [rbp - BCX_ARGS]
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     lea rsi, [rbp - BCX_B]
     xor edx, edx                ; ...and never to the second
     call bcx_coerce
@@ -2235,7 +2224,7 @@ DEF_FUNC builtin_complex, BCX_FRAME
 
 .bcx_bad_second:
     mov rdi, [rbp - BCX_ARGS]
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     CSTRING rdi, `complex() second argument must be a number, not '\x01'`
     call set_type_error_with_name
     jmp .bcx_fail

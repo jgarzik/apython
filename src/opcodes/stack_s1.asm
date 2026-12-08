@@ -328,8 +328,7 @@ END_FUNC op_unary_negative_s1
 ;; op_unary_not_s1 (12) -> DISPATCH_S1 (in-place logical not on r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_not_s1
-    lea rax, [rel bool_true]
-    cmp r14, rax
+    CMP_SYM r14, bool_true
     je .unot_s1_false
     lea rax, [rel bool_false]
     cmp r14, rax

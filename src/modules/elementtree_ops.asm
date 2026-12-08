@@ -50,7 +50,7 @@ endstruc
 section .text
 
 ;; ============================================================================
-;; et_m_clear(rdi = args, rsi = nargs) -> None
+;; et_method_clear(rdi = args, rsi = nargs) -> None
 ;; Resets attrib, children, text, tail safely (swap before decref: bpo-31728).
 ;; ============================================================================
 EC_TEXT   equ 8
@@ -58,7 +58,7 @@ EC_TAIL   equ 16
 EC_ATTR   equ 24
 EC_CHILD  equ 32
 EC_FRAME  equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_clear, EC_FRAME
+DEF_FUNC_LOCAL et_method_clear, EC_FRAME
     NO_KEYWORDS_RET "clear() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov rax, [rcx + PyElementObject.el_text]
@@ -95,10 +95,10 @@ DEF_FUNC_LOCAL et_m_clear, EC_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_clear
+END_FUNC et_method_clear
 
 ;; ============================================================================
-;; et_m_get(rdi = args, rsi = nargs) -> Value or 0
+;; et_method_get(rdi = args, rsi = nargs) -> Value or 0
 ;; Element.get(self, key, default=None) — holds strong ref on attrib across
 ;; dict_get (issue 27946: test_dict_disappearing_during_get_item).
 ;; ============================================================================
@@ -108,7 +108,7 @@ EG_KW1    equ 24                        ; default (out[1])
 EG_KW0    equ 32                        ; key     (out[0], lowest addr)
 EG_ATTR   equ 40
 EG_FRAME  equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL et_m_get, EG_FRAME
+DEF_FUNC_LOCAL et_method_get, EG_FRAME
     mov rax, [rdi]
     mov [rbp - EG_SELF], rax
     add rdi, 8
@@ -178,23 +178,23 @@ DEF_FUNC_LOCAL et_m_get, EG_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_get
+END_FUNC et_method_get
 
 ;; ============================================================================
-;; et_m_set(rdi = args, rsi = nargs) -> None or 0
+;; et_method_set(rdi = args, rsi = nargs) -> None or 0
 ;; Element.set(self, key, value)
 ;; ============================================================================
 ES_SELF   equ 8
 ES_KEY    equ 16
 ES_VAL    equ 24
 ES_FRAME  equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_set, ES_FRAME
+DEF_FUNC_LOCAL et_method_set, ES_FRAME
     NO_KEYWORDS_RET "set() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ES_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ES_KEY], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - ES_VAL], rdx
 
     mov rdi, [rax + PyElementObject.el_attrib]
@@ -217,17 +217,17 @@ DEF_FUNC_LOCAL et_m_set, ES_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_set
+END_FUNC et_method_set
 
 ;; ============================================================================
-;; et_m_keys(rdi = args, rsi = nargs) -> list of attrib keys
+;; et_method_keys(rdi = args, rsi = nargs) -> list of attrib keys
 ;; ============================================================================
 EK_LIST   equ 8
 EK_DICT   equ 16
 EK_IDX    equ 24
 EK_CAP    equ 32
 EK_FRAME  equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_keys, EK_FRAME
+DEF_FUNC_LOCAL et_method_keys, EK_FRAME
     NO_KEYWORDS_RET "keys() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rcx, [rax + PyElementObject.el_attrib]
@@ -269,10 +269,10 @@ DEF_FUNC_LOCAL et_m_keys, EK_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_keys
+END_FUNC et_method_keys
 
 ;; ============================================================================
-;; et_m_items(rdi = args, rsi = nargs) -> list of (k, v) tuples
+;; et_method_items(rdi = args, rsi = nargs) -> list of (k, v) tuples
 ;; ============================================================================
 EI_LIST   equ 8
 EI_DICT   equ 16
@@ -280,7 +280,7 @@ EI_IDX    equ 24
 EI_CAP    equ 32
 EI_TUP    equ 40
 EI_FRAME  equ 48                        ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL et_m_items, EI_FRAME
+DEF_FUNC_LOCAL et_method_items, EI_FRAME
     NO_KEYWORDS_RET "items() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov rcx, [rax + PyElementObject.el_attrib]
@@ -342,19 +342,19 @@ DEF_FUNC_LOCAL et_m_items, EI_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_items
+END_FUNC et_method_items
 
 ;; ============================================================================
-;; et_m_append(rdi = args, rsi = nargs) -> None or 0
+;; et_method_append(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
 EA_SELF   equ 8
 EA_SUB    equ 16
 EA_FRAME  equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL et_m_append, EA_FRAME
+DEF_FUNC_LOCAL et_method_append, EA_FRAME
     NO_KEYWORDS_RET "append() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EA_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EA_SUB], rcx
 
     mov rdi, rcx
@@ -378,21 +378,21 @@ DEF_FUNC_LOCAL et_m_append, EA_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_append
+END_FUNC et_method_append
 
 ;; ============================================================================
-;; et_m_extend(rdi = args, rsi = nargs) -> None or 0
+;; et_method_extend(rdi = args, rsi = nargs) -> None or 0
 ;; ============================================================================
 EX_SELF   equ 8
 EX_ITER   equ 16
 EX_ITEM   equ 24
 EX_CH     equ 32
 EX_FRAME  equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_extend, EX_FRAME
+DEF_FUNC_LOCAL et_method_extend, EX_FRAME
     NO_KEYWORDS_RET "extend() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EX_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
 
     ; Collect via iterator (handles self.extend(self) safely by snapshotting
     ; if rcx == self!)
@@ -477,10 +477,10 @@ DEF_FUNC_LOCAL et_m_extend, EX_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_extend
+END_FUNC et_method_extend
 
 ;; ============================================================================
-;; et_m_insert(rdi = args, rsi = nargs) -> None or 0
+;; et_method_insert(rdi = args, rsi = nargs) -> None or 0
 ;; Element.insert(self, index, subelement)
 ;; ============================================================================
 EINS_SELF  equ 8
@@ -490,13 +490,13 @@ EINS_A2    equ 32                       ; subelement (args[2])
 EINS_A1    equ 40                       ; index      (args[1])
 EINS_A0    equ 48                       ; children   (args[0], lowest addr)
 EINS_FRAME equ 48                       ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL et_m_insert, EINS_FRAME
+DEF_FUNC_LOCAL et_method_insert, EINS_FRAME
     NO_KEYWORDS_RET "insert() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EINS_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EINS_IDX], rcx
-    mov rdx, [rdi + 16]
+    mov rdx, [rdi + ARG2]
     mov [rbp - EINS_SUB], rdx
 
     mov rdi, rdx
@@ -548,10 +548,10 @@ DEF_FUNC_LOCAL et_m_insert, EINS_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_insert
+END_FUNC et_method_insert
 
 ;; ============================================================================
-;; et_m_remove(rdi = args, rsi = nargs) -> None or 0
+;; et_method_remove(rdi = args, rsi = nargs) -> None or 0
 ;; Element.remove(self, subelement)
 ;; ============================================================================
 ERM_SELF  equ 8
@@ -559,11 +559,11 @@ ERM_SUB   equ 16
 ERM_METH  equ 24
 ERM_STR   equ 32
 ERM_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_remove, ERM_FRAME
+DEF_FUNC_LOCAL et_method_remove, ERM_FRAME
     NO_KEYWORDS_RET "remove() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ERM_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - ERM_SUB], rcx
 
     mov rdx, [rax + PyElementObject.el_children]
@@ -605,20 +605,20 @@ DEF_FUNC_LOCAL et_m_remove, ERM_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_remove
+END_FUNC et_method_remove
 
 ;; ============================================================================
-;; et_m_makeelement(rdi = args, rsi = nargs) -> Element or 0
+;; et_method_makeelement(rdi = args, rsi = nargs) -> Element or 0
 ;; Element.makeelement(self, tag, attrib) -> type(self)(tag, attrib)
 ;; ============================================================================
 EME_A1    equ 8                         ; attrib (args[1])
 EME_A0    equ 16                        ; tag    (args[0], lowest addr)
 EME_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL et_m_makeelement, EME_FRAME
+DEF_FUNC_LOCAL et_method_makeelement, EME_FRAME
     NO_KEYWORDS_RET "makeelement() takes no keyword arguments", .fail
     mov rax, [rdi]                      ; self
-    mov rcx, [rdi + 8]                  ; tag
-    mov rdx, [rdi + 16]                 ; attrib
+    mov rcx, [rdi + ARG1]                  ; tag
+    mov rdx, [rdi + ARG2]                 ; attrib
     mov [rbp - EME_A0], rcx
     mov [rbp - EME_A1], rdx
     mov rdi, [rax + PyObject.ob_type]
@@ -632,17 +632,17 @@ DEF_FUNC_LOCAL et_m_makeelement, EME_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_makeelement
+END_FUNC et_method_makeelement
 
 ;; ============================================================================
-;; et_m_iter(rdi = args, rsi = nargs) -> ElementIter or 0
+;; et_method_iter(rdi = args, rsi = nargs) -> ElementIter or 0
 ;; Element.iter(self, tag=None)
 ;; ============================================================================
 EIT_SELF  equ 8
 EIT_ARGS  equ 16
 EIT_KW0   equ 24
 EIT_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_iter, EIT_FRAME
+DEF_FUNC_LOCAL et_method_iter, EIT_FRAME
     mov rax, [rdi]
     mov [rbp - EIT_SELF], rax
     add rdi, 8
@@ -697,12 +697,12 @@ DEF_FUNC_LOCAL et_m_iter, EIT_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_iter
+END_FUNC et_method_iter
 
 ;; ============================================================================
-;; et_m_itertext(rdi = args, rsi = nargs) -> ElementIter (text mode) or 0
+;; et_method_itertext(rdi = args, rsi = nargs) -> ElementIter (text mode) or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL et_m_itertext
+DEF_FUNC_LOCAL et_method_itertext
     NO_KEYWORDS_RET "itertext() takes no keyword arguments", .fail
     mov rdi, [rdi]
     xor esi, esi
@@ -715,7 +715,7 @@ DEF_FUNC_LOCAL et_m_itertext
     xor eax, eax
     leave
     ret
-END_FUNC et_m_itertext
+END_FUNC et_method_itertext
 
 ;; ============================================================================
 ;; et_call_elementpath(rdi = fn_name cstr, rsi = args, rdx = nargs) -> Value or 0
@@ -813,8 +813,8 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     ret
 END_FUNC et_call_elementpath
 
-;; et_m_find(rdi = args, rsi = nargs) -> Element/None or 0
-DEF_FUNC_LOCAL et_m_find
+;; et_method_find(rdi = args, rsi = nargs) -> Element/None or 0
+DEF_FUNC_LOCAL et_method_find
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel et_n_find]
@@ -826,10 +826,10 @@ DEF_FUNC_LOCAL et_m_find
     xor eax, eax
     leave
     ret
-END_FUNC et_m_find
+END_FUNC et_method_find
 
-;; et_m_findtext(rdi = args, rsi = nargs) -> str/default or 0
-DEF_FUNC_LOCAL et_m_findtext
+;; et_method_findtext(rdi = args, rsi = nargs) -> str/default or 0
+DEF_FUNC_LOCAL et_method_findtext
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel et_n_findtext]
@@ -841,10 +841,10 @@ DEF_FUNC_LOCAL et_m_findtext
     xor eax, eax
     leave
     ret
-END_FUNC et_m_findtext
+END_FUNC et_method_findtext
 
-;; et_m_findall(rdi = args, rsi = nargs) -> list or 0
-DEF_FUNC_LOCAL et_m_findall
+;; et_method_findall(rdi = args, rsi = nargs) -> list or 0
+DEF_FUNC_LOCAL et_method_findall
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel et_n_findall]
@@ -856,10 +856,10 @@ DEF_FUNC_LOCAL et_m_findall
     xor eax, eax
     leave
     ret
-END_FUNC et_m_findall
+END_FUNC et_method_findall
 
-;; et_m_iterfind(rdi = args, rsi = nargs) -> iterator or 0
-DEF_FUNC_LOCAL et_m_iterfind
+;; et_method_iterfind(rdi = args, rsi = nargs) -> iterator or 0
+DEF_FUNC_LOCAL et_method_iterfind
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel et_n_iterfind]
@@ -871,10 +871,10 @@ DEF_FUNC_LOCAL et_m_iterfind
     xor eax, eax
     leave
     ret
-END_FUNC et_m_iterfind
+END_FUNC et_method_iterfind
 
 ;; ============================================================================
-;; et_m_copy(rdi = args, rsi = nargs) -> shallow Element copy or 0
+;; et_method_copy(rdi = args, rsi = nargs) -> shallow Element copy or 0
 ;; ============================================================================
 ECP2_SELF  equ 8
 ECP2_ATTR  equ 16
@@ -883,7 +883,7 @@ ECP2_CH    equ 32
 ECP2_IDX   equ 40
 ECP2_LEN   equ 48
 ECP2_FRAME equ 48                       ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL et_m_copy, ECP2_FRAME
+DEF_FUNC_LOCAL et_method_copy, ECP2_FRAME
     NO_KEYWORDS_RET "__copy__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ECP2_SELF], rax
@@ -976,10 +976,10 @@ DEF_FUNC_LOCAL et_m_copy, ECP2_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_copy
+END_FUNC et_method_copy
 
 ;; ============================================================================
-;; et_m_deepcopy(rdi = args, rsi = nargs) -> deep Element copy or 0
+;; et_method_deepcopy(rdi = args, rsi = nargs) -> deep Element copy or 0
 ;; Element.__deepcopy__(self, memo)
 ;; ============================================================================
 EDC_SELF  equ 8
@@ -991,11 +991,11 @@ EDC_KEY   equ 48
 EDC_A1    equ 56                        ; memo (args[1])
 EDC_A0    equ 64                        ; obj  (args[0], lowest addr)
 EDC_FRAME equ 64                        ; + 0 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
+DEF_FUNC_LOCAL et_method_deepcopy, EDC_FRAME
     NO_KEYWORDS_RET "__deepcopy__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EDC_SELF], rax
-    mov rcx, [rdi + 8]
+    mov rcx, [rdi + ARG1]
     mov [rbp - EDC_MEMO], rcx
 
     ; Import copy.deepcopy
@@ -1129,8 +1129,7 @@ DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
     ; Validate copied children is a list and every child is an Element
     V_TEST_PTR rax, rcx
     ja .bad_dc_list
-    lea rcx, [rel list_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, list_type
     jne .bad_dc_list
     mov r8, [rbp - EDC_NEW]
     mov [r8 + PyElementObject.el_children], rax
@@ -1176,10 +1175,10 @@ DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_deepcopy
+END_FUNC et_method_deepcopy
 
 ;; ============================================================================
-;; et_m_getstate(rdi = args, rsi = nargs) -> dict state or 0
+;; et_method_getstate(rdi = args, rsi = nargs) -> dict state or 0
 ;; Returns {'tag': tag, 'attrib': attrib, '_children': children, 'text': text, 'tail': tail}
 ;; ============================================================================
 EGS_SELF  equ 8
@@ -1187,7 +1186,7 @@ EGS_DICT  equ 16
 EGS_KEY   equ 24
 EGS_VAL   equ 32
 EGS_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL et_m_getstate, EGS_FRAME
+DEF_FUNC_LOCAL et_method_getstate, EGS_FRAME
     NO_KEYWORDS_RET "__getstate__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - EGS_SELF], rax
@@ -1289,10 +1288,10 @@ DEF_FUNC_LOCAL et_m_getstate, EGS_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_getstate
+END_FUNC et_method_getstate
 
 ;; ============================================================================
-;; et_m_setstate(rdi = args, rsi = nargs) -> None or 0
+;; et_method_setstate(rdi = args, rsi = nargs) -> None or 0
 ;; Element.__setstate__(self, state) — swaps all fields before decrefing old
 ;; values (safe against test_bpo_31728 and test_setstate_leaks).
 ;; ============================================================================
@@ -1307,17 +1306,16 @@ ESS_CH    equ 64
 ESS_ITER  equ 72
 ESS_ITEM  equ 80
 ESS_FRAME equ 80                        ; + 0 pushes = 80, 16-aligned
-DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
+DEF_FUNC_LOCAL et_method_setstate, ESS_FRAME
     NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .fail
     mov rax, [rdi]
     mov [rbp - ESS_SELF], rax
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov [rbp - ESS_STATE], rsi
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    lea rcx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, dict_type
     jne .bad_state
 
     ; Defaults: tag=None, text=None, tail=None, attrib=0, children=0
@@ -1560,12 +1558,12 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC et_m_setstate
+END_FUNC et_method_setstate
 
 ;; ============================================================================
-;; et_m_sizeof(rdi = args, rsi = nargs) -> int
+;; et_method_sizeof(rdi = args, rsi = nargs) -> int
 ;; ============================================================================
-DEF_FUNC_LOCAL et_m_sizeof
+DEF_FUNC_LOCAL et_method_sizeof
     NO_KEYWORDS_RET "__sizeof__() takes no keyword arguments", .fail
     mov rcx, [rdi]
     mov edi, PyElementObject_size
@@ -1582,7 +1580,7 @@ DEF_FUNC_LOCAL et_m_sizeof
     xor eax, eax
     leave
     ret
-END_FUNC et_m_sizeof
+END_FUNC et_method_sizeof
 
 ;; ============================================================================
 ;; et_init_element_methods(rdi = tp_dict) -> void
@@ -1595,84 +1593,84 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel et_n_clear]
-    lea rdx, [rel et_m_clear]
+    lea rdx, [rel et_method_clear]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_get]
-    lea rdx, [rel et_m_get]
+    lea rdx, [rel et_method_get]
     mov ecx, 1
     mov r8, -5                  ; max_args=3, accepts keywords (-(3+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_set]
-    lea rdx, [rel et_m_set]
+    lea rdx, [rel et_method_set]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_keys]
-    lea rdx, [rel et_m_keys]
+    lea rdx, [rel et_method_keys]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_items]
-    lea rdx, [rel et_m_items]
+    lea rdx, [rel et_method_items]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_append]
-    lea rdx, [rel et_m_append]
+    lea rdx, [rel et_method_append]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_extend]
-    lea rdx, [rel et_m_extend]
+    lea rdx, [rel et_method_extend]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_insert]
-    lea rdx, [rel et_m_insert]
+    lea rdx, [rel et_method_insert]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_remove]
-    lea rdx, [rel et_m_remove]
+    lea rdx, [rel et_method_remove]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_makeelement]
-    lea rdx, [rel et_m_makeelement]
+    lea rdx, [rel et_method_makeelement]
     mov ecx, 3
     mov r8d, 3
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_iter]
-    lea rdx, [rel et_m_iter]
+    lea rdx, [rel et_method_iter]
     mov ecx, 1
     mov r8, -4                  ; max_args=2, accepts keywords (-(2+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_itertext]
-    lea rdx, [rel et_m_itertext]
+    lea rdx, [rel et_method_itertext]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
@@ -1680,63 +1678,63 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
     extern add_method_to_dict_checked_kw
     mov rdi, rbx
     lea rsi, [rel et_n_find]
-    lea rdx, [rel et_m_find]
+    lea rdx, [rel et_method_find]
     mov ecx, 1
     mov r8, -1
     call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_findtext]
-    lea rdx, [rel et_m_findtext]
+    lea rdx, [rel et_method_findtext]
     mov ecx, 1
     mov r8, -1
     call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_findall]
-    lea rdx, [rel et_m_findall]
+    lea rdx, [rel et_method_findall]
     mov ecx, 1
     mov r8, -1
     call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_iterfind]
-    lea rdx, [rel et_m_iterfind]
+    lea rdx, [rel et_method_iterfind]
     mov ecx, 1
     mov r8, -1
     call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel et_n_copy]
-    lea rdx, [rel et_m_copy]
+    lea rdx, [rel et_method_copy]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_deepcopy]
-    lea rdx, [rel et_m_deepcopy]
+    lea rdx, [rel et_method_deepcopy]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_getstate]
-    lea rdx, [rel et_m_getstate]
+    lea rdx, [rel et_method_getstate]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_setstate]
-    lea rdx, [rel et_m_setstate]
+    lea rdx, [rel et_method_setstate]
     mov ecx, 2
     mov r8d, 2
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_sizeof]
-    lea rdx, [rel et_m_sizeof]
+    lea rdx, [rel et_method_sizeof]
     mov ecx, 1
     mov r8d, 1
     call add_method_to_dict_checked

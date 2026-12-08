@@ -383,8 +383,7 @@ DEF_FUNC psp_build_env, PBE_FRAME
     V_TEST_PTR rax, rcx
     ja .pbe_pair_bad
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .pbe_pair_bad
     cmp qword [rax + PyTupleObject.ob_size], 2
     jne .pbe_pair_bad
@@ -571,8 +570,7 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     V_TEST_PTR rax, rcx
     ja .pfa_bad_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .pfa_bad_type
     mov rbx, [rax + PyTupleObject.ob_size]
     test rbx, rbx
@@ -884,14 +882,14 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
 
     ; 2. Build argv (args[1])
     mov rax, [rbp - PSC_ARGS]
-    mov rdi, [rax + 8]
+    mov rdi, [rax + ARG1]
     call psp_build_argv
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ARGV], rax
 
     ; 3. Build envp (args[2])
     mov rax, [rbp - PSC_ARGS]
-    mov rdi, [rax + 16]
+    mov rdi, [rax + ARG2]
     call psp_build_env
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ENVP], rax

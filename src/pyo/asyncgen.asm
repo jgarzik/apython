@@ -346,8 +346,7 @@ DEF_FUNC ags_iternext
     ; exhaustion -- an asend is one step of one iteration, and driving the
     ; same one twice is a bug in the caller, not the end of the generator.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel async_gen_athrow_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_athrow_type
     je .agsi_closed_athrow
     FAIL exc_RuntimeError_type, "cannot reuse already awaited __anext__()/asend()", .agsi_error
 .agsi_closed_athrow:
@@ -1136,7 +1135,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     mov [rbp - AGSS_SELF], rax
     cmp rsi, 2
     jne .agss_go
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
@@ -1150,7 +1149,7 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     mov [rbp - AGSS_SELF], rax
     cmp rsi, 2
     jne .agss_go
-    mov rdx, [rdi + 8]
+    mov rdx, [rdi + ARG1]
     LOAD_NONE rcx
     cmp rdx, rcx
     je .agss_go
@@ -1261,11 +1260,9 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     V_TEST_PTR rax, rcx
     ja .agtt_receiver
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel async_gen_asend_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, async_gen_asend_type
     je .agtt_ok
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, async_gen_athrow_type
     jne .agtt_receiver
 .agtt_ok:
     mov [rbp - AGTT_SELF], rax
@@ -1298,7 +1295,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; owns it, and the flag is what keeps a later drive from throwing it.
     mov dword [rax + AsyncGenASend.ags_started], 1
 
-    mov rsi, [rdi + 8]          ; the exception, a class or an instance
+    mov rsi, [rdi + ARG1]          ; the exception, a class or an instance
     mov rdi, rcx
     call gen_throw
     test rax, rax
@@ -1352,8 +1349,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; athrow, and anything else, propagates.
     mov rcx, [rbp - AGTT_SELF]
     mov rdx, [rcx + PyObject.ob_type]
-    lea rcx, [rel async_gen_athrow_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, async_gen_athrow_type
     jne .agtt_propagate
     mov rdi, [gs:ThreadState.current_exception]
     mov rdi, [rdi + PyObject.ob_type]
@@ -1378,8 +1374,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; and ends asend()/athrow() with StopAsyncIteration.
     mov rcx, [rbp - AGTT_SELF]
     mov rdx, [rcx + PyObject.ob_type]
-    lea rax, [rel async_gen_athrow_type]
-    cmp rdx, rax
+    IS_TYPE rdx, async_gen_athrow_type
     jne .agtt_stop_async
     cmp dword [rcx + AsyncGenASend.ags_aclose], 0
     jne .agtt_stop_iteration
@@ -1428,8 +1423,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rcx, [rbp - AGTT_SELF]
     mov dword [rcx + AsyncGenASend.ags_state], 2
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rax, rdx
+    IS_TYPE rax, async_gen_athrow_type
     jne .agtt_ar_asend
     cmp dword [rcx + AsyncGenASend.ags_aclose], 0
     jne .agtt_ar_aclose
@@ -1442,8 +1436,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
 .agtt_reuse:
     mov rcx, [rbp - AGTT_SELF]
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rax, rdx
+    IS_TYPE rax, async_gen_athrow_type
     jne .agtt_reuse_asend
     FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agtt_propagate
 .agtt_reuse_asend:
@@ -1516,7 +1509,7 @@ DEF_FUNC_LOCAL _agen_asend_impl
     push rbx
     push r12
     mov rbx, rax
-    mov r12, [rdi + 8]          ; the value to resume with, borrowed
+    mov r12, [rdi + ARG1]          ; the value to resume with, borrowed
 
     mov rdi, rbx
     call async_gen_iternext     ; the wrapper, with ags_sendval clear
@@ -1818,12 +1811,12 @@ DEF_FUNC_LOCAL aa_getattr_cstr, AAGC_FRAME
 END_FUNC aa_getattr_cstr
 
 ;; ============================================================================
-;; aa_dunder_iter(rdi = args, rsi = nargs) -> rax = self (Value, owned)
+;; aa_method_iter(rdi = args, rsi = nargs) -> rax = self (Value, owned)
 ;; anext_awaitable.__iter__() and __await__() both return self.
 ;; Fails: 0
 ;; ============================================================================
-global aa_dunder_iter
-DEF_FUNC aa_dunder_iter
+global aa_method_iter
+DEF_FUNC aa_method_iter
     cmp rsi, 1
     jne .aadi_arity
     mov rax, [rdi]
@@ -1835,17 +1828,17 @@ DEF_FUNC aa_dunder_iter
     RET_NULL
     leave
     ret
-END_FUNC aa_dunder_iter
+END_FUNC aa_method_iter
 
 ;; ============================================================================
-;; aa_dunder_next(rdi = args, rsi = nargs) -> rax = Value or 0 (StopIteration)
+;; aa_method_next(rdi = args, rsi = nargs) -> rax = Value or 0 (StopIteration)
 ;; Fails: 0
 ;; ============================================================================
 AADN_SELF  equ 8
 AADN_VAL   equ 16
 AADN_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
-global aa_dunder_next
-DEF_FUNC aa_dunder_next, AADN_FRAME
+global aa_method_next
+DEF_FUNC aa_method_next, AADN_FRAME
     cmp rsi, 1
     jne .aadn_arity
     mov rdi, [rdi]
@@ -1886,7 +1879,7 @@ DEF_FUNC aa_dunder_next, AADN_FRAME
     RET_NULL
     leave
     ret
-END_FUNC aa_dunder_next
+END_FUNC aa_method_next
 
 ;; ============================================================================
 ;; aa_method_send(rdi = args, rsi = nargs) -> rax = Value or 0
@@ -1904,7 +1897,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     cmp rsi, 2
     jne .aams_arity
     mov rbx, [rdi]              ; self
-    mov r12, [rdi + 8]          ; value to send
+    mov r12, [rdi + ARG1]          ; value to send
     mov [rbp - AAMS_SELF], rbx
     mov [rbp - AAMS_VAL], r12
 
@@ -1914,7 +1907,7 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     jne .aams_non_none
     lea rdi, [rbp - AAMS_SELF]
     mov esi, 1
-    call aa_dunder_next         ; err: 0 propagates as-is
+    call aa_method_next         ; err: 0 propagates as-is
     jmp .aams_out
 
 .aams_non_none:
@@ -2204,7 +2197,7 @@ DEF_FUNC aa_method_throw, 56
 .aamt_raise_direct:
     mov qword [rbx + AnextAwaitable.aa_done], 1
     mov rdi, [rbp - AAMT_ARGS]
-    mov rdi, [rdi + 8]          ; exc or exc type
+    mov rdi, [rdi + ARG1]          ; exc or exc type
     V_TEST_PTR rdi, rax
     ja .aamt_bad_exc
     mov rax, [rdi + PyObject.ob_type]
@@ -2300,8 +2293,7 @@ DEF_FUNC gen_set_name, 16
     V_TEST_PTR rsi, rax
     ja .gsn_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .gsn_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .gsn_not_str
@@ -2337,8 +2329,7 @@ DEF_FUNC gen_set_qualname, 16
     V_TEST_PTR rsi, rax
     ja .gsq_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .gsq_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .gsq_not_str

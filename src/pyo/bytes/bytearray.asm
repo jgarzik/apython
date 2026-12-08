@@ -98,13 +98,13 @@ DEF_FUNC_LOCAL bytearray_alloc_empty, BAE_FRAME
 END_FUNC bytearray_alloc_empty
 
 ;; ============================================================================
-;; bytearray_dunder_new(rdi = args including cls, rsi = total count) -> Value
+;; bytearray_method_new(rdi = args including cls, rsi = total count) -> Value
 ;; Fails: 0
 ;; bytearray.__new__(cls, *args, **kwargs) ignores constructor args and returns
 ;; an empty instance; bytearray.__init__ populates it.
 ;; ============================================================================
-global bytearray_dunder_new
-DEF_FUNC bytearray_dunder_new
+global bytearray_method_new
+DEF_FUNC bytearray_method_new
     push rbx
     push r12
     mov rbx, rdi
@@ -132,7 +132,7 @@ DEF_FUNC bytearray_dunder_new
     pop rbx
     leave
     ret
-END_FUNC bytearray_dunder_new
+END_FUNC bytearray_method_new
 
 ;; ============================================================================
 ;; bytearray_init_from_args(rdi = self, rsi = args, rdx = nargs)
@@ -200,11 +200,9 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
         TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .bia_via_source
     extern bool_type, memoryview_type
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .bia_via_source
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bia_via_source
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
@@ -354,12 +352,12 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
 END_FUNC bytearray_init_from_args
 
 ;; ============================================================================
-;; bytearray_dunder_init(args, nargs) -> None
+;; bytearray_method_init(args, nargs) -> None
 ;; Fails: 0
 ;; bytearray.__init__(self, *args, **kwargs)
 ;; ============================================================================
-global bytearray_dunder_init
-DEF_FUNC bytearray_dunder_init
+global bytearray_method_init
+DEF_FUNC bytearray_method_init
     test rsi, rsi
     jz .bdi_type
     mov rax, [rdi]
@@ -370,7 +368,7 @@ DEF_FUNC bytearray_dunder_init
     jz .bdi_type
     mov rdx, rsi
     dec rdx
-    lea rsi, [rdi + 8]
+    lea rsi, [rdi + ARG1]
     mov rdi, rax
     call bytearray_init_from_args       ; err: returns 0 on error, checked below
     test eax, eax
@@ -386,7 +384,7 @@ DEF_FUNC bytearray_dunder_init
     RET_NULL
     leave
     ret
-END_FUNC bytearray_dunder_init
+END_FUNC bytearray_method_init
 
 ;; ============================================================================
 ;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, heap ptr
@@ -1445,7 +1443,7 @@ DEF_FUNC bytearray_method_append, BAM_FRAME
     jne .bap_argerr
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call bytearray_index_arg
     ERR_M1 .bap_oom
     mov [rbp - BAM_ARG], rax
@@ -1553,7 +1551,7 @@ END_FUNC bytearray_extend_from
 DEF_FUNC bytearray_method_extend, BAM_FRAME
     cmp rsi, 2
     jne .bex_argerr
-    mov rsi, [rdi + 8]
+    mov rsi, [rdi + ARG1]
     mov rdi, [rdi]
     call bytearray_extend_from
     ERR_NULL .bex_oom
@@ -1580,12 +1578,12 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
     mov [rbp - BAM_ARG], rdi
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - BAM_IDX], rax
     mov rdi, [rbp - BAM_ARG]
-    mov rdi, [rdi + 16]
+    mov rdi, [rdi + ARG2]
     call bytearray_index_arg
     ERR_M1 .idx_fail
     mov [rbp - BAM_ARG], rax
@@ -1661,7 +1659,7 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     mov qword [rbp - BAM_IDX], -1
     cmp rsi, 2
     jne .bpo_lock
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call obj_as_index
     ERR_M1 .bpo_fail
     mov [rbp - BAM_IDX], rax
@@ -1731,7 +1729,7 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     jne .brm_argerr
     mov rax, [rdi]
     mov [rbp - BAM_SELF], rax
-    mov rdi, [rdi + 8]
+    mov rdi, [rdi + ARG1]
     call bytearray_index_arg
     ERR_M1 .brm_fail
     mov [rbp - BAM_ARG], rax
@@ -2316,11 +2314,12 @@ END_FUNC bytearray_iter_dealloc
 ;; ============================================================================
 ;; Type object
 ;; ============================================================================
-section .data
+section .rodata
 
 align 8
 ba_name_str:  db "bytearray", 0
 
+section .data
 align 8
 align 8
 bytearray_mapping_methods:
@@ -2398,11 +2397,13 @@ global bytearray_empty_data
 bytearray_empty_data: db 0
 
 align 8
+section .rodata
 ba_iter_name_str: db "bytearray_iterator", 0
 
 align 8
 mv_iter_name_str: db "memory_iterator", 0
 
+section .data
 align 8
 global memoryview_iter_type
 memoryview_iter_type:

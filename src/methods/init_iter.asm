@@ -112,29 +112,29 @@ DEF_FUNC iter_types_init, ITI_FRAME
     ; Expose __new__ on the subclassable builtin iterator types so
     ; super().__new__(cls, *args) reaches tp_new instead of object.__new__.
     extern add_new_staticmethod
-    extern enumerate_dunder_new
-    extern zip_dunder_new
-    extern map_dunder_new
-    extern filter_dunder_new
+    extern enumerate_method_new
+    extern zip_method_new
+    extern map_method_new
+    extern filter_method_new
 
     lea rax, [rel enumerate_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
-    lea rsi, [rel enumerate_dunder_new]
+    lea rsi, [rel enumerate_method_new]
     call add_new_staticmethod
 
     lea rax, [rel zip_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
-    lea rsi, [rel zip_dunder_new]
+    lea rsi, [rel zip_method_new]
     call add_new_staticmethod
 
     lea rax, [rel map_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
-    lea rsi, [rel map_dunder_new]
+    lea rsi, [rel map_method_new]
     call add_new_staticmethod
 
     lea rax, [rel filter_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
-    lea rsi, [rel filter_dunder_new]
+    lea rsi, [rel filter_method_new]
     call add_new_staticmethod
 
     pop rbx
@@ -157,16 +157,16 @@ ITER_ROW_SIZE     equ 48
 ;; deepcopy all go through it.
 %macro ITER_ROW 1
     extern %1_type
-    extern %1_dunder_iter
-    extern %1_dunder_next
-    dq %1_type, %1_dunder_iter, %1_dunder_next, 0, 0, 0
+    extern %1_method_iter
+    extern %1_method_next
+    dq %1_type, %1_method_iter, %1_method_next, 0, 0, 0
 %endmacro
 
 %macro ITER_ROW_PICKLE 4        ; type, __reduce__, __setstate__, __length_hint__
     extern %1_type
-    extern %1_dunder_iter
-    extern %1_dunder_next
-    dq %1_type, %1_dunder_iter, %1_dunder_next, %2, %3, %4
+    extern %1_method_iter
+    extern %1_method_next
+    dq %1_type, %1_method_iter, %1_method_next, %2, %3, %4
 %endmacro
 
 ; Declare the __reduce__, __setstate__ and __length_hint__ implementations

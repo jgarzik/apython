@@ -112,8 +112,7 @@ DEF_FUNC func_new
     ja .fn_builtins_store
     extern module_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel module_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, module_type
     jne .fn_builtins_store
     mov rcx, [rax + PyModuleObject.mod_dict]
     test rcx, rcx
@@ -1134,8 +1133,7 @@ DEF_FUNC func_setattr, SC_FRAME
     V_TEST_PTR r13, rax
     ja .sdict_bad_type
     mov rax, [r13 + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .sdict_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .sdict_bad_type
@@ -1230,8 +1228,7 @@ DEF_FUNC func_setattr, SC_FRAME
     V_TEST_PTR rdi, rax
     ja .sc_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     jne .sc_type
 
     ; And one that closes over the same number of names.  The closure tuple
@@ -1311,14 +1308,13 @@ DEF_FUNC func_setattr, SC_FRAME
     ; both clear func_annotations so reading __annotations__ yields {}.
     test r13, r13
     jz .sa_clear
-    IS_NONE r13, rax
+    IS_NONE r13
     je .sa_clear
     mov rdi, r13
     V_TEST_PTR rdi, rax
     ja .sa_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .sa_type
     INCREF_V r13, rax
     jmp .sa_store
@@ -1351,8 +1347,7 @@ DEF_FUNC func_setattr, SC_FRAME
     V_TEST_PTR rdi, rax
     ja .stp_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .stp_type
     INCREF r13
     OBJ_LOCK rbx
@@ -2251,7 +2246,7 @@ section .text
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 func_name_str:  db "function", 0
 func_repr_str:  db "function", 0
@@ -2268,6 +2263,7 @@ fn_attr_doc:    db "__doc__", 0
 fn_attr_module: db "__module__", 0
 fn_dunder_name_key: db "__name__", 0
 
+section .data
 ; func_type - Type object for function objects
 align 8
 global func_type
@@ -2415,16 +2411,14 @@ DEF_FUNC_LOCAL func_construct, FCN_FRAME
     jz .fcn_arity
     V_TEST_PTR rax, rcx
     ja .fcn_bad_code
-    lea rcx, [rel code_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, code_type
     jne .fcn_bad_code
     mov rax, [rbp - FCN_GLOB]
     test rax, rax
     jz .fcn_arity
     V_TEST_PTR rax, rcx
     ja .fcn_bad_globals
-    lea rcx, [rel dict_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, dict_type
     jne .fcn_bad_globals
     ; None is "not given" for the four optional ones.
     LOAD_NONE rcx
@@ -2444,8 +2438,7 @@ DEF_FUNC_LOCAL func_construct, FCN_FRAME
     jz .fcn_name_ok
     V_TEST_PTR rax, rcx
     ja .fcn_bad_name
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     jne .fcn_bad_name
 .fcn_name_ok:
     mov rax, [rbp - FCN_DEFS]
@@ -2453,8 +2446,7 @@ DEF_FUNC_LOCAL func_construct, FCN_FRAME
     jz .fcn_defs_ok
     V_TEST_PTR rax, rcx
     ja .fcn_bad_defs
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .fcn_bad_defs
 .fcn_defs_ok:
     mov rdi, [rbp - FCN_CODE]
@@ -2468,8 +2460,7 @@ DEF_FUNC_LOCAL func_construct, FCN_FRAME
 .fcn_have_clos:
     V_TEST_PTR rcx, rdx
     ja .fcn_bad_clos
-    lea rdx, [rel tuple_type]
-    cmp [rcx + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rcx, tuple_type
     jne .fcn_bad_clos
     cmp rax, [rcx + PyTupleObject.ob_size]
     jne .fcn_clos_len
@@ -2646,7 +2637,7 @@ END_FUNC cell_repr
 ;; ============================================================================
 ;; Data
 ;; ============================================================================
-section .data
+section .rodata
 
 cell_name_str: db "cell", 0
 

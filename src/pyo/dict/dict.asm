@@ -354,8 +354,7 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     ja .dtc_try_iterable
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .dtc_try_iterable
-    lea rcx, [rel dict_tp_iter]
-    cmp [rax + PyTypeObject.tp_iter], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_iter], dict_tp_iter
     jne .dtc_try_iterable
 
     ; dict(other_dict) is a copy, and dict_copy_shallow is what a copy is:
@@ -744,7 +743,7 @@ DEF_FUNC dict_lookup, DL_FRAME
     jae .dl_int_key
     V_TEST_PTR rsi, rax
     ja .dl_hash_generic         ; a float immediate has no cached hash
-    cmp qword [rsi + PyObject.ob_type], str_type
+    IS_OBJ_TYPE rsi, str_type
     jne .dl_hash_generic
     ; The hash is cached in the string itself, so the indirect obj_hash call
     ; is pure overhead once it has been taken.  -1 is the "not yet" sentinel;
@@ -1054,8 +1053,7 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
 .dr_no_quiesce:
     ; r12, not rcx: ap_free below is a call and rcx is caller-saved.
     mov rdi, [rbx + PyDictObject.dk_indices]
-    lea rax, [rel dict_empty_indices]
-    cmp rdi, rax
+    CMP_SYM rdi, dict_empty_indices
     je .dr_alloc
     call ap_free
 .dr_alloc:
@@ -1509,8 +1507,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     V_TEST_PTR rax, rcx
     ja .ds_not_str
     mov rcx, [rax + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
+    IS_TYPE rcx, str_type
     je .ds_kind_known
 .ds_not_str:
     mov dword [rbx + PyDictObject.dk_kind], 0
@@ -1652,8 +1649,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     V_TEST_PTR rax, rcx
     ja .dsd_not_str
     mov rcx, [rax + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
+    IS_TYPE rcx, str_type
     je .dsd_kind_known
 .dsd_not_str:
     mov dword [rbx + PyDictObject.dk_kind], 0
@@ -1770,8 +1766,7 @@ DEF_FUNC dict_dealloc                   ; 4 pushes = 32, 16-aligned
     jmp .dde_next
 .dde_done:
     mov rdi, [rbx + PyDictObject.entries]
-    lea rax, [rel dict_empty_entries]
-    cmp rdi, rax
+    CMP_SYM rdi, dict_empty_entries
     je .dde_no_idx              ; the shared table; both halves are static
     test rdi, rdi
     jz .dde_no_entries
@@ -2457,6 +2452,7 @@ global dict_version_clock
 dict_version_clock: dq 0x1000
 
 ; dict_repr_str removed - repr now in src/repr.asm
+section .rodata
 dict_iter_name: db "dict_keyiterator", 0
 dict_value_iter_name: db "dict_valueiterator", 0
 dict_item_iter_name: db "dict_itemiterator", 0
@@ -2464,6 +2460,7 @@ dict_rev_iter_name: db "dict_reversekeyiterator", 0
 
 dict_name_str: db "dict", 0
 
+section .data
 ; Dict mapping methods
 align 8
 global dict_mapping_methods

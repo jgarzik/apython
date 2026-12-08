@@ -63,7 +63,7 @@ DEF_FUNC attr_types_init, ATI_FRAME
     call dict_view_add_reversed
     call sre_add_class_getitem
     call singleton_add_reduce
-    call buffer_add_dunder_buffer
+    call buffer_add_method_buffer
 
     mov qword [rbp - ATI_IDX], 0
 
@@ -164,9 +164,9 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     call dict_add_builtin_func
     ; EllipsisType keeps its constructor in tp_new; without an entry here
     ; `EllipsisType.__new__` resolved to object.__new__ and was refused.
-    extern ellipsis_dunder_new
+    extern ellipsis_method_new
     mov rdi, rbx
-    lea rsi, [rel ellipsis_dunder_new]
+    lea rsi, [rel ellipsis_method_new]
     call add_new_staticmethod
     lea rax, [rel ellipsis_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -181,9 +181,9 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     call dict_add_builtin_func
     ; NotImplementedType keeps its constructor in tp_new; without an entry here
     ; `NotImplementedType.__new__` resolved to object.__new__ and was refused.
-    extern notimpl_dunder_new
+    extern notimpl_method_new
     mov rdi, rbx
-    lea rsi, [rel notimpl_dunder_new]
+    lea rsi, [rel notimpl_method_new]
     call add_new_staticmethod
     lea rax, [rel notimpl_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -197,15 +197,15 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel an_bool]
-    extern none_dunder_bool
-    lea rdx, [rel none_dunder_bool]
+    extern none_method_bool
+    lea rdx, [rel none_method_bool]
     call dict_add_builtin_func
     extern none_type
     ; NoneType keeps its constructor in tp_new; without an entry here
     ; `NoneType.__new__` resolved to object.__new__ and was refused.
-    extern none_dunder_new
+    extern none_method_new
     mov rdi, rbx
-    lea rsi, [rel none_dunder_new]
+    lea rsi, [rel none_method_new]
     call add_new_staticmethod
     lea rax, [rel none_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -329,13 +329,13 @@ DEF_FUNC_LOCAL sre_add_class_getitem, SCG_FRAME
 END_FUNC sre_add_class_getitem
 
 ;; ============================================================================
-;; buffer_add_dunder_buffer() -> nothing
+;; buffer_add_method_buffer() -> nothing
 ;; Install __buffer__ on bytes/bytearray/memoryview and __release_buffer__ on
 ;; bytearray/memoryview (matching CPython's PyBufferProcs slot wrappers).
 ;; ============================================================================
 BAB_IDX   equ 8
 BAB_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL buffer_add_dunder_buffer, BAB_FRAME
+DEF_FUNC_LOCAL buffer_add_method_buffer, BAB_FRAME
     push rbx
     mov qword [rbp - BAB_IDX], 0
 .bab_loop:
@@ -369,7 +369,7 @@ DEF_FUNC_LOCAL buffer_add_dunder_buffer, BAB_FRAME
     pop rbx
     leave
     ret
-END_FUNC buffer_add_dunder_buffer
+END_FUNC buffer_add_method_buffer
 
 section .rodata
 an_reversed:       db "__reversed__", 0
@@ -387,30 +387,30 @@ align 8
 extern bytes_type
 extern bytearray_type
 extern memoryview_type
-extern bytes_dunder_buffer
-extern bytearray_dunder_buffer
-extern memoryview_dunder_buffer
+extern bytes_method_buffer
+extern bytearray_method_buffer
+extern memoryview_method_buffer
 extern wrap_releasebuffer
 buffer_types_list:
     dq bytes_type, bytearray_type, memoryview_type
 buffer_dunder_fns:
-    dq bytes_dunder_buffer, bytearray_dunder_buffer, memoryview_dunder_buffer
+    dq bytes_method_buffer, bytearray_method_buffer, memoryview_method_buffer
 buffer_rel_fns:
     dq 0, wrap_releasebuffer, wrap_releasebuffer
 
 align 8
 dict_view_types:
     dq dict_keys_view_type, dict_values_view_type, dict_items_view_type
-extern dict_keys_view_dunder_iter
-extern dict_values_view_dunder_iter
-extern dict_items_view_dunder_iter
-extern dict_keys_view_dunder_len
-extern dict_values_view_dunder_len
-extern dict_items_view_dunder_len
+extern dict_keys_view_method_iter
+extern dict_values_view_method_iter
+extern dict_items_view_method_iter
+extern dict_keys_view_method_len
+extern dict_values_view_method_len
+extern dict_items_view_method_len
 dict_view_iter_fns:
-    dq dict_keys_view_dunder_iter, dict_values_view_dunder_iter, dict_items_view_dunder_iter
+    dq dict_keys_view_method_iter, dict_values_view_method_iter, dict_items_view_method_iter
 dict_view_len_fns:
-    dq dict_keys_view_dunder_len, dict_values_view_dunder_len, dict_items_view_dunder_len
+    dq dict_keys_view_method_len, dict_values_view_method_len, dict_items_view_method_len
 
 align 8
 extern sre_match_type

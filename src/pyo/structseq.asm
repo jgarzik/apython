@@ -498,7 +498,7 @@ DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
     jg .ssc_argerr
     cmp rdx, 2
     jne .ssc_no_dict
-    mov rax, [rsi + 8]
+    mov rax, [rsi + ARG1]
     V_TEST_PTR rax, rcx
     ja .ssc_bad_dict
     extern dict_type

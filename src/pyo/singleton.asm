@@ -32,8 +32,7 @@ extern type_type
 ;; ============================================================================
 DEF_FUNC_LOCAL bool_repr
     ; Check if this is True or False
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .is_true
     lea rdi, [rel bool_false_str]
     call str_from_cstr
@@ -51,8 +50,7 @@ END_FUNC bool_repr
 ;; True -> 1, False -> 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL bool_hash
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .hash_true
     xor eax, eax           ; False -> hash 0
     ret
@@ -66,8 +64,7 @@ END_FUNC bool_hash
 ;; True -> 1, False -> 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL bool_bool
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .ret_true
     xor eax, eax
     ret
@@ -248,8 +245,7 @@ DEF_FUNC_LOCAL bool_getattr
     cmp rbx, 1
     jbe .real_tag_bool
     ; heap ptr: compare with bool_true singleton
-    lea rax, [rel bool_true]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_true
     je .real_one
     mov rax, V_INT(0)
     pop r12
@@ -303,8 +299,7 @@ DEF_FUNC bool_invert, BI_FRAME
     test eax, eax
     jz .bi_fail
     mov rdi, [rbp - BI_SELF]
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .bi_true
     mov rax, V_INT(-1)
     leave
@@ -319,12 +314,13 @@ DEF_FUNC bool_invert, BI_FRAME
     ret
 END_FUNC bool_invert
 
-section .data
+section .rodata
 
 bool_true_str:  db "True", 0
 bool_false_str: db "False", 0
 bool_name_str:  db "bool", 0
 
+section .data
 ; Bool number methods
 align 8
 bool_number_methods:
@@ -530,12 +526,13 @@ stc_ellipsis_msg: db "EllipsisType takes no arguments", 0
 section .text
 END_FUNC singleton_type_call
 
-section .data
+section .rodata
 
 ; NoneType name and repr string
 none_name_str: db "NoneType", 0
 none_str:      db "None", 0
 
+section .data
 ; NoneType number methods (only nb_bool is set)
 align 8
 none_number_methods:
@@ -634,7 +631,7 @@ DEF_FUNC_BARE_LOCAL notimpl_repr
     jmp str_from_cstr
 END_FUNC notimpl_repr
 
-section .data
+section .rodata
 notimpl_name_str: db "NotImplementedType", 0
 notimpl_repr_str: db "NotImplemented", 0
 
@@ -759,10 +756,11 @@ DEF_FUNC_BARE_LOCAL ellipsis_repr
     jmp str_from_cstr
 END_FUNC ellipsis_repr
 
-section .data
+section .rodata
 ellipsis_name_str: db "ellipsis", 0
 ellipsis_repr_str: db "Ellipsis", 0
 
+section .data
 ; EllipsisType type object
 align 8
 global ellipsis_type
@@ -823,37 +821,37 @@ section .text
 extern new_from_slot
 
 ;; ============================================================================
-;; none_dunder_new(args, nargs) -> Value    -- NoneType.__new__
+;; none_method_new(args, nargs) -> Value    -- NoneType.__new__
 ;; ============================================================================
-DEF_FUNC none_dunder_new
+DEF_FUNC none_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel none_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC none_dunder_new
+END_FUNC none_method_new
 
 ;; ============================================================================
-;; notimpl_dunder_new(args, nargs) -> Value  -- NotImplementedType.__new__
+;; notimpl_method_new(args, nargs) -> Value  -- NotImplementedType.__new__
 ;; ============================================================================
-DEF_FUNC notimpl_dunder_new
+DEF_FUNC notimpl_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel notimpl_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC notimpl_dunder_new
+END_FUNC notimpl_method_new
 
 ;; ============================================================================
-;; ellipsis_dunder_new(args, nargs) -> Value  -- EllipsisType.__new__
+;; ellipsis_method_new(args, nargs) -> Value  -- EllipsisType.__new__
 ;; ============================================================================
-DEF_FUNC ellipsis_dunder_new
+DEF_FUNC ellipsis_method_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel ellipsis_type]
     call new_from_slot          ; err: its 0 is this __new__'s own
     leave
     ret
-END_FUNC ellipsis_dunder_new
+END_FUNC ellipsis_method_new

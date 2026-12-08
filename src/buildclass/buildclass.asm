@@ -112,8 +112,7 @@ DEF_FUNC_LOCAL bc_fill_cell, BFC_FRAME
     ja .bfc_not_a_cell
     mov rcx, [rax + PyObject.ob_type]
     extern cell_type
-    lea rdx, [rel cell_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, cell_type
     jne .bfc_not_a_cell
 
     mov rcx, [rbp - BFC_VAL]
@@ -273,8 +272,7 @@ DEF_FUNC_LOCAL bc_take_qualname, BTQ_FRAME
     V_TEST_PTR rax, rcx
     ja .btq_release_key
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .btq_release_val
 
     ; ht_qualname takes ownership of dict_get's ref directly
@@ -327,8 +325,7 @@ DEF_FUNC_LOCAL bc_check_qualname, BCQ_FRAME
     test rdi, rdi
     jz .bcq_done
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .bcq_done               ; a __prepare__ mapping: type_new does not look
     push rdi
     sub rsp, 8
@@ -640,8 +637,7 @@ TFP_RSP   equ 40 + TFP_SUB
     test r15, r15
     jz .tfp_ns_ready
     mov rax, [r15 + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .tfp_ns_dict_sub
     mov rdi, r15
     call dict_copy_shallow
@@ -771,8 +767,7 @@ TFP_RSP   equ 40 + TFP_SUB
     jz .tfp_base_tie_take
     test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tfp_base_static_of
-    lea rdi, [rel object_type]
-    cmp rdx, rdi
+    IS_TYPE rdx, object_type
     jne .tfp_base_next          ; a real layout of its own: keep it
 .tfp_base_tie_take:
     mov rdx, r10                ; the widths are equal
@@ -937,14 +932,12 @@ TFP_RSP   equ 40 + TFP_SUB
     ; bytes keeps its data inline exactly as str does, so its subclasses get
     ; the same tail dict.  Putting one at the base's basicsize instead landed
     ; it *inside* the data: `B(bytes)` with an attribute corrupted itself.
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bc_layout_no_dict
     ; memoryview borrows its storage and gets no tail dict.  bytearray has a
     ; fixed-size header with an out-of-line buffer, so its dict goes past the
     ; header like any other builtin.
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bc_layout_none
 
     ; A builtin base with a fixed-size header: the dict goes just past it.
@@ -1066,8 +1059,7 @@ TFP_RSP   equ 40 + TFP_SUB
     V_TEST_PTR rbx, rax
     ja .tfp_new_done
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel func_type]
-    cmp rax, rcx
+    IS_TYPE rax, func_type
     jne .tfp_new_drop_done
     mov [rbp - TFP_S3], rbx
     extern staticmethod_construct
@@ -1198,18 +1190,15 @@ TFP_RSP   equ 40 + TFP_SUB
     V_TEST_PTR rax, rdx
     ja .bc_slots_from_iter
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .bc_slots_own_seq
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     je .bc_slots_own_seq
     ; `__slots__ = 'name'` declares exactly one, and is the form a class with
     ; a single slot is usually written with.  Wrap it, so the loop below sees
     ; one shape; the wrapper is released at .bc_no_slots, which every exit
     ; from the slot code passes through.
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .bc_slots_from_iter
     mov [rbp - TFP_S1], rax
     mov edi, 1
@@ -1740,18 +1729,14 @@ TFP_RSP   equ 40 + TFP_SUB
     ; type_call straight to the base constructor and returns, so a subclass
     ; __init__ never ran.  They go through .normal_type_call, which asks the
     ; base to build the instance and then runs __init__ on it.
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bc_container_sub
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .bc_container_sub
     extern array_type
-    lea rcx, [rel array_type]
-    cmp rax, rcx
+    IS_TYPE rax, array_type
     je .bc_container_sub
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bc_container_sub
     ; ...nor for float and complex, for the same reason.  Inheriting the
     ; thunk sent type_call straight to it, and it built and returned a plain
@@ -1759,12 +1744,10 @@ TFP_RSP   equ 40 + TFP_SUB
     ; ran.  Both constructors now read the type they are handed, so the
     ; base_slot route in type_call gives them the subclass.
     extern float_type
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .bc_container_sub
     extern complex_type
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .bc_container_sub
 
     ; Not for the container families.  Inheriting tp_new sends type_call
@@ -1782,11 +1765,9 @@ TFP_RSP   equ 40 + TFP_SUB
     jz .bc_no_set_base
     ; Don't inherit object_type_call or type_call
     extern object_type_call
-    lea rcx, [rel object_type_call]
-    cmp rdi, rcx
+    CMP_SYM rdi, object_type_call
     je .bc_no_set_base
-    lea rcx, [rel type_call]
-    cmp rdi, rcx
+    CMP_SYM rdi, type_call
     je .bc_static_type_call
     ; Inherit the constructor from the base (for bytearray, etc.)
     mov [r12 + PyTypeObject.tp_new], rdi
@@ -1860,11 +1841,9 @@ TFP_RSP   equ 40 + TFP_SUB
     mov rcx, [rax + PyTypeObject.tp_call]
     test rcx, rcx
     jz .bc_no_set_base
-    lea rdx, [rel object_type_call]
-    cmp rcx, rdx
+    CMP_SYM rcx, object_type_call
     je .bc_no_set_base
-    lea rdx, [rel type_call]
-    cmp rcx, rdx
+    CMP_SYM rcx, type_call
     je .bc_no_set_base
     mov [r12 + PyTypeObject.tp_call], rcx
 
@@ -2011,12 +1990,10 @@ TFP_RSP   equ 40 + TFP_SUB
     V_TEST_PTR r8, rcx
     ja .bc_is_have_callable
     mov rcx, [r8 + PyObject.ob_type]
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_type
     je .bc_is_cm
     extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, classmethod_descriptor_type
     jne .bc_is_have_callable
 .bc_is_cm:
     mov rax, [r8 + PyClassMethodObject.cm_callable]
@@ -2161,24 +2138,21 @@ DEF_FUNC_LOCAL bc_inherit_lifecycle
     mov rax, [r9 + PyTypeObject.tp_dealloc]
     test rax, rax
     jz .bil_traverse
-    lea rcx, [rel instance_dealloc]
-    cmp rax, rcx
+    CMP_SYM rax, instance_dealloc
     je .bil_traverse
     mov [r12 + PyTypeObject.tp_dealloc], rax
 .bil_traverse:
     mov rax, [r9 + PyTypeObject.tp_traverse]
     test rax, rax
     jz .bil_clear
-    lea rcx, [rel instance_traverse]
-    cmp rax, rcx
+    CMP_SYM rax, instance_traverse
     je .bil_clear
     mov [r12 + PyTypeObject.tp_traverse], rax
 .bil_clear:
     mov rax, [r9 + PyTypeObject.tp_clear]
     test rax, rax
     jz .bil_done
-    lea rcx, [rel instance_clear]
-    cmp rax, rcx
+    CMP_SYM rax, instance_clear
     je .bil_done
     mov [r12 + PyTypeObject.tp_clear], rax
 .bil_done:

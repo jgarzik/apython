@@ -158,8 +158,7 @@ DEF_FUNC_LOCAL pat_dirfd_arg, 16
     je .pda_ok
     ; Replace TypeError with CPython's "dir_fd should be integer or None, not <type>"
     mov rax, [gs:ThreadState.current_exception]
-    lea rdx, [rel exc_TypeError_type]
-    cmp [rax + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rax, exc_TypeError_type
     jne .pda_err
     mov qword [gs:ThreadState.current_exception], 0
     push rsi
@@ -1789,8 +1788,7 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     V_TEST_PTR rdi, rax
     ja .ptp_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .ptp_bad
 .ptp_seq_ok:
     cmp qword [rdi + PyTupleObject.ob_size], 2

@@ -162,8 +162,7 @@ DEF_FUNC comp_audit_compile, CAC_FRAME
     V_TEST_PTR rbx, rax
     ja .cac_emit
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .cac_emit
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]

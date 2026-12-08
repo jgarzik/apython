@@ -468,60 +468,45 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     LOAD_NONE rax
     cmp rbx, rax
     je .mwo_none
-    lea rax, [rel bool_true]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_true
     je .mwo_true
-    lea rax, [rel bool_false]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_false
     je .mwo_false
-    lea rax, [rel ellipsis_singleton]
-    cmp rbx, rax
+    CMP_SYM rbx, ellipsis_singleton
     je .mwo_ellipsis
     ; StopIteration is the one exception class the marshal format encodes by
     ; dedicated type code; no other entry in the table is a singleton class.
     extern exc_StopIteration_type
-    lea rax, [rel exc_StopIteration_type]
-    cmp rbx, rax
+    IS_TYPE rbx, exc_StopIteration_type
     je .mwo_stopiter
 
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
     je .mwo_int
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .mwo_float
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .mwo_complex
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .mwo_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .mwo_bytes
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .mwo_tuple
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .mwo_list
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .mwo_dict
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .mwo_set
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .mwo_frozenset
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     je .mwo_code
     ; Buffer-protocol objects (memoryview, bytearray, array.array, mmap, ...).
     extern memoryview_type
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .mwo_memoryview
     mov rdi, rbx
     extern bytes_like_ptr_len

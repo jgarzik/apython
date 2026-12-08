@@ -257,7 +257,7 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
     ; optional arg 2: locale (str or None)
     cmp qword [rbp - LSL_NARGS], 2
     jl .do_call
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     LOAD_NONE rax
     cmp rdi, rax
     je .do_call
@@ -265,8 +265,7 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
     V_TEST_PTR rdi, rax
     ja .bad_loc_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .loc_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_loc_type
@@ -658,8 +657,7 @@ DEF_FUNC_LOCAL loc_check_str_nonul, 8
     V_TEST_PTR rdi, rax
     ja .bad_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_type
@@ -921,7 +919,7 @@ DEF_FUNC_LOCAL loc_strcoll_fn, LSC2_FRAME
     ERR_NULL .fail
     mov [rbp - LSC2_W1], rax
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call loc_check_str_nonul
     ERR_NULL .free_w1
     mov rdi, rax
@@ -1306,7 +1304,7 @@ DEF_FUNC_LOCAL loc_dgettext_fn, LDGT_FRAME
     lea rax, [rax + PyStrObject.data]
     mov [rbp - LDGT_DOM], rax
 .have_dom:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call loc_check_str_nonul
     ERR_NULL .fail
     lea rsi, [rax + PyStrObject.data]
@@ -1344,16 +1342,16 @@ DEF_FUNC_LOCAL loc_dcgettext_fn, LDC_FRAME
     lea rax, [rax + PyStrObject.data]
     mov [rbp - LDC_DOM], rax
 .have_dom:
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     call loc_check_str_nonul
     ERR_NULL .fail
     lea rax, [rax + PyStrObject.data]
     mov [rbp - LDC_MSG], rax
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call int_is_integer
     test eax, eax
     jz .bad_cat
-    mov rdi, [rbx + 16]
+    mov rdi, [rbx + ARG2]
     call obj_as_index
     ERR_M1 .fail
     mov edx, eax
@@ -1433,7 +1431,7 @@ DEF_FUNC_LOCAL loc_bindtextdomain_fn, LBT_FRAME
     mov [rbp - LBT_DOM], rax
     cmp rsi, 2
     jl .do_call
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .do_call
@@ -1489,7 +1487,7 @@ DEF_FUNC_LOCAL loc_bind_textdomain_codeset_fn, LBC_FRAME
     mov [rbp - LBC_DOM], rax
     cmp rsi, 2
     jl .do_call
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .do_call

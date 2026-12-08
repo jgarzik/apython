@@ -236,13 +236,8 @@ extern str_type
 ; Main entry point: sets up registers from the frame and enters the dispatch loop.
 ; Returns NULL if an unhandled exception propagated out.
 ; rdi = frame
-section .data
+section .rodata
 eval_no_frame_msg: db "exception raised outside the interpreter loop", 0
-; The message above is 45 bytes, which left every counter below it at
-; `addr % 8 == 6`: recursion_depth's per-call `inc qword` was a misaligned
-; read-modify-write and c_recursion_depth straddled a cache line.  Costs
-; nothing to say so.
-; recursion_limit lives in the read-mostly hot-globals cache line below.
 extern op_push_exc_info
 extern op_pop_except
 extern op_check_exc_match
@@ -793,6 +788,7 @@ END_FUNC eval_return
 ;; 16-aligned and eval_frame's push list is counted from rsp being 8 past it.
 ;; ============================================================================
 DEF_FUNC_BARE eval_inline_ret_bug
+    NORETURN_ALIGN
     lea rdi, [rel eval_inline_ret_msg]
     call fatal_error            ; does not return
 END_FUNC eval_inline_ret_bug
@@ -1526,8 +1522,7 @@ DEF_FUNC_BARE_LOCAL op_interpreter_exit
     mov edx, 2
     call sys_write
     mov rcx, [rbx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .no_message
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, [rbx + PyStrObject.ob_size]

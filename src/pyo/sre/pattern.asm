@@ -523,7 +523,7 @@ SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
 DEF_FUNC_LOCAL sre_pattern_match_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
-    lea rdi, [rdi + 8]         ; user args
+    lea rdi, [rdi + ARG1]         ; user args
     dec rsi                    ; user nargs
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
@@ -551,7 +551,7 @@ END_FUNC sre_pattern_match_method
 DEF_FUNC_LOCAL sre_pattern_search_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
@@ -579,7 +579,7 @@ END_FUNC sre_pattern_search_method
 DEF_FUNC_LOCAL sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
@@ -788,7 +788,7 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - FA_PAT], rax
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - FA_POS]
     lea rcx, [rbp - FA_ENDPOS]
@@ -1032,7 +1032,7 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - SUB_PAT], rax
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SUB_STR]
     lea rcx, [rbp - SUB_COUNT]
@@ -1453,8 +1453,7 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
 ;; Reached by `call` and calls nothing, so alignment is not its concern.
 .sub_mismatch:
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     sete al
     movzx eax, al
     mov rcx, [rbp - SUB_PAT]
@@ -1578,7 +1577,7 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
 
     mov rax, [rdi]
     mov [rbp - SN_PAT], rax
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SN_STR]
     lea rcx, [rbp - SN_COUNT]
@@ -1999,8 +1998,7 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
 ;; Reached by `call` and calls nothing, so alignment is not its concern.
 .subn_mismatch:
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     sete al
     movzx eax, al
     mov rcx, [rbp - SN_PAT]
@@ -2106,7 +2104,7 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
 
     mov rax, [rdi]             ; pattern = args[0] payload
     mov [rbp - SP_PAT], rax
-    lea rdi, [rdi + 8]
+    lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SP_MAX]
     call sp_parse_split
@@ -2676,7 +2674,7 @@ DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
     push r13
 
     mov rbx, [rdi]             ; self = pattern
-    lea rdi, [rdi + 8]         ; user args
+    lea rdi, [rdi + ARG1]         ; user args
     dec rsi                    ; user nargs
     lea rdx, [rbp - FIT_POS]
     lea rcx, [rbp - FIT_END]

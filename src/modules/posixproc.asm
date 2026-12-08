@@ -744,14 +744,12 @@ DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
     V_TEST_PTR rdi, rax
     ja .psbd_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .psbd_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .psbd_str
     extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .psbd_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .psbd_bytes
@@ -1139,7 +1137,7 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     mov [rbp - PPE_NAME], rax
     mov [rbp - PPE_ON], rdx
 
-    mov rdi, [rbx + 8]
+    mov rdi, [rbx + ARG1]
     CSTRING rsi, "putenv: value"
     mov edx, POSIX_PATH_KIND_PLAIN
     call posix_path_arg
@@ -1415,7 +1413,7 @@ END_FUNC %1
 ;; the jumper's frame and whose `ret` answers the jumper's caller.  Bare: a
 ;; prologue would push a second rbp that nothing ever pops.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL pw_status_exits
+DEF_FUNC_BARE_LOCAL pw_status_exits ; lint: aligned-entry (jumped from framed POSIX_WSTATUS)
 pw_ret_int:
     mov rdi, rax
     call val_from_i64

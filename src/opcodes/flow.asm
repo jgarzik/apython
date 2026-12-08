@@ -1173,11 +1173,9 @@ DEF_FUNC_BARE op_get_yield_from_iter
     V_TEST_PTR rdi, rax
     ja .gyfi_call_iter
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .gyfi_done              ; already a generator, leave on stack
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .gyfi_call_iter
     ; Coroutine objects may only be yielded-from inside a coroutine or
     ; @types.coroutine generator.

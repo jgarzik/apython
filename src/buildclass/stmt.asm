@@ -539,7 +539,7 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
 .bc_no_base:
 
     mov r13, [rbx]          ; r13 = body_func (args[0])
-    mov r14, [rbx + 8]     ; r14 = class_name (args[1])
+    mov r14, [rbx + ARG1]     ; r14 = class_name (args[1])
 
     ; Neither was checked, and both are dereferenced below: a function's code
     ; object off args[0], a str's characters off args[1].  `__build_class__
@@ -549,14 +549,12 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     V_TEST_PTR r13, rax
     ja .bc_func_error
     mov rax, [r13 + PyObject.ob_type]
-    lea rcx, [rel func_type]
-    cmp rax, rcx
+    IS_TYPE rax, func_type
     jne .bc_func_error
     V_TEST_PTR r14, rax
     ja .bc_name_error
     mov rax, [r14 + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .bc_name_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bc_name_error
@@ -681,14 +679,11 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
 .bc_meta_scan_done:
     ; The three built-in metatypes go through type_from_parts as before --
     ; they have no __new__ of their own to run.
-    lea rax, [rel type_type]
-    cmp r8, rax
+    IS_TYPE r8, type_type
     je .bc_metaclass_settled
-    lea rax, [rel user_type_metatype]
-    cmp r8, rax
+    IS_TYPE r8, user_type_metatype
     je .bc_metaclass_settled
-    lea rax, [rel exc_metatype]
-    cmp r8, rax
+    IS_TYPE r8, exc_metatype
     je .bc_metaclass_settled
     mov [rbp - BCL_META], r8
 
@@ -769,8 +764,7 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     ; any mapping, and going through the generic protocol here would run user
     ; code between the body and the metaclass call; type.__prepare__ answers
     ; a dict, which is every class the substitution can apply to.
-    lea rax, [rel dict_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, dict_type
     jne .bc_orig_release
     CSTRING rdi, "__orig_bases__"
     call str_from_cstr_heap
@@ -1064,8 +1058,7 @@ DEF_FUNC_LOCAL bc_resolve_bases, BRB_FRAME
     mov rax, [rbp - BRB_SCRAT]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
-    lea rcx, [rel tuple_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, tuple_type
     je .brb_splice_entries
     ; a class: one base
     call obj_incref
@@ -1224,8 +1217,7 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     mov rbx, rax
     V_TEST_PTR rbx, rax
     ja .bme_not_tuple
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .bme_not_tuple
     mov rax, rbx
     mov edx, 1                  ; an __mro_entries__ answered
