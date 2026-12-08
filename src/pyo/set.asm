@@ -2761,7 +2761,7 @@ END_FUNC set_nb_xor
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 ; set_repr_str removed - repr now in src/repr.asm
 set_iter_name: db "set_iterator", 0
@@ -2769,6 +2769,7 @@ set_iter_name: db "set_iterator", 0
 set_name_str: db "set", 0
 frozenset_name_str: db "frozenset", 0
 
+section .data
 ; Set number methods (for |, &, -, ^ operators)
 align 8
 set_number_methods:

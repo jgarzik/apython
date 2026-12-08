@@ -2560,12 +2560,13 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     ret
 END_FUNC posixsys_register
 
-section .data
+section .rodata
 wr_f0: db "si_pid", 0
 wr_f1: db "si_uid", 0
 wr_f2: db "si_signo", 0
 wr_f3: db "si_status", 0
 wr_f4: db "si_code", 0
+section .data
 align 8
 wr_fields:
     dq wr_f0, 0
@@ -2578,8 +2579,10 @@ wr_desc:
     dq 5
     dq 5
     dq wr_fields
+section .rodata
 wr_type_name: db "posix.waitid_result", 0
 
+section .data
 align 8
 global waitid_result_type
 waitid_result_type:

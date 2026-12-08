@@ -1531,8 +1531,9 @@ pid_n_sched_setaffinity: db "sched_setaffinity", 0
 align 8
 pid_1e9: dq 1000000000.0
 
-section .data
+section .rodata
 sp_f0: db "sched_priority", 0
+section .data
 align 8
 sp_fields:
     dq sp_f0, 0
@@ -1541,8 +1542,10 @@ sp_desc:
     dq 1
     dq 1
     dq sp_fields
+section .rodata
 sp_type_name: db "posix.sched_param", 0
 
+section .data
 align 8
 global sched_param_type
 sched_param_type:

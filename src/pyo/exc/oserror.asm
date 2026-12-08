@@ -967,6 +967,7 @@ oserror_attr_names:
     dq oserror_n_filename
     dq oserror_n_filename2
     dq 0
+section .rodata
 oserror_n_errno:     db "errno", 0
 oserror_n_strerror:  db "strerror", 0
 oserror_n_filename:  db "filename", 0

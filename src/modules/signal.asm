@@ -2159,7 +2159,7 @@ DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     ret
 END_FUNC signal_method_pidfd_send_signal
 
-section .data
+section .rodata
 align 8
 siginfo_f0: db "si_signo", 0
 siginfo_f1: db "si_code", 0
@@ -2168,6 +2168,7 @@ siginfo_f3: db "si_pid", 0
 siginfo_f4: db "si_uid", 0
 siginfo_f5: db "si_status", 0
 siginfo_f6: db "si_band", 0
+section .data
 align 8
 siginfo_fields:
     dq siginfo_f0, 0
@@ -2182,8 +2183,10 @@ siginfo_desc:
     dq 7                        ; n_sequence
     dq 7                        ; n_fields
     dq siginfo_fields
+section .rodata
 siginfo_type_name: db "signal.struct_siginfo", 0
 
+section .data
 align 8
 global struct_siginfo_type
 struct_siginfo_type:

@@ -1151,7 +1151,7 @@ END_FUNC bytes_compare
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 bytes_name_str: db "bytes", 0
 bytes_iter_name_str: db "bytes_iterator", 0

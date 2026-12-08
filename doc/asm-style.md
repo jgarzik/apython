@@ -337,7 +337,8 @@ my_type:
 - A static type object is a flat run of `dq` in `PyTypeObject` order with a
   trailing `; tp_field` comment on each line. Lint checks the count.
 - Use `alignb`, not `align`, inside `section .bss`.
-- NUL-terminate C strings. Put constant strings in `.rodata`.
+- NUL-terminate C strings. Put constant strings in `.rodata` (enforced by
+  lint; waive genuinely writable inline payloads with `; lint: mutable`).
 - Write an explicit `section .text` before any function that follows data.
 
 ## Macro API

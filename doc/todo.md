@@ -7,8 +7,6 @@ Miscellaneous code-health and cleanup items. Delete an item when it is done.
 - **Named argument slots.** Built-ins index their argument vector as raw
   `[reg + N]`. Name the slots as frame offsets are named, and have lint
   require it.
-- **Constant strings in `.rodata`.** Many message and name strings sit in
-  `.data`. Moving them makes them read-only and packs the writable section.
 - **One naming scheme for methods.** `_method_`, `_m_`, and `_dunder_` name
   the same kind of function across files.
 - **Hot-path trims, each to be measured.** `rep stosq` in the allocation

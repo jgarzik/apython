@@ -2748,11 +2748,12 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     ret
 END_FUNC memoryview_sq_item
 
-section .data
+section .rodata
 
 align 8
 mv_name_str:  db "memoryview", 0
 
+section .data
 align 8
 memoryview_seq_methods:
     dq memoryview_len       ; +0: sq_length

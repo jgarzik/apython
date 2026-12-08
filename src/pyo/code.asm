@@ -971,7 +971,7 @@ code_attr_table:
 section .text
 
 
-section .data
+section .rodata
 
 co_attr_kwonlyargcount: db "co_kwonlyargcount", 0
 co_attr_argcount:       db "co_argcount", 0
@@ -980,6 +980,7 @@ co_attr_cellvars:       db "co_cellvars", 0
 co_attr_freevars:       db "co_freevars", 0
 code_type_name: db "code", 0
 
+section .data
 ; code type object
 align 8
 global code_type

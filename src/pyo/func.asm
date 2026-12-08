@@ -2251,7 +2251,7 @@ section .text
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 func_name_str:  db "function", 0
 func_repr_str:  db "function", 0
@@ -2268,6 +2268,7 @@ fn_attr_doc:    db "__doc__", 0
 fn_attr_module: db "__module__", 0
 fn_dunder_name_key: db "__name__", 0
 
+section .data
 ; func_type - Type object for function objects
 align 8
 global func_type
@@ -2646,7 +2647,7 @@ END_FUNC cell_repr
 ;; ============================================================================
 ;; Data
 ;; ============================================================================
-section .data
+section .rodata
 
 cell_name_str: db "cell", 0
 

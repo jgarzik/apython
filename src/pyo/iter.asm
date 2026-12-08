@@ -2915,7 +2915,7 @@ END_FUNC init_iter_types
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 list_iter_name: db "list_iterator", 0
 tuple_iter_name: db "tuple_iterator", 0
@@ -2923,6 +2923,7 @@ range_iter_name: db "range_iterator", 0
 longrange_iter_name: db "longrange_iterator", 0
 range_obj_name: db "range", 0
 
+section .data
 ; List iterator type
 align 8
 global list_iter_type

@@ -44,7 +44,7 @@ str_pad_space:
     dq -1                       ; ob_hash
     dq 1                        ; ob_length, in code points
     dq 0                        ; ob_cp_index
-    db " ", 0, 0, 0, 0, 0, 0, 0
+    db " ", 0, 0, 0, 0, 0, 0, 0 ; lint: mutable (static PyStrObject payload)
 
 section .text
 

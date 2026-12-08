@@ -2796,7 +2796,7 @@ END_FUNC _get_gen_throw_builtin
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 gen_name_str:       db "generator", 0
 gen_repr_str:       db "generator object", 0
@@ -2805,6 +2805,7 @@ coro_repr_str:      db "coroutine object", 0
 async_gen_name_str: db "async_generator", 0
 async_gen_repr_str: db "async_generator object", 0
 
+section .data
 ; Cached builtin singletons for gen methods
 align 8
 _gen_send_cache: dq 0
@@ -2923,10 +2924,12 @@ async_gen_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 ags_name_str: db "async_generator_asend", 0
 
 align 8
 agw_name_str: db "async_generator_wrapped_value", 0
+section .data
 align 8
 global async_gen_wrapped_type
 async_gen_wrapped_type:
@@ -2978,7 +2981,9 @@ async_gen_asend_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 agt_name_str: db "async_generator_athrow", 0
+section .data
 align 8
 global async_gen_athrow_type
 async_gen_athrow_type:

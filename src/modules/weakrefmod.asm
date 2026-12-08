@@ -2066,10 +2066,12 @@ weakref_live:  dq 0
 extern notimpl_singleton
 
 align 8
+section .rodata
 wrm_ref_name:   db "weakref.ReferenceType", 0
 wrm_proxy_name: db "weakref.ProxyType", 0
 wrm_cproxy_name: db "weakref.CallableProxyType", 0
 
+section .data
 align 8
 global weakref_type
 weakref_type:

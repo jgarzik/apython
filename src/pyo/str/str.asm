@@ -3275,10 +3275,11 @@ END_FUNC str_iter_dealloc
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 str_name: db "str", 0
 
+section .data
 ; String number methods (for + and * operators)
 align 8
 str_number_methods:
@@ -3385,8 +3386,10 @@ str_type:
 
 ; str_iter type data
 align 8
+section .rodata
 str_iter_name: db "str_iterator", 0
 
+section .data
 align 8
 global str_iter_type
 str_iter_type:

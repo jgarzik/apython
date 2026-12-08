@@ -2960,7 +2960,7 @@ END_FUNC seq_iter_dealloc
 ;; ============================================================================
 ;; Data section - type name strings and type objects
 ;; ============================================================================
-section .data
+section .rodata
 
 enumerate_iter_name: db "enumerate", 0
 zip_iter_name:       db "zip", 0
@@ -2971,6 +2971,7 @@ seq_iter_name:       db "iterator", 0
 callable_iter_name:  db "callable_iterator", 0
 list_rev_iter_name:  db "list_reverseiterator", 0
 
+section .data
 ; Enumerate iterator type
 align 8
 global enumerate_iter_type

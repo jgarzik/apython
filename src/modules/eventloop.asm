@@ -1337,11 +1337,12 @@ END_FUNC _get_task_cancelled_builtin
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 task_name_str:  db "Task", 0
 task_repr_str:  db "<Task>", 0
 
+section .data
 align 8
 _task_done_cache: dq 0
 _task_result_cache: dq 0

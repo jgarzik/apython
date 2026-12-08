@@ -2316,11 +2316,12 @@ END_FUNC bytearray_iter_dealloc
 ;; ============================================================================
 ;; Type object
 ;; ============================================================================
-section .data
+section .rodata
 
 align 8
 ba_name_str:  db "bytearray", 0
 
+section .data
 align 8
 align 8
 bytearray_mapping_methods:
@@ -2398,11 +2399,13 @@ global bytearray_empty_data
 bytearray_empty_data: db 0
 
 align 8
+section .rodata
 ba_iter_name_str: db "bytearray_iterator", 0
 
 align 8
 mv_iter_name_str: db "memory_iterator", 0
 
+section .data
 align 8
 global memoryview_iter_type
 memoryview_iter_type:

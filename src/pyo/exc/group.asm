@@ -2163,11 +2163,12 @@ END_FUNC prep_reraise_star
 ;; ============================================================================
 ;; Data section - ExceptionGroup type objects
 ;; ============================================================================
-section .data
+section .rodata
 
 exc_name_BaseExceptionGroup: db "BaseExceptionGroup", 0
 exc_name_ExceptionGroup:     db "ExceptionGroup", 0
 
+section .data
 ; BaseExceptionGroup type — base = BaseException
 align 8
 global eg_install_methods

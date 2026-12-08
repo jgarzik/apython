@@ -2457,6 +2457,7 @@ global dict_version_clock
 dict_version_clock: dq 0x1000
 
 ; dict_repr_str removed - repr now in src/repr.asm
+section .rodata
 dict_iter_name: db "dict_keyiterator", 0
 dict_value_iter_name: db "dict_valueiterator", 0
 dict_item_iter_name: db "dict_itemiterator", 0
@@ -2464,6 +2465,7 @@ dict_rev_iter_name: db "dict_reversekeyiterator", 0
 
 dict_name_str: db "dict", 0
 
+section .data
 ; Dict mapping methods
 align 8
 global dict_mapping_methods

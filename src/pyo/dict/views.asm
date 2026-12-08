@@ -734,12 +734,13 @@ DEF_FUNC_LOCAL dict_view_richcompare, DVC_FRAME
     ret
 END_FUNC dict_view_richcompare
 
-section .data
+section .rodata
 
 dict_keys_view_name: db "dict_keys", 0
 dict_values_view_name: db "dict_values", 0
 dict_items_view_name: db "dict_items", 0
 
+section .data
 ; Dict keys view sequence methods (len + contains)
 align 8
 dict_keys_view_seq_methods:

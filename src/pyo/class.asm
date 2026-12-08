@@ -2264,14 +2264,18 @@ section .data
 
 global init_dunder_cstr
 init_dunder_cstr:
+section .rodata
 init_name_cstr:     db "__init__", 0
 tc_abstract_name: db "__abstractmethods__", 0
+section .data
 global new_dunder_cstr
 new_dunder_cstr:
+section .rodata
 new_name_cstr:      db "__new__", 0
 object_name_str:    db "object", 0
 user_type_name_str: db "type", 0
 
+section .data
 ; user_type_metatype - metatype for user-defined classes
 ; When accessing Foo.x, we go through Foo->ob_type->tp_getattr = type_getattr
 ; which looks in Foo->tp_dict. When calling Foo(), we go through

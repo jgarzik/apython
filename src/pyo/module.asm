@@ -1728,11 +1728,12 @@ DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
     ret
 END_FUNC namespace_richcompare
 
-section .data
+section .rodata
 
 align 8
 ns_name_str: db "types.SimpleNamespace", 0
 
+section .data
 align 8
 global namespace_type
 namespace_type:

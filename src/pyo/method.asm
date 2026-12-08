@@ -921,11 +921,12 @@ DEF_FUNC_LOCAL method_hash, 16    ; + 2 pushes = 32, 16-aligned
     ret
 END_FUNC method_hash
 
-section .data
+section .rodata
 
 method_name_str:         db "method", 0
 method_wrapper_name_str: db "method-wrapper", 0
 
+section .data
 ; method_wrapper_type - bound slot wrapper (e.g. (1).__add__, str.upper.__get__)
 align 8
 method_wrapper_type:

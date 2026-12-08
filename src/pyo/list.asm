@@ -3129,9 +3129,10 @@ END_FUNC list_type_call
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
-section .data
+section .rodata
 
 list_name_str: db "list", 0
+section .data
 ; list_repr_str removed - repr now in src/repr.asm
 
 ; List number methods (just bool)

@@ -319,12 +319,13 @@ DEF_FUNC bool_invert, BI_FRAME
     ret
 END_FUNC bool_invert
 
-section .data
+section .rodata
 
 bool_true_str:  db "True", 0
 bool_false_str: db "False", 0
 bool_name_str:  db "bool", 0
 
+section .data
 ; Bool number methods
 align 8
 bool_number_methods:
@@ -530,12 +531,13 @@ stc_ellipsis_msg: db "EllipsisType takes no arguments", 0
 section .text
 END_FUNC singleton_type_call
 
-section .data
+section .rodata
 
 ; NoneType name and repr string
 none_name_str: db "NoneType", 0
 none_str:      db "None", 0
 
+section .data
 ; NoneType number methods (only nb_bool is set)
 align 8
 none_number_methods:
@@ -634,7 +636,7 @@ DEF_FUNC_BARE_LOCAL notimpl_repr
     jmp str_from_cstr
 END_FUNC notimpl_repr
 
-section .data
+section .rodata
 notimpl_name_str: db "NotImplementedType", 0
 notimpl_repr_str: db "NotImplemented", 0
 
@@ -759,10 +761,11 @@ DEF_FUNC_BARE_LOCAL ellipsis_repr
     jmp str_from_cstr
 END_FUNC ellipsis_repr
 
-section .data
+section .rodata
 ellipsis_name_str: db "ellipsis", 0
 ellipsis_repr_str: db "Ellipsis", 0
 
+section .data
 ; EllipsisType type object
 align 8
 global ellipsis_type

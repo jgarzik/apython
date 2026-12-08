@@ -1380,6 +1380,7 @@ super_type:
     dq super_tp_descr_get       ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
 sup_msg_nargs:     db "super() expected at most 2 arguments, got ", 1, 0
 sup_msg_noattr:    db "'super' object has no attribute '", 1, "'", 0
 sup_msg_argtype:   db "super() argument 1 must be a type, not ", 1, 0

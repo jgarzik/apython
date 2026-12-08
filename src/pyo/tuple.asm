@@ -1307,9 +1307,10 @@ DEF_FUNC tuple_pool_drain
     ret
 END_FUNC tuple_pool_drain
 
-section .data
+section .rodata
 
 tuple_name_str: db "tuple", 0
+section .data
 ; tuple_repr_str removed - repr now in src/repr.asm
 
 ; Tuple sequence methods

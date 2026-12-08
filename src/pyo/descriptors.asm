@@ -2396,7 +2396,7 @@ END_FUNC mappingproxy_dunder_new
 
 
 
-section .data
+section .rodata
 
 sm_name_str: db "staticmethod", 0
 align 8
@@ -2980,7 +2980,9 @@ extern property_tp_descr_get
     dq property_descr_set       ; tp_descr_set
 
 ; member_descr_type - type descriptor for __slots__ member descriptors
+section .rodata
 md_name_str: db "member_descriptor", 0
+section .data
 align 8
 global member_descr_type
 member_descr_type:
@@ -3020,8 +3022,10 @@ extern member_tp_descr_get
     dq member_descr_set         ; tp_descr_set
 
 align 8
+section .rodata
 u_name_str: db "types.UnionType", 0
 
+section .data
 align 8
 global union_type
 union_type:
@@ -3085,21 +3089,20 @@ generic_alias_as_number:
     dq union_type_or                ; nb_or (+120)
     times 20 dq 0
 
-align 8
-global ga_name_str
+section .rodata
 global ga_name_str
 ga_name_str: db "types.GenericAlias", 0
 
-align 8
 section .text
 
 
-section .data
+section .rodata
 
 
 align 8
 gsd_name_str: db "getset_descriptor", 0
 
+section .data
 align 8
 global getset_descr_type
 getset_descr_type:
@@ -3139,8 +3142,10 @@ extern getset_tp_descr_get
     dq getset_descr_set         ; tp_descr_set
 
 align 8
+section .rodata
 mp_name_str: db "mappingproxy", 0
 
+section .data
 align 8
 global mappingproxy_type
 mappingproxy_type:

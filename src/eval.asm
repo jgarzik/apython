@@ -236,13 +236,8 @@ extern str_type
 ; Main entry point: sets up registers from the frame and enters the dispatch loop.
 ; Returns NULL if an unhandled exception propagated out.
 ; rdi = frame
-section .data
+section .rodata
 eval_no_frame_msg: db "exception raised outside the interpreter loop", 0
-; The message above is 45 bytes, which left every counter below it at
-; `addr % 8 == 6`: recursion_depth's per-call `inc qword` was a misaligned
-; read-modify-write and c_recursion_depth straddled a cache line.  Costs
-; nothing to say so.
-; recursion_limit lives in the read-mostly hot-globals cache line below.
 extern op_push_exc_info
 extern op_pop_except
 extern op_check_exc_match

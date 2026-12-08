@@ -2967,7 +2967,7 @@ END_FUNC exc_type_call
 ;; ============================================================================
 ;; Data section - Exception type objects and name strings
 ;; ============================================================================
-section .data
+section .rodata
 
 ; Exception type name strings
 exc_name_BaseException:     db "BaseException", 0
@@ -3038,6 +3038,7 @@ exc_name_PendingDeprecationWarning: db "PendingDeprecationWarning", 0
 exc_name_SyntaxWarning:     db "SyntaxWarning", 0
 exc_name_EncodingWarning:   db "EncodingWarning", 0
 
+section .data
 ; Exception metatype - provides tp_call so exception types can be called
 ; e.g., ValueError("msg") works via CALL opcode
 align 8
@@ -3095,11 +3096,13 @@ exc_metatype:
 ; carry a tp_call of its own -- and it says `type`, as user_type_metatype
 ; already did.  Naming itself made `type(ValueError)` print
 ; <class 'exception_metatype'> where CPython prints <class 'type'>.
+section .rodata
 exc_meta_name: db "type", 0
 exc_init_name: db "__init__", 0
 exc_new_name:  db "__new__", 0
 
 
+section .data
 ; Macro to define an exception type singleton
 ; %1 = label, %2 = name string, %3 = tp_base (or 0)
 %macro DEF_EXC_TYPE 3-4 0

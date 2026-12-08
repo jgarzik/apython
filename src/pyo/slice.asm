@@ -1095,11 +1095,12 @@ END_FUNC slice_type_call
 ;; ============================================================================
 ;; Data
 ;; ============================================================================
-section .data
+section .rodata
 
 slice_name_str: db "slice", 0
 slice_repr_str: db "slice", 0
 
+section .data
 align 8
 global slice_type
 slice_type:

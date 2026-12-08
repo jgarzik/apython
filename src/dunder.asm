@@ -1028,7 +1028,7 @@ DEF_FUNC obj_call_n, OCN_FRAME
     ret
 END_FUNC obj_call_n
 
-section .data
+section .rodata
 ; Pre-defined dunder name strings (C strings for convenience)
 global dunder_eq
 global dunder_ne
@@ -1153,6 +1153,7 @@ dunder_get:      db "__get__", 0
 dunder_enter:    db "__enter__", 0
 dunder_del:      db "__del__", 0
 
+section .data
 ; Compare op -> dunder name lookup table
 global cmp_dunder_table
 align 8

@@ -2470,6 +2470,52 @@ def check_narrow_exports(files):
     return bad
 
 
+def check_rodata_strings(files):
+    """Constant string literals belong in section .rodata, not section .data.
+
+    Writable .data should hold only mutable state and pointer tables (such as
+    PyTypeObject).  Waive a genuinely writable byte payload with
+    `; lint: mutable`.
+    """
+    bad = []
+    str_db_re = re.compile(r'\bdb\s+["\']')
+    for path in files:
+        section = 'text'
+        in_struc = False
+        in_macro = False
+        for n, line in enumerate(open(path), 1):
+            code = line.split(';')[0].strip()
+            if not code:
+                continue
+            if code.startswith('%macro'):
+                in_macro = True
+                continue
+            if code.startswith('%endmacro'):
+                in_macro = False
+                continue
+            if in_macro:
+                continue
+            if re.match(r'^struc\b', code):
+                in_struc = True
+                continue
+            if re.match(r'^endstruc\b', code):
+                in_struc = False
+                continue
+            if in_struc:
+                continue
+            m = re.match(r'^section\s+\.(\w+)', code)
+            if m:
+                section = m.group(1)
+                continue
+            if section == 'data' and str_db_re.search(code):
+                if 'lint: mutable' in line:
+                    continue
+                bad.append((path, n,
+                            "string literal in section .data",
+                            "move it to `section .rodata` (or waive with `; lint: mutable`)"))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2560,6 +2606,7 @@ def main():
                 + check_syscall_numbers(everything + headers)
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)
+                + check_rodata_strings(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
