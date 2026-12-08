@@ -655,8 +655,7 @@ DEF_FUNC set_repr, RB_FRAME
     jne .sr_notempty
     extern set_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     jne .sr_empty_named
     lea rdi, [rel set_repr_empty_str]
     call str_from_cstr_heap

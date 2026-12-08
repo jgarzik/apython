@@ -410,11 +410,9 @@ DEF_FUNC method_getattr, MG_FRAME
     V_TEST_PTR rax, rcx
     ja .mg_on_type_drop
     extern getset_descr_type
-    lea rcx, [rel getset_descr_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, getset_descr_type
     jne .mg_on_type_drop
-    lea rcx, [rel method_getattr]
-    cmp [rax + PyGetSetDescrObject.gs_get], rcx
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], method_getattr
     jne .mg_on_type_drop
     mov rdi, rax
     call obj_decref
@@ -516,8 +514,7 @@ DEF_FUNC method_repr, MR_FRAME
     ; A qualified name is what CPython shows; the code object carries one,
     ; and a builtin has only its own name field.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel func_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, func_type
     jne .mr_builtin_name
     extern func_qualname_owned
     mov rdi, rax

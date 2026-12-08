@@ -617,8 +617,7 @@ DEF_FUNC future_set_exception_impl, FSEI_FRAME
     V_TEST_PTR rsi, rax
     ja .bad_exc
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .maybe_exc_class
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .check_instance
@@ -2274,8 +2273,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     V_TEST_PTR rax, rdx
     ja .bad_tb
     mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel traceback_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, traceback_type
     jne .bad_tb
 
 .args_read:
@@ -2284,8 +2282,7 @@ DEF_FUNC_LOCAL future_iter_method_throw, FIT_FRAME
     ja .bad_exc_type
 
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel type_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, type_type
     je .is_class
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .is_class

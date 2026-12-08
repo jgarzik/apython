@@ -390,7 +390,10 @@ operands must be distinct registers.
 | `V_PACK_I64 i, scratch` | int64 to `Value`, boxing out of range. Contains a `call`; scratch is not `rax` |
 | `V_INT(n)` | Assemble-time `Value` constant: `mov rdx, V_INT(0)` |
 | `VALUE_EQ_FAST elem, needle, scratch, eq_lbl, ne_lbl` | Identity and immediate equality fast path for containers |
-| `IS_NONE v, scratch` | `ZF = 1` if `v` is `None`; `v` may be memory |
+| `IS_NONE v` | `ZF = 1` if register `v` is `None` (immediate compare, no scratch clobbered) |
+| `IS_TYPE reg, type_sym` | Compare a type-pointer register against a `PyTypeObject` symbol address |
+| `IS_OBJ_TYPE obj, type_sym` | Compare `[obj + PyObject.ob_type]` directly against a `PyTypeObject` symbol |
+| `CMP_SYM lhs, sym` | Compare a 64-bit register or `qword [mem]` against a link-time symbol address |
 | `LOAD_NONE dst` | Load `None`; immortal, so no refcount write |
 | `INT_OBJ_LIMBS dst, obj`, `INT_OBJ_I64 obj, scratch, wide_lbl` | A heap int's limb pointer, or its value when it fits an int64 |
 
@@ -596,7 +599,7 @@ Prefer the shorter encoding when it is equivalent:
 | `mov eax, 5` | `mov rax, 5` | A 32-bit write zero-extends |
 | `mov edi, edi` | `and rdi, 0xffffffff` | Same zero-extension |
 | `lea` | `shl` + `add` | Preserves flags |
-| `cmp reg, symbol` | `lea tmp, [rel symbol]` + `cmp reg, tmp` | One instruction, no scratch; an address is a 32-bit immediate |
+| `IS_TYPE` / `IS_OBJ_TYPE` / `CMP_SYM` | `lea tmp, [rel symbol]` + `cmp lhs, tmp` | One instruction, no scratch; an address is a 32-bit immediate (enforced by lint when `tmp` is dead) |
 
 Lint enforces the first four. When live flags require the longer form,
 annotate the line with `; lint: flags` and name the live flag.

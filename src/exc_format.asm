@@ -427,8 +427,7 @@ DEF_FUNC str_vformat, SVF_FRAME
 .svf_type_arg:
     mov rax, [r13]
     add r13, 8
-    lea rcx, [rel none_type]
-    cmp rax, rcx
+    IS_TYPE rax, none_type
     jne .svf_type_emit
     lea rdi, [rbp - SVF_SB]
     lea rsi, [rel ef_none]
@@ -593,8 +592,7 @@ DEF_FUNC format_template_type_name, FTN_FRAME
     inc rbx
     cmp al, 2
     jne .ftn_ins1
-    lea rcx, [rel none_type]
-    cmp r12, rcx
+    IS_TYPE r12, none_type
     jne .ftn_ins1
     lea rdi, [rbp - FTN_SB]
     lea rsi, [rel ef_none]

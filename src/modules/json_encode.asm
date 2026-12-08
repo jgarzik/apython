@@ -805,15 +805,12 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     V_TEST_PTR rcx, rdx
     ja .track
     extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp [rcx + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rcx, builtin_func_type
     jne .track
     mov r8, [rcx + PyBuiltinObject.func_ptr]
-    lea r9, [rel json_encode_basestring_fn]
-    cmp r8, r9
+    CMP_SYM r8, json_encode_basestring_fn
     je .fast_utf8
-    lea r9, [rel json_encode_basestring_ascii_fn]
-    cmp r8, r9
+    CMP_SYM r8, json_encode_basestring_ascii_fn
     jne .track
     mov qword [rax + PyJsonEncoderObject.je_fast_mode], 2
     jmp .track
@@ -1097,11 +1094,9 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     LOAD_NONE rax
     cmp rdx, rax
     je .do_null
-    lea rax, [rel bool_true]
-    cmp rdx, rax
+    CMP_SYM rdx, bool_true
     je .do_true
-    lea rax, [rel bool_false]
-    cmp rdx, rax
+    CMP_SYM rdx, bool_false
     je .do_false
 
     ; Classify immediate Values (smallint / float) vs heap pointers
@@ -1439,11 +1434,9 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
 
 .not_str:
     mov rdx, [rbp - EWK_KEY]
-    lea rax, [rel bool_true]
-    cmp rdx, rax
+    CMP_SYM rdx, bool_true
     je .k_true
-    lea rax, [rel bool_false]
-    cmp rdx, rax
+    CMP_SYM rdx, bool_false
     je .k_false
     LOAD_NONE rax
     cmp rdx, rax
@@ -1601,8 +1594,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
 
     ; Exact dict fast path vs dict subclass .items()
     mov rdi, [rbp - ECD_DCT]
-    lea rcx, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, dict_type
     jne .sub_items
 
     mov rax, [rdi + PyDictObject.capacity]
@@ -1783,8 +1775,7 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
     mov [rbp - EWD_DCT], rdx
 
     ; Empty exact dict fast path
-    lea rcx, [rel dict_type]
-    cmp [rdx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdx, dict_type
     jne .non_empty
     cmp qword [rdx + PyDictObject.ob_size], 0
     jne .non_empty

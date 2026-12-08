@@ -474,8 +474,7 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     ; Exact str with no tabs needs no allocation or copy
     test r9d, r9d
     jnz .et_alloc
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .et_alloc
     INCREF rbx
     mov rax, rbx
@@ -997,8 +996,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     V_TEST_PTR rax, rcx
     ja .trn_not_subscriptable       ; an immediate has no subscript
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel dict_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, dict_type
     je .trn_have_lookup             ; a dict: TRN_SUB stays 0
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .trn_not_dict
@@ -1038,17 +1036,13 @@ DEF_FUNC str_method_translate, TRN_FRAME
     ; A builtin sequence: take its length as the bound.  Only these, by name:
     ; a user class with both __len__ and __getitem__ gets an sq_length too,
     ; and for a mapping its length is not an index bound either.
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     je .trn_bounded
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     je .trn_bounded
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .trn_bounded
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .trn_bounded
     lea rdx, [rel bytearray_type]
     cmp rcx, rdx
@@ -1164,7 +1158,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     ; rax = the mapped value, owned.  None deletes, an int is an ordinal, a
     ; str is substituted whole.
     mov r12, rax
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .trn_drop
     ; int_is_integer, not V_IS_INT: the mapped value may be a heap int, a bool
     ; or an int subclass, and an immediate-only test called all three "not an
@@ -1177,8 +1171,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     V_TEST_PTR rax, rcx
     ja .trn_bad_value
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .trn_append_r12
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .trn_bad_value
@@ -1457,8 +1450,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     ja .smt_one_not_dict
     ; CPython takes an exact dict here, not a subclass of one.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .smt_one_not_dict
     call dict_new
     mov r12, rax                    ; the table being built
@@ -1487,16 +1479,13 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     V_TEST_PTR rdi, rax
     ja .smt_key_bad_pop
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .smt_key_int_obj
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .smt_key_int_obj
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .smt_key_int_obj
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .smt_key_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .smt_key_str
@@ -1611,8 +1600,7 @@ DEF_FUNC_BARE_LOCAL smt_is_str
     V_TEST_PTR rdi, rax
     ja .sis_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .sis_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .sis_yes
@@ -1741,8 +1729,7 @@ DEF_FUNC str_method_removeprefix
     ret
 
 .rmpfx_return_self:
-    lea rcx, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, str_type
     jne .rmpfx_copy_base
     mov rax, rbx
     INCREF rax
@@ -1837,8 +1824,7 @@ DEF_FUNC str_method_removesuffix
     ret
 
 .rmsfx_return_self:
-    lea rcx, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, str_type
     jne .rmsfx_copy_base
     mov rax, rbx
     INCREF rax

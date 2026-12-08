@@ -447,8 +447,7 @@ DEF_FUNC gen_iternext
 
 .exhausted:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .exhausted_plain
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
 .exhausted_plain:
@@ -488,8 +487,7 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
 
     ; Check if async_gen_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     je .p479_async
 
     ; gen_type or coro_type: check StopIteration
@@ -501,8 +499,7 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
     jz .p479_done
 
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .p479_coro_msg
     CSTRING r13, "generator raised StopIteration"
     jmp .p479_wrap
@@ -564,11 +561,9 @@ END_FUNC gen_pep479_check
 ;; gen_ignored_exit_error(rdi = PyGenObject *gen) -> void (sets RuntimeError)
 DEF_FUNC_LOCAL gen_ignored_exit_error
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gie_coro
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     je .gie_agen
     SET_EXC exc_RuntimeError_type, "generator ignored GeneratorExit"
     leave
@@ -762,8 +757,7 @@ DEF_FUNC_LOCAL gen_dealloc_close, GDC_FRAME
     test rax, rax
     jz .gdc_free
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_GeneratorExit_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_GeneratorExit_type
     je .gdc_swallow
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
@@ -1068,8 +1062,7 @@ DEF_FUNC gen_dealloc, GD_FRAME
     jz .no_frame
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gd_check_suspended
-    lea rax, [rel coro_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, coro_type
     jne .gd_just_free
     mov rdi, rbx
     extern gc_mark_finalized
@@ -1410,8 +1403,7 @@ DEF_FUNC gen_send
 
 .gs_exhausted:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .gs_exhausted_plain
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
 .gs_exhausted_plain:
@@ -1425,8 +1417,7 @@ DEF_FUNC gen_send
 
 .gs_just_started_err:
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gs_just_started_coro
     SET_EXC exc_TypeError_type, "can't send non-None value to a just-started generator"
     jmp .gs_just_started_ret
@@ -1465,14 +1456,11 @@ DEF_FUNC_LOCAL gt_is_generator_exit
     V_TEST_PTR rdi, rax
     ja .gige_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gige_class
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gige_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .gige_class
     mov rdi, rax                ; an instance: ask about its type
 .gige_class:
@@ -1634,11 +1622,9 @@ DEF_FUNC gen_throw, GT_FRAME
     V_TEST_PTR rax, rcx
     ja .gt_unlink_local             ; an immediate has no throw
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel gen_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, gen_type
     je .gt_forward_gen
-    lea rdx, [rel coro_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, coro_type
     je .gt_forward_gen
     lea rdx, [rel async_gen_type]
     cmp rcx, rdx
@@ -1723,12 +1709,10 @@ DEF_FUNC gen_throw, GT_FRAME
     ; re-raise.
     mov rax, [r12 + PyObject.ob_type]
     extern exc_metatype
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gt_from_class
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gt_from_class
     lea rcx, [rel type_type]
     cmp rax, rcx
@@ -1881,8 +1865,7 @@ DEF_FUNC gen_throw, GT_FRAME
     ; An already-exhausted coroutine rejects throw() with RuntimeError just
     ; like send(), rather than re-raising the thrown exception.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .gt_exh_not_coro
     SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
     RET_NULL
@@ -1900,14 +1883,11 @@ DEF_FUNC gen_throw, GT_FRAME
     ; tp_base off it -- a segfault in type_mro_next, several frames away.
     ; The live path above learned this; this one had not.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .gt_exh_from_class
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .gt_exh_from_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .gt_exh_from_class
     ; Already an instance: raise it as it stands.
     mov rdi, r12
@@ -2018,14 +1998,11 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     mov [rbp - GCI_IT], rdi
     mov [rbp - GCI_ORIG], rdi
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, gen_type
     je .gci_generator
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     je .gci_generator
-    lea rcx, [rel async_gen_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_type
     jne .gci_by_name
 .gci_generator:
     mov rdi, [rbp - GCI_IT]
@@ -2157,8 +2134,7 @@ DEF_FUNC gen_close_impl, GC_FRAME
     test rax, rax
     jz .gc_done
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_GeneratorExit_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, exc_GeneratorExit_type
     je .gc_swallow
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx

@@ -544,8 +544,7 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     mov rcx, [rax + PyTypeObject.tp_flags]
 
     ; bool
-    lea rdx, [rel bool_type]
-    cmp rax, rdx
+    IS_TYPE rax, bool_type
     je .res_bool
 
     ; int / int subclass
@@ -562,8 +561,7 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     ; str / str subclass
     test rcx, TYPE_FLAG_STR_SUBCLASS
     jnz .res_str
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .res_str
 
     ; bytes / bytearray / memoryview / tp_as_buffer
@@ -571,11 +569,9 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     jnz .res_bytes_sub
     test rcx, TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .res_ba_sub
-    lea rdx, [rel bytes_type]
-    cmp rax, rdx
+    IS_TYPE rax, bytes_type
     je .res_bytes_sub
-    lea rdx, [rel bytearray_type]
-    cmp rax, rdx
+    IS_TYPE rax, bytearray_type
     je .res_ba_sub
     lea rdx, [rel memoryview_type]
     cmp rax, rdx
@@ -1427,8 +1423,7 @@ DEF_FUNC sq_cb_collation, CC_FRAME
     V_TEST_PTR rax, rcx
     ja .drop_res
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .int_obj
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .drop_res
@@ -1579,8 +1574,7 @@ DEF_FUNC sq_cb_authorizer, CA_FRAME
     V_TEST_PTR rax, rcx
     ja .drop_res
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .is_int
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .drop_res

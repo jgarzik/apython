@@ -76,8 +76,7 @@ DEF_FUNC_LOCAL ud_one_codepoint
     V_TEST_PTR rdi, rax
     ja .udoc_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .udoc_is_str
     ; A str SUBCLASS is a str.  CPython's unicode converter takes one, and an
     ; exact ob_type compare refused every property here for it.
@@ -114,8 +113,7 @@ DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     V_TEST_PTR rdi, rax
     ja .udl_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .udl_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .udl_type

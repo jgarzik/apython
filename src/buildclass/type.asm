@@ -246,11 +246,9 @@ END_FUNC type_reject_non_type_base
 ;; ============================================================================
 DEF_FUNC_LOCAL tmn_plain_metatype
     mov rax, rdi
-    lea rcx, [rel user_type_metatype]
-    cmp rdi, rcx
+    IS_TYPE rdi, user_type_metatype
     je .tpm_type
-    lea rcx, [rel exc_metatype]
-    cmp rdi, rcx
+    IS_TYPE rdi, exc_metatype
     jne .tpm_done
 .tpm_type:
     lea rax, [rel type_type]

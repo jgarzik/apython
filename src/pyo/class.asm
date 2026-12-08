@@ -82,8 +82,7 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rbx
     extern async_gen_type
-    lea rax, [rel async_gen_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, async_gen_type
     je .async_gen
     lea rsi, [rel dunder_del]
     call dunder_call_1          ; err: a destructor reports its own error, below
@@ -134,8 +133,7 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     ; __del__ function and its traceback, matching CPython), then restore the
     ; saved exception.  The lookup is borrowed and cannot raise.
     mov rdi, [rbx + PyObject.ob_type]
-    lea rax, [rel async_gen_type]
-    cmp rdi, rax
+    IS_TYPE rdi, async_gen_type
     je .report_generator
     lea rsi, [rel dunder_del]
     call dunder_lookup
@@ -403,8 +401,7 @@ DEF_FUNC instance_dealloc, ID_FRAME
     test rdi, rdi
     jz .id_no_storage
     extern list_empty_items
-    lea rax, [rel list_empty_items]
-    cmp rdi, rax
+    CMP_SYM rdi, list_empty_items
     je .id_list_shared
     mov qword [rbx + PyListObject.ob_item], 0
     mov qword [rbx + PyListObject.ob_size], 0
@@ -430,8 +427,7 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; set_dealloc has this check; instance_dealloc, which is what runs for a
     ; SUBCLASS of set, did not.  The dict arm above says the same thing.
     extern set_empty_entries
-    lea rax, [rel set_empty_entries]
-    cmp rdi, rax
+    CMP_SYM rdi, set_empty_entries
     je .id_set_shared
     mov qword [rbx + PySetObject.entries], 0
     mov qword [rbx + PySetObject.capacity], 0
@@ -591,11 +587,9 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .ir_drop_call
     mov rcx, [rax + PyBuiltinObject.func_ptr]
-    lea r8, [rel object_method_repr]
-    cmp rcx, r8
+    CMP_SYM rcx, object_method_repr
     jne .ir_drop_call
-    lea r8, [rel object_type]
-    cmp [rbp - IR_OWNER], r8
+    CMP_SYM qword [rbp - IR_OWNER], object_type
     jne .ir_drop_call
     mov rdi, rax
     call obj_decref
@@ -710,8 +704,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_have_name
     V_TEST_PTR rax, rdx
     ja .ird_name_none
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     je .ird_have_name
     mov rdi, rax
     call obj_decref
@@ -733,8 +726,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_have_mod
     V_TEST_PTR rax, rdx
     ja .ird_mod_none
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     je .ird_have_mod
     mov rdi, rax
     call obj_decref
@@ -848,11 +840,9 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .is_drop_call
     mov rcx, [rax + PyBuiltinObject.func_ptr]
-    lea r8, [rel object_method_str]
-    cmp rcx, r8
+    CMP_SYM rcx, object_method_str
     jne .is_drop_call
-    lea r8, [rel object_type]
-    cmp [rbp - IS_OWNER], r8
+    CMP_SYM qword [rbp - IS_OWNER], object_type
     jne .is_drop_call
     mov rdi, rax
     call obj_decref
@@ -1051,8 +1041,7 @@ DEF_FUNC_LOCAL tc_winner_metatype, TWM_FRAME
     V_TEST_PTR rbx, rax
     ja .twm_done
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .twm_done
 
     mov rax, [rbx + PyTupleObject.ob_size]
@@ -1134,8 +1123,7 @@ END_FUNC tc_winner_metatype
 DEF_FUNC type_call
     ; Special case: type(x) with 1 arg when calling type itself
     ; Returns x.__class__ (the type of x)
-    lea rax, [rel type_type]
-    cmp rdi, rax
+    IS_TYPE rdi, type_type
     jne .not_type_self
     ; Count positional arguments separately from keyword arguments so
     ; type('A', (), {}, ()) is rejected and type(1, x=2) refuses keywords.
@@ -1172,11 +1160,9 @@ DEF_FUNC type_call
     ; exc_metatype is the same split for the builtin exception classes, and
     ; answering it here sent types.new_class("E", (KeyError,)) -- which asks
     ; type(base) for the metaclass -- to build E with exc_metatype.
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .type_of_is_type
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     jne .type_of_have_type
 .type_of_is_type:
     lea rax, [rel type_type]
@@ -1239,8 +1225,7 @@ DEF_FUNC type_call
     V_TEST_PTR rsi, rax
     ja .type_three_bad_bases
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .type_three_bad_bases
     mov rcx, [rsi + PyTupleObject.ob_size]
     test rcx, rcx
@@ -1440,8 +1425,7 @@ DEF_FUNC type_call
     jz .new_not_found
     ; The hand walk stopped AT object_type and the cache walks past it.
     ; object's own __new__ is instance_new's business, not a definition.
-    lea rdi, [rel object_type]
-    cmp rcx, rdi
+    IS_TYPE rcx, object_type
     jne .new_found
     DECREF_V rax, rdx
 
@@ -1480,8 +1464,7 @@ DEF_FUNC type_call
     call base_slot
     test rax, rax
     jz .tc_plain_new
-    lea rcx, [rel type_call]
-    cmp rax, rcx
+    CMP_SYM rax, type_call
     je .tc_plain_new
     extern object_type_call
     lea rcx, [rel object_type_call]

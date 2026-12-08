@@ -332,14 +332,11 @@ DEF_FUNC_BARE_LOCAL ssl_val_data
     V_TEST_PTR rdi, rax
     ja .vd_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .vd_bytes
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .vd_str
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .vd_no
     mov rdx, [rdi + PyByteArrayObject.ob_size]
     mov rax, [rdi + PyByteArrayObject.ob_bytes]

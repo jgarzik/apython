@@ -83,16 +83,13 @@ DEF_FUNC_BARE type_check_is_class
     ja .tc_no
     mov rax, [rdi + PyObject.ob_type]
     extern type_type
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .tc_yes
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .tc_yes
     extern exc_metatype
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .tc_yes
     ; A user metaclass is a class too: `class C(metaclass=M)` gives C an
     ; ob_type of M, which is none of the three built-in metatypes.
@@ -135,14 +132,11 @@ DEF_FUNC type_custom_check, TCI_FRAME
     mov [rbp - TCI_NAME], rdx
 
     mov rdi, [rdi + PyObject.ob_type]       ; the metatype
-    lea rax, [rel type_type]
-    cmp rdi, rax
+    IS_TYPE rdi, type_type
     je .tcc_none
-    lea rax, [rel user_type_metatype]
-    cmp rdi, rax
+    IS_TYPE rdi, user_type_metatype
     je .tcc_none
-    lea rax, [rel exc_metatype]
-    cmp rdi, rax
+    IS_TYPE rdi, exc_metatype
     je .tcc_none
 
     ; Look up, bind (running descriptor __get__ if any), and call hook(cls, obj).
@@ -728,8 +722,7 @@ DEF_FUNC mro_internal, MI_FRAME
     call type_lookup_cached     ; rax = owned Value or 0, rcx = owner
     test rax, rax
     jz .mi_default
-    lea rdx, [rel type_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, type_type
     jne .mi_custom
     DECREF_V rax, rdx
 .mi_default:

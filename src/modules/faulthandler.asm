@@ -962,8 +962,7 @@ DEF_FUNC_LOCAL fh_watch, 296
     mov rax, [rbx + ARG4]
     V_TEST_PTR rax, rcx
     ja .bad_args
-    lea rcx, [rel bytes_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, bytes_type
     jne .bad_args
     cmp qword [rax + PyBytesObject.ob_size], FH_WATCH_TEXT_MAX
     ja .bad_args

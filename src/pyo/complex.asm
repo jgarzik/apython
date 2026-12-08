@@ -97,21 +97,17 @@ DEF_FUNC complex_to_parts, CTP_FRAME
     ja .ctp_immediate
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .ctp_complex
     ; A complex subclass keeps its two doubles at the base's own offsets, so
     ; the exact-complex arm reads it unchanged.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_COMPLEX_SUBCLASS
     jnz .ctp_complex
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .ctp_heap_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .ctp_heap_number
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .ctp_heap_number
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jnz .ctp_heap_number
@@ -793,8 +789,7 @@ DEF_FUNC_LOCAL complex_pos, CB_FRAME
     V_TEST_PTR rdi, rax
     ja .cp_decline
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .cp_have
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_COMPLEX_SUBCLASS
     jz .cp_decline

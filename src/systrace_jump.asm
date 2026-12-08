@@ -991,8 +991,7 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     V_TEST_PTR rsi, rax
     ja .ssl_not_int
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     jne .ssl_not_int
 .ssl_int_ok:
 

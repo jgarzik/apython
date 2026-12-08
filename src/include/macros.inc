@@ -889,10 +889,25 @@ ARG15 equ 120
 %endmacro
 
 ; Compare a value against the None singleton; ZF is set when it is None.
-%macro IS_NONE 2                ; %1 = Value reg/mem, %2 = scratch reg
+%macro IS_NONE 1                ; %1 = Value reg
     extern none_singleton
-    lea %2, [rel none_singleton]
+    cmp %1, none_singleton
+%endmacro
+
+; Compare a 64-bit register (or qword [mem]) against a link-time symbol address
+; as a 32-bit immediate (non-PIE binary below 2 GiB).  Sets flags like `cmp`.
+%macro CMP_SYM 2                ; %1 = r64 or qword [mem], %2 = symbol
     cmp %1, %2
+%endmacro
+
+; Compare a type-pointer register against a PyTypeObject symbol.
+%macro IS_TYPE 2                ; %1 = type reg, %2 = PyTypeObject symbol
+    cmp %1, %2
+%endmacro
+
+; Compare an object header ob_type directly against a PyTypeObject symbol.
+%macro IS_OBJ_TYPE 2            ; %1 = PyObject* reg, %2 = PyTypeObject symbol
+    cmp qword [%1 + PyObject.ob_type], %2
 %endmacro
 
 ; Load the None singleton (immortal) into a register.  Clobbers only %1.

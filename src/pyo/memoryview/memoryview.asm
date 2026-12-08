@@ -436,8 +436,7 @@ DEF_FUNC memoryview_from_object, MFO_MV_FRAME
     mov [rbp - MFO_MV_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .mfo_not_buf
-    lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, memoryview_type
     je .mfo_from_mv
 
     call PyObject_CheckBuffer
@@ -1120,16 +1119,14 @@ DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
     ; If either operand is a memoryview with ndim != 1, delegate to N-D eq
     V_TEST_PTR rdi, rax
     ja .mrc_chk_r_nd
-    lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, memoryview_type
     jne .mrc_chk_r_nd
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
     jne .mrc_do_nd_l
 .mrc_chk_r_nd:
     V_TEST_PTR rsi, rax
     ja .mrc_1d
-    lea rcx, [rel memoryview_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, memoryview_type
     jne .mrc_1d
     cmp qword [rsi + PyMemoryViewObject.mv_ndim], 1
     je .mrc_1d
@@ -1449,8 +1446,7 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     V_TEST_PTR rcx, rax
     ja .mvt_order_type
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .mvt_order_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .mvt_order_type
@@ -1626,8 +1622,7 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     V_TEST_PTR rcx, rax
     ja .mvc_badfmt
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     jne .mvc_badfmt
     cmp qword [rcx + PyStrObject.ob_size], 1
     je .mvc_len1
@@ -2430,8 +2425,7 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     test rsi, rsi
     jz .ma_key_type
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel slice_type]
-    cmp rax, rcx
+    IS_TYPE rax, slice_type
     je .ma_is_slice
     jmp .ma_int_key
 .ma_is_slice:

@@ -195,11 +195,9 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ; Only method_descriptor and wrapper_descriptor carry __objclass__.
     ; Bound builtin_function_or_method (e.g. "".upper) does NOT.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .bfg_owner
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     jne .bfg_no_attr
 .bfg_owner:
     mov rax, [rbx + PyBuiltinObject.func_owner]
@@ -218,11 +216,9 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
 .bfg_self:
     ; method_descriptor and wrapper_descriptor have no __self__.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .bfg_no_attr
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     je .bfg_no_attr
 
     ; PYWRAP: return module from sys.modules[func_module] (or builtins module)
@@ -279,11 +275,9 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ; Only method_descriptor and wrapper_descriptor have __get__.
     ; Bound/unbound builtin_function_or_method answers absent.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .bfg_get_do
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     jne .bfg_absent
 .bfg_get_do:
     call bfg_get_builtin
@@ -346,11 +340,9 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
 .bfg_module:
     ; method_descriptor and wrapper_descriptor have no __module__.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .bfg_no_attr
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     je .bfg_no_attr
     ; PYWRAP returns its module name; bound methods and on-type builtins return None.
     cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
@@ -711,8 +703,7 @@ DEF_FUNC builtin_func_richcompare
     V_TEST_PTR rsi, rax
     ja .bfrc_notimpl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
+    IS_TYPE rax, builtin_func_type
     jne .bfrc_notimpl
     ; Pointer equality always matches
     cmp rdi, rsi
@@ -961,20 +952,16 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     V_TEST_PTR rax, r9
     ja .tsm_next                ; an immediate is not a method
     extern getset_descr_type
-    lea r9, [rel getset_descr_type]
-    cmp [rax + PyObject.ob_type], r9
+    IS_OBJ_TYPE rax, getset_descr_type
     je .tsm_getset
     extern classmethod_type
-    lea r9, [rel classmethod_type]
-    cmp [rax + PyObject.ob_type], r9
+    IS_OBJ_TYPE rax, classmethod_type
     je .tsm_on_type
     extern classmethod_descriptor_type
-    lea r9, [rel classmethod_descriptor_type]
-    cmp [rax + PyObject.ob_type], r9
+    IS_OBJ_TYPE rax, classmethod_descriptor_type
     je .tsm_on_type
     extern staticmethod_type
-    lea r9, [rel staticmethod_type]
-    cmp [rax + PyObject.ob_type], r9
+    IS_OBJ_TYPE rax, staticmethod_type
     je .tsm_on_type
     lea r9, [rel builtin_func_type]
     cmp [rax + PyObject.ob_type], r9
@@ -1021,8 +1008,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov rdx, [rax + PyClassMethodObject.cm_callable]
     test rdx, rdx
     jz .tsm_next
-    lea r9, [rel builtin_func_type]
-    cmp [rdx + PyObject.ob_type], r9
+    IS_OBJ_TYPE rdx, builtin_func_type
     jne .tsm_next
     cmp qword [rdx + PyBuiltinObject.func_owner], 0
     jne .tsm_next
@@ -1133,7 +1119,7 @@ DEF_FUNC builtin_func_method_get
     jg .bfg_bad
     mov rax, [rdi]              ; args[0] = the method
     mov rsi, [rdi + ARG1]          ; args[1] = the instance
-    IS_NONE rsi, rcx
+    IS_NONE rsi
     je .bfg_self
     mov rdi, rax
     call method_new

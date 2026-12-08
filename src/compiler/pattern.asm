@@ -1188,16 +1188,13 @@ DEF_FUNC_LOCAL pat_number_kind, PNK_FRAME
     test rax, rax
     jz .pnk_no
     extern int_type
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .pnk_real
     extern float_type
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .pnk_real
     extern complex_type
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .pnk_imag
 .pnk_no:
     xor eax, eax

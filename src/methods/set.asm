@@ -282,8 +282,7 @@ DEF_FUNC set_method_copy
     ; An exact frozenset is immutable, so CPython hands the argument straight
     ; back rather than copying it -- f.copy() is f.
     mov rax, [r14 + PyObject.ob_type]
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     jne .smcp_build
     INCREF r14
     mov rax, r14
@@ -354,8 +353,7 @@ DEF_FUNC_LOCAL set_binop_union
     V_TEST_PTR r13, rax
     ja .smu_coerce
     extern list_type
-    lea rax, [rel list_type]
-    cmp [r13 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r13, list_type
     jne .smu_coerce
     mov r14d, 1                   ; an exact list can feed the result directly
     INCREF r13
@@ -447,8 +445,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .supd_from_set
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .supd_try_seq
     mov rdi, rbx
     mov rsi, r12
@@ -458,15 +455,12 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     jmp .supd_done
 
 .supd_try_seq:
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .supd_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .supd_from_tuple
     extern str_type
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .supd_materialise
     mov rcx, [r12 + PyStrObject.ob_size]
     cmp rcx, [r12 + PyStrObject.ob_length]

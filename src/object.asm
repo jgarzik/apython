@@ -1013,8 +1013,7 @@ DEF_FUNC_BARE value_type
     ; has one `type`, and `type(C) is type` for an ordinary class, so report
     ; the one the language defines.
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     jne .vt_done
     lea rax, [rel type_type]
 .vt_done:
@@ -1727,11 +1726,9 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
     V_TEST_PTR rsi, rax
     ja .src_bad
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .src_have_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .src_have_int
     mov rcx, [rax + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_INT_SUBCLASS
@@ -1823,8 +1820,7 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
     test rsi, rsi
     jz .oga_none
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .oga_none
 
     lea rdi, [rsi + PyStrObject.data]
@@ -2601,8 +2597,7 @@ DEF_FUNC_BARE obj_is_true
     je .false
 
     ; bool False is false (legacy — heap ptr bool_false)
-    lea rax, [rel bool_false]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_false
     je .false
 
     ; Check for nb_bool in type's number methods
@@ -2691,12 +2686,10 @@ DEF_FUNC_BARE obj_is_true
     ja .dunder_bool_type_error
     mov rcx, [rax + PyObject.ob_type]
     extern bool_type
-    lea r8, [rel bool_type]
-    cmp rcx, r8
+    IS_TYPE rcx, bool_type
     jne .dunder_bool_type_error
     ; heap ptr bool singleton: convert to 0/1
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     sete al
     movzx eax, al
     add rsp, OIT_PAD
@@ -2853,8 +2846,7 @@ DEF_FUNC type_repr, TR_FRAME
     V_TEST_PTR rax, rdx
     ja .tr_name
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .tr_mod_drop_name
     mov rdx, [rax + PyStrObject.ob_size]
     test rdx, rdx
@@ -2909,8 +2901,7 @@ DEF_FUNC type_repr, TR_FRAME
     test rcx, rcx
     jz .tr_name_from_tp
     mov rdx, [rcx + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rdx, rdi
+    IS_TYPE rdx, str_type
     jne .tr_name_from_tp
     cmp qword [rcx + PyStrObject.ob_size], 0
     je .tr_name_from_tp

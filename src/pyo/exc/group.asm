@@ -210,13 +210,11 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
     ; Check if excs is a tuple already
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .have_tuple
 
     ; Check if excs is a list — convert to tuple
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .other_sequence
 
     ; Convert list to tuple
@@ -360,8 +358,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
 .egc_members_ok:
     mov rdi, [rbp - EGC_TYPE]
-    lea rax, [rel exc_BaseExceptionGroup_type]
-    cmp rdi, rax
+    IS_TYPE rdi, exc_BaseExceptionGroup_type
     jne .egc_check_exc_sub
     test r8d, r8d
     jz .egc_have_type
@@ -380,8 +377,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov rdi, r12
     call obj_decref
     mov rsi, [rbp - EGC_TYPE]
-    lea rax, [rel exc_ExceptionGroup_type]
-    cmp rsi, rax
+    IS_TYPE rsi, exc_ExceptionGroup_type
     je .egc_cannot_nest_eg
     CSTRING rdi, `Cannot nest BaseExceptions in '\x01'`
     extern set_type_error_with_typename
@@ -780,15 +776,12 @@ DEF_FUNC_LOCAL eg_is_exc_type
     V_TEST_PTR rdi, rax
     ja .eiet_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .eiet_cls
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .eiet_cls
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .eiet_cls
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .eiet_no
@@ -818,17 +811,14 @@ DEF_FUNC_LOCAL eg_check_condition, 8
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     ; 1. Tuple (or tuple subclass): every element must be a BaseException type.
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ecc_tuple
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
     jnz .ecc_tuple
     ; 2. Type object: must be a BaseException subclass (never treated as callable).
-    lea rcx, [rel exc_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, exc_metatype
     je .ecc_type
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .ecc_type
     lea rcx, [rel user_type_metatype]
     cmp rax, rcx

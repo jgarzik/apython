@@ -224,8 +224,7 @@ DEF_FUNC_LOCAL bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-align
     V_TEST_PTR rdi, rax
     ja .bfb_passthrough
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .bfb_passthrough        ; not a bytes: hand it back untouched
     mov rsi, [rbx + PyBytesObject.ob_size]
     lea rdi, [rbx + PyBytesObject.data]

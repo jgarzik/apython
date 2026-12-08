@@ -761,14 +761,11 @@ DEF_FUNC builtin_sum, SM_FRAME
     V_TEST_PTR rax, rcx
     ja .sum_iter                ; an immediate is fine
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .sum_no_str
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .sum_no_bytes
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytearray_type
     je .sum_no_bytearray
 
 .sum_iter:
@@ -1591,8 +1588,7 @@ DEF_FUNC dir_default, DD_FRAME
     lea rdx, [rel func_type]
     cmp rcx, rdx
     je .dd_func_dict
-    lea rdx, [rel method_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_type
     je .dd_method_dict
     LOAD_INST_DICT rdx, rax, .dd_have_type
     test rdx, rdx
@@ -1842,8 +1838,7 @@ DEF_FUNC builtin_dir, BD_FRAME
     V_TEST_PTR rbx, rcx
     ja .bd_from_iterable
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .bd_have_list
 
 .bd_from_iterable:
@@ -1913,8 +1908,7 @@ DEF_FUNC builtin_dir, BD_FRAME
     V_TEST_PTR rbx, rcx
     ja .bd_no_args_extend
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, dict_type
     je .bd_no_args_extend
     ; Non-exact dict locals: call locals.keys()
     CSTRING rdi, "keys"

@@ -43,8 +43,7 @@ DEF_FUNC_LOCAL crypt_check_str, 8
     V_TEST_PTR rdi, rax
     ja .bad_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_type

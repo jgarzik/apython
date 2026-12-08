@@ -403,8 +403,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     je .rba_bare_name
     ; str slice-search methods (find, rfind, index, rindex, count, startswith,
     ; endswith) omit the "str." prefix in CPython's arity TypeErrors.
-    lea rax, [rel str_type]
-    cmp [rcx + PyBuiltinObject.func_owner], rax
+    CMP_SYM qword [rcx + PyBuiltinObject.func_owner], str_type
     jne .rba_with_owner
     cmp qword [rcx + PyBuiltinObject.min_args], 2
     jne .rba_with_owner
@@ -1322,8 +1321,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; A module names itself rather than its type: CPython says
     ; "module 'sys' has no attribute 'zzz'", not "'module' object has ...".
     ; The name is the one thing that tells you WHICH module was asked.
-    lea rcx, [rel module_type]
-    cmp r12, rcx
+    IS_TYPE r12, module_type
     je .rna_module
 
     ; And a class names itself, for the same reason: CPython says
@@ -1382,8 +1380,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     V_TEST_PTR rax, rcx
     ja .rna_module_unnamed
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel str_type]
-    cmp rcx, r8
+    IS_TYPE rcx, str_type
     je .rna_module_named
     mov rdi, rax
     call obj_decref
@@ -1397,8 +1394,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     test rdx, rdx
     jz .rna_mn_arg1_ok
     mov rcx, [rdx + PyObject.ob_type]
-    lea r8, [rel str_type]
-    cmp rcx, r8
+    IS_TYPE rcx, str_type
     je .rna_mn_arg1_ok
     xor edx, edx
 .rna_mn_arg1_ok:
@@ -1457,8 +1453,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     test rax, rax
     jz .rna_mu_ok
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel str_type]
-    cmp rcx, r8
+    IS_TYPE rcx, str_type
     je .rna_mu_ok
     xor eax, eax
 .rna_mu_ok:
@@ -1479,8 +1474,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     test rdx, rdx
     jz .rna_arg1_ok
     mov rcx, [rdx + PyObject.ob_type]
-    lea r8, [rel str_type]
-    cmp rcx, r8
+    IS_TYPE rcx, str_type
     je .rna_arg1_ok
     xor edx, edx
 .rna_arg1_ok:

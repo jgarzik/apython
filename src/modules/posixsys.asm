@@ -2126,8 +2126,7 @@ DEF_FUNC_LOCAL psys_lookup_name, 16
     V_TEST_PTR rbx, rax
     ja .pln_int
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .pln_int
 .pln_loop:
     mov rsi, [r12]

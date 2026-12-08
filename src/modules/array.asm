@@ -1070,8 +1070,7 @@ DEF_FUNC array_type_new, ATN_FRAME
     test rax, rax
     jz .atn_no_kw
     mov qword [gs:ThreadState.kw_names_pending], 0
-    lea rcx, [rel array_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, array_type
     je .atn_kw_err
     mov rcx, [rax + PyTupleObject.ob_size]
     sub rdx, rcx
@@ -2021,8 +2020,7 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     V_TEST_PTR rsi, rax
     ja .afu_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .afu_str_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .afu_not_str

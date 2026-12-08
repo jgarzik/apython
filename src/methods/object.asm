@@ -82,23 +82,19 @@ DEF_FUNC_LOCAL scalar_method_new
     ja .sdn_bad
 
     mov rax, [rbx + PyTypeObject.tp_flags]
-    lea rcx, [rel int_type]
-    cmp rbx, rcx
+    IS_TYPE rbx, int_type
     je .sdn_int
     test rax, TYPE_FLAG_INT_SUBCLASS
     jnz .sdn_int
-    lea rcx, [rel str_type]
-    cmp rbx, rcx
+    IS_TYPE rbx, str_type
     je .sdn_str
     test rax, TYPE_FLAG_STR_SUBCLASS
     jnz .sdn_str
-    lea rcx, [rel float_type]
-    cmp rbx, rcx
+    IS_TYPE rbx, float_type
     je .sdn_float
     test rax, TYPE_FLAG_FLOAT_SUBCLASS
     jnz .sdn_float
-    lea rcx, [rel complex_type]
-    cmp rbx, rcx
+    IS_TYPE rbx, complex_type
     je .sdn_complex
     test rax, TYPE_FLAG_COMPLEX_SUBCLASS
     jnz .sdn_complex
@@ -272,7 +268,7 @@ DEF_FUNC object_method_sizeof
     jz .oso_return
     mov rdi, [rax + PyBytesObject.ob_size]
     add rdi, PyBytesObject.data + 1
-    cmp rcx, bytes_type
+    IS_TYPE rcx, bytes_type
     je .oso_return
     add rdi, 7                 ; subclass storage has a padded terminator
     cmp qword [rcx + PyTypeObject.tp_dictoffset], TP_DICT_AT_TAIL
@@ -984,8 +980,7 @@ DEF_FUNC bytes_method_bytes
     ERR_NULL require_self_refused       ; nothing is held yet
     mov rdi, rax
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .bdb_copy
     INCREF rdi
     mov rax, rdi
@@ -1267,8 +1262,7 @@ DEF_FUNC_BARE dunder_operand_is_str    ; lint: exported (a DEF_DUNDER_* macro ex
     V_TEST_PTR rdi, rax
     ja .dois_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .dois_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .dois_no
@@ -1286,11 +1280,9 @@ DEF_FUNC_BARE dunder_operand_is_bytes    ; lint: exported (a DEF_DUNDER_* macro 
     V_TEST_PTR rdi, rax
     ja .doib_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .doib_yes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .doib_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jz .doib_no
@@ -1349,8 +1341,7 @@ DEF_FUNC dunder_operand_is_real, 8            ; 1 pushes, so rsp is 16-aligned
     V_TEST_PTR rdi, rax
     ja .doir_int
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .doir_yes
     mov rdi, rax
     lea rsi, [rel float_type]
@@ -1387,8 +1378,7 @@ DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned;
     V_TEST_PTR rdi, rax
     ja .doic_real
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel complex_type]
-    cmp rax, rcx
+    IS_TYPE rax, complex_type
     je .doic_yes
     mov rdi, rax
     lea rsi, [rel complex_type]
@@ -2400,8 +2390,7 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     ERR_PENDING .omn_failed
     test rax, rax
     jz .omn_notimpl
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .omn_release_notimpl
     push rax
     sub rsp, 8

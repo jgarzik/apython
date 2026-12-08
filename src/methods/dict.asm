@@ -277,12 +277,10 @@ DEF_FUNC_LOCAL du_as_sequence, DAS_FRAME
     V_TEST_PTR rdi, rax
     ja .das_build
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .das_keep
     extern list_type
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .das_build
 .das_keep:
     INCREF_V rdi, rax
@@ -360,8 +358,7 @@ DEF_FUNC dict_method_update, DU_FRAME
     ja .du_from_pairs               ; an immediate is not a mapping; let the
                                     ; iterator protocol produce the TypeError
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .du_from_pairs
 
     ; ---- other is a dict: walk its DENSE array ----------------------------
@@ -911,8 +908,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; Fast path: dict.fromkeys(source, val) on exact dict/set/frozenset reuses
     ; each entry's cached hash without invoking __hash__ again.
     mov rax, [rbp - DFK_CLS]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .dfk_get_iter
     mov rbx, [rdi + ARG1]             ; args[1] = iterable
     V_TEST_PTR rbx, rax
@@ -967,8 +963,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; arguments, which is what CPython does, and is why a subclass whose
     ; __init__ demands one cannot be fromkeys'd there either.
     mov rax, [rbp - DFK_CLS]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .dfk_exact
     mov rdi, rax
     xor esi, esi
@@ -1198,8 +1193,7 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     ja .dfkt_clear_kind
     mov rax, [rsi + PyObject.ob_type]
     extern str_type
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .dfkt_kind_ok
 .dfkt_clear_kind:
     mov dword [rbx + PyDictObject.dk_kind], 0

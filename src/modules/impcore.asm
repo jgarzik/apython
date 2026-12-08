@@ -245,8 +245,7 @@ DEF_FUNC_LOCAL icf_update, ICU_FRAME
     V_TEST_PTR rdi, rax
     ja .icu_const
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     jne .icu_const
     mov rsi, [rbp - ICU_OLD]
     mov rdx, [rbp - ICU_NEW]
@@ -273,14 +272,12 @@ DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .ifc_type
-    lea rcx, [rel code_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, code_type
     jne .ifc_type
     mov rsi, [rdi + ARG1]
     V_TEST_PTR rsi, rcx
     ja .ifc_type
-    lea rcx, [rel str_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, str_type
     jne .ifc_type
 
     mov rdi, [rax + PyCodeObject.co_filename]
@@ -346,8 +343,7 @@ DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
     V_TEST_PTR rdx, rcx
     ja .iwc_bad_mod
     mov rcx, [rdx + PyObject.ob_type]
-    lea r9, [rel str_type]
-    cmp rcx, r9
+    IS_TYPE rcx, str_type
     jne .iwc_bad_mod
     mov r8, rdx
 .iwc_make:
@@ -468,8 +464,7 @@ DEF_FUNC_LOCAL impcore_write_unraisable
     V_TEST_PTR rdx, rcx
     ja .iwu_bad_msg
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .iwu_bad_msg
 .iwu_msg_ok:
     mov rsi, [rdi + 16]         ; obj (any Value; None -> 0)

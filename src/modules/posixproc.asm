@@ -744,14 +744,12 @@ DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
     V_TEST_PTR rdi, rax
     ja .psbd_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .psbd_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .psbd_str
     extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .psbd_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .psbd_bytes

@@ -333,11 +333,9 @@ DEF_FUNC_LOCAL lru_make_key, LMK_FRAME
     V_TEST_PTR rax, rdx
     ja .pos_tuple
     mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, str_type
     je .ret_scalar
-    lea rcx, [rel int_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, int_type
     je .ret_scalar
     jmp .pos_tuple
 

@@ -700,11 +700,9 @@ DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     V_TEST_PTR rax, rcx
     ja .rs_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     je .rs_have_seq
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .rs_type
 .rs_have_seq:
     mov [rbp - RS_KEY], rax
@@ -923,8 +921,7 @@ DEF_FUNC_LOCAL rc_setstate, RT_FRAME
     V_TEST_PTR rax, rcx
     ja .rss_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     jne .rss_type
     cmp qword [rax + PyBytesObject.ob_size], (MT_N + 1) * 4
     jne .rss_size

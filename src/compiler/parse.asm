@@ -188,14 +188,11 @@ DEF_FUNC_LOCAL par_target_noun, PTN_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .tn_none
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .tn_true
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     je .tn_false
-    lea rcx, [rel ellipsis_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, ellipsis_singleton
     je .tn_ellipsis
     CSTRING rax, "literal"
     leave
@@ -410,11 +407,9 @@ DEF_FUNC par_bad_target, PBT_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .pbt_drop_tail
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .pbt_drop_tail
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     jne .pbt_keep_tail
 .pbt_drop_tail:
     mov qword [rbp - PBT_TAIL], 0
@@ -3859,11 +3854,9 @@ DEF_FUNC in_walrus, IW_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .bt_none
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .bt_true
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     je .bt_false
     CSTRING rsi, "cannot use assignment expressions with literal"
     jmp .bt_report

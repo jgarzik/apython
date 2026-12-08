@@ -1358,11 +1358,9 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ja .las_type_error
 
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ext_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ext_from_tuple
 
 .ext_from_iterable:
@@ -2385,23 +2383,18 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     ja .lic_type_error         ; non-pointer → error
 
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .lic_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .lic_tuple
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .lic_dict_keys
     extern dict_keys_view_type
-    lea rcx, [rel dict_keys_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_keys_view_type
     je .lic_dict_view_keys
     extern dict_values_view_type
-    lea rcx, [rel dict_values_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_values_view_type
     je .lic_dict_view_vals
     jmp .lic_generic
 
@@ -2732,8 +2725,7 @@ DEF_FUNC obj_length_hint, OLH_FRAME
     test rax, rax
     jz .olh_hint_none
     extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .olh_hint_drop
     push rax
     sub rsp, 8
@@ -2838,14 +2830,11 @@ DEF_FUNC list_type_call, LTC_FRAME
     V_TEST_PTR rdi, rax
     ja .ltc_make_list
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ltc_from_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ltc_from_tuple
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ltc_check_range
     mov r13, [rdi + PyStrObject.ob_size]
     cmp r13, [rdi + PyStrObject.ob_length]
@@ -2942,14 +2931,11 @@ DEF_FUNC list_type_call, LTC_FRAME
     leave
     ret
 .ltc_check_range:
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .ltc_from_dict_keys
-    lea rcx, [rel dict_keys_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_keys_view_type
     je .ltc_from_dict_view_keys
-    lea rcx, [rel dict_values_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_values_view_type
     je .ltc_from_dict_view_vals
     extern range_obj_type
     lea rcx, [rel range_obj_type]

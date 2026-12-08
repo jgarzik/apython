@@ -498,8 +498,7 @@ DEF_FUNC_LOCAL cem_check_not_eg_type, CNE_FRAME
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     extern tuple_type
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .cne_tuple
     ; Single type: check if subclass of BaseExceptionGroup
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
@@ -560,11 +559,9 @@ DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_ExceptionGroup_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_ExceptionGroup_type
     je .cds_builtin
-    lea rcx, [rel exc_BaseExceptionGroup_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_BaseExceptionGroup_type
     je .cds_builtin
     ; Subclass: invoke exc.split(match_type)
     mov [rbp - CDS_EG], rdi
@@ -596,8 +593,7 @@ DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
     V_TEST_PTR rbx, rax
     ja .cds_not_tuple
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .cds_not_tuple
     cmp qword [rbx + PyTupleObject.ob_size], 2
     jb .cds_bad_len

@@ -416,8 +416,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; modulus is ValueError "complex modulo", and complex.__pow__ is the
     ; generated three-argument wrapper, which calls this -- so looking it up
     ; would be a recursion with no floor.
-    lea rcx, [rel complex_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, complex_type
     je .pow_complex_modulo
     mov [rbp - POW_S1], rdi
     lea rsi, [rel complex_type]
@@ -438,11 +437,9 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .pow_three_not_int_bi
     extern method_wrapper_type
-    lea rdx, [rel method_wrapper_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, method_wrapper_type
     je .pow_three_not_int_bi
-    lea rdx, [rel int_type]
-    cmp [rax + PyBuiltinObject.func_owner], rdx
+    CMP_SYM qword [rax + PyBuiltinObject.func_owner], int_type
     jne .pow_three_not_int_bi
     mov rdi, rax
     call obj_decref
@@ -472,8 +469,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; NotImplemented from a by-name call means the type declined; if all three
     ; operands are integers, fall back to GMP modular pow.
     extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     je .pow_three_declined
     pop r13
     pop r12

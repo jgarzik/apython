@@ -700,8 +700,7 @@ DEF_FUNC_LOCAL marshal_require_str
     V_TEST_PTR rdi, rax
     ja .mrs_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .mrs_bad
     leave
     ret
@@ -715,8 +714,7 @@ DEF_FUNC_LOCAL marshal_require_bytes
     V_TEST_PTR rdi, rax
     ja .mrb_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .mrb_bad
     leave
     ret
@@ -730,8 +728,7 @@ DEF_FUNC_LOCAL marshal_require_tuple
     V_TEST_PTR rdi, rax
     ja .mrt_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .mrt_bad
     leave
     ret

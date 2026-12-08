@@ -1146,8 +1146,7 @@ DEF_FUNC_LOCAL range_obj_richcompare, RRC_FRAME
     V_TEST_PTR r12, rax
     ja .rrc_notimpl
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel range_obj_type]
-    cmp rax, rcx
+    IS_TYPE rax, range_obj_type
     jne .rrc_notimpl
 
     ; A wide range on either side is compared over objects: neither its
@@ -1353,11 +1352,9 @@ DEF_FUNC_BARE_LOCAL range_is_exact_int_or_bool
     V_TEST_PTR rdi, rax
     ja .rie_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .rie_yes
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .rie_yes
 .rie_no:
     xor eax, eax
@@ -1386,11 +1383,9 @@ DEF_FUNC_LOCAL range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     V_TEST_PTR rdi, rax
     ja .rai_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .rai_exact_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     jne .rai_no
 .rai_exact_int:
     push rdi
@@ -2285,7 +2280,7 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov [rbp - RCB_UPPER], rcx
     mov [rbp - RCB_NEG], r8
 
-    IS_NONE rdi, rax
+    IS_NONE rdi
     jne .rcb_given
     ; None: the end the step comes from.
     cmp qword [rbp - RCB_NEG], 0
@@ -2401,7 +2396,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     ; The slice's own step, defaulting to 1.
     mov rsi, [rbp - RWS_SLICE]
     mov rdi, [rsi + PySliceObject.step]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     jne .rws_step_given
     mov rax, V_INT(1)
     mov rdi, rax

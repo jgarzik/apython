@@ -948,8 +948,7 @@ DEF_FUNC_LOCAL et_elem_ass_subscript, EEAS_FRAME
     ; Slice assignment vs single-index assignment
     V_TEST_PTR rsi, rax
     ja .single_val
-    lea rcx, [rel slice_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, slice_type
     je .slice_val
 
 .single_val:

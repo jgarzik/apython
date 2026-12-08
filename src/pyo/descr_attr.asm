@@ -650,8 +650,7 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     ja .dfs_bad_dict
     extern dict_type
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .dfs_dict_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .dfs_bad_dict

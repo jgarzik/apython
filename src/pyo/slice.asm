@@ -475,7 +475,7 @@ sli_body:
     ; --- convert, which is where user code may run -------------------------
     ; step (default 1)
     mov rdi, [rbx + PySliceObject.step]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .step_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -493,7 +493,7 @@ sli_body:
     ; start
     mov qword [rbp - SLI_SNONE], 0
     mov rdi, [rbx + PySliceObject.start]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .start_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -507,7 +507,7 @@ sli_body:
     ; stop
     mov qword [rbp - SLI_TNONE], 0
     mov rdi, [rbx + PySliceObject.stop]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .stop_is_none
     call pyobj_to_i64
     ERR_M1 .sli_fail
@@ -747,8 +747,7 @@ DEF_FUNC_LOCAL smi_clamp_bound, SMCB_FRAME
     extern int_compare
     call int_compare
     extern bool_true
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     jne .smcb_done
     mov rdi, [rbp - SMCB_VAL]
     DECREF_V rdi, rcx
@@ -762,8 +761,7 @@ DEF_FUNC_LOCAL smi_clamp_bound, SMCB_FRAME
     mov rsi, [rbp - SMCB_HIGH]
     mov edx, 4                  ; PY_GT = 4
     call int_compare
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     jne .smcb_done
     mov rdi, [rbp - SMCB_VAL]
     DECREF_V rdi, rcx
@@ -791,8 +789,7 @@ DEF_FUNC_LOCAL smi_bound_index
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .sbi_ok
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .sbi_ok
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
@@ -855,7 +852,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     ; step (default 1)
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.step]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_step_none
     call smi_bound_index
     ERR_NULL .smi_failed
@@ -903,7 +900,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
 .smi_do_start:
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.start]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_start_none
     call smi_bound_index
     ERR_NULL .smi_failed
@@ -926,7 +923,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
 .smi_do_stop:
     mov rcx, [rbp - SMI_SELF]
     mov rdi, [rcx + PySliceObject.stop]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .smi_stop_none
     call smi_bound_index
     ERR_NULL .smi_failed

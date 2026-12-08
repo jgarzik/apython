@@ -621,8 +621,7 @@ DEF_FUNC frame_fast_to_locals, FTL_FRAME
     V_TEST_PTR rdi, rcx
     ja .ftl_new_empty
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .ftl_copy_dict
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .ftl_new_empty
@@ -681,8 +680,7 @@ DEF_FUNC frame_fast_to_locals, FTL_FRAME
     V_TEST_PTR rdx, rcx
     ja .ftl_have_value
     mov rcx, [rdx + PyObject.ob_type]
-    lea r8, [rel cell_type]
-    cmp rcx, r8
+    IS_TYPE rcx, cell_type
     jne .ftl_have_value
     mov rdx, [rdx + PyCellObject.ob_ref]
     test rdx, rdx

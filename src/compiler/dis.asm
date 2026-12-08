@@ -374,8 +374,7 @@ DEF_FUNC_LOCAL code_dump_all, DA_FRAME
     V_TEST_PTR rax, r8
     ja .next
     mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, code_type
     jne .next
     mov [rbp - DA_TMP], rax
     CSTRING rdi, `--- nested code object\n`

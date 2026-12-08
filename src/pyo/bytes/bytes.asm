@@ -504,8 +504,7 @@ DEF_FUNC bytearray_repr                ; + 2 pushes = 16, 16-aligned
     mov rbx, rdi
     lea r12, [rel bar_prefix]
     mov rsi, [rdi + PyObject.ob_type]
-    lea rax, [rel bytearray_type]
-    cmp rsi, rax
+    IS_TYPE rsi, bytearray_type
     je .bar_render
     lea rdi, [rel bar_name_template]
     call type_name_message     ; per-thread C string; bytes_repr_impl copies it
@@ -898,14 +897,11 @@ DEF_FUNC bytes_like_ptr_len, BPL_FRAME
     ja .bpl_no
     mov rbx, rdi
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bpl_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .bpl_bytearray
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bpl_memoryview
 
     ; Subclasses of bytes / bytearray use fast direct field access.
@@ -1123,8 +1119,7 @@ DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
 .bytes_cmp_chk_warn:
     mov rax, [rsi + PyObject.ob_type]
     extern str_type
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .bytes_cmp_warn_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bytes_cmp_ret_ni
@@ -1329,8 +1324,7 @@ DEF_FUNC bytes_mod_as_str, BMA_FRAME
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .bma_yes
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bma_yes
     ; Fall back to __bytes__ dunder on objects that implement it (PEP 461).
     CSTRING rsi, "__bytes__"
@@ -1411,8 +1405,7 @@ DEF_FUNC bytes_mod, BM_FRAME
     V_TEST_PTR rdi, rax         ; ja == not a pointer, so not bytes either
     ja .bm_decline
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     jne .bm_decline
     push rbx
     push r12
@@ -1573,8 +1566,7 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     V_TEST_PTR rdi, rax
     ja .bam_decline
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .bam_decline
 
     mov [rbp - BMOD_SELF], rdi
@@ -1716,8 +1708,7 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     lea r12, [r12 + PyBytesObject.data]
     jmp .bc_right_done
 .bc_right_bytearray:
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .bc_right_ba
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
     jz .bc_right_buf
@@ -1825,8 +1816,7 @@ DEF_FUNC bytes_repeat
 .brep_positive:
     cmp r12, 1
     jne .brep_alloc
-    lea rcx, [rel bytes_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, bytes_type
     jne .brep_alloc
     mov rax, rbx
     INCREF rax
@@ -2037,19 +2027,15 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ja .bls_bad_type
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bls_copy_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .bls_copy_bytearray
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bls_copy_view
     cmp qword [rbp - BLS_NARGS], 0
     jl .bls_try_buffer          ; iterable-only mode skips int/bool/__index__/str
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .bls_count_obj
     ; bytes(N(3)) for an int subclass is bytes(3): CPython takes any index
     ; here, and the wrapper is unwrapped on the way to the count.  bool is
@@ -2057,8 +2043,7 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ; bytes(True) was "'bool' object is not iterable".
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .bls_count_obj
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .bls_count_obj
 
     ; ...and anything else whose only numeric face is __index__.  CPython's
@@ -2161,8 +2146,7 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jmp .bls_fail
 
 .bls_not_index:
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .bls_need_encoding
 
 .bls_try_buffer:
@@ -2419,8 +2403,7 @@ DEF_FUNC byteslike_source, BLS_FRAME
     V_TEST_PTR rdi, rax
     ja .bls_enc_no_str
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .bls_encode
     mov [rbp - BLS_TMP], rdi
     mov rdi, rax
@@ -2870,12 +2853,10 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .btc_call_dunder
     extern proxy_type
-    lea rdi, [rel proxy_type]
-    cmp rcx, rdi
+    IS_TYPE rcx, proxy_type
     je .btc_call_dunder
     extern callableproxy_type
-    lea rdi, [rel callableproxy_type]
-    cmp rcx, rdi
+    IS_TYPE rcx, callableproxy_type
     jne .btc_no_dunder
 .btc_call_dunder:
     mov [rbp - BTC_BUF], rsi            ; args, across the call
@@ -2901,8 +2882,7 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     ; __bytes__ answers a Sub is a Sub.  A SUBCLASS constructor ADOPTS it
     ; instead, which is CPython's bytes_subtype_new: Other(C()) is an Other.
     mov rdx, [rbp - BTC_TYPE]
-    lea rcx, [rel bytes_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, bytes_type
     jne .btc_dunder_adopt
 .btc_return_bytes:
     pop rbx
@@ -2962,8 +2942,7 @@ DEF_FUNC bytes_type_call, BTC_FRAME
 .btc_have_buf:
     mov rcx, [rbp - BTC_LEN]
     mov rdx, [rbp - BTC_TYPE]
-    lea rax, [rel bytes_type]
-    cmp rdx, rax
+    IS_TYPE rdx, bytes_type
     je .btc_exact
     lea rdi, [rcx + PyBytesObject.data + 8]
     ; A subclass carrying a __dict__ at its tail needs one more word for it.

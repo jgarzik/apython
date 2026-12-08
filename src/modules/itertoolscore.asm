@@ -132,7 +132,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 
     ; 2-arg form: islice(iterable, stop)
     mov rdi, [rsi + ARG1]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
@@ -146,7 +146,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 .isn_34:
     ; 3/4-arg form: islice(iterable, start, stop[, step])
     mov rdi, [rsi + ARG1]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .isn_parse_stop34
     call islice_parse_index
     test rdx, rdx
@@ -156,7 +156,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
 .isn_parse_stop34:
     mov rsi, [rbp - ISN_ARGS]
     mov rdi, [rsi + ARG2]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
@@ -177,7 +177,7 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     jb .isn_have_args
     mov rsi, [rbp - ISN_ARGS]
     mov rdi, [rsi + ARG3]
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .isn_have_args
     call islice_parse_index
     test rdx, rdx

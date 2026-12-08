@@ -603,8 +603,7 @@ DEF_FUNC_LOCAL sre_match_resolve_group_idx, RGI_FRAME
 
     mov rax, [rsi + PyObject.ob_type]
     extern int_type
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .rgi_heap_int
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jnz .rgi_heap_int
@@ -638,8 +637,7 @@ DEF_FUNC_LOCAL sre_match_resolve_group_idx, RGI_FRAME
     V_TEST_PTR rax, rdx
     ja .rgi_idx_bad
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .rgi_idx_heap
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .rgi_idx_bad_decref
@@ -896,7 +894,7 @@ DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     mov rsi, rcx
     call sre_match_get_group_str    ; err: 1..groups, all in range
     ; If None and default was given, substitute default
-    IS_NONE rax, rcx
+    IS_NONE rax
     jne .groups_use_val
     ; Use default instead of None (borrowed ref, needs INCREF for tuple)
     mov rax, [rbp - GS_DEFAULT]
@@ -1181,7 +1179,7 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
     ; not own, and the interpreter read freed memory at shutdown, when whichever
     ; of the two died first took the string with it.  groups() has always done
     ; this; groupdict() did not.
-    IS_NONE rax, r8
+    IS_NONE rax
     jne .gd_use_val
     mov rax, [rbp - GD_DEFAULT]
     INCREF_V rax, rdx
@@ -1261,8 +1259,7 @@ DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
     jmp .ex_kind_ok
 .ex_want_bytes:
     extern bytes_type
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .ex_kind_ok
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jz .ex_type

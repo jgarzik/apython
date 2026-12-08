@@ -281,8 +281,7 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     V_TEST_PTR r13, rax
     ja .te_sentinels_drop
     extern list_type
-    lea rax, [rel list_type]
-    cmp [r13 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r13, list_type
     jne .te_sentinels_drop
     xor r14d, r14d
 .te_sent_loop:
@@ -294,8 +293,7 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     V_TEST_PTR r15, rax
     ja .te_sent_loop
     extern tuple_type
-    lea rax, [rel tuple_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, tuple_type
     jne .te_sent_loop
     cmp qword [r15 + PyTupleObject.ob_size], 2
     jne .te_sent_loop
@@ -1002,8 +1000,7 @@ DEF_FUNC_LOCAL tc_owned_lock_new, OLN_FRAME
     V_TEST_PTR r12, rax
     ja .oln_bad_arg
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .oln_bad_arg
 
     mov edi, PyOwnedLockObject_size

@@ -322,8 +322,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
 
     ; Remap before interpreting the third argument. Only exact OSError may
     ; turn into BlockingIOError and treat that argument as a write count.
-    lea rcx, [rel exc_OSError_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, exc_OSError_type
     jne .third
     mov r12, [rbp - ONW_ERRNO]
     mov rdi, r12
@@ -357,8 +356,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     LOAD_NONE rsi
     cmp r12, rsi
     je .allocate
-    lea rcx, [rel exc_BlockingIOError_type]
-    cmp [rbp - ONW_TYPE], rcx
+    CMP_SYM qword [rbp - ONW_TYPE], exc_BlockingIOError_type
     jne .filename
     mov rdi, r12
     call oserror_is_number

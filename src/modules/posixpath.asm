@@ -127,8 +127,7 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     V_TEST_PTR rdi, rax
     ja .ppa_bad                 ; an immediate is never a path
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .ppa_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .ppa_str

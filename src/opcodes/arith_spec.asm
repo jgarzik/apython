@@ -70,16 +70,14 @@ op_binop_add_int_heap:
     jae .aih_l_ok
     V_TEST_PTR rdi, rcx
     ja .aih_deopt
-    lea rcx, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, int_type
     jne .aih_deopt
 .aih_l_ok:
     V_IS_INT rsi, rcx
     jae .aih_r_ok
     V_TEST_PTR rsi, rcx
     ja .aih_deopt
-    lea rcx, [rel int_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, int_type
     jne .aih_deopt
 .aih_r_ok:
     PUBLISH_FRAME
@@ -129,16 +127,14 @@ op_binop_sub_int_heap:
     jae .sih_l_ok
     V_TEST_PTR rdi, rcx
     ja .sih_deopt
-    lea rcx, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, int_type
     jne .sih_deopt
 .sih_l_ok:
     V_IS_INT rsi, rcx
     jae .sih_r_ok
     V_TEST_PTR rsi, rcx
     ja .sih_deopt
-    lea rcx, [rel int_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, int_type
     jne .sih_deopt
 .sih_r_ok:
     PUBLISH_FRAME
@@ -273,16 +269,14 @@ op_binop_mul_int_heap:
     jae .mih_l_ok
     V_TEST_PTR rdi, rcx
     ja .mih_deopt
-    lea rcx, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, int_type
     jne .mih_deopt
 .mih_l_ok:
     V_IS_INT rsi, rcx
     jae .mih_r_ok
     V_TEST_PTR rsi, rcx
     ja .mih_deopt
-    lea rcx, [rel int_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, int_type
     jne .mih_deopt
 .mih_r_ok:
     PUBLISH_FRAME

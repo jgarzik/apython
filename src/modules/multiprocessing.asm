@@ -95,8 +95,7 @@ DEF_FUNC_LOCAL mp_str_arg, 8            ; + 1 push = 16-aligned
     ja .bad_type
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .check_nul
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_type

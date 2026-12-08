@@ -521,7 +521,7 @@ DEF_FUNC posix_listdir, PLD_FRAME
     test rsi, rsi
     jz .pld_dot
     mov rdi, [rdi]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .pld_dot
     mov [rbp - PLD_PATH], rdi
     CSTRING rsi, "listdir: path"
@@ -1760,11 +1760,9 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     V_TEST_PTR rdi, rax
     ja .pio_int_arg                 ; an immediate: an integer argument
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .pio_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .pio_int_arg
     mov rsi, [rdi + PyByteArrayObject.ob_bytes]
     mov rdx, [rdi + PyByteArrayObject.ob_size]
@@ -2172,8 +2170,7 @@ DEF_FUNC_LOCAL posix_utime, PUT_FRAME
     V_TEST_PTR rdi, rax
     ja .put_bad_times
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .put_bad_times
     cmp qword [rdi + PyTupleObject.ob_size], 2
     jne .put_bad_times
@@ -2554,8 +2551,7 @@ DEF_FUNC_LOCAL posix_fspath, PFS_FRAME
     V_TEST_PTR rdi, rax
     ja .pfs_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .pfs_self
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .pfs_self

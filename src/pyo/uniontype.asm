@@ -289,8 +289,7 @@ DEF_FUNC union_operand_ok
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .uok_yes
-    lea rcx, [rel union_type]
-    cmp rax, rcx
+    IS_TYPE rax, union_type
     je .uok_yes
     ; A generic alias or any subclass of one -- collections.abc's
     ; _CallableGenericAlias is that -- as CPython's PyObject_TypeCheck asks.

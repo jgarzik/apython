@@ -1571,8 +1571,7 @@ DEF_FUNC_LOCAL js_parse_array, JPA_FRAME
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .fail_list
-    lea rcx, [rel exc_StopIteration_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, exc_StopIteration_type
     jne .fail_list
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rax
@@ -1829,8 +1828,7 @@ DEF_FUNC_LOCAL js_parse_object, JPO_FRAME
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .fail_acc
-    lea rcx, [rel exc_StopIteration_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, exc_StopIteration_type
     jne .fail_acc
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rax

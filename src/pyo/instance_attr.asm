@@ -130,8 +130,7 @@ DEF_FUNC instance_getattr, IGA_FRAME
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .iga_drop_call
-    lea r8, [rel object_method_getattribute]
-    cmp [rax + PyBuiltinObject.func_ptr], r8
+    CMP_SYM qword [rax + PyBuiltinObject.func_ptr], object_method_getattribute
     jne .iga_drop_call
     mov rdi, rax
     call obj_decref
@@ -545,8 +544,7 @@ DEF_FUNC type_refresh_attr_flags
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .trg_drop_set
-    lea r8, [rel object_method_getattribute]
-    cmp [rax + PyBuiltinObject.func_ptr], r8
+    CMP_SYM qword [rax + PyBuiltinObject.func_ptr], object_method_getattribute
     jne .trg_drop_set
     mov rdi, rax
     call obj_decref
@@ -860,8 +858,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; A getset descriptor calls its getter.  int, float and complex register
     ; real/imag/numerator/denominator this way, and a subclass instance
     ; reaches them here rather than through the base's tp_getattr.
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, getset_descr_type
     je .found_getset
 
     ; Check for staticmethod/classmethod/property → return raw descriptor
@@ -1396,8 +1393,7 @@ DEF_FUNC instance_setattr, ISA_FRAME
     mov rax, [rcx + PyTypeObject.tp_descr_set]
     test rax, rax
     jz .sa_drop_no_slot
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, getset_descr_type
     jne .sa_call_descr_set
     test qword [r14 + PyGetSetDescrObject.gs_flags], GS_LAYOUT
     jnz .sa_drop_no_slot
@@ -1758,8 +1754,7 @@ DEF_FUNC_LOCAL isc_count_slots, ICS_FRAME
     mov rax, [rax + rdx + DictEntry.value]
     V_TEST_PTR rax, rcx
     ja .ics_loop
-    lea rcx, [rel member_descr_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, member_descr_type
     jne .ics_loop
     inc qword [rbp - ICS_CNT]
     mov rdx, [rbp - ICS_OTHER]
@@ -1773,8 +1768,7 @@ DEF_FUNC_LOCAL isc_count_slots, ICS_FRAME
     call dict_get_mro
     V_TEST_PTR rax, rcx
     ja .ics_mismatch
-    lea rcx, [rel member_descr_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, member_descr_type
     sete bl
     push rax
     sub rsp, 8
@@ -2025,8 +2019,7 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     ja .ocsn_bad_type
     mov rcx, [rax + PyObject.ob_type]
     extern list_type
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     je .ocsn_is_list
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS
     jz .ocsn_bad_type

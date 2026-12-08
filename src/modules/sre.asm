@@ -80,7 +80,7 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
 
     ; args[4] = groupindex (dict or None)
     mov rax, [rdi + ARG4]
-    IS_NONE rax, rcx
+    IS_NONE rax
     jne .have_groupindex
     xor eax, eax               ; NULL for None
 .have_groupindex:
@@ -88,7 +88,7 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
 
     ; args[5] = indexgroup (tuple or None)
     mov rax, [rdi + ARG5]
-    IS_NONE rax, rcx
+    IS_NONE rax
     jne .have_indexgroup
     xor eax, eax
 .have_indexgroup:

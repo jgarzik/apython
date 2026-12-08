@@ -1357,8 +1357,7 @@ DEF_FUNC_LOCAL cg_seed_doc_const, CSD_FRAME
     V_TEST_PTR rax, rcx
     ja .csd_none
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .csd_none
     mov rsi, rax
     mov rdi, [rbp - CSD_UNIT]

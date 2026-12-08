@@ -2900,6 +2900,319 @@ def check_arg_slots(files):
     return bad
 
 
+_L_GPRS = ('rax', 'rbx', 'rcx', 'rdx', 'rsi', 'rdi', 'rbp', 'rsp',
+           'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15')
+_L_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
+_L_SYSV_ARGS = ('rdi', 'rsi', 'rdx', 'rcx', 'r8', 'r9')
+_L_REG_CANON = {r: r for r in _L_GPRS}
+for _b, _als in (
+    ('rax', ('eax', 'ax', 'al', 'ah')), ('rbx', ('ebx', 'bx', 'bl', 'bh')),
+    ('rcx', ('ecx', 'cx', 'cl', 'ch')), ('rdx', ('edx', 'dx', 'dl', 'dh')),
+    ('rsi', ('esi', 'si', 'sil')), ('rdi', ('edi', 'di', 'dil')),
+    ('rbp', ('ebp', 'bp', 'bpl')), ('rsp', ('esp', 'sp', 'spl')),
+):
+    for _a in _als:
+        _L_REG_CANON[_a] = _b
+for _i in range(8, 16):
+    _r = 'r%d' % _i
+    for _s in ('d', 'w', 'b'):
+        _L_REG_CANON[_r + _s] = _r
+_L_FULL_WRITE = (set(_L_GPRS)
+                 | {'eax', 'ebx', 'ecx', 'edx', 'esi', 'edi', 'ebp', 'esp'}
+                 | {'r%dd' % i for i in range(8, 16)})
+_L_ALL_GPRS = frozenset(_L_GPRS)
+_L_REG_TOK = re.compile(r'\b(' + '|'.join(sorted(_L_REG_CANON, key=len, reverse=True)) + r')\b')
+
+
+def _liveness_regs_in(expr):
+    return {_L_REG_CANON[m] for m in _L_REG_TOK.findall(expr)}
+
+
+def _collect_callee_info(files):
+    """Map DEF_FUNC* name -> (is_preserve, arg_regs_set) from docblocks."""
+    scan = set(files)
+    if os.path.isdir('src'):
+        scan |= {p for p in glob.glob('src/**/*.asm', recursive=True) if p not in GENERATED}
+    info = {}
+    for f in sorted(scan):
+        lines = open(f).read().splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', line)
+            if not m:
+                continue
+            fn = m.group(1)
+            j = i - 1
+            while j >= 0:
+                s = lines[j].strip()
+                if (not s or s.startswith(('global ', 'extern ', 'align '))
+                        or re.match(r'^\w+\s+equ\b', s)
+                        or (s.startswith(';') and not s.startswith(';;'))):
+                    j -= 1
+                    continue
+                break
+            doc = []
+            while j >= 0 and lines[j].startswith(';;'):
+                doc.append(lines[j])
+                j -= 1
+            doc_s = '\n'.join(doc)
+            is_pres = bool(re.search(r'ABI:\s*preserve\b', doc_s))
+            sig = ''
+            for dl in doc:
+                if '->' in dl and '(' in dl:
+                    sig = dl.split('->')[0]
+                    break
+            if sig:
+                in_p = sig[sig.find('(') + 1:sig.rfind(')')] if ')' in sig else sig
+                named = {_L_REG_CANON[r] for r in _L_REG_TOK.findall(in_p)}
+                if named:
+                    args = named
+                elif not in_p.strip() or in_p.strip() == 'void':
+                    args = set()
+                else:
+                    nparams = len([x for x in in_p.split(',') if x.strip()])
+                    args = set(_L_SYSV_ARGS[:min(nparams, 6)])
+            else:
+                args = set(_L_SYSV_ARGS)
+            info[fn] = (is_pres, args)
+    return info
+
+
+def _inst_use_def(code, callee_info):
+    parts = code.split(None, 1)
+    if not parts:
+        return set(), set()
+    mn = parts[0]
+    ops = [x.strip() for x in parts[1].split(',')] if len(parts) > 1 else []
+    if mn in ('extern', 'global', 'align', 'COLD_BEGIN', 'COLD_END', 'nop', 'ud2',
+              'hlt', 'cld', 'mfence', 'lfence', 'sfence', 'pause', 'NORETURN_ALIGN'):
+        return set(), set()
+    if mn == 'call' and len(ops) == 1:
+        tgt = ops[0]
+        if tgt in callee_info:
+            is_pres, args = callee_info[tgt]
+            if is_pres:
+                return set(args), set()
+            return set(args), set(_L_CALLER_SAVED) - set(args)
+        if re.match(r'^[a-zA-Z_]\w*$', tgt):
+            return set(_L_SYSV_ARGS) | {'rax'}, {'r10', 'r11'}
+        return set(_L_ALL_GPRS), set()
+    if mn in ('mov', 'movzx', 'movsx', 'movsxd', 'lea', 'cmove', 'cmovne',
+              'cmovz', 'cmovnz', 'cmovl', 'cmovle', 'cmovg', 'cmovge',
+              'cmova', 'cmovae', 'cmovb', 'cmovbe') and len(ops) == 2:
+        dst, src = ops
+        u = _liveness_regs_in(src)
+        if mn.startswith('cmov') or '[' in dst:
+            return u | _liveness_regs_in(dst), set()
+        if dst in _L_FULL_WRITE:
+            return u, {_L_REG_CANON[dst]}
+        return u | _liveness_regs_in(dst), set()
+    if mn == 'xor' and len(ops) == 2 and ops[0] == ops[1] and ops[0] in _L_FULL_WRITE:
+        return set(), {_L_REG_CANON[ops[0]]}
+    if mn in ('cmp', 'test', 'add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'sar',
+              'rol', 'ror', 'imul', 'bt', 'bts', 'btr', 'btc', 'adc', 'sbb', 'xadd',
+              'xchg', 'inc', 'dec', 'neg', 'not', 'bsf', 'bsr', 'tzcnt', 'popcnt', 'bswap'):
+        return _liveness_regs_in(code[len(mn):]), set()
+    if mn.startswith('set'):
+        return _liveness_regs_in(code[len(mn):]), set()
+    if mn == 'push':
+        return _liveness_regs_in(code[len(mn):]) | {'rsp'}, set()
+    if mn == 'pop' and len(ops) == 1 and ops[0] in _L_FULL_WRITE:
+        return {'rsp'}, {_L_REG_CANON[ops[0]]}
+    if mn in ('movq', 'movsd', 'movaps', 'movups', 'movdqu', 'movdqa', 'cvtsi2sd',
+              'cvttsd2si', 'addsd', 'subsd', 'mulsd', 'divsd', 'ucomisd', 'comisd',
+              'xorps', 'xorpd', 'pxor', 'pcmpeqb', 'pmovmskb', 'roundsd'):
+        if len(ops) == 2 and ops[0] in _L_FULL_WRITE:
+            return _liveness_regs_in(ops[1]), {_L_REG_CANON[ops[0]]}
+        return _liveness_regs_in(code[len(mn):]), set()
+    if mn in ('cdq', 'cqo'):
+        return {'rax'}, {'rdx'}
+    if mn == 'cdqe':
+        return {'rax'}, set()
+    if mn == 'leave':
+        return {'rbp'}, {'rbp', 'rsp'}
+    if mn == 'ret':
+        return {'rax', 'rdx', 'rbx', 'r12', 'r13', 'r14', 'r15', 'rbp', 'rsp'}, set()
+    if mn in ('DISPATCH', 'DISPATCH_SKIP'):
+        return {'rbx', 'r12', 'r13', 'r15'}, {'rax', 'rcx'}
+    if mn in ('DISPATCH_S1', 'DISPATCH_S1_SKIP'):
+        return {'rbx', 'r12', 'r13', 'r14', 'r15'}, {'rax', 'rcx'}
+    if mn in ('RAISE', 'FAIL', 'SET_EXC'):
+        return set(), set()
+    if mn in ('RET_NULL', 'RET_NONE', 'RET_TRUE', 'RET_FALSE'):
+        return set(), {'rax'}
+    if mn == 'LOAD_NONE' and len(ops) == 1 and ops[0] in _L_FULL_WRITE:
+        return set(), {_L_REG_CANON[ops[0]]}
+    if mn in ('CSTRING', 'CSTRING_DUNDER') and len(ops) >= 1 and ops[0] in _L_FULL_WRITE:
+        return set(), {_L_REG_CANON[ops[0]]}
+    if mn in ('VPUSH', 'VPUSH_PTR') and len(ops) == 1:
+        return _liveness_regs_in(ops[0]) | {'r13'}, set()
+    if mn in ('VPOP', 'VPEEK') and len(ops) == 1 and ops[0] in _L_FULL_WRITE:
+        return {'r13'}, {_L_REG_CANON[ops[0]]}
+    if mn in ('VPUSH_NONE', 'VPUSH_NULL', 'VDROP', 'VUNDROP'):
+        return {'r13'}, set()
+    if mn in ('IS_NONE', 'IS_TYPE', 'IS_OBJ_TYPE', 'CMP_SYM'):
+        return _liveness_regs_in(code[len(mn):]), set()
+    if mn in ('V_TEST_PTR', 'V_IS_INT', 'V_IS_FLOAT', 'V_EXACT_INT_OR',
+              'V_FROM_F64', 'V_FROM_I64') and len(ops) >= 2 and ops[1] in _L_FULL_WRITE:
+        return _liveness_regs_in(ops[0]), {_L_REG_CANON[ops[1]]}
+    if mn in ('V_TO_F64', 'V_TO_I64') and len(ops) == 1:
+        return _liveness_regs_in(ops[0]), set()
+    if mn in ('ERR_NULL', 'ERR_PENDING', 'ERR_M1', 'ERR_NULL_JUMP',
+              'ERR_PENDING_JUMP', 'ERR_M1_JUMP', 'GETATTR_HOOK_SKIP'):
+        return {'rax'}, set()
+    if mn in ('ERR_DICT_GET', 'ERR_DICT_IDX', 'ERR_DICT_GET_JUMP', 'ERR_DICT_IDX_JUMP'):
+        return {'rax', 'rdx'}, set()
+    if mn == 'PUBLISH_FRAME':
+        d = {_L_REG_CANON[ops[0]]} if (len(ops) == 1 and ops[0] in _L_FULL_WRITE) else {'rdx'}
+        return {'rbx', 'r12', 'r13'}, d
+    if mn == 'PUBLISH_SP_VM':
+        return {'r12', 'r13'}, set()
+    if mn in ('INCREF_V', 'INCREF_V_VM', 'INCREF_OBJ', 'INCREF_OBJ_VM',
+              'DECREF_V', 'XDECREF_V', 'DECREF_V_VM', 'XDECREF_V_VM', 'DECREF_V_LEAF',
+              'DECREF_OBJ', 'DECREF_OBJ_VM', 'DECREF_OBJ_LEAF') and len(ops) == 2 and ops[1] in _L_FULL_WRITE:
+        return _liveness_regs_in(ops[0]) | {'r15'}, {_L_REG_CANON[ops[1]]}
+    if mn in ('INCREF', 'INCREF_VM', 'DECREF_REG', 'DECREF_REG_VM', 'DECREF', 'DECREF_VM') and len(ops) == 1:
+        return _liveness_regs_in(ops[0]) | {'r15'}, set()
+    if mn in ('OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2'):
+        return _liveness_regs_in(code[len(mn):]), set()
+    if mn in ('RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+              'IC_READ_LOCK_VM', 'IC_READ_UNLOCK_VM', 'CHECK_EVAL_SIGNALS', 'C_RECURSION_LEAVE'):
+        return set(), set()
+    if mn == 'LOAD_CO_NAMES' and len(ops) == 1 and ops[0] in _L_FULL_WRITE:
+        return {'r15'}, {_L_REG_CANON[ops[0]]}
+    if mn == 'LOAD_INST_DICT' and len(ops) >= 2 and ops[0] in _L_FULL_WRITE:
+        return _liveness_regs_in(ops[1]), {_L_REG_CANON[ops[0]]}
+    if mn in ('NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET'):
+        return {'rdx'}, {'rax'}
+    if mn.startswith('j'):
+        return set(), set()
+    return set(_L_ALL_GPRS), set()
+
+
+def check_dead_lea_cmp(files):
+    """Flag `lea tmp, [rel sym]` + `cmp lhs, tmp` when backward CFG liveness
+    proves `tmp` is dead after the compare.
+
+    Because the binary links `-no-pie` below 2 GiB, immediate-symbol compares
+    (`IS_TYPE`, `IS_OBJ_TYPE`, `IS_NONE`, `CMP_SYM`) eliminate the `lea`
+    instruction and free the scratch register.  Waive intentional `lea`+`cmp`
+    pairs with `; lint: keep-lea`.
+    """
+    callee_info = _collect_callee_info(files)
+    bad = []
+    for path in files:
+        if path in GENERATED:
+            continue
+        lines = open(path).read().splitlines()
+        idx = 0
+        while idx < len(lines):
+            m = re.match(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)([^\n]*)$', lines[idx])
+            if not m:
+                idx += 1
+                continue
+            fn, hdr = m.group(1), m.group(2)
+            end = idx + 1
+            while end < len(lines) and not lines[end].startswith('END_FUNC'):
+                end += 1
+            if '%' not in hdr and '%' not in fn:
+                insns, labels, label_at = [], {}, set()
+                for k in range(idx + 1, end):
+                    code = lines[k].split(';')[0].strip()
+                    if not code or code.startswith('%'):
+                        continue
+                    lm = re.match(r'^(\.?\w+):(.*)$', code)
+                    if lm:
+                        labels[lm.group(1)] = len(insns)
+                        label_at.add(len(insns))
+                        rest = lm.group(2).strip()
+                        if rest:
+                            insns.append((k + 1, rest, lines[k]))
+                    else:
+                        insns.append((k + 1, code, lines[k]))
+                n = len(insns)
+                if n >= 2:
+                    succ = [[] for _ in range(n)]
+                    uses = [set() for _ in range(n)]
+                    defs = [set() for _ in range(n)]
+                    for i, (ln, code, raw) in enumerate(insns):
+                        uses[i], defs[i] = _inst_use_def(code, callee_info)
+                        mn = code.split()[0]
+                        if mn in ('ret', 'ud2', 'hlt', 'DISPATCH', 'DISPATCH_S1',
+                                  'DISPATCH_SKIP', 'DISPATCH_S1_SKIP', 'RAISE', 'FAIL'):
+                            continue
+                        jm = _ARG_JMP_RE.match(code)
+                        if jm:
+                            t = labels.get(jm.group(1))
+                            if t is not None and t < n:
+                                succ[i].append(t)
+                            else:
+                                uses[i] = set(_L_ALL_GPRS)
+                            continue
+                        jcm = _ARG_JCC_RE.match(code)
+                        if jcm:
+                            t = labels.get(jcm.group(1))
+                            if t is not None and t < n:
+                                succ[i].append(t)
+                            else:
+                                uses[i] = set(_L_ALL_GPRS)
+                            if i + 1 < n:
+                                succ[i].append(i + 1)
+                            continue
+                        ml = re.search(r'(?:^|\s|,)(\.\w+)\s*$', code)
+                        if ml:
+                            t = labels.get(ml.group(1))
+                            if t is not None and t < n:
+                                succ[i].append(t)
+                        if i + 1 < n:
+                            succ[i].append(i + 1)
+                    live_in = [set() for _ in range(n)]
+                    live_out = [set() for _ in range(n)]
+                    changed = True
+                    while changed:
+                        changed = False
+                        for i in range(n - 1, -1, -1):
+                            out_i = set()
+                            for s in succ[i]:
+                                out_i |= live_in[s]
+                            in_i = uses[i] | (out_i - defs[i])
+                            if out_i != live_out[i] or in_i != live_in[i]:
+                                live_out[i], live_in[i] = out_i, in_i
+                                changed = True
+                    for i in range(n - 1):
+                        if (i + 1) in label_at:
+                            continue
+                        ln1, c1, r1 = insns[i]
+                        ln2, c2, r2 = insns[i + 1]
+                        if 'lint: keep-lea' in r1 or 'lint: keep-lea' in r2:
+                            continue
+                        m1 = re.match(r'^lea\s+(r\w+)\s*,\s*\[rel\s+(\w+)\]$', c1)
+                        if not m1:
+                            continue
+                        tmp, sym = m1.group(1), m1.group(2)
+                        if tmp not in _L_GPRS:
+                            continue
+                        m2 = re.match(r'^cmp\s+(.+?)\s*,\s*%s$' % re.escape(tmp), c2)
+                        if not m2:
+                            continue
+                        lhs = m2.group(1).strip()
+                        if tmp in _liveness_regs_in(lhs) or tmp in live_out[i + 1]:
+                            continue
+                        if '[' in lhs:
+                            hint = "use `IS_OBJ_TYPE` or `CMP_SYM qword %s, %s`" % (lhs, sym)
+                        elif sym == 'none_singleton':
+                            hint = "use `IS_NONE %s`" % lhs
+                        elif sym.endswith(('_type', '_metatype')):
+                            hint = "use `IS_TYPE %s, %s`" % (lhs, sym)
+                        else:
+                            hint = "use `CMP_SYM %s, %s`" % (lhs, sym)
+                        bad.append((path, ln1,
+                                    "dead scratch %s in `lea %s, [rel %s]` + `%s` in %s"
+                                    % (tmp, tmp, sym, c2, fn),
+                                    hint))
+            idx = end + 1
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2993,6 +3306,7 @@ def main():
                 + check_rodata_strings(everything)
                 + check_method_naming(everything)
                 + check_arg_slots(everything)
+                + check_dead_lea_cmp(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

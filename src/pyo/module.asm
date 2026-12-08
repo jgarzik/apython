@@ -200,8 +200,7 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     mov rax, [rax + DictEntry.value]
     V_TEST_PTR rax, r9
     ja .next
-    lea r9, [rel builtin_func_type]
-    cmp [rax + PyObject.ob_type], r9
+    IS_OBJ_TYPE rax, builtin_func_type
     jne .next
     cmp qword [rax + PyBuiltinObject.func_owner], 0
     jne .next
@@ -841,8 +840,7 @@ DEF_FUNC module_repr, MR_FRAME
     ja .mr_fallback
     mov [rbp - MR_MOD], rax
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel module_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, module_type
     jne .mr_drop_mod_fb
     mov rax, [rax + PyModuleObject.mod_dict]
     test rax, rax
@@ -955,8 +953,7 @@ DEF_FUNC module_repr, MR_FRAME
     V_TEST_PTR rax, rdx
     ja .mr_no_file
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .mr_save_file
     mov rdi, rax
     call obj_decref
@@ -1543,8 +1540,7 @@ DEF_FUNC_LOCAL namespace_repr, NR_FRAME
     ; "types.SimpleNamespace".
     mov rax, [rbp - NR_SELF]
     mov rax, [rax + PyObject.ob_type]
-    lea rcx, [rel namespace_type]
-    cmp rax, rcx
+    IS_TYPE rax, namespace_type
     je .nr_own_name
     mov rsi, [rax + PyTypeObject.tp_name]
     jmp .nr_prefix
@@ -1867,8 +1863,7 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     V_TEST_PTR rdi, rax
     ja .mtn_bad_name
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .mtn_bad_name
 
     mov rdx, [rbp - MTN_TYPE]   ; the class that was called, not module_type
@@ -2074,8 +2069,7 @@ DEF_FUNC module_method_init, MMI_FRAME
     V_TEST_PTR rdx, rax
     ja .mmi_bad_name
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .mmi_bad_name
 
     ; The name, in the field and in the dict both.

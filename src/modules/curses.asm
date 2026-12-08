@@ -364,13 +364,11 @@ DEF_FUNC curses_ch_arg, 8
     V_TEST_PTR rdi, rax
     ja .is_int
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
 .is_int:
     mov rdi, rbx
@@ -470,13 +468,11 @@ DEF_FUNC curses_bytes_or_str, 8
     V_TEST_PTR rdi, rax
     ja .bad_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
     jmp .bad_type
 .is_str:
@@ -582,8 +578,7 @@ DEF_FUNC_LOCAL curses_update_lines_cols_impl, CULC_FRAME
     V_TEST_PTR rax, rcx
     ja .drop_mod
     extern module_type
-    lea rcx, [rel module_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, module_type
     jne .drop_mod
     mov rdi, [rax + PyModuleObject.mod_dict]
     test rdi, rdi

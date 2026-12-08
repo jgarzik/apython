@@ -340,20 +340,16 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
 .tcf_no_map:
 
     ; METHOD_DESCRIPTOR: function, method_descriptor, wrapper_descriptor
-    lea rdx, [rel func_type]
-    cmp rbx, rdx
+    IS_TYPE rbx, func_type
     je .tcf_set_md
     extern method_descriptor_type
-    lea rdx, [rel method_descriptor_type]
-    cmp rbx, rdx
+    IS_TYPE rbx, method_descriptor_type
     je .tcf_set_md
     extern wrapper_descriptor_type
-    lea rdx, [rel wrapper_descriptor_type]
-    cmp rbx, rdx
+    IS_TYPE rbx, wrapper_descriptor_type
     je .tcf_set_md
     extern lru_cache_type
-    lea rdx, [rel lru_cache_type]
-    cmp rbx, rdx
+    IS_TYPE rbx, lru_cache_type
     jne .tcf_no_md
 .tcf_set_md:
     or eax, CPY_TPFLAGS_METHOD_DESCRIPTOR
@@ -412,12 +408,10 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     ja .tcf_abs_truth
     mov rcx, [rax + PyObject.ob_type]
     extern set_type
-    lea rdx, [rel set_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, set_type
     je .tcf_abs_set
     extern frozenset_type
-    lea rdx, [rel frozenset_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, frozenset_type
     jne .tcf_abs_generic
 .tcf_abs_set:
     cmp qword [rax + PyDictObject.ob_size], 0
@@ -604,8 +598,7 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     V_TEST_PTR rsi, rax
     ja .tsb_type_err
     extern tuple_type
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .tsb_type_err
     mov rcx, [rsi + PyTupleObject.ob_size]
     test rcx, rcx
@@ -1193,8 +1186,7 @@ DEF_FUNC type_setattr
     test rsi, rsi
     jz .ts_not_name
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .ts_not_name
     lea rdi, [rsi + PyStrObject.data]
     push rsi
@@ -2104,8 +2096,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test ecx, TYPE_FLAG_TUPLE_SUBCLASS
     jnz .tga_return_layout_int
     extern memoryview_type
-    lea rax, [rel memoryview_type]
-    cmp r12, rax
+    IS_TYPE r12, memoryview_type
     je .tga_return_layout_int
     mov edi, 1
     test ecx, TYPE_FLAG_BYTES_SUBCLASS
@@ -2114,8 +2105,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test ecx, TYPE_FLAG_INT_SUBCLASS
     jnz .tga_return_layout_int
     extern bool_type
-    lea rax, [rel bool_type]
-    cmp r12, rax
+    IS_TYPE r12, bool_type
     je .tga_return_layout_int
     mov edi, 40
     test ecx, TYPE_FLAG_METATYPE
@@ -2166,8 +2156,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; A class defined in Python records its own __module__ in its dict; only
     ; a builtin type falls through to the default below. Skip type_type itself
     ; whose tp_dict holds the __module__ getset descriptor for class objects.
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_module_builtin
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -2217,8 +2206,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; its own supplies them to its instances, and
     ; `class Meta(type): registry: dict = {}` gave `C.__annotations__` as {}.
     ; Skip type_type itself: its tp_dict holds the getset descriptor.
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_really_really_not_found
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -2234,8 +2222,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_abstractmethods:
     ; Only a class's OWN dict answers __abstractmethods__, never type_type's
     ; getset descriptor and never inherited from a base class.
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_really_really_not_found
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -2248,8 +2235,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 
 .tga_type_params:
     ; type.__type_params__ is () on CPython 3.12.9+ (skip type's own getset).
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_empty_type_params
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -2375,11 +2361,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov r12, [r12 + PyObject.ob_type]
     test r12, r12
     jz .tga_really_not_found
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_really_not_found
-    lea rax, [rel user_type_metatype]
-    cmp r12, rax
+    IS_TYPE r12, user_type_metatype
     je .tga_really_not_found
     extern exc_metatype
     lea rax, [rel exc_metatype]
@@ -2421,8 +2405,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .tga_mg_drop_call
     extern object_method_getattribute
-    lea r8, [rel object_method_getattribute]
-    cmp [rax + PyBuiltinObject.func_ptr], r8
+    CMP_SYM qword [rax + PyBuiltinObject.func_ptr], object_method_getattribute
     jne .tga_mg_drop_call
     mov rdi, rax
     call obj_decref
@@ -2632,8 +2615,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rdi, rdi
     jz .tga_ts_static
     ; Skip type_type's own getset descriptor when looking up on type itself
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_ts_static
     mov rsi, rbx
     call dict_get_mro
@@ -2669,8 +2651,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     V_TEST_PTR rax, rcx
     ja .tga_ts_doc_none
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .tga_ts_doc_drop
     ; Match CPython's find_signature: doc must start with "<short_tp_name>("
     ; and contain ")\n--\n\n".
@@ -2756,8 +2737,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 
 .tga_doc:
     ; Check own tp_dict first (except on type_type itself, whose tp_dict holds the getset).
-    lea rax, [rel type_type]
-    cmp r12, rax
+    IS_TYPE r12, type_type
     je .tga_doc_static
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi

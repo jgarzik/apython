@@ -434,8 +434,7 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     V_TEST_PTR rdi, rax
     ja .dvs_build
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     jne .dvs_build
 .dvs_keep:
     mov rax, [rbp - DVS_ARG]
@@ -640,17 +639,13 @@ DEF_FUNC_LOCAL dict_view_richcompare, DVC_FRAME
     V_TEST_PTR rsi, rax
     ja .dvc_notimpl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel set_type]
-    cmp rax, rcx
+    IS_TYPE rax, set_type
     je .dvc_ok
-    lea rcx, [rel frozenset_type]
-    cmp rax, rcx
+    IS_TYPE rax, frozenset_type
     je .dvc_ok
-    lea rcx, [rel dict_keys_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_keys_view_type
     je .dvc_ok
-    lea rcx, [rel dict_items_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_items_view_type
     jne .dvc_notimpl
 .dvc_ok:
     mov rdi, [rbp - DVC_SELF]

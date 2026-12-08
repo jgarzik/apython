@@ -600,8 +600,7 @@ DEF_FUNC array_subscript_full, ASF_FRAME
     V_TEST_PTR rsi, rax
     ja .asf_int
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel slice_type]
-    cmp rax, rcx
+    IS_TYPE rax, slice_type
     je .asf_slice
 
 .asf_int:

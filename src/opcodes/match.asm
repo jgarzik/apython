@@ -320,8 +320,7 @@ extern str_from_cstr_heap
     ; the class is alive on the value stack, so unwrapping is safe for exactly
     ; as long as this needs it.
     extern mappingproxy_type
-    lea rdx, [rel mappingproxy_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, mappingproxy_type
     jne .is_no_dict
     push rax
     mov rax, [rax + PyMappingProxyObject.mp_mapping]
@@ -1685,8 +1684,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     ; get(key, dummy_sentinel) per key, matching CPython's MATCH_KEYS.
     mov rdi, [rbp - MK_SUBJ]
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .mk_generic_setup
 
 .mk_loop:
@@ -1751,8 +1749,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     call obj_call_n
     ERR_NULL .mk_error
 
-    lea rdx, [rel mk_dummy_sentinel]
-    cmp rax, rdx
+    CMP_SYM rax, mk_dummy_sentinel
     je .mk_fail_sentinel
 
     mov rdx, [rbp - MK_I]
@@ -1946,8 +1943,7 @@ DEF_FUNC op_match_class, MC_FRAME
     V_TEST_PTR rax, rdx
     ja .mc_matchargs_not_tuple
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .mc_matchargs_not_tuple
     mov [rbp - MC_MATCHARGS], rax   ; already owned from dict_get_mro
 
@@ -1981,8 +1977,7 @@ DEF_FUNC op_match_class, MC_FRAME
     V_TEST_PTR rsi, rdx
     ja .mc_bad_element
     mov rdx, [rsi + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rdx, rax
+    IS_TYPE rdx, str_type
     jne .mc_bad_element
 
     ; Reject duplicate attribute names across __match_args__[0..i-1] and

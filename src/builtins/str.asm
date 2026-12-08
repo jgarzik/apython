@@ -177,13 +177,11 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     V_TEST_PTR rdi, rax
     ja .str_call_obj_str
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .str_warn_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .str_warn_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .str_call_obj_str
     extern bytes_warning_emit
     CSTRING rdi, "str() on a bytearray instance"
@@ -260,8 +258,7 @@ DEF_FUNC builtin_str_fn, SB_FRAME
 .str_argc_set:
     lea rdi, [rbp - SB_ARGV]
 
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .str_call_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .str_call_bytes
@@ -355,8 +352,7 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     V_TEST_PTR rdi, rax
     ja .sras_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .sras_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .sras_ok
@@ -377,8 +373,7 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     test rax, rax
     jz .sras_unknown
     ; CPython's _PyArg_BadArgument writes "None" and not "NoneType".
-    lea rcx, [rel none_type]
-    cmp rax, rcx
+    IS_TYPE rax, none_type
     je .sras_none
     mov rsi, [rax + PyTypeObject.tp_name]
     jmp .sras_named

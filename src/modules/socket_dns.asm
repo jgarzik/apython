@@ -153,13 +153,11 @@ DEF_FUNC_LOCAL sd_opt_cstr, 8
     V_TEST_PTR rbx, rax
     ja .bad_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .is_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
     jmp .bad_type
 .is_none:

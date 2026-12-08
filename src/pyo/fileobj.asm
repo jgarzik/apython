@@ -458,8 +458,7 @@ DEF_FUNC_LOCAL fileobj_flush_one, FFO_FRAME
     mov [rbp - FFO_REC], rsi
 
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel file_type]
-    cmp rax, rcx
+    IS_TYPE rax, file_type
     jne .ffo_py
     call fileobj_drain
     test rax, rax

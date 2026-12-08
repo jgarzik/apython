@@ -879,8 +879,7 @@ DEF_FUNC_LOCAL bufferwrapper_releasebuf, BWR_FRAME
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax
     jz .bwr_drop_mv
-    lea rdx, [rel slot_bf_releasebuffer]
-    cmp [rax + PyBufferProcs.bf_releasebuffer], rdx
+    CMP_SYM qword [rax + PyBufferProcs.bf_releasebuffer], slot_bf_releasebuffer
     jne .bwr_drop_mv
     mov rdi, rcx
     mov rsi, [rbp - BWR_VIEW]
@@ -1039,8 +1038,7 @@ DEF_FUNC_LOCAL releasebuffer_call_python, RCP_FRAME
     xor ecx, ecx
     test rax, rax
     jz .rcp_not_bw
-    lea rdx, [rel bufferwrapper_type]
-    cmp [rax + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rax, bufferwrapper_type
     jne .rcp_not_bw
     mov ecx, 1
     mov [rbp - RCP_ISBW], rcx
@@ -1297,8 +1295,7 @@ DEF_FUNC wrap_releasebuffer, WRB_FRAME
     mov rdx, [rdi + ARG1]
     V_TEST_PTR rdx, rcx
     ja .wrb_not_mv
-    lea rcx, [rel memoryview_type]
-    cmp [rdx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdx, memoryview_type
     jne .wrb_not_mv
     mov [rbp - WRB_MV], rdx
 

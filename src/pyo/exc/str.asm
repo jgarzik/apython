@@ -1145,8 +1145,7 @@ DEF_FUNC_BARE_LOCAL evca_is_str
     V_TEST_PTR rdi, rax
     ja .eis_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .eis_yes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .eis_yes
@@ -1186,15 +1185,12 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     V_TEST_PTR rbx, rcx
     ja .evca_ok
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .evca_chk_len
     extern list_type
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .evca_chk_len
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .evca_ok
 .evca_chk_len:
     ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
@@ -1337,8 +1333,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     ja .evca_ude_bad
     mov rax, [rbx + PyObject.ob_type]
     extern bytes_like_ptr_len, bytes_from_data
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .evca_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .evca_ok

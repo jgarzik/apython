@@ -322,7 +322,7 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     mov rax, [rdi + ARG1]          ; the chars argument
     ; None is the DEFAULT, not a refusal: `" a ".strip(None)` is " a ".strip()
     ; in CPython and was a TypeError here.
-    IS_NONE rax, rcx
+    IS_NONE rax
     je .ssi_have_chars
     V_TEST_PTR rax, rcx
     ja .ssi_type_error
@@ -579,8 +579,7 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     add rsp, 64
     ERR_NULL .sad_fail                  ; a candidate that is not a str
 
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .sad_true
 
     inc qword [rbp - SAD_IDX]
@@ -1008,8 +1007,7 @@ DEF_FUNC str_method_replace
     mov [rbp - RPL_SLEN], r14
 
     ; Exact str no-op fast path: count == 0 or (old == new)
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .replace_not_noop
     cmp qword [rbp - RPL_LEFT], 0
     je .replace_ret_self
@@ -1132,8 +1130,7 @@ DEF_FUNC str_method_replace
     ; No match found at all: return exact str self without allocating
     test r15, r15
     jnz .replace_do_tail
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .replace_do_tail
     mov rdi, [rbp - RPL_BUF]
     call ap_free
@@ -1338,11 +1335,9 @@ DEF_FUNC str_method_join
     V_TEST_PTR_M [r15 + ARG1], rax
     ja .join_materialise
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .join_seq_ready
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .join_seq_ready
 .join_materialise:
     ; A non-iterable is join's own refusal, not the iterator protocol's:
@@ -2596,8 +2591,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov r12, [rbp - SF_STATE]
     mov r13, [rbp - SF_STATE + 8]
     mov r15, [rbx]              ; self
-    lea rax, [rel str_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, str_type
     jne .fm_chk_arg0
     cmp [r15 + PyStrObject.ob_size], r13
     jne .fm_chk_arg0
@@ -2615,8 +2609,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov r15, [rbx + ARG1]          ; args[1]
     V_TEST_PTR r15, rax
     ja .fm_alloc_res
-    lea rax, [rel str_type]
-    cmp [r15 + PyObject.ob_type], rax
+    IS_OBJ_TYPE r15, str_type
     jne .fm_alloc_res
     cmp [r15 + PyStrObject.ob_size], r13
     jne .fm_alloc_res

@@ -1065,8 +1065,7 @@ DEF_FUNC super_method_get, SDG_FRAME
     mov [rbp - SDG_ARGS], rdx
     mov [rbp - SDG_ARGS + 8], rcx
     mov rdi, [rax + PyObject.ob_type]
-    lea r8, [rel super_type]
-    cmp rdi, r8
+    IS_TYPE rdi, super_type
     jne .sdg_subclass
     lea rsi, [rbp - SDG_ARGS]
     mov edx, 2
@@ -1104,8 +1103,7 @@ DEF_FUNC_LOCAL super_tp_descr_get, STDG_FRAME
     mov [rbp - STDG_ARGS], rdx
     mov [rbp - STDG_ARGS + 8], rsi
     mov rdi, [rax + PyObject.ob_type]
-    lea r8, [rel super_type]
-    cmp rdi, r8
+    IS_TYPE rdi, super_type
     jne .stdg_subclass
     lea rsi, [rbp - STDG_ARGS]
     mov edx, 2

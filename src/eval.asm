@@ -1522,8 +1522,7 @@ DEF_FUNC_BARE_LOCAL op_interpreter_exit
     mov edx, 2
     call sys_write
     mov rcx, [rbx + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .no_message
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, [rbx + PyStrObject.ob_size]

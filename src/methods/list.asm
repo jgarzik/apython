@@ -1410,26 +1410,20 @@ DEF_FUNC list_method_extend, LE_FRAME
     ja .extend_type_error   ; a non-pointer is never iterable
 
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .extend_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .extend_tuple
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .extend_dict_keys
     extern dict_keys_view_type
-    lea rcx, [rel dict_keys_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_keys_view_type
     je .extend_dict_view_keys
     extern dict_values_view_type
-    lea rcx, [rel dict_values_view_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_values_view_type
     je .extend_dict_view_vals
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .extend_generic
     mov r13, [r12 + PyStrObject.ob_size]
     cmp r13, [r12 + PyStrObject.ob_length]

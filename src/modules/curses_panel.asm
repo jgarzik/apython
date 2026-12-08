@@ -498,8 +498,7 @@ DEF_FUNC_LOCAL cpm_replace, 24          ; + 1 push = 32, 16-aligned
     mov rax, [rbx + ARG1]
     V_TEST_PTR rax, rcx
     ja .bad_win
-    lea rcx, [rel curses_win_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, curses_win_type
     jne .bad_win
     mov rcx, [rbx]
     mov rdi, [rcx + PAN_PTR]

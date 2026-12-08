@@ -46,8 +46,7 @@ DEF_FUNC staticmethod_construct, SMC_FRAME
     ; taking (f, label) reaches this first.  The exact type is strict, because
     ; nothing runs __init__ after it -- type_call's builtin shortcut is tp_new
     ; and nothing else.
-    lea rax, [rel staticmethod_type]
-    cmp rdi, rax
+    IS_TYPE rdi, staticmethod_type
     je .sm_exact
     xor ebx, ebx
     test rdx, rdx
@@ -79,8 +78,7 @@ DEF_FUNC staticmethod_construct, SMC_FRAME
     ; __annotations__) into sm_dict on exact staticmethod() construction
     ; (subclasses populate it via staticmethod.__init__).
     mov rdi, [rbp - SMC_RES]
-    lea rax, [rel staticmethod_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, staticmethod_type
     jne .sm_ret_ok
     mov rsi, rbx
     extern descr_wraps_copy
@@ -190,8 +188,7 @@ DEF_FUNC classmethod_construct, CMC_FRAME
     ; taking (f, label) reaches this first.  The exact type is strict, because
     ; nothing runs __init__ after it -- type_call's builtin shortcut is tp_new
     ; and nothing else.
-    lea rax, [rel classmethod_type]
-    cmp rdi, rax
+    IS_TYPE rdi, classmethod_type
     je .cm_exact
     xor ebx, ebx
     test rdx, rdx
@@ -223,8 +220,7 @@ DEF_FUNC classmethod_construct, CMC_FRAME
     ; Copy wrapper metadata on exact classmethod() construction
     ; (subclasses populate it via classmethod.__init__).
     mov rdi, [rbp - CMC_RES]
-    lea rax, [rel classmethod_type]
-    cmp [rdi + PyObject.ob_type], rax
+    IS_OBJ_TYPE rdi, classmethod_type
     jne .cm_ret_ok
     mov rsi, rbx
     call descr_wraps_copy
@@ -618,8 +614,7 @@ DEF_FUNC property_method_set_name, PSN_FRAME
     V_TEST_PTR rdx, rcx         ; ja when NULL or an immediate
     ja .psn_done
     mov rcx, [rdx + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rcx, rdi
+    IS_TYPE rcx, str_type
     jne .psn_done
     mov [rax + PyPropertyObject.prop_name], rdx
     mov rdi, rdx
@@ -1366,8 +1361,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     test rsi, rsi
     jz .gda_miss
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .gda_miss
 
     lea rdi, [rsi + PyStrObject.data]
@@ -1555,7 +1549,7 @@ DEF_FUNC getset_descr_method_get
     mov rax, [rdi]              ; args[0] = the descriptor
     mov rsi, [rdi + ARG1]          ; args[1] = the instance
     ; descr.__get__(None, cls) answers the descriptor itself, as CPython's does
-    IS_NONE rsi, rcx
+    IS_NONE rsi
     je .gdg_self
     mov rdi, rax
     call getset_descr_get       ; err: its 0 is this __get__'s own
@@ -2055,8 +2049,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     test rsi, rsi
     jz .mda_miss
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .mda_miss
 
     lea rdi, [rsi + PyStrObject.data]
@@ -2178,7 +2171,7 @@ DEF_FUNC member_descr_method_get
     mov rsi, [rdi + ARG1]          ; the instance
     ; descr.__get__(None, cls) answers the descriptor itself; with no cls it
     ; is CPython's "__get__(None, None) is invalid".
-    IS_NONE rsi, rdx
+    IS_NONE rsi
     jne .mdg_go
     cmp rcx, 3
     jl .mdg_none_none

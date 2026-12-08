@@ -1453,8 +1453,7 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
 ;; Reached by `call` and calls nothing, so alignment is not its concern.
 .sub_mismatch:
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     sete al
     movzx eax, al
     mov rcx, [rbp - SUB_PAT]
@@ -1999,8 +1998,7 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
 ;; Reached by `call` and calls nothing, so alignment is not its concern.
 .subn_mismatch:
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     sete al
     movzx eax, al
     mov rcx, [rbp - SN_PAT]

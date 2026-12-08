@@ -659,8 +659,7 @@ DEF_FUNC_LOCAL tb_flush, TBF_FRAME
     mov r8, [rbp - TBF_SELF]
     mov rdi, [r8 + PyTreeBuilderObject.tb_last]
     ; Fast path when tb_last is exact Element
-    lea rcx, [rel et_element_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, et_element_type
     jne .slow_set
     mov rax, [rbp - TBF_STR]
     cmp qword [r8 + PyTreeBuilderObject.tb_tail], 0
@@ -781,8 +780,7 @@ DEF_FUNC_LOCAL tb_method_start, TBS_FRAME
 
     mov r10, [r9 + PyListObject.ob_item]
     mov rdi, [r10 + rcx*8 - 8]          ; parent = tb_elem[-1]
-    lea r11, [rel et_element_type]
-    cmp [rdi + PyObject.ob_type], r11
+    IS_OBJ_TYPE rdi, et_element_type
     jne .slow_append
     call et_ensure_children
     mov rdi, rax
@@ -905,8 +903,7 @@ DEF_FUNC_LOCAL tb_method_end, TBE_FRAME
     mov [rbp - TBE_ELEM], rax
 
     ; Verify elem.tag == tag
-    lea r11, [rel et_element_type]
-    cmp [rax + PyObject.ob_type], r11
+    IS_OBJ_TYPE rax, et_element_type
     jne .slow_tag
     mov rdi, [rax + PyElementObject.el_tag]
     mov rsi, [rbp - TBE_TAG]
@@ -1531,8 +1528,7 @@ DEF_FUNC_LOCAL xp_record_event, XRE_FRAME
     mov [rbp - XRE_EVQ], rdi
     V_TEST_PTR rdi, r8
     ja .slow_append
-    lea r8, [rel list_type]
-    cmp [rdi + PyObject.ob_type], r8
+    IS_OBJ_TYPE rdi, list_type
     jne .slow_append
     mov rsi, rax
     call list_append                    ; err: checked via ERR_M1 after decref
@@ -2359,8 +2355,7 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     ; Must be bytes of length 1024 (256 * 4)
     V_TEST_PTR rax, rcx
     ja .drop_res
-    lea rcx, [rel bytes_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, bytes_type
     jne .drop_res
     cmp qword [rax + PyBytesObject.ob_size], 1024
     jne .drop_res

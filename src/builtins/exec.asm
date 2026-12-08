@@ -92,7 +92,7 @@ DEF_FUNC exec_take_closure, XC_FRAME
 
 .xc_have_kw:
     mov rax, [rbp - XC_CLOS]
-    IS_NONE rax, rcx
+    IS_NONE rax
     jne .xc_not_none
     mov qword [rbp - XC_CLOS], 0
 .xc_not_none:
@@ -104,8 +104,7 @@ DEF_FUNC exec_take_closure, XC_FRAME
     V_TEST_PTR rbx, rcx
     ja .xc_not_code
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     jne .xc_not_code
 
     ; The free variables: the CO_FAST_FREE entries of co_localspluskinds.
@@ -139,8 +138,7 @@ DEF_FUNC exec_take_closure, XC_FRAME
     V_TEST_PTR r13, rcx
     ja .xc_bad_len
     mov rax, [r13 + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .xc_bad_len                     ; exactly a tuple, as CPython checks
     cmp r12, [r13 + PyTupleObject.ob_size]
     jne .xc_bad_len
@@ -153,8 +151,7 @@ DEF_FUNC exec_take_closure, XC_FRAME
     V_TEST_PTR rax, rcx
     ja .xc_bad_len
     mov rax, [rax + PyObject.ob_type]
-    lea rcx, [rel cell_type]
-    cmp rax, rcx
+    IS_TYPE rax, cell_type
     jne .xc_bad_len
     inc r8
     jmp .xc_cells
@@ -236,8 +233,7 @@ DEF_FUNC ns_mapping_get, NMG_FRAME
     V_TEST_PTR rdi, rax
     ja .nmg_not_sub
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .nmg_exact_dict
     mov rcx, [rax + PyTypeObject.tp_as_mapping]
     test rcx, rcx

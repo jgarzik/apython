@@ -7,8 +7,5 @@ Miscellaneous code-health and cleanup items. Delete an item when it is done.
 - **Hot-path trims, each to be measured.** `rep stosq` in the allocation
   paths, per-opcode fusion of compare-and-branch, and the `ThreadState`
   save and restore on each call. A generic `CALL` of a type retries
-  specialization on every call before it reaches `type_call`. Most
-  `lea tmp, [rel type]` + `cmp` guards can compare against the address as
-  an immediate once the scratch register is proven dead; a liveness pass
-  in lint would make that mechanical. [x86-64.md](x86-64.md) lists the
-  open techniques from other interpreters.
+  specialization on every call before it reaches `type_call`.
+  [x86-64.md](x86-64.md) lists the open techniques from other interpreters.

@@ -293,15 +293,13 @@ DEF_FUNC_LOCAL gdbm_parse_datum, GPD_FRAME
 
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .is_str
 
     ; Accept bytes and bytes subclasses only (matches CPython's s# / robuffer)
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
     mov rdi, rax
     lea rsi, [rel bytes_type]
@@ -1398,8 +1396,7 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     V_TEST_PTR rbx, rax
     ja .bad_flags_type
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .flags_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_flags_type

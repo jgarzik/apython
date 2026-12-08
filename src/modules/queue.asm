@@ -287,8 +287,7 @@ SQN_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL sq_type_new, SQN_FRAME
     mov [rbp - SQN_CLS], rdi
     ; Only enforce 0 args on exact SimpleQueue (subclasses may override __init__)
-    lea rcx, [rel simplequeue_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, simplequeue_type
     jne .alloc
     NO_KEYWORDS_RET "SimpleQueue() takes no keyword arguments", .fail
     test rdx, rdx

@@ -72,14 +72,11 @@ TWS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC tb_write_suggestion, TWS_FRAME
     mov [rbp - TWS_EXC], rdi
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_AttributeError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_AttributeError_type
     je .tws_attr
-    lea rcx, [rel exc_NameError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_NameError_type
     je .tws_name
-    lea rcx, [rel exc_ImportError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_ImportError_type
     jne .tws_out
     call sg_import
     jmp .tws_mean
@@ -420,8 +417,7 @@ DEF_FUNC_LOCAL sg_name_search, SNS_FRAME
     mov [rbp - SNS_VARS], rax
     test rax, rax
     jz .sns_out
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .sns_out
 
     ; Is "self" a local variable name?
@@ -448,8 +444,7 @@ DEF_FUNC_LOCAL sg_name_search, SNS_FRAME
     mov [rbp - SNS_TMP], rax
     test rax, rax
     jz .sns_out
-    lea rcx, [rel dict_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, dict_type
     jne .sns_out
     CSTRING rdi, "self"
     call str_from_cstr_heap
@@ -994,8 +989,7 @@ DEF_FUNC_BARE_LOCAL sg_is_str
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .sis_out
-    lea rcx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, str_type
     sete al
 .sis_out:
     ret

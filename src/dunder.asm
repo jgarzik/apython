@@ -338,16 +338,13 @@ DEF_FUNC dunder_bind, DB_FRAME
     mov [rbp - DB_SELF], rsi
     mov rax, [rdi + PyObject.ob_type]
     extern func_type
-    lea rcx, [rel func_type]
-    cmp rax, rcx
+    IS_TYPE rax, func_type
     je .db_unbound
     extern method_descriptor_type
     extern wrapper_descriptor_type
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .db_unbound
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     je .db_unbound              ; its own convention is args[0] = self
 
     ; Anything else: bind it if its type says how, and otherwise take it
@@ -471,7 +468,7 @@ DEF_FUNC dunder_call_1
     jz .not_found
     V_TEST_PTR rax, r9
     ja .lookup_uncallable
-    IS_NONE rax, r9
+    IS_NONE rax
     je .dunder_is_none
 
     ; Bind it, if it is a descriptor rather than a plain function.
@@ -618,7 +615,7 @@ DEF_FUNC dunder_call_2
     jz .not_found
     V_TEST_PTR rax, r9
     ja .lookup_uncallable
-    IS_NONE rax, r9
+    IS_NONE rax
     je .dunder_is_none
 
     ; Bind it, if it is a descriptor rather than a plain function.
@@ -799,7 +796,7 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     jz .not_found
     V_TEST_PTR rax, r9
     ja .lookup_uncallable
-    IS_NONE rax, r9
+    IS_NONE rax
     je .dunder_is_none
 
     ; Bind it, if it is a descriptor rather than a plain function.
@@ -1265,14 +1262,11 @@ DEF_FUNC builtin_should_bind, BSB_FRAME
     mov [rbp - BSB_FN], rdi
     mov [rbp - BSB_RECV], rsi
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel func_type]
-    cmp rax, rcx
+    IS_TYPE rax, func_type
     je .bsb_yes
-    lea rcx, [rel method_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, method_descriptor_type
     je .bsb_descr
-    lea rcx, [rel wrapper_descriptor_type]
-    cmp rax, rcx
+    IS_TYPE rax, wrapper_descriptor_type
     jne .bsb_no
 
 .bsb_descr:

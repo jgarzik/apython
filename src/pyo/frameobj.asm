@@ -480,8 +480,7 @@ DEF_FUNC_LOCAL frameobj_refresh_locals, FRL_FRAME
     test rdi, rdi
     jz .frl_adopt
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .frl_adopt
     ; f_locals starts life pointing at f_globals for a fast-locals frame, and
     ; merging into the module dict would be a disaster.  Only a dict this
@@ -901,8 +900,7 @@ DEF_FUNC_LOCAL frameobj_snapshot_fast, FSF_FRAME
     test rdi, rdi
     jz .fsf_done
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     jne .fsf_done
     mov rax, [rbx + PyFrameObject.f_code]
     test rax, rax
@@ -926,8 +924,7 @@ DEF_FUNC_LOCAL frameobj_snapshot_fast, FSF_FRAME
     V_TEST_PTR rax, rdx
     ja .fsf_strip_next
     mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel cell_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, cell_type
     jne .fsf_strip_next
     mov rax, [rbp - FSF_NAMES]
     mov rax, [rax + PyTupleObject.ob_item]
@@ -1019,8 +1016,7 @@ DEF_FUNC_LOCAL frameobj_sync_detached_locals, FSL_FRAME
     V_TEST_PTR rdx, rcx
     ja .fsl_store
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel cell_type]
-    cmp rax, rcx
+    IS_TYPE rax, cell_type
     jne .fsl_store
     mov rdx, [rdx + PyCellObject.ob_ref]
     test rdx, rdx
@@ -1685,8 +1681,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     cmp qword [rcx + PyGenObject.gi_started], 0
     jne .fmc_close_gen
     extern coro_type
-    lea rax, [rel coro_type]
-    cmp [rcx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rcx, coro_type
     jne .fmc_close_gen
     mov rdi, rcx
     extern gc_mark_finalized

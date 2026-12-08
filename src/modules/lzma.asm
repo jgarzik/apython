@@ -229,8 +229,7 @@ END_FUNC lc_arg_int
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL lc_item_int
     mov rax, [rdi + PyListObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .lii_list
     mov rdi, [rdi + PyTupleObject.ob_item]
     jmp .lii_have
@@ -252,11 +251,9 @@ DEF_FUNC_BARE_LOCAL lc_seq_info
     V_TEST_PTR rdi, rax
     ja .lsi_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .lsi_list
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .lsi_no
     mov rdx, [rdi + PyTupleObject.ob_size]
     mov rax, [rdi + PyTupleObject.ob_item]      ; a POINTER field, not inline
@@ -286,14 +283,11 @@ DEF_FUNC_BARE_LOCAL lc_buffer
     V_TEST_PTR rdi, rax
     ja .lb_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .lb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .lb_bytearray
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     jne .lb_no
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
     jnz .lb_no
@@ -558,7 +552,7 @@ DEF_FUNC_LOCAL lc_build_filters, LBF_FRAME
     push r12
     mov [rbp - LBF_H], rdi
     mov rdi, rsi
-    IS_NONE rdi, rcx
+    IS_NONE rdi
     je .lbf_none
     call lc_seq_info
     test rax, rax

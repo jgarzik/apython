@@ -907,8 +907,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     cmp qword [rbp-SM_ISBYTES], 0
     jne .sm_alloc_str
     mov rbx, [rbp-SM_FMT]
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .sm_chk_arg_reuse
     cmp [rbx + PyStrObject.ob_size], r14
     jne .sm_chk_arg_reuse
@@ -927,8 +926,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov rbx, [rbp-SM_ARGS]
     V_TEST_PTR rbx, rax
     ja .sm_alloc_str
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .sm_alloc_str
     cmp [rbx + PyStrObject.ob_size], r14
     jne .sm_alloc_str

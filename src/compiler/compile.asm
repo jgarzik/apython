@@ -2717,8 +2717,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     V_TEST_PTR rbx, rax
     ja .bad_source
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]
@@ -2922,8 +2921,7 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     V_TEST_PTR rbx, rax                 ; an immediate has no ob_type; see eval
     ja .bad_source
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel code_type]
-    cmp rax, rcx
+    IS_TYPE rax, code_type
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]

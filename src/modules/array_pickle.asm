@@ -205,8 +205,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     V_TEST_PTR rdi, rax
     ja .arec_bad_tc_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .arec_tc_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .arec_bad_tc_type
@@ -236,8 +235,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     V_TEST_PTR rdi, rax
     ja .arec_not_bytes
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .arec_bytes_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jz .arec_not_bytes

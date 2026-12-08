@@ -904,8 +904,7 @@ DEF_FUNC_BARE_LOCAL udn_select
     mov [gs:ThreadState.ts_udn_active], rdi
     cmp qword [rdi + UdnTables.index_count], 0
     jne .done
-    lea rax, [rel udn_tables_current]
-    cmp rdi, rax
+    CMP_SYM rdi, udn_tables_current
     jne .ucd32
     mov rax, [rel udn_pair_count]
     mov [rdi + UdnTables.pair_count], rax
@@ -988,8 +987,7 @@ DEF_FUNC_LOCAL udn_normalize_body
     V_TEST_PTR rax, rcx
     ja .bad_form
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .form_is_str
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_form
@@ -998,8 +996,7 @@ DEF_FUNC_LOCAL udn_normalize_body
     V_TEST_PTR r10, rcx
     ja .bad_str
     mov rcx, [r10 + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .arg_is_str
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_str
@@ -1366,8 +1363,7 @@ DEF_FUNC_LOCAL ud_one_codepoint_ext
     V_TEST_PTR rdi, rax
     ja .no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .is_str
     ; A str SUBCLASS is a str: CPython's unicode converter accepts one, and an
     ; exact ob_type compare refused every entry point here for it.

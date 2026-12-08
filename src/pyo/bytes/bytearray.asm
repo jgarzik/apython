@@ -200,11 +200,9 @@ DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
         TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .bia_via_source
     extern bool_type, memoryview_type
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .bia_via_source
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     je .bia_via_source
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx

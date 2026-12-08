@@ -177,11 +177,9 @@ DEF_FUNC_BARE int_is_integer
     V_TEST_PTR rdi, rax
     ja .iii_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .iii_yes
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     je .iii_yes
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
@@ -599,8 +597,7 @@ DEF_FUNC int_get_real
     ; `v.real is v` was False for any v outside +-2^50, and the extra
     ; reference on top of that leaked one int per read.
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .ig_self_out
     ; Anything else -- a bool, an int subclass instance -- unwraps to the
     ; plain int it holds.  True.__abs__() and True.__index__() are 1 in

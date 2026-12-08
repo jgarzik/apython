@@ -176,14 +176,11 @@ DEF_FUNC_BARE_LOCAL bc_buffer
     V_TEST_PTR rdi, rax
     ja .bb_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .bb_bytearray
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
+    IS_TYPE rax, memoryview_type
     jne .bb_no
     ; A memoryview reaches here from BZ2File.write, which hands one on to keep
     ; from copying an array.array; only a CONTIGUOUS, live one has a buffer to

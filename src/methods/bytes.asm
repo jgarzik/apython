@@ -293,11 +293,9 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     V_TEST_PTR rdi, rax
     ja .bsc_no_len
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .bsc_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .bsc_bytes
     ; Neither: it still has to HAVE a length of one before the type is the
     ; complaint.  sq_length or mp_length is what len() itself reads.
@@ -479,8 +477,7 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     ; and a SUBCLASS of either answers an instance of itself -- fromhex is a
     ; classmethod, and CPython's builds whatever it was called on.
     mov rcx, [rbp - BFH_TYPE]
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytearray_type
     je .bfh_as_bytearray
     V_TEST_PTR rcx, rdx
     ja .bfh_return
@@ -792,8 +789,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     V_TEST_PTR rdi, rax
     ja .baf_single
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .baf_single
 
     ; A tuple: true if any element matches.
@@ -1591,8 +1587,7 @@ DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
     V_TEST_PTR rax, rcx
     ja .bst_alloc
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     jne .bst_alloc
     INCREF rax
     mov [rbp - BST_RES], rax

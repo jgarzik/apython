@@ -1129,8 +1129,7 @@ DEF_FUNC_LOCAL et_method_deepcopy, EDC_FRAME
     ; Validate copied children is a list and every child is an Element
     V_TEST_PTR rax, rcx
     ja .bad_dc_list
-    lea rcx, [rel list_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, list_type
     jne .bad_dc_list
     mov r8, [rbp - EDC_NEW]
     mov [r8 + PyElementObject.el_children], rax
@@ -1316,8 +1315,7 @@ DEF_FUNC_LOCAL et_method_setstate, ESS_FRAME
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    lea rcx, [rel dict_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, dict_type
     jne .bad_state
 
     ; Defaults: tag=None, text=None, tail=None, attrib=0, children=0

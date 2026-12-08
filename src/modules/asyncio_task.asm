@@ -546,8 +546,7 @@ DEF_FUNC_LOCAL task_is_coroutine, TIC_FRAME
     V_TEST_PTR rdi, rax
     ja .slow
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel coro_type]
-    cmp rax, rcx
+    IS_TYPE rax, coro_type
     jne .slow
     mov eax, 1
     leave
@@ -823,11 +822,9 @@ DEF_FUNC_LOCAL async_task_step_impl, TSI_FRAME
     V_TEST_PTR rax, rcx
     ja .generic_coro
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel coro_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, coro_type
     je .native_coro
-    lea rdx, [rel gen_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, gen_type
     jne .generic_coro
 
 .native_coro:
@@ -1929,8 +1926,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     V_TEST_PTR rax, rcx
     ja .conv_name
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .conv_name
     INCREF rax
     jmp .store_name
@@ -1961,8 +1957,7 @@ DEF_FUNC_LOCAL task_method_init, TI_FRAME
     xor ecx, ecx
     call async_call_method
     ERR_NULL .failed
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     sete r8b
     push r8
     sub rsp, 8
@@ -2386,8 +2381,7 @@ DEF_FUNC_LOCAL task_method_set_name, TSN_FRAME
     V_TEST_PTR rax, rcx
     ja .conv
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .conv
     INCREF rax
     jmp .store

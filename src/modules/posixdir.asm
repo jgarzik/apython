@@ -171,8 +171,7 @@ DEF_FUNC_LOCAL direntry_repr, DER_FRAME
     mov rdi, [rbp - DER_SELF]
     mov rdi, [rdi + PyDirEntryObject.de_name]
     mov rcx, [rdi + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
+    IS_TYPE rcx, str_type
     jne .drp_bytes_name
     extern str_repr
     call str_repr
@@ -312,8 +311,7 @@ END_FUNC posixdir_follow_arg
 PJ_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL psd_join, PJ_FRAME
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .pj_bytes
     call str_concat           ; err: the 0 is this function's own answer
     leave
@@ -845,7 +843,7 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     test rsi, rsi
     jz .psd_dot
     mov rdi, [rdi]
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .psd_dot
     mov [rbp - PSD_PATH], rdi
     ; Check for integer fd (scandir(dir_fd))

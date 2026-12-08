@@ -3002,11 +3002,9 @@ DEF_FUNC_LOCAL msp_flt_kind, MFK_FRAME
     V_TEST_PTR rdi, rax
     ja .mfk_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .mfk_heap_int
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
+    IS_TYPE rax, bool_type
     jne .mfk_no
 .mfk_heap_int:
     call float_to_f64           ; rounds to nearest, as PyLong_AsDouble does

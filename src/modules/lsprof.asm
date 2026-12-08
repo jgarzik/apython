@@ -466,8 +466,7 @@ DEF_FUNC_LOCAL lsprof_call_timer, LCT_FSIZE
     V_TEST_PTR rdi, rcx
     ja .lct_tick_not_int
     mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, int_type
     je .lct_tick_int
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .lct_tick_not_int
@@ -1056,8 +1055,7 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     jz .lrc_self_key
     cmp qword [rbx + PyBuiltinObject.func_self], 0
     jne .lrc_bound
-    lea rax, [rel mon_missing_obj]
-    cmp rsi, rax
+    CMP_SYM rsi, mon_missing_obj
     je .lrc_no
     jmp .lrc_self_key
 

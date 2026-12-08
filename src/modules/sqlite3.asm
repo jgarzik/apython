@@ -541,11 +541,9 @@ DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     V_TEST_PTR rdi, rcx
     ja .bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     je .is_bytearray
     lea rcx, [rel memoryview_type]
     cmp rax, rcx

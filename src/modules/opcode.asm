@@ -133,11 +133,9 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     LOAD_NONE rcx
     cmp rax, rcx
     je .compute
-    lea rcx, [rel bool_true]
-    cmp rax, rcx
+    CMP_SYM rax, bool_true
     je .j_true
-    lea rcx, [rel bool_false]
-    cmp rax, rcx
+    CMP_SYM rax, bool_false
     jne .bad_jump
     mov qword [rbp - OSE_JUMP], 0
     jmp .compute

@@ -71,8 +71,7 @@ DEF_FUNC_LOCAL shutdown_call, SC_FRAME
     jz .sc_raised               ; absent, or sys.modules could not be searched
     V_TEST_PTR rax, rcx
     ja .sc_out
-    lea rcx, [rel module_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, module_type
     jne .sc_out                 ; sys.modules may hold anything
 
     mov rdi, [rbp - SC_FN]
@@ -162,8 +161,7 @@ DEF_FUNC_LOCAL sd_keep_module, 8        ; + 1 push = 16, 16-aligned
     V_TEST_PTR rdi, rax
     ja .skm_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .skm_no
     lea rbx, [rdi + PyStrObject.data]
     mov rdi, rbx
@@ -315,8 +313,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     sub rsp, 8
     mov rdi, rax
     mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel module_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, module_type
     jne .ifm_drop_main_mod
     extern weakref_make_shared
     call weakref_make_shared
@@ -440,8 +437,7 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     jz .ifm_wipe_main
     V_TEST_PTR rdi, rdx
     ja .ifm_wipe_main
-    lea rdx, [rel str_type]
-    cmp [rdi + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rdi, str_type
     jne .ifm_wipe_main
     ; Skip dunder names (__builtins__, __name__, etc.) so __del__ still sees builtins.
     cmp word [rdi + PyStrObject.data], '__'

@@ -696,8 +696,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     V_TEST_PTR rax, rcx
     ja .ifb_convert
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, bytes_type
     je .ifb_have_bytes
 .ifb_convert:
     ; int.from_bytes(0, 'big') must raise TypeError, not call bytes(0).
@@ -760,8 +759,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rax, [rbp - IFB_CLS]
     V_TEST_PTR rax, rcx
     ja .ifb_plain
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    IS_TYPE rax, int_type
     je .ifb_plain
     mov rdi, rax
     lea rsi, [rbp - IFB_VAL]
@@ -890,8 +888,7 @@ DEF_FUNC_BARE_LOCAL float_self_bits
     V_TEST_PTR rdi, rax
     ja .fsb_zero                ; an int immediate: 0.0 is as good as anything
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     je .fsb_inline
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jz .fsb_zero
@@ -1882,8 +1879,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 .ffh_finish:
     ; A subclass gets cls(result), as CPython's does.
     mov rax, [rbp - FFH_CLS]
-    lea rcx, [rel float_type]
-    cmp rax, rcx
+    IS_TYPE rax, float_type
     jne .ffh_wrap
     mov rax, [rbp - FFH_RES]
     V_FROM_F64 rax, rdx
@@ -2003,8 +1999,7 @@ END_FUNC complex_method_conjugate
 DEF_FUNC complex_method_complex
     mov rdi, [rdi]
     extern complex_type
-    lea rcx, [rel complex_type]
-    cmp [rdi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rdi, complex_type
     jne .cmc_sub
     push rdi
     extern obj_incref

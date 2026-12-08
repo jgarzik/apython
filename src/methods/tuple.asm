@@ -316,8 +316,7 @@ DEF_FUNC tuple_method_getnewargs, TGNA_FRAME
     push rbx
     mov rbx, [rdi]                      ; args[0] = self, always a pointer
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .tgna_subclass
     mov rdi, rbx
     call obj_incref

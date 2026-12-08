@@ -1116,8 +1116,7 @@ DEF_FUNC_LOCAL tm_dict_get_version
     ja .dgv_type
     mov rax, [rdi + PyObject.ob_type]
     extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .dgv_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .dgv_type

@@ -162,8 +162,7 @@ DEF_FUNC property_method_init, PMI_FRAME
     ; doc or None); if that raises AttributeError and the doc did NOT come
     ; from fget.__doc__ (getter_doc == 0), clear the error and drop prop_doc.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel property_type]
-    cmp rax, rcx
+    IS_TYPE rax, property_type
     je .pmi_done
     mov r13, [rbx + PyPropertyObject.prop_doc]
     test r13, r13
@@ -376,8 +375,7 @@ DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
     call rcx
     test rax, rax
     jz .mpor_chk_l_exc
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     jne .mpor_done
     mov rdi, rax
     call obj_decref
@@ -403,8 +401,7 @@ DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
     call dunder_call_2          ; err: 0 returned directly to caller
     test rax, rax
     jz .mpor_done
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     jne .mpor_done
     mov rdi, rax
     call obj_decref
@@ -431,8 +428,7 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .mpc0_bad_self
-    lea rcx, [rel mappingproxy_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, mappingproxy_type
     jne .mpc0_bad_self
     mov rax, [rax + PyMappingProxyObject.mp_mapping]
     mov [rbp - MPC0_MAP], rax
@@ -544,8 +540,7 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .mpgt_bad_self
-    lea rcx, [rel mappingproxy_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, mappingproxy_type
     jne .mpgt_bad_self
     mov rcx, [rax + PyMappingProxyObject.mp_mapping]
     mov [rbp - MPGT_MAP], rcx

@@ -810,7 +810,7 @@ DEF_FUNC str_search_window, SSW_FRAME
 
     mov rdi, [rbp - SSW_ARGS]
     mov rdi, [rdi + ARG2]             ; args[2] = start
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .ssw_start_done              ; None means the default, as in CPython
     extern obj_as_index_clamped
     call obj_as_index_clamped
@@ -829,7 +829,7 @@ DEF_FUNC str_search_window, SSW_FRAME
     jl .ssw_bounds_done
     mov rdi, [rbp - SSW_ARGS]
     mov rdi, [rdi + ARG3]             ; args[3] = end
-    IS_NONE rdi, rax
+    IS_NONE rdi
     je .ssw_bounds_done
     call obj_as_index_clamped
     ERR_M1 .ssw_fail
@@ -910,8 +910,7 @@ DEF_FUNC codec_error_id, CEI_FRAME
     V_TEST_PTR rdi, rax
     ja .cei_unknown
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .cei_is_str
     ; A subclass has str's layout and str's data, and bytes_check_errors_type
     ; -- which validates this same argument one call earlier -- already
@@ -2514,8 +2513,7 @@ DEF_FUNC str_repeat, SRE_FRAME
     ; Exact str * 1 preserves identity, matching CPython.
     cmp r12, 1
     jne .srep_alloc
-    lea rax, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rax
+    IS_OBJ_TYPE rbx, str_type
     jne .srep_alloc
     mov rax, rbx
     INCREF rax
@@ -3053,8 +3051,7 @@ DEF_FUNC_LOCAL str_getslice, SGS_FRAME
     ; Whole-string exact-str slice returns self without copying.
     cmp rax, [rbx + PyStrObject.ob_size]
     jne .sgs_step1_copy
-    lea rcx, [rel str_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, str_type
     jne .sgs_step1_copy
     INCREF rbx
     mov rax, rbx

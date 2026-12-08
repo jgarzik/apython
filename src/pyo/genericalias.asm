@@ -99,8 +99,7 @@ DEF_FUNC generic_alias_new_for
     jz .gan_args_ready
     V_TEST_PTR r12, rax
     ja .gan_wrap_arg
-    lea rcx, [rel tuple_type]
-    cmp [r12 + PyObject.ob_type], rcx
+    IS_OBJ_TYPE r12, tuple_type
     je .gan_args_ready
 .gan_wrap_arg:
     mov edi, 1
@@ -133,8 +132,7 @@ DEF_FUNC generic_alias_new_for
     INCREF_V rax, rcx
 .gan_args_owned:
     ; A heaptype subclass is named by its instances and must be held.
-    lea rcx, [rel generic_alias_type]
-    cmp r13, rcx
+    IS_TYPE r13, generic_alias_type
     je .gan_done
     mov rdi, r13
     call obj_incref
@@ -830,8 +828,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     V_TEST_PTR rax, rdx
     ja .gq_module_from_name
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gq_mod_drop_fallback
     lea rsi, [rax + PyStrObject.data]
     mov rdi, rsi
@@ -1198,8 +1195,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
     je .gag_uta_none
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     jne .gag_uta_none
     jmp .gag_args
 .gag_uta_none:
@@ -1615,8 +1611,7 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     je .gas_append_one
     V_TEST_PTR rax, rcx
     ja .gas_append_one
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gas_append_one
     mov r12, rax                        ; owned tuple to splice
     xor ebx, ebx
@@ -1838,8 +1833,7 @@ DEF_FUNC_BARE gas_as_tuple
     jz .gast_wrap
     V_TEST_PTR rbx, rcx
     ja .gast_wrap
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .gast_wrap
     mov rdi, rbx
     call obj_incref
@@ -2036,8 +2030,7 @@ DEF_FUNC_LOCAL gas_is_unpacked_tvt, 8
     mov rbx, rdi
     ; Builtin/user types never carry __typing_is_unpacked_typevartuple__
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .false
     mov rdi, rbx
     CSTRING rsi, "__typing_is_unpacked_typevartuple__"
@@ -2101,18 +2094,15 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     ja .keep
     ; Skip real type objects
     mov rax, [rbx + PyObject.ob_type]
-    lea rdx, [rel type_type]
-    cmp rax, rdx
+    IS_TYPE rax, type_type
     je .keep
     ; Fast path: starred tuple GenericAlias
-    lea rdx, [rel generic_alias_type]
-    cmp rax, rdx
+    IS_TYPE rax, generic_alias_type
     jne .lookup_attr
     cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
     je .keep
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    lea rdx, [rel tuple_type]
-    cmp rax, rdx
+    IS_TYPE rax, tuple_type
     jne .keep
     mov rax, [rbx + PyGenericAliasObject.ga_args]
     INCREF rax
@@ -2127,8 +2117,7 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     jmp .keep
 .have_sub:
     mov [rbp - GUA_SUB], rax
-    lea rdx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rdx
+    IS_OBJ_TYPE rax, tuple_type
     jne .drop_sub_keep
     ; Do not unpack variable-length tuple[T, ...] (last item is Ellipsis)
     mov rcx, [rax + PyTupleObject.ob_size]
@@ -2136,8 +2125,7 @@ DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
     jz .do_splice
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdx, [rdx + rcx*8 - 8]
-    lea r8, [rel ellipsis_singleton]
-    cmp rdx, r8
+    CMP_SYM rdx, ellipsis_singleton
     je .drop_sub_keep
 .do_splice:
     xor ebx, ebx
@@ -2217,8 +2205,7 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     test rax, rax
     jz .gsn_keep
     mov [rbp - GSN_SUB], rax
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gsn_keep
     mov rdi, [rax + PyTupleObject.ob_size]
     test rdi, rdi
@@ -2252,8 +2239,7 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     sub rsp, 8
     V_TEST_PTR rax, rcx
     ja .gsn_append_single
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gsn_append_single
     mov rdi, [rbp - GSN_PARAM]
     V_TEST_PTR rdi, rcx
@@ -2422,8 +2408,7 @@ DEF_FUNC_BARE gap_collect
     mov rbx, r13
     V_TEST_PTR rbx, rcx
     ja .gapc_have_arg
-    lea rcx, [rel tuple_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, tuple_type
     jne .gapc_have_arg
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rbx, [rax + r14*8]
@@ -2460,8 +2445,7 @@ DEF_FUNC_BARE gap_collect
     jz .gapc_plain
     V_TEST_PTR rax, rcx
     ja .gapc_drop_params_val
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gapc_drop_params_obj
     push rax
     mov r15, rax
@@ -2609,8 +2593,7 @@ DEF_FUNC_BARE gap_already
     mov rax, [rax + PyGenericAliasObject.ga_args]
     V_TEST_PTR rax, rcx
     ja .gapa_no
-    lea rcx, [rel tuple_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, tuple_type
     jne .gapa_no
     mov rax, [rax + PyTupleObject.ob_item]
     xor edx, edx
@@ -2644,8 +2627,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     mov r13, rdx
     mov r12, rdi
 
-    lea rax, [rel ellipsis_singleton]
-    cmp r12, rax
+    CMP_SYM r12, ellipsis_singleton
     jne .gen_not_ellipsis
     cmp r13, 240
     jae .gen_out
@@ -2658,8 +2640,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 .gen_not_ellipsis:
     ; NoneType prints as None, in a union and in a subscript alike:
     ; `int | None` and `list[None]` are what CPython spells these.
-    lea rax, [rel none_type]
-    cmp r12, rax
+    IS_TYPE r12, none_type
     jne .gen_not_none
     cmp r13, 240
     jae .gen_out
@@ -2676,8 +2657,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     ; A list argument inside GenericAlias (e.g. Callable[[int, str], float])
     ; formats each element via ga_emit_name so types print as `int`, not `<class 'int'>`.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .gen_list
     ; Any class, whichever metatype made it -- a class built by a metaclass of
     ; its own is still a class, and comparing ob_type against the two
@@ -2723,8 +2703,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax                        ; save owned __module__ ref (+8; sub 8 below)
     sub rsp, 8
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gen_mod_drop_no
     mov rcx, [rax + PyStrObject.ob_size]
     test rcx, rcx
@@ -2781,8 +2760,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax
     sub rsp, 8
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .gen_qn_drop
     mov rcx, [rax + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data]

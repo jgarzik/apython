@@ -145,8 +145,7 @@ DEF_FUNC_LOCAL import_resolve_relative, IRR_FRAME
     V_TEST_PTR rsi, rcx
     ja .irr_bad_globals
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
+    IS_TYPE rax, dict_type
     je .irr_globals_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .irr_bad_globals
@@ -205,8 +204,7 @@ DEF_FUNC_LOCAL import_resolve_relative, IRR_FRAME
     V_TEST_PTR rax, rcx
     ja .irr_no_package
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .irr_drop_no_pkg
     mov [rbp - IRR_PKG], rax
     mov rcx, [rax + PyStrObject.ob_size]
@@ -709,8 +707,7 @@ DEF_FUNC_LOCAL import_parent_is_package, IPP_FRAME
     cmp rbx, rax
     je .ipp_no
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel module_type]
-    cmp rax, rcx
+    IS_TYPE rax, module_type
     jne .ipp_yes
     mov rax, [rbx + PyModuleObject.mod_dict]
     test rax, rax
@@ -1791,8 +1788,7 @@ DEF_FUNC_LOCAL im_importlib_func, IIF_FRAME
     V_TEST_PTR rax, rcx
     ja .iif_none
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel module_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, module_type
     jne .iif_drop_none
     mov rdi, [rax + PyModuleObject.mod_dict]
     test rdi, rdi

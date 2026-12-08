@@ -163,8 +163,7 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     V_TEST_PTR rax, rdx
     ja .tpu_failed
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .tpu_failed_ref
     mov [rbp - TUN_REPR], rax
     mov rdi, rax
@@ -289,12 +288,10 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     cmp qword [rel audit_hook_count], 0
     jne .tph_call_hook
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
+    IS_TYPE rax, builtin_func_type
     jne .tph_call_hook
     mov rax, [rbx + PyBuiltinObject.func_ptr]
-    lea rcx, [rel sys_unraisablehook_func]
-    cmp rax, rcx
+    CMP_SYM rax, sys_unraisablehook_func
     je .tph_drop_hook
 
 .tph_call_hook:
@@ -643,8 +640,7 @@ DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     test rax, rax
     jz .tpg_have_num
     mov rdx, [rax + PyObject.ob_type]
-    lea r8, [rel tuple_type]
-    cmp rdx, r8
+    IS_TYPE rdx, tuple_type
     jne .tpg_have_num
     mov rcx, [rax + PyTupleObject.ob_size]
 .tpg_have_num:
@@ -1261,8 +1257,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     jz .tp_str_failed
     mov [rbp - TP_TMP], rax
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     jne .tp_release
     cmp qword [rax + PyStrObject.ob_size], 0
     je .tp_release

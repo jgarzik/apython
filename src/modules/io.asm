@@ -1038,8 +1038,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     V_TEST_PTR rdi, rax
     ja .fi_mode_type
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     jne .fi_mode_type
     call obj_incref
     mov rdi, [rbp - FI_MODE]
@@ -1765,11 +1764,9 @@ DEF_FUNC fileio_writable_buffer, 8            ; + 1 push = 16, 16-aligned
     test rdi, rdi
     jz .fwb_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_TypeError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_TypeError_type
     je .fwb_replace
-    lea rcx, [rel exc_BufferError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_BufferError_type
     jne .fwb_err
 .fwb_replace:
     mov qword [gs:ThreadState.current_exception], 0

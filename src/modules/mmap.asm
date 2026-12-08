@@ -166,11 +166,9 @@ DEF_FUNC_BARE_LOCAL mc_buffer
     V_TEST_PTR rdi, rax
     ja .mb_no
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytes_type
     je .mb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
+    IS_TYPE rax, bytearray_type
     jne .mb_no
     mov rdx, [rdi + PyByteArrayObject.ob_size]
     mov rax, [rdi + PyByteArrayObject.ob_bytes]

@@ -171,17 +171,14 @@ DEF_FUNC_LOCAL sk_wbuf_acquire, 8       ; + 1 push = 16, 16-aligned
     test rdi, rdi
     jz .swa_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel exc_TypeError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_TypeError_type
     je .swa_replace
     extern exc_BufferError_type
-    lea rcx, [rel exc_BufferError_type]
-    cmp rax, rcx
+    IS_TYPE rax, exc_BufferError_type
     jne .swa_err
     V_TEST_PTR rbx, rcx
     ja .swa_replace
-    lea rcx, [rel memoryview_type]
-    cmp [rbx + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rbx, memoryview_type
     jne .swa_replace
     cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
     je .swa_err
@@ -875,8 +872,7 @@ DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     V_TEST_PTR rax, rcx
     ja .smg_badlist
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     jne .smg_badlist
     mov [rbp - SMG_LIST], rax
     mov rcx, [rax + PyListObject.ob_size]
@@ -1066,8 +1062,7 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     V_TEST_PTR rax, rcx
     ja .rmg_badlist
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_type
     jne .rmg_badlist
     mov [rbp - RMG_LIST], rax
     mov rcx, [rax + PyListObject.ob_size]
@@ -1835,8 +1830,7 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     V_TEST_PTR rdi, rax
     ja .spl_badlist
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     jne .spl_badlist
     mov [rbp - SPL_LIST], rdi
     mov rax, [rdi + PyListObject.ob_size]

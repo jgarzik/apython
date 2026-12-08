@@ -346,8 +346,7 @@ DEF_FUNC ags_iternext
     ; exhaustion -- an asend is one step of one iteration, and driving the
     ; same one twice is a bug in the caller, not the end of the generator.
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel async_gen_athrow_type]
-    cmp rax, rcx
+    IS_TYPE rax, async_gen_athrow_type
     je .agsi_closed_athrow
     FAIL exc_RuntimeError_type, "cannot reuse already awaited __anext__()/asend()", .agsi_error
 .agsi_closed_athrow:
@@ -1261,11 +1260,9 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     V_TEST_PTR rax, rcx
     ja .agtt_receiver
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel async_gen_asend_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, async_gen_asend_type
     je .agtt_ok
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, async_gen_athrow_type
     jne .agtt_receiver
 .agtt_ok:
     mov [rbp - AGTT_SELF], rax
@@ -1352,8 +1349,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; athrow, and anything else, propagates.
     mov rcx, [rbp - AGTT_SELF]
     mov rdx, [rcx + PyObject.ob_type]
-    lea rcx, [rel async_gen_athrow_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, async_gen_athrow_type
     jne .agtt_propagate
     mov rdi, [gs:ThreadState.current_exception]
     mov rdi, [rdi + PyObject.ob_type]
@@ -1378,8 +1374,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; and ends asend()/athrow() with StopAsyncIteration.
     mov rcx, [rbp - AGTT_SELF]
     mov rdx, [rcx + PyObject.ob_type]
-    lea rax, [rel async_gen_athrow_type]
-    cmp rdx, rax
+    IS_TYPE rdx, async_gen_athrow_type
     jne .agtt_stop_async
     cmp dword [rcx + AsyncGenASend.ags_aclose], 0
     jne .agtt_stop_iteration
@@ -1428,8 +1423,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rcx, [rbp - AGTT_SELF]
     mov dword [rcx + AsyncGenASend.ags_state], 2
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rax, rdx
+    IS_TYPE rax, async_gen_athrow_type
     jne .agtt_ar_asend
     cmp dword [rcx + AsyncGenASend.ags_aclose], 0
     jne .agtt_ar_aclose
@@ -1442,8 +1436,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
 .agtt_reuse:
     mov rcx, [rbp - AGTT_SELF]
     mov rax, [rcx + PyObject.ob_type]
-    lea rdx, [rel async_gen_athrow_type]
-    cmp rax, rdx
+    IS_TYPE rax, async_gen_athrow_type
     jne .agtt_reuse_asend
     FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agtt_propagate
 .agtt_reuse_asend:
@@ -2300,8 +2293,7 @@ DEF_FUNC gen_set_name, 16
     V_TEST_PTR rsi, rax
     ja .gsn_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .gsn_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .gsn_not_str
@@ -2337,8 +2329,7 @@ DEF_FUNC gen_set_qualname, 16
     V_TEST_PTR rsi, rax
     ja .gsq_not_str
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_TYPE rax, str_type
     je .gsq_ok
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .gsq_not_str

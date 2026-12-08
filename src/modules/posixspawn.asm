@@ -383,8 +383,7 @@ DEF_FUNC psp_build_env, PBE_FRAME
     V_TEST_PTR rax, rcx
     ja .pbe_pair_bad
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .pbe_pair_bad
     cmp qword [rax + PyTupleObject.ob_size], 2
     jne .pbe_pair_bad
@@ -571,8 +570,7 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     V_TEST_PTR rax, rcx
     ja .pfa_bad_type
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, tuple_type
     jne .pfa_bad_type
     mov rbx, [rax + PyTupleObject.ob_size]
     test rbx, rbx

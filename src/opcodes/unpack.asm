@@ -87,16 +87,13 @@ DEF_FUNC_BARE op_unpack_sequence
 
     mov rax, [rdi + PyObject.ob_type]
 
-    lea rdx, [rel tuple_type]
-    cmp rax, rdx
+    IS_TYPE rax, tuple_type
     je .unpack_tuple
 
-    lea rdx, [rel list_type]
-    cmp rax, rdx
+    IS_TYPE rax, list_type
     je .unpack_list
 
-    lea rdx, [rel str_type]
-    cmp rax, rdx
+    IS_TYPE rax, str_type
     je .unpack_str
 
     ; CPython's guard, and its wording with it: an object with neither a
@@ -491,12 +488,10 @@ DEF_FUNC op_unpack_ex
     ; Get length
     mov rdi, [rbp - UEX_IPAY]
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ue_list
 
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
+    IS_TYPE rax, tuple_type
     je .ue_tuple
 
     ; Generic iterable: iterate into a temp list, then unpack from it
@@ -718,8 +713,7 @@ DEF_FUNC op_unpack_ex
 ; Helper: get item at index rsi from iterable rdi (returns borrowed Value in rax)
 .ue_getitem:
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel list_type]
-    cmp rax, rcx
+    IS_TYPE rax, list_type
     je .ue_gi_list
     mov rax, [rdi + PyTupleObject.ob_item]
     mov rax, [rax + rsi * 8]

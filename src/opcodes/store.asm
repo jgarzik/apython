@@ -279,12 +279,10 @@ DEF_FUNC op_store_attr, SA_FRAME
     ; Member descriptors and getset descriptors fall through to tp_setattr so
     ; STORE_ATTR_SLOT specialization and layout-getset (__dict__/__weakref__)
     ; handling stay intact.
-    lea rdx, [rel member_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, member_descr_type
     je .sa_drop_no_property
     extern getset_descr_type
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, getset_descr_type
     je .sa_drop_no_property
     mov rdi, rax
     mov rsi, [rbp - SA_OBJ]
@@ -756,8 +754,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
 
     ; An ordinary instance store: no __setattr__ of the class's own.
     mov rax, [r12 + PyObject.ob_type]
-    lea rcx, [rel instance_setattr]
-    cmp [rax + PyTypeObject.tp_setattr], rcx
+    CMP_SYM qword [rax + PyTypeObject.tp_setattr], instance_setattr
     jne .sts_out
 
     ; The version the handler will guard on.
@@ -786,8 +783,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     mov rdi, rax
 
     mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel member_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, member_descr_type
     je .sts_member
 
     push rdi

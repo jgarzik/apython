@@ -32,8 +32,7 @@ extern type_type
 ;; ============================================================================
 DEF_FUNC_LOCAL bool_repr
     ; Check if this is True or False
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .is_true
     lea rdi, [rel bool_false_str]
     call str_from_cstr
@@ -51,8 +50,7 @@ END_FUNC bool_repr
 ;; True -> 1, False -> 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL bool_hash
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .hash_true
     xor eax, eax           ; False -> hash 0
     ret
@@ -66,8 +64,7 @@ END_FUNC bool_hash
 ;; True -> 1, False -> 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL bool_bool
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .ret_true
     xor eax, eax
     ret
@@ -248,8 +245,7 @@ DEF_FUNC_LOCAL bool_getattr
     cmp rbx, 1
     jbe .real_tag_bool
     ; heap ptr: compare with bool_true singleton
-    lea rax, [rel bool_true]
-    cmp rbx, rax
+    CMP_SYM rbx, bool_true
     je .real_one
     mov rax, V_INT(0)
     pop r12
@@ -303,8 +299,7 @@ DEF_FUNC bool_invert, BI_FRAME
     test eax, eax
     jz .bi_fail
     mov rdi, [rbp - BI_SELF]
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    CMP_SYM rdi, bool_true
     je .bi_true
     mov rax, V_INT(-1)
     leave

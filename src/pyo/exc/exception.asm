@@ -707,11 +707,9 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ja .eg_type_found
     mov rcx, [rax + PyObject.ob_type]
     extern getset_descr_type
-    lea r8, [rel getset_descr_type]
-    cmp rcx, r8
+    IS_TYPE rcx, getset_descr_type
     jne .eg_type_found
-    lea r8, [rel exc_getattr]
-    cmp [rax + PyGetSetDescrObject.gs_get], r8
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
     jne .eg_type_found
     mov rdi, rax
     call obj_decref
@@ -727,8 +725,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; must consult exc_dict rather than returning the raw descriptor object.
     mov rcx, [r13 + PyObject.ob_type]
     extern member_descr_type
-    lea r8, [rel member_descr_type]
-    cmp rcx, r8
+    IS_TYPE rcx, member_descr_type
     je .eg_try_dict_over_type
     mov rdi, r13
     extern attr_is_data_descr
@@ -910,8 +907,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     V_TEST_PTR rax, rdx
     ja .fit_raw
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, getset_descr_type
     je .fit_getset
     extern func_type
     lea rdx, [rel func_type]
@@ -1407,8 +1403,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jz .esa_field_bad
     jmp .esa_field_store
 .esa_field_tb_check:
-    lea rcx, [rel traceback_type]
-    cmp rax, rcx
+    IS_TYPE rax, traceback_type
     jne .esa_field_bad
 .esa_field_store:
     mov r12, rdx
@@ -1448,11 +1443,9 @@ DEF_FUNC exc_setattr, ESA_FRAME
 .esa_suppress:
     ; CPython's setter takes a bool and nothing else, down to the wording.
     mov rdi, [rbp - ESA_VAL]
-    lea rcx, [rel bool_true]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_true
     je .esa_suppress_true
-    lea rcx, [rel bool_false]
-    cmp rdi, rcx
+    CMP_SYM rdi, bool_false
     jne .esa_suppress_bad
     xor eax, eax
     jmp .esa_suppress_store
@@ -1543,12 +1536,10 @@ DEF_FUNC_BARE_LOCAL exc_isinstance_one
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
     je .is_exc_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
+    IS_TYPE rax, type_type
     je .verify_base_exc
     extern user_type_metatype
-    lea rcx, [rel user_type_metatype]
-    cmp rax, rcx
+    IS_TYPE rax, user_type_metatype
     je .verify_base_exc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .not_a_class
@@ -1734,8 +1725,7 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     V_TEST_PTR rdx, rcx
     ja .ewt_bad
     mov rcx, [rdx + PyObject.ob_type]
-    lea r8, [rel traceback_type]
-    cmp rcx, r8
+    IS_TYPE rcx, traceback_type
     jne .ewt_bad
     INCREF rdx
     jmp .ewt_store
@@ -2834,8 +2824,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ; ValueError("x")` became "exceptions must derive from BaseException".
     mov rax, rbx
 .etc_find_new:
-    lea rcx, [rel object_type]
-    cmp rax, rcx
+    IS_TYPE rax, object_type
     je .default_exc_create
     mov rcx, [rax + PyTypeObject.tp_new]
     test rcx, rcx

@@ -385,8 +385,7 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
     test rdi, rdi
     jz .sss_done                ; already exhausted: nothing to point into
     mov rdx, [rbx + PyObject.ob_type]
-    lea rcx, [rel str_iter_type]
-    cmp rdx, rcx
+    IS_TYPE rdx, str_iter_type
     jne .sss_store
     ; A str iterator: the state counts code points and it_index counts bytes.
     mov rsi, rax
@@ -431,8 +430,7 @@ DEF_FUNC seqiter_length_hint, SLH_FRAME
     ; of the subtraction have to be in the same units.  Every other sequence
     ; here keeps its length in ob_size and indexes it directly.
     mov rdx, [rdi + PyObject.ob_type]
-    lea rax, [rel str_iter_type]
-    cmp rdx, rax
+    IS_TYPE rdx, str_iter_type
     je .slh_str
     mov rax, [rcx + PyListObject.ob_size]
     sub rax, [rdi + PyListIterObject.it_index]
@@ -1543,8 +1541,7 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
     mov rax, [rbp - REVR_SELF]
     mov rcx, [rax + PyObject.ob_type]
     extern list_rev_iter_type
-    lea rdx, [rel list_rev_iter_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, list_rev_iter_type
     jne .revr_empty_tuple
     call ir_empty_list
     jmp .revr_have_empty

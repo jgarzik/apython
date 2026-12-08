@@ -340,8 +340,7 @@ DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     mov [rbp - KWR_OP], rdx
     V_TEST_PTR rsi, rax
     ja .decline
-    lea rcx, [rel keywrapper_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, keywrapper_type
     jne .decline
 
     mov rax, [rdi + PyKeyWrapperObject.kw_obj]
@@ -651,8 +650,7 @@ DEF_FUNC_LOCAL partial_type_new, PTN_FRAME
 
     ; Flatten if exact functools.partial (matches CPython's partial_new)
     mov rax, [rbp - PTN_FUNC]
-    lea rcx, [rel partial_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, partial_type
     jne .build_args
     ; Only flatten when inner partial has no custom __dict__ or empty __dict__
     mov rdx, [rax + PyPartialObject.p_dict]
@@ -879,8 +877,7 @@ DEF_FUNC_LOCAL partial_call, PCL_FRAME
     V_TEST_PTR rdi, rax
     ja .bad_kw_key
     mov rax, [rdi + PyObject.ob_type]
-    lea r11, [rel str_type]
-    cmp rax, r11
+    IS_TYPE rax, str_type
     je .chk_next
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bad_kw_key
@@ -1151,8 +1148,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
 
     ; Type name prefix: "functools.partial" for exact partial, else "<mod>.<qualname>"
     mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel partial_type]
-    cmp rax, rcx
+    IS_TYPE rax, partial_type
     je .exact_name
     ; Heaptype subclass: read __module__ and __qualname__ (or tp_name)
     push rax
@@ -1175,8 +1171,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
     jz .use_tp_name
     V_TEST_PTR rax, rcx
     ja .dec_mod_use_tp
-    lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rax, str_type
     jne .dec_mod_use_tp
     ; Append "<module>."
     lea rdi, [rbp - PR_BUF]
@@ -1608,8 +1603,7 @@ DEF_FUNC_LOCAL partial_method_setstate, PST_FRAME
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    lea rcx, [rel tuple_type]
-    cmp [rsi + PyObject.ob_type], rcx
+    IS_OBJ_TYPE rsi, tuple_type
     jne .bad_state
     cmp qword [rsi + PyTupleObject.ob_size], 4
     jne .bad_state

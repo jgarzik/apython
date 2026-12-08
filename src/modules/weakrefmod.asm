@@ -596,14 +596,11 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     ; gc_dealloc a pointer sixteen bytes short of the block, and the first
     ; weakref.KeyedRef ever built corrupted the heap.
     mov rdi, [rbp - WM_TYPE]
-    lea rcx, [rel weakref_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, weakref_type
     je .fresh_exact
-    lea rcx, [rel proxy_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, proxy_type
     je .fresh_exact
-    lea rcx, [rel callableproxy_type]
-    cmp rdi, rcx
+    IS_TYPE rdi, callableproxy_type
     je .fresh_exact
     extern builtin_sub_alloc
     call builtin_sub_alloc      ; refcnt, ob_type, the type's reference, zeroed
@@ -648,14 +645,11 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     cmp qword [rbp - WM_CB], 0
     jne .reg_insert
     mov rax, [rbp - WM_TYPE]
-    lea rcx, [rel weakref_type]
-    cmp rax, rcx
+    IS_TYPE rax, weakref_type
     je .reg_recheck_start
-    lea rcx, [rel proxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, proxy_type
     je .reg_recheck_start
-    lea rcx, [rel callableproxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, callableproxy_type
     jne .reg_insert
 .reg_recheck_start:
     mov rdi, [rbp - WM_OBJ]
@@ -2282,11 +2276,9 @@ DEF_FUNC_LOCAL proxy_unwrap, 8
     V_TEST_PTR rdi, rax
     ja .pu_keep
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel proxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, proxy_type
     je .pu_deref
-    lea rcx, [rel callableproxy_type]
-    cmp rax, rcx
+    IS_TYPE rax, callableproxy_type
     jne .pu_keep
 .pu_deref:
     call proxy_referent
