@@ -19,7 +19,7 @@ Python 3.12 bytecode VM and self-hosted source compiler in x86-64 NASM assembly
 | [doc/x86-64.md](doc/x86-64.md) | Tuning hot code: the x86-64-v2 floor, instruction selection, layout, and how to measure a change |
 | [doc/valuebox.md](doc/valuebox.md) | Touching the NaN-boxed `Value` representation or integer boxing |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running gates, diagnostic builds, debugging, adding tests, measuring |
-| [doc/roadmap.md](doc/roadmap.md) | Picking work or checking conformance and benchmark gaps |
+| [doc/todo.md](doc/todo.md) | Miscellaneous code-health to-do items |
 | [doc/divergences.md](doc/divergences.md) | Checking a difference from CPython 3.12 |
 
 ## Verification gates

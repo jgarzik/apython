@@ -1,7 +1,7 @@
 # Makefile for apython - Python bytecode interpreter in x86-64 assembly
 
 VERSION_MAJOR = 0
-VERSION_MINOR = 7
+VERSION_MINOR = 9
 VERSION_PATCH = 0
 VERSION = $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_PATCH)
 
