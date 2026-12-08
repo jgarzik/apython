@@ -1274,21 +1274,32 @@ END_FUNC sysprofile_install
 
 ;; ============================================================================
 ;; systrace_hook_arg(rdi = args, rsi = nargs) -> rax = the function, with a
-;;   new reference, or 0 for None and for no argument
+;;   new reference, or 0 for None; edx = 0 on success, -1 on TypeError.
+;; Fails: edx != 0
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL systrace_hook_arg
-    xor eax, eax
-    test rsi, rsi
-    jz .sha_done
+DEF_FUNC_LOCAL systrace_hook_arg
+    cmp rsi, 1
+    jne .sha_arity
     mov rax, [rdi]
     LOAD_NONE rcx
     cmp rax, rcx
     jne .sha_keep
     xor eax, eax
+    xor edx, edx
+    leave
     ret
 .sha_keep:
     INCREF_V rax, rcx
-.sha_done:
+    xor edx, edx
+    leave
+    ret
+.sha_arity:
+    extern exc_TypeError_type
+    extern set_exception
+    SET_EXC exc_TypeError_type, "takes exactly one argument"
+    xor eax, eax
+    mov edx, -1
+    leave
     ret
 END_FUNC systrace_hook_arg
 
@@ -1298,10 +1309,13 @@ END_FUNC systrace_hook_arg
 ;; sys.settrace(f) installs the calling thread's trace function and repoints
 ;; dispatch; sys.settrace(None) takes it down, and the dispatch table with it
 ;; once no thread is tracing.
+;; Fails: 0
 ;; ============================================================================
 global sys_settrace_func
 DEF_FUNC sys_settrace_func
-    call systrace_hook_arg
+    call systrace_hook_arg      ; err: checked via edx below
+    test edx, edx
+    jnz .sst_fail
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
@@ -1322,6 +1336,10 @@ DEF_FUNC sys_settrace_func
     INCREF rax
     leave
     ret
+.sst_fail:
+    RET_NULL
+    leave
+    ret
 END_FUNC sys_settrace_func
 
 ;; ============================================================================
@@ -1338,7 +1356,9 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
-    call systrace_hook_arg
+    call systrace_hook_arg      ; err: checked via edx below
+    test edx, edx
+    jnz %%fail
     mov r12, rax                ; one reference, handed to the last thread
     extern tstate_list_head
     mov rbx, [rel tstate_list_head]
@@ -1363,6 +1383,13 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
 %%none:
     lea rax, [rel none_singleton]
     INCREF rax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+%%fail:
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -1397,15 +1424,22 @@ END_FUNC sys_gettrace_func
 ;; The profile hook sees 'call' and 'return' and not 'line', which is the
 ;; whole point of it: no per-instruction work at all.  It shares the trace
 ;; function's slot logic and its own global.
+;; Fails: 0
 ;; ============================================================================
 global sys_setprofile_func
 DEF_FUNC sys_setprofile_func
-    call systrace_hook_arg
+    call systrace_hook_arg      ; err: checked via edx below
+    test edx, edx
+    jnz .ssp_fail
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call sysprofile_install
     LOAD_NONE rax
     INCREF rax
+    leave
+    ret
+.ssp_fail:
+    RET_NULL
     leave
     ret
 END_FUNC sys_setprofile_func

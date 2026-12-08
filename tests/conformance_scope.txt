@@ -56,6 +56,73 @@ exclude test.test_syslog.Test.test_subinterpreter_openlog Exercises CPython subi
 exclude test.test_syslog.Test.test_subinterpreter_syslog Exercises CPython subinterpreters (_testcapi.run_in_subinterp).
 exclude test.test_threading_local.PyThreadingLocalTest.test_threading_local_clear_race Exercises CPython C API helper _testcapi.call_in_temporary_c_thread.
 exclude test.test_threading_local.ThreadLocalTest.test_threading_local_clear_race Exercises CPython C API helper _testcapi.call_in_temporary_c_thread.
+exclude test.test_code.CoExtra.* Exercises CPython C API _PyEval_RequestCodeExtraIndex.
+exclude test.test_faulthandler.FaultHandlerTests.test_dump_ext_modules Exercises CPython C API _testcapi extension module dump.
+exclude test.test_faulthandler.FaultHandlerTests.test_fatal_error Exercises CPython C API _testcapi fatal error trigger.
+exclude test.test_faulthandler.FaultHandlerTests.test_fatal_error_c_thread Exercises CPython C API _testcapi C-thread fatal error.
+exclude test.test_faulthandler.FaultHandlerTests.test_fatal_error_without_gil Exercises CPython C API _testcapi GIL-less fatal error.
+exclude test.test_os.ForkTests.test_fork_warns_when_non_python_thread_exists Exercises CPython C API helper _testcapi.call_in_temporary_c_thread.
+exclude test.test_sysconfig.MakefileTests.test_get_makefile_filename Expects CPython build-tree Makefile.
+exclude test.test_sysconfig.TestSysConfig.test_get_config_h_filename Expects CPython build-tree pyconfig.h.
+exclude test.test_sysconfig.TestSysConfig.test_srcdir Expects CPython source-tree layout.
+exclude test.test_tools.test_makefile.TestMakefile.test_makefile_test_folders Checks CPython source-tree Makefile.pre.in.
+exclude test.test_types.SubinterpreterTests.* Exercises CPython subinterpreters (_xxsubinterpreters).
+exclude test.test_xxtestfuzz.* Exercises CPython's _xxtestfuzz C extension fuzzer.
+exclude test.test_complex.ComplexTest.test_constructor_negative_nans_from_string NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_float.InfNanTest.test_nan_signs NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_decimal.CUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_decimal.PyUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
+exclude test.test_long.LongTest.test___sizeof__ Asserts CPython PyLongObject 30-bit digit sizes (doc/divergences.md).
+exclude test.test_unicode.UnicodeTest.test_raiseMemError Asserts CPython PEP-393 PyASCIIObject/PyCompactUnicodeObject struct sizes (doc/divergences.md).
+exclude test.test_marshal.InstancingTestCase.testFloat NaN-boxed float immediates have value-derived identity (doc/divergences.md).
+exclude test.test_marshal.InstancingTestCase.testInt NaN-boxed small-int immediates have value-derived identity (doc/divergences.md).
+exclude test.test_decimal.CWhitebox.* Whitebox tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
+exclude test.test_decimal.CCoverage.* Coverage tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
+exclude test.test_decimal.CContextSubclassing.* Tests C _decimal Context C-level subclassing (doc/divergences.md).
+exclude test.test_decimal.CFormatTest.test_n_format Tests C _decimal libmpdec locale formatting quirk (doc/divergences.md).
+exclude test.test_decimal.SignatureTest.test_inspect_module Checks C _decimal C-function signatures (doc/divergences.md).
+exclude test.test_decimal.SignatureTest.test_inspect_types Checks C _decimal C-type signatures (doc/divergences.md).
+exclude test.test_inspect.test_inspect.TestPredicates.test_excluding_predicates Checks datetime.timedelta.days is a C member_descriptor (_datetime alias, doc/divergences.md).
+exclude test.test_zoneinfo.test_zoneinfo.ExtensionBuiltTest.test_cache_location Smoke test asserting C _zoneinfo stores caches in C globals rather than ZoneInfo._weak_cache (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_explicit_first_line Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_from_traceback_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.BytecodeTests.test_info Asserts exact CPython bytecode info layout (doc/divergences.md).
+exclude test.test_dis.CodeInfoTests.test_code_info Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
+exclude test.test_dis.CodeInfoTests.test_show_code Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.DisWithFileTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_doubly_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_jumpy Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.InstructionTests.test_outer Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTraceback.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTraceback.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTracebackWithFile.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestDisTracebackWithFile.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_dis.TestFinderMethods.test_findlabels Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
+exclude test.test_peepholer.TestTranforms.test_static_swaps_match_sequence Asserts exact CPython bytecode swap sequence layout (doc/divergences.md).
+exclude test.test_syntax Asserts exact CPython PEG parser SyntaxError diagnostic wording (doc/divergences.md).
 
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.
@@ -82,7 +149,11 @@ retest test.test_asyncio.test_tasks.GenericTaskTests.test_asyncio_module_compile
 retest test.test_builtin.BuiltinTest.test_sum_accuracy Behavioural Python test guarded by cpython_only.
 retest test.test_builtin.BuiltinTest.test_zip_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_cmd_line.CmdLineTest.test_help Behavioural Python test guarded by cpython_only.
+retest test.test_cmd_line.CmdLineTest.test_help_all Behavioural Python test guarded by cpython_only.
+retest test.test_cmd_line.CmdLineTest.test_help_env Behavioural Python test guarded by cpython_only.
 retest test.test_cmd_line.CmdLineTest.test_help_xoptions Behavioural Python test guarded by cpython_only.
+retest test.test_cmd_line.CmdLineTest.test_parsing_error Behavioural Python test guarded by cpython_only.
+retest test.test_cmd_line.CmdLineTest.test_unknown_options Behavioural Python test guarded by cpython_only.
 retest test.test_cmd_line.CmdLineTest.test_version Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeLocationTest.test_code_new_empty Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeTest.test_code_equal_with_instrumentation Behavioural Python test guarded by cpython_only.
@@ -90,13 +161,19 @@ retest test.test_collections.TestNamedTuple.test_field_doc_reuse Behavioural Pyt
 retest test.test_compile.TestSourcePositions.test_column_offset_deduplication Behavioural Python test guarded by cpython_only.
 retest test.test_compile.TestSpecifics.test_dead_blocks_do_not_generate_bytecode Behavioural Python test guarded by cpython_only.
 retest test.test_compile.TestSpecifics.test_peephole_opt_unreachable_code_array_access_in_bounds Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_remove_unused_consts Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_remove_unused_consts_extended_args Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_remove_unused_consts_no_docstring Behavioural Python test guarded by cpython_only.
 retest test.test_compile.TestSpecifics.test_same_filename_used Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_strip_unused_None Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_anon.AnonTest.test_issue31490 Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_memfunctions.MemFunctionsTest.test_string_at Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_stringptr.StringPtrTestCase.test__POINTER_c_char Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_structures.StructureTestCase.test_packed_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_curses.TestCurses.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_dataclasses.TestSlots.test_slots_with_wrong_init_subclass Behavioural Python test guarded by cpython_only.
 retest test.test_dbm_gnu.TestGdbm.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
+retest test.test_deque.TestSubclass.test_bug_31608 Behavioural Python test guarded by cpython_only.
 retest test.test_dict.DictTest.test_dict_items_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_dict.DictTest.test_dict_items_result_gc_reversed Behavioural Python test guarded by cpython_only.
 retest test.test_dict.DictTest.test_splittable_del Behavioural Python test guarded by cpython_only.
@@ -107,7 +184,12 @@ retest test.test_dict.DictTest.test_splittable_update Behavioural Python test gu
 retest test.test_dict.DictTest.test_track_subtypes Behavioural Python test guarded by cpython_only.
 retest test.test_enumerate.EnumerateTestCase.test_enumerate_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_exceptions.ExceptionTests.test_trashcan_recursion Behavioural Python test guarded by cpython_only.
+retest test.test_fcntl.TestFcntl.test_fcntl_bad_file_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_fcntl.TestFcntl.test_flock_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_fileio.COtherFileTests.testInvalidFd_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_format.FormatTest.test_optimisations Behavioural Python test guarded by cpython_only.
 retest test.test_format.FormatTest.test_precision_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_frame.ClearTest.test_clear_refcycles Behavioural Python test guarded by cpython_only.
 retest test.test_frame.TestIncompleteFrameAreInvisible.test_sneaky_frame_object_teardown Behavioural Python test guarded by cpython_only.
 retest test.test_functools.TestCmpToKeyC.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_functools.TestSingleDispatch.test_c_classes Behavioural Python test guarded by cpython_only.
@@ -118,13 +200,19 @@ retest test.test_import.ImportlibBootstrapTests Behavioural Python test guarded 
 retest test.test_inspect.test_inspect.TestParameterObject.test_signature_parameter_implicit Behavioural Python test guarded by cpython_only.
 retest test.test_inspect.test_inspect.TestSignatureBind.test_signature_bind_implicit_arg Behavioural Python test guarded by cpython_only.
 retest test.test_inspect.test_inspect.TestSignatureDefinitions.test_builtins_have_signatures Behavioural Python test guarded by cpython_only.
+retest test.test_int.IntTestCases.test_small_ints Behavioural Python test guarded by cpython_only.
 retest test.test_io.APIMismatchTest Behavioural Python test guarded by cpython_only.
+retest test.test_iter.TestCase.test_iter_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_iter.TestCase.test_ref_counting_behavior Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_combinations_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_combinations_with_replacement_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_permutations_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_product_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_zip_longest_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_list.ListTest.test_preallocation Behavioural Python test guarded by cpython_only.
+retest test.test_long.LongTest.test_from_bytes_small Behavioural Python test guarded by cpython_only.
+retest test.test_long.LongTest.test_huge_lshift_of_zero Behavioural Python test guarded by cpython_only.
+retest test.test_long.LongTest.test_small_ints_in_huge_calculation Behavioural Python test guarded by cpython_only.
 retest test.test_marshal.CodeTestCase.test_same_filename_used Behavioural Python test guarded by cpython_only.
 retest test.test_math.MathTests.testFactorialHugeInputs Behavioural Python test guarded by cpython_only.
 retest test.test_math.MathTests.test_sumprod_accuracy Behavioural Python test guarded by cpython_only.
@@ -137,21 +225,30 @@ retest test.test_pickle.PyIdPersPicklerTests.test_custom_pickler_dispatch_table_
 retest test.test_pickle.PyIdPersPicklerTests.test_pickler_reference_cycle Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.PyIdPersPicklerTests.test_unpickler_reference_cycle Behavioural Python test guarded by cpython_only.
 retest test.test_platform.PlatformTest.test__comparable_version Behavioural Python test guarded by cpython_only.
+retest test.test_poll.PollTests.test_poll_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_posix.PosixTester.test_pipe2_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_random.TestRawMersenneTwister.test_bug_41052 Behavioural Python test guarded by cpython_only.
 retest test.test_random.TestRawMersenneTwister.test_bug_42008 Behavioural Python test guarded by cpython_only.
 retest test.test_re.DebugTests Behavioural Python test guarded by cpython_only.
+retest test.test_re.ImplementationTest.test_case_helpers Behavioural Python test guarded by cpython_only.
 retest test.test_re.ImplementationTest.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_re.ImplementationTest.test_immutable Behavioural Python test guarded by cpython_only.
 retest test.test_re.ImplementationTest.test_repeat_minmax_overflow_maxrepeat Behavioural Python test guarded by cpython_only.
+retest test.test_re.ImplementationTest.test_sre_template_invalid_group_index Behavioural Python test guarded by cpython_only.
 retest test.test_repl.TestInteractiveInterpreter.test_multiline_string_parsing Behavioural Python test guarded by cpython_only.
 retest test.test_scope.ScopeTests.testCellLeak Behavioural Python test guarded by cpython_only.
+retest test.test_scope.ScopeTests.testInteractionWithTraceFunc Behavioural Python test guarded by cpython_only.
 retest test.test_scope.ScopeTests.testLocalsClass_WithTrace Behavioural Python test guarded by cpython_only.
 retest test.test_socket.GeneralModuleTests.testNtoHErrors Behavioural Python test guarded by cpython_only.
 retest test.test_socket.NonBlockingTCPTests.testLargeTimeout Behavioural Python test guarded by cpython_only.
 retest test.test_socket.NonBlockingTCPTests.testSetBlocking_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_ssl.BasicSocketTests.test_refcycle Behavioural Python test guarded by cpython_only.
 retest test.test_struct.StructTest.test_issue98248 Behavioural Python test guarded by cpython_only.
 retest test.test_struct.StructTest.test_issue98248_error_propagation Behavioural Python test guarded by cpython_only.
 retest test.test_syntax.SyntaxTestCase.test_deep_invalid_rule Behavioural Python test guarded by cpython_only.
 retest test.test_sys.SysModuleTest.test_clear_type_cache Behavioural Python test guarded by cpython_only.
+retest test.test_sys.SysModuleTest.test_setrecursionlimit_to_depth Behavioural Python test guarded by cpython_only.
+retest test.test_sys.UnraisableHookTest Behavioural Python test guarded by cpython_only.
 retest test.test_tempfile.TestTemporaryDirectory.test_del_on_collection Behavioural Python test guarded by cpython_only.
 retest test.test_tempfile.TestTemporaryDirectory.test_del_on_collection_ignore_errors Behavioural Python test guarded by cpython_only.
 retest test.test_threading.ThreadTests.test_name Behavioural Python test guarded by cpython_only.
@@ -161,8 +258,13 @@ retest test.test_tuple.TupleTest.test_bug7466 Behavioural Python test guarded by
 retest test.test_tuple.TupleTest.test_track_dynamic Behavioural Python test guarded by cpython_only.
 retest test.test_tuple.TupleTest.test_track_subtypes Behavioural Python test guarded by cpython_only.
 retest test.test_typing.OverloadTests.test_overload_on_compiled_functions Behavioural Python test guarded by cpython_only.
+retest test.test_unicode.UnicodeTest.test_expandtabs_optimization Behavioural Python test guarded by cpython_only.
 retest test.test_unicode.UnicodeTest.test_formatting_huge_precision_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_unicode.UnicodeTest.test_replace_id Behavioural Python test guarded by cpython_only.
+retest test.test_unicodedata.UnicodeMiscTest.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_unittest.test_case.Test_TestCase.testNoCycles Behavioural Python test guarded by cpython_only.
+retest test.test_warnings._WarningsTests.test_issue31411 Behavioural Python test guarded by cpython_only.
+retest test.test_warnings._WarningsTests.test_issue31416 Behavioural Python test guarded by cpython_only.
 retest test.test_warnings._WarningsTests.test_issue31566 Behavioural Python test guarded by cpython_only.
 retest test.test_weakref.MappingTestCase.test_remove_closure Behavioural Python test guarded by cpython_only.
 retest test.test_weakref.WeakMethodTestCase.test_no_cycles Behavioural Python test guarded by cpython_only.
@@ -170,3 +272,4 @@ retest test.test_xml_etree_c.MiscTests.test_disallow_instantiation Behavioural P
 retest test.test_xml_etree_c.MiscTests.test_immutable_types Behavioural Python test guarded by cpython_only.
 retest test.test_xml_etree_c.MiscTests.test_uninitialized_parser Behavioural Python test guarded by cpython_only.
 retest test.test_xml_etree_c.TestAcceleratorImported Behavioural Python test guarded by cpython_only.
+retest test.test_zlib.ExceptionTestCase.test_disallow_instantiation Behavioural Python test guarded by cpython_only.

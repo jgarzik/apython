@@ -241,6 +241,30 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov [rbp - TPH_MSG], rdx
     mov qword [rbp - TPH_ARG], 0
 
+    ; Attach the active Python frame when the unraisable exception has no
+    ; traceback yet (matching CPython's _PyErr_WriteUnraisableMsg).
+    cmp qword [rdi + PyExceptionObject.exc_tb], 0
+    jne .tph_tb_ready
+    mov rcx, [gs:ThreadState.eval_saved_r12]
+    test rcx, rcx
+    jz .tph_tb_ready
+    mov rsi, [rcx + PyFrame.code]
+    test rsi, rsi
+    jz .tph_tb_ready
+    mov rax, [rcx + PyFrame.disp_ip]
+    test rax, rax
+    jz .tph_tb_zero
+    lea rdx, [rsi + PyCodeObject.co_code]
+    sub rax, rdx
+    mov rdx, rax
+    jmp .tph_tb_call
+.tph_tb_zero:
+    xor edx, edx
+.tph_tb_call:
+    extern traceback_here
+    call traceback_here
+.tph_tb_ready:
+
     ; sys.unraisablehook, if sys is loaded and something replaced it.
     mov rbx, [rel sys_module_obj]
     test rbx, rbx
@@ -354,16 +378,16 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     jz .tph_no_exc
     mov qword [gs:ThreadState.current_exception], 0
     mov [rbp - TPH_HEXC], rdi
-    CSTRING rdi, "Exception ignored in sys.unraisablehook: "
-    call tb_write_cstr
+    CSTRING rdi, "Exception ignored in sys.unraisablehook"
+    call str_from_cstr_heap
+    mov [rbp - TPH_TMP], rax
     mov rdi, [rbp - TPH_HEXC]
     mov rsi, [rbp - TPH_HOOK]
-    call tb_unraisable_name
-    mov rdi, [rbp - TPH_HEXC]
-    ; One exception, no chain -- the same rule as the default hook below.
-    mov qword [gs:ThreadState.tb_chain_suppress], 1
-    call traceback_print
-    mov qword [gs:ThreadState.tb_chain_suppress], 0
+    mov rdx, rax
+    call traceback_unraisable_default_msg
+    mov rdi, [rbp - TPH_TMP]
+    call obj_decref
+    mov qword [rbp - TPH_TMP], 0
     mov rdi, [rbp - TPH_HEXC]
     call obj_decref
 .tph_no_exc:

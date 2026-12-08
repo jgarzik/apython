@@ -216,6 +216,8 @@ DEF_FUNC par_params, PP_FRAME
     jmp .comma
 
 .star_marker:
+    cmp qword [rbp - PP_STAR], 0
+    jne .star_dup
     mov rdi, rbx
     call par_peek
     TOK_POS rax
@@ -254,6 +256,9 @@ DEF_FUNC par_params, PP_FRAME
     mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARARG], rcx
     jmp .comma
+.star_dup:
+    CSTRING rdx, "* argument may appear only once"
+    jmp .param_error
 
 .varkw:
     mov rdi, rbx

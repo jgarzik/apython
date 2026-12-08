@@ -1198,6 +1198,11 @@ DEF_FUNC asm_assemble, AA_FRAME
     extern opt_ir
     call opt_ir
 
+    ; Strip constants made unreachable by DCE (preserving slot 0 when pinned
+    ; as a function/lambda docstring slot) and remap LOAD_CONST/RETURN_CONST/KW_NAMES.
+    mov rdi, r12
+    call asm_strip_unused_consts
+
     ; --- pass 1: offsets and EXTENDED_ARG prefixes ---
     mov rdi, r12
     call asm_resolve
@@ -1375,6 +1380,140 @@ DEF_FUNC asm_assemble, AA_FRAME
     leave
     ret
 END_FUNC asm_assemble
+
+;; ============================================================================
+;; asm_strip_unused_consts(rdi = CompUnit *u) -> nothing
+;; Removes unreferenced co_consts entries after IR DCE (keeping index 0 when
+;; CompUnit.has_doc_slot is set) and remaps LOAD_CONST, RETURN_CONST, KW_NAMES.
+;; ============================================================================
+ASC_USED  equ 8
+ASC_REMAP equ 16
+ASC_N     equ 24
+ASC_FRAME equ 24                ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL asm_strip_unused_consts, ASC_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, [rbx + CompUnit.consts + Buf.len]
+    test r12, r12
+    jz .asc_done
+    mov [rbp - ASC_N], r12
+
+    mov rdi, r12
+    call ap_malloc
+    mov [rbp - ASC_USED], rax
+    xor ecx, ecx
+.asc_zero:
+    cmp rcx, r12
+    jae .asc_pin
+    mov byte [rax + rcx], 0
+    inc rcx
+    jmp .asc_zero
+
+.asc_pin:
+    cmp dword [rbx + CompUnit.has_doc_slot], 0
+    je .asc_mark
+    mov byte [rax], 1
+
+.asc_mark:
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbx + CompUnit.instrs + Buf.len]
+    mov r10, [rbp - ASC_USED]
+    xor ecx, ecx
+.asc_scan:
+    cmp rcx, r9
+    jae .asc_check_any
+    mov rdx, rcx
+    shl rdx, INSTR_SHIFT
+    movzx eax, byte [r8 + rdx + Instr.opcode]
+    cmp eax, OP_LOAD_CONST
+    je .asc_use
+    cmp eax, OP_RETURN_CONST
+    je .asc_use
+    cmp eax, OP_KW_NAMES
+    jne .asc_scan_next
+.asc_use:
+    mov eax, [r8 + rdx + Instr.oparg]
+    cmp rax, r12
+    jae .asc_scan_next
+    mov byte [r10 + rax], 1
+.asc_scan_next:
+    inc rcx
+    jmp .asc_scan
+
+.asc_check_any:
+    xor ecx, ecx
+.asc_chk_loop:
+    cmp rcx, r12
+    jae .asc_free_used
+    cmp byte [r10 + rcx], 0
+    je .asc_compact
+    inc rcx
+    jmp .asc_chk_loop
+
+.asc_compact:
+    lea rdi, [r12 * 4]
+    call ap_malloc
+    mov [rbp - ASC_REMAP], rax
+    mov r11, rax                ; remap[old] -> new
+    mov r10, [rbp - ASC_USED]
+    mov r8, [rbx + CompUnit.consts + Buf.data]
+    xor ecx, ecx                ; old idx
+    xor r13d, r13d              ; new idx
+.asc_build:
+    cmp rcx, r12
+    jae .asc_remap_instrs
+    cmp byte [r10 + rcx], 0
+    je .asc_build_next
+    mov [r11 + rcx * 4], r13d
+    mov rax, [r8 + rcx * 8]
+    mov [r8 + r13 * 8], rax
+    inc r13
+.asc_build_next:
+    inc rcx
+    jmp .asc_build
+
+.asc_remap_instrs:
+    mov [rbx + CompUnit.consts + Buf.len], r13
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbx + CompUnit.instrs + Buf.len]
+    xor ecx, ecx
+.asc_rm_loop:
+    cmp rcx, r9
+    jae .asc_free_remap
+    mov rdx, rcx
+    shl rdx, INSTR_SHIFT
+    movzx eax, byte [r8 + rdx + Instr.opcode]
+    cmp eax, OP_LOAD_CONST
+    je .asc_rm_arg
+    cmp eax, OP_RETURN_CONST
+    je .asc_rm_arg
+    cmp eax, OP_KW_NAMES
+    jne .asc_rm_next
+.asc_rm_arg:
+    mov eax, [r8 + rdx + Instr.oparg]
+    cmp rax, r12
+    jae .asc_rm_next
+    mov eax, [r11 + rax * 4]
+    mov [r8 + rdx + Instr.oparg], eax
+.asc_rm_next:
+    inc rcx
+    jmp .asc_rm_loop
+
+.asc_free_remap:
+    mov rdi, [rbp - ASC_REMAP]
+    call ap_free
+.asc_free_used:
+    mov rdi, [rbp - ASC_USED]
+    call ap_free
+.asc_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC asm_strip_unused_consts
 
 ;; ============================================================================
 ;; asm_localsplus_tuple(Comp *c, CompUnit *u) -> rax = tuple, or 0

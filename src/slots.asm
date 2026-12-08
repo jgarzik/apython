@@ -2049,6 +2049,8 @@ DEF_FUNC type_install_slots, TIS_FRAME
     test rsi, rsi
     jnz .store_indirect
     mov rax, [rbx + SlotEntry.offset]
+    cmp [rcx + rax], rdx
+    je .skip
     mov [rcx + rax], rdx
     jmp .skip
 
@@ -2073,6 +2075,8 @@ DEF_FUNC type_install_slots, TIS_FRAME
     mov rdx, [rbp - TIS_TMP]
     mov rbx, [rbp - TIS_ENTRY]
     mov rcx, [rbx + SlotEntry.offset]
+    cmp [rax + rcx], rdx
+    je .skip
     mov [rax + rcx], rdx
 
 .skip:

@@ -1223,11 +1223,43 @@ DEF_FUNC cg_e_joinedstr, CJ2_FRAME
     inc qword [rbp - CJ2_I]
     jmp .loop
 .join:
+    ; A single-piece JoinedStr whose sole child is a str Constant or
+    ; FormattedValue already leaves a str on top of stack; omit BUILD_STRING 1.
+    cmp qword [rbp - CJ2_N], 1
+    jne .emit_build_str
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_FORMATTEDVALUE
+    je .skip_build_str
+    cmp ecx, AST_CONST
+    jne .emit_build_str
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .emit_build_str
+    V_TEST_PTR rax, rcx
+    ja .emit_build_str
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .skip_build_str
+.emit_build_str:
     mov rdi, r12
     mov esi, OP_BUILD_STRING
     mov rdx, [rbp - CJ2_N]
     mov rcx, [rbp - CJ2_LINE]
     call cg_emit
+.skip_build_str:
     mov eax, 1
 .fail:
     pop r13

@@ -1538,10 +1538,17 @@ DEF_FUNC_LOCAL ps_import, PK2_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COMMA
-    jne .done
+    jne .check_from
     mov rdi, rbx
     call par_advance
     jmp .loop
+.check_from:
+    cmp eax, TOK_FROM
+    jne .done
+    mov rdi, rbx
+    CSTRING rsi, "Did you mean to use 'from ... import ...' instead?"
+    call par_syntax_error
+    jmp .fail
 .done:
     mov rdi, rbx
     mov esi, AST_IMPORT
@@ -1689,7 +1696,19 @@ DEF_FUNC_LOCAL ps_from, PFR_FRAME
     call par_kind
     cmp eax, TOK_RPAR
     je .close_names                     ; a trailing comma
-    jmp .names
+    test r12d, r12d
+    jnz .names
+    cmp eax, TOK_NEWLINE
+    je .trailing_comma
+    cmp eax, TOK_ENDMARKER
+    je .trailing_comma
+    cmp eax, TOK_SEMI
+    jne .names
+.trailing_comma:
+    mov rdi, rbx
+    CSTRING rsi, "trailing comma not allowed without surrounding parentheses"
+    call par_syntax_error
+    jmp .fail
 .close_names:
     test r12d, r12d
     jz .build
@@ -2662,8 +2681,8 @@ DEF_FUNC par_for_target, PFT_FRAME
 .bad:
     mov rdi, rbx
     mov esi, [rbp - PFT_FIRST]
-    CSTRING rdx, "cannot assign to that loop target"
-    call comp_error_node
+    xor edx, edx
+    call par_bad_target
 .fail:
     xor eax, eax
     pop rbx

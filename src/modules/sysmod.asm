@@ -1756,7 +1756,11 @@ END_FUNC sys_getrecursionlimit_func
 
 ;; sys_setrecursionlimit_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC_LOCAL sys_setrecursionlimit_func
+SRL_LIMIT equ 8
+SRL_DEPTH equ 16
+SRL_BUF   equ 160               ; 144-byte formatting buffer at [rbp - 160 .. rbp - 17]
+SRL_FRAME equ 160               ; + 0 pushes = 160, 16-aligned
+DEF_FUNC_LOCAL sys_setrecursionlimit_func, SRL_FRAME
     cmp rsi, 1
     jne .srl_error
     mov rdi, [rdi]
@@ -1779,17 +1783,50 @@ DEF_FUNC_LOCAL sys_setrecursionlimit_func
     leave
     ret
 .srl_too_low:
+    mov [rbp - SRL_LIMIT], rax
+    mov [rbp - SRL_DEPTH], rcx
+    lea rdi, [rbp - SRL_BUF]
+    CSTRING rsi, "cannot set the recursion limit to "
+    mov edx, 34
+    extern ap_memcpy
+    call ap_memcpy
+    lea rdi, [rbp - SRL_BUF + 34]
+    mov rsi, [rbp - SRL_LIMIT]
+    extern io_append_i64
+    call io_append_i64
+    lea rdi, [rbp - SRL_BUF]
+    call ap_strlen
+    lea rdi, [rbp - SRL_BUF + rax]
+    CSTRING rsi, " at the recursion depth "
+    mov edx, 25                 ; includes NUL for ap_strlen below
+    call ap_memcpy
+    lea rdi, [rbp - SRL_BUF]
+    call ap_strlen
+    lea rdi, [rbp - SRL_BUF + rax]
+    mov rsi, [rbp - SRL_DEPTH]
+    call io_append_i64
+    lea rdi, [rbp - SRL_BUF]
+    call ap_strlen
+    lea rdi, [rbp - SRL_BUF + rax]
+    CSTRING rsi, ": the limit is too low"
+    mov edx, 23                 ; includes NUL
+    call ap_memcpy
     extern exc_RecursionError_type
-    SET_EXC exc_RecursionError_type, "cannot set the recursion limit at the current recursion depth: the limit is too low"
+    lea rdi, [rel exc_RecursionError_type]
+    lea rsi, [rbp - SRL_BUF]
+    call set_exception
+    RET_NULL
     leave
     ret
 .srl_error:
     SET_EXC exc_TypeError_type, "setrecursionlimit() argument must be an int"
+    RET_NULL
     leave
     ret
 .srl_value_error:
     extern exc_ValueError_type
     SET_EXC exc_ValueError_type, "recursion limit must be greater or equal than 1"
+    RET_NULL
     leave
     ret
 END_FUNC sys_setrecursionlimit_func

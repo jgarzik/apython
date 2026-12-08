@@ -1,9 +1,7 @@
 # Divergences from CPython 3.12
 
 Where apython answers differently from CPython 3.12: what differs, why, and
-what it costs. Each entry describes the tree as it is, not a ruling.
-[roadmap.md](roadmap.md) schedules the ones worth closing, and an entry leaves
-this file in the commit that closes it.
+what it costs. Each entry describes the tree as it is.
 
 ## Scope boundaries
 
@@ -14,14 +12,17 @@ tests.
 - **The C API and native extension ABI.** No `Python.h`, no loading of `.so`
   extension modules, no embedding API. `_testcapi` and `_testinternalcapi`
   exist as Python modules in which every name states a true fact about this
-  interpreter or raises `NotImplementedError`.
+  interpreter or raises `NotImplementedError`. CPython's C buffer test
+  extension (`_testbuffer`) is likewise absent.
 - **CPython's build and debugger tooling.** GDB helpers, perf trampolines,
   the ASDL parser, and other source-tree tools.
-- **CPython internals.** Type-cache internals, exact bytecode offsets, and
-  exact object sizes.
-
-Subinterpreters are not excluded; they are deferred work in
-[roadmap.md](roadmap.md).
+- **CPython internals.** Type-cache internals, exact bytecode offsets and
+  exception-table layout (`test_dis`, `test_peepholer`), exact object sizes,
+  and bespoke CPython PEG `SyntaxError` diagnostic phrasing (`test_syntax`
+  doctest).
+- **Subinterpreters.** No multiple isolated interpreter states or
+  cross-interpreter channels within one process (`test_interpreters`,
+  `test__xxsubinterpreters`, `test__xxinterpchannels`).
 
 ## Object layout and introspection
 
@@ -48,6 +49,10 @@ accurate for apython's layout.
 - **Negative NaNs lose their sign and payload.** NaN-boxing canonicalizes
   them to the positive quiet NaN (see [valuebox.md](valuebox.md)). Every NaN
   still prints as `nan`.
+- **NaN-boxed immediates have value-derived identity.** Small integers and
+  floats are unboxed machine words rather than heap allocations, so two
+  independently unmarshaled copies of the same value have the same `id()`
+  (`test_marshal.InstancingTestCase`).
 
 ## Threads
 
@@ -99,10 +104,14 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **`_datetime`, `_pickle`, and `_decimal` are aliases.** They re-export the
-  pure-Python implementations so that `test.support.import_fresh_module`
-  succeeds. They are no faster than what they re-export. See
-  [lib/README.md](../lib/README.md).
+- **`_datetime` and `_decimal` are aliases; `_zoneinfo` is absent.** `_datetime`
+  and `_decimal` re-export the pure-Python stdlib implementations so that
+  `test.support.import_fresh_module` succeeds, and `zoneinfo` uses its
+  pure-Python `zoneinfo._zoneinfo` fallback. C-extension-specific whitebox and
+  descriptor-type tests (`test_decimal` `CWhitebox`/`CCoverage`,
+  `datetime.timedelta.days` as a `member_descriptor`, and
+  `test_zoneinfo.ExtensionBuiltTest.test_cache_location`) reflect that
+  difference. See [lib/README.md](../lib/README.md).
 - **`_hashlib` serves only `hashlib.algorithms_guaranteed`.**
   `hashlib.algorithms_available` equals `algorithms_guaranteed`, where
   CPython's is a superset drawn from the linked OpenSSL.

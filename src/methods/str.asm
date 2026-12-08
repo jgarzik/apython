@@ -1007,6 +1007,28 @@ DEF_FUNC str_method_replace
     mov r14, [rbx + PyStrObject.ob_size]
     mov [rbp - RPL_SLEN], r14
 
+    ; Exact str no-op fast path: count == 0 or (old == new)
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .replace_not_noop
+    cmp qword [rbp - RPL_LEFT], 0
+    je .replace_ret_self
+    cmp r12, r13
+    je .replace_ret_self
+    mov rax, [r12 + PyStrObject.ob_size]
+    cmp rax, [r13 + PyStrObject.ob_size]
+    jne .replace_not_noop
+    test rax, rax
+    jz .replace_ret_self
+    lea rdi, [r12 + PyStrObject.data]
+    lea rsi, [r13 + PyStrObject.data]
+    mov rdx, rax
+    extern ap_memcmp
+    call ap_memcmp
+    test eax, eax
+    jz .replace_ret_self
+.replace_not_noop:
+
     ; If old_str is empty, interleave new_str between each char
     cmp qword [r12 + PyStrObject.ob_size], 0
     je .replace_interleave
@@ -1107,6 +1129,26 @@ DEF_FUNC str_method_replace
     jmp .replace_scan
 
 .replace_copy_tail:
+    ; No match found at all: return exact str self without allocating
+    test r15, r15
+    jnz .replace_do_tail
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .replace_do_tail
+    mov rdi, [rbp - RPL_BUF]
+    call ap_free
+.replace_ret_self:
+    INCREF rbx
+    mov rax, rbx
+    add rsp, RPL_LOCALS
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.replace_do_tail:
     ; Copy remaining bytes from scan_pos to end
     mov rcx, r14
     sub rcx, r15
@@ -2550,10 +2592,52 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     ret
 
 .fm_done:
-    mov rdi, [rbp - SF_STATE]
-    mov rsi, [rbp - SF_STATE + 8]
+    ; Reuse exact str self or args[1] when formatted output is byte-identical
+    mov r12, [rbp - SF_STATE]
+    mov r13, [rbp - SF_STATE + 8]
+    mov r15, [rbx]              ; self
+    lea rax, [rel str_type]
+    cmp [r15 + PyObject.ob_type], rax
+    jne .fm_chk_arg0
+    cmp [r15 + PyStrObject.ob_size], r13
+    jne .fm_chk_arg0
+    test r13, r13
+    jz .fm_reuse_r15
+    mov rdi, r12
+    lea rsi, [r15 + PyStrObject.data]
+    mov rdx, r13
+    call ap_memcmp
+    test eax, eax
+    jz .fm_reuse_r15
+.fm_chk_arg0:
+    cmp qword [rbp - SF_NPOS], 1
+    jl .fm_alloc_res
+    mov r15, [rbx + 8]          ; args[1]
+    V_TEST_PTR r15, rax
+    ja .fm_alloc_res
+    lea rax, [rel str_type]
+    cmp [r15 + PyObject.ob_type], rax
+    jne .fm_alloc_res
+    cmp [r15 + PyStrObject.ob_size], r13
+    jne .fm_alloc_res
+    test r13, r13
+    jz .fm_reuse_r15
+    mov rdi, r12
+    lea rsi, [r15 + PyStrObject.data]
+    mov rdx, r13
+    call ap_memcmp
+    test eax, eax
+    jnz .fm_alloc_res
+.fm_reuse_r15:
+    INCREF r15
+    mov r14, r15
+    jmp .fm_free_ret
+.fm_alloc_res:
+    mov rdi, r12
+    mov rsi, r13
     call str_new_heap
     mov r14, rax
+.fm_free_ret:
     mov rdi, [rbp - SF_STATE]
     call ap_free
     mov rax, r14

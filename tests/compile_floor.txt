@@ -91,6 +91,8 @@ test_builtin_kwargs
 test_builtin_kwargs_reject
 test_builtin_mappings_await
 test_builtin_not_descriptor
+test_builtins_doctest_parity
+test_builtins_exc_code_repr
 test_builtins_extra
 test_builtins
 test_builtin_subclass
@@ -226,6 +228,7 @@ test_compile_precedence
 test_compile_qualname
 test_compiler_and_typealias_edges
 test_compiler_code_marshal_gaps
+test_compiler_dis_improvements
 test_compiler_marshal_gaps
 test_compiler_strip_gaps
 test_compile_scope_rules
@@ -264,6 +267,8 @@ test_coro_bound_methods
 test_coro_throw_traceback
 test_coroutine_gaps
 test_cpu_count_affinity
+test_cpython_only_batch1
+test_cpython_only_batch2
 test_crash_regressions
 test_csv_edges
 test_csv
@@ -571,6 +576,7 @@ test_io_module
 test_io_parity_buffer
 test_io_prereqs
 test_io
+test_io_recursion_depth
 test_io_reentrant_lock
 test_io_repr_gaps
 test_io_resource_warning
@@ -769,6 +775,7 @@ test_phase7_runtime
 test_pickle_builtins
 test_pickle_io_reduce
 test_pickle_module
+test_pickle_native
 test_poll_eintr
 test_pop_except_release
 test_posix_bytes_paths
@@ -1037,6 +1044,7 @@ test_super_proxy
 test_syntax_error_args
 test_syntax_error_location
 test_syntax_error_offset
+test_syntax_messages
 test_syntax_postparse
 test_syntax_taberror_offsets
 test_sys_argv
@@ -1139,6 +1147,7 @@ test_utf8_validate_boundaries
 test_value_funnel_guards
 test_value_typeconfusion
 test_venv_copies
+test_venv_zippath
 test_view_and_slots
 test_warning_registry
 test_warnings_edges

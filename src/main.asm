@@ -299,13 +299,13 @@ DEF_FUNC main, 8
     lea rsi, [rel check_hash_pyc_flag]
     call main_str_prefix
     test eax, eax
-    jz .usage
+    jz .unknown_long_opt
     mov rax, [r15 + 8]
     add rax, check_hash_pyc_len
     cmp byte [rax], '='
     je .chbp_inline
     cmp byte [rax], 0
-    jne .usage
+    jne .unknown_long_opt
     cmp r14d, 3
     jl .usage
     mov rdi, [r15 + 16]
@@ -484,7 +484,7 @@ DEF_FUNC main, 8
 .flag_char_scan:
     movzx edi, byte [rsi]
     test dil, dil
-    jz .usage                   ; not one of ours
+    jz .unknown_short_opt       ; not one of ours
     cmp dil, dl
     je .flag_char_next
     inc rsi
@@ -1366,6 +1366,16 @@ DEF_FUNC main, 8
     CSTRING rdi, "Error: cannot read the program from standard input"
     call fatal_error
 
+.unknown_short_opt:
+    ; Report "Unknown option: -<c>\nusage: ..." and exit 2 (matching CPython).
+    mov edi, edx
+    call main_unknown_short_error
+
+.unknown_long_opt:
+    ; Report "unknown option <opt>\nusage: ..." and exit 2 (matching CPython).
+    mov rdi, [r15 + 8]
+    call main_unknown_long_error
+
 .usage:
     ; A usage error exits 2, as CPython's does -- 1 is a program that ran and
     ; failed, and a caller that tells the two apart (script_helper does) reads
@@ -1607,6 +1617,8 @@ DEF_FUNC_LOCAL main_record_xw
     je .frozen_on
     cmp byte [rdx + 14], '='
     jne .chk_int_max_val
+    cmp byte [rdx + 15], 0
+    je .frozen_on
     cmp word [rdx + 15], 'on'
     jne .frozen_chk_off
     cmp byte [rdx + 17], 0
@@ -1736,6 +1748,57 @@ DEF_FUNC_LOCAL main_usage_error, MUE_FRAME
     call sys_exit_now
     ud2
 END_FUNC main_usage_error
+
+;; main_unknown_short_error(edi = char) -> noreturn (exits 2)
+MUSE_BUF   equ 32
+MUSE_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL main_unknown_short_error, MUSE_FRAME
+    mov byte [rbp - MUSE_BUF], dil
+    mov byte [rbp - MUSE_BUF + 1], 10
+    mov edi, 2
+    CSTRING rsi, "Unknown option: -"
+    mov edx, 17
+    call sys_write
+    mov edi, 2
+    lea rsi, [rbp - MUSE_BUF]
+    mov edx, 2
+    call sys_write
+    mov edi, 2
+    CSTRING rsi, `usage: apython [option] ... [-c cmd | -m mod | file | -] [arg] ...\n`
+    mov edx, 67
+    call sys_write
+    mov edi, 2
+    call sys_exit_now
+    ud2
+END_FUNC main_unknown_short_error
+
+;; main_unknown_long_error(rdi = option cstr) -> noreturn (exits 2)
+MULE_OPT   equ 8
+MULE_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_unknown_long_error, MULE_FRAME
+    mov [rbp - MULE_OPT], rdi
+    mov edi, 2
+    CSTRING rsi, "unknown option "
+    mov edx, 15
+    call sys_write
+    mov rdi, [rbp - MULE_OPT]
+    call ap_strlen
+    mov rdx, rax
+    mov rsi, [rbp - MULE_OPT]
+    mov edi, 2
+    call sys_write
+    mov edi, 2
+    lea rsi, [rel main_nl]
+    mov edx, 1
+    call sys_write
+    mov edi, 2
+    CSTRING rsi, `usage: apython [option] ... [-c cmd | -m mod | file | -] [arg] ...\n`
+    mov edx, 67
+    call sys_write
+    mov edi, 2
+    call sys_exit_now
+    ud2
+END_FUNC main_unknown_long_error
 
 ;; ============================================================================
 ;; main_read_stdin() -> rax = a NUL-terminated buffer, or 0
@@ -2965,11 +3028,13 @@ help_env_msg:
     db "Environment variables:", 10
     db "PYTHONDEBUG       : turn on parser debugging output", 10
     db "PYTHONDEVMODE     : enable development mode", 10
-    db "PYTHONFAULTHANDLER: dump Python traceback on fatal signals", 10
     db "PYTHONDONTWRITEBYTECODE: do not write .pyc files on import", 10
+    db "PYTHONFAULTHANDLER: dump Python traceback on fatal signals", 10
+    db "PYTHONHOME        : alternate <prefix> directory (or <prefix>:<exec_prefix>)", 10
     db "PYTHONINSPECT     : inspect interactively after running script", 10
     db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
+    db "PYTHONPATH        : ':'-separated list of directories prefixed to the default module search path", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
     db "PYTHONTRACEMALLOC : trace Python allocations with this many frames", 10

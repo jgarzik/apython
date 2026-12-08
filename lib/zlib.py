@@ -158,12 +158,15 @@ class _Stream:
 class Compress(_Stream):
     """What compressobj() returns."""
 
-    def __init__(self, level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
-                 wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
-                 strategy=Z_DEFAULT_STRATEGY, zdict=None):
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create 'zlib.Compress' instances")
+
+    def _init(self, level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
+              wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
+              strategy=Z_DEFAULT_STRATEGY, zdict=None):
         if method != DEFLATED:
             raise ValueError("Invalid initialization option")
-        super().__init__(_DEFLATE, level, wbits, memLevel, strategy)
+        _Stream.__init__(self, _DEFLATE, level, wbits, memLevel, strategy)
         self._flushed = False
         if zdict is not None:
             self._set_dict(zdict)
@@ -201,8 +204,11 @@ class Compress(_Stream):
 class Decompress(_Stream):
     """What decompressobj() returns."""
 
-    def __init__(self, wbits=MAX_WBITS, zdict=b""):
-        super().__init__(_INFLATE, 0, wbits, DEF_MEM_LEVEL,
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create 'zlib.Decompress' instances")
+
+    def _init(self, wbits=MAX_WBITS, zdict=b""):
+        _Stream.__init__(self, _INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
         self.unused_data = b""
         self.unconsumed_tail = b""
@@ -294,18 +300,22 @@ def compressobj(level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
                 wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
                 strategy=Z_DEFAULT_STRATEGY, zdict=None):
     """A streaming compressor."""
-    return Compress(level, method, wbits, memLevel, strategy, zdict)
+    obj = object.__new__(Compress)
+    obj._init(level, method, wbits, memLevel, strategy, zdict)
+    return obj
 
 
 def decompressobj(wbits=MAX_WBITS, zdict=b""):
     """A streaming decompressor.  wbits is read as it is for compressobj()."""
-    return Decompress(wbits, zdict)
+    obj = object.__new__(Decompress)
+    obj._init(wbits, zdict)
+    return obj
 
 
 def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
     """Compress data in one call."""
     try:
-        c = Compress(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+        c = compressobj(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
     except ValueError as e:
         raise error(str(e)) from None
     return c.compress(data) + c.flush()
@@ -314,7 +324,7 @@ def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
     """Decompress data in one call."""
     try:
-        d = Decompress(wbits)
+        d = decompressobj(wbits)
     except ValueError as e:
         raise error(str(e)) from None
     out = d.decompress(data)

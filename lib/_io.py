@@ -1413,6 +1413,13 @@ class TextIOWrapper(TextIOBase):
         self._writenl = newline or "\n"
         self._line_buffering = bool(line_buffering)
         self._write_through = bool(write_through)
+        norm = _normalize_encoding(encoding)
+        if norm in ("utf-8", "ascii", "latin-1") and errors in (
+            "strict", "ignore", "replace", "surrogateescape", "surrogatepass"
+        ):
+            self._fast_enc = norm
+        else:
+            self._fast_enc = None
 
         if self._seekable and self._buffer.writable():
             position = self._buffer.tell()
@@ -1552,6 +1559,96 @@ class TextIOWrapper(TextIOBase):
         return self._decoder
 
     def write(self, s):
+        if (type(self) is TextIOWrapper and self._ok
+                and type(s) is str
+                and self._fast_enc is not None
+                and (self._encoder is None
+                     or type(self._encoder) is _SimpleIncrementalEncoder)
+                and self._snapshot is None
+                and self._decoder is None):
+            buf = self._buffer
+            if type(buf) is BufferedWriter and buf._ok:
+                raw = buf._raw
+                if type(raw) is FileIO and not raw.closed:
+                    length = len(s)
+                    haslf = ((self._writetranslate or self._line_buffering)
+                             and "\n" in s)
+                    if haslf and self._writetranslate and self._writenl != "\n":
+                        s = s.replace("\n", self._writenl)
+                    b = s.encode(self._fast_enc, self._errors)
+                    flush_buf = self._line_buffering and (haslf or "\r" in s)
+                    needflush = self._write_through or flush_buf
+                    if b:
+                        if len(b) >= self._CHUNK_SIZE:
+                            chunks = []
+                            while self._pending_bytes:
+                                chunks.append(self._pending_bytes.pop())
+                            self._pending_bytes_count = 0
+                            if chunks:
+                                chunks.reverse()
+                                chunks.append(b)
+                                data = b"".join(chunks)
+                            else:
+                                data = b
+                        else:
+                            self._pending_bytes.append(b)
+                            self._pending_bytes_count += len(b)
+                            if (self._pending_bytes_count >= self._CHUNK_SIZE
+                                    or needflush):
+                                chunks = []
+                                while self._pending_bytes:
+                                    chunks.append(self._pending_bytes.pop())
+                                self._pending_bytes_count = 0
+                                if len(chunks) == 1:
+                                    data = chunks[0]
+                                else:
+                                    chunks.reverse()
+                                    data = b"".join(chunks)
+                            else:
+                                return length
+                    elif flush_buf:
+                        chunks = []
+                        while self._pending_bytes:
+                            chunks.append(self._pending_bytes.pop())
+                        self._pending_bytes_count = 0
+                        if len(chunks) == 1:
+                            data = chunks[0]
+                        elif chunks:
+                            chunks.reverse()
+                            data = b"".join(chunks)
+                        else:
+                            data = b""
+                    else:
+                        return length
+                    with buf._write_lock:
+                        if raw.closed:
+                            raise ValueError("write to closed file")
+                        wbuf = buf._write_buf
+                        if data:
+                            wbuf.extend(data)
+                        if flush_buf or len(wbuf) > buf.buffer_size:
+                            while wbuf:
+                                n = raw.write(wbuf)
+                                if n is None:
+                                    if not flush_buf and len(wbuf) > buf.buffer_size:
+                                        over = len(wbuf) - buf.buffer_size
+                                        del wbuf[-over:]
+                                        raise BlockingIOError(
+                                            11,
+                                            "write could not complete without blocking",
+                                            len(data) - over,
+                                        )
+                                    raise BlockingIOError(
+                                        11,
+                                        "write could not complete without blocking",
+                                        0,
+                                    )
+                                if n > len(wbuf) or n < 0:
+                                    raise OSError(
+                                        "write() returned incorrect number of bytes"
+                                    )
+                                del wbuf[:n]
+                    return length
         self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")

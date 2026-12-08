@@ -434,8 +434,14 @@ DEF_FUNC_LOCAL psys_pipe2, P2_FRAME
     cmp rsi, 1
     jne .p2_argerr
     mov rdi, [rdi]
-    call obj_as_index
-    ERR_M1 .p2_fail
+    call obj_as_index           ; err: checked via current_exception (-1 is valid)
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .p2_fail
+    cmp rax, 0x7FFFFFFF
+    jg .p2_overflow
+    mov rcx, -0x80000000
+    cmp rax, rcx
+    jl .p2_overflow
     lea rdi, [rbp - P2_FDS]
     mov esi, eax
     call sys_pipe2
@@ -464,6 +470,9 @@ DEF_FUNC_LOCAL psys_pipe2, P2_FRAME
     mov rdi, rax
     xor esi, esi
     call set_oserror
+    jmp .p2_fail
+.p2_overflow:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
     jmp .p2_fail
 .p2_argerr:
     CSTRING rdi, "pipe2() takes exactly 1 argument ("

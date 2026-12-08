@@ -41,6 +41,7 @@ import errno
 import _hashlib
 import _sre
 import _curses
+import _pickle
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
@@ -63,6 +64,7 @@ def record(owner, name, obj):
 
 
 # 1. Builtins module (owner = "")
+record("", "builtins", builtins)
 for name in sorted(dir(builtins)):
     obj = getattr(builtins, name)
     record("", name, obj)
@@ -71,11 +73,14 @@ for name in sorted(dir(builtins)):
 core_types = [
     object, type, int, bool, float, complex, str, bytes, bytearray,
     list, tuple, dict, set, frozenset, range, slice, memoryview,
+    reversed, enumerate, zip, filter, map,
     types.FunctionType, types.MethodType, types.BuiltinFunctionType,
     types.MethodDescriptorType, types.WrapperDescriptorType,
     types.MethodWrapperType, classmethod, staticmethod, property, super,
     BaseException, Exception, OSError, SyntaxError, ImportError,
-    StopIteration, AttributeError, NameError, UnicodeError,
+    StopIteration, AttributeError, NameError, KeyError, UnicodeError,
+    UnicodeDecodeError, UnicodeEncodeError, UnicodeTranslateError,
+    BaseExceptionGroup, ExceptionGroup,
     types.CodeType, types.FrameType, types.TracebackType,
     types.GeneratorType, types.CoroutineType, types.AsyncGeneratorType,
     types.ModuleType, types.CellType,
@@ -93,6 +98,7 @@ core_types = [
     types.MemberDescriptorType,
     re.Pattern, re.Match,
     _curses.window,
+    _pickle.Pickler, _pickle.Unpickler, _pickle.PickleBuffer,
 ]
 for tp in core_types:
     tname = tp.__name__
@@ -100,6 +106,19 @@ for tp in core_types:
     for attr in sorted(tp.__dict__.keys()):
         try:
             val = tp.__dict__[attr]
+        except Exception:
+            continue
+        record(tname, attr, val)
+
+# Also record descriptors on all remaining builtin classes (e.g. exception subclasses)
+for name in sorted(dir(builtins)):
+    obj = getattr(builtins, name)
+    if not isinstance(obj, type):
+        continue
+    tname = obj.__name__
+    for attr in sorted(obj.__dict__.keys()):
+        try:
+            val = obj.__dict__[attr]
         except Exception:
             continue
         record(tname, attr, val)
@@ -133,6 +152,7 @@ native_mods = [
     ("_hashlib", _hashlib),
     ("array", array),
     ("_sqlite3", sqlite3),
+    ("_pickle", _pickle),
 ]
 for mname, mod in native_mods:
     for attr in sorted(dir(mod)):

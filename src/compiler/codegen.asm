@@ -38,6 +38,8 @@ extern cg_nameop
 extern comp_error
 
 extern ap_memcmp
+extern str_type
+extern bytes_type
 extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---
@@ -312,6 +314,7 @@ DEF_FUNC cg_unit_init, CU_FRAME
     mov rax, [rbp - CU_NAME]
     mov [rbx + CompUnit.name], rax
     mov [rbx + CompUnit.qualname], rax
+    mov dword [rbx + CompUnit.has_doc_slot], 0
 
     pop rbx
     leave
@@ -429,25 +432,97 @@ END_FUNC cg_emit
 ;; and 0.0 and -0.0, whose bit patterns do.  Two equal heap constants stay
 ;; separate, which costs a slot and is never wrong.
 ;; ============================================================================
-DEF_FUNC cg_const, 8
+;; ============================================================================
+;; cg_const(CompUnit *u, Value v) -> rax = index into co_consts
+;; Deduplicates by pointer identity and, for exact str/bytes constants, by
+;; byte content so repeated string/bytes literals share one co_consts slot.
+;; ============================================================================
+CGC_UNIT  equ 8
+CGC_VAL   equ 16
+CGC_TYPE  equ 24
+CGC_LEN   equ 32
+CGC_DATA  equ 40
+CGC_FRAME equ 40                ; + 3 pushes = 64, 16-aligned
+DEF_FUNC cg_const, CGC_FRAME
     push rbx
+    push r12
+    push r13
     mov rbx, rdi
-    mov rdx, [rbx + CompUnit.consts + Buf.data]
-    mov rcx, [rbx + CompUnit.consts + Buf.len]
-    xor eax, eax
-.scan:
+    mov [rbp - CGC_UNIT], rdi
+    mov [rbp - CGC_VAL], rsi
+    mov qword [rbp - CGC_TYPE], 0
+
+    ; Check if rsi is an exact str or bytes object eligible for value dedup.
+    V_TEST_PTR rsi, rcx
+    ja .scan_start
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel str_type]
     cmp rax, rcx
+    je .is_str
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    jne .scan_start
+    mov [rbp - CGC_TYPE], rax
+    mov rax, [rsi + PyBytesObject.ob_size]
+    mov [rbp - CGC_LEN], rax
+    lea rax, [rsi + PyBytesObject.data]
+    mov [rbp - CGC_DATA], rax
+    jmp .scan_start
+.is_str:
+    mov [rbp - CGC_TYPE], rax
+    mov rax, [rsi + PyStrObject.ob_size]
+    mov [rbp - CGC_LEN], rax
+    lea rax, [rsi + PyStrObject.data]
+    mov [rbp - CGC_DATA], rax
+
+.scan_start:
+    mov r12, [rbx + CompUnit.consts + Buf.len]
+    xor r13d, r13d
+.scan:
+    cmp r13, r12
     jae .append
-    cmp [rdx + rax*8], rsi
+    mov rdx, [rbx + CompUnit.consts + Buf.data]
+    mov rdi, [rdx + r13*8]
+    cmp rdi, [rbp - CGC_VAL]
     je .found
-    inc rax
+    mov rcx, [rbp - CGC_TYPE]
+    test rcx, rcx
+    jz .next
+    V_TEST_PTR rdi, rax
+    ja .next
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .next
+    lea rax, [rel str_type]
+    cmp rcx, rax
+    jne .cmp_bytes
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [rbp - CGC_LEN]
+    jne .next
+    lea rdi, [rdi + PyStrObject.data]
+    jmp .do_memcmp
+.cmp_bytes:
+    mov rdx, [rdi + PyBytesObject.ob_size]
+    cmp rdx, [rbp - CGC_LEN]
+    jne .next
+    lea rdi, [rdi + PyBytesObject.data]
+.do_memcmp:
+    mov rsi, [rbp - CGC_DATA]
+    call ap_memcmp
+    test eax, eax
+    jz .found
+.next:
+    inc r13
     jmp .scan
 .append:
     lea rdi, [rbx + CompUnit.consts]
+    mov rsi, [rbp - CGC_VAL]
     call buf_push_ptr_local
-    mov rax, [rbx + CompUnit.consts + Buf.len]
-    dec rax
+    mov r13, [rbx + CompUnit.consts + Buf.len]
+    dec r13
 .found:
+    mov rax, r13
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -1304,7 +1379,7 @@ DEF_FUNC cg_expr, CE_FRAME
     mov r10d, [rax + AstSpan.end_col]
 .cgu_no_span:
     push rdx
-    CSTRING rdx, "this expression is not supported yet"
+    CSTRING rdx, "invalid syntax"
     pop rax
     cmp eax, AST_STARRED
     jne .cgu_have_msg
@@ -1899,7 +1974,7 @@ DEF_FUNC_LOCAL cg_literal_type_name, 8
     V_IS_FLOAT rax, rcx
     jb .clt_float
     mov rcx, [rax + PyObject.ob_type]
-    extern str_type, bytes_type, int_type, float_type, complex_type
+    extern int_type, float_type, complex_type
     extern bool_type, none_type, ellipsis_type, tuple_type
     lea rdx, [rel tuple_type]
     cmp rcx, rdx

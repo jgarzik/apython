@@ -2231,6 +2231,13 @@ DEF_DUNDER_STRREPR memoryview, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_keys_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_values_view, repr, "__repr__"
 DEF_DUNDER_STRREPR dict_items_view, repr, "__repr__"
+extern classmethod_type
+extern super_type
+DEF_DUNDER_STRREPR bytearray, str, "__str__"
+DEF_DUNDER_STRREPR classmethod, repr, "__repr__"
+DEF_DUNDER_STRREPR staticmethod, repr, "__repr__"
+DEF_DUNDER_STRREPR super, repr, "__repr__"
+DEF_DUNDER_ITER memoryview
 DEF_DUNDER_ITER dict_keys_view
 DEF_DUNDER_ITER dict_values_view
 DEF_DUNDER_ITER dict_items_view
@@ -2672,11 +2679,13 @@ DEF_RICHCMP_PAIR list
 DEF_RICHCMP_PAIR set
 DEF_RICHCMP_PAIR frozenset
 
-; range defines only == and != of its own; the ordering dunders stay
-; object's, as they are in CPython.
-DEF_DUNDER_RICHCMP range, eq, PY_EQ
-DEF_DUNDER_RICHCMP range, ne, PY_NE
+DEF_RICHCMP_PAIR bytearray
+DEF_RICHCMP_PAIR complex
+DEF_RICHCMP_PAIR memoryview
+DEF_RICHCMP_PAIR slice
+DEF_RICHCMP_PAIR range
 DEF_DUNDER_HASH range
+DEF_DUNDER_HASH memoryview
 
 DEF_DUNDER_HASH int
 DEF_DUNDER_HASH str

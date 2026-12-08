@@ -1644,7 +1644,8 @@ EMI_SELF  equ 8
 EMI_TUP   equ 16
 EMI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC_LOCAL exc_method_init, EMI_FRAME
+global exc_method_init
+DEF_FUNC exc_method_init, EMI_FRAME
     push rbx
     test rsi, rsi
     jz .emi_none
@@ -2270,10 +2271,76 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     ret
 END_FUNC exc_method_reduce
 
+;; ============================================================================
+;; exc_method_base_str(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for BaseException.__str__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_base_str
+    NO_KEYWORDS_RET "__str__() takes no keyword arguments", .embs_fail
+    cmp rsi, 1
+    jne .embs_arity
+    mov rdi, [rdi]
+    extern exc_base_str
+    call exc_base_str               ; err: 0 propagated directly
+    leave
+    ret
+.embs_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.embs_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_base_str
+
+;; ============================================================================
+;; exc_method_str(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for exception subclass __str__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_str
+    NO_KEYWORDS_RET "__str__() takes no keyword arguments", .ems_fail
+    cmp rsi, 1
+    jne .ems_arity
+    mov rdi, [rdi]
+    call exc_str                    ; err: 0 propagated directly
+    leave
+    ret
+.ems_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.ems_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_str
+
+;; ============================================================================
+;; exc_method_repr(rdi = args, rsi = nargs) -> rax = PyStrObject* or 0
+;; Fails: 0
+;; Builtin slot wrapper for BaseException.__repr__.
+;; ============================================================================
+DEF_FUNC_LOCAL exc_method_repr
+    NO_KEYWORDS_RET "__repr__() takes no keyword arguments", .emr_fail
+    cmp rsi, 1
+    jne .emr_arity
+    mov rdi, [rdi]
+    call exc_repr                   ; err: 0 propagated directly
+    leave
+    ret
+.emr_arity:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.emr_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC exc_method_repr
+
 ;; exc_install_methods() -> void
 global exc_install_methods
 DEF_FUNC exc_install_methods, EIM_FRAME
     push rbx
+    push r12
+    push r13
     call dict_new
     test rax, rax
     jz .eim_out
@@ -2281,6 +2348,10 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_BaseException_type + PyTypeObject.tp_dict], rbx
 
     EXC_ADD_METHOD_KW exc_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_base_str, "__str__"
+    EXC_ADD_METHOD exc_method_repr, "__repr__"
+    extern object_method_getattribute
+    EXC_ADD_METHOD object_method_getattribute, "__getattribute__"
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
@@ -2311,6 +2382,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     extern oserror_method_init, oserror_method_new
     EXC_ADD_METHOD oserror_reduce, "__reduce__"
     EXC_ADD_METHOD_KW oserror_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_str, "__str__"
     lea rdi, [rel exc_OSError_type]
     call type_stamp_methods
     EXC_ADD_STATIC oserror_method_new, "__new__"
@@ -2318,9 +2390,8 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     extern oserror_install_members
     call oserror_install_members
 
-    ; Install keyword-aware __init__ on ImportError, AttributeError, and NameError
-    ; so BaseException.__init__ does not reset their named attributes while
-    ; re-calling their own __init__ parses/resets them.
+    ; Install keyword-aware __init__ and __str__ on ImportError, AttributeError,
+    ; and NameError so re-calling __init__ parses/resets their named attributes.
     extern exc_kw_method_init
     call dict_new
     test rax, rax
@@ -2328,6 +2399,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rbx, rax
     mov [rel exc_ImportError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_str, "__str__"
     lea rdi, [rel exc_ImportError_type]
     call type_stamp_methods
 
@@ -2337,6 +2409,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rbx, rax
     mov [rel exc_AttributeError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_str, "__str__"
     lea rdi, [rel exc_AttributeError_type]
     call type_stamp_methods
 
@@ -2346,13 +2419,146 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rbx, rax
     mov [rel exc_NameError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD exc_method_str, "__str__"
     lea rdi, [rel exc_NameError_type]
     call type_stamp_methods
+
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [rel exc_ModuleNotFoundError_type + PyTypeObject.tp_dict], rbx
+    EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
+    lea rdi, [rel exc_ModuleNotFoundError_type]
+    call type_stamp_methods
+
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [rel exc_UnboundLocalError_type + PyTypeObject.tp_dict], rbx
+    EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
+    lea rdi, [rel exc_UnboundLocalError_type]
+    call type_stamp_methods
+
+    ; Install subclass __str__ wrappers on exception types with custom tp_str.
+    %macro EXC_INSTALL_STR_TYPE 1
+        call dict_new
+        test rax, rax
+        jz .eim_out
+        mov rbx, rax
+        mov [rel %1 + PyTypeObject.tp_dict], rbx
+        EXC_ADD_METHOD exc_method_str, "__str__"
+        lea rdi, [rel %1]
+        call type_stamp_methods
+    %endmacro
+    EXC_INSTALL_STR_TYPE exc_KeyError_type
+    EXC_INSTALL_STR_TYPE exc_SyntaxError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeDecodeError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeEncodeError_type
+    EXC_INSTALL_STR_TYPE exc_UnicodeTranslateError_type
+
+    ; Install __init__ wrappers on all remaining builtin exception subclasses
+    ; (oserror_method_init for OSError subclasses, exc_method_init otherwise).
+    xor r12d, r12d
+.eim_sub_loop:
+    cmp r12, EXC_INIT_SUB_COUNT
+    jge .eim_out
+    lea rax, [rel exc_init_subtypes]
+    mov r13, [rax + r12 * 8]
+    mov rbx, [r13 + PyTypeObject.tp_dict]
+    test rbx, rbx
+    jnz .eim_sub_have_dict
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [r13 + PyTypeObject.tp_dict], rbx
+.eim_sub_have_dict:
+    test qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
+    jnz .eim_sub_oserr
+    EXC_ADD_METHOD_KW exc_method_init, "__init__"
+    jmp .eim_sub_stamp
+.eim_sub_oserr:
+    EXC_ADD_METHOD_KW oserror_method_init, "__init__"
+.eim_sub_stamp:
+    mov rdi, r13
+    call type_stamp_methods
+    inc r12
+    jmp .eim_sub_loop
 .eim_out:
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC exc_install_methods
+
+section .rodata
+align 8
+exc_init_subtypes:
+    dq exc_Exception_type
+    dq exc_TypeError_type
+    dq exc_ValueError_type
+    dq exc_KeyError_type
+    dq exc_IndexError_type
+    dq exc_RuntimeError_type
+    dq exc_StopIteration_type
+    dq exc_ZeroDivisionError_type
+    dq exc_NotImplementedError_type
+    dq exc_FileNotFoundError_type
+    dq exc_FileExistsError_type
+    dq exc_UnicodeTranslateError_type
+    dq exc_OverflowError_type
+    dq exc_AssertionError_type
+    dq exc_KeyboardInterrupt_type
+    dq exc_MemoryError_type
+    dq exc_RecursionError_type
+    dq exc_SystemExit_type
+    dq exc_LookupError_type
+    dq exc_ArithmeticError_type
+    dq exc_UnicodeError_type
+    dq exc_Warning_type
+    dq exc_DeprecationWarning_type
+    dq exc_UserWarning_type
+    dq exc_CancelledError_type
+    dq exc_StopAsyncIteration_type
+    dq exc_TimeoutError_type
+    dq exc_GeneratorExit_type
+    dq exc_SyntaxError_type
+    dq exc_IndentationError_type
+    dq exc_TabError_type
+    dq exc_EOFError_type
+    dq exc_UnicodeDecodeError_type
+    dq exc_UnicodeEncodeError_type
+    dq exc_ConnectionError_type
+    dq exc_ConnectionResetError_type
+    dq exc_ConnectionRefusedError_type
+    dq exc_ConnectionAbortedError_type
+    dq exc_BrokenPipeError_type
+    dq exc_PermissionError_type
+    dq exc_IsADirectoryError_type
+    dq exc_NotADirectoryError_type
+    dq exc_ProcessLookupError_type
+    dq exc_ChildProcessError_type
+    dq exc_BlockingIOError_type
+    dq exc_InterruptedError_type
+    dq exc_FloatingPointError_type
+    dq exc_BufferError_type
+    dq exc_ReferenceError_type
+    dq exc_SystemError_type
+    dq exc_RuntimeWarning_type
+    dq exc_FutureWarning_type
+    dq exc_ImportWarning_type
+    dq exc_UnicodeWarning_type
+    dq exc_ResourceWarning_type
+    dq exc_BytesWarning_type
+    dq exc_PendingDeprecationWarning_type
+    dq exc_SyntaxWarning_type
+    dq exc_EncodingWarning_type
+EXC_INIT_SUB_COUNT equ ($ - exc_init_subtypes) / 8
+
+section .text
 
 ;; ============================================================================
 ;; exc_user_init(rdi = an exception type) -> rax = its own __init__, or 0

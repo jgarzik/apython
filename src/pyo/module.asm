@@ -54,7 +54,8 @@ MNO_FILL  equ 8
 MNO_RES   equ 16            ; the new module
 MNO_TMP   equ 24            ; its size, then a key str, across calls
 MNO_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL module_new_of, MNO_FRAME
+global module_new_of
+DEF_FUNC module_new_of, MNO_FRAME
     push rbx
     push r12
     push r13
@@ -124,16 +125,26 @@ DEF_FUNC_LOCAL module_new_of, MNO_FRAME
     mov rdi, [rbp - MNO_TMP]
     call obj_decref
 
-    ; __doc__ = None, which is what a module without a docstring has.  It was
-    ; simply absent, so reading __doc__ at module level was a NameError -- and
-    ; the module body's own STORE_NAME overwrites this when there is one.
+    ; __doc__ = None when absent (preserving any pre-populated docstring such
+    ; as builtins.__doc__).
     lea rdi, [rel mod_doc_key]
     call str_from_cstr_heap
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
+    extern dict_get_str
+    call dict_get_str
+    test rax, rax
+    jnz .mn_have_doc
+    mov rdi, r12
+    mov rsi, [rbp - MNO_TMP]
     LOAD_NONE rdx
     call dict_set_str
+    jmp .mn_doc_done
+.mn_have_doc:
+    mov rdi, rax
+    DECREF_V rdi, rcx
+.mn_doc_done:
     mov rdi, [rbp - MNO_TMP]
     call obj_decref
 
@@ -214,7 +225,8 @@ END_FUNC module_stamp_builtins
 ;; ============================================================================
 ;; module_dealloc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+global module_dealloc
+DEF_FUNC module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1773,7 +1785,8 @@ section .text
 ;; ============================================================================
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+global module_traverse
+DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1790,7 +1803,8 @@ END_FUNC module_traverse
 ;; ============================================================================
 ;; module_clear_gc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
+global module_clear_gc
+DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 

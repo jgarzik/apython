@@ -136,6 +136,18 @@ DEF_FUNC cg_nameop, CN2_FRAME
     jnz .fast_load              ; a parameter that is deleted can still be empty
     mov esi, OP_LOAD_FAST
 .fast_load:
+    cmp qword [rbp - CN2_NULL], 0
+    je .fast_load_emit
+    push rsi
+    push rsi
+    mov rdi, r12
+    mov esi, OP_PUSH_NULL
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    pop rsi
+    pop rsi
+.fast_load_emit:
     mov rdx, [rbp - CN2_SLOT]
     jmp .emit
 .fast_store:
@@ -217,6 +229,18 @@ DEF_FUNC cg_nameop, CN2_FRAME
     call sym_lp_index
     cmp eax, -1
     je .deref_plain_load
+    cmp qword [rbp - CN2_NULL], 0
+    je .deref_sc_no_null
+    push rax
+    push rax
+    mov rdi, r12
+    mov esi, OP_PUSH_NULL
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    pop rax
+    pop rax
+.deref_sc_no_null:
     mov edx, eax
     mov rdi, r12
     mov esi, OP_LOAD_DEREF
@@ -232,6 +256,14 @@ DEF_FUNC cg_nameop, CN2_FRAME
     call sym_scope_of
     cmp eax, SYM_FREE
     jne .deref_plain_load
+    cmp qword [rbp - CN2_NULL], 0
+    je .deref_cb_no_null
+    mov rdi, r12
+    mov esi, OP_PUSH_NULL
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+.deref_cb_no_null:
     mov rdi, r12
     mov esi, OP_LOAD_LOCALS
     xor edx, edx
@@ -241,6 +273,14 @@ DEF_FUNC cg_nameop, CN2_FRAME
     mov rdx, [rbp - CN2_SLOT]
     jmp .emit
 .deref_plain_load:
+    cmp qword [rbp - CN2_NULL], 0
+    je .deref_pl_emit
+    mov rdi, r12
+    mov esi, OP_PUSH_NULL
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+.deref_pl_emit:
     mov esi, OP_LOAD_DEREF
     mov rdx, [rbp - CN2_SLOT]
     jmp .emit
@@ -331,9 +371,23 @@ DEF_FUNC cg_nameop, CN2_FRAME
     mov rsi, [rbp - CN2_NAME]
     call cg_name
     mov edx, eax
-    mov esi, OP_LOAD_NAME
     cmp qword [rbp - CN2_CTX], CTX_LOAD
-    je .emit
+    jne .by_name_not_load
+    cmp qword [rbp - CN2_NULL], 0
+    je .by_name_load_emit
+    push rdx
+    push rdx
+    mov rdi, r12
+    mov esi, OP_PUSH_NULL
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    pop rdx
+    pop rdx
+.by_name_load_emit:
+    mov esi, OP_LOAD_NAME
+    jmp .emit
+.by_name_not_load:
     mov esi, OP_STORE_NAME
     cmp qword [rbp - CN2_CTX], CTX_STORE
     je .emit
@@ -1308,6 +1362,7 @@ DEF_FUNC_LOCAL cg_seed_doc_const, CSD_FRAME
     jne .csd_none
     mov rsi, rax
     mov rdi, [rbp - CSD_UNIT]
+    mov dword [rdi + CompUnit.has_doc_slot], 1
     call cg_const
     mov eax, 2                          ; docstring seeded: skip stmt 0
     pop rbx
@@ -1318,6 +1373,7 @@ DEF_FUNC_LOCAL cg_seed_doc_const, CSD_FRAME
     LOAD_NONE rsi
 .csd_emit:
     mov rdi, [rbp - CSD_UNIT]
+    mov dword [rdi + CompUnit.has_doc_slot], 1
     call cg_const
     mov eax, 1
     pop rbx

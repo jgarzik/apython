@@ -729,6 +729,16 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     mov rdi, rbx
     call obj_decref
 .no_ucd32:
+    lea rdi, [rel ud_n_UCD]
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, rax
+    extern ucd_type
+    lea rdx, [rel ucd_type]
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
 
     lea rdi, [rel ud_name]
     call str_from_cstr_heap
@@ -751,6 +761,7 @@ ud_name:       db "unicodedata", 0
 ud_n_lookup:   db "lookup", 0
 ud_n_normalize: db "normalize", 0
 ud_n_ucd32:    db "ucd_3_2_0", 0
+ud_n_UCD:      db "UCD", 0
 ud_n_decomposition: db "decomposition", 0
 ud_n_is_normalized: db "is_normalized", 0
 ud_n_name:     db "name", 0

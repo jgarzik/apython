@@ -474,7 +474,6 @@ END_FUNC op_load_build_class
 ;;
 ;; Followed by 9 CACHE entries (18 bytes) that must be skipped.
 ;; ============================================================================
-extern module_type
 DEF_FUNC op_load_attr, LA_FRAME
     PUBLISH_FRAME
 
@@ -1157,8 +1156,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_not_method
     ; Module, function, descriptor wrappers, super, and bound methods answer
     ; from their own namespace rather than binding self.
-    lea rcx, [rel module_type]
-    cmp rax, rcx
+    lea rcx, [rel module_getattr]
+    cmp [rax + PyTypeObject.tp_getattr], rcx
     je .la_not_method
     lea rcx, [rel func_type]
     cmp rax, rcx

@@ -2831,6 +2831,7 @@ END_FUNC callable_iter_dealloc
 ;; seq_iter_iternext(self) -> rax = Value or NULL
 ;; Calls self.it_obj.__getitem__(self.it_index); catches IndexError as exhaustion.
 SI_EXC   equ 8
+SI_IDX   equ 16
 SI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 
 DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
@@ -2841,6 +2842,12 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     cmp qword [rbx + IT_FIELD1], 0
     je .si_exhausted
 
+    ; Check PY_SSIZE_T_MAX overflow before incrementing (matching CPython's seqiter_iternext)
+    mov rsi, [rbx + IT_FIELD2]
+    mov rax, 0x7FFFFFFFFFFFFFFF
+    cmp rsi, rax
+    je .si_overflow
+
     ; Snapshot first.  current_exception is also the exception BEING HANDLED,
     ; so inside an `except` block this saw one on the very first item, decided
     ; it was not an IndexError, and reported exhaustion: sorted(seq) answered
@@ -2849,16 +2856,30 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     DUNDER_EXC_SAVE [rbp - SI_EXC]
 
     ; Call __getitem__(it_obj, it_index)
-    mov rdi, [rbx + IT_FIELD1]     ; obj
-    mov rsi, [rbx + IT_FIELD2]     ; index (raw i64 = SmallInt payload)
+    mov rsi, [rbx + IT_FIELD2]
     V_PACK_I64 rsi, rcx
+    mov [rbp - SI_IDX], rsi
+    mov rdi, [rbx + IT_FIELD1]     ; obj
     lea rdx, [rel dunder_getitem]
     call dunder_call_2          ; err: 0, absent or raised, goes to .si_check_exc
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SI_IDX]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .si_check_exc               ; NULL — check for IndexError
 
     ; Got a value — increment index
     inc qword [rbx + IT_FIELD2]
+    pop rbx
+    leave
+    ret
+.si_overflow:
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "iter index too large"
+    xor eax, eax
     pop rbx
     leave
     ret

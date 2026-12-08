@@ -8,12 +8,12 @@ pass test_asyncio 2574
 pass test_concurrent_futures 251
 pass test_ctypes 520
 pass test_dataclasses 244
-pass test_doctest 66
+pass test_doctest 67
 pass test_email 1736
 pass test_future_stmt 31
 pass test_import 101
 pass test_importlib 1275
-pass test_inspect 301
+pass test_inspect 302
 pass test_json 180
 pass test_lib2to3 671
 pass test_module 38
@@ -21,7 +21,7 @@ pass test_multiprocessing_fork 394
 pass test_multiprocessing_forkserver 395
 pass test_multiprocessing_spawn 396
 pass test_peg_generator 92
-pass test_pydoc 94
+pass test_pydoc 96
 pass test_sqlite3 468
 pass test_tkinter 0
 pass test_tomllib 13

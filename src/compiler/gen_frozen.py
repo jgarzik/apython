@@ -12,6 +12,18 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 STDLIB = ROOT / "stdlib"
+LIB = ROOT / "lib"
+
+# Startup stand-in modules embedded as a private fallback when lib/ is absent
+# (e.g. a copied standalone binary running with only CPython's Lib/). Not
+# exposed through _imp frozen-module APIs.
+EMBEDDED_STANDINS = [
+    "_importlib_bootstrap",
+    "_imp",
+    "_io",
+    "_codecs",
+    "_thread",
+]
 
 # Inline source of CPython's Tools/freeze/flag.py (__hello_only__).
 FROZEN_ONLY_SOURCE = 'initialized = True\nprint("Hello world!")\n'
@@ -111,6 +123,18 @@ def main():
             out.append(f"    db {chunk}")
         out.append("")
 
+    standin_sizes = {}
+    for name in EMBEDDED_STANDINS:
+        source = (LIB / f"{name}.py").read_text(encoding="utf-8")
+        code = compile(source, f"<embedded {name}>", "exec", dont_inherit=True, optimize=0)
+        data = marshal.dumps(code, 4)
+        standin_sizes[name] = len(data)
+        out.append(f"fz_d_standin_{name}:")
+        for i in range(0, len(data), 16):
+            chunk = ", ".join(f"0x{b:02x}" for b in data[i:i + 16])
+            out.append(f"    db {chunk}")
+        out.append("")
+
     # Deduplicated NUL-terminated strings
     strings = {}
     def intern_str(s):
@@ -130,6 +154,8 @@ def main():
         for name, _, _, origname in entries:
             intern_str(name)
             intern_str(origname)
+    for name in EMBEDDED_STANDINS:
+        intern_str(name)
 
     for s, label in strings.items():
         escaped = s.replace("\\", "\\\\").replace('"', '\\"')
@@ -146,6 +172,15 @@ def main():
             out.append(f"    dq {n_lbl}, fz_d_{blob_id}, {blob_sizes[blob_id]}, {o_lbl}, {is_pkg}")
         out.append("    dq 0, 0, 0, 0, 0")
         out.append("")
+
+    out.append("align 8")
+    out.append("global embedded_standin_table")
+    out.append("embedded_standin_table:")
+    for name in EMBEDDED_STANDINS:
+        n_lbl = intern_str(name)
+        out.append(f"    dq {n_lbl}, fz_d_standin_{name}, {standin_sizes[name]}")
+    out.append("    dq 0, 0, 0")
+    out.append("")
 
     out.append("section .note.GNU-stack noalloc noexec nowrite progbits")
     out.append("")

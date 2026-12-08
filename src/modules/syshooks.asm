@@ -460,12 +460,17 @@ UNH_MSG   equ 40
 UNH_S1    equ 56            ; spill slots, by nesting depth
 UNH_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_unraisablehook_func, UNH_FRAME
+    NO_KEYWORDS_RET "unraisablehook() takes no keyword arguments", .suh_fail
     mov qword [rbp - UNH_OBJ], 0
-    test rsi, rsi
-    jz .suh_done
+    cmp rsi, 1
+    jne .suh_arity
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
-    ja .suh_done
+    ja .suh_bad_type
+    extern unraisable_args_type
+    lea rax, [rel unraisable_args_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .suh_bad_type
     mov [rbp - UNH_EXC], rdi
     mov [rbp - UNH_ARG], rdi
 
@@ -537,6 +542,15 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     call obj_decref
 .suh_done:
     LOAD_NONE rax
+    leave
+    ret
+.suh_arity:
+    SET_EXC exc_TypeError_type, "unraisablehook() takes exactly one argument"
+    jmp .suh_fail
+.suh_bad_type:
+    SET_EXC exc_TypeError_type, "sys.unraisablehook argument type must be UnraisableHookArgs"
+.suh_fail:
+    RET_NULL
     leave
     ret
 END_FUNC sys_unraisablehook_func

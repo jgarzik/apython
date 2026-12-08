@@ -212,6 +212,13 @@ DEF_FUNC ps_try, PT2_FRAME
     mov [rbp - PT2_TYPE], rax
     mov rdi, rbx
     call par_kind
+    cmp eax, TOK_COMMA
+    jne .check_exc_as
+    mov rdi, rbx
+    CSTRING rsi, "multiple exception types must be parenthesized"
+    call par_syntax_error
+    jmp .fail
+.check_exc_as:
     cmp eax, TOK_AS
     jne .handler_suite
     mov rdi, rbx
@@ -546,8 +553,10 @@ DEF_FUNC ps_with, PT2_FRAME
     jmp .fail
 .bad_target:
     mov rdi, rbx
-    CSTRING rsi, "cannot assign to that with-target"
-    call par_syntax_error
+    mov esi, [rbp - PT2_NAME]
+    xor edx, edx
+    extern par_bad_target
+    call par_bad_target
 .fail:
     xor eax, eax
     pop rbx

@@ -54,6 +54,11 @@ try:
     _unpicklable.append(type(_threadcore_mod.internal_lock_new()))
 except Exception:
     pass
+try:
+    import _random as _random_mod
+    _unpicklable.append(_random_mod.Random)
+except Exception:
+    pass
 _UNPICKLABLE_TYPES = frozenset(_unpicklable)
 del _unpicklable
 
