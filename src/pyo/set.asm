@@ -22,6 +22,7 @@ extern obj_richcompare_bool
 extern ap_memcpy
 extern ap_memset
 extern type_type
+extern range_obj_type
 
 ; Set entry layout constants
 SET_ENTRY_HASH    equ 0
@@ -541,7 +542,6 @@ END_FUNC set_find_slot
 ;; Rebuild the table at the capacity asked for, rehashing nothing: every
 ;; entry carries the hash it was stored with.
 ;; ============================================================================
-SRT_LIVE  equ 8             ; live entries the rehash has still to move
 SRT_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
     push rbx
@@ -575,67 +575,50 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
     ; Store new entries pointer
     mov [rbx + PySetObject.entries], r15
 
-    ; Rehash: iterate old entries, re-insert non-empty ones.  ob_size is the
-    ; count of them and nothing here calls out, so the walk stops on the last
-    ; one rather than at the end of an array that is three quarters empty.
-    mov rax, [rbx + PySetObject.ob_size]
-    mov [rbp - SRT_LIVE], rax
-    xor ecx, ecx               ; ecx = index into old entries
+    ; Rehash: walk old entries by pointer and re-insert live entries via
+    ; CPython's set_insert_clean (no tombstones or duplicates in new table).
+    mov rdi, [rbx + PySetObject.ob_size]    ; live entries remaining
+    test rdi, rdi
+    jz .rehash_done
+    mov r9, r12                             ; old entry ptr
+    mov r10, r13
+    shl r10, 4                              ; old_cap * SET_ENTRY_SIZE
+    add r10, r12                            ; old end ptr
+    mov rdx, r14
+    dec rdx                                 ; new mask
 
 .rehash_loop:
-    cmp qword [rbp - SRT_LIVE], 0
-    je .rehash_done
-    cmp rcx, r13                ; compared against old capacity
-    jge .rehash_done
+    cmp r9, r10
+    jae .rehash_done
+    mov rsi, [r9 + SET_ENTRY_KEY]
+    test rsi, rsi
+    jz .rehash_next
+    mov r11, [r9 + SET_ENTRY_HASH]          ; hash
+    mov r8, r11                             ; perturb = hash
+    mov rcx, r11
+    and rcx, rdx                            ; i = hash & new mask
 
-    ; old_entry = old_entries + i * SET_ENTRY_SIZE
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, r12                ; rax = old entry ptr
-
-    ; Skip slots that are not occupied
-    SET_ENTRY_CLASSIFY rax, .rehash_next, .rehash_next
-    dec qword [rbp - SRT_LIVE]
-
-    push rcx                    ; save outer index
-    mov rcx, [rax + SET_ENTRY_HASH]
-    mov r8, rcx                 ; perturb = hash
-    mov rdx, r14
-    dec rdx                     ; new mask
-    and rcx, rdx                ; i = hash & new mask
-
-    ; Save entry data
-    push qword [rax + SET_ENTRY_HASH]
-    push qword [rax + SET_ENTRY_KEY]
-
-    ; Find the first empty slot on set_find_slot's sequence.  It has to be
-    ; that sequence and not a linear scan: a key is findable only if the walk
-    ; that placed it is the walk that goes looking, and a rehash that packed
-    ; a collision run linearly would leave everything past the first slot
-    ; invisible to a lookup that jumps.  There are no tombstones and no
-    ; duplicates in a freshly built table, so nothing is compared -- this is
-    ; CPython's set_insert_clean.
 .rehash_probe:
-    lea rax, [rcx + rcx]
-    lea rax, [r15 + rax*8]      ; new entry ptr
-    cmp qword [rax + SET_ENTRY_KEY], 0   ; occupied?
+    mov rax, rcx
+    shl rax, 4
+    add rax, r15                            ; new entry ptr
+    cmp qword [rax + SET_ENTRY_KEY], 0      ; occupied?
     je .rehash_insert
 
     shr r8, PERTURB_SHIFT
-    lea rcx, [rcx + rcx*4]
+    lea rcx, [rcx + rcx*4 + 1]
     add rcx, r8
-    inc rcx
     and rcx, rdx
     jmp .rehash_probe
 
 .rehash_insert:
-    ; rax = target entry ptr in new table
-    pop qword [rax + SET_ENTRY_KEY]
-    pop qword [rax + SET_ENTRY_HASH]
-
-    pop rcx                     ; restore outer index
+    mov [rax + SET_ENTRY_HASH], r11
+    mov [rax + SET_ENTRY_KEY], rsi
+    dec rdi
+    jz .rehash_done
 
 .rehash_next:
-    inc ecx
+    add r9, SET_ENTRY_SIZE
     jmp .rehash_loop
 
 .rehash_done:
@@ -831,7 +814,7 @@ END_FUNC set_clone_into
 ;; ============================================================================
 DEF_FUNC_BARE set_add
     xor edx, edx
-    jmp set_add_impl
+    jmp set_add_fast_st
 END_FUNC set_add
 
 ;; ============================================================================
@@ -844,8 +827,120 @@ END_FUNC set_add
 ;; ============================================================================
 DEF_FUNC_BARE set_add_steal
     mov edx, 1
-    jmp set_add_impl
+    jmp set_add_fast_st
 END_FUNC set_add_steal
+
+;; ============================================================================
+;; set_add_fast_st(rdi=set, rsi=key Value, edx=steal) -> rax = 0
+;; Fails: -1
+;; Single-threaded leaf fast path for immediate ints and prehashed exact str
+;; keys when the table has room and no tombstones.  Falls through to
+;; set_add_impl on resize, tombstones, hash collisions with distinct keys,
+;; stolen string duplicates, or threaded mode.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL set_add_fast_st
+%ifndef HELGRIND
+    cmp byte [rel rt_threaded], 0
+    jne set_add_impl
+    cmp qword [rdi + PySetObject.dk_tombstones], 0
+    jne set_add_impl
+    mov r10, [rdi + PySetObject.capacity]
+    lea r9, [r10 + r10*2]               ; capacity * 3
+    mov rax, [rdi + PySetObject.ob_size]
+    inc rax
+    lea rax, [rax + rax*4]              ; (ob_size + 1) * 5
+    cmp rax, r9
+    jge set_add_impl                    ; needs resize (also catches cap == 1)
+
+    V_IS_INT rsi, rax
+    jae .saf_int
+
+    V_TEST_PTR rsi, rax
+    ja set_add_impl
+    IS_OBJ_TYPE rsi, str_type
+    jne set_add_impl
+    mov r8, [rsi + PyStrObject.ob_hash]
+    cmp r8, -1
+    je set_add_impl
+
+    dec r10                             ; mask
+    mov r9, [rdi + PySetObject.entries]
+    mov r11, r8                         ; perturb
+    mov rcx, r8
+    and rcx, r10                        ; slot
+.saf_str_probe:
+    mov rax, rcx
+    shl rax, 4
+    add rax, r9
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    je .saf_str_ins
+    cmp [rax + SET_ENTRY_HASH], r8
+    je .saf_str_hit
+    shr r11, PERTURB_SHIFT
+    lea rcx, [rcx + rcx*4 + 1]
+    add rcx, r11
+    and rcx, r10
+    jmp .saf_str_probe
+.saf_str_hit:
+    cmp [rax + SET_ENTRY_KEY], rsi
+    jne set_add_impl
+    test edx, edx
+    jnz set_add_impl                    ; stolen duplicate str -> DECREF on slow path
+    xor eax, eax
+    ret
+.saf_str_ins:
+    mov [rax + SET_ENTRY_HASH], r8
+    mov [rax + SET_ENTRY_KEY], rsi
+    test edx, edx
+    jnz .saf_str_owned
+    INCREF_OBJ_VM rsi, rcx
+.saf_str_owned:
+    inc qword [rdi + PySetObject.ob_size]
+    inc qword [rdi + PySetObject.dk_version]
+    xor eax, eax
+    ret
+
+.saf_int:
+    mov r8, rsi
+    V_TO_I64 r8
+    cmp r8, -1
+    jne .saf_int_h
+    mov r8, -2
+.saf_int_h:
+    dec r10                             ; mask
+    mov r9, [rdi + PySetObject.entries]
+    mov r11, r8                         ; perturb
+    mov rcx, r8
+    and rcx, r10                        ; slot
+.saf_int_probe:
+    mov rax, rcx
+    shl rax, 4
+    add rax, r9
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    je .saf_int_ins
+    cmp [rax + SET_ENTRY_HASH], r8
+    je .saf_int_hit
+    shr r11, PERTURB_SHIFT
+    lea rcx, [rcx + rcx*4 + 1]
+    add rcx, r11
+    and rcx, r10
+    jmp .saf_int_probe
+.saf_int_hit:
+    cmp [rax + SET_ENTRY_KEY], rsi
+    jne set_add_impl
+    xor eax, eax
+    ret
+.saf_int_ins:
+    mov [rax + SET_ENTRY_HASH], r8
+    mov [rax + SET_ENTRY_KEY], rsi
+    inc qword [rdi + PySetObject.ob_size]
+    inc qword [rdi + PySetObject.dk_version]
+    xor eax, eax
+    ret
+%else
+    jmp set_add_impl
+%endif
+END_FUNC set_add_fast_st
 
 ;; ============================================================================
 ;; set_add_prehashed(rdi=set, rsi=key Value, rdx=hash) -> rax = 0
@@ -855,6 +950,51 @@ END_FUNC set_add_steal
 ;; ============================================================================
 global set_add_prehashed
 DEF_FUNC_BARE set_add_prehashed
+%ifndef HELGRIND
+    cmp byte [rel rt_threaded], 0
+    jne .sap_slow
+    cmp qword [rdi + PySetObject.dk_tombstones], 0
+    jne .sap_slow
+    mov r10, [rdi + PySetObject.capacity]
+    lea r9, [r10 + r10*2]               ; capacity * 3
+    mov rax, [rdi + PySetObject.ob_size]
+    inc rax
+    lea rax, [rax + rax*4]              ; (ob_size + 1) * 5
+    cmp rax, r9
+    jge .sap_slow
+    dec r10                             ; mask
+    mov r9, [rdi + PySetObject.entries]
+    mov r11, rdx                        ; perturb
+    mov rcx, rdx
+    and rcx, r10                        ; slot
+.sap_probe:
+    mov rax, rcx
+    shl rax, 4
+    add rax, r9
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    je .sap_ins
+    cmp [rax + SET_ENTRY_HASH], rdx
+    je .sap_hit
+    shr r11, PERTURB_SHIFT
+    lea rcx, [rcx + rcx*4 + 1]
+    add rcx, r11
+    and rcx, r10
+    jmp .sap_probe
+.sap_hit:
+    cmp [rax + SET_ENTRY_KEY], rsi
+    jne .sap_slow
+    xor eax, eax
+    ret
+.sap_ins:
+    mov [rax + SET_ENTRY_HASH], rdx
+    mov [rax + SET_ENTRY_KEY], rsi
+    INCREF_V rsi, rcx
+    inc qword [rdi + PySetObject.ob_size]
+    inc qword [rdi + PySetObject.dk_version]
+    xor eax, eax
+    ret
+.sap_slow:
+%endif
     xor ecx, ecx                ; steal = 0
     jmp set_add_core
 END_FUNC set_add_prehashed
@@ -1369,6 +1509,136 @@ DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
 END_FUNC set_update_from_ascii_str
 
 ;; ============================================================================
+;; set_update_from_range(rdi = dst set, rsi = exact range_obj_type) -> rax
+;;   0 = updated, 1 = declined (wide/non-immediate bounds), -1 = error
+;; Fails: -1
+;; Presizes once and inserts immediate-int range elements directly without
+;; allocating a range iterator or resizing mid-flight.
+;; ============================================================================
+global set_update_from_range
+DEF_FUNC set_update_from_range, 8   ; + 5 pushes = 48, 16-aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    cmp qword [rsi + PyRangeObject.wide], 0
+    jne .sufr_decline
+    V_TEST_INT_M [rsi + PyRangeObject.vstart], rcx
+    jb .sufr_decline
+    V_TEST_INT_M [rsi + PyRangeObject.vstop], rcx
+    jb .sufr_decline
+
+    mov rbx, rdi                    ; dst set
+    mov r12, rsi                    ; range object
+    mov rdi, rsi
+    lea rax, [rel range_obj_type]
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    call [rax + PySequenceMethods.sq_length]
+    mov r14, rax                    ; len (fits int64; immediate bounds)
+    test r14, r14
+    jz .sufr_ok
+
+    mov rdi, rbx
+    mov rsi, r14
+    call set_reserve
+
+    mov r10, [r12 + PyRangeObject.vstart]   ; current encoded Value
+    mov r11, [r12 + PyRangeObject.start]    ; current raw i64
+    mov r15, [r12 + PyRangeObject.step]     ; stride (applies to both)
+    mov r13, r14                            ; remaining count
+
+%ifndef HELGRIND
+    cmp byte [rel rt_threaded], 0
+    jne .sufr_general
+    cmp qword [rbx + PySetObject.ob_size], 0
+    jne .sufr_general
+    cmp qword [rbx + PySetObject.dk_tombstones], 0
+    jne .sufr_general
+
+    ; Fresh empty set + strictly unique immediate ints from range (step != 0).
+    mov r8, [rbx + PySetObject.entries]
+    mov r9, [rbx + PySetObject.capacity]
+    dec r9                                  ; mask
+.sufr_fast_loop:
+    mov rdx, r11
+    cmp rdx, -1
+    jne .sufr_hash_ok
+    mov rdx, -2
+.sufr_hash_ok:
+    mov rcx, rdx
+    and rcx, r9                             ; slot
+    mov rax, rcx
+    shl rax, 4
+    add rax, r8
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    je .sufr_place
+    mov rdi, rdx                            ; perturb
+.sufr_probe:
+    shr rdi, PERTURB_SHIFT
+    lea rcx, [rcx + rcx*4 + 1]
+    add rcx, rdi
+    and rcx, r9
+    mov rax, rcx
+    shl rax, 4
+    add rax, r8
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    jne .sufr_probe
+.sufr_place:
+    mov [rax + SET_ENTRY_HASH], rdx
+    mov [rax + SET_ENTRY_KEY], r10
+    add r10, r15
+    add r11, r15
+    dec r13
+    jnz .sufr_fast_loop
+
+    add [rbx + PySetObject.ob_size], r14
+    inc qword [rbx + PySetObject.dk_version]
+    jmp .sufr_ok
+%endif
+
+.sufr_general:
+    mov r12, r10                            ; callee-saved current Value
+.sufr_gen_loop:
+    mov rdi, rbx
+    mov rsi, r12
+    call set_add
+    ERR_M1 .sufr_err
+    add r12, r15
+    dec r13
+    jnz .sufr_gen_loop
+
+.sufr_ok:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.sufr_decline:
+    mov eax, 1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.sufr_err:
+    mov rax, -1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_update_from_range
+
+;; ============================================================================
 ;; set_update_from_seq(rdi = dst set, rsi = exact list/tuple, edx = is_list)
 ;;   -> rax = 0 on ok, -1 on error (exception pending)
 ;; Fails: -1
@@ -1393,25 +1663,96 @@ DEF_FUNC set_update_from_seq, 8     ; + 5 pushes = 48, 16-aligned
     mov rdi, rbx
     call set_reserve
 
+    ; Single-threaded immediate-int prefix: set_reserve already ensured enough
+    ; capacity for the full sequence, and immediate ints cannot run user code
+    ; or mutate a list.  Breaks to the general loop at the first non-int or
+    ; non-identical hash collision.
+    xor r14d, r14d                  ; start index for general tail
+%ifndef HELGRIND
+    cmp byte [rel rt_threaded], 0
+    jne .sufs_general
+    cmp qword [rbx + PySetObject.dk_tombstones], 0
+    jne .sufs_general
+    test r15d, r15d
+    jnz .sufs_pfx_list
+    mov r13, [r12 + PyTupleObject.ob_size]
+    mov rdi, [r12 + PyTupleObject.ob_item]
+    jmp .sufs_pfx_run
+.sufs_pfx_list:
+    mov r13, [r12 + PyListObject.ob_size]
+    mov rdi, [r12 + PyListObject.ob_item]
+.sufs_pfx_run:
+    mov r8, [rbx + PySetObject.entries]
+    mov r9, [rbx + PySetObject.capacity]
+    dec r9                          ; mask
+    xor r10d, r10d                  ; added count
+.sufs_pfx_loop:
+    cmp r14, r13
+    jae .sufs_pfx_commit
+    mov rsi, [rdi + r14 * 8]
+    V_IS_INT rsi, rax
+    jb .sufs_pfx_commit
+    mov rdx, rsi
+    V_TO_I64 rdx
+    cmp rdx, -1
+    jne .sufs_pfx_h
+    mov rdx, -2
+.sufs_pfx_h:
+    mov r11, rdx                    ; perturb
+    mov rcx, rdx
+    and rcx, r9                     ; slot
+.sufs_pfx_probe:
+    mov rax, rcx
+    shl rax, 4
+    add rax, r8
+    cmp qword [rax + SET_ENTRY_KEY], 0
+    je .sufs_pfx_ins
+    cmp [rax + SET_ENTRY_HASH], rdx
+    je .sufs_pfx_hit
+    shr r11, PERTURB_SHIFT
+    lea rcx, [rcx + rcx*4 + 1]
+    add rcx, r11
+    and rcx, r9
+    jmp .sufs_pfx_probe
+.sufs_pfx_hit:
+    cmp [rax + SET_ENTRY_KEY], rsi
+    jne .sufs_pfx_commit
+    inc r14
+    jmp .sufs_pfx_loop
+.sufs_pfx_ins:
+    mov [rax + SET_ENTRY_HASH], rdx
+    mov [rax + SET_ENTRY_KEY], rsi
+    inc r10
+    inc r14
+    jmp .sufs_pfx_loop
+.sufs_pfx_commit:
+    test r10, r10
+    jz .sufs_pfx_check_done
+    add [rbx + PySetObject.ob_size], r10
+    inc qword [rbx + PySetObject.dk_version]
+.sufs_pfx_check_done:
+    cmp r14, r13
+    jae .sufs_ok
+%endif
+
+.sufs_general:
     test r15d, r15d
     jnz .sufs_list
 
-    ; Exact tuple (immutable)
+    ; Exact tuple (immutable), resuming at index r14
     mov r13, [r12 + PyTupleObject.ob_size]
-    mov r14, [r12 + PyTupleObject.ob_item]
-    xor r15d, r15d
+    mov r15, [r12 + PyTupleObject.ob_item]
 .sufs_tup_loop:
-    cmp r15, r13
+    cmp r14, r13
     jae .sufs_ok
     mov rdi, rbx
-    mov rsi, [r14 + r15 * 8]
+    mov rsi, [r15 + r14 * 8]
     call set_add
     ERR_M1 .sufs_err
-    inc r15
+    inc r14
     jmp .sufs_tup_loop
 
 .sufs_list:
-    xor r14d, r14d
 .sufs_list_loop:
     OBJ_LOCK r12
     cmp r14, [r12 + PyListObject.ob_size]
@@ -1902,23 +2243,37 @@ DEF_FUNC set_dealloc, 8         ; + 5 pushes = 48, 16-aligned
     shl r14, 4
     add r14, r12                             ; one past the end
 
-.dealloc_loop:
-    ; Stop when the last live key has been released rather than at the end
-    ; of the table: a set is a quarter full at most.  The capacity is the
-    ; backstop, because a __del__ reached from DECREF_V can resurrect and
-    ; mutate, and then ob_size is no longer what the table holds.
     test r13, r13
     jz .dealloc_entries_done
+
+.dealloc_chunk:
+    ; Skip 4 empty/tombstone slots at a time (sets are <= 60% full, typically
+    ; ~25% after growth), keeping the live-count check off the empty path.
+    lea rax, [r15 + 4 * SET_ENTRY_SIZE]
+    cmp rax, r14
+    ja .dealloc_loop
+    mov rdi, [r15 + SET_ENTRY_KEY]
+    or rdi, [r15 + SET_ENTRY_SIZE + SET_ENTRY_KEY]
+    or rdi, [r15 + 2 * SET_ENTRY_SIZE + SET_ENTRY_KEY]
+    or rdi, [r15 + 3 * SET_ENTRY_SIZE + SET_ENTRY_KEY]
+    jnz .dealloc_loop
+    mov r15, rax
+    jmp .dealloc_chunk
+
+.dealloc_loop:
+    ; Stop when the last live key has been released rather than at the end
+    ; of the table.  The capacity end pointer is the backstop in case a __del__
+    ; reached from DECREF_V mutates the set.
     cmp r15, r14
     jae .dealloc_entries_done
 
     mov rdi, [r15 + SET_ENTRY_KEY]
     add r15, SET_ENTRY_SIZE
     test rdi, rdi                            ; empty or tombstone?
-    jz .dealloc_loop
-    dec r13
+    jz .dealloc_chunk
     DECREF_V rdi, rsi
-    jmp .dealloc_loop
+    dec r13
+    jnz .dealloc_chunk
 
 .dealloc_entries_done:
     ; Free entries array, unless it is the shared one
@@ -1993,6 +2348,8 @@ DEF_FUNC set_type_call, STC_FRAME
     je .stc_from_list
     IS_TYPE rax, tuple_type
     je .stc_from_tuple
+    IS_TYPE rax, range_obj_type
+    je .stc_from_range
     IS_TYPE rax, str_type
     jne .stc_sized_done
     mov rcx, [r12 + PyStrObject.ob_size]
@@ -2002,6 +2359,14 @@ DEF_FUNC set_type_call, STC_FRAME
     mov rsi, r12
     call set_update_from_ascii_str
     ERR_M1 .stc_iter_raised
+    jmp .stc_done
+.stc_from_range:
+    mov rdi, rbx
+    mov rsi, r12
+    call set_update_from_range
+    ERR_M1 .stc_iter_raised
+    test eax, eax
+    jnz .stc_sized_done
     jmp .stc_done
 .stc_from_list:
     mov rdi, rbx
@@ -2386,6 +2751,8 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     je .ftc_from_list
     IS_TYPE rax, tuple_type
     je .ftc_from_tuple
+    IS_TYPE rax, range_obj_type
+    je .ftc_from_range
     IS_TYPE rax, str_type
     jne .ftc_sized_done
     mov rcx, [r12 + PyStrObject.ob_size]
@@ -2395,6 +2762,14 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rsi, r12
     call set_update_from_ascii_str
     ERR_M1 .ftc_iter_raised
+    jmp .ftc_done
+.ftc_from_range:
+    mov rdi, rbx
+    mov rsi, r12
+    call set_update_from_range
+    ERR_M1 .ftc_iter_raised
+    test eax, eax
+    jnz .ftc_sized_done
     jmp .ftc_done
 .ftc_from_list:
     mov rdi, rbx
