@@ -101,13 +101,20 @@ extern realloc
 ;; ============================================================================
 
 ;; --- size classes -----------------------------------------------------------
-;; szidx = (n - 1) >> 4 for n in 1..512, and blocksize = (szidx + 1) << 4.
+;; Small classes (szidx 0..31): n in 1..512, 16-byte stride (blocksize 16..512).
+;; Medium classes (szidx 32..37): n in 513..2048, 256-byte stride (blocksize
+;; 768..2048), covering strings, list buffers, and dict/set tables above 512 B
+;; without falling into glibc's slow unsorted-bin path above tcache (1032 B).
 ;; 16-byte alignment because that is what glibc gives today and what gc_alloc's
 ;; 16-byte head has to preserve.
-AP_ALIGN         equ 16
-AP_ALIGN_SHIFT   equ 4
-AP_SMALL_MAX     equ 512                    ; inclusive; above this, libc
-AP_NCLASSES      equ AP_SMALL_MAX / AP_ALIGN    ; 32
+AP_ALIGN          equ 16
+AP_ALIGN_SHIFT    equ 4
+AP_SMALL_MAX      equ 512                   ; inclusive; 16-byte classes
+AP_SMALL_NCLASSES equ AP_SMALL_MAX / AP_ALIGN ; 32
+AP_MED_SHIFT      equ 8                     ; 256-byte medium stride
+AP_MED_MAX        equ 2048                  ; inclusive; above this, libc
+AP_MED_NCLASSES   equ (AP_MED_MAX - AP_SMALL_MAX) >> AP_MED_SHIFT ; 6
+AP_NCLASSES       equ AP_SMALL_NCLASSES + AP_MED_NCLASSES ; 38
 
 ;; --- pools ------------------------------------------------------------------
 AP_POOL_SHIFT    equ 14
@@ -443,8 +450,8 @@ DEF_FUNC_BARE ap_block_size
     shr rax, AP_POOL_SHIFT
     lea rcx, [rel ap_pool_szidx]
     movzx eax, byte [rcx + rax]
-    inc eax
-    shl eax, AP_ALIGN_SHIFT
+    lea rcx, [rel ap_class_size]
+    mov eax, [rcx + rax*4]
     ret
 .abs_not_ours:
     xor eax, eax
@@ -470,7 +477,8 @@ DEF_FUNC_BARE ap_malloc_raw
     lea rax, [rdi - 1]
     cmp rax, AP_SMALL_MAX - 1
     ja .aml_big
-    shr rax, AP_ALIGN_SHIFT                 ; szidx
+    shr rax, AP_ALIGN_SHIFT                 ; szidx 0..31
+.aml_dispatch:
     mov r10, [gs:ThreadState.ts_self]
     lea rcx, [r10 + ThreadState.ts_sc_free + rax*8]
     mov rdx, [rcx]
@@ -484,8 +492,8 @@ DEF_FUNC_BARE ap_malloc_raw
     ret
 
 .aml_carve:
-    lea rdx, [rax + 1]
-    shl rdx, AP_ALIGN_SHIFT                 ; blocksize
+    lea rdx, [rel ap_class_size]
+    mov edx, [rdx + rax*4]                  ; blocksize
     lea rcx, [r10 + ThreadState.ts_sc_bump + rax*8]
     mov r8, [rcx]
     lea r9, [r8 + rdx]
@@ -512,7 +520,14 @@ DEF_FUNC_BARE ap_malloc_raw
 
 .aml_big:
     test rdi, rdi
-    jnz .aml_libc
+    jz .aml_zero
+    cmp rax, AP_MED_MAX - 1
+    ja .aml_libc
+    sub rax, AP_SMALL_MAX                   ; (size - 513) in 0..1535
+    shr rax, AP_MED_SHIFT                   ; 0..5
+    add eax, AP_SMALL_NCLASSES              ; szidx 32..37
+    jmp .aml_dispatch
+.aml_zero:
     mov edi, AP_ALIGN
     jmp ap_malloc_raw
 %endif
@@ -668,8 +683,8 @@ DEF_FUNC alloc_thread_flush
     ; ap_global_free[szidx] so short-lived threads never strand pool space.
     mov rax, [r12 + ThreadState.ts_sc_bump + rbx*8]
     mov rcx, [r12 + ThreadState.ts_sc_bump_end + rbx*8]
-    lea rdx, [rbx + 1]
-    shl rdx, AP_ALIGN_SHIFT                 ; blocksize
+    lea rdx, [rel ap_class_size]
+    mov edx, [rdx + rbx*4]                  ; blocksize
 .atf_carve:
     lea rsi, [rax + rdx]
     cmp rsi, rcx
@@ -765,8 +780,8 @@ DEF_FUNC_BARE ap_realloc_raw
     shr rax, AP_POOL_SHIFT
     lea rcx, [rel ap_pool_szidx]
     movzx ecx, byte [rcx + rax]
-    inc ecx
-    shl ecx, AP_ALIGN_SHIFT                 ; the block it already has
+    lea rdx, [rel ap_class_size]
+    mov ecx, [rdx + rcx*4]                  ; the block it already has
     cmp rsi, rcx
     jbe .arl_same
 
@@ -819,6 +834,14 @@ END_FUNC ap_realloc_raw
 
 section .rodata
 ap_oom_msg: db "Fatal: out of memory", 0
+
+align 4
+ap_class_size:
+    dd   16,   32,   48,   64,   80,   96,  112,  128
+    dd  144,  160,  176,  192,  208,  224,  240,  256
+    dd  272,  288,  304,  320,  336,  352,  368,  384
+    dd  400,  416,  432,  448,  464,  480,  496,  512
+    dd  768, 1024, 1280, 1536, 1792, 2048
 
 
 ;; ============================================================================

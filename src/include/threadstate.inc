@@ -147,10 +147,10 @@ struc ThreadState
     .ts_err_dyn_cap:      resq 1  ; byte capacity of ts_err_dyn
     .ts_numbuf:           resb TS_NUMBUF_SIZE ; integer formatting scratch
     ; ---- per-thread pool allocator cache & object freelists ----------------
-    .ts_sc_free:          resq 32 ; AP_NCLASSES per-thread free-list heads
-    .ts_sc_free_count:    resd 32 ; per-class local free-list lengths
-    .ts_sc_bump:          resq 32 ; per-class current pool bump ptr
-    .ts_sc_bump_end:      resq 32 ; per-class current pool end ptr
+    .ts_sc_free:          resq 38 ; AP_NCLASSES per-thread free-list heads
+    .ts_sc_free_count:    resd 38 ; per-class local free-list lengths
+    .ts_sc_bump:          resq 38 ; per-class current pool bump ptr
+    .ts_sc_bump_end:      resq 38 ; per-class current pool end ptr
     .ts_alloc_live:       resq 1  ; signed net live blocks for this thread
     .ts_tracemalloc_pause: resq 1 ; suppress tracing while building diagnostic results
     .ts_frame_pool:       resq 8  ; 4 x (head:8, count:4, pad:4)

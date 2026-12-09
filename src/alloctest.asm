@@ -41,7 +41,7 @@ extern ap_block_size
 ;; the slot number, so that two live blocks sharing a byte is detectable.
 AT_SLOTS    equ 512
 AT_OPS      equ 400000
-AT_MAXSIZE  equ 700         ; straddles the 512-byte small-object threshold
+AT_MAXSIZE  equ 2400        ; straddles both 512 B (small) and 2048 B (medium) thresholds
 
 section .text
 
@@ -307,7 +307,8 @@ DEF_FUNC alloc_selftest, AT_FRAME
     jnz .at_fail_2
     mov r12, rax
 
-    ; The block is at least the request, and less than a class more.
+    ; The block is at least the request, and less than a class stride more
+    ; (16 B for 1..512, 256 B for 513..2048).
     mov rdi, r12
     call ap_block_size
     test rax, rax
@@ -315,7 +316,12 @@ DEF_FUNC alloc_selftest, AT_FRAME
     cmp rax, r14
     jb .at_fail_3
     sub rax, r14
-    cmp rax, 16
+    mov ecx, 16
+    cmp r14, 512
+    jbe .at_al_stride_ok
+    mov ecx, 256
+.at_al_stride_ok:
+    cmp rax, rcx
     jae .at_fail_3
     mov rdi, r12
     call ap_block_size
@@ -450,7 +456,8 @@ at_msg_fail_len equ $ - at_msg_fail
 align 8
 at_bounds:
     dq 0, 1, 8, 15, 16, 17, 31, 32, 33, 48, 64, 128
-    dq 255, 256, 257, 495, 496, 511, 512, 513, 1024, 4096
+    dq 255, 256, 257, 495, 496, 511, 512, 513
+    dq 768, 769, 1024, 1025, 1280, 2047, 2048, 2049, 4096
 at_bounds_n equ ($ - at_bounds) / 8
 
 section .bss
