@@ -989,11 +989,17 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_try_ic_slot:
     ; The attribute came from a Value __slots__ member_descriptor (md_nullable==0).
     ; Specialize as OP_LOAD_ATTR_SLOT (76): CACHE[+0]=tp_version, CACHE[+4]=md_offset.
+%ifdef NO_THREADED_IC
+    cmp byte [rel rt_threaded], 0
+    jne .la_simple_push
+%endif
     mov rdi, [rbp - LA_OBJ]
     V_TEST_PTR rdi, rax
     ja .la_simple_push
     mov rax, [rdi + PyObject.ob_type]
     mov [rbp - LA_TAGTYPE], rax
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
+    jnz .la_simple_push
     mov rdx, [rax + PyTypeObject.tp_getattr]
     CMP_SYM rdx, instance_getattr
     jne .la_simple_push
