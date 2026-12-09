@@ -180,6 +180,7 @@ extern op_cache_s1
 extern op_nop_s1
 extern op_pop_top_s1
 extern op_return_value_s1
+extern op_yield_value_s1
 extern op_load_const_s1
 extern op_load_fast_s1
 extern op_load_fast_check_s1
@@ -540,6 +541,86 @@ DEF_FUNC_BARE eval_frame_inline  ; lint: aligned-entry
 END_FUNC eval_frame_inline
 
 ;; ============================================================================
+;; eval_frame_gen_next(rdi=PyGenObject*, rsi=PyFrame*, rdx=ThreadState*)
+;;   -> rax=yielded Value, or 0 on exhaustion / error
+;; Fast single-threaded generator resume entry tail-jumped from gen_iternext.
+;; Preconditions verified by gen_iternext: rt_threaded == 0, gi_running == 0,
+;; frame->exc_state == 0, current_exception == 0, handled_exception == 0,
+;; kw_names_pending == 0, systrace_any == 0, throw_pending == 0.
+;; ============================================================================
+DEF_FUNC eval_frame_gen_next
+    SAVE_EVAL_REGS
+    push rdi                        ; [rsp+32] = PyGenObject* (6 pushes -> 16-aligned)
+
+    mov qword [rdi + PyGenObject.gi_running], 1
+    mov qword [rdi + PyGenObject.gi_started], 1
+    mov r12, rsi                    ; r12 = PyFrame*
+    mov r15, rdx                    ; r15 = ThreadState*
+    mov dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_GEN
+
+    mov rbx, [r12 + PyFrame.instr_ptr]
+    mov r13, [r12 + PyFrame.stack_ptr]
+    mov rax, [r12 + PyFrame.code]
+
+    ; Fast-forward `FRAME_PUSH_NONE` + `RESUME 1` + `POP_TOP` when the code
+    ; object is already quickened and no breaker or trace hook is active.
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    je .efg_push_none
+    cmp dword [rbx], (OP_RESUME | (1 << 8) | (OP_POP_TOP << 16))
+    jne .efg_push_none
+    cmp dword [rel eval_breaker], 0
+    jne .efg_push_none
+    cmp qword [rel eval_hook_mask], 0
+    jne .efg_push_none
+    add rbx, 4
+    jmp .efg_ip_ready
+.efg_push_none:
+    VPUSH_NONE
+.efg_ip_ready:
+
+    ; Save the 4 caller ThreadState words (10 pushes total -> 16-aligned).
+    mov rcx, [r15 + ThreadState.eval_saved_r12]
+    mov [r12 + PyFrame.prev_frame], rcx
+    push rcx
+    push qword [r15 + ThreadState.eval_co_names]
+    push qword [r15 + ThreadState.eval_co_consts]
+    push qword [r15 + ThreadState.eval_base_rsp]
+
+    mov rdx, [rax + PyCodeObject.co_consts]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov [r15 + ThreadState.eval_co_consts], rdx
+    mov rcx, [rax + PyCodeObject.co_names]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [r15 + ThreadState.eval_co_names], rcx
+    mov [r15 + ThreadState.eval_saved_r12], r12
+    mov [r15 + ThreadState.eval_base_rsp], rsp
+
+    mov rdx, [r15 + ThreadState.recursion_depth]
+    inc rdx
+    mov [r15 + ThreadState.recursion_depth], rdx
+    cmp rdx, [rel recursion_limit]
+    jg .efg_recursion_error
+    cmp rsp, [r15 + ThreadState.eval_stack_floor]
+    jb .efg_recursion_error
+
+    mov [r12 + PyFrame.disp_ip], rbx
+    mov [r12 + PyFrame.disp_sp], r13
+%ifdef EXC_STRICT
+    cmp qword [r15 + ThreadState.current_exception], 0
+    je .efg_exc_strict_ok
+    ud2
+.efg_exc_strict_ok:
+%endif
+    DISPATCH
+
+.efg_recursion_error:
+    mov [r12 + PyFrame.disp_ip], rbx
+    mov [r12 + PyFrame.disp_sp], r13
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    RAISE exc_RecursionError_type, "maximum recursion depth exceeded"
+END_FUNC eval_frame_gen_next
+
+;; ============================================================================
 ;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r15=tstate) -> noreturn
 ;; Reads the next opcode and arg, advances rbx, and jumps to the handler.
 ;; ============================================================================
@@ -761,8 +842,8 @@ eval_return_body:
     ; Inline frames pushed via eval_frame_inline save only 4 ThreadState words
     ; (no rbp, no SAVE_EVAL_REGS, no kw_names_pending, no eval_saved_r12).
     ; Check entry_kind first so the common inline return falls through.
-    cmp dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_CALL
-    je .er_call
+    cmp dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_INLINE
+    jb .er_call_or_gen
 
     pop rcx
     mov r11, [r15 + ThreadState.handled_exception]
@@ -781,6 +862,92 @@ eval_return_body:
     mov r13, [r12 + PyFrame.disp_sp]
     extern eval_inline_resume
     jmp eval_inline_resume
+
+.er_call_or_gen:
+    cmp dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_GEN
+    jne .er_call
+    mov dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_CALL
+    xor r11d, r11d
+    cmp qword [r15 + ThreadState.handled_exception], 0
+    jne .er_gen_exc
+.er_gen_exc_done:
+    pop rcx
+    mov [r15 + ThreadState.eval_base_rsp], rcx
+    pop rcx
+    mov [r15 + ThreadState.eval_co_consts], rcx
+    pop rcx
+    mov [r15 + ThreadState.eval_co_names], rcx
+    pop rcx
+    mov [r15 + ThreadState.eval_saved_r12], rcx
+    pop rdx                         ; rdx = PyGenObject*
+    mov qword [rdx + PyGenObject.gi_running], 0
+    test r11, r11
+    jnz .er_gen_release_exc
+.er_gen_after_rel:
+    test rax, rax
+    jz .er_gen_raised
+    cmp qword [r12 + PyFrame.instr_ptr], 0
+    je .er_gen_exhausted
+    RESTORE_EVAL_REGS
+    pop rbp
+    ret
+
+.er_gen_exc:
+    mov r11, [r15 + ThreadState.handled_exception]
+    mov qword [r15 + ThreadState.handled_exception], 0
+    cmp dword [r12 + PyFrame.exc_depth], 0
+    je .er_gen_exc_done
+    mov [r12 + PyFrame.exc_state], r11
+    xor r11d, r11d
+    jmp .er_gen_exc_done
+
+.er_gen_release_exc:
+    ; Stack has rbp + 5 eval regs (8 mod 16); push 3 words (24B -> 16-aligned).
+    push rax
+    push rdx
+    push r12
+    mov rdi, r11
+    call obj_decref
+    pop r12
+    pop rdx
+    pop rax
+    jmp .er_gen_after_rel
+
+.er_gen_raised:
+    ; Generator body raised (rax == 0, instr_ptr == 0). Stack is 8 mod 16.
+    push rdx                        ; save gen (now 16-aligned)
+    mov rdi, rdx
+    extern gen_pep479_check
+    call gen_pep479_check
+    pop rdx
+    mov qword [rdx + PyGenObject.gi_frame], 0
+    push rdx                        ; save gen (16-aligned)
+    mov rdi, r12
+    extern frame_free
+    call frame_free
+    pop rdx
+    mov qword [rdx + PyGenObject.gi_return_value], 0
+    RESTORE_EVAL_REGS
+    xor eax, eax
+    pop rbp
+    ret
+
+.er_gen_exhausted:
+    ; Generator returned cleanly (rax = return value, instr_ptr == 0).
+    mov qword [rdx + PyGenObject.gi_frame], 0
+    sub rsp, 8                      ; stack 8 mod 16 -> 0 mod 16
+    push rax                        ; 8 mod 16
+    push rdx                        ; 0 mod 16
+    mov rdi, r12
+    call frame_free
+    pop rdx
+    pop rax
+    add rsp, 8
+    mov [rdx + PyGenObject.gi_return_value], rax
+    RESTORE_EVAL_REGS
+    xor eax, eax
+    pop rbp
+    ret
 
 .er_call:
     ; Restore caller's eval globals (reverse of eval_frame's save order).
@@ -1990,7 +2157,9 @@ opcode_table_s1:
     dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
     S1_SPILL 130, 143
     dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
-    S1_SPILL 145, 159
+    S1_SPILL 145, 149
+    dq op_yield_value_s1         ; 150 = YIELD_VALUE
+    S1_SPILL 151, 159
     dq op_store_subscr_list_int_s1    ; 160 = STORE_SUBSCR_LIST_INT
     S1_SPILL 161, 199
     dq op_binary_op_truediv_float_s1  ; 200 = BINARY_OP_TRUEDIV_FLOAT

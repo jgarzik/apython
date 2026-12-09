@@ -1379,8 +1379,9 @@ endstruc
 FRAME_NS_EXACT_DICTS equ 1  ; globals and builtins are both exact PyDictObject
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`
-FRAME_ENTRY_INLINE equ 1    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
-FRAME_ENTRY_INIT   equ 2    ; pushed by CALL_TYPE_INIT; left by eval_inline_resume (.eir_init)
+FRAME_ENTRY_GEN    equ 1    ; entered by `eval_frame_gen_next`; left by `.er_gen`
+FRAME_ENTRY_INLINE equ 2    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
+FRAME_ENTRY_INIT   equ 3    ; pushed by CALL_TYPE_INIT; left by eval_inline_resume (.eir_init)
 
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion
