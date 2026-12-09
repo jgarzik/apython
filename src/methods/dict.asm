@@ -11,7 +11,6 @@
 ; External functions
 extern dict_get
 extern dict_set
-extern ap_memset
 extern obj_decref
 extern str_from_cstr_heap
 extern tuple_new
@@ -28,6 +27,7 @@ extern exc_KeyError_type
 extern tuple_type_call
 extern dict_type
 extern ap_malloc
+extern ap_memset
 extern ap_memcpy
 extern dict_release_tables
 extern gc_track
@@ -924,7 +924,30 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     extern frozenset_type
     lea rcx, [rel frozenset_type]
     cmp rax, rcx
+    je .dfk_fast_set
+    IS_TYPE rax, list_type
+    je .dfk_fast_list
+    IS_TYPE rax, tuple_type
     jne .dfk_get_iter
+    mov rdi, rbx
+    mov rsi, [rbp - DFK_VAL]
+    xor edx, edx                   ; tuple (immutable)
+    call dict_fromkeys_seq         ; err: 0 sentinel returned directly to caller
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.dfk_fast_list:
+    mov rdi, rbx
+    mov rsi, [rbp - DFK_VAL]
+    mov edx, 1                     ; list (mutable)
+    call dict_fromkeys_seq         ; err: 0 sentinel returned directly to caller
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .dfk_fast_set:
     mov rdi, rbx
     mov rsi, [rbp - DFK_VAL]
@@ -1247,6 +1270,102 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
 END_FUNC dict_fromkeys_table
 
 ;; ============================================================================
+;; dict_fromkeys_seq(rdi = exact list/tuple, rsi = val Value,
+;;                   edx = 1 if list else 0 if tuple) -> new dict, or 0
+;; Fails: 0
+;; Presizes the destination dict once and iterates ob_item directly without
+;; allocating an iterator object.
+;; ============================================================================
+DFKS_DICT equ 8
+DFKS_VAL  equ 16
+DFKS_KEY  equ 24
+DFKS_FRAME equ 32               ; + 4 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL dict_fromkeys_seq, DFKS_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov r12, rdi                    ; src list/tuple
+    mov [rbp - DFKS_VAL], rsi
+    mov r14d, edx                   ; is_list
+
+    call dict_new
+    mov rbx, rax
+    mov [rbp - DFKS_DICT], rax
+
+    mov rsi, [r12 + PyListObject.ob_size]
+    test rsi, rsi
+    jz .dfks_done
+    mov rdi, rbx
+    call dict_reserve
+
+    test r14d, r14d
+    jnz .dfks_list
+
+    ; Exact tuple (immutable)
+    mov r13, [r12 + PyTupleObject.ob_size]
+    mov r14, [r12 + PyTupleObject.ob_item]
+    xor r12d, r12d
+.dfks_tup_loop:
+    cmp r12, r13
+    jae .dfks_done
+    mov rdi, rbx
+    mov rsi, [r14 + r12*8]
+    mov rdx, [rbp - DFKS_VAL]
+    call dict_set
+    ERR_M1 .dfks_err
+    inc r12
+    jmp .dfks_tup_loop
+
+.dfks_list:
+    xor r13d, r13d
+.dfks_list_loop:
+    OBJ_LOCK r12
+    cmp r13, [r12 + PyListObject.ob_size]
+    jge .dfks_list_unlock_done
+    mov rax, [r12 + PyListObject.ob_item]
+    test rax, rax
+    jz .dfks_list_unlock_done
+    mov r14, [rax + r13*8]
+    INCREF_V r14, rcx
+    OBJ_UNLOCK r12
+    mov [rbp - DFKS_KEY], r14
+    mov rdi, rbx
+    mov rsi, r14
+    mov rdx, [rbp - DFKS_VAL]
+    call dict_set                   ; err: tested after releasing key
+    mov r14, rax
+    mov rdi, [rbp - DFKS_KEY]
+    DECREF_V rdi, rcx
+    test r14, r14
+    jnz .dfks_err
+    inc r13
+    jmp .dfks_list_loop
+
+.dfks_list_unlock_done:
+    OBJ_UNLOCK r12
+.dfks_done:
+    mov rax, rbx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.dfks_err:
+    mov rdi, rbx
+    call obj_decref
+    RET_NULL
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC dict_fromkeys_seq
+
+;; ============================================================================
 ;; dict_method_popitem(args, nargs) -> (key, value) tuple
 ;; Fails: 0
 ;; args[0]=self. Removes and returns last inserted item.
@@ -1294,6 +1413,7 @@ DEF_FUNC dict_method_popitem
     jmp .dpopitem_find_ix
 .dpopitem_clear_ix:
     mov qword [r10 + rcx*8], DICT_IX_DUMMY
+    mov [rbx + PyDictObject.dk_nentries], r12
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
     DICT_STAMP_KEYS_VERSION rbx, rax
