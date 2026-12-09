@@ -493,6 +493,8 @@ struc PyFuncObject
                             ;      so functools.wraps and friends can set it
     .func_type_params: resq 1 ; +112: __type_params__ tuple or NULL (empty ())
     .func_builtins: resq 1    ; +120: captured __builtins__ dict/mapping
+    .func_ns_flags: resd 1    ; +128: FRAME_NS_* cached exact-dict flags
+    .func_pad:      resd 1    ; +132: alignment padding
 endstruc
 
 ; Code object

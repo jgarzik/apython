@@ -142,6 +142,24 @@ DEF_FUNC func_new
 .fn_builtins_store:
     mov [r13 + PyFuncObject.func_builtins], rax
 .fn_builtins_done:
+    ; Cache FRAME_NS_EXACT_DICTS once: func_globals and func_builtins are
+    ; read-only after creation, so inline call handlers load this dword
+    ; instead of chasing globals->ob_type and builtins->ob_type per call.
+    xor ecx, ecx
+    lea rdx, [rel dict_type]
+    cmp [r12 + PyObject.ob_type], rdx
+    jne .fn_ns_store
+    mov rax, [r13 + PyFuncObject.func_builtins]
+    test rax, rax
+    jz .fn_ns_exact                     ; NULL falls back to exact builtins_dict_global
+    V_TEST_PTR rax, rsi
+    ja .fn_ns_store
+    cmp [rax + PyObject.ob_type], rdx
+    jne .fn_ns_store
+.fn_ns_exact:
+    mov ecx, FRAME_NS_EXACT_DICTS
+.fn_ns_store:
+    mov [r13 + PyFuncObject.func_ns_flags], ecx
 
     ; Snapshot globals['__name__'] into func_module (matching CPython's
     ; PyFunction_NewWithQualName) so later module renames do not alter __module__.
@@ -2986,6 +3004,7 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
 .no_ftparams:
     mov rdi, [rbx + PyFuncObject.func_builtins]
     mov qword [rbx + PyFuncObject.func_builtins], 0
+    mov dword [rbx + PyFuncObject.func_ns_flags], 0
     test rdi, rdi
     jz .no_fbuiltins
     DECREF_V rdi, rcx

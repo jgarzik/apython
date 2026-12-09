@@ -528,30 +528,14 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    lea rcx, [rel dict_type]
-    xor edi, edi
-    cmp [rdx + PyObject.ob_type], rcx
-    jne .lap_ns_done
-    mov rdx, [rsi + PyFuncObject.func_builtins]
-    test rdx, rdx
-    jnz .lap_chk_b_dict
-    mov rdx, [rel builtins_dict_global]
-    mov edi, 1
-    jmp .lap_store_b
-.lap_chk_b_dict:
-    V_TEST_PTR rdx, r9
-    ja .lap_store_b
-    cmp [rdx + PyObject.ob_type], rcx
-    sete dil
-    jmp .lap_store_b
-.lap_ns_done:
     mov rdx, [rsi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .lap_store_b
     mov rdx, [rel builtins_dict_global]
 .lap_store_b:
-    mov [r11 + PyFrame.ns_flags], edi
     mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rsi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0
     FRAME_INIT_TRANSIENT r11
@@ -1028,34 +1012,14 @@ DEF_FUNC_BARE op_store_attr_property
     mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    lea rcx, [rel dict_type]
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rcx
-    jne .sap_ns_done
-    mov rdx, [rsi + PyFuncObject.func_builtins]
-    test rdx, rdx
-    jnz .sap_chk_b_dict
-    mov rdx, [rel builtins_dict_global]
-    mov r9d, 1
-    jmp .sap_store_b
-.sap_chk_b_dict:
-    V_TEST_PTR rdx, r9
-    ja .sap_not_dict
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rcx
-    sete r9b
-    jmp .sap_store_b
-.sap_not_dict:
-    xor r9d, r9d
-    jmp .sap_store_b
-.sap_ns_done:
     mov rdx, [rsi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .sap_store_b
     mov rdx, [rel builtins_dict_global]
 .sap_store_b:
-    mov [r11 + PyFrame.ns_flags], r9d
     mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rsi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0
     FRAME_INIT_TRANSIENT r11

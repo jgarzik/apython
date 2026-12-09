@@ -315,16 +315,17 @@ ARG15 equ 120
 ; FRAME_INIT_TRANSIENT frame -- reset transient fields in a recycled PyFrame.
 ; The constructor supplies code, namespaces, locals and entry mode separately.
 ; eval_frame initializes disp_sp before the frame can run or unwind.
+; Clobbers xmm0.
 %macro FRAME_INIT_TRANSIENT 1
-    mov qword [%1 + PyFrame.instr_ptr], 0
-    mov qword [%1 + PyFrame.stack_ptr], 0
-    mov qword [%1 + PyFrame.disp_ip], 0
-    mov qword [%1 + PyFrame.exc_state], 0
-    mov qword [%1 + PyFrame.frame_obj], 0
-    mov qword [%1 + PyFrame.gen_owner], 0
+%if (PyFrame.stack_ptr != PyFrame.instr_ptr + 8) || (PyFrame.exc_state != PyFrame.disp_ip + 8) || (PyFrame.gen_owner != PyFrame.frame_obj + 8) || (PyFrame.mon_last_off != PyFrame.mon_last_line + 4)
+    %error "FRAME_INIT_TRANSIENT expects contiguous PyFrame transient pairs"
+%endif
+    pxor xmm0, xmm0
+    movdqu [%1 + PyFrame.instr_ptr], xmm0
+    movdqu [%1 + PyFrame.disp_ip], xmm0
+    movdqu [%1 + PyFrame.frame_obj], xmm0
     mov dword [%1 + PyFrame.exc_depth], 0
-    mov dword [%1 + PyFrame.mon_last_line], -1
-    mov dword [%1 + PyFrame.mon_last_off], -1
+    mov qword [%1 + PyFrame.mon_last_line], -1
 %endmacro
 
 ; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and
