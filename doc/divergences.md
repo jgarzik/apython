@@ -86,7 +86,7 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **`platform.python_implementation()` returns `CPython`.** `platform`
   chooses among Jython, PyPy, and CPython with hardcoded probes and no hook,
   and its PyPy branch demands PyPy's version format. `sys.version` therefore
-  follows CPython's shape, `3.12.9 (apython <version>) [NASM x86-64]`.
+  follows CPython's shape, `3.12.12 (apython <version>) [NASM x86-64]`.
   Read `sys.implementation.name`, which is `apython`;
   `sys.implementation.cache_tag` is `apython-312`.
 

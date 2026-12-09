@@ -10,6 +10,7 @@
 
 
 extern add_method_to_dict_checked
+extern ap_memmove
 extern call_iternext
 extern dict_copy_shallow
 extern dict_get
@@ -32,6 +33,7 @@ extern math_bind_kw_named
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
+extern obj_richcompare_bool
 extern set_exception
 extern str_from_cstr_heap
 extern sys_modules_dict
@@ -552,57 +554,103 @@ END_FUNC et_method_insert
 
 ;; ============================================================================
 ;; et_method_remove(rdi = args, rsi = nargs) -> None or 0
+;; Fails: 0
 ;; Element.remove(self, subelement)
+;; Re-reads self->el_children on every iteration and before deletion so
+;; reentrant __eq__ mutations (root.clear(), del root[:]) match CPython
+;; _elementtree.c (gh-126033).
 ;; ============================================================================
-ERM_SELF  equ 8
-ERM_SUB   equ 16
-ERM_METH  equ 24
-ERM_STR   equ 32
-ERM_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
+ERM_LIST  equ 8
+ERM_RC    equ 16
+ERM_FRAME equ 16                        ; + 4 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL et_method_remove, ERM_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
     NO_KEYWORDS_RET "remove() takes no keyword arguments", .fail
-    mov rax, [rdi]
-    mov [rbp - ERM_SELF], rax
-    mov rcx, [rdi + ARG1]
-    mov [rbp - ERM_SUB], rcx
+    mov rbx, [rdi]                      ; self (PyElementObject*)
+    mov r12, [rdi + ARG1]               ; subelement (Value)
+    xor r14d, r14d                      ; index = 0
 
-    mov rdx, [rax + PyElementObject.el_children]
-    test rdx, rdx
+.loop:
+    mov rdi, [rbx + PyElementObject.el_children]
+    test rdi, rdi
     jz .not_in_list
-    mov [rbp - ERM_SELF], rdx           ; children list
+    OBJ_LOCK rdi
+    cmp qword [rdi + PyListObject.ob_item], 0
+    je .unlock_not_found
+    cmp r14, [rdi + PyListObject.ob_size]
+    jge .unlock_not_found
+    mov rax, [rdi + PyListObject.ob_item]
+    mov r13, [rax + r14 * 8]
+    cmp r13, r12
+    je .found_locked
+    INCREF_V r13, rdx
+    OBJ_UNLOCK rdi
+    mov rdi, r13
+    mov rsi, r12
+    mov edx, PY_EQ
+    call obj_richcompare_bool           ; err: checked below after dropping pin
+    mov [rbp - ERM_RC], rax
+    DECREF_V r13, rcx
+    mov rax, [rbp - ERM_RC]
+    cmp eax, -1
+    je .fail
+    test eax, eax
+    jnz .reacquire_found
+    inc r14
+    jmp .loop
 
-    lea rdi, [rel et_n_remove]
-    call str_from_cstr_heap
-    mov [rbp - ERM_STR], rax
-    mov rdi, [rbp - ERM_SELF]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ERM_STR]
-    call obj_decref
-    add rsp, 8
-    pop rax
-    ERR_NULL .fail
-    mov [rbp - ERM_METH], rax
+.reacquire_found:
+    mov rdi, [rbx + PyElementObject.el_children]
+    test rdi, rdi
+    jz .ret_none
+    OBJ_LOCK rdi
+    cmp qword [rdi + PyListObject.ob_item], 0
+    je .unlock_ret_none
+    cmp r14, [rdi + PyListObject.ob_size]
+    jge .unlock_ret_none
 
-    mov rdi, rax
-    lea rsi, [rbp - ERM_SUB]
-    mov edx, 1
-    call obj_call_n                     ; err: checked via ERR_NULL after decref
-    push rax
-    sub rsp, 8
-    mov rax, [rbp - ERM_METH]
-    DECREF_V rax, rcx
-    add rsp, 8
-    pop rax
-    ERR_NULL .fail
+.found_locked:
+    mov [rbp - ERM_LIST], rdi
+    mov rax, [rdi + PyListObject.ob_item]
+    mov r13, [rax + r14 * 8]            ; removed child, decref'd outside lock
+    mov rdx, [rdi + PyListObject.ob_size]
+    sub rdx, r14
+    dec rdx
+    shl rdx, 3
+    jz .shrink
+    lea rdi, [rax + r14 * 8]
+    lea rsi, [rdi + 8]
+    call ap_memmove
+    mov rdi, [rbp - ERM_LIST]
+.shrink:
+    dec qword [rdi + PyListObject.ob_size]
+    OBJ_UNLOCK rdi
+    DECREF_V r13, rcx
+    jmp .ret_none
+
+.unlock_ret_none:
+    OBJ_UNLOCK rdi
+.ret_none:
+    RET_NONE
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
+.unlock_not_found:
+    OBJ_UNLOCK rdi
 .not_in_list:
     FAIL exc_ValueError_type, "list.remove(x): x not in list", .fail
 .fail:
-    xor eax, eax
+    RET_NULL
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC et_method_remove

@@ -1,14 +1,14 @@
 ; table.asm - the built-in modules, in one place
 ;
 ; Single source of truth for modules compiled into the interpreter rather than
-; found on sys.path, shared by import_init (which populates sys.modules) and
-; sys.builtin_module_names (which os.py gates on via
-; `if 'posix' in sys.builtin_module_names`).  Keeping both in one table ensures
-; they stay in sync.
+; found on sys.path, shared by imp_create_builtin_native (which instantiates
+; each module lazily on first import) and sys.builtin_module_names (which os.py
+; gates on via `if 'posix' in sys.builtin_module_names`).  Keeping both in one
+; table ensures they stay in sync.
 ;
-; A create_fn of 0 means import_init registers that module some other way --
-; sys builds itself, and builtins wraps a dict that already exists -- but the
-; name still belongs in builtin_module_names.
+; A create_fn of 0 means import_init wires that module itself -- sys builds
+; itself, and builtins wraps a dict that already exists -- while the name
+; still belongs in sys.builtin_module_names.
 
 %include "macros.inc"
 %include "object.inc"
@@ -70,6 +70,7 @@ extern tracemalloc_module_create
 extern testtracemalloc_module_create
 extern uuid_module_create
 extern warnings_module_create
+extern readline_module_create
 
 section .rodata
 
@@ -193,7 +194,7 @@ builtin_module_table:
     dq bm_n_marshal,  marshal_module_init
     dq bm_n_math,     math_module_create
     dq bm_n_posix,    posix_module_create
-    dq bm_n_readline, 0                 ; lazy dlopen in impcore_create_builtin
+    dq bm_n_readline, readline_module_create
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
     dq bm_n_time,     time_module_create

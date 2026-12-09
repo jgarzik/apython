@@ -2,6 +2,9 @@
 # Recorded by: bash tests/source_probe.sh --record
 # A name here that stops matching is a regression; a name missing
 # from here that starts matching should be added in the same commit.
+test_312_12_compiler
+test_312_12_parity
+test_312_12_parity_2
 test_abc
 test_abc_spoofed_class
 test_abc_weakrefs
@@ -609,6 +612,7 @@ test_itertools_tail
 test_join_iterable_raises
 test_kwargs
 test_layout_conflict
+test_lazy_builtins
 test_lazy_instance_dict
 test_lexer_literals_utf8_offsets
 test_list_bulk

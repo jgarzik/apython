@@ -198,7 +198,6 @@ regen:
 	mv src/stdlib_names.asm.new src/stdlib_names.asm
 	$(PYTHON) src/compiler/gen_frozen.py > src/modules/frozen_tables.asm.new
 	mv src/modules/frozen_tables.asm.new src/modules/frozen_tables.asm
-	$(PYTHON) src/compiler/gen_encodings.py lib/encodings
 	$(PYTHON) src/gen_dtoa.py
 
 $(TARGET): $(OBJS)

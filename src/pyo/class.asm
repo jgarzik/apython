@@ -2242,17 +2242,13 @@ tc_abstract_name_obj: resq 1
 tc_new_name_obj:      resq 1
 tc_init_name_obj:     resq 1
 
-section .data
-
+section .rodata
 global init_dunder_cstr
 init_dunder_cstr:
-section .rodata
 init_name_cstr:     db "__init__", 0
 tc_abstract_name: db "__abstractmethods__", 0
-section .data
 global new_dunder_cstr
 new_dunder_cstr:
-section .rodata
 new_name_cstr:      db "__new__", 0
 object_name_str:    db "object", 0
 user_type_name_str: db "type", 0

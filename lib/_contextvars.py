@@ -71,6 +71,7 @@ class ContextVar:
         name = args[0]
         if not isinstance(name, str):
             raise TypeError("context variable name must be a str")
+        hash(name)
         default = _NO_DEFAULT
         if kwargs:
             if len(kwargs) == 1 and "default" in kwargs:

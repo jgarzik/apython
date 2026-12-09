@@ -69,10 +69,13 @@ LR_SKIP   equ 96         ; an FsSkip, at [rbp-96, rbp-56): the f-string
                          ; that growing the struct cannot land it on the slots
                          ; above it
 LR_ALTCOL equ 104        ; alternate indentation column (tab=1) for TabError
-LR_BADESC equ 112        ; first invalid escape char in current non-raw string (or 0)
-LR_TMP    equ 120        ; a temporary held across a call
-LR_MSG    equ 128        ; an error message buffer
-LR_FRAME  equ 136        ; + 5 pushes = 176, 16-aligned
+LR_BADESC  equ 112        ; first invalid escape char in current non-raw string (or 0)
+LR_TMP     equ 120        ; a temporary held across a call
+LR_MSG     equ 128        ; an error message buffer
+LR_BADLN   equ 144        ; 1-based line of first invalid escape
+LR_BADCOL  equ 152        ; 0-based byte column of '\' in first invalid escape
+LR_BADECOL equ 160        ; 0-based end byte column of first invalid escape
+LR_FRAME   equ 168        ; + 5 pushes = 208, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
 
@@ -2247,18 +2250,10 @@ DEF_FUNC lex_run, LR_FRAME
     add rsp, 8
     pop rsi                             ; message
     mov rdi, rbx
-    mov edx, [r14 + Lexer.lineno]
-    mov rcx, r15
-    sub rcx, [r14 + Lexer.line_start]
+    mov edx, [rbp - LR_BADLN]
+    mov rcx, [rbp - LR_BADCOL]
     mov r8d, edx
-    add r8d, [rbp - LR_STRNL]
-    mov r9, r12
-    sub r9, [r14 + Lexer.line_start]
-    cmp qword [rbp - LR_STRNL], 0
-    je .str_warn_emit
-    mov r9, r12
-    sub r9, [rbp - LR_STRLS]
-.str_warn_emit:
+    mov r9, [rbp - LR_BADECOL]
     extern comp_warn_span
     call comp_warn_span
 .string_emit:
@@ -2687,6 +2682,23 @@ DEF_FUNC lex_run, LR_FRAME
     je .ss_escape_done
 .ss_esc_record:
     mov [rbp - LR_BADESC], rax
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_STRNL]
+    mov [rbp - LR_BADLN], rcx
+    mov rdx, [r14 + Lexer.line_start]
+    cmp qword [rbp - LR_STRNL], 0
+    je .ss_esc_have_ls
+    mov rdx, [rbp - LR_STRLS]
+.ss_esc_have_ls:
+    lea rcx, [r12 - 1]
+    sub rcx, rdx
+    mov [rbp - LR_BADCOL], rcx
+    add rcx, 2
+    cmp rax, 0xFF
+    jbe .ss_esc_have_ecol
+    add rcx, 2
+.ss_esc_have_ecol:
+    mov [rbp - LR_BADECOL], rcx
 .ss_escape_done:
     inc r12
     jmp .ss_loop

@@ -193,25 +193,37 @@ class _Loader:
             raise ValueError("invalid integer value: None")
         eline = getattr(node, "end_lineno", None)
         ecol = getattr(node, "end_col_offset", None)
-        li = self._posint(line, "lineno")
-        co = self._posint(col, "col_offset")
-        eli = -1 if eline is None else self._posint(eline, "end_lineno")
-        eco = -1 if ecol is None else self._posint(ecol, "end_col_offset")
-        if eli != -1 and eli < li:
-            raise ValueError("AST node line range (%d, %d) is not valid"
-                             % (li, eli))
-        if eco != -1 and (eli == li or eli == -1) and eco < co:
-            raise ValueError("AST node column range (%d, %d) is not valid"
-                             % (co, eco))
+        li = self._locint(line, "lineno")
+        co = self._locint(col, "col_offset")
+        eli = -1 if eline is None else self._locint(eline, "end_lineno")
+        eco = -1 if ecol is None else self._locint(ecol, "end_col_offset")
+        if eline is not None:
+            if eli < li:
+                raise ValueError("AST node line range (%d, %d) is not valid"
+                                 % (li, eli))
+            if li < 0 and eli != li:
+                raise ValueError(
+                    "AST node column range (%d, %d) for line range (%d, %d) is not valid"
+                    % (co, eco, li, eli)
+                )
+        if ecol is not None:
+            if co < 0 and co != eco:
+                raise ValueError(
+                    "AST node column range (%d, %d) for line range (%d, %d) is not valid"
+                    % (co, eco, li, eli)
+                )
+            if (eline is None or eli == li) and eco < co:
+                raise ValueError("AST node column range (%d, %d) is not valid"
+                                 % (co, eco))
         return (li, co, eli, eco)
 
     @staticmethod
-    def _posint(v, name):
+    def _locint(v, name):
         if not isinstance(v, int):
             raise ValueError("invalid integer value: %r" % (v,))
         v = int(v)
-        if v < 0:
-            raise ValueError("AST node %s cannot be negative: %d" % (name, v))
+        if v < -0x80000000:
+            return -0x80000000
         if v > 0x7FFFFFFF:
             return 0x7FFFFFFF
         return v

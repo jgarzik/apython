@@ -3078,9 +3078,9 @@ selftest_compile_flag: db "--selftest-compile", 0
 selftest_alloc_flag: db "--selftest-alloc", 0
 selftest_sync_flag: db "--selftest-sync", 0
 dis_flag: db "--dis", 0
-version_msg: db "Python 3.12.9 (apython ", VERSION_STR, ")", 10
+version_msg: db "Python 3.12.12 (apython ", VERSION_STR, ")", 10
 version_msg_len equ $ - version_msg
-version_msg_vv: db "Python 3.12.9 (apython ", VERSION_STR, ") [NASM x86-64]", 10
+version_msg_vv: db "Python 3.12.12 (apython ", VERSION_STR, ") [NASM x86-64]", 10
 version_msg_vv_len equ $ - version_msg_vv
 __name__cstr: db "__name__", 0
 __doc__cstr: db "__doc__", 0

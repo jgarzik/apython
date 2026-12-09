@@ -1688,7 +1688,7 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     cmp qword [rbx + PyListObject.ob_item], 0
     je .lremove_unlock_sorting
     cmp r14, [rbx + PyListObject.ob_size]
-    jge .lremove_unlock_not_found
+    jge .lremove_unlock_done
 
 .lremove_found_locked:
     ; r14 = index of found item; OBJ_LOCK rbx HELD
@@ -1711,7 +1711,11 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     ; DECREF the removed item outside lock
     mov rdi, r12
     DECREF_V rdi, rsi
+    jmp .lremove_ret_none
 
+.lremove_unlock_done:
+    OBJ_UNLOCK rbx
+.lremove_ret_none:
     RET_NONE
     pop r15
     pop r14

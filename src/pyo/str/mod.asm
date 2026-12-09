@@ -1524,6 +1524,10 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     je .sm_sc_bytes_like
     cmp cl, 'c'
     je .sm_sc_bytes_char
+    ; CPython bytes/bytearray %i maps to %d before numeric coercion (gh-130928).
+    cmp cl, 'i'
+    jne .sm_sc_coerce
+    mov qword [rbp-SM_CONV], 'd'
 
 .sm_sc_coerce:
     ; The argument has to suit the conversion, and may need converting to it:

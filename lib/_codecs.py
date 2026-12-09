@@ -1138,10 +1138,11 @@ def _escape_input_bytes(data):
 
 def unicode_escape_decode(data, errors=None, final=True):
     b = _escape_input_bytes(data)
+    orig_len = len(b)
     errors = errors or "strict"
     out = []
     i = 0
-    n = len(b)
+    n = orig_len
     handler = None
 
     def fail(start, end, reason):
@@ -1228,15 +1229,16 @@ def unicode_escape_decode(data, errors=None, final=True):
             _warn_escape_deprecation("invalid escape sequence '\\%c'" % e)
             out.append("\\")
             out.append(chr(e))
-    return ("".join(out), n)
+    return ("".join(out), orig_len)
 
 
 def raw_unicode_escape_decode(data, errors=None, final=True):
     b = _escape_input_bytes(data)
+    orig_len = len(b)
     errors = errors or "strict"
     out = []
     i = 0
-    n = len(b)
+    n = orig_len
     handler = None
 
     def fail(start, end, reason):
@@ -1289,7 +1291,7 @@ def raw_unicode_escape_decode(data, errors=None, final=True):
         else:
             out.append("\\")
             i += 1
-    return ("".join(out), n)
+    return ("".join(out), orig_len)
 
 
 # Every codec function encodings/*.py may assign to a class attribute has to

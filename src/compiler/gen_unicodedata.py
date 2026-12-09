@@ -146,7 +146,7 @@ def main():
     print("global udp_numeric_count")
     print("udp_numeric_count: dq %d" % len(num))
     print()
-    print("ASM_INIT")
+    print("section .text")
 
 
 main()
