@@ -593,15 +593,13 @@ END_FUNC pow_is_float
 ;; "pow() 3rd argument not allowed unless all arguments are integers";
 ;; otherwise ternary_op1 reports "unsupported operand type(s) for ** or pow(): ...".
 ;; ============================================================================
-PST_ARGS  equ 8
-PST_T0    equ 16
-PST_T1    equ 24
-PST_T2    equ 32
-PST_FRAME equ 40                ; + 1 push = 48, 16-aligned
+PST_T0    equ 8
+PST_T1    equ 16
+PST_T2    equ 24
+PST_FRAME equ 24                ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL pow_set_ternary_type_error, PST_FRAME
     push rbx
     mov rbx, rdi
-    mov [rbp - PST_ARGS], rdi
 
     mov rdi, [rbx]
     call pow_is_float
