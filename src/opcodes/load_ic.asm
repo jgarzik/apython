@@ -414,6 +414,78 @@ END_FUNC op_load_attr_instance_value
 
 
 ;; ============================================================================
+;; op_load_attr_slot (76) -> nothing; replaces TOS with __slots__ value
+;;
+;; Specialized LOAD_ATTR (flag=0) for Value __slots__ member descriptors
+;; (md_nullable == 0).  One tp_version guard validates the class layout,
+;; tp_getattr == instance_getattr, and md_offset (signed 64-bit at CACHE[+4]).
+;; Unset slots (0) deopt to op_load_attr for AttributeError / __getattr__.
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_slot
+    cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
+    jne .las_deopt_mt
+%else
+    jne .las_mt
+%endif
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .las_deopt
+
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]                ; CACHE[+0] = tp_version
+    jne .las_deopt
+
+    mov rdx, [rbx + 4]                  ; CACHE[+4] = signed md_offset
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_deopt                       ; unset slot -> AttributeError / __getattr__
+
+    CLEAR_ATTR_ERROR_PENDING_VM
+    INCREF_V_VM rax, rdx
+    mov [r13 - 8], rax
+    DECREF_V_LEAF rdi, rdx
+    DISPATCH_SKIP 9
+%ifndef NO_THREADED_IC
+.las_mt:
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .las_deopt_mt
+
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]
+    jne .las_mt_unlock_deopt
+
+    mov rdx, [rbx + 4]
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_mt_unlock_deopt
+
+    INCREF_V_VM rax, rdx
+    OBJ_UNLOCK rdi
+    CLEAR_ATTR_ERROR_PENDING_VM
+    mov [r13 - 8], rax
+    DECREF_V_LEAF rdi, rdx
+    DISPATCH_SKIP 9
+.las_mt_unlock_deopt:
+    OBJ_UNLOCK rdi
+    jmp .las_deopt_mt
+%endif
+
+.las_deopt:
+    mov dword [rbx], 0
+.las_deopt_mt:
+    mov byte [rbx - 2], OP_LOAD_ATTR
+    jmp op_load_attr
+END_FUNC op_load_attr_slot
+
+
+;; ============================================================================
 ;; op_load_attr_property (77) -> nothing; replaces TOS with the getter's result
 ;;
 ;; `self.scale` where scale is a @property.  The generic handler reaches the
@@ -1297,7 +1369,7 @@ cq_stride:
     db  4,  2,  4,  2,  2,  4,  4,  8,  8,  4,  2,  2,  8,  8,  2,  2  ;  16.. 31
     db  2,  2,  8,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ;  32.. 47
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2,  4,  2,  4,  2  ;  48.. 63
-    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2,  2, 20,  2,  2  ;  64.. 79
+    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2, 20, 20,  2,  2  ;  64.. 79
     db  2, 20, 20,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2, 10  ;  80.. 95
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 20,  4,  2,  2,  2, 10  ;  96..111
     db 10, 10,  2,  2, 10,  2,  2,  2,  2,  2,  4,  4,  2,  2,  2,  2  ; 112..127

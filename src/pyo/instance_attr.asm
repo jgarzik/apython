@@ -1066,10 +1066,15 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; Member descriptor found — read the value out of the instance.
     ; A __slots__ value is instance storage exactly as a dict entry is, so it
     ; reports the same way: the descriptor protocol does not run over it.
+    ; Report 3 for plain Value slots (md_nullable == 0) so op_load_attr can
+    ; specialize OP_LOAD_ATTR_SLOT; nullable/double C fields report 1.
     mov rcx, [rbp - IG_WHERE]
     test rcx, rcx
     jz .found_slot_nowhere
     mov qword [rcx], 1
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], 0
+    jne .found_slot_nowhere
+    mov qword [rcx], 3
 .found_slot_nowhere:
     ; r13 = member descriptor, rbx = instance.  The descriptor is an OFFSET
     ; into an instance of the class it was made for, and it need not have come
