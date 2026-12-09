@@ -1859,7 +1859,8 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     jz .bslc_not_subscriptable
     mov rsi, [rbp - BSLC_SLICE]
     lea rdx, [rel dunder_getitem]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .bslc_not_subscriptable
+    call dunder_call_2
+    ERR_PENDING_JUMP
     test rax, rax
     jz .bslc_not_subscriptable
     jmp .bslc_have_result
