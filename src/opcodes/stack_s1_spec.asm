@@ -26,6 +26,7 @@ extern opcode_table
 extern opcode_table_s1
 extern bool_true
 extern bool_false
+extern str_type
 extern list_type
 extern tuple_type
 extern op_load_attr
@@ -876,3 +877,108 @@ DEF_FUNC_BARE op_is_op_s1
     DECREF_V_LEAF rdi, rdx
     DISPATCH_S1
 END_FUNC op_is_op_s1
+
+;; ============================================================================
+;; op_compare_op_str_eq_s1 (235) -> DISPATCH_S1 (exact-str == / !=, S1 -> S1)
+;; ============================================================================
+DEF_FUNC_BARE op_compare_op_str_eq_s1
+    mov rdx, [r13 - 8]              ; left (r14 = right)
+    V_TEST_PTR rdx, rax
+    ja .cse_s1_deopt
+    V_TEST_PTR r14, rax
+    ja .cse_s1_deopt
+    IS_OBJ_TYPE rdx, str_type
+    jne .cse_s1_deopt
+    IS_OBJ_TYPE r14, str_type
+    jne .cse_s1_deopt
+    sub r13, 8
+    mov r9d, ecx
+    STR_EQ_CHECK rdx, r14, .cse_s1_eq, .cse_s1_ne
+.cse_s1_eq:
+    test r9b, 8
+    jz .cse_s1_ret_false
+.cse_s1_ret_true:
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    lea r14, [rel bool_true]
+    DISPATCH_S1_SKIP 1
+.cse_s1_ne:
+    test r9b, 8
+    jz .cse_s1_ret_true
+.cse_s1_ret_false:
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    lea r14, [rel bool_false]
+    DISPATCH_S1_SKIP 1
+.cse_s1_deopt:
+    VPUSH r14
+    mov byte [rbx - 2], 107
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_compare_op_str_eq_s1
+
+;; ============================================================================
+;; op_compare_op_str_ne_jt_s1 (236) -> DISPATCH (exact-str EQ+JF / NE+JT, S1->S0)
+;; ============================================================================
+DEF_FUNC_BARE op_compare_op_str_ne_jt_s1
+    mov rdx, [r13 - 8]              ; left (r14 = right)
+    V_TEST_PTR rdx, rax
+    ja .csne_s1_deopt
+    V_TEST_PTR r14, rax
+    ja .csne_s1_deopt
+    IS_OBJ_TYPE rdx, str_type
+    jne .csne_s1_deopt
+    IS_OBJ_TYPE r14, str_type
+    jne .csne_s1_deopt
+    sub r13, 8
+    STR_EQ_CHECK rdx, r14, .csne_s1_fall, .csne_s1_take
+.csne_s1_fall:
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    DISPATCH_SKIP 2
+.csne_s1_take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    DISPATCH
+.csne_s1_deopt:
+    VPUSH r14
+    mov byte [rbx - 2], 107
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_compare_op_str_ne_jt_s1
+
+;; ============================================================================
+;; op_compare_op_str_eq_jt_s1 (237) -> DISPATCH (exact-str EQ+JT / NE+JF, S1->S0)
+;; ============================================================================
+DEF_FUNC_BARE op_compare_op_str_eq_jt_s1
+    mov rdx, [r13 - 8]              ; left (r14 = right)
+    V_TEST_PTR rdx, rax
+    ja .cseq_s1_deopt
+    V_TEST_PTR r14, rax
+    ja .cseq_s1_deopt
+    IS_OBJ_TYPE rdx, str_type
+    jne .cseq_s1_deopt
+    IS_OBJ_TYPE r14, str_type
+    jne .cseq_s1_deopt
+    sub r13, 8
+    STR_EQ_CHECK rdx, r14, .cseq_s1_take, .cseq_s1_fall
+.cseq_s1_fall:
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    DISPATCH_SKIP 2
+.cseq_s1_take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
+    DECREF_OBJ_LEAF rdx, rcx
+    DECREF_OBJ_LEAF r14, rcx
+    DISPATCH
+.cseq_s1_deopt:
+    VPUSH r14
+    mov byte [rbx - 2], 107
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_compare_op_str_eq_jt_s1

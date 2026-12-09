@@ -228,4 +228,72 @@
 %%tracked:
 %endmacro
 
+; STR_EQ_CHECK left_reg, right_reg, eq_label, ne_label
+; Exact byte-equality test for two verified PyStrObject* pointers.
+; Preserves left_reg, right_reg, r9, and VM regs; clobbers rax, rcx, rsi, r8.
+%macro STR_EQ_CHECK 4
+    cmp %1, %2
+    je %3
+    mov rcx, [%1 + PyStrObject.ob_size]
+    cmp rcx, [%2 + PyStrObject.ob_size]
+    jne %4
+    test rcx, rcx
+    jz %3
+    cmp rcx, 8
+    jb %%under8
+    cmp rcx, 16
+    ja %%long
+    mov rax, [%1 + PyStrObject.data]
+    cmp rax, [%2 + PyStrObject.data]
+    jne %4
+    mov rax, [%1 + PyStrObject.data + rcx - 8]
+    cmp rax, [%2 + PyStrObject.data + rcx - 8]
+    je %3
+    jmp %4
+%%under8:
+    cmp rcx, 4
+    jb %%under4
+    mov eax, [%1 + PyStrObject.data]
+    cmp eax, [%2 + PyStrObject.data]
+    jne %4
+    mov eax, [%1 + PyStrObject.data + rcx - 4]
+    cmp eax, [%2 + PyStrObject.data + rcx - 4]
+    je %3
+    jmp %4
+%%under4:
+    xor eax, eax
+%%byte_loop:
+    mov r8b, [%1 + PyStrObject.data + rax]
+    cmp r8b, [%2 + PyStrObject.data + rax]
+    jne %4
+    inc eax
+    cmp rax, rcx
+    jb %%byte_loop
+    jmp %3
+%%long:
+    ; Reject quickly when both hashes are cached and differ.
+    mov rax, [%1 + PyStrObject.ob_hash]
+    mov r8, [%2 + PyStrObject.ob_hash]
+    cmp rax, r8
+    je %%long_bytes
+    cmp rax, -1
+    je %%long_bytes
+    cmp r8, -1
+    jne %4
+%%long_bytes:
+    xor esi, esi
+    lea r8, [rcx - 8]
+%%qword_loop:
+    mov rax, [%1 + PyStrObject.data + rsi]
+    cmp rax, [%2 + PyStrObject.data + rsi]
+    jne %4
+    add rsi, 8
+    cmp rsi, r8
+    jb %%qword_loop
+    mov rax, [%1 + PyStrObject.data + rcx - 8]
+    cmp rax, [%2 + PyStrObject.data + rcx - 8]
+    je %3
+    jmp %4
+%endmacro
+
 %endif ; IC_GUARDS_INC

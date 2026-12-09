@@ -179,6 +179,7 @@ test_collections_module
 test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
+test_compare_str_spec
 test_comparisons
 test_compile_annotation_scan
 test_compile_annotations

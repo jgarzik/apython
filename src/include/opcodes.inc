@@ -273,6 +273,9 @@ OP_COMPARE_OP_FLOAT_GT_JT    equ 231 ; GT+JT (ucomisd l, r; ja)
 OP_COMPARE_OP_FLOAT_GE_JT    equ 232 ; GE+JT (ucomisd l, r; jae)
 OP_COMPARE_OP_FLOAT_NE_JT    equ 233 ; EQ+JF / NE+JT (ucomisd l, r; jp/jne)
 OP_COMPARE_OP_FLOAT_EQ_JT    equ 234 ; EQ+JT / NE+JF (ucomisd l, r; !jp && je)
+OP_COMPARE_OP_STR_EQ         equ 235 ; exact-str == / != (1 CACHE)
+OP_COMPARE_OP_STR_NE_JT      equ 236 ; exact-str EQ+JF / NE+JT (jump if !=)
+OP_COMPARE_OP_STR_EQ_JT      equ 237 ; exact-str EQ+JT / NE+JF (jump if ==)
 
 ; MAKE_FUNCTION flags
 MAKE_FUNC_DEFAULTS  equ 0x01
