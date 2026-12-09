@@ -151,7 +151,6 @@ builds, and debugging.
 | [doc/valuebox.md](doc/valuebox.md) | The 64-bit NaN-boxed `Value` encoding and integer boxing |
 | [doc/x86-64.md](doc/x86-64.md) | The x86-64-v2 floor, instruction-selection rules, and measured tuning results |
 | [doc/divergences.md](doc/divergences.md) | Scope boundaries and differences from CPython 3.12 |
-| [doc/todo.md](doc/todo.md) | Miscellaneous code-health to-do items |
 | [lib/README.md](lib/README.md) | Stand-ins for CPython's C modules and license provenance |
 
 ## License
