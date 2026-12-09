@@ -1452,8 +1452,26 @@ DEF_FUNC_LOCAL par_cmpop, 8           ; + 1 push = 16
      jmp .one
 .eq: mov r8d, CMPOP_EQ
      jmp .one
-.ne: mov r8d, CMPOP_NE
-     jmp .one
+.ne:
+    cmp dword [rbx + Comp.future_barry], 0
+    je .ne_ok
+    mov rdi, rbx
+    call par_peek
+    mov rdi, [rax + Token.start]
+    cmp word [rdi], '!='
+    jne .ne_ok
+    mov ecx, [rax + Token.lineno]
+    mov r8d, [rax + Token.col]
+    mov r9d, ecx
+    lea r10d, [r8d + 2]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "with Barry as BDFL, use '<>' instead of '!='"
+    call comp_error_span
+    jmp .bad
+.ne_ok:
+    mov r8d, CMPOP_NE
+    jmp .one
 .in: mov r8d, CMPOP_IN
 .one:
     mov [rbp - PCO_OP], r8
