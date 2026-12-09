@@ -1012,6 +1012,7 @@ extern tuple_iter_type
 extern range_iter_type
 extern longrange_iter_type
 extern str_iter_type
+extern str_ascii_iter_type
 extern bytes_iter_type
 extern bytearray_iter_type
 extern memoryview_iter_type
@@ -1041,6 +1042,8 @@ DEF_DUNDER_ITER longrange_iter
 DEF_DUNDER_NEXT longrange_iter
 DEF_DUNDER_ITER str_iter
 DEF_DUNDER_NEXT str_iter
+DEF_DUNDER_ITER str_ascii_iter
+DEF_DUNDER_NEXT str_ascii_iter
 DEF_DUNDER_ITER bytes_iter
 DEF_DUNDER_NEXT bytes_iter
 DEF_DUNDER_ITER bytearray_iter

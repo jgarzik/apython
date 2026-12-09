@@ -886,6 +886,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; The exception itself was fine; only the cause was not.  Release it and
     ; report the cause, the way CPython words it.
     call obj_decref
+    PUBLISH_SP_VM
     RAISE exc_TypeError_type, "exception causes must derive from BaseException"
 
 .raise_bad:
@@ -894,6 +895,7 @@ DEF_FUNC_BARE op_raise_varargs
 .raise_bad_no_decref:
     mov rdi, [rsp + 8]
     XDECREF_V_VM rdi, rax            ; a `from` operand this raise never reached
+    PUBLISH_SP_VM
     RAISE exc_TypeError_type, "exceptions must derive from BaseException"
 
 .raise_from:
