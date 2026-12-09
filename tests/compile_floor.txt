@@ -731,6 +731,7 @@ test_object_new_gate
 test_object_ordering
 test_oop
 test_opcode_despecialize
+test_opcode_trace_names
 test_open_and_closed_files
 test_open_errors
 test_open_pathlike
@@ -738,6 +739,7 @@ test_open
 test_operand_types
 test_operator_index
 test_operator_messages
+test_opt_ir_exit_dup
 test_opt_settrace_lines
 test_ordered_dict_parity
 test_ordereddict
@@ -874,6 +876,7 @@ test_richcompare_byname
 test_richcompare_int
 test_roadmap_review_fixes
 test_round
+test_round_and_typefuzz
 test_rsplit_boundaries
 test_scope_class_eval
 test_select_epoll

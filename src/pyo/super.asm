@@ -259,8 +259,8 @@ END_FUNC super_check
 
 ;; ============================================================================
 ;; super_find(rdi = __self_class__, rsi = __thisclass__, rdx = the name)
-;;   -> rax = payload, rdx = tag, BORROWED from the tp_dict that holds it;
-;;      (0, 0) when no class after __thisclass__ defines the name
+;;   -> rax = Value, BORROWED from the tp_dict that holds it;
+;;      0 when no class after __thisclass__ defines the name
 ;;
 ;; The search starts at the entry AFTER __thisclass__ in __self_class__'s MRO.
 ;; That is the whole point of super in a diamond: following __thisclass__'s
@@ -907,11 +907,9 @@ END_FUNC super_own_attr
 
 ;; ============================================================================
 ;; super_getattr(rdi = the super object, rsi = the name)
-;;   -> rax = payload, rdx = tag; (0, 0) for "not here, try the generic path"
+;;   -> rax = Value; 0 for "not here, try the generic path"
 ;;
-;; The (payload, tag) worker behind super_getattr_value (the tp_getattr slot).
-;; super_getattr_value packs the result into a Value because __self__ (and
-;; looked-up attributes) may be an immediate such as a SmallInt.
+;; Implementation behind super_getattr_value (the tp_getattr slot).
 ;;
 ;; The three attributes of its own answer first -- CPython keeps
 ;; them as members, and `s.__self__` must not be looked for in the MRO -- and

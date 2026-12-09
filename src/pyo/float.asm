@@ -912,12 +912,10 @@ END_FUNC float_mod
 ;; ============================================================================
 ;; float_neg / float_pos / float_abs (rdi = operand Value) -> a float Value
 ;;
-;; Only a float subclass instance reaches these.  op_unary_negative flips an
-;; immediate's sign bit itself and never consults the slot for one, and until
-;; float had a subclass nothing else could arrive -- which is why these used
-;; to return a fat pair into a caller that reads a Value, harmlessly, because
-;; they were unreachable.  CPython gives -F(x) and abs(F(x)) a plain float
-;; rather than an F, which is what returning an immediate does here.
+;; Only a float subclass instance reaches these; op_unary_negative flips an
+;; immediate's sign bit directly without consulting the slot.  CPython gives
+;; -F(x) and abs(F(x)) a plain float rather than an F, so returning a
+;; NaN-boxed float Value matches CPython.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL float_neg
     V_TEST_PTR rdi, rax

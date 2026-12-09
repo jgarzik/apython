@@ -65,6 +65,10 @@ SKIP_FUNCS = frozenset((
     "deregister_tm_clones",
     "register_tm_clones",
     "frame_dummy",
+    "_start",
+    "_init",
+    "_fini",
+    "_dl_relocate_static_pie",
 ))
 
 
@@ -101,7 +105,7 @@ def read_funcs(binary):
         except ValueError:
             continue
         typ, name = parts[3], parts[7]
-        if typ == "FUNC" and size > 0 and not name.startswith("_") \
+        if typ == "FUNC" and size > 0 and not name.startswith("__") \
                 and name not in SKIP_FUNCS:
             funcs.append((addr, addr + size, name))
     funcs.sort()

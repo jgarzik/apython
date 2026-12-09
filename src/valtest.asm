@@ -28,8 +28,17 @@ int_cases:
     dq 0,                    1
     dq 1,                    1
     dq -1,                   1
+%ifdef INT_STRESS_BOX
+    dq INT_STRESS_BOX - 1,   1      ; largest immediate under INT_STRESS_BOX
+    dq -(INT_STRESS_BOX - 1), 1     ; smallest immediate under INT_STRESS_BOX
+    dq INT_STRESS_BOX,       0      ; first positive boxed under INT_STRESS_BOX
+    dq -INT_STRESS_BOX,      0      ; first negative boxed under INT_STRESS_BOX
+    dq 0x0003ffffffffffff,   0      ; 2^50 - 1 (boxed under INT_STRESS_BOX)
+    dq 0xfffc000000000000,   0      ; -2^50    (boxed under INT_STRESS_BOX)
+%else
     dq 0x0003ffffffffffff,   1      ; 2^50 - 1  (largest immediate)
     dq 0xfffc000000000000,   1      ; -2^50     (smallest immediate)
+%endif
     dq 0x0004000000000000,   0      ; 2^50      (first boxed)
     dq 0xfffbffffffffffff,   0      ; -2^50 - 1 (first boxed)
     dq 4611686018427387904,  0      ; 2^62
@@ -244,7 +253,7 @@ DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     inc r12
 
     ; Immediates must never be refcounted.
-    mov edi, 12345
+    mov edi, 5
     call val_from_i64
     mov rbx, rax
     V_IS_INT rbx, rcx
@@ -253,7 +262,7 @@ DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     DECREF_V rbx, rcx               ; must be a no-op
     mov rax, rbx
     V_TO_I64 rax
-    cmp rax, 12345
+    cmp rax, 5
     jne .ptr_fail
     inc r12
 
@@ -283,8 +292,7 @@ DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     mov r13, VT_WITNESS
     mov rdi, r13
     mov rsi, r13
-    lea rax, [rel int_cases]
-    mov r14, [rax + 48]             ; 2^50 - 1 (runtime load to exercise V_PACK_I64)
+    mov r14, 0x0003ffffffffffff     ; 2^50 - 1 (largest immediate for V_PACK_I64)
     mov r15, r14
     V_PACK_I64 r14, rcx
     cmp rdi, r13

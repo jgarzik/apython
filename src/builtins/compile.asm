@@ -689,7 +689,11 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
 .bad_filename:
     FAIL exc_TypeError_type, "compile() arg 2 must be a string", .propagate
 .bad_mode:
-    FAIL exc_TypeError_type, "compile() arg 3 must be a string", .propagate
+    CSTRING rdi, `compile() argument 'mode' must be str, not \x02`
+    mov rsi, r13
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .propagate
 .unsupported_mode:
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
 .func_type_needs_ast:

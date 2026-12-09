@@ -1938,32 +1938,54 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, [rbp - MI_VAL]
     call obj_decref
 
-    ; __init__, __str__ and __repr__ so the base type is introspectable
-    ADD_FN_KW mn___init__, object_method_init
-
-    ADD_FN_N mn___str__, object_method_str, 1, 1
+    ; Order matches CPython's object.__dict__ so vars(object) agrees verbatim.
     ADD_FN_N mn___repr__, object_method_repr, 1, 1
-    ; The rest of what object supplies by name.  types.py and enum both ask
-    ; whether a class overrode one of these, which means asking object for its
-    ; own first.
-    ADD_FN mn___format__, object_method_format
+    ADD_FN_N mn___hash__, object_method_hash, 1, 1
+    ADD_FN_N mn___str__, object_method_str, 1, 1
+    ADD_FN_N mn___getattribute__, object_method_getattribute, 2, 2
+    ADD_FN_N mn___setattr__, object_method_setattr, 3, 3
+    ADD_FN_N mn___delattr__, object_method_delattr, 2, 2
+    extern object_method_lt
+    ADD_FN_N mn___lt__, object_method_lt, 2, 2
+    extern object_method_le
+    ADD_FN_N mn___le__, object_method_le, 2, 2
+    ADD_FN_N mn___eq__, object_method_eq, 2, 2
+    ADD_FN_N mn___ne__, object_method_ne, 2, 2
+    extern object_method_gt
+    ADD_FN_N mn___gt__, object_method_gt, 2, 2
+    extern object_method_ge
+    ADD_FN_N mn___ge__, object_method_ge, 2, 2
+    ADD_FN_KW mn___init__, object_method_init
+    ADD_FN mn___reduce_ex__, object_method_reduce_ex
+    ADD_FN mn___reduce__, object_method_reduce
+    ADD_FN_N mn___getstate__, object_method_getstate, 1, 1
 
-    ; __doc__ is an attribute, not a method, and object supplies it so that
-    ; anything without a docstring answers None rather than raising.  CPython
-    ; hands back the type's own docstring; what matters to the code that asks
-    ; -- types.DynamicClassAttribute's `doc or fget.__doc__`, with no getter --
-    ; is that the lookup succeeds at all.
-    lea rdi, [rel mn___doc__]
+    ; __subclasshook__ is a classmethod: it takes the class explicitly.
+    lea rdi, [rel object_method_subclasshook]
+    lea rsi, [rel mn___subclasshook__]
+    call builtin_func_new
+    mov [rbp - MI_KEY], rax
+    mov edi, PyClassMethodObject_size
+    lea rsi, [rel classmethod_descriptor_type]
+    call gc_alloc
+    mov rcx, [rbp - MI_KEY]
+    mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
+    mov r12, rax
+    mov rdi, rax
+    call gc_track
+    lea rdi, [rel mn___subclasshook__]
     call str_intern_cstr
     mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    LOAD_NONE rdx
+    mov rdx, r12
     call dict_set_str
     mov rdi, [rbp - MI_KEY]
     call obj_decref
+    mov rdi, r12
+    call obj_decref
 
-    ADD_FN_N mn___sizeof__, object_method_sizeof, 1, 1
     ; A classmethod: `super().__init_subclass__()` is how every real one ends.
     lea rdi, [rel object_method_init_subclass]
     lea rsi, [rel mn___init_subclass__]
@@ -1990,36 +2012,10 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, r12
     call obj_decref
 
+    ADD_FN mn___format__, object_method_format
+    ADD_FN_N mn___sizeof__, object_method_sizeof, 1, 1
     ADD_FN_N mn___dir__, object_method_dir, 1, 1
-    ADD_FN mn___reduce__, object_method_reduce
 
-    ADD_FN mn___reduce_ex__, object_method_reduce_ex
-
-    ; The comparisons, which every class inherits and the stdlib binds by
-    ; name: `__ne__ = MutableMapping.__ne__` reaches object's.
-    ADD_FN_N mn___eq__, object_method_eq, 2, 2
-    ADD_FN_N mn___ne__, object_method_ne, 2, 2
-    ADD_FN_N mn___hash__, object_method_hash, 1, 1
-    ; The ordering four, which answer NotImplemented.  They are safe for the
-    ; same reason __eq__ is: type_install_slots installs no wrapper over a
-    ; dunder that came from a type which is not a heaptype, and object is
-    ; not, so a builtin subclass keeps its base's comparison rather than
-    ; object's.
-    extern object_method_lt
-    ADD_FN_N mn___lt__, object_method_lt, 2, 2
-    extern object_method_le
-    ADD_FN_N mn___le__, object_method_le, 2, 2
-    extern object_method_gt
-    ADD_FN_N mn___gt__, object_method_gt, 2, 2
-    extern object_method_ge
-    ADD_FN_N mn___ge__, object_method_ge, 2, 2
-    ; The generic attribute dunders, and the two hooks.  All five were
-    ; absent, and every type inherits them -- abcmod has been looking for
-    ; __subclasshook__ since it was written and silently finding nothing.
-    ADD_FN_N mn___setattr__, object_method_setattr, 3, 3
-    ADD_FN_N mn___delattr__, object_method_delattr, 2, 2
-    ADD_FN_N mn___getattribute__, object_method_getattribute, 2, 2
-    ADD_FN_N mn___getstate__, object_method_getstate, 1, 1
     ; __class__ getset descriptor on object (matches CPython's object.__dict__['__class__']).
     extern object_get_class
     extern object_set_class
@@ -2028,30 +2024,22 @@ DEF_FUNC methods_init, MI_FRAME
     lea rdx, [rel object_get_class]
     lea rcx, [rel object_set_class]
     call dict_add_getset
-    ; __subclasshook__ is a classmethod: it takes the class explicitly.
-    lea rdi, [rel object_method_subclasshook]
-    lea rsi, [rel mn___subclasshook__]
-    call builtin_func_new
-    mov [rbp - MI_KEY], rax
-    mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_descriptor_type]
-    call gc_alloc
-    mov rcx, [rbp - MI_KEY]
-    mov [rax + PyClassMethodObject.cm_callable], rcx
-    mov qword [rax + PyClassMethodObject.cm_dict], 0
-    mov r12, rax
-    mov rdi, rax
-    call gc_track
-    lea rdi, [rel mn___subclasshook__]
+
+    ; object.__doc__ matches CPython's base class docstring.
+    CSTRING rdi, `The base class of the class hierarchy.\n\nWhen called, it accepts no arguments and returns a new featureless\ninstance that has no instance attributes and cannot be given any.\n`
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - MI_VAL], rax
+    lea rdi, [rel mn___doc__]
     call str_intern_cstr
     mov [rbp - MI_KEY], rax
     mov rdi, rbx
     mov rsi, rax
-    mov rdx, r12
+    mov rdx, [rbp - MI_VAL]
     call dict_set_str
     mov rdi, [rbp - MI_KEY]
     call obj_decref
-    mov rdi, r12
+    mov rdi, [rbp - MI_VAL]
     call obj_decref
 
     ; Store in object_type.tp_dict

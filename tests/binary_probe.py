@@ -47,13 +47,27 @@ def check_segments(errors):
         errors.append("GNU_STACK is executable: " + " ".join(stack[0].split()))
     if not any(l.split()[:1] == ["GNU_RELRO"] for l in out.splitlines()):
         errors.append("no GNU_RELRO segment")
+    for line in out.splitlines():
+        parts = line.split()
+        if parts[:1] == ["LOAD"]:
+            # Flags sit right before Align (last field): e.g. "R E" or "RW" or "RWE"
+            m = re.search(r"\s([R ][W ][E ])\s+0x[0-9a-fA-F]+\s*$", line)
+            flags = m.group(1) if m else ""
+            if "W" in flags and "E" in flags:
+                errors.append("W^X violation (writable+executable LOAD): " + " ".join(parts))
 
 
 def check_textrel(errors):
     out = readelf("-d", BINARY)
+    has_bind_now = False
     for line in out.splitlines():
         if "TEXTREL" in line:
             errors.append("text relocation: " + " ".join(line.split()))
+        if "(BIND_NOW)" in line or ("(FLAGS)" in line and "BIND_NOW" in line) \
+                or ("(FLAGS_1)" in line and "NOW" in line):
+            has_bind_now = True
+    if not has_bind_now:
+        errors.append("no BIND_NOW / Full RELRO dynamic flag (link with -Wl,-z,relro,-z,now)")
 
 
 def check_objects(errors):
@@ -191,6 +205,59 @@ def check_isa(errors):
     return len(ISA_ALLOWED)
 
 
+def _parse_db_table(path, label):
+    txt = open(os.path.join(ROOT, path)).read()
+    m = re.search(rf"^{label}:\s*\n((?:\s*db\s+[^\n]+\n)+)", txt, re.M)
+    if not m:
+        return None
+    vals = []
+    for line in m.group(1).splitlines():
+        code = line.split(";")[0].strip()
+        if code.startswith("db "):
+            vals.extend(int(x.strip(), 0) for x in code[3:].split(","))
+    return vals
+
+
+def _parse_dq_table(path, label):
+    txt = open(os.path.join(ROOT, path)).read()
+    m = re.search(rf"^{label}:\s*\n((?:\s*dq\s+[^\n]+\n)+)", txt, re.M)
+    if not m:
+        return None
+    vals = []
+    for line in m.group(1).splitlines():
+        code = line.split(";")[0].strip()
+        if code.startswith("dq "):
+            vals.append(code[3:].strip())
+    return vals
+
+
+def check_opcode_tables(errors):
+    """Keep cq_stride, cd_base_op/cd_cache_bytes, opcode_table, and opcode_names in sync."""
+    cq_stride = _parse_db_table("src/opcodes/load_ic.asm", "cq_stride")
+    cd_base = _parse_db_table("src/pyo/code.asm", "cd_base_op")
+    cd_cache = _parse_db_table("src/pyo/code.asm", "cd_cache_bytes")
+    op_tbl = _parse_dq_table("src/eval.asm", "opcode_table")
+    op_names = _parse_dq_table("src/eval.asm", "opcode_names")
+    for name, tbl in (("cq_stride", cq_stride), ("cd_base_op", cd_base),
+                      ("cd_cache_bytes", cd_cache), ("opcode_table", op_tbl),
+                      ("opcode_names", op_names)):
+        if not tbl or len(tbl) != 256:
+            errors.append(f"opcode table {name} missing or not 256 entries")
+            return
+    for op in range(256):
+        if cd_base[op] != 0:
+            expected = 2 + cd_cache[op]
+            if cq_stride[op] != expected:
+                errors.append(
+                    f"cq_stride[{op}] ({op_tbl[op]}) = {cq_stride[op]}, "
+                    f"expected {expected} (2 + cd_cache_bytes[{op}])"
+                )
+        if op_tbl[op] != "op_unimplemented" and op_names[op] == "opn_unknown":
+            errors.append(
+                f"opcode_names[{op}] ({op_tbl[op]}) is opn_unknown"
+            )
+
+
 def main():
     if not os.path.exists(BINARY):
         print(f"binary probe: binary not found: {BINARY}", file=sys.stderr)
@@ -202,12 +269,13 @@ def main():
     nfunc = check_func_symbols(errors)
     next_ = check_unused_externs(errors)
     check_isa(errors)
+    check_opcode_tables(errors)
     if errors:
         for e in errors:
             print("  " + e)
         print(f"FAIL binary probe: {len(errors)} problem(s)")
         return 1
-    print(f"PASS binary probe: stack non-exec, RELRO, no TEXTREL,"
+    print(f"PASS binary probe: stack non-exec, Full RELRO, W^X, no TEXTREL,"
           f" {nobj} objects noted, {nfunc} functions sized,"
           f" {next_} externs used, ISA within x86-64-v2")
     return 0

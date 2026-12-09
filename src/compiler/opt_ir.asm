@@ -146,13 +146,10 @@ DEF_FUNC_LOCAL opt_insert_jump_back, OIJ_FRAME
     mov r12, [rbx + CompUnit.instrs + Buf.len]
     mov [rbp - OIJ_N], r12
 
-    ; Grow instrs by 1 slot.
+    ; Grow instrs by 1 slot (buf_reserve takes delta n and advances Buf.len).
     lea rdi, [rbx + CompUnit.instrs]
-    lea rsi, [r12 + 1]
+    mov esi, 1
     call buf_reserve
-    mov rcx, [rbp - OIJ_N]
-    inc rcx
-    mov [rbx + CompUnit.instrs + Buf.len], rcx
 
     ; Shift instrs[pos..N-1] -> instrs[pos+1..N] backwards by 32 bytes.
     mov rdx, [rbx + CompUnit.instrs + Buf.data]
@@ -1854,11 +1851,12 @@ DEF_FUNC_LOCAL opt_push_cold_blocks, OPC_FRAME
 .remap_h_done:
 
     ; Copy new_instrs[0..out_len-1] into u->instrs.
+    ; Reset Buf.len before buf_reserve so it reserves out_len total, not len+out_len.
+    mov qword [rbx + CompUnit.instrs + Buf.len], 0
     lea rdi, [rbx + CompUnit.instrs]
     mov rsi, [rbp - OPC_OUTLEN]
     call buf_reserve
     mov r13, [rbp - OPC_OUTLEN]
-    mov [rbx + CompUnit.instrs + Buf.len], r13
     mov rdi, [rbx + CompUnit.instrs + Buf.data]
     mov rsi, [rbp - OPC_NEW]
     xor ecx, ecx
@@ -2219,9 +2217,7 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     push rax                            ; save new label id
     sub rsp, 8                          ; keep 16-byte stack alignment
     lea rdi, [rbx + CompUnit.instrs]
-    mov rsi, [rbx + CompUnit.instrs + Buf.len]
-    inc rsi
-    mov edx, Instr_size
+    mov esi, 1
     call buf_reserve
     add rsp, 8
     pop r8                              ; r8 = new label id
@@ -2229,7 +2225,7 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     pop rcx
     mov r13, [rbx + CompUnit.instrs + Buf.data]
     mov r9, [rbx + CompUnit.instrs + Buf.len]
-    inc qword [rbx + CompUnit.instrs + Buf.len]
+    dec r9                              ; index of the single newly reserved slot
     ; Bind new label r8 -> r9
     mov rsi, [rbx + CompUnit.labels + Buf.data]
     mov [rsi + r8*4], r9d

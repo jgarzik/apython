@@ -393,7 +393,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
 ;; the reason.
 .sm_star_width:
     mov [rbp-SM_ARMPOS], rcx
-    call .sm_get_arg            ; rax = payload, rdx = tag
+    call .sm_get_arg            ; rax = Value
     call .sm_star_to_i64
     mov rcx, [rbp-SM_ARMPOS]
     mov [rbp-SM_STARW], rax
@@ -429,7 +429,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jge .sm_incomplete_format
     jmp .sm_dispatch
 
-;; .sm_star_to_i64(rax = payload, rdx = tag) -> rax = the number
+;; .sm_star_to_i64(rax = Value) -> rax = the number
 ;; CPython takes an int and nothing else here -- not a float, and not even an
 ;; object with __index__ -- and says "* wants int".
 .sm_star_to_i64:

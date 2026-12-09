@@ -1718,6 +1718,10 @@ memoryview.hex/0
 memoryview.hex/1
 memoryview.hex/2
 memoryview.hex/3
+memoryview.__iter__/0
+memoryview.__iter__/1
+memoryview.__iter__/2
+memoryview.__iter__/3
 memoryview.__le__/0
 memoryview.__le__/1
 memoryview.__le__/2

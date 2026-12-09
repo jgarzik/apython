@@ -55,11 +55,11 @@ DEF_FUNC dict_new, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_alloc
     mov rbx, rax
     mov qword [rbx + PyDictObject.ob_size], 0
-    mov qword [rbx + PyDictObject.capacity], DICT_INIT_CAP
     DICT_STAMP_KEYS_VERSION rbx, rax
     mov qword [rbx + PyDictObject.dk_tombstones], 0
     mov qword [rbx + PyDictObject.dk_nentries], 0
-    mov qword [rbx + PyDictObject.dk_kind], 1   ; vacuously all-str
+    mov dword [rbx + PyDictObject.dk_kind], 1   ; vacuously all-str
+    mov dword [rbx + PyDictObject.dk_flags], 0
 
     ; The shared empty table: no allocation, and the first insert resizes
     ; away from it before it can write anything.

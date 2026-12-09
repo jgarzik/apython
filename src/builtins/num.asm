@@ -1255,17 +1255,34 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
+    ; Check whether x is int or float before coercing ndigits: for any other
+    ; type, CPython dispatches x.__round__(ndigits) directly and reports
+    ; "type <T> doesn't define __round__ method" when absent.
+    cmp rdx, INT_KIND_NONE
+    jne .rnd_two_parse_nd
+    mov rdi, [rbp - RND_X]
+    call round_self_double
+    test eax, eax
+    jz .rnd_two_dunder_raw
+
+.rnd_two_parse_nd:
     mov rdi, [rbx + ARG1]
+    mov [rbp - RND_SAVE], rdi
     call int_unwrap
     mov rbx, rdi
     mov r8d, edx
 
-    ; ndigits has to be an int, and one that fits: CPython clamps a huge one
-    ; to the same "past every bound" answer the small ones reach.
+    ; ndigits has to be an int (or __index__ object), clamped when huge.
     cmp r8d, INT_KIND_I64
     je .rnd_nd_small
     cmp r8d, INT_KIND_GMP
-    jne .rnd_type_error
+    je .rnd_nd_gmp
+    mov rdi, [rbp - RND_SAVE]
+    call obj_as_index
+    ERR_M1 .rnd_fail
+    mov [rbp - RND_ND], rax
+    jmp .rnd_have_nd
+.rnd_nd_gmp:
     mov rdi, rbx
     call int_fits_i64
     test eax, eax
@@ -1298,7 +1315,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov rdi, [rbp - RND_X]
     call round_self_double
     test eax, eax
-    jz .rnd_two_dunder
+    jz .rnd_type_error
 
     ; float_round_ndigits takes the count in edi, saturated to a range where
     ; it is the sign that decides.
@@ -1320,14 +1337,12 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     leave
     ret
 
-.rnd_two_dunder:
-    ; round(x, n) on anything else is __round__ with two arguments.  It used
-    ; to be a flat TypeError, so round(Decimal(1), 2) could not work.
+.rnd_two_dunder_raw:
+    ; round(x, ndigits) on a non-int/float: invoke x.__round__(ndigits) directly.
     mov rdi, [rbp - RND_X]
     V_TEST_PTR rdi, rax
     ja .rnd_type_error          ; an immediate has no __round__ of its own
-    mov rsi, [rbp - RND_ND]
-    V_PACK_I64 rsi, rcx
+    mov rsi, [rbx + ARG1]
     CSTRING rdx, "__round__"
     extern dunder_call_2
     call dunder_call_2
@@ -1382,7 +1397,9 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     FAIL exc_TypeError_type, "round() takes 1 or 2 arguments", .rnd_fail
 
 .rnd_type_error:
-    SET_EXC exc_TypeError_type, "type cannot be rounded"
+    CSTRING rdi, `type \x01 doesn't define __round__ method`
+    mov rsi, [rbp - RND_X]
+    call set_type_error_with_name
 .rnd_fail:
     RET_NULL
     pop rbx

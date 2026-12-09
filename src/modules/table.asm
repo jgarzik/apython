@@ -140,13 +140,10 @@ global builtin_module_table
 ; rows that would -- sys and builtins -- are wired before the loop runs.
 builtin_module_table:
     dq bm_n_abc,      abc_module_create
-    dq bm_n_array,    array_module_create
     dq bm_n_asyncio_native, native_asyncio_module_create
     dq bm_n_asyncio,  asyncio_module_create
-    dq bm_n_randomcore, random_module_create
-    dq bm_n_mmapcore, mmap_module_create
     dq bm_n_bisect,   bisect_module_create
-    dq bm_n_bz2core, bz2_module_create
+    dq bm_n_bz2core,  bz2_module_create
     dq bm_n_crypt,    crypt_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_curses,   curses_module_create
@@ -156,23 +153,25 @@ builtin_module_table:
     dq bm_n_faulthandler, faulthandler_module_create
     dq bm_n_functools, functools_module_create
     dq bm_n_gdbm,     gdbm_module_create
+    dq bm_n_hashlib,  hashlib_module_create
     dq bm_n_heapq,    heapq_module_create
+    dq bm_n_impcore,  impcore_module_create
+    dq bm_n_io,       io_module_create
+    dq bm_n_itertoolscore, itertoolscore_module_create
     dq bm_n_json,     json_module_create
     dq bm_n_locale,   locale_module_create
     dq bm_n_lsprof,   lsprof_module_create
     dq bm_n_lzmacore, lzma_module_create
+    dq bm_n_mmapcore, mmap_module_create
     dq bm_n_multiprocessing, multiprocessing_module_create
-    dq bm_n_hashlib,  hashlib_module_create
-    dq bm_n_impcore,  impcore_module_create
-    dq bm_n_io,       io_module_create
-    dq bm_n_itertoolscore, itertoolscore_module_create
     dq bm_n_opcode,   opcode_module_create
-    dq bm_n_pickle, pickle_module_create
+    dq bm_n_pickle,   pickle_module_create
     dq bm_n_posixshmem, posixshmem_module_create
     dq bm_n_pyexpat,  pyexpat_module_create
     dq bm_n_queue,    queue_module_create
-    dq bm_n_socket,   socket_module_create
+    dq bm_n_randomcore, random_module_create
     dq bm_n_signal,   signal_module_create
+    dq bm_n_socket,   socket_module_create
     dq bm_n_sqlite3,  sqlite3_module_create
     dq bm_n_sre,      sre_module_create
     dq bm_n_ssl,      ssl_module_create
@@ -186,6 +185,7 @@ builtin_module_table:
     dq bm_n_warnings, warnings_module_create
     dq bm_n_weakref,  weakref_module_create
     dq bm_n_zlib,     zlib_module_create
+    dq bm_n_array,    array_module_create
     dq bm_n_builtins, 0                 ; wraps builtins_dict_global
     dq bm_n_cmath,    cmath_module_create
     dq bm_n_errno,    errno_module_create

@@ -1815,15 +1815,14 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     jmp .cdf_fail
 
 .cdf_bad_type:
+    CSTRING rdi, `expected str, bytes or os.PathLike object, not \x01`
+    mov rsi, rbx
+    extern set_type_error_with_name
+    call set_type_error_with_name
     mov rdi, [rbp - CDF_OWN]
     test rdi, rdi
-    jz .cdf_bt_exc
+    jz .cdf_fail
     call obj_decref
-.cdf_bt_exc:
-    extern exc_TypeError_type
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "compile() arg 2 must be a string, bytes or os.PathLike object"
-    call set_exception
 .cdf_fail:
     RET_NULL
     pop rbx

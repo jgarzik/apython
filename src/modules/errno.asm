@@ -49,7 +49,7 @@ DEF_FUNC errno_module_create, EM_FRAME
     call str_from_cstr_heap
     mov r12, rax                    ; the name str
     mov rdi, [rbx + 8]
-    call val_from_i64               ; a fat pair, not a Value
+    call val_from_i64               ; returns a NaN-boxed Value
     mov [rbp - EM_ENT], rax         ; the call below clobbers rdx and rcx
     mov rdi, [rbp - EM_DICT]
     mov rsi, r12

@@ -1265,12 +1265,12 @@ DEF_FUNC str_method_replace
     ; REQUIRE_STR_TYPE touches it.  CPython names it, and says WHICH
     ; argument.
     mov rsi, rax
-    CSTRING rdi, `replace() argument 1 must be str, not \x01`
+    CSTRING rdi, `replace() argument 1 must be str, not \x02`
     call set_type_error_with_name
     jmp .repl_fail
 .repl_type_error2:
     mov rsi, rax
-    CSTRING rdi, `replace() argument 2 must be str, not \x01`
+    CSTRING rdi, `replace() argument 2 must be str, not \x02`
     call set_type_error_with_name
 .repl_fail:
     xor eax, eax

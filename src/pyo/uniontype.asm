@@ -191,7 +191,7 @@ DEF_FUNC union_type_or, UTO_FRAME
 END_FUNC union_type_or
 
 ;; ============================================================================
-;; union_getattr(rdi = self, rsi = name) -> (rax = payload, rdx = tag)
+;; union_getattr(rdi = self, rsi = name) -> rax = Value (0 when absent)
 ;;
 ;; A union is a GenericAlias-shaped record, but it is not one: it has no
 ;; origin, so it cannot simply borrow generic_alias_getattr.  __args__ is the

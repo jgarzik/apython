@@ -190,7 +190,15 @@ def parse(paths):
                             or re.match(r'^\s*(?:extern|global|align)\s', lines[j])):
                         break
                     j -= 1
+                seen_doc_body = False
                 while j >= 0 and lines[j].startswith(';;'):
+                    is_sep = bool(re.match(r'^;;\s*=+\s*$', lines[j]))
+                    if is_sep:
+                        if seen_doc_body:
+                            break
+                        j -= 1
+                        continue
+                    seen_doc_body = True
                     f = FAILS_RE.match(lines[j])
                     if f:
                         cur.fails = f.group(1)

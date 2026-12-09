@@ -258,7 +258,7 @@ DEF_FUNC_LOCAL oserror_use_init, 8
     ret
 END_FUNC oserror_use_init
 
-;; oserror_new(rdi = type, rsi = args, rdx = nargs) -> fat pair (rax, rdx)
+;; oserror_new(rdi = type, rsi = args, rdx = nargs) -> rax = Value or 0 on error
 DEF_FUNC oserror_new
     push rdi
     push rsi
@@ -284,7 +284,7 @@ DEF_FUNC oserror_new
 END_FUNC oserror_new
 
 ;; oserror_parse(rdi = type, rsi = args, rdx = nargs, rcx = instance or 0)
-;;   -> fat pair (instance, heap ptr), or (0, 0) with an exception pending
+;;   -> rax = instance Value, or 0 with an exception pending
 ;; A supplied instance is initialized in place and returned borrowed.
 ONW_TYPE   equ 8
 ONW_ARGS   equ 16

@@ -207,6 +207,21 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     mov rdi, rbx
     lea rsi, [rel none_method_new]
     call add_new_staticmethod
+    ; NoneType.__doc__ is None (do not inherit object.__doc__).
+    CSTRING rdi, "__doc__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    LOAD_NONE rdx
+    extern dict_set_str
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    extern obj_decref
+    call obj_decref
     lea rax, [rel none_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax

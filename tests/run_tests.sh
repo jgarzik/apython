@@ -92,7 +92,7 @@ fi
 # source-level check -- a macro can expand to a `push rdi` around a call.
 # Skips where gdb is absent, which is why lint.py's own check still matters.
 printf "%-40s " "gmp call alignment"
-if bash "$TESTDIR/gmp_align_probe.sh" > "$WORK/gmpalign.out" 2>&1; then
+if APYTHON="$APYTHON" bash "$TESTDIR/gmp_align_probe.sh" > "$WORK/gmpalign.out" 2>&1; then
     if grep -q "SKIP" "$WORK/gmpalign.out"; then
         printf "${YELLOW}SKIP${NC} %s\n" "$(cat "$WORK/gmpalign.out")"
         SKIP=$((SKIP + 1))

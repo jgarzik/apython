@@ -16,9 +16,10 @@
 ; work rather than a bare OSError.
 ;
 ; Refcount discipline, which is where the bugs are:
-;   - str_from_cstr_heap, str_new_heap and int_from_i64 return a FAT PAIR;
-;     bytes_new, tuple_new, list_new and dict_new return a RAW POINTER;
-;     list_append, dict_set and dict_get take VALUES.
+;   - str_from_cstr_heap, str_new_heap, bytes_new, tuple_new, list_new and
+;     dict_new return a heap pointer (which is itself a pointer Value);
+;     val_from_i64 returns a NaN-boxed Value; list_append, dict_set and
+;     dict_get take Values.
 ;   - Anything out of V_PACK is released with DECREF_V, never obj_decref:
 ;     V_PACK boxes an int outside +-2^50 and hands back an owned reference,
 ;     while an immediate owns nothing.  Every st_size and st_mtime_ns hits
