@@ -75,7 +75,9 @@ SM_SAWDOT  equ 240       ; the spec copier's cursor has passed the '.'
 SM_SAVERSP equ 264       ; .sm_ensure_cap's saved rsp; see the note there
 SM_ARMPOS  equ 256       ; a plain arm's input position, read back at its end
 SM_ARMSTR  equ 272       ; .sm_copy_str's converted str, released at its end
-SM_FRAME   equ 280          ; + 5 pushes = 320, 16-aligned; the five pushes
+SM_INLINE_CAP equ 256    ; inline stack output buffer size (spills to heap on grow)
+SM_INLINE_BUF equ 536    ; [rbp - 536 .. rbp - 280): 256-byte inline output buffer
+SM_FRAME   equ 536          ; + 5 pushes = 576, 16-aligned; the five pushes
                             ; are mid-body, which is why lint cannot see them
 
 ;; str_mod(rdi = the format, a Value; rsi = the argument, a Value)
@@ -181,16 +183,13 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov [rbp-SM_NARGS], rax    ; nargs = tuple size
 .sm_not_tuple:
 
-    ; The output buffer, which .sm_ensure_cap doubles as needed.
-    ;
-    ; Start at 256 bytes (a pool allocator size class) to avoid libc malloc
-    ; overhead on typical short format results.
+    ; Start in the 256-byte inline stack buffer; .sm_ensure_cap spills to the
+    ; heap on demand (and sets SM_BUF != 0 so exits free only heap buffers).
     extern ap_realloc
-    mov edi, 256
-    call ap_malloc
-    mov r13, rax               ; r13 = output buffer
-    mov [rbp-SM_BUF], rax
-    mov qword [rbp-SM_CAP], 256
+    extern ap_memcpy
+    lea r13, [rbp - SM_INLINE_BUF]
+    mov qword [rbp-SM_BUF], 0
+    mov qword [rbp-SM_CAP], SM_INLINE_CAP
     xor r14d, r14d             ; r14 = output pos
     xor r15d, r15d             ; r15 = arg index
     mov qword [rbp-SM_HASKEY], 0
@@ -209,16 +208,26 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     movzx eax, byte [rbx + rcx]
     cmp al, '%'
     je .sm_format
-    ; Regular char: ensure 1 byte of space
+    ; Copy literal run inline while room remains (keeps 1 byte for trailing NUL)
+    mov rdx, [rbp-SM_CAP]
+    dec rdx
+.sm_lit_loop:
+    cmp r14, rdx
+    jae .sm_lit_grow
+    mov [r13 + r14], al
+    inc r14
+    inc rcx
+    cmp rcx, r12
+    jge .sm_done
+    movzx eax, byte [rbx + rcx]
+    cmp al, '%'
+    jne .sm_lit_loop
+    jmp .sm_format
+.sm_lit_grow:
     push rcx
     lea rdi, [r14 + 1]
     call .sm_ensure_cap
     pop rcx
-    ; Copy char to output
-    movzx eax, byte [rbx + rcx]
-    mov [r13 + r14], al
-    inc r14
-    inc rcx
     jmp .sm_loop
 
 .sm_format:
@@ -583,7 +592,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jne .sm_spec_general        ; flags, a width or a precision: not bare
     call .sm_get_arg            ; rax = Value, r15 advanced
     V_IS_INT rax, rdx
-    jae .sm_bare_d_ok
+    jae .sm_bare_d_imm
     V_TEST_PTR rax, rdx
     ja .sm_bare_d_decline
     mov rcx, [rax + PyObject.ob_type]
@@ -597,6 +606,76 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov rdi, rax
     call obj_str                ; err: 0 checked at shared join label (int.__str__ = int_repr)
     jmp .sm_copy_str
+
+.sm_bare_d_imm:
+    ; Format immediate int directly into output buffer (no temp PyStrObject).
+    mov rcx, [rbp-SM_POS]
+    inc rcx
+    mov [rbp-SM_ARMPOS], rcx
+    V_TO_I64 rax
+    lea rdi, [r14 + 22]         ; max 20 chars + NUL
+    cmp rdi, [rbp-SM_CAP]
+    jbe .sm_imm_d_fit
+    push rax
+    sub rsp, 8
+    call .sm_ensure_cap
+    add rsp, 8
+    pop rax
+.sm_imm_d_fit:
+    test rax, rax
+    jns .sm_imm_d_pos
+    mov byte [r13 + r14], '-'
+    inc r14
+    neg rax                     ; immediate |n| < 2^50, cannot overflow
+.sm_imm_d_pos:
+    cmp rax, 9
+    ja .sm_imm_d_multi
+    add al, '0'
+    mov [r13 + r14], al
+    inc r14
+    mov rcx, [rbp-SM_ARMPOS]
+    jmp .sm_loop
+.sm_imm_d_multi:
+    ; Reuse SM_SPEC scratch [rbp-SM_SPEC..rbp-SM_SPEC+40) to reverse digits.
+    lea rsi, [rbp - SM_SPEC + 31]
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    jbe .sm_imm_d_u32_setup
+    mov r8d, 10
+.sm_imm_d_u64:
+    xor edx, edx
+    div r8
+    add dl, '0'
+    mov [rsi], dl
+    dec rsi
+    cmp rax, rcx
+    ja .sm_imm_d_u64
+.sm_imm_d_u32_setup:
+    mov r9d, 0xCCCCCCCD
+.sm_imm_d_u32:
+    mov rdx, rax
+    imul rdx, r9
+    shr rdx, 35
+    lea r8d, [rdx + rdx*4]
+    add r8d, r8d
+    sub eax, r8d
+    add al, '0'
+    mov [rsi], al
+    dec rsi
+    mov eax, edx
+    test eax, eax
+    jnz .sm_imm_d_u32
+    inc rsi
+    lea rcx, [rbp - SM_SPEC + 32]
+.sm_imm_d_copy:
+    mov al, [rsi]
+    mov [r13 + r14], al
+    inc r14
+    inc rsi
+    cmp rsi, rcx
+    jb .sm_imm_d_copy
+    mov rcx, [rbp-SM_ARMPOS]
+    jmp .sm_loop
 .sm_bare_d_decline:
     dec r15                     ; put the argument back
     mov rcx, [rbp-SM_POS]
@@ -635,6 +714,36 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     ; Get next arg
     mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
+    ; Direct copy for exact str without obj_str / INCREF / DECREF round-trip.
+    V_TEST_PTR rax, rdx
+    ja .sm_str_call
+    IS_OBJ_TYPE rax, str_type
+    jne .sm_str_call
+    mov rcx, [rax + PyStrObject.ob_size]
+    test rcx, rcx
+    jz .sm_str_done
+    lea rsi, [rax + PyStrObject.data]
+    lea rdi, [r14 + rcx + 1]
+    cmp rdi, [rbp-SM_CAP]
+    jbe .sm_str_copy_fit
+    push rcx
+    push rsi
+    call .sm_ensure_cap
+    pop rsi
+    pop rcx
+.sm_str_copy_fit:
+    xor edx, edx
+.sm_str_copy_loop:
+    mov al, [rsi + rdx]
+    mov [r13 + r14], al
+    inc r14
+    inc rdx
+    cmp rdx, rcx
+    jb .sm_str_copy_loop
+.sm_str_done:
+    mov rcx, [rbp-SM_ARMPOS]
+    jmp .sm_loop
+.sm_str_call:
     mov rdi, rax
     call obj_str                ; err: 0 checked below
     ; rax = str result
@@ -863,8 +972,6 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     ja .sm_grow_loop
     ; rax = new capacity
     mov [rbp-SM_CAP], rax
-    mov rdi, r13               ; old ptr
-    mov rsi, rax               ; new size
     ; ALIGN, rather than assume.  This helper is reached from seven places at
     ; three different parities -- one push, two pushes, and none at all, some
     ; of them behind a jump that has already pushed -- so there is no single
@@ -876,7 +983,24 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     ; anywhere.
     mov [rbp-SM_SAVERSP], rsp
     and rsp, -16
+    cmp qword [rbp-SM_BUF], 0
+    je .sm_spill_inline
+    mov rdi, r13               ; old heap ptr
+    mov rsi, rax               ; new size
     call ap_realloc
+    jmp .sm_cap_grown
+.sm_spill_inline:
+    mov rdi, rax
+    call ap_malloc
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    mov rsi, r13               ; inline stack buffer
+    mov rdx, r14               ; bytes written so far
+    call ap_memcpy
+    add rsp, 8
+    pop rax
+.sm_cap_grown:
     mov rsp, [rbp-SM_SAVERSP]
     mov r13, rax
     mov [rbp-SM_BUF], rax
@@ -948,8 +1072,11 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov rbx, rax               ; save result
 .sm_have_res:
 
-    mov rdi, r13               ; free heap buffer (r13 survives the call)
+    mov rdi, [rbp-SM_BUF]      ; free heap buffer only if spilled from stack
+    test rdi, rdi
+    jz .sm_buf_freed
     call ap_free
+.sm_buf_freed:
 
     mov rdi, [rbp-SM_KEYVAL]
     mov qword [rbp-SM_KEYVAL], 0

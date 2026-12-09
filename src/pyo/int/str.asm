@@ -18,7 +18,8 @@
 
 extern ap_malloc
 extern ap_free
-extern str_from_cstr
+extern str_alloc_bytes
+extern str_char_table
 extern int_unwrap
 extern int_type
 extern exc_ValueError_type
@@ -831,8 +832,10 @@ END_FUNC int_base_str
 ;; Fails: 0
 ;; ============================================================================
 IR_SAVED  equ 16            ; rbp less the two callee-saved pushes
-IR_BUF    equ 32            ; 24-byte digit buffer, written backwards
-IR_FRAME  equ 32            ; the frame is built by hand
+IR_BUF    equ 24            ; 24-byte digit buffer [rbp-24..rbp-1], written backwards
+IR_PTR    equ 32            ; saved start pointer across str_alloc_bytes
+IR_LEN    equ 40            ; saved byte length across str_alloc_bytes
+IR_FRAME  equ 48            ; the frame is built by hand (16-aligned)
 DEF_FUNC_BARE int_repr
     V_IS_INT rdi, rax
     jae .smallint_val
@@ -900,46 +903,87 @@ DEF_FUNC_BARE int_repr
 .smallint_val:
     V_TO_I64 rdi
 .smallint:
-    ; Direct SmallInt repr: manual int-to-string, no GMP allocation
+    ; Single-digit non-negative integers return immortal str_char_table entries
+    ; without allocating or building a stack frame.
+    cmp rdi, 9
+    ja .si_multi
+    lea rax, [rel str_char_table]
+    shl rdi, 6                      ; STR_CHAR_STRIDE (64)
+    lea rax, [rax + rdi + '0' * 64]
+    ret
+
+.si_multi:
+    ; Direct SmallInt repr: magic-multiply decimal conversion into stack buffer,
+    ; then str_alloc_bytes(len, len) directly (known ASCII, no strlen/UTF-8 scan).
     push rbp
     mov rbp, rsp
-    sub rsp, IR_FRAME          ; 24 bytes buffer + alignment
+    sub rsp, IR_FRAME
     mov rax, rdi
 
-    ; Convert int64 to decimal string in stack buffer
-    ; Write digits backwards from buf[23], then reverse
-    lea rdi, [rbp - IR_BUF]   ; rdi = buffer start
-    xor ecx, ecx              ; ecx = 0 (negative flag)
+    xor ecx, ecx                    ; negative flag
     test rax, rax
     jns .si_positive
     neg rax
-    mov ecx, 1                ; mark negative
+    mov ecx, 1
 .si_positive:
-    ; rax = absolute value, ecx = negative flag
-    lea rsi, [rbp - IR_BUF + 23]  ; rsi = write position, one past the last byte
-    mov byte [rsi], 0          ; null terminator
+    lea rsi, [rbp - 1]
+    mov byte [rsi], 0               ; NUL terminator
     dec rsi
 
+    ; Reduce > 32-bit magnitudes with 64-bit div until rax fits uint32.
+    mov rdx, 0xFFFFFFFF
+    cmp rax, rdx
+    jbe .si_u32_setup
     mov r8d, 10
-.si_digit_loop:
+.si_u64_loop:
     xor edx, edx
-    div r8                     ; rax = quotient, rdx = remainder
+    div r8
     add dl, '0'
     mov [rsi], dl
     dec rsi
-    test rax, rax
-    jnz .si_digit_loop
+    mov rdx, 0xFFFFFFFF
+    cmp rax, rdx
+    ja .si_u64_loop
 
-    ; Add minus sign if negative
+.si_u32_setup:
+    ; Exact unsigned division by 10 for all uint32: floor(n * 0xCCCCCCCD / 2^35).
+    mov r9d, 0xCCCCCCCD
+.si_u32_loop:
+    mov rdx, rax
+    imul rdx, r9
+    shr rdx, 35
+    lea r8d, [rdx + rdx*4]
+    add r8d, r8d
+    sub eax, r8d
+    add al, '0'
+    mov [rsi], al
+    dec rsi
+    mov eax, edx
+    test eax, eax
+    jnz .si_u32_loop
+
     test ecx, ecx
     jz .si_no_minus
     mov byte [rsi], '-'
     dec rsi
 .si_no_minus:
-    ; rsi+1 points to start of string
-    inc rsi
-    mov rdi, rsi
-    call str_from_cstr
+    inc rsi                         ; start of decimal string
+    lea rdi, [rbp - 1]
+    sub rdi, rsi                    ; byte length (== codepoint length, ASCII)
+    mov [rbp - IR_PTR], rsi
+    mov [rbp - IR_LEN], rdi
+    mov rsi, rdi
+    call str_alloc_bytes
+    mov rsi, [rbp - IR_PTR]
+    mov rcx, [rbp - IR_LEN]
+    lea rdi, [rax + PyStrObject.data]
+    xor edx, edx
+.si_copy:
+    mov r8b, [rsi + rdx]
+    mov [rdi + rdx], r8b
+    inc rdx
+    cmp rdx, rcx
+    jbe .si_copy                    ; copies trailing NUL at offset rcx too
     leave
     ret
 
