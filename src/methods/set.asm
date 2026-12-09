@@ -826,6 +826,8 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     jz .smdf_done
     mov rcx, [rbp - SMDF_IDX]
     inc rcx
+    cmp byte [rel rt_threaded], 0
+    jne .smdf_loop
     jmp .smdf_st_reload
 
 .smdf_loop:

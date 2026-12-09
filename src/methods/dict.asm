@@ -1294,7 +1294,15 @@ DEF_FUNC_LOCAL dict_fromkeys_seq, DFKS_FRAME
     mov rbx, rax
     mov [rbp - DFKS_DICT], rax
 
+    test r14d, r14d
+    jnz .dfks_list_len
+    mov rsi, [r12 + PyTupleObject.ob_size]
+    jmp .dfks_have_len
+.dfks_list_len:
+    OBJ_LOCK r12
     mov rsi, [r12 + PyListObject.ob_size]
+    OBJ_UNLOCK r12
+.dfks_have_len:
     test rsi, rsi
     jz .dfks_done
     mov rdi, rbx

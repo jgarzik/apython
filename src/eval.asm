@@ -561,22 +561,6 @@ DEF_FUNC eval_frame_gen_next
     mov r13, [r12 + PyFrame.stack_ptr]
     mov rax, [r12 + PyFrame.code]
 
-    ; Fast-forward `FRAME_PUSH_NONE` + `RESUME 1` + `POP_TOP` when the code
-    ; object is already quickened and no breaker or trace hook is active.
-    cmp dword [rax + PyCodeObject.co_quickened], 0
-    je .efg_push_none
-    cmp dword [rbx], (OP_RESUME | (1 << 8) | (OP_POP_TOP << 16))
-    jne .efg_push_none
-    cmp dword [rel eval_breaker], 0
-    jne .efg_push_none
-    cmp qword [rel eval_hook_mask], 0
-    jne .efg_push_none
-    add rbx, 4
-    jmp .efg_ip_ready
-.efg_push_none:
-    VPUSH_NONE
-.efg_ip_ready:
-
     ; Save the 4 caller ThreadState words plus caller handled_exception (0,
     ; required at [eval_base_rsp] because op_pop_except reads [eval_base_rsp]
     ; when leaving a generator's outermost except block).  5 eval regs + 5
@@ -599,6 +583,9 @@ DEF_FUNC eval_frame_gen_next
     mov [r15 + ThreadState.eval_saved_r12], r12
     mov [r15 + ThreadState.eval_base_rsp], rsp
 
+    ; Check recursion limit BEFORE fast-forwarding rbx past RESUME 1; POP_TOP,
+    ; so an entry RecursionError unwinds from the RESUME offset rather than
+    ; landing inside a post-yield try/except block.
     mov rdx, [r15 + ThreadState.recursion_depth]
     inc rdx
     mov [r15 + ThreadState.recursion_depth], rdx
@@ -606,6 +593,23 @@ DEF_FUNC eval_frame_gen_next
     jg .efg_recursion_error
     cmp rsp, [r15 + ThreadState.eval_stack_floor]
     jb .efg_recursion_error
+
+    ; Fast-forward `FRAME_PUSH_NONE` + `RESUME 1` + `POP_TOP` when the code
+    ; object is already quickened and no global/per-thread breaker or trace
+    ; hook is active.
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    je .efg_push_none
+    cmp dword [rbx], (OP_RESUME | (1 << 8) | (OP_POP_TOP << 16))
+    jne .efg_push_none
+    mov rdx, [rel eval_breaker]
+    or rdx, [r15 + ThreadState.ts_eval_breaker]
+    or rdx, [rel eval_hook_mask]
+    jnz .efg_push_none
+    add rbx, 4
+    jmp .efg_ip_ready
+.efg_push_none:
+    VPUSH_NONE
+.efg_ip_ready:
 
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13

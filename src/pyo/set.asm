@@ -1657,7 +1657,15 @@ DEF_FUNC set_update_from_seq, 8     ; + 5 pushes = 48, 16-aligned
     mov r12, rsi                    ; seq (exact list or tuple)
     mov r15d, edx                   ; is_list
 
+    test r15d, r15d
+    jnz .sufs_list_len
+    mov rsi, [r12 + PyTupleObject.ob_size]
+    jmp .sufs_have_len
+.sufs_list_len:
+    OBJ_LOCK r12
     mov rsi, [r12 + PyListObject.ob_size]
+    OBJ_UNLOCK r12
+.sufs_have_len:
     test rsi, rsi
     jz .sufs_ok
     mov rdi, rbx

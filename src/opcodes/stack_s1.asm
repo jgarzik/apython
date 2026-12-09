@@ -80,6 +80,7 @@ END_FUNC op_return_value_s1
 ;; op_yield_value_s1 (150) -> eval_return (yields cached TOS in r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_yield_value_s1
+    PUBLISH_FRAME
     mov rax, r14
     mov [r12 + PyFrame.instr_ptr], rbx
     mov [r12 + PyFrame.stack_ptr], r13
@@ -92,7 +93,6 @@ DEF_FUNC_BARE op_yield_value_s1
     mov rdi, [rcx + PyFrameObject.f_back]
     test rdi, rdi
     jz .yv_s1_ret
-    PUBLISH_FRAME
     mov qword [rcx + PyFrameObject.f_back], 0
     push rax
     sub rsp, 8
