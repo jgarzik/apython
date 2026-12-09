@@ -882,9 +882,10 @@ TFP_RSP   equ 40 + TFP_SUB
 
     ; Zero-fill the type object (skip the 24-byte PyObject header set by gc_alloc)
     lea rdi, [r12 + OBJ_HEADER_SIZE]
-    xor eax, eax
-    mov ecx, (HEAPTYPE_ALLOC_SIZE - OBJ_HEADER_SIZE) / 8
-    rep stosq
+    xor esi, esi
+    mov edx, HEAPTYPE_ALLOC_SIZE - OBJ_HEADER_SIZE
+    extern ap_memset
+    call ap_memset
 
     ; tp_name: point to class_name string's data area.  The reference that
     ; keeps those characters alive is taken with it, so that the type owns

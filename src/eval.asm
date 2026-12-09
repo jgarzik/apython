@@ -27,8 +27,16 @@ extern op_binary_op_or_int
 extern op_binary_op_xor_int
 extern op_binary_op_remainder_int
 extern op_compare_op_float
-extern op_compare_op_float_jump_false
-extern op_compare_op_float_jump_true
+extern op_compare_op_float_lt_jf
+extern op_compare_op_float_le_jf
+extern op_compare_op_float_gt_jf
+extern op_compare_op_float_ge_jf
+extern op_compare_op_float_lt_jt
+extern op_compare_op_float_le_jt
+extern op_compare_op_float_gt_jt
+extern op_compare_op_float_ge_jt
+extern op_compare_op_float_ne_jt
+extern op_compare_op_float_eq_jt
 extern op_load_fast_load_fast
 extern op_store_fast_load_fast
 extern op_load_fast_load_const
@@ -128,6 +136,8 @@ extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
 extern op_call_builtin_method
+extern op_call_type_plain
+extern op_call_type_init
 extern op_call_list_append_pop
 extern op_call_list_append_pop_s1
 extern op_load_attr_property
@@ -137,8 +147,12 @@ extern op_store_subscr_list_int
 extern op_binary_op_add_int
 extern op_binary_op_subtract_int
 extern op_compare_op_int
-extern op_compare_op_int_jump_false
-extern op_compare_op_int_jump_true
+extern op_compare_op_int_jump_ae
+extern op_compare_op_int_jump_a
+extern op_compare_op_int_jump_ne
+extern op_compare_op_int_jump_e
+extern op_compare_op_int_jump_be
+extern op_compare_op_int_jump_b
 extern op_binary_op_add_float
 extern op_binary_op_subtract_float
 extern op_binary_op_multiply_float
@@ -210,10 +224,22 @@ extern op_binary_op_remainder_int_s1
 extern op_binary_op_lshift_int_s1
 extern op_binary_op_rshift_int_s1
 extern op_binary_op_truediv_int_s1
-extern op_compare_op_int_jump_false_s1
-extern op_compare_op_int_jump_true_s1
-extern op_compare_op_float_jump_false_s1
-extern op_compare_op_float_jump_true_s1
+extern op_compare_op_int_jump_ae_s1
+extern op_compare_op_int_jump_a_s1
+extern op_compare_op_int_jump_ne_s1
+extern op_compare_op_int_jump_e_s1
+extern op_compare_op_int_jump_be_s1
+extern op_compare_op_int_jump_b_s1
+extern op_compare_op_float_lt_jf_s1
+extern op_compare_op_float_le_jf_s1
+extern op_compare_op_float_gt_jf_s1
+extern op_compare_op_float_ge_jf_s1
+extern op_compare_op_float_lt_jt_s1
+extern op_compare_op_float_le_jt_s1
+extern op_compare_op_float_gt_jt_s1
+extern op_compare_op_float_ge_jt_s1
+extern op_compare_op_float_ne_jt_s1
+extern op_compare_op_float_eq_jt_s1
 extern op_binary_op_add_int_store_fast_s1
 extern op_binary_op_subtract_int_store_fast_s1
 
@@ -281,30 +307,14 @@ DEF_FUNC eval_frame
 
     ; Save caller's eval globals (for nested eval_frame calls).  The caller's
     ; IP and stack top already live in the caller's disp_ip and disp_sp.
+    ; Link prev_frame from the same load of eval_saved_r12 so sys._getframe
+    ; can walk f_back without a second ThreadState read.
     mov rax, [r15 + ThreadState.eval_saved_r12]
+    mov [r12 + PyFrame.prev_frame], rax
     push rax
-    mov rax, [r15 + ThreadState.eval_co_names]
-    push rax
-    mov rax, [r15 + ThreadState.eval_co_consts]
-    push rax
-    mov rax, [r15 + ThreadState.eval_base_rsp]
-    push rax
-    ; The CALL_FUNCTION_EX cleanup registrations belong to whichever frame is
-    ; running.  There is one global for each, and a raise inside a *nested*
-    ; frame unwinds only to that frame -- leaving the outer opcode's C frame
-    ; alive, so the unwinder freed a buffer the outer opcode then freed
-    ; again.  Scope them the way the other eval globals are scoped.
-    mov rax, [r15 + ThreadState.cfex_merged_pending]
-    push rax
-    mov rax, [r15 + ThreadState.cfex_kwnames_pending]
-    push rax
-    ; One pad, because the push list has to stay even: everything below it
-    ; would otherwise make its calls 8 bytes out of alignment.  eval_return
-    ; also uses the slot, to carry an exception past the restore that has to
-    ; be released after it rather than during it.
-    sub rsp, 8
-    mov qword [r15 + ThreadState.cfex_merged_pending], 0
-    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
+    push qword [r15 + ThreadState.eval_co_names]
+    push qword [r15 + ThreadState.eval_co_consts]
+    push qword [r15 + ThreadState.eval_base_rsp]
 
     ; KW_NAMES is per-call-site state: it names the keywords of the ONE call
     ; that follows it, and the callee is meant to consume it.  A builtin that
@@ -312,15 +322,15 @@ DEF_FUNC eval_frame
     ; before returning, so the first class statement in that module read the
     ; importer's `fromlist=`/`level=` as its own class keywords and raised
     ; "__init_subclass__() takes no keyword arguments" from a module with no
-    ; keyword arguments in it anywhere.  Scope it to the frame, as the cfex
-    ; globals above are.  The tuple is borrowed from co_consts, so no
-    ; refcounting.
-    mov rax, [r15 + ThreadState.kw_names_pending]
-    push rax
+    ; keyword arguments in it anywhere.  Scope it to the frame.  The tuple is
+    ; borrowed from co_consts, so no refcounting.
+    push qword [r15 + ThreadState.kw_names_pending]
     mov qword [r15 + ThreadState.kw_names_pending], 0
+    ; One pad so the push list stays odd (ret + rbp + 5 eval regs + 7 = 14,
+    ; 16-byte aligned).
+    sub rsp, 8
 
-    ; The exception being HANDLED is scoped to the frame as well, keeping the
-    ; push count even for 16-byte stack alignment.
+    ; The exception being HANDLED is scoped to the frame as well.
     ;
     ; Two rules, and both are CPython's.  A frame that is handling nothing
     ; SHARES its caller's, which is what makes `except E: f()` give a raise
@@ -330,18 +340,7 @@ DEF_FUNC eval_frame
     ; except block -- swaps it in here and back out in eval_return.
     ;
     ; Which of the two it is, is PyFrame.exc_depth: the number of
-    ; PUSH_EXC_INFOs this frame has run and not popped.  Answering it from
-    ; the global instead -- "did it change?" -- is wrong twice over: an
-    ; except block that catches the object its caller is already handling
-    ; does not change it, and a generator that pops one it pushed BEFORE the
-    ; suspension leaves the global holding an exception that is nobody's.
-    ;
-    ; The references are moved rather than counted wherever a slot gives one
-    ; up in the same breath as another takes it.  The one exception is the
-    ; shared case, which counts -- the frame may hand the global's own
-    ; reference to a PUSH_EXC_INFO of its own and then die without the
-    ; matching POP_EXCEPT -- and eval_return gives that count back once the
-    ; caller's state is whole again, never in the middle of restoring it.
+    ; PUSH_EXC_INFOs this frame has run and not popped.
     mov rax, [r12 + PyFrame.exc_state]
     test rax, rax
     jnz .ef_own_exc
@@ -361,26 +360,17 @@ DEF_FUNC eval_frame
     ; Set globals for this frame
     mov [r15 + ThreadState.eval_co_consts], r14
     mov [r15 + ThreadState.eval_co_names], rcx
-
-    ; Link this frame's prev_frame to its caller so sys._getframe can walk
-    ; f_back.  eval_return restores eval_saved_r12 from its stack.
-    mov rax, [r15 + ThreadState.eval_saved_r12]
-    mov [r12 + PyFrame.prev_frame], rax
     ; sys._getframe(1).f_lineno reads the call site the caller published
     ; in PyFrame.disp_ip before entering this frame.
     mov [r15 + ThreadState.eval_saved_r12], r12
     ; Save machine stack pointer for exception unwind cleanup
     mov [r15 + ThreadState.eval_base_rsp], rsp
 
-    ; Recursion guard.  A Python-level call costs about 320 bytes of machine
-    ; stack across op_call, func_call and eval_frame, so the 8 MB default ran
-    ; out at roughly 25 000 frames -- as a bare SIGSEGV, with no
-    ; RecursionError and no message.  The counter is incremented here, once
-    ; the frame's globals and eval_base_rsp are in place so the raise unwinds
-    ; through this frame, and decremented in eval_return, which is the only
-    ; exit (.no_handler jumps there too).
-    inc qword [r15 + ThreadState.recursion_depth]
+    ; Recursion guard.  Increment in a register to avoid a store-forwarding
+    ; stall on the comparison immediately after.
     mov rax, [r15 + ThreadState.recursion_depth]
+    inc rax
+    mov [r15 + ThreadState.recursion_depth], rax
     cmp rax, [rel recursion_limit]
     jg .eval_recursion_error
     ; A high Python recursion limit can outlive the thread's native stack.
@@ -473,6 +463,83 @@ DEF_FUNC eval_frame
 END_FUNC eval_frame
 
 ;; ============================================================================
+;; eval_frame_inline(rdi=PyFrame*, rax=PyCodeObject*, r12=caller PyFrame*,
+;;                   r15=ThreadState*) -> DISPATCH
+;; Fast inline entry for bytecode handlers that push a fresh non-generator
+;; frame (entry_kind != FRAME_ENTRY_CALL) with kw_names_pending == 0 and
+;; caller disp_ip/disp_sp already published via PUBLISH_FRAME.
+;;
+;; Saves only the 4 caller ThreadState words (32 bytes, preserving 16-byte
+;; stack alignment).  Caller r12 is recovered from callee PyFrame.prev_frame
+;; and caller rbx/r13 from caller PyFrame.disp_ip/disp_sp in eval_return.
+;; ============================================================================
+DEF_FUNC_BARE eval_frame_inline  ; lint: aligned-entry
+    push qword [r15 + ThreadState.eval_base_rsp]
+    push qword [r15 + ThreadState.eval_co_names]
+    push qword [r15 + ThreadState.eval_co_consts]
+    mov rdx, [r15 + ThreadState.handled_exception]
+    test rdx, rdx
+    jnz .efi_inc_exc
+.efi_exc_ready:
+    push rdx
+
+    mov [rdi + PyFrame.prev_frame], r12
+    mov r12, rdi
+    mov [r15 + ThreadState.eval_saved_r12], r12
+    mov [r15 + ThreadState.eval_base_rsp], rsp
+
+    lea rbx, [rax + PyCodeObject.co_code]
+    mov r13, [r12 + PyFrame.stack_base]
+    mov rdx, [rax + PyCodeObject.co_consts]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov [r15 + ThreadState.eval_co_consts], rdx
+    mov rcx, [rax + PyCodeObject.co_names]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [r15 + ThreadState.eval_co_names], rcx
+
+    mov rax, [r15 + ThreadState.recursion_depth]
+    inc rax
+    mov [r15 + ThreadState.recursion_depth], rax
+    cmp rax, [rel recursion_limit]
+    jg .efi_recursion_error
+    cmp rsp, [r15 + ThreadState.eval_stack_floor]
+    jb .efi_recursion_error
+
+    mov [r12 + PyFrame.disp_ip], rbx
+    mov [r12 + PyFrame.disp_sp], r13
+%ifdef EXC_STRICT
+    cmp qword [r15 + ThreadState.current_exception], 0
+    je .efi_exc_strict_ok
+    ud2
+.efi_exc_strict_ok:
+%endif
+    cmp qword [r15 + ThreadState.systrace_any], 0
+    jne .efi_trace_call
+    DISPATCH
+
+.efi_inc_exc:
+    INCREF_OBJ_VM rdx, rcx
+    jmp .efi_exc_ready
+
+.efi_trace_call:
+    call systrace_call
+    test eax, eax
+    js .efi_trace_raised
+    DISPATCH
+
+.efi_recursion_error:
+    mov [r12 + PyFrame.disp_ip], rbx
+    mov [r12 + PyFrame.disp_sp], r13
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    RAISE exc_RecursionError_type, "maximum recursion depth exceeded"
+
+.efi_trace_raised:
+    mov [r12 + PyFrame.disp_ip], rbx
+    mov [r12 + PyFrame.disp_sp], r13
+    jmp eval_exception_unwind
+END_FUNC eval_frame_inline
+
+;; ============================================================================
 ;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r15=tstate) -> noreturn
 ;; Reads the next opcode and arg, advances rbx, and jumps to the handler.
 ;; ============================================================================
@@ -519,6 +586,10 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_despec_now
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_despec_now
+    cmp eax, OP_CALL_TYPE_PLAIN
+    je .eht_despec_now
+    cmp eax, OP_CALL_TYPE_INIT
+    je .eht_despec_now
     cmp eax, OP_FOR_ITER_LIST
     je .eht_despec_now
     cmp eax, OP_FOR_ITER_RANGE
@@ -538,6 +609,10 @@ DEF_FUNC_BARE eval_hook_thunk
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_check_snapshot
     cmp eax, OP_CALL_PY_EXACT_ARGS
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_TYPE_PLAIN
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_TYPE_INIT
     je .eht_check_snapshot
     dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
@@ -683,38 +758,43 @@ DEF_FUNC_BARE eval_return
     pop rdx
     pop rax
 eval_return_body:
-    ; Restore caller's eval globals (reverse of save order)
+    ; Inline frames pushed via eval_frame_inline save only 4 ThreadState words
+    ; (no rbp, no SAVE_EVAL_REGS, no kw_names_pending, no eval_saved_r12).
+    ; Check entry_kind first so the common inline return falls through.
+    cmp dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_CALL
+    je .er_call
 
-    ; The handled exception: the caller's goes back into the global, and the
-    ; frame keeps what was there only if it has an except block still open --
-    ; PyFrame.exc_depth non-zero.  A generator picks that up again on its
-    ; next resume, and if it is never resumed frame_free releases it.
-    ;
-    ; Keeping it unconditionally was wrong, and quietly: a generator first
-    ; advanced from inside an `except` block was handling nothing of its own,
-    ; but took a copy of its caller's on the way out and re-installed it on
-    ; every later resume.  sys.exc_info() answered ValueError long after the
-    ; except block that raised it had ended.
-    ;
-    ; r12 is the frame on all three ways in -- a return, a yield, and the
-    ; unwinder's .no_handler, which restores it from eval_saved_r12 first.
     pop rcx
     mov r11, [r15 + ThreadState.handled_exception]
     mov [r15 + ThreadState.handled_exception], rcx
-    mov qword [rsp + 8], 0      ; the pad, standing in for "nothing to release"
+    pop rcx
+    mov [r15 + ThreadState.eval_co_consts], rcx
+    pop rcx
+    mov [r15 + ThreadState.eval_co_names], rcx
+    pop rcx
+    mov [r15 + ThreadState.eval_base_rsp], rcx
+
+    mov r9, r12                         ; the callee frame for eval_inline_resume to free
+    mov r12, [r9 + PyFrame.prev_frame]
+    mov [r15 + ThreadState.eval_saved_r12], r12
+    mov rbx, [r12 + PyFrame.disp_ip]
+    mov r13, [r12 + PyFrame.disp_sp]
+    extern eval_inline_resume
+    jmp eval_inline_resume
+
+.er_call:
+    ; Restore caller's eval globals (reverse of eval_frame's save order).
+    ; Keep r11 in register across the pops (no pad spill needed).
+    pop rcx
+    mov r11, [r15 + ThreadState.handled_exception]
+    mov [r15 + ThreadState.handled_exception], rcx
     cmp dword [r12 + PyFrame.exc_depth], 0
     jne .er_exc_own             ; out of line, past the function's exits
     mov qword [r12 + PyFrame.exc_state], 0
-    mov [rsp + 8], r11          ; the count this frame's entry took, given back
 .er_exc_done:
-
+    add rsp, 8                  ; skip alignment pad
     pop rcx
     mov [r15 + ThreadState.kw_names_pending], rcx
-    pop r11                     ; the pad: an exception to release, or 0
-    pop rcx
-    mov [r15 + ThreadState.cfex_kwnames_pending], rcx
-    pop rcx
-    mov [r15 + ThreadState.cfex_merged_pending], rcx
     pop rcx
     mov [r15 + ThreadState.eval_base_rsp], rcx
     pop rcx
@@ -724,21 +804,7 @@ eval_return_body:
     pop rcx
     mov [r15 + ThreadState.eval_saved_r12], rcx
 
-    ; How was this frame entered?  Asked HERE, while r12 is still the frame
-    ; being left -- RESTORE_EVAL_REGS below makes it the caller's again.  A
-    ; frame pushed inline by a bytecode handler has no return address to go
-    ; back to; the handler left a resume label instead, and everything above
-    ; has already put the caller's registers and globals back, so jumping to
-    ; it lands exactly where a `ret` would have.
-    ;
-    ; r9 and r10 carry the two things the resume cannot recover for itself
-    ; across RESTORE_EVAL_REGS.  Nothing is called between, so they survive.
-    ; The compare happens before RESTORE_EVAL_REGS and the branch after it:
-    ; `pop` does not touch the flags, so the answer survives the five of them.
-    cmp dword [r12 + PyFrame.entry_kind], FRAME_ENTRY_CALL
-    mov r9, r12                 ; the frame being left, for the resume to free
     RESTORE_EVAL_REGS
-    jne .er_inline
     test r11, r11
     jnz .er_release
     pop rbp
@@ -757,45 +823,13 @@ eval_return_body:
     pop rbp
     ret
 
-.er_inline:
-    ; The caller is a bytecode handler, not C.  Undo the two words that stand
-    ; where `call eval_frame` would have left rbp and a return address, and
-    ; hand over: r9 = the frame just left, r11 = an exception whose release
-    ; was deferred to the caller's position (or 0), rax:rdx = the returned
-    ; Value, with rax 0 meaning the frame is unwinding.
-    pop rbp
-    add rsp, 8                  ; the poisoned return slot the handler pushed
-    extern eval_inline_resume
-    jmp eval_inline_resume
-
 .er_exc_own:
-    ; The frame owns an exception-state slot (a generator's): the count
-    ; stays with it, and the pad keeps the 0 written above.
+    ; The frame owns an exception-state slot (a generator's): keep the
+    ; reference on the frame and clear r11 so nothing is released below.
     mov [r12 + PyFrame.exc_state], r11
+    xor r11d, r11d
     jmp .er_exc_done
 END_FUNC eval_return
-
-;; ============================================================================
-;; eval_inline_ret_bug() -> does not return
-;;
-;; The poisoned return address an inline frame carries.
-;;
-;; A frame pushed inline by a bytecode handler is left through .er_inline, not
-;; through `ret`.  The word standing where a return address would be points
-;; here, so that getting PyFrame.entry_kind wrong is a named death rather than
-;; a jump into whatever the value stack happened to hold.  It also supplies
-;; the stack parity a `call` would have: a handler is entered with rsp
-;; 16-aligned and eval_frame's push list is counted from rsp being 8 past it.
-;; ============================================================================
-DEF_FUNC_BARE eval_inline_ret_bug
-    NORETURN_ALIGN
-    lea rdi, [rel eval_inline_ret_msg]
-    call fatal_error            ; does not return
-END_FUNC eval_inline_ret_bug
-
-section .rodata
-eval_inline_ret_msg: db "eval_return: an inline frame returned through ret", 0
-section .text.hot
 
 ;; ============================================================================
 ;; trace_print_opcode(edi=opcode, esi=arg) -> nothing
@@ -947,25 +981,8 @@ DEF_FUNC_BARE eval_exception_unwind
     mov qword [rel gc_collecting], 0
     mov qword [r15 + ThreadState.gc_collect_rsp], 0
 .gc_flag_done:
-
-    ; Free stale cfex_merged_pending buffer if set
     extern gc_collecting
-    extern ap_free
     extern exc_RecursionError_type
-    mov rdi, [r15 + ThreadState.cfex_merged_pending]
-    test rdi, rdi
-    jz .no_cfex_merged
-    mov qword [r15 + ThreadState.cfex_merged_pending], 0
-    call ap_free
-.no_cfex_merged:
-
-    ; DECREF stale cfex_kwnames_pending tuple if set
-    mov rdi, [r15 + ThreadState.cfex_kwnames_pending]
-    test rdi, rdi
-    jz .no_cfex_kwnames
-    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
-    call obj_decref
-.no_cfex_kwnames:
 
     ; Restore eval loop registers that may have been corrupted.
     ; When raise_exception is called from inside a function that saved/modified
@@ -1657,12 +1674,12 @@ opcode_table:
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
     dq op_call_builtin_method ; 28  = CALL_BUILTIN_METHOD (specialized)
-    dq op_unimplemented      ; 29
+    dq op_call_type_plain     ; 29  = CALL_TYPE_PLAIN (specialized)
     dq op_get_len            ; 30  = GET_LEN
     dq op_match_mapping      ; 31  = MATCH_MAPPING
     dq op_match_sequence     ; 32  = MATCH_SEQUENCE
     dq op_match_keys         ; 33  = MATCH_KEYS
-    dq op_unimplemented      ; 34
+    dq op_call_type_init      ; 34  = CALL_TYPE_INIT (specialized)
     dq op_push_exc_info      ; 35  = PUSH_EXC_INFO
     dq op_check_exc_match    ; 36  = CHECK_EXC_MATCH
     dq op_check_eg_match     ; 37  = CHECK_EG_MATCH
@@ -1838,10 +1855,10 @@ opcode_table:
     dq op_binary_op_rshift_int      ; 207 = BINARY_OP_RSHIFT_INT (apython-only)
     dq op_binary_op_power_int         ; 208 = BINARY_OP_POWER_INT (apython-only)
     dq op_binary_op_truediv_int     ; 209 = BINARY_OP_TRUEDIV_INT (apython-only)
-    dq op_compare_op_int_jump_false     ; 210 = COMPARE_OP_INT_JUMP_FALSE (superinstruction)
-    dq op_compare_op_int_jump_true      ; 211 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
-    dq op_compare_op_float_jump_false   ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE (superinstruction)
-    dq op_compare_op_float_jump_true    ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE (superinstruction)
+    dq op_compare_op_int_jump_ae        ; 210 = COMPARE_OP_INT_JUMP_AE (superinstruction)
+    dq op_compare_op_int_jump_a         ; 211 = COMPARE_OP_INT_JUMP_A (superinstruction)
+    dq op_compare_op_float_lt_jf        ; 212 = COMPARE_OP_FLOAT_LT_JF (superinstruction)
+    dq op_compare_op_float_le_jf        ; 213 = COMPARE_OP_FLOAT_LE_JF (superinstruction)
     dq op_load_fast_load_fast           ; 214 = LOAD_FAST_LOAD_FAST (superinstruction)
     dq op_store_fast_load_fast          ; 215 = STORE_FAST_LOAD_FAST (superinstruction)
     dq op_load_fast_load_const          ; 216 = LOAD_FAST_LOAD_CONST (superinstruction)
@@ -1851,18 +1868,18 @@ opcode_table:
     dq op_binary_op_subtract_int_store_fast ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST (superinstruction)
     dq op_for_iter_range_store_fast     ; 221 = FOR_ITER_RANGE_STORE_FAST (superinstruction)
     dq op_call_list_append_pop          ; 222 = CALL_LIST_APPEND_POP (superinstruction)
-    dq op_unimplemented      ; 223
-    dq op_unimplemented      ; 224
-    dq op_unimplemented      ; 225
-    dq op_unimplemented      ; 226
-    dq op_unimplemented      ; 227
-    dq op_unimplemented      ; 228
-    dq op_unimplemented      ; 229
-    dq op_unimplemented      ; 230
-    dq op_unimplemented      ; 231
-    dq op_unimplemented      ; 232
-    dq op_unimplemented      ; 233
-    dq op_unimplemented      ; 234
+    dq op_compare_op_int_jump_ne        ; 223 = COMPARE_OP_INT_JUMP_NE (superinstruction)
+    dq op_compare_op_int_jump_e         ; 224 = COMPARE_OP_INT_JUMP_E (superinstruction)
+    dq op_compare_op_int_jump_be        ; 225 = COMPARE_OP_INT_JUMP_BE (superinstruction)
+    dq op_compare_op_int_jump_b         ; 226 = COMPARE_OP_INT_JUMP_B (superinstruction)
+    dq op_compare_op_float_gt_jf        ; 227 = COMPARE_OP_FLOAT_GT_JF (superinstruction)
+    dq op_compare_op_float_ge_jf        ; 228 = COMPARE_OP_FLOAT_GE_JF (superinstruction)
+    dq op_compare_op_float_lt_jt        ; 229 = COMPARE_OP_FLOAT_LT_JT (superinstruction)
+    dq op_compare_op_float_le_jt        ; 230 = COMPARE_OP_FLOAT_LE_JT (superinstruction)
+    dq op_compare_op_float_gt_jt        ; 231 = COMPARE_OP_FLOAT_GT_JT (superinstruction)
+    dq op_compare_op_float_ge_jt        ; 232 = COMPARE_OP_FLOAT_GE_JT (superinstruction)
+    dq op_compare_op_float_ne_jt        ; 233 = COMPARE_OP_FLOAT_NE_JT (superinstruction)
+    dq op_compare_op_float_eq_jt        ; 234 = COMPARE_OP_FLOAT_EQ_JT (superinstruction)
     dq op_unimplemented      ; 235
     dq op_unimplemented      ; 236
     dq op_unimplemented      ; 237
@@ -1986,10 +2003,10 @@ opcode_table_s1:
     dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
     S1_SPILL 208
     dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
-    dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
-    dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
-    dq op_compare_op_float_jump_false_s1 ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE
-    dq op_compare_op_float_jump_true_s1  ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE
+    dq op_compare_op_int_jump_ae_s1      ; 210 = COMPARE_OP_INT_JUMP_AE
+    dq op_compare_op_int_jump_a_s1       ; 211 = COMPARE_OP_INT_JUMP_A
+    dq op_compare_op_float_lt_jf_s1      ; 212 = COMPARE_OP_FLOAT_LT_JF
+    dq op_compare_op_float_le_jf_s1      ; 213 = COMPARE_OP_FLOAT_LE_JF
     dq op_load_fast_load_fast_s1         ; 214 = LOAD_FAST_LOAD_FAST
     dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
     dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
@@ -1999,7 +2016,19 @@ opcode_table_s1:
     dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
     S1_SPILL 221              ; FOR_ITER_RANGE_STORE_FAST
     dq op_call_list_append_pop_s1              ; 222 = CALL_LIST_APPEND_POP
-    S1_SPILL 223, 255
+    dq op_compare_op_int_jump_ne_s1      ; 223 = COMPARE_OP_INT_JUMP_NE
+    dq op_compare_op_int_jump_e_s1       ; 224 = COMPARE_OP_INT_JUMP_E
+    dq op_compare_op_int_jump_be_s1      ; 225 = COMPARE_OP_INT_JUMP_BE
+    dq op_compare_op_int_jump_b_s1       ; 226 = COMPARE_OP_INT_JUMP_B
+    dq op_compare_op_float_gt_jf_s1      ; 227 = COMPARE_OP_FLOAT_GT_JF
+    dq op_compare_op_float_ge_jf_s1      ; 228 = COMPARE_OP_FLOAT_GE_JF
+    dq op_compare_op_float_lt_jt_s1      ; 229 = COMPARE_OP_FLOAT_LT_JT
+    dq op_compare_op_float_le_jt_s1      ; 230 = COMPARE_OP_FLOAT_LE_JT
+    dq op_compare_op_float_gt_jt_s1      ; 231 = COMPARE_OP_FLOAT_GT_JT
+    dq op_compare_op_float_ge_jt_s1      ; 232 = COMPARE_OP_FLOAT_GE_JT
+    dq op_compare_op_float_ne_jt_s1      ; 233 = COMPARE_OP_FLOAT_NE_JT
+    dq op_compare_op_float_eq_jt_s1      ; 234 = COMPARE_OP_FLOAT_EQ_JT
+    S1_SPILL 235, 255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
@@ -2280,10 +2309,22 @@ opn_BINARY_OP_LSHIFT_INT: db "BINARY_OP_LSHIFT_INT", 0
 opn_BINARY_OP_RSHIFT_INT: db "BINARY_OP_RSHIFT_INT", 0
 opn_BINARY_OP_POWER_INT: db "BINARY_OP_POWER_INT", 0
 opn_BINARY_OP_TRUEDIV_INT: db "BINARY_OP_TRUEDIV_INT", 0
-opn_COMPARE_OP_INT_JUMP_FALSE: db "COMPARE_OP_INT_JUMP_FALSE", 0
-opn_COMPARE_OP_INT_JUMP_TRUE: db "COMPARE_OP_INT_JUMP_TRUE", 0
-opn_COMPARE_OP_FLOAT_JUMP_FALSE: db "COMPARE_OP_FLOAT_JUMP_FALSE", 0
-opn_COMPARE_OP_FLOAT_JUMP_TRUE: db "COMPARE_OP_FLOAT_JUMP_TRUE", 0
+opn_COMPARE_OP_INT_JUMP_AE: db "COMPARE_OP_INT_JUMP_AE", 0
+opn_COMPARE_OP_INT_JUMP_A: db "COMPARE_OP_INT_JUMP_A", 0
+opn_COMPARE_OP_INT_JUMP_NE: db "COMPARE_OP_INT_JUMP_NE", 0
+opn_COMPARE_OP_INT_JUMP_E: db "COMPARE_OP_INT_JUMP_E", 0
+opn_COMPARE_OP_INT_JUMP_BE: db "COMPARE_OP_INT_JUMP_BE", 0
+opn_COMPARE_OP_INT_JUMP_B: db "COMPARE_OP_INT_JUMP_B", 0
+opn_COMPARE_OP_FLOAT_LT_JF: db "COMPARE_OP_FLOAT_LT_JF", 0
+opn_COMPARE_OP_FLOAT_LE_JF: db "COMPARE_OP_FLOAT_LE_JF", 0
+opn_COMPARE_OP_FLOAT_GT_JF: db "COMPARE_OP_FLOAT_GT_JF", 0
+opn_COMPARE_OP_FLOAT_GE_JF: db "COMPARE_OP_FLOAT_GE_JF", 0
+opn_COMPARE_OP_FLOAT_LT_JT: db "COMPARE_OP_FLOAT_LT_JT", 0
+opn_COMPARE_OP_FLOAT_LE_JT: db "COMPARE_OP_FLOAT_LE_JT", 0
+opn_COMPARE_OP_FLOAT_GT_JT: db "COMPARE_OP_FLOAT_GT_JT", 0
+opn_COMPARE_OP_FLOAT_GE_JT: db "COMPARE_OP_FLOAT_GE_JT", 0
+opn_COMPARE_OP_FLOAT_NE_JT: db "COMPARE_OP_FLOAT_NE_JT", 0
+opn_COMPARE_OP_FLOAT_EQ_JT: db "COMPARE_OP_FLOAT_EQ_JT", 0
 opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
 opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
 opn_UNPACK_SEQUENCE_TWO_TUPLE: db "UNPACK_SEQUENCE_TWO_TUPLE", 0
@@ -2513,10 +2554,10 @@ opcode_names:
     dq opn_BINARY_OP_RSHIFT_INT       ; 207
     dq opn_BINARY_OP_POWER_INT        ; 208
     dq opn_BINARY_OP_TRUEDIV_INT      ; 209
-    dq opn_COMPARE_OP_INT_JUMP_FALSE  ; 210
-    dq opn_COMPARE_OP_INT_JUMP_TRUE   ; 211
-    dq opn_COMPARE_OP_FLOAT_JUMP_FALSE ; 212
-    dq opn_COMPARE_OP_FLOAT_JUMP_TRUE ; 213
+    dq opn_COMPARE_OP_INT_JUMP_AE     ; 210
+    dq opn_COMPARE_OP_INT_JUMP_A      ; 211
+    dq opn_COMPARE_OP_FLOAT_LT_JF     ; 212
+    dq opn_COMPARE_OP_FLOAT_LE_JF     ; 213
     dq opn_LOAD_FAST_LOAD_FAST        ; 214
     dq opn_STORE_FAST_LOAD_FAST       ; 215
     dq opn_LOAD_FAST_LOAD_CONST       ; 216
@@ -2526,18 +2567,18 @@ opcode_names:
     dq opn_BINARY_OP_SUBTRACT_INT_STORE_FAST ; 220
     dq opn_FOR_ITER_RANGE_STORE_FAST  ; 221
     dq opn_unknown                    ; 222
-    dq opn_unknown                    ; 223
-    dq opn_unknown                    ; 224
-    dq opn_unknown                    ; 225
-    dq opn_unknown                    ; 226
-    dq opn_unknown                    ; 227
-    dq opn_unknown                    ; 228
-    dq opn_unknown                    ; 229
-    dq opn_unknown                    ; 230
-    dq opn_unknown                    ; 231
-    dq opn_unknown                    ; 232
-    dq opn_unknown                    ; 233
-    dq opn_unknown                    ; 234
+    dq opn_COMPARE_OP_INT_JUMP_NE     ; 223
+    dq opn_COMPARE_OP_INT_JUMP_E      ; 224
+    dq opn_COMPARE_OP_INT_JUMP_BE     ; 225
+    dq opn_COMPARE_OP_INT_JUMP_B      ; 226
+    dq opn_COMPARE_OP_FLOAT_GT_JF     ; 227
+    dq opn_COMPARE_OP_FLOAT_GE_JF     ; 228
+    dq opn_COMPARE_OP_FLOAT_LT_JT     ; 229
+    dq opn_COMPARE_OP_FLOAT_LE_JT     ; 230
+    dq opn_COMPARE_OP_FLOAT_GT_JT     ; 231
+    dq opn_COMPARE_OP_FLOAT_GE_JT     ; 232
+    dq opn_COMPARE_OP_FLOAT_NE_JT     ; 233
+    dq opn_COMPARE_OP_FLOAT_EQ_JT     ; 234
     dq opn_unknown                    ; 235
     dq opn_unknown                    ; 236
     dq opn_unknown                    ; 237

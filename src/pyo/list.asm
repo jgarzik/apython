@@ -147,7 +147,26 @@ DEF_FUNC_LOCAL list_new_from
     sub rcx, r13               ; the slots the caller does not promise
     jbe .lnf_no_zero
     xor eax, eax
-    rep stosq
+    cmp rcx, 4
+    ja .lnf_zero_wide
+    shl rcx, 3
+    mov [rdi], rax
+    mov [rdi + rcx - 8], rax
+    cmp rcx, 16
+    jbe .lnf_no_zero
+    mov [rdi + 8], rax
+    mov [rdi + rcx - 16], rax
+    jmp .lnf_no_zero
+.lnf_zero_wide:
+    shl rcx, 3
+    pxor xmm0, xmm0
+    lea rdx, [rdi + rcx - 16]
+.lnf_zero_loop:
+    movdqu [rdi], xmm0
+    add rdi, 16
+    cmp rdi, rdx
+    jb .lnf_zero_loop
+    movdqu [rdx], xmm0
 .lnf_no_zero:
 
     test r14d, r14d

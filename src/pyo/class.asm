@@ -1356,18 +1356,15 @@ DEF_FUNC type_call
     mov r13d, edx               ; r13d = nargs
     movsxd r13, r13d            ; sign-extend to 64 bits
 
-    ; An abstract class refuses to be instantiated.  __abstractmethods__ is
-    ; the set ABCMeta leaves on the class; a non-empty one is the whole test,
-    ; and it lives in the class's own dict, never inherited -- a concrete
-    ; subclass gets an empty set of its own.
+    ; An abstract class refuses to be instantiated.  TYPE_FLAG_HAS_ABSTRACTMETHODS
+    ; is maintained by type_refresh_attr_flags and avoids a tp_dict lookup for
+    ; every ordinary concrete class.
+    mov rax, TYPE_FLAG_HAS_ABSTRACTMETHODS
+    test [rbx + PyTypeObject.tp_flags], rax
+    jz .tc_not_abstract
     mov rax, [rbx + PyTypeObject.tp_dict]
     test rax, rax
     jz .tc_not_abstract
-    ; dunder_name_obj hands back a BORROWED interned name, cached by the
-    ; literal's address; str_from_cstr_heap allocated, copied, scanned for code
-    ; points and hashed one afresh on every instantiation, and released it two
-    ; lines later.  Three of those per object made is most of what a heaptype
-    ; instance cost over object()'s.
     TC_NAME rcx, tc_abstract_name_obj, tc_abstract_name
     mov rdi, [rbx + PyTypeObject.tp_dict]   ; reloaded: the call clobbered rax
     mov rsi, rcx
@@ -1393,11 +1390,10 @@ DEF_FUNC type_call
     call obj_decref
 .tc_not_abstract:
 
-    ; Check if this type inherits from an exception type
-    extern type_is_exc_subclass
-    mov rdi, rbx
-    call type_is_exc_subclass
-    test eax, eax
+    ; Check if this type inherits from an exception type (cached by
+    ; type_refresh_attr_flags).
+    mov rax, TYPE_FLAG_EXC_SUBCLASS
+    test [rbx + PyTypeObject.tp_flags], rax
     jnz .exc_subclass_call
 
     ; Look up __new__ in MRO before taking builtin-subclass shortcuts (so an

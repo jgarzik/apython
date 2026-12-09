@@ -977,14 +977,16 @@ endstruc
 
 TYPE_OBJECT_SIZE equ PyTypeObject_size
 
-; Heap-type extension layout: PyTypeObject followed by two heap-only qwords
-; (structseq descriptor at +PyTypeObject_size and __qualname__ at +8).
+; Heap-type extension layout: PyTypeObject followed by heap-only qwords
+; (structseq descriptor, __qualname__, and cached __init__ dispatch target).
 struc PyHeapType
     .ht_type:      resb PyTypeObject_size
     .ht_structseq: resq 1
     .ht_qualname:  resq 1
+    .ht_init_func: resq 1   ; 0=unspecializable, 1=trivial object.__init__, else borrowed PyFuncObject*
 endstruc
 
+HT_INIT_TRIVIAL     equ 1
 HT_QUALNAME         equ PyHeapType.ht_qualname
 HEAPTYPE_ALLOC_SIZE equ PyHeapType_size
 
@@ -1272,6 +1274,18 @@ TYPE_FLAG_HAS_GI_RETVAL    equ (1 << 34)
 ; Static type whose tp_dict accepts attribute assignment/deletion (e.g.
 ; PyStructSequence_NewType types such as time.struct_time and os.stat_result).
 TYPE_FLAG_MUTABLE_TYPE     equ (1 << 35)
+; Maintained by type_refresh_attr_flags: set when own tp_dict has a potentially
+; non-empty __abstractmethods__ entry, or when the class inherits BaseException.
+TYPE_FLAG_HAS_ABSTRACTMETHODS equ (1 << 36)
+TYPE_FLAG_EXC_SUBCLASS        equ (1 << 37)
+
+TYPE_FLAG_BUILTIN_SUB_MASK equ \
+    (TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \
+     TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | \
+     TYPE_FLAG_DICT_SUBCLASS | TYPE_FLAG_SET_SUBCLASS | \
+     TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_COMPLEX_SUBCLASS | \
+     TYPE_FLAG_BYTEARRAY_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS | \
+     TYPE_FLAG_OSERROR_SUBCLASS | TYPE_FLAG_ARRAY_SUBCLASS)
 
 ; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
 ; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.
@@ -1366,6 +1380,7 @@ FRAME_NS_EXACT_DICTS equ 1  ; globals and builtins are both exact PyDictObject
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`
 FRAME_ENTRY_INLINE equ 1    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
+FRAME_ENTRY_INIT   equ 2    ; pushed by CALL_TYPE_INIT; left by eval_inline_resume (.eir_init)
 
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion

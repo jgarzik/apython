@@ -69,8 +69,6 @@ struc ThreadState
     .eval_stack_floor:    resq 1  ; lowest safe rsp at Python frame entry
     .ts_eval_breaker:     resq 1  ; per-thread breaker bits (EB_BRC_MERGE, EB_GC_COLLECT)
     ; ---- the rest ---------------------------------------------------------
-    .cfex_merged_pending: resq 1  ; CALL_FUNCTION_EX merged kwargs buffer
-    .cfex_kwnames_pending: resq 1 ; CALL_FUNCTION_EX kw_names tuple
     .class_kwnames_pending: resq 1  ; class keywords for __init_subclass__
     .class_kwvalues_pending: resq 1
     .class_metatype_pending: resq 1 ; the metatype type.__new__ was handed

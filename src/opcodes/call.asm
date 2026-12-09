@@ -122,6 +122,15 @@ DEF_FUNC op_call, CL_FRAME
     extern eval_hook_mask
     test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
     jnz .cl_no_spec
+    ; Backoff counter in CACHE[+4..+5] (single-threaded only): skip repeated
+    ; specialization probes on sites that call unspecializable types/callables.
+    cmp byte [rel rt_threaded], 0
+    jne .cl_spec_start
+    cmp word [rbx + 4], 0
+    je .cl_spec_start
+    dec word [rbx + 4]
+    jmp .cl_no_spec
+.cl_spec_start:
     mov r8d, ecx
     add r8d, 2
     neg r8
@@ -138,9 +147,9 @@ DEF_FUNC op_call, CL_FRAME
     mov r9, [r13 + r8*8]
 .cl_spec_callable:
     V_TEST_PTR r9, rax
-    ja .cl_no_spec
+    ja .cl_spec_reject
     IS_OBJ_TYPE r9, func_type
-    jne .cl_spec_try_builtin
+    jne .cl_spec_try_type
     OBJ_LOCK r9
     mov rax, [r9 + PyFuncObject.func_code]
     cmp r10d, [rax + PyCodeObject.co_argcount]
@@ -155,6 +164,71 @@ DEF_FUNC op_call, CL_FRAME
 .cl_spec_func_unlock:
     OBJ_UNLOCK r9
     jmp .cl_no_spec
+.cl_spec_try_type:
+    extern user_type_metatype
+    IS_OBJ_TYPE r9, user_type_metatype
+    jne .cl_spec_try_builtin
+    ; Only specialize plain calls (not bound-method calls) without profiling.
+    cmp r10d, ecx
+    jne .cl_spec_reject
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .cl_no_spec
+%ifdef NO_THREADED_IC
+    cmp byte [rel rt_threaded], 0
+    jne .cl_no_spec
+%endif
+    movzx r8d, byte [rel rt_threaded]
+    test r8d, r8d
+    jz .cl_spec_type_read
+    IC_READ_LOCK_VM
+.cl_spec_type_read:
+    mov eax, [r9 + PyTypeObject.tp_version]
+    test eax, eax
+    jz .cl_spec_type_unlock_reject
+    mov rdx, [r9 + PyHeapType.ht_init_func]
+    test rdx, rdx
+    jz .cl_spec_type_unlock_reject
+    cmp rdx, HT_INIT_TRIVIAL
+    je .cl_spec_type_chk_plain
+    ; Candidate exact-args Python __init__: verify code object parameters.
+    mov rsi, [rdx + PyFuncObject.func_code]
+    lea r11d, [ecx + 1]
+    cmp r11d, [rsi + PyCodeObject.co_argcount]
+    jne .cl_spec_type_unlock_reject
+    cmp dword [rsi + PyCodeObject.co_kwonlyargcount], 0
+    jne .cl_spec_type_unlock_reject
+    test dword [rsi + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .cl_spec_type_unlock_reject
+    mov edx, OP_CALL_TYPE_INIT
+    jmp .cl_spec_type_publish
+.cl_spec_type_chk_plain:
+    test ecx, ecx
+    jnz .cl_spec_type_unlock_reject
+    mov edx, OP_CALL_TYPE_PLAIN
+.cl_spec_type_publish:
+    test r8d, r8d
+    jz .cl_spec_type_write_st
+    IC_READ_UNLOCK_VM
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rbx], 0
+    jne .cl_spec_type_mt_unlock         ; already published in MT: keep immutable
+    mov dword [rbx], eax
+    mov byte [rbx - 2], dl
+.cl_spec_type_mt_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .cl_no_spec
+.cl_spec_type_write_st:
+    mov dword [rbx], eax
+    mov byte [rbx - 2], dl
+    jmp .cl_no_spec
+.cl_spec_type_unlock_reject:
+    test r8d, r8d
+    jz .cl_spec_reject
+    IC_READ_UNLOCK_VM
+    jmp .cl_no_spec
 .cl_spec_try_builtin:
     extern builtin_func_type
     extern method_descriptor_type
@@ -165,12 +239,12 @@ DEF_FUNC op_call, CL_FRAME
     IS_TYPE rdx, builtin_func_type
     je .cl_spec_bi_type_ok
     IS_TYPE rdx, wrapper_descriptor_type
-    jne .cl_no_spec
+    jne .cl_spec_reject
 .cl_spec_bi_type_ok:
     cmp qword [r9 + PyBuiltinObject.func_self], 0
-    jne .cl_no_spec
+    jne .cl_spec_reject
     cmp qword [r9 + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
-    je .cl_no_spec
+    je .cl_spec_reject
     cmp qword [r15 + ThreadState.sys_profilefunc], 0
     jne .cl_no_spec
     mov rdx, [r9 + PyBuiltinObject.func_owner]
@@ -179,20 +253,20 @@ DEF_FUNC op_call, CL_FRAME
     cmp qword [r9 + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je .cl_spec_bi_arity
     test r10d, r10d
-    jz .cl_no_spec
+    jz .cl_spec_reject
     mov rax, r10
     neg rax
     mov rax, [r13 + rax*8]              ; args[0] = self
     V_TEST_PTR rax, r11
-    ja .cl_no_spec
+    ja .cl_spec_reject
     cmp [rax + PyObject.ob_type], rdx
-    jne .cl_no_spec
+    jne .cl_spec_reject
 .cl_spec_bi_arity:
     mov rax, [r9 + PyBuiltinObject.min_args]
     test rax, rax
     jz .cl_spec_bi_min_ok
     cmp r10, rax
-    jl .cl_no_spec
+    jl .cl_spec_reject
 .cl_spec_bi_min_ok:
     mov rax, [r9 + PyBuiltinObject.max_args]
     cmp rax, -1
@@ -202,7 +276,7 @@ DEF_FUNC op_call, CL_FRAME
     sub rax, 2
 .cl_spec_bi_max:
     cmp r10, rax
-    jg .cl_no_spec
+    jg .cl_spec_reject
 .cl_spec_bi_emit:
     ; Fuse CALL 1 (list.append) + POP_TOP when no eval hooks are active.
     cmp ecx, 1
@@ -220,6 +294,11 @@ DEF_FUNC op_call, CL_FRAME
     jmp .cl_no_spec
 .cl_spec_bi_plain:
     mov byte [rbx - 2], OP_CALL_BUILTIN_METHOD
+    jmp .cl_no_spec
+.cl_spec_reject:
+    cmp byte [rel rt_threaded], 0
+    jne .cl_no_spec
+    mov word [rbx + 4], 63
 .cl_no_spec:
 
 
@@ -895,7 +974,6 @@ DEF_FUNC op_call_function_ex
 .cfex_alloc_merged:
     call ap_malloc
     mov [rbp - CFX_MERGED], rax
-    mov [r15 + ThreadState.cfex_merged_pending], rax  ; register for exception cleanup
 
     ; Copy positional args from tuple to merged buffer
     mov rsi, [rbp - CFX_ARGS]
@@ -924,7 +1002,6 @@ DEF_FUNC op_call_function_ex
     mov rdi, [rbp - CFX_NKW]
     call tuple_new
     mov [rbp - CFX_KWNAMES], rax
-    mov [r15 + ThreadState.cfex_kwnames_pending], rax  ; register for exception cleanup
 
     ; Iterate kwargs dict entries, copy values to merged buffer and keys to kw_names
     mov r12, [rbp - CFX_KWARGS]
@@ -994,13 +1071,10 @@ DEF_FUNC op_call_function_ex
     ; Clear kw_names_pending
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
-    ; Free merged buffer and clear pending
-    mov qword [r15 + ThreadState.cfex_merged_pending], 0
+    ; Free merged buffer and DECREF kw_names tuple
     mov rdi, [rbp - CFX_MERGED]
     call ap_free
 
-    ; DECREF kw_names tuple and clear pending
-    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
     mov rdi, [rbp - CFX_KWNAMES]
     call obj_decref
 

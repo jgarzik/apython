@@ -579,12 +579,138 @@ DEF_FUNC type_refresh_attr_flags
     lea rsi, [rel trg_del_name]
     call dunder_exists
     test eax, eax
-    jz .trg_publish_flags
+    jz .trg_abstract
     or r13, TYPE_FLAG_HAS_DEL
+
+.trg_abstract:
+    mov r12, [rbx + PyTypeObject.tp_dict]
+    test r12, r12
+    jz .trg_exc_sub
+    extern dunder_name_obj
+    lea rdi, [rel trg_abstract_name]
+    call dunder_name_obj
+    mov rdi, r12
+    mov rsi, rax
+    call dict_get_mro
+    test rax, rax
+    jz .trg_exc_sub
+    V_TEST_PTR rax, rdx
+    ja .trg_abs_set
+    extern frozenset_type
+    IS_OBJ_TYPE rax, frozenset_type
+    jne .trg_abs_set
+    cmp qword [rax + PySetObject.ob_size], 0
+    je .trg_abs_drop
+.trg_abs_set:
+    mov rdx, TYPE_FLAG_HAS_ABSTRACTMETHODS
+    or r13, rdx
+.trg_abs_drop:
+    DECREF_V rax, rdx
+
+.trg_exc_sub:
+    extern type_is_exc_subclass
+    mov rdi, rbx
+    call type_is_exc_subclass
+    test eax, eax
+    jz .trg_init_cache
+    mov rax, TYPE_FLAG_EXC_SUBCLASS
+    or r13, rax
+
+.trg_init_cache:
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .trg_publish_flags
+    xor r14d, r14d
+    extern user_type_metatype
+    IS_OBJ_TYPE rbx, user_type_metatype
+    jne .trg_store_init
+    mov rax, TYPE_FLAG_HAS_ABSTRACTMETHODS | TYPE_FLAG_EXC_SUBCLASS
+    test r13, rax
+    jnz .trg_store_init
+    mov rax, [rbx + PyTypeObject.tp_flags]
+    test rax, TYPE_FLAG_BUILTIN_SUB_MASK
+    jnz .trg_store_init
+    mov rdi, rbx
+    mov esi, PyTypeObject.tp_new
+    call base_slot
+    test rax, rax
+    jz .trg_chk_new
+    extern type_call
+    CMP_SYM rax, type_call
+    je .trg_chk_new
+    extern object_type_call
+    CMP_SYM rax, object_type_call
+    jne .trg_store_init
+
+.trg_chk_new:
+    lea rdi, [rel trg_new_name]
+    call dunder_name_obj
+    mov r14, rax
+    mov r12, rbx
+.trg_new_loop:
+    test r12, r12
+    jz .trg_chk_init
+    extern object_type
+    IS_TYPE r12, object_type
+    je .trg_chk_init
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .trg_new_next
+    mov rsi, r14
+    call dict_get_mro
+    test rax, rax
+    jz .trg_new_next
+    DECREF_V rax, rdx
+    xor r14d, r14d
+    jmp .trg_store_init
+.trg_new_next:
+    MRO_NEXT r12, rbx
+    jmp .trg_new_loop
+
+.trg_chk_init:
+    lea rdi, [rel trg_init_name]
+    call dunder_name_obj
+    mov r14, rax
+    mov r12, rbx
+.trg_init_loop:
+    test r12, r12
+    jz .trg_init_trivial
+    IS_TYPE r12, object_type
+    je .trg_init_trivial
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .trg_init_next
+    mov rsi, r14
+    call dict_get_mro
+    test rax, rax
+    jz .trg_init_next
+    xor r14d, r14d
+    V_TEST_PTR rax, rdx
+    ja .trg_init_drop
+    extern func_type
+    IS_OBJ_TYPE rax, func_type
+    jne .trg_init_drop
+    mov r14, rax                    ; borrowed; kept alive by r12->tp_dict
+.trg_init_drop:
+    DECREF_V rax, rdx
+    jmp .trg_store_init
+.trg_init_next:
+    MRO_NEXT r12, rbx
+    jmp .trg_init_loop
+
+.trg_init_trivial:
+    mov r14d, HT_INIT_TRIVIAL
+
+.trg_store_init:
+%ifdef HELGRIND
+    lea rax, [rbx + PyHeapType.ht_init_func]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    mov [rbx + PyHeapType.ht_init_func], r14
 
 .trg_publish_flags:
     mov r8, ~(TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN | TYPE_FLAG_MRO_HAS_DATA_DESCR | \
-              TYPE_FLAG_HEAP_DATA_DESCR | TYPE_FLAG_HAS_DEL)
+              TYPE_FLAG_HEAP_DATA_DESCR | TYPE_FLAG_HAS_DEL | \
+              TYPE_FLAG_HAS_ABSTRACTMETHODS | TYPE_FLAG_EXC_SUBCLASS)
 .trg_cas:
     mov rax, [rbx + PyTypeObject.tp_flags]
     mov rdx, rax
@@ -2159,6 +2285,9 @@ section .rodata
 ig_getattr_name: db "__getattr__", 0
 ig_getattribute_name: db "__getattribute__", 0
 trg_del_name:         db "__del__", 0
+trg_abstract_name:    db "__abstractmethods__", 0
+trg_new_name:         db "__new__", 0
+trg_init_name:        db "__init__", 0
 
 section .bss
 type_version_counter: resd 1

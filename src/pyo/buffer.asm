@@ -648,11 +648,16 @@ DEF_FUNC_LOCAL mbuf_alloc, 8    ; + 1 push = 16, 16-aligned
     lea rsi, [rel mbuf_type]
     call gc_alloc
     mov rbx, rax
-    ; Zero payload past 24-byte header (112 bytes = 14 qwords)
+    ; Zero payload past 24-byte header (112 bytes = 7 * 16B)
     lea rdi, [rbx + PyManagedBufferObject.mb_exports]
-    mov ecx, (PyManagedBufferObject_size - 24) / 8
-    xor eax, eax
-    rep stosq
+    pxor xmm0, xmm0
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm0
+    movdqu [rdi + 32], xmm0
+    movdqu [rdi + 48], xmm0
+    movdqu [rdi + 64], xmm0
+    movdqu [rdi + 80], xmm0
+    movdqu [rdi + 96], xmm0
     mov rax, rbx
     pop rbx
     leave

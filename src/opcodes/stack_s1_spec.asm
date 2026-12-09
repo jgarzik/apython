@@ -480,48 +480,38 @@ DEF_FUNC_BARE op_compare_op_int_s1
 END_FUNC op_compare_op_int_s1
 
 ;; ============================================================================
-;; op_compare_op_int_jump_false_s1 (210) -> DISPATCH (S1 -> S0)
+;; Per-opcode fused int compare-and-branch handlers (State 1 -> State 0).
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_int_jump_false_s1
-    INT_PAIR_S1_OR_DEOPT .cijf_s1_deopt
-    cmp rdx, rax
-    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
-    movzx edx, byte [rbx + 3]
-    add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jnz .cijf_s1_no_jump
-    lea rbx, [rbx + rdx * 2]
-.cijf_s1_no_jump:
+%macro CMP_INT_JUMP_S1 2        ; %1 = handler name, %2 = jcc to take jump
+DEF_FUNC_BARE %1
+    mov rdx, [r13 - 8]
+    mov r8, rdx
+    and r8, r14
+    cmp r8, [rel v_int_lo]
+    jb %%deopt
     sub r13, 8
+    cmp rdx, r14
+    %2 %%take
+    DISPATCH_SKIP 2
+%%take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cijf_s1_deopt:
+%%deopt:
     VPUSH r14
     mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_int_jump_false_s1
+END_FUNC %1
+%endmacro
 
-;; ============================================================================
-;; op_compare_op_int_jump_true_s1 (211) -> DISPATCH (S1 -> S0)
-;; ============================================================================
-DEF_FUNC_BARE op_compare_op_int_jump_true_s1
-    INT_PAIR_S1_OR_DEOPT .cijt_s1_deopt
-    cmp rdx, rax
-    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
-    movzx edx, byte [rbx + 3]
-    add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jz .cijt_s1_no_jump
-    lea rbx, [rbx + rdx * 2]
-.cijt_s1_no_jump:
-    sub r13, 8
-    DISPATCH
-.cijt_s1_deopt:
-    VPUSH r14
-    mov byte [rbx - 2], 107
-    sub rbx, 2
-    DISPATCH
-END_FUNC op_compare_op_int_jump_true_s1
+CMP_INT_JUMP_S1 op_compare_op_int_jump_ae_s1, jae
+CMP_INT_JUMP_S1 op_compare_op_int_jump_a_s1,  ja
+CMP_INT_JUMP_S1 op_compare_op_int_jump_ne_s1, jne
+CMP_INT_JUMP_S1 op_compare_op_int_jump_e_s1,  je
+CMP_INT_JUMP_S1 op_compare_op_int_jump_be_s1, jbe
+CMP_INT_JUMP_S1 op_compare_op_int_jump_b_s1,  jb
 
 ;; ============================================================================
 ;; op_compare_op_float_s1 (57) -> DISPATCH_S1 (result bool in r14)
@@ -544,48 +534,81 @@ DEF_FUNC_BARE op_compare_op_float_s1
 END_FUNC op_compare_op_float_s1
 
 ;; ============================================================================
-;; op_compare_op_float_jump_false_s1 (212) -> DISPATCH (S1 -> S0)
+;; Per-opcode fused float compare-and-branch handlers (State 1 -> State 0).
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_float_jump_false_s1
-    FLOAT_PAIR_S1_OR_DEOPT .cfjf_s1_deopt
-    ucomisd xmm0, xmm1
-    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
-    movzx edx, byte [rbx + 3]
-    add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jnz .cfjf_s1_no_jump
-    lea rbx, [rbx + rdx * 2]
-.cfjf_s1_no_jump:
+%macro CMP_FLOAT_ORD_JUMP_S1 4  ; %1 = name, %2 = lhs xmm, %3 = rhs xmm, %4 = jcc
+DEF_FUNC_BARE %1
+    FLOAT_PAIR_S1_OR_DEOPT %%deopt
     sub r13, 8
+    ucomisd %2, %3
+    %4 %%take
+    DISPATCH_SKIP 2
+%%take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cfjf_s1_deopt:
+%%deopt:
     VPUSH r14
     mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_float_jump_false_s1
+END_FUNC %1
+%endmacro
+
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_lt_jf_s1, xmm1, xmm0, jbe
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_le_jf_s1, xmm1, xmm0, jb
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_gt_jf_s1, xmm0, xmm1, jbe
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_ge_jf_s1, xmm0, xmm1, jb
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_lt_jt_s1, xmm1, xmm0, ja
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_le_jt_s1, xmm1, xmm0, jae
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_gt_jt_s1, xmm0, xmm1, ja
+CMP_FLOAT_ORD_JUMP_S1 op_compare_op_float_ge_jt_s1, xmm0, xmm1, jae
 
 ;; ============================================================================
-;; op_compare_op_float_jump_true_s1 (213) -> DISPATCH (S1 -> S0)
+;; op_compare_op_float_ne_jt_s1 (233) -> DISPATCH (S1 -> S0; NaN jumps)
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_float_jump_true_s1
-    FLOAT_PAIR_S1_OR_DEOPT .cfjt_s1_deopt
-    ucomisd xmm0, xmm1
-    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
-    movzx edx, byte [rbx + 3]
-    add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jz .cfjt_s1_no_jump
-    lea rbx, [rbx + rdx * 2]
-.cfjt_s1_no_jump:
+DEF_FUNC_BARE op_compare_op_float_ne_jt_s1
+    FLOAT_PAIR_S1_OR_DEOPT .cfne_s1_deopt
     sub r13, 8
+    ucomisd xmm0, xmm1
+    jp .cfne_s1_take
+    jne .cfne_s1_take
+    DISPATCH_SKIP 2
+.cfne_s1_take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cfjt_s1_deopt:
+.cfne_s1_deopt:
     VPUSH r14
     mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_float_jump_true_s1
+END_FUNC op_compare_op_float_ne_jt_s1
+
+;; ============================================================================
+;; op_compare_op_float_eq_jt_s1 (234) -> DISPATCH (S1 -> S0; NaN falls through)
+;; ============================================================================
+DEF_FUNC_BARE op_compare_op_float_eq_jt_s1
+    FLOAT_PAIR_S1_OR_DEOPT .cfeq_s1_deopt
+    sub r13, 8
+    ucomisd xmm0, xmm1
+    jp .cfeq_s1_fall
+    je .cfeq_s1_take
+.cfeq_s1_fall:
+    DISPATCH_SKIP 2
+.cfeq_s1_take:
+    movzx ecx, byte [rbx + 3]
+    add rbx, 4
+    lea rbx, [rbx + rcx * 2]
+    DISPATCH
+.cfeq_s1_deopt:
+    VPUSH r14
+    mov byte [rbx - 2], 107
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_compare_op_float_eq_jt_s1
 
 ;; ============================================================================
 ;; S1 subscript handlers (21, 22): key in r14, container at [r13 - 8].

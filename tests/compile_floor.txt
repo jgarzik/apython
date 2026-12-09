@@ -134,6 +134,7 @@ test_call_instance
 test_call_kwargs_errors
 test_call_recursion
 test_call_spec
+test_call_type_spec
 test_cell_contents
 test_cjk_codec_runtime
 test_cjk_codec_state
@@ -175,6 +176,7 @@ test_code_lnotab
 test_code_localsplus
 test_code_replace
 test_collections_module
+test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
 test_comparisons

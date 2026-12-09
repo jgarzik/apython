@@ -895,6 +895,15 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     jmp .tsb_fail
 
 .tsb_commit:
+    ; In free-threaded mode, clear tp_version and quiesce IC readers BEFORE
+    ; releasing old bases so no concurrent CALL_TYPE_INIT reader can observe a
+    ; stale version pointing at an old base's __init__.
+    cmp byte [rel rt_threaded], 0
+    je .tsb_drop_refs
+    mov rdi, [rbp - TSB_CLS]
+    call type_clear_version_tree
+    call ic_read_quiesce
+.tsb_drop_refs:
     ; All MROs succeeded without reentrant override! Release old bases, old
     ; base, and snapshot MRO refs, then refresh slots, attr flags, and caches.
     mov rdi, [rbp - TSB_OLDB]

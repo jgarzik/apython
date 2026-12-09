@@ -13,7 +13,6 @@ are all welcome.
   `.asm` or `.inc` file.
 - [doc/divergences.md](doc/divergences.md): check here before reporting a
   difference from CPython.
-- [doc/todo.md](doc/todo.md): miscellaneous code-health to-do items.
 
 ## Ground rules
 

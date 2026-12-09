@@ -186,6 +186,8 @@ OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 ; CALL specializations (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
 OP_CALL_BUILTIN_METHOD       equ 28
+OP_CALL_TYPE_PLAIN           equ 29
+OP_CALL_TYPE_INIT            equ 34
 
 ; COMPARE_OP specializations (replace COMPARE_OP, 2 bytes, 1 CACHE)
 OP_COMPARE_OP_FLOAT          equ 57
@@ -236,13 +238,16 @@ OP_BINARY_OP_RSHIFT_INT      equ 207
 OP_BINARY_OP_POWER_INT       equ 208
 OP_BINARY_OP_TRUEDIV_INT     equ 209
 
-; COMPARE_OP fused with trailing POP_JUMP_IF_{FALSE,TRUE} (2 bytes, 1 CACHE)
-OP_COMPARE_OP_INT_JUMP_FALSE equ 210
-OP_COMPARE_OP_INT_JUMP_TRUE  equ 211
-OP_COMPARE_OP_FLOAT_JUMP_FALSE equ 212
-OP_COMPARE_OP_FLOAT_JUMP_TRUE equ 213
+; COMPARE_OP fused with trailing POP_JUMP_IF_{FALSE,TRUE} (2 bytes, 1 CACHE).
+; All slots >= 210 so eval_hook_thunk un-fuses them to OP_COMPARE_OP automatically.
+; Six int opcodes cover all 12 (LT|LE|EQ|NE|GT|GE) x (JF|JT) pairs (total order);
+; ten float opcodes cover all 12 pairs with full NaN semantics.
+OP_COMPARE_OP_INT_JUMP_AE    equ 210 ; LT+JF / GE+JT (jump if a >= b)
+OP_COMPARE_OP_INT_JUMP_A     equ 211 ; LE+JF / GT+JT (jump if a > b)
+OP_COMPARE_OP_FLOAT_LT_JF    equ 212 ; LT+JF (ucomisd r, l; jbe)
+OP_COMPARE_OP_FLOAT_LE_JF    equ 213 ; LE+JF (ucomisd r, l; jb)
 
-; Data-driven superinstructions (slots 214..221; second instruction stays intact
+; Data-driven superinstructions (slots 214..222; second instruction stays intact
 ; in co_code so mid-pair jump targets remain valid and code_despecialize_buf
 ; restores canonical bytecode by rewriting only the first opcode byte).
 OP_LOAD_FAST_LOAD_FAST          equ 214 ; LOAD_FAST + LOAD_FAST
@@ -254,6 +259,20 @@ OP_BINARY_OP_ADD_INT_STORE_FAST equ 219 ; BINARY_OP_ADD_INT + STORE_FAST (2B CAC
 OP_BINARY_OP_SUBTRACT_INT_STORE_FAST equ 220 ; BINARY_OP_SUBTRACT_INT + STORE_FAST (2B CACHE)
 OP_FOR_ITER_RANGE_STORE_FAST    equ 221 ; FOR_ITER_RANGE + STORE_FAST (2B CACHE)
 OP_CALL_LIST_APPEND_POP         equ 222 ; CALL 1 (list.append) + POP_TOP (6B CACHE)
+
+; Remaining per-opcode compare-and-branch fusions (slots 223..234, all >= 210)
+OP_COMPARE_OP_INT_JUMP_NE    equ 223 ; EQ+JF / NE+JT (jump if a != b)
+OP_COMPARE_OP_INT_JUMP_E     equ 224 ; NE+JF / EQ+JT (jump if a == b)
+OP_COMPARE_OP_INT_JUMP_BE    equ 225 ; GT+JF / LE+JT (jump if a <= b)
+OP_COMPARE_OP_INT_JUMP_B     equ 226 ; GE+JF / LT+JT (jump if a < b)
+OP_COMPARE_OP_FLOAT_GT_JF    equ 227 ; GT+JF (ucomisd l, r; jbe)
+OP_COMPARE_OP_FLOAT_GE_JF    equ 228 ; GE+JF (ucomisd l, r; jb)
+OP_COMPARE_OP_FLOAT_LT_JT    equ 229 ; LT+JT (ucomisd r, l; ja)
+OP_COMPARE_OP_FLOAT_LE_JT    equ 230 ; LE+JT (ucomisd r, l; jae)
+OP_COMPARE_OP_FLOAT_GT_JT    equ 231 ; GT+JT (ucomisd l, r; ja)
+OP_COMPARE_OP_FLOAT_GE_JT    equ 232 ; GE+JT (ucomisd l, r; jae)
+OP_COMPARE_OP_FLOAT_NE_JT    equ 233 ; EQ+JF / NE+JT (ucomisd l, r; jp/jne)
+OP_COMPARE_OP_FLOAT_EQ_JT    equ 234 ; EQ+JT / NE+JF (ucomisd l, r; !jp && je)
 
 ; MAKE_FUNCTION flags
 MAKE_FUNC_DEFAULTS  equ 0x01

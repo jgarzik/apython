@@ -168,12 +168,12 @@ DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
 .alloc_zeroed:
     push rdi
     call ap_malloc
-    pop rcx
+    pop rdx
     push rax
     mov rdi, rax
-    shr rcx, 3
-    xor eax, eax
-    rep stosq
+    xor esi, esi
+    extern ap_memset
+    call ap_memset
     pop rax
     ret
 END_FUNC slot_ensure_table
