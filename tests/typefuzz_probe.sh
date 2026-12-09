@@ -184,7 +184,7 @@ NCRASH=$(wc -l < "$WORK/crashes.txt")
 # Compare.  The key is the case expression, which is the first field, and the
 # answer is the rest of the line.  An address in a repr is not a difference.
 # ---------------------------------------------------------------------------
-scrub() { sed 's/0x[0-9a-f]*/0xADDR/g' "$1" | sed 's/[[:space:]]*$//' | sort; }
+scrub() { grep $'\t' "$1" | sed 's/0x[0-9a-f]*/0xADDR/g' | sed 's/[[:space:]]*$//' | sort; }
 scrub "$WORK/cpython.txt" > "$WORK/c.txt"
 scrub "$WORK/apython.txt" > "$WORK/a.txt"
 comm -12 "$WORK/c.txt" "$WORK/a.txt" | cut -f1 | sort > "$WORK/agree.txt"

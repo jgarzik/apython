@@ -1275,6 +1275,18 @@ DEF_FUNC str_method_translate, TRN_FRAME
 
 .trn_not_subscriptable:
     mov rsi, [rbp - TRN_TAB]
+    V_TEST_PTR rsi, rax
+    ja .trn_ns_inst
+    mov rax, [rsi + PyObject.ob_type]
+    test rax, rax
+    jz .trn_ns_inst
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .trn_ns_inst
+    CSTRING rdi, `type '\x01' is not subscriptable`
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
+    jmp .trn_fail_out
+.trn_ns_inst:
     CSTRING rdi, `'\x01' object is not subscriptable`
     call set_type_error_with_name
     jmp .trn_fail_out

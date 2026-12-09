@@ -876,6 +876,7 @@ test_richcompare_byname
 test_richcompare_int
 test_roadmap_review_fixes
 test_round
+test_round_and_typefuzz
 test_rsplit_boundaries
 test_scope_class_eval
 test_select_epoll

@@ -699,7 +699,9 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     IS_TYPE rcx, bytes_type
     je .ifb_have_bytes
 .ifb_convert:
-    ; int.from_bytes(0, 'big') must raise TypeError, not call bytes(0).
+    ; int.from_bytes(0, 'big'), int.from_bytes(True), and int.from_bytes('s')
+    ; all report "cannot convert '<type>' object to bytes" rather than calling
+    ; bytes(0) or bytes('s') ("string argument without an encoding").
     push rax
     push rsi
     mov rdi, rax
@@ -709,7 +711,13 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     pop rsi
     pop rax
     test edx, edx
-    jnz .ifb_int_err
+    jnz .ifb_conv_err
+    V_TEST_PTR rax, rcx
+    ja .ifb_conv_bytes
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .ifb_conv_err
+.ifb_conv_bytes:
     mov [rbp - IFB_VAL], rax
     mov [rbp - IFB_NARGS], rsi      ; a push here would misalign the call
     lea rdi, [rel bytes_type]
@@ -810,8 +818,10 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     call set_type_error_counted
     jmp .ifb_failed
 
-.ifb_int_err:
-    SET_EXC exc_TypeError_type, "cannot convert 'int' object to bytes"
+.ifb_conv_err:
+    CSTRING rdi, `cannot convert '\x01' object to bytes`
+    mov rsi, rax
+    call set_type_error_with_name
     jmp .ifb_failed
 .ifb_error:
     SET_EXC exc_TypeError_type, "from_bytes() requires (bytes, byteorder) arguments"
@@ -2056,11 +2066,29 @@ END_FUNC complex_method_getnewargs
 ;; ============================================================================
 
 ;; int_method_round(rdi = args, rsi = nargs) -> rax = rounded Value, or 0 on error
+;; Fails: 0
+;; int.__round__(ndigits) rejects None (unlike round(x, None) and float.__round__(None)).
 global int_method_round
 DEF_FUNC_BARE int_method_round
+    cmp rsi, 2
+    jne .imr_forward
+    mov rax, [rdi + ARG1]
+    IS_NONE rax
+    jne .imr_forward
+    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
+    mov rsi, rax
+    jmp set_type_error_with_name
+.imr_forward:
     extern builtin_round_fn
     jmp builtin_round_fn
 END_FUNC int_method_round
+
+;; float_method_round(rdi = args, rsi = nargs) -> rax = rounded Value, or 0 on error
+;; Fails: 0
+global float_method_round
+DEF_FUNC_BARE float_method_round
+    jmp builtin_round_fn
+END_FUNC float_method_round
 
 ;; int.is_integer(self) -> True, always
 global int_method_is_integer

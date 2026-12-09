@@ -462,7 +462,8 @@ DEF_FUNC init_num_types, INN_FRAME
     ; float's four.  __floor__ and __ceil__ do exactly what MATH_ROUNDER's
     ; native arm does, because adding them newly routes a float SUBCLASS
     ; instance through the dunder: that arm reaches only an immediate.
-    ADD_FN_N mn___round__, int_method_round, 1, 2
+    extern float_method_round
+    ADD_FN_N mn___round__, float_method_round, 1, 2
 
     extern float_method_floor
     ADD_FN_N mn___floor__, float_method_floor, 1, 1

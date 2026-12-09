@@ -485,7 +485,9 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     FAIL exc_ValueError_type, "complex modulo", .pow_propagate
 
 .pow_not_all_ints:
-    FAIL exc_TypeError_type, "pow() 3rd argument not allowed unless all arguments are integers", .pow_propagate
+    mov rdi, r13
+    call pow_set_ternary_type_error
+    jmp .pow_propagate
 
 .pow_not_invertible:
     SET_EXC exc_ValueError_type, "base is not invertible for the given modulus"
@@ -563,3 +565,92 @@ DEF_FUNC_LOCAL pow_clear_mpz
     leave
     ret
 END_FUNC pow_clear_mpz
+
+;; ============================================================================
+;; pow_is_float(rdi = Value) -> eax = 1 if float (or float subclass), else 0
+;; ============================================================================
+DEF_FUNC_LOCAL pow_is_float
+    V_IS_FLOAT rdi, rax
+    jb .pif_yes
+    V_TEST_PTR rdi, rax
+    ja .pif_no
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
+    jnz .pif_yes
+.pif_no:
+    xor eax, eax
+    leave
+    ret
+.pif_yes:
+    mov eax, 1
+    leave
+    ret
+END_FUNC pow_is_float
+
+;; ============================================================================
+;; pow_set_ternary_type_error(rdi = args Value[3]) -> void
+;; Matches CPython: if any operand is a float, float_pow reports
+;; "pow() 3rd argument not allowed unless all arguments are integers";
+;; otherwise ternary_op1 reports "unsupported operand type(s) for ** or pow(): ...".
+;; ============================================================================
+PST_ARGS  equ 8
+PST_T0    equ 16
+PST_T1    equ 24
+PST_T2    equ 32
+PST_FRAME equ 40                ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL pow_set_ternary_type_error, PST_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - PST_ARGS], rdi
+
+    mov rdi, [rbx]
+    call pow_is_float
+    test eax, eax
+    jnz .pst_float_msg
+    mov rdi, [rbx + ARG1]
+    call pow_is_float
+    test eax, eax
+    jnz .pst_float_msg
+    mov rdi, [rbx + ARG2]
+    call pow_is_float
+    test eax, eax
+    jz .pst_unsupported
+
+.pst_float_msg:
+    SET_EXC exc_TypeError_type, "pow() 3rd argument not allowed unless all arguments are integers"
+    pop rbx
+    leave
+    ret
+
+.pst_unsupported:
+    extern value_type
+    mov rdi, [rbx]
+    call value_type
+    mov rax, [rax + PyTypeObject.tp_name]
+    mov [rbp - PST_T0], rax
+    mov rdi, [rbx + ARG1]
+    call value_type
+    mov rax, [rax + PyTypeObject.tp_name]
+    mov [rbp - PST_T1], rax
+    mov rdi, [rbx + ARG2]
+    call value_type
+    mov rax, [rax + PyTypeObject.tp_name]
+    mov [rbp - PST_T2], rax
+
+    TS_LEA rdi, ts_errbuf
+    mov esi, 256
+    CSTRING rdx, "unsupported operand type(s) for ** or pow(): '%s', '%s', '%s'"
+    mov rcx, [rbp - PST_T0]
+    mov r8, [rbp - PST_T1]
+    mov r9, [rbp - PST_T2]
+    xor eax, eax
+    extern snprintf
+    call snprintf wrt ..plt
+
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    pop rbx
+    leave
+    ret
+END_FUNC pow_set_ternary_type_error

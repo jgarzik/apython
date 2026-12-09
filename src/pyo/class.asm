@@ -1273,7 +1273,10 @@ DEF_FUNC type_call
     ret
 
 .type_three_bad_name:
-    FAIL exc_TypeError_type, "type() argument 1 must be str", .type_three_fail
+    CSTRING rdi, `type.__new__() argument 1 must be str, not \x02`
+    mov rsi, [rbx]
+    call set_type_error_with_name
+    jmp .type_three_fail
 .type_three_bad_bases:
     FAIL exc_TypeError_type, "type() argument 2 must be a tuple of at most one base", .type_three_fail
 .type_three_bad_base:
