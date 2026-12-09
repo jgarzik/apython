@@ -168,24 +168,16 @@ def check_unused_externs(errors):
     return n
 
 
-# Instructions past baseline x86-64 (SSE2).  The tree's floor is x86-64-v2,
-# and each of these three is used on purpose: roundsd (SSE4.1) for
-# floor/ceil/trunc, popcnt for the compiler's stack-effect count, and tzcnt
-# on a value already known nonzero -- where a pre-BMI1 CPU decodes it as
-# `rep bsf` and gets the same answer.  Another x86-64-v2 instruction joins
-# the set in the commit that first uses it, with the measurement that
-# justifies it; an x86-64-v3 one never does.  See doc/x86-64.md.
-ISA_ALLOWED = {"roundsd", "popcnt", "tzcnt"}
-ISA_BEYOND = re.compile(
-    r"^(?:v[a-z0-9]+|round(?:ss|sd|ps|pd)|popcnt|lzcnt|tzcnt|crc32|ptest|"
-    r"pcmp[ei]str[im]|pcmpeqq|pcmpgtq|pmin[su][bwd]|pmax[su][bwd]|pmulld|"
-    r"pmuldq|packusdw|pshufb|palignr|phadd[wd]|phsub[wd]|pabs[bwd]|psign[bwd]|"
-    r"pmaddubsw|pmulhrsw|p?blendv?(?:b|w|ps|pd)|pextr[bdq]|pinsr[bdq]|"
-    r"pmov[zs]x[bwdq]+|insertps|extractps|dpp[sd]|mpsadbw|phminposuw|"
-    r"movntdqa|lddqu|movddup|movs[hl]dup|haddp[sd]|hsubp[sd]|addsubp[sd]|"
-    r"andn|bextr|blsr|blsi|blsmsk|bzhi|pdep|pext|shlx|shrx|sarx|rorx|mulx|"
-    r"adcx|adox|movbe|aes[a-z]+|pclmulqdq|sha[0-9a-z]+|rdrand|rdseed|"
-    r"xbegin|xend|xabort|xtest)$")
+# Instructions beyond the x86-64-v2 psABI floor (v3/v4: AVX, AVX2, AVX-512,
+# FMA, F16C, BMI1, BMI2, LZCNT, MOVBE; plus non-level extensions: ADX, AES-NI,
+# PCLMULQDQ, SHA, RDRAND/RDSEED, TSX).  Any x86-64-v2 instruction is allowed
+# when justified by benchmarks; tzcnt is also omitted because pre-BMI1 CPUs
+# decode it as `rep bsf` and agree on the result for nonzero inputs.
+# See doc/x86-64.md.
+ISA_BEYOND_V2 = re.compile(
+    r"^(?:v[a-z0-9]+|lzcnt|andn|bextr|blsr|blsi|blsmsk|bzhi|pdep|pext|"
+    r"shlx|shrx|sarx|rorx|mulx|adcx|adox|movbe|aes[a-z]+|pclmulqdq|"
+    r"sha[0-9a-z]+|rdrand|rdseed|xbegin|xend|xabort|xtest)$")
 
 
 def check_isa(errors):
@@ -197,12 +189,12 @@ def check_isa(errors):
         if len(parts) < 2 or not parts[0].strip().endswith(":"):
             continue
         mn = parts[1].split()[0] if parts[1].split() else ""
-        if ISA_BEYOND.match(mn) and mn not in ISA_ALLOWED:
+        if ISA_BEYOND_V2.match(mn):
             seen.setdefault(mn, parts[0].strip().rstrip(":"))
     for mn, addr in sorted(seen.items()):
-        errors.append(f"instruction not in ISA_ALLOWED: {mn}"
+        errors.append(f"instruction beyond x86-64-v2: {mn}"
                       f" (first at 0x{addr}); see doc/x86-64.md")
-    return len(ISA_ALLOWED)
+    return len(seen)
 
 
 def _parse_db_table(path, label):

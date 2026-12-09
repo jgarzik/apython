@@ -82,8 +82,8 @@ every instruction in the binary is assumed present.
 - **Check a machine.** `/lib64/ld-linux-x86-64.so.2 --help` lists the levels
   glibc detects.
 
-[doc/x86-64.md](doc/x86-64.md) records which v2 instructions the tree uses
-and the instruction-selection rules it follows.
+[doc/x86-64.md](doc/x86-64.md) covers the x86-64-v2 target policy,
+instruction-selection rules, and how changes are measured.
 
 ## Quick start
 
