@@ -19,11 +19,10 @@ extern obj_is_true
 extern exc_TypeError_type
 extern exc_StopIteration_type
 extern tuple_new
-extern list_new
+extern list_from_iterable
 extern obj_richcompare_bool
 extern set_exception
 extern int_type
-extern list_append
 extern int_to_i64
 extern list_method_sort
 extern type_type
@@ -2233,19 +2232,13 @@ END_FUNC reversed_dealloc
 SO_ARGS       equ 8
 SO_NARGS      equ 16
 SO_SORT_BUF   equ 72     ; base of sort args buffer (slots at -72, -64, ..., -24)
-SO_EXC        equ 80     ; the exception pending before iteration began
-SO_KW         equ 88     ; consumed kw_names_pending tuple (borrowed from CALL)
-SO_ALLOC_BUF  equ 96     ; heap buffer if n_kw > 6, else 0
-SO_FRAME      equ 104       ; + 3 pushes = 128, 16-aligned.  It said "+ 0
-                            ; pushes" and there are three below, so every call
-                            ; in this body was eight bytes out -- including
-                            ; list.sort, whose comparisons reach int_compare
-                            ; and so GMP.
+SO_KW         equ 80     ; consumed kw_names_pending tuple (borrowed from CALL)
+SO_ALLOC_BUF  equ 88     ; heap buffer if n_kw > 6, else 0
+SO_FRAME      equ 104    ; + 3 pushes = 128, 16-aligned
 DEF_FUNC builtin_sorted, SO_FRAME
-    push rbx                    ; before DUNDER_EXC_SAVE, not after: a push
-    push r12                    ; that follows any other instruction is a push
-    push r13                    ; lint.py's check_alignment cannot count
-    DUNDER_EXC_SAVE [rbp - SO_EXC]
+    push rbx
+    push r12
+    push r13
 
     mov [rbp - SO_ARGS], rdi    ; save original args
     mov [rbp - SO_NARGS], rsi   ; save original nargs
@@ -2268,49 +2261,12 @@ DEF_FUNC builtin_sorted, SO_FRAME
     cmp rax, 1
     jne .sorted_error
 
-    ; Get iterator from args[0]
-    mov rax, rdi
-    mov rdi, [rax]              ; args[0]
-    call get_iterator
+    ; Materialize args[0] into a fresh list using list_from_iterable's bulk
+    ; container fast paths (list, tuple, dict, set, frozenset, range, str).
+    mov rdi, [rdi]              ; args[0]
+    call list_from_iterable
     ERR_NULL .sorted_fail
-    mov rbx, rax               ; rbx = iterator
-
-    ; Create new empty list
-    xor edi, edi
-    call list_new
-    mov r12, rax               ; r12 = new list
-
-.sorted_loop:
-    mov rdi, rbx
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    call rax
-    test rax, rax
-    jz .sorted_done_iter
-
-    push rax
-    sub rsp, 8
-    mov rdi, r12
-    mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
-    add rsp, 16
-    jmp .sorted_loop
-
-.sorted_done_iter:
-    mov rdi, rbx
-    call obj_decref
-
-    ; call_iternext answers NULL both for a clean exhaustion and for a
-    ; __next__ that raised something other than StopIteration -- it clears
-    ; StopIteration itself and leaves anything else pending.  list() checks;
-    ; sorted() did not, so sorted(x) quietly returned a partial result while
-    ; the exception waited to surface somewhere unrelated.  The comparison is
-    ; against the value saved on entry, not against 0: current_exception is
-    ; also the exception *being handled*, so inside an `except` block a bare
-    ; test made sorted() re-raise it.
-    EXC_RAISED_SINCE [rbp - SO_EXC], rax, .sorted_propagate
+    mov r12, rax                ; r12 = new list
 
     ; Build args for list_method_sort
     mov rax, [rbp - SO_KW]
@@ -2391,7 +2347,6 @@ DEF_FUNC builtin_sorted, SO_FRAME
     xor edx, edx
     call set_type_error_counted
     jmp .sorted_fail
-.sorted_propagate:              ; the iterable raised part-way
 .sorted_sort_raised:
     mov rdi, r12                ; the list we built and were about to return
     call obj_decref

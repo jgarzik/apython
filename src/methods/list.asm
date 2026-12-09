@@ -1423,6 +1423,11 @@ DEF_FUNC list_method_extend, LE_FRAME
     extern dict_values_view_type
     IS_TYPE rax, dict_values_view_type
     je .extend_dict_view_vals
+    extern set_type
+    IS_TYPE rax, set_type
+    je .extend_set
+    IS_TYPE rax, frozenset_type
+    je .extend_set
     IS_TYPE rax, str_type
     jne .extend_generic
     mov r13, [r12 + PyStrObject.ob_size]
@@ -1529,6 +1534,14 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rsi, [r12 + PyDictViewObject.dv_dict]
     mov edx, 1
     call list_extend_from_dict
+    ERR_M1 .extend_iter_raised
+    jmp .extend_done
+
+.extend_set:
+    mov rdi, [rbp - LE_SELF]
+    mov rsi, r12
+    extern list_extend_from_set
+    call list_extend_from_set
     ERR_M1 .extend_iter_raised
     jmp .extend_done
 
