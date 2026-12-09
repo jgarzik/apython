@@ -115,6 +115,8 @@ END_FUNC sort_cmp_float
 ;; differing byte in the most significant position where it belongs.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL sort_cmp_str
+    cmp rdi, rsi
+    je .scs_false
     mov r10, [rdi + PyStrObject.ob_size]
     mov r11, [rsi + PyStrObject.ob_size]
     mov rdx, r10
@@ -122,9 +124,9 @@ DEF_FUNC_BARE_LOCAL sort_cmp_str
     cmova rdx, r11              ; the shorter of the two
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rsi + PyStrObject.data]
-.scs_qword:
     cmp rdx, 8
-    jb .scs_byte
+    jb .scs_short
+.scs_qword:
     mov r8, [rdi]
     mov r9, [rsi]
     cmp r8, r9
@@ -132,7 +134,15 @@ DEF_FUNC_BARE_LOCAL sort_cmp_str
     add rdi, 8
     add rsi, 8
     sub rdx, 8
-    jmp .scs_qword
+    cmp rdx, 8
+    jae .scs_qword
+    test rdx, rdx
+    jz .scs_prefix
+    ; Overlapping tail qword: min_len >= 8 so [rdi + rdx - 8] is in bounds.
+    mov r8, [rdi + rdx - 8]
+    mov r9, [rsi + rdx - 8]
+    cmp r8, r9
+    je .scs_prefix
 .scs_qword_differs:
     bswap r8
     bswap r9
@@ -140,27 +150,61 @@ DEF_FUNC_BARE_LOCAL sort_cmp_str
     cmp r8, r9
     setb al
     ret
-.scs_byte:
+.scs_short:
+    cmp rdx, 4
+    jb .scs_lt4
+    mov r8d, [rdi]
+    mov r9d, [rsi]
+    cmp r8d, r9d
+    jne .scs_dword_differs
+    cmp rdx, 4
+    je .scs_prefix
+    ; Overlapping tail dword for lengths 5..7.
+    mov r8d, [rdi + rdx - 4]
+    mov r9d, [rsi + rdx - 4]
+    cmp r8d, r9d
+    je .scs_prefix
+.scs_dword_differs:
+    bswap r8d
+    bswap r9d
+    xor eax, eax
+    cmp r8d, r9d
+    setb al
+    ret
+.scs_lt4:
+    cmp rdx, 2
+    jb .scs_lt2
+    movzx r8d, word [rdi]
+    movzx r9d, word [rsi]
+    cmp r8d, r9d
+    jne .scs_dword_differs      ; bswap puts byte 0 in [31:24], byte 1 in [23:16]
+    cmp rdx, 2
+    je .scs_prefix
+    movzx r8d, byte [rdi + 2]
+    movzx r9d, byte [rsi + 2]
+    cmp r8d, r9d
+    jne .scs_u32_differs
+    jmp .scs_prefix
+.scs_lt2:
     test rdx, rdx
     jz .scs_prefix
     movzx r8d, byte [rdi]
     movzx r9d, byte [rsi]
     cmp r8d, r9d
-    jne .scs_byte_differs
-    inc rdi
-    inc rsi
-    dec rdx
-    jmp .scs_byte
-.scs_byte_differs:
-    xor eax, eax
-    cmp r8d, r9d
-    setb al
-    ret
+    jne .scs_u32_differs
 .scs_prefix:
     ; The common prefix matched: the shorter string is the smaller one.
     xor eax, eax
     cmp r10, r11
     setb al
+    ret
+.scs_u32_differs:
+    xor eax, eax
+    cmp r8d, r9d
+    setb al
+    ret
+.scs_false:
+    xor eax, eax
     ret
 END_FUNC sort_cmp_str
 
@@ -318,100 +362,135 @@ DEF_FUNC_BARE_LOCAL sort_scan_types
     cmp rsi, 2
     jb .sst_ret
     lea rsi, [rdi + rsi*8]      ; one past the last key
-    xor r9d, r9d                ; r9 = the keys are tuples, so far
 
-    ; The first key decides which question the loop is asking.
+    ; Peek at keys[0] once and jump straight into a tight homogeneous scan.
     mov r8, [rdi]
-    V_TEST_PTR r8, rax
-    ja .sst_scan
-    IS_OBJ_TYPE r8, tuple_type
-    jne .sst_scan
-    cmp qword [r8 + PyTupleObject.ob_size], 0
-    jle .sst_scan
-    mov r9d, 1
-
-.sst_scan:
-    mov r10, -1                 ; r10 = the kind: -1 undecided, -2 mixed
-.sst_loop:
-    cmp rdi, rsi
-    jae .sst_done
-    mov r8, [rdi]
-    add rdi, 8
-    test r9, r9
-    jz .sst_have_probe
-
-    ; Every key has to be an exact tuple with something in it, or there is no
-    ; first element to compare and the whole idea is off.
-    V_TEST_PTR r8, rax
-    ja .sst_not_tuples
-    lea rax, [rel tuple_type]
-    cmp [r8 + PyObject.ob_type], rax
-    jne .sst_not_tuples
-    cmp qword [r8 + PyTupleObject.ob_size], 0
-    jle .sst_not_tuples
-    mov rax, [r8 + PyTupleObject.ob_item]
-    mov r8, [rax]               ; the first element is what is classified
-
-.sst_have_probe:
-    ; 1 = int immediate, 2 = float immediate, 3 = exact str, 0 = anything else
-    xor eax, eax
-    V_IS_INT r8, rcx
-    jb .sst_not_int
-    mov eax, 1
-    jmp .sst_have_kind
-.sst_not_int:
+    mov r11, [rel v_int_lo]
+    cmp r8, r11
+    jae .sst_fast_int
     V_IS_FLOAT r8, rcx
-    jae .sst_not_float
-    mov eax, 2
-    jmp .sst_have_kind
-.sst_not_float:
-    V_TEST_PTR r8, rcx
-    ja .sst_have_kind
-    IS_OBJ_TYPE r8, str_type
-    jne .sst_have_kind
-    mov eax, 3
-.sst_have_kind:
-    cmp r10, -1
-    jne .sst_compare_kind
-    mov r10, rax                ; the first one is the claim
-    jmp .sst_loop
-.sst_compare_kind:
-    cmp rax, r10
-    je .sst_loop
-    ; Mixed.  With plain keys there is nothing left to learn; with tuples the
-    ; loop still has to prove that every key IS one.
-    mov r10, -2
-    test r9, r9
-    jnz .sst_loop
-    jmp .sst_done
+    jb .sst_fast_float
+    mov r11, [rel v_ptr_max_m1]
+    lea rax, [r8 - 1]
+    cmp rax, r11
+    ja .sst_ret                 ; NULL or other immediate -> keep general
+    mov r10, [r8 + PyObject.ob_type]
+    IS_TYPE r10, str_type
+    je .sst_fast_str
+    IS_TYPE r10, tuple_type
+    jne .sst_ret
+    cmp qword [r8 + PyTupleObject.ob_size], 0
+    jle .sst_ret
+    jmp .sst_tuple_scan
 
-.sst_not_tuples:
-    ; One key is not a tuple, so neither the tuple comparator nor anything
-    ; learned about first elements applies.
-    ret
-
-.sst_done:
-    ; r10 names the comparator the probed values earned.
-    lea rax, [rel sort_cmp_general]
-    cmp r10, 1
-    jne .sst_try_float
+.sst_fast_int:
+    add rdi, 8
+.sst_int_loop:
+    cmp rdi, rsi
+    jae .sst_set_int
+    cmp [rdi], r11
+    jb .sst_ret
+    add rdi, 8
+    jmp .sst_int_loop
+.sst_set_int:
     lea rax, [rel sort_cmp_int]
-    jmp .sst_have_cmp
-.sst_try_float:
-    cmp r10, 2
-    jne .sst_try_str
-    lea rax, [rel sort_cmp_float]
-    jmp .sst_have_cmp
-.sst_try_str:
-    cmp r10, 3
-    jne .sst_have_cmp
-    lea rax, [rel sort_cmp_str]
-.sst_have_cmp:
-    test r9, r9
-    jnz .sst_tuples
     mov [rbx + MS_CMP], rax
     ret
-.sst_tuples:
+
+.sst_fast_float:
+    add rdi, 8
+.sst_float_loop:
+    cmp rdi, rsi
+    jae .sst_set_float
+    mov r8, [rdi]
+    V_IS_FLOAT r8, rcx
+    jae .sst_ret
+    add rdi, 8
+    jmp .sst_float_loop
+.sst_set_float:
+    lea rax, [rel sort_cmp_float]
+    mov [rbx + MS_CMP], rax
+    ret
+
+.sst_fast_str:
+    ; r11 = v_ptr_max_m1, r10 = str_type
+    add rdi, 8
+.sst_str_loop:
+    cmp rdi, rsi
+    jae .sst_set_str
+    mov r8, [rdi]
+    lea rax, [r8 - 1]
+    cmp rax, r11
+    ja .sst_ret
+    cmp [r8 + PyObject.ob_type], r10
+    jne .sst_ret
+    add rdi, 8
+    jmp .sst_str_loop
+.sst_set_str:
+    lea rax, [rel sort_cmp_str]
+    mov [rbx + MS_CMP], rax
+    ret
+
+.sst_tuple_scan:
+    mov r10, -1                 ; r10 = first-element kind: -1 undecided, -2 mixed
+.sst_tloop:
+    cmp rdi, rsi
+    jae .sst_tdone
+    mov r8, [rdi]
+    add rdi, 8
+    V_TEST_PTR r8, rax
+    ja .sst_ret
+    IS_OBJ_TYPE r8, tuple_type
+    jne .sst_ret
+    cmp qword [r8 + PyTupleObject.ob_size], 0
+    jle .sst_ret
+    cmp r10, -2
+    je .sst_tloop               ; first elements already mixed; still verify tuples
+    mov rax, [r8 + PyTupleObject.ob_item]
+    mov r8, [rax]
+    xor eax, eax
+    V_IS_INT r8, rcx
+    jb .sst_t_not_int
+    mov eax, 1
+    jmp .sst_t_have_kind
+.sst_t_not_int:
+    V_IS_FLOAT r8, rcx
+    jae .sst_t_not_float
+    mov eax, 2
+    jmp .sst_t_have_kind
+.sst_t_not_float:
+    V_TEST_PTR r8, rcx
+    ja .sst_t_have_kind
+    IS_OBJ_TYPE r8, str_type
+    jne .sst_t_have_kind
+    mov eax, 3
+.sst_t_have_kind:
+    cmp r10, -1
+    jne .sst_t_cmp_kind
+    mov r10, rax
+    jmp .sst_tloop
+.sst_t_cmp_kind:
+    cmp rax, r10
+    je .sst_tloop
+    mov r10, -2
+    jmp .sst_tloop
+
+.sst_tdone:
+    lea rax, [rel sort_cmp_general]
+    cmp r10, 1
+    jne .sst_t_try_float
+    lea rax, [rel sort_cmp_int]
+    jmp .sst_t_set
+.sst_t_try_float:
+    cmp r10, 2
+    jne .sst_t_try_str
+    lea rax, [rel sort_cmp_float]
+    jmp .sst_t_set
+.sst_t_try_str:
+    cmp r10, 3
+    jne .sst_t_set
+    lea rax, [rel sort_cmp_str]
+.sst_t_set:
     mov [rbx + MS_ELEMCMP], rax
     lea rax, [rel sort_cmp_tuple]
     mov [rbx + MS_CMP], rax
@@ -543,6 +622,10 @@ DEF_FUNC_LOCAL sort_count_run, SCR_FRAME
     mov eax, 1                  ; one element left: a run of one
     jmp .scr_out
 .scr_have_two:
+    ; Fast inline path for homogeneous immediate ints (no indirect calls).
+    CMP_SYM qword [rbx + MS_CMP], sort_cmp_int
+    je .scr_int_fast
+
     mov qword [rbp - SCR_N], 2
 
     ; keys[lo+1] < keys[lo] ?  Then the run is descending.
@@ -613,6 +696,74 @@ DEF_FUNC_LOCAL sort_count_run, SCR_FRAME
     pop r12
     leave
     ret
+.scr_int_fast:
+    mov r8, [rbx + MS_KEYS]
+    mov rcx, rax                ; lo + 1
+    mov r9, [r8 + rdi*8]        ; keys[lo]
+    mov r10, [r8 + rcx*8]       ; keys[lo + 1]
+    inc rcx                     ; next index = lo + 2
+    cmp r10, r9
+    jb .scr_int_desc
+    mov r9, r10
+.scr_int_asc_loop:
+    cmp rcx, rsi
+    jae .scr_int_asc_done
+    test ecx, 4095
+    jz .scr_int_asc_stw
+.scr_int_asc_cmp:
+    mov r10, [r8 + rcx*8]
+    cmp r10, r9
+    jb .scr_int_asc_done
+    mov r9, r10
+    inc rcx
+    jmp .scr_int_asc_loop
+.scr_int_asc_stw:
+    cmp dword [rel stw_requested], 0
+    je .scr_int_asc_cmp
+    mov r12, rcx
+    call stw_safepoint
+    mov rcx, r12
+    mov rdi, [rbp - SCR_LO]
+    mov rsi, [rbp - SCR_HI]
+    mov r8, [rbx + MS_KEYS]
+    mov r9, [r8 + rcx*8 - 8]
+    jmp .scr_int_asc_cmp
+.scr_int_asc_done:
+    mov rax, rcx
+    sub rax, rdi
+    jmp .scr_out
+.scr_int_desc:
+    mov r9, r10
+.scr_int_desc_loop:
+    cmp rcx, rsi
+    jae .scr_int_desc_done
+    test ecx, 4095
+    jz .scr_int_desc_stw
+.scr_int_desc_cmp:
+    mov r10, [r8 + rcx*8]
+    cmp r10, r9
+    jae .scr_int_desc_done
+    mov r9, r10
+    inc rcx
+    jmp .scr_int_desc_loop
+.scr_int_desc_stw:
+    cmp dword [rel stw_requested], 0
+    je .scr_int_desc_cmp
+    mov r12, rcx
+    call stw_safepoint
+    mov rcx, r12
+    mov rdi, [rbp - SCR_LO]
+    mov rsi, [rbp - SCR_HI]
+    mov r8, [rbx + MS_KEYS]
+    mov r9, [r8 + rcx*8 - 8]
+    jmp .scr_int_desc_cmp
+.scr_int_desc_done:
+    mov [rbp - SCR_N], rcx
+    sub [rbp - SCR_N], rdi
+    mov rsi, rcx                ; hi = lo + n (rdi is still lo)
+    call sort_reverse
+    mov rax, [rbp - SCR_N]
+    jmp .scr_out
 .scr_error:
     mov rax, -1
     pop r13
@@ -648,8 +799,16 @@ DEF_FUNC_LOCAL sort_binarysort, SBS_FRAME
     mov r12, rdx                ; start
 
     cmp r12, rdi
-    jne .sbs_outer
+    jne .sbs_dispatch
     inc r12                     ; a single element is a sorted prefix
+
+.sbs_dispatch:
+    cmp qword [rbx + MS_VALUES], 0
+    jne .sbs_outer
+    CMP_SYM qword [rbx + MS_CMP], sort_cmp_int
+    je .sbs_int_fast
+    CMP_SYM qword [rbx + MS_CMP], sort_cmp_str
+    je .sbs_str_fast
 
 .sbs_outer:
     cmp r12, [rbp - SBS_HI]
@@ -733,6 +892,96 @@ DEF_FUNC_LOCAL sort_binarysort, SBS_FRAME
     pop r12
     leave
     ret
+
+; Specialized inline branchless binarysort for immediate ints (no key=).
+.sbs_int_fast:
+    mov r8, [rbx + MS_KEYS]
+    mov r9, rsi                 ; hi
+    mov r10, rdi                ; lo
+.sbs_int_outer:
+    cmp r12, r9
+    jae .sbs_ok
+    mov r15, [r8 + r12*8]       ; pivot
+    mov r13, r10                ; l = lo
+    mov r14, r12                ; r = start
+.sbs_int_bs:
+    lea rax, [r13 + r14]
+    shr rax, 1                  ; m = (l + r) >> 1
+    lea rcx, [rax + 1]
+    cmp r15, [r8 + rax*8]       ; pivot < keys[m] ?
+    cmovb r14, rax              ; r = m
+    cmovae r13, rcx             ; l = m + 1
+    cmp r13, r14
+    jb .sbs_int_bs
+    mov rcx, r12
+.sbs_int_slide:
+    cmp rcx, r13
+    jbe .sbs_int_place
+    mov rdx, [r8 + rcx*8 - 8]
+    mov [r8 + rcx*8], rdx
+    dec rcx
+    jmp .sbs_int_slide
+.sbs_int_place:
+    mov [r8 + r13*8], r15
+    inc r12
+    jmp .sbs_int_outer
+
+; Specialized binarysort for exact str (no key=): inline identity and first-byte
+; checks avoid calling sort_cmp_str on most probes, and sort_cmp_str cannot fail.
+.sbs_str_fast:
+.sbs_str_outer:
+    cmp r12, [rbp - SBS_HI]
+    jae .sbs_ok
+    mov rax, [rbx + MS_KEYS]
+    mov r15, [rax + r12*8]      ; pivot (PyStrObject*)
+    mov r13, [rbp - SBS_LO]     ; l = lo
+    mov r14, r12                ; r = start
+.sbs_str_bs:
+    cmp r13, r14
+    jae .sbs_str_place
+    lea rax, [r13 + r14]
+    shr rax, 1                  ; m = (l + r) >> 1
+    mov rcx, [rbx + MS_KEYS]
+    mov rsi, [rcx + rax*8]      ; keys[m] (PyStrObject*)
+    cmp r15, rsi
+    je .sbs_str_right           ; identical pointer => not less
+    movzx edx, byte [r15 + PyStrObject.data]
+    movzx ecx, byte [rsi + PyStrObject.data]
+    cmp edx, ecx
+    jne .sbs_str_byte0          ; distinct first byte (NUL for "") settles order
+    mov [rbp - SBS_M], rax
+    mov rdi, r15
+    call sort_cmp_str
+    test eax, eax
+    jz .sbs_str_right_m
+    mov r14, [rbp - SBS_M]
+    jmp .sbs_str_bs
+.sbs_str_byte0:
+    lea rcx, [rax + 1]
+    cmovb r14, rax
+    cmovae r13, rcx
+    jmp .sbs_str_bs
+.sbs_str_right:
+    lea r13, [rax + 1]
+    jmp .sbs_str_bs
+.sbs_str_right_m:
+    mov r13, [rbp - SBS_M]
+    inc r13
+    jmp .sbs_str_bs
+.sbs_str_place:
+    mov rax, [rbx + MS_KEYS]
+    mov rcx, r12
+.sbs_str_slide:
+    cmp rcx, r13
+    jbe .sbs_str_put
+    mov rdx, [rax + rcx*8 - 8]
+    mov [rax + rcx*8], rdx
+    dec rcx
+    jmp .sbs_str_slide
+.sbs_str_put:
+    mov [rax + r13*8], r15
+    inc r12
+    jmp .sbs_str_outer
 .sbs_error:
     mov eax, -1
     pop r15
