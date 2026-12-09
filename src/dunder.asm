@@ -150,8 +150,6 @@ section .text
 ;; rdi = type object, rsi = C string name
 ;; Returns: borrowed reference to function, or NULL if not found.
 ;; ============================================================================
-DLO_OWNER equ 8
-DLO_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 global dunder_lookup_owner
 DEF_FUNC_BARE dunder_lookup
     xor edx, edx                ; no owner wanted
@@ -162,67 +160,39 @@ END_FUNC dunder_lookup
 ;; dunder_lookup_owner(PyTypeObject *type, const char *name,
 ;;                     PyTypeObject **owner_out) -> rax = Value
 ;;
-;; The same walk, reporting WHERE it stopped.  The caller that needs this is
-;; type_install_slots: a dunder a builtin base supplies is not a definition
-;; the subclass made, and installing a generic wrapper over it is wrong --
-;; type_from_parts has already handed the subclass the base's real slot by
-;; pointer.  Which type's tp_dict answered is the only way to tell the two
-;; apart, and the value alone cannot say.
-;;
+;; Routes through type_lookup_cached (which caches both hits and misses keyed
+;; on tp_version and returns the owning MRO entry in rcx).
 ;; rdx may be 0, which is what dunder_lookup passes.
 ;; ============================================================================
-DEF_FUNC dunder_lookup_owner, DLO_FRAME
+DEF_FUNC dunder_lookup_owner
     push rbx
-    push r12
-    push r13
-    push r14                ; holds the origin type
-
-    mov [rbp - DLO_OWNER], rdx
-    mov rbx, rdi            ; rbx = type (walks the MRO)
-    mov r14, rdi            ; r14 = origin of the walk
-    mov r12, rsi            ; r12 = name C string
+    push r12                    ; 2 pushes = 16-aligned
+    test rdi, rdi
+    jz .not_found
+    mov rbx, rdi                ; type
+    mov r12, rdx                ; owner_out (or 0)
 
     ; The interned name for this literal; borrowed, so no DECREF on the way out.
-    mov rdi, r12
+    mov rdi, rsi
     call dunder_name_obj
-    mov r13, rax            ; r13 = name string object
 
-.walk:
-    test rbx, rbx
+    mov rdi, rbx
+    mov rsi, rax
+    extern type_lookup_cached
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = owner
+    test rax, rax
     jz .not_found
-
-    ; Check tp_dict
-    mov rdi, [rbx + PyTypeObject.tp_dict]
-    test rdi, rdi
-    jz .try_base
-
-    mov rsi, r13
-    call dict_get_mro           ; dict_get_mro(tp_dict, name_str) -> owned Value
-    test rax, rax               ; a Value already, and 0 is the miss
-    jnz .found
-
-.try_base:
-    MRO_NEXT rbx, r14
-    jmp .walk
-
-.found:
-    mov rcx, [rbp - DLO_OWNER]
-    test rcx, rcx
-    jz .found_no_owner
-    mov [rcx], rbx          ; the MRO entry whose tp_dict answered
-.found_no_owner:
-    pop r14
-    pop r13
+    test r12, r12
+    jz .done
+    mov [r12], rcx
+.done:
     pop r12
     pop rbx
     leave
-    ret                     ; rax is an OWNED Value
+    ret
 
 .not_found:
-    xor eax, eax            ; a NULL Value
-
-    pop r14
-    pop r13
+    xor eax, eax
     pop r12
     pop rbx
     leave
