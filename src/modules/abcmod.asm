@@ -542,6 +542,9 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     mov rdx, rax
     call abc_state_set
     ERR_M1 .ca_fail
+    mov rdi, [rbp - CA_CLS]
+    extern type_refresh_attr_flags
+    call type_refresh_attr_flags
     mov rdi, [rbp - CA_SET]
     call obj_decref
     xor eax, eax

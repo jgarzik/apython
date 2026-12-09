@@ -2526,6 +2526,8 @@ DEF_FUNC code_despecialize_buf
     movzx eax, byte [rdi + rcx]
     cmp eax, 95                         ; STORE_ATTR backoff counter in CACHE
     je .cdb_zero8
+    cmp eax, 171                        ; CALL backoff counter in CACHE
+    je .cdb_zero6
     movzx r10d, byte [r8 + rax]
     test r10d, r10d
     jz .cdb_next
@@ -2549,6 +2551,10 @@ DEF_FUNC code_despecialize_buf
     mov r10d, 8
     lea r11, [rcx + 2]
     jmp .cdb_zloop
+.cdb_zero6:
+    mov r10d, 6
+    lea r11, [rcx + 2]
+    jmp .cdb_zloop
 .cdb_next:
     add rcx, 2
     jmp .cdb_loop
@@ -2562,8 +2568,8 @@ section .rodata
 global cd_base_op
 cd_base_op:
     db   0,   0,   0,   0,   0,   0, 122, 122,   0,   0, 122,   0,   0, 122, 122,   0  ;   0.. 15
-    db 122,   0, 122,   0,   0,  25,  25, 171,   0,   0,   0,   0, 171,   0,   0,   0  ;  16.. 31
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
+    db 122,   0, 122,   0,   0,  25,  25, 171,   0,   0,   0,   0, 171, 171,   0,   0  ;  16.. 31
+    db   0,   0, 171,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
     db   0,   0,   0,   0,   0,   0,   0,   0,   0, 107, 107,   0,   0,   0,  93,   0  ;  48.. 63
     db  93,   0,   0,   0,   0,   0,   0,   0,   0, 106,   0,   0,   0, 106,   0,   0  ;  64.. 79
     db   0, 106, 106,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
@@ -2580,8 +2586,8 @@ cd_base_op:
 ; Trailing CACHE byte count to zero for specialized opcodes 0..255.
 cd_cache_bytes:
     db   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   2,   0,   0,   2,   2,   0  ;   0.. 15
-    db   2,   0,   2,   0,   0,   2,   2,   6,   0,   0,   0,   0,   6,   0,   0,   0  ;  16.. 31
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
+    db   2,   0,   2,   0,   0,   2,   2,   6,   0,   0,   0,   0,   6,   6,   0,   0  ;  16.. 31
+    db   0,   0,   6,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
     db   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   0,   2,   0  ;  48.. 63
     db   2,   0,   0,   0,   0,   0,   0,   0,   0,  18,   0,   0,   0,  18,   0,   0  ;  64.. 79
     db   0,  18,  18,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95

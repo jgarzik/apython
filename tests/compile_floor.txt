@@ -134,6 +134,7 @@ test_call_instance
 test_call_kwargs_errors
 test_call_recursion
 test_call_spec
+test_call_type_spec
 test_cell_contents
 test_cjk_codec_runtime
 test_cjk_codec_state

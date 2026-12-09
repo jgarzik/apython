@@ -315,6 +315,9 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     ; r14 (free callee-saved handler scratch) instead of spilling to the stack.
     mov r14, rax
 
+    cmp dword [r9 + PyFrame.entry_kind], FRAME_ENTRY_INLINE
+    jne .eir_init
+
     ; The exception eval_return deferred, released before the frame is freed,
     ; which is the order it had: eval_return did this last and the caller did
     ; frame_free first.  Its point is that a __del__ runs where the caller's
@@ -360,6 +363,52 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     ; address, which is what the unwinder reads out of PyFrame.disp_ip.
     PUBLISH_SP_VM
     jmp eval_exception_unwind
+
+.eir_init:
+    ; FRAME_ENTRY_INIT: __init__ just finished on a newly allocated instance.
+    ; [r13] = self (owned), [r13 + 8] = cls (owned), [r9 + func_obj] = init_func (owned).
+    push qword [r13]                    ; [rsp + 8] = self
+    push qword [r9 + PyFrame.func_obj]  ; [rsp] = init_func
+    test r11, r11
+    jz .eir_init_no_def
+    push r9
+    push r9
+    mov rdi, r11
+    call obj_decref
+    pop r9
+    pop r9
+.eir_init_no_def:
+    mov rdi, r9
+    call frame_free
+    pop rdi                             ; init_func
+    push qword [r13 + 8]                ; [rsp] = cls (keeps 16-byte alignment)
+    DECREF_OBJ_VM rdi, rcx
+    pop rdi                             ; cls
+    sub rsp, 8                          ; keep 16-byte alignment across cls decref
+    DECREF_OBJ_VM rdi, rcx
+    add rsp, 8
+    pop rdi                             ; self
+    test r14, r14
+    jz .eir_init_drop_self
+    IS_NONE r14
+    jne .eir_init_bad_ret
+    VPUSH rdi
+    add rbx, 8                          ; skip 2B CALL + 3 CACHE entries (6B)
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.eir_init_bad_ret:
+    DECREF_OBJ_VM rdi, rcx              ; release half-built instance
+    CSTRING rdi, `__init__() should return None, not '\x01'`
+    mov rsi, r14
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    DECREF_V_VM r14, rcx
+    jmp .eir_propagate
+
+.eir_init_drop_self:
+    DECREF_OBJ_VM rdi, rcx
+    jmp .eir_propagate
 END_FUNC eval_inline_resume
 
 ;; ============================================================================
@@ -631,3 +680,266 @@ DEF_FUNC_BARE op_call_list_append_pop_s1
     mov byte [rbx - 2], OP_CALL
     jmp op_call
 END_FUNC op_call_list_append_pop_s1
+
+;; ============================================================================
+;; op_call_type_plain (29) -> nothing; allocates heaptype instance directly
+;;
+;; Specializes 0-arg calls to a heap class whose MRO uses object.__new__ and
+;; object.__init__ (ht_init_func == HT_INIT_TRIVIAL).  CACHE[+0..+3] holds the
+;; verified non-zero tp_version.
+;; ============================================================================
+DEF_FUNC_BARE op_call_type_plain
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .ctp_deopt
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .ctp_deopt
+    test ecx, ecx
+    jnz .ctp_deopt
+    cmp qword [r13 - 16], 0             ; must be plain call (NULL, cls)
+    jne .ctp_deopt
+    mov rdi, [r13 - 8]                  ; cls
+    V_TEST_PTR rdi, rax
+    ja .ctp_deopt
+    extern user_type_metatype
+    IS_OBJ_TYPE rdi, user_type_metatype
+    jne .ctp_deopt
+
+    extern rt_threaded
+    movzx r8d, byte [rel rt_threaded]
+    test r8d, r8d
+    jz .ctp_chk_ver
+%ifdef NO_THREADED_IC
+    jmp .ctp_deopt_mt
+%endif
+    IC_READ_LOCK_VM
+.ctp_chk_ver:
+    mov eax, [rdi + PyTypeObject.tp_version]
+    test eax, eax
+    jz .ctp_unlock_deopt
+    cmp eax, dword [rbx]
+    jne .ctp_unlock_deopt
+    test r8d, r8d
+    jz .ctp_alloc
+    IC_READ_UNLOCK_VM
+
+.ctp_alloc:
+    PUBLISH_FRAME
+    mov r14, rdi                        ; save cls across instance_new
+    extern instance_new
+    call instance_new                   ; rax = owned new instance
+    sub r13, 16                         ; pop NULL and cls
+    mov rdi, r14                        ; cls (instance_new INCREFed it, so rc >= 2)
+    mov r14, rax                        ; hold new instance across decref
+    DECREF_OBJ_VM rdi, rcx
+    VPUSH r14
+    add rbx, 6                          ; skip 3 CACHE entries
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.ctp_unlock_deopt:
+    test r8d, r8d
+    jz .ctp_deopt
+    IC_READ_UNLOCK_VM
+.ctp_deopt_mt:
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+.ctp_deopt:
+    cmp byte [rel rt_threaded], 0
+    jne .ctp_deopt_mt
+    mov dword [rbx], 0
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_type_plain
+
+;; ============================================================================
+;; op_call_type_init (34) -> nothing; allocates instance and inline-enters __init__
+;;
+;; Specializes plain calls to a heap class with object.__new__ and an exact-args
+;; Python __init__ cached in PyHeapType.ht_init_func.  CACHE[+0..+3] holds the
+;; verified non-zero tp_version.
+;; ============================================================================
+DEF_FUNC_BARE op_call_type_init
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .cti_deopt
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .cti_deopt
+
+    mov r8d, ecx
+    add r8d, 2
+    neg r8
+    cmp qword [r13 + r8*8], 0           ; must be plain call (NULL, cls, args...)
+    jne .cti_deopt
+    mov r9, [r13 + r8*8 + 8]            ; cls
+    V_TEST_PTR r9, rax
+    ja .cti_deopt
+    IS_OBJ_TYPE r9, user_type_metatype
+    jne .cti_deopt
+
+    PUBLISH_FRAME
+    movzx r8d, byte [rel rt_threaded]
+    test r8d, r8d
+    jz .cti_chk_ver
+%ifdef NO_THREADED_IC
+    jmp .cti_deopt_mt
+%endif
+    IC_READ_LOCK_VM
+.cti_chk_ver:
+    mov eax, [r9 + PyTypeObject.tp_version]
+    test eax, eax
+    jz .cti_unlock_deopt
+    cmp eax, dword [rbx]
+    jne .cti_unlock_deopt
+    mov rdi, [r9 + PyHeapType.ht_init_func]
+    cmp rdi, HT_INIT_TRIVIAL
+    jbe .cti_unlock_deopt
+    mov rax, [rdi + PyFuncObject.func_code]
+    lea r10d, [ecx + 1]                 ; self + nargs
+    cmp r10d, [rax + PyCodeObject.co_argcount]
+    jne .cti_unlock_deopt
+    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
+    jne .cti_unlock_deopt
+    test dword [rax + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .cti_unlock_deopt
+
+    INCREF_OBJ_VM rax, rdx              ; owned code ref for new frame
+    INCREF_OBJ_VM rdi, rdx              ; owned init_func ref for eval_inline_resume
+    test r8d, r8d
+    jz .cti_size
+    IC_READ_UNLOCK_VM
+
+.cti_size:
+    mov r14, r9                         ; save cls across frame alloc + instance_new
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    mov r9d, [rax + PyCodeObject.co_stacksize]
+    add r9, r8
+    shl r9, 3
+    add r9, FRAME_HEADER_SIZE
+
+    mov r11, [r15 + ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
+    ja .cti_frame_slow
+    mov [r15 + ThreadState.frame_datastack_top], rdx
+
+.cti_frame_ready:
+    mov [r11 + PyFrame.code], rax
+    mov rdx, [rdi + PyFuncObject.func_globals]
+    mov [r11 + PyFrame.globals], rdx
+    lea rsi, [rel dict_type]
+    xor r9d, r9d
+    cmp [rdx + PyObject.ob_type], rsi
+    jne .cti_ns_done
+    mov rdx, [rdi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .cti_chk_b_dict
+    mov rdx, [rel builtins_dict_global]
+    mov r9d, 1
+    jmp .cti_store_b
+.cti_chk_b_dict:
+    V_TEST_PTR rdx, r9
+    ja .cti_not_dict
+    xor r9d, r9d
+    cmp [rdx + PyObject.ob_type], rsi
+    sete r9b
+    jmp .cti_store_b
+.cti_not_dict:
+    xor r9d, r9d
+    jmp .cti_store_b
+.cti_ns_done:
+    mov rdx, [rdi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .cti_store_b
+    mov rdx, [rel builtins_dict_global]
+.cti_store_b:
+    mov [r11 + PyFrame.ns_flags], r9d
+    mov [r11 + PyFrame.builtins], rdx
+    mov [r11 + PyFrame.func_obj], rdi
+    mov qword [r11 + PyFrame.locals], 0
+    FRAME_INIT_TRANSIENT r11
+    mov [r11 + PyFrame.nlocalsplus], r8d
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_INIT
+    lea edx, [rcx + 2]
+    mov [r11 + PyFrame.entry_slots], edx
+
+    lea rdx, [r11 + PyFrame.localsplus]
+    lea rsi, [rdx + r8*8]
+    mov [r11 + PyFrame.stack_base], rsi
+
+    ; Allocate the new instance; r11 (unlinked inline frame) and rcx (nargs)
+    ; are saved across instance_new (2 pushes = 16-byte aligned).
+    push r11
+    push rcx
+    mov rdi, r14
+    call instance_new                   ; rax = owned new instance (rc = 1)
+    pop rcx
+    pop r11
+
+    ; Park owned self ref in the NULL slot for eval_inline_resume to return,
+    ; and take a second ref for localsplus[0] (released by frame_free).
+    lea r9, [rcx + 2]
+    neg r9
+    mov [r13 + r9*8], rax
+    INCREF_OBJ_VM rax, rdx
+    mov [r11 + PyFrame.localsplus], rax
+
+    ; Move arg0..argN-1 from the value stack into localsplus[1..N].
+    mov r8d, [r11 + PyFrame.nlocalsplus]
+    mov edx, 1
+    test ecx, ecx
+    jz .cti_zero_rest
+    mov r9, rcx
+    neg r9
+    lea r9, [r13 + r9*8]
+    xor esi, esi
+.cti_bind:
+    mov r10, [r9 + rsi*8]
+    mov [r11 + PyFrame.localsplus + rdx*8], r10
+    inc esi
+    inc edx
+    cmp esi, ecx
+    jb .cti_bind
+.cti_zero_rest:
+    cmp edx, r8d
+    jae .cti_run
+.cti_zero:
+    mov qword [r11 + PyFrame.localsplus + rdx*8], 0
+    inc edx
+    cmp edx, r8d
+    jb .cti_zero
+
+.cti_run:
+    mov rdi, r11
+    mov rax, [r11 + PyFrame.code]
+    jmp eval_frame_inline
+
+.cti_frame_slow:
+    push rcx
+    push rdi
+    push rax
+    push rax                            ; 4 pushes: keeps 16-byte alignment
+    mov rdi, r9
+    call frame_alloc_inline
+    mov r11, rax
+    pop rax
+    pop rax
+    pop rdi
+    pop rcx
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    jmp .cti_frame_ready
+
+.cti_unlock_deopt:
+    test r8d, r8d
+    jz .cti_deopt
+    IC_READ_UNLOCK_VM
+.cti_deopt_mt:
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+.cti_deopt:
+    cmp byte [rel rt_threaded], 0
+    jne .cti_deopt_mt
+    mov dword [rbx], 0
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_type_init

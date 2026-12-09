@@ -128,6 +128,8 @@ extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
 extern op_call_builtin_method
+extern op_call_type_plain
+extern op_call_type_init
 extern op_call_list_append_pop
 extern op_call_list_append_pop_s1
 extern op_load_attr_property
@@ -560,6 +562,10 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_despec_now
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_despec_now
+    cmp eax, OP_CALL_TYPE_PLAIN
+    je .eht_despec_now
+    cmp eax, OP_CALL_TYPE_INIT
+    je .eht_despec_now
     cmp eax, OP_FOR_ITER_LIST
     je .eht_despec_now
     cmp eax, OP_FOR_ITER_RANGE
@@ -579,6 +585,10 @@ DEF_FUNC_BARE eval_hook_thunk
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_check_snapshot
     cmp eax, OP_CALL_PY_EXACT_ARGS
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_TYPE_PLAIN
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_TYPE_INIT
     je .eht_check_snapshot
     dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
@@ -1640,12 +1650,12 @@ opcode_table:
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
     dq op_call_builtin_method ; 28  = CALL_BUILTIN_METHOD (specialized)
-    dq op_unimplemented      ; 29
+    dq op_call_type_plain     ; 29  = CALL_TYPE_PLAIN (specialized)
     dq op_get_len            ; 30  = GET_LEN
     dq op_match_mapping      ; 31  = MATCH_MAPPING
     dq op_match_sequence     ; 32  = MATCH_SEQUENCE
     dq op_match_keys         ; 33  = MATCH_KEYS
-    dq op_unimplemented      ; 34
+    dq op_call_type_init      ; 34  = CALL_TYPE_INIT (specialized)
     dq op_push_exc_info      ; 35  = PUSH_EXC_INFO
     dq op_check_exc_match    ; 36  = CHECK_EXC_MATCH
     dq op_check_eg_match     ; 37  = CHECK_EG_MATCH
