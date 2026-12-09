@@ -1107,48 +1107,83 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     ; Re-append the live entries in their existing order, dropping holes.
     ; Track new dense count in r14 and publish dk_nentries only after all
     ; entries are copied so concurrent IC readers never see partial entries.
+    mov r14, [rbx + PyDictObject.dk_tombstones]
     mov qword [rbx + PyDictObject.dk_tombstones], 0
-    xor r12d, r12d              ; index into prior dense array
-    xor r14d, r14d              ; index into new dense array
-.dr_loop:
-    cmp r12, [rbp - DR_OLDN]
-    jge .dr_done
-    mov rax, [rbp - DR_OLDE]
-    imul rcx, r12, DICT_ENTRY_SIZE
-    add rax, rcx
-    cmp qword [rax + DictEntry.key], 0
-    je .dr_next
+    mov r12, [rbp - DR_OLDN]
+    test r12, r12
+    jz .dr_empty_done
+    test r14, r14
+    jz .dr_dense_fast
 
-    ; place it: hash is already known, so probe the fresh index array
+    ; General path (table had tombstones): compact live entries into new_entries.
+    mov rax, [rbp - DR_OLDE]        ; src entry ptr
+    imul r12, r12, DICT_ENTRY_SIZE
+    add r12, rax                    ; src end ptr
+    mov r10, [rbx + PyDictObject.dk_indices]
+    mov r11, [rbx + PyDictObject.entries] ; dst entry ptr
+    mov r9, [rbx + PyDictObject.capacity]
+    dec r9                          ; mask
+    xor r14d, r14d                  ; index into new dense array
+.dr_loop:
+    cmp rax, r12
+    jae .dr_done
+    mov rcx, [rax + DictEntry.key]
+    test rcx, rcx
+    jz .dr_next
     mov r13, [rax + DictEntry.hash]
-    mov rcx, [rbx + PyDictObject.capacity]
-    dec rcx
     mov rdx, r13
-    and rdx, rcx                ; slot
-    mov r8, r13                 ; perturb
+    and rdx, r9                     ; slot
+    mov r8, r13                     ; perturb
 .dr_probe:
-    mov rsi, [rbx + PyDictObject.dk_indices]
-    cmp qword [rsi + rdx*8], DICT_IX_EMPTY
+    cmp qword [r10 + rdx*8], DICT_IX_EMPTY
     je .dr_place
-    DICT_PROBE_NEXT rdx, r8, rcx
+    DICT_PROBE_NEXT rdx, r8, r9
     jmp .dr_probe
 .dr_place:
-    mov [rsi + rdx*8], r14
-    mov rsi, [rbx + PyDictObject.entries]
-    imul rcx, r14, DICT_ENTRY_SIZE
-    add rsi, rcx
-    mov rcx, [rax + DictEntry.hash]
-    mov [rsi + DictEntry.hash], rcx
-    mov rcx, [rax + DictEntry.key]
-    mov [rsi + DictEntry.key], rcx
+    mov [r10 + rdx*8], r14
+    mov [r11 + DictEntry.hash], r13
+    mov [r11 + DictEntry.key], rcx
     mov rcx, [rax + DictEntry.value]
-    mov [rsi + DictEntry.value], rcx
+    mov [r11 + DictEntry.value], rcx
+    add r11, DICT_ENTRY_SIZE
     inc r14
-
 .dr_next:
-    inc r12
+    add rax, DICT_ENTRY_SIZE
     jmp .dr_loop
 
+.dr_dense_fast:
+    ; Zero tombstones: old entries[0..old_n) are already dense, so bulk-copy
+    ; them once and only populate dk_indices.
+    mov rdi, [rbx + PyDictObject.entries]
+    mov rsi, [rbp - DR_OLDE]
+    imul rdx, r12, DICT_ENTRY_SIZE
+    extern ap_memcpy
+    call ap_memcpy
+    mov rax, [rbx + PyDictObject.entries]
+    mov r10, [rbx + PyDictObject.dk_indices]
+    mov r9, [rbx + PyDictObject.capacity]
+    dec r9                          ; mask
+    xor r14d, r14d
+.dr_df_loop:
+    mov r13, [rax + DictEntry.hash]
+    mov rdx, r13
+    and rdx, r9
+    mov r8, r13
+.dr_df_probe:
+    cmp qword [r10 + rdx*8], DICT_IX_EMPTY
+    je .dr_df_place
+    DICT_PROBE_NEXT rdx, r8, r9
+    jmp .dr_df_probe
+.dr_df_place:
+    mov [r10 + rdx*8], r14
+    add rax, DICT_ENTRY_SIZE
+    inc r14
+    cmp r14, r12
+    jb .dr_df_loop
+    jmp .dr_done
+
+.dr_empty_done:
+    xor r14d, r14d
 .dr_done:
     HG_HAPPENS_BEFORE rbx
     mov [rbx + PyDictObject.dk_nentries], r14
@@ -1206,7 +1241,8 @@ DEF_FUNC dict_reserve, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     OBJ_LOCK rbx
-    mov rax, [rbx + PyDictObject.dk_nentries]
+    mov rax, [rbx + PyDictObject.ob_size]
+    add rax, [rbx + PyDictObject.dk_tombstones]
     add rax, rsi
     mov rcx, [rbx + PyDictObject.capacity]
     mov rdx, rcx
@@ -1330,6 +1366,130 @@ DEF_FUNC dict_append_string_entries, 8   ; + 5 pushes = 48, 16-aligned
 END_FUNC dict_append_string_entries
 
 ;; ============================================================================
+;; dict_merge_fast_st(rdi = reserved dst dict, rsi = src dict) -> rax = next idx
+;; Fast single-threaded prefix for dict | dict and dict |= dict when dst has no
+;; tombstones or IC flags and src is untracked (no GC-trackable entries).
+;; Reuses src's cached hashes and handles overwrites when keys are identical
+;; immediate ints or identical pointers (interned strs). Bails out and returns
+;; the first unhandled source index so the caller's general loop finishes it.
+;; ============================================================================
+global dict_merge_fast_st
+DEF_FUNC dict_merge_fast_st, 8          ; + 5 pushes = 48, 16-aligned
+    xor eax, eax
+    cmp byte [rel rt_threaded], 0
+    jne .dmf_decline
+    cmp rdi, rsi
+    je .dmf_decline
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .dmf_decline
+    cmp dword [rsi + PyDictObject.dk_flags], 0
+    jne .dmf_decline
+    cmp qword [rdi + PyDictObject.dk_tombstones], 0
+    jne .dmf_decline
+    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .dmf_decline
+
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                        ; dst
+    mov r12, [rsi + PyDictObject.entries]
+    mov r13, [rsi + PyDictObject.dk_nentries]
+    ; If src may contain non-str keys, clear dst's str-only flag up front.
+    cmp dword [rsi + PyDictObject.dk_kind], 0
+    jne .dmf_kind_ok
+    mov dword [rbx + PyDictObject.dk_kind], 0
+.dmf_kind_ok:
+    mov r14, [rbx + PyDictObject.capacity]
+    dec r14                             ; mask
+    mov r15, [rbx + PyDictObject.dk_nentries]
+    mov r8, [rbx + PyDictObject.dk_indices]
+    mov r9, [rbx + PyDictObject.entries]
+    xor r10d, r10d                      ; src index
+.dmf_loop:
+    cmp r10, r13
+    jae .dmf_done
+    mov rsi, [r12 + DictEntry.key]
+    test rsi, rsi
+    jz .dmf_next
+    ; Only handle immediate ints or exact strs directly (no Python __eq__).
+    V_IS_INT rsi, rax
+    jae .dmf_key_ok
+    V_TEST_PTR rsi, rax
+    ja .dmf_done
+    IS_OBJ_TYPE rsi, str_type
+    jne .dmf_done
+.dmf_key_ok:
+    mov rdx, [r12 + DictEntry.hash]
+    mov rcx, rdx
+    mov r11, rdx
+    and rcx, r14
+.dmf_probe:
+    mov rax, [r8 + rcx*8]
+    test rax, rax
+    js .dmf_insert
+    lea rax, [rax + rax*2]
+    lea rdi, [r9 + rax*8]
+    cmp [rdi + DictEntry.key], rsi
+    je .dmf_overwrite
+    cmp [rdi + DictEntry.hash], rdx
+    je .dmf_done                        ; same hash, distinct key -> general loop
+    DICT_PROBE_NEXT rcx, r11, r14
+    jmp .dmf_probe
+
+.dmf_overwrite:
+    ; Exact key identity hit: replace value in place.
+    mov rax, [r12 + DictEntry.value]
+    mov rcx, [rdi + DictEntry.value]
+    cmp rax, rcx
+    je .dmf_next
+    ; Bail to general path if old value is a heap pointer (DECREF might run __del__).
+    V_TEST_PTR rcx, rdx
+    jbe .dmf_done
+    INCREF_V rax, rdx
+    mov [rdi + DictEntry.value], rax
+    jmp .dmf_next
+
+.dmf_insert:
+    mov [r8 + rcx*8], r15
+    lea rax, [r15 + r15*2]
+    lea rax, [r9 + rax*8]
+    mov [rax + DictEntry.hash], rdx
+    mov [rax + DictEntry.key], rsi
+    INCREF_V rsi, rcx
+    mov rsi, [r12 + DictEntry.value]
+    mov [rax + DictEntry.value], rsi
+    INCREF_V rsi, rcx
+    inc r15
+.dmf_next:
+    inc r10
+    add r12, DICT_ENTRY_SIZE
+    jmp .dmf_loop
+
+.dmf_done:
+    mov rdx, r15
+    sub rdx, [rbx + PyDictObject.dk_nentries]
+    mov [rbx + PyDictObject.dk_nentries], r15
+    add [rbx + PyDictObject.ob_size], rdx
+    test r10, r10
+    jz .dmf_unchanged
+    DICT_STAMP_KEYS_VERSION rbx, rax
+.dmf_unchanged:
+    mov rax, r10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+.dmf_decline:
+    leave
+    ret
+END_FUNC dict_merge_fast_st
+
+;; ============================================================================
 ;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;
 ;; CPython's _PyDict_MaybeUntrack, from the other end: it untracks during a
@@ -1342,58 +1502,37 @@ END_FUNC dict_append_string_entries
 ;; a str or bytes is not, and a tuple counts only while it is tracked itself.
 ;; gc_track is idempotent, so this is safe to call on every insertion.
 ;; ============================================================================
-DMT_VAL   equ 8             ; the value, across the key's test
-DMT_FRAME equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC dict_maybe_track, DMT_FRAME
-    push rbx
-    mov rbx, rdi
-    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    jne .dmt_done               ; already in a generation
-    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
-    jnz .dmt_done               ; private instance __dict__: owner traverses inline
-    mov [rbp - DMT_VAL], rdx
-    mov rdi, rsi
-    call dict_value_trackable
-    mov rdi, [rbp - DMT_VAL]
-    test eax, eax
-    jnz .dmt_track
-    call dict_value_trackable
-    test eax, eax
-    jz .dmt_done
-.dmt_track:
-    mov rdi, rbx
-    call gc_track
-.dmt_done:
-    pop rbx
-    leave
+DEF_FUNC_BARE dict_maybe_track
+    cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .dmt_ret                ; already in a generation
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jnz .dmt_ret                ; private instance __dict__: owner traverses inline
+    ; Check key (rsi): immediates and non-GC types (str, bytes, None, bool) are not trackable.
+    V_TEST_PTR rsi, rcx
+    ja .dmt_check_val
+    mov rcx, [rsi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .dmt_check_val
+    IS_TYPE rcx, tuple_type
+    jne .dmt_do_track
+    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .dmt_do_track
+.dmt_check_val:
+    ; Check value (rdx).
+    V_TEST_PTR rdx, rcx
+    ja .dmt_ret
+    mov rcx, [rdx + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .dmt_ret
+    IS_TYPE rcx, tuple_type
+    jne .dmt_do_track
+    cmp qword [rdx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    je .dmt_ret
+.dmt_do_track:
+    jmp gc_track
+.dmt_ret:
     ret
 END_FUNC dict_maybe_track
-
-;; ============================================================================
-;; dict_value_trackable(rdi = a Value) -> eax = 1 when the collector could
-;; ever have to walk into it
-;; ABI: leaf
-;; Clobbers: rax, rcx, rdx
-;; ============================================================================
-DEF_FUNC_BARE_LOCAL dict_value_trackable
-    xor eax, eax
-    V_TEST_PTR rdi, rcx
-    ja .dvt_no                  ; an immediate is not an object
-    mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dvt_no                  ; a str, a bytes, None, a bool
-    ; A tuple is trackable only while it is tracked: an untracked one holds
-    ; nothing the collector could reach, and CPython says the same.
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .dvt_yes
-    cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .dvt_no
-.dvt_yes:
-    mov eax, 1
-.dvt_no:
-    ret
-END_FUNC dict_value_trackable
 
 %ifdef EXC_STRICT
 ;; dict_set_str(rdi=dict, rsi=key, rdx=value Value) -> rax = 0
@@ -1449,6 +1588,84 @@ END_FUNC dict_set_steal_v
 ;; value are released after OBJ_UNLOCK.  On error (-1), caller retains both.
 ;; ============================================================================
 DEF_FUNC_BARE dict_set_steal_kv
+%ifndef HELGRIND
+    ; Single-threaded fast path for inserting a new prehashed str key into an
+    ; all-str dict with room and no tombstones (e.g. dict comprehensions and
+    ; d[k] = v).  Handles collisions with distinct hashes inline; duplicates,
+    ; resizes, trackable values on untracked dicts, and tombstones fall through.
+    cmp byte [rel rt_threaded], 0
+    jne .dskv_slow
+    cmp dword [rdi + PyDictObject.dk_kind], 0
+    je .dskv_slow
+    V_TEST_PTR rsi, rax
+    ja .dskv_slow
+    IS_OBJ_TYPE rsi, str_type
+    jne .dskv_slow
+    mov r8, [rsi + PyStrObject.ob_hash]
+    cmp r8, -1
+    je .dskv_slow
+    cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .dskv_gc_ok
+    V_TEST_PTR rdx, rax
+    ja .dskv_gc_ok
+    IS_OBJ_TYPE rdx, str_type
+    jne .dskv_slow
+.dskv_gc_ok:
+    cmp qword [rdi + PyDictObject.dk_tombstones], 0
+    jne .dskv_slow
+    mov r10, [rdi + PyDictObject.capacity]
+    mov r9, r10
+    shr r9, 2
+    lea r9, [r9 + r9*2]         ; capacity * 3/4
+    mov rax, [rdi + PyDictObject.dk_nentries]
+    inc rax
+    cmp rax, r9
+    jg .dskv_slow
+    dec r10                     ; mask = capacity - 1
+    mov r9, [rdi + PyDictObject.dk_indices]
+    mov r11, r8                 ; perturb
+    mov rax, r8
+    and rax, r10                ; slot
+.dskv_probe:
+    mov rcx, [r9 + rax*8]
+    cmp rcx, DICT_IX_EMPTY
+    je .dskv_insert
+    imul rcx, rcx, DICT_ENTRY_SIZE
+    add rcx, [rdi + PyDictObject.entries]
+    cmp [rcx + DictEntry.hash], r8
+    je .dskv_slow
+    DICT_PROBE_NEXT rax, r11, r10
+    jmp .dskv_probe
+.dskv_insert:
+    mov rcx, [rdi + PyDictObject.dk_nentries]
+    imul r10, rcx, DICT_ENTRY_SIZE
+    add r10, [rdi + PyDictObject.entries]
+    mov [r10 + DictEntry.hash], r8
+    mov [r10 + DictEntry.key], rsi
+    mov [r10 + DictEntry.value], rdx
+    mov [r9 + rax*8], rcx
+    lea r10, [rcx + 1]
+    mov [rdi + PyDictObject.dk_nentries], r10
+    inc qword [rdi + PyDictObject.ob_size]
+    mov rax, [gs:ThreadState.ts_dict_ver]
+    test rax, 0xfff
+    jz .dskv_ver_refill
+    inc rax
+    mov [gs:ThreadState.ts_dict_ver], rax
+    mov [rdi + PyDictObject.dk_version], rax
+    mov [rdi + PyDictObject.dk_keys_version], rax
+    xor eax, eax
+    ret
+.dskv_ver_refill:
+    sub rsp, 8
+    call dict_ver_refill
+    add rsp, 8
+    mov [rdi + PyDictObject.dk_version], rax
+    mov [rdi + PyDictObject.dk_keys_version], rax
+    xor eax, eax
+    ret
+.dskv_slow:
+%endif
     mov ecx, 3
     jmp dict_set_impl
 END_FUNC dict_set_steal_kv
@@ -1555,8 +1772,10 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
 .ds_not_str:
     mov dword [rbx + PyDictObject.dk_kind], 0
 .ds_kind_known:
-    ; Room for one more dense entry?
-    mov rax, [rbx + PyDictObject.dk_nentries]
+    ; Room for one more entry? Count ob_size + dk_tombstones so popitem()
+    ; shrinking dk_nentries cannot let DICT_IX_DUMMY fill dk_indices.
+    mov rax, [rbx + PyDictObject.ob_size]
+    add rax, [rbx + PyDictObject.dk_tombstones]
     inc rax
     mov rcx, [rbx + PyDictObject.capacity]
     mov rdx, rcx

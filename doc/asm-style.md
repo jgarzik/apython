@@ -613,11 +613,12 @@ Delete the jump when the code after it moves away.
 
 ## SIMD
 
-The floor is x86-64-v2 with no runtime `cpuid` dispatch. Vector code is SSE2.
-Past SSE2 the tree uses only `roundsd`, `popcnt`, and `tzcnt` on a value known
-to be nonzero. No AVX. `tests/binary_probe.py` rejects any other instruction.
-[x86-64.md](x86-64.md) says which instructions the floor admits and how one
-joins `ISA_ALLOWED`.
+The floor is x86-64-v2 with no runtime `cpuid` dispatch. Any x86-64-v2
+instruction (SSE2 through SSE4.2, POPCNT, CMPXCHG16B, LAHF/SAHF) is allowed
+when it proves itself in benchmarks, plus `tzcnt` on a value known to be
+nonzero (pre-BMI1 CPUs decode it as `rep bsf`). No AVX or other v3/v4
+instructions; `tests/binary_probe.py` rejects any instruction beyond v2.
+See [x86-64.md](x86-64.md) for instruction-selection guidance.
 
 - Use `movdqu`, never `movdqa`. Heap buffers are not 16-byte aligned.
 - Run the vector loop only while `len >= 16`; finish with a scalar tail and

@@ -2296,7 +2296,8 @@ DEF_FUNC_LOCAL add_builtin_str, ABS_FRAME
     call str_from_cstr_heap
     mov r12, rax
     mov rdi, [rbp - ABS_KEY]
-    call str_from_cstr_heap
+    extern str_intern_cstr
+    call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - ABS_DICT]
     mov rsi, rbx
@@ -2327,10 +2328,10 @@ DEF_FUNC_LOCAL add_builtin_type, ABT_FRAME
     ; on a type governs whether that type's INSTANCES are callable.
     mov [r12 + PyTypeObject.tp_new], rcx
 
-    ; Create key string (heap — used as dict key, then DECREFed)
+    ; Intern key string so LOAD_GLOBAL specializes to OP_LOAD_GLOBAL_BUILTIN
     mov [rbp - ABT_S1], r12
     mov rdi, rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov rcx, rax               ; key str
 
     ; dict_set(dict, key, type_obj)
@@ -3033,9 +3034,9 @@ DEF_FUNC_LOCAL add_exc_type_builtin, AETB_FRAME
     mov rbx, rdi               ; dict
     mov r12, rdx               ; type_ptr
 
-    ; Create key string (heap — used as dict key, then DECREFed)
+    ; Intern key string so LOAD_GLOBAL specializes to OP_LOAD_GLOBAL_BUILTIN
     mov rdi, rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - AETB_S1], rax ; save key
 
     ; dict_set(dict, key, type_ptr)

@@ -1720,6 +1720,7 @@ SPI_LEN    equ 56
 SPI_ASCII  equ 64           ; the haystack is ASCII, so every piece is too
 SPI_SEPV   equ 72           ; resolved sep Value (0 = default None)
 SPI_MAXV   equ 80           ; resolved maxsplit Value (0 = default -1)
+SPI_END    equ 88           ; end pointer for single-pass UTF-8 sep=1 split
 SPI_FRAME  equ 96           ; + 4 pushes = 128, still 16-aligned
 
 DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
@@ -1857,6 +1858,160 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     cmp qword [rbp - SPI_RIGHT], 0
     jne .spi_sep_right
 
+    ; Single-pass UTF-8 split for 1-byte ASCII separator on a non-ASCII string:
+    ; locates the separator and counts each piece's code points in one scan,
+    ; avoiding per-piece ap_memfind/ap_memchr and str_count_codepoints calls.
+    cmp qword [rbp - SPI_ASCII], 0
+    jne .spi_sep_start
+    cmp qword [rbp - SPI_SEPLEN], 1
+    jne .spi_sep_start
+    mov rax, [rbp - SPI_SEP]
+    movzx r9d, byte [rax]
+    test r9b, 0x80
+    jnz .spi_sep_start
+
+    lea r12, [rbx + PyStrObject.data]   ; piece start ptr
+    mov r8, r12
+    add r8, [rbp - SPI_LEN]             ; end ptr
+    mov [rbp - SPI_END], r8
+.spi_u1_piece:
+    cmp qword [rbp - SPI_MAX], 0
+    je .spi_u1_rem
+    mov r13, r12                        ; scan ptr
+    xor r14d, r14d                      ; cp_count = 0
+.spi_u1_scan:
+    cmp r13, r8
+    jae .spi_u1_eof
+    movzx eax, byte [r13]
+    cmp al, r9b
+    je .spi_u1_hit
+    inc r14
+    cmp al, 0xC0
+    jb .spi_u1_s1
+    cmp al, 0xE0
+    jb .spi_u1_s2
+    cmp al, 0xF0
+    jb .spi_u1_s3
+    cmp al, 0xF8
+    jae .spi_u1_s1
+    ; 4-byte lead
+    lea rcx, [r13 + 1]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 1], -65
+    jg .spi_u1_s1
+    lea rcx, [r13 + 2]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 2], -65
+    jg .spi_u1_adv2
+    lea rcx, [r13 + 3]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 3], -65
+    jg .spi_u1_adv3
+    add r13, 4
+    jmp .spi_u1_scan
+.spi_u1_s3:
+    lea rcx, [r13 + 1]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 1], -65
+    jg .spi_u1_s1
+    lea rcx, [r13 + 2]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 2], -65
+    jg .spi_u1_adv2
+.spi_u1_adv3:
+    add r13, 3
+    jmp .spi_u1_scan
+.spi_u1_s2:
+    lea rcx, [r13 + 1]
+    cmp rcx, r8
+    jae .spi_u1_trunc
+    cmp byte [r13 + 1], -65
+    jg .spi_u1_s1
+.spi_u1_adv2:
+    add r13, 2
+    jmp .spi_u1_scan
+.spi_u1_s1:
+    inc r13
+    jmp .spi_u1_scan
+.spi_u1_trunc:
+    mov r13, r8
+.spi_u1_eof:
+    mov rdi, r8
+    sub rdi, r12
+    mov rsi, r14
+    call str_alloc_bytes
+    mov rdx, [rbp - SPI_END]
+    sub rdx, r12
+    test rdx, rdx
+    jz .spi_u1_eof_app
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, r12
+    call ap_memcpy
+    add rsp, 8
+    pop rax
+.spi_u1_eof_app:
+    mov rdi, [rbp - SPI_LIST]
+    mov rsi, rax
+    extern list_append_steal
+    call list_append_steal          ; err: a list built here is not being sorted
+    jmp .spi_done
+
+.spi_u1_hit:
+    mov rdi, r13
+    sub rdi, r12
+    mov rsi, r14
+    call str_alloc_bytes
+    mov rdx, r13
+    sub rdx, r12
+    test rdx, rdx
+    jz .spi_u1_hit_app
+    cmp rdx, 16
+    ja .spi_u1_hit_memcpy
+    lea rdi, [rax + PyStrObject.data]
+    xor ecx, ecx
+.spi_u1_hit_copy:
+    mov r10b, [r12 + rcx]
+    mov [rdi + rcx], r10b
+    inc rcx
+    cmp rcx, rdx
+    jb .spi_u1_hit_copy
+    jmp .spi_u1_hit_app
+.spi_u1_hit_memcpy:
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, r12
+    call ap_memcpy
+    add rsp, 8
+    pop rax
+.spi_u1_hit_app:
+    mov rdi, [rbp - SPI_LIST]
+    mov rsi, rax
+    call list_append_steal          ; err: a list built here is not being sorted
+    lea r12, [r13 + 1]
+    mov r8, [rbp - SPI_END]
+    mov rax, [rbp - SPI_SEP]
+    movzx r9d, byte [rax]
+    cmp qword [rbp - SPI_MAX], 0
+    jl .spi_u1_piece
+    dec qword [rbp - SPI_MAX]
+    jmp .spi_u1_piece
+
+.spi_u1_rem:
+    mov rdi, r12
+    mov rsi, r8
+    sub rsi, r12
+    call .spi_emit
+    jmp .spi_done
+
+.spi_sep_start:
     xor r12d, r12d                  ; start of the current piece
 .spi_sep_loop:
     cmp qword [rbp - SPI_MAX], 0
@@ -2151,7 +2306,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     call .spi_piece
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    extern list_append_steal
     call list_append_steal    ; err: a list built here is not being sorted
     pop r13
     pop r12

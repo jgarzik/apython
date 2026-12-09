@@ -128,13 +128,15 @@ struc PyStrObject
     .ob_size:   resq 1    ; +24: length in bytes
     .ob_hash:   resq 1    ; +32: cached hash (-1 = not computed)
     .ob_length: resq 1    ; +40: length in code points
-    .ob_cp_index: resq 1  ; +48: lazy uint64_t[] byte offsets every 64 code points (or 0)
+    .ob_cp_index: resq 1  ; +48: lazy uint64_t[] tagged byte offsets every 16 code points (or 0)
     .data:                 ; +56: null-terminated UTF-8 bytes (variable)
 endstruc
 
-STR_CP_IDX_SHIFT   equ 6
-STR_CP_IDX_STRIDE  equ 64
-STR_CP_IDX_MIN_LEN equ 128
+; Top 2 bits of each ob_cp_index entry tag uniform chunk byte width (1/2/3; 0 = mixed).
+STR_CP_IDX_SHIFT   equ 4
+STR_CP_IDX_STRIDE  equ 16
+STR_CP_IDX_MIN_LEN equ 32
+STR_CP_IDX_OFFMASK equ 0x3FFFFFFFFFFFFFFF
 
 ; Bytes object
 struc PyBytesObject
@@ -1379,8 +1381,9 @@ endstruc
 FRAME_NS_EXACT_DICTS equ 1  ; globals and builtins are both exact PyDictObject
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`
-FRAME_ENTRY_INLINE equ 1    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
-FRAME_ENTRY_INIT   equ 2    ; pushed by CALL_TYPE_INIT; left by eval_inline_resume (.eir_init)
+FRAME_ENTRY_GEN    equ 1    ; entered by `eval_frame_gen_next`; left by `.er_gen`
+FRAME_ENTRY_INLINE equ 2    ; pushed by CALL_PY_EXACT; left by eval_inline_resume
+FRAME_ENTRY_INIT   equ 3    ; pushed by CALL_TYPE_INIT; left by eval_inline_resume (.eir_init)
 
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion

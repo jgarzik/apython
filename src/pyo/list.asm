@@ -406,6 +406,89 @@ DEF_FUNC list_extend_from_dict, LEFD_FRAME
 END_FUNC list_extend_from_dict
 
 ;; ============================================================================
+;; list_extend_from_set(rdi = dst list, rsi = src set/frozenset) -> rax = 0
+;; Snapshot an exact set or frozenset atomically under OBJ_LOCK2 so list(s),
+;; sorted(s), and l.extend(s) allocate once and cannot race with concurrent
+;; set mutations.
+;; Fails: -1 (list is being sorted)
+;; ============================================================================
+global list_extend_from_set
+DEF_FUNC list_extend_from_set
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov rbx, rdi                    ; dst list
+    mov r12, rsi                    ; src set/frozenset
+    OBJ_LOCK2 rbx, r12
+
+    cmp qword [rbx + PyListObject.ob_item], 0
+    je .lefs_sorting
+    mov r13, [r12 + PySetObject.ob_size]
+    test r13, r13
+    jz .lefs_done
+
+    mov r14, [rbx + PyListObject.ob_size]
+    add r14, r13
+    cmp r14, [rbx + PyListObject.allocated]
+    jbe .lefs_have_room
+
+    mov rax, [rbx + PyListObject.allocated]
+    shl rax, 1
+    cmp rax, r14
+    jae .lefs_cap
+    mov rax, r14
+.lefs_cap:
+    mov rdi, rbx
+    mov rsi, rax
+    call list_grow_items
+
+.lefs_have_room:
+    mov r8, [rbx + PyListObject.ob_item]
+    mov rax, [rbx + PyListObject.ob_size]
+    lea r8, [r8 + rax*8]            ; write cursor
+    mov rsi, [r12 + PySetObject.entries]
+    mov rcx, [r12 + PySetObject.capacity]
+    test rcx, rcx
+    jz .lefs_store_size
+.lefs_loop:
+    mov rdi, [rsi + SET_ENTRY_KEY]
+    test rdi, rdi
+    jz .lefs_next
+    mov [r8], rdi
+    add r8, 8
+    INCREF_V rdi, r9
+.lefs_next:
+    add rsi, SET_ENTRY_SIZE
+    dec rcx
+    jnz .lefs_loop
+.lefs_store_size:
+    mov [rbx + PyListObject.ob_size], r14
+
+.lefs_done:
+    OBJ_UNLOCK2 rbx, r12
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.lefs_sorting:
+    mov qword [rbx + PyListObject.allocated], 0
+    OBJ_UNLOCK2 rbx, r12
+    call set_list_sorting_error
+    mov rax, -1
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC list_extend_from_set
+
+;; ============================================================================
 ;; list_extend_from_array(rdi = list, rsi = Value[], rdx = count) -> rax = 0
 ;; Fails: -1
 ;; The one refusal is a list that is being sorted.
@@ -2808,83 +2891,64 @@ DEF_FUNC obj_length_hint, OLH_FRAME
 END_FUNC obj_length_hint
 
 ;; ============================================================================
-;; list_type_call(PyTypeObject *type, PyObject **args, int64_t nargs) -> PyListObject*
+;; list_from_iterable(rdi = iterable Value) -> rax = PyListObject*, or 0
 ;; Fails: 0
-;; Constructor: list() or list(iterable)
+;; Build a new list from any iterable, taking bulk fast paths for exact built-in
+;; containers (list, tuple, ASCII str, dict/views, set/frozenset, range).
+;; Shared by list(iterable) and sorted(iterable).
 ;; ============================================================================
-; Frame layout
-LTC_ITER    equ 16      ; iterator object
-LTC_EXC     equ 24      ; current_exception on entry, to tell "raised" from
-                        ; "already being handled"
-LTC_FRAME   equ 40          ; + 3 pushes = 64, 16-aligned -- this frame
-                            ; reaches glibc through ap_malloc
-
-DEF_FUNC list_type_call, LTC_FRAME
+LFI_ITER    equ 8       ; iterator object (generic fallback)
+LFI_EXC     equ 16      ; current_exception on entry
+LFI_SRC     equ 24      ; iterable Value across fallback calls
+LFI_FRAME   equ 40      ; + 3 pushes = 64, 16-aligned
+global list_from_iterable
+DEF_FUNC list_from_iterable, LFI_FRAME
     push rbx
     push r12
     push r13
-    DUNDER_EXC_SAVE [rbp - LTC_EXC]
+    DUNDER_EXC_SAVE [rbp - LFI_EXC]
+    mov [rbp - LFI_SRC], rdi
 
-    mov r12, rsi            ; args
-    mov r13, rdx            ; nargs
-
-    ; Reject keyword arguments
-    mov rax, [gs:ThreadState.kw_names_pending]
-    test rax, rax
-    jnz .ltc_kwarg_error
-
-    ; list() — no args: return empty list
-    test r13, r13
-    jz .ltc_empty
-
-    ; list(iterable) — exactly 1 arg
-    cmp r13, 1
-    jne .ltc_error
-
-    ; An EXACT list or tuple is a contiguous Value array and a size, so no
-    ; iterator is needed at all: one allocation and one memcpy.  A subclass
-    ; is not eligible -- it may define __iter__ -- which is what the exact
-    ; type compares are for.
-    mov rdi, [r12]
+    ; Exact built-in containers need no iterator: copy/fill directly.
     V_TEST_PTR rdi, rax
-    ja .ltc_make_list
+    ja .lfi_make_list
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, list_type
-    je .ltc_from_list
+    je .lfi_from_list
     IS_TYPE rax, tuple_type
-    je .ltc_from_tuple
+    je .lfi_from_tuple
     IS_TYPE rax, str_type
-    jne .ltc_check_range
+    jne .lfi_check_other
     mov r13, [rdi + PyStrObject.ob_size]
     cmp r13, [rdi + PyStrObject.ob_length]
-    jne .ltc_make_list
+    jne .lfi_make_list
     ; Exact ASCII str: verify no raw high-bit bytes (malformed UTF-8 with
     ; ob_size == ob_length), then fill directly from immortal str_char_table.
     mov rbx, rdi
     test r13, r13
-    jz .ltc_empty
+    jz .lfi_empty
     lea rsi, [rbx + PyStrObject.data]
     xor ecx, ecx
     mov rdx, 0x8080808080808080
-.ltc_chk_w:
+.lfi_chk_w:
     lea rax, [rcx + 8]
     cmp rax, r13
-    ja .ltc_chk_b
+    ja .lfi_chk_b
     test [rsi + rcx], rdx
-    jnz .ltc_str_nonascii
+    jnz .lfi_str_nonascii
     add rcx, 8
-    jmp .ltc_chk_w
-.ltc_chk_b:
+    jmp .lfi_chk_w
+.lfi_chk_b:
     cmp rcx, r13
-    jae .ltc_str_ascii_ok
+    jae .lfi_str_ascii_ok
     test byte [rsi + rcx], 0x80
-    jnz .ltc_str_nonascii
+    jnz .lfi_str_nonascii
     inc rcx
-    jmp .ltc_chk_b
-.ltc_str_nonascii:
+    jmp .lfi_chk_b
+.lfi_str_nonascii:
     mov rdi, rbx
-    jmp .ltc_make_list
-.ltc_str_ascii_ok:
+    jmp .lfi_make_list
+.lfi_str_ascii_ok:
     mov rdi, r13
     call list_new_filled
     mov [rax + PyListObject.ob_size], r13
@@ -2892,39 +2956,39 @@ DEF_FUNC list_type_call, LTC_FRAME
     lea rsi, [rbx + PyStrObject.data]
     lea rdi, [rel str_char_table]
     xor ecx, ecx
-.ltc_ascii_loop:
+.lfi_ascii_loop:
     movzx r8d, byte [rsi + rcx]
     shl r8d, 6
     lea r9, [rdi + r8]
     mov [rdx + rcx * 8], r9
     inc rcx
     cmp rcx, r13
-    jb .ltc_ascii_loop
+    jb .lfi_ascii_loop
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.ltc_from_tuple:
+.lfi_from_tuple:
     mov r13, [rdi + PyTupleObject.ob_size]
     mov rbx, [rdi + PyTupleObject.ob_item]
-    jmp .ltc_from_array
-.ltc_from_list:
+    jmp .lfi_from_array
+.lfi_from_list:
     call list_copy
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.ltc_from_dict_view_keys:
+.lfi_from_dict_view_keys:
     mov rdi, [rdi + PyDictViewObject.dv_dict]
-.ltc_from_dict_keys:
+.lfi_from_dict_keys:
     xor r13d, r13d
-    jmp .ltc_from_dict_do
-.ltc_from_dict_view_vals:
+    jmp .lfi_from_dict_do
+.lfi_from_dict_view_vals:
     mov rdi, [rdi + PyDictViewObject.dv_dict]
     mov r13d, 1
-.ltc_from_dict_do:
+.lfi_from_dict_do:
     mov rbx, rdi                    ; src dict
     xor edi, edi
     call list_new
@@ -2933,14 +2997,29 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rsi, rbx
     mov edx, r13d
     call list_extend_from_dict
-    ERR_M1 .ltc_dict_fail
+    ERR_M1 .lfi_bulk_fail
     mov rax, r12
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.ltc_dict_fail:
+.lfi_from_set:
+    mov rbx, rdi                    ; src set/frozenset
+    xor edi, edi
+    call list_new
+    mov r12, rax                    ; dst list
+    mov rdi, r12
+    mov rsi, rbx
+    call list_extend_from_set
+    ERR_M1 .lfi_bulk_fail
+    mov rax, r12
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.lfi_bulk_fail:
     mov rdi, r12
     call obj_decref
     RET_NULL
@@ -2949,25 +3028,30 @@ DEF_FUNC list_type_call, LTC_FRAME
     pop rbx
     leave
     ret
-.ltc_check_range:
+.lfi_check_other:
     IS_TYPE rax, dict_type
-    je .ltc_from_dict_keys
+    je .lfi_from_dict_keys
     IS_TYPE rax, dict_keys_view_type
-    je .ltc_from_dict_view_keys
+    je .lfi_from_dict_view_keys
     IS_TYPE rax, dict_values_view_type
-    je .ltc_from_dict_view_vals
+    je .lfi_from_dict_view_vals
+    extern set_type
+    IS_TYPE rax, set_type
+    je .lfi_from_set
+    extern frozenset_type
+    IS_TYPE rax, frozenset_type
+    je .lfi_from_set
     extern range_obj_type
-    lea rcx, [rel range_obj_type]
-    cmp rax, rcx
-    jne .ltc_make_list
+    IS_TYPE rax, range_obj_type
+    jne .lfi_make_list
     ; With immediate bounds, every yielded value fits the immediate encoding
     ; and the length fits int64. The stride applies unchanged to encoded ints.
     cmp qword [rdi + PyRangeObject.wide], 0
-    jne .ltc_make_list
+    jne .lfi_make_list
     V_TEST_INT_M [rdi + PyRangeObject.vstart], rcx
-    jb .ltc_make_list
+    jb .lfi_make_list
     V_TEST_INT_M [rdi + PyRangeObject.vstop], rcx
-    jb .ltc_make_list
+    jb .lfi_make_list
     mov rbx, rdi
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     call [rax + PySequenceMethods.sq_length]
@@ -2976,107 +3060,101 @@ DEF_FUNC list_type_call, LTC_FRAME
     call list_new_filled
     mov rcx, r13
     test rcx, rcx
-    jz .ltc_range_done
+    jz .lfi_range_done
     mov rdx, [rax + PyListObject.ob_item]
     mov rsi, [rbx + PyRangeObject.vstart]
     mov r8, [rbx + PyRangeObject.step]
-.ltc_range_fill:
+.lfi_range_fill:
     mov [rdx], rsi
     add rsi, r8
     add rdx, 8
     dec rcx
-    jnz .ltc_range_fill
+    jnz .lfi_range_fill
     mov [rax + PyListObject.ob_size], r13
-.ltc_range_done:
+.lfi_range_done:
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.ltc_from_array:
+.lfi_from_array:
     mov rdi, r13
     call list_new_filled
     test r13, r13
-    jz .ltc_array_done
+    jz .lfi_array_done
     mov rdx, [rax + PyListObject.ob_item]
     xor ecx, ecx
     cmp r13, 8
-    jb .ltc_array_copy
+    jb .lfi_array_copy
     V_TEST_PTR_M [rbx], rdi
-    jbe .ltc_array_copy
+    jbe .lfi_array_copy
     lea r8, [r13 - 3]
     pxor xmm2, xmm2
-.ltc_array_group:
+.lfi_array_group:
     movdqu xmm0, [rbx + rcx*8]
     movdqu xmm1, [rbx + rcx*8 + 16]
     movdqu [rdx + rcx*8], xmm0
     movdqu [rdx + rcx*8 + 16], xmm1
     LIST_IMMEDIATE_GROUP edi
-    jnz .ltc_array_copy
+    jnz .lfi_array_copy
     add rcx, 4
     cmp rcx, r8
-    jb .ltc_array_group
+    jb .lfi_array_group
     cmp rcx, r13
-    je .ltc_array_filled
-.ltc_array_copy:
+    je .lfi_array_filled
+.lfi_array_copy:
     mov rsi, [rbx + rcx*8]
     mov [rdx + rcx*8], rsi
     INCREF_V rsi, rdi
     inc rcx
     cmp rcx, r13
-    jb .ltc_array_copy
-.ltc_array_filled:
+    jb .lfi_array_copy
+.lfi_array_filled:
     mov [rax + PyListObject.ob_size], r13
-.ltc_array_done:
+.lfi_array_done:
     pop r13
     pop r12
     pop rbx
     leave
     ret
 
-.ltc_make_list:
+.lfi_make_list:
     ; Acquire the iterator before asking the original iterable for capacity.
     ; Both steps can run Python, and iterator errors take precedence.
-    mov rdi, [r12]
+    mov rdi, [rbp - LFI_SRC]
     extern get_iterator
     call get_iterator
-    ERR_NULL .ltc_fail
-    mov [rbp - LTC_ITER], rax
+    ERR_NULL .lfi_fail
+    mov [rbp - LFI_ITER], rax
 
     ; Propagate a length or __length_hint__ error before allocating the list.
-    mov rdi, [r12]
+    mov rdi, [rbp - LFI_SRC]
     call obj_length_hint
-    ERR_M1 .ltc_length_hint_failed
+    ERR_M1 .lfi_length_hint_failed
     mov r13, rax
-.ltc_no_length:
     mov rdi, r13
     call list_new
     mov rbx, rax            ; rbx = new list
 
     ; Iterate and append (call_iternext handles heaptype __next__)
-.ltc_loop:
-    mov rdi, [rbp - LTC_ITER]
+.lfi_loop:
+    mov rdi, [rbp - LFI_ITER]
     extern call_iternext
-    call call_iternext          ; err: .ltc_done checks EXC_RAISED_SINCE
+    call call_iternext          ; err: .lfi_done checks EXC_RAISED_SINCE
     test rax, rax
-    jz .ltc_done            ; StopIteration
+    jz .lfi_done            ; StopIteration
 
     ; Append item to list, transferring iternext's owned reference
     mov rdi, rbx
     mov rsi, rax
     call list_append_steal      ; err: the list was built just above
-    jmp .ltc_loop
+    jmp .lfi_loop
 
-.ltc_done:
-    ; DECREF iterator
-    mov rdi, [rbp - LTC_ITER]
+.lfi_done:
+    mov rdi, [rbp - LFI_ITER]
     call obj_decref
 
-    ; Did iternext raise (a zip strict ValueError, say), or was something
-    ; already being handled?  A bare test against 0 cannot tell: inside an
-    ; `except` block current_exception is the exception being handled, so
-    ; list(x) there re-raised it.
-    EXC_RAISED_SINCE [rbp - LTC_EXC], rax, .ltc_exc_cleanup
+    EXC_RAISED_SINCE [rbp - LFI_EXC], rax, .lfi_exc_cleanup
 
     mov rax, rbx            ; return the list
     pop r13
@@ -3085,8 +3163,7 @@ DEF_FUNC list_type_call, LTC_FRAME
     leave
     ret
 
-.ltc_exc_cleanup:
-    ; DECREF the partially-built list, return NULL to propagate exception
+.lfi_exc_cleanup:
     mov rdi, rbx
     call obj_decref
     RET_NULL
@@ -3096,7 +3173,7 @@ DEF_FUNC list_type_call, LTC_FRAME
     leave
     ret
 
-.ltc_empty:
+.lfi_empty:
     xor edi, edi
     call list_new
     pop r13
@@ -3105,10 +3182,10 @@ DEF_FUNC list_type_call, LTC_FRAME
     leave
     ret
 
-.ltc_length_hint_failed:
-    mov rdi, [rbp - LTC_ITER]
+.lfi_length_hint_failed:
+    mov rdi, [rbp - LFI_ITER]
     call obj_decref
-.ltc_fail:
+.lfi_fail:
     RET_NULL
     xor edx, edx
     pop r13
@@ -3116,19 +3193,54 @@ DEF_FUNC list_type_call, LTC_FRAME
     pop rbx
     leave
     ret
+END_FUNC list_from_iterable
+
+;; ============================================================================
+;; list_type_call(PyTypeObject *type, PyObject **args, int64_t nargs) -> PyListObject*
+;; Fails: 0
+;; Constructor: list() or list(iterable)
+;; ============================================================================
+DEF_FUNC_BARE list_type_call
+    ; Reject keyword arguments
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jnz .ltc_kwarg_error
+
+    ; list() — no args: return empty list
+    test rdx, rdx
+    jz .ltc_empty
+
+    ; list(iterable) — exactly 1 arg
+    cmp rdx, 1
+    jne .ltc_error
+    mov rdi, [rsi]
+    jmp list_from_iterable
+
+.ltc_empty:
+    xor edi, edi
+    jmp list_new
 
 .ltc_error:
-    mov rsi, r13
+    push rbp
+    mov rbp, rsp
+    mov rsi, rdx
     CSTRING rdi, "list expected at most 1 argument, got "
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted
-    jmp .ltc_fail
+    RET_NULL
+    leave
+    ret
 
 .ltc_kwarg_error:
-    ; Clear kw_names_pending to avoid stale state
+    push rbp
+    mov rbp, rsp
     mov qword [gs:ThreadState.kw_names_pending], 0
-    FAIL exc_TypeError_type, "list() takes no keyword arguments", .ltc_fail
+    FAIL exc_TypeError_type, "list() takes no keyword arguments", .ltc_kw_fail
+.ltc_kw_fail:
+    RET_NULL
+    leave
+    ret
 END_FUNC list_type_call
 
 ;; ============================================================================

@@ -715,12 +715,15 @@ DEF_FUNC_LOCAL func_bind_kwargs
     push r13
     push r14
     push r15
-    sub rsp, 40             ; 32 bytes locals + 8 alignment
+    sub rsp, 56             ; 48 bytes locals + 8 alignment (5 pushes + 56 = 96)
     ; Locals:
     ;   [rsp+0]  = kwargs_dict (or NULL)
     ;   [rsp+8]  = kw_count
     ;   [rsp+16] = kw_index
-    ;   [rsp+24] = value_index (index into args for current kw value)
+    ;   [rsp+24] = kw_names->ob_item
+    ;   [rsp+32] = co_localsplusnames->ob_item
+    ;   [rsp+40] = co_posonlyargcount (dword)
+    ;   [rsp+44] = co_argcount + co_kwonlyargcount (dword)
 
     mov rbx, rdi            ; function object
     mov r12, rsi            ; frame
@@ -732,8 +735,19 @@ DEF_FUNC_LOCAL func_bind_kwargs
 
     mov rax, [r14 + PyTupleObject.ob_size]
     mov [rsp+8], rax        ; kw_count
-
     mov qword [rsp+16], 0   ; kw_index = 0
+
+    mov r11, [r14 + PyTupleObject.ob_item]
+    mov [rsp+24], r11
+    mov rdi, [r12 + PyFrame.code]
+    mov r8, [rdi + PyCodeObject.co_localsplusnames]
+    mov r8, [r8 + PyTupleObject.ob_item]
+    mov [rsp+32], r8
+    mov r9d, [rdi + PyCodeObject.co_posonlyargcount]
+    mov [rsp+40], r9d
+    mov r10d, [rdi + PyCodeObject.co_argcount]
+    add r10d, [rdi + PyCodeObject.co_kwonlyargcount]
+    mov [rsp+44], r10d
 
 .kw_outer:
     mov rcx, [rsp+16]
@@ -741,74 +755,58 @@ DEF_FUNC_LOCAL func_bind_kwargs
     jge .kw_outer_done
 
     ; kw_name = kw_names[kw_index]
-    mov rsi, [r14 + PyTupleObject.ob_item]       ; payloads
-    mov rsi, [rsi + rcx*8]
-
-    ; value_index = positional_count + kw_index
-    lea eax, [r15d + ecx]
-    movsxd rax, eax
-    mov [rsp+24], rax
-
-    ; Search co_localsplusnames[co_posonlyargcount..co_argcount+co_kwonlyargcount]
-    mov rdi, [r12 + PyFrame.code]
-    mov r8, [rdi + PyCodeObject.co_localsplusnames]
-    mov r9d, [rdi + PyCodeObject.co_posonlyargcount]
-    mov r10d, [rdi + PyCodeObject.co_argcount]
-    add r10d, [rdi + PyCodeObject.co_kwonlyargcount]
-
-    mov ecx, r9d            ; j = co_posonlyargcount
+    mov rsi, [r11 + rcx*8]
+    mov edx, r9d            ; j = co_posonlyargcount
 
 .kw_inner:
-    cmp ecx, r10d
+    cmp edx, r10d
     jge .kw_not_found
 
-    movsxd rdx, ecx
-    mov r11, [r8 + PyTupleObject.ob_item]        ; payloads
-    mov rax, [r11 + rdx*8]
+    mov rax, [r8 + rdx*8]
 
     ; Fast path: pointer equality (interned strings)
     cmp rax, rsi
     je .kw_found
 
-    ; Slow path: compare string content
-    ; Check lengths first
+    ; Slow path: compare string content (check lengths first)
     mov rdi, [rax + PyStrObject.ob_size]
     cmp rdi, [rsi + PyStrObject.ob_size]
     jne .kw_inner_next
 
     ; Compare string data (both null-terminated)
-    push rcx
+    push rdx
     push rsi
-    push r8
-    push r10
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rsi + PyStrObject.data]
     call ap_strcmp
-    pop r10
-    pop r8
     pop rsi
-    pop rcx
+    pop rdx
+    mov r11, [rsp+24]
+    mov r8, [rsp+32]
+    mov r9d, [rsp+40]
+    mov r10d, [rsp+44]
 
     test eax, eax
     jz .kw_found
 
 .kw_inner_next:
-    inc ecx
+    inc edx
     jmp .kw_inner
 
 .kw_found:
-    ; ecx = j (param index in localsplus)
-    movsxd rdx, ecx
+    ; rdx = j (param index in localsplus; zero-extended by edx ops)
     ; Check if slot already filled ("multiple values for argument")
     cmp qword [r12 + PyFrame.localsplus + rdx*8], 0
     jne .kw_multiple
 
-    ; Assign: localsplus[j] = args[value_index], INCREF
-    mov rax, [rsp+24]
-    mov rdi, [r13 + rax*8]    ; the argument Value
-    INCREF_V rdi, rsi
+    ; Assign: localsplus[j] = args[positional_count + kw_index], INCREF
+    mov rcx, [rsp+16]
+    add ecx, r15d
+    mov rdi, [r13 + rcx*8]    ; the argument Value
+    INCREF_V rdi, rax
     mov [r12 + PyFrame.localsplus + rdx*8], rdi
-    jmp .kw_next
+    inc qword [rsp+16]
+    jmp .kw_outer
 
 .kw_not_found:
     ; Add to **kwargs if available
@@ -817,20 +815,22 @@ DEF_FUNC_LOCAL func_bind_kwargs
     jz .kw_unexpected       ; no **kwargs, raise TypeError
 
     ; dict_set(kwargs_dict, key Value, value Value)
-    mov rax, [rsp+16]
-    mov rsi, [r14 + PyTupleObject.ob_item]
-    mov rsi, [rsi + rax*8]         ; key = kw_name (already a Value)
-    mov rax, [rsp+24]
-    mov rdx, [r13 + rax*8]         ; the value Value
+    mov rcx, [rsp+16]
+    add ecx, r15d
+    mov rdx, [r13 + rcx*8]         ; the value Value (rsi already holds kw_name)
     call dict_set
     ERR_M1 .kw_set_raised
-    jmp .kw_next
+    mov r11, [rsp+24]
+    mov r8, [rsp+32]
+    mov r9d, [rsp+40]
+    mov r10d, [rsp+44]
+    inc qword [rsp+16]
+    jmp .kw_outer
 
 .kw_multiple:
     ; "h() got multiple values for argument 'x'"; frees the frame
     mov rax, [rsp+16]
-    mov rdx, [r14 + PyTupleObject.ob_item]
-    mov rdx, [rdx + rax*8]         ; the keyword's name
+    mov rdx, [r11 + rax*8]         ; the keyword's name
     mov rdi, rbx
     mov rsi, r12
     extern set_multiple_values
@@ -840,8 +840,7 @@ DEF_FUNC_LOCAL func_bind_kwargs
 .kw_unexpected:
     ; "h() got some positional-only..." or "got an unexpected keyword..."; frees frame
     mov rax, [rsp+16]
-    mov rdx, [r14 + PyTupleObject.ob_item]
-    mov rdx, [rdx + rax*8]         ; the keyword's name
+    mov rdx, [r11 + rax*8]         ; the keyword's name
     mov rdi, rbx
     mov rsi, r12
     mov rcx, r14                   ; kw_names tuple for posonly check
@@ -849,14 +848,10 @@ DEF_FUNC_LOCAL func_bind_kwargs
     call set_unexpected_keyword     ; rax = 0
     jmp .kw_out
 
-.kw_next:
-    inc qword [rsp+16]
-    jmp .kw_outer
-
 .kw_outer_done:
     mov eax, 1
 .kw_out:
-    add rsp, 40
+    add rsp, 56
     pop r15
     pop r14
     pop r13

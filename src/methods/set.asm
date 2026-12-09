@@ -459,6 +459,9 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     je .supd_from_list
     IS_TYPE rax, tuple_type
     je .supd_from_tuple
+    extern range_obj_type
+    IS_TYPE rax, range_obj_type
+    je .supd_from_range
     extern str_type
     IS_TYPE rax, str_type
     jne .supd_materialise
@@ -471,6 +474,17 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     call set_update_from_ascii_str
     ERR_M1 .supd_fail
     jmp .supd_done
+.supd_from_range:
+    mov rdi, rbx
+    mov rsi, r12
+    extern set_update_from_range
+    call set_update_from_range
+    ERR_M1 .supd_fail
+    test eax, eax
+    jz .supd_done
+    ; Wide/non-immediate range: fall back to generic materialization
+    mov rdi, [rbp - SU_SELF]
+    jmp .supd_materialise_self
 .supd_from_list:
     mov rdi, rbx
     mov rsi, r12
@@ -490,9 +504,16 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 .supd_materialise:
     ; Any other iterable: materialise it and add the elements one by one.
     lea rsi, [rdi + ARG1]
+    jmp .supd_mat_call
+.supd_materialise_self:
+    ; Range fallback where rdi was clobbered: r12 already holds ARG1.
+    mov [rbp - SU_TMP], r12
+    lea rsi, [rbp - SU_TMP]
+.supd_mat_call:
     lea rdi, [rel tuple_type]
     mov edx, 1
     call tuple_type_call        ; raises for a non-iterable -- err: the 0 is tested just below
+    mov qword [rbp - SU_TMP], 0
     ; It also answers NULL when the iteration itself raised -- a __getitem__
     ; or __next__ that threw partway through -- and reading ob_size off that
     ; NULL made `s.update(G())` a segfault rather than G's own exception.
@@ -757,7 +778,58 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
 
     ; Iterate self, add if NOT in other
     mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
+    test r12, r12
+    jz .smdf_done
     xor ecx, ecx
+    cmp byte [rel rt_threaded], 0
+    jne .smdf_loop
+
+    ; Single-threaded scan: skip empty/tombstone slots without per-slot
+    ; OBJ_LOCK/OBJ_UNLOCK or frame spills, reloading entries/capacity after
+    ; each callback so reentrant __eq__ mutation stays safe.
+.smdf_st_reload:
+    mov r8, [r14 + PySetObject.entries]
+    mov r9, [r14 + PySetObject.capacity]
+.smdf_st_scan:
+    cmp rcx, r9
+    jge .smdf_done
+    mov rax, rcx
+    shl rax, 4
+    mov rsi, [r8 + rax + SET_ENTRY_KEY]
+    test rsi, rsi
+    jnz .smdf_st_live
+    inc rcx
+    jmp .smdf_st_scan
+.smdf_st_live:
+    mov r13, [r8 + rax + SET_ENTRY_HASH]
+    mov [rbp - SMDF_IDX], rcx
+    dec r12
+    INCREF_V rsi, rax
+    mov [rbp - SMDF_KEY], rsi
+    mov rdi, r15
+    mov rdx, r13
+    extern set_contains_prehashed
+    call set_contains_prehashed
+    ERR_M1 .smdf_fail_key
+    mov rsi, [rbp - SMDF_KEY]
+    test eax, eax
+    jnz .smdf_st_drop
+    mov rdi, rbx
+    mov rdx, r13
+    extern set_add_prehashed
+    call set_add_prehashed
+    ERR_M1 .smdf_fail_key
+.smdf_st_drop:
+    mov rdi, [rbp - SMDF_KEY]
+    DECREF_V rdi, rax
+    test r12, r12
+    jz .smdf_done
+    mov rcx, [rbp - SMDF_IDX]
+    inc rcx
+    cmp byte [rel rt_threaded], 0
+    jne .smdf_loop
+    jmp .smdf_st_reload
+
 .smdf_loop:
     test r12, r12
     jz .smdf_done
@@ -779,7 +851,6 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     mov [rbp - SMDF_KEY], rsi
     mov rdi, r15
     mov rdx, r13
-    extern set_contains_prehashed
     call set_contains_prehashed
     ERR_M1 .smdf_fail_key
     mov rsi, [rbp - SMDF_KEY]
@@ -789,7 +860,6 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     ; NOT in other — add to result
     mov rdi, rbx
     mov rdx, r13
-    extern set_add_prehashed
     call set_add_prehashed
     ERR_M1 .smdf_fail_key
 

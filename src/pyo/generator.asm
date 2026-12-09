@@ -350,7 +350,36 @@ END_FUNC async_gen_new
 ;; Returns yielded value, or NULL if generator is exhausted.
 ;; rdi = generator
 ;; ============================================================================
-DEF_FUNC gen_iternext
+DEF_FUNC_BARE gen_iternext
+    ; Fast single-threaded path: tail-jump directly into eval_frame_gen_next
+    ; (avoids double prologue, lock cmpxchg, and redundant ThreadState saves).
+    mov rsi, [rdi + PyGenObject.gi_frame]
+    test rsi, rsi
+    jz gen_iternext_slow
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne gen_iternext_slow
+    cmp qword [rdi + PyGenObject.gi_running], 0
+    jne gen_iternext_slow
+    cmp qword [rsi + PyFrame.exc_state], 0
+    jne gen_iternext_slow
+    mov rdx, [gs:ThreadState.ts_self]
+    mov rax, [rdx + ThreadState.current_exception]
+    or rax, [rdx + ThreadState.handled_exception]
+    or rax, [rdx + ThreadState.kw_names_pending]
+    or rax, [rdx + ThreadState.systrace_any]
+    jnz gen_iternext_slow
+    cmp byte [rdx + ThreadState.throw_pending], 0
+    jne gen_iternext_slow
+    extern eval_frame_gen_next
+    jmp eval_frame_gen_next
+END_FUNC gen_iternext
+
+;; ============================================================================
+;; gen_iternext_slow(PyGenObject *self) -> rax = Value or NULL
+;; General path for threaded, traced, active-exception, or exhausted resumes.
+;; ============================================================================
+DEF_FUNC_LOCAL gen_iternext_slow
     push rbx
     push r12
 
@@ -361,12 +390,19 @@ DEF_FUNC gen_iternext
     test r12, r12
     jz .exhausted
 
-    ; Atomically claim gi_running (0 -> 1) so two threads cannot resume the
-    ; same generator simultaneously.
+    ; Claim gi_running (0 -> 1); only use atomic cmpxchg when threaded.
+    cmp byte [rel rt_threaded], 0
+    jne .claim_mt
+    cmp qword [rbx + PyGenObject.gi_running], 0
+    jne .running_error
+    mov qword [rbx + PyGenObject.gi_running], 1
+    jmp .claimed
+.claim_mt:
     xor eax, eax
     mov ecx, 1
     lock cmpxchg [rbx + PyGenObject.gi_running], rcx
     jne .running_error
+.claimed:
     mov qword [rbx + PyGenObject.gi_started], 1
 
     ; Push None as the "sent" value onto the frame's value stack
@@ -465,7 +501,7 @@ DEF_FUNC gen_iternext
     pop rbx
     leave
     ret
-END_FUNC gen_iternext
+END_FUNC gen_iternext_slow
 
 ;; ============================================================================
 ;; gen_pep479_check(rdi = PyGenObject *gen) -> void
@@ -1315,11 +1351,19 @@ DEF_FUNC gen_send
     jne .gs_just_started_err
 .gs_started_ok:
 
-    ; Atomically claim gi_running (0 -> 1) before resuming
+    ; Claim gi_running (0 -> 1); only use atomic cmpxchg when threaded.
+    cmp byte [rel rt_threaded], 0
+    jne .gs_claim_mt
+    cmp qword [rbx + PyGenObject.gi_running], 0
+    jne .gs_error
+    mov qword [rbx + PyGenObject.gi_running], 1
+    jmp .gs_claimed
+.gs_claim_mt:
     xor eax, eax
     mov ecx, 1
     lock cmpxchg [rbx + PyGenObject.gi_running], rcx
     jne .gs_error
+.gs_claimed:
     mov qword [rbx + PyGenObject.gi_started], 1
 
     ; INCREF the sent Value

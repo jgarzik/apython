@@ -718,7 +718,9 @@ CFX_TEMP    equ 120      ; temp args buffer for fat tuple extraction
 CFX_FUNC_TAG equ 128     ; func tag for SmallInt check
 CFX_MON_ARG  equ 136     ; PEP 669 arg0 or MISSING (0 when monitoring off)
 CFX_CFUNC    equ 144     ; sys.setprofile C callable (0 when not profiling)
-CFX_FRAME2   equ 160     ; new frame size (manual push, so offset from rbp-16)
+CFX_SMALL_CAP equ 16     ; inline stack merged-args capacity (Values)
+CFX_SMALL_BUF equ 288    ; [rbp - 288 .. rbp - 160): 16 inline Values
+CFX_FRAME2   equ 288     ; new frame size (manual push, so offset from rbp-16)
 ; What the prologue actually subtracts.  A handler is JUMPED to, so rsp
 ; arrives 16-aligned and `push rbp` plus two more pushes leave it 8 out; the
 ; carve has to be odd-by-eight to put it back.  It was CFX_FRAME2 - 16, which
@@ -928,15 +930,19 @@ DEF_FUNC op_call_function_ex
     jz .cfex_unlock_empty_kwargs   ; empty dict → treat as no kwargs
     mov [rbp - CFX_NKW], rcx
 
+    ; All-str dicts already guarantee every live key is an exact str.
+    cmp dword [rax + PyDictObject.dk_kind], 0
+    jne .cfex_kwkeys_ok
+
     mov rsi, rax
     mov r8, [rsi + PyDictObject.entries]
-    mov r9, [rsi + PyDictObject.capacity]
-    xor ecx, ecx
+    mov r9, [rsi + PyDictObject.dk_nentries]
+    imul r9, r9, DictEntry_size
+    add r9, r8
 .cfex_kwkey_scan:
-    cmp rcx, r9
-    jge .cfex_kwkeys_ok
-    imul rax, rcx, DictEntry_size
-    mov rax, [r8 + rax + DictEntry.key]
+    cmp r8, r9
+    jae .cfex_kwkeys_ok
+    mov rax, [r8 + DictEntry.key]
     test rax, rax
     jz .cfex_kwkey_next            ; empty slot or a tombstone
     V_TEST_PTR rax, rdx
@@ -948,7 +954,7 @@ DEF_FUNC op_call_function_ex
     test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .cfex_kwkey_bad
 .cfex_kwkey_next:
-    inc rcx
+    add r8, DictEntry_size
     jmp .cfex_kwkey_scan
 .cfex_kwkey_bad:
     mov rax, [rbp - CFX_KWARGS]
@@ -964,16 +970,19 @@ DEF_FUNC op_call_function_ex
     mov rcx, [rax + PyVarObject.ob_size]
     mov [rbp - CFX_NPOS], rcx
 
-    ; Allocate merged args buffer: (n_pos + n_kw) Values
+    ; Use inline stack buffer for small calls (n_pos + n_kw <= CFX_SMALL_CAP).
     mov rdi, [rbp - CFX_NPOS]
     add rdi, [rbp - CFX_NKW]
+    cmp rdi, CFX_SMALL_CAP
+    jbe .cfex_use_small_buf
     shl rdi, 3
-    test rdi, rdi
-    jnz .cfex_alloc_merged
-    mov edi, 8                      ; minimum one slot
-.cfex_alloc_merged:
     call ap_malloc
     mov [rbp - CFX_MERGED], rax
+    jmp .cfex_merged_ready
+.cfex_use_small_buf:
+    lea rax, [rbp - CFX_SMALL_BUF]
+    mov [rbp - CFX_MERGED], rax
+.cfex_merged_ready:
 
     ; Copy positional args from tuple to merged buffer
     mov rsi, [rbp - CFX_ARGS]
@@ -1006,40 +1015,28 @@ DEF_FUNC op_call_function_ex
     ; Iterate kwargs dict entries, copy values to merged buffer and keys to kw_names
     mov r12, [rbp - CFX_KWARGS]
     mov rbx, [r12 + PyDictObject.entries]
-    xor ecx, ecx                    ; dict scan index
-    xor edx, edx                 ; kw output index (0..n_kw-1)
+    mov r9, [r12 + PyDictObject.dk_nentries]
+    imul r9, r9, DictEntry_size
+    add r9, rbx                     ; entries end ptr
+    mov r10, [rbp - CFX_NPOS]
+    shl r10, 3
+    add r10, [rbp - CFX_MERGED]     ; &merged[n_pos]
+    mov r11, [rax + PyTupleObject.ob_item] ; &kwnames[0]
 
 .cfex_dict_scan:
-    cmp rcx, [r12 + PyDictObject.dk_nentries]
-    jge .cfex_dict_done
-
-    ; Check if entry at index has a live key
-    imul rax, rcx, DictEntry_size
-    add rax, rbx
-    mov rsi, [rax + DictEntry.key]
+    cmp rbx, r9
+    jae .cfex_dict_done
+    mov rsi, [rbx + DictEntry.key]
     test rsi, rsi
     jz .cfex_dict_skip
-    mov rdi, [rax + DictEntry.value]
-
-    ; Store value in merged buffer at position [n_pos + kw_idx]
-    push rcx
-    push rdx
-    mov rcx, [rbp - CFX_NPOS]
-    add rcx, rdx                 ; merged index = n_pos + kw_idx
-    mov rax, [rbp - CFX_MERGED]
-    mov [rax + rcx * 8], rdi     ; merged[n_pos + kw_idx] = the value Value
-
-    ; Store key in kw_names tuple at kw_idx
-    mov rax, [rbp - CFX_KWNAMES]
-    mov r8, [rax + PyTupleObject.ob_item]       ; payloads
-    mov [r8 + rdx * 8], rsi
+    mov rdi, [rbx + DictEntry.value]
+    mov [r10], rdi
+    mov [r11], rsi
     INCREF_OBJ_VM rsi, rax          ; tuple owns a ref
-    pop rdx
-    pop rcx
-    inc edx                      ; next kw slot
-
+    add r10, 8
+    add r11, 8
 .cfex_dict_skip:
-    inc ecx
+    add rbx, DictEntry_size
     jmp .cfex_dict_scan
 
 .cfex_dict_done:
@@ -1071,9 +1068,13 @@ DEF_FUNC op_call_function_ex
     ; Clear kw_names_pending
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
-    ; Free merged buffer and DECREF kw_names tuple
+    ; Free merged buffer (if heap-allocated) and DECREF kw_names tuple
     mov rdi, [rbp - CFX_MERGED]
+    lea rax, [rbp - CFX_SMALL_BUF]
+    cmp rdi, rax
+    je .cfex_skip_free_merged
     call ap_free
+.cfex_skip_free_merged:
 
     mov rdi, [rbp - CFX_KWNAMES]
     call obj_decref

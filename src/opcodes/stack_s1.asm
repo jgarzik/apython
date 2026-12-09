@@ -77,6 +77,34 @@ DEF_FUNC_BARE op_return_value_s1
 END_FUNC op_return_value_s1
 
 ;; ============================================================================
+;; op_yield_value_s1 (150) -> eval_return (yields cached TOS in r14)
+;; ============================================================================
+DEF_FUNC_BARE op_yield_value_s1
+    PUBLISH_FRAME
+    mov rax, r14
+    mov [r12 + PyFrame.instr_ptr], rbx
+    mov [r12 + PyFrame.stack_ptr], r13
+    mov qword [r12 + PyFrame.prev_frame], 0
+    mov rcx, [r12 + PyFrame.frame_obj]
+    test rcx, rcx
+    jnz .yv_s1_fo
+    jmp eval_return
+.yv_s1_fo:
+    mov rdi, [rcx + PyFrameObject.f_back]
+    test rdi, rdi
+    jz .yv_s1_ret
+    mov qword [rcx + PyFrameObject.f_back], 0
+    push rax
+    sub rsp, 8
+    extern obj_decref
+    call obj_decref
+    add rsp, 8
+    pop rax
+.yv_s1_ret:
+    jmp eval_return
+END_FUNC op_yield_value_s1
+
+;; ============================================================================
 ;; op_load_const_s1 (100) -> DISPATCH_S1 (spills r14, loads const into r14)
 ;; ============================================================================
 DEF_FUNC_BARE op_load_const_s1

@@ -100,8 +100,12 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     jmp .dno_done
 
 .dno_copy_right_start:
-    ; Copy all entries from right dict (overrides left), locking per entry fetch
-    xor ecx, ecx
+    ; Single-threaded fast prefix: reuse right's cached hashes without dict_set.
+    mov rdi, [rbp - DNO_NEW]
+    mov rsi, [rbp - DNO_RIGHT]
+    extern dict_merge_fast_st
+    call dict_merge_fast_st
+    mov rcx, rax
 .dno_copy_right:
     mov rdi, [rbp - DNO_RIGHT]
     OBJ_LOCK rdi
@@ -187,12 +191,15 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     mov [rbp - DIO_LEFT], rdi       ; left dict
     mov [rbp - DIO_RIGHT], rsi      ; right dict
 
-    ; Room for the whole right half first, then walk its DENSE array.
+    ; Room for the whole right half first, then merge fast prefix + tail.
     mov rdi, [rbp - DIO_LEFT]
     mov rsi, [rbp - DIO_RIGHT]
     mov rsi, [rsi + PyDictObject.ob_size]
     call dict_reserve
-    xor ecx, ecx
+    mov rdi, [rbp - DIO_LEFT]
+    mov rsi, [rbp - DIO_RIGHT]
+    call dict_merge_fast_st
+    mov rcx, rax
 .dio_loop:
     mov rdi, [rbp - DIO_RIGHT]
     OBJ_LOCK rdi
@@ -339,9 +346,74 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     jne .drc_not_equal
 
     ; Same size — check all key-value pairs from left exist in right with same
-    ; value. Re-read table and take owned refs each turn because __eq__/__del__
-    ; can mutate or clear either dict.
+    ; value. Fast single-threaded prefix probes right directly with left's
+    ; cached DictEntry.hash and compares identical non-float values inline,
+    ; falling back to the general locked + owned-ref path on any non-trivial entry.
     mov qword [rbp - DRC_IDX], 0
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .drc_loop
+    mov r8, [rdi + PyDictObject.entries]
+    mov r9, [rdi + PyDictObject.dk_nentries]
+    test r9, r9
+    jz .drc_equal
+    mov r10, [rsi + PyDictObject.dk_indices]
+    mov r11, [rsi + PyDictObject.entries]
+    mov rcx, [rsi + PyDictObject.capacity]
+    dec rcx                         ; right mask
+    xor edx, edx                    ; index into left->entries
+.drc_fast_loop:
+    cmp rdx, r9
+    jae .drc_equal
+    mov rax, [r8 + DictEntry.key]
+    test rax, rax
+    jz .drc_fast_next
+    ; Probe right->dk_indices with cached hash for an exact key identity hit.
+    push rdx
+    push rcx
+    mov rdi, [r8 + DictEntry.hash]  ; hash
+    mov rsi, rdi                    ; perturb
+    and rdi, rcx                    ; slot
+.drc_fast_probe:
+    mov rdx, [r10 + rdi*8]
+    cmp rdx, DICT_IX_EMPTY
+    je .drc_fast_miss
+    cmp rdx, DICT_IX_DUMMY
+    je .drc_fast_pnext
+    lea rdx, [rdx + rdx*2]
+    cmp [r11 + rdx*8 + DictEntry.key], rax
+    je .drc_fast_hit
+    mov rdx, [r11 + rdx*8 + DictEntry.hash]
+    cmp rdx, [r8 + DictEntry.hash]
+    je .drc_fast_fallback           ; same hash, distinct key -> general path
+.drc_fast_pnext:
+    DICT_PROBE_NEXT rdi, rsi, rcx
+    jmp .drc_fast_probe
+.drc_fast_miss:
+    ; Key is not in right if exact key equality is identity-complete (int imm).
+    V_IS_INT rax, rdi
+    jb .drc_fast_fallback
+    pop rcx
+    pop rdx
+    jmp .drc_not_equal
+.drc_fast_hit:
+    mov rdi, [r8 + DictEntry.value]
+    mov rsi, [r11 + rdx*8 + DictEntry.value]
+    cmp rdi, rsi
+    jne .drc_fast_fallback
+    ; Identical 64-bit Values: equal unless float NaN.
+    V_IS_FLOAT rdi, rax
+    jb .drc_fast_fallback
+    pop rcx
+    pop rdx
+.drc_fast_next:
+    add r8, DICT_ENTRY_SIZE
+    inc rdx
+    jmp .drc_fast_loop
+.drc_fast_fallback:
+    pop rcx
+    pop rdx
+    mov [rbp - DRC_IDX], rdx
 
 .drc_loop:
     mov rdi, [rbp - DRC_LEFT]

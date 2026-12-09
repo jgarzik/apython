@@ -377,56 +377,72 @@ DEF_FUNC_BARE_LOCAL str_count_codepoints
 .utf8_tail:
     test rcx, rcx
     jz .utf8_done
-.utf8_tail_loop:
-    movzx edx, byte [rax]
-    inc rax
-    cmp dl, 0x80
-    jb .utf8_t_ascii
-    cmp dl, 0xC0
-    jb .utf8_t_cont
-    inc r8
-    cmp dl, 0xE0
-    jb .utf8_t_l2
-    cmp dl, 0xF0
-    jb .utf8_t_l3
-    cmp dl, 0xF8
-    jb .utf8_t_l4
-    xor r9d, r9d                    ; 0xF8..0xFF: 1-byte invalid lead
-    dec rcx
-    jnz .utf8_tail_loop
-    jmp .utf8_done
-.utf8_t_ascii:
-    inc r8
-    xor r9d, r9d
-    dec rcx
-    jnz .utf8_tail_loop
-    jmp .utf8_done
-.utf8_t_cont:
     test r9d, r9d
-    jz .utf8_t_stray
+    jz .utf8_tail_step
+.utf8_tail_drain_rem:
+    cmp byte [rax], -65             ; signed <= -65 <=> 0x80..0xBF continuation
+    jg .utf8_tail_step
+    inc rax
+    dec rcx
+    jz .utf8_done
     dec r9d
-    dec rcx
-    jnz .utf8_tail_loop
+    jnz .utf8_tail_drain_rem
+.utf8_tail_step:
+    movzx edx, byte [rax]
+    inc r8                          ; count 1 code point per step
+    cmp dl, 0xC0
+    jb .utf8_t_1                    ; ASCII (0x00..0x7F) or stray cont (0x80..0xBF)
+    cmp dl, 0xE0
+    jb .utf8_t_2                    ; 2-byte lead (0xC0..0xDF)
+    cmp dl, 0xF0
+    jb .utf8_t_3                    ; 3-byte lead (0xE0..0xEF)
+    cmp dl, 0xF8
+    jae .utf8_t_1                   ; invalid lead (0xF8..0xFF): 1 byte
+    ; 4-byte lead (0xF0..0xF7): consume up to 3 continuation bytes
+    cmp rcx, 2
+    jb .utf8_done
+    cmp byte [rax + 1], -65
+    jg .utf8_t_1
+    cmp rcx, 3
+    jb .utf8_done
+    cmp byte [rax + 2], -65
+    jg .utf8_t_adv2
+    cmp rcx, 4
+    jb .utf8_done
+    cmp byte [rax + 3], -65
+    jg .utf8_t_adv3
+    add rax, 4
+    sub rcx, 4
+    jnz .utf8_tail_step
     jmp .utf8_done
-.utf8_t_stray:
-    inc r8                          ; stray continuation byte = 1 code point
-    dec rcx
-    jnz .utf8_tail_loop
+.utf8_t_3:
+    cmp rcx, 2
+    jb .utf8_done
+    cmp byte [rax + 1], -65
+    jg .utf8_t_1
+    cmp rcx, 3
+    jb .utf8_done
+    cmp byte [rax + 2], -65
+    jg .utf8_t_adv2
+.utf8_t_adv3:
+    add rax, 3
+    sub rcx, 3
+    jnz .utf8_tail_step
     jmp .utf8_done
-.utf8_t_l2:
-    mov r9d, 1
-    dec rcx
-    jnz .utf8_tail_loop
+.utf8_t_2:
+    cmp rcx, 2
+    jb .utf8_done
+    cmp byte [rax + 1], -65
+    jg .utf8_t_1
+.utf8_t_adv2:
+    add rax, 2
+    sub rcx, 2
+    jnz .utf8_tail_step
     jmp .utf8_done
-.utf8_t_l3:
-    mov r9d, 2
+.utf8_t_1:
+    inc rax
     dec rcx
-    jnz .utf8_tail_loop
-    jmp .utf8_done
-.utf8_t_l4:
-    mov r9d, 3
-    dec rcx
-    jnz .utf8_tail_loop
+    jnz .utf8_tail_step
 .utf8_done:
     mov rax, r8
     ret
@@ -449,11 +465,14 @@ END_FUNC str_set_length
 
 
 ;; ============================================================================
-;; str_cp_index_build(rdi = PyStrObject*) -> rax = uint64_t* byte-offset table
+;; str_cp_index_build(rdi = PyStrObject*) -> rax = uint64_t* tagged offset table
 ;;
 ;; Lazily build and atomically publish a checkpoint table storing the UTF-8
-;; byte offset of every STR_CP_IDX_STRIDE-th (64th) code point.  Entry k holds
-;; the byte offset of code point k * 64 for 0 <= k <= (ob_length >> 6).
+;; byte offset of every STR_CP_IDX_STRIDE-th (16th) code point.  Entry k holds
+;; (tag << 62) | byte_offset_of(k * 16) for 0 <= k <= (ob_length >> 4), where
+;; tag in {1, 2, 3} indicates every code point in chunk k has uniform byte
+;; width 1, 2, or 3 (allowing O(1) indexing and byte->cp without walking),
+;; and tag == 0 indicates mixed widths or 4-byte characters.
 ;; Lock-free: if two threads build concurrently, the loser frees its table and
 ;; returns the published winner.
 ;; ============================================================================
@@ -462,10 +481,12 @@ DEF_FUNC_LOCAL str_cp_index_build
     push r12
     push r13
     push r14
+    push r15
+    sub rsp, 8                      ; 5 pushes + 8 = 48, 16-aligned
     mov rbx, rdi                    ; PyStrObject*
     mov rax, [rbx + PyStrObject.ob_length]
     shr rax, STR_CP_IDX_SHIFT
-    inc rax                         ; nentries = (ob_length >> 6) + 1
+    inc rax                         ; nentries = (ob_length >> 4) + 1
     lea rdi, [rax * 8]
     call ap_malloc
     mov r12, rax                    ; table ptr
@@ -476,19 +497,53 @@ DEF_FUNC_LOCAL str_cp_index_build
     xor r8d, r8d                    ; code point index
     xor r9d, r9d                    ; table write index
     mov r10, [rbx + PyStrObject.ob_length]
-.scib_loop:
-    test r8d, STR_CP_IDX_STRIDE - 1
-    jnz .scib_step
-    mov [r12 + r9*8], r14
-    inc r9
-.scib_step:
-    cmp r8, r10
-    jae .scib_publish
+.scib_chunk:
+    mov r11, r14                    ; chunk_start_byte
+    xor r15d, r15d                  ; chunk_width: 0=unset, 1..3=uniform, 4=mixed/4B
+    lea rax, [r8 + STR_CP_IDX_STRIDE]
+    cmp rax, r10
+    jbe .scib_chunk_lim_ok
+    mov rax, r10                    ; clamp to ob_length
+.scib_chunk_lim_ok:
+.scib_inner:
+    cmp r8, rax
+    jae .scib_chunk_done
     cmp r14, r13
-    jae .scib_publish
+    jae .scib_chunk_done
+    mov rcx, r14                    ; prev byte cursor (saved in [rsp])
+    mov [rsp], rcx
     CP_ADVANCE rdi, r13, r14, rcx, rdx, rsi
+    mov rcx, r14
+    sub rcx, [rsp]                  ; width of this code point (1..4)
+    test r15d, r15d
+    jnz .scib_check_w
+    mov r15d, ecx                   ; first char sets uniform width (4 stays 4)
+    jmp .scib_w_ok
+.scib_check_w:
+    cmp r15d, ecx
+    je .scib_w_ok
+    mov r15d, 4                     ; mixed widths
+.scib_w_ok:
     inc r8
-    jmp .scib_loop
+    jmp .scib_inner
+
+.scib_chunk_done:
+    cmp r15d, 3
+    ja .scib_store                  ; 4 (mixed/4B) -> tag 0
+    shl r15, 62                     ; tag in bits 62..63 (0 if empty trailing chunk)
+    or r11, r15
+.scib_store:
+    mov [r12 + r9*8], r11
+    inc r9
+    cmp r8, r10
+    jb .scib_chunk
+    ; If ob_length is a multiple of STR_CP_IDX_STRIDE, write the trailing
+    ; sentinel entry (tag 0, offset = r14 = ob_size).
+    mov rax, r10
+    shr rax, STR_CP_IDX_SHIFT
+    cmp r9, rax
+    ja .scib_publish
+    mov [r12 + r9*8], r14
 
 .scib_publish:
 %ifdef HELGRIND
@@ -509,6 +564,8 @@ DEF_FUNC_LOCAL str_cp_index_build
 .scib_won:
     mov rax, r12
 .scib_ret:
+    add rsp, 8
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -550,7 +607,7 @@ DEF_FUNC str_byte_to_cp
     jnz .btc_bsearch
     cmp qword [rdi + PyStrObject.ob_length], STR_CP_IDX_MIN_LEN
     jb .walk
-    cmp r14, STR_CP_IDX_MIN_LEN
+    cmp r14, STR_CP_IDX_STRIDE
     jb .walk
     push rdi
     sub rsp, 8
@@ -560,16 +617,19 @@ DEF_FUNC str_byte_to_cp
     mov r8, rax
 .btc_bsearch:
     HG_HAPPENS_AFTER r8
-    ; Binary search r8[0..hi] for largest lo with r8[lo] <= r14.
+    ; Binary search r8[0..hi] for largest lo with (r8[lo] & OFFMASK) <= r14.
+    mov r10, STR_CP_IDX_OFFMASK
     xor ecx, ecx                    ; lo = 0
     mov rdx, [rdi + PyStrObject.ob_length]
-    shr rdx, STR_CP_IDX_SHIFT       ; hi = ob_length >> 6
+    shr rdx, STR_CP_IDX_SHIFT       ; hi = ob_length >> 4
 .btc_bs_loop:
     cmp rcx, rdx
     jae .btc_bs_done
     lea r9, [rcx + rdx + 1]
     shr r9, 1                       ; mid = (lo + hi + 1) >> 1
-    cmp [r8 + r9*8], r14
+    mov rsi, [r8 + r9*8]
+    and rsi, r10
+    cmp rsi, r14
     ja .btc_bs_hi
     mov rcx, r9
     jmp .btc_bs_loop
@@ -577,9 +637,34 @@ DEF_FUNC str_byte_to_cp
     lea rdx, [r9 - 1]
     jmp .btc_bs_loop
 .btc_bs_done:
-    mov r13, [r8 + rcx*8]           ; byte offset of chunk lo
+    mov r9, [r8 + rcx*8]
+    mov r13, r9
+    and r13, r10                    ; base byte offset of chunk lo
     mov rax, rcx
     shl rax, STR_CP_IDX_SHIFT       ; cp index of chunk lo
+    shr r9, 62                      ; uniform chunk width tag (0..3)
+    jz .walk
+    mov rdx, r14
+    sub rdx, r13                    ; delta bytes within chunk
+    cmp r9d, 1
+    je .btc_u1
+    cmp r9d, 2
+    je .btc_u2
+    ; Uniform 3-byte chunk: exact division by 3 for delta < 48
+    imul rcx, rdx, 0xAAAB
+    shr rcx, 17
+    lea rsi, [rcx + rcx*2]
+    cmp rsi, rdx
+    jne .walk                       ; misaligned byte offset -> exact scalar walk
+    add rax, rcx
+    jmp .btc_ret
+.btc_u2:
+    test rdx, 1
+    jnz .walk                       ; misaligned byte offset -> exact scalar walk
+    shr rdx, 1
+.btc_u1:
+    add rax, rdx
+    jmp .btc_ret
 
 .walk:
     cmp r13, r14
@@ -692,7 +777,7 @@ END_FUNC str_cp_at
 ;; str_cp_offset(rdi = PyStrObject*, rsi = code point index) -> rax = byte offset
 ;; The index is not bounds-checked; an index at or past the end gives ob_size.
 ;; ============================================================================
-DEF_FUNC str_cp_offset
+DEF_FUNC_BARE str_cp_offset
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]
     je .ascii                       ; one byte per code point
@@ -700,12 +785,48 @@ DEF_FUNC str_cp_offset
     jle .zero
     cmp rsi, [rdi + PyStrObject.ob_length]
     jae .at_end
+%ifndef HELGRIND
+    ; Leaf O(1) fast path when the tagged checkpoint table is built and this
+    ; chunk has uniform byte width (1, 2, or 3).
+    mov r8, [rdi + PyStrObject.ob_cp_index]
+    test r8, r8
+    jz str_cp_offset_slow
+    mov rcx, rsi
+    shr rcx, STR_CP_IDX_SHIFT
+    mov rax, [r8 + rcx*8]
+    mov rdx, rax
+    shr rdx, 62
+    jz str_cp_offset_slow
+    mov rcx, STR_CP_IDX_OFFMASK
+    and rax, rcx                    ; base byte offset
+    and esi, STR_CP_IDX_STRIDE - 1  ; rem within chunk (0..15)
+    imul rsi, rdx                   ; rem * uniform_width
+    add rax, rsi
+    ret
+%else
+    jmp str_cp_offset_slow
+%endif
+.zero:
+    xor eax, eax
+    ret
+.at_end:
+    ret
+.ascii:
+    cmp rsi, rax
+    cmovle rax, rsi
+    ret
+END_FUNC str_cp_offset
 
+;; ============================================================================
+;; str_cp_offset_slow(rdi = PyStrObject*, rsi = code point index) -> rax = byte offset
+;; Cold path for str_cp_offset: lazily builds ob_cp_index and walks mixed chunks.
+;; ============================================================================
+DEF_FUNC_LOCAL str_cp_offset_slow
     push rbx
     push r12
     push r13
     push r14
-    mov r12, rax                    ; ob_size
+    mov r12, [rdi + PyStrObject.ob_size]
     lea rbx, [rdi + PyStrObject.data]
     mov r14, rsi                    ; target code point index
     xor r13d, r13d                  ; byte cursor
@@ -731,10 +852,23 @@ DEF_FUNC str_cp_offset
 .cpo_indexed:
     HG_HAPPENS_AFTER r8
     mov rcx, r14
-    shr rcx, STR_CP_IDX_SHIFT       ; chunk = target_cp >> 6
-    mov r13, [r8 + rcx*8]           ; exact byte offset at chunk * 64
+    shr rcx, STR_CP_IDX_SHIFT       ; chunk = target_cp >> 4
+    mov r9, [r8 + rcx*8]
+    mov rdx, r9
+    shr rdx, 62
+    mov r10, STR_CP_IDX_OFFMASK
+    and r9, r10                     ; base byte offset at chunk * 16
+    test edx, edx
+    jz .cpo_mixed
+    mov rax, r14
+    and eax, STR_CP_IDX_STRIDE - 1
+    imul rax, rdx
+    add rax, r9
+    jmp .cpo_done
+.cpo_mixed:
+    mov r13, r9
     mov rax, rcx
-    shl rax, STR_CP_IDX_SHIFT       ; starting cp = chunk * 64
+    shl rax, STR_CP_IDX_SHIFT       ; starting cp = chunk * 16
 
 .walk:
     cmp rax, r14
@@ -746,28 +880,14 @@ DEF_FUNC str_cp_offset
     jmp .walk
 .cpo_ret:
     mov rax, r13
+.cpo_done:
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.zero:
-    xor eax, eax
-    leave
-    ret
-.at_end:
-    leave
-    ret
-.ascii:
-    mov rax, rsi
-    cmp rax, [rdi + PyStrObject.ob_size]
-    jle .ascii_done
-    mov rax, [rdi + PyStrObject.ob_size]
-.ascii_done:
-    leave
-    ret
-END_FUNC str_cp_offset
+END_FUNC str_cp_offset_slow
 
 ;; ============================================================================
 ;; str_search_window(rdi = self, rsi = args, rdx = nargs, rcx = out[3])
