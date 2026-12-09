@@ -79,6 +79,13 @@ ic_spec_lock:   resd 1
 global ic_membarrier_ok
 ic_membarrier_ok: resb 1
 alignb 64
+; Per-tid bulk-revocation flags (protected on write by tstate_list_lock).
+; When rt_tid_revoked[tid] == 1, thread `tid` has ts_bias_match == -1 and has
+; drained all ts_biased_objs slots after SYS_membarrier, so inflating any
+; pre-existing object with ob_tid == tid needs zero syscalls or locks.
+global rt_tid_revoked
+rt_tid_revoked: resb RT_TID_REVOKED_CAP
+alignb 64
 ; 64 cache-line-padded per-thread IC read locks (fallback if SYS_membarrier
 ; PRIVATE_EXPEDITED is unavailable).
 global ic_read_locks
@@ -140,8 +147,14 @@ DEF_FUNC_BARE rt_enable_threading
     xor esi, esi
     syscall
     test eax, eax
-    jnz .ret_mb_done
+    jnz .ret_mb_fail
     mov byte [rel ic_membarrier_ok], 1
+    jmp .ret_mb_done
+.ret_mb_fail:
+    ; Kernel lacks PRIVATE_EXPEDITED membarrier: disable biased OBJ_LOCK on the
+    ; main thread (and future threads via brc_register_thread).
+    mov dword [gs:ThreadState.ts_mutex_init], OBJ_MUTEX_INFLATED
+    mov qword [gs:ThreadState.ts_bias_match], -1
 .ret_mb_done:
     mov al, 1
     xchg [rel rt_threaded], al
@@ -357,46 +370,249 @@ DEF_FUNC_BARE rt_mutex_lock_p
 END_FUNC rt_mutex_lock_p
 
 ;; ============================================================================
-;; rt_mutex_lock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; rt_obj_lock_p(rdi = PyObject *obj) -> nothing
 ;; ABI: preserve
 ;; Clobbers: none
 ;;
-;; Contended slow path for inline OBJ_LOCK (xchg [m], 1 returned non-zero).
+;; Adaptive asymmetric biased per-object lock (OBJ_LOCK):
+;; - Fast path (owner, ob_mutex == 0, <= 4 nested biased locks): stores obj in a
+;;   fixed ThreadState.ts_biased_objs[0..3] slot and checks 64-bit
+;;   [obj + ob_tid] == ts_bias_match (ob_tid == ts_tid && ob_mutex == 0).
+;;   Zero atomics, zero fences (~0.4-1.2 ns).
+;; - Inflated uncontended path: single lock cmpxchg OBJ_MUTEX_INFLATED -> | 1.
+;; - First non-owner revocation (ob_mutex == 0): CASes 0 -> OBJ_MUTEX_INFLATED|1,
+;;   issues SYS_membarrier(PRIVATE_EXPEDITED), increments owner's ts_revoke_count
+;;   (pre-inflating future allocations via ts_mutex_init once >= BIAS_REVOKE_LIMIT),
+;;   and drains any active biased CS on obj without holding tstate_list_lock
+;;   across spins (deadlock-free).
 ;; ============================================================================
-global rt_mutex_lock_slow_p
-DEF_FUNC_BARE rt_mutex_lock_slow_p
+OBJ_TID_MUTEX equ PyObject.ob_tid ; paired 64-bit (ob_tid:32, ob_mutex:32) word
+
+global rt_obj_lock_p
+DEF_FUNC_BARE rt_obj_lock_p
     push rax
-    push rcx
+    cmp qword [gs:ThreadState.ts_biased_objs], 0
+    jne .rol_slot1
+    mov [gs:ThreadState.ts_biased_objs], rdi
+    mov rax, [rdi + OBJ_TID_MUTEX]
+    cmp rax, [gs:ThreadState.ts_bias_match]
+    je .rol_ok
+    mov qword [gs:ThreadState.ts_biased_objs], 0
+    jmp .rol_slow
+.rol_slot1:
+    cmp qword [gs:ThreadState.ts_biased_objs + 8], 0
+    jne .rol_slot2
+    mov [gs:ThreadState.ts_biased_objs + 8], rdi
+    mov rax, [rdi + OBJ_TID_MUTEX]
+    cmp rax, [gs:ThreadState.ts_bias_match]
+    je .rol_ok
+    mov qword [gs:ThreadState.ts_biased_objs + 8], 0
+    jmp .rol_slow
+.rol_slot2:
+    cmp qword [gs:ThreadState.ts_biased_objs + 16], 0
+    jne .rol_slot3
+    mov [gs:ThreadState.ts_biased_objs + 16], rdi
+    mov rax, [rdi + OBJ_TID_MUTEX]
+    cmp rax, [gs:ThreadState.ts_bias_match]
+    je .rol_ok
+    mov qword [gs:ThreadState.ts_biased_objs + 16], 0
+    jmp .rol_slow
+.rol_slot3:
+    cmp qword [gs:ThreadState.ts_biased_objs + 24], 0
+    jne .rol_slow
+    mov [gs:ThreadState.ts_biased_objs + 24], rdi
+    mov rax, [rdi + OBJ_TID_MUTEX]
+    cmp rax, [gs:ThreadState.ts_bias_match]
+    je .rol_ok
+    mov qword [gs:ThreadState.ts_biased_objs + 24], 0
+    jmp .rol_slow
+.rol_ok:
+    pop rax
+    ret
+.rol_slow:
     push rdx
+    mov eax, OBJ_MUTEX_INFLATED
+    mov edx, OBJ_MUTEX_INFLATED | 1
+    lock cmpxchg [rdi + PyObject.ob_mutex], edx
+    jz .rol_inflated_fast_ok
+    push rdi
+    push rcx
     push rsi
     push r8
     push r9
     push r10
     push r11
-.rmlsp_xchg:
-    mov eax, 2
-    xchg [rdi], eax
+    push rbx
+    push r12
+    mov rbx, rdi
+.rol_retry:
     test eax, eax
-    jz .rmlsp_done
+    js .rol_futex_loop
+    ; ob_mutex == 0 (biased): snapshot owner tid and inflate atomically.
+    mov r8d, [rbx + PyObject.ob_tid]
+    xor eax, eax
+    mov edx, OBJ_MUTEX_INFLATED | 1
+    lock cmpxchg [rbx + PyObject.ob_mutex], edx
+    jnz .rol_retry
+    ; Inflation succeeded (we hold OBJ_MUTEX_INFLATED | 1).
+    ; No peer can hold a biased CS if membarrier is disabled, object is
+    ; immortal/sharded/merged, own object (depth >= 4), or owner tid was
+    ; already bulk-revoked.
+    cmp byte [rel ic_membarrier_ok], 0
+    je .rol_done
+    test r8d, r8d
+    jz .rol_done
+    cmp r8d, REF_TID_SHARDED
+    jae .rol_done
+    cmp r8d, [gs:ThreadState.ts_tid]
+    je .rol_done
+    cmp r8d, RT_TID_REVOKED_CAP
+    jae .rol_do_mb
+    lea rax, [rel rt_tid_revoked]
+    cmp byte [rax + r8], 0
+    jne .rol_done
+.rol_do_mb:
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    mov r12, [gs:ThreadState.ts_self]
+    xor r9d, r9d
+    xor r10d, r10d                      ; r10 = owner_ts to bulk-revoke (or 0)
+    xor r11d, r11d                      ; r11d = owner_tid to bulk-revoke
+.rol_scan_retry:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock_p
+    mov rax, [rel tstate_list_head]
+.rol_ts_loop:
+    test rax, rax
+    jz .rol_scan_ok
+    cmp rax, r12
+    je .rol_ts_next
+    cmp [rax + ThreadState.ts_biased_objs], rbx
+    je .rol_scan_busy
+    cmp [rax + ThreadState.ts_biased_objs + 8], rbx
+    je .rol_scan_busy
+    cmp [rax + ThreadState.ts_biased_objs + 16], rbx
+    je .rol_scan_busy
+    cmp [rax + ThreadState.ts_biased_objs + 24], rbx
+    je .rol_scan_busy
+    test r8d, r8d
+    jz .rol_ts_next
+    cmp [rax + ThreadState.ts_tid], r8d
+    jne .rol_ts_next
+    inc dword [rax + ThreadState.ts_revoke_count]
+    cmp dword [rax + ThreadState.ts_revoke_count], BIAS_REVOKE_LIMIT
+    jne .rol_counted
+    ; Threshold hit once under tstate_list_lock: pre-inflate future allocations
+    ; and disable owner biased locking so remaining pre-existing objects need
+    ; zero membarriers once owner drains its current slots.
+    mov dword [rax + ThreadState.ts_mutex_init], OBJ_MUTEX_INFLATED
+    mov qword [rax + ThreadState.ts_bias_match], -1
+    mov r10, rax
+    mov r11d, r8d
+.rol_counted:
+    xor r8d, r8d
+.rol_ts_next:
+    mov rax, [rax + ThreadState.ts_next]
+    jmp .rol_ts_loop
+.rol_scan_busy:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock_p
+    pause
+    inc r9d
+    test r9d, 15
+    jnz .rol_scan_retry
+    mov eax, SYS_sched_yield
+    syscall
+    jmp .rol_scan_retry
+.rol_scan_ok:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock_p
+    test r10, r10
+    jz .rol_done
+    ; Complete bulk revocation for owner_ts (r10, tid in r11d):
+    ; 1. Issue SYS_membarrier so owner_ts observes ts_bias_match == -1.
+    ; 2. Wait until owner_ts has drained all 4 biased slots (if still live).
+    ; 3. Publish rt_tid_revoked[r11d] = 1 under tstate_list_lock.
+    push r10
+    push r11
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    pop r11
+    pop r10
+    xor r9d, r9d
+.rol_bulk_retry:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock_p
+    mov rax, [rel tstate_list_head]
+.rol_bulk_find:
+    test rax, rax
+    jz .rol_bulk_unlock                 ; owner already exited: do not mark tid
+    cmp rax, r10
+    je .rol_bulk_found
+    mov rax, [rax + ThreadState.ts_next]
+    jmp .rol_bulk_find
+.rol_bulk_found:
+    mov rdx, [rax + ThreadState.ts_biased_objs]
+    or rdx, [rax + ThreadState.ts_biased_objs + 8]
+    or rdx, [rax + ThreadState.ts_biased_objs + 16]
+    or rdx, [rax + ThreadState.ts_biased_objs + 24]
+    test rdx, rdx
+    jnz .rol_bulk_busy
+    cmp r11d, RT_TID_REVOKED_CAP
+    jae .rol_bulk_unlock
+    lea rdx, [rel rt_tid_revoked]
+    mov byte [rdx + r11], 1
+.rol_bulk_unlock:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock_p
+    jmp .rol_done
+.rol_bulk_busy:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock_p
+    pause
+    inc r9d
+    test r9d, 15
+    jnz .rol_bulk_retry
+    push r10
+    push r11
+    mov eax, SYS_sched_yield
+    syscall
+    pop r11
+    pop r10
+    jmp .rol_bulk_retry
+.rol_futex_loop:
+    mov eax, OBJ_MUTEX_INFLATED | 2
+    xchg [rbx + PyObject.ob_mutex], eax
+    cmp eax, OBJ_MUTEX_INFLATED
+    je .rol_done
+    lea rdi, [rbx + PyObject.ob_mutex]
     mov eax, SYS_futex
     mov esi, FUTEX_WAIT_PRIVATE
-    mov edx, 2
+    mov edx, OBJ_MUTEX_INFLATED | 2
     xor r10d, r10d
     xor r8d, r8d
     xor r9d, r9d
     syscall
-    jmp .rmlsp_xchg
-.rmlsp_done:
+    jmp .rol_futex_loop
+.rol_done:
+    pop r12
+    pop rbx
     pop r11
     pop r10
     pop r9
     pop r8
     pop rsi
-    pop rdx
     pop rcx
+    pop rdi
+.rol_inflated_fast_ok:
+    pop rdx
     pop rax
     ret
-END_FUNC rt_mutex_lock_slow_p
+END_FUNC rt_obj_lock_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock_p(rdi = uint32_t *mutex) -> nothing
@@ -445,25 +661,53 @@ DEF_FUNC_BARE rt_mutex_unlock_p
 END_FUNC rt_mutex_unlock_p
 
 ;; ============================================================================
-;; rt_mutex_unlock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; rt_obj_unlock_p(rdi = PyObject *obj) -> nothing
 ;; ABI: preserve
 ;; Clobbers: none
 ;;
-;; Contended slow path for inline OBJ_UNLOCK (lock dec 2 -> 1 left ZF=0).
-;; Releases the mutex to 0 and wakes one kernel futex waiter.
+;; Release an adaptive asymmetric biased per-object lock (OBJ_UNLOCK).
+;; Fast path clears matching ts_biased_objs[0..3] slot (0 atomics, 0 pushes);
+;; inflated locks release via xchg to OBJ_MUTEX_INFLATED + wake if waiters.
 ;; ============================================================================
-global rt_mutex_unlock_slow_p
-DEF_FUNC_BARE rt_mutex_unlock_slow_p
+global rt_obj_unlock_p
+DEF_FUNC_BARE rt_obj_unlock_p
+    cmp [gs:ThreadState.ts_biased_objs], rdi
+    je .rou_slot0
+    cmp [gs:ThreadState.ts_biased_objs + 8], rdi
+    je .rou_slot1
+    cmp [gs:ThreadState.ts_biased_objs + 16], rdi
+    je .rou_slot2
+    cmp [gs:ThreadState.ts_biased_objs + 24], rdi
+    je .rou_slot3
     push rax
+    mov eax, OBJ_MUTEX_INFLATED
+    xchg [rdi + PyObject.ob_mutex], eax
+    cmp eax, OBJ_MUTEX_INFLATED | 2
+    je .rou_wake
+    pop rax
+    ret
+.rou_slot0:
+    mov qword [gs:ThreadState.ts_biased_objs], 0
+    ret
+.rou_slot1:
+    mov qword [gs:ThreadState.ts_biased_objs + 8], 0
+    ret
+.rou_slot2:
+    mov qword [gs:ThreadState.ts_biased_objs + 16], 0
+    ret
+.rou_slot3:
+    mov qword [gs:ThreadState.ts_biased_objs + 24], 0
+    ret
+.rou_wake:
     push rcx
     push rdx
     push rsi
+    push rdi
     push r8
     push r9
     push r10
     push r11
-    xor eax, eax
-    xchg [rdi], eax
+    lea rdi, [rdi + PyObject.ob_mutex]
     mov eax, SYS_futex
     mov esi, FUTEX_WAKE_PRIVATE
     mov edx, 1
@@ -475,12 +719,13 @@ DEF_FUNC_BARE rt_mutex_unlock_slow_p
     pop r10
     pop r9
     pop r8
+    pop rdi
     pop rsi
     pop rdx
     pop rcx
     pop rax
     ret
-END_FUNC rt_mutex_unlock_slow_p
+END_FUNC rt_obj_unlock_p
 
 ;; ============================================================================
 ;; ic_read_lock_vm() -> nothing (r15 = ThreadState*)
@@ -916,6 +1161,60 @@ DEF_FUNC_BARE rt_mutex_unlock2_p
 END_FUNC rt_mutex_unlock2_p
 
 ;; ============================================================================
+;; rt_obj_lock2_p(rdi = obj1, rsi = obj2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Ordered two-object leaf lock via rt_obj_lock_p (ascending address order,
+;; handles obj1 == obj2 safely).  Preserves EVERY GPR.
+;; ============================================================================
+global rt_obj_lock2_p
+DEF_FUNC_BARE rt_obj_lock2_p
+    cmp rdi, rsi
+    je .rol2_same
+    jb .rol2_order
+    push rdi
+    push rsi
+    xchg rdi, rsi
+    call rt_obj_lock_p
+    mov rdi, rsi
+    call rt_obj_lock_p
+    pop rsi
+    pop rdi
+    ret
+.rol2_order:
+    call rt_obj_lock_p
+    push rdi
+    mov rdi, rsi
+    call rt_obj_lock_p
+    pop rdi
+    ret
+.rol2_same:
+    jmp rt_obj_lock_p
+END_FUNC rt_obj_lock2_p
+
+;; ============================================================================
+;; rt_obj_unlock2_p(rdi = obj1, rsi = obj2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Release two objects locked by rt_obj_lock2_p (handles obj1 == obj2).
+;; ============================================================================
+global rt_obj_unlock2_p
+DEF_FUNC_BARE rt_obj_unlock2_p
+    cmp rdi, rsi
+    je .rou2_same
+    call rt_obj_unlock_p
+    push rdi
+    mov rdi, rsi
+    call rt_obj_unlock_p
+    pop rdi
+    ret
+.rou2_same:
+    jmp rt_obj_unlock_p
+END_FUNC rt_obj_unlock2_p
+
+;; ============================================================================
 ;; brc_register_thread(rdi = ThreadState*) -> nothing
 ;;
 ;; Insert a live ThreadState into brc_buckets[ts_tid & 63].
@@ -930,6 +1229,28 @@ DEF_FUNC brc_register_thread
     HG_DISABLE_CHECKING rax, 8
 %endif
     mov eax, [rbx + ThreadState.ts_tid]
+    mov qword [rbx + ThreadState.ts_biased_objs], 0
+    mov qword [rbx + ThreadState.ts_biased_objs + 8], 0
+    mov qword [rbx + ThreadState.ts_biased_objs + 16], 0
+    mov qword [rbx + ThreadState.ts_biased_objs + 24], 0
+    mov dword [rbx + ThreadState.ts_revoke_count], 0
+%ifdef HELGRIND
+    mov dword [rbx + ThreadState.ts_mutex_init], 0
+    mov qword [rbx + ThreadState.ts_bias_match], -1
+%else
+    cmp byte [rel rt_threaded], 0
+    je .brt_bias_ok
+    cmp byte [rel ic_membarrier_ok], 0
+    je .brt_bias_off
+.brt_bias_ok:
+    mov dword [rbx + ThreadState.ts_mutex_init], 0
+    mov [rbx + ThreadState.ts_bias_match], rax
+    jmp .brt_bias_done
+.brt_bias_off:
+    mov dword [rbx + ThreadState.ts_mutex_init], OBJ_MUTEX_INFLATED
+    mov qword [rbx + ThreadState.ts_bias_match], -1
+.brt_bias_done:
+%endif
     and eax, BRC_BUCKET_MASK
     shl eax, 6                          ; * 64 (BRC_BUCKET_STRIDE)
     lea r12, [rel brc_buckets]
@@ -1194,6 +1515,11 @@ DEF_FUNC brc_reset_after_fork
     mov dword [rel rt_tid_lock], 0
     mov qword [rel rt_tid_free_len], 0
     mov byte [rel rt_threaded], 0
+    mov byte [rel ic_membarrier_ok], 0
+    lea rdi, [rel rt_tid_revoked]
+    xor eax, eax
+    mov ecx, RT_TID_REVOKED_CAP / 8
+    rep stosq
     mov rdi, rbx
     call brc_register_thread
     add rsp, 8

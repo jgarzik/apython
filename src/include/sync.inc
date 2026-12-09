@@ -73,6 +73,15 @@ IC_READ_LOCK_CNT    equ 64
 IC_READ_LOCK_MASK   equ (IC_READ_LOCK_CNT - 1)
 IC_READ_LOCK_STRIDE equ 64
 
+; Adaptive asymmetric biased object lock states in PyObject.ob_mutex:
+;   0                      = biased to ob_tid (owner uses zero-atomic TLS slots)
+;   OBJ_MUTEX_INFLATED     = inflated, unlocked (futex state 0)
+;   OBJ_MUTEX_INFLATED | 1 = inflated, locked uncontended (futex state 1)
+;   OBJ_MUTEX_INFLATED | 2 = inflated, locked with waiters (futex state 2)
+OBJ_MUTEX_INFLATED  equ 0x80000000
+BIAS_REVOKE_LIMIT   equ 64      ; revocations before creator pre-inflates new objects
+RT_TID_REVOKED_CAP  equ 4096    ; per-tid bulk-revocation flag table size
+
 ; ---------------------------------------------------------------------------
 ; Leaf per-object locking macros.  Preserve ALL registers (only flags change).
 ; ---------------------------------------------------------------------------
@@ -87,25 +96,16 @@ IC_READ_LOCK_STRIDE equ 64
     call rt_mutex_lock_p
     pop rdi
 %else
-%ifidni %1, rax
-    push rcx
-    mov ecx, 1
-    xchg [%1 + PyObject.ob_mutex], ecx
-    test ecx, ecx
-    pop rcx
+%ifidni %1, rdi
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
 %else
-    push rax
-    mov eax, 1
-    xchg [%1 + PyObject.ob_mutex], eax
-    test eax, eax
-    pop rax
-%endif
-    jz %%skip
     push rdi
-    lea rdi, [%1 + PyObject.ob_mutex]
-    extern rt_mutex_lock_slow_p
-    call rt_mutex_lock_slow_p
+    mov rdi, %1
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
     pop rdi
+%endif
 %endif
 %%skip:
 %endmacro
@@ -121,13 +121,16 @@ IC_READ_LOCK_STRIDE equ 64
     call rt_mutex_unlock_p
     pop rdi
 %else
-    lock dec dword [%1 + PyObject.ob_mutex]
-    jz %%skip
+%ifidni %1, rdi
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
+%else
     push rdi
-    lea rdi, [%1 + PyObject.ob_mutex]
-    extern rt_mutex_unlock_slow_p
-    call rt_mutex_unlock_slow_p
+    mov rdi, %1
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
     pop rdi
+%endif
 %endif
 %%skip:
 %endmacro
@@ -137,6 +140,7 @@ IC_READ_LOCK_STRIDE equ 64
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je %%skip
+%ifdef HELGRIND
     push rdi
     push rsi
     lea rdi, [%1 + PyObject.ob_mutex]
@@ -145,6 +149,18 @@ IC_READ_LOCK_STRIDE equ 64
     call rt_mutex_lock2_p
     pop rsi
     pop rdi
+%else
+    push rdi
+    push rsi
+    push %1
+    push %2
+    pop rsi
+    pop rdi
+    extern rt_obj_lock2_p
+    call rt_obj_lock2_p
+    pop rsi
+    pop rdi
+%endif
 %%skip:
 %endmacro
 
@@ -152,6 +168,7 @@ IC_READ_LOCK_STRIDE equ 64
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je %%skip
+%ifdef HELGRIND
     push rdi
     push rsi
     lea rdi, [%1 + PyObject.ob_mutex]
@@ -160,7 +177,121 @@ IC_READ_LOCK_STRIDE equ 64
     call rt_mutex_unlock2_p
     pop rsi
     pop rdi
+%else
+    push rdi
+    push rsi
+    push %1
+    push %2
+    pop rsi
+    pop rdi
+    extern rt_obj_unlock2_p
+    call rt_obj_unlock2_p
+    pop rsi
+    pop rdi
+%endif
 %%skip:
+%endmacro
+
+; MT-only inline biased locks for VM IC handlers (r15 = ThreadState*,
+; rt_threaded != 0 already known; %1 = PyObject* reg, %2 = distinct scratch).
+; Zero calls, zero atomics, zero gs: prefix on the owner fast path; slot 0 for
+; outer lock (OBJ_LOCK_MT_VM) and slot 1 for nested dict lock (OBJ_LOCK_MT_VM_S1).
+%macro OBJ_LOCK_MT_VM 2
+%ifdef HELGRIND
+    OBJ_LOCK %1
+%else
+    cmp qword [r15 + ThreadState.ts_biased_objs], 0
+    jne %%slow
+    mov [r15 + ThreadState.ts_biased_objs], %1
+    mov %2, [%1 + 8]            ; paired 64-bit (ob_tid:32, ob_mutex:32)
+    cmp %2, [r15 + ThreadState.ts_bias_match]
+    je %%done
+    mov qword [r15 + ThreadState.ts_biased_objs], 0
+%%slow:
+%ifidni %1, rdi
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
+%else
+    push rdi
+    mov rdi, %1
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
+    pop rdi
+%endif
+%%done:
+%endif
+%endmacro
+
+%macro OBJ_UNLOCK_MT_VM 1
+%ifdef HELGRIND
+    OBJ_UNLOCK %1
+%else
+    cmp [r15 + ThreadState.ts_biased_objs], %1
+    jne %%slow
+    mov qword [r15 + ThreadState.ts_biased_objs], 0
+    jmp %%done
+%%slow:
+%ifidni %1, rdi
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
+%else
+    push rdi
+    mov rdi, %1
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
+    pop rdi
+%endif
+%%done:
+%endif
+%endmacro
+
+%macro OBJ_LOCK_MT_VM_S1 2
+%ifdef HELGRIND
+    OBJ_LOCK %1
+%else
+    cmp qword [r15 + ThreadState.ts_biased_objs + 8], 0
+    jne %%slow
+    mov [r15 + ThreadState.ts_biased_objs + 8], %1
+    mov %2, [%1 + 8]            ; paired 64-bit (ob_tid:32, ob_mutex:32)
+    cmp %2, [r15 + ThreadState.ts_bias_match]
+    je %%done
+    mov qword [r15 + ThreadState.ts_biased_objs + 8], 0
+%%slow:
+%ifidni %1, rdi
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
+%else
+    push rdi
+    mov rdi, %1
+    extern rt_obj_lock_p
+    call rt_obj_lock_p
+    pop rdi
+%endif
+%%done:
+%endif
+%endmacro
+
+%macro OBJ_UNLOCK_MT_VM_S1 1
+%ifdef HELGRIND
+    OBJ_UNLOCK %1
+%else
+    cmp [r15 + ThreadState.ts_biased_objs + 8], %1
+    jne %%slow
+    mov qword [r15 + ThreadState.ts_biased_objs + 8], 0
+    jmp %%done
+%%slow:
+%ifidni %1, rdi
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
+%else
+    push rdi
+    mov rdi, %1
+    extern rt_obj_unlock_p
+    call rt_obj_unlock_p
+    pop rdi
+%endif
+%%done:
+%endif
 %endmacro
 
 ; Global futex lock gated by rt_threaded (preserves ALL registers).

@@ -2299,6 +2299,7 @@ DEF_FUNC tstate_install
     cmp dword [gs:ThreadState.ts_tid], 0
     jne .ti_have_tid
     mov dword [gs:ThreadState.ts_tid], 1
+    mov qword [gs:ThreadState.ts_bias_match], 1
 .ti_have_tid:
     call tstate_stack_floor
     leave
