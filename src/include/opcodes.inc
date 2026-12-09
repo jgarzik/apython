@@ -185,6 +185,7 @@ OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 
 ; CALL specializations (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
+OP_CALL_BOUND_METHOD         equ 24
 OP_CALL_BUILTIN_METHOD       equ 28
 OP_CALL_TYPE_PLAIN           equ 29
 OP_CALL_TYPE_INIT            equ 34
@@ -210,6 +211,7 @@ OP_LOAD_GLOBAL_MODULE        equ 112
 ; STORE_ATTR specializations (replace STORE_ATTR, 2 bytes, 4 CACHE)
 OP_STORE_ATTR_INSTANCE_VALUE equ 113
 OP_STORE_ATTR_SLOT           equ 148
+OP_STORE_ATTR_PROPERTY       equ 153
 
 ; STORE_SUBSCR specialization (replace STORE_SUBSCR, 2 bytes, 1 CACHE)
 OP_STORE_SUBSCR_LIST_INT     equ 160
@@ -273,6 +275,9 @@ OP_COMPARE_OP_FLOAT_GT_JT    equ 231 ; GT+JT (ucomisd l, r; ja)
 OP_COMPARE_OP_FLOAT_GE_JT    equ 232 ; GE+JT (ucomisd l, r; jae)
 OP_COMPARE_OP_FLOAT_NE_JT    equ 233 ; EQ+JF / NE+JT (ucomisd l, r; jp/jne)
 OP_COMPARE_OP_FLOAT_EQ_JT    equ 234 ; EQ+JT / NE+JF (ucomisd l, r; !jp && je)
+OP_COMPARE_OP_STR_EQ         equ 235 ; exact-str == / != (1 CACHE)
+OP_COMPARE_OP_STR_NE_JT      equ 236 ; exact-str EQ+JF / NE+JT (jump if !=)
+OP_COMPARE_OP_STR_EQ_JT      equ 237 ; exact-str EQ+JT / NE+JF (jump if ==)
 
 ; MAKE_FUNCTION flags
 MAKE_FUNC_DEFAULTS  equ 0x01

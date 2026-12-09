@@ -17,6 +17,7 @@ extern ap_memcmp
 extern obj_hash
 extern obj_decref
 extern str_type
+extern str_hash
 extern obj_incref
 extern type_type
 extern tuple_type
@@ -79,6 +80,213 @@ DEF_FUNC dict_new, 8            ; 1 pushes, so rsp is 16-aligned
     leave
     ret
 END_FUNC dict_new
+
+;; ============================================================================
+;; dict_new_from_const_keys(rdi = keys tuple, rsi = vals Value*, rdx = count)
+;;   -> rax = new PyDictObject*, or 0 on error
+;; Fails: 0
+;;
+;; Fast constructor for BUILD_CONST_KEY_MAP. Steals all `count` references from
+;; `vals[0..count-1]` (including releasing unstolen values on failure).
+;; Allocates the right capacity once and inserts exact-str keys directly via
+;; cached ob_hash without dict_reserve/dict_set_impl/OBJ_LOCK; falls back to
+;; dict_set_steal_v on non-str keys or duplicate/colliding hashes.
+;; ============================================================================
+DNCK_KEYS  equ 8
+DNCK_VALS  equ 16
+DNCK_CNT   equ 24
+DNCK_TRACK equ 32
+DNCK_FRAME equ 40               ; + 5 pushes = 80, 16-aligned
+global dict_new_from_const_keys
+DEF_FUNC dict_new_from_const_keys, DNCK_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    test rdx, rdx
+    jz .dnck_empty
+
+    mov rax, [rdi + PyTupleObject.ob_item]
+    mov [rbp - DNCK_KEYS], rax
+    mov [rbp - DNCK_VALS], rsi
+    mov [rbp - DNCK_CNT], rdx
+    mov qword [rbp - DNCK_TRACK], 0
+
+    ; Compute power-of-2 capacity >= DICT_INIT_CAP where count <= cap * 3 / 4.
+    mov r12d, DICT_INIT_CAP
+.dnck_cap:
+    mov rax, r12
+    shr rax, 2
+    lea rax, [rax + rax*2]
+    cmp rdx, rax
+    jbe .dnck_alloc
+    shl r12, 1
+    jmp .dnck_cap
+
+.dnck_alloc:
+    mov edi, PyDictObject_size
+    lea rsi, [rel dict_type]
+    call gc_alloc
+    mov rbx, rax
+    mov qword [rbx + PyDictObject.ob_size], 0
+    DICT_STAMP_KEYS_VERSION rbx, rax
+    mov qword [rbx + PyDictObject.dk_tombstones], 0
+    mov qword [rbx + PyDictObject.dk_nentries], 0
+    mov dword [rbx + PyDictObject.dk_kind], 1
+    mov dword [rbx + PyDictObject.dk_flags], 0
+
+    mov rdi, rbx
+    mov rsi, r12
+    call dict_alloc_tables
+
+    mov r13, [rbp - DNCK_CNT]
+    mov r14, r12
+    dec r14                         ; mask = cap - 1
+    mov r8, [rbx + PyDictObject.dk_indices]
+    mov r9, [rbx + PyDictObject.entries]
+    mov r10, [rbp - DNCK_KEYS]
+    mov r11, [rbp - DNCK_VALS]
+    xor r15d, r15d                  ; index i = 0..count-1
+    mov r12, r9                     ; entry_ptr = &entries[i]
+
+.dnck_loop:
+    cmp r15, r13
+    jae .dnck_fast_done
+    mov rsi, [r10 + r15*8]          ; key (borrowed from keys tuple)
+    V_TEST_PTR rsi, rax
+    ja .dnck_fallback
+    IS_OBJ_TYPE rsi, str_type
+    jne .dnck_fallback
+    mov rdx, [rsi + PyStrObject.ob_hash]
+    cmp rdx, -1
+    je .dnck_hash_key
+.dnck_have_hash:
+    mov rcx, rdx
+    mov rdi, rdx
+    and rcx, r14
+.dnck_probe:
+    mov rax, [r8 + rcx*8]
+    test rax, rax
+    js .dnck_insert
+    lea rax, [rax + rax*2]
+    cmp rdx, [r9 + rax*8 + DictEntry.hash]
+    je .dnck_fallback               ; duplicate key or hash collision
+    DICT_PROBE_NEXT rcx, rdi, r14
+    jmp .dnck_probe
+
+.dnck_hash_key:
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rdi, rsi
+    call str_hash                   ; caches ob_hash on exact str, never fails
+    mov rdx, rax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    mov rsi, [r10 + r15*8]
+    jmp .dnck_have_hash
+
+.dnck_insert:
+    mov [r8 + rcx*8], r15
+    mov [r12 + DictEntry.hash], rdx
+    mov [r12 + DictEntry.key], rsi
+    INCREF_OBJ rsi, rax
+    mov rax, [r11 + r15*8]          ; value (stolen from stack)
+    mov [r12 + DictEntry.value], rax
+    ; Track whether any value is GC-trackable (skip once already marked).
+    cmp qword [rbp - DNCK_TRACK], 0
+    jne .dnck_next
+    V_TEST_PTR rax, rcx
+    ja .dnck_next
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .dnck_next
+    IS_TYPE rcx, tuple_type
+    jne .dnck_mark_track
+    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    je .dnck_next
+.dnck_mark_track:
+    mov qword [rbp - DNCK_TRACK], 1
+.dnck_next:
+    inc r15
+    add r12, DICT_ENTRY_SIZE
+    jmp .dnck_loop
+
+.dnck_fast_done:
+    mov [rbx + PyDictObject.ob_size], r13
+    mov [rbx + PyDictObject.dk_nentries], r13
+    cmp qword [rbp - DNCK_TRACK], 0
+    je .dnck_ret_ok
+    mov rdi, rbx
+    call gc_track
+.dnck_ret_ok:
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.dnck_empty:
+    call dict_new
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.dnck_fallback:
+    ; Commit prefix 0..r15-1 and finish r15..r13-1 via dict_set_steal_v.
+    mov [rbx + PyDictObject.ob_size], r15
+    mov [rbx + PyDictObject.dk_nentries], r15
+    cmp qword [rbp - DNCK_TRACK], 0
+    je .dnck_fb_loop
+    mov rdi, rbx
+    call gc_track
+.dnck_fb_loop:
+    cmp r15, r13
+    jae .dnck_ret_ok
+    mov rdi, rbx
+    mov rax, [rbp - DNCK_KEYS]
+    mov rsi, [rax + r15*8]
+    mov rax, [rbp - DNCK_VALS]
+    mov rdx, [rax + r15*8]
+    call dict_set_steal_v
+    ERR_M1 .dnck_fb_fail
+    inc r15
+    jmp .dnck_fb_loop
+
+.dnck_fb_fail:
+    ; Release unstolen values r15..r13-1 and the partial dict.
+    mov r12, [rbp - DNCK_VALS]
+.dnck_fail_loop:
+    cmp r15, r13
+    jae .dnck_fail_done
+    mov rdi, [r12 + r15*8]
+    DECREF_V rdi, rsi
+    inc r15
+    jmp .dnck_fail_loop
+.dnck_fail_done:
+    mov rdi, rbx
+    call obj_decref
+    RET_NULL
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC dict_new_from_const_keys
 
 ;; ============================================================================
 ;; dict_copy_shallow(rdi = src dict) -> rax = a new dict, or 0
@@ -803,7 +1011,6 @@ DEF_FUNC dict_lookup, DL_FRAME
     jmp .dls_probe
 
 .dl_str_hash:
-    extern str_hash
     mov rdi, rsi
     call str_hash               ; exact str: never fails, caches ob_hash
     mov rdi, [rbp - DL_DICT]

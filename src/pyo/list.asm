@@ -234,6 +234,17 @@ DEF_FUNC list_copy, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC list_copy
 
+; Check 4 Values in xmm0 (2) and xmm1 (2) against xmm2 (all zeros).
+; Top byte of every SmallInt (0xFF) and nearly every float is nonzero;
+; pointers (and tiny positive floats) have top byte 0x00, setting bits 7/15.
+%macro LIST_IMMEDIATE_GROUP 1
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm2
+    por xmm0, xmm1
+    pmovmskb %1, xmm0
+    test %1, 0x8080
+%endmacro
+
 ;; list_extend_from_list(rdi = dst list, rsi = src list) -> rax = 0, or -1 (sorting)
 global list_extend_from_list
 DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
@@ -272,23 +283,44 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
     mov rax, [rbx + PyListObject.ob_size]
     lea rdi, [rdi + rax*8]
     mov rsi, [r12 + PyListObject.ob_item]
-    mov rdx, r13
-    shl rdx, 3
-    call ap_memcpy
     mov [rbx + PyListObject.ob_size], r14
 
-    mov rax, [rbx + PyListObject.ob_item]
-    mov rcx, r14
-    sub rcx, r13
-    lea rax, [rax + rcx*8]
     xor ecx, ecx
-.lefl_incref:
+    cmp r13, 4
+    jb .lefl_scalar
+    lea r8, [r13 - 3]
+    pxor xmm2, xmm2
+.lefl_vec:
+    movdqu xmm0, [rsi + rcx*8]
+    movdqu xmm1, [rsi + rcx*8 + 16]
+    movdqu [rdi + rcx*8], xmm0
+    movdqu [rdi + rcx*8 + 16], xmm1
+    LIST_IMMEDIATE_GROUP eax
+    jnz .lefl_vec_incref
+    add rcx, 4
+    cmp rcx, r8
+    jb .lefl_vec
+    jmp .lefl_scalar
+
+.lefl_vec_incref:
+    lea r9, [rcx + 4]
+.lefl_vi_loop:
+    mov rax, [rdi + rcx*8]
+    INCREF_V rax, rdx
+    inc rcx
+    cmp rcx, r9
+    jb .lefl_vi_loop
+    cmp rcx, r8
+    jb .lefl_vec
+
+.lefl_scalar:
     cmp rcx, r13
     jae .lefl_done
-    mov rdi, [rax + rcx*8]
-    INCREF_V rdi, rsi
+    mov rax, [rsi + rcx*8]
+    mov [rdi + rcx*8], rax
+    INCREF_V rax, rdx
     inc rcx
-    jmp .lefl_incref
+    jmp .lefl_scalar
 
 .lefl_done:
     OBJ_UNLOCK2 rbx, r12
@@ -1811,14 +1843,6 @@ END_FUNC list_contains
 ; ZF means both vectors contain only immediate Values. Raw pointers have
 ; a zero high byte. Some encoded floats do too and take the scalar path.
 ; xmm2 is zero. Bits 7 and 15 of pmovmskb correspond to the high bytes.
-%macro LIST_IMMEDIATE_GROUP 1
-    pcmpeqb xmm0, xmm2
-    pcmpeqb xmm1, xmm2
-    por xmm0, xmm1
-    pmovmskb %1, xmm0
-    test %1, 0x8080
-%endmacro
-
 ;; ============================================================================
 ;; list_dealloc(rdi = PyListObject*) -> void
 ;; DECREF all items, free items array, free or pool list header

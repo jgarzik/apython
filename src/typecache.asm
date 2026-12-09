@@ -34,19 +34,7 @@ extern dict_get_mro
 extern type_mro_next
 extern obj_decref
 
-; 1024 direct-mapped entries (64 KB total), power of two for `and rcx, TC_MASK`.
-; A collision misses and falls back to the MRO walk.
-TC_SLOTS     equ 1024
-TC_MASK      equ TC_SLOTS - 1
-TC_VERSION   equ 0              ; 0 marks a slot that has never been filled
-TC_TYPE      equ 8
-TC_NAME      equ 16             ; OWNED -- see the note in type_lookup_cached
-TC_VALUE     equ 24             ; the Value dict_get returned, borrowed (0 = miss)
-TC_OWNER     equ 32             ; the MRO entry whose dict answered
-; Padded to 64 bytes (one cache line) so no entry spans two cache lines
-; and slot indexing is a shift (TC_SHIFT = 6) rather than a multiply.
-TC_ENTRY     equ 64
-TC_SHIFT     equ 6              ; log2(TC_ENTRY)
+; TC_SLOTS, TC_MASK, TC_VERSION..TC_SHIFT live in src/include/object.inc.
 TC_LOCK_CNT  equ 64             ; 64 cache-line-padded bucket locks
 TC_LOCK_MASK equ TC_LOCK_CNT - 1
 TC_LOCK_STRIDE equ 64
@@ -91,6 +79,7 @@ TC_LOCK_STRIDE equ 64
 
 section .bss
 alignb 64
+global type_cache
 type_cache: resb TC_SLOTS * TC_ENTRY
 alignb 64
 type_cache_locks: resb TC_LOCK_CNT * TC_LOCK_STRIDE
@@ -188,7 +177,42 @@ END_FUNC type_cache_clear
 ;; was.  The reference is OWNED.
 ;;
 ;; A negative answer (rax = 0) is cached too.
+;;
+;; Fast single-threaded hit path runs bare (zero frame setup, zero stack
+;; spills, single tp_version read) and tail-jumps to type_lookup_cached_slow
+;; on misses, unversioned types, or when rt_threaded != 0.
 ;; ============================================================================
+DEF_FUNC_BARE type_lookup_cached
+    cmp byte [rel rt_threaded], 0
+    jne type_lookup_cached_slow
+    mov eax, [rdi + PyTypeObject.tp_version]
+    test eax, eax
+    jz type_lookup_cached_slow
+
+    ; slot = ((type >> 4) * 31 ^ (name >> 4)) & TC_MASK
+    mov rcx, rdi
+    shr rcx, 4
+    mov rdx, rsi
+    shr rdx, 4
+    imul rcx, rcx, 31
+    xor rcx, rdx
+    and rcx, TC_MASK
+    shl rcx, TC_SHIFT
+    lea r8, [rel type_cache]
+    add r8, rcx
+
+    cmp [r8 + TC_VERSION], rax
+    jne type_lookup_cached_slow
+    cmp [r8 + TC_TYPE], rdi
+    jne type_lookup_cached_slow
+    cmp [r8 + TC_NAME], rsi
+    jne type_lookup_cached_slow
+    mov rax, [r8 + TC_VALUE]
+    mov rcx, [r8 + TC_OWNER]
+    INCREF_V rax, rdx
+    ret
+END_FUNC type_lookup_cached
+
 TLC_TYPE    equ 8
 TLC_NAME    equ 16
 TLC_SLOT    equ 24
@@ -199,7 +223,12 @@ TLC_RESOWN  equ 56
 TLC_IDX     equ 64              ; slot index (0..TC_SLOTS-1) for bucket lock
 TLC_FRAME   equ 72              ; 72 + 3 pushes = 96, 16-aligned
 
-DEF_FUNC type_lookup_cached, TLC_FRAME
+;; ============================================================================
+;; type_lookup_cached_slow(rdi = a type, rsi = an interned name)
+;;   -> rax = owned Value (0 = not found), rcx = the owner
+;; Handles cache misses, unversioned types, and free-threaded lookups.
+;; ============================================================================
+DEF_FUNC_LOCAL type_lookup_cached_slow, TLC_FRAME
     push rbx
     push r12
     push r13
@@ -311,7 +340,7 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     pop rbx
     leave
     ret
-END_FUNC type_lookup_cached
+END_FUNC type_lookup_cached_slow
 
 ;; ============================================================================
 ;; tc_walk(rdi = type, rsi = name) -> rax = owned Value (or 0), rcx = the owner

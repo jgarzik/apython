@@ -1725,6 +1725,43 @@ DEF_FUNC_BARE op_compare_op
     DISPATCH
 
 .cmp_slow_real:
+    ; Exact-str equality specialization (== / !=); skip while hooks are active
+    ; since opcodes >= 210 are un-fused by eval_hook_thunk.
+    cmp qword [rel eval_hook_mask], 0
+    jne .cmp_generic
+    lea eax, [ecx - 2]
+    cmp eax, 1
+    ja .cmp_generic
+    V_TEST_PTR rdi, rax
+    ja .cmp_generic
+    V_TEST_PTR rsi, rax
+    ja .cmp_generic
+    IS_OBJ_TYPE rdi, str_type
+    jne .cmp_generic
+    IS_OBJ_TYPE rsi, str_type
+    jne .cmp_generic
+    mov al, OP_COMPARE_OP_STR_EQ
+    cmp byte [rbx + 2], 114     ; POP_JUMP_IF_FALSE
+    je .cmp_spec_str_jf
+    cmp byte [rbx + 2], 115     ; POP_JUMP_IF_TRUE
+    jne .cmp_spec_str_write
+    mov al, OP_COMPARE_OP_STR_EQ_JT
+    cmp ecx, 2                  ; PY_EQ + JT -> EQ_JT; PY_NE + JT -> NE_JT
+    je .cmp_spec_str_write
+    mov al, OP_COMPARE_OP_STR_NE_JT
+    jmp .cmp_spec_str_write
+.cmp_spec_str_jf:
+    mov al, OP_COMPARE_OP_STR_NE_JT
+    cmp ecx, 2                  ; PY_EQ + JF -> NE_JT; PY_NE + JF -> EQ_JT
+    je .cmp_spec_str_write
+    mov al, OP_COMPARE_OP_STR_EQ_JT
+.cmp_spec_str_write:
+    mov byte [rbx - 2], al
+    VUNDROP 2
+    sub rbx, 2
+    DISPATCH
+
+.cmp_generic:
     ; Save op, pending exception, and operands (32 bytes, 16-byte aligned)
     push rcx                   ; [rsp + CO_OP] = comparison op (0..5)
     push rax                   ; [rsp + CO_EXC], filled below

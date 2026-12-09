@@ -287,11 +287,8 @@ END_FUNC str_cp_matches
 SSI_CHARS equ 8
 SSI_CLEN  equ 16
 SSI_MODE  equ 24
-; Which of the three this is, so the refusal can name it: CPython says
-; "lstrip arg must be None or str", not "strip".
-SSI_NAME  equ 32
-SSI_W     equ 40            ; a character's width, or where it starts
-SSI_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
+SSI_W     equ 32            ; a character's width, or where it starts
+SSI_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
 
 DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     push rbx
@@ -300,17 +297,6 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     push r14
 
     mov [rbp - SSI_MODE], rdx
-    ; The name comes from the mode: 3 = strip, 1 = lstrip, 2 = rstrip.
-    lea rax, [rel ssi_name_strip]
-    cmp rdx, 1
-    jne .ssi_not_l
-    lea rax, [rel ssi_name_lstrip]
-.ssi_not_l:
-    cmp rdx, 2
-    jne .ssi_not_r
-    lea rax, [rel ssi_name_rstrip]
-.ssi_not_r:
-    mov [rbp - SSI_NAME], rax
     mov qword [rbp - SSI_CHARS], 0
     mov qword [rbp - SSI_CLEN], 0
 
@@ -340,10 +326,38 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     ; Pure ASCII takes the byte loops below: every character is one byte, and
     ; a `chars` holding wider ones cannot match a byte under 0x80, so the
     ; comparison stays honest.  Anything else decodes.
-    mov rax, [rbx + PyStrObject.ob_size]
-    cmp rax, [rbx + PyStrObject.ob_length]
+    cmp r12, [rbx + PyStrObject.ob_length]
     jne .ssi_wide
 
+    cmp qword [rbp - SSI_CHARS], 0
+    jne .ssi_ascii_chars
+
+    ; Fast path: ASCII whitespace strip via str_ws_class table, no per-byte call.
+    lea rsi, [rel str_ws_class]
+    lea rcx, [rbx + PyStrObject.data]
+    test qword [rbp - SSI_MODE], 1
+    jz .ssi_ws_right
+.ssi_ws_left:
+    cmp r13, r14
+    jge .ssi_make
+    movzx eax, byte [rcx + r13]
+    cmp byte [rsi + rax], 0
+    je .ssi_ws_right
+    inc r13
+    jmp .ssi_ws_left
+.ssi_ws_right:
+    test qword [rbp - SSI_MODE], 2
+    jz .ssi_make
+.ssi_ws_rloop:
+    cmp r14, r13
+    jle .ssi_make
+    movzx eax, byte [rcx + r14 - 1]
+    cmp byte [rsi + rax], 0
+    je .ssi_make
+    dec r14
+    jmp .ssi_ws_rloop
+
+.ssi_ascii_chars:
     test qword [rbp - SSI_MODE], 1
     jz .ssi_right
 .ssi_left_loop:
@@ -462,11 +476,18 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     ret
 
 .ssi_type_error:
-    mov rdi, [rbp - SSI_NAME]
-    lea rsi, [rel ssi_arg_msg]
+    mov rdx, [rbp - SSI_MODE]
+    lea rsi, [rel ssi_name_strip]
+    cmp rdx, 1
+    jne .ssi_err_not_l
+    lea rsi, [rel ssi_name_lstrip]
+.ssi_err_not_l:
+    cmp rdx, 2
+    jne .ssi_err_not_r
+    lea rsi, [rel ssi_name_rstrip]
+.ssi_err_not_r:
     sub rsp, 128
     mov rdi, rsp
-    mov rsi, [rbp - SSI_NAME]
     extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax

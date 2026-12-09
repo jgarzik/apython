@@ -44,8 +44,12 @@ extern func_type
 extern frame_alloc_inline
 extern frame_free
 extern eval_frame
+extern eval_frame_inline
 extern eval_exception_unwind
 extern builtins_dict_global
+extern type_cache
+extern property_type
+extern instance_setattr
 
 section .text.hot
 
@@ -524,30 +528,14 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    lea rcx, [rel dict_type]
-    xor edi, edi
-    cmp [rdx + PyObject.ob_type], rcx
-    jne .lap_ns_done
-    mov rdx, [rsi + PyFuncObject.func_builtins]
-    test rdx, rdx
-    jnz .lap_chk_b_dict
-    mov rdx, [rel builtins_dict_global]
-    mov edi, 1
-    jmp .lap_store_b
-.lap_chk_b_dict:
-    V_TEST_PTR rdx, r9
-    ja .lap_store_b
-    cmp [rdx + PyObject.ob_type], rcx
-    sete dil
-    jmp .lap_store_b
-.lap_ns_done:
     mov rdx, [rsi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .lap_store_b
     mov rdx, [rel builtins_dict_global]
 .lap_store_b:
-    mov [r11 + PyFrame.ns_flags], edi
     mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rsi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0
     FRAME_INIT_TRANSIENT r11
@@ -729,7 +717,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]            ; CACHE[+0] = version
-    jne .sai_deopt
+    jne .sai_deopt_type
 
     ; Guard 2: there is an instance dict, and the cached slot is inside the
     ; part of its dense array that has ever been used.
@@ -806,6 +794,13 @@ DEF_FUNC_BARE op_store_attr_instance_value
     jmp .sai_deopt_mt
 %endif
 
+.sai_deopt_type:
+    ; Type switch (polymorphic site): clear version and re-specialize with
+    ; zero backoff so alternating hierarchies (e.g. Rect/Square) hit again.
+    mov dword [rbx], 0
+    mov word [rbx + 6], 0
+    mov byte [rbx - 2], OP_STORE_ATTR
+    jmp op_store_attr
 .sai_deopt:
     mov dword [rbx], 0
 .sai_deopt_mt:
@@ -813,9 +808,9 @@ DEF_FUNC_BARE op_store_attr_instance_value
     ; module has enough names, so the deopt jumps with ecx rather than
     ; rewinding rbx.  Nothing has been popped.
     ;
-    ; Back off re-specialization so sites that cannot hit (such as STORE_ATTR
-    ; in __init__ on fresh empty instance dicts, where guard 2 always misses)
-    ; skip STS_BACKOFF_N executions instead of thrashing the bytecode buffer.
+    ; Back off re-specialization on Guard-2 misses (such as STORE_ATTR in
+    ; __init__ on fresh empty instance dicts) to skip STS_BACKOFF_N executions
+    ; instead of thrashing the bytecode buffer.
     mov word [rbx + 6], 63          ; STS_BACKOFF_N, in src/opcodes/load.asm
     mov byte [rbx - 2], OP_STORE_ATTR
     jmp op_store_attr
@@ -866,7 +861,7 @@ DEF_FUNC_BARE op_store_attr_slot
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]            ; CACHE[+0] = version
-    jne .sas_deopt
+    jne .sas_deopt_type
 
     ; Hit.  Past the last guard, so rcx is free.
     movsx rdx, word [rbx + 4]       ; CACHE[+4] = md_offset, signed
@@ -912,6 +907,11 @@ DEF_FUNC_BARE op_store_attr_slot
     jmp .sas_deopt_mt
 %endif
 
+.sas_deopt_type:
+    mov dword [rbx], 0
+    mov word [rbx + 6], 0
+    mov byte [rbx - 2], OP_STORE_ATTR
+    jmp op_store_attr
 .sas_deopt:
     mov dword [rbx], 0
 .sas_deopt_mt:
@@ -922,6 +922,155 @@ DEF_FUNC_BARE op_store_attr_slot
     mov byte [rbx - 2], OP_STORE_ATTR
     jmp op_store_attr
 END_FUNC op_store_attr_slot
+
+;; ============================================================================
+;; op_store_attr_property (153) -> eval_frame_inline (inline @property setter)
+;;
+;; Polymorphic single-threaded @property setter specialization: resolves
+;; (obj->ob_type, co_names[ecx]) directly through type_cache (so subclasses
+;; sharing or overriding a property never deopt across types), verifies
+;; tp_setattr == instance_setattr and a plain 2-arg Python setter, and enters
+;; the setter inline on frame_datastack via FRAME_ENTRY_PROP_SET.
+;; Under rt_threaded != 0, delegates straight to op_store_attr without mutating
+;; co_code.
+;; ============================================================================
+DEF_FUNC_BARE op_store_attr_property
+    cmp byte [rel rt_threaded], 0
+    jne .sap_mt_delegate
+
+    mov rdi, [r13 - 8]              ; obj
+    V_TEST_PTR rdi, rax
+    ja .sap_deopt
+    mov r8, [rdi + PyObject.ob_type]
+    CMP_SYM qword [r8 + PyTypeObject.tp_setattr], instance_setattr
+    jne .sap_deopt
+    mov eax, [r8 + PyTypeObject.tp_version]
+    test eax, eax
+    jz .sap_deopt
+
+    LOAD_CO_NAMES r10
+    mov r9, [r10 + rcx*8]           ; interned attribute name
+
+    ; Inline type_cache probe: slot = ((type >> 4) * 31 ^ (name >> 4)) & TC_MASK
+    mov rdx, r8
+    shr rdx, 4
+    mov rsi, r9
+    shr rsi, 4
+    imul rdx, rdx, 31
+    xor rdx, rsi
+    and rdx, TC_MASK
+    shl rdx, TC_SHIFT
+    lea r11, [rel type_cache]
+    add r11, rdx
+
+    cmp [r11 + TC_VERSION], rax
+    jne .sap_deopt_keep
+    cmp [r11 + TC_TYPE], r8
+    jne .sap_deopt_keep
+    cmp [r11 + TC_NAME], r9
+    jne .sap_deopt_keep
+
+    mov rsi, [r11 + TC_VALUE]       ; descriptor (borrowed; pinned by tp_version)
+    V_TEST_PTR rsi, rax
+    ja .sap_deopt
+    IS_OBJ_TYPE rsi, property_type
+    jne .sap_deopt
+    mov rsi, [rsi + PyPropertyObject.prop_set]
+    V_TEST_PTR rsi, rax
+    ja .sap_deopt
+    IS_OBJ_TYPE rsi, func_type
+    jne .sap_deopt
+
+    mov rax, [rsi + PyFuncObject.func_code]
+    cmp dword [rax + PyCodeObject.co_argcount], 2
+    jne .sap_deopt
+    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
+    jne .sap_deopt
+    test dword [rax + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .sap_deopt
+
+    ; Past the last guard. Publish frame state and pin setter + code.
+    PUBLISH_FRAME
+    INCREF_OBJ_VM rsi, rdx
+    INCREF_OBJ_VM rax, rdx
+
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    mov r9d, [rax + PyCodeObject.co_stacksize]
+    add r9, r8
+    shl r9, 3
+    add r9, FRAME_HEADER_SIZE
+
+    mov r11, [r15 + ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
+    ja .sap_frame_slow
+    mov [r15 + ThreadState.frame_datastack_top], rdx
+
+.sap_frame_ready:
+    mov [r11 + PyFrame.code], rax
+    mov rdx, [rsi + PyFuncObject.func_globals]
+    mov [r11 + PyFrame.globals], rdx
+    mov rdx, [rsi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .sap_store_b
+    mov rdx, [rel builtins_dict_global]
+.sap_store_b:
+    mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rsi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
+    mov [r11 + PyFrame.func_obj], rsi
+    mov qword [r11 + PyFrame.locals], 0
+    FRAME_INIT_TRANSIENT r11
+    mov [r11 + PyFrame.nlocalsplus], r8d
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_PROP_SET
+    mov dword [r11 + PyFrame.entry_slots], 2
+
+    lea rdx, [r11 + PyFrame.localsplus]
+    lea rcx, [rdx + r8*8]
+    mov [r11 + PyFrame.stack_base], rcx
+
+    ; Steal obj ([r13 - 8]) -> localsplus[0] and value ([r13 - 16]) -> localsplus[1].
+    mov [r11 + PyFrame.localsplus], rdi
+    mov rdx, [r13 - 16]
+    mov [r11 + PyFrame.localsplus + 8], rdx
+    mov edx, 2
+    cmp edx, r8d
+    jae .sap_run
+.sap_zero:
+    mov qword [r11 + PyFrame.localsplus + rdx*8], 0
+    inc edx
+    cmp edx, r8d
+    jb .sap_zero
+.sap_run:
+    mov rdi, r11
+    jmp eval_frame_inline
+
+.sap_frame_slow:
+    push rdi
+    push rsi
+    push rax
+    sub rsp, 8
+    mov rdi, r9
+    call frame_alloc_inline
+    mov r11, rax
+    add rsp, 8
+    pop rax
+    pop rsi
+    pop rdi
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    jmp .sap_frame_ready
+
+.sap_deopt_keep:
+    ; Type-cache miss (cold subclass or eviction): run op_store_attr to fill
+    ; type_cache without tearing down the specialized opcode.
+    jmp op_store_attr
+.sap_deopt:
+    mov byte [rbx - 2], OP_STORE_ATTR
+.sap_mt_delegate:
+    jmp op_store_attr
+END_FUNC op_store_attr_property
 
 ;; ============================================================================
 ;; code_quicken(rdi = PyCodeObject*) -> nothing
@@ -1145,7 +1294,7 @@ section .rodata
 ; already-specialized opcodes).  Used by code_quicken to step past CACHE words.
 cq_stride:
     db  2,  2,  2,  2,  2,  2,  4,  4,  2,  2,  4,  2,  2,  4,  4,  2  ;   0.. 15
-    db  4,  2,  4,  2,  2,  4,  4,  8,  2,  4,  2,  2,  8,  8,  2,  2  ;  16.. 31
+    db  4,  2,  4,  2,  2,  4,  4,  8,  8,  4,  2,  2,  8,  8,  2,  2  ;  16.. 31
     db  2,  2,  8,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ;  32.. 47
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2,  4,  2,  4,  2  ;  48.. 63
     db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2,  2, 20,  2,  2  ;  64.. 79
@@ -1153,11 +1302,11 @@ cq_stride:
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 20,  4,  2,  2,  2, 10  ;  96..111
     db 10, 10,  2,  2, 10,  2,  2,  2,  2,  2,  4,  4,  2,  2,  2,  2  ; 112..127
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  2,  2  ; 128..143
-    db  2,  2,  2,  2, 10,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 144..159
+    db  2,  2,  2,  2, 10,  2,  2,  2,  2, 10,  2,  2,  2,  2,  2,  2  ; 144..159
     db  4,  4,  2,  2,  2,  2,  4,  4,  2,  2,  2,  8,  2,  2,  2,  2  ; 160..175
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 176..191
     db  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  4,  4,  4,  4,  4,  4  ; 192..207
     db  4,  4,  4,  4,  4,  4,  2,  2,  2,  2,  2,  4,  4,  4,  8,  4  ; 208..223
-    db  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  2,  2,  2,  2,  2  ; 224..239
+    db  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  4,  2,  2  ; 224..239
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 240..255
 section .text.hot

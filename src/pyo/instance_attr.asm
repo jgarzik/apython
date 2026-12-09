@@ -531,6 +531,15 @@ DEF_FUNC type_refresh_attr_flags
     extern type_lock
     RT_LOCK_GATED type_lock
 
+    ; Clear tp_version before probing MRO via dunder_lookup so callers that
+    ; mutated tp_dict without pre-clearing cannot hit stale type_cache entries.
+%ifdef HELGRIND
+    lea rcx, [rbx + PyTypeObject.tp_version]
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    xor eax, eax
+    xchg [rbx + PyTypeObject.tp_version], eax
+
     ; Compute all refreshed flags in r13 FIRST, then publish them atomically
     ; via lock cmpxchg BEFORE stamping the new tp_version.  Never transiently
     ; clear TYPE_FLAG_MRO_HAS_DATA_DESCR / TYPE_FLAG_HAS_DEL while concurrent

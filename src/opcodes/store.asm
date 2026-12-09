@@ -41,6 +41,7 @@ extern eval_exception_unwind
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_NameError_type
+extern rt_threaded
 
 section .text.hot
 
@@ -284,6 +285,40 @@ DEF_FUNC op_store_attr, SA_FRAME
     extern getset_descr_type
     IS_TYPE rcx, getset_descr_type
     je .sa_drop_no_property
+    ; Specialize plain 2-arg @property setters (single-threaded, no hooks/profile).
+    extern property_type
+    IS_TYPE rcx, property_type
+    jne .sa_call_descr_set
+    cmp byte [rel rt_threaded], 0
+    jne .sa_call_descr_set
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .sa_call_descr_set
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .sa_call_descr_set
+    mov rdx, [rbp - SA_OBJ]
+    mov rdx, [rdx + PyObject.ob_type]
+    CMP_SYM qword [rdx + PyTypeObject.tp_setattr], instance_setattr
+    jne .sa_call_descr_set
+    cmp dword [rdx + PyTypeObject.tp_version], 0
+    je .sa_call_descr_set
+    mov rdx, [rax + PyPropertyObject.prop_set]
+    V_TEST_PTR rdx, rsi
+    ja .sa_call_descr_set
+    extern func_type
+    IS_OBJ_TYPE rdx, func_type
+    jne .sa_call_descr_set
+    mov rsi, [rdx + PyFuncObject.func_code]
+    cmp dword [rsi + PyCodeObject.co_argcount], 2
+    jne .sa_call_descr_set
+    cmp dword [rsi + PyCodeObject.co_kwonlyargcount], 0
+    jne .sa_call_descr_set
+    test dword [rsi + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .sa_call_descr_set
+    mov byte [rbx - 2], OP_STORE_ATTR_PROPERTY
+.sa_call_descr_set:
     mov rdi, rax
     mov rsi, [rbp - SA_OBJ]
     mov rdx, [rbp - SA_VAL]
@@ -819,7 +854,6 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jmp .sts_out
 .sts_member_check_mt:
 %ifdef NO_THREADED_IC
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .sts_out
 %endif
@@ -831,7 +865,6 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
     mov rcx, [rbp - STS_IP]
-    extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .sts_member_write
     cmp dword [rcx], 0

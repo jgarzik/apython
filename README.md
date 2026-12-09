@@ -14,8 +14,8 @@ are hand-written assembly, built to remove interpreter overhead on x86-64.
 It compiles `.py` source with its own compiler, runs CPython `.pyc` files
 directly, and ships CPython 3.12's standard library unmodified (`stdlib/`).
 
-Measured against CPython 3.12, apython runs about 2.2x faster on its core
-benchmark suite and 1.75x faster on macro, and passes over 99% of CPython's
+Measured against CPython 3.12, apython runs about 2.5x faster on its core
+benchmark suite and 1.85x faster on macro, and passes over 99% of CPython's
 own test suite within mission scope (over 96% of the full suite). See
 [doc/divergences.md](doc/divergences.md) for the scope boundaries and known
 differences.

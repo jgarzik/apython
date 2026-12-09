@@ -149,7 +149,7 @@ DEF_FUNC op_call, CL_FRAME
     V_TEST_PTR r9, rax
     ja .cl_spec_reject
     IS_OBJ_TYPE r9, func_type
-    jne .cl_spec_try_type
+    jne .cl_spec_try_method
     OBJ_LOCK r9
     mov rax, [r9 + PyFuncObject.func_code]
     cmp r10d, [rax + PyCodeObject.co_argcount]
@@ -163,6 +163,33 @@ DEF_FUNC op_call, CL_FRAME
     mov byte [rbx - 2], OP_CALL_PY_EXACT_ARGS
 .cl_spec_func_unlock:
     OBJ_UNLOCK r9
+    jmp .cl_no_spec
+.cl_spec_try_method:
+    extern method_type
+    IS_OBJ_TYPE r9, method_type
+    jne .cl_spec_try_type
+    ; Plain call shape (func_or_null == NULL) on a bound Python method.
+    cmp r10d, ecx
+    jne .cl_spec_reject
+    mov rdx, [r9 + PyMethodObject.im_func]
+    V_TEST_PTR rdx, rax
+    ja .cl_spec_reject
+    IS_OBJ_TYPE rdx, func_type
+    jne .cl_spec_reject
+    OBJ_LOCK rdx
+    mov rax, [rdx + PyFuncObject.func_code]
+    lea r11d, [ecx + 1]
+    cmp r11d, [rax + PyCodeObject.co_argcount]
+    jne .cl_spec_meth_unlock
+    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
+    jne .cl_spec_meth_unlock
+    test dword [rax + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .cl_spec_meth_unlock
+    mov byte [rbx - 2], OP_CALL_BOUND_METHOD
+.cl_spec_meth_unlock:
+    OBJ_UNLOCK rdx
     jmp .cl_no_spec
 .cl_spec_try_type:
     extern user_type_metatype

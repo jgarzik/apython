@@ -128,6 +128,7 @@ test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
 test_call_arity_errors
+test_call_bound_spec
 test_call_ex
 test_call_ex_unwind
 test_call_instance
@@ -179,6 +180,7 @@ test_collections_module
 test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
+test_compare_str_spec
 test_comparisons
 test_compile_annotation_scan
 test_compile_annotations
@@ -986,6 +988,7 @@ test_stdlib_shims
 test_stdout_binary_half
 test_stdout_buffering
 test_store_attr_per_name
+test_store_attr_property_spec
 test_store_attr_spec
 test_str_build
 test_str_case

@@ -49,7 +49,83 @@ extern frame_free
 extern func_type
 extern builtins_dict_global
 extern obj_decref
+extern obj_decref_local_zero
+extern obj_decref_shared_p
 extern op_call
+
+; Inline fast-free for clean datastack frames in eval_inline_resume.
+; Expects r9 = callee PyFrame*, r15 = ThreadState*, rsp 16-byte aligned.
+; Releases localsplus while r9 is still on the datastack (a local's __del__
+; may push new datastack frames above us), then rewinds frame_datastack_top
+; and drops frame->code.  Falls back to frame_free if frame_obj/instr_ptr/
+; exc_state is non-zero or if r9 came from the heap frame pool.
+%macro INLINE_FRAME_FREE 0
+    mov rax, [r9 + PyFrame.frame_obj]
+    or rax, [r9 + PyFrame.instr_ptr]
+    or rax, [r9 + PyFrame.exc_state]
+    jnz %%slow
+    cmp r9, [r15 + ThreadState.frame_datastack_base]
+    jb %%slow
+    cmp r9, [r15 + ThreadState.frame_datastack_end]
+    jae %%slow
+
+    mov eax, [r9 + PyFrame.nlocalsplus]
+    test eax, eax
+    jz %%pop_ds
+    lea r8, [r9 + PyFrame.localsplus]
+    lea r10, [r8 + rax*8]
+    mov edx, [r15 + ThreadState.ts_tid]
+    mov rsi, [rel v_ptr_max_m1]
+%%loop:
+    mov rdi, [r8]
+    lea rax, [rdi - 1]
+    cmp rax, rsi
+    ja %%next
+    mov eax, [rdi + PyObject.ob_tid]
+    test eax, eax
+    jz %%next
+    cmp eax, edx
+    jne %%nonlocal
+    dec dword [rdi + PyObject.ob_ref_local]
+    jz %%zero
+%%next:
+    add r8, 8
+    cmp r8, r10
+    jb %%loop
+%%pop_ds:
+    mov rdi, [r9 + PyFrame.code]
+    mov [r15 + ThreadState.frame_datastack_top], r9
+    DECREF_OBJ_VM rdi, rcx
+    COLD_BEGIN
+%%zero:
+    push r9
+    push r8
+    push r10
+    push r10                            ; 4 pushes keep 16-byte alignment
+    call obj_decref_local_zero
+    pop r10
+    pop r10
+    pop r8
+    pop r9
+    mov edx, [r15 + ThreadState.ts_tid]
+    mov rsi, [rel v_ptr_max_m1]
+    jmp %%next
+%%nonlocal:
+    cmp eax, REF_TID_SHARDED
+    jne %%remote
+    mov eax, [rdi + PyObject.ob_ref_local]
+    dec dword [r15 + ThreadState.ts_sharded_rc + rax*4]
+    jmp %%next
+%%remote:
+    call obj_decref_shared_p            ; preserves all GPRs except rdi
+    jmp %%next
+%%slow:
+    mov rdi, r9
+    call frame_free
+    jmp %%done
+    COLD_END
+%%done:
+%endmacro
 
 section .text.hot
 
@@ -93,10 +169,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov rdi, r9                         ; and the method is the callable
     jmp .cpe_have_callable
 .cpe_plain:
-    mov r8d, ecx
-    inc r8d
-    neg r8
-    mov rdi, [r13 + r8*8]
+    mov rdi, [r13 + r8*8 + 8]
 .cpe_have_callable:
     V_TEST_PTR rdi, rax
     ja .cpe_deopt
@@ -156,35 +229,14 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov [r11 + PyFrame.code], rax
     mov rdx, [rdi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    extern dict_type
-    lea rsi, [rel dict_type]
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rsi
-    jne .cs_ns_done
-    mov rdx, [rdi + PyFuncObject.func_builtins]
-    test rdx, rdx
-    jnz .cs_chk_b_dict
-    mov rdx, [rel builtins_dict_global]
-    mov r9d, 1
-    jmp .cs_store_b
-.cs_chk_b_dict:
-    V_TEST_PTR rdx, r9
-    ja .cs_not_dict
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rsi
-    sete r9b
-    jmp .cs_store_b
-.cs_not_dict:
-    xor r9d, r9d
-    jmp .cs_store_b
-.cs_ns_done:
     mov rdx, [rdi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .cs_store_b
     mov rdx, [rel builtins_dict_global]
 .cs_store_b:
-    mov [r11 + PyFrame.ns_flags], r9d
     mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rdi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
     mov [r11 + PyFrame.func_obj], rdi
     mov qword [r11 + PyFrame.locals], 0     ; a function call has fast locals
     FRAME_INIT_TRANSIENT r11
@@ -285,6 +337,149 @@ DEF_FUNC_BARE op_call_py_exact_args
 END_FUNC op_call_py_exact_args
 
 ;; ============================================================================
+;; op_call_bound_method (24) -> eval_frame_inline (replaces CALL for method_type)
+;;
+;; Inline-frame call specialization for bound Python methods (`f = obj.m; f(x)`).
+;; Stack: NULL, bound_method, arg0 .. argN-1.  Pre-binds localsplus[0] = im_self
+;; (with an owned INCREF; bound_method stays on the caller's stack until
+;; eval_inline_resume releases it) and steals arg0 .. argN-1 into localsplus[1..N].
+;; Uses FRAME_ENTRY_INLINE directly so eval_inline_resume needs no new branch.
+;; ============================================================================
+DEF_FUNC_BARE op_call_bound_method
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .cbm_deopt
+
+    mov r8d, ecx
+    add r8d, 2
+    neg r8
+    cmp qword [r13 + r8*8], 0           ; plain call shape (func_or_null == NULL)
+    jne .cbm_deopt
+    mov r9, [r13 + r8*8 + 8]            ; bound_method
+    V_TEST_PTR r9, rax
+    ja .cbm_deopt
+    extern method_type
+    IS_OBJ_TYPE r9, method_type
+    jne .cbm_deopt
+
+    mov rdi, [r9 + PyMethodObject.im_func]
+    V_TEST_PTR rdi, rax
+    ja .cbm_deopt
+    IS_OBJ_TYPE rdi, func_type
+    jne .cbm_deopt
+    mov r14, [r9 + PyMethodObject.im_self] ; callee-saved; survives slow frame alloc
+
+    PUBLISH_FRAME
+    movzx r8d, byte [rel rt_threaded]
+    test r8d, r8d
+    jz .cbm_read_code
+    IC_READ_LOCK_VM
+.cbm_read_code:
+    mov rax, [rdi + PyFuncObject.func_code]
+    lea r10d, [ecx + 1]                 ; im_self + N stack args
+    cmp r10d, [rax + PyCodeObject.co_argcount]
+    jne .cbm_unlock_deopt
+    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
+    jne .cbm_unlock_deopt
+    test dword [rax + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .cbm_unlock_deopt
+
+    INCREF_OBJ_VM rax, rdx
+    test r8d, r8d
+    jz .cbm_size
+    IC_READ_UNLOCK_VM
+.cbm_size:
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    mov r9d, [rax + PyCodeObject.co_stacksize]
+    add r9, r8
+    shl r9, 3
+    add r9, FRAME_HEADER_SIZE
+
+    mov r11, [r15 + ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
+    ja .cbm_frame_slow
+    mov [r15 + ThreadState.frame_datastack_top], rdx
+
+.cbm_frame_ready:
+    mov [r11 + PyFrame.code], rax
+    mov rdx, [rdi + PyFuncObject.func_globals]
+    mov [r11 + PyFrame.globals], rdx
+    mov rdx, [rdi + PyFuncObject.func_builtins]
+    test rdx, rdx
+    jnz .cbm_store_b
+    mov rdx, [rel builtins_dict_global]
+.cbm_store_b:
+    mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rdi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
+    mov [r11 + PyFrame.func_obj], rdi
+    mov qword [r11 + PyFrame.locals], 0
+    FRAME_INIT_TRANSIENT r11
+    mov [r11 + PyFrame.nlocalsplus], r8d
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_INLINE
+    lea edx, [rcx + 2]
+    mov [r11 + PyFrame.entry_slots], edx
+
+    lea rdx, [r11 + PyFrame.localsplus]
+    lea rsi, [rdx + r8*8]
+    mov [r11 + PyFrame.stack_base], rsi
+
+    ; localsplus[0] = im_self (owned ref); localsplus[1..N] = stolen stack args.
+    INCREF_V_VM r14, rdx
+    mov [r11 + PyFrame.localsplus], r14
+    mov edx, 1
+    test ecx, ecx
+    jz .cbm_zero_rest
+    mov r9d, ecx
+    neg r9
+    lea r9, [r13 + r9*8]                ; &arg0 on value stack
+    xor esi, esi
+.cbm_bind:
+    mov r10, [r9 + rsi*8]
+    mov [r11 + PyFrame.localsplus + rdx*8], r10
+    inc esi
+    inc edx
+    cmp esi, ecx
+    jb .cbm_bind
+.cbm_zero_rest:
+    cmp edx, r8d
+    jae .cbm_run
+.cbm_zero:
+    mov qword [r11 + PyFrame.localsplus + rdx*8], 0
+    inc edx
+    cmp edx, r8d
+    jb .cbm_zero
+.cbm_run:
+    mov rdi, r11
+    jmp eval_frame_inline
+
+.cbm_frame_slow:
+    push rcx
+    push r10
+    push rdi
+    push rax
+    mov rdi, r9
+    call frame_alloc_inline
+    mov r11, rax
+    pop rax
+    pop rdi
+    pop r10
+    pop rcx
+    mov r8d, [rax + PyCodeObject.co_nlocalsplus]
+    jmp .cbm_frame_ready
+
+.cbm_unlock_deopt:
+    test r8d, r8d
+    jz .cbm_deopt
+    IC_READ_UNLOCK_VM
+.cbm_deopt:
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_bound_method
+
+;; ============================================================================
 ;; eval_inline_resume(r9 = the frame just left, r11 = a deferred exception or 0,
 ;;                    rax:rdx = the returned Value) -> nothing; dispatches on
 ;;                    in the caller, or unwinds
@@ -331,8 +526,7 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     pop r9
     pop r9
 .eir_no_deferred:
-    mov rdi, r9
-    call frame_free
+    INLINE_FRAME_FREE
 
     ; Release the callable, and only the callable.  The arguments' references
     ; went into the frame at .cpe_bind and frame_free has just given them back;
@@ -365,6 +559,8 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     jmp eval_exception_unwind
 
 .eir_init:
+    cmp dword [r9 + PyFrame.entry_kind], FRAME_ENTRY_PROP_SET
+    je .eir_prop_set
     ; FRAME_ENTRY_INIT: __init__ just finished on a newly allocated instance.
     ; [r13] = self (owned), [r13 + 8] = cls (owned), [r9 + func_obj] = init_func (owned).
     push qword [r13]                    ; [rsp + 8] = self
@@ -378,8 +574,7 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     pop r9
     pop r9
 .eir_init_no_def:
-    mov rdi, r9
-    call frame_free
+    INLINE_FRAME_FREE
     pop rdi                             ; init_func
     push qword [r13 + 8]                ; [rsp] = cls (keeps 16-byte alignment)
     DECREF_OBJ_VM rdi, rcx
@@ -409,6 +604,32 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
 .eir_init_drop_self:
     DECREF_OBJ_VM rdi, rcx
     jmp .eir_propagate
+
+.eir_prop_set:
+    ; FRAME_ENTRY_PROP_SET: @property setter finished.  obj and value were
+    ; stolen into localsplus[0..1] (freed by frame_free); [r9 + func_obj] holds
+    ; the pinned setter ref; r14 holds the setter's return value (0 on raise).
+    push qword [r9 + PyFrame.func_obj]  ; [rsp + 8] = setter (owned)
+    sub rsp, 8                          ; 16-aligned
+    test r11, r11
+    jz .eir_ps_no_def
+    push r9
+    push r9
+    mov rdi, r11
+    call obj_decref
+    pop r9
+    pop r9
+.eir_ps_no_def:
+    INLINE_FRAME_FREE
+    add rsp, 8
+    pop rdi                             ; setter (owned)
+    DECREF_OBJ_VM rdi, rcx
+    test r14, r14
+    jz .eir_propagate
+    DECREF_V_VM r14, rcx                ; discard setter return value
+    add rbx, 10                         ; skip 2B STORE_ATTR + 8B CACHE
+    CHECK_EVAL_SIGNALS
+    DISPATCH
 END_FUNC eval_inline_resume
 
 ;; ============================================================================
@@ -827,34 +1048,14 @@ DEF_FUNC_BARE op_call_type_init
     mov [r11 + PyFrame.code], rax
     mov rdx, [rdi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
-    lea rsi, [rel dict_type]
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rsi
-    jne .cti_ns_done
-    mov rdx, [rdi + PyFuncObject.func_builtins]
-    test rdx, rdx
-    jnz .cti_chk_b_dict
-    mov rdx, [rel builtins_dict_global]
-    mov r9d, 1
-    jmp .cti_store_b
-.cti_chk_b_dict:
-    V_TEST_PTR rdx, r9
-    ja .cti_not_dict
-    xor r9d, r9d
-    cmp [rdx + PyObject.ob_type], rsi
-    sete r9b
-    jmp .cti_store_b
-.cti_not_dict:
-    xor r9d, r9d
-    jmp .cti_store_b
-.cti_ns_done:
     mov rdx, [rdi + PyFuncObject.func_builtins]
     test rdx, rdx
     jnz .cti_store_b
     mov rdx, [rel builtins_dict_global]
 .cti_store_b:
-    mov [r11 + PyFrame.ns_flags], r9d
     mov [r11 + PyFrame.builtins], rdx
+    mov edx, [rdi + PyFuncObject.func_ns_flags]
+    mov [r11 + PyFrame.ns_flags], edx
     mov [r11 + PyFrame.func_obj], rdi
     mov qword [r11 + PyFrame.locals], 0
     FRAME_INIT_TRANSIENT r11

@@ -37,6 +37,9 @@ extern op_compare_op_float_gt_jt
 extern op_compare_op_float_ge_jt
 extern op_compare_op_float_ne_jt
 extern op_compare_op_float_eq_jt
+extern op_compare_op_str_eq
+extern op_compare_op_str_ne_jt
+extern op_compare_op_str_eq_jt
 extern op_load_fast_load_fast
 extern op_store_fast_load_fast
 extern op_load_fast_load_const
@@ -134,7 +137,9 @@ extern op_unpack_sequence_tuple
 extern op_unpack_sequence_two_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
+extern op_store_attr_property
 extern op_call_py_exact_args
+extern op_call_bound_method
 extern op_call_builtin_method
 extern op_call_type_plain
 extern op_call_type_init
@@ -241,6 +246,9 @@ extern op_compare_op_float_gt_jt_s1
 extern op_compare_op_float_ge_jt_s1
 extern op_compare_op_float_ne_jt_s1
 extern op_compare_op_float_eq_jt_s1
+extern op_compare_op_str_eq_s1
+extern op_compare_op_str_ne_jt_s1
+extern op_compare_op_str_eq_jt_s1
 extern op_binary_op_add_int_store_fast_s1
 extern op_binary_op_subtract_int_store_fast_s1
 
@@ -673,11 +681,15 @@ DEF_FUNC_BARE eval_hook_thunk
     jz .eht_not_fused
     cmp eax, OP_CALL_PY_EXACT_ARGS
     je .eht_despec_now
+    cmp eax, OP_CALL_BOUND_METHOD
+    je .eht_despec_now
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_despec_now
     cmp eax, OP_CALL_TYPE_PLAIN
     je .eht_despec_now
     cmp eax, OP_CALL_TYPE_INIT
+    je .eht_despec_now
+    cmp eax, OP_STORE_ATTR_PROPERTY
     je .eht_despec_now
     cmp eax, OP_FOR_ITER_LIST
     je .eht_despec_now
@@ -699,9 +711,13 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_check_snapshot
     cmp eax, OP_CALL_PY_EXACT_ARGS
     je .eht_check_snapshot
+    cmp eax, OP_CALL_BOUND_METHOD
+    je .eht_check_snapshot
     cmp eax, OP_CALL_TYPE_PLAIN
     je .eht_check_snapshot
     cmp eax, OP_CALL_TYPE_INIT
+    je .eht_check_snapshot
+    cmp eax, OP_STORE_ATTR_PROPERTY
     je .eht_check_snapshot
     dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
@@ -1845,7 +1861,7 @@ opcode_table:
     dq op_binary_subscr_list_int   ; 21  = BINARY_SUBSCR_LIST_INT (specialized)
     dq op_binary_subscr_tuple_int  ; 22  = BINARY_SUBSCR_TUPLE_INT (specialized)
     dq op_call_py_exact_args            ; 23  = CALL_PY_EXACT_ARGS (specialized)
-    dq op_unimplemented            ; 24
+    dq op_call_bound_method             ; 24  = CALL_BOUND_METHOD (specialized)
     dq op_binary_subscr      ; 25  = BINARY_SUBSCR
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
@@ -1974,7 +1990,7 @@ opcode_table:
     dq op_yield_value        ; 150 = YIELD_VALUE
     dq op_resume             ; 151 = RESUME
     dq op_match_class        ; 152 = MATCH_CLASS
-    dq op_unimplemented      ; 153
+    dq op_store_attr_property ; 153 = STORE_ATTR_PROPERTY (specialized)
     dq op_unimplemented      ; 154
     dq op_format_value       ; 155 = FORMAT_VALUE
     dq op_build_const_key_map ; 156 = BUILD_CONST_KEY_MAP
@@ -2056,9 +2072,9 @@ opcode_table:
     dq op_compare_op_float_ge_jt        ; 232 = COMPARE_OP_FLOAT_GE_JT (superinstruction)
     dq op_compare_op_float_ne_jt        ; 233 = COMPARE_OP_FLOAT_NE_JT (superinstruction)
     dq op_compare_op_float_eq_jt        ; 234 = COMPARE_OP_FLOAT_EQ_JT (superinstruction)
-    dq op_unimplemented      ; 235
-    dq op_unimplemented      ; 236
-    dq op_unimplemented      ; 237
+    dq op_compare_op_str_eq             ; 235 = COMPARE_OP_STR_EQ (superinstruction)
+    dq op_compare_op_str_ne_jt          ; 236 = COMPARE_OP_STR_NE_JT (superinstruction)
+    dq op_compare_op_str_eq_jt          ; 237 = COMPARE_OP_STR_EQ_JT (superinstruction)
     dq op_unimplemented      ; 238
     dq op_unimplemented      ; 239
     dq op_unimplemented      ; 240
@@ -2206,7 +2222,10 @@ opcode_table_s1:
     dq op_compare_op_float_ge_jt_s1      ; 232 = COMPARE_OP_FLOAT_GE_JT
     dq op_compare_op_float_ne_jt_s1      ; 233 = COMPARE_OP_FLOAT_NE_JT
     dq op_compare_op_float_eq_jt_s1      ; 234 = COMPARE_OP_FLOAT_EQ_JT
-    S1_SPILL 235, 255
+    dq op_compare_op_str_eq_s1           ; 235 = COMPARE_OP_STR_EQ
+    dq op_compare_op_str_ne_jt_s1        ; 236 = COMPARE_OP_STR_NE_JT
+    dq op_compare_op_str_eq_jt_s1        ; 237 = COMPARE_OP_STR_EQ_JT
+    S1_SPILL 238, 255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
@@ -2474,6 +2493,7 @@ opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
 opn_LOAD_GLOBAL_MODULE: db "LOAD_GLOBAL_MODULE", 0
 opn_STORE_ATTR_INSTANCE_VALUE: db "STORE_ATTR_INSTANCE_VALUE", 0
 opn_STORE_ATTR_SLOT: db "STORE_ATTR_SLOT", 0
+opn_STORE_ATTR_PROPERTY: db "STORE_ATTR_PROPERTY", 0
 opn_STORE_SUBSCR_LIST_INT: db "STORE_SUBSCR_LIST_INT", 0
 opn_UNPACK_SEQUENCE_LIST: db "UNPACK_SEQUENCE_LIST", 0
 opn_UNPACK_SEQUENCE_TUPLE: db "UNPACK_SEQUENCE_TUPLE", 0
@@ -2503,7 +2523,11 @@ opn_COMPARE_OP_FLOAT_GT_JT: db "COMPARE_OP_FLOAT_GT_JT", 0
 opn_COMPARE_OP_FLOAT_GE_JT: db "COMPARE_OP_FLOAT_GE_JT", 0
 opn_COMPARE_OP_FLOAT_NE_JT: db "COMPARE_OP_FLOAT_NE_JT", 0
 opn_COMPARE_OP_FLOAT_EQ_JT: db "COMPARE_OP_FLOAT_EQ_JT", 0
+opn_COMPARE_OP_STR_EQ: db "COMPARE_OP_STR_EQ", 0
+opn_COMPARE_OP_STR_NE_JT: db "COMPARE_OP_STR_NE_JT", 0
+opn_COMPARE_OP_STR_EQ_JT: db "COMPARE_OP_STR_EQ_JT", 0
 opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
+opn_CALL_BOUND_METHOD: db "CALL_BOUND_METHOD", 0
 opn_CALL_TYPE_PLAIN: db "CALL_TYPE_PLAIN", 0
 opn_CALL_TYPE_INIT: db "CALL_TYPE_INIT", 0
 opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
@@ -2549,7 +2573,7 @@ opcode_names:
     dq opn_BINARY_SUBSCR_LIST_INT     ; 21
     dq opn_BINARY_SUBSCR_TUPLE_INT    ; 22
     dq opn_CALL_PY_EXACT_ARGS         ; 23
-    dq opn_unknown                    ; 24
+    dq opn_CALL_BOUND_METHOD          ; 24
     dq opn_BINARY_SUBSCR              ; 25
     dq opn_BINARY_SLICE               ; 26
     dq opn_STORE_SLICE                ; 27
@@ -2678,7 +2702,7 @@ opcode_names:
     dq opn_YIELD_VALUE                ; 150
     dq opn_RESUME                     ; 151
     dq opn_MATCH_CLASS                ; 152
-    dq opn_unknown                    ; 153
+    dq opn_STORE_ATTR_PROPERTY        ; 153
     dq opn_unknown                    ; 154
     dq opn_FORMAT_VALUE               ; 155
     dq opn_BUILD_CONST_KEY_MAP        ; 156
@@ -2760,9 +2784,9 @@ opcode_names:
     dq opn_COMPARE_OP_FLOAT_GE_JT     ; 232
     dq opn_COMPARE_OP_FLOAT_NE_JT     ; 233
     dq opn_COMPARE_OP_FLOAT_EQ_JT     ; 234
-    dq opn_unknown                    ; 235
-    dq opn_unknown                    ; 236
-    dq opn_unknown                    ; 237
+    dq opn_COMPARE_OP_STR_EQ          ; 235
+    dq opn_COMPARE_OP_STR_NE_JT       ; 236
+    dq opn_COMPARE_OP_STR_EQ_JT       ; 237
     dq opn_unknown                    ; 238
     dq opn_unknown                    ; 239
     dq opn_unknown                    ; 240
