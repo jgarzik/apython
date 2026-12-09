@@ -652,8 +652,7 @@ END_FUNC direntry_getattr
 ;; ============================================================================
 ;; direntry_new_refused(rdi = type, rsi = args, rdx = nargs) -> rax = 0
 ;; Fails: 0
-;; A DirEntry only ever comes from scandir(), as CPython's does.  A tp_new
-;; answers a fat pair that type_call packs, so the tag is cleared with it.
+;; A DirEntry only ever comes from scandir(), as CPython's does.
 ;; ============================================================================
 DEF_FUNC_LOCAL direntry_new_refused
     SET_EXC exc_TypeError_type, "cannot create 'posix.DirEntry' instances"

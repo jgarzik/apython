@@ -1631,9 +1631,9 @@ recursion_limit:       dq 1000
 global builtins_dict_global
 builtins_dict_global:  dq 0
 
-; 0 while only the main thread has ever touched Python; flipped to 1 once
-; (irreversibly for the process, reset in a forked child) before the first
-; worker thread or foreign callback closure is admitted.
+; 0 while only the main thread is running Python; set to 1 before admitting a
+; worker thread or foreign callback closure, unlatched back to 0 at an eval
+; boundary once all workers have exited (and reset in a forked child).
 global rt_threaded
 rt_threaded:           db 0
                        times 39 db 0   ; pad read-mostly line to 64 bytes

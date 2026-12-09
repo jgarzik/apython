@@ -264,12 +264,16 @@ mov rax, [rdi + PyObject.ob_type]       ; good
 mov rax, [rdi + 16]                     ; bad
 ```
 
-Read a 4-byte (`resd 1`) field into a 32-bit register. A 64-bit load silently
-reads the neighboring field into the upper half:
+Access a 4-byte (`resd 1`) field with a 32-bit operand. A 64-bit load silently
+reads the neighboring field into the upper half, and a 64-bit store overwrites
+the neighboring field:
 
 ```nasm
 mov edx, [rsi + Token.len]      ; correct, zero-extends into rdx
+mov [rsi + Token.len], edx      ; correct, writes 4 bytes
 mov rdx, [rsi + Token.len]      ; wrong, lint error
+mov [rsi + Token.len], rdx      ; wrong, lint error
+mov qword [rsi + Token.len], 0  ; wrong, lint error
 ```
 
 Declare every field at its real width. Never widen a field to `resq` to quiet
@@ -637,16 +641,25 @@ joins `ISA_ALLOWED`.
 ## Lint
 
 `python3 src/compiler/lint.py` runs in `make check` and enforces most rules
-in this guide: field widths, frame alignment, callee-saved balance, named
-frame slots, rip-relative addressing, `Fails:` checks, the raise wall, lazy
-publication, macro use, and the file-size cap. Each `check_*` function's
-docstring states its rule, and a failure prints the fix.
+in this guide: 32-bit field read/write widths, frame alignment, callee-saved
+balance, named frame slots, rip-relative addressing, `Fails:` checks, the raise
+wall, lazy publication, macro use, and the file-size cap. Each `check_*`
+function's docstring states its rule, and a failure prints the fix.
 
 - Lint's reach depends on structure. Keep `DEF_FUNC*` and `END_FUNC` at
   column 0 and give every function a matching `END_FUNC`.
-- Opt-out annotations (`; lint: flags`, `; lint: exported`,
-  `; lint: callee-saved`, `; lint: pushes=N`, `; lint: aligned-entry`,
-  `; lint: mutable`, `; lint: not-a-method`, `; lint: raw-offset`,
-  `; lint: keep-lea`, `; err: <reason>`) are for cases lint cannot judge.
-  State the reason.
 - A new check needs a fixture in `tests/lint_selftest.py`.
+- Opt-out annotations are for cases lint cannot judge; always state why:
+
+| Annotation | Placement | Waives |
+|------------|-----------|--------|
+| `; lint: flags` | Instruction line | `check_flag_clobber` (deliberate flag-clobbering op) |
+| `; lint: exported` | `DEF_FUNC*` line | `check_dead_exports` (symbol referenced via macro/external table) |
+| `; lint: callee-saved` | `DEF_FUNC*` line | `check_callee_saved` (intentional non-standard register transfer) |
+| `; lint: pushes=N` | `DEF_FUNC*` line | `check_frame_align` push count when pushes are untraceable |
+| `; lint: aligned-entry` | `DEF_FUNC*` line | `check_frame_align` (entry `rsp` is 16-byte aligned, not `call`-aligned) |
+| `; lint: mutable` | `.data` label line | `check_rodata_placement` (writable data without a local store) |
+| `; lint: not-a-method` | `DEF_FUNC*` line | `check_method_naming` for helper functions in `src/methods/` |
+| `; lint: raw-offset` | Instruction line | `check_frame_slots` for non-slot `[rbp - N]` buffer arithmetic |
+| `; lint: keep-lea` | `lea`/`mov` line | `check_lea_redundant` when the `lea` cannot be folded |
+| `; err: <reason>` | `call` line | `check_must_check` when a `Fails:` return is checked later or cannot fail |

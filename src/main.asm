@@ -2996,41 +2996,68 @@ section .rodata
 help_flag: db "--help", 0
 help_msg:
     db "usage: apython [option] ... [-c cmd | -m mod | file | -] [arg] ...", 10
-    db "Options:", 10
+    db "Options (and corresponding environment variables):", 10
+    db "-b     : issue warnings about str(bytes_instance), str(bytearray_instance)", 10
+    db "         and comparing bytes/bytearray with str (-bb: issue errors)", 10
+    db "-B     : don't write .pyc files on import", 10
+    db "-c cmd : program passed in as string (terminates option list)", 10
+    db "-d     : turn on parser debugging output", 10
+    db "-E     : ignore PYTHON* environment variables (such as PYTHONPATH)", 10
     db "-h     : print this help message and exit (also -? or --help)", 10
-    db "-c <cmd> : run the string <cmd> as a program", 10
-    db "-m <mod> : run the module <mod> as __main__", 10
-    db "-i       : enter an interactive session after running the program", 10
-    db "-        : run the program read from standard input", 10
-    db "-t     : trace opcodes (partial: DISPATCH-terminated handlers are", 10
-    db "         not traced)", 10
-    db "--version : print the apython version number and exit", 10
-    db "--dis [-x] <source> : print the bytecode compiled from <source>;", 10
-    db "         -x compiles in exec mode rather than eval mode", 10
-    db "--selftest-value : run the Value encoding self-test and exit", 10
-    db "--selftest-compile : run the source compiler self-test and exit", 10
-    db "--selftest-alloc : run the pool allocator self-test and exit", 10
-    db "--selftest-sync : run the synchronization/BRC self-test and exit", 10
+    db "-i     : inspect interactively after running script", 10
+    db "-I     : isolate from the user's environment (implies -E, -P and -s)", 10
+    db "-m mod : run library module as a script (terminates option list)", 10
+    db "-O     : remove assert and __debug__-dependent statements (-OO: also docstrings)", 10
+    db "-P     : don't prepend a potentially unsafe path to sys.path", 10
+    db "-q     : don't print version and copyright messages on interactive startup", 10
+    db "-R     : enable hash randomization", 10
+    db "-s     : don't add user site directory to sys.path", 10
+    db "-S     : don't imply 'import site' on initialization", 10
+    db "-t     : trace executed bytecode opcodes to stderr", 10
+    db "-u     : force the stdout and stderr streams to be unbuffered", 10
+    db "-v     : verbose (trace import statements)", 10
+    db "-V     : print the version number and exit (also --version; -VV for more)", 10
+    db "-W arg : warning control; arg is action:message:category:module:lineno", 10
+    db "-x     : skip first line of source, allowing use of non-Unix forms of #!cmd", 10
+    db "-X opt : set implementation-specific option", 10
+    db "--check-hash-based-pycs always|default|never:", 10
+    db "    control how .pyc files with hash-based invalidation are validated", 10
+    db "--help-env      : print help about environment variables and exit", 10
+    db "--help-xoptions : print help about implementation-specific -X options and exit", 10
+    db "--help-all      : print complete help information and exit", 10
+    db "--dis [-x] src  : print bytecode compiled from src (-x: exec mode)", 10
+    db "--selftest-{value,compile,alloc,sync} : run built-in self-test and exit", 10
     db 10
     db "Arguments:", 10
-    db "file   : a .py file to compile and run, or a .pyc file to run directly", 10
+    db "file   : program read from .py or .pyc file", 10
+    db "-      : program read from stdin", 10
+    db "arg ...: arguments passed to program in sys.argv[1:]", 10
 help_msg_len equ $ - help_msg
 
 help_env_msg:
     db "Environment variables:", 10
+    db "PYTHONBREAKPOINT  : callable invoked by breakpoint()", 10
     db "PYTHONDEBUG       : turn on parser debugging output", 10
     db "PYTHONDEVMODE     : enable development mode", 10
     db "PYTHONDONTWRITEBYTECODE: do not write .pyc files on import", 10
     db "PYTHONFAULTHANDLER: dump Python traceback on fatal signals", 10
+    db "PYTHONHASHSEED    : hash randomization seed ('random' or integer)", 10
     db "PYTHONHOME        : alternate <prefix> directory (or <prefix>:<exec_prefix>)", 10
     db "PYTHONINSPECT     : inspect interactively after running script", 10
+    db "PYTHONINTMAXSTRDIGITS: limit the size of int<->str conversions", 10
+    db "PYTHONIOENCODING  : encoding[:errors] used for stdin/stdout/stderr", 10
+    db "PYTHONNODEBUGRANGES: don't include extra location information in code objects", 10
     db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
     db "PYTHONPATH        : ':'-separated list of directories prefixed to the default module search path", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
+    db "PYTHONSTARTUP     : file executed on interactive startup", 10
     db "PYTHONTRACEMALLOC : trace Python allocations with this many frames", 10
+    db "PYTHONUNBUFFERED  : force stdout and stderr to be unbuffered", 10
+    db "PYTHONUTF8        : enable (1) or disable (0) UTF-8 mode", 10
     db "PYTHONVERBOSE     : trace import statements", 10
+    db "PYTHONWARNDEFAULTENCODING: warn when encoding=None is used", 10
     db "PYTHONWARNINGS    : warning control", 10
 help_env_msg_len equ $ - help_env_msg
 help_xopt_msg:
@@ -3038,6 +3065,8 @@ help_xopt_msg:
     db "-X dev                : enable Python Development Mode", 10
     db "-X faulthandler       : dump Python traceback on fatal signals", 10
     db "-X frozen_modules=[on|off]: whether or not frozen modules should be used", 10
+    db "-X int_max_str_digits=N: limit the size of int<->str conversions", 10
+    db "-X no_debug_ranges    : don't include extra location information in code objects", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
     db "-X tracemalloc[=N]    : trace Python allocations, keeping N frames (default 1)", 10
     db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10

@@ -971,7 +971,7 @@ END_FUNC codec_error_id
 ;;                  rdx = the errors argument, a Value, or 0;
 ;;                  ecx = 0 to encode, 1 to decode, 2 to encode a str the
 ;;                        UTF-8 fast path refused for holding a surrogate)
-;;   -> rax = payload, rdx = tag; (0, 0) with an exception pending on failure
+;;   -> rax = Value; 0 with an exception pending on failure
 ;;
 ;; Everything the interpreter cannot spell itself.  `_codecs` is Python -- it
 ;; holds the registry, the cache, CPython's normalizestring, the search

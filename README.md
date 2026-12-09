@@ -14,9 +14,9 @@ are hand-written assembly, built to remove interpreter overhead on x86-64.
 It compiles `.py` source with its own compiler, runs CPython `.pyc` files
 directly, and ships CPython 3.12's standard library unmodified (`stdlib/`).
 
-Measured against CPython 3.12, apython runs about 1.8x faster on its core and
-macro benchmark suites and passes over 99% of CPython's own test suite within
-mission scope (over 96% of the full suite). See
+Measured against CPython 3.12, apython runs about 2.2x faster on its core
+benchmark suite and 1.75x faster on macro, and passes over 99% of CPython's
+own test suite within mission scope (over 96% of the full suite). See
 [doc/divergences.md](doc/divergences.md) for the scope boundaries and known
 differences.
 
@@ -122,13 +122,17 @@ python3.12 -m py_compile script.py
 ```bash
 make install                          # installs under /usr/local/apython
 make install PREFIX=$HOME/.local/apy  # or choose a prefix
+make install DESTDIR=/tmp/stage       # staged packaging install
+export PATH="/usr/local/apython/bin:$PATH"
 apython -m venv myenv
+make uninstall                        # removes installed binary and stdlib
 ```
 
 The install uses CPython's directory layout (`bin/`, `lib/python3.12/`,
 `lib-dynload/`, `site-packages/`), so `site`, `sysconfig`, `venv`, and `pip`
 resolve paths normally. The default prefix keeps it apart from a system
-CPython.
+CPython; add `PREFIX/bin` to `PATH` (or invoke it by full path) to run
+`apython` directly.
 
 ### Develop
 

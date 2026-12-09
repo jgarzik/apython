@@ -783,9 +783,9 @@ DEF_FUNC_LOCAL sre_match_group_method, MG_FRAME
     mov rdi, rbx
     call sre_match_get_group_str
     ERR_NULL .group_fail_tuple
-    ; rax = payload
+    ; rax = group Value
     mov rcx, [rbp - MG_I]
-    ; Set in tuple: tuple.ob_item[ecx] = (rax, edx)
+    ; Set in tuple: tuple.ob_item[rcx] = rax
     mov rdi, [rbp - MG_TUPLE]
     ; INCREF if needed
     ; No INCREF: get_group_str hands over a reference of its own, and the
