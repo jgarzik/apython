@@ -124,18 +124,19 @@ ARG15 equ 120
 %endmacro
 
 ; Initialize biased RC + mutex fields on a newly allocated heap PyObject*.
-; Sets ob_ref_local = 1, ob_ref_shared = 0, ob_tid = [gs:ts_tid], ob_mutex = 0.
+; Sets ob_ref_local = 1, ob_ref_shared = 0, ob_tid = ts_tid,
+; ob_mutex = ts_mutex_init (0 biased, or OBJ_MUTEX_INFLATED when pre-inflated).
 ; Preserves ALL registers (flags untouched; no caller-saved clobber).
 %macro INIT_OBJ_RC 1            ; %1 = reg holding PyObject*
     mov qword [%1 + PyObject.ob_ref_local], 1   ; ob_ref_local=1, ob_ref_shared=0
 %ifidni %1, rax
     push rcx
-    mov ecx, [gs:ThreadState.ts_tid]            ; zero-extends -> ob_mutex=0
+    mov rcx, [gs:ThreadState.ts_tid]            ; low32=ts_tid, high32=ts_mutex_init
     mov [%1 + PyObject.ob_tid], rcx
     pop rcx
 %else
     push rax
-    mov eax, [gs:ThreadState.ts_tid]            ; zero-extends -> ob_mutex=0
+    mov rax, [gs:ThreadState.ts_tid]            ; low32=ts_tid, high32=ts_mutex_init
     mov [%1 + PyObject.ob_tid], rax
     pop rax
 %endif
@@ -147,7 +148,7 @@ ARG15 equ 120
     %error "INIT_OBJ_RC_S reg and scratch must differ"
 %endif
     mov qword [%1 + PyObject.ob_ref_local], 1   ; ob_ref_local=1, ob_ref_shared=0
-    mov _R32_%+%2, [gs:ThreadState.ts_tid]      ; zero-extends -> ob_mutex=0
+    mov %2, [gs:ThreadState.ts_tid]             ; low32=ts_tid, high32=ts_mutex_init
     mov [%1 + PyObject.ob_tid], %2
 %endmacro
 

@@ -110,7 +110,11 @@ struc ThreadState
     .ts_fault_budget:      resq 1  ; dispatches until the next sampled snapshot
     .ts_altstack:          resq 1  ; mmap'd 64 KiB alternate signal stack base
     .ts_tid:              resd 1  ; compact recycled owner ID (main=1; 0=immortal)
+    .ts_mutex_init:       resd 1  ; 0=biased, OBJ_MUTEX_INFLATED=pre-inflated (pairs with ts_tid)
     .ts_state:            resd 1  ; TS_STATE_ATTACHED / DETACHED / PARKED
+    .ts_revoke_count:     resd 1  ; biased-lock revocations on objects owned by this thread
+    .ts_bias_match:       resq 1  ; zero-extended ts_tid (or -1 if biased locking disabled)
+    .ts_biased_objs:      resq 4  ; up to 4 active owner-biased OBJ_LOCK PyObject* slots
     .ts_dict_ver:         resq 1  ; thread-local dict version cursor (4096-block from dict_version_clock)
     .ts_brc_hash_next:    resq 1  ; next ThreadState* in brc_buckets[tid & 63]
     .ts_brc_buf:          resq 1  ; libc-malloc'd PyObject** BRC merge queue
@@ -163,6 +167,8 @@ struc ThreadState
     .ts_slice_pool_count: resd 1  ; PySliceObject freelist count
     .ts_slice_pool_pad:   resd 1
     .ts_tuple_pool:       resq 6  ; 3 x (head:8, count:4, pad:4) for 1/2/3-tuples
+    .ts_gen0:             resq 2  ; private PyGC_Head sentinel for this thread's gen0 (GC_TAG_LOCAL=7)
+    .ts_gen0_count:       resq 1  ; this thread's gen0 allocation count (lock-free)
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup
     .tb_eg_depth:         resq 1  ; exception-group nesting of the report being printed
     .tb_eg_close:         resq 1  ; the group being printed still owes its closing rule

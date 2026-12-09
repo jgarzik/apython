@@ -145,6 +145,7 @@ extern op_call_type_plain
 extern op_call_type_init
 extern op_call_list_append_pop
 extern op_call_list_append_pop_s1
+extern op_load_attr_slot
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
@@ -218,6 +219,7 @@ extern op_binary_subscr_tuple_int_s1
 extern op_compare_op_float_s1
 extern op_compare_op_int_s1
 extern op_load_attr_instance_value_s1
+extern op_load_attr_slot_s1
 extern op_load_attr_method_no_dict_s1
 extern op_is_op_s1
 extern op_store_subscr_list_int_s1
@@ -1913,7 +1915,7 @@ opcode_table:
     dq op_load_attr_instance_value ; 73 = LOAD_ATTR_INSTANCE_VALUE (specialized)
     dq op_load_assertion_error ; 74  = LOAD_ASSERTION_ERROR
     dq op_return_generator   ; 75  = RETURN_GENERATOR
-    dq op_unimplemented      ; 76
+    dq op_load_attr_slot     ; 76  = LOAD_ATTR_SLOT (specialized)
     dq op_load_attr_property ; 77  = LOAD_ATTR_PROPERTY (specialized)
     dq op_unimplemented      ; 78
     dq op_unimplemented      ; 79
@@ -2155,7 +2157,9 @@ opcode_table_s1:
     dq op_compare_op_int_s1      ; 58  = COMPARE_OP_INT
     S1_SPILL 59, 72
     dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
-    S1_SPILL 74, 80
+    S1_SPILL 74, 75
+    dq op_load_attr_slot_s1      ; 76  = LOAD_ATTR_SLOT
+    S1_SPILL 77, 80
     dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
     S1_SPILL 82
     dq op_return_value_s1        ; 83  = RETURN_VALUE
@@ -2285,9 +2289,17 @@ DEF_FUNC tstate_install
     test rax, rax
     jnz .ti_failed
     mov [gs:ThreadState.ts_self], rdi
+    cmp qword [rdi + ThreadState.ts_gen0], 0
+    jne .ti_have_gen0
+    lea rax, [rdi + ThreadState.ts_gen0]
+    lea rcx, [rax + 7]                  ; GC_TAG_LOCAL = 7
+    mov [rax], rcx
+    mov [rax + 8], rax
+.ti_have_gen0:
     cmp dword [gs:ThreadState.ts_tid], 0
     jne .ti_have_tid
     mov dword [gs:ThreadState.ts_tid], 1
+    mov qword [gs:ThreadState.ts_bias_match], 1
 .ti_have_tid:
     call tstate_stack_floor
     leave
@@ -2487,6 +2499,7 @@ opn_COMPARE_OP_INT: db "COMPARE_OP_INT", 0
 opn_FOR_ITER_LIST: db "FOR_ITER_LIST", 0
 opn_FOR_ITER_RANGE: db "FOR_ITER_RANGE", 0
 opn_LOAD_ATTR_INSTANCE_VALUE: db "LOAD_ATTR_INSTANCE_VALUE", 0
+opn_LOAD_ATTR_SLOT: db "LOAD_ATTR_SLOT", 0
 opn_LOAD_ATTR_PROPERTY: db "LOAD_ATTR_PROPERTY", 0
 opn_LOAD_ATTR_METHOD_WITH_VALUES: db "LOAD_ATTR_METHOD_WITH_VALUES", 0
 opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
@@ -2625,7 +2638,7 @@ opcode_names:
     dq opn_LOAD_ATTR_INSTANCE_VALUE   ; 73
     dq opn_LOAD_ASSERTION_ERROR       ; 74
     dq opn_RETURN_GENERATOR           ; 75
-    dq opn_unknown                    ; 76
+    dq opn_LOAD_ATTR_SLOT             ; 76
     dq opn_LOAD_ATTR_PROPERTY         ; 77
     dq opn_unknown                    ; 78
     dq opn_unknown                    ; 79

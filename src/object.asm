@@ -177,6 +177,16 @@ DEF_FUNC_BARE obj_dealloc
     ; with a peer thread unlinking our predecessor in gc_list_remove.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
     jz .td_do_finalize
+    ; If threaded and tracked in our private ts_gen0, promote to shard 0 BEFORE
+    ; running __del__ (since ob_tid is already REF_TID_MERGED and __del__ may
+    ; resurrect the object and hand it to another thread).
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .td_mark_fin
+    extern gc_promote_local
+    mov rdi, rbx
+    call gc_promote_local
+.td_mark_fin:
     extern gc_mark_finalized
     mov rdi, rbx
     call gc_mark_finalized

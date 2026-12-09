@@ -1396,6 +1396,7 @@ TC_TYPE      equ 8
 TC_NAME      equ 16
 TC_VALUE     equ 24
 TC_OWNER     equ 32
+TC_SEQ       equ 40             ; 64-bit seqlock counter (even=stable, odd=writing)
 TC_ENTRY     equ 64
 TC_SHIFT     equ 6
 

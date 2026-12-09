@@ -899,6 +899,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The attribute came out of the instance dict, and this site asked for a
     ; plain load.  That is what opcode 204 caches: the class, the name, and
     ; the dense index the name sits at.
+    cmp qword [rbp - LA_FROMINST], 3
+    je .la_try_ic_slot
     cmp qword [rbp - LA_FROMINST], 0
     je .la_simple_push
     mov rdi, [rbp - LA_OBJ]
@@ -984,6 +986,78 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
     jmp .la_simple_push
 
+.la_try_ic_slot:
+    ; The attribute came from a Value __slots__ member_descriptor (md_nullable==0).
+    ; Specialize as OP_LOAD_ATTR_SLOT (76): CACHE[+0]=tp_version, CACHE[+4]=md_offset.
+%ifdef NO_THREADED_IC
+    cmp byte [rel rt_threaded], 0
+    jne .la_simple_push
+%endif
+    mov rdi, [rbp - LA_OBJ]
+    V_TEST_PTR rdi, rax
+    ja .la_simple_push
+    mov rax, [rdi + PyObject.ob_type]
+    mov [rbp - LA_TAGTYPE], rax
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
+    jnz .la_simple_push
+    mov rdx, [rax + PyTypeObject.tp_getattr]
+    CMP_SYM rdx, instance_getattr
+    jne .la_simple_push
+    mov ecx, [rax + PyTypeObject.tp_version]
+    test ecx, ecx
+    jz .la_simple_push
+    cmp byte [rel rt_threaded], 0
+    je .la_slot_lookup
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_simple_push
+.la_slot_lookup:
+    mov rdi, rax
+    mov rsi, [rbp - LA_NAME]
+    call type_lookup_cached
+    test rax, rax
+    jz .la_simple_push
+    V_TEST_PTR rax, rdx
+    ja .la_simple_push
+    extern member_descr_type
+    IS_OBJ_TYPE rax, member_descr_type
+    jne .la_slot_drop
+    cmp qword [rax + PyMemberDescrObject.md_nullable], 0
+    jne .la_slot_drop
+    mov rdx, [rax + PyMemberDescrObject.md_offset]
+    push rdx
+    sub rsp, 8                          ; 16-byte aligned
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rdx                             ; md_offset
+    mov rax, [rbp - LA_TAGTYPE]
+    mov ecx, [rax + PyTypeObject.tp_version]
+    test ecx, ecx
+    jz .la_simple_push
+    cmp byte [rel rt_threaded], 0
+    je .la_slot_write
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_simple_push
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rbx], 0
+    jne .la_slot_mt_unlock
+    mov [rbx + 4], rdx                  ; CACHE[+4] = md_offset (64-bit signed)
+    mov dword [rbx], ecx                ; CACHE[+0] = tp_version
+    mov byte [rbx - 2], OP_LOAD_ATTR_SLOT
+.la_slot_mt_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .la_simple_push
+.la_slot_write:
+    mov [rbx + 4], rdx
+    mov dword [rbx], ecx
+    mov byte [rbx - 2], OP_LOAD_ATTR_SLOT
+    jmp .la_simple_push
+.la_slot_drop:
+    mov rdi, rax
+    call obj_decref
+    jmp .la_simple_push
+
 %ifndef NO_THREADED_IC
 .la_ic_inst_mt:
     ; Pin plain instance dict under OBJ_LOCK inst, then look up index+key
@@ -1035,7 +1109,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rcx, [rbp - LA_PRE_VER]
     jne .la_simple_push
 
-    extern ic_spec_lock
     RT_LOCK ic_spec_lock
     cmp dword [rbx], 0
     jne .la_ic_inst_mt_spec_unlock ; already published in MT: keep immutable
@@ -1201,7 +1274,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_ic_with_values
     cmp qword [rcx + PyTypeObject.tp_getattr], 0
     jne .la_ic_with_values
-    extern ic_spec_lock
     RT_LOCK_GATED ic_spec_lock
     cmp byte [rel rt_threaded], 0
     je .la_ic_nd_write

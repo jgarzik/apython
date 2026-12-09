@@ -3049,11 +3049,52 @@ DEF_FUNC_LOCAL cg_e_subscript, CE_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.b]
+    ; Python 3.12: emit OP_BINARY_SLICE for 2-arg slices (obj[start:stop]),
+    ; skipping PySliceObject allocation on hot str/seq slices.
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_SLICE
+    jne .ces_subscr
+    cmp byte [rax + AstNode.subkind], 2
+    jne .ces_subscr
+    pop rdx                             ; slice node index
+    pop rcx
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_slice_bounds_2
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov rdi, r12
+    mov esi, OP_BINARY_SLICE
+    xor edx, edx
+    call cg_emit
+    mov eax, 1
+    jmp .fail
+
+.ces_subscr:
+    pop rdx
+    pop rcx
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -3070,6 +3111,80 @@ DEF_FUNC_LOCAL cg_e_subscript, CE_FRAME
     leave
     ret
 END_FUNC cg_e_subscript
+
+;; ============================================================================
+;; cg_slice_bounds_2(rdi = Comp*, rsi = CompUnit*, edx = slice node)
+;;   -> eax = 1 ok, 0 error
+;; Emit start and stop bounds (None if omitted) for OP_BINARY_SLICE.
+;; ============================================================================
+DEF_FUNC_LOCAL cg_slice_bounds_2, CSL_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov [rbp - CSL_LINE], rcx
+
+    mov edx, [rax + AstNode.a]
+    test edx, edx
+    jz .csb_start_none
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .csb_fail
+    jmp .csb_stop
+.csb_start_none:
+    LOAD_NONE rsi
+    INCREF rsi
+    mov rdi, r12
+    call cg_const
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rdx, rax
+    mov rcx, [rbp - CSL_LINE]
+    call cg_emit
+.csb_stop:
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.b]
+    test edx, edx
+    jz .csb_stop_none
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .csb_fail
+    mov eax, 1
+    jmp .csb_ret
+.csb_stop_none:
+    LOAD_NONE rsi
+    INCREF rsi
+    mov rdi, r12
+    call cg_const
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rdx, rax
+    mov rcx, [rbp - CSL_LINE]
+    call cg_emit
+    mov eax, 1
+    jmp .csb_ret
+.csb_fail:
+    xor eax, eax
+.csb_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_slice_bounds_2
 
 ;; ============================================================================
 ;; cg_e_slice(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error

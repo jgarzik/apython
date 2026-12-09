@@ -1077,7 +1077,7 @@ global unicodedata_is_normalized
 DEF_FUNC_BARE unicodedata_is_normalized
     lea rax, [rel unicodedata_normalize]
     jmp udn_is_normalized_body
-END_FUNC udn_is_normalized_body
+END_FUNC unicodedata_is_normalized
 
 ;; ============================================================================
 ;; ucd32_is_normalized(args, nargs) -> rax = a Value
@@ -1153,7 +1153,7 @@ DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     ret
 .inz_arity:
     FAIL exc_TypeError_type, "is_normalized() takes exactly 2 arguments", .inz_propagate
-END_FUNC unicodedata_is_normalized
+END_FUNC udn_is_normalized_body
 
 ;; ============================================================================
 ;; udn_raw_row_for(rdi = a code point) -> rax = the udn_raw_index row, or 0

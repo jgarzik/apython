@@ -5,4 +5,3 @@
 # back.  A ratchet -- lint fails on any site not listed,
 # so a new one has to be read too.  Re-record with
 #   python3 src/compiler/lint.py --record-unwind
-src/opcodes/exc.asm op_raise_varargs

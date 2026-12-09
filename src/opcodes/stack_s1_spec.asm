@@ -771,7 +771,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     V_TEST_PTR rdi, rax
     ja .lai_s1_deopt_mt
 
-    OBJ_LOCK rdi
+    OBJ_LOCK_MT_VM rdi, rax
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
@@ -785,19 +785,19 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     cmp [rsi + PyObject.ob_type], rax
     jne .lai_s1_mt_unlock_inst_deopt
 
-    OBJ_LOCK rsi
+    OBJ_LOCK_MT_VM_S1 rsi, rax
     IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_mt_unlock_both_deopt
 
     INCREF_V_VM rax, rdx
-    OBJ_UNLOCK rsi
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM_S1 rsi
+    OBJ_UNLOCK_MT_VM rdi
     CLEAR_ATTR_ERROR_PENDING_VM
     jmp .lai_s1_finish
 
 .lai_s1_mt_unlock_both_deopt:
-    OBJ_UNLOCK rsi
+    OBJ_UNLOCK_MT_VM_S1 rsi
 .lai_s1_mt_unlock_inst_deopt:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
     jmp .lai_s1_deopt_mt
 %endif
 
@@ -824,6 +824,90 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     mov byte [rbx - 2], 106
     jmp op_load_attr
 END_FUNC op_load_attr_instance_value_s1
+
+;; ============================================================================
+;; op_load_attr_slot_s1 (76) -> DISPATCH_S1 (obj in r14 -> slot val in r14)
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_slot_s1
+    cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
+    jne .las_s1_deopt_mt
+%else
+    jne .las_s1_mt
+%endif
+    mov rdi, r14
+    V_TEST_PTR rdi, rax
+    ja .las_s1_deopt
+
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]
+    jne .las_s1_deopt
+
+    mov rdx, [rbx + 4]
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_s1_deopt
+
+    CLEAR_ATTR_ERROR_PENDING_VM
+    INCREF_V_VM rax, rdx
+.las_s1_finish:
+    mov r14, rax
+    mov edx, [rdi + PyObject.ob_tid]
+    cmp edx, [r15 + ThreadState.ts_tid]
+    jne .las_s1_nonlocal
+    dec dword [rdi + PyObject.ob_ref_local]
+    jz .las_s1_zero
+    DISPATCH_S1_SKIP 9
+%ifndef NO_THREADED_IC
+.las_s1_mt:
+    mov rdi, r14
+    V_TEST_PTR rdi, rax
+    ja .las_s1_deopt_mt
+
+    OBJ_LOCK_MT_VM rdi, rax
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]
+    jne .las_s1_mt_unlock_deopt
+
+    mov rdx, [rbx + 4]
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_s1_mt_unlock_deopt
+
+    INCREF_V_VM rax, rdx
+    OBJ_UNLOCK_MT_VM rdi
+    CLEAR_ATTR_ERROR_PENDING_VM
+    jmp .las_s1_finish
+.las_s1_mt_unlock_deopt:
+    OBJ_UNLOCK_MT_VM rdi
+    jmp .las_s1_deopt_mt
+%endif
+
+.las_s1_zero:
+    VPUSH r14
+    PUBLISH_FRAME r11
+    call obj_decref_local_zero
+    DISPATCH_SKIP 9
+.las_s1_nonlocal:
+    test edx, edx
+    jz .las_s1_immortal
+    VPUSH r14
+    PUBLISH_FRAME r11
+    call obj_decref_shared_p
+    DISPATCH_SKIP 9
+.las_s1_immortal:
+    DISPATCH_S1_SKIP 9
+.las_s1_deopt:
+    mov dword [rbx], 0
+.las_s1_deopt_mt:
+    VPUSH r14
+    mov byte [rbx - 2], OP_LOAD_ATTR
+    jmp op_load_attr
+END_FUNC op_load_attr_slot_s1
 
 ;; ============================================================================
 ;; op_load_attr_method_no_dict_s1 (81) -> DISPATCH (obj in r14 -> [method, self])

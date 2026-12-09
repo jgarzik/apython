@@ -59,9 +59,12 @@ extern rt_mutex_unlock
 extern stw_stop_world
 extern stw_start_world
 extern brc_drain_all_stw
+extern tstate_list_head
+extern tstate_list_lock
 
-GC_NSHARDS      equ 8
-GC_SHARD_MASK   equ 7
+GC_NSHARDS      equ 4
+GC_SHARD_MASK   equ 3
+GC_TAG_LOCAL    equ 7
 GC_SHARD_STRIDE equ 64
 GC_NEXT_MASK    equ ~7
 
@@ -144,25 +147,226 @@ gc_permanent_head:
 section .text
 
 ;; ============================================================================
-;; gc_get_gen0_count() -> rax = total gen0 count across all 8 shards
+;; gc_get_gen0_count() -> rax = total gen0 count across shared shards and threads
 ;; ============================================================================
 global gc_get_gen0_count
-DEF_FUNC_BARE gc_get_gen0_count
+DEF_FUNC gc_get_gen0_count
+    push rbx
+    sub rsp, 8                          ; + 1 push = 16, 16-aligned
     lea rcx, [rel gc_shards]
-    xor eax, eax
+    xor ebx, ebx
     xor edx, edx
 .ggc_loop:
 %ifdef HELGRIND
     lea r8, [rcx + GCS_COUNT]
     HG_DISABLE_CHECKING r8, 8
 %endif
-    add rax, [rcx + GCS_COUNT]
+    add rbx, [rcx + GCS_COUNT]
     add rcx, GC_SHARD_STRIDE
     inc edx
     cmp edx, GC_NSHARDS
     jb .ggc_loop
+
+    cmp byte [rel rt_threaded], 0
+    jne .ggc_mt
+    add rbx, [gs:ThreadState.ts_gen0_count]
+    jmp .ggc_ret
+.ggc_mt:
+    RT_LOCK_GATED tstate_list_lock
+    mov rcx, [rel tstate_list_head]
+.ggc_ts_loop:
+    test rcx, rcx
+    jz .ggc_ts_done
+%ifdef HELGRIND
+    lea r8, [rcx + ThreadState.ts_gen0_count]
+    HG_DISABLE_CHECKING r8, 8
+%endif
+    add rbx, [rcx + ThreadState.ts_gen0_count]
+    mov rcx, [rcx + ThreadState.ts_next]
+    jmp .ggc_ts_loop
+.ggc_ts_done:
+    RT_UNLOCK_GATED tstate_list_lock
+.ggc_ret:
+    mov rax, rbx
+    add rsp, 8
+    pop rbx
+    leave
     ret
 END_FUNC gc_get_gen0_count
+
+;; ============================================================================
+;; gc_splice_local_to_shard0(rdi = ThreadState* ts) -> nothing
+;; Caller holds gc_shards[0].GCS_LOCK (or STW / fork child).
+;; Moves all nodes from ts->ts_gen0 into gc_shards[0].GCS_GEN0, retagging each
+;; node's gc_next from GC_TAG_LOCAL (7) to tag 0, and folds ts_gen0_count into
+;; gc_shards[0].GCS_COUNT.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL gc_splice_local_to_shard0
+    lea rax, [rdi + ThreadState.ts_gen0]
+    mov r8, [rax + PyGC_Head.gc_next]
+    and r8, GC_NEXT_MASK
+    cmp r8, rax
+    je .gsl_cnt
+
+    ; Retag every node in ts->ts_gen0 to tag 0 before splicing into shard 0.
+    mov r9, r8
+.gsl_retag:
+    mov r10, [r9 + PyGC_Head.gc_next]
+    and r10, GC_NEXT_MASK
+    cmp r10, rax
+    je .gsl_retag_tail
+    mov [r9 + PyGC_Head.gc_next], r10
+    mov r9, r10
+    jmp .gsl_retag
+.gsl_retag_tail:
+    ; r8 = first node, r9 = last node
+    lea rsi, [rel gc_shards + GCS_GEN0]
+    mov rcx, [rsi + PyGC_Head.gc_prev]
+    and rcx, GC_PREV_MASK               ; old_tail of shard0 gen0
+    mov [rcx + PyGC_Head.gc_next], r8   ; old_tail->gc_next = first (tag 0)
+    mov r10, [r8 + PyGC_Head.gc_prev]
+    and r10, GC_PREV_MASK_FINALIZED
+    or rcx, r10
+    mov [r8 + PyGC_Head.gc_prev], rcx   ; first->gc_prev = old_tail | fin
+    mov [r9 + PyGC_Head.gc_next], rsi   ; last->gc_next = sentinel (tag 0)
+    mov [rsi + PyGC_Head.gc_prev], r9   ; sentinel->gc_prev = last
+
+    ; Reset ts->ts_gen0 to empty (tagged GC_TAG_LOCAL)
+    lea rcx, [rax + GC_TAG_LOCAL]
+    mov [rax + PyGC_Head.gc_next], rcx
+    mov [rax + PyGC_Head.gc_prev], rax
+.gsl_cnt:
+    mov rcx, [rdi + ThreadState.ts_gen0_count]
+    test rcx, rcx
+    jz .gsl_done
+    mov qword [rdi + ThreadState.ts_gen0_count], 0
+    add [rel gc_shards + GCS_COUNT], rcx
+.gsl_done:
+    ret
+END_FUNC gc_splice_local_to_shard0
+
+;; ============================================================================
+;; gc_thread_flush() -> nothing
+;; Called on thread exit (before tstate_unlink / brc_unregister_thread): moves
+;; any surviving objects from this thread's private ts_gen0 into shard 0.
+;; ============================================================================
+global gc_thread_flush
+DEF_FUNC gc_thread_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    lea rax, [rdi + ThreadState.ts_gen0]
+    mov rcx, [rax + PyGC_Head.gc_next]
+    and rcx, GC_NEXT_MASK
+    cmp rcx, rax
+    jne .gtf_do
+    cmp qword [rdi + ThreadState.ts_gen0_count], 0
+    je .gtf_done
+.gtf_do:
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_lock
+    mov rdi, [gs:ThreadState.ts_self]
+    call gc_splice_local_to_shard0
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_unlock
+.gtf_done:
+    leave
+    ret
+END_FUNC gc_thread_flush
+
+;; ============================================================================
+;; gc_fork_collect_peers(rdi = self ThreadState*) -> nothing
+;; Called in a forked child BEFORE tstate_list_head is collapsed to self:
+;; splices dead parent peer threads' ts_gen0 lists into gc_shards[0].gen0.
+;; ============================================================================
+global gc_fork_collect_peers
+DEF_FUNC gc_fork_collect_peers          ; 0 frame + 2 pushes = 16, 16-aligned
+    push rbx
+    push r12
+    mov r12, rdi
+    mov rbx, [rel tstate_list_head]
+.gfcp_loop:
+    test rbx, rbx
+    jz .gfcp_done
+    cmp rbx, r12
+    je .gfcp_next
+    mov rdi, rbx
+    call gc_splice_local_to_shard0
+.gfcp_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .gfcp_loop
+.gfcp_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_fork_collect_peers
+
+;; ============================================================================
+;; gc_promote_local(rdi = PyObject* obj) -> nothing
+;; Called on the OWNER thread right before transitioning ob_tid away from
+;; owner_tid (e.g. to REF_TID_MERGED): if obj is in this thread's private
+;; ts_gen0 (GC_TAG_LOCAL), move it to gc_shards[0].gen0 so future remote
+;; untracks synchronize through shard 0's lock.
+;; ============================================================================
+global gc_promote_local
+DEF_FUNC_BARE gc_promote_local
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
+    jz .gpl_ret
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .gpl_ret
+    lea rax, [rdi - GC_HEAD_SIZE]
+    mov rcx, [rax + PyGC_Head.gc_next]
+    and ecx, 7
+    cmp ecx, GC_TAG_LOCAL
+    jne .gpl_ret
+    push rbp
+    mov rbp, rsp
+    push rbx
+    sub rsp, 8                          ; + 1 push = 16, 16-aligned
+    mov rbx, rax
+    mov rdi, rbx
+    call gc_list_remove                 ; unlink from THIS thread's ts_gen0 (unlocked)
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_lock
+    mov rdi, rbx
+    lea rsi, [rel gc_shards + GCS_GEN0]
+    call gc_list_append                 ; append to shard 0 (tag 0)
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_unlock
+    add rsp, 8
+    pop rbx
+    leave
+.gpl_ret:
+    ret
+END_FUNC gc_promote_local
+
+;; ============================================================================
+;; gc_promote_local_stw(rdi = PyObject* obj) -> nothing
+;; STW variant of gc_promote_local (no lock needed while world is stopped).
+;; ============================================================================
+global gc_promote_local_stw
+DEF_FUNC_BARE gc_promote_local_stw
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
+    jz .gpls_ret
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .gpls_ret
+    lea rax, [rdi - GC_HEAD_SIZE]
+    mov rcx, [rax + PyGC_Head.gc_next]
+    and ecx, 7
+    cmp ecx, GC_TAG_LOCAL
+    jne .gpls_ret
+    push rbx                            ; align rsp for calls
+    mov rbx, rax
+    mov rdi, rbx
+    call gc_list_remove
+    mov rdi, rbx
+    lea rsi, [rel gc_shards + GCS_GEN0]
+    call gc_list_append
+    pop rbx
+.gpls_ret:
+    ret
+END_FUNC gc_promote_local_stw
 
 ;; ============================================================================
 ;; gc_reset_after_fork() -> nothing
@@ -329,40 +533,72 @@ END_FUNC gc_alloc
 DEF_FUNC_BARE gc_track
     lea rax, [rdi - GC_HEAD_SIZE]
     cmp byte [rel rt_threaded], 0
+    je .gt_local
+
+    ; Threaded fast path: if obj is owned by this thread and has never been
+    ; referenced remotely (ob_ref_shared == 0), link into our private ts_gen0
+    ; with zero locks and zero atomics.
+    mov ecx, [rdi + PyObject.ob_tid]
+    cmp ecx, [gs:ThreadState.ts_tid]
+    jne .gt_threaded
+    cmp dword [rdi + PyObject.ob_ref_shared], 0
     jne .gt_threaded
 
+.gt_local:
     cmp qword [rax + PyGC_Head.gc_next], 0
     jne .gt_fast_ret
 
-    mov ecx, [gs:ThreadState.ts_tid]
-    and ecx, GC_SHARD_MASK
-    mov edx, ecx
-    shl edx, 6
-    lea rsi, [rel gc_shards]
-    add rsi, rdx                        ; rsi = &gc_shards[s] (gen0 sentinel)
+    mov rsi, [gs:ThreadState.ts_self]
+    lea rsi, [rsi + ThreadState.ts_gen0]
 
-    ; Inline gc_list_append_shard(node=rax, sentinel=rsi, tag=rcx)
-    mov r8, rsi
-    or r8, rcx
-    mov [rax + PyGC_Head.gc_next], r8   ; node->gc_next = sentinel | s
+    ; Inline append to this thread's ts_gen0 with GC_TAG_LOCAL (7).
+    lea r8, [rsi + GC_TAG_LOCAL]
+    mov [rax + PyGC_Head.gc_next], r8
     mov r9, [rsi + PyGC_Head.gc_prev]
-    and r9, GC_PREV_MASK                ; r9 = old_tail
+    and r9, GC_PREV_MASK
     mov r8, [rax + PyGC_Head.gc_prev]
     and r8, GC_PREV_MASK_FINALIZED
     or r8, r9
-    mov [rax + PyGC_Head.gc_prev], r8   ; node->gc_prev = old_tail | finalized
-    mov r8, rax
-    or r8, rcx
-    mov [r9 + PyGC_Head.gc_next], r8    ; old_tail->gc_next = node | s
-    mov [rsi + PyGC_Head.gc_prev], rax  ; sentinel->gc_prev = node
+    mov [rax + PyGC_Head.gc_prev], r8
+    lea r8, [rax + GC_TAG_LOCAL]
+    mov [r9 + PyGC_Head.gc_next], r8
+    mov [rsi + PyGC_Head.gc_prev], rax
 
-    mov rax, [rsi + GCS_COUNT]
+    mov rax, [gs:ThreadState.ts_gen0_count]
     inc rax
-    mov [rsi + GCS_COUNT], rax
+    mov [gs:ThreadState.ts_gen0_count], rax
     cmp rax, [rel gc_gen0_threshold]
     jg .gt_fast_trigger
+    cmp byte [rel rt_threaded], 0
+    je .gt_fast_ret
+    test eax, 63
+    jnz .gt_fast_ret
+    jmp .gt_local_check_sum
 .gt_fast_ret:
     xor edx, edx                        ; preserve 0 expectation
+    ret
+
+.gt_local_check_sum:
+    cmp qword [rel gc_enabled], 0
+    je .gt_fast_ret
+    cmp qword [rel gc_collecting], 0
+    jne .gt_fast_ret
+    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    jnz .gt_fast_ret
+    push rbp
+    mov rbp, rsp
+    call gc_get_gen0_count
+    cmp rax, [rel gc_gen0_threshold]
+    jle .gt_local_sum_done
+%ifdef HELGRIND
+    mov rax, [gs:ThreadState.ts_self]
+    lea rax, [rax + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+.gt_local_sum_done:
+    xor edx, edx
+    leave
     ret
 
 .gt_fast_trigger:
@@ -370,12 +606,25 @@ DEF_FUNC_BARE gc_track
     je .gt_fast_ret
     cmp qword [rel gc_collecting], 0
     jne .gt_fast_ret
+    cmp byte [rel rt_threaded], 0
+    jne .gt_local_defer
     push rbp
     mov rbp, rsp
     xor edi, edi
     call gc_collect_gen
     xor edx, edx
     leave
+    ret
+.gt_local_defer:
+    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    jnz .gt_fast_ret
+%ifdef HELGRIND
+    mov rax, [gs:ThreadState.ts_self]
+    lea rax, [rax + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    xor edx, edx
     ret
 
 .gt_threaded:
@@ -470,26 +719,26 @@ global gc_track_pooled
 DEF_FUNC_BARE gc_track_pooled
     lea rax, [rdi - GC_HEAD_SIZE]
     cmp byte [rel rt_threaded], 0
+    je .gtp_local
+    mov ecx, [rdi + PyObject.ob_tid]
+    cmp ecx, [gs:ThreadState.ts_tid]
+    jne .gtp_threaded
+    cmp dword [rdi + PyObject.ob_ref_shared], 0
     jne .gtp_threaded
 
+.gtp_local:
     cmp qword [rax + PyGC_Head.gc_next], 0
     jne .gtp_fast_ret
 
-    mov ecx, [gs:ThreadState.ts_tid]
-    and ecx, GC_SHARD_MASK
-    mov edx, ecx
-    shl edx, 6
-    lea rsi, [rel gc_shards]
-    add rsi, rdx                        ; rsi = &gc_shards[s] (gen0 sentinel)
+    mov rsi, [gs:ThreadState.ts_self]
+    lea rsi, [rsi + ThreadState.ts_gen0]
 
-    mov r8, rsi
-    or r8, rcx
+    lea r8, [rsi + GC_TAG_LOCAL]
     mov [rax + PyGC_Head.gc_next], r8
     mov r9, [rsi + PyGC_Head.gc_prev]
     and r9, GC_PREV_MASK
     mov [rax + PyGC_Head.gc_prev], r9
-    mov r8, rax
-    or r8, rcx
+    lea r8, [rax + GC_TAG_LOCAL]
     mov [r9 + PyGC_Head.gc_next], r8
     mov [rsi + PyGC_Head.gc_prev], rax
 .gtp_fast_ret:
@@ -546,9 +795,17 @@ DEF_FUNC_BARE gc_untrack
     test rcx, rcx
     jz .gu_fast_ret
 
+    ; Thread-private gen0 (GC_TAG_LOCAL=7) is strictly owned by this thread
+    ; outside STW (BRC guarantees no peer can dealloc while ob_tid == owner,
+    ; and merging promotes the node to shard 0 first).  Unlink lock-free!
+    mov eax, ecx
+    and eax, 7
+    cmp eax, GC_TAG_LOCAL
+    je .gu_unlink_fast
     cmp byte [rel rt_threaded], 0
     jne .gu_threaded
 
+.gu_unlink_fast:
     ; Inline gc_list_remove(rdi)
     mov rax, [rdi + PyGC_Head.gc_prev]
     and rax, GC_PREV_MASK               ; prev ptr
@@ -593,7 +850,7 @@ DEF_FUNC_BARE gc_untrack
     test rax, rax
     jz .gu_unlock_done
     mov ecx, eax
-    and ecx, GC_SHARD_MASK
+    and ecx, 7
     cmp ecx, r13d
     jne .gu_unlock_retry
 
@@ -633,8 +890,16 @@ global gc_mark_finalized
 DEF_FUNC_BARE gc_mark_finalized
     lea rdi, [rdi - GC_HEAD_SIZE]
     cmp byte [rel rt_threaded], 0
+    je .gmf_fast
+    ; Fast path for thread-private gen0 owned by THIS thread (no lock needed).
+    mov rax, [rdi + PyGC_Head.gc_next]
+    and eax, 7
+    cmp eax, GC_TAG_LOCAL
     jne .gmf_threaded
-
+    mov eax, [rdi + GC_HEAD_SIZE + PyObject.ob_tid]
+    cmp eax, [gs:ThreadState.ts_tid]
+    jne .gmf_threaded
+.gmf_fast:
     test qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
     jnz .gmf_fast_already
     or qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
@@ -659,7 +924,9 @@ DEF_FUNC_BARE gc_mark_finalized
     jz .gmf_untracked
 
     mov r13d, eax
-    and r13d, GC_SHARD_MASK
+    and r13d, 7
+    cmp r13d, GC_TAG_LOCAL
+    je .gmf_local_remote
     mov eax, r13d
     shl eax, 6
     lea r12, [rel gc_shards]
@@ -673,7 +940,7 @@ DEF_FUNC_BARE gc_mark_finalized
     test rax, rax
     jz .gmf_unlock_untracked
     mov ecx, eax
-    and ecx, GC_SHARD_MASK
+    and ecx, 7
     cmp ecx, r13d
     jne .gmf_unlock_retry
 
@@ -686,6 +953,21 @@ DEF_FUNC_BARE gc_mark_finalized
 .gmf_unlock_done:
     lea rdi, [r12 + GCS_LOCK]
     call rt_mutex_unlock
+    mov eax, r13d
+    jmp .gmf_done
+
+.gmf_local_remote:
+    ; Rare: a non-owner thread is marking an object still in its owner's
+    ; private ts_gen0 (e.g. frame.clear() on another thread's coroutine).
+    ; Park the world so gc_prev RMW cannot race with owner's ts_gen0 unlink.
+    call stw_stop_world
+    mov r13d, 1
+    test qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_stw_done
+    or qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor r13d, r13d
+.gmf_stw_done:
+    call stw_start_world
     mov eax, r13d
     jmp .gmf_done
 
@@ -736,36 +1018,13 @@ DEF_FUNC gc_dealloc, 8            ; + 1 push = 16, 16-aligned
     call gc_untrack
 
 .gc_free:
-    ; Decrement gen0 allocation counter on actual GC object deallocation
-    ; (matching CPython's PyObject_GC_Del semantics, not pooled gc_untrack).
-    mov ecx, [gs:ThreadState.ts_tid]
-    and ecx, GC_SHARD_MASK
-    shl ecx, 6
-    lea rdx, [rel gc_shards]
-    add rdx, rcx
-    cmp byte [rel rt_threaded], 0
-    jne .gd_dec_threaded
-    mov rax, [rdx + GCS_COUNT]
+    ; Decrement this thread's gen0 allocation counter on actual GC object
+    ; deallocation (matching CPython's PyObject_GC_Del semantics, lock-free).
+    mov rax, [gs:ThreadState.ts_gen0_count]
     test rax, rax
     jz .gd_do_free
     dec rax
-    mov [rdx + GCS_COUNT], rax
-    jmp .gd_do_free
-.gd_dec_threaded:
-    push rdx
-    sub rsp, 8
-    lea rdi, [rdx + GCS_LOCK]
-    call rt_mutex_lock
-    mov rdx, [rsp + 8]
-    mov rax, [rdx + GCS_COUNT]
-    test rax, rax
-    jz .gd_unlock
-    dec rax
-    mov [rdx + GCS_COUNT], rax
-.gd_unlock:
-    lea rdi, [rdx + GCS_LOCK]
-    call rt_mutex_unlock
-    add rsp, 16
+    mov [gs:ThreadState.ts_gen0_count], rax
 .gd_do_free:
 %ifdef HELGRIND
     lea rax, [rbx + PyObject.ob_mutex]
@@ -841,6 +1100,32 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     cmp r13d, GC_NSHARDS
     jb .gwg_cnt_shard
 
+    ; For gen 0, also count objects in every live thread's private ts_gen0.
+    cmp qword [rbp - GWG_GEN], 0
+    jne .gwg_cnt_done
+    mov r13, [rel tstate_list_head]
+.gwg_cnt_ts:
+    test r13, r13
+    jz .gwg_cnt_done
+    lea r12, [r13 + ThreadState.ts_gen0]
+    mov rbx, [r12 + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+.gwg_cnt_ts_loop:
+    cmp rbx, r12
+    je .gwg_cnt_ts_next
+    lea rax, [rbx + GC_HEAD_SIZE]
+    cmp rax, [rbp - GWG_LIST]
+    je .gwg_cnt_ts_step
+    inc r14
+.gwg_cnt_ts_step:
+    mov rbx, [rbx + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+    jmp .gwg_cnt_ts_loop
+.gwg_cnt_ts_next:
+    mov r13, [r13 + ThreadState.ts_next]
+    jmp .gwg_cnt_ts
+.gwg_cnt_done:
+
     test r14, r14
     jz .gwg_resume_empty
 
@@ -881,6 +1166,35 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     inc r13d
     cmp r13d, GC_NSHARDS
     jb .gwg_cap_shard
+
+    ; For gen 0, also snapshot objects in every live thread's private ts_gen0.
+    cmp qword [rbp - GWG_GEN], 0
+    jne .gwg_cap_done
+    mov r13, [rel tstate_list_head]
+.gwg_cap_ts:
+    test r13, r13
+    jz .gwg_cap_done
+    lea r12, [r13 + ThreadState.ts_gen0]
+    mov rbx, [r12 + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+.gwg_cap_ts_loop:
+    cmp rbx, r12
+    je .gwg_cap_ts_next
+    lea rax, [rbx + GC_HEAD_SIZE]
+    cmp rax, [rbp - GWG_LIST]
+    je .gwg_cap_ts_step
+    INCREF rax
+    mov rcx, [rbp - GWG_BUF]
+    mov [rcx + r14 * 8], rax
+    inc r14
+.gwg_cap_ts_step:
+    mov rbx, [rbx + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+    jmp .gwg_cap_ts_loop
+.gwg_cap_ts_next:
+    mov r13, [r13 + ThreadState.ts_next]
+    jmp .gwg_cap_ts
+.gwg_cap_done:
 
     call stw_start_world
 
@@ -1259,6 +1573,20 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     inc r13d
     jmp .merge_gen_loop
 .merge_done:
+    ; Also merge every live thread's private ts_gen0 into GCG_YOUNG and zero
+    ; ts_gen0_count (safe inside STW; Phase 1 strips GC_TAG_LOCAL below).
+    mov rbx, [rel tstate_list_head]
+.merge_ts_loop:
+    test rbx, rbx
+    jz .merge_ts_done
+    mov qword [rbx + ThreadState.ts_gen0_count], 0
+    lea rdi, [rbx + ThreadState.ts_gen0]
+    mov rsi, r12
+    mov edx, GC_TAG_LOCAL
+    call gc_list_merge_from_shard
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .merge_ts_loop
+.merge_ts_done:
 
     ; ---- Phase 1: Strip shard tags & set gc_refs = total refcount in GCG_YOUNG ----
     mov rbx, [r12 + PyGC_Head.gc_next]
@@ -2082,6 +2410,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     cmp byte [rel rt_threaded], 0
     jne .gc_zero_cnts_mt
+    mov qword [gs:ThreadState.ts_gen0_count], 0
     lea rcx, [rel gc_shards]
     xor edx, edx
 .gc_zero_cnts:
@@ -2093,6 +2422,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .gc_zero_done
 
 .gc_zero_cnts_mt:
+    mov qword [gs:ThreadState.ts_gen0_count], 0
     lea rbx, [rel gc_shards]
     xor r12d, r12d
 .gc_zero_mt_loop:
@@ -2477,6 +2807,19 @@ DEF_FUNC gc_freeze, 8                   ; + 3 pushes = 32, 16-aligned
     jmp .gf_gen_loop
 
 .gf_strip_tags:
+    ; Also freeze every live thread's private ts_gen0 (all threads parked in STW).
+    mov rbx, [rel tstate_list_head]
+.gf_ts_loop:
+    test rbx, rbx
+    jz .gf_ts_done
+    mov qword [rbx + ThreadState.ts_gen0_count], 0
+    lea rdi, [rbx + ThreadState.ts_gen0]
+    mov rsi, r12
+    mov edx, GC_TAG_LOCAL
+    call gc_list_merge_from_shard
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .gf_ts_loop
+.gf_ts_done:
     ; Normalize every frozen node's gc_next to tag 0 so gc_untrack() uses
     ; gc_shards[0].GCS_LOCK when a frozen object is later deallocated.
     mov rbx, [r12 + PyGC_Head.gc_next]

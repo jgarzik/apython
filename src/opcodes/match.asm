@@ -44,15 +44,7 @@ extern str_type
 extern list_type
 extern opcode_table
 
-;; Stack layout constants for binary_op / compare_op generic paths.
-;; After 4 pushes: right, right_tag, left, left_tag
-;; Offsets relative to rsp immediately after the 4 pushes.
-
-;; Stack layout constants for op_build_string (DEF_FUNC, 16 bytes).
-
-;; Stack layout constants for op_send (DEF_FUNC, 48 bytes).
-
-;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
+;; Stack layout constants for op_match_keys (DEF_FUNC, 72 bytes).
 MK_KEYS    equ 8
 MK_SUBJ    equ 16
 MK_VALS    equ 24

@@ -882,19 +882,45 @@ def check_markers(files):
     A `global f` plus a bare `f:` assembles and runs, but emits no ELF size, so
     GDB cannot find the function's boundaries -- and it blinds four of the
     checks here to the rest of the file, because they scan between the two
-    markers.  Comparing the two symbol sets catches both halves of that.
+    markers.  Checking sequential 1:1 pairing also catches swapped END_FUNC
+    names, which silently emit negative (wrapped 64-bit) ELF symbol sizes.
     """
     bad = []
     for path in files:
-        src = open(path).read()
-        opened = re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', src, re.M)
-        closed = re.findall(r'^END_FUNC\s+(\w+)', src, re.M)
-        for name in sorted(set(closed) - set(opened)):
-            bad.append((path, 0, "END_FUNC %s with no DEF_FUNC" % name,
-                        "open it with DEF_FUNC_BARE, not `global` + a bare label"))
-        for name in sorted(set(opened) - set(closed)):
-            bad.append((path, 0, "DEF_FUNC %s with no END_FUNC" % name,
-                        "add END_FUNC %s" % name))
+        cur = None
+        in_macro = False
+        for n, line in enumerate(open(path), 1):
+            if re.match(r'^\s*%macro\b', line):
+                in_macro = True
+            elif re.match(r'^\s*%endmacro\b', line):
+                in_macro = False
+            if in_macro:
+                continue
+            m = re.match(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', line)
+            if m:
+                if cur is not None:
+                    bad.append((path, n,
+                                "DEF_FUNC %s opened before END_FUNC %s (line %d)" % (m.group(1), cur[0], cur[1]),
+                                "add END_FUNC %s" % cur[0]))
+                cur = (m.group(1), n)
+                continue
+            m2 = re.match(r'^END_FUNC\s+(\w+)', line)
+            if m2:
+                if cur is None:
+                    bad.append((path, n,
+                                "END_FUNC %s with no DEF_FUNC" % m2.group(1),
+                                "open it with DEF_FUNC_BARE, not `global` + a bare label"))
+                elif cur[0] != m2.group(1):
+                    bad.append((path, n,
+                                "END_FUNC %s does not match DEF_FUNC %s (line %d)" % (m2.group(1), cur[0], cur[1]),
+                                "close with END_FUNC %s" % cur[0]))
+                    cur = None
+                else:
+                    cur = None
+        if cur is not None:
+            bad.append((path, cur[1],
+                        "DEF_FUNC %s with no END_FUNC" % cur[0],
+                        "add END_FUNC %s" % cur[0]))
     return bad
 
 def check_text(files):

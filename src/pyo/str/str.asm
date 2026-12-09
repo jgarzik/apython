@@ -3303,7 +3303,14 @@ DEF_FUNC_LOCAL str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     call ap_malloc
 
     INIT_OBJ_RC_S rax, rcx
+    ; Match CPython 3.12: ASCII strings (ob_size == ob_length) return
+    ; str_ascii_iterator; non-ASCII strings return str_iterator.
+    lea rcx, [rel str_ascii_iter_type]
+    mov rdx, [rbx + PyStrObject.ob_size]
+    cmp rdx, [rbx + PyStrObject.ob_length]
+    je .sti_set_type
     lea rcx, [rel str_iter_type]
+.sti_set_type:
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrIterObject.it_seq], rbx
     mov qword [rax + PyStrIterObject.it_index], 0
@@ -3369,6 +3376,42 @@ DEF_FUNC_LOCAL str_iter_next, SIN_FRAME
     leave
     ret
 END_FUNC str_iter_next
+
+;; ============================================================================
+;; str_ascii_iter_next(PyStrIterObject *self) -> PyObject* or NULL
+;; Fast 1-byte ASCII character step (ob_size == ob_length).
+;; ============================================================================
+DEF_FUNC_LOCAL str_ascii_iter_next, 8       ; + 1 push = 16, 16-aligned
+    push rbx
+
+    mov rbx, rdi
+    mov rax, [rbx + PyStrIterObject.it_seq]
+    test rax, rax
+    jz .sai_done
+    mov rcx, [rbx + PyStrIterObject.it_index]
+    cmp rcx, [rax + PyStrObject.ob_size]
+    jge .sai_exhausted
+
+    lea rdx, [rcx + 1]
+    mov [rbx + PyStrIterObject.it_index], rdx
+    lea rdi, [rax + PyStrObject.data + rcx]
+    mov esi, 1
+    call str_new
+
+    pop rbx
+    leave
+    ret
+
+.sai_exhausted:
+    mov rdi, [rbx + PyStrIterObject.it_seq]
+    mov qword [rbx + PyStrIterObject.it_seq], 0
+    call obj_decref
+.sai_done:
+    RET_NULL
+    pop rbx
+    leave
+    ret
+END_FUNC str_ascii_iter_next
 
 ;; str_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
@@ -3501,10 +3544,11 @@ str_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
-; str_iter type data
+; str_iter and str_ascii_iter type data
 align 8
 section .rodata
 str_iter_name: db "str_iterator", 0
+str_ascii_iter_name: db "str_ascii_iterator", 0
 
 section .data
 align 8
@@ -3537,7 +3581,44 @@ str_iter_type:
     dq 0                        ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear
-    dq 0 ; tp_dictoffset
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+
+align 8
+global str_ascii_iter_type
+str_ascii_iter_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq str_ascii_iter_name      ; tp_name
+    dq PyStrIterObject_size     ; tp_basicsize
+    dq str_iter_dealloc         ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq iter_self                ; tp_iter (return self)
+    dq str_ascii_iter_next      ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq 0                        ; tp_flags
+    dq 0                        ; tp_bases
+    dq 0                        ; tp_traverse
+    dq 0                        ; tp_clear
+    dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version

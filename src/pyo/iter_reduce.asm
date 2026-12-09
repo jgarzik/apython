@@ -352,6 +352,7 @@ END_FUNC %1_reduce
 DEF_SEQITER_REDUCE list_iter,      ir_empty_list,      0
 DEF_SEQITER_REDUCE tuple_iter,     ir_empty_tuple,     0
 DEF_SEQITER_REDUCE str_iter,       ir_empty_str,       1
+DEF_SEQITER_REDUCE str_ascii_iter, ir_empty_str,       0
 DEF_SEQITER_REDUCE bytes_iter,     ir_empty_tuple,     0
 DEF_SEQITER_REDUCE bytearray_iter, ir_empty_tuple,     0
 DEF_SEQITER_REDUCE seq_iter,       ir_empty_tuple,     0

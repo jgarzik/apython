@@ -352,11 +352,14 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call ic_qsbr_flush
     mov rdi, [gs:ThreadState.ts_self]
     call brc_drain_thread
+    extern gc_thread_flush
+    call gc_thread_flush
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_unregister_thread
     call brc_unregister_thread
     mov rdi, [gs:ThreadState.ts_self]
     call brc_drain_thread
+    call gc_thread_flush
     extern sharded_rc_thread_exit
     call sharded_rc_thread_exit
     extern alloc_thread_flush

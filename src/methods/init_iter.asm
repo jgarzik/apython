@@ -181,6 +181,7 @@ extern longrange_iter_reduce
 extern longrange_iter_setstate
 extern longrange_iter_length_hint
 extern str_iter_reduce
+extern str_ascii_iter_reduce
 extern bytes_iter_reduce
 extern bytearray_iter_reduce
 extern seqiter_setstate
@@ -210,6 +211,7 @@ iter_type_table:
     ITER_ROW_PICKLE range_iter, range_iter_reduce, range_iter_setstate, range_iter_length_hint
     ITER_ROW_PICKLE longrange_iter, longrange_iter_reduce, longrange_iter_setstate, longrange_iter_length_hint
     ITER_ROW_PICKLE str_iter, str_iter_reduce, seqiter_setstate, seqiter_length_hint
+    ITER_ROW_PICKLE str_ascii_iter, str_ascii_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE bytes_iter, bytes_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE bytearray_iter, bytearray_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW memoryview_iter

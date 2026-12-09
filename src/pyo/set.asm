@@ -3240,7 +3240,7 @@ frozenset_type:
     dq frozenset_name_str       ; tp_name
     dq PySetObject_size        ; tp_basicsize 
     dq set_dealloc              ; tp_dealloc (same as set)
-    dq set_repr                 ; tp_repr (TODO: frozenset({...}) format)
+    dq set_repr                 ; tp_repr (handles both set and frozenset)
     dq set_repr                 ; tp_str
     dq frozenset_hash           ; tp_hash
     dq 0                ; tp_call  (instances are not callable)

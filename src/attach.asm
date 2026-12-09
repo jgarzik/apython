@@ -56,6 +56,7 @@ extern faulthandler_install_altstack
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
+extern gc_fork_collect_peers
 extern subclass_reset_after_fork
 extern type_lock
 extern ap_exited_live
@@ -227,6 +228,13 @@ DEF_FUNC tstate_link
     mov [rcx + ThreadState.ts_prev], rax
 .tl_head:
     mov [rel tstate_list_head], rax
+    mov ecx, [rax + ThreadState.ts_tid]
+    cmp ecx, RT_TID_REVOKED_CAP
+    jae .tl_no_rev
+    extern rt_tid_revoked
+    lea rdx, [rel rt_tid_revoked]
+    mov byte [rdx + rcx], 0
+.tl_no_rev:
     inc qword [rel tstate_count]
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     lea rdi, [rel tstate_list_lock]
@@ -254,6 +262,12 @@ DEF_FUNC tstate_link_started
     mov [rcx + ThreadState.ts_prev], rax
 .tls_head:
     mov [rel tstate_list_head], rax
+    mov ecx, [rax + ThreadState.ts_tid]
+    cmp ecx, RT_TID_REVOKED_CAP
+    jae .tls_no_rev
+    lea rdx, [rel rt_tid_revoked]
+    mov byte [rdx + rcx], 0
+.tls_no_rev:
     inc qword [rel tstate_count]
     dec qword [rel rt_thread_starting]
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
@@ -351,6 +365,15 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
     call sharded_rc_demote_all_single
     mov rbx, rax
     mov r12, rdx
+    mov eax, [gs:ThreadState.ts_tid]
+    mov [gs:ThreadState.ts_bias_match], rax
+    mov dword [gs:ThreadState.ts_mutex_init], 0
+    mov dword [gs:ThreadState.ts_revoke_count], 0
+    cmp eax, RT_TID_REVOKED_CAP
+    jae .rtut_no_rev
+    lea rdx, [rel rt_tid_revoked]
+    mov byte [rdx + rax], 0
+.rtut_no_rev:
     xor eax, eax
     xchg [rel rt_threaded], al
     lea rdi, [rel tstate_list_lock]
@@ -577,6 +600,8 @@ DEF_FUNC rt_fork, GF_FRAME
 .gf_child:
     inc qword [rel rt_fork_gen]
     mov dword [rel rt_fork_reinit_lock], 0
+    mov rdi, [gs:ThreadState.ts_self]
+    call gc_fork_collect_peers
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     mov [rel tstate_list_head], rax

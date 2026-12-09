@@ -36,10 +36,6 @@ extern eval_exception_unwind
 extern obj_decref
 extern opcode_table
 
-;; Stack layout constants for binary_op / compare_op generic paths.
-;; After 4 pushes: right, right_tag, left, left_tag
-;; Offsets relative to rsp immediately after the 4 pushes.
-
 ;; Stack layout constants for op_format_value (DEF_FUNC).
 FV_ARG     equ 8
 FV_HASSPEC equ 16
@@ -64,10 +60,6 @@ SND_RESULT equ 32
 SND_EXC    equ 40    ; what was pending before the send, to tell a raise apart
 SND_METH   equ 48    ; bound .send method for duck-typed generators
 SND_FRAME  equ 72    ; + 0 pushes = 72 (8 mod 16: handler entered aligned)
-
-;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
-
-; --- moved to a sibling file by the split ---
 
 section .text.hot
 

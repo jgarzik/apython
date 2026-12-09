@@ -216,7 +216,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     ja .lam_deopt_mt
 
     ; Step 1: check instance dict cannot shadow name under OBJ_LOCK inst (+ plain dict).
-    OBJ_LOCK rdi
+    OBJ_LOCK_MT_VM rdi, rax
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_dictoffset]
     test rax, rax
@@ -229,15 +229,15 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     lea rdx, [rel dict_type]
     cmp [rax + PyObject.ob_type], rdx
     jne .lam_mt_unlock_inst_deopt
-    OBJ_LOCK rax
+    OBJ_LOCK_MT_VM_S1 rax, rdx
     cmp qword [rax + PyDictObject.ob_size], 0
     je .lam_mt_unlock_both
     IC_PROBE_NO_SHADOW .lam_mt_unlock_both, .lam_mt_unlock_both_deopt
 
 .lam_mt_unlock_both:
-    OBJ_UNLOCK rax
+    OBJ_UNLOCK_MT_VM_S1 rax
 .lam_mt_unlock_inst:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
 
     ; Step 2: asymmetric-RCU guard + INCREF cached method (zero OBJ_LOCK held).
     IC_READ_LOCK_VM
@@ -261,9 +261,9 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     IC_READ_UNLOCK_VM
     jmp .lam_deopt_mt
 .lam_mt_unlock_both_deopt:
-    OBJ_UNLOCK rax
+    OBJ_UNLOCK_MT_VM_S1 rax
 .lam_mt_unlock_inst_deopt:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
     jmp .lam_deopt_mt
 %endif
 
@@ -369,7 +369,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     ja .lai_deopt_mt
 
     ; OBJ_LOCK inst pins ob_type and inst_dict against concurrent __class__/__dict__ swaps.
-    OBJ_LOCK rdi
+    OBJ_LOCK_MT_VM rdi, rax
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
@@ -383,21 +383,21 @@ DEF_FUNC_BARE op_load_attr_instance_value
     jne .lai_mt_unlock_inst_deopt
 
     ; Lock order: non-dict instance -> plain dict (strictly leaf, deadlock-free).
-    OBJ_LOCK rsi
+    OBJ_LOCK_MT_VM_S1 rsi, rax
     IC_GUARD_INST_DICT_ENTRY 1, .lai_mt_unlock_both_deopt
 
     INCREF_V_VM rax, rdx
-    OBJ_UNLOCK rsi
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM_S1 rsi
+    OBJ_UNLOCK_MT_VM rdi
 
     CLEAR_ATTR_ERROR_PENDING_VM
     mov [r13 - 8], rax
     DECREF_V_LEAF rdi, rdx
     DISPATCH_SKIP 9
 .lai_mt_unlock_both_deopt:
-    OBJ_UNLOCK rsi
+    OBJ_UNLOCK_MT_VM_S1 rsi
 .lai_mt_unlock_inst_deopt:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
     jmp .lai_deopt_mt
 %endif
 
@@ -411,6 +411,78 @@ DEF_FUNC_BARE op_load_attr_instance_value
     mov byte [rbx - 2], 106
     jmp op_load_attr
 END_FUNC op_load_attr_instance_value
+
+
+;; ============================================================================
+;; op_load_attr_slot (76) -> nothing; replaces TOS with __slots__ value
+;;
+;; Specialized LOAD_ATTR (flag=0) for Value __slots__ member descriptors
+;; (md_nullable == 0).  One tp_version guard validates the class layout,
+;; tp_getattr == instance_getattr, and md_offset (signed 64-bit at CACHE[+4]).
+;; Unset slots (0) deopt to op_load_attr for AttributeError / __getattr__.
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_slot
+    cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
+    jne .las_deopt_mt
+%else
+    jne .las_mt
+%endif
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .las_deopt
+
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]                ; CACHE[+0] = tp_version
+    jne .las_deopt
+
+    mov rdx, [rbx + 4]                  ; CACHE[+4] = signed md_offset
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_deopt                       ; unset slot -> AttributeError / __getattr__
+
+    CLEAR_ATTR_ERROR_PENDING_VM
+    INCREF_V_VM rax, rdx
+    mov [r13 - 8], rax
+    DECREF_V_LEAF rdi, rdx
+    DISPATCH_SKIP 9
+%ifndef NO_THREADED_IC
+.las_mt:
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .las_deopt_mt
+
+    OBJ_LOCK_MT_VM rdi, rax
+    mov rax, [rdi + PyObject.ob_type]
+    mov edx, [rax + PyTypeObject.tp_version]
+    cmp edx, dword [rbx]
+    jne .las_mt_unlock_deopt
+
+    mov rdx, [rbx + 4]
+    SLOT_ADDR rsi, rdi, rdx
+    mov rax, [rsi]
+    test rax, rax
+    jz .las_mt_unlock_deopt
+
+    INCREF_V_VM rax, rdx
+    OBJ_UNLOCK_MT_VM rdi
+    CLEAR_ATTR_ERROR_PENDING_VM
+    mov [r13 - 8], rax
+    DECREF_V_LEAF rdi, rdx
+    DISPATCH_SKIP 9
+.las_mt_unlock_deopt:
+    OBJ_UNLOCK_MT_VM rdi
+    jmp .las_deopt_mt
+%endif
+
+.las_deopt:
+    mov dword [rbx], 0
+.las_deopt_mt:
+    mov byte [rbx - 2], OP_LOAD_ATTR
+    jmp op_load_attr
+END_FUNC op_load_attr_slot
 
 
 ;; ============================================================================
@@ -745,7 +817,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
     V_TEST_PTR rdi, rax
     ja .sai_deopt_mt
 
-    OBJ_LOCK rdi
+    OBJ_LOCK_MT_VM rdi, rax
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
@@ -758,15 +830,15 @@ DEF_FUNC_BARE op_store_attr_instance_value
     cmp [rsi + PyObject.ob_type], rax
     jne .sai_mt_unlock_inst_deopt
 
-    OBJ_LOCK rsi
+    OBJ_LOCK_MT_VM_S1 rsi, rax
     IC_GUARD_INST_DICT_ENTRY 0, .sai_mt_unlock_both_deopt
     IC_GUARD_DICT_TRACKED .sai_mt_unlock_both_deopt
     mov r8, [r13 - 16]
     mov rax, [rdx + DictEntry.value]
     mov [rdx + DictEntry.value], r8
     mov r10d, [rsi + PyDictObject.dk_flags]
-    OBJ_UNLOCK rsi
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM_S1 rsi
+    OBJ_UNLOCK_MT_VM rdi
 
     sub r13, 16
     test r10d, DICT_FLAG_IC_SHARED
@@ -788,9 +860,9 @@ DEF_FUNC_BARE op_store_attr_instance_value
     jmp .sai_mt_decref
 
 .sai_mt_unlock_both_deopt:
-    OBJ_UNLOCK rsi
+    OBJ_UNLOCK_MT_VM_S1 rsi
 .sai_mt_unlock_inst_deopt:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
     jmp .sai_deopt_mt
 %endif
 
@@ -884,7 +956,7 @@ DEF_FUNC_BARE op_store_attr_slot
     V_TEST_PTR rdi, rax
     ja .sas_deopt_mt
 
-    OBJ_LOCK rdi
+    OBJ_LOCK_MT_VM rdi, rax
     mov rax, [rdi + PyObject.ob_type]
     mov edx, [rax + PyTypeObject.tp_version]
     cmp edx, dword [rbx]
@@ -895,7 +967,7 @@ DEF_FUNC_BARE op_store_attr_slot
     mov r8, [r13 - 16]
     mov rax, [rsi]
     mov [rsi], r8
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
 
     sub r13, 16
     mov r14, rdi
@@ -903,7 +975,7 @@ DEF_FUNC_BARE op_store_attr_slot
     DECREF_V_LEAF r14, rcx
     DISPATCH_SKIP 4
 .sas_mt_unlock_deopt:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK_MT_VM rdi
     jmp .sas_deopt_mt
 %endif
 
@@ -1297,7 +1369,7 @@ cq_stride:
     db  4,  2,  4,  2,  2,  4,  4,  8,  8,  4,  2,  2,  8,  8,  2,  2  ;  16.. 31
     db  2,  2,  8,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ;  32.. 47
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2,  4,  2,  4,  2  ;  48.. 63
-    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2,  2, 20,  2,  2  ;  64.. 79
+    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2, 20, 20,  2,  2  ;  64.. 79
     db  2, 20, 20,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2, 10  ;  80.. 95
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 20,  4,  2,  2,  2, 10  ;  96..111
     db 10, 10,  2,  2, 10,  2,  2,  2,  2,  2,  4,  4,  2,  2,  2,  2  ; 112..127
