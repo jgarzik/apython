@@ -331,13 +331,11 @@ END_FUNC import_add_path_cstr
 
 ;; ============================================================================
 ;; import_init(rdi=argc, rsi=argv) -> nothing
-;; Initialize pathconfig, sys, builtin modules, and sys.path.
+;; Initialize pathconfig, sys, builtins, and sys.path.
 ;; ============================================================================
 II_KEY   equ 8              ; a str key, held until released
 II_NAME  equ 16             ; a str name, held until released
-II_IDX   equ 24             ; the builtin-module row index
-II_CNAME equ 32             ; the row's C name
-II_FRAME equ 32             ; + 2 pushes = 48, 16-aligned
+II_FRAME equ 16             ; + 2 pushes = 32, 16-aligned
 DEF_FUNC import_init, II_FRAME
     push rbx
     push r12
@@ -413,54 +411,10 @@ DEF_FUNC import_init, II_FRAME
     call dict_get_str
     mov [rel builtin_import_obj], rax
 
-    ; Every remaining builtin module, from the one table
-    ; sys.builtin_module_names is also built from.
-    extern builtin_module_table
-    xor r12d, r12d                          ; r12 = the row index
-.ii_mod_loop:
-    extern builtin_module_count
-    cmp r12, [rel builtin_module_count]
-    jge .ii_mods_done
-    lea rax, [rel builtin_module_table]
-    mov rcx, r12
-    shl rcx, 4                              ; BuiltinModule_size
-    mov rbx, [rax + rcx + BuiltinModule.create_fn]
-    test rbx, rbx
-    jz .ii_mod_next                         ; wired above, or by sys_module_init
-    mov rdi, [rax + rcx + BuiltinModule.name]
-    mov [rbp - II_IDX], r12
-    mov [rbp - II_CNAME], rdi
-    call rbx
-    mov rbx, rax                            ; the module, owned
-    mov rdi, [rbp - II_CNAME]
-    call str_from_cstr_heap
-    mov rcx, [rbp - II_CNAME]
-    mov [rbp - II_KEY], rax
-    ; Keep _sre lazy (in builtin_modules_cache only) until imported so startup
-    ; does not expose regex internals in sys.modules.
-    cmp dword [rcx], '_sre'
-    jne .ii_put_sysmod
-    cmp byte [rcx + 4], 0
-    je .ii_skip_sysmod
-.ii_put_sysmod:
-    mov rdi, [rel sys_modules_dict]
-    mov rsi, rax
-    mov rdx, rbx
-    call dict_set_str
-.ii_skip_sysmod:
-    mov rdi, [rel builtin_modules_cache]
-    mov rsi, [rbp - II_KEY]
-    mov rdx, rbx
-    call dict_set_str
-    mov rdi, [rbp - II_KEY]
-    call obj_decref                         ; the key; dict_set took its own
-    mov rdi, rbx
-    call obj_decref                         ; the module, likewise
-    mov r12, [rbp - II_IDX]
-.ii_mod_next:
-    inc r12
-    jmp .ii_mod_loop
-.ii_mods_done:
+    ; All remaining rows in builtin_module_table are instantiated lazily on
+    ; first import via imp_create_builtin_native, matching CPython's startup
+    ; sys.modules and skipping unused module initialization (curses, sqlite3,
+    ; ssl, etc.).
 
     ; If <exe>._pth was found, sys.path comes solely from it (ignoring
     ; PYTHONPATH and default stdlib/lib paths), matching CPython's getpath.
@@ -502,7 +456,7 @@ DEF_FUNC import_init, II_FRAME
     jz .pp_skip_sep             ; empty entry
     mov rdi, r12
     mov rsi, rcx
-    mov [rbp - II_CNAME], rcx
+    mov [rbp - II_NAME], rcx
     call str_new_heap
     mov [rbp - II_KEY], rax
     mov rdi, [rel sys_path_list]
@@ -510,7 +464,7 @@ DEF_FUNC import_init, II_FRAME
     call list_append          ; err: startup, before anything can be sorting sys.path
     mov rdi, [rbp - II_KEY]
     call obj_decref
-    mov rcx, [rbp - II_CNAME]
+    mov rcx, [rbp - II_NAME]
 .pp_skip_sep:
     add r12, rcx
     cmp byte [r12], 0
@@ -1904,15 +1858,10 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     test rax, rax               ; dict_get answers with a Value; 0 is the miss
     jnz .found_in_sysmod
 
-    ; Check lazy native built-ins (such as _sre) when not doing a path-override lookup.
-    cmp qword [gs:ThreadState.import_path_override], 0
-    jne .fl_after_builtin
-    mov rax, [rel builtin_modules_cache]
-    test rax, rax
-    jz .fl_after_builtin
-    mov rdi, rax
-    mov rsi, [rbp - FL_NAME]
-    call dict_get
+    ; Instantiate native built-ins lazily on first import (no overlap with lib/).
+    extern imp_create_builtin_native
+    mov rdi, [rbp - FL_NAME]
+    call imp_create_builtin_native
     ERR_PENDING .fl_fail
     test rax, rax
     jz .fl_after_builtin

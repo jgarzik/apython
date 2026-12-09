@@ -1126,16 +1126,16 @@ endstruc
 ; The descriptor's offset within a struct-sequence type object.
 STRUCTSEQ_DESC equ PyHeapType.ht_structseq
 
-; One row of builtin_module_table (src/modtable.asm): a module compiled into
-; the interpreter.  Both sys.modules and sys.builtin_module_names are built
-; from it, so the two cannot drift apart again.
+; One row of builtin_module_table (src/modules/table.asm): a module compiled
+; into the interpreter.  Both lazy native imports and sys.builtin_module_names
+; read it, so the two cannot drift apart.
 struc BuiltinModule
     .name:      resq 1      ; +0: NUL-terminated C string
     .create_fn: resq 1      ; +8: PyObject *(*)(void), or 0 when import_init
 endstruc                    ;     wires that module some other way
 
-; The row count is computed in src/modtable.asm as builtin_module_count so it
-; stays in sync with the table automatically.
+; The row count is computed in src/modules/table.asm as builtin_module_count so
+; it stays in sync with the table automatically.
 
 ; Type flags
 ; The direct-subclass side table's per-base record, in src/pyo/subclasses.asm.

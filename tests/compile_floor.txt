@@ -609,6 +609,7 @@ test_itertools_tail
 test_join_iterable_raises
 test_kwargs
 test_layout_conflict
+test_lazy_builtins
 test_lazy_instance_dict
 test_lexer_literals_utf8_offsets
 test_list_bulk

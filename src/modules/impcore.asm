@@ -34,6 +34,9 @@ extern str_type
 extern code_type
 extern builtin_func_new
 extern dict_set
+extern dict_set_str
+extern builtin_module_table
+extern builtin_module_count
 extern ap_memcmp
 extern set_exception
 extern exc_TypeError_type
@@ -58,6 +61,106 @@ extern frozen_modules_override
 section .text
 
 ;; ============================================================================
+;; imp_create_builtin_native(rdi = name PyStrObject*) -> rax = owned module, or 0
+;; Fails: 0?
+;;
+;; Look up a compiled-in module in builtin_modules_cache, lazily instantiating
+;; and caching it from builtin_module_table on first import (serialized under
+;; the reentrant import lock).  Returns 0 with no exception pending if name is
+;; not a compiled-in module, or 0 with current_exception set if create_fn fails.
+;; ============================================================================
+ICBN_NAME  equ 8
+ICBN_FN    equ 16
+ICBN_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+global imp_create_builtin_native
+DEF_FUNC imp_create_builtin_native, ICBN_FRAME
+    push rbx
+    push r12
+    mov [rbp - ICBN_NAME], rdi
+
+    mov rax, [rel builtin_modules_cache]
+    test rax, rax
+    jz .icbn_miss
+    mov rdi, rax
+    mov rsi, [rbp - ICBN_NAME]
+    call dict_get
+    ERR_DICT_GET .icbn_miss
+    test rax, rax
+    jnz .icbn_done
+
+    ; Scan read-only builtin_module_table before touching the import lock so
+    ; non-builtin imports pay zero lock overhead.
+    mov rbx, [rbp - ICBN_NAME]
+    mov r10, [rbx + PyStrObject.ob_size]
+    lea r11, [rbx + PyStrObject.data]
+    lea r8, [rel builtin_module_table]
+    mov r9, [rel builtin_module_count]
+.icbn_scan:
+    test r9, r9
+    jz .icbn_miss
+    mov rdx, [r8 + BuiltinModule.name]
+    xor ecx, ecx
+.icbn_cmp:
+    cmp rcx, r10
+    je .icbn_chk_end
+    movzx eax, byte [rdx + rcx]
+    test al, al
+    jz .icbn_next
+    cmp al, [r11 + rcx]
+    jne .icbn_next
+    inc rcx
+    jmp .icbn_cmp
+.icbn_chk_end:
+    cmp byte [rdx + rcx], 0
+    je .icbn_matched
+.icbn_next:
+    add r8, BuiltinModule_size
+    dec r9
+    jmp .icbn_scan
+
+.icbn_matched:
+    mov rax, [r8 + BuiltinModule.create_fn]
+    test rax, rax
+    jz .icbn_miss
+    mov [rbp - ICBN_FN], rax
+
+    ; Double-checked creation under the reentrant global import lock so two
+    ; threads racing on a lazy built-in never run create_fn twice.
+    call imp_acquire_lock
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rbp - ICBN_NAME]
+    call dict_get
+    ERR_DICT_GET .icbn_unlock_fail
+    test rax, rax
+    jnz .icbn_unlock_ret
+
+    mov rax, [rbp - ICBN_FN]
+    call rax
+    test rax, rax
+    jz .icbn_unlock_fail
+    mov rbx, rax
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rbp - ICBN_NAME]
+    mov rdx, rbx
+    call dict_set_str
+    mov rax, rbx
+.icbn_unlock_ret:
+    mov r12, rax
+    call imp_release_lock
+    mov rax, r12
+    jmp .icbn_done
+.icbn_unlock_fail:
+    call imp_release_lock
+.icbn_miss:
+    xor eax, eax
+.icbn_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC imp_create_builtin_native
+
+;; ============================================================================
 ;; impcore_create_builtin(args, nargs) -> the module, a new reference
 ;; Fails: 0
 ;;
@@ -75,44 +178,15 @@ DEF_FUNC_LOCAL impcore_create_builtin, ICB_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .icb_type
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
+    IS_OBJ_TYPE rdi, str_type
     jne .icb_type
     mov [rbp - ICB_NAME], rdi
-    ; Check native built-in module cache first (so import_fresh_module works
-    ; on built-in modules removed from sys.modules).
-    mov rax, [rel builtin_modules_cache]
+    ; Check/instantiate native built-in modules first (also serves
+    ; import_fresh_module after a module is removed from sys.modules).
+    call imp_create_builtin_native
+    ERR_PENDING .icb_propagate
     test rax, rax
     jz .icb_try_lib
-    mov rdi, rax
-    mov rsi, [rbp - ICB_NAME]
-    call dict_get
-    ERR_DICT_GET .icb_propagate
-    test rax, rax
-    jz .icb_try_lazy
-    leave
-    ret
-.icb_try_lazy:
-    ; Lazy dlopen built-ins (e.g. readline): initialize only on first import.
-    mov rax, [rbp - ICB_NAME]
-    cmp qword [rax + PyStrObject.ob_size], 8
-    jne .icb_try_lib
-    mov rcx, 'readline'
-    cmp [rax + PyStrObject.data], rcx
-    jne .icb_try_lib
-    extern readline_module_create
-    call readline_module_create
-    ERR_NULL .icb_propagate
-    push rax
-    sub rsp, 8
-    mov rdi, [rel builtin_modules_cache]
-    mov rsi, [rbp - ICB_NAME]
-    mov rdx, rax
-    extern dict_set_str
-    call dict_set_str
-    add rsp, 8
-    pop rax
     leave
     ret
 .icb_try_lib:
