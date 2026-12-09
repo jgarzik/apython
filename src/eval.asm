@@ -137,6 +137,7 @@ extern op_unpack_sequence_tuple
 extern op_unpack_sequence_two_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
+extern op_store_attr_property
 extern op_call_py_exact_args
 extern op_call_bound_method
 extern op_call_builtin_method
@@ -688,6 +689,8 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_despec_now
     cmp eax, OP_CALL_TYPE_INIT
     je .eht_despec_now
+    cmp eax, OP_STORE_ATTR_PROPERTY
+    je .eht_despec_now
     cmp eax, OP_FOR_ITER_LIST
     je .eht_despec_now
     cmp eax, OP_FOR_ITER_RANGE
@@ -713,6 +716,8 @@ DEF_FUNC_BARE eval_hook_thunk
     cmp eax, OP_CALL_TYPE_PLAIN
     je .eht_check_snapshot
     cmp eax, OP_CALL_TYPE_INIT
+    je .eht_check_snapshot
+    cmp eax, OP_STORE_ATTR_PROPERTY
     je .eht_check_snapshot
     dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
@@ -1985,7 +1990,7 @@ opcode_table:
     dq op_yield_value        ; 150 = YIELD_VALUE
     dq op_resume             ; 151 = RESUME
     dq op_match_class        ; 152 = MATCH_CLASS
-    dq op_unimplemented      ; 153
+    dq op_store_attr_property ; 153 = STORE_ATTR_PROPERTY (specialized)
     dq op_unimplemented      ; 154
     dq op_format_value       ; 155 = FORMAT_VALUE
     dq op_build_const_key_map ; 156 = BUILD_CONST_KEY_MAP
@@ -2488,6 +2493,7 @@ opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
 opn_LOAD_GLOBAL_MODULE: db "LOAD_GLOBAL_MODULE", 0
 opn_STORE_ATTR_INSTANCE_VALUE: db "STORE_ATTR_INSTANCE_VALUE", 0
 opn_STORE_ATTR_SLOT: db "STORE_ATTR_SLOT", 0
+opn_STORE_ATTR_PROPERTY: db "STORE_ATTR_PROPERTY", 0
 opn_STORE_SUBSCR_LIST_INT: db "STORE_SUBSCR_LIST_INT", 0
 opn_UNPACK_SEQUENCE_LIST: db "UNPACK_SEQUENCE_LIST", 0
 opn_UNPACK_SEQUENCE_TUPLE: db "UNPACK_SEQUENCE_TUPLE", 0
@@ -2696,7 +2702,7 @@ opcode_names:
     dq opn_YIELD_VALUE                ; 150
     dq opn_RESUME                     ; 151
     dq opn_MATCH_CLASS                ; 152
-    dq opn_unknown                    ; 153
+    dq opn_STORE_ATTR_PROPERTY        ; 153
     dq opn_unknown                    ; 154
     dq opn_FORMAT_VALUE               ; 155
     dq opn_BUILD_CONST_KEY_MAP        ; 156

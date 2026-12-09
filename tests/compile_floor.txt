@@ -988,6 +988,7 @@ test_stdlib_shims
 test_stdout_binary_half
 test_stdout_buffering
 test_store_attr_per_name
+test_store_attr_property_spec
 test_store_attr_spec
 test_str_build
 test_str_case

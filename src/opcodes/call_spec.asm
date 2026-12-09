@@ -528,6 +528,8 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     jmp eval_exception_unwind
 
 .eir_init:
+    cmp dword [r9 + PyFrame.entry_kind], FRAME_ENTRY_PROP_SET
+    je .eir_prop_set
     ; FRAME_ENTRY_INIT: __init__ just finished on a newly allocated instance.
     ; [r13] = self (owned), [r13 + 8] = cls (owned), [r9 + func_obj] = init_func (owned).
     push qword [r13]                    ; [rsp + 8] = self
@@ -572,6 +574,33 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
 .eir_init_drop_self:
     DECREF_OBJ_VM rdi, rcx
     jmp .eir_propagate
+
+.eir_prop_set:
+    ; FRAME_ENTRY_PROP_SET: @property setter finished.  obj and value were
+    ; stolen into localsplus[0..1] (freed by frame_free); [r9 + func_obj] holds
+    ; the pinned setter ref; r14 holds the setter's return value (0 on raise).
+    push qword [r9 + PyFrame.func_obj]  ; [rsp + 8] = setter (owned)
+    sub rsp, 8                          ; 16-aligned
+    test r11, r11
+    jz .eir_ps_no_def
+    push r9
+    push r9
+    mov rdi, r11
+    call obj_decref
+    pop r9
+    pop r9
+.eir_ps_no_def:
+    mov rdi, r9
+    call frame_free
+    add rsp, 8
+    pop rdi                             ; setter (owned)
+    DECREF_OBJ_VM rdi, rcx
+    test r14, r14
+    jz .eir_propagate
+    DECREF_V_VM r14, rcx                ; discard setter return value
+    add rbx, 10                         ; skip 2B STORE_ATTR + 8B CACHE
+    CHECK_EVAL_SIGNALS
+    DISPATCH
 END_FUNC eval_inline_resume
 
 ;; ============================================================================

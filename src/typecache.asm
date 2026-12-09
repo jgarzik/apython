@@ -34,19 +34,7 @@ extern dict_get_mro
 extern type_mro_next
 extern obj_decref
 
-; 1024 direct-mapped entries (64 KB total), power of two for `and rcx, TC_MASK`.
-; A collision misses and falls back to the MRO walk.
-TC_SLOTS     equ 1024
-TC_MASK      equ TC_SLOTS - 1
-TC_VERSION   equ 0              ; 0 marks a slot that has never been filled
-TC_TYPE      equ 8
-TC_NAME      equ 16             ; OWNED -- see the note in type_lookup_cached
-TC_VALUE     equ 24             ; the Value dict_get returned, borrowed (0 = miss)
-TC_OWNER     equ 32             ; the MRO entry whose dict answered
-; Padded to 64 bytes (one cache line) so no entry spans two cache lines
-; and slot indexing is a shift (TC_SHIFT = 6) rather than a multiply.
-TC_ENTRY     equ 64
-TC_SHIFT     equ 6              ; log2(TC_ENTRY)
+; TC_SLOTS, TC_MASK, TC_VERSION..TC_SHIFT live in src/include/object.inc.
 TC_LOCK_CNT  equ 64             ; 64 cache-line-padded bucket locks
 TC_LOCK_MASK equ TC_LOCK_CNT - 1
 TC_LOCK_STRIDE equ 64
@@ -91,6 +79,7 @@ TC_LOCK_STRIDE equ 64
 
 section .bss
 alignb 64
+global type_cache
 type_cache: resb TC_SLOTS * TC_ENTRY
 alignb 64
 type_cache_locks: resb TC_LOCK_CNT * TC_LOCK_STRIDE

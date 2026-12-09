@@ -211,6 +211,7 @@ OP_LOAD_GLOBAL_MODULE        equ 112
 ; STORE_ATTR specializations (replace STORE_ATTR, 2 bytes, 4 CACHE)
 OP_STORE_ATTR_INSTANCE_VALUE equ 113
 OP_STORE_ATTR_SLOT           equ 148
+OP_STORE_ATTR_PROPERTY       equ 153
 
 ; STORE_SUBSCR specialization (replace STORE_SUBSCR, 2 bytes, 1 CACHE)
 OP_STORE_SUBSCR_LIST_INT     equ 160
