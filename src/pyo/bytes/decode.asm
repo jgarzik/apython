@@ -888,9 +888,11 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     ; CPython's argument clinic writes "not None" here where the tp_name is
     ; "NoneType" -- and it is the clinic's wording a program greps for.
     push rax
+    sub rsp, 8
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel bd_msg_enctype]
     call bd_copy
+    add rsp, 8
     pop rsi
     mov rdi, rax
     call bd_append_typename

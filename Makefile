@@ -125,9 +125,10 @@ CC = cc
 # the polar form needs all seven and hand-rolling them would be a worse bargain.
 # -z noexecstack: the process stack is never executable, whatever an
 # object's notes say (tests/binary_probe.py checks every object has one).
+# -z relro -z now: Full RELRO so the GOT is read-only after startup.
 # --fatal-warnings: a link warning (an executable-stack note, a common
 # symbol, a missing note) fails the build instead of scrolling past.
-LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,--fatal-warnings -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
+LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--fatal-warnings -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
 
 # Source files.  Everything the interpreter is built from lives under src/:
 # the eval loop and runtime at the top, then objects, methods and opcode

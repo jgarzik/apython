@@ -47,13 +47,27 @@ def check_segments(errors):
         errors.append("GNU_STACK is executable: " + " ".join(stack[0].split()))
     if not any(l.split()[:1] == ["GNU_RELRO"] for l in out.splitlines()):
         errors.append("no GNU_RELRO segment")
+    for line in out.splitlines():
+        parts = line.split()
+        if parts[:1] == ["LOAD"]:
+            # Flags sit right before Align (last field): e.g. "R E" or "RW" or "RWE"
+            m = re.search(r"\s([R ][W ][E ])\s+0x[0-9a-fA-F]+\s*$", line)
+            flags = m.group(1) if m else ""
+            if "W" in flags and "E" in flags:
+                errors.append("W^X violation (writable+executable LOAD): " + " ".join(parts))
 
 
 def check_textrel(errors):
     out = readelf("-d", BINARY)
+    has_bind_now = False
     for line in out.splitlines():
         if "TEXTREL" in line:
             errors.append("text relocation: " + " ".join(line.split()))
+        if "(BIND_NOW)" in line or ("(FLAGS)" in line and "BIND_NOW" in line) \
+                or ("(FLAGS_1)" in line and "NOW" in line):
+            has_bind_now = True
+    if not has_bind_now:
+        errors.append("no BIND_NOW / Full RELRO dynamic flag (link with -Wl,-z,relro,-z,now)")
 
 
 def check_objects(errors):
@@ -261,7 +275,7 @@ def main():
             print("  " + e)
         print(f"FAIL binary probe: {len(errors)} problem(s)")
         return 1
-    print(f"PASS binary probe: stack non-exec, RELRO, no TEXTREL,"
+    print(f"PASS binary probe: stack non-exec, Full RELRO, W^X, no TEXTREL,"
           f" {nobj} objects noted, {nfunc} functions sized,"
           f" {next_} externs used, ISA within x86-64-v2")
     return 0

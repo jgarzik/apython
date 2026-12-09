@@ -45,24 +45,36 @@ def check_no_raw_ob_head(paths):
     return bad
 
 def check_field_widths(files, fields):
-    """A `resd 1` struct field is read into a 32-bit register: a 64-bit load
-    reads the neighbouring field into the upper half."""
+    """A `resd 1` struct field is read or written at 32-bit width: a 64-bit load
+    reads the neighbouring field into the upper half, and a 64-bit store
+    clobbers the neighbouring field."""
     bad = []
     if not fields:
         return bad
-    line_re = re.compile(
+    read_re = re.compile(
         r'\s*(?:mov|add|sub|or|and|xor|cmp|test|adc|sbb|imul|cmov[a-z]+)\s+(%s)\s*,'
         r'\s*(?:qword\s+)?\[([^\]]+)\]' % R64)
+    write_qword_re = re.compile(
+        r'\s*(?:mov|add|sub|or|and|xor|cmp|test|adc|sbb|xchg)\s+qword\s+\[([^\]]+)\]\s*,')
+    write_unary_qword_re = re.compile(
+        r'\s*(?:inc|dec|neg|not)\s+qword\s+\[([^\]]+)\]')
+    write_r64_re = re.compile(
+        r'\s*(?:mov|add|sub|or|and|xor|cmp|test|adc|sbb|xchg)\s+(?:qword\s+)?\[([^\]]+)\]\s*,'
+        r'\s*(%s)\b' % R64)
     field_re = re.compile(
         r'\b(?:' + '|'.join(re.escape(f) for f in sorted(fields)) + r')\b')
     for path in files:
         for n, line in enumerate(open(path), 1):
             code = line.split(';')[0]
-            m = line_re.match(code)
-            if not m:
+            m = read_re.match(code)
+            if m:
+                for fm in field_re.finditer(m.group(2)):
+                    bad.append((path, n, "64-bit read of 4-byte field %s" % fm.group(0), code.strip()))
                 continue
-            for fm in field_re.finditer(m.group(2)):
-                bad.append((path, n, "64-bit read of 4-byte field %s" % fm.group(0), code.strip()))
+            mw = write_qword_re.match(code) or write_unary_qword_re.match(code) or write_r64_re.match(code)
+            if mw:
+                for fm in field_re.finditer(mw.group(1)):
+                    bad.append((path, n, "64-bit write to 4-byte field %s" % fm.group(0), code.strip()))
     return bad
 
 def check_tailjumps(files):
