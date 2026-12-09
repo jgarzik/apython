@@ -128,6 +128,7 @@ test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
 test_call_arity_errors
+test_call_bound_spec
 test_call_ex
 test_call_ex_unwind
 test_call_instance

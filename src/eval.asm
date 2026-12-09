@@ -138,6 +138,7 @@ extern op_unpack_sequence_two_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
+extern op_call_bound_method
 extern op_call_builtin_method
 extern op_call_type_plain
 extern op_call_type_init
@@ -679,6 +680,8 @@ DEF_FUNC_BARE eval_hook_thunk
     jz .eht_not_fused
     cmp eax, OP_CALL_PY_EXACT_ARGS
     je .eht_despec_now
+    cmp eax, OP_CALL_BOUND_METHOD
+    je .eht_despec_now
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_despec_now
     cmp eax, OP_CALL_TYPE_PLAIN
@@ -704,6 +707,8 @@ DEF_FUNC_BARE eval_hook_thunk
     cmp eax, OP_CALL_BUILTIN_METHOD
     je .eht_check_snapshot
     cmp eax, OP_CALL_PY_EXACT_ARGS
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_BOUND_METHOD
     je .eht_check_snapshot
     cmp eax, OP_CALL_TYPE_PLAIN
     je .eht_check_snapshot
@@ -1851,7 +1856,7 @@ opcode_table:
     dq op_binary_subscr_list_int   ; 21  = BINARY_SUBSCR_LIST_INT (specialized)
     dq op_binary_subscr_tuple_int  ; 22  = BINARY_SUBSCR_TUPLE_INT (specialized)
     dq op_call_py_exact_args            ; 23  = CALL_PY_EXACT_ARGS (specialized)
-    dq op_unimplemented            ; 24
+    dq op_call_bound_method             ; 24  = CALL_BOUND_METHOD (specialized)
     dq op_binary_subscr      ; 25  = BINARY_SUBSCR
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
@@ -2516,6 +2521,7 @@ opn_COMPARE_OP_STR_EQ: db "COMPARE_OP_STR_EQ", 0
 opn_COMPARE_OP_STR_NE_JT: db "COMPARE_OP_STR_NE_JT", 0
 opn_COMPARE_OP_STR_EQ_JT: db "COMPARE_OP_STR_EQ_JT", 0
 opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
+opn_CALL_BOUND_METHOD: db "CALL_BOUND_METHOD", 0
 opn_CALL_TYPE_PLAIN: db "CALL_TYPE_PLAIN", 0
 opn_CALL_TYPE_INIT: db "CALL_TYPE_INIT", 0
 opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
@@ -2561,7 +2567,7 @@ opcode_names:
     dq opn_BINARY_SUBSCR_LIST_INT     ; 21
     dq opn_BINARY_SUBSCR_TUPLE_INT    ; 22
     dq opn_CALL_PY_EXACT_ARGS         ; 23
-    dq opn_unknown                    ; 24
+    dq opn_CALL_BOUND_METHOD          ; 24
     dq opn_BINARY_SUBSCR              ; 25
     dq opn_BINARY_SLICE               ; 26
     dq opn_STORE_SLICE                ; 27

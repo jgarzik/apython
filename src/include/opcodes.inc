@@ -185,6 +185,7 @@ OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 
 ; CALL specializations (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
+OP_CALL_BOUND_METHOD         equ 24
 OP_CALL_BUILTIN_METHOD       equ 28
 OP_CALL_TYPE_PLAIN           equ 29
 OP_CALL_TYPE_INIT            equ 34
