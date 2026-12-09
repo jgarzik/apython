@@ -17,7 +17,6 @@ section .text.hot
 
 extern dict_get
 extern dict_set
-extern dict_set_steal_v
 extern dict_set_steal_kv
 extern set_add_steal
 extern get_iterator_opt
@@ -40,6 +39,7 @@ extern dict_type
 extern list_type
 extern tuple_type
 extern opcode_table
+extern opcode_table_s1
 
 ;; Stack/frame layout constants for handlers.
 
@@ -681,86 +681,31 @@ END_FUNC op_build_map
 ;; ecx = count
 ;; Stack: val0, val1, ..., valN-1, keys_tuple (TOS)
 ;; ============================================================================
-CKM_COUNT   equ 8
-CKM_KEYS    equ 16
-CKM_DICT    equ 24
-CKM_I       equ 32        ; loop index (in frame so dict_set calls stay 16-aligned)
-DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+DEF_FUNC_BARE op_build_const_key_map
     PUBLISH_FRAME
 
-    mov [rbp - CKM_COUNT], rcx           ; count
+    ; Pop keys tuple from TOS (keep in callee-saved r14 across the call).
+    VPOP r14
+    mov rdx, rcx                ; count
+    shl rcx, 3
+    sub r13, rcx                ; pop all count values (stolen by constructor)
+    PUBLISH_SP_VM               ; unwinder must not double-decref popped slots
 
-    ; Pop keys tuple from TOS
-    VPOP rax
-    mov [rbp - CKM_KEYS], rax          ; keys tuple
+    mov rdi, r14                ; keys tuple
+    mov rsi, r13                ; vals Value*
+    extern dict_new_from_const_keys
+    call dict_new_from_const_keys
+    ERR_NULL .bckm_fail
 
-    call dict_new
-    mov [rbp - CKM_DICT], rax          ; dict
-
-    ; The keys tuple names them all, so take the room once.
-    mov rdi, rax
-    mov rsi, [rbp - CKM_COUNT]
-    call dict_reserve
-
-    ; Pop values
-    mov rcx, [rbp - CKM_COUNT]
-    test rcx, rcx
-    jz .bckm_done
-
-    mov rdi, rcx
-    shl rdi, 3                 ; count * 8 bytes/slot
-    sub r13, rdi               ; pop all items
-
-    mov qword [rbp - CKM_I], 0
-.bckm_fill:
-    mov rdx, [rbp - CKM_I]
-    cmp rdx, [rbp - CKM_COUNT]
-    jge .bckm_decref_keys
-    mov rdi, [rbp - CKM_DICT]         ; dict
-    mov rax, [rbp - CKM_KEYS]         ; keys tuple
-    mov r10, [rax + PyTupleObject.ob_item]       ; payloads
-    mov rsi, [r10 + rdx*8]                        ; key (borrowed from tuple)
-    mov rdx, [r13 + rdx*8]                        ; value (owned on stack)
-    call dict_set_steal_v
-    ERR_M1 .bckm_fail
-    inc qword [rbp - CKM_I]
-    jmp .bckm_fill
+    mov rdi, r14                ; keys tuple
+    mov r14, rax                ; new dict (cached TOS for State 1)
+    DECREF_OBJ_VM rdi, rcx
+    DISPATCH_S1
 
 .bckm_fail:
-    ; Values 0..i-1 are owned by CKM_DICT; release unstolen i..count-1.
-    mov rdx, [rbp - CKM_I]
-    mov rcx, [rbp - CKM_COUNT]
-.bckm_fail_loop:
-    cmp rdx, rcx
-    jge .bckm_fail_done
-    mov rdi, [r13 + rdx*8]
-    push rdx
-    push rcx
-    DECREF_V_VM rdi, rsi
-    pop rcx
-    pop rdx
-    inc rdx
-    jmp .bckm_fail_loop
-.bckm_fail_done:
-    mov rdi, [rbp - CKM_KEYS]
-    call obj_decref
-    mov rdi, [rbp - CKM_DICT]
-    call obj_decref
-    PUBLISH_SP_VM              ; r13 already popped keys + all count values (Rule B)
-    leave
+    mov rdi, r14
+    DECREF_OBJ_VM rdi, rcx
     jmp eval_exception_unwind
-
-.bckm_done:
-.bckm_decref_keys:
-    ; DECREF keys tuple
-    mov rdi, [rbp - CKM_KEYS]
-    call obj_decref
-
-.bckm_push:
-    mov rax, [rbp - CKM_DICT]
-    VPUSH_PTR rax
-    leave
-    DISPATCH
 END_FUNC op_build_const_key_map
 
 
