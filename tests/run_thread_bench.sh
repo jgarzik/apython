@@ -90,11 +90,68 @@ def shared_method(n):
     return s
 
 
+class _SlotBox:
+    __slots__ = ("x",)
+
+    def __init__(self, x):
+        self.x = x
+
+
 def inst_attr(n):
     b = _Box(0)
     for i in range(n):
         b.x = b.x + 1
     return b.x
+
+
+def slot_attr_rw(n):
+    b = _SlotBox(0)
+    for i in range(n):
+        b.x = b.x + 1
+    return b.x
+
+
+def measure_batch_handoff(n, bg_threads=4):
+    best = 1e9
+    for _ in range(3):
+        stop = False
+        def busy():
+            x = 0
+            while not stop:
+                x += 1
+        bgs = [threading.Thread(target=busy) for _ in range(bg_threads)]
+        for t in bgs:
+            t.start()
+        items = [None]
+        ev1 = threading.Event()
+        ev2 = threading.Event()
+        def prod():
+            items[0] = [{"k": i} for i in range(n)]
+            ev1.set()
+            ev2.wait()
+        def cons():
+            ev1.wait()
+            arr = items[0]
+            total = 0
+            for d in arr:
+                d["k"] += 1
+                total += d["k"]
+            ev2.set()
+            return total
+        t1 = threading.Thread(target=prod)
+        t2 = threading.Thread(target=cons)
+        t0 = time.perf_counter()
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        dt = time.perf_counter() - t0
+        stop = True
+        for t in bgs:
+            t.join()
+        if dt < best:
+            best = dt
+    return best
 
 
 _G_WRITER_VAL = 0
@@ -161,6 +218,7 @@ workloads = [
     ("shared_func 3M", shared_func, 3_000_000),
     ("shared_method 3M", shared_method, 3_000_000),
     ("inst_attr 2M", inst_attr, 2_000_000),
+    ("slot_attr_rw 2M", slot_attr_rw, 2_000_000),
 ]
 
 # Measure ALL untaxed single-threaded baselines BEFORE starting any thread.
@@ -190,10 +248,14 @@ for name, fn, n in workloads:
 avg_4t = sum(s for _, s in speedups_4t) / len(speedups_4t)
 print("-" * 63)
 print(f"4-thread mean speedup (vs untaxed 1T): {avg_4t:.2f}x")
-assert avg_4t >= 2.0, f"expected >= 2.0x untaxed mean 4-thread speedup, got {avg_4t:.2f}x"
+assert avg_4t >= 2.8, f"expected >= 2.8x untaxed mean 4-thread speedup, got {avg_4t:.2f}x"
 
 gw_4r = measure_with_global_writer(2_000_000, 4)
 gw_s4 = (4.0 * gw_base) / gw_4r
 print(f"{'global_writer 2M':18s} {gw_base*1000:8.1f} {'-':>8s} {gw_s4:7.2f}x {'-':>8s}")
 assert gw_s4 >= 2.0, f"global writer stalled readers: 4T speedup {gw_s4:.2f}x < 2.0x"
+
+bh_dt = measure_batch_handoff(50_000, 4)
+print(f"{'batch_handoff 50k':18s} {bh_dt*1000:8.1f}ms (4 busy bg threads)")
+assert bh_dt < 0.25, f"batch handoff stalled (possible revocation IPI storm): {bh_dt*1000:.1f}ms"
 EOF

@@ -173,24 +173,36 @@ core, `src/attach.asm` thread attachment and fork safety, and
 - **Biased reference counting.** The owning thread increments and decrements
   `ob_ref_local` non-atomically. Other threads update `ob_ref_shared`
   atomically; a remote decrement that goes negative queues the object to its
-  owner for merging. Shared callables and types move to per-thread refcount
-  shards to avoid contention. Static singletons, built-in methods, and
-  interned strings are immortal.
-- **Strictly leaf object locks.** `OBJ_LOCK` guards each mutable container
-  and user instance. A leaf lock is never held across a Python callback, a
-  blocking syscall, or a decref that may reach zero. Container, dunder, type
-  cache, and weakref lookups therefore return owned references.
-- **Concurrent inline caches.** Caches stay active with threads running. Cold
-  installs serialize under `ic_spec_lock` and publish once. Lock-free readers
-  bracket the read with `IC_READ_LOCK_VM`, a thread-local store; rare mutators
+  owner for merging. Shared callables, types, and descriptors move to
+  per-thread refcount shards to avoid contention. Static singletons, built-in
+  methods, and interned strings are immortal.
+- **Adaptive asymmetric biased object locks.** `OBJ_LOCK` guards each mutable
+  container and user instance as a strictly leaf critical section (never held
+  across a Python callback, a blocking syscall, or a decref that may reach
+  zero; container, dunder, type cache, and weakref lookups therefore return
+  owned references). On Linux kernels supporting `MEMBARRIER_CMD_PRIVATE_EXPEDITED`,
+  the owning thread acquires and releases an unshared object with zero atomics
+  by publishing its pointer in a fixed per-thread `ts_biased_objs` slot and
+  checking `(ob_tid, ob_mutex)` against `ts_bias_match`. First non-owner access
+  atomically inflates `ob_mutex` to a direct futex, executes `membarrier`, and
+  drains any active owner slot. Producers whose objects cross the revocation
+  threshold are bulk-revoked so future allocations start pre-inflated and
+  pre-existing handed-off objects inflate without further `membarrier` IPIs.
+- **Concurrent inline caches and type cache.** Inline caches (including
+  `OP_LOAD_ATTR_SLOT` for `__slots__` reads) stay active with threads running.
+  Cold installs serialize under `ic_spec_lock` and publish once. Lock-free
+  readers bracket IC and seqlock-guarded `type_lookup_cached` reads with
+  `ts_ic_active` (`IC_READ_LOCK_VM`), a thread-local store; rare mutators
   (`type_setattr`, `__class__` assignment, writes to shared dicts) call
   `ic_read_quiesce()`, which uses `membarrier` to wait out readers. This makes
   the common read nearly free and moves the cost to mutation.
-- **Stop-the-world safepoints.** The cycle collector shards its generation
-  lists and stops the world for reachability, snapshot, and weakref detach.
-  Weakref callbacks, finalizers, and `tp_clear` run afterward with the world
-  started. While threaded, an automatic collection is deferred to the next
-  eval-breaker check so it never runs under a leaf lock.
+- **Thread-private GC gen0 and stop-the-world safepoints.** Newly tracked
+  objects owned by a single thread live on that thread's lock-free private
+  `ts_gen0` list and promote to shared shards if the object becomes shared or
+  during collection. The cycle collector stops the world for reachability,
+  snapshot, and weakref detach; weakref callbacks, finalizers, and `tp_clear`
+  run afterward with the world started. While threaded, an automatic collection
+  is deferred to the next eval-breaker check so it never runs under a leaf lock.
 - **Eval-breaker checks.** `CHECK_EVAL_SIGNALS` polls on `RESUME`, backward
   jumps, and call returns. Long native loops (the regex engine, sort) poll
   too. Signal handlers run on the main thread.
