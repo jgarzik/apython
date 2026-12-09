@@ -930,16 +930,17 @@ class Row:
             return self._data[idx]
         if isinstance(idx, str):
             desc = self._description
-            if desc is not None:
-                is_ascii = idx.isascii()
-                idx_low = idx.lower() if is_ascii else None
-                for i, col in enumerate(desc):
-                    name = col[0]
-                    if idx == name:
+            if desc is None:
+                raise IndexError("No item with key %r" % (idx,))
+            is_ascii = idx.isascii()
+            idx_low = idx.lower() if is_ascii else None
+            for i, col in enumerate(desc):
+                name = col[0]
+                if idx == name:
+                    return self._data[i]
+                if is_ascii and isinstance(name, str) and name.isascii():
+                    if idx_low == name.lower():
                         return self._data[i]
-                    if is_ascii and isinstance(name, str) and name.isascii():
-                        if idx_low == name.lower():
-                            return self._data[i]
             raise IndexError("No item with that key")
         if isinstance(idx, slice):
             return self._data[idx]
