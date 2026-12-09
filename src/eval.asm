@@ -2326,6 +2326,8 @@ opn_COMPARE_OP_FLOAT_GE_JT: db "COMPARE_OP_FLOAT_GE_JT", 0
 opn_COMPARE_OP_FLOAT_NE_JT: db "COMPARE_OP_FLOAT_NE_JT", 0
 opn_COMPARE_OP_FLOAT_EQ_JT: db "COMPARE_OP_FLOAT_EQ_JT", 0
 opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
+opn_CALL_TYPE_PLAIN: db "CALL_TYPE_PLAIN", 0
+opn_CALL_TYPE_INIT: db "CALL_TYPE_INIT", 0
 opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
 opn_UNPACK_SEQUENCE_TWO_TUPLE: db "UNPACK_SEQUENCE_TWO_TUPLE", 0
 opn_LOAD_FAST_LOAD_FAST: db "LOAD_FAST_LOAD_FAST", 0
@@ -2336,6 +2338,7 @@ opn_LOAD_CONST_STORE_FAST: db "LOAD_CONST_STORE_FAST", 0
 opn_BINARY_OP_ADD_INT_STORE_FAST: db "BINARY_OP_ADD_INT_STORE_FAST", 0
 opn_BINARY_OP_SUBTRACT_INT_STORE_FAST: db "BINARY_OP_SUBTRACT_INT_STORE_FAST", 0
 opn_FOR_ITER_RANGE_STORE_FAST: db "FOR_ITER_RANGE_STORE_FAST", 0
+opn_CALL_LIST_APPEND_POP: db "CALL_LIST_APPEND_POP", 0
 
 ;; ============================================================================
 ;; Opcode name lookup table (256 entries, in .data for relocations)
@@ -2373,12 +2376,12 @@ opcode_names:
     dq opn_BINARY_SLICE               ; 26
     dq opn_STORE_SLICE                ; 27
     dq opn_CALL_BUILTIN_METHOD        ; 28
-    dq opn_unknown                    ; 29
+    dq opn_CALL_TYPE_PLAIN            ; 29
     dq opn_GET_LEN                    ; 30
     dq opn_MATCH_MAPPING              ; 31
     dq opn_MATCH_SEQUENCE             ; 32
     dq opn_MATCH_KEYS                 ; 33
-    dq opn_unknown                    ; 34
+    dq opn_CALL_TYPE_INIT             ; 34
     dq opn_PUSH_EXC_INFO              ; 35
     dq opn_CHECK_EXC_MATCH            ; 36
     dq opn_CHECK_EG_MATCH             ; 37
@@ -2566,7 +2569,7 @@ opcode_names:
     dq opn_BINARY_OP_ADD_INT_STORE_FAST ; 219
     dq opn_BINARY_OP_SUBTRACT_INT_STORE_FAST ; 220
     dq opn_FOR_ITER_RANGE_STORE_FAST  ; 221
-    dq opn_unknown                    ; 222
+    dq opn_CALL_LIST_APPEND_POP       ; 222
     dq opn_COMPARE_OP_INT_JUMP_NE     ; 223
     dq opn_COMPARE_OP_INT_JUMP_E      ; 224
     dq opn_COMPARE_OP_INT_JUMP_BE     ; 225

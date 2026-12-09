@@ -731,6 +731,7 @@ test_object_new_gate
 test_object_ordering
 test_oop
 test_opcode_despecialize
+test_opcode_trace_names
 test_open_and_closed_files
 test_open_errors
 test_open_pathlike
