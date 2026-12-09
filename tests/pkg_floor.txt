@@ -5,15 +5,15 @@
 # Regenerate with: bash tests/pkg_probe.sh --record
 pass test_ast 164
 pass test_asyncio 2574
-pass test_concurrent_futures 251
+pass test_concurrent_futures 252
 pass test_ctypes 520
 pass test_dataclasses 244
 pass test_doctest 67
-pass test_email 1736
+pass test_email 1737
 pass test_future_stmt 31
 pass test_import 101
 pass test_importlib 1275
-pass test_inspect 302
+pass test_inspect 303
 pass test_json 180
 pass test_lib2to3 671
 pass test_module 38
@@ -21,13 +21,13 @@ pass test_multiprocessing_fork 394
 pass test_multiprocessing_forkserver 395
 pass test_multiprocessing_spawn 396
 pass test_peg_generator 92
-pass test_pydoc 96
-pass test_sqlite3 468
+pass test_pydoc 97
+pass test_sqlite3 473
 pass test_tkinter 0
 pass test_tomllib 13
-pass test_tools 38
+pass test_tools 49
 pass test_ttk 0
 pass test_unittest 1045
 pass test_warnings 147
-pass test_zipfile 332
+pass test_zipfile 339
 pass test_zoneinfo 186
