@@ -47,3 +47,39 @@ jobs:
 
       - name: Source compiler, CPython corpus
         run: make check-cpython-source
+
+  diagnostics:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: exc-strict
+            flag: EXC_STRICT=1
+            binary: ./apython-exc-strict
+          - name: int-stress
+            flag: INT_STRESS=1
+            binary: ./apython-int-stress-8
+          - name: pool-tiny
+            flag: POOL_TINY=1
+            binary: ./apython-pool-tiny
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm libgmp-dev zlib1g-dev libbz2-dev \
+            liblzma-dev libssl-dev libexpat1-dev libffi-dev libsqlite3-dev \
+            libgdbm-dev libgdbm-compat-dev uuid-dev libcrypt-dev libncurses-dev
+
+      - name: Build diagnostic variant (${{ matrix.name }})
+        run: make -j"$(nproc)" ${{ matrix.flag }}
+
+      - name: Run differential suite (${{ matrix.name }})
+        run: APYTHON=${{ matrix.binary }} bash tests/run_tests.sh
