@@ -2044,7 +2044,14 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov rcx, [rbp - CSF_LINE]
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     cmp rax, [rbp - CSF_BEFORE]
-    je .ret_val_line
+    jne .ret_val_inherit
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+    mov rcx, [rbp - CSF_LINE]
+    jmp .ret_val_line
+.ret_val_inherit:
     ; Inherit the last cleanup instruction's span (e.g. `with` context expr).
     mov ecx, [r12 + CompUnit.lastline]
     mov [r12 + CompUnit.curline], ecx

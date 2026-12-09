@@ -715,24 +715,16 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_head
-    ; Attribute FOR_ITER to the clause's iterable span so next() tracebacks
-    ; underline the iterable rather than the whole comprehension.
-    mov rdi, rbx
-    mov rsi, [rbp - CC5_CL]
-    call ast_at
-    mov edx, [rax + AstNode.b]
+    ; Attribute FOR_ITER to the comprehension span (matches CPython 3.12).
     mov rdi, rbx
     mov rsi, r12
+    mov rdx, r13
     call cg_set_loc
     mov rdi, r12
     mov esi, OP_FOR_ITER
     mov rdx, [rbp - CC5_EXIT]
     mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_set_loc
     jmp .have_item
 .async_head:
     ; `async for` leaves the loop by raising StopAsyncIteration, so the exit
@@ -826,13 +818,10 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_end
-    ; Sync END_FOR takes the clause's iterable span (matches CPython).
-    mov rdi, rbx
-    mov rsi, [rbp - CC5_CL]
-    call ast_at
-    mov edx, [rax + AstNode.b]
+    ; Sync END_FOR takes the comprehension span (matches CPython 3.12).
     mov rdi, rbx
     mov rsi, r12
+    mov rdx, r13
     call cg_set_loc
     mov esi, OP_END_FOR
     jmp .sync_end
@@ -1953,6 +1942,7 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     push rcx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
+    mov rdx, r13
     call cg_set_loc
     pop rcx
     pop rcx
@@ -1965,10 +1955,6 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     xor edx, edx
     mov ecx, [r12 + CompUnit.curline]
     call cg_emit
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_set_loc
 
     ; 3. Save & clear each comprehension variable (K = slots.len).
     mov rax, [rbp - CI_SLOTS + Buf.len]
@@ -2088,20 +2074,27 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     mov rcx, [rbp - CI_LINE]
     call cg_emit_jump
 
-    ; Exception exit: SWAP 2; POP_TOP; SWAP (K + 1); restores; RERAISE 0
+    ; Exception exit: SWAP 2; POP_TOP (NO_LINE, matching CPython 3.12);
+    ; SWAP (K + 1); restores; RERAISE 0 (comprehension span).
     mov rdi, r12
     mov rsi, [rbp - CI_EXC]
     call cg_label_bind
     mov rdi, r12
     mov esi, OP_SWAP
     mov edx, 2
-    mov rcx, [rbp - CI_LINE]
+    xor ecx, ecx
     call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - CI_LINE]
+    xor ecx, ecx
     call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_SWAP
     mov rdx, [rbp - CI_N]

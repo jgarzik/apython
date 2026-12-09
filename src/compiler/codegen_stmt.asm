@@ -2737,10 +2737,13 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
 
     mov rdi, r12
     call cg_label_new
-    mov [rbp - CST_I], rax              ; top
+    mov [rbp - CST_I], rax              ; loop (continue target)
     mov rdi, r12
     call cg_label_new
-    mov [rbp - CST_TMP], rax            ; orelse
+    mov [rbp - CST_N], rax              ; body
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CST_TMP], rax            ; anchor (orelse)
     mov rdi, r12
     call cg_label_new
     mov [rbp - CST_TMP2], rax           ; end
@@ -2749,6 +2752,11 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     mov rsi, [rbp - CST_I]
     call cg_label_bind
 
+    ; Loop-rotated `while` matching CPython 3.12 compiler_while: evaluate the
+    ; test once on entry (jumping to anchor on false), run the body, then
+    ; re-test at the bottom (jumping to anchor on false, else JUMP_BACKWARD to
+    ; body).  Matches CPython's trace line events for one-line while loops and
+    ; eliminates the redundant top-of-loop unconditional back-edge.
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -2760,6 +2768,10 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     call cg_jump_if
     test eax, eax
     jz .fail
+
+    mov rdi, r12
+    mov rsi, [rbp - CST_N]
+    call cg_label_bind
 
     mov rdi, r12
     mov rsi, [rbp - CST_TMP2]           ; break
@@ -2781,11 +2793,22 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     test eax, eax
     jz .fail
 
-    ; Synthetic loop back-edge: NO_LINE (matches CPython 3.12).
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - CST_TMP]
+    xor r8d, r8d                        ; jump if false to anchor
+    call cg_jump_if
+    test eax, eax
+    jz .fail
+
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD
-    mov rdx, [rbp - CST_I]
-    xor ecx, ecx
+    mov rdx, [rbp - CST_N]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump_back
 
     mov rdi, r12

@@ -175,6 +175,7 @@ test_code_gc
 test_code_lines_scaling
 test_code_lnotab
 test_code_localsplus
+test_code_positions
 test_code_replace
 test_collections_module
 test_compare_jump_spec
@@ -877,8 +878,8 @@ test_richcompare_bool
 test_richcompare_byname
 test_richcompare_int
 test_roadmap_review_fixes
-test_round
 test_round_and_typefuzz
+test_round
 test_rsplit_boundaries
 test_scope_class_eval
 test_select_epoll
@@ -915,6 +916,7 @@ test_settrace_events
 test_settrace_fork
 test_settrace_jump
 test_settrace_onoff
+test_settrace
 test_set_value_probe
 test_set_variadic
 test_shim_modules

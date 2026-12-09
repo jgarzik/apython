@@ -963,7 +963,6 @@ DEF_FUNC_LOCAL opt_jump_pass, OJP_FRAME
     jz .hu_ret_do
     cmp r9d, r10d
     jne .hu_fallthrough
-    jmp .hu_ret_do
 .hu_ret_adopt_line:
     test r10d, r10d
     jz .hu_ret_do
