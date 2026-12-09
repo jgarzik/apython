@@ -283,6 +283,6 @@ for op in range(256):
     tail = ("   ; %3d %s" % (op, name)) if name else ("   ; %3d" % op)
     w("    db %-6s, %-6s, %-34s, %-6s" % (cache, e, fs, j) + tail)
 w("")
-w("ASM_INIT")
+w("section .text")
 
 sys.stdout.write("\n".join(out) + "\n")
