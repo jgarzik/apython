@@ -738,6 +738,7 @@ test_open
 test_operand_types
 test_operator_index
 test_operator_messages
+test_opt_ir_exit_dup
 test_opt_settrace_lines
 test_ordered_dict_parity
 test_ordereddict
