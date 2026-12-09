@@ -99,8 +99,12 @@ def check_func_symbols(errors):
     sized = set()
     for line in readelf("-s", BINARY).splitlines():
         parts = line.split()
-        if len(parts) >= 8 and parts[3] == "FUNC" and parts[2] != "0":
-            sized.add(parts[7])
+        if len(parts) >= 8 and parts[3] == "FUNC":
+            sz = int(parts[2], 0)
+            if sz >= (1 << 63):
+                errors.append(f"negative/wrapped ELF FUNC size for {parts[7]}: {parts[2]}")
+            elif sz > 0:
+                sized.add(parts[7])
     # A name a %macro pastes together (`DEF_FUNC math_%1`) is not a symbol,
     # and a function that is DEF_FUNC in one build variant and a bare
     # `global X:function` alias of another function in the rest (dict_get_str

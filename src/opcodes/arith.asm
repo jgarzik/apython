@@ -114,14 +114,6 @@ CO_SIZE  equ 32
 %%kept:
 %endmacro
 
-;; Stack layout constants for op_build_string (DEF_FUNC, 16 bytes).
-
-;; Stack layout constants for op_send (DEF_FUNC, 48 bytes).
-
-;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
-
-; --- moved to a sibling file by the split ---
-
 section .text.hot
 
 ;; ============================================================================
