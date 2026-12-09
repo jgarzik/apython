@@ -31,6 +31,9 @@ extern obj_dealloc
 extern obj_decref
 extern ap_free
 extern alloc_thread_flush
+extern gc_thread_flush
+extern gc_promote_local
+extern gc_promote_local_stw
 extern sre_cpcache_clear_thread
 
 ARCH_SET_GS     equ 0x1001
@@ -1217,13 +1220,36 @@ DEF_FUNC_BARE obj_decref_local_zero
 .odlz_conc:
     HG_HAPPENS_BEFORE rdi
     HG_DISABLE_CHECKING rdi, 12
+    ; Fast path: if ob_ref_shared == 0, atomically seal it to REF_MERGED_BIT
+    ; (count 0 -> dead, blocking concurrent weakref obj_try_incref) BEFORE
+    ; changing ob_tid, avoiding gc_promote_local on the 99.9% local-free path.
+    xor eax, eax
+    mov edx, REF_MERGED_BIT
+    lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
+    jne .odlz_shared
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
-    mov eax, [rdi + PyObject.ob_ref_shared]
+    jmp .odlz_dealloc
+.odlz_shared:
+    ; Another thread holds a ref (or just took one via weakref).  While ob_tid
+    ; is still our tid, promote any GC_TAG_LOCAL object out of our private
+    ; ts_gen0 into shard 0 so a peer thread can safely untrack it later.
+    push rbp
+    mov rbp, rsp
+    push rbx
+    sub rsp, 8                          ; + 1 push = 16, 16-aligned
+    mov rbx, rdi
+    call gc_promote_local
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    mov eax, [rbx + PyObject.ob_ref_shared]
 .odlz_cas:
     mov edx, eax
     or edx, REF_MERGED_BIT
-    lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
+    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
     jne .odlz_cas
+    mov rdi, rbx
+    add rsp, 8
+    pop rbx
+    leave
     cmp edx, REF_MERGED_BIT
     je .odlz_dealloc
     ret
@@ -1377,6 +1403,8 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     jne .odnd_nonlocal
     dec dword [rbx + PyObject.ob_ref_local]
     jnz .odnd_alive
+    mov rdi, rbx
+    call gc_promote_local
     mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
     mov eax, [rbx + PyObject.ob_ref_shared]
 .odnd_lcas:
@@ -1566,6 +1594,11 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     inc r13
     HG_HAPPENS_BEFORE rdi
     HG_DISABLE_CHECKING rdi, 12
+    push rdi
+    sub rsp, 8                          ; 16-byte aligned
+    call gc_promote_local
+    add rsp, 8
+    pop rdi
     mov r8d, [rdi + PyObject.ob_ref_local]
     mov dword [rdi + PyObject.ob_ref_local], 0
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
@@ -1642,6 +1675,8 @@ DEF_FUNC brc_drain_all_stw, BDA_FRAME
     mov r14, [rbx + r13*8]
     inc r13
     HG_DISABLE_CHECKING r14, 12
+    mov rdi, r14
+    call gc_promote_local_stw
     mov r8d, [r14 + PyObject.ob_ref_local]
     mov dword [r14 + PyObject.ob_ref_local], 0
     shl r8d, REF_SHARED_SHIFT
@@ -2164,10 +2199,12 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     call ic_qsbr_flush
     mov rdi, rbx
     call brc_drain_thread
+    call gc_thread_flush
     mov rdi, rbx
     call brc_unregister_thread
     mov rdi, rbx
     call brc_drain_thread
+    call gc_thread_flush
     call sharded_rc_thread_exit
     call alloc_thread_flush
     call tstate_unlink
@@ -2400,6 +2437,12 @@ DEF_FUNC rc_promote_pending_stw, RPP_FRAME
     mov rcx, [rcx + ThreadState.ts_next]
     jmp .rpp_zero_ts
 .rpp_install:
+    push rdx
+    sub rsp, 8                          ; 16-byte aligned
+    mov rdi, rbx
+    call gc_promote_local_stw
+    add rsp, 8
+    pop rdx
     lea rax, [rel sharded_rc_objs]
     mov [rax + r14*8], rbx
     inc dword [rel sharded_rc_active]
@@ -2412,6 +2455,12 @@ DEF_FUNC rc_promote_pending_stw, RPP_FRAME
 
 .rpp_full:
     ; Table full: drop queue's +1 ref by folding into merged state.
+    push rdx
+    sub rsp, 8                          ; 16-byte aligned
+    mov rdi, rbx
+    call gc_promote_local_stw
+    add rsp, 8
+    pop rdx
     mov dword [rbx + PyObject.ob_ref_local], 0
     shl edx, REF_SHARED_SHIFT
     or edx, REF_MERGED_BIT
@@ -2420,6 +2469,8 @@ DEF_FUNC rc_promote_pending_stw, RPP_FRAME
     jmp .rpp_loop
 
 .rpp_dead:
+    mov rdi, rbx
+    call gc_promote_local_stw
     mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
     mov dword [rbx + PyObject.ob_ref_local], 0
     mov dword [rbx + PyObject.ob_ref_shared], REF_MERGED_BIT | REF_SHARED_ONE

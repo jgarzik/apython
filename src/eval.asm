@@ -2285,6 +2285,13 @@ DEF_FUNC tstate_install
     test rax, rax
     jnz .ti_failed
     mov [gs:ThreadState.ts_self], rdi
+    cmp qword [rdi + ThreadState.ts_gen0], 0
+    jne .ti_have_gen0
+    lea rax, [rdi + ThreadState.ts_gen0]
+    lea rcx, [rax + 7]                  ; GC_TAG_LOCAL = 7
+    mov [rax], rcx
+    mov [rax + 8], rax
+.ti_have_gen0:
     cmp dword [gs:ThreadState.ts_tid], 0
     jne .ti_have_tid
     mov dword [gs:ThreadState.ts_tid], 1

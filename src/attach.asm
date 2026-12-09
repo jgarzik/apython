@@ -56,6 +56,7 @@ extern faulthandler_install_altstack
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
+extern gc_fork_collect_peers
 extern subclass_reset_after_fork
 extern type_lock
 extern ap_exited_live
@@ -577,6 +578,8 @@ DEF_FUNC rt_fork, GF_FRAME
 .gf_child:
     inc qword [rel rt_fork_gen]
     mov dword [rel rt_fork_reinit_lock], 0
+    mov rdi, [gs:ThreadState.ts_self]
+    call gc_fork_collect_peers
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     mov [rel tstate_list_head], rax

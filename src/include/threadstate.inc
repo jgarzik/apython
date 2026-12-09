@@ -163,6 +163,8 @@ struc ThreadState
     .ts_slice_pool_count: resd 1  ; PySliceObject freelist count
     .ts_slice_pool_pad:   resd 1
     .ts_tuple_pool:       resq 6  ; 3 x (head:8, count:4, pad:4) for 1/2/3-tuples
+    .ts_gen0:             resq 2  ; private PyGC_Head sentinel for this thread's gen0 (GC_TAG_LOCAL=7)
+    .ts_gen0_count:       resq 1  ; this thread's gen0 allocation count (lock-free)
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup
     .tb_eg_depth:         resq 1  ; exception-group nesting of the report being printed
     .tb_eg_close:         resq 1  ; the group being printed still owes its closing rule
