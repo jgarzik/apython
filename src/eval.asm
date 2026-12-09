@@ -550,7 +550,6 @@ END_FUNC eval_frame_inline
 ;; ============================================================================
 DEF_FUNC eval_frame_gen_next
     SAVE_EVAL_REGS
-    push rdi                        ; [rsp+32] = PyGenObject* (6 pushes -> 16-aligned)
 
     mov qword [rdi + PyGenObject.gi_running], 1
     mov qword [rdi + PyGenObject.gi_started], 1
@@ -578,13 +577,18 @@ DEF_FUNC eval_frame_gen_next
     VPUSH_NONE
 .efg_ip_ready:
 
-    ; Save the 4 caller ThreadState words (10 pushes total -> 16-aligned).
+    ; Save the 4 caller ThreadState words plus caller handled_exception (0,
+    ; required at [eval_base_rsp] because op_pop_except reads [eval_base_rsp]
+    ; when leaving a generator's outermost except block).  5 eval regs + 5
+    ; words = 10 pushes + rbp -> rsp is 16-aligned at DISPATCH.  PyGenObject*
+    ; is recovered from [r12 + PyFrame.gen_owner] in .er_gen.
     mov rcx, [r15 + ThreadState.eval_saved_r12]
     mov [r12 + PyFrame.prev_frame], rcx
     push rcx
     push qword [r15 + ThreadState.eval_co_names]
     push qword [r15 + ThreadState.eval_co_consts]
     push qword [r15 + ThreadState.eval_base_rsp]
+    push 0                          ; [eval_base_rsp] = caller handled_exception (0)
 
     mov rdx, [rax + PyCodeObject.co_consts]
     mov rdx, [rdx + PyTupleObject.ob_item]
@@ -871,6 +875,7 @@ eval_return_body:
     cmp qword [r15 + ThreadState.handled_exception], 0
     jne .er_gen_exc
 .er_gen_exc_done:
+    add rsp, 8                      ; discard saved caller handled_exception (0)
     pop rcx
     mov [r15 + ThreadState.eval_base_rsp], rcx
     pop rcx
@@ -879,7 +884,7 @@ eval_return_body:
     mov [r15 + ThreadState.eval_co_names], rcx
     pop rcx
     mov [r15 + ThreadState.eval_saved_r12], rcx
-    pop rdx                         ; rdx = PyGenObject*
+    mov rdx, [r12 + PyFrame.gen_owner]  ; rdx = PyGenObject*
     mov qword [rdx + PyGenObject.gi_running], 0
     test r11, r11
     jnz .er_gen_release_exc

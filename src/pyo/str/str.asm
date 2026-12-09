@@ -817,6 +817,10 @@ DEF_FUNC_BARE str_cp_offset
     ret
 END_FUNC str_cp_offset
 
+;; ============================================================================
+;; str_cp_offset_slow(rdi = PyStrObject*, rsi = code point index) -> rax = byte offset
+;; Cold path for str_cp_offset: lazily builds ob_cp_index and walks mixed chunks.
+;; ============================================================================
 DEF_FUNC_LOCAL str_cp_offset_slow
     push rbx
     push r12

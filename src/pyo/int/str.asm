@@ -831,6 +831,7 @@ END_FUNC int_base_str
 ;; String representation. SmallInt uses snprintf, GMP uses gmpz_get_str.
 ;; Fails: 0
 ;; ============================================================================
+IR_NUL    equ 1             ; NUL terminator byte at end of digit buffer
 IR_SAVED  equ 16            ; rbp less the two callee-saved pushes
 IR_BUF    equ 24            ; 24-byte digit buffer [rbp-24..rbp-1], written backwards
 IR_PTR    equ 32            ; saved start pointer across str_alloc_bytes
@@ -926,7 +927,7 @@ DEF_FUNC_BARE int_repr
     neg rax
     mov ecx, 1
 .si_positive:
-    lea rsi, [rbp - 1]
+    lea rsi, [rbp - IR_NUL]
     mov byte [rsi], 0               ; NUL terminator
     dec rsi
 
@@ -968,7 +969,7 @@ DEF_FUNC_BARE int_repr
     dec rsi
 .si_no_minus:
     inc rsi                         ; start of decimal string
-    lea rdi, [rbp - 1]
+    lea rdi, [rbp - IR_NUL]
     sub rdi, rsi                    ; byte length (== codepoint length, ASCII)
     mov [rbp - IR_PTR], rsi
     mov [rbp - IR_LEN], rdi

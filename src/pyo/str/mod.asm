@@ -225,7 +225,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jmp .sm_format
 .sm_lit_grow:
     push rcx
-    lea rdi, [r14 + 1]
+    lea rdi, [r14 + 2]          ; room for this char + trailing NUL (matches SM_CAP - 1)
     call .sm_ensure_cap
     pop rcx
     jmp .sm_loop

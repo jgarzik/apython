@@ -893,7 +893,7 @@ DEF_FUNC_BARE_LOCAL set_add_fast_st
     mov [rax + SET_ENTRY_KEY], rsi
     test edx, edx
     jnz .saf_str_owned
-    INCREF_OBJ_VM rsi, rcx
+    INCREF_OBJ rsi, rcx
 .saf_str_owned:
     inc qword [rdi + PySetObject.ob_size]
     inc qword [rdi + PySetObject.dk_version]
