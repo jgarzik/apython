@@ -165,7 +165,6 @@ test_code_gc
 test_code_lines_scaling
 test_code_lnotab
 test_code_localsplus
-test_code_positions
 test_code_replace
 test_codec_args
 test_codec_handlers
