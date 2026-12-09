@@ -33,6 +33,8 @@
 extern dict_get_mro
 extern type_mro_next
 extern obj_decref
+extern ic_membarrier_ok
+extern ic_read_quiesce
 
 ; TC_SLOTS, TC_MASK, TC_VERSION..TC_SHIFT live in src/include/object.inc.
 TC_LOCK_CNT  equ 64             ; 64 cache-line-padded bucket locks
@@ -99,6 +101,11 @@ DEF_FUNC type_cache_quiesce
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je .tcq_done
+    ; Drain lock-free asymmetric-RCU readers in type_lookup_cached first.
+    cmp byte [rel ic_membarrier_ok], 0
+    je .tcq_locks
+    call ic_read_quiesce
+.tcq_locks:
     push rbx
     push r12
     lea rbx, [rel type_cache_locks]
@@ -150,9 +157,11 @@ DEF_FUNC type_cache_clear
     xor edi, edi
     cmp qword [rax + TC_VERSION], 0
     je .tcc_unlock
+    inc qword [rax + TC_SEQ]            ; odd: writer active
     mov qword [rax + TC_VERSION], 0
     mov rdi, [rax + TC_NAME]
     mov qword [rax + TC_NAME], 0
+    inc qword [rax + TC_SEQ]            ; even: stable
 .tcc_unlock:
     TC_UNLOCK_SLOT r12
     test rdi, rdi
@@ -184,7 +193,7 @@ END_FUNC type_cache_clear
 ;; ============================================================================
 DEF_FUNC_BARE type_lookup_cached
     cmp byte [rel rt_threaded], 0
-    jne type_lookup_cached_slow
+    jne .tlc_mt_fast
     mov eax, [rdi + PyTypeObject.tp_version]
     test eax, eax
     jz type_lookup_cached_slow
@@ -211,6 +220,57 @@ DEF_FUNC_BARE type_lookup_cached
     mov rcx, [r8 + TC_OWNER]
     INCREF_V rax, rdx
     ret
+
+.tlc_mt_fast:
+    ; Lock-free asymmetric-RCU + seqlock read path under Linux membarrier.
+    ; Under HELGRIND (ic_membarrier_ok == 0), fall back to TC_LOCK_SLOT.
+    cmp byte [rel ic_membarrier_ok], 0
+    je type_lookup_cached_slow
+    mov eax, [rdi + PyTypeObject.tp_version]
+    test eax, eax
+    jz type_lookup_cached_slow
+
+    ; slot = ((type >> 4) * 31 ^ (name >> 4)) & TC_MASK
+    mov rcx, rdi
+    shr rcx, 4
+    mov rdx, rsi
+    shr rdx, 4
+    imul rcx, rcx, 31
+    xor rcx, rdx
+    and rcx, TC_MASK
+    shl rcx, TC_SHIFT
+    lea r8, [rel type_cache]
+    add r8, rcx
+
+    ; Enter asymmetric-RCU read section (zero atomics; paired with
+    ; type_cache_quiesce -> ic_read_quiesce via SYS_membarrier).
+    inc dword [gs:ThreadState.ts_ic_active]
+    mov r10, [r8 + TC_SEQ]
+    test r10b, 1
+    jnz .tlc_mt_miss                    ; writer in progress
+    cmp [r8 + TC_VERSION], rax
+    jne .tlc_mt_miss
+    cmp [r8 + TC_TYPE], rdi
+    jne .tlc_mt_miss
+    cmp [r8 + TC_NAME], rsi
+    jne .tlc_mt_miss
+    mov r9, [r8 + TC_VALUE]
+    mov r11, [r8 + TC_OWNER]
+    ; Verify seqlock unchanged (x86-64 TSO guarantees load-load order) and
+    ; tp_version still matches (type_setattr clears tp_version before quiesce).
+    cmp [r8 + TC_SEQ], r10
+    jne .tlc_mt_miss
+    cmp [rdi + PyTypeObject.tp_version], eax
+    jne .tlc_mt_miss
+    INCREF_V r9, rdx                    ; preserve r9, r11 while ts_ic_active > 0
+    dec dword [gs:ThreadState.ts_ic_active]
+    mov rax, r9
+    mov rcx, r11
+    ret
+
+.tlc_mt_miss:
+    dec dword [gs:ThreadState.ts_ic_active]
+    jmp type_lookup_cached_slow
 END_FUNC type_lookup_cached
 
 TLC_TYPE    equ 8
@@ -308,6 +368,7 @@ DEF_FUNC_LOCAL type_lookup_cached_slow, TLC_FRAME
 
     mov rax, [rbp - TLC_RESVAL]
     mov rcx, [rbp - TLC_RESOWN]
+    inc qword [r13 + TC_SEQ]            ; odd: writer active (x86-64 TSO store-store)
     mov [r13 + TC_VALUE], rax
     mov [r13 + TC_OWNER], rcx
     mov [r13 + TC_TYPE], rbx
@@ -317,6 +378,7 @@ DEF_FUNC_LOCAL type_lookup_cached_slow, TLC_FRAME
     INCREF r12
     mov [r13 + TC_NAME], r12
     mov [r13 + TC_VERSION], r9
+    inc qword [r13 + TC_SEQ]            ; even: stable snapshot published
 
 .tlc_skip_fill:
     TC_UNLOCK_SLOT r8
