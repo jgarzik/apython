@@ -656,8 +656,10 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
 
     ; Evict oldest if dict size exceeds maxsize
     mov rcx, [rbp - LCALL_CACHE]
-    mov rcx, [rcx + PyDictObject.ob_size]
-    cmp rcx, [rbx + PyLruCacheObject.lc_maxsize]
+    OBJ_LOCK rcx
+    mov rdx, [rcx + PyDictObject.ob_size]
+    OBJ_UNLOCK rcx
+    cmp rdx, [rbx + PyLruCacheObject.lc_maxsize]
     jle .b_store_unlock
     mov rdx, [rbx + PyLruCacheObject.lc_root_next]
     cmp rdx, rbx
@@ -986,7 +988,9 @@ DEF_FUNC_LOCAL lru_method_cache_info, LCI_FRAME
     mov rsi, [rbx + PyLruCacheObject.lc_misses]
     mov rdx, [rbx + PyLruCacheObject.lc_maxsize]
     mov rax, [rbx + PyLruCacheObject.lc_cache]
+    OBJ_LOCK rax
     mov rcx, [rax + PyDictObject.ob_size]
+    OBJ_UNLOCK rax
     mov [rbp - LCI_S1], rcx
     mov [rbp - LCI_S2], rdx
     mov [rbp - LCI_S3], rsi
