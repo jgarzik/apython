@@ -895,13 +895,14 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     jmp .tsb_fail
 
 .tsb_commit:
-    ; In free-threaded mode, clear tp_version and quiesce IC readers BEFORE
-    ; releasing old bases so no concurrent CALL_TYPE_INIT reader can observe a
-    ; stale version pointing at an old base's __init__.
-    cmp byte [rel rt_threaded], 0
-    je .tsb_drop_refs
+    ; Clear tp_version down the subclass tree BEFORE releasing old bases or
+    ; recomputing slots/attr flags so neither type_install_slots_tree nor
+    ; type_refresh_attr_flags (nor any __del__) can observe stale type_cache
+    ; entries.  In free-threaded mode, also quiesce concurrent IC readers.
     mov rdi, [rbp - TSB_CLS]
     call type_clear_version_tree
+    cmp byte [rel rt_threaded], 0
+    je .tsb_drop_refs
     call ic_read_quiesce
 .tsb_drop_refs:
     ; All MROs succeeded without reentrant override! Release old bases, old
@@ -1321,13 +1322,12 @@ DEF_FUNC type_setattr
     pop rsi
 
 .ts_have_dict:
-    ; In free-threaded mode, clear tp_version to 0 (uncacheable) down the
-    ; subclass tree and quiesce type_cache readers BEFORE mutating tp_dict so
-    ; no reader can cache a displaced entry or INCREF it after dict_set/del
-    ; frees it.  type_refresh_attr_flags stamps a fresh version after mutation.
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    je .ts_pre_mut_done
+    ; Clear tp_version to 0 (uncacheable) down the subclass tree BEFORE
+    ; mutating tp_dict so no lookup during dict_set/del (including __del__),
+    ; type_install_slots_tree, or type_refresh_attr_flags can hit stale
+    ; type_cache entries whose TC_VALUE may already have been freed.  In
+    ; free-threaded mode, also quiesce concurrent type_cache and IC readers.
+    ; type_refresh_attr_flags stamps a fresh version after mutation.
     push rdi
     push rsi
     push rdx
@@ -1335,10 +1335,14 @@ DEF_FUNC type_setattr
     mov rdi, rbx
     extern type_clear_version_tree
     call type_clear_version_tree
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .ts_pre_mut_pop
     extern type_cache_quiesce
     call type_cache_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
+.ts_pre_mut_pop:
     pop rdx
     pop rdx
     pop rsi
@@ -1415,8 +1419,6 @@ DEF_FUNC type_setattr
     extern set_no_attribute_store   ; a delete is a set, as far as the wording goes
     call set_no_attribute_store
 .ts_restore_fail:
-    cmp byte [rel rt_threaded], 0
-    je .ts_fail
     mov rdi, rbx
     extern type_bump_version_tree
     call type_bump_version_tree
