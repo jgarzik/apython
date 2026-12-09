@@ -436,6 +436,23 @@ align 4
 ; own reflected arm uses, hoisted so both can name it.
 cmp_swap_table_shared:
     dd PY_GT, PY_GE, PY_EQ, PY_NE, PY_LT, PY_LE
+; Per-op fused compare-and-branch tables indexed by PY_LT..PY_GE (0..5).
+int_cmp_jf_ops:
+    db OP_COMPARE_OP_INT_JUMP_AE, OP_COMPARE_OP_INT_JUMP_A
+    db OP_COMPARE_OP_INT_JUMP_NE, OP_COMPARE_OP_INT_JUMP_E
+    db OP_COMPARE_OP_INT_JUMP_BE, OP_COMPARE_OP_INT_JUMP_B
+int_cmp_jt_ops:
+    db OP_COMPARE_OP_INT_JUMP_B,  OP_COMPARE_OP_INT_JUMP_BE
+    db OP_COMPARE_OP_INT_JUMP_E,  OP_COMPARE_OP_INT_JUMP_NE
+    db OP_COMPARE_OP_INT_JUMP_A,  OP_COMPARE_OP_INT_JUMP_AE
+float_cmp_jf_ops:
+    db OP_COMPARE_OP_FLOAT_LT_JF, OP_COMPARE_OP_FLOAT_LE_JF
+    db OP_COMPARE_OP_FLOAT_NE_JT, OP_COMPARE_OP_FLOAT_EQ_JT
+    db OP_COMPARE_OP_FLOAT_GT_JF, OP_COMPARE_OP_FLOAT_GE_JF
+float_cmp_jt_ops:
+    db OP_COMPARE_OP_FLOAT_LT_JT, OP_COMPARE_OP_FLOAT_LE_JT
+    db OP_COMPARE_OP_FLOAT_EQ_JT, OP_COMPARE_OP_FLOAT_NE_JT
+    db OP_COMPARE_OP_FLOAT_GT_JT, OP_COMPARE_OP_FLOAT_GE_JT
 section .text.hot
 
 ;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
@@ -1633,6 +1650,8 @@ DEF_FUNC_BARE op_compare_op
     ; Both immediate int: specialize (skip jump-fusion while hooks are active)
     cmp qword [rel eval_hook_mask], 0
     jne .cmp_spec_int_plain
+    cmp ecx, 5
+    ja .cmp_spec_int_plain
     cmp byte [rbx + 2], 114    ; POP_JUMP_IF_FALSE
     je .cmp_specialize_jump_false
     cmp byte [rbx + 2], 115    ; POP_JUMP_IF_TRUE
@@ -1641,10 +1660,14 @@ DEF_FUNC_BARE op_compare_op
     mov byte [rbx - 2], OP_COMPARE_OP_INT
     jmp .cmp_do_compare
 .cmp_specialize_jump_false:
-    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_FALSE
+    lea rax, [rel int_cmp_jf_ops]
+    mov al, [rax + rcx]
+    mov byte [rbx - 2], al
     jmp .cmp_do_compare
 .cmp_specialize_jump_true:
-    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_TRUE
+    lea rax, [rel int_cmp_jt_ops]
+    mov al, [rax + rcx]
+    mov byte [rbx - 2], al
 
 .cmp_do_compare:
     ; Biased immediate ints are strictly monotonic unsigned: setae/setbe
@@ -1678,6 +1701,8 @@ DEF_FUNC_BARE op_compare_op
 .cmp_float_pair_ok:
     cmp qword [rel eval_hook_mask], 0
     jne .cmp_spec_float_plain
+    cmp ecx, 5
+    ja .cmp_spec_float_plain
     cmp byte [rbx + 2], 114     ; POP_JUMP_IF_FALSE
     je .cmp_spec_float_jf
     cmp byte [rbx + 2], 115     ; POP_JUMP_IF_TRUE
@@ -1686,10 +1711,14 @@ DEF_FUNC_BARE op_compare_op
     mov byte [rbx - 2], OP_COMPARE_OP_FLOAT
     jmp .cmp_float_rerun
 .cmp_spec_float_jf:
-    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_FALSE
+    lea rax, [rel float_cmp_jf_ops]
+    mov al, [rax + rcx]
+    mov byte [rbx - 2], al
     jmp .cmp_float_rerun
 .cmp_spec_float_jt:
-    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_TRUE
+    lea rax, [rel float_cmp_jt_ops]
+    mov al, [rax + rcx]
+    mov byte [rbx - 2], al
 .cmp_float_rerun:
     VUNDROP 2
     sub rbx, 2

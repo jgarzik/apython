@@ -176,6 +176,7 @@ test_code_lnotab
 test_code_localsplus
 test_code_replace
 test_collections_module
+test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
 test_comparisons

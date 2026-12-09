@@ -668,106 +668,110 @@ DEF_FUNC_BARE op_compare_op_float
 END_FUNC op_compare_op_float
 
 ;; ============================================================================
-;; op_compare_op_float_jump_false (212) -> nothing; branches and dispatches
-;;
-;; COMPARE_OP_FLOAT fused with the POP_JUMP_IF_FALSE that follows.  No bool
-;; object is built at all: the flags decide the branch directly.
+;; Per-opcode fused int compare-and-branch handlers (State 0).
+;; Macro-fused cmp + jcc with fallthrough DISPATCH and dedicated taken DISPATCH.
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_float_jump_false
-    FLOAT_PAIR_OR_DEOPT_M .cfjf_deopt
-    ucomisd xmm0, xmm1
-    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
-    ; Skip CACHE (2) + POP_JUMP_IF_FALSE (2) = 4 bytes; its arg is at rbx+3.
-    movzx edx, byte [rbx + 3]
+%macro CMP_INT_JUMP_S0 2        ; %1 = handler name, %2 = jcc to take jump
+DEF_FUNC_BARE %1
+    INT_PAIR_OR_DEOPT %%deopt
+    VDROP 2
+    cmp rdx, rax
+    %2 %%take
+    DISPATCH_SKIP 2
+%%take:
+    movzx ecx, byte [rbx + 3]
     add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jnz .cfjf_no_jump              ; truthy -> do not jump
-    lea rbx, [rbx + rdx*2]
-.cfjf_no_jump:
-    VDROP 2                     ; both operands are immediates
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cfjf_deopt:
+%%deopt:
     mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_float_jump_false
+END_FUNC %1
+%endmacro
+
+CMP_INT_JUMP_S0 op_compare_op_int_jump_ae, jae
+CMP_INT_JUMP_S0 op_compare_op_int_jump_a,  ja
+CMP_INT_JUMP_S0 op_compare_op_int_jump_ne, jne
+CMP_INT_JUMP_S0 op_compare_op_int_jump_e,  je
+CMP_INT_JUMP_S0 op_compare_op_int_jump_be, jbe
+CMP_INT_JUMP_S0 op_compare_op_int_jump_b,  jb
 
 ;; ============================================================================
-;; op_compare_op_float_jump_true (213) -> nothing; branches and dispatches
-;;
-;; The same fused with POP_JUMP_IF_TRUE, so the branch is taken when the
-;; comparison holds rather than when it does not.
+;; Per-opcode fused float compare-and-branch handlers (State 0, NaN-safe).
+;; Swapping ucomisd operands to (xmm1, xmm0) for < / <= makes ja/jae false on
+;; NaN and jbe/jb true on NaN in a single branch.
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_float_jump_true
-    FLOAT_PAIR_OR_DEOPT_M .cfjt_deopt
-    ucomisd xmm0, xmm1
-    FLOAT_CMP_BIT               ; eax = 1 unordered, 2 less, 4 greater, 8 equal
-    ; Skip CACHE (2) + POP_JUMP_IF_TRUE (2) = 4 bytes; its arg is at rbx+3.
-    movzx edx, byte [rbx + 3]
+%macro CMP_FLOAT_ORD_JUMP_S0 4  ; %1 = name, %2 = lhs xmm, %3 = rhs xmm, %4 = jcc
+DEF_FUNC_BARE %1
+    FLOAT_PAIR_OR_DEOPT_M %%deopt
+    VDROP 2
+    ucomisd %2, %3
+    %4 %%take
+    DISPATCH_SKIP 2
+%%take:
+    movzx ecx, byte [rbx + 3]
     add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jz .cfjt_no_jump              ; falsy -> do not jump
-    lea rbx, [rbx + rdx*2]
-.cfjt_no_jump:
-    VDROP 2                     ; both operands are immediates
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cfjt_deopt:
+%%deopt:
     mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_float_jump_true
+END_FUNC %1
+%endmacro
+
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_lt_jf, xmm1, xmm0, jbe
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_le_jf, xmm1, xmm0, jb
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_gt_jf, xmm0, xmm1, jbe
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_ge_jf, xmm0, xmm1, jb
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_lt_jt, xmm1, xmm0, ja
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_le_jt, xmm1, xmm0, jae
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_gt_jt, xmm0, xmm1, ja
+CMP_FLOAT_ORD_JUMP_S0 op_compare_op_float_ge_jt, xmm0, xmm1, jae
 
 ;; ============================================================================
-;; op_compare_op_int_jump_false (210) -> nothing; branches and dispatches
-;;
-;; Guard: both TOS and TOS1 must be SmallInt.
-;; On guard failure: deopt back to COMPARE_OP (107).
-;; ecx = arg, (op << 4) | mask of true outcomes.
-;; Followed by 1 CACHE entry (2 bytes), then POP_JUMP_IF_FALSE (2 bytes).
+;; op_compare_op_float_ne_jt (233) -> DISPATCH (EQ+JF / NE+JT; NaN jumps)
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_int_jump_false
-    INT_PAIR_OR_DEOPT .cijf_deopt
-    ; cmp on the biased Values, read unsigned, is the signed comparison
-    cmp rdx, rax
-    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
-    ; Skip CACHE (2) + POP_JUMP_IF_FALSE (2) = 4 bytes; its arg is at rbx+3.
-    movzx edx, byte [rbx + 3]
+DEF_FUNC_BARE op_compare_op_float_ne_jt
+    FLOAT_PAIR_OR_DEOPT_M .cfne_deopt
+    VDROP 2
+    ucomisd xmm0, xmm1
+    jp .cfne_take
+    jne .cfne_take
+    DISPATCH_SKIP 2
+.cfne_take:
+    movzx ecx, byte [rbx + 3]
     add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jnz .cijf_no_jump           ; truthy -> do not jump
-    lea rbx, [rbx + rdx*2]
-.cijf_no_jump:
-    VDROP 2                     ; both operands are immediates
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cijf_deopt:
-    mov byte [rbx - 2], 107     ; deopt to COMPARE_OP
+.cfne_deopt:
+    mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_int_jump_false
+END_FUNC op_compare_op_float_ne_jt
 
 ;; ============================================================================
-;; op_compare_op_int_jump_true (211) -> nothing; branches and dispatches
-;;
-;; Same as above but jumps when comparison is TRUE.
+;; op_compare_op_float_eq_jt (234) -> DISPATCH (EQ+JT / NE+JF; NaN falls through)
 ;; ============================================================================
-DEF_FUNC_BARE op_compare_op_int_jump_true
-    INT_PAIR_OR_DEOPT .cijt_deopt
-    ; cmp on the biased Values, read unsigned, is the signed comparison
-    cmp rdx, rax
-    INT_CMP_BIT                 ; eax = 2 less, 4 greater, 8 equal
-    movzx edx, byte [rbx + 3]
+DEF_FUNC_BARE op_compare_op_float_eq_jt
+    FLOAT_PAIR_OR_DEOPT_M .cfeq_deopt
+    VDROP 2
+    ucomisd xmm0, xmm1
+    jp .cfeq_fall
+    je .cfeq_take
+.cfeq_fall:
+    DISPATCH_SKIP 2
+.cfeq_take:
+    movzx ecx, byte [rbx + 3]
     add rbx, 4
-    test eax, ecx               ; the oparg carries the mask of true outcomes
-    jz .cijt_no_jump            ; falsy -> do not jump
-    lea rbx, [rbx + rdx*2]
-.cijt_no_jump:
-    VDROP 2                     ; both operands are immediates
+    lea rbx, [rbx + rcx * 2]
     DISPATCH
-.cijt_deopt:
-    mov byte [rbx - 2], 107     ; deopt to COMPARE_OP
+.cfeq_deopt:
+    mov byte [rbx - 2], 107
     sub rbx, 2
     DISPATCH
-END_FUNC op_compare_op_int_jump_true
+END_FUNC op_compare_op_float_eq_jt
 
 ;; ============================================================================
 ;; op_binary_op_inplace_add_unicode (10) -> nothing; appends and dispatches

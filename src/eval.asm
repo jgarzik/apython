@@ -27,8 +27,16 @@ extern op_binary_op_or_int
 extern op_binary_op_xor_int
 extern op_binary_op_remainder_int
 extern op_compare_op_float
-extern op_compare_op_float_jump_false
-extern op_compare_op_float_jump_true
+extern op_compare_op_float_lt_jf
+extern op_compare_op_float_le_jf
+extern op_compare_op_float_gt_jf
+extern op_compare_op_float_ge_jf
+extern op_compare_op_float_lt_jt
+extern op_compare_op_float_le_jt
+extern op_compare_op_float_gt_jt
+extern op_compare_op_float_ge_jt
+extern op_compare_op_float_ne_jt
+extern op_compare_op_float_eq_jt
 extern op_load_fast_load_fast
 extern op_store_fast_load_fast
 extern op_load_fast_load_const
@@ -139,8 +147,12 @@ extern op_store_subscr_list_int
 extern op_binary_op_add_int
 extern op_binary_op_subtract_int
 extern op_compare_op_int
-extern op_compare_op_int_jump_false
-extern op_compare_op_int_jump_true
+extern op_compare_op_int_jump_ae
+extern op_compare_op_int_jump_a
+extern op_compare_op_int_jump_ne
+extern op_compare_op_int_jump_e
+extern op_compare_op_int_jump_be
+extern op_compare_op_int_jump_b
 extern op_binary_op_add_float
 extern op_binary_op_subtract_float
 extern op_binary_op_multiply_float
@@ -212,10 +224,22 @@ extern op_binary_op_remainder_int_s1
 extern op_binary_op_lshift_int_s1
 extern op_binary_op_rshift_int_s1
 extern op_binary_op_truediv_int_s1
-extern op_compare_op_int_jump_false_s1
-extern op_compare_op_int_jump_true_s1
-extern op_compare_op_float_jump_false_s1
-extern op_compare_op_float_jump_true_s1
+extern op_compare_op_int_jump_ae_s1
+extern op_compare_op_int_jump_a_s1
+extern op_compare_op_int_jump_ne_s1
+extern op_compare_op_int_jump_e_s1
+extern op_compare_op_int_jump_be_s1
+extern op_compare_op_int_jump_b_s1
+extern op_compare_op_float_lt_jf_s1
+extern op_compare_op_float_le_jf_s1
+extern op_compare_op_float_gt_jf_s1
+extern op_compare_op_float_ge_jf_s1
+extern op_compare_op_float_lt_jt_s1
+extern op_compare_op_float_le_jt_s1
+extern op_compare_op_float_gt_jt_s1
+extern op_compare_op_float_ge_jt_s1
+extern op_compare_op_float_ne_jt_s1
+extern op_compare_op_float_eq_jt_s1
 extern op_binary_op_add_int_store_fast_s1
 extern op_binary_op_subtract_int_store_fast_s1
 
@@ -1831,10 +1855,10 @@ opcode_table:
     dq op_binary_op_rshift_int      ; 207 = BINARY_OP_RSHIFT_INT (apython-only)
     dq op_binary_op_power_int         ; 208 = BINARY_OP_POWER_INT (apython-only)
     dq op_binary_op_truediv_int     ; 209 = BINARY_OP_TRUEDIV_INT (apython-only)
-    dq op_compare_op_int_jump_false     ; 210 = COMPARE_OP_INT_JUMP_FALSE (superinstruction)
-    dq op_compare_op_int_jump_true      ; 211 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
-    dq op_compare_op_float_jump_false   ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE (superinstruction)
-    dq op_compare_op_float_jump_true    ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE (superinstruction)
+    dq op_compare_op_int_jump_ae        ; 210 = COMPARE_OP_INT_JUMP_AE (superinstruction)
+    dq op_compare_op_int_jump_a         ; 211 = COMPARE_OP_INT_JUMP_A (superinstruction)
+    dq op_compare_op_float_lt_jf        ; 212 = COMPARE_OP_FLOAT_LT_JF (superinstruction)
+    dq op_compare_op_float_le_jf        ; 213 = COMPARE_OP_FLOAT_LE_JF (superinstruction)
     dq op_load_fast_load_fast           ; 214 = LOAD_FAST_LOAD_FAST (superinstruction)
     dq op_store_fast_load_fast          ; 215 = STORE_FAST_LOAD_FAST (superinstruction)
     dq op_load_fast_load_const          ; 216 = LOAD_FAST_LOAD_CONST (superinstruction)
@@ -1844,18 +1868,18 @@ opcode_table:
     dq op_binary_op_subtract_int_store_fast ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST (superinstruction)
     dq op_for_iter_range_store_fast     ; 221 = FOR_ITER_RANGE_STORE_FAST (superinstruction)
     dq op_call_list_append_pop          ; 222 = CALL_LIST_APPEND_POP (superinstruction)
-    dq op_unimplemented      ; 223
-    dq op_unimplemented      ; 224
-    dq op_unimplemented      ; 225
-    dq op_unimplemented      ; 226
-    dq op_unimplemented      ; 227
-    dq op_unimplemented      ; 228
-    dq op_unimplemented      ; 229
-    dq op_unimplemented      ; 230
-    dq op_unimplemented      ; 231
-    dq op_unimplemented      ; 232
-    dq op_unimplemented      ; 233
-    dq op_unimplemented      ; 234
+    dq op_compare_op_int_jump_ne        ; 223 = COMPARE_OP_INT_JUMP_NE (superinstruction)
+    dq op_compare_op_int_jump_e         ; 224 = COMPARE_OP_INT_JUMP_E (superinstruction)
+    dq op_compare_op_int_jump_be        ; 225 = COMPARE_OP_INT_JUMP_BE (superinstruction)
+    dq op_compare_op_int_jump_b         ; 226 = COMPARE_OP_INT_JUMP_B (superinstruction)
+    dq op_compare_op_float_gt_jf        ; 227 = COMPARE_OP_FLOAT_GT_JF (superinstruction)
+    dq op_compare_op_float_ge_jf        ; 228 = COMPARE_OP_FLOAT_GE_JF (superinstruction)
+    dq op_compare_op_float_lt_jt        ; 229 = COMPARE_OP_FLOAT_LT_JT (superinstruction)
+    dq op_compare_op_float_le_jt        ; 230 = COMPARE_OP_FLOAT_LE_JT (superinstruction)
+    dq op_compare_op_float_gt_jt        ; 231 = COMPARE_OP_FLOAT_GT_JT (superinstruction)
+    dq op_compare_op_float_ge_jt        ; 232 = COMPARE_OP_FLOAT_GE_JT (superinstruction)
+    dq op_compare_op_float_ne_jt        ; 233 = COMPARE_OP_FLOAT_NE_JT (superinstruction)
+    dq op_compare_op_float_eq_jt        ; 234 = COMPARE_OP_FLOAT_EQ_JT (superinstruction)
     dq op_unimplemented      ; 235
     dq op_unimplemented      ; 236
     dq op_unimplemented      ; 237
@@ -1979,10 +2003,10 @@ opcode_table_s1:
     dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
     S1_SPILL 208
     dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
-    dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
-    dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
-    dq op_compare_op_float_jump_false_s1 ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE
-    dq op_compare_op_float_jump_true_s1  ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE
+    dq op_compare_op_int_jump_ae_s1      ; 210 = COMPARE_OP_INT_JUMP_AE
+    dq op_compare_op_int_jump_a_s1       ; 211 = COMPARE_OP_INT_JUMP_A
+    dq op_compare_op_float_lt_jf_s1      ; 212 = COMPARE_OP_FLOAT_LT_JF
+    dq op_compare_op_float_le_jf_s1      ; 213 = COMPARE_OP_FLOAT_LE_JF
     dq op_load_fast_load_fast_s1         ; 214 = LOAD_FAST_LOAD_FAST
     dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
     dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
@@ -1992,7 +2016,19 @@ opcode_table_s1:
     dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
     S1_SPILL 221              ; FOR_ITER_RANGE_STORE_FAST
     dq op_call_list_append_pop_s1              ; 222 = CALL_LIST_APPEND_POP
-    S1_SPILL 223, 255
+    dq op_compare_op_int_jump_ne_s1      ; 223 = COMPARE_OP_INT_JUMP_NE
+    dq op_compare_op_int_jump_e_s1       ; 224 = COMPARE_OP_INT_JUMP_E
+    dq op_compare_op_int_jump_be_s1      ; 225 = COMPARE_OP_INT_JUMP_BE
+    dq op_compare_op_int_jump_b_s1       ; 226 = COMPARE_OP_INT_JUMP_B
+    dq op_compare_op_float_gt_jf_s1      ; 227 = COMPARE_OP_FLOAT_GT_JF
+    dq op_compare_op_float_ge_jf_s1      ; 228 = COMPARE_OP_FLOAT_GE_JF
+    dq op_compare_op_float_lt_jt_s1      ; 229 = COMPARE_OP_FLOAT_LT_JT
+    dq op_compare_op_float_le_jt_s1      ; 230 = COMPARE_OP_FLOAT_LE_JT
+    dq op_compare_op_float_gt_jt_s1      ; 231 = COMPARE_OP_FLOAT_GT_JT
+    dq op_compare_op_float_ge_jt_s1      ; 232 = COMPARE_OP_FLOAT_GE_JT
+    dq op_compare_op_float_ne_jt_s1      ; 233 = COMPARE_OP_FLOAT_NE_JT
+    dq op_compare_op_float_eq_jt_s1      ; 234 = COMPARE_OP_FLOAT_EQ_JT
+    S1_SPILL 235, 255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
@@ -2273,10 +2309,22 @@ opn_BINARY_OP_LSHIFT_INT: db "BINARY_OP_LSHIFT_INT", 0
 opn_BINARY_OP_RSHIFT_INT: db "BINARY_OP_RSHIFT_INT", 0
 opn_BINARY_OP_POWER_INT: db "BINARY_OP_POWER_INT", 0
 opn_BINARY_OP_TRUEDIV_INT: db "BINARY_OP_TRUEDIV_INT", 0
-opn_COMPARE_OP_INT_JUMP_FALSE: db "COMPARE_OP_INT_JUMP_FALSE", 0
-opn_COMPARE_OP_INT_JUMP_TRUE: db "COMPARE_OP_INT_JUMP_TRUE", 0
-opn_COMPARE_OP_FLOAT_JUMP_FALSE: db "COMPARE_OP_FLOAT_JUMP_FALSE", 0
-opn_COMPARE_OP_FLOAT_JUMP_TRUE: db "COMPARE_OP_FLOAT_JUMP_TRUE", 0
+opn_COMPARE_OP_INT_JUMP_AE: db "COMPARE_OP_INT_JUMP_AE", 0
+opn_COMPARE_OP_INT_JUMP_A: db "COMPARE_OP_INT_JUMP_A", 0
+opn_COMPARE_OP_INT_JUMP_NE: db "COMPARE_OP_INT_JUMP_NE", 0
+opn_COMPARE_OP_INT_JUMP_E: db "COMPARE_OP_INT_JUMP_E", 0
+opn_COMPARE_OP_INT_JUMP_BE: db "COMPARE_OP_INT_JUMP_BE", 0
+opn_COMPARE_OP_INT_JUMP_B: db "COMPARE_OP_INT_JUMP_B", 0
+opn_COMPARE_OP_FLOAT_LT_JF: db "COMPARE_OP_FLOAT_LT_JF", 0
+opn_COMPARE_OP_FLOAT_LE_JF: db "COMPARE_OP_FLOAT_LE_JF", 0
+opn_COMPARE_OP_FLOAT_GT_JF: db "COMPARE_OP_FLOAT_GT_JF", 0
+opn_COMPARE_OP_FLOAT_GE_JF: db "COMPARE_OP_FLOAT_GE_JF", 0
+opn_COMPARE_OP_FLOAT_LT_JT: db "COMPARE_OP_FLOAT_LT_JT", 0
+opn_COMPARE_OP_FLOAT_LE_JT: db "COMPARE_OP_FLOAT_LE_JT", 0
+opn_COMPARE_OP_FLOAT_GT_JT: db "COMPARE_OP_FLOAT_GT_JT", 0
+opn_COMPARE_OP_FLOAT_GE_JT: db "COMPARE_OP_FLOAT_GE_JT", 0
+opn_COMPARE_OP_FLOAT_NE_JT: db "COMPARE_OP_FLOAT_NE_JT", 0
+opn_COMPARE_OP_FLOAT_EQ_JT: db "COMPARE_OP_FLOAT_EQ_JT", 0
 opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
 opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
 opn_UNPACK_SEQUENCE_TWO_TUPLE: db "UNPACK_SEQUENCE_TWO_TUPLE", 0
@@ -2506,10 +2554,10 @@ opcode_names:
     dq opn_BINARY_OP_RSHIFT_INT       ; 207
     dq opn_BINARY_OP_POWER_INT        ; 208
     dq opn_BINARY_OP_TRUEDIV_INT      ; 209
-    dq opn_COMPARE_OP_INT_JUMP_FALSE  ; 210
-    dq opn_COMPARE_OP_INT_JUMP_TRUE   ; 211
-    dq opn_COMPARE_OP_FLOAT_JUMP_FALSE ; 212
-    dq opn_COMPARE_OP_FLOAT_JUMP_TRUE ; 213
+    dq opn_COMPARE_OP_INT_JUMP_AE     ; 210
+    dq opn_COMPARE_OP_INT_JUMP_A      ; 211
+    dq opn_COMPARE_OP_FLOAT_LT_JF     ; 212
+    dq opn_COMPARE_OP_FLOAT_LE_JF     ; 213
     dq opn_LOAD_FAST_LOAD_FAST        ; 214
     dq opn_STORE_FAST_LOAD_FAST       ; 215
     dq opn_LOAD_FAST_LOAD_CONST       ; 216
@@ -2519,18 +2567,18 @@ opcode_names:
     dq opn_BINARY_OP_SUBTRACT_INT_STORE_FAST ; 220
     dq opn_FOR_ITER_RANGE_STORE_FAST  ; 221
     dq opn_unknown                    ; 222
-    dq opn_unknown                    ; 223
-    dq opn_unknown                    ; 224
-    dq opn_unknown                    ; 225
-    dq opn_unknown                    ; 226
-    dq opn_unknown                    ; 227
-    dq opn_unknown                    ; 228
-    dq opn_unknown                    ; 229
-    dq opn_unknown                    ; 230
-    dq opn_unknown                    ; 231
-    dq opn_unknown                    ; 232
-    dq opn_unknown                    ; 233
-    dq opn_unknown                    ; 234
+    dq opn_COMPARE_OP_INT_JUMP_NE     ; 223
+    dq opn_COMPARE_OP_INT_JUMP_E      ; 224
+    dq opn_COMPARE_OP_INT_JUMP_BE     ; 225
+    dq opn_COMPARE_OP_INT_JUMP_B      ; 226
+    dq opn_COMPARE_OP_FLOAT_GT_JF     ; 227
+    dq opn_COMPARE_OP_FLOAT_GE_JF     ; 228
+    dq opn_COMPARE_OP_FLOAT_LT_JT     ; 229
+    dq opn_COMPARE_OP_FLOAT_LE_JT     ; 230
+    dq opn_COMPARE_OP_FLOAT_GT_JT     ; 231
+    dq opn_COMPARE_OP_FLOAT_GE_JT     ; 232
+    dq opn_COMPARE_OP_FLOAT_NE_JT     ; 233
+    dq opn_COMPARE_OP_FLOAT_EQ_JT     ; 234
     dq opn_unknown                    ; 235
     dq opn_unknown                    ; 236
     dq opn_unknown                    ; 237
