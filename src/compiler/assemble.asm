@@ -839,7 +839,7 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov [rbp - AL_OUT], rsi
     mov r13, [rbx + CompUnit.instrs + Buf.len]
     mov [rbp - AL_N], r13
-    mov eax, [rbx + CompUnit.firstline]
+    movsxd rax, dword [rbx + CompUnit.firstline]
     mov [rbp - AL_CUR], rax
     mov qword [rbp - AL_I], 0
 
@@ -857,7 +857,7 @@ DEF_FUNC asm_linetable, AL_FRAME
     mov rdx, r12
     shl rdx, INSTR_SHIFT
     add rax, rdx
-    mov ecx, [rax + Instr.line]
+    movsxd rcx, dword [rax + Instr.line]
     test byte [rax + Instr.flags], IF_LINE0
     jnz .line_zero
     test byte [rax + Instr.flags], IF_NOLINE
@@ -879,6 +879,8 @@ DEF_FUNC asm_linetable, AL_FRAME
     jl .line_only
     mov [rbp - AL_COL], rdx
     mov edx, [rax + Instr.end_col]
+    test edx, edx
+    jl .line_only
     mov [rbp - AL_ECOL], rdx
     mov edx, [rax + Instr.end_line]
     sub edx, ecx

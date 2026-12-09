@@ -3,7 +3,7 @@
 # its number, and a new crash fails the target.
 # Whole packages outside the mission scope retain only the crash check.
 # Regenerate with: bash tests/pkg_probe.sh --record
-pass test_ast 164
+pass test_ast 165
 pass test_asyncio 2574
 pass test_concurrent_futures 252
 pass test_ctypes 520

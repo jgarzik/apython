@@ -3,6 +3,7 @@
 # A name here that stops matching is a regression; a name missing
 # from here that starts matching should be added in the same commit.
 test_312_12_parity
+test_312_12_parity_2
 test_abc
 test_abc_spoofed_class
 test_abc_weakrefs
