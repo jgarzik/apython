@@ -1830,7 +1830,8 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     test rax, rax
     jz .bslc_try_dunder
     call rax
-    ERR_NULL_JUMP
+    test rax, rax
+    jz .bslc_err
 
 .bslc_have_result:
     push rax
@@ -1860,13 +1861,20 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rsi, [rbp - BSLC_SLICE]
     lea rdx, [rel dunder_getitem]
     call dunder_call_2
-    ERR_PENDING_JUMP
+    ERR_PENDING .bslc_err
     test rax, rax
     jz .bslc_not_subscriptable
     jmp .bslc_have_result
 
 .bslc_not_subscriptable:
+    mov rdi, [rbp - BSLC_SLICE]
+    DECREF_OBJ_VM rdi, rcx
     RAISE exc_TypeError_type, "object is not subscriptable"
+
+.bslc_err:
+    mov rdi, [rbp - BSLC_SLICE]
+    DECREF_OBJ_VM rdi, rcx
+    jmp eval_exception_unwind
 END_FUNC op_binary_slice
 
 ;; ============================================================================
@@ -1907,7 +1915,8 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     jz .sslc_try_dunder
     call rax
     movsxd rax, eax
-    ERR_M1_JUMP
+    cmp rax, -1
+    je .sslc_err
 
 .sslc_stored:
 
@@ -1936,11 +1945,18 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     extern dunder_call_3
     lea rcx, [rel dunder_setitem]
     call dunder_call_3
-    ERR_PENDING_JUMP
+    ERR_PENDING .sslc_err
     jmp .sslc_stored
 
 .sslc_no_ass:
+    mov rdi, [rbp - SSLC_SLICE]
+    DECREF_OBJ_VM rdi, rcx
     RAISE exc_TypeError_type, "object does not support slice assignment"
+
+.sslc_err:
+    mov rdi, [rbp - SSLC_SLICE]
+    DECREF_OBJ_VM rdi, rcx
+    jmp eval_exception_unwind
 END_FUNC op_store_slice
 
 ;; ============================================================================
