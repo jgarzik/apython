@@ -1642,7 +1642,8 @@ def check_handler_vm_regs(files):
     """
     ev = open('src/eval.asm').read()
     handlers = set(re.findall(r'^\s*dq\s+(op_\w+)', ev, re.M))
-    vm_handlers = handlers | {'eval_inline_resume', 'eval_hook_thunk'}
+    vm_handlers = handlers | {'eval_inline_resume', 'eval_hook_thunk',
+                              'eval_frame_inline'}
     vm_all = vm_handlers | {'eval_frame', 'eval_dispatch', 'eval_return',
                             'eval_exception_unwind'}
     bad = []

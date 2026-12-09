@@ -42,8 +42,7 @@
 section .text.hot
 
 extern opcode_table
-extern eval_frame
-extern eval_inline_ret_bug
+extern eval_frame_inline
 extern eval_exception_unwind
 extern frame_alloc_inline
 extern frame_free
@@ -245,31 +244,15 @@ DEF_FUNC_BARE op_call_py_exact_args
     jb .cpe_zero
 
 .cpe_run:
-    ; Hand the frame to eval_frame WITHOUT calling it.
+    ; Hand the frame to eval_frame_inline WITHOUT calling it (rax = code,
+    ; rdi = callee frame, r12 = caller frame with disp_ip/disp_sp published,
+    ; r15 = ThreadState*, rsp 16-byte aligned).
     ;
-    ; Two words say everything the far side needs.  entry_kind tells
-    ; eval_return that this frame has no return address to go back to, so that
-    ; after its restore -- which is unchanged, and which is what puts rbx, r12,
-    ; r13 and every eval global back to the caller's -- it jumps to
-    ; eval_inline_resume instead of returning.  entry_slots is what the resume
-    ; cannot work out for itself once the frame is gone: how many value-stack
-    ; slots this call consumed.
+    ; rbx is deliberately NOT advanced past the CACHE entries here:
+    ; PUBLISH_FRAME left disp_ip pointing at the CALL word, which the
+    ; unwinder reads on exception and eval_inline_resume advances by 8.
     mov rdi, r11
-    ; The word where a return address would be.  It is a real address, not
-    ; padding: if entry_kind is ever wrong, a `ret` lands on a named
-    ; fatal_error rather than in the middle of the value stack.  It also
-    ; supplies the parity -- a handler is entered with rsp 16-aligned, `call`
-    ; would have left rsp 8 past that, and eval_frame's push list is counted
-    ; from there.  Get this wrong and every libc call inside the callee is
-    ; misaligned.
-    push eval_inline_ret_bug    ; one instruction: -no-pie puts .text below
-                                ; 2**31, so the immediate sign-extends to
-                                ; itself
-    ;
-    ; rbx is deliberately NOT advanced past the CACHE entries here.  The
-    ; unwinder needs the CALL address published in PyFrame.disp_ip when
-    ; the callee raises. The resume advances rbx past the CACHE entries.
-    jmp eval_frame
+    jmp eval_frame_inline
 
 .cpe_frame_slow:
     ; Out of line, and the only place this handler calls anything: the region
@@ -366,7 +349,7 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     test rax, rax
     jz .eir_propagate
     VPUSH rax
-    add rbx, 6                          ; skip 3 CACHE entries
+    add rbx, 8                          ; skip 2B CALL + 3 CACHE entries (6B)
     ; A specialised handler is a second copy of the generic one, and a check
     ; added to only one of them shows up only on cold sites.
     CHECK_EVAL_SIGNALS

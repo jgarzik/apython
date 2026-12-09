@@ -120,10 +120,7 @@ def disassemble(binary):
     return insns
 
 
-# Reached by `ret` rather than call or jmp: the poisoned return address an
-# inline frame push leaves where `call eval_frame` would have.  The handler
-# pushed it at handler parity, so popping it lands back there.
-RET_ENTERED = {"eval_inline_ret_bug": 0}
+RET_ENTERED = {}
 
 # name -> {(parity, jumping function, jump address)}, for --why.
 ENTRY_SOURCES = {}

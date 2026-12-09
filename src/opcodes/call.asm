@@ -895,7 +895,6 @@ DEF_FUNC op_call_function_ex
 .cfex_alloc_merged:
     call ap_malloc
     mov [rbp - CFX_MERGED], rax
-    mov [r15 + ThreadState.cfex_merged_pending], rax  ; register for exception cleanup
 
     ; Copy positional args from tuple to merged buffer
     mov rsi, [rbp - CFX_ARGS]
@@ -924,7 +923,6 @@ DEF_FUNC op_call_function_ex
     mov rdi, [rbp - CFX_NKW]
     call tuple_new
     mov [rbp - CFX_KWNAMES], rax
-    mov [r15 + ThreadState.cfex_kwnames_pending], rax  ; register for exception cleanup
 
     ; Iterate kwargs dict entries, copy values to merged buffer and keys to kw_names
     mov r12, [rbp - CFX_KWARGS]
@@ -994,13 +992,10 @@ DEF_FUNC op_call_function_ex
     ; Clear kw_names_pending
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
-    ; Free merged buffer and clear pending
-    mov qword [r15 + ThreadState.cfex_merged_pending], 0
+    ; Free merged buffer and DECREF kw_names tuple
     mov rdi, [rbp - CFX_MERGED]
     call ap_free
 
-    ; DECREF kw_names tuple and clear pending
-    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
     mov rdi, [rbp - CFX_KWNAMES]
     call obj_decref
 
