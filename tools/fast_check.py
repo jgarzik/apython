@@ -40,7 +40,11 @@ def cap_vmem():
 
 def run(argv, oracle=False):
     try:
-        p = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE,
+        # stdin is /dev/null on both sides: a test that adopts fd 0 (as
+        # socket(fileno=...) does) would otherwise see whatever the caller's
+        # stdin is, and the cached oracle output outlives that caller.
+        p = subprocess.run(argv, cwd=ROOT, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=TIMEOUT,
                            preexec_fn=cap_vmem if oracle else None)
         out = p.stdout
