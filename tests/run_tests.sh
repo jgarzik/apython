@@ -9,6 +9,10 @@ PYTHON=python3
 TESTDIR=tests
 TIMEOUT=60          # no test should take anywhere near this; a hang must not
                     # wedge the run until CI's own job limit kills it
+ORACLE_VMEM_KIB=8388608  # the oracle's address-space cap, 8 GiB: under
+                    # vm.overcommit_memory=1 an absurd allocation SUCCEEDS,
+                    # and the tests that ask for one expect the MemoryError
+                    # a default host gives; without a cap CPython is killed
 PASS=0
 FAIL=0
 SKIP=0
@@ -172,7 +176,7 @@ for test_py in "$TESTDIR"/test_*.py; do
     if [ -f "$expected_file" ]; then
         expected=$(cat "$expected_file")
     else
-        expected=$(timeout $TIMEOUT $PYTHON "$test_py" 2>&1) || true
+        expected=$(ulimit -v $ORACLE_VMEM_KIB; timeout $TIMEOUT $PYTHON "$test_py" 2>&1) || true
     fi
 
     # tests/srcpkg exists to be imported from source.  Producing the expected
