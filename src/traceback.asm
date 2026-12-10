@@ -173,6 +173,51 @@ DEF_FUNC_BARE code_addr2line
 END_FUNC code_addr2line
 
 ;; ============================================================================
+;; tb_lineno_of(rdi = PyTracebackObject*) -> rax = its tb_lineno
+;; ABI: preserve (every register but rax)
+;;
+;; The one way to read tb_lineno: decodes TB_LINENO_LAZY from tb_lasti the
+;; first time and stores the answer.  Two threads decoding at once store the
+;; same value.
+;; ============================================================================
+global tb_lineno_of
+DEF_FUNC_BARE tb_lineno_of
+    mov rax, [rdi + PyTracebackObject.tb_lineno]
+    push rax
+    mov rax, TB_LINENO_LAZY
+    cmp [rsp], rax
+    pop rax
+    jne .tlo_ret
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov r9, rdi
+    push r9                         ; 9 pushes + return address: aligned
+    mov rsi, [rdi + PyTracebackObject.tb_lasti]
+    mov rdi, [rdi + PyTracebackObject.tb_code]
+    sar rsi, 1                      ; byte offset -> code units
+    call code_addr2line
+    pop r9
+    movsx rax, eax
+    mov [r9 + PyTracebackObject.tb_lineno], rax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+.tlo_ret:
+    ret
+END_FUNC tb_lineno_of
+
+;; ============================================================================
 ;; code_addr2line_strict(rdi = PyCodeObject*, rsi = instruction offset in code units)
 ;;   -> eax = line number (>= 0, including explicit line 0 for empty modules),
 ;;            or -1 for PY_CODE_LOCATION_INFO_NONE (code 15) / uncovered
@@ -575,13 +620,13 @@ DEF_FUNC traceback_here, TH_FRAME
     jz .th_no_code
     ; The code object must outlive the frame it came from.
     INCREF rdi
-    mov rsi, [rbp - TH_LASTI]
-    test rsi, rsi
-    js .th_no_code
-    sar rsi, 1                      ; byte offset -> code units
-    call code_addr2line
-    movsx rax, eax
+    cmp qword [rbp - TH_LASTI], 0
+    jl .th_no_code
+    ; The line is decoded when someone reads it (tb_lineno_of).  An exception
+    ; raised and caught in Python builds an entry per frame it crosses, and
+    ; decoding each line table from byte zero was ~4% of copy.deepcopy.
     mov rcx, [rbp - TH_TB]
+    mov rax, TB_LINENO_LAZY
     mov [rcx + PyTracebackObject.tb_lineno], rax
 .th_no_code:
     mov rdi, [rbp - TH_FRM]

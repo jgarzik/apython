@@ -20,6 +20,29 @@
 %include "value.inc"
 
 extern ap_strcmp
+extern tb_lineno_of
+
+; TB_LINENO dst -- dst = tb_lineno of the traceback in rbx, decoded on first
+; read (TB_LINENO_LAZY).  Every other register keeps its value; two pushes
+; keep the call's alignment as it was.
+%macro TB_LINENO 1
+%ifidni %1, rax
+    push rdi
+    push rdi
+    mov rdi, rbx
+    call tb_lineno_of
+    pop rdi
+    pop rdi
+%else
+    push rax
+    push rdi
+    mov rdi, rbx
+    call tb_lineno_of
+    pop rdi
+    mov %1, rax
+    pop rax
+%endif
+%endmacro
 extern builtin_func_type
 extern dict_get
 extern exc_SyntaxError_type
@@ -1163,7 +1186,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     mov rax, [rbx + PyTracebackObject.tb_code]
     cmp rax, [rbp - TP_LASTC]
     jne .tp_newrun
-    mov rax, [rbx + PyTracebackObject.tb_lineno]
+    TB_LINENO rax
     cmp rax, [rbp - TP_LASTL]
     je .tp_samerun
 .tp_newrun:
@@ -1174,7 +1197,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
 .tp_run_reset:
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov [rbp - TP_LASTC], rax
-    mov rax, [rbx + PyTracebackObject.tb_lineno]
+    TB_LINENO rax
     mov [rbp - TP_LASTL], rax
     mov qword [rbp - TP_CNT], 0
 .tp_samerun:
@@ -1192,7 +1215,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     call tb_write_str
     CSTRING rdi, `", line `
     call tb_write_cstr
-    mov rdi, [rbx + PyTracebackObject.tb_lineno]
+    TB_LINENO rdi
     call tb_write_dec
     CSTRING rdi, ", in "
     call tb_write_cstr
@@ -1203,7 +1226,7 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     call tb_write_cstr
     mov rax, [rbx + PyTracebackObject.tb_code]
     mov rdi, [rax + PyCodeObject.co_filename]
-    mov rsi, [rbx + PyTracebackObject.tb_lineno]
+    TB_LINENO rsi
     mov rdx, rax
     mov rcx, [rbx + PyTracebackObject.tb_lasti]
     test rcx, rcx

@@ -281,7 +281,9 @@ DEF_FUNC traceback_getattr
     ret
 
 .tb_get_lineno:
-    mov rax, [rbx + PyTracebackObject.tb_lineno]
+    mov rdi, rbx
+    extern tb_lineno_of
+    call tb_lineno_of
     V_PACK_I64 rax, rdx
     pop r12
     pop rbx
@@ -308,8 +310,10 @@ DEF_FUNC traceback_getattr
     leave
     ret
 .tb_make_frame:
+    mov rdi, rbx
+    call tb_lineno_of
+    mov rsi, rax
     mov rdi, [rbx + PyTracebackObject.tb_code]
-    mov rsi, [rbx + PyTracebackObject.tb_lineno]
     mov rdx, [rbx + PyTracebackObject.tb_lasti]
     extern frameobj_from_code
     call frameobj_from_code
