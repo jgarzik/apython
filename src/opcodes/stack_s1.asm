@@ -69,8 +69,13 @@ END_FUNC op_pop_top_s1
 
 ;; ============================================================================
 ;; op_return_value_s1 (83) -> eval_return (returns cached TOS in r14)
+;;
+;; Publishes its position as op_return_value does: a frame object that
+;; outlives the frame is detached on the way out and keeps disp_ip as its
+;; last line.  Without it, that line was the frame's last CALL.
 ;; ============================================================================
 DEF_FUNC_BARE op_return_value_s1
+    PUBLISH_FRAME
     mov rax, r14
     mov qword [r12 + PyFrame.instr_ptr], 0
     jmp eval_return

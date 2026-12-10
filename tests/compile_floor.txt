@@ -444,6 +444,7 @@ test_frame_clear_generator
 test_frame_code_replacement
 test_frame_lineno
 test_frame_live
+test_frame_return_lineno
 test_frame_object_cycles
 test_frames_and_time
 test_frozen_importlib_names
