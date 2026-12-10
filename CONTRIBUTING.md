@@ -134,6 +134,9 @@ Conformance and benchmark figures come from these tools:
   per-type `tests/run_<type>_bench.sh` scripts, and
   `tests/run_thread_bench.sh` time apython against CPython on the same
   `.pyc`, after checking that both produce the same output.
+  `tests/run_stdlib_bench.sh` times standard-library work in-process, one
+  case per process, pinned to one core, and exits nonzero when a case falls
+  below `FLOOR` (0.95x of CPython).
 - **A/B of two builds.** `tools/ab_bench.py` times two binaries interleaved
   on one pinned core, and `tools/hot_ir.py` turns callgrind output into
   per-function and per-instruction counts.
