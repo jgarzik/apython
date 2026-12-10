@@ -387,6 +387,7 @@ DEF_FUNC sre_state_init, SSI_FRAME
     call ap_malloc
     mov [rbx + SRE_State.marks], rax
     mov qword [rbx + SRE_State.marks_count], SRE_MARKS_INITIAL
+    mov qword [rbx + SRE_State.marks_size], SRE_MARKS_INITIAL  ; all uninitialised
     mov rdi, rbx
     call sre_state_reset_marks
 
@@ -727,12 +728,15 @@ END_FUNC sre_stack_push
 ;; sre_state_reset_marks(rdi = SRE_State* state) -> nothing
 ;;
 ;; Every attempt at a new starting position begins here, and so does the
-;; state's own construction.  The whole array goes back to -1: clearing only
-;; marks_size would leave the values a failed attempt wrote, and the next
-;; attempt's marks_size can rise back over them.
+;; state's own construction.  Every slot at or above marks_size already reads
+;; -1: a mark is written only by sre_state_set_mark, which raises marks_size
+;; over it, or by sre_restore_marks, which clears what it lowers marks_size
+;; past.  So only the slots below marks_size go back to -1.  Clearing the
+;; whole array instead was a fifth of every re.search().
 ;; ============================================================================
 global sre_state_reset_marks
 DEF_FUNC_BARE sre_state_reset_marks
+    mov rcx, [rdi + SRE_State.marks_size]
     mov qword [rdi + SRE_State.marks_size], 0
     mov qword [rdi + SRE_State.lastmark], -1
     mov qword [rdi + SRE_State.lastindex], -1
@@ -740,7 +744,6 @@ DEF_FUNC_BARE sre_state_reset_marks
     mov rax, [rdi + SRE_State.marks]
     test rax, rax
     jz .srm_done
-    mov rcx, [rdi + SRE_State.marks_count]
 .srm_loop:
     test rcx, rcx
     jz .srm_done
@@ -2636,6 +2639,7 @@ END_FUNC sre_save_marks
 ;; Restore marks from snapshot.
 ;; ============================================================================
 SRM_S1    equ 8             ; spill slots, by nesting depth
+SRM_OLD   equ 16            ; marks_size before the restore
 SRM_FRAME equ 16            ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     push rbx
@@ -2644,6 +2648,8 @@ DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     mov r12, rdi               ; saved data
 
     ; Restore header
+    mov rcx, [rbx + SRE_State.marks_size]
+    mov [rbp - SRM_OLD], rcx
     mov rcx, [r12]             ; marks_size
     mov [rbx + SRE_State.marks_size], rcx
     mov rcx, [r12 + 8]        ; lastmark
@@ -2679,14 +2685,14 @@ DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     mov rcx, [rbp - SRM_S1]
 
 .restore_done:
-    ; Above the restored size sit the marks the abandoned branch wrote.  They
-    ; were harmless while marks_size gated every read; now that the array
-    ; itself carries the sentinel, a later mark can raise marks_size back over
-    ; them and they would read as matches.
+    ; Above the restored size sit the marks the abandoned branch wrote, all
+    ; below the old marks_size.  A later mark can raise marks_size back over
+    ; them, so they go back to -1 -- which keeps every slot at or above
+    ; marks_size reading -1 (see sre_state_reset_marks).
     mov rax, [rbx + SRE_State.marks]
     test rax, rax
     jz .restore_out
-    mov rdx, [rbx + SRE_State.marks_count]
+    mov rdx, [rbp - SRM_OLD]
 .restore_clear:
     cmp rcx, rdx
     jge .restore_out

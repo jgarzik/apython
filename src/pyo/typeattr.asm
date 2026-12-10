@@ -1752,6 +1752,11 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; case and type_getattr_meta another 12%.  Two byte compares now stand in
     ; front of the lot.  The second byte is read only when the first is an
     ; underscore, so an empty name reads its NUL terminator and stops.
+    ;
+    ; A dunder that gets this far still met an ap_strcmp per rung -- about
+    ; twenty for `Enum.__members__` or `cls.__new__`.  Each rung is guarded by
+    ; a compare of the name's byte length against its literal's, so a dunder
+    ; makes one or two calls instead.
     cmp byte [rbx + PyStrObject.data], '_'
     jne .tga_walk
     cmp byte [rbx + PyStrObject.data + 1], '_'
@@ -1759,97 +1764,136 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 
     ; Check for __class__ (data descriptor on metatype: wins over class MRO
     ; and avoids returning object.__dict__['__class__'] unbound on a class).
+    cmp qword [rbx + PyStrObject.ob_size], 9
+    jne .tga_len1
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__class__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_class
+.tga_len1:
 
     ; Check for __name__: compare name string data with "__name__"
+    cmp qword [rbx + PyStrObject.ob_size], 8
+    jne .tga_len_name
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tga_name_str]
     call ap_strcmp
     test eax, eax
     jz .tga_return_name
+.tga_len_name:
 
     ; A builtin type's __qualname__ is its __name__, and its __module__ is
     ; "builtins".  Neither existed, so `ValueError.__qualname__` was an
     ; AttributeError -- and CPython's traceback and warnings machinery reads
     ; both off an exception's type.  A heaptype sets them in its own dict,
     ; which the walk below finds first.
+    cmp qword [rbx + PyStrObject.ob_size], 12
+    jne .tga_len2
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__qualname__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_qualname
+.tga_len2:
 
+    cmp qword [rbx + PyStrObject.ob_size], 10
+    jne .tga_len3
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__module__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_module
+.tga_len3:
 
+    cmp qword [rbx + PyStrObject.ob_size], 8
+    jne .tga_len4
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dict__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_dict
+.tga_len4:
 
+    cmp qword [rbx + PyStrObject.ob_size], 7
+    jne .tga_len5
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__mro__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_mro
+.tga_len5:
 
+    cmp qword [rbx + PyStrObject.ob_size], 9
+    jne .tga_len6
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__bases__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_bases
+.tga_len6:
 
+    cmp qword [rbx + PyStrObject.ob_size], 8
+    jne .tga_len7
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__base__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_base
+.tga_len7:
 
     ; The instance layout, as CPython reports it.  These are getsets on the
     ; metatype in CPython, so they are data descriptors and win over anything
     ; a class body puts under the same name -- hence the check here, ahead of
     ; the tp_dict walk, rather than after it.
+    cmp qword [rbx + PyStrObject.ob_size], 13
+    jne .tga_len8
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__basicsize__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_basicsize
+.tga_len8:
 
+    cmp qword [rbx + PyStrObject.ob_size], 12
+    jne .tga_len9
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__itemsize__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_itemsize
+.tga_len9:
 
+    cmp qword [rbx + PyStrObject.ob_size], 14
+    jne .tga_len10
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dictoffset__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_dictoffset
+.tga_len10:
 
+    cmp qword [rbx + PyStrObject.ob_size], 17
+    jne .tga_len11
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__weakrefoffset__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_weakrefoffset
+.tga_len11:
 
     ; __flags__ is computed rather than read, but it is a data descriptor on
     ; the metatype in CPython for the same reason as the three above, so it
     ; has to be answered here too -- otherwise `type.__flags__` finds the
     ; getset in type's own dict and hands back the descriptor.
+    cmp qword [rbx + PyStrObject.ob_size], 9
+    jne .tga_len12
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__flags__"
     call ap_strcmp
     test eax, eax
     jz .tga_return_flags
+.tga_len12:
 
     ; These two are answered from the class's OWN dict and nothing else, so
     ; they belong in front of the walk -- CPython answers both from a getset on
@@ -1858,35 +1902,50 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; they were, `class Sub(Base): pass` reported BASE's annotations, and
     ; because the dict is handed out by reference
     ; `Sub.__annotations__['y'] = str` then wrote into Base's.
+    cmp qword [rbx + PyStrObject.ob_size], 15
+    jne .tga_len13
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__annotations__"
     call ap_strcmp
     test eax, eax
     jz .tga_annotations
+.tga_len13:
 
+    cmp qword [rbx + PyStrObject.ob_size], 19
+    jne .tga_len14
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__abstractmethods__"
     call ap_strcmp
     test eax, eax
     jz .tga_abstractmethods
+.tga_len14:
 
+    cmp qword [rbx + PyStrObject.ob_size], 15
+    jne .tga_len15
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__type_params__"
     call ap_strcmp
     test eax, eax
     jz .tga_type_params
+.tga_len15:
 
+    cmp qword [rbx + PyStrObject.ob_size], 18
+    jne .tga_len16
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
     call ap_strcmp
     test eax, eax
     jz .tga_text_sig
+.tga_len16:
 
+    cmp qword [rbx + PyStrObject.ob_size], 7
+    jne .tga_len17
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__doc__"
     call ap_strcmp
     test eax, eax
     jz .tga_doc
+.tga_len17:
 
     ; Pin an owned reference to tp_mro if present so __bases__ mutation during
     ; a custom key's __eq__ cannot switch or free the MRO mid-lookup.

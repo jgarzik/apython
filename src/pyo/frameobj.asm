@@ -191,8 +191,10 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     mov [rbx + PyFrameObject.f_builtins], rax
     INCREF_V rax, rcx
 
-    mov rdi, rbx
-    call frameobj_refresh_pos
+    ; No position yet: f_lineno and f_lasti are read through
+    ; frameobj_refresh_pos, which asks the live frame.  logging.findCaller
+    ; makes a view of every frame it walks, and decoding a line table for
+    ; each was a third of logging.info().
 
     ; Tracked last: every field it traverses is filled by now, and gc_track
     ; can collect.
@@ -217,7 +219,8 @@ END_FUNC frameobj_new
 ;;
 ;; Recompute f_lineno and f_lasti from where the live frame is NOW.  A
 ;; detached view keeps what it was left with; that is the whole point of
-;; detaching.
+;; detaching.  frameobj_detach leaves only f_lasti and marks f_lineno
+;; FO_LINENO_LAZY; the line is decoded from f_lasti here, once, if anyone asks.
 ;;
 ;; Every frame's position is its PyFrame.disp_ip, which DISPATCH writes on
 ;; each instruction: the innermost frame's is the instruction running, an
@@ -231,7 +234,7 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     mov rbx, rdi
     mov rcx, [rbx + PyFrameObject.f_frame]
     test rcx, rcx
-    jz .frp_done                ; detached: what it holds is what it gets
+    jz .frp_detached
     ; Nothing is written unless there is a real answer.  A frame that has run
     ; to completion has no IP left to read, and zeroing first meant that the
     ; refresh frameobj_detach makes on the way out threw away the last
@@ -254,6 +257,7 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     ; is indexed in code units, so the two are kept apart here.
     mov [rbx + PyFrameObject.f_lasti], rsi
     shr rsi, 1                  ; code units are two bytes
+.frp_line:
     push rsi
     sub rsp, 8
     extern code_addr2line_strict
@@ -308,7 +312,55 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     pop rbx
     leave
     ret
+.frp_detached:
+    ; What it holds is what it gets -- unless that is the lazy mark detach
+    ; left, which says "the line of f_lasti, not yet decoded".
+    mov rax, FO_LINENO_LAZY
+    cmp [rbx + PyFrameObject.f_lineno], rax
+    jne .frp_done
+    mov rdi, [rbx + PyFrameObject.f_code]
+    mov rsi, [rbx + PyFrameObject.f_lasti]
+    shr rsi, 1
+    jmp .frp_line
 END_FUNC frameobj_refresh_pos
+
+;; ============================================================================
+;; frameobj_capture_pos(rdi = a PyFrameObject*) -> nothing
+;;
+;; What frameobj_detach needs: f_lasti from the live frame, which costs a
+;; subtraction, and f_lineno marked FO_LINENO_LAZY so frameobj_refresh_pos
+;; decodes it on demand.  Most views die unread -- every frame
+;; logging.findCaller walks -- and decoding each one's line table on the way
+;; out was most of what detaching cost.  A frame with no IP to read takes the
+;; full refresh, which answers it from what the view already holds.
+;; ============================================================================
+DEF_FUNC_LOCAL frameobj_capture_pos
+    mov rcx, [rdi + PyFrameObject.f_frame]
+    test rcx, rcx
+    jz .fcp_full
+    mov rax, [rdi + PyFrameObject.f_code]
+    test rax, rax
+    jz .fcp_full
+    mov rsi, [rcx + PyFrame.disp_ip]
+    test rsi, rsi
+    jnz .fcp_have_ip
+    mov rsi, [rcx + PyFrame.instr_ptr]
+.fcp_have_ip:
+    test rsi, rsi
+    jz .fcp_full
+    lea rax, [rax + PyCodeObject.co_code]
+    sub rsi, rax
+    js .fcp_full
+    mov [rdi + PyFrameObject.f_lasti], rsi
+    mov rax, FO_LINENO_LAZY
+    mov [rdi + PyFrameObject.f_lineno], rax
+    leave
+    ret
+.fcp_full:
+    call frameobj_refresh_pos
+    leave
+    ret
+END_FUNC frameobj_capture_pos
 
 ;; ============================================================================
 ;; frameobj_for(rdi = a live PyFrame*) -> rax = an OWNED PyFrameObject*, or 0
@@ -375,7 +427,7 @@ DEF_FUNC frameobj_detach, FDT_FRAME
 
     ; The position, while the IP is still meaningful.
     mov rdi, rbx
-    call frameobj_refresh_pos
+    call frameobj_capture_pos
 
     ; And f_back, while prev_frame is still readable.  A frame object that
     ; outlives its frame keeps a working chain outward -- which is what

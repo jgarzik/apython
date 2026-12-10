@@ -149,20 +149,10 @@ END_FUNC weakref_chain
 ;;
 ;; __weakref__, which CPython answers from *tp_weaklistoffset: the HEAD of the
 ;; object's weak reference list, or None when there is none.  The links are in
-;; the side table here rather than in a slot, so the head has to be picked out
-;; of the chain -- and "head" is not simply "entry zero", for two reasons:
-;;
-;;   - ref_clear ZEROES a dying reference's slot in place rather than removing
-;;     it, so the list keeps NULL holes and ob_size never shrinks.  Reading
-;;     entry zero answered a hole as a NULL Value, which the getset wrapper
-;;     turns into "attribute is not readable" -- so `p.__weakref__` raised
-;;     instead of answering None once its only reference had died.
-;;   - CPython puts the callback-free reference at the head and appends the
-;;     ones with callbacks after it, and this tree appends both.  Measured:
-;;     with a basic and a callback reference alive, CPython's __weakref__ is
-;;     the basic one whichever order they were made in, and with only a
-;;     callback reference it is that.  So: the first live entry with no
-;;     callback, else the first live entry, else None.
+;; the side table here rather than in a slot, and weakref_make keeps the chain
+;; in CPython's order, so the head is entry zero.  The scan below still asks
+;; for the first live callback-free entry, else the first live entry: an entry
+;; whose count has reached zero is dying and not yet unlinked by ref_clear.
 ;;
 ;; Shaped as a tp_getattr because it is registered as a GS_NAMED getset on every
 ;; class that adds weak-referenceability; the name is not read.
@@ -400,17 +390,17 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     test rdi, rdi
     jz .wrc_done
     mov [rbp - WC_LIST], rdi
-    ; Invoke callbacks in LIFO order (most recently registered runs first),
-    ; matching CPython's PyObject_ClearWeakRefs head-insertion list order.
-    mov rax, [rdi + PyListObject.ob_size]
-    mov [rbp - WC_IDX], rax
+    ; Invoke callbacks from the head of the chain, as CPython's
+    ; PyObject_ClearWeakRefs does.  weakref_make keeps CPython's order, so
+    ; callback references run newest first.
+    mov qword [rbp - WC_IDX], 0
 .cb_loop:
     mov rcx, [rbp - WC_IDX]
-    test rcx, rcx
-    jle .cb_done
-    dec rcx
-    mov [rbp - WC_IDX], rcx
     mov rax, [rbp - WC_LIST]
+    cmp rcx, [rax + PyListObject.ob_size]
+    jge .cb_done
+    lea rdx, [rcx + 1]
+    mov [rbp - WC_IDX], rdx
     mov rdx, [rax + PyListObject.ob_item]
     mov rbx, [rdx + rcx*8]
     test rbx, rbx
@@ -734,11 +724,67 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     call obj_decref             ; the table holds it now (refcnt >= 2)
     mov rax, [rbp - WM_S1]
 .have_chain:
+    mov [rbp - WM_S1], rax
     mov rdi, rax
     mov rsi, rbx
     call list_append          ; err: a chain lives in the side table and is never handed to Python
     mov rdi, rbx
     call obj_decref             ; undo list_append's ref (refcnt >= 2)
+
+    ; Move the new reference from the tail to CPython's position.  The chain
+    ; starts with the "basic" references -- the callback-free exact ref, then
+    ; the callback-free proxy -- and everything else goes right after them,
+    ; newest first.  getweakrefs() and __weakref__ read this order.
+    mov rax, [rbp - WM_S1]
+    mov rdx, [rax + PyListObject.ob_item]   ; append may have moved it
+    mov rcx, [rax + PyListObject.ob_size]
+    dec rcx                     ; rcx = the new entry's index = old length
+    xor r8d, r8d                ; r8 = its destination
+    xor r10d, r10d              ; r10 = 1 when it is the basic proxy
+    cmp qword [rbp - WM_CB], 0
+    jne .pos_scan
+    mov r9, [rbp - WM_TYPE]
+    IS_TYPE r9, weakref_type
+    je .pos_have                ; the basic ref is the head
+    IS_TYPE r9, proxy_type
+    je .pos_basic_proxy
+    IS_TYPE r9, callableproxy_type
+    jne .pos_scan
+.pos_basic_proxy:
+    mov r10d, 1
+.pos_scan:
+    test rcx, rcx
+    jz .pos_have
+    mov r9, [rdx]
+    cmp qword [r9 + PyWeakRefObject.wr_callback], 0
+    jne .pos_have
+    IS_OBJ_TYPE r9, weakref_type
+    jne .pos_after_ref
+    mov r8d, 1                  ; after the basic ref
+.pos_after_ref:
+    test r10d, r10d
+    jnz .pos_have               ; the basic proxy goes right after the ref
+    cmp r8, rcx
+    jae .pos_have
+    mov r9, [rdx + r8*8]
+    cmp qword [r9 + PyWeakRefObject.wr_callback], 0
+    jne .pos_have
+    IS_OBJ_TYPE r9, proxy_type
+    je .pos_after_proxy
+    IS_OBJ_TYPE r9, callableproxy_type
+    jne .pos_have
+.pos_after_proxy:
+    inc r8                      ; and after the basic proxy
+.pos_have:
+    cmp rcx, r8
+    jbe .pos_placed
+    mov r9, [rdx + rcx*8 - 8]
+    mov [rdx + rcx*8], r9
+    dec rcx
+    jmp .pos_have
+.pos_placed:
+    mov [rdx + r8*8], rbx
+
     mov rax, [rel weakref_table]
     mov rax, [rax + PyDictObject.ob_size]
     mov [rel weakref_live], rax
@@ -1449,7 +1495,20 @@ DEF_FUNC ref_clear
     inc r8
     jmp .rc_scan
 .rc_hit:
-    mov qword [rdx + r8*8], 0
+    ; Close the gap in order.  A hole left here was scanned by every later
+    ; creation, so a live referent whose references kept dying made
+    ; weakref.ref() quadratic and grew its chain without bound.
+    dec rcx
+    mov [rax + PyListObject.ob_size], rcx
+.rc_shift:
+    cmp r8, rcx
+    jae .rc_shifted
+    mov r9, [rdx + r8*8 + 8]
+    mov [rdx + r8*8], r9
+    inc r8
+    jmp .rc_shift
+.rc_shifted:
+    mov qword [rdx + rcx*8], 0
 .rc_unlinked:
     mov r12, [rbx + PyWeakRefObject.wr_callback]
     mov qword [rbx + PyWeakRefObject.wr_callback], 0

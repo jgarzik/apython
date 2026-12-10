@@ -30,6 +30,7 @@ extern set_new
 extern set_add
 extern set_contains
 extern str_from_cstr_heap
+extern str_intern_cstr
 extern module_new
 extern builtin_func_new
 extern obj_incref
@@ -51,56 +52,38 @@ extern notimpl_singleton
 section .text
 
 ;; ============================================================================
-;; abc_state_get(rdi = cls, rsi = name cstr) -> rax = Value, or 0 if absent
-;; Reads the class's own tp_dict.  Borrowed; the caller does not own it.
+;; abc_state_get(rdi = cls, rsi = key, an abck_* string) -> rax = Value, or 0
+;; Reads the class's own tp_dict.  The answer is owned.
+;;
+;; The keys are interned once, by abc_module_create.  Building each from its C
+;; string per call -- allocate, hash, probe, free, two or three times per
+;; isinstance() against an ABC -- was a third of that isinstance.
 ;; ============================================================================
-AG_CLS   equ 8
-AG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL abc_state_get, AG_FRAME
-    push rbx
-    mov [rbp - AG_CLS], rdi
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rax, [rbp - AG_CLS]
-    mov rdi, [rax + PyTypeObject.tp_dict]
+DEF_FUNC_BARE_LOCAL abc_state_get
+    mov rdi, [rdi + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .absent
-    mov rsi, rbx
-    call dict_get_mro
-    mov rdi, rbx
-    mov rbx, rax
-    call obj_decref
-    mov rax, rbx
-    pop rbx
-    leave
-    ret
+    jmp dict_get_mro
 .absent:
-    mov rdi, rbx
-    call obj_decref
     xor eax, eax
-    pop rbx
-    leave
     ret
 END_FUNC abc_state_get
 
 ;; ============================================================================
-;; abc_state_set(rdi = cls, rsi = name cstr, rdx = value Value) -> rax = 0
+;; abc_state_set(rdi = cls, rsi = key, an abck_* string, rdx = value Value)
+;;   -> rax = 0
 ;; Fails: -1
 ;; Stores into the class's own tp_dict, creating it if the type has none.
 ;; ============================================================================
 AS_CLS   equ 8
-AS_VAL   equ 16
-AS_FRAME equ 24            ; + 1 push = 32, 16-aligned
+AS_KEY   equ 16
+AS_VAL   equ 24
+AS_FRAME equ 32            ; 24 + 8 pad, + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL abc_state_set, AS_FRAME
-    push rbx
     mov [rbp - AS_CLS], rdi
+    mov [rbp - AS_KEY], rsi
     mov [rbp - AS_VAL], rdx
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rax, [rbp - AS_CLS]
-    mov rdi, [rax + PyTypeObject.tp_dict]
+    mov rdi, [rdi + PyTypeObject.tp_dict]
     test rdi, rdi
     jnz .have_dict
     call dict_new
@@ -108,20 +91,15 @@ DEF_FUNC_LOCAL abc_state_set, AS_FRAME
     mov [rcx + PyTypeObject.tp_dict], rax
     mov rdi, rax
 .have_dict:
-    mov rsi, rbx
+    mov rsi, [rbp - AS_KEY]
     mov rdx, [rbp - AS_VAL]
-    call dict_set       ; err: returned to the caller, once the name is released
-    mov rdi, rbx
-    mov rbx, rax                ; dict_set's answer, across the release
-    call obj_decref
-    mov rax, rbx
-    pop rbx
+    call dict_set       ; err: returned to the caller
     leave
     ret
 END_FUNC abc_state_set
 
 ;; ============================================================================
-;; abc_fresh_set(rdi = cls, rsi = name cstr) -> rax = the new set (borrowed)
+;; abc_fresh_set(rdi = cls, rsi = key, an abck_* string) -> rax = the new set (borrowed)
 ;; Fails: 0
 ;; ============================================================================
 AF_CLS   equ 8
@@ -450,7 +428,7 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     test rbx, rbx
     jz .ca_store
     mov rdi, rbx
-    CSTRING rsi, "__abstractmethods__"
+    mov rsi, [rel abck_abstractmethods]
     call abc_state_get
     mov r12, rax
     test r12, r12
@@ -538,7 +516,7 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     lea rcx, [rel frozenset_type]
     mov [rax + PyObject.ob_type], rcx   ; the name set is immutable
     mov rdi, [rbp - CA_CLS]
-    CSTRING rsi, "__abstractmethods__"
+    mov rsi, [rel abck_abstractmethods]
     mov rdx, rax
     call abc_state_set
     ERR_M1 .ca_fail
@@ -577,19 +555,19 @@ DEF_FUNC abc_init_func, AI_FRAME
     jz .bad
 
     mov rdi, [rbp - AI_CLS]
-    CSTRING rsi, "_abc_registry"
+    mov rsi, [rel abck_registry]
     call abc_fresh_set
     ERR_NULL .ai_fail
     mov rdi, [rbp - AI_CLS]
-    CSTRING rsi, "_abc_cache"
+    mov rsi, [rel abck_cache]
     call abc_fresh_set
     ERR_NULL .ai_fail
     mov rdi, [rbp - AI_CLS]
-    CSTRING rsi, "_abc_negative_cache"
+    mov rsi, [rel abck_negative_cache]
     call abc_fresh_set
     ERR_NULL .ai_fail
     mov rdi, [rbp - AI_CLS]
-    CSTRING rsi, "_abc_negative_cache_version"
+    mov rsi, [rel abck_negative_cache_version]
     mov rdx, [rel abc_invalidation_counter]
     V_PACK_I64 rdx, rcx
     call abc_state_set
@@ -847,7 +825,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov qword [rbp - SC_NEG], 0
 
     ; 1. the positive cache
-    CSTRING rsi, "_abc_cache"
+    mov rsi, [rel abck_cache]
     call abc_state_get
     mov [rbp - SC_CACHE], rax
     test rax, rax
@@ -871,7 +849,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
 
     ; 2. the negative cache, invalidated when the token has moved on
     mov rdi, [rbp - SC_CLS]
-    CSTRING rsi, "_abc_negative_cache_version"
+    mov rsi, [rel abck_negative_cache_version]
     call abc_state_get
     mov rcx, rax
     V_TO_I64 rax
@@ -881,13 +859,13 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     cmp rax, [rel abc_invalidation_counter]
     jge .neg_current
     mov rdi, [rbp - SC_CLS]
-    CSTRING rsi, "_abc_negative_cache"
+    mov rsi, [rel abck_negative_cache]
     call abc_fresh_set
     ERR_NULL .error
     INCREF rax                  ; own a ref uniformly with abc_state_get
     mov [rbp - SC_NEG], rax
     mov rdi, [rbp - SC_CLS]
-    CSTRING rsi, "_abc_negative_cache_version"
+    mov rsi, [rel abck_negative_cache_version]
     mov rdx, [rel abc_invalidation_counter]
     V_PACK_I64 rdx, rcx
     call abc_state_set
@@ -896,7 +874,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
 
 .neg_current:
     mov rdi, [rbp - SC_CLS]
-    CSTRING rsi, "_abc_negative_cache"
+    mov rsi, [rel abck_negative_cache]
     call abc_state_get
     mov [rbp - SC_NEG], rax
     test rax, rax
@@ -1014,7 +992,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
 
     ; 5. a subclass of something registered
     mov rdi, [rbp - SC_CLS]
-    CSTRING rsi, "_abc_registry"
+    mov rsi, [rel abck_registry]
     call abc_state_get
     test rax, rax
     jz .subclasses
@@ -1512,7 +1490,7 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
 .ic_have_declared:
 
     mov rdi, [rbp - IC_CLS]
-    CSTRING rsi, "_abc_cache"
+    mov rsi, [rel abck_cache]
     call abc_state_get
     test rax, rax
     jz .full
@@ -1633,7 +1611,7 @@ DEF_FUNC abc_register_func, RG_FRAME
     jnz .cycle
 
     mov rdi, [rbp - RG_CLS]
-    CSTRING rsi, "_abc_registry"
+    mov rsi, [rel abck_registry]
     call abc_state_get
     test rax, rax
     jz .done
@@ -1716,7 +1694,7 @@ DEF_FUNC abc_get_dump_func, GD_FRAME
 
     %macro GD_SLOT 2
     mov rdi, [rbp - GD_CLS]
-    CSTRING rsi, %2
+    mov rsi, [rel %2]
     call abc_state_get
     test rax, rax
     jnz %%have
@@ -1728,10 +1706,10 @@ DEF_FUNC abc_get_dump_func, GD_FRAME
     mov [rcx + %1 * 8], rax
     %endmacro
 
-    GD_SLOT 0, "_abc_registry"
-    GD_SLOT 1, "_abc_cache"
-    GD_SLOT 2, "_abc_negative_cache"
-    GD_SLOT 3, "_abc_negative_cache_version"
+    GD_SLOT 0, abck_registry
+    GD_SLOT 1, abck_cache
+    GD_SLOT 2, abck_negative_cache
+    GD_SLOT 3, abck_negative_cache_version
 
     mov rax, [rbp - GD_TUP]
     leave
@@ -1752,7 +1730,7 @@ DEF_FUNC abc_reset_registry_func
     call abc_class_arg
     ERR_NULL .fail
     mov rdi, rax
-    CSTRING rsi, "_abc_registry"
+    mov rsi, [rel abck_registry]
     call abc_fresh_set
     ERR_NULL .fail
     LOAD_NONE rax
@@ -1778,11 +1756,11 @@ DEF_FUNC abc_reset_caches_func, RC_FRAME
     ERR_NULL .fail
     mov [rbp - RC_CLS], rax
     mov rdi, rax
-    CSTRING rsi, "_abc_cache"
+    mov rsi, [rel abck_cache]
     call abc_fresh_set
     ERR_NULL .fail
     mov rdi, [rbp - RC_CLS]
-    CSTRING rsi, "_abc_negative_cache"
+    mov rsi, [rel abck_negative_cache]
     call abc_fresh_set
     ERR_NULL .fail
     LOAD_NONE rax
@@ -1805,6 +1783,22 @@ ABC_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
 DEF_FUNC abc_module_create, ABC_FRAME
     push rbx
     push r12
+
+    ; The state keys, interned once and kept for the process (the module can
+    ; be created again by import_fresh_module; the keys are not).
+    cmp qword [rel abck_cache], 0
+    jne .keys_ready
+    %macro ABC_KEY 2
+    CSTRING rdi, %2
+    call str_intern_cstr
+    mov [rel %1], rax
+    %endmacro
+    ABC_KEY abck_registry, "_abc_registry"
+    ABC_KEY abck_negative_cache, "_abc_negative_cache"
+    ABC_KEY abck_negative_cache_version, "_abc_negative_cache_version"
+    ABC_KEY abck_abstractmethods, "__abstractmethods__"
+    ABC_KEY abck_cache, "_abc_cache"     ; last: the readiness test reads it
+.keys_ready:
 
     call dict_new
     mov r12, rax
@@ -1840,6 +1834,12 @@ END_FUNC abc_module_create
 section .data
 align 8
 abc_invalidation_counter: dq 0
+; Interned keys of the per-class ABC state in tp_dict (abc_module_create).
+abck_registry:               dq 0
+abck_cache:                  dq 0
+abck_negative_cache:         dq 0
+abck_negative_cache_version: dq 0
+abck_abstractmethods:        dq 0
 
 section .rodata
 abcm_name:                 db "_abc", 0

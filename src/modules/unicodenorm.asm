@@ -101,6 +101,13 @@ UDN_ROW_CL   equ 8
 UDN_ROW_KO   equ 12
 UDN_ROW_KL   equ 16
 
+; The lowest code point with a nonzero combining class (U+0300), which is also
+; the lowest second character of any canonical pair, and the lowest code point
+; with a decomposition (U+00A0).  Both hold in every table here, 3.2.0
+; included, so ASCII and most of Latin-1 skip the binary searches.
+UDN_FIRST_CCC    equ 0x300
+UDN_FIRST_DECOMP equ 0xA0
+
 ; Hangul, from UAX #15's own names.
 SBASE  equ 0xAC00
 LBASE  equ 0x1100
@@ -126,6 +133,8 @@ endstruc
 ;; is the answer rather than an error.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL udn_ccc_of
+    cmp edi, UDN_FIRST_CCC          ; nothing below has a combining class
+    jb .zero
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.ccc]
     mov r9, [r11 + UdnTables.ccc_count]
@@ -158,6 +167,8 @@ END_FUNC udn_ccc_of
 ;; udn_row_for(rdi = a code point) -> rax = the udn_index row, or 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL udn_row_for
+    cmp edi, UDN_FIRST_DECOMP       ; nothing below decomposes
+    jb .none
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.index]
     mov r9, [r11 + UdnTables.index_count]
@@ -234,6 +245,8 @@ DEF_FUNC_BARE_LOCAL udn_compose_pair
     ret
 
 .table:
+    cmp esi, UDN_FIRST_CCC          ; no canonical pair ends below a combiner
+    jb .none
     mov r10, rdi
     shl r10, 21
     or r10, rsi                     ; the packed key

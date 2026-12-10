@@ -1430,7 +1430,8 @@ struc PyFrameObject
     .f_locals:    resq 1  ; +48
     .f_builtins:  resq 1  ; +56
     .f_lineno:    resq 1  ; +64: where the frame was when the snapshot ran,
-                          ;      or, for a live one, recomputed on every read
+                          ;      or, for a live one, recomputed on every read;
+                          ;      FO_LINENO_LAZY: f_lasti's line, not decoded
     .f_lasti:     resq 1  ; +72: a BYTE offset into co_code, as CPython's is
     .f_frame:     resq 1  ; +80: the live PyFrame this is a view onto,
                           ;      BORROWED, or 0 once it has been detached.
@@ -1448,6 +1449,10 @@ struc PyFrameObject
     .f_fast:      resq 1  ; +128: detached localsplus Value[] array, or 0
     .f_nfast:     resq 1  ; +136: entry count of f_fast
 endstruc
+
+; frameobj_detach records only f_lasti and leaves this in f_lineno;
+; frameobj_refresh_pos decodes the line the first time it is read.
+FO_LINENO_LAZY equ 0x8000000000000000
 
 ;; ============================================================================
 ;; Exceptions, tracebacks, and the fatal error codes
@@ -1529,11 +1534,17 @@ TB_RECURSIVE_CUTOFF equ 3
 struc PyTracebackObject
     OB_HEAD
     .tb_next:   resq 1  ; +24: ptr to next traceback or NULL
-    .tb_lineno: resq 1  ; +32: line number (i64), 0 when unknown
+    .tb_lineno: resq 1  ; +32: line number (i64), 0 when unknown, or
+                        ;      TB_LINENO_LAZY: tb_lasti's line, not decoded;
+                        ;      read it through tb_lineno_of
     .tb_code:   resq 1  ; +40: owned ref to the PyCodeObject, or NULL
     .tb_lasti:  resq 1  ; +48: instruction byte offset into co_code (-1 if before start)
     .tb_frame:  resq 1  ; +56: owned ref to PyFrameObject, or NULL
 endstruc
+
+; traceback_here leaves this in tb_lineno; tb_lineno_of decodes it on first
+; read.  Most tracebacks are caught and dropped unread.
+TB_LINENO_LAZY equ 0x8000000000000000
 
 ; Fatal error codes (non-Python, internal)
 

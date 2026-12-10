@@ -17,6 +17,7 @@ set -u
 
 APYTHON=./apython
 PYTHON=python3
+ORACLE_VMEM_KIB=8388608  # as run_tests.sh: absurd allocations must fail
 TESTDIR=tests
 FLOOR=tests/compile_floor.txt
 RECORD=0
@@ -52,7 +53,7 @@ for test_py in "$TESTDIR"/test_*.py; do
     if [ -f "$TESTDIR/expected/$name.txt" ]; then
         expected=$(cat "$TESTDIR/expected/$name.txt")
     else
-        expected=$(timeout 60 $PYTHON "$test_py" 2>&1) || true
+        expected=$(ulimit -v $ORACLE_VMEM_KIB; timeout 60 $PYTHON "$test_py" 2>&1) || true
     fi
 
     # A package under tests/ that exists to be imported from source must not
@@ -116,7 +117,7 @@ for name in $SKIP; do
     if [ -f "$TESTDIR/expected/$name.txt" ]; then
         expected=$(cat "$TESTDIR/expected/$name.txt")
     else
-        expected=$(timeout 60 $PYTHON "$test_py" 2>&1) || true
+        expected=$(ulimit -v $ORACLE_VMEM_KIB; timeout 60 $PYTHON "$test_py" 2>&1) || true
     fi
     actual=$(timeout 60 $APYTHON "$test_py" 2>&1)
     if [ "$expected" = "$actual" ]; then

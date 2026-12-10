@@ -42,6 +42,11 @@ it.
 | `make check-helgrind` | Helgrind race detection over the threading tests | Touching locks, refcounting, or GC |
 | `make check-re`, `check-dtoa`, `check-round` | Large differential corpora for regex, float `repr`, and `round` | Touching those engines |
 
+For a per-commit check, `python3 tools/fast_check.py [NAME...]` runs the
+`make check` diff over `tests/test_*.py` on a thread pool and caches the
+oracle's output, in seconds rather than minutes. It skips the selftests,
+lint, and probes, so `make check` still gates a push.
+
 `check-stdlib`, `check-pkg`, and `check-re` read CPython's `Lib/` from
 `CPYTHON_LIB` and skip cleanly without it.
 
@@ -134,6 +139,9 @@ Conformance and benchmark figures come from these tools:
   per-type `tests/run_<type>_bench.sh` scripts, and
   `tests/run_thread_bench.sh` time apython against CPython on the same
   `.pyc`, after checking that both produce the same output.
+  `tests/run_stdlib_bench.sh` times standard-library work in-process, one
+  case per process, pinned to one core, and exits nonzero when a case falls
+  below `FLOOR` (0.95x of CPython).
 - **A/B of two builds.** `tools/ab_bench.py` times two binaries interleaved
   on one pinned core, and `tools/hot_ir.py` turns callgrind output into
   per-function and per-instruction counts.

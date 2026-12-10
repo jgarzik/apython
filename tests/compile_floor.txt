@@ -444,6 +444,7 @@ test_frame_clear_generator
 test_frame_code_replacement
 test_frame_lineno
 test_frame_live
+test_frame_return_lineno
 test_frame_object_cycles
 test_frames_and_time
 test_frozen_importlib_names
@@ -1105,6 +1106,7 @@ test_trace_pending_keywords
 test_traceback
 test_traceback_carets
 test_traceback_frame
+test_traceback_lazy_lineno
 test_traceback_tb_next
 test_tracemalloc
 test_tracemalloc_domains
@@ -1172,6 +1174,7 @@ test_warnings_filters
 test_warnings_frames
 test_warnings_module
 test_weakref
+test_weakref_chain_compact
 test_weakref_remove_dead_race
 test_weakref_slots_dict
 test_weakref_subclass_kwargs
