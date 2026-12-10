@@ -1172,6 +1172,7 @@ test_warnings_filters
 test_warnings_frames
 test_warnings_module
 test_weakref
+test_weakref_chain_compact
 test_weakref_remove_dead_race
 test_weakref_slots_dict
 test_weakref_subclass_kwargs
