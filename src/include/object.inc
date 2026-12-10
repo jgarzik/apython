@@ -1430,7 +1430,8 @@ struc PyFrameObject
     .f_locals:    resq 1  ; +48
     .f_builtins:  resq 1  ; +56
     .f_lineno:    resq 1  ; +64: where the frame was when the snapshot ran,
-                          ;      or, for a live one, recomputed on every read
+                          ;      or, for a live one, recomputed on every read;
+                          ;      FO_LINENO_LAZY: f_lasti's line, not decoded
     .f_lasti:     resq 1  ; +72: a BYTE offset into co_code, as CPython's is
     .f_frame:     resq 1  ; +80: the live PyFrame this is a view onto,
                           ;      BORROWED, or 0 once it has been detached.
@@ -1448,6 +1449,10 @@ struc PyFrameObject
     .f_fast:      resq 1  ; +128: detached localsplus Value[] array, or 0
     .f_nfast:     resq 1  ; +136: entry count of f_fast
 endstruc
+
+; frameobj_detach records only f_lasti and leaves this in f_lineno;
+; frameobj_refresh_pos decodes the line the first time it is read.
+FO_LINENO_LAZY equ 0x8000000000000000
 
 ;; ============================================================================
 ;; Exceptions, tracebacks, and the fatal error codes
