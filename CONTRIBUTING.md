@@ -42,6 +42,11 @@ it.
 | `make check-helgrind` | Helgrind race detection over the threading tests | Touching locks, refcounting, or GC |
 | `make check-re`, `check-dtoa`, `check-round` | Large differential corpora for regex, float `repr`, and `round` | Touching those engines |
 
+For a per-commit check, `python3 tools/fast_check.py [NAME...]` runs the
+`make check` diff over `tests/test_*.py` on a thread pool and caches the
+oracle's output, in seconds rather than minutes. It skips the selftests,
+lint, and probes, so `make check` still gates a push.
+
 `check-stdlib`, `check-pkg`, and `check-re` read CPython's `Lib/` from
 `CPYTHON_LIB` and skip cleanly without it.
 
