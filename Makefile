@@ -267,6 +267,7 @@ check: $(TARGET) lib-pyc
 	@APYTHON=./$(TARGET) $(PYTHON) tests/align_probe.py
 	@APYTHON=./$(TARGET) APYTHON_OBJDIR=$(OBJDIR) $(PYTHON) tests/binary_probe.py
 	@$(PYTHON) tests/lint_selftest.py
+	@$(PYTHON) tests/conformance_test.py
 	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
 	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
 	@APYTHON=./$(TARGET) $(PYTHON) tests/kwargs_probe.py
@@ -396,7 +397,7 @@ gen-cpython-tests: lib-pyc
 # harder corpus than tests/ -- it is CPython's own, written to be adversarial --
 # and most of the compiler's later bugs were found here.
 check-cpython-source: $(TARGET) gen-cpython-tests
-	@bash tests/cpython_source_probe.sh
+	@APYTHON=./$(TARGET) bash tests/cpython_source_probe.sh
 
 check-cpython: $(TARGET) gen-cpython-tests
 	@for t in $(CPYTHON_TESTS); do \

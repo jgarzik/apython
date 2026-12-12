@@ -1,10 +1,12 @@
-"""Host-side tests for the conformance report. Run with python3."""
+"""Host-side tests for conformance reporting and the CPython source probe."""
 
 import contextlib
 import doctest
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -127,6 +129,64 @@ class ConformanceTests(unittest.TestCase):
             module_memory_bytes("test_math", 3_000_000),
             3_000_000 * 1024,
         )
+
+
+class SourceProbeTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        (self.root / "Makefile").write_text("CPYTHON_TESTS = test_sample\n\n")
+        cache = self.root / "tests/cpython/__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "test_sample.cpython-312.pyc").touch()
+        self.floor = self.root / "tests/cpython_source_floor.txt"
+        self.floor.write_text("test_sample\n")
+        self.interpreter = self.root / "fake interpreter"
+        self.interpreter.write_text(
+            '#!/bin/bash\n'
+            'case "$1" in\n'
+            '    *.pyc) printf "Ran 1 test in 0.001s\\nOK\\n"; exit "$ORACLE_STATUS" ;;\n'
+            '    *.py) printf "Ran 1 test in 0.002s\\nOK\\n"; exit "$SOURCE_STATUS" ;;\n'
+            'esac\n'
+        )
+        self.interpreter.chmod(0o700)
+
+    def run_probe(self, *, oracle=0, source=0, record=False):
+        probe = Path(__file__).with_name("cpython_source_probe.sh").resolve()
+        command = ["bash", probe]
+        if record:
+            command.append("--record")
+        return subprocess.run(
+            command, cwd=self.root, capture_output=True,
+            text=True, check=False, timeout=10,
+            env=dict(os.environ, APYTHON=str(self.interpreter),
+                     ORACLE_STATUS=str(oracle), SOURCE_STATUS=str(source)),
+        )
+
+    def test_normalizes_successful_output(self):
+        result = self.run_probe()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 matching", result.stdout)
+
+    def test_failed_oracle_blocks_recording(self):
+        result = self.run_probe(oracle=1, record=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bytecode oracle exited with status 1", result.stdout)
+        self.assertEqual(self.floor.read_text(), "test_sample\n")
+
+    def test_failed_source_does_not_match_successful_output(self):
+        result = self.run_probe(source=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("REGRESSED", result.stdout)
+
+    def test_timeout_or_signal_blocks_recording_outside_floor(self):
+        self.floor.write_text("# No passing tests yet\n")
+        for status, verdict in [(124, "timed out: test_sample"), (139, "crashed: test_sample")]:
+            with self.subTest(status=status):
+                result = self.run_probe(source=status, record=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(verdict, result.stdout)
+                self.assertEqual(self.floor.read_text(), "# No passing tests yet\n")
 
 
 if __name__ == "__main__":
