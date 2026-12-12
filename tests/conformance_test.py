@@ -1,11 +1,22 @@
-"""Host-side tests for the conformance report. Run with python3."""
+"""Host-side tests for conformance reporting and the CPython source probe."""
 
 import contextlib
+import doctest
 import io
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from conformance import MEMORY_KIB_OVERRIDES, NAMED_MODULES, module_memory_bytes, read_outcomes, report
+from conformance import (
+    MEMORY_KIB_OVERRIDES, NAMED_MODULES, matches, module_memory_bytes,
+    read_outcomes, report, sweep,
+)
 import conformance_worker
 
 
@@ -80,6 +91,33 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual(rows[1][1], rows[0][1])
         self.assertEqual(rows[1][2], "reason")
 
+    def test_module_doctest_has_exact_scope_id(self):
+        doc = doctest.DocTest([], {}, "__main__", "test_syntax.py", 0, "")
+        buf = io.StringIO()
+        with patch.object(conformance_worker, "events", buf, create=True), \
+             patch.object(conformance_worker, "module", "test.test_syntax", create=True):
+            res = conformance_worker.RecordingResult(io.StringIO(), False, 0)
+            res.record("fail", doctest.DocTestCase(doc))
+        outcome, name, _ = json.loads(buf.getvalue())
+        self.assertEqual(outcome, "fail")
+        self.assertEqual(name, "test.test_syntax")
+        self.assertTrue(matches(name, ["test.test_syntax"]))
+        self.assertFalse(matches("test.test_syntax.SyntaxTestCase.test_invalid", [name]))
+
+    def test_retests_reach_suites_that_import_helpers(self):
+        rule = "test.pickletester.AbstractPicklingErrorTests.test_bad_ext_code"
+        args = SimpleNamespace(
+            apython=Path(sys.executable), cpython=Path(sys.executable),
+            lib=Path(sys.base_prefix), jobs=1, file_timeout=10, memory_kib=100_000,
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("conformance.run_module", return_value=("COMPLETE", set(), {})) as run, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sweep(args, [("files", "test_pickle", None)], Path(directory),
+                  {"exclude": [], "retest": [rule]})
+        self.assertEqual([(call.args[0], list(call.args[-2])) for call in run.call_args_list],
+                         [("ap", [rule]), ("cp", [])])
+
     def test_named_modules_and_memory_overrides(self):
         self.assertIn("test_runpy", NAMED_MODULES)
         self.assertIn("test_monitoring", NAMED_MODULES)
@@ -91,6 +129,64 @@ class ConformanceTests(unittest.TestCase):
             module_memory_bytes("test_math", 3_000_000),
             3_000_000 * 1024,
         )
+
+
+class SourceProbeTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        (self.root / "Makefile").write_text("CPYTHON_TESTS = test_sample\n\n")
+        cache = self.root / "tests/cpython/__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "test_sample.cpython-312.pyc").touch()
+        self.floor = self.root / "tests/cpython_source_floor.txt"
+        self.floor.write_text("test_sample\n")
+        self.interpreter = self.root / "fake interpreter"
+        self.interpreter.write_text(
+            '#!/bin/bash\n'
+            'case "$1" in\n'
+            '    *.pyc) printf "Ran 1 test in 0.001s\\nOK\\n"; exit "$ORACLE_STATUS" ;;\n'
+            '    *.py) printf "Ran 1 test in 0.002s\\nOK\\n"; exit "$SOURCE_STATUS" ;;\n'
+            'esac\n'
+        )
+        self.interpreter.chmod(0o700)
+
+    def run_probe(self, *, oracle=0, source=0, record=False):
+        probe = Path(__file__).with_name("cpython_source_probe.sh").resolve()
+        command = ["bash", probe]
+        if record:
+            command.append("--record")
+        return subprocess.run(
+            command, cwd=self.root, capture_output=True,
+            text=True, check=False, timeout=10,
+            env=dict(os.environ, APYTHON=str(self.interpreter),
+                     ORACLE_STATUS=str(oracle), SOURCE_STATUS=str(source)),
+        )
+
+    def test_normalizes_successful_output(self):
+        result = self.run_probe()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 matching", result.stdout)
+
+    def test_failed_oracle_blocks_recording(self):
+        result = self.run_probe(oracle=1, record=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bytecode oracle exited with status 1", result.stdout)
+        self.assertEqual(self.floor.read_text(), "test_sample\n")
+
+    def test_failed_source_does_not_match_successful_output(self):
+        result = self.run_probe(source=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("REGRESSED", result.stdout)
+
+    def test_timeout_or_signal_blocks_recording_outside_floor(self):
+        self.floor.write_text("# No passing tests yet\n")
+        for status, verdict in [(124, "timed out: test_sample"), (139, "crashed: test_sample")]:
+            with self.subTest(status=status):
+                result = self.run_probe(source=status, record=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(verdict, result.stdout)
+                self.assertEqual(self.floor.read_text(), "# No passing tests yet\n")
 
 
 if __name__ == "__main__":

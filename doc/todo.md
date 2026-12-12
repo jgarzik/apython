@@ -2,11 +2,6 @@
 
 ## CPython 3.12.12 compatibility
 
-- Repair the matched conformance scorecard. Send retest rules for imported
-  definitions such as `test.pickletester` to the worker that runs them. Give
-  the syntax doctest a stable ID so the PEG diagnostic exclusion matches it
-  and the behavioral syntax tests remain visible. Check the exit statuses of
-  both interpreters in `tests/cpython_source_probe.sh` before comparing output.
 - Cover public `memoryview` behavior skipped by `test_buffer` when
   `_testbuffer.ndarray` is unavailable. Use apython-native fixtures for
   casts, assignment, and multidimensional views. Audit the remaining skips

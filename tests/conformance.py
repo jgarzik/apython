@@ -215,8 +215,9 @@ def sweep(args, modules, output, scope):
                     timeout = args.zip64_timeout
                 limit = module_memory_bytes(name, args.memory_kib)
                 for side, binary in (("ap", apython), ("cp", args.cpython)):
-                    retests = [rule for rule in scope["retest"]
-                               if rule.startswith("test." + name + ".")] if side == "ap" else []
+                    # Decorators belong to their defining module. A suite can
+                    # import behavioral tests from a helper such as pickletester.
+                    retests = scope["retest"] if side == "ap" else ()
                     args_for_module = (side, binary, worker, args.lib, output,
                                        name, source, timeout, limit, retests, pycache)
                     jobs[name, side] = pool.submit(run_module, *args_for_module)

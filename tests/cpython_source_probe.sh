@@ -55,7 +55,7 @@
 # in the commit that earns it.
 set -u
 
-APYTHON=./apython
+APYTHON=${APYTHON:-./apython}
 FLOOR=tests/cpython_source_floor.txt
 RECORD=0
 [ "${1:-}" = "--record" ] && RECORD=1
@@ -78,6 +78,7 @@ summarize() {
 ok=""
 bad=""
 crashed=""
+timed_out=""
 for t in $TESTS; do
     src="tests/cpython/$t.py"
     pyc="tests/cpython/__pycache__/$t.cpython-312.pyc"
@@ -87,14 +88,26 @@ for t in $TESTS; do
         exit 1
     fi
 
-    expected=$(timeout 60 $APYTHON "$pyc" 2>&1 | summarize) || true
-    actual=$(timeout 60 $APYTHON "$src" 2>&1 | summarize)
-    status=${PIPESTATUS[0]}
+    expected=$(timeout -k 2s 60 "$APYTHON" "$pyc" 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '%s: bytecode oracle exited with status %s\n%s\n' "$t" "$status" "$expected"
+        exit 1
+    fi
 
-    if [ $status -ge 128 ]; then
-        crashed="$crashed $t"
+    actual=$(timeout -k 2s 60 "$APYTHON" "$src" 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        printf '%s: source run exited with status %s\n' "$t" "$status"
         bad="$bad $t"
-    elif [ "$expected" = "$actual" ]; then
+        if [ "$status" -eq 124 ]; then
+            timed_out="$timed_out $t"
+        elif [ "$status" -ge 128 ]; then
+            crashed="$crashed $t"
+        elif [ "$status" -ge 125 ]; then
+            exit 1                 # timeout or the interpreter could not start
+        fi
+    elif [ "$(summarize <<< "$expected")" = "$(summarize <<< "$actual")" ]; then
         ok="$ok $t"
     else
         bad="$bad $t"
@@ -104,6 +117,14 @@ done
 n_ok=$(echo $ok | wc -w)
 n_bad=$(echo $bad | wc -w)
 n_crash=$(echo $crashed | wc -w)
+n_timeout=$(echo $timed_out | wc -w)
+
+if [ -n "$crashed$timed_out" ]; then
+    echo "cpython corpus from source: $n_crash crashing, $n_timeout timed out"
+    [ -n "$crashed" ] && echo "  crashed:$crashed"
+    [ -n "$timed_out" ] && echo "  timed out:$timed_out"
+    exit 1
+fi
 
 if [ $RECORD -eq 1 ]; then
     {
@@ -136,9 +157,8 @@ for t in $ok; do
 done
 
 echo ""
-echo "cpython corpus from source: $n_ok matching, $n_bad differing, $n_crash crashing"
+echo "cpython corpus from source: $n_ok matching, $n_bad differing, $n_crash crashing, $n_timeout timed out"
 [ -n "$bad" ] && echo "  differing:$bad"
-[ -n "$crashed" ] && echo "  crashing:$crashed"
 if [ -n "$regressed" ]; then
     echo -e "${RED}REGRESSED${NC}$regressed"
     exit 1
