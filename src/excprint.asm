@@ -447,6 +447,10 @@ END_FUNC traceback_print_unraisable_msg
 ;; ============================================================================
 EG_MAX_WIDTH equ 15         ; PyErr_MAX_GROUP_WIDTH
 EG_MAX_DEPTH equ 10         ; PyErr_MAX_GROUP_DEPTH
+; CPython's Linux release build budgets 10000 C recursion entries and
+; consumes two per cause/context link. The stack floor also bounds the
+; walk on pthreads with smaller native stacks.
+EXC_PRINT_MAX_DEPTH equ 5000
 
 extern exc_BaseExceptionGroup_type
 extern tb_write
@@ -482,7 +486,20 @@ DEF_FUNC traceback_print, TPR_FRAME
     mov qword [gs:ThreadState.tb_eg_close], 0
     mov qword [gs:ThreadState.tb_seen_n], 0
     mov rsi, [rbp - TPR_EXC]
+    xor edx, edx
     call tb_print_one
+    test eax, eax
+    jz .restore
+    ; A chain can contain thousands of contexts after recursive error
+    ; handling. Keep the original traceback and omit the chain when the
+    ; recursive formatter runs out of stack budget.
+    mov qword [gs:ThreadState.tb_eg_depth], 0
+    mov qword [gs:ThreadState.tb_eg_close], 0
+    CSTRING rdi, `... (exception report truncated)\n`
+    call tb_write_cstr
+    mov rdi, [rbp - TPR_EXC]
+    call tb_print_exc
+.restore:
     mov rax, [rbp - TPR_DEPTH]
     mov [gs:ThreadState.tb_eg_depth], rax
     mov rax, [rbp - TPR_CLOSE]
@@ -494,7 +511,8 @@ DEF_FUNC traceback_print, TPR_FRAME
 END_FUNC traceback_print
 
 ;; ============================================================================
-;; tb_print_one(rsi = exception) -> nothing
+;; tb_print_one(rsi = exception, edx = report depth) -> eax = 1 at the
+;; recursion limit, 0 after printing
 ;;
 ;; print_exception_recursive: the exception joins the seen set; its __cause__,
 ;; or failing that its __context__ unless suppressed, is reported first when
@@ -504,6 +522,7 @@ END_FUNC traceback_print
 ;; reports one exception and no chain (tb_chain_suppress).
 ;; ============================================================================
 TPO_EXC   equ 8
+TPO_DEPTH equ 16
 TPO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     test rsi, rsi
@@ -511,6 +530,11 @@ DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     mov [rbp - TPO_EXC], rsi
     cmp qword [gs:ThreadState.tb_chain_suppress], 0
     jne .tpo_single
+    cmp edx, EXC_PRINT_MAX_DEPTH
+    jae .tpo_limit
+    cmp rsp, [gs:ThreadState.eval_stack_floor]
+    jb .tpo_limit
+    mov [rbp - TPO_DEPTH], edx
 
     mov rdi, rsi
     call tb_seen_add
@@ -524,8 +548,7 @@ DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     mov rax, [rbp - TPO_EXC]
     mov rdi, [rax + PyExceptionObject.exc_cause]
     lea rsi, [rel tpo_cause_msg]
-    call tb_print_chained
-    jmp .tpo_body
+    jmp .tpo_chain
 .tpo_no_cause:
     cmp qword [rax + PyExceptionObject.exc_suppress], 0
     jne .tpo_body               ; `raise X from ...` suppresses the context
@@ -538,7 +561,11 @@ DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     mov rax, [rbp - TPO_EXC]
     mov rdi, [rax + PyExceptionObject.exc_context]
     lea rsi, [rel tpo_context_msg]
+.tpo_chain:
+    mov edx, [rbp - TPO_DEPTH]
     call tb_print_chained
+    test eax, eax
+    jnz .tpo_limit
 
 .tpo_body:
     mov rdi, [rbp - TPO_EXC]
@@ -547,19 +574,26 @@ DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     test eax, eax
     jz .tpo_single
     mov rdi, [rbp - TPO_EXC]
+    mov edx, [rbp - TPO_DEPTH]
     call tb_print_group
-    jmp .tpo_out
+    jmp .tpo_done
 .tpo_single:
     mov rdi, [rbp - TPO_EXC]
     call tb_print_exc
 .tpo_out:
+    xor eax, eax
+.tpo_done:
+    leave
+    ret
+.tpo_limit:
+    mov eax, 1
     leave
     ret
 END_FUNC tb_print_one
 
 ;; tb_seen_add(rdi = exception) -> nothing; it joins the report's seen set.
-;; The set is a short array: once it is full nothing more is added, which can
-;; only make the report longer, never wrong about what it prints.
+;; The set is a short array. The recursion limit still bounds the walk if a
+;; cycle starts after the array fills.
 DEF_FUNC_BARE_LOCAL tb_seen_add
     mov rcx, [gs:ThreadState.tb_seen_n]
     cmp rcx, TB_SEEN_MAX
@@ -591,8 +625,8 @@ DEF_FUNC_BARE_LOCAL tb_seen_has
 END_FUNC tb_seen_has
 
 ;; ============================================================================
-;; tb_print_chained(rdi = the cause or context, rsi = the linking sentence)
-;;   -> nothing
+;; tb_print_chained(rdi = the cause or context, rsi = the linking sentence,
+;;                  edx = report depth) -> eax = 1 at the recursion limit
 ;;
 ;; print_chained: the linked exception's whole report, then the sentence
 ;; between two blank lines, each under the margin.  Reporting it may draw
@@ -607,9 +641,12 @@ DEF_FUNC_LOCAL tb_print_chained, TPC_FRAME
     mov rax, [gs:ThreadState.tb_eg_close]
     mov [rbp - TPC_CLOSE], rax
     mov rsi, rdi
+    inc edx
     call tb_print_one
-    mov rax, [rbp - TPC_CLOSE]
-    mov [gs:ThreadState.tb_eg_close], rax
+    mov rdx, [rbp - TPC_CLOSE]
+    mov [gs:ThreadState.tb_eg_close], rdx
+    test eax, eax
+    jnz .tpc_done
     call tb_write_margin
     CSTRING rdi, `\n`
     call tb_write_cstr
@@ -619,12 +656,15 @@ DEF_FUNC_LOCAL tb_print_chained, TPC_FRAME
     call tb_write_margin
     CSTRING rdi, `\n`
     call tb_write_cstr
+    xor eax, eax
+.tpc_done:
     leave
     ret
 END_FUNC tb_print_chained
 
 ;; ============================================================================
-;; tb_print_group(rdi = an exception group) -> nothing
+;; tb_print_group(rdi = an exception group, edx = report depth) -> eax = 1
+;; at the recursion limit, 0 after printing
 ;;
 ;; print_exception_group.  Past EG_MAX_DEPTH levels it prints one elision
 ;; line.  Otherwise the group itself (its traceback headed "Exception Group
@@ -639,9 +679,11 @@ TPG_NUM   equ 16            ; members in the tuple
 TPG_N     equ 24            ; separators to draw
 TPG_I     equ 32
 TPG_LAST  equ 40
+TPG_DEPTH equ 48
 TPG_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     mov [rbp - TPG_EXC], rdi
+    mov [rbp - TPG_DEPTH], edx
     cmp qword [gs:ThreadState.tb_eg_depth], EG_MAX_DEPTH
     jle .tpg_draw
     call tb_write_margin
@@ -726,7 +768,11 @@ DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     mov rsi, [rax + rcx*8]
     V_TEST_PTR rsi, rcx
     ja .tpg_after
+    mov edx, [rbp - TPG_DEPTH]
+    inc edx
     call tb_print_one
+    test eax, eax
+    jnz .tpg_limit
     jmp .tpg_after
 .tpg_rest:
     ; "and 985 more exceptions"
@@ -769,6 +815,11 @@ DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     jne .tpg_out
     mov qword [gs:ThreadState.tb_eg_depth], 0
 .tpg_out:
+    xor eax, eax
+    leave
+    ret
+.tpg_limit:
+    mov eax, 1
     leave
     ret
 END_FUNC tb_print_group

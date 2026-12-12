@@ -1105,6 +1105,7 @@ test_tokenize_tabnanny_gaps
 test_trace_pending_keywords
 test_traceback
 test_traceback_carets
+test_traceback_deep_chain
 test_traceback_frame
 test_traceback_lazy_lineno
 test_traceback_tb_next
