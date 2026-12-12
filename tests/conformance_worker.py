@@ -15,7 +15,7 @@ class RecordingResult(unittest.TextTestResult):
         if isinstance(test, unittest.case._SubTest):
             test = test.test_case
         name = test.id()
-        if name.startswith("__main__."):
+        if name == "__main__" or name.startswith("__main__."):
             name = module + name[len("__main__"):]
         events.write(json.dumps([outcome, name, reason]) + "\n")
 
@@ -73,6 +73,7 @@ def allow_behavioral_tests(names):
     # Only lift this decorator for the definitions named by the scope file.
     from test import support
     cpython_only = support.cpython_only
+    names = frozenset(names)
 
     def decorate(obj):
         namespace = module if obj.__module__ == "__main__" else obj.__module__

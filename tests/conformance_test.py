@@ -1,11 +1,20 @@
 """Host-side tests for the conformance report. Run with python3."""
 
 import contextlib
+import doctest
 import io
 import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from conformance import MEMORY_KIB_OVERRIDES, NAMED_MODULES, module_memory_bytes, read_outcomes, report
+from conformance import (
+    MEMORY_KIB_OVERRIDES, NAMED_MODULES, matches, module_memory_bytes,
+    read_outcomes, report, sweep,
+)
 import conformance_worker
 
 
@@ -79,6 +88,33 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual(rows[1][0], "skip")
         self.assertEqual(rows[1][1], rows[0][1])
         self.assertEqual(rows[1][2], "reason")
+
+    def test_module_doctest_has_exact_scope_id(self):
+        doc = doctest.DocTest([], {}, "__main__", "test_syntax.py", 0, "")
+        buf = io.StringIO()
+        with patch.object(conformance_worker, "events", buf, create=True), \
+             patch.object(conformance_worker, "module", "test.test_syntax", create=True):
+            res = conformance_worker.RecordingResult(io.StringIO(), False, 0)
+            res.record("fail", doctest.DocTestCase(doc))
+        outcome, name, _ = json.loads(buf.getvalue())
+        self.assertEqual(outcome, "fail")
+        self.assertEqual(name, "test.test_syntax")
+        self.assertTrue(matches(name, ["test.test_syntax"]))
+        self.assertFalse(matches("test.test_syntax.SyntaxTestCase.test_invalid", [name]))
+
+    def test_retests_reach_suites_that_import_helpers(self):
+        rule = "test.pickletester.AbstractPicklingErrorTests.test_bad_ext_code"
+        args = SimpleNamespace(
+            apython=Path(sys.executable), cpython=Path(sys.executable),
+            lib=Path(sys.base_prefix), jobs=1, file_timeout=10, memory_kib=100_000,
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+             patch("conformance.run_module", return_value=("COMPLETE", set(), {})) as run, \
+             contextlib.redirect_stdout(io.StringIO()):
+            sweep(args, [("files", "test_pickle", None)], Path(directory),
+                  {"exclude": [], "retest": [rule]})
+        self.assertEqual([(call.args[0], list(call.args[-2])) for call in run.call_args_list],
+                         [("ap", [rule]), ("cp", [])])
 
     def test_named_modules_and_memory_overrides(self):
         self.assertIn("test_runpy", NAMED_MODULES)
