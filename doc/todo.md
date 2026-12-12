@@ -2,9 +2,6 @@
 
 ## CPython 3.12.12 compatibility
 
-- Fix the timeout in `test_threading.ThreadingExceptionTests.test_print_exception_gh_102056`.
-  The standalone case passes on CPython and times out on apython. Run the
-  isolated case and the entire module after the fix.
 - Repair the matched conformance scorecard. Send retest rules for imported
   definitions such as `test.pickletester` to the worker that runs them. Give
   the syntax doctest a stable ID so the PEG diagnostic exclusion matches it

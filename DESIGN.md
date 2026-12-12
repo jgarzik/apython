@@ -265,6 +265,10 @@ Ordinary code runs with `current_exception == 0`. Anything that runs Python
 while an exception is pending (finalizers, weakref callbacks, trace hooks,
 traceback printing) wraps the call in `exc_fetch`/`exc_restore`.
 
+The native exception printer bounds the recursion of cause, context, and
+exception-group traversal. At the limit it reports truncation and prints the
+original exception and its traceback.
+
 ## Memory management
 
 `src/alloc.asm` is a size-class pool allocator over one contiguous
