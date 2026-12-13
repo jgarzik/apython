@@ -82,6 +82,12 @@ exclude test.test_decimal.CContextSubclassing.* Tests C _decimal Context C-level
 exclude test.test_decimal.CFormatTest.test_n_format Tests C _decimal libmpdec locale formatting quirk (doc/divergences.md).
 exclude test.test_decimal.SignatureTest.test_inspect_module Checks C _decimal C-function signatures (doc/divergences.md).
 exclude test.test_decimal.SignatureTest.test_inspect_types Checks C _decimal C-type signatures (doc/divergences.md).
+exclude decimal.Context Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
+exclude decimal.Decimal.compare_total Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
+exclude decimal.Decimal.copy_sign Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
+exclude decimal.Decimal.fma Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
+exclude decimal.Decimal.quantize Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
+exclude test.test_doctest.test_doctest.test_wrapped_c_func CPython-only doctest checking C-extension binascii.b2a_hex has lineno None.
 exclude test.test_inspect.test_inspect.TestPredicates.test_excluding_predicates Checks datetime.timedelta.days is a C member_descriptor (_datetime alias, doc/divergences.md).
 exclude test.test_zoneinfo.test_zoneinfo.ExtensionBuiltTest.test_cache_location Smoke test asserting C _zoneinfo stores caches in C globals rather than ZoneInfo._weak_cache (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).

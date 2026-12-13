@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from conformance import (
     MEMORY_KIB_OVERRIDES, NAMED_MODULES, matches, module_memory_bytes,
-    read_outcomes, report, sweep,
+    read_outcomes, read_scope, report, run_module, sweep,
 )
 import conformance_worker
 
@@ -117,6 +117,78 @@ class ConformanceTests(unittest.TestCase):
                   {"exclude": [], "retest": [rule]})
         self.assertEqual([(call.args[0], list(call.args[-2])) for call in run.call_args_list],
                          [("ap", [rule]), ("cp", [])])
+
+    def test_report_separates_crashes_timeouts_behavioral_skips_and_exclusions(self):
+        rows = [
+            ("files", "test_ok",
+             ("COMPLETE", {"a"}, {"s": "missing"}),
+             ("COMPLETE", {"a", "s", "f", "ex"}, {})),
+            ("files", "test_crash",
+             ("SIGNAL SIGSEGV", set(), {}),
+             ("COMPLETE", {"c1", "c2"}, {})),
+            ("files", "test_hang",
+             ("HANG", set(), {}),
+             ("COMPLETE", {"h1"}, {})),
+            ("packages", "test_err",
+             ("IMPORT", set(), {}),
+             ("COMPLETE", {"e1"}, {})),
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report(rows, ["ex"])
+        text = output.getvalue()
+        self.assertIn(
+            "breakdown: crashes=2 (1 modules), timeouts=1 (1 modules), "
+            "module_errors=1 (1 modules), behavioral=1 (1 modules), "
+            "skips=1, excluded=1",
+            text,
+        )
+        self.assertIn("2 test_crash (SIGNAL SIGSEGV)", text)
+        self.assertIn("1 test_hang (HANG)", text)
+        self.assertIn("1 test_err (IMPORT)", text)
+        self.assertIn("1 test_ok", text)
+        self.assertIn("1 missing", text)
+
+    def test_run_module_disables_user_site(self):
+        captured = {}
+
+        class FakePopen:
+            def __init__(self, command, **kwargs):
+                captured["env"] = kwargs["env"]
+                self.pid = 999999
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def wait(self, timeout=None):
+                return 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with patch("conformance.subprocess.Popen", FakePopen), \
+                 patch("conformance.os.killpg"):
+                run_module("ap", Path("/bin/true"), Path("w.py"), out, out,
+                           "test_sample", None, 10, 1024, (), out)
+        self.assertEqual(captured["env"].get("PYTHONNOUSERSITE"), "1")
+
+    def test_read_scope_accepts_dotted_doctest_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scope.txt"
+            path.write_text(
+                "exclude decimal.Context C _decimal docstring doctest.\n"
+                "retest test.test_sample.Case.test_ok Behavioral test.\n"
+            )
+            rules = read_scope(path)
+            self.assertEqual(rules["exclude"], ["decimal.Context"])
+            self.assertEqual(rules["retest"], ["test.test_sample.Case.test_ok"])
+
+            bad = Path(directory) / "bad.txt"
+            bad.write_text("exclude nodot Missing dot.\n")
+            with self.assertRaises(ValueError):
+                read_scope(bad)
 
     def test_named_modules_and_memory_overrides(self):
         self.assertIn("test_runpy", NAMED_MODULES)

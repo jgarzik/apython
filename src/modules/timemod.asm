@@ -18,6 +18,7 @@ extern dict_new
 extern module_new
 extern builtin_func_new
 extern set_exception
+extern __errno_location
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
@@ -1805,6 +1806,22 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
 END_FUNC time_read_struct
 
 ;; ============================================================================
+;; tm_set_libc_oserror() -> rax = 0, with OSError from libc errno
+;; ============================================================================
+DEF_FUNC_LOCAL tm_set_libc_oserror
+    call __errno_location wrt ..plt
+    mov edi, [rax]
+    test edi, edi
+    jnz .tslo_set
+    mov edi, 22                 ; EINVAL fallback when libc leaves errno == 0
+.tslo_set:
+    xor esi, esi
+    call set_oserror
+    leave
+    ret
+END_FUNC tm_set_libc_oserror
+
+;; ============================================================================
 ;; time.localtime([secs]) and time.gmtime([secs])
 ;; ============================================================================
 TLT_TM    equ 64             ; a struct tm, 56 bytes
@@ -1815,20 +1832,21 @@ DEF_FUNC time_%1_func, TLT_FRAME
     call time_seconds_arg
     ERR_M1 %%fail
     mov [rbp - TLT_SECS], rax
+    call __errno_location wrt ..plt
+    mov dword [rax], 0
     lea rdi, [rbp - TLT_SECS]
     lea rsi, [rbp - TLT_TM]
     and rsp, -16                ; glibc uses aligned SSE
     call %2 wrt ..plt
     test rax, rax
-    jz %%failed
+    jz %%oserr
     lea rdi, [rbp - TLT_TM]
     call time_fill_struct
-    test rax, rax
-    jz %%failed
+    ERR_NULL %%fail
     leave
     ret
-%%failed:
-    SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
+%%oserr:
+    call tm_set_libc_oserror
 %%fail:
     xor eax, eax
     leave
@@ -1854,10 +1872,17 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     ja .tsa_int
     V_TO_F64 rdi
     movq xmm0, rdi
+    ucomisd xmm0, xmm0
+    jp .tsa_nan
     cvttsd2si rax, xmm0
     mov rcx, 0x8000000000000000
     cmp rax, rcx
     je .tsa_ovf
+    leave
+    ret
+.tsa_nan:
+    SET_EXC exc_ValueError_type, "cannot convert float NaN to integer"
+    mov rax, -1
     leave
     ret
 .tsa_ovf:
@@ -1965,12 +1990,14 @@ DEF_FUNC_LOCAL time_strftime_func, TSF_FRAME
     xor esi, esi
     call time_seconds_arg       ; err: no argument, so it reads the clock
     mov [rbp - TSF_BUF], rax
+    call __errno_location wrt ..plt
+    mov dword [rax], 0
     lea rdi, [rbp - TSF_BUF]
     lea rsi, [rbp - TSF_TM]
     and rsp, -16                ; glibc uses aligned SSE
     call localtime_r wrt ..plt
     test rax, rax
-    jz .tsf_failed
+    jz .tsf_oserr
 
 .tsf_have_tm:
     mov edi, STRFTIME_BUF
@@ -2049,6 +2076,9 @@ DEF_FUNC_LOCAL time_strftime_func, TSF_FRAME
     jmp .tsf_failed
 .tsf_args:
     SET_EXC exc_TypeError_type, "strftime() takes at least 1 argument"
+    jmp .tsf_failed
+.tsf_oserr:
+    call tm_set_libc_oserror
 .tsf_failed:
     RET_NULL
     leave
@@ -2083,12 +2113,14 @@ DEF_FUNC_LOCAL time_asctime_func, TAC_FRAME
     xor esi, esi
     call time_seconds_arg       ; err: no argument, so it reads the clock
     mov [rbp - TAC_SECS], rax
+    call __errno_location wrt ..plt
+    mov dword [rax], 0
     lea rdi, [rbp - TAC_SECS]
     lea rsi, [rbp - TAC_TM]
     and rsp, -16                ; glibc uses aligned SSE
     call localtime_r wrt ..plt
     test rax, rax
-    jz .tac_failed
+    jz .tac_oserr
 .tac_format:
     mov edi, 128
     call ap_malloc
@@ -2112,6 +2144,8 @@ DEF_FUNC_LOCAL time_asctime_func, TAC_FRAME
     pop rax
     leave
     ret
+.tac_oserr:
+    call tm_set_libc_oserror
 .tac_failed:
     RET_NULL
     leave
@@ -2124,12 +2158,14 @@ DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
     call time_seconds_arg
     ERR_M1 .tct_failed
     mov [rbp - TAC_SECS], rax
+    call __errno_location wrt ..plt
+    mov dword [rax], 0
     lea rdi, [rbp - TAC_SECS]
     lea rsi, [rbp - TAC_TM]
     and rsp, -16                ; glibc uses aligned SSE
     call localtime_r wrt ..plt
     test rax, rax
-    jz .tct_failed
+    jz .tct_oserr
     mov edi, 128
     call ap_malloc
     test rax, rax
@@ -2152,6 +2188,8 @@ DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
     pop rax
     leave
     ret
+.tct_oserr:
+    call tm_set_libc_oserror
 .tct_failed:
     RET_NULL
     leave

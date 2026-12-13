@@ -669,6 +669,7 @@ test_memoryview_edges
 test_memoryview_error_exits
 test_memoryview_exports
 test_memoryview_formats
+test_memoryview_public
 test_memoryview_released
 test_memoryview_stride
 test_metaclass
@@ -1097,6 +1098,7 @@ test_threading_runs
 test_throw_handled_context
 test_time_clock_info
 test_time_clocks
+test_time_localtime_oserror
 test_time_module
 test_time_ns
 test_tokenize_edges
