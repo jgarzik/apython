@@ -113,7 +113,20 @@ except TypeError:
 else:
     raise AssertionError("pack_into on non-contiguous view should raise TypeError")
 
-# 7. unpack_from keywords & unpack_iterator ABC
+# 7. unpack_from keywords, unpack_iterator ABC, and exact no-kwargs messages
+for fn, args, expected in [
+    (struct.pack, (), "_struct.pack() takes no keyword arguments"),
+    (struct.pack_into, (), "_struct.pack_into() takes no keyword arguments"),
+    (Struct.pack, (Struct(""),), "Struct.pack() takes no keyword arguments"),
+    (Struct.pack_into, (Struct(""),), "Struct.pack_into() takes no keyword arguments"),
+]:
+    try:
+        fn(*args, x=1)
+    except TypeError as e:
+        assert str(e) == expected, (fn, str(e), expected)
+    else:
+        raise AssertionError(f"{fn} should reject kwargs")
+
 buf = struct.pack("<ii", 11, 22)
 assert struct.unpack_from("<i", buffer=buf, offset=4) == (22,)
 assert Struct("<i").unpack_from(buffer=buf, offset=4) == (22,)

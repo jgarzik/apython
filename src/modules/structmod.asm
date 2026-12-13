@@ -1775,6 +1775,8 @@ END_FUNC unpackiter_length_hint
 ;; struct_method_pack(rdi = args, rsi = nargs) -> rax = bytes or 0
 ;; Fails: 0
 DEF_FUNC_LOCAL struct_method_pack
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .no_kw
     mov rcx, [rdi]              ; self
     lea rdx, [rsi - 1]          ; nitems
     lea rsi, [rdi + ARG1]       ; items
@@ -1782,11 +1784,22 @@ DEF_FUNC_LOCAL struct_method_pack
     call st_pack_core           ; err: 0 returned directly
     leave
     ret
+.no_kw:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "Struct.pack() takes no keyword arguments", .fail
+.fail:
+    RET_NULL
+    leave
+    ret
 END_FUNC struct_method_pack
 
 ;; struct_method_pack_into(rdi = args, rsi = nargs) -> rax = None or 0
 ;; Fails: 0
 DEF_FUNC_LOCAL struct_method_pack_into
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .no_kw
+    cmp rsi, 3
+    jl .too_few
     mov r9, rdi
     mov rdi, [r9]               ; self
     mov r10, [r9 + ARG1]        ; buffer
@@ -1795,6 +1808,15 @@ DEF_FUNC_LOCAL struct_method_pack_into
     lea r8, [rsi - 3]           ; nitems
     mov rsi, r10
     call st_pack_into_core      ; err: 0 returned directly
+    leave
+    ret
+.too_few:
+    FAIL exc_TypeError_type, "pack_into expected at least 2 arguments", .fail
+.no_kw:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "Struct.pack_into() takes no keyword arguments", .fail
+.fail:
+    RET_NULL
     leave
     ret
 END_FUNC struct_method_pack_into
@@ -2430,14 +2452,14 @@ DEF_FUNC struct_module_create, SMC_FRAME
     lea rdx, [rel struct_method_pack]
     mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel st_n_pack_into]
     lea rdx, [rel struct_method_pack_into]
-    mov ecx, 3
+    mov ecx, 1
     mov r8, -1
-    call add_method_to_dict_checked
+    call add_method_to_dict_checked_kw
 
     mov rdi, rbx
     lea rsi, [rel st_n_unpack]
