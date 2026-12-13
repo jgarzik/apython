@@ -193,6 +193,8 @@ class ConformanceTests(unittest.TestCase):
     def test_named_modules_and_memory_overrides(self):
         self.assertIn("test_runpy", NAMED_MODULES)
         self.assertIn("test_monitoring", NAMED_MODULES)
+        self.assertIn("test_patma", NAMED_MODULES)
+        self.assertIn("test_extcall", NAMED_MODULES)
         self.assertEqual(
             module_memory_bytes("test_tracemalloc", 3_000_000),
             MEMORY_KIB_OVERRIDES["test_tracemalloc"] * 1024,
