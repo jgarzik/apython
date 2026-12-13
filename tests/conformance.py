@@ -113,6 +113,7 @@ def run_module(side, binary, worker, lib, output, module, source, timeout, limit
     env.update(
         PYTHONPATH=str(lib),
         PYTHONDONTWRITEBYTECODE="1",
+        PYTHONNOUSERSITE="1",
         # Isolate pycache lookups to an empty directory so stale *.apython-312.pyc
         # files inside CPython's Lib/ never shadow the current compiler.
         PYTHONPYCACHEPREFIX=str(pycache),
@@ -153,6 +154,14 @@ def run_module(side, binary, worker, lib, output, module, source, timeout, limit
 def report(results, exclusions=()):
     totals = {"files": [0, 0, 0, 0], "packages": [0, 0, 0, 0]}
     reasons = Counter()
+    breakdown = {
+        "crashes": [],
+        "timeouts": [],
+        "module_errors": [],
+        "behavioral": [],
+        "skips": 0,
+        "excluded": 0,
+    }
     for suite, module, ap, cp in results:
         ap_status, ap_passed, ap_skips = ap
         cp_status, cp_passed, _ = cp
@@ -162,11 +171,27 @@ def report(results, exclusions=()):
         mission_passed = len(in_scope & ap_passed)
         for index, count in enumerate((numerator, denominator, mission_passed, len(in_scope))):
             totals[suite][index] += count
-        module_skip = ap_skips.get("test." + module)
-        for test in in_scope - ap_passed:
-            reason = ap_skips.get(test, module_skip)
-            if reason is not None:
-                reasons[reason] += 1
+        breakdown["excluded"] += denominator - len(in_scope)
+        missed_in_scope = in_scope - ap_passed
+        if missed_in_scope:
+            if ap_status.startswith("SIGNAL "):
+                breakdown["crashes"].append((module, ap_status, len(missed_in_scope)))
+            elif ap_status == "HANG":
+                breakdown["timeouts"].append((module, ap_status, len(missed_in_scope)))
+            elif ap_status in ("IMPORT", "ERROR", "INCOMPLETE", "NO RESULTS"):
+                breakdown["module_errors"].append((module, ap_status, len(missed_in_scope)))
+            else:
+                module_skip = ap_skips.get("test." + module)
+                behavioral_count = 0
+                for test in missed_in_scope:
+                    reason = ap_skips.get(test, module_skip)
+                    if reason is not None:
+                        reasons[reason] += 1
+                        breakdown["skips"] += 1
+                    else:
+                        behavioral_count += 1
+                if behavioral_count:
+                    breakdown["behavioral"].append((module, behavioral_count))
         print(f"{module:40} {numerator:5}/{denominator:<5} "
               f"ap {ap_status:<15} cp {cp_status}"
               + (f"  mission {mission_passed}/{len(in_scope)}"
@@ -177,6 +202,28 @@ def report(results, exclusions=()):
         mission = f"{mission_passed / mission_control:.2%}" if mission_control else "unavailable"
         print(f"{suite}: {passed}/{control} ({percent}) full, "
               f"{mission_passed}/{mission_control} ({mission}) mission")
+    crash_tests = sum(n for _, _, n in breakdown["crashes"])
+    timeout_tests = sum(n for _, _, n in breakdown["timeouts"])
+    error_tests = sum(n for _, _, n in breakdown["module_errors"])
+    behavioral_tests = sum(n for _, n in breakdown["behavioral"])
+    print("breakdown: "
+          f"crashes={crash_tests} ({len(breakdown['crashes'])} modules), "
+          f"timeouts={timeout_tests} ({len(breakdown['timeouts'])} modules), "
+          f"module_errors={error_tests} ({len(breakdown['module_errors'])} modules), "
+          f"behavioral={behavioral_tests} ({len(breakdown['behavioral'])} modules), "
+          f"skips={breakdown['skips']}, "
+          f"excluded={breakdown['excluded']}")
+    for label, key in (("crashes", "crashes"), ("timeouts", "timeouts"),
+                       ("module errors", "module_errors")):
+        if breakdown[key]:
+            print(f"apython {label}:")
+            for module, status, count in breakdown[key]:
+                print(f"  {count:5} {module} ({status})")
+    if breakdown["behavioral"]:
+        print("apython behavioral failures (in-scope, non-skip):")
+        for module, count in sorted(breakdown["behavioral"],
+                                    key=lambda row: (-row[1], row[0])):
+            print(f"  {count:5} {module}")
     if reasons:
         print("apython skip reasons among CPython passes:")
         for reason, count in sorted(reasons.items(), key=lambda row: (-row[1], row[0])):
