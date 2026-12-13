@@ -87,7 +87,7 @@ exclude decimal.Decimal.compare_total Doctest defined only in C _decimal docstri
 exclude decimal.Decimal.copy_sign Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
 exclude decimal.Decimal.fma Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
 exclude decimal.Decimal.quantize Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
-exclude test.test_doctest.test_doctest.test_wrapped_c_func CPython-only doctest checking C-extension binascii.b2a_hex has lineno None.
+exclude test.test_doctest.test_doctest.test_wrapped_c_func Guarded by module-level check_impl_detail(cpython=True) so undefined under apython; behavior covered in tests/test_binascii_native.py.
 exclude test.test_inspect.test_inspect.TestPredicates.test_excluding_predicates Checks datetime.timedelta.days is a C member_descriptor (_datetime alias, doc/divergences.md).
 exclude test.test_zoneinfo.test_zoneinfo.ExtensionBuiltTest.test_cache_location Smoke test asserting C _zoneinfo stores caches in C globals rather than ZoneInfo._weak_cache (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
@@ -265,6 +265,7 @@ retest test.test_socket.GeneralModuleTests.testNtoHErrors Behavioural Python tes
 retest test.test_socket.NonBlockingTCPTests.testLargeTimeout Behavioural Python test guarded by cpython_only.
 retest test.test_socket.NonBlockingTCPTests.testSetBlocking_overflow Behavioural Python test guarded by cpython_only.
 retest test.test_ssl.BasicSocketTests.test_refcycle Behavioural Python test guarded by cpython_only.
+retest test.test_struct.StructTest.test__struct_types_immutable Behavioural Python test guarded by cpython_only.
 retest test.test_struct.StructTest.test_issue98248 Behavioural Python test guarded by cpython_only.
 retest test.test_struct.StructTest.test_issue98248_error_propagation Behavioural Python test guarded by cpython_only.
 retest test.test_subprocess.POSIXProcessTestCase.test_fork_exec Behavioural Python test guarded by cpython_only.

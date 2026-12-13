@@ -1189,6 +1189,8 @@ extern generic_alias_type
     dq generic_alias_type
 extern picklebuf_type
     dq picklebuf_type
+extern struct_type
+    dq struct_type
     dq task_type
     dq 0
 

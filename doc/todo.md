@@ -9,7 +9,7 @@ for the benchmark and profiling commands.
 - Profile text iteration, buffered binary reads, and `print(file=...)` over
   the native I/O core. Start with the standard file paths and check custom
   streams, codecs, and newlines when changing them.
-- Accelerate `_struct` and `binascii` first. Scope CSV as a separate project.
+- Scope CSV acceleration as a separate project.
 - Size pickle, decimal, and datetime individually. For pickle, measure encode
   and decode separately and verify round trips across both interpreters.
 - Decide which common workloads must meet the 0.95x release floor. Report

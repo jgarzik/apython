@@ -73,6 +73,7 @@ test_batch2_sys_audit
 test_batch2_tracing
 test_binary_dunders
 test_binascii_edges
+test_binascii_native
 test_binop_calls_once
 test_binop_concat_declines
 test_binop_matrix
@@ -1038,6 +1039,7 @@ test_strings2
 test_strsearch_boundaries
 test_struct_binascii
 test_struct_module
+test_struct_native
 test_structseq
 test_structseq_tail
 test_subclass_binop
