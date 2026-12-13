@@ -1098,6 +1098,7 @@ test_threading_runs
 test_throw_handled_context
 test_time_clock_info
 test_time_clocks
+test_time_localtime_oserror
 test_time_module
 test_time_ns
 test_tokenize_edges
