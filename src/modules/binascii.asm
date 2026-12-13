@@ -160,7 +160,9 @@ DEF_FUNC_LOCAL ba_get_buffer, BGB_FRAME
     ; or ASCII string, not '...'").
     cmp qword [rbp - BGB_ASCII], 0
     je .fail
+    mov rax, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
+    XDECREF_V rax, rcx
 .a2b_type_err:
     lea rdi, [rel ba_e_a2b_type]
     mov rsi, [rbp - BGB_OBJ]
@@ -2286,11 +2288,14 @@ DEF_FUNC binascii_module_create, BM_FRAME
     mov [rbp - BM_MODNAME], rax
 
     ; Error(ValueError)
+    cmp qword [rel ba_error_type], 0
+    jne .have_err
     lea rdi, [rel ba_n_Error]
     lea rsi, [rel exc_ValueError_type]
     call ba_make_exc_type
     mov [rel ba_error_type], rax
-    mov rbx, rax
+.have_err:
+    mov rbx, [rel ba_error_type]
     lea rdi, [rel ba_n_Error]
     call str_from_cstr_heap
     mov [rbp - BM_KEY], rax
@@ -2300,14 +2305,16 @@ DEF_FUNC binascii_module_create, BM_FRAME
     call dict_set_str
     mov rdi, [rbp - BM_KEY]
     call obj_decref
-    ; Keep one module-lifetime ref in ba_error_type (dict holds its own ref)
 
     ; Incomplete(Exception)
+    cmp qword [rel ba_incomplete_type], 0
+    jne .have_inc
     lea rdi, [rel ba_n_Incomplete]
     lea rsi, [rel exc_Exception_type]
     call ba_make_exc_type
     mov [rel ba_incomplete_type], rax
-    mov rbx, rax
+.have_inc:
+    mov rbx, [rel ba_incomplete_type]
     lea rdi, [rel ba_n_Incomplete]
     call str_from_cstr_heap
     mov [rbp - BM_KEY], rax

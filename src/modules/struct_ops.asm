@@ -428,7 +428,9 @@ DEF_FUNC_LOCAL st_extract_f64
     ret
 
 .not_flt:
+    mov rax, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
+    XDECREF_V rax, rcx
     lea rdi, [rel st_e_not_flt]
     call st_set_error
     xor eax, eax

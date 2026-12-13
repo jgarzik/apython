@@ -165,7 +165,9 @@ DEF_FUNC_LOCAL st_get_rw_buf, SWB_FRAME
     cmp eax, -1
     jne .ok
 
+    mov rax, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
+    XDECREF_V rax, rcx
     lea rdi, [rel st_e_rwbuf]
     mov rsi, [rbp - SWB_OBJ]
     call set_type_error_with_name
@@ -888,9 +890,19 @@ DEF_FUNC_LOCAL st_cache_get, SCG_FRAME
     mov qword [rbp - SCG_FRESH], 0
     mov rdi, rax
 .keep_dict:
+    ; Avoid overwriting an entry inserted by a racing thread (would decref under lock)
+    push rdi
+    sub rsp, 8
+    mov rsi, [rbp - SCG_FMT]
+    call dict_get               ; err: exact str/bytes key cannot fail
+    add rsp, 8
+    pop rdi
+    test rax, rax
+    jnz .skip_insert
     mov rsi, [rbp - SCG_FMT]
     mov rdx, [rbp - SCG_NEW]
     call dict_set               ; err: exact str/bytes key cannot fail
+.skip_insert:
     RT_UNLOCK_GATED st_cache_lock
 
     ; Free any swapped-out old cache or unused fresh dict outside the lock
@@ -1935,6 +1947,8 @@ SFP_ST    equ 24
 SFP_RES   equ 32
 SFP_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL st_fn_pack, SFP_FRAME
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .no_kw
     cmp rsi, 1
     jl .no_fmt
     mov [rbp - SFP_ARGS], rdi
@@ -1955,6 +1969,9 @@ DEF_FUNC_LOCAL st_fn_pack, SFP_FRAME
     mov rax, [rbp - SFP_RES]
     leave
     ret
+.no_kw:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "_struct.pack() takes no keyword arguments", .fail
 .no_fmt:
     FAIL exc_TypeError_type, "pack expected at least 1 argument, got 0", .fail
 .fail:
@@ -1972,6 +1989,8 @@ SFPI_RES   equ 32
 SFPI_MSG   equ 112              ; 80-byte snprintf buffer at [rbp - 112]
 SFPI_FRAME equ 112              ; + 0 pushes = 112, 16-aligned
 DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .no_kw
     cmp rsi, 3
     jl .too_few
     mov [rbp - SFPI_ARGS], rdi
@@ -1994,6 +2013,9 @@ DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
     mov rax, [rbp - SFPI_RES]
     leave
     ret
+.no_kw:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "_struct.pack_into() takes no keyword arguments", .fail
 .too_few:
     mov rcx, rsi
     lea rdi, [rbp - SFPI_MSG]
@@ -2509,16 +2531,14 @@ DEF_FUNC struct_module_create, SMC_FRAME
     lea rsi, [rel st_n_pack]
     lea rdx, [rel st_fn_pack]
     mov rcx, [rbp - SMC_MODNAME]
-    xor r8d, r8d
-    mov r9, -1
+    mov r8, -1
     call st_add_fn
 
     mov rdi, r12
     lea rsi, [rel st_n_pack_into]
     lea rdx, [rel st_fn_pack_into]
     mov rcx, [rbp - SMC_MODNAME]
-    xor r8d, r8d
-    mov r9, -1
+    mov r8, -1
     call st_add_fn
 
     mov rdi, r12
