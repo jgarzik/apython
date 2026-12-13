@@ -18,6 +18,7 @@ extern ellipsis_singleton
 extern exc_IndexError_type
 extern exc_NotImplementedError_type
 extern exc_OverflowError_type
+extern exc_restore
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern list_append
@@ -32,7 +33,9 @@ extern memoryview_from_object
 extern memoryview_set_released
 extern memoryview_store_ptr
 extern memoryview_type
+extern mv_native_fmtchar
 extern obj_as_index
+extern obj_as_index_seq
 extern obj_decref
 extern obj_richcompare
 extern PyBuffer_FillContiguousStrides
@@ -117,18 +120,24 @@ END_FUNC memoryview_from_flags_fn
 ;; ABI: leaf
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL mv_is_byte_format
-    movzx ecx, byte [rdi]
-    cmp cl, '@'
+    xor eax, eax
+    test rdi, rdi
+    jz .mbf_no
+    mov rdx, rdi
+    cmp byte [rdx], '@'
     jne .mbf_chk
-    movzx ecx, byte [rdi + 1]
+    inc rdx
 .mbf_chk:
+    movzx ecx, byte [rdx]
+    cmp byte [rdx + 1], 0
+    jne .mbf_no
     cmp cl, 'B'
     je .mbf_yes
     cmp cl, 'b'
     je .mbf_yes
     cmp cl, 'c'
     je .mbf_yes
-    xor eax, eax
+.mbf_no:
     ret
 .mbf_yes:
     mov eax, 1
@@ -234,7 +243,7 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     mov [rbp - MNDC_DIMS + r8*8], rax
     mov rcx, [rbp - MNDC_PROD]
     imul rcx, rax
-    jo .mndc_bad_prod
+    jo .mndc_prod_overflow
     mov [rbp - MNDC_PROD], rcx
     inc r8
     jmp .mndc_dim_loop
@@ -244,7 +253,7 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     ; product * itemsize must equal mv_len
     mov rax, [rbp - MNDC_PROD]
     imul rax, [rbp - MNDC_SIZE]
-    jo .mndc_bad_prod
+    jo .mndc_prod_overflow
     cmp rax, [rdi + PyMemoryViewObject.mv_len]
     jne .mndc_bad_prod
     jmp .mndc_build
@@ -378,6 +387,9 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     jmp .mndc_fail
 .mndc_neg_dim:
     SET_EXC exc_ValueError_type, "memoryview.cast(): elements of shape must be integers > 0"
+    jmp .mndc_fail
+.mndc_prod_overflow:
+    SET_EXC exc_ValueError_type, "memoryview: product(shape) * itemsize > PY_SSIZE_T_MAX"
     jmp .mndc_fail
 .mndc_bad_prod:
     SET_EXC exc_TypeError_type, "memoryview: product(shape) * itemsize != buffer size"
@@ -671,7 +683,7 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     test rdx, rdx
     jz .mrtp_0d
     test rcx, rcx
-    jz .mrtp_bad_0_for_nd
+    jz .mrtp_subview
     ; Classify slices in tuple keys (CPython):
     ;   all elements are slice -> NotImplementedError (multi-dim slicing)
     ;   mixed slice + non-slice -> TypeError (invalid slice key)
@@ -718,7 +730,8 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     IS_OBJ_TYPE rdi, slice_type
     je .mrtp_slice_notimpl
 .mrtp_not_slice:
-    call obj_as_index
+    xor esi, esi
+    call obj_as_index_seq
     ERR_M1 .mrtp_fail
     ; __index__ may have released self
     mov rdi, [rbp - MRTP_SELF]
@@ -757,9 +770,6 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     ret
 .mrtp_bad_0d:
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
-    jmp .mrtp_fail
-.mrtp_bad_0_for_nd:
-    SET_EXC exc_TypeError_type, "invalid indexing of N-dim memory"
     jmp .mrtp_fail
 .mrtp_too_many:
     TS_LEA rdi, ts_errbuf
@@ -1020,7 +1030,7 @@ DEF_FUNC memoryview_nd_subscr_set, MNSS_FRAME
 
 .mnss_non_tuple:
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 0
-    je .mnss_bad_0d
+    je .mnss_0d_key
     V_TEST_PTR rsi, rax
     ja .mnss_subview
     IS_OBJ_TYPE rsi, slice_type
@@ -1031,6 +1041,14 @@ DEF_FUNC memoryview_nd_subscr_set, MNSS_FRAME
 .mnss_slice_ni:
     SET_EXC exc_NotImplementedError_type, "multi-dimensional slicing is not implemented"
     jmp .mnss_fail
+.mnss_0d_key:
+    CMP_SYM rsi, ellipsis_singleton
+    jne .mnss_bad_0d
+    mov rsi, [rdi + PyMemoryViewObject.mv_buf]
+    mov rdx, [rbp - MNSS_VAL]
+    call memoryview_store_ptr   ; err: return code propagated directly
+    leave
+    ret
 .mnss_bad_0d:
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
     jmp .mnss_fail
@@ -1047,10 +1065,10 @@ END_FUNC memoryview_nd_subscr_set
 
 ;; ============================================================================
 ;; memoryview_nd_eq(rdi = left mv, rsi = right Value, edx = PY_EQ / PY_NE)
-;;   -> rax = bool Value (or 0 on error)
-;; Fails: 0
-;; Called from memoryview_richcompare when either side is a memoryview with
-;; ndim != 1 (so shape equality must be checked before comparing elements).
+;;   -> rax = bool Value (or 0 on NotImplemented/error)
+;; Fails: 0?
+;; General memoryview equality across all dimensions, formats, and buffer
+;; exporters. Returns 0 with no exception pending when right is not a buffer.
 ;; ============================================================================
 MNEQ_L     equ 8
 MNEQ_R     equ 16
@@ -1058,8 +1076,9 @@ MNEQ_OP    equ 24
 MNEQ_NDIM  equ 32
 MNEQ_LV    equ 40
 MNEQ_RV    equ 48
-MNEQ_IDX   equ 560              ; int64[64] odometer (512 bytes)
-MNEQ_FRAME equ 560              ; + 4 pushes (rbx, r12, r13, r14) = 592, 16-aligned
+MNEQ_TMP   equ 56               ; owned temporary memoryview for non-mv right
+MNEQ_IDX   equ 576              ; int64[64] odometer (512 bytes)
+MNEQ_FRAME equ 576              ; + 4 pushes (rbx, r12, r13, r14) = 608, 16-aligned
 global memoryview_nd_eq
 DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     push rbx
@@ -1069,42 +1088,75 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     mov [rbp - MNEQ_L], rdi
     mov [rbp - MNEQ_R], rsi
     mov [rbp - MNEQ_OP], edx
+    mov qword [rbp - MNEQ_TMP], 0
 
-    ; Check if right is a memoryview; if right is any other 1-D bytes-like
-    ; exporter, shapes can only match if left.ndim == 1 (which caller handles),
-    ; so here left.ndim != 1 -> immediately unequal for any 1-D buffer!
+    ; Released left view equals only itself.
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jz .mneq_l_live
+    cmp rdi, rsi
+    je .mneq_equal
+    jmp .mneq_unequal
+.mneq_l_live:
+
+    ; Acquire a memoryview for non-memoryview buffer exporters.
     V_TEST_PTR rsi, rax
-    ja .mneq_unequal
-    lea rcx, [rel memoryview_type]
-    cmp [rsi + PyObject.ob_type], rcx
-    jne .mneq_unequal
+    ja .mneq_not_buf
+    IS_OBJ_TYPE rsi, memoryview_type
+    je .mneq_r_is_mv
 
-    ; Both are memoryviews: check both live
-    MV_LIVE_OR rdi, .mneq_unequal
-    MV_LIVE_OR rsi, .mneq_unequal
+    mov rdi, rsi
+    call memoryview_from_object
+    ERR_NULL .mneq_not_buf_clear
+    mov [rbp - MNEQ_TMP], rax
+    mov [rbp - MNEQ_R], rax
+    mov rsi, rax
+    mov rdi, [rbp - MNEQ_L]
+    jmp .mneq_both_live
 
+.mneq_r_is_mv:
+    ; Released right view cannot equal a live left view.
+    test qword [rsi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mneq_unequal
+
+.mneq_both_live:
     ; Compare ndim and shape[0..ndim-1]
     mov rcx, [rdi + PyMemoryViewObject.mv_ndim]
     cmp rcx, [rsi + PyMemoryViewObject.mv_ndim]
     jne .mneq_unequal
     mov [rbp - MNEQ_NDIM], rcx
     test rcx, rcx
-    jz .mneq_cmp_0d
+    jz .mneq_chk_fmts
 
     mov r8, [rdi + PyMemoryViewObject.mv_shape]
     mov r9, [rsi + PyMemoryViewObject.mv_shape]
     xor eax, eax
 .mneq_sh_loop:
     cmp rax, rcx
-    jge .mneq_sh_match
+    jge .mneq_chk_fmts
     mov r10, [r8 + rax*8]
     cmp r10, [r9 + rax*8]
     jne .mneq_unequal
     inc rax
     jmp .mneq_sh_loop
 
-.mneq_sh_match:
-    ; Empty views with matching shape are equal
+.mneq_chk_fmts:
+    ; Unknown / unsupported formats compare unequal (matches CPython).
+    mov rdi, [rbp - MNEQ_L]
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    test eax, eax
+    jz .mneq_unequal
+    mov rdi, [rbp - MNEQ_R]
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    test eax, eax
+    jz .mneq_unequal
+
+    mov rdi, [rbp - MNEQ_L]
+    cmp qword [rbp - MNEQ_NDIM], 0
+    je .mneq_cmp_0d
+
+    ; Empty views with matching shape and supported formats are equal
     cmp qword [rdi + PyMemoryViewObject.mv_len], 0
     je .mneq_equal
 
@@ -1221,6 +1273,13 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     jnz .mneq_equal
     jmp .mneq_unequal
 
+.mneq_not_buf_clear:
+    xor edi, edi
+    call exc_restore
+.mneq_not_buf:
+    RET_NULL
+    jmp .mneq_ret_val
+
 .mneq_equal:
     cmp dword [rbp - MNEQ_OP], PY_EQ
     je .mneq_ret_true
@@ -1231,26 +1290,24 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
 .mneq_ret_true:
     lea rax, [rel bool_true]
     INCREF rax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp .mneq_ret_val
 .mneq_ret_false:
     lea rax, [rel bool_false]
     INCREF rax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp .mneq_ret_val
 .mneq_drop_l:
     mov rdi, [rbp - MNEQ_LV]
     DECREF_V rdi, rcx
 .mneq_fail:
     RET_NULL
+.mneq_ret_val:
+    mov rbx, rax
+    mov rdi, [rbp - MNEQ_TMP]
+    test rdi, rdi
+    jz .mneq_no_tmp
+    call obj_decref
+.mneq_no_tmp:
+    mov rax, rbx
     pop r14
     pop r13
     pop r12

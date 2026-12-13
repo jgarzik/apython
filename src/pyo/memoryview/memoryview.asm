@@ -11,6 +11,7 @@ extern ap_strcmp
 extern bool_false
 extern bool_true
 extern bufferwrapper_type
+extern bytearray_type
 extern bytes_compare
 extern bytes_from_data
 extern bytes_method_hex
@@ -855,8 +856,43 @@ DEF_FUNC memoryview_set_released
 END_FUNC memoryview_set_released
 
 ;; ============================================================================
+;; mv_native_fmtchar(rdi = format cstr) -> eax = format char, or 0 if unsupported
+;; ABI: leaf
+;; Clobbers: rax, rcx, rdx
+;; ============================================================================
+global mv_native_fmtchar
+DEF_FUNC_BARE mv_native_fmtchar
+    xor eax, eax
+    test rdi, rdi
+    jz .mnf_done
+    mov rdx, rdi
+    cmp byte [rdx], '@'
+    jne .mnf_char
+    inc rdx
+.mnf_char:
+    movzx ecx, byte [rdx]
+    test cl, cl
+    jz .mnf_done
+    cmp byte [rdx + 1], 0
+    jne .mnf_done
+    lea rdx, [rel mv_format_table]
+.mnf_scan:
+    movzx eax, byte [rdx]
+    test al, al
+    jz .mnf_done
+    cmp al, cl
+    je .mnf_done
+    add rdx, 16
+    jmp .mnf_scan
+.mnf_done:
+    ret
+END_FUNC mv_native_fmtchar
+
+;; ============================================================================
 ;; memoryview_item_value(rdi = self, rsi = item index) -> rax = Value
+;; Fails: 0
 ;; memoryview_decode_ptr(rdi = self, rsi = byte ptr) -> rax = Value
+;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_BARE memoryview_item_value
     MV_ITEM_ADDR rsi, rdi, rsi, r8
@@ -864,14 +900,18 @@ DEF_FUNC_BARE memoryview_item_value
 END_FUNC memoryview_item_value
 
 ;; memoryview_decode_ptr(rdi = self, rsi = byte ptr) -> rax = Value
+;; Fails: 0
 MIV_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global memoryview_decode_ptr
 DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     mov r9, [rdi + PyMemoryViewObject.mv_itemsize]
     test r9, r9
     jz .miv_zero
-    mov rcx, [rdi + PyMemoryViewObject.mv_format]
-    movzx ecx, byte [rcx]
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    test eax, eax
+    jz .miv_unsupported
+    mov ecx, eax
     mov rax, rsi
 
     cmp cl, 'e'
@@ -985,6 +1025,11 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     call bytes_from_data
     leave
     ret
+.miv_unsupported:
+    SET_EXC exc_NotImplementedError_type, "memoryview: format not supported"
+    RET_NULL
+    leave
+    ret
 END_FUNC memoryview_decode_ptr
 
 ;; ============================================================================
@@ -1024,13 +1069,13 @@ DEF_FUNC_LOCAL memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
     ; fussiness: the hash is over the raw bytes, so two views that compare
     ; EQUAL under a wider format -- which compares items -- would have to hash
     ; the same, and over the raw bytes they need not.
-    mov rcx, [rbx + PyMemoryViewObject.mv_format]
-    movzx ecx, byte [rcx]
-    cmp cl, 'B'
+    mov rdi, [rbx + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    cmp al, 'B'
     je .mvh_ok
-    cmp cl, 'b'
+    cmp al, 'b'
     je .mvh_ok
-    cmp cl, 'c'
+    cmp al, 'c'
     jne .mvh_badfmt
 .mvh_ok:
     mov rdi, rbx
@@ -1094,13 +1139,11 @@ END_FUNC memoryview_as_bytes
 ;; copied out first -- either side may be one, since a comparison between two
 ;; views reaches here twice.
 ;; ============================================================================
-MRC_LEFT  equ 8
-MRC_RIGHT equ 16
-MRC_TL    equ 24             ; the temporaries, to release
-MRC_TR    equ 32
-MRC_OP    equ 40
-MRC_FRAME equ 48            ; 40 used + 8 pad = 48, 16-aligned
-DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
+;; memoryview_richcompare(rdi = left, rsi = right, edx = op) -> rax = bool Value or 0
+;; Fails: 0?
+;; Returns 0 with no exception pending for NotImplemented (ordering ops or
+;; non-buffer right operand).
+DEF_FUNC_LOCAL memoryview_richcompare
     ; Memoryviews only support == and !=; ordering ops return NotImplemented.
     cmp edx, PY_EQ
     je .mrc_eqne
@@ -1110,92 +1153,62 @@ DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
     leave
     ret
 .mrc_eqne:
-    mov [rbp - MRC_LEFT], rdi
-    mov [rbp - MRC_RIGHT], rsi
-    mov [rbp - MRC_OP], rdx
-    mov qword [rbp - MRC_TL], 0
-    mov qword [rbp - MRC_TR], 0
-
-    ; If either operand is a memoryview with ndim != 1, delegate to N-D eq
+    ; Ensure rdi is a memoryview (caller may pass non-mv on left via reflected op).
     V_TEST_PTR rdi, rax
-    ja .mrc_chk_r_nd
+    ja .mrc_swap
     IS_OBJ_TYPE rdi, memoryview_type
-    jne .mrc_chk_r_nd
-    cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
-    jne .mrc_do_nd_l
-.mrc_chk_r_nd:
-    V_TEST_PTR rsi, rax
-    ja .mrc_1d
-    IS_OBJ_TYPE rsi, memoryview_type
-    jne .mrc_1d
-    cmp qword [rsi + PyMemoryViewObject.mv_ndim], 1
-    je .mrc_1d
+    je .mrc_have_mv
+.mrc_swap:
     xchg rdi, rsi
-.mrc_do_nd_l:
+.mrc_have_mv:
+    ; Fast path: live 1-D C-contiguous 'B' memoryview against bytes, bytearray,
+    ; or another live 1-D C-contiguous 'B' memoryview -> raw bytes_compare.
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mrc_general
+    cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
+    jne .mrc_general
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .mrc_general
+    mov rax, [rdi + PyMemoryViewObject.mv_format]
+    test rax, rax
+    jz .mrc_general
+    cmp byte [rax], 'B'
+    jne .mrc_general
+    cmp byte [rax + 1], 0
+    jne .mrc_general
+
+    V_TEST_PTR rsi, rax
+    ja .mrc_general
+    mov rax, [rsi + PyObject.ob_type]
+    IS_TYPE rax, bytes_type
+    je .mrc_bytes_cmp
+    IS_TYPE rax, bytearray_type
+    je .mrc_bytes_cmp
+    IS_TYPE rax, memoryview_type
+    jne .mrc_general
+    test qword [rsi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mrc_general
+    cmp qword [rsi + PyMemoryViewObject.mv_ndim], 1
+    jne .mrc_general
+    test qword [rsi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .mrc_general
+    mov rax, [rsi + PyMemoryViewObject.mv_format]
+    test rax, rax
+    jz .mrc_general
+    cmp byte [rax], 'B'
+    jne .mrc_general
+    cmp byte [rax + 1], 0
+    jne .mrc_general
+.mrc_bytes_cmp:
+    call bytes_compare          ; err: result propagated directly
+    leave
+    ret
+.mrc_general:
     extern memoryview_nd_eq
     call memoryview_nd_eq       ; err: result propagated directly
     leave
     ret
-.mrc_1d:
-
-    mov rdi, [rbp - MRC_LEFT]
-    call mrc_substitute
-    test rax, rax
-    jz .mrc_left_done
-    mov [rbp - MRC_TL], rax
-    mov [rbp - MRC_LEFT], rax
-.mrc_left_done:
-    mov rdi, [rbp - MRC_RIGHT]
-    call mrc_substitute
-    test rax, rax
-    jz .mrc_right_done
-    mov [rbp - MRC_TR], rax
-    mov [rbp - MRC_RIGHT], rax
-.mrc_right_done:
-
-    mov rdi, [rbp - MRC_LEFT]
-    mov rsi, [rbp - MRC_RIGHT]
-    mov rdx, [rbp - MRC_OP]
-    call bytes_compare
-    push rax
-    push rdx
-    mov rdi, [rbp - MRC_TL]
-    test rdi, rdi
-    jz .mrc_no_tl
-    call obj_decref
-.mrc_no_tl:
-    mov rdi, [rbp - MRC_TR]
-    test rdi, rdi
-    jz .mrc_no_tr
-    call obj_decref
-.mrc_no_tr:
-    pop rdx
-    pop rax
-    leave
-    ret
 END_FUNC memoryview_richcompare
-
-;; mrc_substitute(rdi = a Value) -> rax = a bytes standing in for it, owned,
-;; or 0 when it is not a strided memoryview and can be compared as it is.
-DEF_FUNC_LOCAL mrc_substitute
-    V_TEST_PTR rdi, rcx
-    ja .mrs_no
-    mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel memoryview_type]
-    cmp rcx, rdx
-    jne .mrs_no
-    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz .mrs_no
-    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
-    jnz .mrs_no
-    call memoryview_as_bytes  ; err: a released view was turned away just above
-    leave
-    ret
-.mrs_no:
-    xor eax, eax
-    leave
-    ret
-END_FUNC mrc_substitute
 
 
 ;; ============================================================================
@@ -1620,16 +1633,18 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     ; Validate format string (single native char, optional '@' prefix)
     mov rcx, [rbp - MVC_STR]
     V_TEST_PTR rcx, rax
-    ja .mvc_badfmt
+    ja .mvc_badfmt_type
     mov rax, [rcx + PyObject.ob_type]
     IS_TYPE rax, str_type
-    jne .mvc_badfmt
+    jne .mvc_badfmt_type
+    xor r9d, r9d                        ; 1 when '@' prefix is present
     cmp qword [rcx + PyStrObject.ob_size], 1
     je .mvc_len1
     cmp qword [rcx + PyStrObject.ob_size], 2
     jne .mvc_badfmt
     cmp byte [rcx + PyStrObject.data], '@'
     jne .mvc_badfmt
+    mov r9d, 1
     movzx eax, byte [rcx + PyStrObject.data + 1]
     jmp .mvc_lookup
 .mvc_len1:
@@ -1646,7 +1661,8 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     jmp .mvc_scan
 .mvc_row:
     movzx edx, byte [rcx + 1]           ; itemsize
-    mov rsi, [rcx + 8]                  ; format cstr
+    mov rsi, [rcx + 8]                  ; format cstr ("X")
+    sub rsi, r9                         ; "@X" when '@' prefix was passed
     mov rdi, [rbp - MVC_SELF]
     mov rcx, [rbp - MVC_KW1]            ; shape Value or 0
     extern memoryview_nd_cast
@@ -1656,6 +1672,8 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
 
 .mvc_not_contiguous:
     FAIL exc_TypeError_type, "memoryview: casts are restricted to C-contiguous views", .mvc_fail
+.mvc_badfmt_type:
+    FAIL exc_TypeError_type, "cast() argument 'format' must be str", .mvc_fail
 .mvc_badfmt:
     FAIL exc_ValueError_type, "memoryview: destination format must be a native single character format prefixed with an optional '@'", .mvc_fail
 .mvc_badlen:
@@ -1860,12 +1878,15 @@ DEF_FUNC_BARE memoryview_iter_next
     jge .mvin_pop_done
     mov rsi, rcx
     sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
-    call memoryview_item_value
+    call memoryview_item_value  ; err: checked via test rax, rax below
     add rsp, 8
     pop r8                      ; the view
     OBJ_UNLOCK r8
     pop rdi                     ; the iterator
+    test rax, rax
+    jz .mvin_err_unlock
     inc qword [rdi + PyBytesIterObject.it_index]
+.mvin_err_unlock:
     OBJ_UNLOCK rdi
     ret
 .mvin_unlock_bad_ndim:
@@ -2039,7 +2060,7 @@ DEF_FUNC_LOCAL memoryview_subscript, MS_FRAME
     cmp rsi, rcx
     jge .ms_int_unlock_index
     mov rdi, [rbp - MS_OBJ]
-    call memoryview_item_value
+    call memoryview_item_value  ; err: result propagated directly
     mov rdi, [rbp - MS_OBJ]
     OBJ_UNLOCK rdi
     leave
@@ -2128,9 +2149,12 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     mov [rbp - MSP_PTR], rsi
     mov [rbp - MSP_VAL], rdx
     mov qword [rbp - MSP_IOBJ], 0
-    mov rcx, [rdi + PyMemoryViewObject.mv_format]
-    movzx ecx, byte [rcx]
-    mov [rbp - MSP_FMT], rcx
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    test eax, eax
+    jz .msp_unsupported
+    mov [rbp - MSP_FMT], rax
+    mov ecx, eax
 
     cmp cl, 'e'
     je .msp_put_float
@@ -2343,6 +2367,8 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     jmp .msp_fail
 .msp_value_type:
     FAIL exc_TypeError_type, "memoryview: invalid type for assignment", .msp_fail
+.msp_unsupported:
+    FAIL exc_NotImplementedError_type, "memoryview: format not supported", .msp_fail
 END_FUNC memoryview_store_ptr
 
 ;; ============================================================================
@@ -2359,7 +2385,9 @@ MA_SRC    equ 56
 MA_I      equ 64
 MA_VIEW   equ 168           ; Py_buffer (96 bytes) at [rbp-168..rbp-72]
 MA_IDX    equ 176           ; an int key, across memoryview_nitems
-MA_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned
+MA_TMP    equ 184           ; contiguous snapshot buffer for strided/overlap copy
+MA_BYTES  equ 192           ; total byte count (MA_COUNT * itemsize)
+MA_FRAME  equ 192           ; + 0 pushes = 192, 16-aligned
 
 ;; memoryview_ass_subscript(rdi = self, rsi = key Value, rdx = value Value) -> rax = 0 / -1
 ;; Fails: -1
@@ -2388,7 +2416,8 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     jbe .ma_maybe_slice
 .ma_int_key:
     mov rdi, [rbp - MA_KEY]
-    call obj_as_index
+    xor esi, esi
+    call obj_as_index_seq
     ERR_M1 .ma_fail
     mov rsi, rax
     mov rdi, [rbp - MA_OBJ]
@@ -2474,28 +2503,97 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     jz .ma_value_type
     mov rdi, [rbp - MA_VAL]
     lea rsi, [rbp - MA_VIEW]
-    xor edx, edx                        ; PyBUF_SIMPLE
+    mov edx, PyBUF_FULL_RO
     extern PyObject_GetBuffer
     call PyObject_GetBuffer
     ERR_M1 .ma_fail
+    mov qword [rbp - MA_TMP], 0
 
-    mov rax, [rbp - MA_VIEW + Py_buffer.buf]
-    mov [rbp - MA_SRC], rax
-    mov r10, [rbp - MA_VIEW + Py_buffer.len]
+    mov rdi, [rbp - MA_OBJ]
+    MV_LIVE_OR rdi, .ma_slice_rel_released
+    cmp dword [rbp - MA_VIEW + Py_buffer.ndim], 1
+    jne .ma_slice_rel_size
+    mov rax, [rdi + PyMemoryViewObject.mv_itemsize]
+    cmp rax, [rbp - MA_VIEW + Py_buffer.itemsize]
+    jne .ma_slice_rel_size
+    mov rdx, [rbp - MA_COUNT]
+    imul rdx, rax
+    mov [rbp - MA_BYTES], rdx
+    cmp [rbp - MA_VIEW + Py_buffer.len], rdx
+    jne .ma_slice_rel_size
+
+    ; Formats must match (canonicalizing optional '@' prefix).
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    call mv_native_fmtchar
+    mov r8d, eax
+    mov rdi, [rbp - MA_VIEW + Py_buffer.format]
+    test rdi, rdi
+    jnz .ma_have_rfmt
+    lea rdi, [rel mv_format_B]
+.ma_have_rfmt:
+    call mv_native_fmtchar
+    test r8d, r8d
+    jz .ma_fmt_strcmp
+    cmp eax, r8d
+    jne .ma_slice_rel_size
+    jmp .ma_fmt_ok
+.ma_fmt_strcmp:
+    mov rdi, [rbp - MA_OBJ]
+    mov rdi, [rdi + PyMemoryViewObject.mv_format]
+    mov rsi, [rbp - MA_VIEW + Py_buffer.format]
+    test rsi, rsi
+    jnz .ma_fmt_sc
+    lea rsi, [rel mv_format_B]
+.ma_fmt_sc:
+    call ap_strcmp
+    test eax, eax
+    jnz .ma_slice_rel_size
+.ma_fmt_ok:
+    cmp qword [rbp - MA_COUNT], 0
+    je .ma_slice_rel_ok
+
+    ; Fast path when both destination and source are C-contiguous: ap_memmove
+    ; handles overlapping regions without allocating a snapshot buffer.
+    mov rdi, [rbp - MA_OBJ]
+    cmp qword [rbp - MA_STEP], 1
+    jne .ma_copy_via_tmp
+    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
+    jne .ma_copy_via_tmp
+    lea rdi, [rbp - MA_VIEW]
+    mov sil, 'C'
+    call PyBuffer_IsContiguous
+    test eax, eax
+    jz .ma_copy_via_tmp
 
     mov rdi, [rbp - MA_OBJ]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .ma_slice_unlock_released
-    mov rdx, [rbp - MA_COUNT]
-    imul rdx, [rdi + PyMemoryViewObject.mv_itemsize]
-    cmp r10, rdx
-    jne .ma_slice_unlock_size
+    mov rax, [rbp - MA_START]
+    MV_ITEM_ADDR rdi, rdi, rax, r8
+    mov rsi, [rbp - MA_VIEW + Py_buffer.buf]
+    mov rdx, [rbp - MA_BYTES]
+    extern ap_memmove
+    call ap_memmove
+    jmp .ma_slice_unlock_ok
 
-    ; Contiguous fast path: use ap_memmove so overlapping slice assignments
-    ; like m[2:5] = m[0:3] do not corrupt unread source bytes.
-    mov rcx, [rbp - MA_COUNT]
-    test rcx, rcx
-    jz .ma_slice_unlock_ok
+.ma_copy_via_tmp:
+    ; Snapshot source into a contiguous buffer before writing so strided RHS
+    ; and self-overlapping strided slices never corrupt unread bytes.
+    mov rdi, [rbp - MA_BYTES]
+    call ap_malloc
+    mov [rbp - MA_TMP], rax
+    mov [rbp - MA_SRC], rax
+    mov rdi, rax
+    lea rsi, [rbp - MA_VIEW]
+    mov rdx, [rbp - MA_BYTES]
+    mov cl, 'C'
+    extern PyBuffer_ToContiguous
+    call PyBuffer_ToContiguous
+    ERR_M1 .ma_tmp_fail
+
+    mov rdi, [rbp - MA_OBJ]
+    OBJ_LOCK rdi
+    MV_LIVE_OR rdi, .ma_slice_unlock_released
     cmp qword [rbp - MA_STEP], 1
     jne .ma_write_strided
     cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
@@ -2503,13 +2601,14 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     mov rax, [rbp - MA_START]
     MV_ITEM_ADDR rdi, rdi, rax, r8
     mov rsi, [rbp - MA_SRC]
-    extern ap_memmove
-    call ap_memmove
+    mov rdx, [rbp - MA_BYTES]
+    call ap_memcpy
     jmp .ma_slice_unlock_ok
+
 .ma_write_strided:
     ; One item at a time: the destination items are mv_stride apart, and for
     ; a slice with a step of its own they are that many further again.  The
-    ; SOURCE is contiguous either way.
+    ; snapshot in MA_SRC is contiguous.
     mov qword [rbp - MA_I], 0
 .ma_write_loop:
     mov rcx, [rbp - MA_I]
@@ -2531,19 +2630,33 @@ DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
 .ma_slice_unlock_ok:
     mov rdi, [rbp - MA_OBJ]
     OBJ_UNLOCK rdi
+    mov rdi, [rbp - MA_TMP]
+    test rdi, rdi
+    jz .ma_slice_rel_ok
+    call ap_free
+.ma_slice_rel_ok:
     lea rdi, [rbp - MA_VIEW]
     extern PyBuffer_Release
     call PyBuffer_Release
     jmp .ma_ok
+.ma_tmp_fail:
+    mov rdi, [rbp - MA_TMP]
+    call ap_free
+    lea rdi, [rbp - MA_VIEW]
+    call PyBuffer_Release
+    jmp .ma_fail
 .ma_slice_unlock_released:
     mov rdi, [rbp - MA_OBJ]
     OBJ_UNLOCK rdi
+    mov rdi, [rbp - MA_TMP]
+    test rdi, rdi
+    jz .ma_slice_rel_released
+    call ap_free
+.ma_slice_rel_released:
     lea rdi, [rbp - MA_VIEW]
     call PyBuffer_Release
     jmp .ma_released
-.ma_slice_unlock_size:
-    mov rdi, [rbp - MA_OBJ]
-    OBJ_UNLOCK rdi
+.ma_slice_rel_size:
     lea rdi, [rbp - MA_VIEW]
     call PyBuffer_Release
     jmp .ma_size_error
@@ -2709,7 +2822,7 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     cmp rsi, rax
     jge .msqi_unlock_range
     mov rdi, [rbp - MSQ_SELF]
-    call memoryview_item_value
+    call memoryview_item_value  ; err: result propagated directly
     mov rdi, [rbp - MSQ_SELF]
     OBJ_UNLOCK rdi
     leave
@@ -2817,28 +2930,43 @@ memoryview_as_buffer:
 ; This table and memoryview_item_value / memoryview_ass_subscript share the
 ; same supported format set and must be updated together; each code (such as
 ; signed `b` vs unsigned `B`) carries its own entry and distinct `.format`.
-;
-; `e`, the half-float, is the one native code CPython accepts that this does
-; not: its decode is a bit layout rather than a load, and nothing in the
-; corpus asks for it.
+; Every string is preceded by '@' so label - 1 holds "@<fmt>\0" for cast("@X").
 global mv_format_B
+db "@"
 mv_format_c: db "c", 0
+db "@"
 mv_format_b: db "b", 0
+db "@"
 mv_format_B: db "B", 0
+db "@"
 mv_format_bool: db "?", 0
+db "@"
 mv_format_h: db "h", 0
+db "@"
 mv_format_H: db "H", 0
+db "@"
 mv_format_i: db "i", 0
+db "@"
 mv_format_I: db "I", 0
+db "@"
 mv_format_l: db "l", 0
+db "@"
 mv_format_L: db "L", 0
+db "@"
 mv_format_q: db "q", 0
+db "@"
 mv_format_Q: db "Q", 0
+db "@"
 mv_format_n: db "n", 0
+db "@"
 mv_format_N: db "N", 0
+db "@"
 mv_format_e: db "e", 0
+db "@"
 mv_format_f: db "f", 0
+db "@"
 mv_format_d: db "d", 0
+db "@"
 mv_format_P: db "P", 0
 
 align 8
