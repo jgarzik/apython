@@ -60,6 +60,15 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
     """Fork, wire the three pipes up, apply credentials/session/cwd, and exec."""
     if args is None:
         raise ValueError("no args to exec")
+    if not isinstance(fds_to_keep, tuple):
+        raise TypeError("fds_to_keep must be a tuple")
+    prev_fd = -1
+    for fd in fds_to_keep:
+        if not isinstance(fd, int):
+            raise ValueError("bad value(s) in fds_to_keep")
+        if fd < 0 or fd <= prev_fd or fd > 0x7FFFFFFF:
+            raise ValueError("bad value(s) in fds_to_keep")
+        prev_fd = fd
     if preexec_fn is not None and _sys.is_finalizing():
         raise RuntimeError("preexec_fn not supported at interpreter shutdown")
     if gids is not None:
@@ -70,9 +79,19 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
                 raise TypeError("extra_groups must be integers")
             if g < 0 or g > 0xFFFFFFFF:
                 raise ValueError("invalid group id")
+    if isinstance(args, (str, bytes)):
+        raise TypeError("args must be a sequence")
     argv = [a if isinstance(a, bytes) else _fsencode(a) for a in args]
+    if executable_list is None or isinstance(executable_list, (str, bytes)):
+        raise TypeError("executable_list must be a sequence")
+    exes = [_fsencode(e) for e in executable_list]
+    cwd_bytes = None
+    if cwd is not None:
+        cwd_bytes = _fsencode(cwd)
     envv = None
     if env_list is not None:
+        if isinstance(env_list, (str, bytes)):
+            raise TypeError("env_list must be a sequence")
         envv = [e if isinstance(e, bytes) else _fsencode(e) for e in env_list]
 
     pid = posix._raw_fork()
@@ -115,9 +134,9 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
                 else:
                     posix.dup2(src, dst)
 
-        if cwd is not None:
+        if cwd_bytes is not None:
             in_chdir = True
-            posix.chdir(_fsencode(cwd))
+            posix.chdir(cwd_bytes)
             in_chdir = False
 
         if restore_signals:
@@ -172,8 +191,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
 
         in_exec = True
         last = OSError(2, "No such file or directory")
-        for exe in (executable_list or ()):
-            path = _fsencode(exe)
+        for path in exes:
             try:
                 if envv is None:
                     posix.execv(path, argv)
