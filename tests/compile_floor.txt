@@ -180,6 +180,7 @@ test_codecs_registry
 test_codecs_registry_bridge
 test_codecs_zlib_edges
 test_collections_module
+test_collections_tuplegetter
 test_comp_inline_locals
 test_compare_jump_spec
 test_compare_raises

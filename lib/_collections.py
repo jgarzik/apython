@@ -13,15 +13,15 @@
 # amortised as CPython's block-linked list makes them; every observable
 # answer matches for a finite iterable.
 #
-# _tuplegetter and _count_elements are deliberately absent.  CPython's
-# collections has a pure-Python fallback for each and takes it when the
-# import fails, so supplying them would replace a working fallback with a
-# slower copy of it.
+# _count_elements is deliberately absent.  CPython's collections has a
+# pure-Python fallback for it and takes it when the import fails, so supplying
+# it in Python would replace a working fallback with a copy of it.
 
-__all__ = ["deque", "defaultdict", "OrderedDict"]
+__all__ = ["deque", "defaultdict", "OrderedDict", "_tuplegetter"]
 
 import _collections_abc
 from _operator import index as _index
+import sys as _sys
 import _thread
 import _threadcore
 from _weakref import proxy as _proxy
@@ -978,3 +978,43 @@ class OrderedDict(dict):
         return new
 
     __class_getitem__ = classmethod(_GenericAlias)
+
+
+# _tuplegetter(index, doc) -- tuple item data descriptor for namedtuple.
+class _tuplegetter:
+    __slots__ = ("_index", "__doc__")
+
+    def __new__(cls, index, doc, /):
+        idx = _index(index)
+        if idx < -(_sys.maxsize + 1) or idx > _sys.maxsize:
+            raise OverflowError("cannot fit 'int' into an index-sized integer")
+        self = object.__new__(cls)
+        self._index = idx
+        self.__doc__ = doc
+        return self
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        if not isinstance(instance, tuple):
+            raise TypeError(
+                "descriptor for index '%d' for tuple subclasses "
+                "doesn't apply to '%s' object"
+                % (self._index, type(instance).__name__)
+            )
+        idx = self._index
+        if idx < 0 or idx >= len(instance):
+            raise IndexError("tuple index out of range")
+        return tuple.__getitem__(instance, idx)
+
+    def __set__(self, instance, value):
+        raise AttributeError("can't set attribute")
+
+    def __delete__(self, instance):
+        raise AttributeError("can't delete attribute")
+
+    def __repr__(self):
+        return "%s(%d, %r)" % (type(self).__name__, self._index, self.__doc__)
+
+    def __reduce__(self):
+        return (type(self), (self._index, self.__doc__))
