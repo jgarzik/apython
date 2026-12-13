@@ -182,6 +182,7 @@ retest test.test_compile.TestSpecifics.test_same_filename_used Behavioural Pytho
 retest test.test_compile.TestSpecifics.test_strip_unused_None Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_anon.AnonTest.test_issue31490 Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_memfunctions.MemFunctionsTest.test_string_at Behavioural Python test guarded by cpython_only.
+retest test.test_ctypes.test_parameters.SimpleTypesTestCase.test_issue31311 Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_stringptr.StringPtrTestCase.test__POINTER_c_char Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_structures.StructureTestCase.test_packed_c_limits Behavioural Python test guarded by cpython_only.
 retest test.test_curses.TestCurses.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
@@ -298,3 +299,4 @@ retest test.test_xml_etree_c.MiscTests.test_immutable_types Behavioural Python t
 retest test.test_xml_etree_c.MiscTests.test_uninitialized_parser Behavioural Python test guarded by cpython_only.
 retest test.test_xml_etree_c.TestAcceleratorImported Behavioural Python test guarded by cpython_only.
 retest test.test_zlib.ExceptionTestCase.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
+retest test.test_zlib.ExceptionTestCase.test_overflow Behavioural Python test guarded by cpython_only.

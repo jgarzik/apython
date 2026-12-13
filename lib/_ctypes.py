@@ -509,6 +509,11 @@ class _CData:
         n = min(len(data), self._b_size_)
         _write(self._b_ptr_, bytes(data[:n]))
         mydict = self.__dict__
+        if not isinstance(mydict, dict):
+            raise TypeError(
+                "cannot update non-dict __dict__ of type '%s'"
+                % (type(mydict).__name__,)
+            )
         mydict.update(d)
 
     def __buffer__(self, flags):
