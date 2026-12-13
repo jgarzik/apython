@@ -638,6 +638,7 @@ test_long_name_error
 test_lru_cache_threaded
 test_lsprof_native
 test_lzma
+test_main_builtins_module
 test_maketrans
 test_map_multi
 test_mappingproxy

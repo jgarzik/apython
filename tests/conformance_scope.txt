@@ -211,6 +211,7 @@ retest test.test_gc.GCTests.test_frame Behavioural Python test guarded by cpytho
 retest test.test_gc.GCTests.test_get_count Behavioural Python test guarded by cpython_only.
 retest test.test_imaplib.ThreadedNetworkedTests.test_dump_ur Behavioural Python test guarded by cpython_only.
 retest test.test_import.GetSourcefileTests Behavioural Python test guarded by cpython_only.
+retest test.test_import.ImportTests.test_delete_builtins_import Behavioural Python test guarded by cpython_only.
 retest test.test_import.ImportTests.test_issue31492 Behavioural Python test guarded by cpython_only.
 retest test.test_import.ImportlibBootstrapTests Behavioural Python test guarded by cpython_only.
 retest test.test_inspect.test_inspect.TestParameterObject.test_signature_parameter_implicit Behavioural Python test guarded by cpython_only.

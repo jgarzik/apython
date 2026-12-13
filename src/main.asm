@@ -833,14 +833,15 @@ DEF_FUNC main, 8
     pop rdi
     call obj_decref
 
-    ; Set __builtins__ in globals
+    ; Set __builtins__ in globals to the builtins module (CPython __main__ contract)
     extern builtins_dict_global
+    extern builtins_module_obj
     lea rdi, [rel __builtins__cstr]
     call str_from_cstr_heap
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
-    mov rdx, [rel builtins_dict_global]
+    mov rdx, [rel builtins_module_obj]
     call dict_set_str
     pop rdi
     call obj_decref
