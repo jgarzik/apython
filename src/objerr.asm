@@ -716,7 +716,8 @@ RCA_MID   equ 24
 RCA_CUR   equ 32
 RCA_HELD  equ 40
 RCA_SUF   equ 48            ; a trailing quote, or 0
-RCA_BUF   equ 456
+RCA_NAME  equ 56            ; owned __qualname__ or __name__ str, or 0
+RCA_BUF   equ 464
 RCA_FRAME equ 464           ; + 0 pushes = 464, 16-aligned
 global set_callable_arg
 DEF_FUNC set_callable_arg, RCA_FRAME
@@ -726,6 +727,22 @@ DEF_FUNC set_callable_arg, RCA_FRAME
     mov [rbp - RCA_SUF], rcx
     lea rax, [rbp - RCA_BUF]
     mov [rbp - RCA_CUR], rax
+
+    ; Match CPython _PyObject_FunctionStr: check __qualname__ (then __name__)
+    ; before __module__. Objects without a function name (e.g. None, 42, plain
+    ; instances) render as str(obj) with no "()" suffix.
+    mov rdi, [rbp - RCA_FUNC]
+    CSTRING rsi, "__qualname__"
+    call obj_getattr_str_opt
+    test rax, rax
+    jnz .rca_have_name
+    mov rdi, [rbp - RCA_FUNC]
+    CSTRING rsi, "__name__"
+    call obj_getattr_str_opt
+    test rax, rax
+    jz .rca_use_str
+.rca_have_name:
+    mov [rbp - RCA_NAME], rax
 
     mov rdi, [rbp - RCA_FUNC]
     CSTRING rsi, "__module__"
@@ -751,40 +768,54 @@ DEF_FUNC set_callable_arg, RCA_FRAME
     call obj_decref
 .rca_no_module:
 
+    mov rdi, [rbp - RCA_CUR]
+    mov rsi, [rbp - RCA_NAME]
+    lea rsi, [rsi + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "()"
+    call rbt_append_cstr
+    mov [rbp - RCA_CUR], rax
+    mov rdi, [rbp - RCA_NAME]
+    call obj_decref
+    jmp .rca_tail
+
+.rca_use_str:
     mov rdi, [rbp - RCA_FUNC]
-    CSTRING rsi, "__qualname__"
-    call obj_getattr_str_opt
-    test rax, rax
-    jnz .rca_have_name
-    mov rdi, [rbp - RCA_FUNC]
-    CSTRING rsi, "__name__"
-    call obj_getattr_str_opt
-    test rax, rax
-    jz .rca_use_type
-.rca_have_name:
+    extern obj_str
+    call obj_str
+    ERR_NULL .rca_str_fallback
     mov [rbp - RCA_HELD], rax
     mov rdi, [rbp - RCA_CUR]
-    mov rsi, rax
-    lea rsi, [rsi + PyStrObject.data]
+    lea rsi, [rax + PyStrObject.data]
     call rbt_append_cstr
     mov [rbp - RCA_CUR], rax
     mov rdi, [rbp - RCA_HELD]
     call obj_decref
     jmp .rca_tail
 
-.rca_use_type:
-    mov rdi, [rbp - RCA_CUR]
+.rca_str_fallback:
+    xor edi, edi
+    extern exc_restore
+    call exc_restore
     mov rsi, [rbp - RCA_FUNC]
+    V_TEST_PTR rsi, rax
+    ja .rca_imm_fallback
     mov rsi, [rsi + PyObject.ob_type]
     mov rsi, [rsi + PyTypeObject.tp_name]
+    jmp .rca_append_fb
+.rca_imm_fallback:
+    CSTRING rsi, "int"
+    V_IS_FLOAT [rbp - RCA_FUNC], rax
+    ja .rca_append_fb
+    CSTRING rsi, "float"
+.rca_append_fb:
+    mov rdi, [rbp - RCA_CUR]
     call rbt_append_cstr
     mov [rbp - RCA_CUR], rax
 
 .rca_tail:
     mov rdi, [rbp - RCA_CUR]
-    CSTRING rsi, "()"
-    call rbt_append_cstr
-    mov rdi, rax
     mov rsi, [rbp - RCA_MID]
     call rbt_append_cstr
     mov rdi, rax

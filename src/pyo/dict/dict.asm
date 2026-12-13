@@ -567,7 +567,7 @@ END_FUNC dict_alloc_tables
 ;; ============================================================================
 extern dict_method_update
 
-DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
