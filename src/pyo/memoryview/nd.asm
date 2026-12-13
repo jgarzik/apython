@@ -1111,6 +1111,9 @@ DEF_FUNC memoryview_nd_eq, MNEQ_FRAME
     mov [rbp - MNEQ_R], rax
     mov rsi, rax
     mov rdi, [rbp - MNEQ_L]
+    ; right.__buffer__() may have released left.
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mneq_unequal
     jmp .mneq_both_live
 
 .mneq_r_is_mv:

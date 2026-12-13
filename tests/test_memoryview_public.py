@@ -471,6 +471,17 @@ def test_comparisons():
     mp1.release()
     mp2.release()
 
+    # Reentrant __buffer__ releasing left view during equality check.
+    left = memoryview(bytearray(b"abcd")).cast("h")
+
+    class ReleasingExporter:
+        def __buffer__(self, flags):
+            left.release()
+            return memoryview(b"abcd").cast("h")
+
+    assert (left == ReleasingExporter()) is False
+    assert (left != ReleasingExporter()) is True
+
     # 0D cross-format equality.
     m0_a = memoryview(struct.pack("@L", 1729)).cast("@L", shape=())
     m0_b = memoryview(bytearray(struct.pack("L", 1729))).cast("L", shape=())

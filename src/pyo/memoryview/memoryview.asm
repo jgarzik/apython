@@ -31,7 +31,6 @@ extern mv_format_H
 extern mv_format_I
 extern mv_format_L
 extern mv_format_Q
-extern obj_as_index
 extern PyBuffer_IsContiguous
 extern PyObject_CheckBuffer
 extern str_from_cstr_heap
