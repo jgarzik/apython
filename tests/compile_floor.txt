@@ -73,6 +73,7 @@ test_batch2_sys_audit
 test_batch2_tracing
 test_binary_dunders
 test_binascii_edges
+test_binascii_native
 test_binop_calls_once
 test_binop_concat_declines
 test_binop_matrix

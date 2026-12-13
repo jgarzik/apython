@@ -15,6 +15,7 @@
 
 
 extern array_module_create
+extern binascii_module_create
 extern impcore_module_create
 extern time_module_create
 extern asyncio_module_create
@@ -82,6 +83,7 @@ bm_n_asyncio:  db "_asynciocore", 0
 bm_n_sre:      db "_sre", 0
 bm_n_sqlite3:  db "_sqlite3core", 0
 bm_n_array:    db "array", 0
+bm_n_binascii: db "binascii", 0
 bm_n_abc:      db "_abc", 0
 bm_n_errno:    db "errno", 0
 bm_n_weakref:  db "_weakref", 0
@@ -187,6 +189,7 @@ builtin_module_table:
     dq bm_n_weakref,  weakref_module_create
     dq bm_n_zlib,     zlib_module_create
     dq bm_n_array,    array_module_create
+    dq bm_n_binascii, binascii_module_create
     dq bm_n_builtins, 0                 ; wraps builtins_dict_global
     dq bm_n_cmath,    cmath_module_create
     dq bm_n_errno,    errno_module_create
