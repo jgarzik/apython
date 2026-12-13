@@ -2483,7 +2483,12 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     call ast_obj_at
     push rax
     sub rsp, 8
-    mov rdx, rax
+    lea rdi, [rax + PyStrObject.data]
+    lea rsi, [rel sym_classdict_name]
+    call ap_strcmp
+    test eax, eax
+    jz .stp_reserved
+    mov rdx, [rsp + 8]
     mov rdi, rbx
     mov rsi, r12
     call sym_get
@@ -2539,6 +2544,14 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
 .stp_next:
     inc qword [rbp - STP_I]
     jmp .stp_loop
+.stp_reserved:
+    add rsp, 8
+    pop rax
+    mov rdi, rbx
+    mov esi, r13d
+    CSTRING rdx, "reserved name '__classdict__' cannot be used for type parameter"
+    call comp_error_node
+    jmp .stp_fail
 .stp_dup:
     add rsp, 8
     pop r12                             ; fallback PyStrObject* (callee-saved)

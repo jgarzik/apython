@@ -180,6 +180,7 @@ test_codecs_registry
 test_codecs_registry_bridge
 test_codecs_zlib_edges
 test_collections_module
+test_collections_tuplegetter
 test_comp_inline_locals
 test_compare_jump_spec
 test_compare_raises
@@ -282,6 +283,7 @@ test_csv_edges
 test_ctypes_basic
 test_ctypes_pep3118_cb
 test_ctypes_resize_view
+test_ctypes_zlib_edges
 test_data_descriptor_precedence
 test_datetime_pickle
 test_dbm
@@ -401,6 +403,7 @@ test_exceptions
 test_exec_builtins_value
 test_exec_closure_kw
 test_exec_custom_locals
+test_extcall_mapping
 test_extended_slice
 test_external_review_fixes
 test_fails_contract
@@ -637,6 +640,7 @@ test_long_name_error
 test_lru_cache_threaded
 test_lsprof_native
 test_lzma
+test_main_builtins_module
 test_maketrans
 test_map_multi
 test_mappingproxy
@@ -806,6 +810,7 @@ test_posix_putenv
 test_posix_scandir
 test_posix_select_fcntl_syslog_gaps
 test_posixshmem
+test_posixsubprocess_validation
 test_pow
 test_pow_dunder
 test_prepare_namespace
@@ -1133,6 +1138,7 @@ test_type_qualname
 test_type_repr
 test_type_three_arg
 test_typealias_scope_name
+test_typeparam_reserved
 test_types_extras
 test_typing_parity
 test_unary

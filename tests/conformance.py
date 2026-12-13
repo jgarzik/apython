@@ -21,12 +21,17 @@ SCOPE = ROOT / "tests" / "conformance_scope.txt"
 # test loops when Lib/test is placed first on sys.path, and the others have
 # no `if __name__ == "__main__": unittest.main()` entry point.
 NAMED_MODULES = frozenset({
+    "test_extcall",
+    "test_metaclass",
     "test_monitoring",
+    "test_patma",
     "test_runpy",
     "test_tabnanny",
     "test_type_aliases",
     "test_type_annotations",
     "test_type_params",
+    "test_unpack",
+    "test_unpack_ex",
     "test_xml_dom_xmlbuilder",
 })
 

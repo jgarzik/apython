@@ -1113,9 +1113,6 @@ DEF_FUNC op_call_function_ex
     ; stack still owns func, the NULL under it and the sequence -- this raise
     ; abandons the frame and the unwinder releases all three from
     ; PyFrame.disp_sp, which DISPATCH set before the pops.
-    VPEEK rdi
-    V_TEST_PTR rdi, rcx
-    ja .cfex_args_not_iterable      ; an immediate callable: no name to read
     mov rdi, [rbp - CFX_ARGS]
     V_TEST_PTR rdi, rcx
     jbe .cfex_star_heap

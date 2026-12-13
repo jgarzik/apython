@@ -2429,24 +2429,89 @@ DEF_FUNC op_dict_merge
     jne .dm_propagate
     jmp .dm_type_error
 .dm_have_keys:
+    ; Call source.keys() directly and iterate the yielded keys without
+    ; collapsing duplicates through dict(source), so a custom mapping whose
+    ; keys() yields duplicate keys raises "got multiple values for keyword
+    ; argument" just like CPython's _PyDict_MergeEx.
     mov rdi, rbx
-    DECREF_V_VM rdi, rcx                   ; the bound method; dict() calls it again
-
-    ; dict(source) -- which honours keys() and __getitem__, and raises with
-    ; its own wording if the mapping misbehaves halfway.
-    sub rsp, 16
-    mov rax, [rbp - DM_SOURCE]
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n                     ; err: checked below after releasing rbx
     mov [rsp], rax
-    extern dict_type_call
-    lea rdi, [rel dict_type]
+    mov rdi, rbx
+    DECREF_V_VM rdi, rcx
+    mov rax, [rsp]
+    test rax, rax
+    jz .dm_map_err_pop8
+
+    extern tuple_type_call
+    lea rdi, [rel tuple_type]
     mov rsi, rsp
     mov edx, 1
-    call dict_type_call
-    add rsp, 24                         ; the argument slot and the block's word
-    ERR_NULL .dm_propagate
+    call tuple_type_call                ; err: checked after releasing keys
     mov [rbp - DM_TEMP], rax
-    mov rsi, rax
-    jmp .dm_have_dict
+    mov rdi, [rsp]
+    DECREF_V_VM rdi, rcx
+    add rsp, 8
+    cmp qword [rbp - DM_TEMP], 0
+    je .dm_propagate
+
+    xor ebx, ebx
+.dm_map_loop:
+    mov rax, [rbp - DM_TEMP]
+    cmp rbx, [rax + PyTupleObject.ob_size]
+    jge .dm_done
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + rbx * 8]
+    mov [rbp - DM_KEYV], rsi
+    push rbx                            ; align odd frame for calls below
+    INCREF_V_VM rsi, rcx
+
+    mov rdi, [rbp - DM_SOURCE]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_as_mapping]
+    test rax, rax
+    jz .dm_map_not_subscr
+    mov rax, [rax + PyMappingMethods.mp_subscript]
+    test rax, rax
+    jz .dm_map_not_subscr
+    call rax                            ; err: checked via ERR_NULL below
+    ERR_NULL .dm_map_val_fail
+    mov [rbp - DM_VALV], rax
+
+    mov rdi, [rbp - DM_DICT]
+    mov rsi, [rbp - DM_KEYV]
+    call dict_get
+    ERR_DICT_GET .dm_loop_fail
+    test rax, rax
+    jz .dm_map_no_dup
+    DECREF_V_VM rax, rcx
+    jmp .dm_dup_error
+.dm_map_no_dup:
+    mov rdi, [rbp - DM_DICT]
+    mov rsi, [rbp - DM_KEYV]
+    mov rdx, [rbp - DM_VALV]
+    call dict_set
+    ERR_M1 .dm_loop_fail
+    mov rdi, [rbp - DM_KEYV]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - DM_VALV]
+    DECREF_V_VM rdi, rcx
+    pop rbx
+    inc rbx
+    jmp .dm_map_loop
+
+.dm_map_not_subscr:
+    SET_EXC exc_TypeError_type, "mapping object is not subscriptable"
+.dm_map_val_fail:
+    mov rdi, [rbp - DM_KEYV]
+    DECREF_V_VM rdi, rcx
+    pop rbx
+    jmp .dm_fail_temp
+.dm_map_err_pop8:
+    add rsp, 8
+    jmp .dm_propagate
 
 .dm_loop_fail:
     pop rbx

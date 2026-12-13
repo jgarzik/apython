@@ -12,6 +12,7 @@ class defined in Python.  Entry points map stream runtime errors to
 `zlib.error` while keeping argument-validation failures as `ValueError`.
 """
 
+import sys as _sys
 import _zlibcore
 
 __all__ = [
@@ -90,6 +91,13 @@ def _as_index(val):
         raise TypeError(
             "__index__ returned non-int (type %s)" % (type(res).__name__,)
         )
+    return res
+
+
+def _as_ssize_t(val):
+    res = _as_index(val)
+    if res < -(_sys.maxsize + 1) or res > _sys.maxsize:
+        raise OverflowError("Python int too large to convert to C ssize_t")
     return res
 
 
@@ -224,7 +232,7 @@ class Decompress(_Stream):
             self.unused_data += unused
 
     def decompress(self, data, /, max_length=0):
-        max_length = _as_index(max_length)
+        max_length = _as_ssize_t(max_length)
         if max_length < 0:
             raise ValueError("max_length must be non-negative")
         if self._handle >= 0:
@@ -234,7 +242,7 @@ class Decompress(_Stream):
         return out
 
     def flush(self, length=DEF_BUF_SIZE, /):
-        length = _as_index(length)
+        length = _as_ssize_t(length)
         if length <= 0:
             raise ValueError("length must be greater than zero")
         if self._handle < 0:
@@ -323,6 +331,9 @@ def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
 
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
     """Decompress data in one call."""
+    bufsize = _as_ssize_t(bufsize)
+    if bufsize < 0:
+        raise ValueError("bufsize must be non-negative")
     try:
         d = decompressobj(wbits)
     except ValueError as e:
