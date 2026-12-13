@@ -63,6 +63,7 @@ extern ssl_module_create
 extern sqlite3_module_create
 extern stat_module_create
 extern statistics_module_create
+extern struct_module_create
 extern symtable_module_create
 extern pyexpat_module_create
 extern thread_module_create
@@ -126,6 +127,7 @@ bm_n_hashlib:  db "_hashlibcore", 0
 bm_n_ssl:      db "_sslcore", 0
 bm_n_stat:     db "_stat", 0
 bm_n_statistics: db "_statistics", 0
+bm_n_struct:     db "_struct", 0
 bm_n_symtable: db "_symtable", 0
 bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
@@ -180,6 +182,7 @@ builtin_module_table:
     dq bm_n_ssl,      ssl_module_create
     dq bm_n_stat,     stat_module_create
     dq bm_n_statistics, statistics_module_create
+    dq bm_n_struct,   struct_module_create
     dq bm_n_symtable, symtable_module_create
     dq bm_n_testtracemalloc, testtracemalloc_module_create
     dq bm_n_thread,   thread_module_create
