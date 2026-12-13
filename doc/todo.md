@@ -1,15 +1,5 @@
 # Before 1.0
 
-## CPython 3.12.12 compatibility
-
-- Cover public `memoryview` behavior skipped by `test_buffer` when
-  `_testbuffer.ndarray` is unavailable. Use apython-native fixtures for
-  casts, assignment, and multidimensional views. Audit the remaining skips
-  individually against [divergences.md](divergences.md).
-- Refresh the full matched-ID baseline against the version in
-  `stdlib/VENDORED`, with user-site packages disabled. Record counts and
-  separate crashes, timeouts, behavioral failures, and scope exclusions.
-
 ## Performance
 
 The pinned stdlib sweep against a local non-PGO CPython 3.12.12 found the

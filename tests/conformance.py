@@ -52,7 +52,7 @@ def read_scope(path):
             continue
         fields = line.split(maxsplit=2)
         if (len(fields) != 3 or fields[0] not in rules
-                or not fields[1].startswith("test.")):
+                or "." not in fields[1]):
             raise ValueError(f"{path}:{number}: expected action, test ID, and rationale")
         action, name, _ = fields
         rules[action].append(name)
@@ -254,6 +254,16 @@ def sweep(args, modules, output, scope):
         pycache = prefix / "pycache"
         pycache.mkdir()
 
+        def run_pair(name, source, timeout, limit):
+            # Keep apython and CPython out of the same test module concurrently
+            # so shared cached test data (e.g. open_urlresource in test_unicodedata)
+            # cannot be written by both sides at once.
+            ap = run_module("ap", apython, worker, args.lib, output,
+                            name, source, timeout, limit, scope["retest"], pycache)
+            cp = run_module("cp", args.cpython, worker, args.lib, output,
+                            name, source, timeout, limit, (), pycache)
+            return ap, cp
+
         jobs = {}
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for suite, name, source in modules:
@@ -261,14 +271,8 @@ def sweep(args, modules, output, scope):
                 if name == "test_zipfile64":
                     timeout = args.zip64_timeout
                 limit = module_memory_bytes(name, args.memory_kib)
-                for side, binary in (("ap", apython), ("cp", args.cpython)):
-                    # Decorators belong to their defining module. A suite can
-                    # import behavioral tests from a helper such as pickletester.
-                    retests = scope["retest"] if side == "ap" else ()
-                    args_for_module = (side, binary, worker, args.lib, output,
-                                       name, source, timeout, limit, retests, pycache)
-                    jobs[name, side] = pool.submit(run_module, *args_for_module)
-            report(((suite, name, jobs[name, "ap"].result(), jobs[name, "cp"].result())
+                jobs[name] = pool.submit(run_pair, name, source, timeout, limit)
+            report(((suite, name, *jobs[name].result())
                     for suite, name, _ in modules), scope["exclude"])
 
 

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from conformance import (
     MEMORY_KIB_OVERRIDES, NAMED_MODULES, matches, module_memory_bytes,
-    read_outcomes, report, run_module, sweep,
+    read_outcomes, read_scope, report, run_module, sweep,
 )
 import conformance_worker
 
@@ -173,6 +173,22 @@ class ConformanceTests(unittest.TestCase):
                 run_module("ap", Path("/bin/true"), Path("w.py"), out, out,
                            "test_sample", None, 10, 1024, (), out)
         self.assertEqual(captured["env"].get("PYTHONNOUSERSITE"), "1")
+
+    def test_read_scope_accepts_dotted_doctest_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scope.txt"
+            path.write_text(
+                "exclude decimal.Context C _decimal docstring doctest.\n"
+                "retest test.test_sample.Case.test_ok Behavioral test.\n"
+            )
+            rules = read_scope(path)
+            self.assertEqual(rules["exclude"], ["decimal.Context"])
+            self.assertEqual(rules["retest"], ["test.test_sample.Case.test_ok"])
+
+            bad = Path(directory) / "bad.txt"
+            bad.write_text("exclude nodot Missing dot.\n")
+            with self.assertRaises(ValueError):
+                read_scope(bad)
 
     def test_named_modules_and_memory_overrides(self):
         self.assertIn("test_runpy", NAMED_MODULES)
