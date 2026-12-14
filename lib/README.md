@@ -34,8 +34,11 @@ Most C-library modules are split in two. A native core in `src/modules/`
 A Python wrapper here owns the object model, defaults, keyword arguments, and
 error wording. Examples:
 
-- `_io.py` over `_iocore`: buffering and text layers over `FileIO` and
-  `BytesIO`.
+- `_io.py` over `_iocore`: `open`, `open_code`, `text_encoding`,
+  `BufferedRWPair`, cold codec/encoding validation, and base-class method
+  pushdowns over the native stream classes (`FileIO`, `BytesIO`, `StringIO`,
+  `BufferedReader`, `BufferedWriter`, `BufferedRandom`,
+  `IncrementalNewlineDecoder`, `TextIOWrapper`).
 - `_socket.py` and `select.py` over `_socketcore`: the socket object,
   sockaddr packing, timeouts, and `select()` over `poll()`.
 - `_thread.py` over `_threadcore`: locks and thread-local storage.

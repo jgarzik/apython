@@ -7,10 +7,18 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "io.inc"
 
 extern dict_set_str
+extern dict_get
 extern dict_new
 extern str_from_cstr_heap
+extern str_intern_cstr
+extern rt_threaded
+extern io_textiowrapper_type
+extern io_stringio_type
+extern textiowrapper_write_utf8
+extern stringio_write_utf8
 extern obj_str
 extern obj_decref
 extern builtin_isinstance
@@ -669,6 +677,70 @@ bfr_close:         db ">", 0
 section .text
 
 ;; ============================================================================
+;; pr_get_cached_str(rdi = &cache_slot, rsi = cstr) -> rax = immortal str
+;; Lazily caches an interned immortal PyStrObject* (thread-safe & pre-hashed).
+;; ============================================================================
+DEF_FUNC_LOCAL pr_get_cached_str, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx]
+    test rax, rax
+    jnz .pgcs_done
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbx], rax
+.pgcs_done:
+    pop rbx
+    leave
+    ret
+END_FUNC pr_get_cached_str
+
+;; ============================================================================
+;; pr_format_i64(rdi = dst, rsi = signed i64) -> rax = nbytes written (1..20)
+;; Leaf formatter for small ints directly into PR_BUF without heap allocation.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pr_format_i64
+    mov r8, rdi
+    test rsi, rsi
+    jnz .pfi_nz
+    mov byte [rdi], '0'
+    mov eax, 1
+    ret
+.pfi_nz:
+    jns .pfi_pos
+    mov byte [rdi], '-'
+    inc rdi
+    neg rsi
+.pfi_pos:
+    mov r9, rdi
+    mov rax, rsi
+    mov r10d, 10
+.pfi_div:
+    xor edx, edx
+    div r10
+    add dl, '0'
+    mov [rdi], dl
+    inc rdi
+    test rax, rax
+    jnz .pfi_div
+    lea rcx, [rdi - 1]
+.pfi_rev:
+    cmp r9, rcx
+    jae .pfi_done
+    mov al, [r9]
+    mov dl, [rcx]
+    mov [r9], dl
+    mov [rcx], al
+    inc r9
+    dec rcx
+    jmp .pfi_rev
+.pfi_done:
+    mov rax, rdi
+    sub rax, r8
+    ret
+END_FUNC pr_format_i64
+
+;; ============================================================================
 ;; print_sink_resolve() -> rax = the object sys.stdout names, OWNED, or 0
 ;;
 ;; Read per call, not cached: `sys.stdout = buf` is how doctest, pdb,
@@ -678,7 +750,6 @@ section .text
 ;; which mean "produce nothing", as CPython's print does.
 ;; ============================================================================
 PSR_SINK  equ 8
-PSR_NAME  equ 16
 PSR_FRAME equ 16            ; 0 pushes, 16-aligned
 DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     extern sys_module_obj
@@ -686,17 +757,13 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     test rax, rax
     jz .psr_none
     mov [rbp - PSR_SINK], rax
-    CSTRING rdi, "stdout"
-    call str_from_cstr_heap
-    mov [rbp - PSR_NAME], rax
+    lea rdi, [rel pr_str_stdout_c]
+    lea rsi, [rel pr_s_stdout]
+    call pr_get_cached_str
     mov rdi, [rbp - PSR_SINK]
     mov rsi, rax
     extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov [rbp - PSR_SINK], rax   ; the sink, owned
-    mov rdi, [rbp - PSR_NAME]
-    call obj_decref             ; the name
-    mov rax, [rbp - PSR_SINK]
     test rax, rax
     jz .psr_none
     ; obj_getattr_opt hands back a VALUE, and a reference, and the caller KEEPS
@@ -726,6 +793,148 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     leave
     ret
 END_FUNC print_sink_resolve
+
+;; ============================================================================
+;; print_classify_sink(rdi = sink) -> eax = PR_KIND_* (0..3)
+;;   0 = PR_KIND_FILE   (NULL or exact startup file_type)
+;;   1 = PR_KIND_CUSTOM (generic Python sink, subclass, or shadowed .write)
+;;   2 = PR_KIND_TEXTIO (exact unshadowed TextIOWrapper eligible for coalescing)
+;;   3 = PR_KIND_SIO    (exact unshadowed StringIO)
+;; ============================================================================
+PR_KIND_FILE   equ 0
+PR_KIND_CUSTOM equ 1
+PR_KIND_TEXTIO equ 2
+PR_KIND_SIO    equ 3
+
+PCS_SINK  equ 8
+PCS_DICT  equ 16
+PCS_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL print_classify_sink, PCS_FRAME
+    push rbx
+    test rdi, rdi
+    jz .pcs_file
+    V_TEST_PTR rdi, rax
+    ja .pcs_custom
+    mov rax, [rdi + PyObject.ob_type]
+    extern file_type
+    IS_TYPE rax, file_type
+    je .pcs_file
+    cmp rax, [rel io_textiowrapper_type]
+    je .pcs_tw
+    cmp rax, [rel io_stringio_type]
+    je .pcs_sio
+    jmp .pcs_custom
+
+.pcs_tw:
+    ; If line_buffering or write_through is set on a custom (non-fast) buffer,
+    ; keep strict per-item write() so mock buffers observe exact flush boundaries.
+    mov eax, [rdi + PyTextIOWrapperObject.t_flags]
+    test eax, (TW_LINE_BUF | TW_WRITE_THROUGH)
+    jz .pcs_tw_dict
+    test eax, TW_FAST_BUF
+    jz .pcs_custom
+.pcs_tw_dict:
+    mov rcx, [rdi + PyTextIOWrapperObject.inst_dict]
+    test rcx, rcx
+    jz .pcs_ret_tw
+    ; Single-threaded dk_version fast cache hit (open() sets .mode in inst_dict)
+    cmp byte [rel rt_threaded], 0
+    jne .pcs_tw_probe
+    test dword [rdi + PyTextIOWrapperObject.t_flags], TW_WRITE_VER_OK
+    jz .pcs_tw_probe
+    mov rdx, [rdi + PyTextIOWrapperObject.t_write_ver]
+    cmp [rcx + PyDictObject.dk_version], rdx
+    je .pcs_ret_tw
+.pcs_tw_probe:
+    mov rbx, rdi
+    mov [rbp - PCS_DICT], rcx
+    lea rdi, [rel pr_str_write_c]
+    lea rsi, [rel pr_s_write]
+    call pr_get_cached_str
+    mov rdi, [rbp - PCS_DICT]
+    mov rsi, rax
+    call dict_get               ; err: interned str hash/eq cannot fail
+    test rax, rax
+    jnz .pcs_custom
+    cmp byte [rel rt_threaded], 0
+    jne .pcs_ret_tw
+    mov rcx, [rbp - PCS_DICT]
+    mov rdx, [rcx + PyDictObject.dk_version]
+    mov [rbx + PyTextIOWrapperObject.t_write_ver], rdx
+    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_WRITE_VER_OK
+.pcs_ret_tw:
+    mov eax, PR_KIND_TEXTIO
+    pop rbx
+    leave
+    ret
+
+.pcs_sio:
+    mov rcx, [rdi + PyStringIOObject.inst_dict]
+    test rcx, rcx
+    jz .pcs_ret_sio
+    mov [rbp - PCS_DICT], rcx
+    lea rdi, [rel pr_str_write_c]
+    lea rsi, [rel pr_s_write]
+    call pr_get_cached_str
+    mov rdi, [rbp - PCS_DICT]
+    mov rsi, rax
+    call dict_get               ; err: interned str hash/eq cannot fail
+    test rax, rax
+    jnz .pcs_custom
+.pcs_ret_sio:
+    mov eax, PR_KIND_SIO
+    pop rbx
+    leave
+    ret
+
+.pcs_file:
+    xor eax, eax                ; PR_KIND_FILE
+    pop rbx
+    leave
+    ret
+.pcs_custom:
+    mov eax, PR_KIND_CUSTOM
+    pop rbx
+    leave
+    ret
+END_FUNC print_classify_sink
+
+;; ============================================================================
+;; print_emit_buf(rdi = sink, rsi = buf, rdx = nbytes, rcx = nchars,
+;;                r8d = PR_KIND_*) -> eax = 0 ok, 1 raised
+;; Direct native dispatch for TextIOWrapper / StringIO; else print_sink_write.
+;; ============================================================================
+DEF_FUNC_LOCAL print_emit_buf, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    cmp r8d, PR_KIND_TEXTIO
+    je .peb_tw
+    cmp r8d, PR_KIND_SIO
+    je .peb_sio
+    call print_sink_write       ; err: returns 0/1 directly
+    pop rbx
+    leave
+    ret
+.peb_tw:
+    xor r8d, r8d                ; str_obj = 0
+    call textiowrapper_write_utf8
+    ERR_M1 .peb_err
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.peb_sio:
+    call stringio_write_utf8
+    ERR_M1 .peb_err
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.peb_err:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC print_emit_buf
 
 ;; ============================================================================
 ;; print_sink_write(rdi = sink, rsi = buf, rdx = len) -> rax = 0 ok, 1 raised
@@ -758,7 +967,6 @@ DEF_FUNC print_sink_write, PSW_FRAME
     V_TEST_PTR rdi, rax
     ja .psw_not_object
 
-    extern file_type
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, file_type
     jne .psw_object
@@ -807,17 +1015,14 @@ DEF_FUNC print_sink_write, PSW_FRAME
     jz .psw_raised
     mov [rbp - PSW_STR], rax
 
-    CSTRING rdi, "write"
-    call str_from_cstr_heap
-    mov rbx, rax
+    lea rdi, [rel pr_str_write_c]
+    lea rsi, [rel pr_s_write]
+    call pr_get_cached_str
     mov rdi, [rbp - PSW_SINK]
-    mov rsi, rbx
+    mov rsi, rax
     extern obj_getattr_raw
-    call obj_getattr_raw        ; err: checked at .psw_no_write after releasing name
-    mov [rbp - PSW_NAME], rax
-    mov rdi, rbx
-    call obj_decref             ; the name
-    mov rbx, [rbp - PSW_NAME]   ; rbx = the bound write, a Value, or 0
+    call obj_getattr_raw        ; err: checked at .psw_no_write
+    mov rbx, rax                ; rbx = the bound write, a Value, or 0
     test rbx, rbx
     jz .psw_no_write
 
@@ -855,16 +1060,14 @@ DEF_FUNC print_sink_write, PSW_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .psw_raised
 .psw_not_object:
-    CSTRING rdi, "write"
-    call str_from_cstr_heap
-    mov rbx, rax
+    lea rdi, [rel pr_str_write_c]
+    lea rsi, [rel pr_s_write]
+    call pr_get_cached_str
     mov rsi, rax
     mov rdi, [rbp - PSW_SINK]
     xor edx, edx                ; a get, not a set
     extern set_no_attribute
     call set_no_attribute
-    mov rdi, rbx
-    call obj_decref             ; release the temporary attribute name str
 
 .psw_raised:
     mov eax, 1
@@ -914,16 +1117,13 @@ DEF_FUNC_LOCAL print_sink_flush, PSF_FRAME
     jmp .psf_failed
 
 .psf_object:
-    CSTRING rdi, "flush"
-    call str_from_cstr_heap
-    mov rbx, rax
+    lea rdi, [rel pr_str_flush_c]
+    lea rsi, [rel pr_s_flush]
+    call pr_get_cached_str
     mov rdi, [rbp - PSF_SINK]
-    mov rsi, rbx
-    call obj_getattr_raw        ; err: checked at .psf_no_flush after releasing name
-    mov [rbp - PSF_NAME], rax
-    mov rdi, rbx
-    call obj_decref             ; the name
-    mov rbx, [rbp - PSF_NAME]
+    mov rsi, rax
+    call obj_getattr_raw        ; err: checked at .psf_no_flush
+    mov rbx, rax
     test rbx, rbx
     jz .psf_no_flush
 
@@ -950,15 +1150,13 @@ DEF_FUNC_LOCAL print_sink_flush, PSF_FRAME
     ; Missing, or the lookup raised -- the same 0 for both, so ask.
     cmp qword [gs:ThreadState.current_exception], 0
     jne .psf_failed
-    CSTRING rdi, "flush"
-    call str_from_cstr_heap
-    mov rbx, rax
+    lea rdi, [rel pr_str_flush_c]
+    lea rsi, [rel pr_s_flush]
+    call pr_get_cached_str
     mov rsi, rax
     mov rdi, [rbp - PSF_SINK]
     xor edx, edx                ; a get, not a set
     call set_no_attribute
-    mov rdi, rbx
-    call obj_decref             ; the name
 
 .psf_failed:
     mov eax, 1
@@ -987,8 +1185,9 @@ END_FUNC print_sink_flush
 ;; ============================================================================
 ; Print frame layout
 PR_SEP       equ 8     ; sep: a str, or 0 for the default " "
-PR_DIRECT    equ 16    ; 1 when PR_SINK is a custom sink (per-item write)
+PR_KIND      equ 16    ; PR_KIND_* (0=file, 1=custom, 2=TextIOWrapper, 3=StringIO)
 PR_END       equ 24    ; end: a str, or 0 for the default "\n"
+PR_NCHARS    equ 32    ; UTF-8 codepoint count currently buffered in PR_BUF
 PR_SINK      equ 40    ; where the text goes: an object, or 0 for "sys.stdout"
 PR_FLUSH     equ 48    ; the flush= keyword, once it means something
 PR_OWNSINK   equ 56    ; 1 when PR_SINK is a reference of ours to release:
@@ -1026,13 +1225,33 @@ DEF_FUNC builtin_print, PR_FRAME
     ; Initialize defaults
     mov qword [rbp - PR_SEP], 0       ; NULL = default " "
     mov qword [rbp - PR_END], 0       ; NULL = default "\n"
+    mov qword [rbp - PR_NCHARS], 0
     mov qword [rbp - PR_SINK], 0      ; 0 = "whatever sys.stdout names"
     mov qword [rbp - PR_OWNSINK], 0
     mov qword [rbp - PR_FLUSH], 0
 
-    ; Check for keyword arguments; none is the fast path
-    cmp qword [gs:ThreadState.kw_names_pending], 0
+    ; Check for keyword arguments; none or single `file=` are the fast paths
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .print_no_kw
+    cmp qword [rax + PyTupleObject.ob_size], 1
+    jne .print_kw_general
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rcx]
+    cmp qword [rcx + PyStrObject.ob_size], 4
+    jne .print_kw_general
+    cmp dword [rcx + PyStrObject.data], 0x656c6966 ; "file"
+    jne .print_kw_general
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    dec r12
+    mov rax, [rbx + r12*8]
+    LOAD_NONE rcx
+    cmp rax, rcx
     je .print_no_kw
+    mov [rbp - PR_SINK], rax
+    jmp .print_have_sink
+
+.print_kw_general:
 
     ; Accept only sep, end, file, and flush; reject any other keyword with
     ; CPython's "'x' is an invalid keyword argument for print()".
@@ -1092,37 +1311,222 @@ DEF_FUNC builtin_print, PR_FRAME
     mov [rbp - PR_SINK], rax
     mov qword [rbp - PR_OWNSINK], 1
 .print_have_sink:
-    ; Buffer writes only for the built-in startup file_type.  Custom sinks
-    ; receive one write() call per arg, sep, and end, matching CPython.
-    mov qword [rbp - PR_DIRECT], 1
-    mov rax, [rbp - PR_SINK]
-    test rax, rax
-    jz .print_sink_buffered
-    V_TEST_PTR rax, rcx
-    ja .print_loop
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, file_type
-    jne .print_loop
-.print_sink_buffered:
-    mov qword [rbp - PR_DIRECT], 0
+    mov rdi, [rbp - PR_SINK]
+    call print_classify_sink
+    mov [rbp - PR_KIND], rax
 
 align 16
 .print_loop:
     cmp r13, r12
     jge .print_flush
 
-    ; Get string representation: obj_str(args[i]) with tag
     mov rax, r13
-    shl rax, 3                  ; one Value per slot
-    mov rdi, [rbx + rax]       ; arg Value
+    shl rax, 3
+    mov rdi, [rbx + rax]        ; arg Value
+
+    ; Custom sinks take strict per-item obj_str + write() calls.
+    cmp qword [rbp - PR_KIND], PR_KIND_CUSTOM
+    je .print_call_obj_str
+
+    ; Coalesced fast paths for pure built-in args (no side effects possible).
+    ; 1. Small int (48-bit immediate) -> format directly into PR_BUF!
+    V_IS_INT rdi, rax
+    jae .print_fast_int
+
+    ; 2. Heap objects: check exact str, None, True, False, float
+    V_TEST_PTR rdi, rax
+    ja .print_chk_float
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .print_fast_str
+    IS_NONE rdi
+    je .print_fast_none
+    CMP_SYM rdi, bool_true
+    je .print_fast_true
+    CMP_SYM rdi, bool_false
+    je .print_fast_false
+    jmp .print_custom_arg
+
+.print_chk_float:
+    ; Pure float (immediate double): obj_str has no side effects, stays coalesced
+    jmp .print_builtin_str
+
+.print_fast_int:
+    lea rax, [r15 + 26]         ; up to 20 digits + sign + sep + end
+    cmp rax, 4096
+    jb .print_fi_go
+    test r15, r15
+    jz .print_fi_go
+    mov [rbp - PR_S1], rdi
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [rbp - PR_BUF]
+    mov rdx, r15
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed
+    xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
+    mov rdi, [rbp - PR_S1]
+.print_fi_go:
+    mov rsi, rdi
+    V_TO_I64 rsi
+    lea rdi, [rbp - PR_BUF + r15]
+    call pr_format_i64
+    add r15, rax
+    add [rbp - PR_NCHARS], rax
+    jmp .skip_arg
+
+.print_fast_none:
+    lea r14, [rel pr_s_None]
+    mov ecx, 4
+    jmp .print_fast_lit
+.print_fast_true:
+    lea r14, [rel pr_s_True]
+    mov ecx, 4
+    jmp .print_fast_lit
+.print_fast_false:
+    lea r14, [rel pr_s_False]
+    mov ecx, 5
+.print_fast_lit:
+    lea rax, [r15 + rcx + 2]
+    cmp rax, 4096
+    jb .print_fl_copy
+    mov [rbp - PR_S1], rcx
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [rbp - PR_BUF]
+    mov rdx, r15
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed
+    xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
+    mov rcx, [rbp - PR_S1]
+.print_fl_copy:
+    xor eax, eax
+.print_fl_lp:
+    cmp eax, ecx
+    jge .print_fl_done
+    mov dl, [r14 + rax]
+    mov [rbp - PR_BUF + r15], dl
+    inc r15
+    inc eax
+    jmp .print_fl_lp
+.print_fl_done:
+    add [rbp - PR_NCHARS], rcx
+    jmp .skip_arg
+
+.print_fast_str:
+    ; Exact PyStrObject* in rdi: copy straight into PR_BUF without INCREF/DECREF
+    mov r14, rdi
+    mov rcx, [r14 + PyStrObject.ob_size]
+    lea rax, [r15 + rcx + 2]
+    cmp rax, 4096
+    jae .print_fast_str_big
+    test rcx, rcx
+    jz .skip_arg
+    cmp rcx, 8
+    ja .print_fs_memcpy
+    lea rdi, [rbp - PR_BUF + r15]
+    xor eax, eax
+.print_fs_tiny:
+    cmp rax, rcx
+    jge .print_fs_done
+    mov dl, [r14 + PyStrObject.data + rax]
+    mov [rdi + rax], dl
+    inc rax
+    jmp .print_fs_tiny
+.print_fs_memcpy:
+    lea rdi, [rbp - PR_BUF + r15]
+    lea rsi, [r14 + PyStrObject.data]
+    mov rdx, rcx
+    call ap_memcpy
+    mov rcx, [r14 + PyStrObject.ob_size]
+.print_fs_done:
+    add r15, rcx
+    mov rax, [r14 + PyStrObject.ob_length]
+    add [rbp - PR_NCHARS], rax
+    jmp .skip_arg
+
+.print_fast_str_big:
+    test r15, r15
+    jz .print_fsb_emit
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [rbp - PR_BUF]
+    mov rdx, r15
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed
+    xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
+.print_fsb_emit:
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [r14 + PyStrObject.data]
+    mov rdx, [r14 + PyStrObject.ob_size]
+    mov rcx, [r14 + PyStrObject.ob_length]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed
+    jmp .skip_arg
+
+.print_custom_arg:
+    ; Non-builtin object: flush PR_BUF BEFORE calling obj_str() so side-effecting
+    ; __str__ observes exact CPython write ordering.  Emit this arg's str with the
+    ; pre-__str__ writer (matching CPython's PyFile_WriteObject, which fetches
+    ; file.write before calling PyObject_Str), then re-classify sink in case
+    ; __str__ shadowed f.write or reconfigured f for subsequent items.
+    test r15, r15
+    jz .print_ca_str
+    mov [rbp - PR_S1], rdi
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [rbp - PR_BUF]
+    mov rdx, r15
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed
+    xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
+    mov rdi, [rbp - PR_S1]
+.print_ca_str:
+    call obj_str                ; err: 0 checked below
+    mov r14, rax
+    test r14, r14
+    jz .print_str_failed
+    mov rdi, [rbp - PR_SINK]
+    lea rsi, [r14 + PyStrObject.data]
+    mov rdx, [r14 + PyStrObject.ob_size]
+    mov rcx, [r14 + PyStrObject.ob_length]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
+    test eax, eax
+    jnz .print_sink_failed_held
+    mov rdi, r14
+    call obj_decref
+    cmp qword [rbp - PR_KIND], PR_KIND_TEXTIO
+    jl .skip_arg
+    mov rdi, [rbp - PR_SINK]
+    call print_classify_sink
+    mov [rbp - PR_KIND], rax
+    jmp .skip_arg
+
+.print_builtin_str:
+.print_call_obj_str:
     call obj_str                ; err: 0 checked below
     mov r14, rax                ; r14 = result PyStrObject* (or 0 on error)
-
     test r14, r14
     jz .print_str_failed        ; obj_str raised; see below
 
-    cmp qword [rbp - PR_DIRECT], 0
-    jne .write_direct
+.print_have_str:
+    cmp qword [rbp - PR_KIND], PR_KIND_CUSTOM
+    je .write_direct
 
     ; Heap string: get length from ob_size
     mov rcx, [r14 + PyStrObject.ob_size]
@@ -1142,6 +1546,8 @@ align 16
     call ap_memcpy
 .copy_done:
     add r15, [r14 + PyStrObject.ob_size]
+    mov rax, [r14 + PyStrObject.ob_length]
+    add [rbp - PR_NCHARS], rax
 
     ; DECREF the string representation (known heap ptr heap string;
     ; r9 tag may have been clobbered by ap_memcpy call above)
@@ -1159,10 +1565,11 @@ align 16
     jne .print_custom_sep
 
     ; Default: single space
-    cmp qword [rbp - PR_DIRECT], 0
-    jne .print_def_sep_direct
+    cmp qword [rbp - PR_KIND], PR_KIND_CUSTOM
+    je .print_def_sep_direct
     mov byte [rbp - PR_BUF + r15], ' '
     inc r15
+    inc qword [rbp - PR_NCHARS]
     jmp .print_loop
 .print_def_sep_direct:
     mov rdi, [rbp - PR_SINK]
@@ -1174,8 +1581,8 @@ align 16
     jmp .print_loop
 
 .print_custom_sep:
-    cmp qword [rbp - PR_DIRECT], 0
-    jne .print_sep_write
+    cmp qword [rbp - PR_KIND], PR_KIND_CUSTOM
+    je .print_sep_write
     ; Custom sep: a str, validated when the keyword was bound
     mov rax, [rbp - PR_SEP]
     mov rcx, [rax + PyStrObject.ob_size]
@@ -1195,6 +1602,9 @@ align 16
     mov rcx, [rbp - PR_S1]
 .print_sep_done:
     add r15, rcx
+    mov rax, [rbp - PR_SEP]
+    mov rax, [rax + PyStrObject.ob_length]
+    add [rbp - PR_NCHARS], rax
     jmp .print_loop
 
 .print_sep_direct:
@@ -1204,16 +1614,21 @@ align 16
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rbp - PR_BUF]
     mov rdx, r15
-    call print_sink_write
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed
     xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
 .print_sep_write:
     mov rax, [rbp - PR_SEP]
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rax + PyStrObject.data]
     mov rdx, [rax + PyStrObject.ob_size]
-    call print_sink_write
+    mov rcx, [rax + PyStrObject.ob_length]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed
     jmp .print_loop
@@ -1226,17 +1641,22 @@ align 16
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rbp - PR_BUF]      ; buf
     mov rdx, r15                ; len
-    call print_sink_write
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed_held
     xor r15d, r15d              ; reset offset
+    mov qword [rbp - PR_NCHARS], 0
 
 .write_direct:
     ; Write this string directly
     mov rdi, [rbp - PR_SINK]
     lea rsi, [r14 + PyStrObject.data]
     mov rdx, [r14 + PyStrObject.ob_size]  ; len
-    call print_sink_write
+    mov rcx, [r14 + PyStrObject.ob_length]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed_held
 
@@ -1287,7 +1707,9 @@ align 16
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rbp - PR_BUF]
     mov rdx, r15
-    call print_sink_write
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     mov rdi, [rbp - PR_S1]
     call exc_restore
 .psf_return:
@@ -1310,11 +1732,12 @@ align 16
     ; Default: newline
     mov byte [rbp - PR_BUF + r15], 10
     inc r15
+    inc qword [rbp - PR_NCHARS]
     jmp .print_do_flush
 
 .print_custom_end:
-    cmp qword [rbp - PR_DIRECT], 0
-    jne .print_end_write
+    cmp qword [rbp - PR_KIND], PR_KIND_CUSTOM
+    je .print_end_write
     ; A str, validated when the keyword was bound
     mov rax, [rbp - PR_END]
 
@@ -1333,6 +1756,9 @@ align 16
     mov rcx, [rbp - PR_S1]
 .print_end_copy_done:
     add r15, rcx
+    mov rax, [rbp - PR_END]
+    mov rax, [rax + PyStrObject.ob_length]
+    add [rbp - PR_NCHARS], rax
     jmp .print_do_flush
 
 .print_end_direct:
@@ -1341,16 +1767,21 @@ align 16
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rbp - PR_BUF]
     mov rdx, r15
-    call print_sink_write
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed
     xor r15d, r15d
+    mov qword [rbp - PR_NCHARS], 0
 .print_end_write:
     mov rax, [rbp - PR_END]
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rax + PyStrObject.data]
     mov rdx, [rax + PyStrObject.ob_size]
-    call print_sink_write
+    mov rcx, [rax + PyStrObject.ob_length]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed
     jmp .print_after_write
@@ -1360,7 +1791,9 @@ align 16
     mov rdi, [rbp - PR_SINK]
     lea rsi, [rbp - PR_BUF]      ; buf
     mov rdx, r15                ; len
-    call print_sink_write
+    mov rcx, [rbp - PR_NCHARS]
+    mov r8d, [rbp - PR_KIND]
+    call print_emit_buf
     test eax, eax
     jnz .print_sink_failed
 
@@ -1437,9 +1870,18 @@ pr_kw_end:   db "end", 0
 pr_kw_file:  db "file", 0
 pr_kw_flush: db "flush", 0
 pr_kw_fn:    db "print", 0
+pr_s_stdout: db "stdout", 0
+pr_s_write:  db "write", 0
+pr_s_flush:  db "flush", 0
+pr_s_None:   db "None", 0
+pr_s_True:   db "True", 0
+pr_s_False:  db "False", 0
 section .data
 align 8
-pr_kwnames:  dq pr_kw_sep, pr_kw_end, pr_kw_file, pr_kw_flush, 0
+pr_kwnames:      dq pr_kw_sep, pr_kw_end, pr_kw_file, pr_kw_flush, 0
+pr_str_stdout_c: dq 0
+pr_str_write_c:  dq 0
+pr_str_flush_c:  dq 0
 section .text
 
 ;; ============================================================================
@@ -2296,7 +2738,6 @@ DEF_FUNC_LOCAL add_builtin_str, ABS_FRAME
     call str_from_cstr_heap
     mov r12, rax
     mov rdi, [rbp - ABS_KEY]
-    extern str_intern_cstr
     call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - ABS_DICT]

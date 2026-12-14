@@ -819,6 +819,7 @@ test_prepare_raises
 test_print_broken_pipe
 test_print_file
 test_print_keywords
+test_print_native_io
 test_print_sink_lifetime
 test_print_tag
 test_print_to_object
