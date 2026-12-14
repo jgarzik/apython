@@ -80,6 +80,34 @@ SIO_SEEN_CR     equ 0x0200
 SIO_SEEN_CRLF   equ 0x0400
 SIO_SEEN_SHIFT  equ 8
 
+; _io.BufferedReader / BufferedWriter / BufferedRandom.
+; All three share this layout over _BufferedIOBase with patched tp_basicsize.
+; Read window:  b_buf[b_pos .. b_read_end)      when b_read_end >= 0
+; Write window: b_buf[b_write_pos .. b_write_end) when b_write_pos >= 0
+; Invariant: read window and write window are never simultaneously non-empty.
+struc PyBufferedObject
+    OB_HEAD
+    .inst_dict:      resq 1  ; +24
+    .b_raw:          resq 1  ; +32: owned underlying raw stream (0 if uninit/detached)
+    .b_buf:          resq 1  ; +40: malloc'd I/O buffer (b_size bytes)
+    .b_size:         resq 1  ; +48: buffer_size (> 0 once initialized)
+    .b_pos:          resq 1  ; +56: read cursor within b_buf
+    .b_read_end:     resq 1  ; +64: end of valid read bytes (-1 if none)
+    .b_write_pos:    resq 1  ; +72: start of dirty write bytes (-1 if none)
+    .b_write_end:    resq 1  ; +80: end of dirty write bytes
+    .b_owner:        resq 1  ; +88: ThreadState* owning stream lock, or 0
+    .b_fork_gen:     resq 1  ; +96: rt_fork_gen for post-fork lock reset
+    .b_raw_dict_ver: resq 1  ; +104: FileIO inst_dict dk_version snapshot
+    .b_flags:        resd 1  ; +112: BUF_* flags
+    .b_lock_word:    resd 1  ; +116: futex word (0=free, 1=locked, 2=waiters)
+endstruc
+
+BUF_OK          equ 0x01
+BUF_READABLE    equ 0x02
+BUF_WRITABLE    equ 0x04
+BUF_DETACHED    equ 0x08
+BUF_FAST_FILEIO equ 0x10
+
 ; Registration into a type namespace held in rbx (io.asm, io_bytesio.asm).
 ; IO_METHOD_KW name, impl -- a method that takes keywords
 %macro IO_METHOD_KW 2

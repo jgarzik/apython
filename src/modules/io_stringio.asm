@@ -1691,9 +1691,12 @@ DEF_FUNC_LOCAL stringio_read_fn, SRD_FRAME
     cmp rsi, 2
     jne .srd_check
     mov rdi, [rdi + ARG1]
-    call sio_parse_size_or_none ; err: -2 sentinel checked below
+    call sio_parse_size_or_none ; err: -2 + pending checked below
     cmp rax, -2
-    je .srd_fail
+    jne .srd_have_size
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .srd_fail
+.srd_have_size:
     mov [rbp - SRD_SIZE], rax
 
 .srd_check:
@@ -1820,9 +1823,11 @@ DEF_FUNC_LOCAL stringio_readline_fn, 8 ; + 1 push = 16, 16-aligned
     cmp rsi, 2
     jne .srlf_go
     mov rdi, [rdi + ARG1]
-    call sio_parse_size_or_none ; err: -2 sentinel checked below
+    call sio_parse_size_or_none ; err: -2 + pending checked below
     cmp rax, -2
-    je .srlf_fail
+    jne .srlf_go
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .srlf_fail
 .srlf_go:
     mov rdi, rbx
     mov rsi, rax

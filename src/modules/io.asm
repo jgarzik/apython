@@ -35,6 +35,7 @@ extern im_n_BytesIO
 extern im_n_flush
 extern io_make_stringio
 extern im_n_StringIO
+extern io_make_buffered_types
 
 extern dict_new
 extern str_from_cstr_heap
@@ -378,6 +379,11 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov [rbp - IMC_S1], r13
     mov r13, rax
     IO_ADD_OBJ im_n_BytesIO, r13
+
+    ; Build BufferedReader, BufferedWriter, BufferedRandom over _BufferedIOBase
+    mov rdi, [rbp - IMC_S1]
+    mov rsi, r12
+    call io_make_buffered_types
     mov rdi, [rbp - IMC_S1]
     call obj_decref
 
@@ -2846,6 +2852,8 @@ io_unsupported_type: dq 0
 ; on the BytesIO and the memoryview tells it when to go down.
 global io_bytesio_type
 io_bytesio_type: dq 0
+global io_fileio_type
+io_fileio_type: dq 0
 
 section .text
 
@@ -3503,6 +3511,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; room for the fields past PyInstanceObject's layout, and a dealloc that
     ; closes the descriptor before the generic one releases the dict.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFileIOObject_size
+    mov [rel io_fileio_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel fileio_base_dealloc], rax
     lea rax, [rel fileio_dealloc]
