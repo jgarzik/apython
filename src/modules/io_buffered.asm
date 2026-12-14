@@ -13,6 +13,7 @@
 
 ; --- from io.asm ---
 extern io_fileio_type
+extern io_unsupported_type
 extern io_read_retry
 extern io_write_retry
 extern im_n_read
@@ -36,6 +37,9 @@ extern rt_threaded
 extern rt_fork_gen
 extern rt_fork_reinit_lock
 extern interp_finalizing
+extern rt_finalizing
+extern write
+extern _exit
 extern set_exception
 extern set_oserror
 extern exc_new
@@ -86,6 +90,10 @@ global buf_write_unlocked
 global buf_check_raw_fast
 global buf_call_method_0
 global buf_call_method_1
+global buf_call_method_2
+global buf_read1_into_buf
+global buf_write_raw_bytes
+global buf_flush_native
 
 section .rodata
 
@@ -106,6 +114,14 @@ buf_msg_wr_len:         db "write() returned incorrect number of bytes", 0
 buf_msg_bad_seek:       db "seek() returned an invalid position", 0
 buf_msg_bad_tell:       db "tell() returned an invalid position", 0
 buf_msg_oom:            db "out of memory", 0
+buf_msg_not_readable:   db "read", 0
+buf_msg_not_writable:   db "write", 0
+buf_fatal_pre:          db "Fatal Python error: _enter_buffered_busy: could not acquire lock for "
+buf_fatal_pre_len       equ $ - buf_fatal_pre
+buf_fatal_fallback:     db "<buffered stream>"
+buf_fatal_fallback_len  equ $ - buf_fatal_fallback
+buf_fatal_post:         db " at interpreter shutdown, possibly due to daemon threads", 10
+buf_fatal_post_len      equ $ - buf_fatal_post
 
 ; Method names checked in FileIO.__dict__ to verify unshadowed fast path
 buf_m_read:             db "read", 0
@@ -371,6 +387,10 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     mov rcx, [rel rt_fork_gen]
     cmp [rbx + PyBufferedObject.b_fork_gen], rcx
     jne .ble_st_reset
+    cmp qword [rel interp_finalizing], 0
+    jne .ble_finalizing
+    cmp qword [rel rt_finalizing], 0
+    jne .ble_finalizing
     jmp .ble_reentrant
 .ble_st_reset:
     mov [rbx + PyBufferedObject.b_fork_gen], rcx
@@ -412,6 +432,8 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     je .ble_reentrant
     cmp qword [rel interp_finalizing], 0
     jne .ble_finalizing
+    cmp qword [rel rt_finalizing], 0
+    jne .ble_finalizing
 
     mov [rbp - BLE_SELF], rbx
     mov [rbp - BLE_TS], r12
@@ -450,12 +472,32 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     ret
 
 .ble_finalizing:
-    SET_EXC exc_RuntimeError_type, "could not acquire lock for buffered stream at interpreter shutdown"
-    mov rax, -1
-    pop r12
-    pop rbx
-    leave
-    ret
+    mov rdi, rbx
+    call obj_repr               ; err: fallback to static label on failure
+    mov r12, rax
+    mov edi, 2
+    lea rsi, [rel buf_fatal_pre]
+    mov edx, buf_fatal_pre_len
+    call write
+    test r12, r12
+    jz .ble_fin_fb
+    mov edi, 2
+    lea rsi, [r12 + PyStrObject.data]
+    mov rdx, [r12 + PyStrObject.ob_size]
+    call write
+    jmp .ble_fin_post
+.ble_fin_fb:
+    mov edi, 2
+    lea rsi, [rel buf_fatal_fallback]
+    mov edx, buf_fatal_fallback_len
+    call write
+.ble_fin_post:
+    mov edi, 2
+    lea rsi, [rel buf_fatal_post]
+    mov edx, buf_fatal_post_len
+    call write
+    mov edi, 1
+    call _exit
 
 .ble_reentrant:
     mov rdi, rbx
@@ -613,7 +655,7 @@ END_FUNC buf_call_method_1
 ;; buf_call_method_2(rdi = obj, rsi = name cstr, rdx = arg0, rcx = arg1) -> rax
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL buf_call_method_2, BCM_FRAME
+DEF_FUNC buf_call_method_2, BCM_FRAME
     push rbx
     mov [rbp - BCM_OBJ], rdi
     mov [rbp - BCM_ARG0], rdx
@@ -2482,3 +2524,224 @@ DEF_FUNC buf_write_unlocked, BWU_FRAME
     leave
     ret
 END_FUNC buf_write_unlocked
+
+;; ============================================================================
+;; buf_read1_into_buf(rdi = PyBufferedObject*, rsi = dst, rdx = max_len)
+;;   -> rax = bytes read (>= 0), -1 error, -2 EAGAIN/None
+;; Fails: -1
+;; Native TextIOWrapper bridge: reads up to max_len bytes with at most one raw
+;; read, directly into dst without allocating a temporary PyBytesObject.
+;; ============================================================================
+BRIB_DST  equ 8
+BRIB_MAX  equ 16
+BRIB_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+DEF_FUNC buf_read1_into_buf, BRIB_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - BRIB_DST], rsi
+    mov [rbp - BRIB_MAX], rdx
+
+    call buf_check_init
+    ERR_M1 .brib_fail
+    test dword [rbx + PyBufferedObject.b_flags], BUF_READABLE
+    jz .brib_not_readable
+    mov rdi, rbx
+    call buf_lock_enter
+    ERR_M1 .brib_fail
+
+    mov rdi, rbx
+    call buf_check_detached
+    ERR_NULL .brib_unlock_fail
+    mov rdi, rbx
+    call buf_raw_is_closed
+    ERR_M1 .brib_unlock_fail
+    test eax, eax
+    jnz .brib_unlock_closed
+
+    cmp qword [rbx + PyBufferedObject.b_write_pos], 0
+    jl .brib_no_flush
+    mov rdi, rbx
+    call buf_flush_unlocked
+    ERR_M1 .brib_unlock_fail
+.brib_no_flush:
+
+    mov r12, [rbp - BRIB_MAX]
+    test r12, r12
+    jle .brib_ret_zero
+
+    ; Satisfy from readahead if non-empty
+    mov rcx, [rbx + PyBufferedObject.b_read_end]
+    test rcx, rcx
+    js .brib_refill
+    mov rax, [rbx + PyBufferedObject.b_pos]
+    sub rcx, rax
+    jle .brib_refill
+    cmp r12, rcx
+    cmovg r12, rcx
+    mov rdi, [rbp - BRIB_DST]
+    mov rsi, [rbx + PyBufferedObject.b_buf]
+    add rsi, rax
+    add rax, r12
+    mov [rbx + PyBufferedObject.b_pos], rax
+    mov rdx, r12
+    call ap_memcpy
+    mov rdi, rbx
+    call buf_lock_leave
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.brib_refill:
+    mov qword [rbx + PyBufferedObject.b_pos], 0
+    mov qword [rbx + PyBufferedObject.b_read_end], -1
+    ; If max_len >= b_size, read directly into dst!
+    cmp r12, [rbx + PyBufferedObject.b_size]
+    jl .brib_via_buf
+    mov rdi, rbx
+    mov rsi, [rbp - BRIB_DST]
+    mov rdx, r12
+    call buf_raw_read_into      ; err: -1 / -2 propagated after unlock
+    mov rdi, rbx
+    call buf_lock_leave
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.brib_via_buf:
+    mov rdi, rbx
+    mov rsi, [rbx + PyBufferedObject.b_buf]
+    mov rdx, [rbx + PyBufferedObject.b_size]
+    call buf_raw_read_into      ; err: -1 / -2 checked below
+    test rax, rax
+    jle .brib_unlock_ret        ; 0 (EOF), -1 (err), -2 (EAGAIN)
+    cmp r12, rax
+    cmovg r12, rax
+    mov [rbx + PyBufferedObject.b_pos], r12
+    mov [rbx + PyBufferedObject.b_read_end], rax
+    mov rdi, [rbp - BRIB_DST]
+    mov rsi, [rbx + PyBufferedObject.b_buf]
+    mov rdx, r12
+    call ap_memcpy
+    mov rax, r12
+.brib_unlock_ret:
+    mov rdi, rbx
+    call buf_lock_leave
+    pop r12
+    pop rbx
+    leave
+    ret
+.brib_ret_zero:
+    xor eax, eax
+    jmp .brib_unlock_ret
+.brib_not_readable:
+    mov rdi, [rel io_unsupported_type]
+    lea rsi, [rel buf_msg_not_readable]
+    call set_exception
+    jmp .brib_fail
+.brib_unlock_closed:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel buf_msg_closed_read]
+    call set_exception
+.brib_unlock_fail:
+    mov rdi, rbx
+    call buf_lock_leave
+.brib_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC buf_read1_into_buf
+
+;; ============================================================================
+;; buf_write_raw_bytes(rdi = PyBufferedObject*, rsi = src, rdx = len)
+;;   -> rax = bytes written (>= 0) or -1 err
+;; Fails: -1
+;; Native TextIOWrapper bridge: writes raw bytes directly to buffered stream.
+;; ============================================================================
+BWRB_SRC  equ 8
+BWRB_LEN  equ 16
+BWRB_FRAME equ 16               ; + 1 push = 24? Use 24!
+BWRB_FRAME_A equ 24             ; + 1 push = 32, 16-aligned
+DEF_FUNC buf_write_raw_bytes, BWRB_FRAME_A
+    push rbx
+    mov rbx, rdi
+    mov [rbp - BWRB_SRC], rsi
+    mov [rbp - BWRB_LEN], rdx
+    call buf_check_init
+    ERR_M1 .bwrb_fail
+    test dword [rbx + PyBufferedObject.b_flags], BUF_WRITABLE
+    jz .bwrb_not_writable
+    mov rdi, rbx
+    call buf_lock_enter
+    ERR_M1 .bwrb_fail
+    mov rdi, rbx
+    mov rsi, [rbp - BWRB_SRC]
+    mov rdx, [rbp - BWRB_LEN]
+    call buf_write_unlocked     ; err: -1 propagated after unlock
+    mov rdi, rbx
+    call buf_lock_leave
+    pop rbx
+    leave
+    ret
+.bwrb_not_writable:
+    mov rdi, [rel io_unsupported_type]
+    lea rsi, [rel buf_msg_not_writable]
+    call set_exception
+.bwrb_fail:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC buf_write_raw_bytes
+
+;; ============================================================================
+;; buf_flush_native(rdi = PyBufferedObject*) -> rax = 0 ok, -1 err
+;; Fails: -1
+;; Native TextIOWrapper bridge: flushes buffered stream directly.
+;; ============================================================================
+DEF_FUNC buf_flush_native, 8    ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call buf_check_detached
+    ERR_NULL .bfn_fail
+    mov rdi, rbx
+    call buf_lock_enter
+    ERR_M1 .bfn_fail
+    mov rdi, rbx
+    call buf_check_detached
+    ERR_NULL .bfn_unlock_fail
+    mov rdi, rbx
+    call buf_raw_is_closed
+    ERR_M1 .bfn_unlock_fail
+    test eax, eax
+    jnz .bfn_unlock_closed
+    mov rdi, rbx
+    call buf_flush_unlocked
+    ERR_M1 .bfn_unlock_fail
+    mov rdi, rbx
+    call buf_raw_flush
+    ERR_M1 .bfn_unlock_fail
+    mov rdi, rbx
+    call buf_lock_leave
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.bfn_unlock_closed:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel buf_msg_closed_flush]
+    call set_exception
+.bfn_unlock_fail:
+    mov rdi, rbx
+    call buf_lock_leave
+.bfn_fail:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC buf_flush_native

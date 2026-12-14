@@ -108,6 +108,71 @@ BUF_WRITABLE    equ 0x04
 BUF_DETACHED    equ 0x08
 BUF_FAST_FILEIO equ 0x10
 
+; _io.IncrementalNewlineDecoder.  Heaptype over object with patched tp_basicsize.
+struc PyNLDecoderObject
+    OB_HEAD
+    .inst_dict:     resq 1  ; +24
+    .nld_decoder:   resq 1  ; +32: owned wrapped decoder, or 0 (None)
+    .nld_errors:    resq 1  ; +40: owned errors str ("strict" default)
+    .nld_translate: resd 1  ; +48: 0 or 1
+    .nld_seennl:    resd 1  ; +52: 0..7 (1=\n, 2=\r, 4=\r\n)
+    .nld_pendingcr: resd 1  ; +56: 0 or 1
+    .nld_pad:       resd 1  ; +60
+endstruc
+
+; _io.TextIOWrapper.  Heaptype over _TextIOBase with patched tp_basicsize.
+struc PyTextIOWrapperObject
+    OB_HEAD
+    .inst_dict:      resq 1  ; +24
+    .t_buffer:       resq 1  ; +32: owned underlying binary buffer (0 if uninit/detached)
+    .t_encoding:     resq 1  ; +40: owned encoding str
+    .t_errors:       resq 1  ; +48: owned errors str
+    .t_encoder:      resq 1  ; +56: owned incremental encoder (or 0)
+    .t_decoder:      resq 1  ; +64: owned incremental decoder (or 0)
+    .t_dec_str:      resq 1  ; +72: owned PyStrObject* of decoded chars (or 0)
+    .t_dec_pos:      resq 1  ; +80: consumed codepoint offset in t_dec_str
+    .t_dec_bpos:     resq 1  ; +88: consumed byte offset in t_dec_str
+    .t_snapshot_b:   resq 1  ; +96: owned PyBytesObject* snapshot input (or 0)
+    .t_snapshot_flg: resq 1  ; +104: snapshot decoder flags
+    .t_pending_buf:  resq 1  ; +112: malloc'd pending encoded write bytes (or 0)
+    .t_pending_len:  resq 1  ; +120: live bytes in t_pending_buf
+    .t_pending_cap:  resq 1  ; +128: capacity of t_pending_buf
+    .t_chunk_size:   resq 1  ; +136: _CHUNK_SIZE (default 8192)
+    .t_buf_dict_ver: resq 1  ; +144: buffer.inst_dict dk_version snapshot
+    .t_flags:        resd 1  ; +152: TW_* flags
+    .t_nl_mode:      resd 1  ; +156: TW_NL_* (0=None, 1="", 2="\n", 3="\r", 4="\r\n")
+    .t_fast_enc:     resd 1  ; +160: TW_ENC_* (0=custom, 1=utf8, 2=ascii, 3=latin1)
+    .t_seennl:       resd 1  ; +164: inline decoder seennl bitmask (0..7)
+    .t_utf8_carry:   resb 4  ; +168: 0..3 incomplete trailing UTF-8 bytes
+    .t_utf8_clen:    resb 1  ; +172: carry byte count (0..3)
+    .t_pending_cr:   resb 1  ; +173: pending '\r' for inline universal decoder
+    .t_pad:          resb 2  ; +174
+endstruc
+
+TW_OK            equ 0x0001
+TW_SEEKABLE      equ 0x0002
+TW_TELLING       equ 0x0004
+TW_HAS_READ1     equ 0x0008
+TW_LINE_BUF      equ 0x0010
+TW_WRITE_THROUGH equ 0x0020
+TW_HAS_READ      equ 0x0040  ; at least one read performed (blocks reconfigure)
+TW_FAST_BUF      equ 0x0080  ; t_buffer is exact BufferedReader/Writer/Random
+TW_HAS_SNAPSHOT  equ 0x0100  ; t_snapshot is active (t_snapshot_b may be empty)
+TW_STRICT_ERR    equ 0x0200  ; t_errors == "strict"
+
+; Newline modes for TextIOWrapper
+TW_NL_NONE       equ 0       ; newline=None (universal, translate to '\n')
+TW_NL_EMPTY      equ 1       ; newline=""   (universal, no translate, no write translate)
+TW_NL_LF         equ 2       ; newline="\n" (split '\n', write '\n')
+TW_NL_CR         equ 3       ; newline="\r" (split '\r', write '\n'->'\r')
+TW_NL_CRLF       equ 4       ; newline="\r\n" (split '\r\n', write '\n'->'\r\n')
+
+; Fast encoding kinds
+TW_ENC_CUSTOM    equ 0
+TW_ENC_UTF8      equ 1
+TW_ENC_ASCII     equ 2
+TW_ENC_LATIN1    equ 3
+
 ; Registration into a type namespace held in rbx (io.asm, io_bytesio.asm).
 ; IO_METHOD_KW name, impl -- a method that takes keywords
 %macro IO_METHOD_KW 2

@@ -1,41 +1,28 @@
-"""_io - the streams module, assembled from its two halves.
+"""_io - the streams module, assembled from its native core and thin Python glue.
 
-CPython implements all of _io in C.  Here the raw layer and the type objects
-are assembly, in the builtin module _iocore, and everything stacked on top of
-them -- the buffering and the text layer -- is this file.  The split is an
-implementation detail and is not visible from outside: the types built in
-_iocore already say _io in their __module__, and CPython's own Lib/io.py
-imports every name it needs from here and works unchanged.
+CPython implements all of _io in C.  Here the performance-critical concrete
+stream classes (FileIO, BytesIO, StringIO, BufferedReader, BufferedWriter,
+BufferedRandom, IncrementalNewlineDecoder, TextIOWrapper) and the ABC base
+types live in assembly in the builtin module _iocore, while this file supplies
+cold glue (open, open_code, text_encoding, _init_stdio, BufferedRWPair,
+cold codec/encoding validation helpers, and generic base-class method pushdowns
+for custom user subclasses of IOBase/RawIOBase/BufferedIOBase/TextIOBase).
 
-The classes below are meant to be read against CPython's Lib/_pyio.py, which
-is its readable replica of the same C module.  This is not that file, and
-must not be named _pyio: CPython ships one, and on a path where its stdlib is
-visible theirs would win -- and theirs opens with `from io import ...`, a
-circle that only closes if the whole C module is already there.
-
-What is deliberately not here: the threading locks, since there is one
-thread; ResourceWarning, since there is no warnings filter to hear it; and
-the Windows paths.
-
-The decoders are the one place this departs from CPython in shape rather than
-size.  CPython reaches for codecs.lookup() for every encoding; codecs is
-CPython's own Python module and is not always on the path here, so utf-8,
-ascii and latin-1 -- which is every encoding the interpreter itself uses --
-are served directly out of _codecs, and codecs is consulted only for the
-rest.
+The split is an implementation detail invisible from outside: the types built
+in _iocore already report _io as their __module__, and CPython's Lib/io.py
+imports every name it needs from here unchanged.
 """
 
 
 import _codecs
 import _iocore
-import _thread
-import _threadcore
 import abc
 import sys as _sys
 
 from _iocore import (BlockingIOError, BufferedRandom, BufferedReader,
                      BufferedWriter, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
-                     StringIO, UnsupportedOperation, _BufferedIOBase,
+                     IncrementalNewlineDecoder, StringIO, TextIOWrapper,
+                     UnsupportedOperation, _BufferedIOBase,
                      _IOBase, _RawIOBase, _TextIOBase)
 
 __all__ = ["BlockingIOError", "open", "open_code", "IOBase", "RawIOBase",
@@ -183,6 +170,68 @@ def _validate_errors(errors):
     import sys as _sys
     if _sys.flags.dev_mode:
         _codecs.lookup_error(errors)
+
+
+def _resolve_text_config(encoding, errors):
+    """Validate and resolve (encoding, errors) for TextIOWrapper.__init__/reconfigure."""
+    if encoding is None:
+        if _sys.flags.warn_default_encoding:
+            import warnings
+            warnings.warn(
+                "'encoding' argument not specified",
+                EncodingWarning,
+                2,
+            )
+        if _sys.flags.utf8_mode:
+            encoding = "utf-8"
+        else:
+            import _locale
+            encoding = _locale.getencoding() or "utf-8"
+    elif not isinstance(encoding, str):
+        raise TypeError(
+            "TextIOWrapper() argument 'encoding' must be str or None, not %s"
+            % type(encoding).__name__
+        )
+    else:
+        encoding.encode("utf-8")
+        if "\x00" in encoding:
+            raise ValueError("embedded null character")
+        if encoding == "locale":
+            import _locale
+            encoding = _locale.getencoding() or "utf-8"
+    if errors is None:
+        errors = "strict"
+    else:
+        _validate_errors(errors)
+    _validate_text_encoding(encoding)
+    return (encoding, errors)
+
+
+def _resolve_reconfigure_config(encoding, errors):
+    """Validate and resolve (encoding, errors) for TextIOWrapper.reconfigure()."""
+    if not isinstance(encoding, str):
+        raise TypeError(
+            "reconfigure() argument 'encoding' must be str or None, not %s"
+            % type(encoding).__name__
+        )
+    if encoding == "locale":
+        import _locale
+        encoding = _locale.getencoding() or "utf-8"
+    else:
+        encoding.encode("utf-8")
+    if errors is None:
+        errors = "strict"
+    elif not isinstance(errors, str):
+        raise TypeError(
+            "reconfigure() argument 'errors' must be str or None, not %s"
+            % type(errors).__name__
+        )
+    else:
+        errors.encode("utf-8")
+        if _sys.flags.dev_mode:
+            _codecs.lookup_error(errors)
+    _validate_text_encoding(encoding.split("\x00", 1)[0])
+    return (encoding, errors)
 
 
 def text_encoding(*args):
@@ -690,716 +739,6 @@ class TextIOBase(_iocore._TextIOBase, IOBase):
 
 
 _push_down(TextIOBase, _iocore._TextIOBase)
-
-
-class IncrementalNewlineDecoder:
-    """Universal newlines, on top of a byte decoder.
-
-    Translating "\\r\\n" is the whole difficulty: the pair can arrive split
-    across two reads, so a trailing "\\r" has to be held back until the next
-    chunk says whether an "\\n" follows it.
-    """
-
-    def __init__(self, decoder, translate, errors="strict"):
-        self.decoder = decoder
-        self.errors = errors
-        self.translate = translate
-        self.seennl = 0
-        self.pendingcr = False
-
-    def decode(self, input, final=False):
-        if self.decoder is None:
-            output = input
-        else:
-            output = self.decoder.decode(input, final=final)
-        if self.pendingcr and (output or final):
-            output = "\r" + output
-            self.pendingcr = False
-
-        if output.endswith("\r") and not final:
-            output = output[:-1]
-            self.pendingcr = True
-
-        if output:
-            if "\r\n" in output:
-                self.seennl |= 4        # \r\n
-                rest = output.replace("\r\n", "")
-            else:
-                rest = output
-            if "\n" in rest:
-                self.seennl |= 1        # \n
-            if "\r" in rest:
-                self.seennl |= 2        # \r
-
-        if self.translate and "\r" in output:
-            output = output.replace("\r\n", "\n").replace("\r", "\n")
-        return output
-
-    def getstate(self):
-        if self.decoder is None:
-            buf = b""
-            flag = 0
-        else:
-            state = self.decoder.getstate()
-            buf = state[0]
-            flag = state[1] << 1
-        return (buf, flag | int(self.pendingcr))
-
-    def setstate(self, state):
-        buf, flag = state
-        self.pendingcr = bool(flag & 1)
-        if self.decoder is not None:
-            self.decoder.setstate((buf, flag >> 1))
-
-    def reset(self):
-        self.seennl = 0
-        self.pendingcr = False
-        if self.decoder is not None:
-            self.decoder.reset()
-
-    @property
-    def newlines(self):
-        return (None,
-                "\n",
-                "\r",
-                ("\r", "\n"),
-                "\r\n",
-                ("\n", "\r\n"),
-                ("\r", "\r\n"),
-                ("\r", "\n", "\r\n"))[self.seennl]
-
-
-class TextIOWrapper(TextIOBase):
-    """str on one side, a buffered byte stream on the other."""
-
-    _CHUNK_SIZE = 8192
-    _ok = False
-    _buffer = None
-
-    def _check_init(self):
-        if not self._ok:
-            raise ValueError("I/O operation on uninitialized object")
-
-    def __getstate__(self):
-        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
-
-    def __init__(self, buffer, encoding=None, errors=None, newline=None,
-                 line_buffering=False, write_through=False):
-        self._ok = False
-        if newline is not None and not isinstance(newline, str):
-            raise TypeError("illegal newline type: %r" % (type(newline),))
-        if newline not in (None, "", "\n", "\r", "\r\n"):
-            raise ValueError("illegal newline value: %r" % (newline,))
-        if encoding is None:
-            import sys as _sys
-            if _sys.flags.warn_default_encoding:
-                import warnings
-                warnings.warn(
-                    "'encoding' argument not specified",
-                    EncodingWarning,
-                    2,
-                )
-            if _sys.flags.utf8_mode:
-                encoding = "utf-8"
-            else:
-                import _locale
-                encoding = _locale.getencoding() or "utf-8"
-        elif not isinstance(encoding, str):
-            raise TypeError(
-                "TextIOWrapper() argument 'encoding' must be str or None, not %s"
-                % type(encoding).__name__
-            )
-        else:
-            encoding.encode("utf-8")
-            if "\x00" in encoding:
-                raise ValueError("embedded null character")
-            if encoding == "locale":
-                import _locale
-                encoding = _locale.getencoding() or "utf-8"
-        if errors is None:
-            errors = "strict"
-        else:
-            _validate_errors(errors)
-
-        _validate_text_encoding(encoding)
-
-        self._buffer = buffer
-        self._decoded_chars = ""
-        self._decoded_chars_used = 0
-        self._pending_bytes = []
-        self._pending_bytes_count = 0
-        self._snapshot = None
-        self._seekable = self._telling = self.buffer.seekable()
-        self._has_read1 = hasattr(self.buffer, "read1")
-        self._configure(encoding, errors, newline, line_buffering,
-                        write_through)
-        self._ok = True
-
-    def _configure(self, encoding, errors, newline, line_buffering,
-                   write_through):
-        self._encoding = encoding
-        self._errors = errors
-        self._encoder = None
-        self._decoder = None
-        self._readnl = newline
-        self._readtranslate = newline is None
-        self._readuniversal = not newline
-        self._writetranslate = newline != ""
-        self._writenl = newline or "\n"
-        self._line_buffering = bool(line_buffering)
-        self._write_through = bool(write_through)
-        norm = _normalize_encoding(encoding)
-        if norm in ("utf-8", "ascii", "latin-1") and errors in (
-            "strict", "ignore", "replace", "surrogateescape", "surrogatepass"
-        ):
-            self._fast_enc = norm
-        else:
-            self._fast_enc = None
-
-        if self._seekable and self._buffer.writable():
-            position = self._buffer.tell()
-            if position != 0:
-                try:
-                    self._get_encoder().setstate(0)
-                except LookupError:
-                    pass
-
-    def _writeflush(self):
-        while True:
-            pending = []
-            while True:
-                try:
-                    pending.append(self._pending_bytes.pop())
-                except IndexError:
-                    break
-            if not pending:
-                break
-            self._pending_bytes_count = 0
-            if len(pending) == 1:
-                data = pending[0]
-            else:
-                pending.reverse()
-                data = b"".join(pending)
-            self.buffer.write(data)
-
-    def __repr__(self):
-        parts = ["<%s.%s" % (self.__class__.__module__,
-                             self.__class__.__qualname__)]
-        try:
-            name = self.name
-        except Exception:
-            pass
-        else:
-            parts.append(" name=%r" % (name,))
-        try:
-            mode = self.mode
-        except Exception:
-            pass
-        else:
-            parts.append(" mode=%r" % (mode,))
-        parts.append(" encoding=%r>" % (self.encoding,))
-        return "".join(parts)
-
-    @property
-    def encoding(self):
-        return self._encoding
-
-    @property
-    def errors(self):
-        return self._errors
-
-    @property
-    def line_buffering(self):
-        return self._line_buffering
-
-    @property
-    def write_through(self):
-        return self._write_through
-
-    @property
-    def buffer(self):
-        return self._buffer
-
-    def seekable(self):
-        self._check_init()
-        if self.closed:
-            raise ValueError("I/O operation on closed file.")
-        return self._seekable
-
-    def readable(self):
-        return self._checkDetached().readable()
-
-    def writable(self):
-        return self._checkDetached().writable()
-
-    def flush(self):
-        self._check_init()
-        if self.closed:
-            raise ValueError("I/O operation on closed file.")
-        self._writeflush()
-        self.buffer.flush()
-        self._telling = self._seekable
-
-    def _dealloc_warn(self, source):
-        if self._buffer is not None:
-            warn = getattr(self._buffer, "_dealloc_warn", None)
-            if warn is not None:
-                try:
-                    warn(source)
-                except Exception:
-                    pass
-
-    def close(self):
-        self._check_init()
-        if self.buffer is not None and not self.closed:
-            if getattr(self, "_finalizing", False):
-                self._dealloc_warn(self)
-            try:
-                self.flush()
-            finally:
-                self.buffer.close()
-
-    def _checkDetached(self):
-        self._check_init()
-        if self._buffer is None:
-            raise ValueError("underlying buffer has been detached")
-        return self._buffer
-
-    @property
-    def closed(self):
-        return self._checkDetached().closed
-
-    @property
-    def name(self):
-        return self._checkDetached().name
-
-    def fileno(self):
-        return self._checkDetached().fileno()
-
-    def isatty(self):
-        return self._checkDetached().isatty()
-
-    def _get_encoder(self):
-        if self._encoder is None:
-            self._encoder = _make_encoder(self._encoding, self._errors)
-        return self._encoder
-
-    def _get_decoder(self):
-        if self._decoder is None:
-            decoder = _make_decoder(self._encoding, self._errors)
-            if self._readuniversal:
-                decoder = IncrementalNewlineDecoder(decoder,
-                                                    self._readtranslate)
-            self._decoder = decoder
-        return self._decoder
-
-    def write(self, s):
-        if not self._ok:
-            raise ValueError("I/O operation on uninitialized object")
-        buf = self._buffer
-        if buf is None:
-            raise ValueError("underlying buffer has been detached")
-        if buf.closed:
-            raise ValueError("I/O operation on closed file.")
-        if not isinstance(s, str):
-            raise TypeError("can't write %s to text stream"
-                            % s.__class__.__name__)
-        if not buf.writable():
-            raise UnsupportedOperation("not writable")
-        length = len(s)
-        haslf = (self._writetranslate or self._line_buffering) and "\n" in s
-        if haslf and self._writetranslate and self._writenl != "\n":
-            s = s.replace("\n", self._writenl)
-        if self._fast_enc is not None and self._encoder is None:
-            b = s.encode(self._fast_enc, self._errors)
-        else:
-            b = self._get_encoder().encode(s)
-        if not isinstance(b, bytes):
-            raise TypeError(
-                "encoder should return a bytes object, not %r"
-                % type(b).__name__
-            )
-        flush_buf = self._line_buffering and (haslf or "\r" in s)
-        needflush = self._write_through or flush_buf
-        if b:
-            if len(b) >= self._CHUNK_SIZE:
-                self._writeflush()
-                self.buffer.write(b)
-                if flush_buf:
-                    self.buffer.flush()
-            else:
-                self._pending_bytes.append(b)
-                self._pending_bytes_count += len(b)
-                if self._pending_bytes_count >= self._CHUNK_SIZE or needflush:
-                    self._writeflush()
-                    if flush_buf:
-                        self.buffer.flush()
-        elif flush_buf:
-            self._writeflush()
-            self.buffer.flush()
-        if self._snapshot is not None:
-            self._set_decoded_chars("")
-            self._snapshot = None
-        if self._decoder:
-            self._decoder.reset()
-        return length
-
-    def _set_decoded_chars(self, chars):
-        self._decoded_chars = chars
-        self._decoded_chars_used = 0
-
-    def _get_decoded_chars(self, n=None):
-        offset = self._decoded_chars_used
-        if n is None:
-            chars = self._decoded_chars[offset:]
-        else:
-            chars = self._decoded_chars[offset:offset + n]
-        self._decoded_chars_used += len(chars)
-        return chars
-
-    def _rewind_decoded_chars(self, n):
-        if self._decoded_chars_used < n:
-            raise AssertionError("rewind decoded_chars out of bounds")
-        self._decoded_chars_used -= n
-
-    def _read_chunk(self):
-        """One block in, one batch of characters out.
-
-        The snapshot is what makes tell() possible: a decoder state plus the
-        bytes that had not been consumed when it was taken is enough to
-        replay the decode from a known position.
-        """
-        if self._decoder is None:
-            raise ValueError("no decoder")
-
-        if self._telling:
-            dec_buffer, dec_flags = self._decoder.getstate()
-
-        if self._has_read1:
-            input_chunk = self.buffer.read1(self._CHUNK_SIZE)
-        else:
-            input_chunk = self.buffer.read(self._CHUNK_SIZE)
-        eof = not input_chunk
-        decoded_chars = self._decoder.decode(input_chunk, eof)
-        self._set_decoded_chars(decoded_chars)
-
-        if self._telling:
-            self._snapshot = (dec_flags, dec_buffer + input_chunk)
-        return not eof
-
-    def tell(self):
-        self._checkClosed()
-        if not self._seekable:
-            raise UnsupportedOperation("underlying stream is not seekable")
-        if not self._telling:
-            raise OSError("telling position disabled by next() call")
-        self.flush()
-        position = self.buffer.tell()
-        decoder = self._decoder
-        if decoder is None or self._snapshot is None:
-            if self._decoded_chars:
-                raise AssertionError("pending decoded text")
-            return position
-
-        dec_flags, next_input = self._snapshot
-        position -= len(next_input)
-        chars_to_skip = self._decoded_chars_used
-        if chars_to_skip == 0:
-            return position
-
-        # Replay the decode from the snapshot, one byte at a time, until as
-        # many characters have come out as the caller has consumed.  That
-        # byte offset is the answer; a character position would not be, since
-        # the caller may hand it back as a seek.
-        saved_state = decoder.getstate()
-        try:
-            decoder.setstate((b"", dec_flags))
-            start_pos = position
-            start_flags = dec_flags
-            bytes_fed = 0
-            chars_decoded = 0
-            need_eof = 0
-            for i in range(len(next_input)):
-                bytes_fed += 1
-                chars_decoded += len(decoder.decode(next_input[i:i + 1]))
-                dec_buffer, dec_flags = decoder.getstate()
-                if not dec_buffer and chars_decoded <= chars_to_skip:
-                    start_pos += bytes_fed
-                    start_flags = dec_flags
-                    chars_to_skip -= chars_decoded
-                    bytes_fed = 0
-                    chars_decoded = 0
-                if chars_decoded >= chars_to_skip:
-                    break
-            else:
-                # The snapshot ran out before enough characters came back, so
-                # replaying this cookie needs the decoder told about EOF.
-                # need_eof was never set and never passed, so _unpack_cookie
-                # read it as False and seek(tell()) mis-decoded a pending
-                # '\r' at the end of the buffer.
-                chars_decoded += len(decoder.decode(b"", final=True))
-                need_eof = 1
-                if chars_decoded < chars_to_skip:
-                    raise OSError("can't reconstruct logical file position")
-            return self._pack_cookie(start_pos, start_flags,
-                                     bytes_fed, chars_to_skip, need_eof)
-        finally:
-            decoder.setstate(saved_state)
-
-    def _pack_cookie(self, position, dec_flags=0, bytes_to_feed=0,
-                     chars_to_skip=0, need_eof=False):
-        return (position | (dec_flags << 64) | (bytes_to_feed << 128)
-                | (chars_to_skip << 192) | bool(need_eof) << 256)
-
-    def _unpack_cookie(self, bigint):
-        rest, position = divmod(bigint, 1 << 64)
-        rest, dec_flags = divmod(rest, 1 << 64)
-        rest, bytes_to_feed = divmod(rest, 1 << 64)
-        need_eof, chars_to_skip = divmod(rest, 1 << 64)
-        return position, dec_flags, bytes_to_feed, chars_to_skip, bool(need_eof)
-
-    def seek(self, cookie, whence=0):
-        def _reset_encoder(position):
-            has_state = position != 0
-            if self._encoder is not None:
-                if has_state:
-                    self._encoder.setstate(0)
-                else:
-                    self._encoder.reset()
-            elif has_state and self.writable():
-                try:
-                    self._get_encoder().setstate(0)
-                except LookupError:
-                    pass
-
-        self._check_init()
-        if self.closed:
-            raise ValueError("tell on closed file")
-        if not self._seekable:
-            raise UnsupportedOperation("underlying stream is not seekable")
-        if whence == SEEK_CUR:
-            if cookie != 0:
-                raise UnsupportedOperation(
-                    "can't do nonzero cur-relative seeks")
-            cookie = self.tell()
-        elif whence == SEEK_END:
-            if cookie != 0:
-                raise UnsupportedOperation(
-                    "can't do nonzero end-relative seeks")
-            self.flush()
-            position = self.buffer.seek(0, whence)
-            self._set_decoded_chars("")
-            self._snapshot = None
-            if self._decoder:
-                self._decoder.reset()
-            _reset_encoder(position)
-            return position
-        if whence != 0:
-            raise ValueError("unsupported whence (%r)" % (whence,))
-        if cookie < 0:
-            raise ValueError("negative seek position %r" % (cookie,))
-        self.flush()
-
-        start_pos, dec_flags, bytes_to_feed, chars_to_skip, need_eof = \
-            self._unpack_cookie(cookie)
-        self.buffer.seek(start_pos)
-        self._set_decoded_chars("")
-        self._snapshot = None
-
-        if cookie == 0 and self._decoder:
-            self._decoder.reset()
-        elif self._decoder or dec_flags or chars_to_skip:
-            self._decoder = self._decoder or self._get_decoder()
-            self._decoder.setstate((b"", dec_flags))
-            self._snapshot = (dec_flags, b"")
-
-        if chars_to_skip:
-            input_chunk = self.buffer.read(bytes_to_feed)
-            self._set_decoded_chars(
-                self._decoder.decode(input_chunk, need_eof))
-            self._snapshot = (dec_flags, input_chunk)
-            if len(self._decoded_chars) < chars_to_skip:
-                raise OSError("can't restore logical file position")
-            self._decoded_chars_used = chars_to_skip
-
-        _reset_encoder(cookie)
-        return cookie
-
-    def read(self, size=None):
-        self._check_init()
-        self._checkClosed()
-        self._checkReadable()
-        self._writeflush()
-        size = _size_or_none(size)
-        if size is None:
-            size = -1
-        decoder = self._decoder or self._get_decoder()
-        if size < 0:
-            result = (self._get_decoded_chars()
-                      + decoder.decode(self.buffer.read(), final=True))
-            self._set_decoded_chars("")
-            self._snapshot = None
-            return result
-        eof = False
-        result = self._get_decoded_chars(size)
-        while len(result) < size and not eof:
-            eof = not self._read_chunk()
-            result += self._get_decoded_chars(size - len(result))
-        return result
-
-    def __next__(self):
-        self._telling = False
-        line = self.readline()
-        if not line:
-            self._snapshot = None
-            self._telling = self._seekable
-            raise StopIteration
-        return line
-
-    def readline(self, size=None):
-        self._check_init()
-        if self.closed:
-            raise ValueError("read from closed file")
-        self._writeflush()
-        if size is not None:
-            size = _ssize(size)
-        if size is None:
-            size = -1
-        line = self._get_decoded_chars()
-        start = 0
-        if not self._decoder:
-            self._get_decoder()
-        pos = endpos = None
-        while True:
-            if self._readtranslate:
-                # The decoder has already turned every ending into "\n".
-                pos = line.find("\n", start)
-                if pos >= 0:
-                    endpos = pos + 1
-                    break
-                start = len(line)
-            elif self._readuniversal:
-                # Untranslated: a lone "\r" at the end of what is decoded so
-                # far might be half of a "\r\n", so wait for more.
-                nlpos = line.find("\n", start)
-                crpos = line.find("\r", start)
-                if crpos == -1:
-                    if nlpos == -1:
-                        start = len(line)
-                    else:
-                        endpos = nlpos + 1
-                        break
-                elif nlpos == -1:
-                    if crpos == len(line) - 1:
-                        start = len(line)
-                    else:
-                        endpos = crpos + 1
-                        break
-                elif nlpos < crpos:
-                    endpos = nlpos + 1
-                    break
-                elif nlpos == crpos + 1:
-                    endpos = crpos + 2
-                    break
-                else:
-                    endpos = crpos + 1
-                    break
-            else:
-                pos = line.find(self._readnl, start)
-                if pos >= 0:
-                    endpos = pos + len(self._readnl)
-                    break
-                start = max(0, len(line) - len(self._readnl) + 1)
-
-            if size >= 0 and len(line) >= size:
-                endpos = size
-                break
-
-            while self._read_chunk():
-                if self._decoded_chars:
-                    break
-            if self._decoded_chars:
-                line += self._get_decoded_chars()
-            else:
-                self._set_decoded_chars("")
-                self._snapshot = None
-                return line
-
-        if size >= 0 and endpos > size:
-            endpos = size
-
-        self._rewind_decoded_chars(len(line) - endpos)
-        return line[:endpos]
-
-    @property
-    def newlines(self):
-        return self._decoder.newlines if self._decoder else None
-
-    def detach(self):
-        if self.buffer is None:
-            raise ValueError("buffer is already detached")
-        self.flush()
-        buffer = self._buffer
-        self._buffer = None
-        return buffer
-
-    def truncate(self, pos=None):
-        self.flush()
-        return self.buffer.truncate(pos)
-
-    def reconfigure(self, *, encoding=None, errors=None, newline=Ellipsis,
-                    line_buffering=None, write_through=None):
-        self._check_init()
-        if self._decoder is not None and (encoding is not None
-                                          or errors is not None
-                                          or newline is not Ellipsis):
-            raise UnsupportedOperation(
-                "It is not possible to set the encoding or newline of "
-                "stream after the first read")
-        if encoding is not None:
-            if not isinstance(encoding, str):
-                raise TypeError(
-                    "reconfigure() argument 'encoding' must be str or None, not %s"
-                    % type(encoding).__name__
-                )
-            encoding.encode("utf-8")
-            if encoding == "locale":
-                import _locale
-                encoding = _locale.getencoding() or "utf-8"
-            else:
-                if "\x00" in encoding:
-                    encoding = encoding.split("\x00", 1)[0]
-                _validate_text_encoding(encoding)
-        if errors is not None:
-            _validate_errors(errors)
-        if newline is not Ellipsis:
-            if newline is not None and not isinstance(newline, str):
-                raise TypeError("illegal newline type: %r" % (type(newline),))
-            if newline not in (None, "", "\n", "\r", "\r\n"):
-                raise ValueError("illegal newline value: %r" % (newline,))
-        if line_buffering is not None:
-            lb = _ssize(line_buffering)
-            if lb < -0x80000000 or lb > 0x7FFFFFFF:
-                raise OverflowError("Python int too large to convert to C int")
-            line_buffering = bool(lb)
-        else:
-            line_buffering = self.line_buffering
-        if write_through is not None:
-            wt = _ssize(write_through)
-            if wt < -0x80000000 or wt > 0x7FFFFFFF:
-                raise OverflowError("Python int too large to convert to C int")
-            write_through = bool(wt)
-        else:
-            write_through = self.write_through
-        if errors is None:
-            errors = self._errors if encoding is None else "strict"
-        if encoding is None:
-            encoding = self._encoding
-        if newline is Ellipsis:
-            newline = self._readnl
-        self.flush()
-        self._configure(encoding, errors, newline, line_buffering,
-                        write_through)
 
 
 # --- open -----------------------------------------------------------------

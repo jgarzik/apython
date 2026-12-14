@@ -36,6 +36,7 @@ extern im_n_flush
 extern io_make_stringio
 extern im_n_StringIO
 extern io_make_buffered_types
+extern io_make_text_types
 
 extern dict_new
 extern str_from_cstr_heap
@@ -405,6 +406,11 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov [rbp - IMC_S1], r13
     mov r13, rax
     IO_ADD_OBJ im_n_StringIO, r13
+
+    ; Build IncrementalNewlineDecoder and TextIOWrapper over _TextIOBase
+    mov rdi, [rbp - IMC_S1]
+    mov rsi, r12
+    call io_make_text_types
     mov rdi, [rbp - IMC_S1]
     call obj_decref
 
