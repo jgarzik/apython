@@ -69,6 +69,8 @@ nld_n_setstate:         db "setstate", 0
 nld_n_reset:            db "reset", 0
 nld_a_newlines:         db "newlines", 0
 nld_a_errors:           db "errors", 0
+nld_a_doc:              db "__doc__", 0
+nld_doc_str:            db "IncrementalNewlineDecoder(decoder, translate, errors='strict')", 10, "--", 10, 10, "Codec used when reading a file in universal newlines mode.", 0
 
 nld_kw_decoder:         db "decoder", 0
 nld_kw_translate:       db "translate", 0
@@ -1725,6 +1727,21 @@ DEF_FUNC io_make_nldecoder, MNLD_FRAME
     call str_from_cstr_heap
     mov [rbp - MNLD_MOD], rax
     lea rdi, [rel im_modattr]
+    call str_from_cstr_heap
+    mov [rbp - MNLD_ATTR], rax
+    mov rdi, rbx
+    mov rsi, [rbp - MNLD_MOD]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - MNLD_ATTR]
+    call obj_decref
+    mov rdi, [rbp - MNLD_MOD]
+    call obj_decref
+
+    lea rdi, [rel nld_a_doc]
+    call str_from_cstr_heap
+    mov [rbp - MNLD_MOD], rax
+    lea rdi, [rel nld_doc_str]
     call str_from_cstr_heap
     mov [rbp - MNLD_ATTR], rax
     mov rdi, rbx

@@ -968,6 +968,18 @@ DEF_FUNC obj_as_index_clamped_msg, OAI_FRAME
     jmp oai_body
 END_FUNC obj_as_index_clamped_msg
 
+;; ============================================================================
+;; obj_as_index_msg(rdi = Value, rsi = refusal template with \x01 for type)
+;;   -> rax = int64
+;; Fails: -1
+;; Like obj_as_index (overflow raises), but uses the caller's TypeError wording.
+;; ============================================================================
+global obj_as_index_msg
+DEF_FUNC obj_as_index_msg, OAI_FRAME
+    mov qword [rbp - OAI_MODE], 0
+    jmp oai_body
+END_FUNC obj_as_index_msg
+
 section .rodata
 oai_not_an_index: db "'", 1, "' object cannot be interpreted as an integer", 0
 oai_bad_index_msg: db "__index__ returned non-int (type ", 1, ")", 0

@@ -330,6 +330,7 @@ def _iobase_readline(self, size=-1):
 
 
 def _iobase_readlines(self, hint=None):
+    hint = _size_or_none(hint)
     if hint is None or hint <= 0:
         return list(self)
     n = 0

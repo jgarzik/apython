@@ -6,9 +6,6 @@ The pinned stdlib sweep against a local non-PGO CPython 3.12.12 found the
 largest gaps in these areas. See [CONTRIBUTING.md](../CONTRIBUTING.md#measuring)
 for the benchmark and profiling commands.
 
-- Profile text iteration, buffered binary reads, and `print(file=...)` over
-  the native I/O core. Start with the standard file paths and check custom
-  streams, codecs, and newlines when changing them.
 - Scope CSV acceleration as a separate project.
 - Size pickle, decimal, and datetime individually. For pickle, measure encode
   and decode separately and verify round trips across both interpreters.

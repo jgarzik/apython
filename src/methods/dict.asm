@@ -12,7 +12,7 @@
 extern dict_get
 extern dict_set
 extern obj_decref
-extern str_from_cstr_heap
+extern str_intern_cstr
 extern tuple_new
 extern tuple_type
 extern dict_copy_shallow
@@ -456,7 +456,7 @@ DEF_FUNC dict_method_update, DU_FRAME
     V_TEST_PTR r12, rax
     ja .du_as_pairs
     lea rdi, [rel du_keys_name]
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .du_as_pairs
     mov r13, rax

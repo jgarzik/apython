@@ -67,6 +67,7 @@ extern int_type
 extern obj_decref
 extern obj_is_true
 extern obj_as_index
+extern obj_as_index_msg
 extern obj_repr
 extern obj_getattr_raw
 extern obj_getattr_opt
@@ -130,6 +131,9 @@ tw_a_name:              db "name", 0
 tw_a_mode:              db "mode", 0
 tw_a_chunk_size:        db "_CHUNK_SIZE", 0
 tw_a_finalizing:        db "_finalizing", 0
+tw_a_doc:               db "__doc__", 0
+tw_msg_size_or_none:    db "argument should be integer or None, not '", 1, "'", 0
+tw_doc_str:             db "TextIOWrapper(buffer, encoding=None, errors=None, newline=None, line_buffering=False, write_through=False)", 10, "--", 10, 10, "Character and line based layer over a BufferedIOBase object, buffer.", 0
 tw_a_mod:               db "__module__", 0
 tw_a_qual:              db "__qualname__", 0
 
@@ -198,7 +202,8 @@ DEF_FUNC_LOCAL tw_parse_size_or_none, 8 ; + 1 push = 16, 16-aligned
     V_IS_INT rbx, rax
     jae .tps_imm
     mov rdi, rbx
-    call obj_as_index
+    lea rsi, [rel tw_msg_size_or_none]
+    call obj_as_index_msg
     ERR_M1 .tps_err
     pop rbx
     leave
@@ -1099,12 +1104,10 @@ DEF_FUNC_LOCAL tw_readline_fn, 16 ; + 2 pushes = 32, 16-aligned
     cmp rsi, 2
     jne .twrl_check
     mov rdi, [rdi + ARG1]
-    call tw_parse_size_or_none  ; err: -2 + pending checked below
-    cmp rax, -2
-    jne .twrl_set_sz
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .twrl_fail
-.twrl_set_sz:
+    IS_NONE rdi
+    je .twrl_check
+    call obj_as_index
+    ERR_M1 .twrl_fail
     mov r12, rax
 .twrl_check:
     mov rdi, rbx
@@ -3469,6 +3472,21 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     call str_from_cstr_heap
     mov [rbp - MTT_MOD], rax
     lea rdi, [rel im_modattr]
+    call str_from_cstr_heap
+    mov [rbp - MTT_ATTR], rax
+    mov rdi, rbx
+    mov rsi, [rbp - MTT_MOD]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - MTT_ATTR]
+    call obj_decref
+    mov rdi, [rbp - MTT_MOD]
+    call obj_decref
+
+    lea rdi, [rel tw_a_doc]
+    call str_from_cstr_heap
+    mov [rbp - MTT_MOD], rax
+    lea rdi, [rel tw_doc_str]
     call str_from_cstr_heap
     mov [rbp - MTT_ATTR], rax
     mov rdi, rbx

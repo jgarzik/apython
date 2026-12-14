@@ -63,6 +63,7 @@ extern instance_new
 extern obj_decref
 extern obj_is_true
 extern obj_as_index
+extern obj_as_index_msg
 extern obj_call_n
 extern obj_repr
 extern obj_getattr_raw
@@ -116,6 +117,11 @@ bt_n_dealloc_warn:      db "_dealloc_warn", 0
 bt_n_flush_and_close:   db "flush_and_close", 0
 bt_n_repr:              db "__repr__", 0
 bt_n_getstate:          db "__getstate__", 0
+bt_a_doc:               db "__doc__", 0
+bt_msg_size_or_none:    db "argument should be integer or None, not '", 1, "'", 0
+bt_doc_br:              db "BufferedReader(raw, buffer_size=DEFAULT_BUFFER_SIZE)", 10, "--", 10, 10, "Create a new buffered reader using the given readable raw IO object.", 0
+bt_doc_bw:              db "BufferedWriter(raw, buffer_size=DEFAULT_BUFFER_SIZE)", 10, "--", 10, 10, "A buffer for a writeable sequential RawIO object.", 0
+bt_doc_brnd:            db "BufferedRandom(raw, buffer_size=DEFAULT_BUFFER_SIZE)", 10, "--", 10, 10, "A buffered interface to random access streams.", 0
 bt_n_iter:              db "__iter__", 0
 bt_n_next:              db "__next__", 0
 bt_a_raw:               db "raw", 0
@@ -172,7 +178,8 @@ DEF_FUNC_LOCAL bt_parse_size_or_none, 8 ; + 1 push = 16, 16-aligned
     V_IS_INT rbx, rax
     jae .bps_imm
     mov rdi, rbx
-    call obj_as_index
+    lea rsi, [rel bt_msg_size_or_none]
+    call obj_as_index_msg
     ERR_M1 .bps_err
     pop rbx
     leave
@@ -2533,7 +2540,7 @@ END_FUNC buffered_dealloc
 
 ;; ============================================================================
 ;; bt_build_type(rdi = _BufferedIOBase, rsi = name cstr, rdx = new_fn,
-;;               rcx = init_fn, r8d = mode_flags) -> rax = new PyTypeObject*
+;;               rcx = init_fn, r8d = mode_flags, r9 = doc cstr) -> rax = type
 ;; ============================================================================
 BBT_BASES equ 8
 BBT_NS    equ 16
@@ -2543,13 +2550,15 @@ BBT_INIT  equ 40
 BBT_FLAGS equ 48
 BBT_MOD   equ 56
 BBT_ATTR  equ 64
-BBT_FRAME equ 72                ; + 1 push = 80, 16-aligned
+BBT_DOC   equ 72
+BBT_FRAME equ 88                ; + 1 push = 96, 16-aligned
 DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     push rbx
     mov [rbp - BBT_NAME], rsi
     mov [rbp - BBT_NEW], rdx
     mov [rbp - BBT_INIT], rcx
     mov [rbp - BBT_FLAGS], r8
+    mov [rbp - BBT_DOC], r9
 
     call io_bases1
     mov [rbp - BBT_BASES], rax
@@ -2631,6 +2640,21 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     mov rdi, [rbp - BBT_MOD]
     call obj_decref
 
+    lea rdi, [rel bt_a_doc]
+    call str_from_cstr_heap
+    mov [rbp - BBT_MOD], rax
+    mov rdi, [rbp - BBT_DOC]
+    call str_from_cstr_heap
+    mov [rbp - BBT_ATTR], rax
+    mov rdi, rbx
+    mov rsi, [rbp - BBT_MOD]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - BBT_ATTR]
+    call obj_decref
+    mov rdi, [rbp - BBT_MOD]
+    call obj_decref
+
     mov rdi, [rbp - BBT_NAME]
     call str_from_cstr_heap
     mov [rbp - BBT_NAME], rax
@@ -2691,6 +2715,7 @@ DEF_FUNC io_make_buffered_types, MBT_FRAME
     lea rdx, [rel br_new_fn]
     lea rcx, [rel br_init_fn]
     mov r8d, BUF_READABLE
+    lea r9, [rel bt_doc_br]
     call bt_build_type
     mov [rel io_bufferedreader_type], rax
     mov [rbp - MBT_TYPE], rax
@@ -2712,6 +2737,7 @@ DEF_FUNC io_make_buffered_types, MBT_FRAME
     lea rdx, [rel bw_new_fn]
     lea rcx, [rel bw_init_fn]
     mov r8d, BUF_WRITABLE
+    lea r9, [rel bt_doc_bw]
     call bt_build_type
     mov [rel io_bufferedwriter_type], rax
     mov [rbp - MBT_TYPE], rax
@@ -2733,6 +2759,7 @@ DEF_FUNC io_make_buffered_types, MBT_FRAME
     lea rdx, [rel brnd_new_fn]
     lea rcx, [rel brnd_init_fn]
     mov r8d, (BUF_READABLE | BUF_WRITABLE)
+    lea r9, [rel bt_doc_brnd]
     call bt_build_type
     mov [rel io_bufferedrandom_type], rax
     mov [rbp - MBT_TYPE], rax

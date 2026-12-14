@@ -88,6 +88,8 @@ sio_n_getstate:         db "__getstate__", 0
 sio_n_setstate:         db "__setstate__", 0
 sio_a_line_buffering:   db "line_buffering", 0
 sio_a_newlines:         db "newlines", 0
+sio_a_doc:              db "__doc__", 0
+sio_doc_str:            db "StringIO(initial_value='', newline='\n')", 10, "--", 10, 10, "Text I/O implementation using an in-memory buffer.", 0
 
 sio_kw_initval:         db "initial_value", 0
 sio_kw_newline:         db "newline", 0
@@ -3028,6 +3030,21 @@ DEF_FUNC io_make_stringio, MSI_FRAME
     call str_from_cstr_heap
     mov [rbp - MSI_MOD], rax
     lea rdi, [rel im_modattr]
+    call str_from_cstr_heap
+    mov [rbp - MSI_ATTR], rax
+    mov rdi, rbx
+    mov rsi, [rbp - MSI_MOD]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - MSI_ATTR]
+    call obj_decref
+    mov rdi, [rbp - MSI_MOD]
+    call obj_decref
+
+    lea rdi, [rel sio_a_doc]
+    call str_from_cstr_heap
+    mov [rbp - MSI_MOD], rax
+    lea rdi, [rel sio_doc_str]
     call str_from_cstr_heap
     mov [rbp - MSI_ATTR], rax
     mov rdi, rbx
