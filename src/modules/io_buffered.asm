@@ -59,6 +59,7 @@ extern obj_getattr_raw
 extern obj_getattr_opt
 extern int_is_integer
 extern str_from_cstr_heap
+extern str_intern_cstr
 extern str_concat
 extern bytes_from_data
 extern bytes_new
@@ -574,7 +575,7 @@ DEF_FUNC buf_call_method_0, BCM_FRAME
     push rbx
     mov [rbp - BCM_OBJ], rdi
     mov rdi, rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - BCM_OBJ]
     mov rsi, rbx
@@ -616,7 +617,7 @@ DEF_FUNC buf_call_method_1, BCM_FRAME
     mov [rbp - BCM_OBJ], rdi
     mov [rbp - BCM_ARG0], rdx
     mov rdi, rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - BCM_OBJ]
     mov rsi, rbx
@@ -661,7 +662,7 @@ DEF_FUNC buf_call_method_2, BCM_FRAME
     mov [rbp - BCM_ARG0], rdx
     mov [rbp - BCM_ARG1], rcx
     mov rdi, rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - BCM_OBJ]
     mov rsi, rbx
@@ -763,7 +764,7 @@ DEF_FUNC buf_raw_is_closed, BRIC_FRAME_A
     ret
 .bric_slow:
     lea rdi, [rel im_a_closed]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - BRIC_NAME], rax
     mov rdi, [rbx + PyBufferedObject.b_raw]
     mov rsi, rax

@@ -46,6 +46,7 @@ extern obj_getattr_raw
 extern import_module
 extern str_alloc_bytes
 extern str_from_cstr_heap
+extern str_intern_cstr
 extern str_method_encode
 extern str_type
 extern bytes_from_data
@@ -319,7 +320,7 @@ DEF_FUNC tw_buffer_is_closed, TBIC_FRAME
     ret
 .tbic_slow:
     lea rdi, [rel im_a_closed]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - TBIC_NAME], rax
     mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
     mov rsi, rax
