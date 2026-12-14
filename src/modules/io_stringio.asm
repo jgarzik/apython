@@ -73,6 +73,8 @@ extern dunder_call_1
 extern math_bind_kw_named
 
 global io_make_stringio
+global io_stringio_type
+global stringio_write_utf8
 global im_n_StringIO
 
 section .rodata
@@ -714,7 +716,7 @@ SWU_NCHARS equ 32
 SWU_TMP    equ 40
 SWU_ONHEAP equ 48
 SWU_FRAME  equ 48               ; + 4 pushes = 80, 16-aligned
-DEF_FUNC_LOCAL stringio_write_utf8, SWU_FRAME
+DEF_FUNC stringio_write_utf8, SWU_FRAME
     push rbx
     push r12
     push r13

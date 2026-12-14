@@ -3327,6 +3327,7 @@ DEF_FUNC_LOCAL tw_dealloc, 8    ; + 1 push = 16, 16-aligned
     mov dword [rbx + PyTextIOWrapperObject.t_seennl], 0
     mov dword [rbx + PyTextIOWrapperObject.t_utf8_carry], 0
     mov dword [rbx + PyTextIOWrapperObject.t_utf8_clen], 0
+    mov qword [rbx + PyTextIOWrapperObject.t_write_ver], 0
     mov rdi, rbx
     pop rbx
     leave

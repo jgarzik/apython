@@ -147,6 +147,7 @@ struc PyTextIOWrapperObject
     .t_utf8_clen:    resb 1  ; +172: carry byte count (0..3)
     .t_pending_cr:   resb 1  ; +173: pending '\r' for inline universal decoder
     .t_pad:          resb 2  ; +174
+    .t_write_ver:    resq 1  ; +176: inst_dict dk_version snapshot (no "write" key)
 endstruc
 
 TW_OK            equ 0x0001
@@ -159,6 +160,7 @@ TW_HAS_READ      equ 0x0040  ; at least one read performed (blocks reconfigure)
 TW_FAST_BUF      equ 0x0080  ; t_buffer is exact BufferedReader/Writer/Random
 TW_HAS_SNAPSHOT  equ 0x0100  ; t_snapshot is active (t_snapshot_b may be empty)
 TW_STRICT_ERR    equ 0x0200  ; t_errors == "strict"
+TW_WRITE_VER_OK  equ 0x0400  ; t_write_ver holds verified unshadowed dk_version
 
 ; Newline modes for TextIOWrapper
 TW_NL_NONE       equ 0       ; newline=None (universal, translate to '\n')
