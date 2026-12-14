@@ -26,13 +26,15 @@
 %include "errno.inc"
 
 
-; --- from io_bytesio.asm ---
+; --- from io_bytesio.asm / io_stringio.asm ---
 extern dict_set
 extern dict_set_str
 extern bytesio_check
 extern io_make_bytesio
 extern im_n_BytesIO
 extern im_n_flush
+extern io_make_stringio
+extern im_n_StringIO
 
 extern dict_new
 extern str_from_cstr_heap
@@ -388,7 +390,17 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov r13, rax
     mov rdi, [rbp - IMC_BASE]
     call obj_decref
+    mov rdi, r13
+    call obj_incref             ; StringIO needs _TextIOBase as its base
     IO_ADD_OBJ im_n_TextIOBase, r13
+
+    mov rdi, r13
+    call io_make_stringio
+    mov [rbp - IMC_S1], r13
+    mov r13, rax
+    IO_ADD_OBJ im_n_StringIO, r13
+    mov rdi, [rbp - IMC_S1]
+    call obj_decref
 
     mov rdi, rbx
     call obj_decref             ; the reference io_new_type handed back
