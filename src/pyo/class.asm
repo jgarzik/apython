@@ -63,6 +63,7 @@ extern builtin_sub_init_base
 ;; FINALIZED bit in the object's GC head.
 ;; ============================================================================
 OCF_EXC   equ 8           ; the fetched exception: the global's reference
+OCF_KW    equ 16          ; saved ThreadState.kw_names_pending across __del__
 OCF_FRAME equ 24          ; + 1 push = 32
 DEF_FUNC obj_call_finalizer, OCF_FRAME
     push rbx
@@ -80,6 +81,9 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     ; release the saved exception while running.
     DUNDER_EXC_SAVE [rbp - OCF_EXC]
     mov qword [gs:ThreadState.current_exception], 0
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - OCF_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdi, rbx
     extern async_gen_type
     IS_OBJ_TYPE rbx, async_gen_type
@@ -104,6 +108,8 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
 .del_restore:
     ; Whatever __del__ left behind is released, and the fetched reference
     ; moves back into the global.
+    mov rax, [rbp - OCF_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
     mov rdi, [gs:ThreadState.current_exception]
     mov rax, [rbp - OCF_EXC]
     mov [gs:ThreadState.current_exception], rax
