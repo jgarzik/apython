@@ -82,6 +82,8 @@ im_n_BufferedIOBase: db "_BufferedIOBase", 0
 im_n_TextIOBase:    db "_TextIOBase", 0
 im_n_Unsupported:   db "UnsupportedOperation", 0
 im_n_BlockingIO:    db "BlockingIOError", 0
+im_n_BytesIOBuf:    db "_BytesIOBuffer", 0
+im_n_freeze_type:   db "_freeze_type", 0
 im_n_defbufsize:    db "DEFAULT_BUFFER_SIZE", 0
 im_n_text_encoding: db "text_encoding", 0
 global im_n_module
@@ -442,9 +444,15 @@ DEF_FUNC io_module_create, IMC_FRAME
     INCREF rax
     IO_ADD_OBJ im_n_BlockingIO, rax
 
+    extern bytesiobuf_type
+    lea rax, [rel bytesiobuf_type]
+    INCREF rax
+    IO_ADD_OBJ im_n_BytesIOBuf, rax
+
     IO_ADD_INT im_n_defbufsize, IO_DEFAULT_BUFFER_SIZE
 
     MODULE_ADD_FUNC io_text_encoding_fn, im_n_text_encoding
+    MODULE_ADD_FUNC io_freeze_type_fn, im_n_freeze_type
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
@@ -3532,3 +3540,29 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     leave
     ret
 END_FUNC io_make_fileio
+
+;; ============================================================================
+;; io_freeze_type_fn(rdi = args, rsi = nargs) -> None or 0
+;; Marks a heaptype immutable (TYPE_FLAG_IMMUTABLETYPE) after module init.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL io_freeze_type_fn
+    cmp rsi, 1
+    jne .ift_bad
+    mov rdi, [rdi + ARG0]
+    V_TEST_PTR rdi, rax
+    ja .ift_bad
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .ift_bad
+    mov rax, TYPE_FLAG_IMMUTABLETYPE
+    lock or [rdi + PyTypeObject.tp_flags], rax
+    RET_NONE
+    leave
+    ret
+.ift_bad:
+    SET_EXC exc_TypeError_type, "_freeze_type() expects a type object"
+    RET_NULL
+    leave
+    ret
+END_FUNC io_freeze_type_fn

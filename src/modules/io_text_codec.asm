@@ -40,6 +40,7 @@ extern _bytes_decode_impl
 extern bool_true
 extern bool_false
 extern exc_TypeError_type
+extern exc_ValueError_type
 extern set_exception
 extern tuple_new
 extern tuple_type
@@ -1154,6 +1155,7 @@ DEF_FUNC_LOCAL nld_init_fn, NLDI_FRAME
     mov [rbx + PyNLDecoderObject.nld_translate], eax
     mov dword [rbx + PyNLDecoderObject.nld_seennl], 0
     mov dword [rbx + PyNLDecoderObject.nld_pendingcr], 0
+    mov dword [rbx + PyNLDecoderObject.nld_inited], 1
 
     ; Store decoder (None -> 0)
     mov rax, [rbp - NLDI_DEC]
@@ -1293,6 +1295,8 @@ DEF_FUNC_LOCAL nld_decode_fn, NLDD_FRAME
     mov qword [rbp - NLDD_FINAL], 0
 
 .nldd_decode_inner:
+    cmp dword [rbx + PyNLDecoderObject.nld_inited], 0
+    je .nldd_uninit
     mov rdi, [rbx + PyNLDecoderObject.nld_decoder]
     test rdi, rdi
     jz .nldd_no_inner
@@ -1370,6 +1374,9 @@ DEF_FUNC_LOCAL nld_decode_fn, NLDD_FRAME
     jmp .nldd_fail
 .nldd_argerr:
     SET_EXC exc_TypeError_type, "decode() missing self"
+    jmp .nldd_fail
+.nldd_uninit:
+    SET_EXC exc_ValueError_type, "IncrementalNewlineDecoder.__init__() not called"
 .nldd_fail:
     RET_NULL
     pop r12
@@ -1392,6 +1399,8 @@ DEF_FUNC_LOCAL nld_getstate_fn, NLDG_FRAME
     cmp rsi, 1
     jne .nldg_arity
     mov rbx, [rdi + ARG0]
+    cmp dword [rbx + PyNLDecoderObject.nld_inited], 0
+    je .nldg_uninit
     mov rdi, [rbx + PyNLDecoderObject.nld_decoder]
     test rdi, rdi
     jz .nldg_no_inner
@@ -1460,6 +1469,9 @@ DEF_FUNC_LOCAL nld_getstate_fn, NLDG_FRAME
     jmp .nldg_fail
 .nldg_arity:
     SET_EXC exc_TypeError_type, "getstate() takes no arguments"
+    jmp .nldg_fail
+.nldg_uninit:
+    SET_EXC exc_ValueError_type, "IncrementalNewlineDecoder.__init__() not called"
 .nldg_fail:
     RET_NULL
     pop r12
@@ -1482,6 +1494,8 @@ DEF_FUNC_LOCAL nld_setstate_fn, NLDS_FRAME
     cmp rsi, 2
     jne .nlds_arity
     mov rbx, [rdi + ARG0]
+    cmp dword [rbx + PyNLDecoderObject.nld_inited], 0
+    je .nlds_uninit
     mov [rbp - NLDS_SELF], rbx
     mov r12, [rdi + ARG1]
     V_TEST_PTR r12, rax
@@ -1543,6 +1557,9 @@ DEF_FUNC_LOCAL nld_setstate_fn, NLDS_FRAME
     jmp .nlds_fail
 .nlds_arity:
     SET_EXC exc_TypeError_type, "setstate() takes exactly one argument"
+    jmp .nlds_fail
+.nlds_uninit:
+    SET_EXC exc_ValueError_type, "IncrementalNewlineDecoder.__init__() not called"
 .nlds_fail:
     RET_NULL
     pop r12
@@ -1561,6 +1578,8 @@ DEF_FUNC_LOCAL nld_reset_fn, 8  ; + 1 push = 16, 16-aligned
     cmp rsi, 1
     jne .nldr_arity
     mov rbx, [rdi + ARG0]
+    cmp dword [rbx + PyNLDecoderObject.nld_inited], 0
+    je .nldr_uninit
     mov dword [rbx + PyNLDecoderObject.nld_seennl], 0
     mov dword [rbx + PyNLDecoderObject.nld_pendingcr], 0
     mov rdi, [rbx + PyNLDecoderObject.nld_decoder]
@@ -1577,6 +1596,9 @@ DEF_FUNC_LOCAL nld_reset_fn, 8  ; + 1 push = 16, 16-aligned
     ret
 .nldr_arity:
     SET_EXC exc_TypeError_type, "reset() takes no arguments"
+    jmp .nldr_fail
+.nldr_uninit:
+    SET_EXC exc_ValueError_type, "IncrementalNewlineDecoder.__init__() not called"
 .nldr_fail:
     RET_NULL
     pop rbx
@@ -1585,13 +1607,22 @@ DEF_FUNC_LOCAL nld_reset_fn, 8  ; + 1 push = 16, 16-aligned
 END_FUNC nld_reset_fn
 
 ;; ============================================================================
-;; nld_newlines_get_fn(self) -> None / str / tuple
+;; nld_newlines_get_fn(self) -> None / str / tuple or 0
+;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL nld_newlines_get_fn, 8 ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi + ARG0]
+    cmp dword [rbx + PyNLDecoderObject.nld_inited], 0
+    je .nldn_uninit
     mov edi, [rbx + PyNLDecoderObject.nld_seennl]
     call tw_newlines_from_mask
+    pop rbx
+    leave
+    ret
+.nldn_uninit:
+    SET_EXC exc_ValueError_type, "IncrementalNewlineDecoder.__init__() not called"
+    RET_NULL
     pop rbx
     leave
     ret
@@ -1691,7 +1722,7 @@ DEF_FUNC_LOCAL nld_dealloc, 8   ; + 1 push = 16, 16-aligned
     mov dword [rbx + PyNLDecoderObject.nld_translate], 0
     mov dword [rbx + PyNLDecoderObject.nld_seennl], 0
     mov dword [rbx + PyNLDecoderObject.nld_pendingcr], 0
-    mov dword [rbx + PyNLDecoderObject.nld_pad], 0
+    mov dword [rbx + PyNLDecoderObject.nld_inited], 0
     mov rdi, rbx
     pop rbx
     leave

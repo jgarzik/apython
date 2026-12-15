@@ -224,6 +224,8 @@ retest test.test_inspect.test_inspect.TestSignatureBind.test_signature_bind_impl
 retest test.test_inspect.test_inspect.TestSignatureDefinitions.test_builtins_have_signatures Behavioural Python test guarded by cpython_only.
 retest test.test_int.IntTestCases.test_small_ints Behavioural Python test guarded by cpython_only.
 retest test.test_io.APIMismatchTest Behavioural Python test guarded by cpython_only.
+retest test.test_io.TestIOCTypes Behavioural Python test guarded by cpython_only.
+retest test.test_io.CIncrementalNewlineDecoderTest.test_uninitialized Behavioural Python test guarded by cpython_only.
 retest test.test_iter.TestCase.test_iter_overflow Behavioural Python test guarded by cpython_only.
 retest test.test_iter.TestCase.test_ref_counting_behavior Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_combinations_result_gc Behavioural Python test guarded by cpython_only.
@@ -243,12 +245,17 @@ retest test.test_math.MathTests.testFactorialHugeInputs Behavioural Python test 
 retest test.test_math.MathTests.test_sumprod_accuracy Behavioural Python test guarded by cpython_only.
 retest test.test_math.MathTests.test_sumprod_extended_precision_accuracy Behavioural Python test guarded by cpython_only.
 retest test.test_memoryio.CBytesIOTest.test_cow_mutable Behavioural Python test guarded by cpython_only.
+exclude test.test_memoryio.CBytesIOTest.test_cow_setstate Asserts CPython BytesIO refcount-based COW sharing via sys.getrefcount.
+exclude test.test_memoryio.CBytesIOTest.test_cow_truncate Asserts CPython BytesIO refcount-based COW sharing via sys.getrefcount.
+exclude test.test_memoryio.CBytesIOTest.test_cow_write Asserts CPython BytesIO refcount-based COW sharing via sys.getrefcount.
 retest test.test_ordered_dict.OrderedDictTests.test_ordered_dict_items_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_os.FileTests.test_rename Behavioural Python test guarded by cpython_only.
 retest test.test_os.UtimeTests.test_issue31577 Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.PyIdPersPicklerTests.test_custom_pickler_dispatch_table_memleak Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.PyIdPersPicklerTests.test_pickler_reference_cycle Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.PyIdPersPicklerTests.test_unpickler_reference_cycle Behavioural Python test guarded by cpython_only.
+retest test.test_pickle.HeapTypesTests.test_immutable Behavioural Python test guarded by cpython_only.
+exclude test.test_pickle.HeapTypesTests.test_have_gc Checks CPython PEP-384 heaptype GC-tracking on static _pickle types.
 retest test.test_platform.PlatformTest.test__comparable_version Behavioural Python test guarded by cpython_only.
 retest test.test_poll.PollTests.test_poll_c_limits Behavioural Python test guarded by cpython_only.
 retest test.test_posix.PosixTester.test_pipe2_c_limits Behavioural Python test guarded by cpython_only.

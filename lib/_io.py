@@ -22,7 +22,7 @@ import sys as _sys
 from _iocore import (BlockingIOError, BufferedRandom, BufferedReader,
                      BufferedWriter, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
                      IncrementalNewlineDecoder, StringIO, TextIOWrapper,
-                     UnsupportedOperation, _BufferedIOBase,
+                     UnsupportedOperation, _BufferedIOBase, _BytesIOBuffer,
                      _IOBase, _RawIOBase, _TextIOBase)
 
 __all__ = ["BlockingIOError", "open", "open_code", "IOBase", "RawIOBase",
@@ -1020,3 +1020,10 @@ open = _impcore_mod._wrap_cfunc(open, "_io")
 open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
 text_encoding = _impcore_mod._wrap_cfunc(text_encoding, "_io")
 del _impcore_mod
+
+for _tp in (_IOBase, _RawIOBase, _BufferedIOBase, _TextIOBase,
+            FileIO, BytesIO, StringIO, BufferedReader, BufferedWriter,
+            BufferedRandom, BufferedRWPair, IncrementalNewlineDecoder,
+            TextIOWrapper):
+    _iocore._freeze_type(_tp)
+del _tp

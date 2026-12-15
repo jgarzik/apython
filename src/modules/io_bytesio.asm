@@ -1259,6 +1259,7 @@ bytesiobuf_as_buffer:
     dq bytesiobuf_bf_releasebuffer
 
 section .data
+global bytesiobuf_type
 align 8
 bytesiobuf_type:
     dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0

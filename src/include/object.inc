@@ -1282,6 +1282,7 @@ TYPE_FLAG_MUTABLE_TYPE     equ (1 << 35)
 ; non-empty __abstractmethods__ entry, or when the class inherits BaseException.
 TYPE_FLAG_HAS_ABSTRACTMETHODS equ (1 << 36)
 TYPE_FLAG_EXC_SUBCLASS        equ (1 << 37)
+TYPE_FLAG_IMMUTABLETYPE       equ (1 << 38)
 
 TYPE_FLAG_BUILTIN_SUB_MASK equ \
     (TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \
