@@ -1799,6 +1799,12 @@ DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below
     VISIT_PTR rdi
     mov rdi, [rbx + PyModuleObject.mod_name]
     VISIT_PTR rdi
+    ; ModuleType heap subclasses hold a counted reference to ob_type.
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .no_type
+    VISIT_PTR rax
+.no_type:
 
     pop rbx
     leave

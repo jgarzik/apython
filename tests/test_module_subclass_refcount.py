@@ -36,3 +36,16 @@ for i in range(20):
 gc.collect()
 m2 = SubModule("after_gc")
 print(type(m2).__name__, m2.__name__)
+
+# Cycle between a dynamically created ModuleType subclass and its instance
+def make_cycle():
+    class TempMod(types.ModuleType):
+        pass
+    inst = TempMod("temp")
+    TempMod.inst = inst
+    return weakref.ref(TempMod), weakref.ref(inst)
+
+
+w_cls, w_inst = make_cycle()
+gc.collect()
+print("cycle_collected:", w_cls() is None, w_inst() is None)
