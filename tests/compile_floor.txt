@@ -243,6 +243,7 @@ test_compile_qualname
 test_compile_scope_rules
 test_compile_scope_unbound
 test_compile_single_mode
+test_compile_slice_ops
 test_compile_subscript_except
 test_compile_syntax_gaps
 test_compile_ternary_or
