@@ -63,8 +63,8 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **Signals are blocked in every thread but the main one.** CPython leaves
   them deliverable anywhere and runs handlers on the main thread. A program
   sees the same behavior unless it inspects another thread's signal mask.
-- **`_thread._local` and `RLock` are Python classes.** Their behavior is the
-  standard library's; their `type()` is an ordinary class.
+- **`_thread._local` is a Python class.** Its behavior is the
+  standard library's; its `type()` is an ordinary class.
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
 

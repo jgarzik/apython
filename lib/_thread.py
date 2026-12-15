@@ -30,74 +30,7 @@ LockType = _core.LockType
 lock = LockType
 allocate_lock = _core.allocate_lock
 allocate = allocate_lock
-
-
-class RLock:
-    """A reentrant lock: the thread that holds it may take it again, and it
-    is released when that thread has let go as many times."""
-
-    __slots__ = ("_block", "_owner", "_count", "__weakref__")
-
-    def __init__(self):
-        self._block = allocate_lock()
-        self._owner = 0
-        self._count = 0
-
-    def acquire(self, blocking=True, timeout=-1):
-        me = get_ident()
-        if self._owner == me:
-            self._count += 1
-            return True
-        if self._block.acquire(blocking, timeout):
-            self._owner = me
-            self._count = 1
-            return True
-        return False
-
-    __enter__ = acquire
-
-    def release(self):
-        if self._owner != get_ident():
-            raise RuntimeError("cannot release un-acquired lock")
-        self._count = count = self._count - 1
-        if not count:
-            self._owner = 0
-            self._block.release()
-
-    def __exit__(self, t, v, tb):
-        self.release()
-
-    # What threading.Condition uses to let go of a lock held several deep
-    # and take it back at the same depth.
-    def _release_save(self):
-        if self._count == 0:
-            raise RuntimeError("cannot release un-acquired lock")
-        state = (self._count, self._owner)
-        self._count = 0
-        self._owner = 0
-        self._block.release()
-        return state
-
-    def _acquire_restore(self, state):
-        self._block.acquire()
-        self._count, self._owner = state
-
-    def _is_owned(self):
-        return self._owner == get_ident()
-
-    def _recursion_count(self):
-        return self._count if self._owner == get_ident() else 0
-
-    def _at_fork_reinit(self):
-        self._block._at_fork_reinit()
-        self._owner = 0
-        self._count = 0
-
-    def __repr__(self):
-        return "<%s %s.%s object owner=%d count=%d at %#x>" % (
-            "locked" if self._count else "unlocked",
-            type(self).__module__, type(self).__qualname__,
-            self._owner, self._count, id(self))
+RLock = _core.RLock
 
 
 def stack_size(size=0):
