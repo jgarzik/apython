@@ -1483,6 +1483,23 @@ DEF_FUNC_LOCAL buf_seek_fn, BSK_FRAME
     cmp rax, 2
     jg .bsk_bad_wh
 
+    ; Match CPython: check detached/closed and raw.seekable() before taking
+    ; the buffer lock so reentrant seekable() callbacks cannot deadlock.
+    mov rdi, rbx
+    call buf_check_detached
+    ERR_NULL .bsk_fail
+    mov r12, rax
+    mov rdi, rbx
+    call buf_raw_is_closed
+    ERR_M1 .bsk_fail
+    test eax, eax
+    jnz .bsk_closed
+    mov rdi, r12
+    lea rsi, [rel im_n_seekable]
+    lea rdx, [rel bt_msg_not_seekable]
+    call bt_check_raw_cap
+    ERR_M1 .bsk_fail
+
     mov rdi, rbx
     call buf_lock_enter
     ERR_M1 .bsk_fail
@@ -1525,6 +1542,11 @@ DEF_FUNC_LOCAL buf_seek_fn, BSK_FRAME
     pop rbx
     leave
     ret
+.bsk_closed:
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel bt_msg_closed_seek]
+    call set_exception
+    jmp .bsk_fail
 .bsk_unlock_closed:
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel bt_msg_closed_seek]
