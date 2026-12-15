@@ -92,10 +92,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 ## Standard-library modules
 
-- **`pwd` and `grp` read `/etc/passwd` and `/etc/group`.** CPython goes
-  through NSS, which can also answer from LDAP, SSSD, or systemd-homed. On a
-  host whose users are not in the files, a lookup raises `KeyError`. Reaching
-  NSS means loading the `libnss_*` modules through their ABI.
 - **`syslog` writes to `/dev/log` itself.** It implements the same priority
   arithmetic, mask, ident, and option flags as libc's `syslog(3)`. It lacks
   the `SOCK_STREAM` fallback and `LOG_CONS`. An undeliverable message is

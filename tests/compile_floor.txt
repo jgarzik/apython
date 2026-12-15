@@ -833,6 +833,7 @@ test_property_callables
 test_property_doc
 test_property_getattr_hook
 test_property_raises
+test_pwd_grp_native
 test_pyc_hardening
 test_pyc_staleness
 test_pycache_write

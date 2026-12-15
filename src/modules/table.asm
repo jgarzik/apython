@@ -25,10 +25,12 @@ extern abc_module_create
 extern weakref_module_create
 extern errno_module_create
 extern posix_module_create
+extern pwd_module_create
 extern io_module_create
 extern itertoolscore_module_create
 extern posixshmem_module_create
 extern gc_module_create
+extern grp_module_create
 extern cmath_module_create
 extern math_module_create
 extern random_module_create
@@ -89,10 +91,12 @@ bm_n_abc:      db "_abc", 0
 bm_n_errno:    db "errno", 0
 bm_n_weakref:  db "_weakref", 0
 bm_n_posix:    db "posix", 0
+bm_n_pwd:      db "pwd", 0
 bm_n_io:       db "_iocore", 0
 bm_n_itertoolscore: db "_itertoolscore", 0
 bm_n_posixshmem: db "_posixshmem", 0
 bm_n_gc:       db "gc", 0
+bm_n_grp:      db "grp", 0
 bm_n_cmath:    db "cmath", 0
 bm_n_math:     db "math", 0
 bm_n_randomcore: db "_randomcore", 0
@@ -197,9 +201,11 @@ builtin_module_table:
     dq bm_n_cmath,    cmath_module_create
     dq bm_n_errno,    errno_module_create
     dq bm_n_gc,       gc_module_create
+    dq bm_n_grp,      grp_module_create
     dq bm_n_marshal,  marshal_module_init
     dq bm_n_math,     math_module_create
     dq bm_n_posix,    posix_module_create
+    dq bm_n_pwd,      pwd_module_create
     dq bm_n_readline, readline_module_create
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
