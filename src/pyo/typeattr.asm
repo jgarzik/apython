@@ -284,6 +284,10 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     test ecx, TYPE_FLAG_HEAPTYPE
     jz .tcf_static
     or eax, CPY_TPFLAGS_HEAPTYPE
+    mov rdx, TYPE_FLAG_IMMUTABLETYPE
+    test rcx, rdx
+    jz .tcf_after_heap
+    or eax, CPY_TPFLAGS_IMMUTABLETYPE
     jmp .tcf_after_heap
 .tcf_static:
     ; A static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set, and
@@ -1167,10 +1171,13 @@ DEF_FUNC type_setattr
     push rbx
     push rcx                    ; keep the stack aligned
 
-    ; --- a static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set ---
-    ; Heaptypes and mutable structseq types are writable; other static types
-    ; are immutable (matching CPython's Py_TPFLAGS_IMMUTABLETYPE).
+    ; --- immutable types refuse attribute writes (matching Py_TPFLAGS_IMMUTABLETYPE) ---
+    ; Static types without TYPE_FLAG_MUTABLE_TYPE, and heaptypes marked with
+    ; TYPE_FLAG_IMMUTABLETYPE, are immutable.
     mov rax, [rdi + PyTypeObject.tp_flags]
+    mov rcx, TYPE_FLAG_IMMUTABLETYPE
+    test rax, rcx
+    jnz .ts_immutable
     mov rcx, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_MUTABLE_TYPE
     test rax, rcx
     jz .ts_immutable

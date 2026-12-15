@@ -117,7 +117,7 @@ struc PyNLDecoderObject
     .nld_translate: resd 1  ; +48: 0 or 1
     .nld_seennl:    resd 1  ; +52: 0..7 (1=\n, 2=\r, 4=\r\n)
     .nld_pendingcr: resd 1  ; +56: 0 or 1
-    .nld_pad:       resd 1  ; +60
+    .nld_inited:    resd 1  ; +60: 0 until __init__ runs
 endstruc
 
 ; _io.TextIOWrapper.  Heaptype over _TextIOBase with patched tp_basicsize.

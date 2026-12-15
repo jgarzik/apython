@@ -70,15 +70,21 @@ def _rotl(x, n):
     return ((x << n) | (x >> (32 - n))) & _M32
 
 
-class _Md5(metaclass=_Immutable):
+class MD5Type(metaclass=_Immutable):
     name = "md5"
     block_size = 64
     digest_size = 16
 
-    def __init__(self):
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_md5.md5' instances")
+
+    @classmethod
+    def _create(cls):
+        self = object.__new__(cls)
         self._h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
         self._buf = b""
         self._len = 0
+        return self
 
     def update(self, data):
         data = _tobytes(data)
@@ -113,7 +119,7 @@ class _Md5(metaclass=_Immutable):
         self._h = [(x + y) & _M32 for x, y in zip(self._h, (a, b, c, d))]
 
     def copy(self):
-        other = _Md5()
+        other = MD5Type._create()
         other._h = list(self._h)
         other._buf = self._buf
         other._len = self._len
@@ -133,8 +139,12 @@ class _Md5(metaclass=_Immutable):
         return self.digest().hex()
 
 
+type.__setattr__(MD5Type, "__name__", "md5")
+type.__setattr__(MD5Type, "__qualname__", "md5")
+
+
 def md5(data=b"", *, usedforsecurity=True):
-    obj = _Md5()
+    obj = MD5Type._create()
     # Unconditional: a FALSY non-buffer -- None or 0 -- has to be refused too,
     # and `if data:` skipped the check entirely for both.
     obj.update(data)

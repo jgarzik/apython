@@ -57,6 +57,8 @@ extern obj_call_n
 extern obj_repr
 extern obj_getattr_raw
 extern obj_getattr_opt
+extern attr_miss_swallow
+extern set_attribute_error
 extern int_is_integer
 extern str_from_cstr_heap
 extern str_intern_cstr
@@ -559,33 +561,69 @@ DEF_FUNC_BARE buf_lock_leave
 END_FUNC buf_lock_leave
 
 ;; ============================================================================
+;; buf_getattr_required(rdi = obj, rsi = name cstr) -> rax = Value or 0
+;; Fails: 0
+;; Look up a required attribute on obj, raising AttributeError (or preserving
+;; a __getattr__ AttributeError / other exception) if missing.
+;; ============================================================================
+BGR_OBJ   equ 8
+BGR_NAME  equ 16
+BGR_VAL   equ 24
+BGR_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL buf_getattr_required, BGR_FRAME
+    mov [rbp - BGR_OBJ], rdi
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - BGR_NAME], rax
+    mov rdi, [rbp - BGR_OBJ]
+    mov rsi, rax
+    call obj_getattr_raw        ; err: checked below before releasing name
+    mov [rbp - BGR_VAL], rax
+    test rax, rax
+    jz .bgr_miss
+    cmp qword [gs:ThreadState.attr_error_pending], 0
+    je .bgr_ok
+    call attr_miss_swallow
+.bgr_ok:
+    mov rdi, [rbp - BGR_NAME]
+    call obj_decref
+    mov rax, [rbp - BGR_VAL]
+    leave
+    ret
+.bgr_miss:
+    cmp qword [gs:ThreadState.attr_error_pending], 0
+    jne .bgr_set_attr_err
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .bgr_drop_fail
+.bgr_set_attr_err:
+    mov rdi, [rbp - BGR_OBJ]
+    mov rsi, [rbp - BGR_NAME]
+    xor edx, edx
+    call set_attribute_error
+.bgr_drop_fail:
+    mov rdi, [rbp - BGR_NAME]
+    call obj_decref
+    RET_NULL
+    leave
+    ret
+END_FUNC buf_getattr_required
+
+;; ============================================================================
 ;; buf_call_method_0(rdi = obj, rsi = name cstr) -> rax = Value or 0
 ;; buf_call_method_1(rdi = obj, rsi = name cstr, rdx = arg0) -> rax = Value or 0
 ;; buf_call_method_2(rdi = obj, rsi = name cstr, rdx = arg0, rcx = arg1) -> rax
 ;; Fails: 0
 ;; ============================================================================
-BCM_OBJ   equ 8
-BCM_NAME  equ 16
-BCM_ARG0  equ 24
-BCM_ARG1  equ 32
-BCM_METH  equ 40
-BCM_ARGS  equ 64                ; 2-slot argv at -64..-48
-BCM_FRAME equ 72                ; + 1 push = 80, 16-aligned
+BCM_ARG0  equ 8
+BCM_ARG1  equ 16
+BCM_METH  equ 24
+BCM_ARGS  equ 48                ; 2-slot argv at -48..-32
+BCM_FRAME equ 56                ; + 1 push = 64, 16-aligned
 DEF_FUNC buf_call_method_0, BCM_FRAME
     push rbx
-    mov [rbp - BCM_OBJ], rdi
-    mov rdi, rsi
-    call str_intern_cstr
+    call buf_getattr_required
+    ERR_NULL .bcm0_fail
     mov rbx, rax
-    mov rdi, [rbp - BCM_OBJ]
-    mov rsi, rbx
-    call obj_getattr_raw        ; err: checked after releasing name
-    mov [rbp - BCM_METH], rax
-    mov rdi, rbx
-    call obj_decref
-    mov rbx, [rbp - BCM_METH]
-    test rbx, rbx
-    jz .bcm0_no_attr
     mov rdi, rbx
     xor esi, esi
     xor edx, edx
@@ -597,10 +635,6 @@ DEF_FUNC buf_call_method_0, BCM_FRAME
     pop rbx
     leave
     ret
-.bcm0_no_attr:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .bcm0_fail
-    SET_EXC exc_OSError_type, "underlying stream missing required method"
 .bcm0_fail:
     RET_NULL
     pop rbx
@@ -614,20 +648,10 @@ END_FUNC buf_call_method_0
 ;; ============================================================================
 DEF_FUNC buf_call_method_1, BCM_FRAME
     push rbx
-    mov [rbp - BCM_OBJ], rdi
     mov [rbp - BCM_ARG0], rdx
-    mov rdi, rsi
-    call str_intern_cstr
+    call buf_getattr_required
+    ERR_NULL .bcm1_fail
     mov rbx, rax
-    mov rdi, [rbp - BCM_OBJ]
-    mov rsi, rbx
-    call obj_getattr_raw        ; err: checked after releasing name
-    mov [rbp - BCM_METH], rax
-    mov rdi, rbx
-    call obj_decref
-    mov rbx, [rbp - BCM_METH]
-    test rbx, rbx
-    jz .bcm1_no_attr
     mov rax, [rbp - BCM_ARG0]
     mov [rbp - BCM_ARGS], rax
     mov rdi, rbx
@@ -641,10 +665,6 @@ DEF_FUNC buf_call_method_1, BCM_FRAME
     pop rbx
     leave
     ret
-.bcm1_no_attr:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .bcm1_fail
-    SET_EXC exc_OSError_type, "underlying stream missing required method"
 .bcm1_fail:
     RET_NULL
     pop rbx
@@ -658,21 +678,11 @@ END_FUNC buf_call_method_1
 ;; ============================================================================
 DEF_FUNC buf_call_method_2, BCM_FRAME
     push rbx
-    mov [rbp - BCM_OBJ], rdi
     mov [rbp - BCM_ARG0], rdx
     mov [rbp - BCM_ARG1], rcx
-    mov rdi, rsi
-    call str_intern_cstr
+    call buf_getattr_required
+    ERR_NULL .bcm2_fail
     mov rbx, rax
-    mov rdi, [rbp - BCM_OBJ]
-    mov rsi, rbx
-    call obj_getattr_raw        ; err: checked after releasing name
-    mov [rbp - BCM_METH], rax
-    mov rdi, rbx
-    call obj_decref
-    mov rbx, [rbp - BCM_METH]
-    test rbx, rbx
-    jz .bcm2_no_attr
     mov rax, [rbp - BCM_ARG0]
     mov [rbp - BCM_ARGS], rax
     mov rax, [rbp - BCM_ARG1]
@@ -688,10 +698,6 @@ DEF_FUNC buf_call_method_2, BCM_FRAME
     pop rbx
     leave
     ret
-.bcm2_no_attr:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .bcm2_fail
-    SET_EXC exc_OSError_type, "underlying stream missing required method"
 .bcm2_fail:
     RET_NULL
     pop rbx
@@ -763,18 +769,12 @@ DEF_FUNC buf_raw_is_closed, BRIC_FRAME_A
     leave
     ret
 .bric_slow:
-    lea rdi, [rel im_a_closed]
-    call str_intern_cstr
-    mov [rbp - BRIC_NAME], rax
     mov rdi, [rbx + PyBufferedObject.b_raw]
-    mov rsi, rax
-    call obj_getattr_raw        ; err: checked after decref
+    lea rsi, [rel im_a_closed]
+    call buf_getattr_required
+    ERR_NULL .bric_ret_err
     mov [rbp - BRIC_VAL], rax
-    mov rdi, [rbp - BRIC_NAME]
-    call obj_decref
-    mov rdi, [rbp - BRIC_VAL]
-    test rdi, rdi
-    jz .bric_err
+    mov rdi, rax
     call obj_is_true            ; err: -1 propagated to caller after decref
     mov rbx, rax
     mov rdi, [rbp - BRIC_VAL]
@@ -783,12 +783,6 @@ DEF_FUNC buf_raw_is_closed, BRIC_FRAME_A
     pop rbx
     leave
     ret
-.bric_err:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .bric_ret_err
-    ; If raw has no .closed attribute, treat as not closed (matches AttributeError?
-    ; No, CPython propagates AttributeError).
-    SET_EXC exc_OSError_type, "underlying stream has no 'closed' attribute"
 .bric_ret_err:
     mov rax, -1
     pop rbx

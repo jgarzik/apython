@@ -2133,7 +2133,7 @@ CR_NEW_KINDS equ 112         ; out param for code_build_localsplus
 CR_TMP       equ 120         ; scratch across a call: table cursor, a result
 CR_SPEC      equ 120 + CodeSpec_size
 CR_FRAME     equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
-DEF_FUNC_LOCAL code_method_replace, CR_FRAME
+DEF_FUNC code_method_replace, CR_FRAME
     push rbx
     push r12
     push r13

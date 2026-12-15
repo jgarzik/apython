@@ -56,7 +56,7 @@ build_time_vars = {
     "DESTLIB": _prefix + "/lib/python" + _version,
     "DESTSHARED": _prefix + "/lib/python" + _version + "/lib-dynload",
     "LIBPL": _prefix + "/lib/python" + _version + "/config",
-    "platlibdir": "lib",
+    "platlibdir": _sys.platlibdir,
     "projectbase": _prefix + "/bin",
     "srcdir": _prefix,
     "abs_srcdir": _prefix,
@@ -99,6 +99,7 @@ build_time_vars = {
 
     # --- flags that describe the build's shape ---------------------------
     "Py_ENABLE_SHARED": 0,
+    "PY_COERCE_C_LOCALE": 1,
     "Py_DEBUG": 0,
     "Py_GIL_DISABLED": 0,
     "WITH_PYMALLOC": 1,

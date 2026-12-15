@@ -18,6 +18,7 @@ extern ap_strlen
 extern ap_malloc
 extern ap_free
 extern bytes_new
+extern bytes_from_data
 extern str_new_heap
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -732,3 +733,250 @@ DEF_FUNC posix_fs_decode_ascii_bytes, PFDA_FRAME
     leave
     ret
 END_FUNC posix_fs_decode_ascii_bytes
+
+;; ============================================================================
+;; posix_path_normpath(rdi = args, rsi = nargs) -> rax = str or bytes or 0
+;; Fails: 0
+;; POSIX path normalization matching CPython's posix._path_normpath:
+;; accepts str, bytes, or os.PathLike; preserves embedded NULs and leading '//';
+;; collapses '///+' to '/', removes '.' and resolves '..'.
+;; ============================================================================
+PNP_VAL     equ 8
+PNP_OWNED   equ 16
+PNP_EXC     equ 24
+PNP_ISBYTES equ 32
+PNP_SRC     equ 40
+PNP_LEN     equ 48
+PNP_OUT     equ 56
+PNP_SLASHES equ 64
+PNP_DEPTH   equ 72
+PNP_FRAME   equ 80              ; + 3 pushes = 104? Wait: 80 + 24 = 104 -> use 88!
+PNP_FRAME_A equ 88              ; + 3 pushes = 112, 16-aligned
+global posix_path_normpath
+DEF_FUNC posix_path_normpath, PNP_FRAME_A
+    push rbx
+    push r12
+    push r13
+    NO_KEYWORDS_RET "_path_normpath() takes no keyword arguments", .pnp_fail_early
+    cmp rsi, 1
+    jne .pnp_arity
+
+    mov rax, [rdi + ARG0]
+    mov [rbp - PNP_VAL], rax
+    mov qword [rbp - PNP_OWNED], 0
+
+.pnp_classify:
+    mov rdi, [rbp - PNP_VAL]
+    V_TEST_PTR rdi, rax
+    ja .pnp_bad_type
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .pnp_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .pnp_str
+    IS_TYPE rax, bytes_type
+    je .pnp_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .pnp_bytes
+
+    cmp qword [rbp - PNP_OWNED], 0
+    jne .pnp_bad_type
+    CSTRING rsi, "__fspath__"
+    DUNDER_EXC_SAVE [rbp - PNP_EXC]
+    call dunder_call_1          ; err: 0, absent or raised
+    test rax, rax
+    jnz .pnp_got_fspath
+    DUNDER_RAISED [rbp - PNP_EXC], .pnp_fail
+    jmp .pnp_bad_type
+.pnp_got_fspath:
+    mov [rbp - PNP_VAL], rax
+    V_TEST_PTR rax, rcx
+    ja .pnp_classify
+    mov [rbp - PNP_OWNED], rax
+    jmp .pnp_classify
+
+.pnp_str:
+    mov qword [rbp - PNP_ISBYTES], 0
+    mov rax, [rdi + PyStrObject.ob_size]
+    lea rcx, [rdi + PyStrObject.data]
+    jmp .pnp_have_buf
+.pnp_bytes:
+    mov qword [rbp - PNP_ISBYTES], 1
+    mov rax, [rdi + PyBytesObject.ob_size]
+    lea rcx, [rdi + PyBytesObject.data]
+.pnp_have_buf:
+    mov [rbp - PNP_LEN], rax
+    mov [rbp - PNP_SRC], rcx
+
+    ; Allocate output buffer (len + 4 bytes; normalized path <= max(len, 1))
+    lea rdi, [rax + 4]
+    call ap_malloc
+    mov [rbp - PNP_OUT], rax
+
+    mov rbx, [rbp - PNP_SRC]    ; rbx = src ptr
+    mov r12, [rbp - PNP_LEN]    ; r12 = src len
+    mov r13, rax                ; r13 = out ptr
+
+    ; Count leading '/'
+    xor ecx, ecx                ; rcx = input cursor i
+.pnp_lead:
+    cmp rcx, r12
+    jae .pnp_lead_done
+    cmp byte [rbx + rcx], '/'
+    jne .pnp_lead_done
+    inc rcx
+    jmp .pnp_lead
+.pnp_lead_done:
+    ; POSIX: 0 -> 0, 1 -> 1, 2 -> 2, >=3 -> 1
+    mov rax, rcx
+    cmp rax, 3
+    jb .pnp_slashes_ok
+    mov eax, 1
+.pnp_slashes_ok:
+    mov [rbp - PNP_SLASHES], rax
+    xor edx, edx                ; rdx = out_pos
+    test rax, rax
+    jz .pnp_loop_init
+    mov byte [r13], '/'
+    inc rdx
+    cmp rax, 2
+    jb .pnp_loop_init
+    mov byte [r13 + 1], '/'
+    inc rdx
+.pnp_loop_init:
+    mov qword [rbp - PNP_DEPTH], 0
+
+.pnp_loop:
+    ; Skip slashes
+    cmp rcx, r12
+    jae .pnp_finish
+    cmp byte [rbx + rcx], '/'
+    jne .pnp_comp
+    inc rcx
+    jmp .pnp_loop
+
+.pnp_comp:
+    mov r8, rcx                 ; r8 = component start
+.pnp_scan_comp:
+    cmp rcx, r12
+    jae .pnp_comp_end
+    cmp byte [rbx + rcx], '/'
+    je .pnp_comp_end
+    inc rcx
+    jmp .pnp_scan_comp
+.pnp_comp_end:
+    mov r9, rcx
+    sub r9, r8                  ; r9 = component len (> 0)
+    cmp r9, 1
+    jne .pnp_chk_dotdot
+    cmp byte [rbx + r8], '.'
+    je .pnp_loop                ; skip "."
+    jmp .pnp_push_normal
+
+.pnp_chk_dotdot:
+    cmp r9, 2
+    jne .pnp_push_normal
+    cmp byte [rbx + r8], '.'
+    jne .pnp_push_normal
+    cmp byte [rbx + r8 + 1], '.'
+    jne .pnp_push_normal
+    ; Handle ".."
+    cmp qword [rbp - PNP_DEPTH], 0
+    jg .pnp_pop_normal
+    cmp qword [rbp - PNP_SLASHES], 0
+    jne .pnp_loop               ; above root: ignore
+    ; Relative path with no normal component above: emit ".."
+    test rdx, rdx
+    jz .pnp_emit_dd
+    mov byte [r13 + rdx], '/'
+    inc rdx
+.pnp_emit_dd:
+    mov byte [r13 + rdx], '.'
+    mov byte [r13 + rdx + 1], '.'
+    add rdx, 2
+    jmp .pnp_loop
+
+.pnp_pop_normal:
+    ; Scan backwards in out past top component to previous '/' or slashes
+    mov r10, [rbp - PNP_SLASHES]
+.pnp_pop_scan:
+    cmp rdx, r10
+    jbe .pnp_pop_done
+    dec rdx
+    cmp byte [r13 + rdx], '/'
+    jne .pnp_pop_scan
+    ; Stopped on separator '/': rdx now points at '/' (already stripped)
+.pnp_pop_done:
+    dec qword [rbp - PNP_DEPTH]
+    jmp .pnp_loop
+
+.pnp_push_normal:
+    cmp rdx, [rbp - PNP_SLASHES]
+    jbe .pnp_copy_comp
+    mov byte [r13 + rdx], '/'
+    inc rdx
+.pnp_copy_comp:
+    ; Copy r9 bytes from [rbx + r8] to [r13 + rdx]
+    lea rdi, [rbx + r8]
+    lea rsi, [r13 + rdx]
+    xor r10d, r10d
+.pnp_copy_byte:
+    cmp r10, r9
+    jae .pnp_copy_done
+    mov al, [rdi + r10]
+    mov [rsi + r10], al
+    inc r10
+    jmp .pnp_copy_byte
+.pnp_copy_done:
+    add rdx, r9
+    inc qword [rbp - PNP_DEPTH]
+    jmp .pnp_loop
+
+.pnp_finish:
+    test rdx, rdx
+    jnz .pnp_build
+    mov byte [r13], '.'
+    mov edx, 1
+.pnp_build:
+    mov rdi, r13
+    mov rsi, rdx
+    cmp qword [rbp - PNP_ISBYTES], 0
+    jne .pnp_mk_bytes
+    call str_new_heap
+    jmp .pnp_done_free
+.pnp_mk_bytes:
+    call bytes_from_data
+.pnp_done_free:
+    mov rbx, rax
+    mov rdi, [rbp - PNP_OUT]
+    call ap_free
+    mov rdi, [rbp - PNP_OWNED]
+    test rdi, rdi
+    jz .pnp_ret
+    call obj_decref
+.pnp_ret:
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.pnp_arity:
+    SET_EXC exc_TypeError_type, "_path_normpath() takes exactly 1 argument"
+    jmp .pnp_fail_early
+.pnp_bad_type:
+    SET_EXC exc_TypeError_type, "_path_normpath: path should be string, bytes or os.PathLike"
+.pnp_fail:
+    mov rdi, [rbp - PNP_OWNED]
+    test rdi, rdi
+    jz .pnp_fail_early
+    call obj_decref
+.pnp_fail_early:
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_path_normpath

@@ -44,9 +44,9 @@ _F_DUPFD_CLOEXEC = 1030
 
 def _dup_above_2(fd, avoid):
     """Dup fd to a descriptor >= 3 not in avoid."""
-    new_fd = posix.fcntl(fd, _F_DUPFD_CLOEXEC, 3)
+    new_fd = posix._fcntl(fd, _F_DUPFD_CLOEXEC, 3)
     while new_fd in avoid:
-        nxt = posix.fcntl(new_fd, _F_DUPFD_CLOEXEC, new_fd + 1)
+        nxt = posix._fcntl(new_fd, _F_DUPFD_CLOEXEC, new_fd + 1)
         posix.close(new_fd)
         new_fd = nxt
     return new_fd

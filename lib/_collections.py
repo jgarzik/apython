@@ -1018,3 +1018,10 @@ class _tuplegetter:
 
     def __reduce__(self):
         return (type(self), (self._index, self.__doc__))
+
+
+def _count_elements(mapping, iterable):
+    """Tally elements from the iterable."""
+    mapping_get = mapping.get
+    for elem in iterable:
+        mapping[elem] = mapping_get(elem, 0) + 1

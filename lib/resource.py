@@ -11,7 +11,7 @@ The constants are Linux's asm-generic/resource.h numbers.  RLIM_INFINITY is
 nothing has to convert between the two views.
 """
 
-import posix
+import posix as _posix
 
 __all__ = ["error", "getrlimit", "setrlimit", "prlimit", "getrusage",
            "getpagesize", "struct_rusage",
@@ -97,7 +97,7 @@ class struct_rusage(tuple):
 
 def getrlimit(resource):
     """The (soft, hard) pair for one limit."""
-    return posix.prlimit(0, resource)
+    return _posix._prlimit(0, resource)
 
 
 def _pair(limits):
@@ -118,7 +118,7 @@ def _pair(limits):
 def _set(pid, resource, limits):
     soft, hard = _pair(limits)
     try:
-        return posix.prlimit(pid, resource, soft, hard)
+        return _posix._prlimit(pid, resource, soft, hard)
     except OSError as e:
         # CPython turns the kernel's two refusals into the sentences a caller
         # can act on; EINVAL here is almost always soft > hard.
@@ -140,14 +140,14 @@ def prlimit(pid, resource, limits=None):
     """getrlimit and setrlimit for another process, and the call both are
     built on: with limits given it sets them and answers what they WERE."""
     if limits is None:
-        return posix.prlimit(pid, resource)
+        return _posix._prlimit(pid, resource)
     return _set(pid, resource, limits)
 
 
 def getrusage(who):
     if who not in (RUSAGE_SELF, RUSAGE_CHILDREN, RUSAGE_THREAD):
         raise ValueError("invalid who parameter")
-    return struct_rusage(posix.getrusage(who))
+    return struct_rusage(_posix._getrusage(who))
 
 
 def getpagesize():

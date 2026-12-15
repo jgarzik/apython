@@ -116,6 +116,20 @@ DEF_FUNC attr_types_init, ATI_FRAME
     jmp .ati_type_loop
 
 .ati_done:
+    ; Register code.replace as a callable method descriptor on code_type so
+    ; both co.replace(...) and types.CodeType.replace(co, ...) work.
+    extern code_method_replace
+    extern add_method_to_dict_checked_kw
+    lea rax, [rel code_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel an_co_replace]
+    lea rdx, [rel code_method_replace]
+    mov ecx, 1
+    mov r8d, -1
+    call add_method_to_dict_checked_kw
+    lea rdi, [rel code_type]
+    call type_stamp_methods
+
     ; traceback.__dir__ returns only the 4 tb_* attributes (matching CPython).
     extern traceback_type
     extern traceback_method_dir
@@ -446,7 +460,7 @@ align 8
 ; __notes__ is deliberately absent: PEP 678 creates it on the first add_note()
 ; and CPython's dir() does not list it before then either.
 exc_attr_names:
-    dq an_args, an_traceback, an_cause, an_context, an_suppress
+    dq an_args, an_traceback, an_cause, an_context, an_suppress, an_f_dict
 EXC_ATTR_COUNT equ ($ - exc_attr_names) / 8
 
 ; --- functions: what func_getattr answers -----------------------------------
@@ -515,6 +529,8 @@ an_co_exctable: db "co_exceptiontable", 0
 an_co_code:     db "co_code", 0
 an_co_lines:    db "co_lines", 0
 an_co_positions: db "co_positions", 0
+an_co_lnotab:   db "co_lnotab", 0
+an_co_replace:  db "replace", 0
 
 align 8
 code_attr_names:
@@ -522,7 +538,7 @@ code_attr_names:
     dq an_co_lpnames, an_co_varnames, an_co_cellvars, an_co_freevars
     dq an_co_firstln, an_co_flags, an_co_nlocals, an_co_stacksize
     dq an_co_argcount, an_co_posonly, an_co_kwonly, an_co_linetable
-    dq an_co_exctable, an_co_code, an_co_lines, an_co_positions
+    dq an_co_exctable, an_co_code, an_co_lines, an_co_positions, an_co_lnotab
 CODE_ATTR_COUNT equ ($ - code_attr_names) / 8
 
 ; --- builtin functions & descriptors ----------------------------------------
@@ -598,11 +614,12 @@ an_sp_subn:     db "subn", 0
 an_sp_flags:    db "flags", 0
 an_sp_gindex:   db "groupindex", 0
 an_sp_pattern:  db "pattern", 0
+an_sp_scanner:  db "scanner", 0
 align 8
 sre_pat_attr_names:
     dq an_sp_search, an_sp_match, an_sp_fullm, an_sp_split, an_sp_findall
     dq an_sp_finditer, an_sp_sub, an_sp_subn, an_sp_flags, an_sm_groups
-    dq an_sp_gindex, an_sp_pattern
+    dq an_sp_gindex, an_sp_pattern, an_sp_scanner
 SRE_PAT_ATTR_COUNT equ ($ - sre_pat_attr_names) / 8
 
 an_se_msg:      db "msg", 0
@@ -612,11 +629,19 @@ an_se_offset:   db "offset", 0
 an_se_text:     db "text", 0
 an_se_endln:    db "end_lineno", 0
 an_se_endoff:   db "end_offset", 0
+an_se_pfl:      db "print_file_and_line", 0
 align 8
 syntaxerr_attr_names:
     dq an_se_msg, an_se_filename, an_se_lineno, an_se_offset, an_se_text
-    dq an_se_endln, an_se_endoff
+    dq an_se_endln, an_se_endoff, an_se_pfl
 SYNTAXERR_ATTR_COUNT equ ($ - syntaxerr_attr_names) / 8
+
+an_eg_message:  db "message", 0
+an_eg_excs:     db "exceptions", 0
+align 8
+eg_attr_names:
+    dq an_eg_message, an_eg_excs
+EG_ATTR_COUNT equ ($ - eg_attr_names) / 8
 
 an_ie_name:     db "name", 0
 an_ie_path:     db "path", 0
@@ -689,10 +714,11 @@ an_ga_origin:     db "__origin__", 0
 an_ga_args:       db "__args__", 0
 an_ga_params:     db "__parameters__", 0
 an_ga_unpacked:   db "__unpacked__", 0
+an_ga_tup_args:   db "__typing_unpacked_tuple_args__", 0
 
 align 8
 ga_attr_names:
-    dq an_ga_origin, an_ga_args, an_ga_params, an_ga_unpacked
+    dq an_ga_origin, an_ga_args, an_ga_params, an_ga_unpacked, an_ga_tup_args
 GA_ATTR_COUNT equ ($ - ga_attr_names) / 8
 
 align 8
@@ -732,6 +758,7 @@ attr_type_table:
     ATTR_ROW sre_match_type,         sre_match_getattr,      sre_match_attr_names, SRE_MATCH_ATTR_COUNT
     ATTR_ROW sre_pattern_type,       sre_pattern_getattr,    sre_pat_attr_names, SRE_PAT_ATTR_COUNT
     ATTR_ROW exc_SyntaxError_type,   exc_getattr,            syntaxerr_attr_names, SYNTAXERR_ATTR_COUNT
+    ATTR_ROW exc_BaseExceptionGroup_type, eg_getattr,        eg_attr_names,      EG_ATTR_COUNT
     ATTR_ROW exc_ImportError_type,   exc_getattr,            importerr_attr_names, IMPORTERR_ATTR_COUNT
     ATTR_ROW exc_StopIteration_type, exc_getattr,            stopiter_attr_names, STOPITER_ATTR_COUNT
     ATTR_ROW exc_AttributeError_type, exc_getattr,           attrerr_attr_names, ATTRERR_ATTR_COUNT

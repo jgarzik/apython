@@ -14,11 +14,15 @@ here, where a family is a few lines rather than a new struct.
 import _socketcore as _c
 
 # The constants are the platform's, and the platform is Linux; _socketcore
-# carries them because that is where the ABI is known.
+# carries them because that is where the ABI is known.  Skip select/epoll and
+# raw errno constants that _socketcore shares with select.py.
+_SKIP_CORE_CONSTS = frozenset(("EAGAIN", "EBADF", "EINPROGRESS"))
 for _name in dir(_c):
-    if _name.isupper():
+    if (_name.isupper()
+            and not _name.startswith(("EPOLL", "POLL"))
+            and _name not in _SKIP_CORE_CONSTS):
         globals()[_name] = getattr(_c, _name)
-del _name
+del _name, _SKIP_CORE_CONSTS
 
 error = OSError
 timeout = TimeoutError
@@ -811,7 +815,7 @@ class socket(metaclass=_SocketMeta):
 
     def _check(self):
         if self._fd == -1:
-            raise OSError(EBADF, "Bad file descriptor")
+            raise OSError(_EBADF, "Bad file descriptor")
         return self._fd
 
     # --- blocking mode
@@ -841,7 +845,7 @@ class socket(metaclass=_SocketMeta):
         """Wait out one timeout, or raise it."""
         if self._timeout is None or self._timeout == 0:
             return False
-        events = POLLOUT if writing else POLLIN
+        events = _c.POLLOUT if writing else _c.POLLIN
         rem = self._timeout * 1000.0
         if rem > 0x7FFFFFFF:
             ms = 0x7FFFFFFF
@@ -872,6 +876,10 @@ class socket(metaclass=_SocketMeta):
     def listen(self, backlog=None):
         if backlog is None:
             backlog = SOMAXCONN
+        else:
+            backlog = _index_int(backlog)
+            if backlog < -0x80000000 or backlog > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
         _c.listen(self._check(), backlog)
 
     def connect(self, address):
@@ -892,11 +900,11 @@ class socket(metaclass=_SocketMeta):
 
     def connect_ex(self, address):
         err = _c.connect_ex(self._check(), _pack_addr(self._family, address, self._proto))
-        if err == EINPROGRESS and self._timeout is not None and self._timeout != 0:
+        if err == _EINPROGRESS and self._timeout is not None and self._timeout != 0:
             try:
                 self._wait(True)
             except TimeoutError:
-                return EAGAIN
+                return _EAGAIN
             err = self._error()
         return err
 
@@ -912,6 +920,9 @@ class socket(metaclass=_SocketMeta):
         return fd, _unpack_addr(raw, self._proto)
 
     def shutdown(self, how):
+        how = _index_int(how)
+        if how < -0x80000000 or how > 0x7FFFFFFF:
+            raise OverflowError("Python int too large to convert to C int")
         _c.shutdown(self._check(), how)
 
     def dup(self):
@@ -1024,25 +1035,27 @@ class socket(metaclass=_SocketMeta):
         return self._io(False, _c.recv, bufsize, flags)
 
     def recv_into(self, buffer, nbytes=0, flags=0):
-        return self._io(False, _c.recv_into, buffer, nbytes, flags)
+        with memoryview(buffer) as view:
+            return self._io(False, _c.recv_into, view, nbytes, flags)
 
     def recvfrom(self, bufsize, flags=0):
         data, raw = self._io(False, _c.recvfrom, bufsize, flags)
         return data, _unpack_addr(raw, self._proto)
 
     def recvfrom_into(self, buffer, nbytes=0, flags=0):
-        view = memoryview(buffer).cast("B")
-        buflen = len(view)
-        nbytes = _index_int(nbytes)
-        if nbytes < 0:
-            raise ValueError("negative buffersize in recvfrom_into")
-        if nbytes == 0:
-            nbytes = buflen
-        elif nbytes > buflen:
-            raise ValueError("nbytes is greater than the length of the buffer")
-        data, addr = self.recvfrom(nbytes, flags)
-        view[:len(data)] = data
-        return len(data), addr
+        with memoryview(buffer) as mv:
+            with mv.cast("B") as view:
+                buflen = len(view)
+                nbytes = _index_int(nbytes)
+                if nbytes < 0:
+                    raise ValueError("negative buffersize in recvfrom_into")
+                if nbytes == 0:
+                    nbytes = buflen
+                elif nbytes > buflen:
+                    raise ValueError("nbytes is greater than the length of the buffer")
+                data, addr = self.recvfrom(nbytes, flags)
+                view[:len(data)] = data
+                return len(data), addr
 
     def recvmsg(self, bufsize, ancbufsize=0, flags=0):
         if isinstance(bufsize, float):
@@ -1109,9 +1122,9 @@ def socketpair(family=AF_UNIX, type=SOCK_STREAM, proto=0):
 
 
 try:
-    from errno import EBADF, EAGAIN, EINPROGRESS
+    from errno import EBADF as _EBADF, EAGAIN as _EAGAIN, EINPROGRESS as _EINPROGRESS
 except ImportError:
-    EBADF, EAGAIN, EINPROGRESS = 9, 11, 115
+    _EBADF, _EAGAIN, _EINPROGRESS = 9, 11, 115
 
 
 def _strerror(err):
@@ -1153,4 +1166,4 @@ __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
            "if_nameindex", "if_nametoindex", "if_indextoname",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
-__all__.extend([_n for _n in dir(_c) if _n.isupper()])
+__all__.extend([_n for _n in dir(_c) if _n.isupper() and _n in globals()])

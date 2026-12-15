@@ -1191,6 +1191,8 @@ extern picklebuf_type
     dq picklebuf_type
 extern struct_type
     dq struct_type
+extern thread_lock_type
+    dq thread_lock_type
     dq task_type
     dq 0
 

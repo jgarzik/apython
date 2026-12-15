@@ -2669,12 +2669,21 @@ DEF_FUNC curses_module_create, CMO_FRAME
     mov rdi, [rbp - CMO_KEY]
     call obj_decref
 
-    ; version = b"2.2"
+    ; version = __version__ = b"2.2"
     CSTRING rdi, "2.2"
     mov esi, 3
     call bytes_from_data
     mov [rbp - CMO_VAL], rax
     CSTRING rdi, "version"
+    call str_from_cstr_heap
+    mov [rbp - CMO_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rbp - CMO_VAL]
+    call dict_set_str
+    mov rdi, [rbp - CMO_KEY]
+    call obj_decref
+    CSTRING rdi, "__version__"
     call str_from_cstr_heap
     mov [rbp - CMO_KEY], rax
     mov rdi, r12
@@ -2760,7 +2769,7 @@ DEF_FUNC curses_module_create, CMO_FRAME
     jne .k_next
     cmp byte [rax + 3], '_'
     jne .k_next
-    ; Copy to scratch buffer, translating '(' -> '_' and dropping ')'
+    ; Copy to scratch buffer, dropping '(' and ')' (KEY_F(0) -> KEY_F0)
     lea rdi, [rbp - CMO_KEYBUF]
     xor ecx, ecx
 .k_copy:
@@ -2772,9 +2781,7 @@ DEF_FUNC curses_module_create, CMO_FRAME
     cmp dl, ')'
     je .k_skip_ch
     cmp dl, '('
-    jne .k_put
-    mov dl, '_'
-.k_put:
+    je .k_skip_ch
     mov byte [rdi], dl
     inc rdi
 .k_skip_ch:

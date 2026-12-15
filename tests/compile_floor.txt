@@ -71,6 +71,7 @@ test_batch2_obj_compiler
 test_batch2_review_fixes
 test_batch2_sys_audit
 test_batch2_tracing
+test_behavioral_fixes_p5
 test_binary_dunders
 test_binascii_edges
 test_binascii_native
@@ -97,6 +98,7 @@ test_builtin_mappings_await
 test_builtin_not_descriptor
 test_builtin_subclass
 test_builtins
+test_builtins_curses_pyexpat_surface
 test_builtins_doctest_parity
 test_builtins_exc_code_repr
 test_builtins_extra
@@ -159,6 +161,7 @@ test_classmethod_metaclass
 test_cli
 test_cli_encoding_gaps
 test_cli_flags
+test_cli_importtime_platlibdir_locale
 test_cli_interactive
 test_closures
 test_cmath
@@ -526,6 +529,7 @@ test_hash_wide_result
 test_hashlib_digests
 test_hashlib_openssl
 test_hashlib_sha3_blake2
+test_hashlib_sys_socket_parity
 test_identity_values
 test_immediate_args
 test_immediate_operands
@@ -583,6 +587,7 @@ test_int_truediv
 test_int_truediv_spec
 test_introspection
 test_io
+test_io_buffered_missing_method
 test_io_enter_closed
 test_io_exc_re_errors
 test_io_module
@@ -804,6 +809,7 @@ test_posix_edges_p8
 test_posix_files
 test_posix_identity
 test_posix_more
+test_posix_parity_gaps
 test_posix_pathlike
 test_posix_phase2
 test_posix_process
@@ -824,11 +830,13 @@ test_print_sink_lifetime
 test_print_tag
 test_print_to_object
 test_printf_precision
+test_private_shims_parity
 test_property
 test_property_callables
 test_property_doc
 test_property_getattr_hook
 test_property_raises
+test_pwd_grp_native
 test_pyc_hardening
 test_pyc_staleness
 test_pycache_write
@@ -1082,6 +1090,7 @@ test_sys_gc_edges
 test_sys_is_finalizing
 test_sys_version_platform
 test_sysconfig_venv_recalc
+test_syslog_native
 test_termios
 test_thread_basic
 test_thread_biased_lock
@@ -1093,6 +1102,7 @@ test_thread_helgrind_regressions
 test_thread_ic
 test_thread_ic_tid_recycle
 test_thread_lock
+test_thread_lock_native
 test_thread_parallel
 test_thread_races
 test_thread_sharded_rc
@@ -1139,6 +1149,7 @@ test_type_layout
 test_type_metatype
 test_type_qualname
 test_type_repr
+test_type_surface_parity
 test_type_three_arg
 test_typealias_scope_name
 test_typeparam_reserved

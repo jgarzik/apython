@@ -746,12 +746,27 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     test eax, eax
     jnz .no_pop_sname
 
-    ; Zero-arg super() requires a first parameter (method self/cls); otherwise
-    ; fall through to a normal call so runtime raises RuntimeError.
+    ; Zero-arg super() requires a first parameter AND a __class__ cell/free
+    ; binding in the current scope (i.e. inside a class body); otherwise fall
+    ; through to a normal call so runtime raises RuntimeError (or finds an
+    ; injected __class__ closure cell).
     cmp qword [rbp - ZS_NARGS], 0
     jne .emit_super_load
     cmp dword [r12 + CompUnit.argcount], 0
     je .no_pop_sname
+    mov rdi, rbx
+    CSTRING rsi, "__class__"
+    call comp_intern_cstr
+    test rax, rax
+    jz .no_pop_sname
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    mov rdx, rax
+    call sym_scope_of
+    cmp eax, SYM_FREE
+    je .emit_super_load
+    cmp eax, SYM_CELL
+    jne .no_pop_sname
 .emit_super_load:
     pop rdx
     pop rdx

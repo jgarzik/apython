@@ -1330,6 +1330,26 @@ DEF_FUNC_LOCAL sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-align
 END_FUNC sre_match_subscript
 
 ;; ============================================================================
+;; sre_match_method_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC sre_match_method_getitem
+    REQUIRE_SELF sre_match_type, "__getitem__"
+    cmp rsi, 2
+    jne .mmg_bad
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    call sre_match_subscript    ; err: 0 propagated directly
+    leave
+    ret
+.mmg_bad:
+    SET_EXC exc_TypeError_type, "expected exactly one argument"
+    RET_NULL
+    leave
+    ret
+END_FUNC sre_match_method_getitem
+
+;; ============================================================================
 ;; sre_match_getattr(PyObject* self, PyObject* name) -> rax = Value
 ;; ============================================================================
 MGA_FUNC  equ 8             ; the builtin wrapper, released once bound

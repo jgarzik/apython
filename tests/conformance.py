@@ -49,6 +49,21 @@ def module_memory_bytes(name, default_kib):
     return max(default_kib, MEMORY_KIB_OVERRIDES.get(name, 0)) * 1024
 
 
+# File suites that spawn large numbers of child interpreters and need the
+# package-suite timeout budget under parallel sweeps.
+SLOW_FILE_SUITES = frozenset({"test_regrtest"})
+
+
+def module_timeout_seconds(suite, name, file_timeout, package_timeout=None,
+                           zip64_timeout=None):
+    if name == "test_zipfile64" and zip64_timeout is not None:
+        return zip64_timeout
+    if suite != "files" or name in SLOW_FILE_SUITES:
+        if package_timeout is not None:
+            return max(file_timeout, package_timeout)
+    return file_timeout
+
+
 def read_scope(path):
     rules = {"exclude": [], "retest": []}
     for number, line in enumerate(path.read_text().splitlines(), 1):
@@ -272,9 +287,10 @@ def sweep(args, modules, output, scope):
         jobs = {}
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for suite, name, source in modules:
-                timeout = args.file_timeout if suite == "files" else args.package_timeout
-                if name == "test_zipfile64":
-                    timeout = args.zip64_timeout
+                timeout = module_timeout_seconds(
+                    suite, name, args.file_timeout,
+                    getattr(args, "package_timeout", None),
+                    getattr(args, "zip64_timeout", None))
                 limit = module_memory_bytes(name, args.memory_kib)
                 jobs[name] = pool.submit(run_pair, name, source, timeout, limit)
             report(((suite, name, *jobs[name].result())

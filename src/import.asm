@@ -789,7 +789,9 @@ IML_MOD      equ 48          ; owned Value
 IML_ARG1     equ 56          ; call args[1] (higher addr)
 IML_ARG0     equ 64          ; call args[0] (lower addr)
 IML_EXC      equ 72          ; saved current_exception on entry
-IML_FRAME    equ 72          ; + 3 pushes = 96, 16-aligned
+IML_T1       equ 80          ; importtime start ns
+IML_PREVACC  equ 88          ; importtime saved accumulated ns
+IML_FRAME    equ 88          ; + 3 pushes = 112, 16-aligned
 global import_module_level
 DEF_FUNC import_module_level, IML_FRAME
     push rbx
@@ -914,6 +916,13 @@ DEF_FUNC import_module_level, IML_FRAME
     test rax, rax
     jz .iml_load_asm
     mov rbx, rax                ; owned _find_and_load
+    extern main_import_time
+    cmp byte [rel main_import_time], 0
+    je .iml_no_t1
+    call import_time_enter
+    mov [rbp - IML_T1], rax
+    mov [rbp - IML_PREVACC], rdx
+.iml_no_t1:
     mov rcx, [rbp - IML_ABSNAME]
     mov [rbp - IML_ARG0], rcx
     mov rdi, rbx
@@ -923,6 +932,13 @@ DEF_FUNC import_module_level, IML_FRAME
     mov r12, rax
     mov rdi, rbx
     DECREF_V rdi, rcx
+    cmp byte [rel main_import_time], 0
+    je .iml_no_t2
+    mov rdi, [rbp - IML_ABSNAME]
+    mov rsi, [rbp - IML_T1]
+    mov rdx, [rbp - IML_PREVACC]
+    call import_time_exit
+.iml_no_t2:
     test r12, r12
     jz .iml_fail
     mov [rbp - IML_MOD], r12
@@ -930,12 +946,27 @@ DEF_FUNC import_module_level, IML_FRAME
 
 .iml_load_asm:
     ; Early startup before _importlib_bootstrap is installed
+    cmp byte [rel main_import_time], 0
+    je .iml_asm_no_t1
+    call import_time_enter
+    mov [rbp - IML_T1], rax
+    mov [rbp - IML_PREVACC], rdx
+.iml_asm_no_t1:
     mov rdi, [rbp - IML_ABSNAME]
     mov rsi, [rbp - IML_FROMLIST]
     xor edx, edx
-    call import_module_asm
-    ERR_NULL .iml_fail
-    mov [rbp - IML_MOD], rax
+    call import_module_asm      ; err: checked below after import_time_exit
+    mov r12, rax
+    cmp byte [rel main_import_time], 0
+    je .iml_asm_no_t2
+    mov rdi, [rbp - IML_ABSNAME]
+    mov rsi, [rbp - IML_T1]
+    mov rdx, [rbp - IML_PREVACC]
+    call import_time_exit
+.iml_asm_no_t2:
+    test r12, r12
+    jz .iml_fail
+    mov [rbp - IML_MOD], r12
     jmp .iml_return_mod
 
 .iml_have_mod:
@@ -2933,7 +2964,150 @@ DEF_FUNC_BARE ts_get_path_scratch
     ret
 END_FUNC ts_get_path_scratch
 
+;; ============================================================================
+;; import_time_enter() -> rax = t1_ns, rdx = prev_accum_ns
+;; Prints the -X importtime header once and begins timing an import.
+;; ============================================================================
+extern clock_gettime
+extern snprintf
+extern sys_write
+ITEN_TS   equ 16                ; struct timespec (16 bytes)
+ITEN_PREV equ 24
+ITEN_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL import_time_enter, ITEN_FRAME
+    cmp byte [rel import_time_header], 0
+    jne .hdr_done
+    mov byte [rel import_time_header], 1
+    mov edi, 2
+    lea rsi, [rel it_header_str]
+    mov edx, it_header_len
+    call sys_write
+.hdr_done:
+    mov rax, [rel import_time_accum]
+    mov [rbp - ITEN_PREV], rax
+    mov qword [rel import_time_accum], 0
+    inc qword [rel import_time_level]
+
+    mov edi, 1                  ; CLOCK_MONOTONIC
+    lea rsi, [rbp - ITEN_TS]
+    call clock_gettime wrt ..plt
+    mov rax, [rbp - ITEN_TS]    ; tv_sec
+    imul rax, 1000000000
+    add rax, [rbp - ITEN_TS + 8] ; tv_nsec
+    mov rdx, [rbp - ITEN_PREV]
+    leave
+    ret
+END_FUNC import_time_enter
+
+;; ============================================================================
+;; import_time_exit(rdi = abs_name PyStrObject*, rsi = t1_ns, rdx = prev_accum)
+;;   -> void
+;; Prints one -X importtime line to stderr and updates accumulated child time.
+;; ============================================================================
+ITE_NAME  equ 8
+ITE_T1    equ 16
+ITE_PREV  equ 24
+ITE_TS    equ 40                ; struct timespec (16 bytes: [rbp-40 .. rbp-24))
+ITE_BUF   equ 552               ; char[512] at [rbp-552 .. rbp-40)
+ITE_FRAME equ 560               ; + 2 pushes = 576, 16-aligned
+DEF_FUNC_LOCAL import_time_exit, ITE_FRAME
+    push rbx
+    push r12
+    mov [rbp - ITE_NAME], rdi
+    mov [rbp - ITE_T1], rsi
+    mov [rbp - ITE_PREV], rdx
+
+    mov edi, 1                  ; CLOCK_MONOTONIC
+    lea rsi, [rbp - ITE_TS]
+    call clock_gettime wrt ..plt
+    mov rbx, [rbp - ITE_TS]
+    imul rbx, 1000000000
+    add rbx, [rbp - ITE_TS + 8]
+    sub rbx, [rbp - ITE_T1]     ; rbx = cum_ns
+    test rbx, rbx
+    jns .cum_ok
+    xor ebx, ebx
+.cum_ok:
+    mov rax, [rel import_time_level]
+    dec rax
+    test rax, rax
+    jns .lvl_ok
+    xor eax, eax
+.lvl_ok:
+    mov [rel import_time_level], rax
+    mov r12, rax                ; r12 = level (after dec)
+
+    ; self_ns = max(0, cum_ns - import_time_accum)
+    mov rax, rbx
+    sub rax, [rel import_time_accum]
+    test rax, rax
+    jns .self_ok
+    xor eax, eax
+.self_ok:
+    ; Convert self_ns -> self_us (ceiling: (ns + 999) / 1000)
+    add rax, 999
+    xor edx, edx
+    mov ecx, 1000
+    div rcx
+    mov rcx, rax                ; arg 4 (rcx) = self_us
+
+    ; Convert cum_ns -> cum_us
+    mov rax, rbx
+    add rax, 999
+    xor edx, edx
+    mov r8d, 1000
+    div r8
+    mov r8, rax                 ; arg 5 (r8) = cum_us
+
+    ; indent = level * 2 (capped at 64)
+    lea r9, [r12 * 2]
+    cmp r9, 64
+    jle .ind_ok
+    mov r9d, 64
+.ind_ok:
+    mov rax, [rbp - ITE_NAME]
+    lea rax, [rax + PyStrObject.data]
+    push rax                    ; arg 8: package name
+    lea rax, [rel it_empty_str]
+    push rax                    ; arg 7: "" (for %*s)
+    lea rdi, [rbp - ITE_BUF]
+    mov esi, 512
+    lea rdx, [rel it_line_fmt]
+    xor eax, eax                ; SysV ABI: 0 XMM args
+    call snprintf wrt ..plt
+    add rsp, 16
+
+    test eax, eax
+    jle .update_acc
+    cmp eax, 511
+    jle .len_ok
+    mov eax, 511
+.len_ok:
+    mov edi, 2
+    lea rsi, [rbp - ITE_BUF]
+    mov edx, eax
+    call sys_write
+.update_acc:
+    mov rax, [rbp - ITE_PREV]
+    add rax, rbx
+    mov [rel import_time_accum], rax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC import_time_exit
+
+section .rodata
+it_header_str: db "import time: self [us] | cumulative | imported package", 10
+it_header_len  equ $ - it_header_str
+it_line_fmt:   db "import time: %9ld | %10ld | %*s%s", 10, 0
+it_empty_str:  db 0
+
 section .bss
+import_time_header: resb 1
+alignb 8
+import_time_level:  resq 1
+import_time_accum:  resq 1
 ; The builtins module, borrowed: sys.modules holds the reference for the life
 ; of the interpreter.  A module-level builtin's __self__ is this, as CPython's
 ; is, and pickling one by name reads it.

@@ -12,8 +12,8 @@ asm/fcntl.h's numbers and not a guess -- `F_SETLK64` and `F_SETLK` really are
 the same number on 64-bit Linux, where the two structs coincide.
 """
 
-import posix
-import struct
+import posix as _posix
+import struct as _struct
 
 __all__ = ["fcntl", "ioctl", "flock", "lockf"]
 
@@ -130,14 +130,14 @@ def fcntl(fd, cmd, arg=0):
     """
     fd = _fileno(fd)
     if isinstance(arg, int):
-        return posix.fcntl(fd, cmd, arg)
+        return _posix._fcntl(fd, cmd, arg)
     if isinstance(arg, str):
         arg = arg.encode()
     if isinstance(arg, (bytes, bytearray, memoryview)):
         data = bytes(arg)
         if len(data) > _ARG_MAX:
             raise ValueError("fcntl string arg too long")
-        return posix.fcntl(fd, cmd, data)
+        return _posix._fcntl(fd, cmd, data)
     raise TypeError("fcntl() argument 3 must be an integer or a "
                     "bytes-like object, not %s" % type(arg).__name__)
 
@@ -154,7 +154,7 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
     """
     fd = _fileno(fd)
     if isinstance(arg, int):
-        return posix.ioctl(fd, request, arg)
+        return _posix._ioctl(fd, request, arg)
     if isinstance(arg, str):
         arg = arg.encode()
     if isinstance(arg, bytearray) and mutate_flag:
@@ -165,10 +165,10 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
         # cannot be seen either way, and refusing outright broke every caller
         # that sizes its buffer generously.
         if len(arg) > _CORE_MAX:
-            out = posix.ioctl(fd, request, bytes(arg[:_CORE_MAX]))
+            out = _posix._ioctl(fd, request, bytes(arg[:_CORE_MAX]))
             arg[:len(out)] = out
             return 0
-        out = posix.ioctl(fd, request, bytes(arg))
+        out = _posix._ioctl(fd, request, bytes(arg))
         arg[:len(out)] = out
         return 0
     if isinstance(arg, (bytes, bytearray, memoryview)):
@@ -177,7 +177,7 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
             raise ValueError("ioctl string arg too long")
         if len(data) > _CORE_MAX:
             data = data[:_CORE_MAX]
-        return posix.ioctl(fd, request, data)
+        return _posix._ioctl(fd, request, data)
     raise TypeError("ioctl() argument 3 must be an integer or a "
                     "bytes-like object, not %s" % type(arg).__name__)
 
@@ -185,7 +185,7 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
 def flock(fd, operation):
     """BSD advisory locking: a lock on the open FILE DESCRIPTION, released
     when the last descriptor referring to it is closed."""
-    return posix.flock(_fileno(fd), operation)
+    return _posix._flock(_fileno(fd), operation)
 
 
 # struct flock on 64-bit Linux: short l_type, short l_whence, off_t l_start,
@@ -212,6 +212,6 @@ def lockf(fd, cmd, len=0, start=0, whence=0):
     else:
         raise ValueError("unrecognized lockf argument")
     command = F_SETLK if cmd & LOCK_NB else F_SETLKW
-    packed = struct.pack(_FLOCK, l_type, whence, start, len, 0)
-    posix.fcntl(fd, command, packed)
+    packed = _struct.pack(_FLOCK, l_type, whence, start, len, 0)
+    _posix._fcntl(fd, command, packed)
     return None

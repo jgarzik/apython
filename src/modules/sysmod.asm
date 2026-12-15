@@ -697,12 +697,15 @@ DEF_FUNC sys_module_init, SMI_FRAME
     call sm_add_exe_paths
 
     ; --- sys.platlibdir ---
-    ; The directory name a platform puts its libraries in: "lib" everywhere
-    ; but the 64-bit RPM layouts, which use "lib64".  sysconfig reads it
-    ; unconditionally while building _CONFIG_VARS, so without it pydoc, cgitb
-    ; and everything downstream of them stopped at an AttributeError.
-    lea rdi, [rel sm_platlibdir]
+    ; The directory name a platform puts its libraries in: "lib" by default,
+    ; overridable via PYTHONPLATLIBDIR unless -E/-I was passed.
+    extern main_platlibdir
+    mov rsi, [rel main_platlibdir]
+    test rsi, rsi
+    jnz .sm_have_platlib
     lea rsi, [rel sm_lib]
+.sm_have_platlib:
+    lea rdi, [rel sm_platlibdir]
     mov rdx, r15
     call sm_add_str
 
@@ -1328,6 +1331,7 @@ DEF_FUNC sys_module_init, SMI_FRAME
     SYS_ADD_FUNC sys_getallocatedblocks_func, sm_getallocatedblocks
     SYS_ADD_FUNC sys_is_finalizing_func, sm_is_finalizing
     SYS_ADD_FUNC sys_is_gil_enabled_func, sm_is_gil_enabled
+    SYS_ADD_FUNC_KW sys_getunicodeinternedsize_func, sm_getunicodeinternedsize
     SYS_ADD_FUNC_ALIAS sys_unraisablehook_func, sm_unraisablehook, \
                        sm_dunder_unraisablehook
     SYS_ADD_FUNC sys_get_asyncgen_hooks_func, sm_get_asyncgen_hooks
@@ -1343,6 +1347,10 @@ DEF_FUNC sys_module_init, SMI_FRAME
     ; decimal rather than searching for it.
     lea rdi, [rel sm_float_repr_style]
     lea rsi, [rel sm_short]
+    mov rdx, r15
+    call sm_add_str
+    lea rdi, [rel sm_framework]
+    lea rsi, [rel sm_empty_str]
     mov rdx, r15
     call sm_add_str
     ; import.asm caches what it compiles, so this is a switch now rather than
@@ -2247,6 +2255,64 @@ DEF_FUNC_LOCAL sys_intern_func, SI_FRAME
     ret
 END_FUNC sys_intern_func
 
+;; ============================================================================
+;; sys_getunicodeinternedsize_func(args, nargs) -> int
+;; sys.getunicodeinternedsize(*, _only_immortal=False)
+;; ============================================================================
+extern str_intern_count
+extern obj_is_true
+SGUI_ARGS  equ 8
+SGUI_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL sys_getunicodeinternedsize_func, SGUI_FRAME
+    mov [rbp - SGUI_ARGS], rdi
+    mov r8, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    xor edi, edi                ; only_immortal = 0
+    test r8, r8
+    jz .check_no_pos
+    mov rcx, [r8 + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .check_no_pos
+
+    ; Keyword-only: nargs must equal nkw, and only _only_immortal is valid.
+    cmp rcx, 1
+    jne .bad_kw
+    cmp rsi, 1
+    jne .bad_arity
+    mov rax, [r8 + PyTupleObject.ob_item]
+    mov rax, [rax]
+    lea rdi, [rax + PyStrObject.data]
+    lea rsi, [rel sm_kw_only_immortal]
+    call ap_strcmp
+    test eax, eax
+    jnz .bad_kw
+    mov rax, [rbp - SGUI_ARGS]
+    mov rdi, [rax]
+    call obj_is_true
+    ERR_M1 .fail
+    mov edi, eax
+    jmp .do_count
+
+.check_no_pos:
+    test rsi, rsi
+    jnz .bad_arity
+.do_count:
+    call str_intern_count
+    mov rdi, rax
+    call val_from_i64
+    leave
+    ret
+.bad_kw:
+    FAIL exc_TypeError_type, "getunicodeinternedsize() got an unexpected keyword argument", .fail
+.bad_arity:
+    FAIL exc_TypeError_type, "getunicodeinternedsize() takes no positional arguments", .fail
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_getunicodeinternedsize_func
+
 section .rodata
 
 sm_sys:          db "sys", 0
@@ -2351,6 +2417,10 @@ sm_getrefcount:  db "getrefcount", 0
 sm_getallocatedblocks: db "getallocatedblocks", 0
 sm_is_finalizing: db "is_finalizing", 0
 sm_is_gil_enabled: db "_is_gil_enabled", 0
+sm_getunicodeinternedsize: db "getunicodeinternedsize", 0
+sm_kw_only_immortal: db "_only_immortal", 0
+sm_framework:    db "_framework", 0
+sm_empty_str:    db 0
 sm_dunder_stdout: db "__stdout__", 0
 sm_dunder_stderr: db "__stderr__", 0
 sm_dunder_stdin:  db "__stdin__", 0

@@ -26,6 +26,7 @@ extern memoryview_method_hex
 extern memoryview_method_toreadonly
 extern memoryview_method_getitem
 extern memoryview_method_setitem
+extern memoryview_method_delitem
 extern memoryview_method_len
 extern memoryview_type
 extern bytearray_method_append
@@ -1405,12 +1406,14 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- re.Match type dict (__copy__, __deepcopy__) ---
+    ;; --- re.Match type dict (__copy__, __deepcopy__, __getitem__) ---
     call dict_new
     mov rbx, rax
     extern sre_match_copy_method
+    extern sre_match_method_getitem
     ADD_FN mn___copy__, sre_match_copy_method
     ADD_FN mn___deepcopy__, sre_match_copy_method
+    ADD_FN_N mn___getitem__, sre_match_method_getitem, 2, 2
     extern sre_match_type
     lea rax, [rel sre_match_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1475,6 +1478,12 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___aiter__, async_gen_method_aiter, 1, 1
     extern async_gen_method_anext
     ADD_FN_N mn___anext__, async_gen_method_anext, 1, 1
+    extern _agen_aclose_impl
+    extern _agen_asend_impl
+    extern _agen_athrow_impl
+    ADD_FN_N mn_aclose, _agen_aclose_impl, 1, 1
+    ADD_FN_N mn_asend, _agen_asend_impl, 2, 2
+    ADD_FN_N mn_athrow, _agen_athrow_impl, 2, 4
 
     ;; The same five a generator and a coroutine answer, under the names an
     ;; async generator spells them with.  The object IS a PyGenObject, so the
@@ -2504,6 +2513,7 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn_hex, memoryview_method_hex, 1, 3
     ADD_FN_N mn___getitem__, memoryview_method_getitem, 2, 2
     ADD_FN_N mn___setitem__, memoryview_method_setitem, 3, 3
+    ADD_FN_N mn___delitem__, memoryview_method_delitem, 2, 2
     ADD_FN_N mn___len__, memoryview_method_len, 1, 1
     extern memoryview_from_flags_fn
     ADD_CLASSMETHOD_N mn__from_flags, memoryview_from_flags_fn, 3, 3
@@ -2596,6 +2606,9 @@ mn_index:       db "index", 0
 mn_send:        db "send", 0
 mn_throw:       db "throw", 0
 mn_close:       db "close", 0
+mn_aclose:      db "aclose", 0
+mn_asend:       db "asend", 0
+mn_athrow:      db "athrow", 0
 mn_indices:     db "indices", 0
 mn_count:       db "count", 0
 mn_copy:        db "copy", 0

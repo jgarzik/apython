@@ -48,13 +48,20 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_MemoryError_type
 extern tuple_new
+extern list_new
+extern list_append
 extern bool_true
 extern bool_false
 extern str_type
-extern ap_strcmp
 extern type_is_subtype
 
 extern EVP_get_digestbyname
+extern EVP_MD_do_all_provided
+extern EVP_MD_fetch
+extern EVP_MD_free
+extern EVP_MD_get_type
+extern OBJ_nid2ln
+extern OBJ_nid2sn
 extern EVP_MD_CTX_new
 extern EVP_MD_CTX_free
 extern EVP_MD_CTX_copy_ex
@@ -141,68 +148,63 @@ hn_hmac_free:       db "hmac_free", 0
 hn_hmac_info:       db "hmac_info", 0
 hn_compare_digest:  db "compare_digest", 0
 
-; The names this module offers, and no more.  CPython's
-; openssl_md_meth_names is everything the linked provider has -- about forty
-; on an ordinary OpenSSL 3, md4 and whirlpool among them -- and advertising
-; those would put names into hashlib.algorithms_available that nothing here
-; tests.  These are hashlib's own fourteen, under hashlib's own spellings.
-;
-; The spellings matter: test_hashlib asserts `"blake2b512" not in
-; hashlib.algorithms_available` and `"sha3-512" not in` it either, because
-; CPython's _hashopenssl NORMALISES what it reports to the names hashlib uses.
-; So the left column is always the PYTHON name, even where OpenSSL's own is
-; the only way to ask the provider for that digest.
-;
-; Each row is a name as PYTHON spells it, then the name to hand
-; EVP_get_digestbyname.  They differ for sha3 and shake, and the difference is
-; the whole reason for two columns.
+; Python-normalized spellings for OpenSSL's standard digests (matching
+; CPython's _hashopenssl.c py_hashes table).  Each 24-byte row maps:
+;   (Python name, OpenSSL name, OpenSSL NID).
+; Any other active OpenSSL digest falls through to EVP_MD_fetch + OBJ_nid2ln.
 align 8
 hc_name_table:
-    dq hs_md5,       ho_md5
-    dq hs_sha1,      ho_sha1
-    dq hs_sha224,    ho_sha224
-    dq hs_sha256,    ho_sha256
-    dq hs_sha384,    ho_sha384
-    dq hs_sha512,    ho_sha512
-    dq hs_sha3_224,  ho_sha3_224
-    dq hs_sha3_256,  ho_sha3_256
-    dq hs_sha3_384,  ho_sha3_384
-    dq hs_sha3_512,  ho_sha3_512
-    dq hs_shake_128, ho_shake_128
-    dq hs_shake_256, ho_shake_256
-    dq hs_blake2b,   ho_blake2b
-    dq hs_blake2s,   ho_blake2s
+    dq hs_md5,        ho_md5,        4
+    dq hs_sha1,       ho_sha1,       64
+    dq hs_sha224,     ho_sha224,     675
+    dq hs_sha256,     ho_sha256,     672
+    dq hs_sha384,     ho_sha384,     673
+    dq hs_sha512,     ho_sha512,     674
+    dq hs_sha512_224, ho_sha512_224, 1094
+    dq hs_sha512_256, ho_sha512_256, 1095
+    dq hs_sha3_224,   ho_sha3_224,   1096
+    dq hs_sha3_256,   ho_sha3_256,   1097
+    dq hs_sha3_384,   ho_sha3_384,   1098
+    dq hs_sha3_512,   ho_sha3_512,   1099
+    dq hs_shake_128,  ho_shake_128,  1100
+    dq hs_shake_256,  ho_shake_256,  1101
+    dq hs_blake2b,    ho_blake2b,    1056
+    dq hs_blake2s,    ho_blake2s,    1057
 hc_name_table_end:
 
-hs_md5:       db "md5", 0
-hs_sha1:      db "sha1", 0
-hs_sha224:    db "sha224", 0
-hs_sha256:    db "sha256", 0
-hs_sha384:    db "sha384", 0
-hs_sha512:    db "sha512", 0
-hs_sha3_224:  db "sha3_224", 0
-hs_sha3_256:  db "sha3_256", 0
-hs_sha3_384:  db "sha3_384", 0
-hs_sha3_512:  db "sha3_512", 0
-hs_shake_128: db "shake_128", 0
-hs_shake_256: db "shake_256", 0
-hs_blake2b:   db "blake2b", 0
-hs_blake2s:   db "blake2s", 0
+hs_md5:        db "md5", 0
+hs_sha1:       db "sha1", 0
+hs_sha224:     db "sha224", 0
+hs_sha256:     db "sha256", 0
+hs_sha384:     db "sha384", 0
+hs_sha512:     db "sha512", 0
+hs_sha512_224: db "sha512_224", 0
+hs_sha512_256: db "sha512_256", 0
+hs_sha3_224:   db "sha3_224", 0
+hs_sha3_256:   db "sha3_256", 0
+hs_sha3_384:   db "sha3_384", 0
+hs_sha3_512:   db "sha3_512", 0
+hs_shake_128:  db "shake_128", 0
+hs_shake_256:  db "shake_256", 0
+hs_blake2b:    db "blake2b", 0
+hs_blake2s:    db "blake2s", 0
 
-ho_md5:       db "MD5", 0
-ho_sha1:      db "SHA1", 0
-ho_sha224:    db "SHA224", 0
-ho_sha256:    db "SHA256", 0
-ho_sha384:    db "SHA384", 0
-ho_sha512:    db "SHA512", 0
-ho_sha3_224:  db "SHA3-224", 0
-ho_sha3_256:  db "SHA3-256", 0
-ho_sha3_384:  db "SHA3-384", 0
-ho_sha3_512:  db "SHA3-512", 0
-ho_shake_128: db "SHAKE128", 0
-ho_shake_256: db "SHAKE256", 0
-ho_blake2b:   db "BLAKE2b512", 0
-ho_blake2s:   db "BLAKE2s256", 0
+ho_md5:        db "MD5", 0
+ho_sha1:       db "SHA1", 0
+ho_sha224:     db "SHA224", 0
+ho_sha256:     db "SHA256", 0
+ho_sha384:     db "SHA384", 0
+ho_sha512:     db "SHA512", 0
+ho_sha512_224: db "SHA512-224", 0
+ho_sha512_256: db "SHA512-256", 0
+ho_sha3_224:   db "SHA3-224", 0
+ho_sha3_256:   db "SHA3-256", 0
+ho_sha3_384:   db "SHA3-384", 0
+ho_sha3_512:   db "SHA3-512", 0
+ho_shake_128:  db "SHAKE128", 0
+ho_shake_256:  db "SHAKE256", 0
+ho_blake2b:    db "BLAKE2b512", 0
+ho_blake2s:    db "BLAKE2s256", 0
 
 hc_e_nargs:     db "_hashlibcore: wrong number of arguments", 0
 hc_e_unknown:   db "unsupported hash type", 0
@@ -447,31 +449,134 @@ END_FUNC hc_buffer
 ;; hashlib.algorithms_available equal to algorithms_guaranteed plus the two
 ;; BLAKE2 spellings.
 ;; ============================================================================
-HL_ROW    equ 8
-HL_FRAME  equ 16                ; + 2 pushes = 32, 16-aligned
+;; ============================================================================
+;; hc_strieq(rdi = cstr1, rsi = cstr2) -> eax = 1 if ASCII case-insensitive eq
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL hc_strieq
+.loop:
+    movzx eax, byte [rdi]
+    movzx ecx, byte [rsi]
+    cmp eax, 'A'
+    jb .a_ok
+    cmp eax, 'Z'
+    ja .a_ok
+    add eax, 32
+.a_ok:
+    cmp ecx, 'A'
+    jb .c_ok
+    cmp ecx, 'Z'
+    ja .c_ok
+    add ecx, 32
+.c_ok:
+    cmp eax, ecx
+    jne .ne
+    test eax, eax
+    jz .eq
+    inc rdi
+    inc rsi
+    jmp .loop
+.eq:
+    mov eax, 1
+    ret
+.ne:
+    xor eax, eax
+    ret
+END_FUNC hc_strieq
+
+;; ============================================================================
+;; hc_py_name_for_nid(edi = nid) -> rax = static const char* or 0
+;; Normalizes standard digests via hc_name_table; others use OBJ_nid2ln/sn.
+;; ============================================================================
+DEF_FUNC_LOCAL hc_py_name_for_nid, 8    ; + 1 push = 16, 16-aligned
+    push rbx
+    mov ebx, edi
+    movsxd rdx, edi
+    lea rcx, [rel hc_name_table]
+.scan:
+    CMP_SYM rcx, hc_name_table_end
+    jae .fallback
+    cmp [rcx + 16], rdx
+    je .found
+    add rcx, 24
+    jmp .scan
+.found:
+    mov rax, [rcx]
+    pop rbx
+    leave
+    ret
+.fallback:
+    mov edi, ebx
+    call OBJ_nid2ln wrt ..plt
+    test rax, rax
+    jnz .done
+    mov edi, ebx
+    call OBJ_nid2sn wrt ..plt
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC hc_py_name_for_nid
+
+;; ============================================================================
+;; hc_lookup(rdi = name_cstr) -> rax = const EVP_MD*, rdx = py_name_cstr (or 0, 0)
+;; ============================================================================
+HL_PYNAME equ 8
+HL_NID    equ 16
+HL_FRAME  equ 24                ; + 3 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL hc_lookup, HL_FRAME
     push rbx
     push r12
-    mov rbx, rdi                ; the wanted name
+    push r13
+    mov r13, rsp
+    and rsp, -16
+    mov rbx, rdi                ; the wanted name (default OpenSSL query)
     lea r12, [rel hc_name_table]
 .row:
     CMP_SYM r12, hc_name_table_end
-    jae .miss
+    jae .fetch
     mov rdi, rbx
-    mov rsi, [r12]              ; the Python-side spelling
-    call ap_strcmp
+    mov rsi, [r12]              ; Python-side spelling (case-insensitive)
+    call hc_strieq
     test eax, eax
-    jz .found
-    add r12, 16
+    jnz .mapped
+    add r12, 24
     jmp .row
-.found:
-    mov [rbp - HL_ROW], r12
-    mov rdi, [r12 + 8]          ; the OpenSSL spelling
+.mapped:
+    mov rbx, [r12 + 8]          ; OpenSSL spelling
+.fetch:
+    ; Verify digest is active in OpenSSL's default provider via EVP_MD_fetch
+    xor edi, edi
+    mov rsi, rbx
+    xor edx, edx
+    call EVP_MD_fetch wrt ..plt
+    test rax, rax
+    jz .miss
+    mov r12, rax
+    mov rdi, r12
+    call EVP_MD_get_type wrt ..plt
+    mov [rbp - HL_NID], rax
+    mov rdi, r12
+    call EVP_MD_free wrt ..plt
+
+    mov edi, dword [rbp - HL_NID]
+    test edi, edi
+    jz .miss
+    call hc_py_name_for_nid
+    test rax, rax
+    jz .miss
+    mov [rbp - HL_PYNAME], rax
+
+    mov edi, dword [rbp - HL_NID]
+    call OBJ_nid2sn wrt ..plt
+    test rax, rax
+    jz .miss
+    mov rdi, rax
     call EVP_get_digestbyname wrt ..plt
     test rax, rax
     jz .miss
-    mov r12, [rbp - HL_ROW]
-    mov rdx, [r12]
+    mov rdx, [rbp - HL_PYNAME]
+    mov rsp, r13
+    pop r13
     pop r12
     pop rbx
     leave
@@ -479,6 +584,8 @@ DEF_FUNC_LOCAL hc_lookup, HL_FRAME
 .miss:
     xor eax, eax
     xor edx, edx
+    mov rsp, r13
+    pop r13
     pop r12
     pop rbx
     leave
@@ -486,100 +593,95 @@ DEF_FUNC_LOCAL hc_lookup, HL_FRAME
 END_FUNC hc_lookup
 
 ;; ============================================================================
-;; _hashlibcore.md_names() -> tuple[str]
-;;
-;; The names this module can actually serve: every row of hc_name_table whose
-;; OpenSSL spelling the linked provider answers to.  Filtered rather than
-;; asserted, because a FIPS build refuses some of them and a program that asks
-;; what is available should be told the truth.
+;; hc_md_names_cb(rdi = EVP_MD *md, rsi = state) -> void
+;; Callback passed to EVP_MD_do_all_provided.
 ;; ============================================================================
-MN_TUP    equ 8
-MN_N      equ 16
-MN_ROW    equ 24
-MN_ITEMS  equ 32
-MN_FRAME  equ 40                ; + 3 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL hc_md_names, MN_FRAME
+MNCB_ST   equ 8
+MNCB_STR  equ 16
+MNCB_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL hc_md_names_cb, MNCB_FRAME
     push rbx
     push r12
-    push r13
-    mov r13, rsp
-    and rsp, -16                ; libcrypto is reached from here directly
-    ; Count first: the tuple is built at its final size rather than grown.
-    xor ebx, ebx
-    lea r12, [rel hc_name_table]
-.count:
-    lea rax, [rel hc_name_table_end]
-    cmp r12, rax
-    jae .have_count
-    mov rdi, [r12 + 8]
-    call EVP_get_digestbyname wrt ..plt
+    mov [rbp - MNCB_ST], rsi
+    cmp qword [rsi + 8], 0
+    jne .out
+    test rdi, rdi
+    jz .out
+    call EVP_MD_get_type wrt ..plt
+    test eax, eax
+    jz .out
+    mov edi, eax
+    call hc_py_name_for_nid
     test rax, rax
-    jz .count_next
-    inc rbx
-.count_next:
-    add r12, 16
-    jmp .count
-.have_count:
-    mov rdi, rbx
-    call tuple_new
-    test rax, rax
-    jz .oom
-    mov [rbp - MN_TUP], rax
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov [rbp - MN_ITEMS], rax
-    xor ebx, ebx                ; the write index
-    lea r12, [rel hc_name_table]
-.fill:
-    lea rax, [rel hc_name_table_end]
-    cmp r12, rax
-    jae .done
-    mov [rbp - MN_ROW], r12
-    mov rdi, [r12 + 8]
-    call EVP_get_digestbyname wrt ..plt
-    test rax, rax
-    jz .fill_next
-    mov r12, [rbp - MN_ROW]
-    mov rdi, [r12]
+    jz .out
+    mov rdi, rax
     call str_from_cstr_heap
     test rax, rax
-    jz .oom_partial             ; never leave a NULL in a sized tuple
-    mov rcx, [rbp - MN_ITEMS]   ; a POINTER to the payload array
-    mov [rcx + rbx*8], rax
-    inc rbx
-.fill_next:
-    mov r12, [rbp - MN_ROW]
-    add r12, 16
-    jmp .fill
-.done:
-    ; The count and the fill walk the same table under the same filter, so
-    ; rbx should equal the counted size -- but publish what was WRITTEN, so a
-    ; tuple can never be handed out with a NULL item in its tail.
-    mov rcx, [rbp - MN_TUP]
-    mov [rcx + PyTupleObject.ob_size], rbx
-    mov rax, rcx
-    mov rsp, r13
-    pop r13
+    jz .err
+    mov [rbp - MNCB_STR], rax
+    mov rbx, [rbp - MNCB_ST]
+    mov rdi, [rbx]
+    mov rsi, rax
+    call list_append
+    ERR_M1 .err_str
+    mov rdi, [rbp - MNCB_STR]
+    call obj_decref
+.out:
     pop r12
     pop rbx
     leave
     ret
-.oom_partial:
-    ; Shrink to what was filled, then release it: a sized tuple with a NULL
-    ; item is a latent crash for anything that reads it later.
-    mov rcx, [rbp - MN_TUP]
-    mov [rcx + PyTupleObject.ob_size], rbx
-    mov rdi, rcx
+.err_str:
+    mov rdi, [rbp - MNCB_STR]
+    call obj_decref
+.err:
+    mov rbx, [rbp - MNCB_ST]
+    mov qword [rbx + 8], 1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC hc_md_names_cb
+
+;; ============================================================================
+;; _hashlibcore.md_names() -> list[str]
+;; Enumerates all digests active in OpenSSL's default provider via
+;; EVP_MD_do_all_provided, normalized to hashlib's Python names.
+;; ============================================================================
+MN_LIST   equ 16                ; state.list at [rbp - 16]
+MN_ERR    equ 8                 ; state.err  at [rbp - 8]
+MN_FRAME  equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL hc_md_names, MN_FRAME
+    push rbx
+    mov rbx, rsp
+    and rsp, -16                ; libcrypto is reached from here directly
+    xor edi, edi
+    call list_new
+    test rax, rax
+    jz .oom
+    mov [rbp - MN_LIST], rax
+    mov qword [rbp - MN_ERR], 0
+
+    xor edi, edi
+    lea rsi, [rel hc_md_names_cb]
+    lea rdx, [rbp - MN_LIST]
+    call EVP_MD_do_all_provided wrt ..plt
+
+    cmp qword [rbp - MN_ERR], 0
+    jne .fail_list
+    mov rax, [rbp - MN_LIST]
+    mov rsp, rbx
+    pop rbx
+    leave
+    ret
+.fail_list:
+    mov rdi, [rbp - MN_LIST]
     call obj_decref
 .oom:
-    ; An error, not an INCREF'd None.  Answering None made
-    ; `frozenset(_core.md_names())` a confusing TypeError instead of the
-    ; MemoryError it actually was.
     lea rdi, [rel exc_MemoryError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
-    mov rsp, r13
-    pop r13
-    pop r12
+    mov rsp, rbx
     pop rbx
     leave
     ret

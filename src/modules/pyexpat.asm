@@ -53,6 +53,8 @@ extern exc_ValueError_type
 extern exc_MemoryError_type
 extern exc_OverflowError_type
 extern tuple_new
+extern list_new
+extern list_append
 extern bool_true
 extern bool_false
 extern str_type
@@ -71,6 +73,7 @@ extern XML_GetCurrentColumnNumber
 extern XML_GetCurrentByteIndex
 extern XML_ErrorString
 extern XML_ExpatVersion
+extern XML_GetFeatureList
 extern XML_Parse
 extern XML_SetEncoding
 extern XML_SetParamEntityParsing
@@ -182,6 +185,7 @@ pn_parse:           db "parser_parse", 0
 pn_set_flag:        db "parser_set_flag", 0
 pn_parser_base:     db "parser_base", 0
 pn_expat_version:   db "EXPAT_VERSION", 0
+pn_features:        db "features", 0
 px_reparse_symbol:  db "XML_SetReparseDeferralEnabled", 0
 
 px_e_nargs:     db "_pyexpatcore: wrong number of arguments", 0
@@ -1055,6 +1059,57 @@ DEF_FUNC_LOCAL px_error_string, ES_FRAME
 END_FUNC px_error_string
 
 ;; ============================================================================
+;; px_build_features() -> rax = list of (str, int) tuples from XML_GetFeatureList
+;; ============================================================================
+PBF_LIST  equ 8
+PBF_PTR   equ 16
+PBF_TUP   equ 24
+PBF_NAME  equ 32
+PBF_FRAME equ 40                ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL px_build_features, PBF_FRAME
+    push rbx
+    xor edi, edi
+    call list_new
+    mov [rbp - PBF_LIST], rax
+    call XML_GetFeatureList wrt ..plt
+    mov rbx, rax
+    test rbx, rbx
+    jz .pbf_done
+.pbf_loop:
+    cmp dword [rbx], 0          ; XML_FEATURE_END == 0
+    je .pbf_done
+    mov rdi, [rbx + 8]          ; XML_Feature.name
+    test rdi, rdi
+    jz .pbf_next
+    call str_from_cstr_heap
+    mov [rbp - PBF_NAME], rax
+    mov edi, 2
+    call tuple_new
+    mov [rbp - PBF_TUP], rax
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - PBF_NAME]
+    mov [rcx], rdx              ; steals PBF_NAME ref
+    mov rax, [rbx + 16]         ; XML_Feature.value (long)
+    V_PACK_I64 rax, rdx
+    mov rdx, [rbp - PBF_TUP]
+    mov rcx, [rdx + PyTupleObject.ob_item]
+    mov [rcx + 8], rax          ; steals int ref
+    mov rdi, [rbp - PBF_LIST]
+    mov rsi, rdx
+    call list_append            ; err: fresh list append only fails on OOM
+    mov rdi, [rbp - PBF_TUP]
+    call obj_decref
+.pbf_next:
+    add rbx, 24                 ; sizeof(XML_Feature) on x86-64 LP64
+    jmp .pbf_loop
+.pbf_done:
+    mov rax, [rbp - PBF_LIST]
+    pop rbx
+    leave
+    ret
+END_FUNC px_build_features
+
+;; ============================================================================
 ;; pyexpat_module_create() -> the _pyexpatcore module object
 ;; ============================================================================
 PM_FRAME equ 24                 ; + 3 pushes = 48, 16-aligned
@@ -1091,6 +1146,21 @@ DEF_FUNC pyexpat_module_create, PM_FRAME
     mov rdi, rax
     call str_from_cstr_heap
     mov r13, rax
+    mov rdi, r12
+    mov rsi, rbx
+    mov rdx, r13
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, r13
+    call obj_decref
+
+    ; features = [(name, value), ...] from XML_GetFeatureList()
+    call px_build_features
+    mov r13, rax
+    lea rdi, [rel pn_features]
+    call str_from_cstr_heap
+    mov rbx, rax
     mov rdi, r12
     mov rsi, rbx
     mov rdx, r13
