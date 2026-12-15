@@ -12,6 +12,7 @@ nothing has to convert between the two views.
 """
 
 import posix as _posix
+import sys as _sys
 
 __all__ = ["error", "getrlimit", "setrlimit", "prlimit", "getrusage",
            "getpagesize", "struct_rusage",
@@ -132,6 +133,7 @@ def _set(pid, resource, limits):
 
 def setrlimit(resource, limits):
     """Set one limit from a (soft, hard) pair."""
+    _sys.audit("resource.setrlimit", resource, limits)
     _set(0, resource, limits)
     return None
 
@@ -139,6 +141,7 @@ def setrlimit(resource, limits):
 def prlimit(pid, resource, limits=None):
     """getrlimit and setrlimit for another process, and the call both are
     built on: with limits given it sets them and answers what they WERE."""
+    _sys.audit("resource.prlimit", pid, resource, limits)
     if limits is None:
         return _posix._prlimit(pid, resource)
     return _set(pid, resource, limits)

@@ -1104,7 +1104,20 @@ DEF_FUNC array_type_new, ATN_FRAME
     jz .atn_bad_code
     mov [rbp - ATN_CODE], rax
 
-    mov rdi, rax
+    ; Emit PEP 578 array.__new__(typecode_str, initializer_or_None)
+    extern audit_emit_cstr2
+    CSTRING rdi, "array.__new__"
+    mov rsi, [rbp - ATN_ARR]    ; 1-char typecode str
+    LOAD_NONE rdx
+    cmp qword [rbp - ATN_NARGS], 2
+    jb .atn_aud_go
+    mov rcx, [rbp - ATN_ARGS]
+    mov rdx, [rcx + ARG1]
+.atn_aud_go:
+    call audit_emit_cstr2
+    ERR_M1 .atn_null
+
+    mov rdi, [rbp - ATN_CODE]
     mov rsi, [rbp - ATN_TYPE]
     call array_new_empty_type
     test rax, rax

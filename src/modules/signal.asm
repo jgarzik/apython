@@ -23,6 +23,9 @@
 %include "threadstate.inc"
 %include "value.inc"
 %include "syscall.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
 %include "errno.inc"
 
 
@@ -1782,8 +1785,15 @@ DEF_FUNC_LOCAL signal_method_pthread_kill, PK_FRAME
     mov rdi, [rbx + ARG1]
     call obj_as_index
     ERR_M1 .pk_fail
+    mov r12, rax
+    CSTRING rdi, "signal.pthread_kill"
+    mov esi, AUDIT_D2(AUDIT_T_INT, AUDIT_T_INT)
+    mov rdx, [rbp - PK_TID]
+    movsxd rcx, r12d
+    call audit_emit_typed
+    ERR_M1 .pk_fail
     mov rdi, [rbp - PK_TID]
-    mov esi, eax
+    mov esi, r12d
     call pthread_kill
     test eax, eax
     jnz .pk_oserr

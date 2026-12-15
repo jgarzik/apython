@@ -62,6 +62,7 @@ test_attr_mro_first
 test_attr_value_immediates
 test_audit_core
 test_audit_posix
+test_audit_stdlib
 test_audioop
 test_await_raises
 test_awaitable

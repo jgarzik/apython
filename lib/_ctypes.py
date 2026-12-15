@@ -2600,11 +2600,13 @@ def _errno_leave():
 
 
 def get_errno():
+    _sys.audit("ctypes.get_errno")
     return _errnos.get(_tid(), 0)
 
 
 def set_errno(value):
     value = _index(value)
+    _sys.audit("ctypes.set_errno", value)
     tid = _tid()
     old = _errnos.get(tid, 0)
     _errnos[tid] = value
@@ -2676,9 +2678,11 @@ def buffer_info(obj):
 
 def PyObj_FromPtr(address):
     try:
-        return _pyobjs[address]
+        obj = _pyobjs[address]
     except KeyError:
         raise ValueError("PyObject is NULL") from None
+    _sys.audit("ctypes.PyObj_FromPtr", obj)
+    return obj
 
 
 def Py_INCREF(obj):
@@ -2690,11 +2694,15 @@ def Py_DECREF(obj):
 
 
 def call_function(address, args):
-    return _callproc(address, tuple(args), FUNCFLAG_CDECL, None, _NULL, None)
+    args = tuple(args)
+    _sys.audit("ctypes.call_function", address, args)
+    return _callproc(address, args, FUNCFLAG_CDECL, None, _NULL, None)
 
 
 def call_cdeclfunction(address, args):
-    return _callproc(address, tuple(args), FUNCFLAG_CDECL, None, _NULL, None)
+    args = tuple(args)
+    _sys.audit("ctypes.call_function", address, args)
+    return _callproc(address, args, FUNCFLAG_CDECL, None, _NULL, None)
 
 
 # The three functions ctypes reaches through PYFUNCTYPE.  CPython's are C
