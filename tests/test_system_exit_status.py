@@ -30,6 +30,16 @@ CASES = [
     ("cls_attr_code", "class SE(SystemExit):\n    code = 11\nraise SE(0)"),
 ]
 
+# CPython 3.12.3/3.12.12 exits 255 silently on C-long overflow, while 3.12.14+
+# also writes OverflowError to stderr; compare returncode and stdout there.
+OVERFLOW_CASES = {
+    "int_subclass_wide",
+    "i64_overflow_pos",
+    "i64_overflow_neg",
+    "bigint_overflow",
+}
+
 for name, code in CASES:
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    print(name, r.returncode, repr(r.stdout), repr(r.stderr))
+    stderr = "" if name in OVERFLOW_CASES else r.stderr
+    print(name, r.returncode, repr(r.stdout), repr(stderr))
