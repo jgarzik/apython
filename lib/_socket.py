@@ -920,6 +920,9 @@ class socket(metaclass=_SocketMeta):
         return fd, _unpack_addr(raw, self._proto)
 
     def shutdown(self, how):
+        how = _index_int(how)
+        if how < -0x80000000 or how > 0x7FFFFFFF:
+            raise OverflowError("Python int too large to convert to C int")
         _c.shutdown(self._check(), how)
 
     def dup(self):

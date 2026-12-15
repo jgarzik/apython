@@ -27,6 +27,13 @@ def test_socket_listen_backlog_overflow():
         srv.bind(("127.0.0.1", 0))
         _check_raises(OverflowError, srv.listen, 2**31)
         _check_raises(OverflowError, srv.listen, -(2**31) - 1)
+    s1, s2 = socket.socketpair()
+    try:
+        _check_raises(OverflowError, s1.shutdown, 2**31)
+        _check_raises(OverflowError, s1.shutdown, -(2**31) - 1)
+    finally:
+        s1.close()
+        s2.close()
 
 
 def test_sre_compile_code_overflow():
