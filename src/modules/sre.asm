@@ -14,6 +14,7 @@ extern dict_new
 extern dict_set
 extern module_new
 extern builtin_func_new
+extern exc_OverflowError_type
 extern exc_TypeError_type
 
 ; From sre_pattern.asm
@@ -169,18 +170,38 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     call int_unwrap            ; bool, a compact heap int and an int subclass
                                ; all flatten to INT_KIND_I64 here
     cmp edx, INT_KIND_I64
-    je .code_have_value
+    je .code_check_range
     cmp edx, INT_KIND_GMP
     jne .code_type_error_pop
+    extern int_fits_i64
+    push rdi
+    sub rsp, 8
+    call int_fits_i64
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .code_overflow
     extern int_to_i64
     call int_to_i64
     mov rdi, rax
-.code_have_value:
+.code_check_range:
+    mov rax, 0xFFFFFFFF
+    cmp rdi, rax
+    ja .code_overflow
     mov rcx, [rbp - SC_S1]
     mov eax, edi
     mov [r14 + rcx*4], eax     ; the low 32 bits, as the engine reads them
     inc rcx
     jmp .code_loop
+
+.code_overflow:
+    mov rdi, r14               ; free code buffer
+    call ap_free
+    lea rdi, [rel exc_OverflowError_type]
+    lea rsi, [rel sm_code_overflow_err]
+    extern set_exception
+    call set_exception
+    jmp .compile_fail
 
 .code_type_error_pop:
     mov rcx, [rbp - SC_S1]
@@ -190,7 +211,6 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     call ap_free
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sm_code_type_err]
-    extern set_exception
     call set_exception
     jmp .compile_fail
 .code_done:
@@ -679,4 +699,5 @@ sm_MAXREPEAT:       db "MAXREPEAT", 0
 sm_MAXGROUPS:       db "MAXGROUPS", 0
 sm_copyright:       db "copyright", 0
 sm_copyright_val:   db "_sre for apython", 0
-sm_code_type_err:   db "expected int in code list", 0
+sm_code_type_err:     db "expected int in code list", 0
+sm_code_overflow_err: db "Python int too large to convert to C unsigned int", 0

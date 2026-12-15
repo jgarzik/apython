@@ -875,3 +875,15 @@ class TypeVarTuple(type_param):
 # The bridge to apython's parser: compile(..., PyCF_ONLY_AST) calls
 # _from_raw on the raw tuple tree the assembly walker hands back.
 from _ast_build import _from_raw  # noqa: E402,F401
+import sys as _sys  # noqa: E402
+_ab = _sys.modules['_ast_build']
+if getattr(_ab, '_AST_NS', None) is not None:
+    globals().update(_ab._AST_NS)
+    del _sys, _ab
+else:
+    _ab._AST_NS = {
+        k: v for k, v in globals().items()
+        if not k.startswith('__') and k not in ('_sys', '_ab')
+    }
+    import _ast_load as _al  # noqa: E402,F401
+    del _sys, _ab, _al

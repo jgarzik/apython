@@ -876,6 +876,10 @@ class socket(metaclass=_SocketMeta):
     def listen(self, backlog=None):
         if backlog is None:
             backlog = SOMAXCONN
+        else:
+            backlog = _index_int(backlog)
+            if backlog < -0x80000000 or backlog > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
         _c.listen(self._check(), backlog)
 
     def connect(self, address):

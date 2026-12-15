@@ -117,10 +117,11 @@ _import = __import__
 # Named by what the code objects say rather than by __file__: these three
 # were loaded before importlib was, so nothing rewrote a relative
 # co_filename to match the module's absolute __file__.
+_SELF_FILE = sys._getframe().f_code.co_filename
 _IMPORTLIB_FILES = frozenset((
     _bootstrap._find_and_load.__code__.co_filename,
     _bootstrap_external.PathFinder.find_spec.__code__.co_filename,
-    sys._getframe().f_code.co_filename,
+    _SELF_FILE,
 ))
 
 
@@ -132,6 +133,11 @@ def _remove_importlib_frames(exc):
     tb = head
     while tb is not None:
         code = tb.tb_frame.f_code
+        if code.co_filename == _SELF_FILE:
+            # This module stands in for CPython's C import.c wrapper, which
+            # never appears in Python tracebacks (even on importlib bugs).
+            tb = tb.tb_next
+            continue
         if code.co_filename in _IMPORTLIB_FILES:
             chunk.append(tb)
             if always or code.co_name == "_call_with_frames_removed":
