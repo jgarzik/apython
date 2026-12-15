@@ -532,6 +532,7 @@ test_hashlib_digests
 test_hashlib_openssl
 test_hashlib_sha3_blake2
 test_hashlib_sys_socket_parity
+test_hmac_malloc_hygiene
 test_identity_values
 test_immediate_args
 test_immediate_operands

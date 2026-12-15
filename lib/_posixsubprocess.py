@@ -5,7 +5,7 @@ using CPython's `<class>:<hex errno>:<message>` protocol (`noexec` /
 `noexec:chdir` for pre-exec OSError failures).
 """
 
-import posix
+import posix as _posix
 import signal as _sig
 import sys as _sys
 
@@ -23,7 +23,7 @@ def _write_error(errpipe_write, exc_type, errno_num, what):
     try:
         msg = ("%s:%x:%s" % (exc_type, errno_num, what)).encode("utf-8",
                                                                 "replace")
-        posix.write(errpipe_write, msg)
+        _posix.write(errpipe_write, msg)
     except Exception:
         pass
 
@@ -34,9 +34,9 @@ def _close_inherited(fds_to_keep, low=3):
     for fd in keep:
         if fd >= low:
             if fd > low:
-                posix.closerange(low, fd)
+                _posix.closerange(low, fd)
             low = fd + 1
-    posix.closerange(low, 0x7FFFFFFF)
+    _posix.closerange(low, 0x7FFFFFFF)
 
 
 _F_DUPFD_CLOEXEC = 1030
@@ -44,10 +44,10 @@ _F_DUPFD_CLOEXEC = 1030
 
 def _dup_above_2(fd, avoid):
     """Dup fd to a descriptor >= 3 not in avoid."""
-    new_fd = posix._fcntl(fd, _F_DUPFD_CLOEXEC, 3)
+    new_fd = _posix._fcntl(fd, _F_DUPFD_CLOEXEC, 3)
     while new_fd in avoid:
-        nxt = posix._fcntl(new_fd, _F_DUPFD_CLOEXEC, new_fd + 1)
-        posix.close(new_fd)
+        nxt = _posix._fcntl(new_fd, _F_DUPFD_CLOEXEC, new_fd + 1)
+        _posix.close(new_fd)
         new_fd = nxt
     return new_fd
 
@@ -94,7 +94,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
             raise TypeError("env_list must be a sequence")
         envv = [e if isinstance(e, bytes) else _fsencode(e) for e in env_list]
 
-    pid = posix._raw_fork()
+    pid = _posix._raw_fork()
     if pid != 0:
         return pid
 
@@ -110,7 +110,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
         for fd in (p2cwrite, c2pread, errread, errpipe_read):
             if fd is not None and fd != -1 and fd not in child_keep:
                 try:
-                    posix.close(fd)
+                    _posix.close(fd)
                 except OSError:
                     pass
 
@@ -130,13 +130,13 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
         for src, dst in ((p2cread, 0), (c2pwrite, 1), (errwrite, 2)):
             if src is not None and src != -1:
                 if src == dst:
-                    posix.set_inheritable(dst, True)
+                    _posix.set_inheritable(dst, True)
                 else:
-                    posix.dup2(src, dst)
+                    _posix.dup2(src, dst)
 
         if cwd_bytes is not None:
             in_chdir = True
-            posix.chdir(cwd_bytes)
+            _posix.chdir(cwd_bytes)
             in_chdir = False
 
         if restore_signals:
@@ -147,20 +147,20 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
                 pass
 
         if start_new_session:
-            posix.setsid()
+            _posix.setsid()
 
         if process_group is not None and process_group != -1:
-            posix.setpgid(0, process_group)
+            _posix.setpgid(0, process_group)
 
         if gids is not None:
-            posix.setgroups(gids)
+            _posix.setgroups(gids)
         if gid is not None and gid != -1:
-            posix.setregid(gid, gid)
+            _posix.setregid(gid, gid)
         if uid is not None and uid != -1:
-            posix.setreuid(uid, uid)
+            _posix.setreuid(uid, uid)
 
         if umask is not None and umask != -1:
-            posix.umask(umask)
+            _posix.umask(umask)
 
         if preexec_fn is not None:
             try:
@@ -168,14 +168,14 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
             except BaseException:
                 _write_error(errpipe_write, "SubprocessError", 0,
                              "Exception occurred in preexec_fn.")
-                posix._exit(255)
+                _posix._exit(255)
 
         if close_fds:
             keep = set(fds_to_keep or ())
             for fd in keep:
                 if fd != errpipe_write:
                     try:
-                        posix.set_inheritable(fd, True)
+                        _posix.set_inheritable(fd, True)
                     except OSError:
                         pass
             keep.add(errpipe_write)
@@ -185,7 +185,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
                 if fd is not None and fd != -1 and fd > 2 and fd != errpipe_write:
                     if fd not in (fds_to_keep or ()):
                         try:
-                            posix.close(fd)
+                            _posix.close(fd)
                         except OSError:
                             pass
 
@@ -194,9 +194,9 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
         for path in exes:
             try:
                 if envv is None:
-                    posix.execv(path, argv)
+                    _posix.execv(path, argv)
                 else:
-                    posix.execve(path, argv, envv)
+                    _posix.execve(path, argv, envv)
             except OSError as e:
                 last = e
         raise last
@@ -207,7 +207,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
             _write_error(errpipe_write, "OSError", errno_num, tag)
         else:
             _write_error(errpipe_write, type(e).__name__, errno_num, str(e))
-    posix._exit(255)
+    _posix._exit(255)
 
 
 def _fspath(s):

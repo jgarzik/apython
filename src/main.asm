@@ -2217,8 +2217,10 @@ DEF_FUNC_LOCAL main_env_flags
 .mef_platlib:
     CSTRING rdi, "PYTHONPLATLIBDIR"
     call main_env_set
-    jz .mef_utf8
+    jz .mef_malloc
     mov [rel main_platlibdir], rax
+.mef_malloc:
+    call main_check_pythonmalloc
 .mef_utf8:
     cmp byte [rel main_utf8_override], 0
     jne .mef_intmax
@@ -2301,6 +2303,63 @@ DEF_FUNC_LOCAL main_env_flags
     leave
     ret
 END_FUNC main_env_flags
+
+;; ============================================================================
+;; main_check_pythonmalloc() -> void
+;; Handle PYTHONMALLOC env var (malloc/malloc_debug -> libc, default/pymalloc/
+;; pymalloc_debug/debug -> default pool, anything else -> fatal exit 1).
+;; ============================================================================
+DEF_FUNC_LOCAL main_check_pythonmalloc, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    CSTRING rdi, "PYTHONMALLOC"
+    call main_env_set
+    jz .done
+    mov rbx, rax
+    mov rdi, rbx
+    CSTRING rsi, "malloc"
+    call ap_strcmp
+    test eax, eax
+    jz .use_libc
+    mov rdi, rbx
+    CSTRING rsi, "malloc_debug"
+    call ap_strcmp
+    test eax, eax
+    jz .use_libc
+    mov rdi, rbx
+    CSTRING rsi, "default"
+    call ap_strcmp
+    test eax, eax
+    jz .done
+    mov rdi, rbx
+    CSTRING rsi, "pymalloc"
+    call ap_strcmp
+    test eax, eax
+    jz .done
+    mov rdi, rbx
+    CSTRING rsi, "pymalloc_debug"
+    call ap_strcmp
+    test eax, eax
+    jz .done
+    mov rdi, rbx
+    CSTRING rsi, "debug"
+    call ap_strcmp
+    test eax, eax
+    jz .done
+    mov edi, 2
+    lea rsi, [rel msg_bad_pythonmalloc]
+    mov edx, msg_bad_pythonmalloc_len
+    call sys_write
+    mov edi, 1
+    mov eax, SYS_exit_group
+    syscall
+.use_libc:
+    extern ap_force_libc_malloc
+    mov byte [rel ap_force_libc_malloc], 1
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC main_check_pythonmalloc
 
 ;; ============================================================================
 ;; main_coerce_c_locale() -> nothing
@@ -3150,6 +3209,10 @@ mcc_legacy_warn:
     db "(if available) as alternative Unicode-compatible locales is recommended.", 10
 mcc_legacy_warn_len equ $ - mcc_legacy_warn
 xopt_pycache_pref:  db "pycache_prefix", 0
+msg_bad_pythonmalloc:
+    db "Fatal Python error: preconfig_init_allocator: PYTHONMALLOC: unknown allocator", 10
+    db "Python runtime state: preinitializing", 10
+msg_bad_pythonmalloc_len equ $ - msg_bad_pythonmalloc
 xopt_frozen_modules: db "frozen_modules", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
 main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, True)"
@@ -3239,6 +3302,7 @@ help_env_msg:
     db "PYTHONINSPECT     : inspect interactively after running script", 10
     db "PYTHONINTMAXSTRDIGITS: limit the size of int<->str conversions", 10
     db "PYTHONIOENCODING  : encoding[:errors] used for stdin/stdout/stderr", 10
+    db "PYTHONMALLOC      : set the Python memory allocator (default, pymalloc, malloc)", 10
     db "PYTHONNODEBUGRANGES: don't include extra location information in code objects", 10
     db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10

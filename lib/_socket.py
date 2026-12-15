@@ -18,7 +18,7 @@ import _socketcore as _c
 # raw errno constants that _socketcore shares with select.py.
 _SKIP_CORE_CONSTS = frozenset(("EAGAIN", "EBADF", "EINPROGRESS"))
 for _name in dir(_c):
-    if (_name.isupper()
+    if ((_name.isupper() or _name == "AF_DECnet")
             and not _name.startswith(("EPOLL", "POLL"))
             and _name not in _SKIP_CORE_CONSTS):
         globals()[_name] = getattr(_c, _name)

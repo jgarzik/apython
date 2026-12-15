@@ -16,7 +16,7 @@ imports every name it needs from here unchanged.
 
 import _codecs
 import _iocore
-import abc
+import abc as _abc
 import sys as _sys
 
 from _iocore import (BlockingIOError, BufferedRandom, BufferedReader,
@@ -25,16 +25,9 @@ from _iocore import (BlockingIOError, BufferedRandom, BufferedReader,
                      UnsupportedOperation, _BufferedIOBase, _BytesIOBuffer,
                      _IOBase, _RawIOBase, _TextIOBase)
 
-__all__ = ["BlockingIOError", "open", "open_code", "IOBase", "RawIOBase",
-           "FileIO", "BytesIO", "StringIO", "BufferedIOBase",
-           "BufferedReader", "BufferedWriter", "BufferedRandom",
-           "BufferedRWPair", "TextIOBase", "TextIOWrapper",
-           "UnsupportedOperation", "IncrementalNewlineDecoder",
-           "DEFAULT_BUFFER_SIZE", "text_encoding"]
-
-SEEK_SET = 0
-SEEK_CUR = 1
-SEEK_END = 2
+_SEEK_SET = 0
+_SEEK_CUR = 1
+_SEEK_END = 2
 
 _BLOCKSIZE = DEFAULT_BUFFER_SIZE
 
@@ -393,7 +386,7 @@ del _name, _fn
 
 # --- the abstract layer ---------------------------------------------------
 
-class IOBase(_iocore._IOBase, metaclass=abc.ABCMeta):
+class _IOBasePy(_iocore._IOBase, metaclass=_abc.ABCMeta):
     """The methods every stream has, whatever it is made of.
 
     Everything here is defined in terms of the four a concrete class must
@@ -562,10 +555,10 @@ def _push_down(pyclass, coretype):
         setattr(coretype, name, value)
 
 
-_push_down(IOBase, _iocore._IOBase)
+_push_down(_IOBasePy, _iocore._IOBase)
 
 
-class RawIOBase(_iocore._RawIOBase, IOBase):
+class _RawIOBasePy(_iocore._RawIOBase, _IOBasePy):
 
     def read(self, size=-1):
         if size is None or size < 0:
@@ -595,10 +588,10 @@ class RawIOBase(_iocore._RawIOBase, IOBase):
         self._unsupported("write")
 
 
-_push_down(RawIOBase, _iocore._RawIOBase)
+_push_down(_RawIOBasePy, _iocore._RawIOBase)
 
 
-class BufferedIOBase(_iocore._BufferedIOBase, IOBase):
+class _BufferedIOBasePy(_iocore._BufferedIOBase, _IOBasePy):
 
     def read(self, size=-1):
         self._unsupported("read")
@@ -631,7 +624,10 @@ class BufferedIOBase(_iocore._BufferedIOBase, IOBase):
         self._unsupported("detach")
 
 
-class BufferedRWPair(BufferedIOBase):
+_push_down(_BufferedIOBasePy, _iocore._BufferedIOBase)
+
+
+class BufferedRWPair(_BufferedIOBase):
     """Two unrelated raw streams read from and written to as one object.
 
     Lib/io.py imports it by name, so it has to exist; a socket is the only
@@ -706,10 +702,8 @@ class BufferedRWPair(BufferedIOBase):
 
 # --- the text layer -------------------------------------------------------
 
-_push_down(BufferedIOBase, _iocore._BufferedIOBase)
 
-
-class TextIOBase(_iocore._TextIOBase, IOBase):
+class _TextIOBasePy(_iocore._TextIOBase, _IOBasePy):
 
     def read(self, size=-1):
         self._unsupported("read")
@@ -739,7 +733,8 @@ class TextIOBase(_iocore._TextIOBase, IOBase):
         return None
 
 
-_push_down(TextIOBase, _iocore._TextIOBase)
+_push_down(_TextIOBasePy, _iocore._TextIOBase)
+del _IOBasePy, _RawIOBasePy, _BufferedIOBasePy, _TextIOBasePy, _abc
 
 
 # --- open -----------------------------------------------------------------

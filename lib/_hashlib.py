@@ -19,6 +19,7 @@ and only falls back to the builtin on AttributeError or ValueError.
 """
 
 import _hashlibcore as _core
+import _impcore as _impcore
 import _thread
 
 __all__ = ("HASH", "HASHXOF", "HMAC", "UnsupportedDigestmodError",
@@ -290,7 +291,7 @@ def _make_constructor(name):
 
     constructor.__name__ = "openssl_" + name
     constructor.__qualname__ = constructor.__name__
-    return constructor
+    return _impcore._wrap_cfunc(constructor, "_hashlib")
 
 
 # CPython exposes openssl_<name> constructors only for the 12 standard

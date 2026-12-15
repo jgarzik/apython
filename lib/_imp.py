@@ -1,4 +1,4 @@
-"""_imp - the import system's own primitives.
+"""_imp - the import sys as _system's own primitives.
 
 CPython's _imp is a C module, and importlib's bootstrap is written against
 it: acquire_lock and release_lock around the import machinery, is_builtin and
@@ -8,7 +8,7 @@ marshalled code objects, create_dynamic for extension modules, and source_hash
 for a hash-based .pyc.
 """
 
-import sys
+import sys as _sys
 import _impcore
 
 # The global import lock importlib takes around its own bookkeeping.  Backed by
@@ -36,7 +36,7 @@ def is_builtin(name):
     """
     if name in _ALREADY_MADE:
         return -1
-    return 1 if name in sys.builtin_module_names else 0
+    return 1 if name in _sys.builtin_module_names else 0
 
 
 def create_builtin(spec):
@@ -48,8 +48,8 @@ def create_builtin(spec):
     what CPython's does too.
     """
     name = spec.name
-    if name in sys.modules:
-        return sys.modules[name]
+    if name in _sys.modules:
+        return _sys.modules[name]
     mod = _impcore.create_builtin(name)
     if getattr(mod, "__loader__", None) is not None:
         fresh = type(mod)(name)
@@ -146,16 +146,16 @@ def init_frozen(name):
         raise ImportError("Frozen object named %r is invalid" % (name,), name=name)
     import marshal
     co = marshal.loads(raw)
-    mod = sys.modules.get(name)
+    mod = _sys.modules.get(name)
     if mod is None:
-        mod = type(sys)(name)
-        sys.modules[name] = mod
+        mod = type(_sys)(name)
+        _sys.modules[name] = mod
     if origname is not None:
         mod.__origname__ = origname
     if is_pkg:
         mod.__path__ = []
     exec(co, mod.__dict__)
-    return sys.modules[name]
+    return _sys.modules[name]
 
 
 def is_frozen_package(name):
