@@ -3446,7 +3446,7 @@ str_number_methods:
     dq 0                    ; nb_add -- see list_number_methods; str_concat
                             ; is str_sequence_methods.sq_concat now
     dq 0                    ; nb_subtract     +8
-    dq str_repeat           ; nb_multiply     +16
+    dq 0                    ; nb_multiply     +16 -- repetition is sq_repeat (CPython)
     dq str_mod              ; nb_remainder    +24
     dq 0                    ; nb_divmod       +32
     dq 0                    ; nb_power        +40

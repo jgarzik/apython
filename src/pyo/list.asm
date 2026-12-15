@@ -3283,7 +3283,7 @@ list_number_methods:
                             ; CPython, so that PyNumber_Add can ask the RIGHT
                             ; operand before falling back to it
     dq 0                    ; nb_subtract
-    dq list_repeat          ; nb_multiply (list repetition)
+    dq 0                    ; nb_multiply -- repetition is sq_repeat (CPython)
     dq 0                    ; nb_remainder
     dq 0                    ; nb_divmod
     dq 0                    ; nb_power
@@ -3308,7 +3308,7 @@ list_number_methods:
                                 ; with only an __radd__ reported that the obj
                                 ; was not iterable instead of asking it.
     dq 0                        ; nb_isub         +176
-    dq list_inplace_repeat      ; nb_imul         +184
+    dq 0                        ; nb_imul -- `l *= n` is sq_inplace_repeat (CPython)
     dq 0                        ; nb_irem         +192
     dq 0                        ; nb_ipow         +200
     dq 0                        ; nb_ilshift      +208

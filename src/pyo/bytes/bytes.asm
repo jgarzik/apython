@@ -1618,7 +1618,7 @@ bytes_number_methods:
     dq 0                    ; nb_add -- see list_number_methods: the concat
                             ; is sq_concat so the reflected half is reachable
     dq 0                    ; nb_subtract     +8
-    dq bytes_repeat         ; nb_multiply     +16
+    dq 0                    ; nb_multiply     +16 -- repetition is sq_repeat (CPython)
     dq bytes_mod            ; nb_remainder    +24
     dq 0                    ; nb_divmod       +32
     dq 0                    ; nb_power        +40
