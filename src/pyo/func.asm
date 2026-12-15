@@ -1244,6 +1244,14 @@ DEF_FUNC func_setattr, SC_FRAME
     IS_TYPE rax, code_type
     jne .sc_type
 
+    extern audit_emit_cstr3
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    call audit_emit_cstr3
+    ERR_M1 .fsa_fail
+
     ; And one that closes over the same number of names.  The closure tuple
     ; belongs to the FUNCTION and COPY_FREE_VARS copies it into the frame by
     ; the new code's count, so a code object with more free variables reads
@@ -1466,6 +1474,12 @@ DEF_FUNC func_setattr, SC_FRAME
     test eax, eax
     jz .set_defaults_type_error
 .set_defaults_store:
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    call audit_emit_cstr3
+    ERR_M1 .fsa_fail
     mov rdi, r13
     call obj_incref
     OBJ_LOCK rbx
@@ -1478,6 +1492,12 @@ DEF_FUNC func_setattr, SC_FRAME
     jmp .setattr_done
 
 .set_defaults_clear:
+    extern audit_emit_cstr2
+    CSTRING rdi, "object.__delattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .fsa_fail
     OBJ_LOCK rbx
     mov rdi, [rbx + PyFuncObject.func_defaults]
     mov qword [rbx + PyFuncObject.func_defaults], 0
@@ -1512,6 +1532,12 @@ DEF_FUNC func_setattr, SC_FRAME
     test eax, eax
     jz .set_kwd_type_error
 .set_kwd_store:
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    call audit_emit_cstr3
+    ERR_M1 .fsa_fail
     mov rdi, r13
     call obj_incref
     OBJ_LOCK rbx
@@ -1524,6 +1550,11 @@ DEF_FUNC func_setattr, SC_FRAME
     jmp .setattr_done
 
 .set_kwd_clear:
+    CSTRING rdi, "object.__delattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .fsa_fail
     OBJ_LOCK rbx
     mov rdi, [rbx + PyFuncObject.func_kwdefaults]
     mov qword [rbx + PyFuncObject.func_kwdefaults], 0
@@ -1824,6 +1855,11 @@ DEF_FUNC func_getattr
     ret
 
 .return_defaults:
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .not_found
     ; The field was always there; nothing exposed it.
     mov rax, [rbx + PyFuncObject.func_defaults]
     jmp .return_or_none
@@ -1918,6 +1954,11 @@ DEF_FUNC func_getattr
     jmp .return_owned_val
 
 .return_code:
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .not_found
     mov rdi, rbx
     pop r12
     pop rbx
@@ -1925,6 +1966,11 @@ DEF_FUNC func_getattr
     jmp func_get_code
 
 .return_kwdefaults:
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .not_found
     mov rax, [rbx + PyFuncObject.func_kwdefaults]
     test rax, rax
     jnz .return_kwdefaults_obj
@@ -2480,6 +2526,11 @@ DEF_FUNC_LOCAL func_construct, FCN_FRAME
 .fcn_clos_ok:
 
 .fcn_make:
+    extern audit_emit_cstr1
+    CSTRING rdi, "function.__new__"
+    mov rsi, [rbp - FCN_CODE]
+    call audit_emit_cstr1
+    ERR_M1 .fcn_fail
     mov rdi, [rbp - FCN_CODE]
     mov rsi, [rbp - FCN_GLOB]
     call func_new

@@ -301,10 +301,22 @@ DEF_FUNC traceback_getattr
     ret
 
 .tb_get_frame:
+    extern audit_emit_cstr2
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .tb_audit_fail
     mov rax, [rbx + PyTracebackObject.tb_frame]
     test rax, rax
     jz .tb_make_frame
     INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.tb_audit_fail:
+    RET_NULL
     pop r12
     pop rbx
     leave

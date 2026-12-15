@@ -1332,6 +1332,10 @@ SCF_NEXT  equ 32            ; the next ThreadState, read before Python can run
 SCF_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC sys_current_frames_func, SCF_FRAME
     push rbx
+    extern audit_emit_cstr0
+    CSTRING rdi, "sys._current_frames"
+    call audit_emit_cstr0
+    ERR_M1 .scf_fail
     call dict_new
     test rax, rax
     jz .scf_fail
@@ -1533,7 +1537,34 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     test eax, eax
     jz .fog_back
 
-    FRAMEOBJ_ATTR "f_code",     f_code
+    mov rdi, [rbp - FOG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "f_code"
+    call ap_strcmp
+    test eax, eax
+    jnz .fog_not_code
+    extern audit_emit_cstr2
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, [rbp - FOG_SELF]
+    mov rdx, [rbp - FOG_NAME]
+    call audit_emit_cstr2
+    ERR_M1 .fog_audit_fail
+    mov rax, [rbp - FOG_SELF]
+    mov rax, [rax + PyFrameObject.f_code]
+    test rax, rax
+    jz .fog_code_none
+    INCREF_V rax, rcx
+    leave
+    ret
+.fog_code_none:
+    LOAD_NONE rax
+    leave
+    ret
+.fog_audit_fail:
+    RET_NULL
+    leave
+    ret
+.fog_not_code:
     FRAMEOBJ_ATTR "f_globals",  f_globals
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]

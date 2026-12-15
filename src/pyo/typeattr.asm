@@ -1303,6 +1303,49 @@ DEF_FUNC type_setattr
     test eax, eax
     jz .ts_del_doc
 .ts_not_name:
+    ; PEP 578: setting special type attributes __module__, __doc__,
+    ; __type_params__ on a heaptype emits object.__setattr__(type, name, value).
+    test rdx, rdx
+    jz .ts_not_special_audit
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .ts_not_special_audit
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .ts_not_special_audit
+    push rsi
+    push rdx
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__module__"
+    call ap_strcmp
+    test eax, eax
+    jz .ts_special_audit_emit
+    mov rax, [rsp + 8]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .ts_special_audit_emit
+    mov rax, [rsp + 8]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__type_params__"
+    call ap_strcmp
+    test eax, eax
+    jnz .ts_special_audit_skip
+.ts_special_audit_emit:
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, rbx
+    mov rdx, [rsp + 8]          ; attr name str
+    mov rcx, [rsp]              ; value
+    call audit_emit_cstr3       ; err: tested below after pops
+    pop rdx
+    pop rsi
+    test rax, rax
+    js .ts_fail
+    jmp .ts_not_special_audit
+.ts_special_audit_skip:
+    pop rdx
+    pop rsi
+.ts_not_special_audit:
     mov rdi, rbx
     mov rdi, [rbx + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -1501,6 +1544,18 @@ DEF_FUNC type_setattr
     lea rdi, [rel str_type]
     cmp rcx, rdi
     jne .ts_requalify_bad
+    push rax
+    push rsi
+    CSTRING rdi, "object.__setattr__"
+    mov rdx, rsi                ; "__qualname__" str
+    mov rsi, rbx                ; class
+    mov rcx, rax                ; new qualname str
+    call audit_emit_cstr3       ; err: tested below after pops
+    pop rsi
+    pop r8
+    test rax, rax
+    js .ts_fail
+    mov rax, r8
     mov rdi, rax
     push rax
     call obj_incref

@@ -2068,6 +2068,10 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
 
 .ctn_build:
     mov rdi, r12
+    xor esi, esi
+    call code_audit_new
+    ERR_M1 .ctn_fail_spec
+    mov rdi, r12
     call code_new
     mov [rbp - CTN_RES], rax
     mov rdi, rax
@@ -2448,6 +2452,10 @@ DEF_FUNC code_method_replace, CR_FRAME
 
 .cr_build:
     lea rdi, [rbp - CR_SPEC]
+    mov rsi, [rbp - CR_SRC]
+    call code_audit_new
+    ERR_M1 .cr_fail_spec
+    lea rdi, [rbp - CR_SPEC]
     call code_new
     ; If co_code came from the source code object, despecialize the copy so
     ; live inline-cache opcodes and raw pointers do not leak into the clone.
@@ -2507,6 +2515,108 @@ DEF_FUNC code_method_replace, CR_FRAME
     leave
     ret
 END_FUNC code_method_replace
+
+;; ============================================================================
+;; code_audit_new(rdi = CodeSpec*, rsi = src PyCodeObject* or 0) -> 0 / -1
+;; Emit PEP 578 code.__new__(code, filename, name, argcount, posonlyargcount,
+;; kwonlyargcount, nlocals, stacksize, flags).
+;; Fails: -1
+;; ============================================================================
+CAN_SPEC  equ 8
+CAN_SRC   equ 16
+CAN_ARGS  equ 88                ; 9 qwords: -88 .. -24
+CAN_FRAME equ 96                ; + 2 pushes = 112, 16-aligned
+DEF_FUNC_LOCAL code_audit_new, CAN_FRAME
+    push rbx
+    push r12
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .can_ok
+
+    mov [rbp - CAN_SPEC], rdi
+    mov [rbp - CAN_SRC], rsi
+    mov rbx, rdi
+
+    ; Build temporary bytes object for co_code (despecialize if copied from src).
+    mov rdi, [rbx + CodeSpec.code_len]
+    call bytes_new
+    mov [rbp - CAN_ARGS], rax
+    mov rdx, [rbx + CodeSpec.code_len]
+    test rdx, rdx
+    jz .can_code_ready
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rbx + CodeSpec.code_bytes]
+    call ap_memcpy
+    mov rcx, [rbp - CAN_SRC]
+    test rcx, rcx
+    jz .can_code_ready
+    lea rdx, [rcx + PyCodeObject.co_code]
+    cmp [rbx + CodeSpec.code_bytes], rdx
+    jne .can_code_ready
+    mov rax, [rbp - CAN_ARGS]
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rbx + CodeSpec.code_len]
+    call code_despecialize_buf
+.can_code_ready:
+    mov rax, [rbx + CodeSpec.filename]
+    mov [rbp - CAN_ARGS + 8], rax
+    mov rax, [rbx + CodeSpec.name]
+    mov [rbp - CAN_ARGS + 16], rax
+
+    movsxd rdi, dword [rbx + CodeSpec.argcount]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 24], rax
+    movsxd rdi, dword [rbx + CodeSpec.posonlyargcount]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 32], rax
+    movsxd rdi, dword [rbx + CodeSpec.kwonlyargcount]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 40], rax
+    movsxd rdi, dword [rbx + CodeSpec.nlocals]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 48], rax
+    movsxd rdi, dword [rbx + CodeSpec.stacksize]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 56], rax
+    movsxd rdi, dword [rbx + CodeSpec.flags]
+    call val_from_i64
+    mov [rbp - CAN_ARGS + 64], rax
+
+    extern audit_emit_cstr_n
+    CSTRING rdi, "code.__new__"
+    lea rsi, [rbp - CAN_ARGS]
+    mov edx, 9
+    call audit_emit_cstr_n      ; err: returned to caller after cleanup
+    mov r12, rax
+
+    ; Decref temporary bytes and 6 boxed ints (filename/name are borrowed from spec).
+    mov rdi, [rbp - CAN_ARGS]
+    call obj_decref
+    mov rax, [rbp - CAN_ARGS + 24]
+    DECREF_V rax, rcx
+    mov rax, [rbp - CAN_ARGS + 32]
+    DECREF_V rax, rcx
+    mov rax, [rbp - CAN_ARGS + 40]
+    DECREF_V rax, rcx
+    mov rax, [rbp - CAN_ARGS + 48]
+    DECREF_V rax, rcx
+    mov rax, [rbp - CAN_ARGS + 56]
+    DECREF_V rax, rcx
+    mov rax, [rbp - CAN_ARGS + 64]
+    DECREF_V rax, rcx
+
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.can_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_audit_new
 
 ;; ============================================================================
 ;; code_despecialize_buf(rdi = buf, rsi = byte_len) -> nothing

@@ -230,7 +230,8 @@ AEC_TUP   equ 16
 AEC_VALS  equ 24
 AEC_N     equ 32
 AEC_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL audit_emit_cstr_n, AEC_FRAME
+global audit_emit_cstr_n
+DEF_FUNC audit_emit_cstr_n, AEC_FRAME
     push rbx
     push r12
     cmp qword [rel audit_hook_count], 0
@@ -922,6 +923,10 @@ DEF_FUNC sys_current_exceptions_fn, SCE_FRAME
     NO_KEYWORDS_RET "_current_exceptions() takes no keyword arguments", .sce_fail
     test rsi, rsi
     jnz .sce_arity
+
+    CSTRING rdi, "sys._current_exceptions"
+    call audit_emit_cstr0
+    ERR_M1 .sce_fail
 
     ; Pause all worker threads while snapshotting thread list + handled exceptions.
     extern stw_stop_world

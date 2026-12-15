@@ -996,6 +996,88 @@ DEF_FUNC main, 8
 .path0_have:
     call sys_path_add_script_dir
 
+    ; Emit PEP 578 cpython.run_file / cpython.run_stdin / cpython.run_command
+    ; (run_module is emitted in _runmodule.py, run_startup/interactivehook/
+    ; interactive run_stdin in _repl.py).
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .run_audit_done
+    mov rax, [rel cmd_source]
+    test rax, rax
+    jz .run_audit_file
+    CMP_SYM rax, main_repl_cmd
+    je .run_audit_done
+    CMP_SYM rax, main_runmodule_cmd
+    je .run_audit_done
+    CMP_SYM rax, main_runpath_cmd
+    je .run_audit_done
+    cmp qword [rel cmd_is_stdin], 0
+    jne .run_audit_stdin
+    ; -c command: CPython passes command + "\n"
+    mov rdi, rax
+    call ap_strlen
+    lea rdi, [rax + 2]
+    push rax
+    sub rsp, 8
+    call ap_malloc
+    pop rcx                     ; pad
+    pop rcx                     ; cmd len
+    push rax                    ; buf
+    push rcx                    ; cmd len
+    mov rdi, rax
+    mov rsi, [rel cmd_source]
+    mov rdx, rcx
+    extern ap_memcpy
+    call ap_memcpy
+    pop rcx                     ; cmd len
+    pop rax                     ; buf
+    mov byte [rax + rcx], 10    ; '\n'
+    mov byte [rax + rcx + 1], 0
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    lea rsi, [rcx + 1]
+    call str_new_heap
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax          ; save str_obj across ap_free
+    extern ap_free
+    call ap_free
+    extern audit_emit_cstr1
+    CSTRING rdi, "cpython.run_command"
+    mov rsi, [rsp + 8]
+    call audit_emit_cstr1       ; err: tested after decref
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .check_uncaught
+    jmp .run_audit_done
+.run_audit_file:
+    mov rdi, rbx                ; script filename cstr
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "cpython.run_file"
+    mov rsi, rax
+    call audit_emit_cstr1       ; err: tested after decref
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .check_uncaught
+    jmp .run_audit_done
+.run_audit_stdin:
+    extern audit_emit_cstr0
+    CSTRING rdi, "cpython.run_stdin"
+    call audit_emit_cstr0       ; err: tested below
+    test rax, rax
+    js .check_uncaught
+.run_audit_done:
+
     ; Create execution frame
     ; frame_new(code, globals, builtins, locals)
     ; For module-level code, locals == globals
