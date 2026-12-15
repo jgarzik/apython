@@ -487,6 +487,11 @@ exclude test.test_subprocess.POSIXProcessTestCase.test_stopped Requires _testcap
 exclude test.test_subprocess.ProcessTestCase.test__use_vfork Checks CPython configure-time _USE_VFORK build option.
 exclude test.test_subprocess.ProcessTestCaseNoPoll.test__use_vfork Checks CPython configure-time _USE_VFORK build option.
 exclude test.test_support.TestSupport.test_copy_python_src_ignore Requires CPython source-tree Modules/ directory landmark.
+exclude test.test_syntax.SyntaxTestCase.test_async_with_statement_many_context_managers Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
+exclude test.test_syntax.SyntaxTestCase.test_error_on_parser_stack_overflow Asserts CPython PEG parser MemoryError wording on 100k unary operators.
+exclude test.test_syntax.SyntaxTestCase.test_nested_named_except_blocks Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
+exclude test.test_syntax.SyntaxTestCase.test_syntax_error_on_deeply_nested_blocks Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
+exclude test.test_syntax.SyntaxTestCase.test_with_statement_many_context_managers Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
 exclude test.test_sys.SizeofTest.* Asserts exact CPython C-struct sizeof values (doc/divergences.md).
 exclude test.test_sys.SysModuleTest.test_debugmallocstats Tests CPython pymalloc sys._debugmallocstats internal diagnostics.
 exclude test.test_sys.SysModuleTest.test_refcount Asserts CPython exact sys.getrefcount values.
