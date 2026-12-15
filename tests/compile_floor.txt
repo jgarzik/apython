@@ -827,6 +827,7 @@ test_print_sink_lifetime
 test_print_tag
 test_print_to_object
 test_printf_precision
+test_private_shims_parity
 test_property
 test_property_callables
 test_property_doc

@@ -31,8 +31,7 @@ apart:
     batched and pairwise, which 3.12 never taught to pickle, refuse to.
 
 Not implemented: the result-tuple reuse the combinatorics and zip_longest
-do in C (each result here is a fresh tuple), `__sizeof__`, and immutability
-of the types -- `itertools.chain.foo = 1` succeeds here and is a TypeError
+do in C (each result here is a fresh tuple), and `__sizeof__`.
 in CPython.  `tee` is a Python function rather than a builtin, and the
 module carries private helpers CPython's does not.
 """
@@ -134,9 +133,33 @@ def _state_tuple(state):
         raise TypeError("state is not a tuple")
 
 
+_IMMUTABLE = set()
+
+
+class _Immutable(type):
+    """Enforce CPython immutable-type semantics on itertools base classes
+    while allowing user subclasses to remain mutable."""
+
+    def __setattr__(cls, name, value):
+        if cls in _IMMUTABLE:
+            raise TypeError(
+                "cannot set %r attribute of immutable type 'itertools.%s'"
+                % (name, cls.__name__)
+            )
+        type.__setattr__(cls, name, value)
+
+    def __delattr__(cls, name):
+        if cls in _IMMUTABLE:
+            raise TypeError(
+                "cannot set %r attribute of immutable type 'itertools.%s'"
+                % (name, cls.__name__)
+            )
+        type.__delattr__(cls, name)
+
+
 # ---------------------------------------------------------------- groupby
 
-class groupby:
+class groupby(metaclass=_Immutable):
     """make an iterator that returns consecutive keys and groups from the iterable
 
   iterable
@@ -198,7 +221,7 @@ class groupby:
         self._currkey, self._currvalue, self._tgtkey = state
 
 
-class _grouper:
+class _grouper(metaclass=_Immutable):
     __doc__ = None
 
     def __new__(cls, *args, **kw):
@@ -248,7 +271,7 @@ class _grouper:
 
 # -------------------------------------------------------------------- tee
 
-class _tee_dataobject:
+class _tee_dataobject(metaclass=_Immutable):
     """teedataobject(iterable, values, next, /)
 --
 
@@ -299,7 +322,7 @@ def _tee_fromiterable(iterable):
     return self
 
 
-class _tee:
+class _tee(metaclass=_Immutable):
     """Iterator wrapped to make it copyable."""
 
     def __new__(cls, *args, **kw):
@@ -384,7 +407,7 @@ def tee(iterable, n=2, /):
 
 # ------------------------------------------------------------------ cycle
 
-class cycle:
+class cycle(metaclass=_Immutable):
     """Return elements from the iterable until it is exhausted. Then repeat the sequence indefinitely."""
 
     def __new__(cls, *args, **kw):
@@ -445,7 +468,7 @@ class cycle:
 
 # ----------------------------------------------- dropwhile, takewhile ...
 
-class dropwhile:
+class dropwhile(metaclass=_Immutable):
     """Drop items from the iterable while predicate(item) is true.
 
 Afterwards, return every element until the iterable is exhausted."""
@@ -483,7 +506,7 @@ Afterwards, return every element until the iterable is exhausted."""
         self._start = bool(state)
 
 
-class takewhile:
+class takewhile(metaclass=_Immutable):
     """Return successive entries from an iterable as long as the predicate evaluates to true for each entry."""
 
     def __new__(cls, *args, **kw):
@@ -516,7 +539,7 @@ class takewhile:
         self._stop = bool(state)
 
 
-class starmap:
+class starmap(metaclass=_Immutable):
     """Return an iterator whose values are returned from the function evaluated with an argument tuple taken from the given sequence."""
 
     def __new__(cls, *args, **kw):
@@ -541,7 +564,7 @@ class starmap:
         return (type(self), (self._func, self._it))
 
 
-class filterfalse:
+class filterfalse(metaclass=_Immutable):
     """Return those items of iterable for which function(item) is false.
 
 If function is None, return the items that are false."""
@@ -575,7 +598,7 @@ If function is None, return the items that are false."""
         return (type(self), (self._func, self._it))
 
 
-class compress:
+class compress(metaclass=_Immutable):
     """Return data elements corresponding to true selector elements.
 
 Forms a shorter iterator from selected data elements using the selectors to
@@ -605,7 +628,7 @@ choose the data elements."""
 
 # ------------------------------------------------------- accumulate, chain
 
-class accumulate:
+class accumulate(metaclass=_Immutable):
     """Return series of accumulated sums (or other binary function results)."""
 
     def __new__(cls, iterable, func=None, *, initial=None):
@@ -654,7 +677,7 @@ class accumulate:
         self._total = state
 
 
-class chain:
+class chain(metaclass=_Immutable):
     """chain(*iterables) --> chain object
 
 Return a chain object whose .__next__() method returns elements from the
@@ -725,7 +748,7 @@ iterable, until all of the iterables are exhausted."""
 
 # ---------------------------------------------------------- the infinite
 
-class count:
+class count(metaclass=_Immutable):
     """Return a count object whose .__next__() method returns consecutive values.
 
 Equivalent to:
@@ -773,7 +796,7 @@ Equivalent to:
         return (type(self), (self._cnt, step))
 
 
-class repeat:
+class repeat(metaclass=_Immutable):
     """repeat(object [,times]) -> create an iterator which returns the object
 for the specified number of times.  If not specified, returns the object
 endlessly."""
@@ -826,7 +849,7 @@ from _itertoolscore import islice
 
 # -------------------------------------------------------- batched, pairwise
 
-class batched:
+class batched(metaclass=_Immutable):
     """Batch data into tuples of length n. The last batch may be shorter than n.
 
 Loops over the input iterable and accumulates data into tuples
@@ -874,7 +897,7 @@ or when the input iterable is exhausted.
     __reduce__ = _cannot_pickle
 
 
-class pairwise:
+class pairwise(metaclass=_Immutable):
     """Return an iterator of overlapping pairs taken from the input iterator.
 
     s -> (s0,s1), (s1,s2), (s2, s3), ..."""
@@ -921,7 +944,7 @@ class pairwise:
 
 # ------------------------------------------------------------ zip_longest
 
-class zip_longest:
+class zip_longest(metaclass=_Immutable):
     """zip_longest(iter1 [,iter2 [...]], [fillvalue=None]) --> zip_longest object
 
 Return a zip_longest object whose .__next__() method returns a tuple where
@@ -990,7 +1013,7 @@ defaults to None or can be specified by a keyword argument.
 
 # ----------------------------------------------------------- combinatorics
 
-class product:
+class product(metaclass=_Immutable):
     """product(*iterables, repeat=1) --> product object
 
 Cartesian product of input iterables.  Equivalent to nested for-loops.
@@ -1094,7 +1117,7 @@ product((0,1), (0,1), (0,1)) --> (0,0,0) (0,0,1) (0,1,0) (0,1,1) (1,0,0) ..."""
         self._cur = [pools[i][indices[i]] for i in range(n)]
 
 
-class combinations:
+class combinations(metaclass=_Immutable):
     """Return successive r-length combinations of elements in the iterable.
 
 combinations(range(4), 3) --> (0,1,2), (0,1,3), (0,2,3), (1,2,3)"""
@@ -1169,7 +1192,7 @@ combinations(range(4), 3) --> (0,1,2), (0,1,3), (0,2,3), (1,2,3)"""
         self._cur = [pool[i] for i in indices]
 
 
-class combinations_with_replacement:
+class combinations_with_replacement(metaclass=_Immutable):
     """Return successive r-length combinations of elements in the iterable allowing individual elements to have successive repeats.
 
 combinations_with_replacement('ABC', 2) --> ('A','A'), ('A','B'), ('A','C'), ('B','B'), ('B','C'), ('C','C')"""
@@ -1242,7 +1265,7 @@ combinations_with_replacement('ABC', 2) --> ('A','A'), ('A','B'), ('A','C'), ('B
         self._cur = [pool[i] for i in indices]
 
 
-class permutations:
+class permutations(metaclass=_Immutable):
     """Return successive r-length permutations of elements in the iterable.
 
 permutations(range(3), 2) --> (0,1), (0,2), (1,0), (1,2), (2,0), (2,1)"""
@@ -1347,4 +1370,12 @@ permutations(range(3), 2) --> (0,1), (0,2), (1,0), (1,2), (2,0), (2,1)"""
         self._indices = new_indices
         self._cycles = new_cycles
         self._cur = [pool[new_indices[i]] for i in range(r)]
+
+
+_IMMUTABLE.update((
+    groupby, _grouper, _tee_dataobject, _tee, cycle, dropwhile, takewhile,
+    starmap, filterfalse, compress, accumulate, chain, count, repeat,
+    batched, pairwise, zip_longest, product, combinations,
+    combinations_with_replacement, permutations,
+))
 

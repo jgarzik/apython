@@ -305,12 +305,16 @@ def _make_constructor(name):
 # fail with "unexpected keyword argument".
 _NO_CONSTRUCTOR = frozenset(("blake2b", "blake2s"))
 
+_ctor_map = {}
 for _name in sorted(openssl_md_meth_names):
     if _name in _NO_CONSTRUCTOR:
         continue
-    globals()["openssl_" + _name] = _make_constructor(_name)
+    _fn = _make_constructor(_name)
+    globals()["openssl_" + _name] = _fn
+    _ctor_map[_fn] = _name
     __all__ = __all__ + ("openssl_" + _name,)
-del _name
+_constructors = type(int.__dict__)(_ctor_map)
+del _name, _fn, _ctor_map
 
 
 def get_fips_mode():

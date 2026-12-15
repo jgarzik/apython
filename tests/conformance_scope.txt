@@ -185,6 +185,7 @@ retest test.test_ctypes.test_memfunctions.MemFunctionsTest.test_string_at Behavi
 retest test.test_ctypes.test_parameters.SimpleTypesTestCase.test_issue31311 Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_stringptr.StringPtrTestCase.test__POINTER_c_char Behavioural Python test guarded by cpython_only.
 retest test.test_ctypes.test_structures.StructureTestCase.test_packed_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_csv.MiscTestCase.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_curses.TestCurses.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_dataclasses.TestSlots.test_slots_with_wrong_init_subclass Behavioural Python test guarded by cpython_only.
 retest test.test_decimal.PythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
@@ -212,6 +213,7 @@ retest test.test_functools.TestSingleDispatch.test_c_classes Behavioural Python 
 retest test.test_gc.GCTests.test_collect_generations Behavioural Python test guarded by cpython_only.
 retest test.test_gc.GCTests.test_frame Behavioural Python test guarded by cpython_only.
 retest test.test_gc.GCTests.test_get_count Behavioural Python test guarded by cpython_only.
+retest test.test_hashlib.HashLibTestCase.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_imaplib.ThreadedNetworkedTests.test_dump_ur Behavioural Python test guarded by cpython_only.
 retest test.test_import.GetSourcefileTests Behavioural Python test guarded by cpython_only.
 retest test.test_import.ImportTests.test_delete_builtins_import Behavioural Python test guarded by cpython_only.
@@ -225,6 +227,7 @@ retest test.test_io.APIMismatchTest Behavioural Python test guarded by cpython_o
 retest test.test_iter.TestCase.test_iter_overflow Behavioural Python test guarded by cpython_only.
 retest test.test_iter.TestCase.test_ref_counting_behavior Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_combinations_result_gc Behavioural Python test guarded by cpython_only.
+retest test.test_itertools.TestBasicOps.test_immutable_types Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_combinations_with_replacement_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_permutations_result_gc Behavioural Python test guarded by cpython_only.
 retest test.test_itertools.TestBasicOps.test_product_result_gc Behavioural Python test guarded by cpython_only.

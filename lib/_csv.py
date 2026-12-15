@@ -218,11 +218,17 @@ _EAT_CRNL = 7
 _AFTER_ESCAPED_CRNL = 8
 
 
-class _Reader:
-    def __init__(self, source, dialect):
+class Reader:
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_csv.reader' instances")
+
+    @classmethod
+    def _create(cls, source, dialect):
+        self = object.__new__(cls)
         self._source = iter(source)
         self._dialect = dialect
         self._line_num = 0
+        return self
 
     @property
     def dialect(self):
@@ -405,7 +411,7 @@ def reader(csvfile, dialect=_UNSET, **kwargs):
         d = Dialect(**kwargs)
     else:
         d = Dialect(dialect, **kwargs)
-    return _Reader(csvfile, d)
+    return Reader._create(csvfile, d)
 
 
 def _is_number(x):
@@ -416,10 +422,16 @@ def _is_number(x):
             or hasattr(tp, "__float__"))
 
 
-class _Writer:
-    def __init__(self, target, dialect):
+class Writer:
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_csv.writer' instances")
+
+    @classmethod
+    def _create(cls, target, dialect):
+        self = object.__new__(cls)
         self._write = target.write
         self._dialect = dialect
+        return self
 
     @property
     def dialect(self):
@@ -531,4 +543,8 @@ def writer(csvfile, dialect=_UNSET, **kwargs):
         d = Dialect(**kwargs)
     else:
         d = Dialect(dialect, **kwargs)
-    return _Writer(csvfile, d)
+    return Writer._create(csvfile, d)
+
+
+Reader.__name__ = Reader.__qualname__ = "reader"
+Writer.__name__ = Writer.__qualname__ = "writer"

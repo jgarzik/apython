@@ -48,15 +48,21 @@ def _rotl(x, n):
     return ((x << n) | (x >> (32 - n))) & _M32
 
 
-class _Sha1(metaclass=_Immutable):
+class SHA1Type(metaclass=_Immutable):
     name = "sha1"
     block_size = 64
     digest_size = 20
 
-    def __init__(self):
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_sha1.sha1' instances")
+
+    @classmethod
+    def _create(cls):
+        self = object.__new__(cls)
         self._h = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
         self._buf = b""
         self._len = 0
+        return self
 
     def update(self, data):
         data = _tobytes(data)
@@ -90,7 +96,7 @@ class _Sha1(metaclass=_Immutable):
         self._h = [(x + y) & _M32 for x, y in zip(self._h, (a, b, c, d, e))]
 
     def copy(self):
-        other = _Sha1()
+        other = SHA1Type._create()
         other._h = list(self._h)
         other._buf = self._buf
         other._len = self._len
@@ -110,8 +116,12 @@ class _Sha1(metaclass=_Immutable):
         return self.digest().hex()
 
 
+type.__setattr__(SHA1Type, "__name__", "sha1")
+type.__setattr__(SHA1Type, "__qualname__", "sha1")
+
+
 def sha1(data=b"", *, usedforsecurity=True):
-    obj = _Sha1()
+    obj = SHA1Type._create()
     # Unconditional: a FALSY non-buffer -- None or 0 -- has to be refused too,
     # and `if data:` skipped the check entirely for both.
     obj.update(data)

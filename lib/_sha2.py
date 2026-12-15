@@ -114,7 +114,12 @@ class _Sha2(metaclass=_Immutable):
     and all `digest()` has to finish without disturbing.
     """
 
-    def __init__(self, name, h, block_size, digest_size, wide):
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create '_sha2.%s' instances" % cls.__name__)
+
+    @classmethod
+    def _create(cls, name, h, block_size, digest_size, wide):
+        self = object.__new__(cls)
         self.name = name
         self._h = list(h)
         self.block_size = block_size
@@ -122,6 +127,7 @@ class _Sha2(metaclass=_Immutable):
         self._wide = wide
         self._buf = b""
         self._len = 0
+        return self
 
     def update(self, data):
         data = _tobytes(data)
@@ -178,8 +184,8 @@ class _Sha2(metaclass=_Immutable):
                    for x, y in zip(self._h, (a, b, c, d, e, f, g, h))]
 
     def copy(self):
-        other = self.__class__(self.name, self._h, self.block_size,
-                               self.digest_size, self._wide)
+        other = self.__class__._create(self.name, self._h, self.block_size,
+                                       self.digest_size, self._wide)
         other._buf = self._buf
         other._len = self._len
         return other
@@ -218,7 +224,7 @@ _H512 = (0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B,
 
 def _make(cls, name, h, block_size, digest_size, wide, data=b"", *,
           usedforsecurity=True):
-    obj = cls(name, h, block_size, digest_size, wide)
+    obj = cls._create(name, h, block_size, digest_size, wide)
     # Unconditional: a FALSY non-buffer -- None, 0, b"" -- has to be refused
     # too, and `if data:` skipped the check entirely for the first two.
     obj.update(data)
