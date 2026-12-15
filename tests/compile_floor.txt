@@ -186,6 +186,7 @@ test_codecs_zlib_edges
 test_collections_module
 test_collections_tuplegetter
 test_comp_inline_locals
+test_comp_inlined_positions
 test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
