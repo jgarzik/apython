@@ -1142,6 +1142,25 @@ DEF_FUNC exc_setattr, ESA_FRAME
     leave
     ret
 .esa_exception:
+    ; __class__ assignment/deletion delegates to instance_set_class (matching
+    ; object.__class__.__set__ on compatible exception subclasses).
+    cmp qword [r12 + PyStrObject.ob_size], 9
+    jne .esa_not_class
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jnz .esa_not_class
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - ESA_VAL]
+    extern instance_set_class
+    call instance_set_class     ; err: status returned directly
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_not_class:
 
     ; A NULL value is a DELETE: op_delete_attr calls tp_setattr(obj, name,
     ; NULL).  Writing that straight into the dict left an entry whose key was
