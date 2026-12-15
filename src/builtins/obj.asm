@@ -23,6 +23,7 @@ extern obj_decref
 extern type_is_subtype
 extern set_exception
 extern dunder_name_obj
+extern dunder_call_1
 extern obj_getattr_opt
 extern exc_new
 
@@ -325,34 +326,11 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     mov rdi, [rdi]                     ; args[0] payload
 
     mov rax, [rdi + PyObject.ob_type]
-    mov rcx, rax                       ; save type
     mov rax, [rax + PyTypeObject.tp_iternext]
     test rax, rax
-    jnz .next_have_iternext
-
-    ; tp_iternext NULL — try __next__ on heaptype
-    mov rdx, [rcx + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
     jz .next_type_error
-    mov rbx, rdi                       ; save iterator
-    extern dunder_next
-    lea rsi, [rel dunder_next]
-    extern dunder_call_1
-    call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .next_got_value`
-    test rax, rax               ; dunder_call_1 answers with a Value; 0 is the miss
-    jnz .next_got_value                ; got a Value -- NOT .next_got_val,
-                                       ; which packs a (payload, tag) pair and
-                                       ; would read rdx as a tag it never set
-    ; NULL from __next__ — check for StopIteration in current_exception
-    mov rax, [gs:ThreadState.current_exception]
-    test rax, rax
-    jz .next_stop                      ; no exception, clean exhaustion
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_StopIteration_type]
-    cmp rcx, rdx
-    jne .next_got_val_null             ; other exception: leave it, propagate
-    ; It's StopIteration — leave it as current_exception for raise
-    jmp .next_stop
+    jmp .next_have_iternext
+
 .next_got_val_null:
     ; Non-StopIteration exception set — return NULL to propagate
     RET_NULL
@@ -367,12 +345,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     jz .next_stop
 
 .next_got_val:
-    pop rbx
-    leave
-    ret
-
-.next_got_value:
-    ; __next__ through dunder_call_1 already answered with a Value
     pop rbx
     leave
     ret

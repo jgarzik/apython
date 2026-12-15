@@ -735,6 +735,7 @@ test_nanbox_int
 test_native_stack_recursion
 test_new
 test_new_subclass_init
+test_next_non_iterator
 test_next_propagates
 test_none
 test_none_bool_singleton
