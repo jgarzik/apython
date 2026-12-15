@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from conformance import (
     MEMORY_KIB_OVERRIDES, NAMED_MODULES, matches, module_memory_bytes,
-    read_outcomes, read_scope, report, run_module, sweep,
+    module_timeout_seconds, read_outcomes, read_scope, report, run_module,
+    sweep,
 )
 import conformance_worker
 
@@ -202,6 +203,20 @@ class ConformanceTests(unittest.TestCase):
         self.assertEqual(
             module_memory_bytes("test_math", 3_000_000),
             3_000_000 * 1024,
+        )
+
+    def test_module_timeout_seconds(self):
+        self.assertEqual(
+            module_timeout_seconds("files", "test_regrtest", 90, 300, 300),
+            300,
+        )
+        self.assertEqual(
+            module_timeout_seconds("files", "test_int", 90, 300, 300),
+            90,
+        )
+        self.assertEqual(
+            module_timeout_seconds("files", "test_zipfile64", 90, 300, 400),
+            400,
         )
 
 
