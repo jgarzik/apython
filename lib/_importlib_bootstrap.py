@@ -114,10 +114,11 @@ _import = __import__
 
 # Frames in these files are importlib's.  This file is one of them: its own
 # frame sits between the import statement and _bootstrap's.
-# Named by what the code objects say rather than by __file__: these three
-# were loaded before importlib was, so nothing rewrote a relative
-# co_filename to match the module's absolute __file__.
-_SELF_FILE = sys._getframe().f_code.co_filename
+# Use a synthetic '<frozen ...>' co_filename (matching CPython's frozen
+# importlib._bootstrap) so frame walkers checking os.path.exists(co_filename)
+# skip these bridge frames, while preserving both "importlib" and "_bootstrap"
+# in the filename for warnings stacklevel filtering.
+_SELF_FILE = "<frozen importlib._bootstrap_apython>"
 _IMPORTLIB_FILES = frozenset((
     _bootstrap._find_and_load.__code__.co_filename,
     _bootstrap_external.PathFinder.find_spec.__code__.co_filename,
@@ -303,6 +304,18 @@ def _import_submodule(module, name):
         raise
     return sys.modules.get(fullname)
 
+
+for _fn in (
+    _remove_importlib_frames,
+    _find_and_load,
+    _emit_import_warning,
+    _resolve_relative,
+    _handle_fromlist,
+    _ensure_initialized,
+    _import_submodule,
+):
+    _fn.__code__ = _fn.__code__.replace(co_filename=_SELF_FILE)
+del _fn
 
 # Its frames are importlib's, and a debugger asks whose a frame is by the
 # module __name__ in its globals: bdb's skip patterns ("importlib*") pass
