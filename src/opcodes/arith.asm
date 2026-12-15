@@ -982,9 +982,10 @@ DEF_FUNC_BARE op_binary_op
 
     ; For a HEAPTYPE, if the base non-inplace op is handled by a slot wrapper
     ; (e.g. a str/list/int subclass overriding __add__ or __mul__ without
-    ; __iadd__/__imul__), fall back directly to that nb_* slot via .binop_fb_remap
-    ; (matching CPython's binary_iop1 -> binary_op1).  Note that an explicit
-    ; `__i<op>__ = None` installs slot_nb_i<op> and was already handled above.
+    ; __iadd__/__imul__), call that nb_* slot directly (bypassing float
+    ; coercion, matching line 759 and CPython's binary_iop1 -> binary_op1).
+    ; Note that an explicit `__i<op>__ = None` installs slot_nb_i<op> and was
+    ; already handled above.
     mov rcx, [rsp + BO_LEFT]
     V_TEST_PTR rcx, rax
     ja .binop_fb_remap
@@ -995,11 +996,15 @@ DEF_FUNC_BARE op_binary_op
     mov edx, r9d
     sub edx, 13
     call binop_left_wrapper
+    test rax, rax
+    jz .binop_try_dunder
+    mov ecx, r9d
+    sub ecx, 13
+    lea rdx, [rel binary_op_offsets]
+    mov r8, [rdx + rcx*8]       ; effective non-inplace offset for right-slot try
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    test rax, rax
-    jnz .binop_fb_remap
-    jmp .binop_try_dunder
+    jmp .binop_have_method
 
 .binop_fb_remap:
     ; Map inplace op to non-inplace offset
