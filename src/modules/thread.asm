@@ -23,10 +23,11 @@
 ; src/modules/pyexpat_cb.asm records and rests on.
 ;
 ; A lock is a POSIX semaphore, as CPython's is on Linux, addressed by a
-; handle that is its address.  The fast path is sem_trywait under the GIL;
-; the slow path gives the GIL up, waits, and takes it back.  A signal
-; interrupts the wait only on the main thread -- every other thread is
-; created with all signals blocked -- and the handler runs between retries.
+; handle that is its address.  The fast path is sem_trywait; the slow path
+; detaches from safepoints, waits, and reattaches.  Signals are temporarily
+; masked across pthread_create and restored to the parent's mask in
+; thread_entry once ThreadState (gs) and altstack are installed; Python
+; signal handlers always run on the main thread.
 
 %include "macros.inc"
 %include "object.inc"
@@ -136,6 +137,7 @@ struc ThreadStart
     .tstate:    resq 1      ; its ThreadState, zeroed
     .bootstrap: resq 1      ; _thread._bootstrap
     .argv:      resq 3      ; function, args, kwargs: the bootstrap's arguments
+    .sigmask:   resb 128    ; parent's sigset_t, restored once gs/altstack are live
 endstruc
 
 ; Non-reentrant owner-tracked context-manager lock for buffered I/O.
@@ -247,6 +249,13 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call tstate_link_started
     call rt_attach
     lock inc qword [rel tc_running]
+
+    ; Restore the parent thread's signal mask now that gs, altstack, and
+    ; ThreadState registration are complete (matches CPython / POSIX).
+    mov edi, SIG_SETMASK
+    lea rsi, [rbx + ThreadStart.sigmask]
+    xor edx, edx
+    call pthread_sigmask
 
     mov rdi, [rbx + ThreadStart.bootstrap]
     lea rsi, [rbx + ThreadStart.argv]
@@ -532,6 +541,13 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     lea rsi, [rbp - TS_NEWSET]
     lea rdx, [rbp - TS_OLDSET]
     call pthread_sigmask
+
+    ; Copy parent's sigmask into ThreadStart before spawning (worker owns rbx
+    ; once pthread_create returns).
+    lea rsi, [rbp - TS_OLDSET]
+    lea rdi, [rbx + ThreadStart.sigmask]
+    mov ecx, 16
+    rep movsq
 
     lea rdi, [rbp - TS_TID]
     lea rsi, [rbp - TS_ATTR]

@@ -60,9 +60,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 (`sys._is_gil_enabled()` is `False`). CPython's `threading`, `queue`, and
 `concurrent.futures` run unchanged.
 
-- **Signals are blocked in every thread but the main one.** CPython leaves
-  them deliverable anywhere and runs handlers on the main thread. A program
-  sees the same behavior unless it inspects another thread's signal mask.
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
 

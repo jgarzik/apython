@@ -1110,6 +1110,7 @@ test_thread_parallel
 test_thread_races
 test_thread_rlock_native
 test_thread_sharded_rc
+test_thread_sigmask
 test_thread_stress
 test_thread_stw_detach
 test_thread_unlatch
