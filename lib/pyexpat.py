@@ -30,12 +30,13 @@ VISIBLE to the collector, which a malloc'd struct in a .data table is not.
 All five stdlib consumers build that cycle.
 """
 
-import sys
-import types
+import sys as _sys
+import types as _types
 
 import _pyexpatcore as _core
 
 EXPAT_VERSION = _core.EXPAT_VERSION
+features = _core.features
 native_encoding = "UTF-8"
 _ENCODING_BYTES = bytes(range(256))
 
@@ -155,7 +156,7 @@ _ERROR_NAMES = (
 
 
 def _build_errors():
-    mod = types.ModuleType("pyexpat.errors")
+    mod = _types.ModuleType("pyexpat.errors")
     mod.__doc__ = "Constants used to describe error conditions."
     codes = {}
     messages = {}
@@ -179,7 +180,7 @@ errors = _build_errors()
 
 
 def _build_model():
-    mod = types.ModuleType("pyexpat.model")
+    mod = _types.ModuleType("pyexpat.model")
     mod.__doc__ = "Constants used to interpret content model information."
     # XML_Content_Type starts at 1, XML_Content_Quant at 0; both from
     # expat.h, and the ElementDeclHandler's model tuples are built out of

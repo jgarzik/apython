@@ -97,6 +97,7 @@ test_builtin_mappings_await
 test_builtin_not_descriptor
 test_builtin_subclass
 test_builtins
+test_builtins_curses_pyexpat_surface
 test_builtins_doctest_parity
 test_builtins_exc_code_repr
 test_builtins_extra

@@ -2987,6 +2987,22 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rdx, [rel ellipsis_singleton]
     call add_exc_type_builtin
 
+    ; Register None, True, False singletons as builtin constants
+    mov rdi, rbx
+    lea rsi, [rel pr_s_None]
+    LOAD_NONE rdx
+    call add_exc_type_builtin
+
+    mov rdi, rbx
+    lea rsi, [rel pr_s_True]
+    lea rdx, [rel bool_true]
+    call add_exc_type_builtin
+
+    mov rdi, rbx
+    lea rsi, [rel pr_s_False]
+    lea rdx, [rel bool_false]
+    call add_exc_type_builtin
+
     ; __debug__ is True unless -O / -OO / PYTHONOPTIMIZE is active.
     extern main_sysflags
     mov rdi, rbx
