@@ -211,6 +211,10 @@ class mmap:
             raise BufferError("mmap: cannot create writable buffer")
         return memoryview(_core.as_buffer(self._handle, 1 if self._writable else 0))
 
+    def __release_buffer__(self, buffer):
+        if isinstance(buffer, memoryview):
+            buffer.release()
+
     def __del__(self):
         try:
             self.close()

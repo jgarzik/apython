@@ -1678,6 +1678,10 @@ memoryview.__delattr__/0
 memoryview.__delattr__/1
 memoryview.__delattr__/2
 memoryview.__delattr__/3
+memoryview.__delitem__/0
+memoryview.__delitem__/1
+memoryview.__delitem__/2
+memoryview.__delitem__/3
 memoryview.__enter__/0
 memoryview.__enter__/1
 memoryview.__enter__/2

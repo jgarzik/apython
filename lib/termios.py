@@ -6,7 +6,7 @@ The layout is Linux's struct termios on x86-64: four 32-bit flag words, a
 line discipline byte, NCCS control characters, then the two speeds.
 """
 
-import posix
+import posix as _posix
 
 class error(Exception):
     """What every one of these raises, as CPython's does -- NOT an OSError.
@@ -34,7 +34,7 @@ def _fd(fd):
 
 def _ioctl(fd, request, arg):
     try:
-        return posix._ioctl(fd, request, arg)
+        return _posix._ioctl(fd, request, arg)
     except OSError as exc:
         raise error(exc.errno, exc.strerror) from None
 

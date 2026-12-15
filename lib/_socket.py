@@ -14,11 +14,15 @@ here, where a family is a few lines rather than a new struct.
 import _socketcore as _c
 
 # The constants are the platform's, and the platform is Linux; _socketcore
-# carries them because that is where the ABI is known.
+# carries them because that is where the ABI is known.  Skip select/epoll and
+# raw errno constants that _socketcore shares with select.py.
+_SKIP_CORE_CONSTS = frozenset(("EAGAIN", "EBADF", "EINPROGRESS"))
 for _name in dir(_c):
-    if _name.isupper():
+    if (_name.isupper()
+            and not _name.startswith(("EPOLL", "POLL"))
+            and _name not in _SKIP_CORE_CONSTS):
         globals()[_name] = getattr(_c, _name)
-del _name
+del _name, _SKIP_CORE_CONSTS
 
 error = OSError
 timeout = TimeoutError
@@ -811,7 +815,7 @@ class socket(metaclass=_SocketMeta):
 
     def _check(self):
         if self._fd == -1:
-            raise OSError(EBADF, "Bad file descriptor")
+            raise OSError(_EBADF, "Bad file descriptor")
         return self._fd
 
     # --- blocking mode
@@ -841,7 +845,7 @@ class socket(metaclass=_SocketMeta):
         """Wait out one timeout, or raise it."""
         if self._timeout is None or self._timeout == 0:
             return False
-        events = POLLOUT if writing else POLLIN
+        events = _c.POLLOUT if writing else _c.POLLIN
         rem = self._timeout * 1000.0
         if rem > 0x7FFFFFFF:
             ms = 0x7FFFFFFF
@@ -892,11 +896,11 @@ class socket(metaclass=_SocketMeta):
 
     def connect_ex(self, address):
         err = _c.connect_ex(self._check(), _pack_addr(self._family, address, self._proto))
-        if err == EINPROGRESS and self._timeout is not None and self._timeout != 0:
+        if err == _EINPROGRESS and self._timeout is not None and self._timeout != 0:
             try:
                 self._wait(True)
             except TimeoutError:
-                return EAGAIN
+                return _EAGAIN
             err = self._error()
         return err
 
@@ -1109,9 +1113,9 @@ def socketpair(family=AF_UNIX, type=SOCK_STREAM, proto=0):
 
 
 try:
-    from errno import EBADF, EAGAIN, EINPROGRESS
+    from errno import EBADF as _EBADF, EAGAIN as _EAGAIN, EINPROGRESS as _EINPROGRESS
 except ImportError:
-    EBADF, EAGAIN, EINPROGRESS = 9, 11, 115
+    _EBADF, _EAGAIN, _EINPROGRESS = 9, 11, 115
 
 
 def _strerror(err):
@@ -1153,4 +1157,4 @@ __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
            "if_nameindex", "if_nametoindex", "if_indextoname",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
-__all__.extend([_n for _n in dir(_c) if _n.isupper()])
+__all__.extend([_n for _n in dir(_c) if _n.isupper() and _n in globals()])

@@ -2760,6 +2760,28 @@ DEF_FUNC memoryview_method_setitem
     ret
 END_FUNC memoryview_method_setitem
 
+;; memoryview.__delitem__: (rdi = args, rsi = nargs) -> rax = 0 (always raises TypeError)
+;; Fails: 0
+DEF_FUNC memoryview_method_delitem
+    REQUIRE_SELF memoryview_type, "__delitem__"
+    cmp rsi, 2
+    jne .mdd_bad
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    xor edx, edx                ; val = 0 -> delete
+    call memoryview_ass_subscript
+    ERR_M1 .mdd_fail
+    LOAD_NONE rax
+    leave
+    ret
+.mdd_bad:
+    SET_EXC exc_TypeError_type, "expected exactly one argument"
+.mdd_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC memoryview_method_delitem
+
 ;; memoryview.__len__: (rdi = args, rsi = nargs) -> rax = an int Value
 ;; Fails: 0
 DEF_FUNC memoryview_method_len

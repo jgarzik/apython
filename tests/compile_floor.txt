@@ -1143,6 +1143,7 @@ test_type_layout
 test_type_metatype
 test_type_qualname
 test_type_repr
+test_type_surface_parity
 test_type_three_arg
 test_typealias_scope_name
 test_typeparam_reserved

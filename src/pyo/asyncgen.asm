@@ -715,7 +715,7 @@ END_FUNC async_gen_athrow_new
 ;; which is what makes `await` on it legal.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL _agen_aclose_impl
+DEF_FUNC _agen_aclose_impl
     cmp rsi, 1
     jne .arity
     mov rdi, [rdi]
@@ -744,7 +744,7 @@ AAT_EXC   equ 8             ; the exception throw_args_exc settled on
 AAT_OWNED equ 16            ; non-zero when AAT_EXC is a reference of ours
 AAT_RECV  equ 24            ; the async generator
 AAT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL _agen_athrow_impl, AAT_FRAME
+DEF_FUNC _agen_athrow_impl, AAT_FRAME
     ; The receiver first, as a method descriptor checks it: nothing below
     ; should be built for an object that cannot take it.
     mov [rbp - AAT_RECV], rsi           ; nargs, across the check
@@ -1495,7 +1495,7 @@ END_FUNC _ags_close_impl
 ;; send when resumed (it does not resume the generator itself).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL _agen_asend_impl
+DEF_FUNC _agen_asend_impl
     cmp rsi, 2
     jne .arity
     mov rax, [rdi]              ; the async generator

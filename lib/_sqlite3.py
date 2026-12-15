@@ -6,13 +6,12 @@ GIL release), and C-to-Python callback trampolines; everything visible to
 Python lives here, imported by the unmodified CPython stdlib/sqlite3/ package.
 """
 
-import collections.abc
-import functools
-import os
-import sys
+import functools as _functools
+import os as _os
+import sys as _sys
 import _thread
-import warnings
-import weakref
+import warnings as _warnings
+import weakref as _weakref
 
 import _sqlite3core as _core
 
@@ -818,7 +817,7 @@ class Blob:
             idx = item.__index__()
         except AttributeError:
             raise TypeError("Blob indices must be integers") from None
-        if idx > sys.maxsize or idx < -sys.maxsize - 1:
+        if idx > _sys.maxsize or idx < -_sys.maxsize - 1:
             raise IndexError("cannot fit 'int' into an index-sized integer")
         blob_len = _core.blob_bytes(self._h)
         if idx < 0:
@@ -1132,7 +1131,7 @@ class Cursor:
             for i in range(num_params):
                 name = _core.bind_name(stmt_h, i + 1)
                 if name is not None and not name.startswith("?"):
-                    warnings.warn(
+                    _warnings.warn(
                         f"Binding {i + 1} ('{name}') is a named parameter, but you "
                         "supplied a sequence which requires nameless (qmark) "
                         "placeholders. Starting with Python 3.14 an "
@@ -1519,7 +1518,7 @@ class Connection:
         *,
         autocommit=LEGACY_TRANSACTION_CONTROL,
     ):
-        db_bytes = os.fsencode(database)
+        db_bytes = _os.fsencode(database)
         if b"\x00" in db_bytes:
             raise ValueError("embedded null byte")
         if not isinstance(timeout, (int, float)):
@@ -1543,7 +1542,7 @@ class Connection:
         if uri:
             flags |= _SQLITE_OPEN_URI
 
-        sys.audit("sqlite3.connect", database)
+        _sys.audit("sqlite3.connect", database)
 
         rc, db_h = _core.open(db_bytes, flags)
         if db_h == 0 and rc == SQLITE_NOMEM:
@@ -1570,12 +1569,12 @@ class Connection:
         self._statement_cache = None
         self._db = db_h
         try:
-            sys.audit("sqlite3.connect/handle", self)
+            _sys.audit("sqlite3.connect/handle", self)
         except BaseException:
             self._db = 0
             _core.close(db_h, 0)
             raise
-        self._statement_cache = functools.lru_cache(maxsize=int(cached_statements))(self)
+        self._statement_cache = _functools.lru_cache(maxsize=int(cached_statements))(self)
         self._initialized = True
 
         if ac is False:
@@ -1598,7 +1597,7 @@ class Connection:
             raise ProgrammingError("Cannot operate on a closed database.")
 
     def _register_cursor(self, cursor):
-        self._cursors.append(weakref.ref(cursor))
+        self._cursors.append(_weakref.ref(cursor))
 
     def _drop_unused_cursors(self):
         self._created_cursors += 1
@@ -1843,7 +1842,7 @@ class Connection:
         if rc != SQLITE_OK:
             _raise_sqlite_error(self._db)
         blob = Blob._from_handle(self, blob_h)
-        self._blobs.append(weakref.ref(blob))
+        self._blobs.append(_weakref.ref(blob))
         return blob
 
     def create_function(self, name, narg, func, *, deterministic=False):
@@ -2022,7 +2021,7 @@ class Connection:
             """Enable dynamic loading of SQLite extension modules."""
             self._check_thread()
             self._check_connection()
-            sys.audit("sqlite3.enable_load_extension", self, enable)
+            _sys.audit("sqlite3.enable_load_extension", self, enable)
             rc = _core.enable_load_extension(self._db, 1 if enable else 0)
             if rc != SQLITE_OK:
                 raise OperationalError("Error enabling load extension")
@@ -2031,7 +2030,7 @@ class Connection:
             """Load SQLite extension module."""
             self._check_thread()
             self._check_connection()
-            sys.audit("sqlite3.load_extension", self, name)
+            _sys.audit("sqlite3.load_extension", self, name)
             name_b = _encode_cstr(name, "name")
             entry_b = None if entrypoint is None else _encode_cstr(entrypoint, "entrypoint")
             rc, errmsg = _core.load_extension(self._db, name_b, entry_b)
