@@ -160,6 +160,7 @@ test_classmethod_metaclass
 test_cli
 test_cli_encoding_gaps
 test_cli_flags
+test_cli_importtime_platlibdir_locale
 test_cli_interactive
 test_closures
 test_cmath

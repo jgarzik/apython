@@ -167,6 +167,7 @@ retest test.test_code.CodeConstsTest.test_interned_string_default Behavioural Py
 retest test.test_code.CodeConstsTest.test_interned_string_in_frozenset Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeConstsTest.test_interned_string_in_tuple Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeConstsTest.test_interned_string_with_null Behavioural Python test guarded by cpython_only.
+retest test.test_c_locale_coercion.LocaleCoercionTests Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeLocationTest.test_code_new_empty Behavioural Python test guarded by cpython_only.
 retest test.test_code.CodeTest.test_code_equal_with_instrumentation Behavioural Python test guarded by cpython_only.
 retest test.test_collections.TestNamedTuple.test_field_descriptor Behavioural Python test guarded by cpython_only.

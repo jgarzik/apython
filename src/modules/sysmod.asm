@@ -697,12 +697,15 @@ DEF_FUNC sys_module_init, SMI_FRAME
     call sm_add_exe_paths
 
     ; --- sys.platlibdir ---
-    ; The directory name a platform puts its libraries in: "lib" everywhere
-    ; but the 64-bit RPM layouts, which use "lib64".  sysconfig reads it
-    ; unconditionally while building _CONFIG_VARS, so without it pydoc, cgitb
-    ; and everything downstream of them stopped at an AttributeError.
-    lea rdi, [rel sm_platlibdir]
+    ; The directory name a platform puts its libraries in: "lib" by default,
+    ; overridable via PYTHONPLATLIBDIR unless -E/-I was passed.
+    extern main_platlibdir
+    mov rsi, [rel main_platlibdir]
+    test rsi, rsi
+    jnz .sm_have_platlib
     lea rsi, [rel sm_lib]
+.sm_have_platlib:
+    lea rdi, [rel sm_platlibdir]
     mov rdx, r15
     call sm_add_str
 

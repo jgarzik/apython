@@ -1566,6 +1566,23 @@ DEF_FUNC_LOCAL main_record_xw
     push rdx
     sub rsp, 8
     mov rdi, rdx
+    lea rsi, [rel xopt_importtime]
+    call main_str_prefix
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .chk_pyc_pref_real
+    cmp byte [rdx + 10], 0
+    je .importtime_on
+    cmp byte [rdx + 10], '='
+    jne .chk_pyc_pref_real
+.importtime_on:
+    mov byte [rel main_import_time], 1
+    jmp .done
+.chk_pyc_pref_real:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
     lea rsi, [rel xopt_pycache_pref]
     call main_str_prefix
     add rsp, 8
@@ -2190,8 +2207,18 @@ DEF_FUNC_LOCAL main_env_flags
 .mef_unbuf2:
     CSTRING rdi, "PYTHONUNBUFFERED"
     call main_env_set
-    jz .mef_utf8
+    jz .mef_imptime
     mov byte [rel main_unbuffered], 1
+.mef_imptime:
+    CSTRING rdi, "PYTHONPROFILEIMPORTTIME"
+    call main_env_set
+    jz .mef_platlib
+    mov byte [rel main_import_time], 1
+.mef_platlib:
+    CSTRING rdi, "PYTHONPLATLIBDIR"
+    call main_env_set
+    jz .mef_utf8
+    mov [rel main_platlibdir], rax
 .mef_utf8:
     cmp byte [rel main_utf8_override], 0
     jne .mef_intmax
@@ -2233,6 +2260,10 @@ DEF_FUNC_LOCAL main_env_flags
     CSTRING rdi, "invalid PYTHONINTMAXSTRDIGITS environment variable"
     call main_config_error
 .mef_out:
+    ; PEP 538: coerce legacy C/POSIX LC_CTYPE locale to C.UTF-8/C.utf8/UTF-8
+    ; before querying nl_langinfo(CODESET) for PEP 540 / fsencoding.
+    call main_coerce_c_locale
+
     ; Detect C/POSIX ASCII locale for both PEP 540 auto-UTF-8 mode and
     ; explicit -X utf8=0 / PYTHONUTF8=0 ASCII argv/fsencoding behavior.
     extern nl_langinfo
@@ -2270,6 +2301,141 @@ DEF_FUNC_LOCAL main_env_flags
     leave
     ret
 END_FUNC main_env_flags
+
+;; ============================================================================
+;; main_coerce_c_locale() -> nothing
+;; PEP 538 C locale coercion: if LC_CTYPE is "C" and LC_ALL is unset/empty and
+;; PYTHONCOERCECLOCALE != "0", try C.UTF-8, C.utf8, UTF-8, export LC_CTYPE,
+;; and emit warnings when PYTHONCOERCECLOCALE=warn.
+;; ============================================================================
+MCC_EN   equ 8
+MCC_WARN equ 16
+MCC_TGT  equ 24
+MCC_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+extern setenv
+DEF_FUNC_LOCAL main_coerce_c_locale, MCC_FRAME
+    push rbx
+    push r12
+    mov qword [rbp - MCC_EN], 1
+    mov qword [rbp - MCC_WARN], 0
+
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .check_loc
+    CSTRING rdi, "PYTHONCOERCECLOCALE"
+    call getenv wrt ..plt
+    test rax, rax
+    jz .check_loc
+    cmp byte [rax], 0
+    je .check_loc
+    mov rbx, rax
+    mov rdi, rbx
+    CSTRING rsi, "0"
+    call ap_strcmp
+    test eax, eax
+    jnz .chk_warn
+    mov qword [rbp - MCC_EN], 0
+    jmp .check_loc
+.chk_warn:
+    mov rdi, rbx
+    CSTRING rsi, "warn"
+    call ap_strcmp
+    test eax, eax
+    jnz .check_loc
+    mov qword [rbp - MCC_WARN], 1
+
+.check_loc:
+    ; Only act if current LC_CTYPE is "C"
+    xor edi, edi                ; LC_CTYPE = 0
+    xor esi, esi                ; query
+    call setlocale wrt ..plt
+    test rax, rax
+    jz .done
+    mov rdi, rax
+    CSTRING rsi, "C"
+    call ap_strcmp
+    test eax, eax
+    jnz .done
+
+    ; If LC_ALL is set and non-empty, coercion cannot override it
+    CSTRING rdi, "LC_ALL"
+    call getenv wrt ..plt
+    test rax, rax
+    jz .lc_all_empty
+    cmp byte [rax], 0
+    jne .cannot_coerce
+.lc_all_empty:
+    cmp qword [rbp - MCC_EN], 0
+    je .done
+
+    lea r12, [rel mcc_targets]
+.try_target:
+    mov rbx, [r12]
+    test rbx, rbx
+    jz .restore_and_warn
+    xor edi, edi                ; LC_CTYPE = 0
+    mov rsi, rbx
+    call setlocale wrt ..plt
+    test rax, rax
+    jz .next_target
+    mov edi, 14                 ; CODESET
+    call nl_langinfo wrt ..plt
+    test rax, rax
+    jz .next_target
+    cmp byte [rax], 0
+    je .next_target
+
+    ; Candidate locale works! Export LC_CTYPE and re-apply LC_CTYPE from env.
+    mov [rbp - MCC_TGT], rbx
+    CSTRING rdi, "LC_CTYPE"
+    mov rsi, rbx
+    mov edx, 1                  ; overwrite
+    call setenv wrt ..plt
+    test eax, eax
+    jnz .restore_and_warn
+
+    cmp qword [rbp - MCC_WARN], 0
+    je .reapply
+    mov edi, 2
+    lea rsi, [rel mcc_warn_prefix]
+    mov edx, mcc_warn_prefix_len
+    call sys_write
+    mov rdi, [rbp - MCC_TGT]
+    call ap_strlen
+    mov rdx, rax
+    mov edi, 2
+    mov rsi, [rbp - MCC_TGT]
+    call sys_write
+    mov edi, 2
+    lea rsi, [rel mcc_warn_suffix]
+    mov edx, mcc_warn_suffix_len
+    call sys_write
+.reapply:
+    xor edi, edi                ; LC_CTYPE = 0 (keep LC_NUMERIC in "C")
+    CSTRING rsi, ""
+    call setlocale wrt ..plt
+    jmp .done
+
+.next_target:
+    add r12, 8
+    jmp .try_target
+
+.restore_and_warn:
+    xor edi, edi
+    CSTRING rsi, "C"
+    call setlocale wrt ..plt
+.cannot_coerce:
+    cmp qword [rbp - MCC_WARN], 0
+    je .done
+    mov edi, 2
+    lea rsi, [rel mcc_legacy_warn]
+    mov edx, mcc_legacy_warn_len
+    call sys_write
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC main_coerce_c_locale
 
 ;; main_find_xoption(rdi = name) -> pointer to suffix (NUL or '=') or 0
 ;; CPython reads the first matching option for configuration.
@@ -2929,8 +3095,12 @@ main_posix_locale: resb 1
 main_int_max_set: resb 1
 main_force_hash_random: resb 1
 main_pycache_override: resb 1
+global main_import_time
+main_import_time: resb 1
 alignb 8
 main_pycache_prefix: resq 1
+global main_platlibdir
+main_platlibdir: resq 1
 global main_sysflags
 main_sysflags: resb SYSFLAGS_COUNT     ; sys.flags, by SF_ index (macros.inc)
 MAIN_OPT_MAX equ 32
@@ -2957,7 +3127,28 @@ chbp_v_default:     db "default", 0
 chbp_v_always:      db "always", 0
 chbp_v_never:       db "never", 0
 xopt_warn_def_enc:  db "warn_default_encoding", 0
+xopt_importtime:    db "importtime", 0
 xopt_no_debug_ranges: db "no_debug_ranges", 0
+mcc_t_cutf8_u:      db "C.UTF-8", 0
+mcc_t_cutf8_l:      db "C.utf8", 0
+mcc_t_utf8:         db "UTF-8", 0
+align 8
+mcc_targets:
+    dq mcc_t_cutf8_u
+    dq mcc_t_cutf8_l
+    dq mcc_t_utf8
+    dq 0
+mcc_warn_prefix:
+    db "Python detected LC_CTYPE=C: LC_CTYPE coerced to "
+mcc_warn_prefix_len equ $ - mcc_warn_prefix
+mcc_warn_suffix:
+    db " (set another locale or PYTHONCOERCECLOCALE=0 to disable this locale coercion behavior).", 10
+mcc_warn_suffix_len equ $ - mcc_warn_suffix
+mcc_legacy_warn:
+    db "Python runtime initialized with LC_CTYPE=C (a locale with default ASCII encoding), "
+    db "which may cause Unicode compatibility problems. Using C.UTF-8, C.utf8, or UTF-8 "
+    db "(if available) as alternative Unicode-compatible locales is recommended.", 10
+mcc_legacy_warn_len equ $ - mcc_legacy_warn
 xopt_pycache_pref:  db "pycache_prefix", 0
 xopt_frozen_modules: db "frozen_modules", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
@@ -3038,6 +3229,7 @@ help_msg_len equ $ - help_msg
 help_env_msg:
     db "Environment variables:", 10
     db "PYTHONBREAKPOINT  : callable invoked by breakpoint()", 10
+    db "PYTHONCOERCECLOCALE: control C locale coercion (0, warn, or enabled)", 10
     db "PYTHONDEBUG       : turn on parser debugging output", 10
     db "PYTHONDEVMODE     : enable development mode", 10
     db "PYTHONDONTWRITEBYTECODE: do not write .pyc files on import", 10
@@ -3051,6 +3243,8 @@ help_env_msg:
     db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
     db "PYTHONPATH        : ':'-separated list of directories prefixed to the default module search path", 10
+    db "PYTHONPLATLIBDIR  : override sys.platlibdir", 10
+    db "PYTHONPROFILEIMPORTTIME: show how long each import takes (-X importtime)", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
     db "PYTHONSTARTUP     : file executed on interactive startup", 10
@@ -3066,6 +3260,7 @@ help_xopt_msg:
     db "-X dev                : enable Python Development Mode", 10
     db "-X faulthandler       : dump Python traceback on fatal signals", 10
     db "-X frozen_modules=[on|off]: whether or not frozen modules should be used", 10
+    db "-X importtime         : show how long each import takes", 10
     db "-X int_max_str_digits=N: limit the size of int<->str conversions", 10
     db "-X no_debug_ranges    : don't include extra location information in code objects", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
