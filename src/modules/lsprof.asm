@@ -1069,7 +1069,10 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
 
 .lrc_bound:
     ; Bound builtin method (e.g. a = lst.append; a(1)): canonicalize key to
-    ; the descriptor on func_owner->tp_dict (func_name is already PyStrObject*).
+    ; the descriptor on func_owner->tp_dict (func_name is already PyStrObject*),
+    ; while keeping userObj = rbx so lsprof_normalize_user_obj always sees the
+    ; PyBuiltinObject and normalizes descriptors (including classmethod_descriptor)
+    ; to a descriptive string.
     mov rsi, [rbx + PyBuiltinObject.func_name]
     test rsi, rsi
     jz .lrc_fallback_key
@@ -1077,7 +1080,7 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     call type_lookup_cached
     test rax, rax
     jz .lrc_fallback_key
-    mov rdx, rax
+    mov rdx, rbx
     pop rbx
     leave
     ret
