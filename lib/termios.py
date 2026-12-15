@@ -34,7 +34,7 @@ def _fd(fd):
 
 def _ioctl(fd, request, arg):
     try:
-        return posix.ioctl(fd, request, arg)
+        return posix._ioctl(fd, request, arg)
     except OSError as exc:
         raise error(exc.errno, exc.strerror) from None
 

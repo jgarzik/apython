@@ -249,6 +249,7 @@ retest test.test_pickle.PyIdPersPicklerTests.test_unpickler_reference_cycle Beha
 retest test.test_platform.PlatformTest.test__comparable_version Behavioural Python test guarded by cpython_only.
 retest test.test_poll.PollTests.test_poll_c_limits Behavioural Python test guarded by cpython_only.
 retest test.test_posix.PosixTester.test_pipe2_c_limits Behavioural Python test guarded by cpython_only.
+retest test.test_posixpath.PosixPathTest.test_fast_paths_in_use Behavioural Python test guarded by cpython_only.
 retest test.test_random.TestRawMersenneTwister.test_bug_41052 Behavioural Python test guarded by cpython_only.
 retest test.test_random.TestRawMersenneTwister.test_bug_42008 Behavioural Python test guarded by cpython_only.
 retest test.test_re.DebugTests Behavioural Python test guarded by cpython_only.

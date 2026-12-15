@@ -66,15 +66,41 @@ extern chroot
 extern confstr
 extern fpathconf
 extern pathconf
+extern fdatasync
+extern sync
+extern killpg
+extern nice
+extern getloadavg
+extern getlogin
+extern ctermid
+extern ttyname
+extern tcgetpgrp
 
 PS_F_SETFD         equ 2
 PS_FD_CLOEXEC      equ 1
 PS_AT_FDCWD        equ -100
+PS_O_FSYNC         equ 0x101000
+PS_PIDFD_NONBLOCK  equ 0x800
 PS_EFD_SEMAPHORE   equ 1
 PS_EFD_CLOEXEC     equ 0o2000000
 PS_EFD_NONBLOCK    equ 0o4000
 PS_MFD_CLOEXEC     equ 1
 PS_MFD_ALLOW_SEAL  equ 2
+PS_MFD_HUGETLB     equ 4
+PS_MFD_HUGE_SHIFT  equ 26
+PS_MFD_HUGE_MASK   equ 0x3f
+PS_MFD_HUGE_64KB   equ (16 << 26)
+PS_MFD_HUGE_512KB  equ (19 << 26)
+PS_MFD_HUGE_1MB    equ (20 << 26)
+PS_MFD_HUGE_2MB    equ (21 << 26)
+PS_MFD_HUGE_8MB    equ (23 << 26)
+PS_MFD_HUGE_16MB   equ (24 << 26)
+PS_MFD_HUGE_32MB   equ (25 << 26)
+PS_MFD_HUGE_256MB  equ (28 << 26)
+PS_MFD_HUGE_512MB  equ (29 << 26)
+PS_MFD_HUGE_1GB    equ (30 << 26)
+PS_MFD_HUGE_2GB    equ (31 << 26)
+PS_MFD_HUGE_16GB   equ (34 << 26)
 PS_F_ULOCK         equ 0
 PS_F_LOCK          equ 1
 PS_F_TLOCK         equ 2
@@ -2463,6 +2489,291 @@ DEF_FUNC_LOCAL psys_add_dict_table, PADT_FRAME
 END_FUNC psys_add_dict_table
 
 ;; ============================================================================
+;; fdatasync(fd) -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL psys_fdatasync, 16 ; + 0 pushes = 16, 16-aligned
+    NO_KEYWORDS_RET "fdatasync() takes no keyword arguments", .fail
+    cmp rsi, 1
+    jne .bad_arity
+    mov rdi, [rdi + ARG0]
+    call obj_as_index
+    ERR_M1 .fail
+    mov edi, eax
+    ALLOW_THREADS_BEGIN
+    call fdatasync wrt ..plt
+    ALLOW_THREADS_END
+    test eax, eax
+    js .oserr
+    RET_NONE
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "fdatasync() takes exactly 1 argument"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_fdatasync
+
+;; ============================================================================
+;; sync() -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL psys_sync
+    NO_KEYWORDS_RET "sync() takes no keyword arguments", .fail
+    test rsi, rsi
+    jnz .bad_arity
+    ALLOW_THREADS_BEGIN
+    call sync wrt ..plt
+    ALLOW_THREADS_END
+    RET_NONE
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "sync() takes no arguments"
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_sync
+
+;; ============================================================================
+;; killpg(pgid, signal) -> None
+;; Fails: 0
+;; ============================================================================
+PKP_ARGS  equ 8
+PKP_PGID  equ 16
+PKP_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL psys_killpg, PKP_FRAME
+    NO_KEYWORDS_RET "killpg() takes no keyword arguments", .fail
+    cmp rsi, 2
+    jne .bad_arity
+    mov [rbp - PKP_ARGS], rdi
+    mov rdi, [rdi + ARG0]
+    call obj_as_index
+    ERR_M1 .fail
+    mov [rbp - PKP_PGID], rax
+    mov rax, [rbp - PKP_ARGS]
+    mov rdi, [rax + ARG1]
+    call obj_as_index
+    ERR_M1 .fail
+    mov esi, eax
+    mov edi, [rbp - PKP_PGID]
+    call killpg wrt ..plt
+    test eax, eax
+    js .oserr
+    RET_NONE
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "killpg() takes exactly 2 arguments"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_killpg
+
+;; ============================================================================
+;; nice(increment) -> int
+;; Fails: 0
+;; ============================================================================
+PNI_INC   equ 8
+PNI_RES   equ 16
+PNI_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL psys_nice, PNI_FRAME
+    NO_KEYWORDS_RET "nice() takes no keyword arguments", .fail
+    cmp rsi, 1
+    jne .bad_arity
+    mov rdi, [rdi + ARG0]
+    call obj_as_index
+    ERR_M1 .fail
+    mov [rbp - PNI_INC], rax
+    call __errno_location
+    mov dword [rax], 0
+    mov edi, [rbp - PNI_INC]
+    call nice wrt ..plt
+    movsxd rax, eax
+    mov [rbp - PNI_RES], rax
+    cmp rax, -1
+    jne .ok
+    call __errno_location
+    cmp dword [rax], 0
+    jne .oserr
+.ok:
+    mov rax, [rbp - PNI_RES]
+    V_PACK_I64 rax, rcx
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "nice() takes exactly 1 argument"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_nice
+
+;; ============================================================================
+;; getloadavg() -> (float, float, float)
+;; Fails: 0
+;; ============================================================================
+GLA_ARR   equ 24                ; double[3] at -24..-1
+GLA_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL psys_getloadavg, GLA_FRAME
+    NO_KEYWORDS_RET "getloadavg() takes no keyword arguments", .fail
+    test rsi, rsi
+    jnz .bad_arity
+    lea rdi, [rbp - GLA_ARR]
+    mov esi, 3
+    call getloadavg wrt ..plt
+    cmp eax, 3
+    jne .unavail
+    mov edi, 3
+    call tuple_new
+    ERR_NULL .fail
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - GLA_ARR]
+    V_FROM_F64 rdx, r8
+    mov [rcx], rdx
+    mov rdx, [rbp - GLA_ARR + 8]
+    V_FROM_F64 rdx, r8
+    mov [rcx + 8], rdx
+    mov rdx, [rbp - GLA_ARR + 16]
+    V_FROM_F64 rdx, r8
+    mov [rcx + 16], rdx
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "getloadavg() takes no arguments"
+    jmp .fail
+.unavail:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_getloadavg
+
+;; ============================================================================
+;; getlogin() -> str
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL psys_getlogin
+    NO_KEYWORDS_RET "getlogin() takes no keyword arguments", .fail
+    test rsi, rsi
+    jnz .bad_arity
+    call getlogin wrt ..plt
+    test rax, rax
+    jz .oserr
+    mov rdi, rax
+    call str_from_cstr_heap
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "getlogin() takes no arguments"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_getlogin
+
+;; ============================================================================
+;; ctermid() -> str
+;; Fails: 0
+;; ============================================================================
+CTM_BUF   equ 64
+CTM_FRAME equ 64                ; + 0 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL psys_ctermid, CTM_FRAME
+    NO_KEYWORDS_RET "ctermid() takes no keyword arguments", .fail
+    test rsi, rsi
+    jnz .bad_arity
+    lea rdi, [rbp - CTM_BUF]
+    call ctermid wrt ..plt
+    mov rdi, rax
+    call str_from_cstr_heap
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "ctermid() takes no arguments"
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_ctermid
+
+;; ============================================================================
+;; ttyname(fd) -> str
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL psys_ttyname
+    NO_KEYWORDS_RET "ttyname() takes no keyword arguments", .fail
+    cmp rsi, 1
+    jne .bad_arity
+    mov rdi, [rdi + ARG0]
+    call obj_as_index
+    ERR_M1 .fail
+    mov edi, eax
+    call ttyname wrt ..plt
+    test rax, rax
+    jz .oserr
+    mov rdi, rax
+    call str_from_cstr_heap
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "ttyname() takes exactly 1 argument"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_ttyname
+
+;; ============================================================================
+;; tcgetpgrp(fd) -> int
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL psys_tcgetpgrp
+    NO_KEYWORDS_RET "tcgetpgrp() takes no keyword arguments", .fail
+    cmp rsi, 1
+    jne .bad_arity
+    mov rdi, [rdi + ARG0]
+    call obj_as_index
+    ERR_M1 .fail
+    mov edi, eax
+    call tcgetpgrp wrt ..plt
+    test eax, eax
+    js .oserr
+    movsxd rax, eax
+    V_PACK_I64 rax, rcx
+    leave
+    ret
+.bad_arity:
+    SET_EXC exc_TypeError_type, "tcgetpgrp() takes exactly 1 argument"
+    jmp .fail
+.oserr:
+    call psys_ret_errno
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC psys_tcgetpgrp
+
+;; ============================================================================
 ;; posixsys_register(rdi = posix module dict) -> void
 ;; ============================================================================
 PSYR_ENT   equ 8
@@ -2501,6 +2812,15 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     MODULE_ADD_FUNC psys_confstr,         psys_n_confstr
     MODULE_ADD_FUNC psys_fpathconf,       psys_n_fpathconf
     MODULE_ADD_FUNC psys_pathconf,        psys_n_pathconf
+    MODULE_ADD_FUNC psys_fdatasync,       psys_n_fdatasync
+    MODULE_ADD_FUNC psys_sync,            psys_n_sync
+    MODULE_ADD_FUNC psys_killpg,          psys_n_killpg
+    MODULE_ADD_FUNC psys_nice,            psys_n_nice
+    MODULE_ADD_FUNC psys_getloadavg,      psys_n_getloadavg
+    MODULE_ADD_FUNC psys_getlogin,        psys_n_getlogin
+    MODULE_ADD_FUNC psys_ctermid,         psys_n_ctermid
+    MODULE_ADD_FUNC psys_ttyname,         psys_n_ttyname
+    MODULE_ADD_FUNC psys_tcgetpgrp,       psys_n_tcgetpgrp
 
     ; waitid_result structseq
     lea rdi, [rel waitid_result_type]
@@ -2654,6 +2974,15 @@ psys_n_confstr_names:   db "confstr_names", 0
 psys_n_fpathconf:       db "fpathconf", 0
 psys_n_pathconf:        db "pathconf", 0
 psys_n_pathconf_names:  db "pathconf_names", 0
+psys_n_fdatasync:       db "fdatasync", 0
+psys_n_sync:            db "sync", 0
+psys_n_killpg:          db "killpg", 0
+psys_n_nice:            db "nice", 0
+psys_n_getloadavg:      db "getloadavg", 0
+psys_n_getlogin:        db "getlogin", 0
+psys_n_ctermid:         db "ctermid", 0
+psys_n_ttyname:         db "ttyname", 0
+psys_n_tcgetpgrp:       db "tcgetpgrp", 0
 
 %macro PSCONST 2
     section .rodata
@@ -2667,11 +2996,28 @@ psys_n_pathconf_names:  db "pathconf_names", 0
     dq %1, %2
 %endmacro
 
+ps_c_O_FSYNC:           db "O_FSYNC", 0
+ps_c_PIDFD_NONBLOCK:    db "PIDFD_NONBLOCK", 0
 ps_c_EFD_SEMAPHORE:     db "EFD_SEMAPHORE", 0
 ps_c_EFD_CLOEXEC:       db "EFD_CLOEXEC", 0
 ps_c_EFD_NONBLOCK:      db "EFD_NONBLOCK", 0
 ps_c_MFD_CLOEXEC:       db "MFD_CLOEXEC", 0
 ps_c_MFD_ALLOW_SEAL:    db "MFD_ALLOW_SEALING", 0
+ps_c_MFD_HUGETLB:       db "MFD_HUGETLB", 0
+ps_c_MFD_HUGE_SHIFT:    db "MFD_HUGE_SHIFT", 0
+ps_c_MFD_HUGE_MASK:     db "MFD_HUGE_MASK", 0
+ps_c_MFD_HUGE_64KB:     db "MFD_HUGE_64KB", 0
+ps_c_MFD_HUGE_512KB:    db "MFD_HUGE_512KB", 0
+ps_c_MFD_HUGE_1MB:      db "MFD_HUGE_1MB", 0
+ps_c_MFD_HUGE_2MB:      db "MFD_HUGE_2MB", 0
+ps_c_MFD_HUGE_8MB:      db "MFD_HUGE_8MB", 0
+ps_c_MFD_HUGE_16MB:     db "MFD_HUGE_16MB", 0
+ps_c_MFD_HUGE_32MB:     db "MFD_HUGE_32MB", 0
+ps_c_MFD_HUGE_256MB:    db "MFD_HUGE_256MB", 0
+ps_c_MFD_HUGE_512MB:    db "MFD_HUGE_512MB", 0
+ps_c_MFD_HUGE_1GB:      db "MFD_HUGE_1GB", 0
+ps_c_MFD_HUGE_2GB:      db "MFD_HUGE_2GB", 0
+ps_c_MFD_HUGE_16GB:     db "MFD_HUGE_16GB", 0
 ps_c_F_ULOCK:           db "F_ULOCK", 0
 ps_c_F_LOCK:            db "F_LOCK", 0
 ps_c_F_TLOCK:           db "F_TLOCK", 0
@@ -2679,11 +3025,28 @@ ps_c_F_TEST:            db "F_TEST", 0
 
 align 8
 psys_consts:
+    dq ps_c_O_FSYNC,        PS_O_FSYNC
+    dq ps_c_PIDFD_NONBLOCK, PS_PIDFD_NONBLOCK
     dq ps_c_EFD_SEMAPHORE,  PS_EFD_SEMAPHORE
     dq ps_c_EFD_CLOEXEC,    PS_EFD_CLOEXEC
     dq ps_c_EFD_NONBLOCK,   PS_EFD_NONBLOCK
     dq ps_c_MFD_CLOEXEC,    PS_MFD_CLOEXEC
     dq ps_c_MFD_ALLOW_SEAL, PS_MFD_ALLOW_SEAL
+    dq ps_c_MFD_HUGETLB,    PS_MFD_HUGETLB
+    dq ps_c_MFD_HUGE_SHIFT, PS_MFD_HUGE_SHIFT
+    dq ps_c_MFD_HUGE_MASK,  PS_MFD_HUGE_MASK
+    dq ps_c_MFD_HUGE_64KB,  PS_MFD_HUGE_64KB
+    dq ps_c_MFD_HUGE_512KB, PS_MFD_HUGE_512KB
+    dq ps_c_MFD_HUGE_1MB,   PS_MFD_HUGE_1MB
+    dq ps_c_MFD_HUGE_2MB,   PS_MFD_HUGE_2MB
+    dq ps_c_MFD_HUGE_8MB,   PS_MFD_HUGE_8MB
+    dq ps_c_MFD_HUGE_16MB,  PS_MFD_HUGE_16MB
+    dq ps_c_MFD_HUGE_32MB,  PS_MFD_HUGE_32MB
+    dq ps_c_MFD_HUGE_256MB, PS_MFD_HUGE_256MB
+    dq ps_c_MFD_HUGE_512MB, PS_MFD_HUGE_512MB
+    dq ps_c_MFD_HUGE_1GB,   PS_MFD_HUGE_1GB
+    dq ps_c_MFD_HUGE_2GB,   PS_MFD_HUGE_2GB
+    dq ps_c_MFD_HUGE_16GB,  PS_MFD_HUGE_16GB
     dq ps_c_F_ULOCK,        PS_F_ULOCK
     dq ps_c_F_LOCK,         PS_F_LOCK
     dq ps_c_F_TLOCK,        PS_F_TLOCK

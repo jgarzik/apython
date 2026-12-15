@@ -291,16 +291,16 @@ def test_prlimit_takes_two_or_four():
     never applied and the call reported success."""
     import posix
     import resource
-    if not hasattr(posix, "prlimit"):
+    if not hasattr(posix, "_prlimit"):
         return                      # CPython keeps prlimit in `resource` only
-    soft, hard = posix.prlimit(0, resource.RLIMIT_NOFILE)
+    soft, hard = posix._prlimit(0, resource.RLIMIT_NOFILE)
     try:
-        posix.prlimit(0, resource.RLIMIT_NOFILE, 512)
+        posix._prlimit(0, resource.RLIMIT_NOFILE, 512)
     except TypeError as e:
         assert "2 or 4" in str(e), e
     else:
         raise AssertionError("three arguments were accepted")
-    assert posix.prlimit(0, resource.RLIMIT_NOFILE) == (soft, hard)
+    assert posix._prlimit(0, resource.RLIMIT_NOFILE) == (soft, hard)
 
 
 for fn in (test_fcntl_descriptor_flags,

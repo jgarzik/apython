@@ -806,6 +806,7 @@ test_posix_edges_p8
 test_posix_files
 test_posix_identity
 test_posix_more
+test_posix_parity_gaps
 test_posix_pathlike
 test_posix_phase2
 test_posix_process

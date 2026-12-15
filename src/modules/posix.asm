@@ -2830,6 +2830,8 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_prlimit, pm_n_prlimit
     extern posix_getrusage
     MODULE_ADD_FUNC posix_getrusage, pm_n_getrusage
+    extern posix_path_normpath
+    MODULE_ADD_FUNC posix_path_normpath, pm_n_path_normpath
     MODULE_ADD_FUNC posix_ftruncate, pm_n_ftruncate
     MODULE_ADD_FUNC posix_chdir, pm_n_chdir
     MODULE_ADD_FUNC posix_truncate, pm_n_truncate
@@ -3037,13 +3039,14 @@ global pm_msg_fspath
 pm_msg_fspath:   db ".__fspath__() to return str or bytes, not ", 0
 pm_n_umask:      db "umask", 0
 pm_n_isatty:     db "isatty", 0
-pm_n_ioctl:      db "ioctl", 0
-pm_n_fcntl:      db "fcntl", 0
+pm_n_ioctl:      db "_ioctl", 0
+pm_n_fcntl:      db "_fcntl", 0
 pm_n_set_blocking: db "set_blocking", 0
 pm_n_get_blocking: db "get_blocking", 0
-pm_n_flock:      db "flock", 0
-pm_n_prlimit:    db "prlimit", 0
-pm_n_getrusage:  db "getrusage", 0
+pm_n_flock:      db "_flock", 0
+pm_n_prlimit:    db "_prlimit", 0
+pm_n_getrusage:  db "_getrusage", 0
+pm_n_path_normpath: db "_path_normpath", 0
 pm_n_ftruncate:  db "ftruncate", 0
 pm_n_chdir:      db "chdir", 0
 pm_n_truncate:   db "truncate", 0
