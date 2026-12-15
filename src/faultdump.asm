@@ -763,3 +763,195 @@ DEF_FUNC faultdump_dump, 24
     leave
     ret
 END_FUNC faultdump_dump
+
+;; fd_dump_live_current(edi = fd, esi = style, edx = gc, ecx = leading_blank)
+;;   -> eax = 1 if printed, with style 0 = Stack, 2 = Current thread
+;; Async-signal-safe: walks the interrupted thread's own frozen frame chain
+;; and formats one frame at a time into a bounded stack buffer.
+FDL_BUF_CAP equ 10112           ; >= 2 * FD_CHARS * 10 + 64 (10064), 16-aligned
+FDL_STYLE   equ 8
+FDL_GC      equ 16
+FDL_CODE    equ 24
+FDL_BUF     equ 24 + FDL_BUF_CAP
+FDL_FRAME   equ FDL_BUF         ; 10136 + 5 pushes (40) = 10176, 16-aligned
+DEF_FUNC_LOCAL fd_dump_live_current, FDL_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebx, edi                ; fd
+    mov [rbp - FDL_STYLE], esi
+    mov [rbp - FDL_GC], edx
+    mov r14d, ecx               ; leading_blank
+
+    mov r12, [gs:ThreadState.eval_saved_r12]
+.find_first:
+    test r12, r12
+    jz .skip
+    cmp qword [r12 + PyFrame.disp_ip], 0
+    je .find_next
+    mov rdi, r12
+    call fd_is_thread_shim
+    test eax, eax
+    jz .have_frame
+.find_next:
+    mov r12, [r12 + PyFrame.prev_frame]
+    jmp .find_first
+
+.have_frame:
+    test r14d, r14d
+    jz .heading
+    mov edi, ebx
+    lea rsi, [rel fd_nl]
+    mov edx, 1
+    call faultdump_write
+.heading:
+    lea rdi, [rbp - FDL_BUF]
+    cmp dword [rbp - FDL_STYLE], 0
+    je .h_stack
+    FD_APPEND fd_current
+    mov rsi, [gs:ThreadState.ts_ident]
+    mov edx, 16
+    call fd_put_hex
+    FD_APPEND fd_heading
+    jmp .h_write
+.h_stack:
+    FD_APPEND fd_stack
+.h_write:
+    lea rsi, [rbp - FDL_BUF]
+    mov rdx, rdi
+    sub rdx, rsi
+    mov edi, ebx
+    call faultdump_write
+
+    cmp dword [rbp - FDL_GC], 0
+    je .frames
+    mov edi, ebx
+    lea rsi, [rel fd_gc]
+    mov edx, fd_gc_len
+    call faultdump_write
+
+.frames:
+    mov r13d, FD_FRAMES
+.frame:
+    cmp qword [r12 + PyFrame.disp_ip], 0
+    je .advance
+    mov rdi, r12
+    call fd_is_thread_shim
+    test eax, eax
+    jnz .advance
+    mov rax, [r12 + PyFrame.code]
+    test rax, rax
+    jz .advance
+    mov [rbp - FDL_CODE], rax
+    lea rdi, [rbp - FDL_BUF]
+    FD_APPEND fd_file
+    mov rax, [rbp - FDL_CODE]
+    mov rsi, [rax + PyCodeObject.co_filename]
+    test rsi, rsi
+    jz .no_file
+    call fd_put_name
+.no_file:
+    FD_APPEND fd_line
+    mov r15, rdi
+    mov rdi, r12
+    call faultdump_line
+    mov rdi, r15
+    mov esi, eax
+    call fd_put_number
+    FD_APPEND fd_function
+    mov rax, [rbp - FDL_CODE]
+    mov rsi, [rax + PyCodeObject.co_name]
+    test rsi, rsi
+    jz .no_name
+    call fd_put_name
+.no_name:
+    mov byte [rdi], 10
+    inc rdi
+    lea rsi, [rbp - FDL_BUF]
+    mov rdx, rdi
+    sub rdx, rsi
+    mov edi, ebx
+    call faultdump_write
+    dec r13d
+.advance:
+    mov r12, [r12 + PyFrame.prev_frame]
+    test r12, r12
+    jz .printed
+    test r13d, r13d
+    jnz .frame
+    mov edi, ebx
+    lea rsi, [rel fd_ellipsis]
+    mov edx, fd_ellipsis_len
+    call faultdump_write
+.printed:
+    mov eax, 1
+    jmp .done
+.skip:
+    xor eax, eax
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC fd_dump_live_current
+
+;; faultdump_dump_signal(edi = fd, esi = all_threads, edx = current Linux tid,
+;;                       ecx = report GC state) -> nothing, signal-safe
+;; Dumps other threads from their published FaultSlots (when all_threads != 0),
+;; then dumps the interrupted current thread directly from its live frame chain.
+FDDS_GC    equ 8
+FDDS_FRAME equ 24               ; + 5 pushes = 64, 16-aligned
+DEF_FUNC faultdump_dump_signal, FDDS_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebx, edi                ; fd
+    mov r12d, edx               ; current tid
+    mov [rbp - FDDS_GC], ecx
+    xor r15d, r15d              ; printed_any
+    test esi, esi
+    jz .local_only
+    lea r13, [rel fd_slots]
+    mov r14d, FD_THREADS
+.next:
+    mov rdx, [r13 + FaultSlot.tid]
+    test rdx, rdx
+    jle .advance
+    cmp rdx, r12
+    je .advance
+    mov edi, ebx
+    mov rsi, r13
+    mov ecx, 1
+    xor r8d, r8d
+    mov r9d, r15d
+    call fd_dump_slot
+    or r15d, eax
+.advance:
+    add r13, FaultSlot_size
+    dec r14d
+    jnz .next
+    mov esi, 2                  ; Current thread 0x...
+    jmp .local
+.local_only:
+    xor esi, esi                ; Stack (most recent call first):
+.local:
+    mov edi, ebx
+    mov edx, [rbp - FDDS_GC]
+    and rdx, [rel gc_collecting]
+    mov ecx, r15d
+    call fd_dump_live_current
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC faultdump_dump_signal

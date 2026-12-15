@@ -700,7 +700,7 @@ DEF_FUNC_BARE eval_hook_thunk
 .eht_not_fused:
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
-    test qword [rel eval_hook_mask], 12
+    test qword [rel eval_hook_mask], 8
     jz .eht_no_snapshot
     ; A native call can block or fault before the next dispatch. Publish
     ; its exact call site. Sample other bytecode so -X dev does not spend
