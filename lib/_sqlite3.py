@@ -969,6 +969,14 @@ class Cursor:
 
     __module__ = "sqlite3"
 
+    @property
+    def row_factory(self):
+        return getattr(self, "_row_factory", None)
+
+    @row_factory.setter
+    def row_factory(self, value):
+        self._row_factory = value
+
     def __init__(self, connection, /):
         if getattr(self, "_locked", False):
             raise ProgrammingError("Recursive use of cursors not allowed.")
@@ -1504,6 +1512,22 @@ class Connection:
     InternalError = InternalError
     ProgrammingError = ProgrammingError
     NotSupportedError = NotSupportedError
+
+    @property
+    def row_factory(self):
+        return getattr(self, "_row_factory", None)
+
+    @row_factory.setter
+    def row_factory(self, value):
+        self._row_factory = value
+
+    @property
+    def text_factory(self):
+        return getattr(self, "_text_factory", str)
+
+    @text_factory.setter
+    def text_factory(self, value):
+        self._text_factory = value
 
     def __init__(
         self,

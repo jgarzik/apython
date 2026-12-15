@@ -25,9 +25,11 @@ extern classmethod_method_new
 extern classmethod_method_init
 extern classmethod_type
 extern descr_func_attr
+extern descr_func_setattr
 extern descr_wrapper_isabstract
 extern dict_add_builtin_func
 extern dict_add_getattr
+extern dict_add_getattr_rw
 extern dict_add_getset
 extern dict_new
 extern dict_set_str
@@ -178,6 +180,11 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ADD_FN_KW dm___call__, staticmethod_method_call
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
+    mov rdi, rbx
+    CSTRING rsi, "__dict__"
+    lea rdx, [rel descr_func_attr]
+    lea rcx, [rel descr_func_setattr]
+    call dict_add_getattr_rw
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
     lea rsi, [rel staticmethod_method_new]
@@ -193,6 +200,11 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ADD_FN dm___init__, classmethod_method_init
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
+    mov rdi, rbx
+    CSTRING rsi, "__dict__"
+    lea rdx, [rel descr_func_attr]
+    lea rcx, [rel descr_func_setattr]
+    call dict_add_getattr_rw
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
     lea rsi, [rel classmethod_method_new]

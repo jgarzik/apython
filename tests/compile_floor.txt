@@ -1146,6 +1146,7 @@ test_type_call_class_setattr
 test_type_comments
 test_type_constructors
 test_type_delattr
+test_type_descriptors_p2
 test_type_dict
 test_type_flags
 test_type_flags_version_race

@@ -101,6 +101,49 @@ global io_bufferedrandom_type
 
 IO_DEFAULT_BUF equ 8192
 
+;; bt_get_finalizing(rdi = PyBufferedObject*) -> rax = bool
+DEF_FUNC_LOCAL bt_get_finalizing
+    lea rax, [rel bool_true]
+    test dword [rdi + PyBufferedObject.b_flags], BUF_FINALIZING
+    jnz .ret_bool
+    lea rax, [rel bool_false]
+.ret_bool:
+    INCREF rax
+    leave
+    ret
+END_FUNC bt_get_finalizing
+
+;; bt_set_finalizing(rdi = PyBufferedObject*, rsi = val or 0) -> rax = 0 or -1
+;; Fails: -1
+DEF_FUNC_LOCAL bt_set_finalizing
+    test rsi, rsi
+    jz .no_del
+    CMP_SYM rsi, bool_true
+    je .set_true
+    CMP_SYM rsi, bool_false
+    je .set_false
+    SET_EXC exc_TypeError_type, "attribute value type must be bool"
+    mov rax, -1
+    leave
+    ret
+.set_true:
+    or dword [rdi + PyBufferedObject.b_flags], BUF_FINALIZING
+    xor eax, eax
+    leave
+    ret
+.set_false:
+    and dword [rdi + PyBufferedObject.b_flags], ~BUF_FINALIZING
+    xor eax, eax
+    leave
+    ret
+.no_del:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "cannot delete attribute"
+    mov rax, -1
+    leave
+    ret
+END_FUNC bt_set_finalizing
+
 section .rodata
 
 im_n_BufferedReader:    db "BufferedReader", 0
@@ -2676,6 +2719,13 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     call obj_decref
     mov rdi, [rbp - BBT_MOD]
     call obj_decref
+
+    extern dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "_finalizing"
+    lea rdx, [rel bt_get_finalizing]
+    lea rcx, [rel bt_set_finalizing]
+    call dict_add_getset
 
     mov rdi, [rbp - BBT_NAME]
     call str_from_cstr_heap

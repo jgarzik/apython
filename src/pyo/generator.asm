@@ -1234,6 +1234,73 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ret
 END_FUNC gen_dealloc
 
+;; ============================================================================
+;; gen_method_del(rdi = args, rsi = nargs) -> rax = None or 0
+;; __del__() slot wrapper for generator, coroutine, and async_generator.
+;; Mirrors gen_dealloc's finalization logic without freeing the object.
+;; Fails: 0
+;; ============================================================================
+GMD_UNR   equ 8
+GMD_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+global gen_method_del
+DEF_FUNC gen_method_del, GMD_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "__del__() takes no keyword arguments", .gmd_fail
+    mov rbx, [rdi + ARG0]
+
+    mov rdi, [rbx + PyGenObject.gi_frame]
+    test rdi, rdi
+    jz .gmd_none
+    cmp qword [rbx + PyGenObject.gi_started], 0
+    jne .gmd_check_suspended
+    IS_OBJ_TYPE rbx, coro_type
+    jne .gmd_none
+    DUNDER_EXC_SAVE r12
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, rbx
+    call coro_warn_never_awaited
+    jmp .gmd_finish
+
+.gmd_check_suspended:
+    cmp qword [rdi + PyFrame.instr_ptr], 0
+    je .gmd_none
+    DUNDER_EXC_SAVE r12
+    mov qword [gs:ThreadState.current_exception], 0
+    cmp qword [rbx + PyGenObject.ag_finalizer], 0
+    jne .gmd_hand_over
+    mov rdi, rbx
+    call gen_dealloc_close
+    jmp .gmd_finish
+.gmd_hand_over:
+    mov rdi, rbx
+    call async_gen_call_finalizer
+.gmd_finish:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .gmd_restore
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - GMD_UNR], rdi
+    mov rsi, rbx
+    call traceback_print_unraisable
+    mov rdi, [rbp - GMD_UNR]
+    call obj_decref
+.gmd_restore:
+    mov [gs:ThreadState.current_exception], r12
+.gmd_none:
+    RET_NONE
+    pop r12
+    pop rbx
+    leave
+    ret
+.gmd_fail:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gen_method_del
+
 ;; async_gen_call_finalizer(rdi = async generator) -> void
 ;; Takes the snapshotted hook before calling Python. The caller owns a
 ;; reference to the generator and saves and reports exceptions.

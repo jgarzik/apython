@@ -3239,6 +3239,11 @@ DEF_FUNC_LOCAL proxy_install_methods, 8
     CSTRING rsi, "__ne__"
     lea rdx, [rel ref_method_ne]
     call dict_add_builtin_func
+    extern dict_add_getattr
+    mov rdi, rbx
+    CSTRING rsi, "__callback__"
+    lea rdx, [rel ref_getattr]
+    call dict_add_getattr
     lea rdi, [rel weakref_type]
     extern type_stamp_methods
     call type_stamp_methods

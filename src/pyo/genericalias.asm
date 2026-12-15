@@ -3275,6 +3275,52 @@ DEF_FUNC generic_alias_method_dir, GADIR_FRAME
     ret
 END_FUNC generic_alias_method_dir
 
+;; ============================================================================
+;; generic_alias_method_call(rdi = args, rsi = nargs) -> rax = Value or 0
+;; GenericAlias.__call__(self, *args, **kwargs)
+;; Fails: 0
+;; ============================================================================
+global generic_alias_method_call
+DEF_FUNC generic_alias_method_call
+    mov rdx, rsi
+    dec rdx                         ; nargs excluding self
+    lea rsi, [rdi + ARG1]           ; args after self
+    mov rdi, [rdi + ARG0]           ; self
+    call generic_alias_call         ; err: 0 propagated directly
+    leave
+    ret
+END_FUNC generic_alias_method_call
+
+;; ============================================================================
+;; generic_alias_method_instancecheck(rdi = args, rsi = nargs) -> rax = 0
+;; GenericAlias.__instancecheck__(self, obj) -> always raises TypeError
+;; Fails: 0
+;; ============================================================================
+global generic_alias_method_instancecheck
+DEF_FUNC generic_alias_method_instancecheck
+    NO_KEYWORDS_RET "__instancecheck__() takes no keyword arguments", .fail
+    SET_EXC exc_TypeError_type, "isinstance() argument 2 cannot be a parameterized generic"
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC generic_alias_method_instancecheck
+
+;; ============================================================================
+;; generic_alias_method_subclasscheck(rdi = args, rsi = nargs) -> rax = 0
+;; GenericAlias.__subclasscheck__(self, cls) -> always raises TypeError
+;; Fails: 0
+;; ============================================================================
+global generic_alias_method_subclasscheck
+DEF_FUNC generic_alias_method_subclasscheck
+    NO_KEYWORDS_RET "__subclasscheck__() takes no keyword arguments", .fail
+    SET_EXC exc_TypeError_type, "issubclass() argument 2 cannot be a parameterized generic"
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC generic_alias_method_subclasscheck
+
 section .rodata
 ga_ae_class:     db "__class__", 0
 ga_ae_origin:    db "__origin__", 0

@@ -1777,6 +1777,19 @@ DEF_FUNC_LOCAL partial_method_setstate, PST_FRAME
     ret
 END_FUNC partial_method_setstate
 
+;; partial_method_call(rdi = args, rsi = nargs) -> rax = Value or 0
+;; functools.partial.__call__(self, *args, **kwargs)
+;; Fails: 0
+DEF_FUNC_LOCAL partial_method_call
+    mov rdx, rsi
+    dec rdx
+    lea rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call partial_call           ; err: 0 propagated directly
+    leave
+    ret
+END_FUNC partial_method_call
+
 ;; ============================================================================
 ;; functools_module_create() -> rax = PyModuleObject*, or 0 on error
 ;; ============================================================================
@@ -1930,6 +1943,29 @@ DEF_FUNC functools_module_create, FMC_FRAME
 
     mov rdi, rbx
     call add_class_getitem
+
+    extern add_method_to_dict_checked_kw
+    mov rdi, rbx
+    CSTRING rsi, "__call__"
+    lea rdx, [rel partial_method_call]
+    mov ecx, 1
+    mov r8, -1
+    call add_method_to_dict_checked_kw
+
+    CSTRING rdi, "__module__"
+    call str_from_cstr_heap
+    mov [rbp - FMC_KEY], rax
+    CSTRING rdi, "functools"
+    call str_from_cstr_heap
+    mov [rbp - FMC_VAL], rax
+    mov rdi, rbx
+    mov rsi, [rbp - FMC_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - FMC_KEY]
+    call obj_decref
+    mov rdi, [rbp - FMC_VAL]
+    call obj_decref
 
     lea rax, [rel partial_type]
     mov [rax + PyTypeObject.tp_dict], rbx
