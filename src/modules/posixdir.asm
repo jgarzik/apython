@@ -23,6 +23,10 @@
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
+extern audit_posix_path_val
 %include "syscall.inc"
 %include "errno.inc"
 
@@ -866,8 +870,13 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     call obj_as_index
     ERR_M1 .psd_fail
     mov [rbp - PSD_DIRFD], rax
+    CSTRING rdi, "os.scandir"
+    mov esi, AUDIT_D1(AUDIT_T_INT)
+    mov rdx, rax
+    call audit_emit_typed
+    ERR_M1 .psd_fail
     mov qword [rbp - PSD_ISBYTES], 0
-    mov rdi, rax
+    mov rdi, [rbp - PSD_DIRFD]
     call sys_dup
     cmp rax, -4095
     jae .psd_fd_err
@@ -897,6 +906,20 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     CSTRING rbx, "."
 
 .psd_prefix:
+    mov rdi, [rbp - PSD_PATH]
+    test rdi, rdi
+    jz .psd_aud_none
+    mov rsi, [rbp - PSD_OWNED]
+    call audit_posix_path_val
+    mov rdx, rax
+    jmp .psd_aud_call
+.psd_aud_none:
+    LOAD_NONE rdx
+.psd_aud_call:
+    CSTRING rdi, "os.scandir"
+    mov esi, AUDIT_D1(AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .psd_fail
     ; .path is the argument joined to the name, so build "<arg>/" once.  An
     ; argument that already ends in a separator does not get a second one, and
     ; an empty one gets none at all -- which is what os.path.join does and

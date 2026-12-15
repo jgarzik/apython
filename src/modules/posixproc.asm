@@ -16,6 +16,11 @@
 %include "value.inc"
 %include "syscall.inc"
 %include "errno.inc"
+%include "audit.inc"
+
+extern audit_emit_cstr0
+extern audit_emit_typed
+extern audit_posix_path_val
 
 extern sys_execve
 extern sys_exit_now
@@ -143,6 +148,9 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     push rbx
     cmp qword [rel interp_finalizing], 0
     jne .pfk_finalizing
+    CSTRING rdi, "os.fork"
+    call audit_emit_cstr0
+    ERR_M1 .pfk_fail
     ; `before` runs in reverse registration order, as CPython's does.
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
@@ -475,7 +483,14 @@ DEF_FUNC posix_kill, PK_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .pk_fail
-    mov rsi, rax
+    mov rbx, rax
+    CSTRING rdi, "os.kill"
+    mov esi, AUDIT_D2(AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, dword [rbp - PK_ARG]
+    mov rcx, rbx
+    call audit_emit_typed
+    ERR_M1 .pk_fail
+    mov rsi, rbx
     mov rdi, [rbp - PK_ARG]
     call sys_kill
     POSIX_CHECK_RET rax, 0, .pk_fail
@@ -664,6 +679,24 @@ DEF_FUNC posix_execv, PXV_FRAME
     mov rdx, rax
     push rdx
     sub rsp, 8
+    mov rdi, [rbx]
+    mov rsi, [rbp - PXV_OWNED]
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.exec"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ)
+    mov rcx, [rbx + ARG1]
+    mov r8, [rbx + ARG2]
+    call audit_emit_typed       ; err: tested below before exec/free
+    test rax, rax
+    jns .pxv_map_run
+    add rsp, 8
+    pop rdi
+    extern psp_free_strvec
+    call psp_free_strvec
+    jmp .pxv_fail
+.pxv_map_run:
+    mov rdx, [rsp + 8]
     cmp qword [rbp - PXV_ISFD], 0
     jne .pxv_map_execveat
     mov rdi, [rbp - PXV_PATH]
@@ -683,7 +716,6 @@ DEF_FUNC posix_execv, PXV_FRAME
     pop rdi
     push rax
     sub rsp, 8
-    extern psp_free_strvec
     call psp_free_strvec
     add rsp, 8
     pop rax
@@ -695,6 +727,26 @@ DEF_FUNC posix_execv, PXV_FRAME
     ERR_NULL .pxv_fail
     lea rdx, [rbp - PXV_ENV]
 .pxv_have_env:
+    push rdx
+    sub rsp, 8
+    mov rdi, [rbx]
+    mov rsi, [rbp - PXV_OWNED]
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.exec"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ)
+    mov rcx, [rbx + ARG1]
+    LOAD_NONE r8
+    cmp qword [rbp - PXV_NARGS], 3
+    jl .pxv_aud_go
+    mov r8, [rbx + ARG2]
+.pxv_aud_go:
+    call audit_emit_typed       ; err: tested below after pop
+    mov rcx, rax
+    add rsp, 8
+    pop rdx
+    test rcx, rcx
+    js .pxv_fail
     cmp qword [rbp - PXV_ISFD], 0
     jne .pxv_do_execveat
     mov rdi, [rbp - PXV_PATH]
@@ -1156,6 +1208,12 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     inc rdi
     jmp .ppe_scan
 .ppe_name_ok:
+    CSTRING rdi, "os.putenv"
+    mov esi, AUDIT_D2(AUDIT_T_BYTES, AUDIT_T_BYTES)
+    mov rdx, [rbp - PPE_NAME]
+    mov rcx, [rbp - PPE_VALUE]
+    call audit_emit_typed
+    ERR_M1 .ppe_fail
 
     mov rdi, [rbp - PPE_NAME]
     mov rsi, [rbp - PPE_VALUE]
@@ -1215,6 +1273,12 @@ DEF_FUNC_LOCAL posix_unsetenv, PUE_FRAME
     ERR_NULL .pue_fail
     mov [rbp - PUE_NAME], rax
     mov [rbp - PUE_ON], rdx
+
+    CSTRING rdi, "os.unsetenv"
+    mov esi, AUDIT_D1(AUDIT_T_BYTES)
+    mov rdx, rax
+    call audit_emit_typed
+    ERR_M1 .pue_fail
 
     mov rdi, [rbp - PUE_NAME]
     call unsetenv wrt ..plt

@@ -12,6 +12,10 @@
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
+extern audit_posix_path_val
 
 extern dict_set_str
 extern list_new
@@ -346,6 +350,24 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov [rbp - PO_PATH], rax
     mov [rbp - PO_POWN], rdx
 
+    mov rdi, [rbp - PO_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "open"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_INT)
+    LOAD_NONE rcx
+    movsxd r8, dword [rbp - PO_FLAGS]
+    or r8, PAT_O_CLOEXEC
+    call audit_emit_typed       ; err: tested below after releasing POWN
+    test rax, rax
+    jns .po_open_retry
+    mov rdi, [rbp - PO_POWN]
+    test rdi, rdi
+    jz .po_fail
+    call obj_decref
+    jmp .po_fail
+
     ; PEP 446: always open non-inheritable (O_CLOEXEC)
     ; Detach for STW safepoints: opening a FIFO blocks until the peer opens.
     ; PEP 475: retry on EINTR after delivering pending Python signals.
@@ -648,6 +670,33 @@ DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
     call posix_path_arg
     ERR_NULL .pu_fail
     mov [rbp - PU_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PU_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    cmp qword [rbp - PU_FLAG], 0
+    jne .pu_aud_rmdir
+    CSTRING rdi, "os.remove"
+    jmp .pu_aud_go
+.pu_aud_rmdir:
+    CSTRING rdi, "os.rmdir"
+.pu_aud_go:
+    mov esi, AUDIT_D2(AUDIT_T_OBJ, AUDIT_T_DIRFD)
+    movsxd rcx, dword [rbp - PU_DFD]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .pu_do_unlink
+    mov rdi, [rbp - PU_POWN]
+    test rdi, rdi
+    jz .pu_fail
+    call obj_decref
+    jmp .pu_fail
+.pu_do_unlink:
     mov edi, [rbp - PU_DFD]
     mov rsi, rax
     mov edx, [rbp - PU_FLAG]
@@ -770,6 +819,28 @@ DEF_FUNC_LOCAL pat_mkdir, PM_FRAME
     call posix_path_arg
     ERR_NULL .pm_fail
     mov [rbp - PM_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PM_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.mkdir"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_INT, AUDIT_T_DIRFD)
+    movsxd rcx, dword [rbp - PM_MODE]
+    movsxd r8, dword [rbp - PM_DFD]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .pm_do_mkdir
+    mov rdi, [rbp - PM_POWN]
+    test rdi, rdi
+    jz .pm_fail
+    call obj_decref
+    jmp .pm_fail
+.pm_do_mkdir:
     mov edi, [rbp - PM_DFD]
     mov rsi, rax
     mov edx, [rbp - PM_MODE]
@@ -943,6 +1014,34 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     mov [rbp - PRN_DPTR], rax
     mov [rbp - PRN_DOWN], rdx
 
+    mov rdi, [rbp - PRN_SVAL]
+    mov rsi, [rbp - PRN_SOWN]
+    call audit_posix_path_val
+    mov rbx, rax
+    mov rdi, [rbp - PRN_DVAL]
+    mov rsi, [rbp - PRN_DOWN]
+    call audit_posix_path_val
+    mov rcx, rax
+    mov rdx, rbx
+    cmp qword [rbp - PRN_ISLK], 0
+    jne .prn_aud_link
+    CSTRING rdi, "os.rename"
+    jmp .prn_aud_go
+.prn_aud_link:
+    CSTRING rdi, "os.link"
+.prn_aud_go:
+    mov esi, AUDIT_D4(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_DIRFD, AUDIT_T_DIRFD)
+    movsxd r8, dword [rbp - PRN_SDFD]
+    movsxd r9, dword [rbp - PRN_DDFD]
+    call audit_emit_typed       ; err: tested below after cleanup
+    test rax, rax
+    jns .prn_do_sys
+    mov rdi, [rbp - PRN_DOWN]
+    test rdi, rdi
+    jz .prn_fail_s
+    call obj_decref
+    jmp .prn_fail_s
+.prn_do_sys:
     mov edi, [rbp - PRN_SDFD]
     mov rsi, [rbp - PRN_SPTR]
     mov edx, [rbp - PRN_DDFD]
@@ -1105,6 +1204,27 @@ DEF_FUNC_LOCAL pat_symlink, PRN_FRAME
     mov [rbp - PRN_DPTR], rax
     mov [rbp - PRN_DOWN], rdx
 
+    mov rdi, [rbp - PRN_SVAL]
+    mov rsi, [rbp - PRN_SOWN]
+    call audit_posix_path_val
+    mov rbx, rax
+    mov rdi, [rbp - PRN_DVAL]
+    mov rsi, [rbp - PRN_DOWN]
+    call audit_posix_path_val
+    mov rcx, rax
+    mov rdx, rbx
+    CSTRING rdi, "os.symlink"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_DIRFD)
+    movsxd r8, dword [rbp - PRN_DDFD]
+    call audit_emit_typed       ; err: tested below after cleanup
+    test rax, rax
+    jns .psym_do_sys
+    mov rdi, [rbp - PRN_DOWN]
+    test rdi, rdi
+    jz .psym_fail_s
+    call obj_decref
+    jmp .psym_fail_s
+.psym_do_sys:
     mov rdi, [rbp - PRN_SPTR]
     mov esi, [rbp - PRN_DDFD]
     mov rdx, [rbp - PRN_DPTR]
@@ -1396,7 +1516,15 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     mov rdi, [rbp - PCH_PVAL]
     call obj_as_index
     ERR_M1 .pch_fail
-    mov edi, eax
+    mov rbx, rax
+    CSTRING rdi, "os.chmod"
+    mov esi, AUDIT_D3(AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, ebx
+    movsxd rcx, dword [rbp - PCH_MODE]
+    mov r8, -1
+    call audit_emit_typed
+    ERR_M1 .pch_fail
+    mov edi, ebx
     mov esi, [rbp - PCH_MODE]
     call fchmod
     test eax, eax
@@ -1412,6 +1540,28 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     call posix_path_arg
     ERR_NULL .pch_fail
     mov [rbp - PCH_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PCH_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.chmod"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_INT, AUDIT_T_DIRFD)
+    movsxd rcx, dword [rbp - PCH_MODE]
+    movsxd r8, dword [rbp - PCH_DFD]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .pch_do_at
+    mov rdi, [rbp - PCH_POWN]
+    test rdi, rdi
+    jz .pch_fail
+    call obj_decref
+    jmp .pch_fail
+.pch_do_at:
     mov edi, [rbp - PCH_DFD]
     mov rsi, rax
     mov edx, [rbp - PCH_MODE]
@@ -1558,7 +1708,16 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov rdi, [rbp - PCH_PVAL]
     call obj_as_index
     ERR_M1 .pcw_fail
-    mov edi, eax
+    mov rbx, rax
+    CSTRING rdi, "os.chown"
+    mov esi, AUDIT_D4(AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, ebx
+    mov ecx, [rbp - PCH_UID]    ; zero-extend uint32 ("I")
+    mov r8d, [rbp - PCH_GID]    ; zero-extend uint32 ("I")
+    mov r9, -1
+    call audit_emit_typed
+    ERR_M1 .pcw_fail
+    mov edi, ebx
     mov esi, [rbp - PCH_UID]
     mov edx, [rbp - PCH_GID]
     call fchown
@@ -1573,6 +1732,29 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     call posix_path_arg
     ERR_NULL .pcw_fail
     mov [rbp - PCH_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PCH_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.chown"
+    mov esi, AUDIT_D4(AUDIT_T_OBJ, AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_DIRFD)
+    mov ecx, [rbp - PCH_UID]    ; zero-extend uint32 ("I")
+    mov r8d, [rbp - PCH_GID]    ; zero-extend uint32 ("I")
+    movsxd r9, dword [rbp - PCH_DFD]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .pcw_do_at
+    mov rdi, [rbp - PCH_POWN]
+    test rdi, rdi
+    jz .pcw_fail
+    call obj_decref
+    jmp .pcw_fail
+.pcw_do_at:
     mov edi, [rbp - PCH_DFD]
     mov rsi, rax
     mov edx, [rbp - PCH_UID]
@@ -2003,7 +2185,24 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     mov rdi, [rbp - PUT_PVAL]
     call obj_as_index
     ERR_M1 .put_fail
-    mov edi, eax
+    mov rbx, rax
+    CSTRING rdi, "os.utime"
+    mov esi, AUDIT_D4(AUDIT_T_INT, AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_INT)
+    movsxd rdx, ebx
+    mov rcx, [rbp - PUT_TV]
+    test rcx, rcx
+    jnz .put_fa_tv
+    LOAD_NONE rcx
+.put_fa_tv:
+    mov r8, [rbp - PUT_NSV]
+    test r8, r8
+    jnz .put_fa_ns
+    LOAD_NONE r8
+.put_fa_ns:
+    mov r9, -1
+    call audit_emit_typed
+    ERR_M1 .put_fail
+    mov edi, ebx
     mov rsi, [rbp - PUT_TSP]
     call futimens
     test eax, eax
@@ -2017,6 +2216,37 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     call posix_path_arg
     ERR_NULL .put_fail
     mov [rbp - PUT_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PUT_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.utime"
+    mov esi, AUDIT_D4(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_DIRFD)
+    mov rcx, [rbp - PUT_TV]
+    test rcx, rcx
+    jnz .put_pa_tv
+    LOAD_NONE rcx
+.put_pa_tv:
+    mov r8, [rbp - PUT_NSV]
+    test r8, r8
+    jnz .put_pa_ns
+    LOAD_NONE r8
+.put_pa_ns:
+    movsxd r9, dword [rbp - PUT_DFD]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .put_do_at
+    mov rdi, [rbp - PUT_POWN]
+    test rdi, rdi
+    jz .put_fail
+    call obj_decref
+    jmp .put_fail
+.put_do_at:
     mov edi, [rbp - PUT_DFD]
     mov rsi, rax
     mov rdx, [rbp - PUT_TSP]
@@ -2108,7 +2338,13 @@ DEF_FUNC_LOCAL pat_listdir, PLD_FRAME
     mov rdi, rax
     call obj_as_index
     ERR_M1 .pld_fail
-    mov rdi, rax
+    mov rbx, rax
+    CSTRING rdi, "os.listdir"
+    mov esi, AUDIT_D1(AUDIT_T_INT)
+    mov rdx, rbx
+    call audit_emit_typed
+    ERR_M1 .pld_fail
+    mov rdi, rbx
     call sys_dup
     cmp rax, -4095
     jae .pld_syserr
@@ -2239,7 +2475,13 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     mov rdi, [rbp - PCD_PVAL]
     call obj_as_index
     ERR_M1 .pcd_fail
-    mov edi, eax
+    mov rbx, rax
+    CSTRING rdi, "os.chdir"
+    mov esi, AUDIT_D1(AUDIT_T_INT)
+    movsxd rdx, ebx
+    call audit_emit_typed
+    ERR_M1 .pcd_fail
+    mov edi, ebx
     call fchdir
     test eax, eax
     js .pcd_err
@@ -2251,6 +2493,26 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     call posix_path_arg
     ERR_NULL .pcd_fail
     mov [rbp - PCD_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PCD_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.chdir"
+    mov esi, AUDIT_D1(AUDIT_T_OBJ)
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .pcd_do_chdir
+    mov rdi, [rbp - PCD_POWN]
+    test rdi, rdi
+    jz .pcd_fail
+    call obj_decref
+    jmp .pcd_fail
+.pcd_do_chdir:
     mov rdi, rax
     call chdir
     mov ebx, eax
@@ -2316,7 +2578,14 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     mov rdi, [rbp - PTR_PVAL]
     call obj_as_index
     ERR_M1 .ptr_fail
-    mov edi, eax
+    mov rbx, rax
+    CSTRING rdi, "os.truncate"
+    mov esi, AUDIT_D2(AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, ebx
+    mov rcx, [rbp - PTR_LEN]
+    call audit_emit_typed
+    ERR_M1 .ptr_fail
+    mov edi, ebx
     mov rsi, [rbp - PTR_LEN]
     call ftruncate
     test eax, eax
@@ -2329,6 +2598,27 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     call posix_path_arg
     ERR_NULL .ptr_fail
     mov [rbp - PTR_POWN], rdx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PTR_PVAL]
+    mov rsi, rdx
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.truncate"
+    mov esi, AUDIT_D2(AUDIT_T_OBJ, AUDIT_T_INT)
+    mov rcx, [rbp - PTR_LEN]
+    call audit_emit_typed       ; err: tested below after pop/cleanup
+    mov rbx, rax
+    add rsp, 8
+    pop rax
+    test rbx, rbx
+    jns .ptr_do_trunc
+    mov rdi, [rbp - PTR_POWN]
+    test rdi, rdi
+    jz .ptr_fail
+    call obj_decref
+    jmp .ptr_fail
+.ptr_do_trunc:
     mov rdi, rax
     mov rsi, [rbp - PTR_LEN]
     call truncate

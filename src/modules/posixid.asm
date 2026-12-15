@@ -23,6 +23,9 @@
 %include "src/include/value.inc"
 %include "posix.inc"
 %include "attach.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
 %include "syscall.inc"
 %include "errno.inc"
 
@@ -732,7 +735,45 @@ DEF_FUNC_LOCAL posixid_buffer_arg, 16
 END_FUNC posixid_buffer_arg
 
 ;; posixid_fchdir(fd) -> None -- chdir to an open directory descriptor.
-POSIXID_INT1 posixid_fchdir, SYS_fchdir, "fchdir"
+;; Fails: 0
+PFC_FD    equ 8
+PFC_FRAME equ 16
+DEF_FUNC_LOCAL posixid_fchdir, PFC_FRAME
+    test rsi, rsi
+    jz .pfc_argerr
+    mov rdi, [rdi]
+    call posix_int_arg
+    ERR_M1 .pfc_fail
+    mov [rbp - PFC_FD], rax
+    CSTRING rdi, "os.chdir"
+    mov esi, AUDIT_D1(AUDIT_T_INT)
+    mov rdx, rax
+    call audit_emit_typed
+    ERR_M1 .pfc_fail
+    mov rdi, [rbp - PFC_FD]
+    mov rax, SYS_fchdir
+    syscall
+    cmp rax, -4095
+    jb .pfc_ok
+    mov rdi, rax
+    neg rdi
+    xor esi, esi
+    call set_oserror
+.pfc_fail:
+    RET_NULL
+    leave
+    ret
+.pfc_ok:
+    RET_NONE
+    leave
+    ret
+.pfc_argerr:
+    CSTRING rdi, "fchdir"
+    CSTRING rsi, "fd"
+    mov edx, 1
+    call posix_set_missing      ; err: returns 0 with exc pending
+    jmp .pfc_fail
+END_FUNC posixid_fchdir
 
 ;; ============================================================================
 ;; posixid_sendfile(out_fd, in_fd, offset, count) -> how many bytes moved

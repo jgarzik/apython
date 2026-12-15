@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "value.inc"
+%include "audit.inc"
 
 
 extern ap_malloc
@@ -22,6 +23,8 @@ extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
 extern tuple_new
+extern bytes_new
+extern val_from_i64
 extern dict_new
 extern dict_set_str
 extern set_new_of_type
@@ -384,6 +387,147 @@ DEF_FUNC audit_emit_cstr4, AE4_FRAME
     leave
     ret
 END_FUNC audit_emit_cstr4
+
+;; ============================================================================
+;; audit_posix_path_val(rdi = raw_val, rsi = owned_from_posix_path_arg)
+;;   -> rax = Value (borrowed)
+;; Returns owned_from_posix_path_arg when raw_val was a PathLike (not str/bytes),
+;; otherwise raw_val, matching CPython's path->object after path_converter.
+;; ============================================================================
+global audit_posix_path_val
+DEF_FUNC audit_posix_path_val
+    test rsi, rsi
+    jz .appv_raw
+    V_TEST_PTR rdi, rax
+    ja .appv_raw
+    mov rcx, [rdi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS
+    jnz .appv_raw
+    mov rax, rsi
+    leave
+    ret
+.appv_raw:
+    mov rax, rdi
+    leave
+    ret
+END_FUNC audit_posix_path_val
+
+;; ============================================================================
+;; audit_emit_typed(rdi = event_cstr, rsi = desc, rdx = a0, rcx = a1,
+;;                  r8 = a2, r9 = a3) -> 0 / -1
+;; Fails: -1
+;; ============================================================================
+AET_EV    equ 8
+AET_DESC  equ 16
+AET_N     equ 24
+AET_I     equ 32
+AET_RAW   equ 64                ; 4 raw args at -64, -56, -48, -40
+AET_VALS  equ 96                ; 4 converted Values at -96, -88, -80, -72
+AET_FRAME equ 96                ; + 2 pushes = 112, 16-aligned
+global audit_emit_typed
+DEF_FUNC audit_emit_typed, AET_FRAME
+    push rbx
+    push r12
+    cmp qword [rel audit_hook_count], 0
+    je .aet_fast_ok
+
+    mov [rbp - AET_EV], rdi
+    mov [rbp - AET_DESC], rsi
+    mov [rbp - AET_RAW], rdx
+    mov [rbp - AET_RAW + 8], rcx
+    mov [rbp - AET_RAW + 16], r8
+    mov [rbp - AET_RAW + 24], r9
+    mov rax, rsi
+    shr rax, 8
+    and eax, 0xF
+    mov [rbp - AET_N], rax
+
+    xor ebx, ebx
+.aet_conv:
+    cmp rbx, [rbp - AET_N]
+    jge .aet_emit
+    mov [rbp - AET_I], rbx
+    mov rcx, rbx
+    shl ecx, 1
+    mov rax, [rbp - AET_DESC]
+    shr rax, cl
+    and eax, 3
+    lea r12, [rbp - AET_RAW]
+    mov rdi, [r12 + rbx*8]
+    test eax, eax
+    jz .aet_store_val           ; AUDIT_T_OBJ: rdi is already a Value
+    cmp eax, AUDIT_T_INT
+    je .aet_do_int
+    cmp eax, AUDIT_T_DIRFD
+    je .aet_do_dirfd
+    ; AUDIT_T_BYTES: rdi = NUL-terminated C string
+    mov r12, rdi
+    call ap_strlen
+    mov rbx, rax                ; len
+    mov rdi, rax
+    call bytes_new
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, r12
+    mov rdx, rbx
+    call ap_memcpy
+    add rsp, 8
+    pop rdi                     ; bytes Value
+    mov rbx, [rbp - AET_I]
+    jmp .aet_store_val
+.aet_do_dirfd:
+    cmp rdi, -100               ; AT_FDCWD
+    jne .aet_do_int
+    mov rdi, -1
+.aet_do_int:
+    call val_from_i64
+    mov rdi, rax
+    mov rbx, [rbp - AET_I]
+.aet_store_val:
+    lea r12, [rbp - AET_VALS]
+    mov [r12 + rbx*8], rdi
+    inc rbx
+    jmp .aet_conv
+
+.aet_emit:
+    mov rdi, [rbp - AET_EV]
+    lea rsi, [rbp - AET_VALS]
+    mov rdx, [rbp - AET_N]
+    call audit_emit_cstr_n      ; err: returned to caller after releasing temp values
+    mov r12, rax
+
+    ; Decref any non-AUDIT_T_OBJ temporary Values.
+    xor ebx, ebx
+.aet_drop:
+    cmp rbx, [rbp - AET_N]
+    jge .aet_ret
+    mov rcx, rbx
+    shl ecx, 1
+    mov rax, [rbp - AET_DESC]
+    shr rax, cl
+    and eax, 3
+    test eax, eax
+    jz .aet_drop_next
+    lea rcx, [rbp - AET_VALS]
+    mov rax, [rcx + rbx*8]
+    DECREF_V rax, rdx
+.aet_drop_next:
+    inc rbx
+    jmp .aet_drop
+.aet_ret:
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.aet_fast_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC audit_emit_typed
 
 ;; ============================================================================
 ;; sys_audit_fn(rdi = args, rsi = nargs) -> None or 0

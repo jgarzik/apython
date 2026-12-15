@@ -10,6 +10,11 @@
 %include "src/include/value.inc"
 %include "posixpath.inc"
 %include "errno.inc"
+%include "audit.inc"
+
+extern audit_emit_cstr0
+extern audit_emit_typed
+extern audit_posix_path_val
 
 extern dict_set_str
 extern dict_new
@@ -259,6 +264,9 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     extern interp_finalizing
     cmp qword [rel interp_finalizing], 0
     jne .fpt_finalizing
+    CSTRING rdi, "os.forkpty"
+    call audit_emit_cstr0
+    ERR_M1 .fpt_fail
     mov dword [rbp - FPT_M], -1
     mov dword [rbp - FPT_S], -1
     lea rdi, [rbp - FPT_M]
@@ -420,6 +428,18 @@ DEF_FUNC_LOCAL psys_system, PSYSTEM_FRAME
     mov [rbp - PSYSTEM_CMD], rax
     mov [rbp - PSYSTEM_OWN], rdx
 
+    CSTRING rdi, "os.system"
+    mov esi, AUDIT_D1(AUDIT_T_BYTES)
+    mov rdx, rax
+    call audit_emit_typed       ; err: tested below before releasing PSYSTEM_OWN
+    test rax, rax
+    jns .sy_run
+    mov rdi, [rbp - PSYSTEM_OWN]
+    test rdi, rdi
+    jz .sy_fail
+    call obj_decref
+    jmp .sy_fail
+.sy_run:
     ALLOW_THREADS_BEGIN
     mov rdi, [rbp - PSYSTEM_CMD]
     call system
@@ -1382,6 +1402,13 @@ DEF_FUNC_LOCAL psys_lockf, PF_FRAME
     call obj_as_index
     ERR_M1 .lf_fail
     mov [rbp - PF_LEN], rax
+    CSTRING rdi, "os.lockf"
+    mov esi, AUDIT_D3(AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, dword [rbp - PF_FD]
+    movsxd rcx, dword [rbp - PF_OFF]
+    mov r8, rax
+    call audit_emit_typed
+    ERR_M1 .lf_fail
 .lf_retry:
     ALLOW_THREADS_BEGIN
     mov edi, [rbp - PF_FD]
@@ -1989,9 +2016,18 @@ DEF_FUNC_LOCAL psys_fchown, FC_FRAME
     mov rdi, [rbx + 16]
     call obj_as_index
     ERR_M1 .fc_fail
+    mov rbx, rax
+    CSTRING rdi, "os.chown"
+    mov esi, AUDIT_D4(AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, dword [rbp - FC_FD]
+    mov ecx, r12d               ; zero-extend uint32 ("I")
+    mov r8d, ebx                ; zero-extend uint32 ("I")
+    mov r9, -1
+    call audit_emit_typed
+    ERR_M1 .fc_fail
     mov edi, [rbp - FC_FD]
     mov esi, r12d
-    mov edx, eax
+    mov edx, ebx
     call fchown
     test eax, eax
     js .fc_err
@@ -2045,6 +2081,23 @@ DEF_FUNC_LOCAL psys_lchown, LC_FRAME
     mov rdi, [rbx + 16]
     call obj_as_index
     ERR_M1 .lc_fail_own
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx]
+    mov rsi, [rbp - LC_OWN]
+    call audit_posix_path_val
+    mov rdx, rax
+    CSTRING rdi, "os.chown"
+    mov esi, AUDIT_D4(AUDIT_T_OBJ, AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
+    mov ecx, r12d               ; zero-extend uint32 ("I")
+    mov r8d, [rsp + 8]          ; zero-extend uint32 ("I")
+    mov r9, -1
+    call audit_emit_typed       ; err: tested below after pop
+    mov rcx, rax
+    add rsp, 8
+    pop rax
+    test rcx, rcx
+    js .lc_fail_own
     mov rdi, [rbp - LC_PATH]
     mov esi, r12d
     mov edx, eax
@@ -2561,6 +2614,18 @@ DEF_FUNC_LOCAL psys_killpg, PKP_FRAME
     mov rdi, [rax + ARG1]
     call obj_as_index
     ERR_M1 .fail
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "os.killpg"
+    mov esi, AUDIT_D2(AUDIT_T_INT, AUDIT_T_INT)
+    movsxd rdx, dword [rbp - PKP_PGID]
+    movsxd rcx, eax
+    call audit_emit_typed       ; err: tested below after pop
+    mov rcx, rax
+    add rsp, 8
+    pop rax
+    test rcx, rcx
+    js .fail
     mov esi, eax
     mov edi, [rbp - PKP_PGID]
     call killpg wrt ..plt
