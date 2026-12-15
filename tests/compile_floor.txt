@@ -1094,6 +1094,7 @@ test_thread_helgrind_regressions
 test_thread_ic
 test_thread_ic_tid_recycle
 test_thread_lock
+test_thread_lock_native
 test_thread_parallel
 test_thread_races
 test_thread_sharded_rc

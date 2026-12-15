@@ -277,6 +277,7 @@ retest test.test_sys.SysModuleTest.test_setrecursionlimit_to_depth Behavioural P
 retest test.test_sys.UnraisableHookTest Behavioural Python test guarded by cpython_only.
 retest test.test_tempfile.TestTemporaryDirectory.test_del_on_collection Behavioural Python test guarded by cpython_only.
 retest test.test_tempfile.TestTemporaryDirectory.test_del_on_collection_ignore_errors Behavioural Python test guarded by cpython_only.
+retest test.test_threading.ThreadTests.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_threading.ThreadTests.test_name Behavioural Python test guarded by cpython_only.
 retest test.test_threading.ExceptHookTests.test_excepthook_thread_None Behavioural Python test guarded by cpython_only.
 retest test.test_threading.ThreadTests.test_shutdown_locks Behavioural Python test guarded by cpython_only.

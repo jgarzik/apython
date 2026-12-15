@@ -26,73 +26,9 @@ get_native_id = _core.get_native_id
 _count = _core.count
 
 
-class lock:
-    """A lock object: the primitive every other synchronisation is built on.
-
-    Not owned by the thread that takes it -- any thread may release it, which
-    is what lets one thread signal another with it.
-    """
-
-    __slots__ = ("_h", "__weakref__")
-
-    def __init__(self):
-        self._h = _core.lock_new()
-
-    def acquire(self, blocking=True, timeout=-1):
-        if not blocking:
-            if timeout != -1:
-                raise ValueError("can't specify a timeout for a non-blocking call")
-            return _core.lock_acquire(self._h, 0)
-        if timeout == -1:
-            return _core.lock_acquire(self._h, -1)
-        if timeout < 0:
-            raise ValueError("timeout value must be positive")
-        if timeout > TIMEOUT_MAX:
-            raise OverflowError("timestamp out of range for platform time_t")
-        return _core.lock_acquire(self._h, int(timeout * 1e9))
-
-    acquire_lock = acquire
-
-    def __enter__(self):
-        return _core.lock_acquire(self._h, -1)
-
-    def release(self):
-        _core.lock_release(self._h)
-
-    release_lock = release
-
-    def __exit__(self, t, v, tb):
-        _core.lock_release(self._h)
-
-    def locked(self):
-        return _core.lock_locked(self._h)
-
-    locked_lock = locked
-
-    def _at_fork_reinit(self):
-        # What a child of fork() calls on a lock its parent held: the thread
-        # that held it does not exist in the child, so it is simply unlocked.
-        _core.lock_reinit(self._h)
-
-    def __repr__(self):
-        return "<%s %s.%s object at %#x>" % (
-            "locked" if _core.lock_locked(self._h) else "unlocked",
-            type(self).__module__, type(self).__qualname__, id(self))
-
-    def __del__(self):
-        h = self._h
-        self._h = None
-        if h is not None:
-            _core.lock_free(h)
-
-
-LockType = lock
-
-
-# The class itself, not a function returning one: CPython's is a builtin, and
-# a builtin stored as a class attribute is not bound as a method -- which
-# `locktype = _thread.allocate_lock` in the stdlib's own tests depends on.
-allocate_lock = lock
+LockType = _core.LockType
+lock = LockType
+allocate_lock = _core.allocate_lock
 allocate = allocate_lock
 
 
@@ -103,7 +39,7 @@ class RLock:
     __slots__ = ("_block", "_owner", "_count", "__weakref__")
 
     def __init__(self):
-        self._block = lock()
+        self._block = allocate_lock()
         self._owner = 0
         self._count = 0
 
@@ -269,8 +205,8 @@ def _set_sentinel():
     once the thread that asked for it is gone.  The bootstrap releases it;
     for the main thread, threading._shutdown does.
     """
-    sentinel = lock()
-    _core.thread_dict().setdefault("sentinels", []).append((sentinel, sentinel._h))
+    sentinel = allocate_lock()
+    _core.thread_dict().setdefault("sentinels", []).append(sentinel)
     return sentinel
 
 

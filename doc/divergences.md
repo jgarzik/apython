@@ -66,8 +66,8 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **`socket.recv_into` with a timeout re-exports the buffer.** Each receive
   pins the buffer for the syscall only; if it would block, the wrapper waits
   and retries with a new export. CPython holds one export across the wait.
-- **`_thread._local`, `RLock`, and the lock type are Python classes.** Their
-  behavior is the standard library's; their `type()` is an ordinary class.
+- **`_thread._local` and `RLock` are Python classes.** Their behavior is the
+  standard library's; their `type()` is an ordinary class.
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
 
