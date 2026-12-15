@@ -71,12 +71,22 @@ for label, fn in [
     except Exception as e:
         print(label, type(e).__name__)
 
-# Subthread interrupt_main must never be swallowed by lock finalization
+# Subthread interrupt_main must never be swallowed by lock finalization.
+# Gate interrupt_main on an Event so t.start()'s internal self._started.wait()
+# finishes before SIGINT arrives (avoiding the free-threaded Condition.wait()
+# _acquire_restore() window in stdlib/threading.py).
 for _ in range(30):
-    t = threading.Thread(target=_thread.interrupt_main)
+    go = threading.Event()
+
+    def _fire():
+        go.wait()
+        _thread.interrupt_main()
+
+    t = threading.Thread(target=_fire)
+    t.start()
     got_ki = False
     try:
-        t.start()
+        go.set()
         t.join()
     except KeyboardInterrupt:
         got_ki = True
