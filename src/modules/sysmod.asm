@@ -448,28 +448,13 @@ DEF_FUNC sys_module_init, SMI_FRAME
     call obj_decref
 
     ; --- sys.path ---
+    ; Do not prepend a '' placeholder here: CPython leaves path0 out while
+    ; site.py / sitecustomize.py run, and main inserts path0 at index 0 of the
+    ; live sys.path list afterward (matching pymain_sys_path_add_path0).
     xor edi, edi                ; empty list
     call list_new
     mov [rel sys_path_list], rax
     mov r12, rax                ; r12 = sys.path list
-
-    ; A placeholder for the script's directory, which main fills in once the
-    ; script is known.  Under -P or -I there is none (sys.flags.safe_path).
-    extern main_sysflags
-    extern pc_has_pth
-    cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
-    jne .path_no_placeholder
-    cmp byte [rel pc_has_pth], 0
-    jne .path_no_placeholder
-    lea rdi, [rel sm_empty]
-    call str_from_cstr_heap
-    mov [rbp - SMI_S1], rax
-    mov rdi, r12
-    mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - SMI_S1]
-    call obj_decref
-.path_no_placeholder:
 
     ; Store sys.path
     lea rdi, [rel sm_path]
@@ -2072,16 +2057,70 @@ DEF_FUNC_LOCAL sys_set_coroutine_origin_tracking_depth_func
 END_FUNC sys_set_coroutine_origin_tracking_depth_func
 
 ;; ============================================================================
-;; sys_path_add_script_dir(rdi = const char *pyc_path) -> void
-;; Extract directory from the .pyc path and prepend to sys.path[0]
+;; sys_get_path_list() -> rax = owned PyListObject* (live sys.path), or 0
+;; Looks up sys.path in sys.__dict__ so reassigning sys.path (e.g. in
+;; sitecustomize.py) never leaves a dangling pointer.
 ;; ============================================================================
-DEF_FUNC sys_path_add_script_dir
+SGPL_KEY   equ 8
+SGPL_VAL   equ 16
+SGPL_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+global sys_get_path_list
+DEF_FUNC sys_get_path_list, SGPL_FRAME
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .sgpl_none
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .sgpl_none
+    lea rdi, [rel sm_path]
+    call str_from_cstr_heap
+    mov [rbp - SGPL_KEY], rax
+    mov rdx, [rel sys_module_obj]
+    mov rdi, [rdx + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get_str           ; rax = owned Value or 0
+    mov [rbp - SGPL_VAL], rax
+    mov rdi, [rbp - SGPL_KEY]
+    call obj_decref
+    mov rax, [rbp - SGPL_VAL]
+    test rax, rax
+    jz .sgpl_none
+    V_TEST_PTR rax, rcx
+    ja .sgpl_drop
+    extern list_type
+    IS_OBJ_TYPE rax, list_type
+    je .sgpl_ret
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS
+    jnz .sgpl_ret
+.sgpl_drop:
+    mov rdi, rax
+    DECREF_V rdi, rcx
+.sgpl_none:
+    xor eax, eax
+.sgpl_ret:
+    leave
+    ret
+END_FUNC sys_get_path_list
+
+;; ============================================================================
+;; sys_path_add_script_dir(rdi = const char *pyc_path) -> void
+;; Extract directory from the script path and insert at index 0 of live
+;; sys.path (matching CPython's pymain_sys_path_add_path0).
+;; ============================================================================
+SPA_PATH   equ 8
+SPA_LIST   equ 16
+SPA_ARGS   equ 40               ; 3 qwords at -40, -32, -24
+SPA_FRAME  equ 48               ; + 2 pushes = 64, 16-aligned
+DEF_FUNC sys_path_add_script_dir, SPA_FRAME
     push rbx
     push r12
 
     mov rbx, rdi                ; pyc_path
 
     ; -P, -I, or ._pth: sys.path gets no entry for the script at all.
+    extern main_sysflags
+    extern pc_has_pth
     cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
     jne .spa_out
     cmp byte [rel pc_has_pth], 0
@@ -2127,20 +2166,36 @@ DEF_FUNC sys_path_add_script_dir
     call str_from_cstr_heap
 
 .set_path:
-    ; Replace sys.path[0] with this directory (rax = Value)
-    push rax                    ; save new path Value
-    sub rsp, 8
-    mov rdi, [rel sys_path_list]
-    ; Set list item 0
-    mov rcx, [rdi + PyListObject.ob_item]       ; Values
-    ; DECREF old item[0]
-    mov rdi, [rcx]
-    DECREF_V rdi, rsi
-    add rsp, 8
-    pop rax                     ; restore new path Value
-    mov rdi, [rel sys_path_list]
-    mov rcx, [rdi + PyListObject.ob_item]
-    mov [rcx], rax
+    ; Insert path0 at index 0 of the live sys.path list.
+    mov [rbp - SPA_PATH], rax
+    call sys_get_path_list
+    test rax, rax
+    jz .spa_drop_path
+    mov [rbp - SPA_LIST], rax
+    mov [rbp - SPA_ARGS], rax
+    mov rdx, V_INT(0)
+    mov [rbp - SPA_ARGS + ARG1], rdx
+    mov rcx, [rbp - SPA_PATH]
+    mov [rbp - SPA_ARGS + ARG2], rcx
+    lea rdi, [rbp - SPA_ARGS]
+    mov esi, 3
+    extern list_method_insert
+    call list_method_insert     ; err: ignored if sys.path is unmodifiable
+    ERR_NULL .spa_ins_err
+    DECREF_V rax, rcx
+    jmp .spa_drop_list
+.spa_ins_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .spa_drop_list
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.spa_drop_list:
+    mov rdi, [rbp - SPA_LIST]
+    call obj_decref
+.spa_drop_path:
+    mov rdi, [rbp - SPA_PATH]
+    DECREF_V rdi, rcx
 
 .spa_out:
     pop r12

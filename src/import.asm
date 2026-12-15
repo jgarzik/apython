@@ -2053,16 +2053,33 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     ; Search sys.path -- or, for _impcore.create_builtin, only the directory
     ; the stand-ins for C modules live in: a builtin does not depend on what
     ; a program has done to sys.path, as CPython's are compiled in.
+    xor r13d, r13d              ; r13 = owned live sys.path to DECREF, or 0
     mov rdi, [gs:ThreadState.import_path_override]
     test rdi, rdi
     jnz .have_search_list
-    mov rdi, [rel sys_path_list]
+    extern sys_get_path_list
+    call sys_get_path_list
+    test rax, rax
+    jz .no_search_list
+    mov r13, rax
+    mov rdi, rax
 .have_search_list:
     mov rsi, [rbp - FL_LEAF]
     mov rdx, [rbp - FL_LEAFLEN]
     mov rcx, r12                ; full path component (with slashes)
     call import_search_syspath
+    jmp .done_search_list
+.no_search_list:
+    xor eax, eax
+.done_search_list:
     add rsp, FL_STKSZ
+    test r13, r13
+    jz .no_drop_syspath
+    mov [rbp - FL_TMP], rax
+    mov rdi, r13
+    call obj_decref
+    mov rax, [rbp - FL_TMP]
+.no_drop_syspath:
 
     test rax, rax
     jnz .found_result
