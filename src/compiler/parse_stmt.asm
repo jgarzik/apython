@@ -226,6 +226,12 @@ DEF_FUNC par_simple_stmts, 24           ; + 1 push = 32, 16-aligned
     mov rbx, rdi
     mov qword [rbp - PSS_STMT], 0
 .loop:
+    ; Python's grammar forbids compound statements inside simple_stmts
+    ; (after ';' or in a single-line suite after ':').
+    mov rdi, rbx
+    call par_is_compound_stmt
+    test eax, eax
+    jnz .bad_compound
     mov dword [rbx + Comp.future_here], 0
     mov rdi, rbx
     call par_statement
@@ -285,6 +291,10 @@ DEF_FUNC par_simple_stmts, 24           ; + 1 push = 32, 16-aligned
     pop rbx
     leave
     ret
+.bad_compound:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -2283,6 +2293,51 @@ DEF_FUNC par_suite, PSU_FRAME
 END_FUNC par_suite
 
 ;; ============================================================================
+;; par_is_compound_stmt(Comp *c) -> eax = 1 if current token starts a compound
+;; statement, 0 otherwise
+;; ============================================================================
+DEF_FUNC_LOCAL par_is_compound_stmt, 8
+    push rbx
+    mov rbx, rdi
+    call par_kind
+    cmp eax, TOK_IF
+    je .yes
+    cmp eax, TOK_WHILE
+    je .yes
+    cmp eax, TOK_FOR
+    je .yes
+    cmp eax, TOK_DEF
+    je .yes
+    cmp eax, TOK_TRY
+    je .yes
+    cmp eax, TOK_WITH
+    je .yes
+    cmp eax, TOK_CLASS
+    je .yes
+    cmp eax, TOK_AT
+    je .yes
+    cmp eax, TOK_ASYNC
+    je .yes
+    ; `match` is a soft keyword: an ordinary name everywhere else.
+    cmp eax, TOK_NAME
+    jne .no
+    mov rdi, rbx
+    call par_looks_like_match
+    test eax, eax
+    jnz .yes
+.no:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.yes:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC par_is_compound_stmt
+
+;; ============================================================================
 ;; par_statement_any(Comp *c) -> rax = 1 ok, 0 error
 ;; One statement, compound or simple, pushed onto the pending stack.  A
 ;; compound statement is a whole logical unit and consumes its own NEWLINEs; a
@@ -2291,30 +2346,7 @@ END_FUNC par_suite
 DEF_FUNC par_statement_any, 8
     push rbx
     mov rbx, rdi
-    call par_kind
-    cmp eax, TOK_IF
-    je .compound
-    cmp eax, TOK_WHILE
-    je .compound
-    cmp eax, TOK_FOR
-    je .compound
-    cmp eax, TOK_DEF
-    je .compound
-    cmp eax, TOK_TRY
-    je .compound
-    cmp eax, TOK_WITH
-    je .compound
-    cmp eax, TOK_CLASS
-    je .compound
-    cmp eax, TOK_AT
-    je .compound
-    cmp eax, TOK_ASYNC
-    je .compound
-    ; `match` is a soft keyword: an ordinary name everywhere but here.
-    cmp eax, TOK_NAME
-    jne .simple
-    mov rdi, rbx
-    call par_looks_like_match
+    call par_is_compound_stmt
     test eax, eax
     jnz .compound
 .simple:
