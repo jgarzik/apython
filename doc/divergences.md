@@ -63,9 +63,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **Signals are blocked in every thread but the main one.** CPython leaves
   them deliverable anywhere and runs handlers on the main thread. A program
   sees the same behavior unless it inspects another thread's signal mask.
-- **`socket.recv_into` with a timeout re-exports the buffer.** Each receive
-  pins the buffer for the syscall only; if it would block, the wrapper waits
-  and retries with a new export. CPython holds one export across the wait.
 - **`_thread._local` and `RLock` are Python classes.** Their behavior is the
   standard library's; their `type()` is an ordinary class.
 - **A secondary thread's frame region is smaller.** Very deep recursion
@@ -103,11 +100,6 @@ Threads are pthreads running bytecode in parallel with no GIL
   `datetime.timedelta.days` as a `member_descriptor`, and
   `test_zoneinfo.ExtensionBuiltTest.test_cache_location`) reflect that
   difference. See [lib/README.md](../lib/README.md).
-- **`_hashlib` serves only `hashlib.algorithms_guaranteed`.**
-  `hashlib.algorithms_available` equals `algorithms_guaranteed`, where
-  CPython's is a superset drawn from the linked OpenSSL.
-  `_hashlib.new('ripemd160')` raises `ValueError`. Names are normalized to
-  hashlib's spellings as in CPython.
 - **SHAKE digest lengths are validated.** `_hashlib.HASHXOF.digest(n)` and
   `hexdigest(n)` raise `ValueError` for a negative `n` and for
   `n >= 1 << 29`. CPython's OpenSSL wrapper raises `SystemError` for the

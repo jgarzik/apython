@@ -563,6 +563,46 @@ DEF_FUNC str_is_interned, SII_FRAME
     ret
 END_FUNC str_is_interned
 
+;; ============================================================================
+;; str_intern_count(edi = only_immortal) -> rax = count of interned strings
+;; ============================================================================
+global str_intern_count
+DEF_FUNC str_intern_count, 0
+    push rbx
+    push r12
+    mov ebx, edi
+    RT_LOCK_GATED strintern_lock
+    test ebx, ebx
+    jnz .count_immortal
+    mov rax, [rel si_used]
+    jmp .unlock
+.count_immortal:
+    xor eax, eax
+    mov rcx, [rel si_capacity]
+    mov r12, [rel si_slots]
+    test r12, r12
+    jz .unlock
+    xor edx, edx
+.imm_loop:
+    cmp rdx, rcx
+    jae .unlock
+    mov rsi, [r12 + rdx*8]
+    test rsi, rsi
+    jz .imm_next
+    cmp dword [rsi + PyObject.ob_ref_local], 0xFFFFFFFF
+    jne .imm_next
+    inc rax
+.imm_next:
+    inc rdx
+    jmp .imm_loop
+.unlock:
+    RT_UNLOCK_GATED strintern_lock
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC str_intern_count
+
 section .rodata
 ;; 1 for the bytes an identifier may be made of.  A byte table is enough
 ;; BECAUSE the answer is no for everything above 0x7f: a name written in a

@@ -293,28 +293,25 @@ def _make_constructor(name):
     return constructor
 
 
-# blake2b and blake2s are listed in openssl_md_meth_names but get NO
-# openssl_ constructor, which is exactly what CPython does and is not an
-# oversight there.  hashlib routes both to the builtin unconditionally, so an
-# OpenSSL constructor for them could only ever be reached by a caller poking
-# at this module directly -- and it would accept none of the keyword
-# parameters that are the whole reason blake2 is blocked.
-# `test_hashlib` reads this the same way: it adds
-# `getattr(_hashlib, 'openssl_' + name, None)` to the constructors it tests
-# against the full blake2 keyword surface, so publishing one makes four tests
-# fail with "unexpected keyword argument".
-_NO_CONSTRUCTOR = frozenset(("blake2b", "blake2s"))
+# CPython exposes openssl_<name> constructors only for the 12 standard
+# non-blake2 algorithms (never blake2b/blake2s or provider-extra algorithms
+# like ripemd160, sm3, or md5-sha1).
+_CONSTRUCTOR_NAMES = (
+    "md5", "sha1", "sha224", "sha256", "sha384", "sha512",
+    "sha3_224", "sha3_256", "sha3_384", "sha3_512",
+    "shake_128", "shake_256",
+)
 
 _ctor_map = {}
-for _name in sorted(openssl_md_meth_names):
-    if _name in _NO_CONSTRUCTOR:
+for _name in _CONSTRUCTOR_NAMES:
+    if _name not in openssl_md_meth_names:
         continue
     _fn = _make_constructor(_name)
     globals()["openssl_" + _name] = _fn
     _ctor_map[_fn] = _name
     __all__ = __all__ + ("openssl_" + _name,)
 _constructors = type(int.__dict__)(_ctor_map)
-del _name, _fn, _ctor_map
+del _name, _fn, _ctor_map, _CONSTRUCTOR_NAMES
 
 
 def get_fips_mode():

@@ -1028,25 +1028,27 @@ class socket(metaclass=_SocketMeta):
         return self._io(False, _c.recv, bufsize, flags)
 
     def recv_into(self, buffer, nbytes=0, flags=0):
-        return self._io(False, _c.recv_into, buffer, nbytes, flags)
+        with memoryview(buffer) as view:
+            return self._io(False, _c.recv_into, view, nbytes, flags)
 
     def recvfrom(self, bufsize, flags=0):
         data, raw = self._io(False, _c.recvfrom, bufsize, flags)
         return data, _unpack_addr(raw, self._proto)
 
     def recvfrom_into(self, buffer, nbytes=0, flags=0):
-        view = memoryview(buffer).cast("B")
-        buflen = len(view)
-        nbytes = _index_int(nbytes)
-        if nbytes < 0:
-            raise ValueError("negative buffersize in recvfrom_into")
-        if nbytes == 0:
-            nbytes = buflen
-        elif nbytes > buflen:
-            raise ValueError("nbytes is greater than the length of the buffer")
-        data, addr = self.recvfrom(nbytes, flags)
-        view[:len(data)] = data
-        return len(data), addr
+        with memoryview(buffer) as mv:
+            with mv.cast("B") as view:
+                buflen = len(view)
+                nbytes = _index_int(nbytes)
+                if nbytes < 0:
+                    raise ValueError("negative buffersize in recvfrom_into")
+                if nbytes == 0:
+                    nbytes = buflen
+                elif nbytes > buflen:
+                    raise ValueError("nbytes is greater than the length of the buffer")
+                data, addr = self.recvfrom(nbytes, flags)
+                view[:len(data)] = data
+                return len(data), addr
 
     def recvmsg(self, bufsize, ancbufsize=0, flags=0):
         if isinstance(bufsize, float):
