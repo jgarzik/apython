@@ -19,7 +19,7 @@ and only falls back to the builtin on AttributeError or ValueError.
 """
 
 import _hashlibcore as _core
-import _impcore as _impcore
+import _impcore
 import _thread
 
 __all__ = ("HASH", "HASHXOF", "HMAC", "UnsupportedDigestmodError",

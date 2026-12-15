@@ -1,4 +1,4 @@
-"""_imp - the import sys as _system's own primitives.
+"""_imp - the import system's own primitives.
 
 CPython's _imp is a C module, and importlib's bootstrap is written against
 it: acquire_lock and release_lock around the import machinery, is_builtin and
