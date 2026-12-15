@@ -160,6 +160,14 @@ def _remove_importlib_frames(exc):
 
 def _find_and_load(name):
     try:
+        sys.audit(
+            "import",
+            name,
+            None,
+            getattr(sys, "path", None),
+            getattr(sys, "meta_path", None),
+            getattr(sys, "path_hooks", None),
+        )
         return _find_and_load_unwrapped(name, _import)
     except BaseException as exc:
         _remove_importlib_frames(exc)

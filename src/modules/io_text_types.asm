@@ -3498,6 +3498,13 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     mov rdi, [rbp - MTT_MOD]
     call obj_decref
 
+    extern dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "_finalizing"
+    lea rdx, [rel tw_get_finalizing]
+    lea rcx, [rel tw_set_finalizing]
+    call dict_add_getset
+
     lea rdi, [rel im_n_TextIOWrapper]
     call str_from_cstr_heap
     mov [rbp - MTT_NAME], rax
@@ -3545,3 +3552,46 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     leave
     ret
 END_FUNC io_make_text_types
+
+;; tw_get_finalizing(rdi = PyTextIOWrapperObject*) -> rax = bool
+DEF_FUNC_LOCAL tw_get_finalizing
+    lea rax, [rel bool_true]
+    test dword [rdi + PyTextIOWrapperObject.t_flags], TW_FINALIZING
+    jnz .ret_bool
+    lea rax, [rel bool_false]
+.ret_bool:
+    INCREF rax
+    leave
+    ret
+END_FUNC tw_get_finalizing
+
+;; tw_set_finalizing(rdi = PyTextIOWrapperObject*, rsi = val or 0) -> rax = 0 or -1
+;; Fails: -1
+DEF_FUNC_LOCAL tw_set_finalizing
+    test rsi, rsi
+    jz .no_del
+    CMP_SYM rsi, bool_true
+    je .set_true
+    CMP_SYM rsi, bool_false
+    je .set_false
+    SET_EXC exc_TypeError_type, "attribute value type must be bool"
+    mov rax, -1
+    leave
+    ret
+.set_true:
+    or dword [rdi + PyTextIOWrapperObject.t_flags], TW_FINALIZING
+    xor eax, eax
+    leave
+    ret
+.set_false:
+    and dword [rdi + PyTextIOWrapperObject.t_flags], ~TW_FINALIZING
+    xor eax, eax
+    leave
+    ret
+.no_del:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "cannot delete attribute"
+    mov rax, -1
+    leave
+    ret
+END_FUNC tw_set_finalizing

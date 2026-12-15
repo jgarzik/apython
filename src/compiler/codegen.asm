@@ -3115,9 +3115,10 @@ END_FUNC cg_e_subscript
 ;; ============================================================================
 ;; cg_slice_bounds_2(rdi = Comp*, rsi = CompUnit*, edx = slice node)
 ;;   -> eax = 1 ok, 0 error
-;; Emit start and stop bounds (None if omitted) for OP_BINARY_SLICE.
+;; Emit start and stop bounds (None if omitted) for OP_BINARY_SLICE /
+;; OP_STORE_SLICE.
 ;; ============================================================================
-DEF_FUNC_LOCAL cg_slice_bounds_2, CSL_FRAME
+DEF_FUNC cg_slice_bounds_2, CSL_FRAME
     push rbx
     push r12
     push r13

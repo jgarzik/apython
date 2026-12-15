@@ -29,8 +29,6 @@ extern pthread_setspecific
 extern rt_tstate_key
 extern fork
 extern __errno_location
-extern sigemptyset
-extern pthread_sigmask
 extern thread_running_reset
 extern signal_run_pending
 extern rt_threaded
@@ -533,14 +531,12 @@ END_FUNC eval_breaker_slow
 ;; Resumes the world in the parent; resets single-threaded runtime state in
 ;; the child.
 ;; ============================================================================
-GF_SET   equ 128                ; a sigset_t
-GF_PID   equ 136
-GF_STW   equ 144                ; 1 if we called stw_stop_world before fork
-GF_ERR   equ 152                ; saved -errno on fork failure
-GF_SBUF  equ 160                ; sharded_rc_sync_stw dead buf
-GF_SLEN  equ 168                ; sharded_rc_sync_stw dead len
-GF_FRAME equ 176                ; + 0 pushes = 176, 16-aligned
-SIG_SETMASK_HOW equ 2
+GF_PID   equ 8
+GF_STW   equ 16                 ; 1 if we called stw_stop_world before fork
+GF_ERR   equ 24                 ; saved -errno on fork failure
+GF_SBUF  equ 32                 ; sharded_rc_sync_stw dead buf
+GF_SLEN  equ 40                 ; sharded_rc_sync_stw dead len
+GF_FRAME equ 48                 ; + 0 pushes = 48, 16-aligned
 DEF_FUNC rt_fork, GF_FRAME
     mov qword [rbp - GF_STW], 0
     mov qword [rbp - GF_SBUF], 0
@@ -632,18 +628,10 @@ DEF_FUNC rt_fork, GF_FRAME
     add rsp, 8
     pop rbx
 
-    ; A non-main thread was created with all signals blocked; as the child's
-    ; sole thread it becomes the main thread and unblocks signals.
+    ; The surviving thread becomes the child's main thread, preserving its
+    ; signal mask as POSIX fork() specifies.
     mov rax, [gs:ThreadState.ts_self]
-    cmp rax, [rel tstate_main_ptr]
-    je .gf_child_done
     mov [rel tstate_main_ptr], rax
-    lea rdi, [rbp - GF_SET]
-    call sigemptyset
-    mov edi, SIG_SETMASK_HOW
-    lea rsi, [rbp - GF_SET]
-    xor edx, edx
-    call pthread_sigmask
 .gf_child_done:
     xor eax, eax
     leave

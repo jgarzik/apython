@@ -2482,6 +2482,21 @@ DEF_FUNC struct_module_create, SMC_FRAME
     mov r8d, 2
     call add_method_to_dict_checked
 
+    CSTRING rdi, "__module__"
+    call str_from_cstr_heap
+    mov [rbp - SMC_KEY], rax
+    lea rdi, [rel st_n_module]
+    call str_from_cstr_heap
+    mov [rbp - SMC_VAL], rax
+    mov rdi, rbx
+    mov rsi, [rbp - SMC_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - SMC_KEY]
+    call obj_decref
+    mov rdi, [rbp - SMC_VAL]
+    call obj_decref
+
     lea rax, [rel struct_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax

@@ -53,9 +53,9 @@ MADV_DODUMP = 17
 PAGESIZE = 4096
 ALLOCATIONGRANULARITY = PAGESIZE
 
-SEEK_SET = 0
-SEEK_CUR = 1
-SEEK_END = 2
+_SEEK_SET = 0
+_SEEK_CUR = 1
+_SEEK_END = 2
 
 def _index(value):
     """PyNumber_Index, with CPython's wording.
@@ -295,17 +295,17 @@ class mmap:
         self._check()
         return self._pos
 
-    def seek(self, dist, whence=SEEK_SET):
+    def seek(self, dist, whence=_SEEK_SET):
         self._check()
         dist = _index(dist)
         whence = _index(whence)
         self._check()
         length = _core.size(self._handle)
-        if whence == SEEK_SET:
+        if whence == _SEEK_SET:
             where = dist
-        elif whence == SEEK_CUR:
+        elif whence == _SEEK_CUR:
             where = self._pos + dist
-        elif whence == SEEK_END:
+        elif whence == _SEEK_END:
             where = length + dist
         else:
             raise ValueError("unknown seek type")

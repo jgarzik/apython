@@ -377,7 +377,7 @@ exclude test.test_codecs.BasicUnicodeTest.test_basics_capi Exercises CPython C A
 exclude test.test_compile.TestSpecifics.test_compiler_recursion_limit Tests CPython C-stack recursion limit constant C_RECURSION_LIMIT.
 exclude test.test_compile.TestSpecifics.test_merge_code_attrs Asserts CPython compiler constant/attribute table merging internals.
 exclude test.test_compile.TestSpecifics.test_merge_constants Asserts CPython compiler constant-folding merging internals.
-exclude test.test_compile.TestSpecifics.test_uses_slice_instructions Asserts CPython-specific BINARY_SLICE/STORE_SLICE bytecode emission.
+retest test.test_compile.TestSpecifics.test_uses_slice_instructions Emits CPython 3.12 BINARY_SLICE/STORE_SLICE for 2-arg slices.
 exclude test.test_concurrent_futures.test_process_pool.ProcessPoolForkProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
 exclude test.test_concurrent_futures.test_process_pool.ProcessPoolForkserverProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
 exclude test.test_concurrent_futures.test_process_pool.ProcessPoolSpawnProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).

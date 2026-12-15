@@ -539,6 +539,22 @@ DEF_FUNC posix_listdir, PLD_FRAME
     CSTRING rbx, "."
 
 .pld_open:
+    extern audit_emit_typed
+    extern audit_posix_path_val
+    mov rdi, [rbp - PLD_PATH]
+    test rdi, rdi
+    jz .pld_aud_none
+    mov rsi, [rbp - PLD_OWNED]
+    call audit_posix_path_val
+    mov rdx, rax
+    jmp .pld_aud_call
+.pld_aud_none:
+    LOAD_NONE rdx
+.pld_aud_call:
+    CSTRING rdi, "os.listdir"
+    mov esi, (1 << 8) | 0       ; AUDIT_D1(AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .pld_fail
     mov rdi, rbx
     mov esi, O_RDONLY | O_DIRECTORY | O_CLOEXEC
     xor edx, edx
@@ -1887,7 +1903,14 @@ DEF_FUNC_LOCAL posix_ftruncate, PFT_FRAME
     mov rdi, [rbx + ARG1]
     call posix_int_arg
     ERR_M1 .pft_fail
-    mov rsi, rax
+    mov rbx, rax
+    CSTRING rdi, "os.truncate"
+    mov esi, (2 << 8) | 1 | (1 << 2)    ; AUDIT_D2(AUDIT_T_INT, AUDIT_T_INT)
+    mov rdx, [rbp - PFT_ARG]
+    mov rcx, rbx
+    call audit_emit_typed
+    ERR_M1 .pft_fail
+    mov rsi, rbx
     mov rdi, [rbp - PFT_ARG]
     call sys_ftruncate
     POSIX_CHECK_RET rax, 0, .pft_fail
@@ -2112,7 +2135,15 @@ DEF_FUNC %1, PFI_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 %%fail
-    mov rsi, rax
+    mov rbx, rax
+    CSTRING rdi, "os.chmod"
+    mov esi, (3 << 8) | 1 | (1 << 2) | (1 << 4)  ; AUDIT_D3(INT, INT, INT)
+    mov rdx, [rbp - PFI_FD]
+    mov rcx, rbx
+    mov r8, -1
+    call audit_emit_typed
+    ERR_M1 %%fail
+    mov rsi, rbx
     mov rdi, [rbp - PFI_FD]
     call %2
     POSIX_CHECK_RET rax, 0, %%fail

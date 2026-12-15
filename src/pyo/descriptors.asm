@@ -2281,8 +2281,17 @@ DEF_FUNC getset_descr_set, GDS_FRAME
     mov rax, [rdi + PyGetSetDescrObject.gs_set]
     test rax, rax
     jz .gds_readonly
+    test qword [rdi + PyGetSetDescrObject.gs_flags], GS_NAMED
+    jnz .gds_named
     mov rdi, rsi
     mov rsi, rdx
+    call rax
+    leave
+    ret
+.gds_named:
+    mov rcx, [rdi + PyGetSetDescrObject.gs_name]
+    mov rdi, rsi
+    mov rsi, rcx
     call rax
     leave
     ret

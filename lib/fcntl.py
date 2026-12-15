@@ -14,6 +14,9 @@ the same number on 64-bit Linux, where the two structs coincide.
 
 import posix as _posix
 import struct as _struct
+import sys as _sys
+
+_UNSET = object()
 
 __all__ = ["fcntl", "ioctl", "flock", "lockf"]
 
@@ -121,7 +124,7 @@ def _fileno(obj):
     return fd
 
 
-def fcntl(fd, cmd, arg=0):
+def fcntl(fd, cmd, arg=_UNSET):
     """Perform the fcntl() operation `cmd` on `fd`.
 
     `arg` is an int, a bytes-like struct, or a str (which is taken as its
@@ -129,6 +132,9 @@ def fcntl(fd, cmd, arg=0):
     holding what the kernel wrote back -- F_GETLK is the call that uses it.
     """
     fd = _fileno(fd)
+    _sys.audit("fcntl.fcntl", fd, cmd, None if arg is _UNSET else arg)
+    if arg is _UNSET:
+        arg = 0
     if isinstance(arg, int):
         return _posix._fcntl(fd, cmd, arg)
     if isinstance(arg, str):
@@ -142,7 +148,7 @@ def fcntl(fd, cmd, arg=0):
                     "bytes-like object, not %s" % type(arg).__name__)
 
 
-def ioctl(fd, request, arg=0, mutate_flag=True):
+def ioctl(fd, request, arg=_UNSET, mutate_flag=True):
     """Perform the ioctl() operation `request` on `fd`.
 
     The mutate flag is CPython's and is about a WRITABLE buffer: with a
@@ -153,6 +159,9 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
     nowhere to write it.
     """
     fd = _fileno(fd)
+    _sys.audit("fcntl.ioctl", fd, request & 0xFFFFFFFF, None if arg is _UNSET else arg)
+    if arg is _UNSET:
+        arg = 0
     if isinstance(arg, int):
         return _posix._ioctl(fd, request, arg)
     if isinstance(arg, str):
@@ -185,7 +194,9 @@ def ioctl(fd, request, arg=0, mutate_flag=True):
 def flock(fd, operation):
     """BSD advisory locking: a lock on the open FILE DESCRIPTION, released
     when the last descriptor referring to it is closed."""
-    return _posix._flock(_fileno(fd), operation)
+    fd = _fileno(fd)
+    _sys.audit("fcntl.flock", fd, operation)
+    return _posix._flock(fd, operation)
 
 
 # struct flock on 64-bit Linux: short l_type, short l_whence, off_t l_start,
@@ -194,7 +205,7 @@ def flock(fd, operation):
 _FLOCK = "hhqqi"
 
 
-def lockf(fd, cmd, len=0, start=0, whence=0):
+def lockf(fd, cmd, len=_UNSET, start=_UNSET, whence=0):
     """POSIX record locking, expressed the way `fcntl.lockf` expresses it.
 
     The same three flock(2) spellings are accepted for `cmd`, because that is
@@ -203,6 +214,18 @@ def lockf(fd, cmd, len=0, start=0, whence=0):
     and LOCK_NB chooses the non-blocking command.
     """
     fd = _fileno(fd)
+    _sys.audit(
+        "fcntl.lockf",
+        fd,
+        cmd,
+        None if len is _UNSET else len,
+        None if start is _UNSET else start,
+        whence,
+    )
+    if len is _UNSET:
+        len = 0
+    if start is _UNSET:
+        start = 0
     if cmd == LOCK_UN:
         l_type = F_UNLCK
     elif cmd & LOCK_SH:

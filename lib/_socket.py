@@ -18,7 +18,7 @@ import _socketcore as _c
 # raw errno constants that _socketcore shares with select.py.
 _SKIP_CORE_CONSTS = frozenset(("EAGAIN", "EBADF", "EINPROGRESS"))
 for _name in dir(_c):
-    if (_name.isupper()
+    if ((_name.isupper() or _name == "AF_DECnet")
             and not _name.startswith(("EPOLL", "POLL"))
             and _name not in _SKIP_CORE_CONSTS):
         globals()[_name] = getattr(_c, _name)
@@ -84,8 +84,10 @@ def gethostname():
 
 
 def sethostname(name):
+    import sys as _sys_audit
     if isinstance(name, str):
         name = name.encode("utf-8")
+    _sys_audit.audit("socket.sethostname", name)
     _c.sethostname(name)
 
 
@@ -312,11 +314,15 @@ def _resolve_v6(host, scope_id):
 
 
 def gethostbyname(host):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.gethostbyname", host)
     packed = _resolve_v4(host)
     return inet_ntoa(packed)
 
 
 def gethostbyname_ex(host):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.gethostbyname", host)
     if isinstance(host, str):
         if host == "":
             host_b = gethostname().encode("utf-8")
@@ -348,6 +354,8 @@ def gethostbyname_ex(host):
 
 
 def gethostbyaddr(ip):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.gethostbyaddr", ip)
     if isinstance(ip, str):
         ip_b = _encode_idna(ip)
         ip_s = ip
@@ -397,6 +405,8 @@ def gethostbyaddr(ip):
 
 
 def getservbyname(name, proto=None):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.getservbyname", name, proto)
     port = _c.getservbyname(name, proto)
     if port is None:
         raise OSError("service/proto not found")
@@ -404,6 +414,8 @@ def getservbyname(name, proto=None):
 
 
 def getservbyport(port, proto=None):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.getservbyport", port, proto)
     name = _c.getservbyport(port, proto)
     if name is None:
         raise OSError("port/proto not found")
@@ -432,6 +444,8 @@ def _port_number(port):
 
 
 def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    import sys as _sys_audit
+    _sys_audit.audit("socket.getaddrinfo", host, port, family, type, proto)
     host_arg = _encode_idna(host) if host is not None else None
     if port is None:
         port_arg = None
@@ -453,8 +467,10 @@ def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
 
 
 def getnameinfo(sockaddr, flags):
+    import sys as _sys_audit
     if not isinstance(sockaddr, tuple):
         raise TypeError("getnameinfo() argument 1 must be a tuple")
+    _sys_audit.audit("socket.getnameinfo", sockaddr)
     n = len(sockaddr)
     if not (2 <= n <= 4):
         raise TypeError("illegal sockaddr argument")
@@ -979,10 +995,14 @@ class socket(metaclass=_SocketMeta):
             flags, address = 0, args[1]
         else:
             flags, address = _index_int(args[1]), args[2]
+        import sys as _sys_audit
+        _sys_audit.audit("socket.sendto", self, address)
         raw = _pack_addr(self._family, address, self._proto)
         return self._io(True, _c.send, data, flags, raw)
 
     def sendmsg(self, buffers, ancdata=(), flags=0, address=None):
+        import sys as _sys_audit
+        _sys_audit.audit("socket.sendmsg", self, address)
         bufs = list(buffers)
         control = None
         if ancdata:

@@ -547,6 +547,48 @@ DEF_FUNC dict_add_getattr, DGA_FRAME
 END_FUNC dict_add_getattr
 
 ;; ============================================================================
+;; dict_add_getattr_rw(rdi = dict, rsi = name_cstr, rdx = tp_getattr, rcx = tp_setattr)
+;;   -> nothing; installs a writable GS_NAMED getset descriptor in dict.
+;; ============================================================================
+DGARW_NAME  equ 8
+DGARW_DESC  equ 16
+DGARW_GET   equ 24
+DGARW_SET   equ 32
+DGARW_FRAME equ 40          ; + 1 push = 48, 16-aligned
+global dict_add_getattr_rw
+DEF_FUNC dict_add_getattr_rw, DGARW_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - DGARW_GET], rdx
+    mov [rbp - DGARW_SET], rcx
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - DGARW_NAME], rax
+    mov rdi, [rbp - DGARW_GET]
+    mov rsi, [rbp - DGARW_SET]
+    mov rdx, rax
+    call getset_descr_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    mov [rbp - DGARW_DESC], rax
+    mov qword [rax + PyGetSetDescrObject.gs_flags], GS_NAMED
+
+    mov rdi, rbx
+    mov rsi, [rbp - DGARW_NAME]
+    mov rdx, rax
+    call dict_set_str
+
+    mov rdi, [rbp - DGARW_DESC]
+    call obj_decref
+    mov rdi, [rbp - DGARW_NAME]
+    call obj_decref
+    pop rbx
+    leave
+    ret
+END_FUNC dict_add_getattr_rw
+
+;; ============================================================================
 ;; HELPER: add_method_to_dict_checked(dict, name_cstr, func_ptr, min_args, max_args)
 ;; rdi=dict, rsi=name_cstr, rdx=func_ptr, rcx=min_args, r8=max_args -> void
 ;; Like dict_add_builtin_func but sets arg count bounds.
@@ -1176,10 +1218,14 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN ga_n_or, generic_alias_method_or
     ADD_FN ga_n_ror, generic_alias_method_ror
     extern generic_alias_method_reduce, generic_alias_method_getitem, generic_alias_method_dir, generic_alias_method_iter
+    extern generic_alias_method_call, generic_alias_method_instancecheck, generic_alias_method_subclasscheck
     ADD_FN ga_n_reduce, generic_alias_method_reduce
     ADD_FN ga_n_getitem, generic_alias_method_getitem
     ADD_FN ga_n_dir, generic_alias_method_dir
     ADD_FN ga_n_iter, generic_alias_method_iter
+    ADD_FN_KW mn___call__, generic_alias_method_call
+    ADD_FN_N ga_n_instancecheck, generic_alias_method_instancecheck, 2, 2
+    ADD_FN_N ga_n_subclasscheck, generic_alias_method_subclasscheck, 2, 2
     extern generic_alias_type
     lea rax, [rel generic_alias_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1273,6 +1319,16 @@ DEF_FUNC methods_init, MI_FRAME
     ; hasattr(m, "__dir__") answer True, as CPython's does.
     extern module_method_dir
     ADD_FN_N mn___dir__, module_method_dir, 1, 1
+    extern module_getattr, module_setattr
+    mov rdi, rbx
+    CSTRING rsi, "__annotations__"
+    lea rdx, [rel module_getattr]
+    lea rcx, [rel module_setattr]
+    call dict_add_getattr_rw
+    mov rdi, rbx
+    CSTRING rsi, "__dict__"
+    lea rdx, [rel module_getattr]
+    call dict_add_getattr
 
     extern module_type
     lea rax, [rel module_type]
@@ -1297,6 +1353,8 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN mn_throw, _gen_throw_impl
     extern _gen_close_impl
     ADD_FN mn_close, _gen_close_impl
+    extern gen_method_del
+    ADD_FN_N mn___del__, gen_method_del, 1, 1
 
     GEN_GETSET_RW gs___name__,     gen_get_name,     gen_set_name
     GEN_GETSET_RW gs___qualname__, gen_get_qualname, gen_set_qualname
@@ -1394,19 +1452,35 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- re.Pattern type dict (__copy__, __deepcopy__) ---
+    ;; --- re.Pattern type dict (__copy__, __deepcopy__, __module__) ---
     call dict_new
     mov rbx, rax
     extern sre_pattern_copy_method
     ADD_FN mn___copy__, sre_pattern_copy_method
     ADD_FN mn___deepcopy__, sre_pattern_copy_method
+    CSTRING rdi, "__module__"
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "re"
+    call str_from_cstr_heap
+    mov rdx, rax
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    push rdx
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
     extern sre_pattern_type
     lea rax, [rel sre_pattern_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- re.Match type dict (__copy__, __deepcopy__, __getitem__) ---
+    ;; --- re.Match type dict (__copy__, __deepcopy__, __getitem__, __module__) ---
     call dict_new
     mov rbx, rax
     extern sre_match_copy_method
@@ -1414,6 +1488,22 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN mn___copy__, sre_match_copy_method
     ADD_FN mn___deepcopy__, sre_match_copy_method
     ADD_FN_N mn___getitem__, sre_match_method_getitem, 2, 2
+    CSTRING rdi, "__module__"
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "re"
+    call str_from_cstr_heap
+    mov rdx, rax
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    push rdx
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
     extern sre_match_type
     lea rax, [rel sre_match_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1430,6 +1520,7 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN mn_send, _gen_send_impl
     ADD_FN mn_throw, _gen_throw_impl
     ADD_FN mn_close, _gen_close_impl
+    ADD_FN_N mn___del__, gen_method_del, 1, 1
 
     GEN_GETSET_RW gs___name__,     gen_get_name,     gen_set_name
     GEN_GETSET_RW gs___qualname__, gen_get_qualname, gen_set_qualname
@@ -1498,6 +1589,7 @@ DEF_FUNC methods_init, MI_FRAME
     GEN_GETSET gs_ag_running,    gen_get_running
     GEN_GETSET gs_ag_await,      gen_get_yieldfrom
     GEN_GETSET gs_ag_suspended,  gen_get_suspended
+    ADD_FN_N mn___del__, gen_method_del, 1, 1
     mov rdi, rbx
     call add_class_getitem
 
@@ -2732,6 +2824,7 @@ global mn___repr__
 mn___next__:    db "__next__", 0
 mn___await__:   db "__await__", 0
 mn___dir__:     db "__dir__", 0
+mn___del__:     db "__del__", 0
 global mn___reduce__
 mn___reduce__:  db "__reduce__", 0
 mn___alloc__:   db "__alloc__", 0

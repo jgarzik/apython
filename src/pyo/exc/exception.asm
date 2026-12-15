@@ -2448,6 +2448,42 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_INSTALL_STR_TYPE exc_UnicodeEncodeError_type
     EXC_INSTALL_STR_TYPE exc_UnicodeTranslateError_type
 
+    ; Install class-level descriptors for UnicodeError subclasses
+    extern dict_add_getattr_rw
+    %macro EXC_INSTALL_UNI_ATTRS 1
+        mov rbx, [rel %1 + PyTypeObject.tp_dict]
+        mov rdi, rbx
+        CSTRING rsi, "encoding"
+        lea rdx, [rel exc_getattr]
+        lea rcx, [rel exc_setattr]
+        call dict_add_getattr_rw
+        mov rdi, rbx
+        CSTRING rsi, "object"
+        lea rdx, [rel exc_getattr]
+        lea rcx, [rel exc_setattr]
+        call dict_add_getattr_rw
+        mov rdi, rbx
+        CSTRING rsi, "start"
+        lea rdx, [rel exc_getattr]
+        lea rcx, [rel exc_setattr]
+        call dict_add_getattr_rw
+        mov rdi, rbx
+        CSTRING rsi, "end"
+        lea rdx, [rel exc_getattr]
+        lea rcx, [rel exc_setattr]
+        call dict_add_getattr_rw
+        mov rdi, rbx
+        CSTRING rsi, "reason"
+        lea rdx, [rel exc_getattr]
+        lea rcx, [rel exc_setattr]
+        call dict_add_getattr_rw
+        lea rdi, [rel %1]
+        call type_stamp_methods
+    %endmacro
+    EXC_INSTALL_UNI_ATTRS exc_UnicodeDecodeError_type
+    EXC_INSTALL_UNI_ATTRS exc_UnicodeEncodeError_type
+    EXC_INSTALL_UNI_ATTRS exc_UnicodeTranslateError_type
+
     ; Install __init__ wrappers on all remaining builtin exception subclasses
     ; (oserror_method_init for OSError subclasses, exc_method_init otherwise).
     xor r12d, r12d

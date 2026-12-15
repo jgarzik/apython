@@ -11,6 +11,10 @@
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
+extern audit_posix_path_val
 
 extern dict_set_str
 extern str_from_cstr_heap
@@ -893,6 +897,20 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     call psp_build_env
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ENVP], rax
+
+    ; Emit PEP 578 os.posix_spawn(path, argv, env)
+    mov rax, [rbp - PSC_ARGS]
+    mov rdi, [rax]
+    mov rsi, [rbp - PSC_POWN]
+    call audit_posix_path_val
+    mov rdx, rax
+    mov rax, [rbp - PSC_ARGS]
+    mov rcx, [rax + ARG1]
+    mov r8, [rax + ARG2]
+    CSTRING rdi, "os.posix_spawn"
+    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .psc_cleanup_fail
 
     ; 4. file_actions
     mov rdi, [rbp - PSC_KW_FA]

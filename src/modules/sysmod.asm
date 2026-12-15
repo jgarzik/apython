@@ -2700,13 +2700,17 @@ END_FUNC sys_get_asyncgen_hooks_func
 ;; it; anything else must be callable.
 ;; Fails: 0
 ;; ============================================================================
-SAH_ARGS  equ 8
-SAH_NARGS equ 16
-SAH_FRAME equ 40            ; + 1 push = 48, 16-aligned
+SAH_ARGS   equ 8
+SAH_NARGS  equ 16
+SAH_FIRST  equ 24           ; firstiter Value (0 = not supplied)
+SAH_FINAL  equ 32           ; finalizer Value (0 = not supplied)
+SAH_FRAME  equ 40           ; + 1 push = 48, 16-aligned
 DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
     push rbx
     mov [rbp - SAH_ARGS], rdi
     mov [rbp - SAH_NARGS], rsi
+    mov qword [rbp - SAH_FIRST], 0
+    mov qword [rbp - SAH_FINAL], 0
 
     ; The keyword names, if any, are in kw_names_pending, and the values sit
     ; at the end of the positional array -- the shape every builtin here reads.
@@ -2714,7 +2718,6 @@ DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     ; Positional first: args[0] is firstiter, args[1] is finalizer.
-    xor ecx, ecx                ; i = 0
     mov rdx, [rbp - SAH_NARGS]
     test rbx, rbx
     jz .sah_pos_count
@@ -2722,29 +2725,23 @@ DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
 .sah_pos_count:
     cmp rdx, 2
     jg .sah_too_many
-.sah_pos_loop:
-    cmp rcx, rdx
-    jge .sah_kw
+    test rdx, rdx
+    jz .sah_kw
     mov rax, [rbp - SAH_ARGS]
-    mov rdi, [rax + rcx*8]
-    mov esi, ecx                ; 0 = firstiter, 1 = finalizer
-    push rcx
-    push rdx
-    call sah_store              ; err: .sah_bad, once the pops are done
-    pop rdx
-    pop rcx
-    test eax, eax
-    jz .sah_bad
-    inc rcx
-    jmp .sah_pos_loop
+    mov rcx, [rax]
+    mov [rbp - SAH_FIRST], rcx
+    cmp rdx, 2
+    jl .sah_kw
+    mov rcx, [rax + ARG1]
+    mov [rbp - SAH_FINAL], rcx
 
 .sah_kw:
     test rbx, rbx
-    jz .sah_done
+    jz .sah_apply
     xor ecx, ecx
 .sah_kw_loop:
     cmp rcx, [rbx + PyTupleObject.ob_size]
-    jge .sah_done
+    jge .sah_apply
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + rcx*8]      ; the keyword name str
     lea rsi, [rdi + PyStrObject.data]
@@ -2775,15 +2772,33 @@ DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
     add rax, rcx
     mov rdx, [rbp - SAH_ARGS]
     mov rdi, [rdx + rax*8]
-    push rcx
-    push rsi
-    call sah_store              ; err: .sah_bad, once the pops are done
-    pop rsi
-    pop rcx
-    test eax, eax
-    jz .sah_bad
+    test esi, esi
+    jnz .sah_kw_set_final
+    mov [rbp - SAH_FIRST], rdi
+    jmp .sah_kw_next
+.sah_kw_set_final:
+    mov [rbp - SAH_FINAL], rdi
+.sah_kw_next:
     inc rcx
     jmp .sah_kw_loop
+
+.sah_apply:
+    ; CPython checks & audits finalizer BEFORE firstiter when both are passed.
+    mov rdi, [rbp - SAH_FINAL]
+    test rdi, rdi
+    jz .sah_apply_first
+    mov esi, 1
+    call sah_store              ; err: checked via eax below
+    test eax, eax
+    jz .sah_bad
+.sah_apply_first:
+    mov rdi, [rbp - SAH_FIRST]
+    test rdi, rdi
+    jz .sah_done
+    xor esi, esi
+    call sah_store              ; err: checked via eax below
+    test eax, eax
+    jz .sah_bad
 
 .sah_done:
     LOAD_NONE rax
@@ -2808,7 +2823,7 @@ END_FUNC sys_set_asyncgen_hooks_func
 
 ;; ============================================================================
 ;; sah_store(rdi = Value, esi = 0 for firstiter / 1 for finalizer)
-;;   -> eax = 1 stored, 0 with a TypeError recorded
+;;   -> eax = 1 stored, 0 with an exception recorded
 ;; Fails: 0
 ;;
 ;; None clears the hook; anything else has to be callable, which is the one
@@ -2824,7 +2839,7 @@ DEF_FUNC_LOCAL sah_store, SAHS_FRAME
 
     LOAD_NONE rcx
     cmp rdi, rcx
-    je .sahs_clear
+    je .sahs_audit
     V_TEST_PTR rdi, rax
     ja .sahs_not_callable
     ; Callable is one line, as builtin_callable's comment says: a type whose
@@ -2832,7 +2847,23 @@ DEF_FUNC_LOCAL sah_store, SAHS_FRAME
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .sahs_not_callable
+
+.sahs_audit:
+    extern audit_emit_cstr0
+    cmp qword [rbp - SAHS_WHICH], 0
+    jne .sahs_audit_final
+    CSTRING rdi, "sys.set_asyncgen_hook_firstiter"
+    jmp .sahs_audit_call
+.sahs_audit_final:
+    CSTRING rdi, "sys.set_asyncgen_hook_finalizer"
+.sahs_audit_call:
+    call audit_emit_cstr0
+    ERR_M1 .sahs_audit_fail
+
     mov rdi, [rbp - SAHS_VAL]
+    LOAD_NONE rcx
+    cmp rdi, rcx
+    je .sahs_clear
     call obj_incref
     mov rdx, [rbp - SAHS_VAL]
     jmp .sahs_put
@@ -2853,6 +2884,10 @@ DEF_FUNC_LOCAL sah_store, SAHS_FRAME
     call obj_decref
 .sahs_ok:
     mov eax, 1
+    leave
+    ret
+.sahs_audit_fail:
+    RET_NULL
     leave
     ret
 .sahs_not_callable:

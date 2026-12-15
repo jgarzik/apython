@@ -36,6 +36,7 @@ FIO_CLOSEFD    equ 0x20
 ; it, and a pipe must answer False rather than raising every time.
 FIO_SEEK_KNOWN equ 0x40
 FIO_SEEKABLE   equ 0x80
+FIO_FINALIZING equ 0x100
 
 ; _io.BytesIO.  Laid out like PyFileIOObject and for the same reason: a
 ; heaptype over _BufferedIOBase whose tp_basicsize is patched, so the fields
@@ -107,6 +108,7 @@ BUF_READABLE    equ 0x02
 BUF_WRITABLE    equ 0x04
 BUF_DETACHED    equ 0x08
 BUF_FAST_FILEIO equ 0x10
+BUF_FINALIZING  equ 0x20
 
 ; _io.IncrementalNewlineDecoder.  Heaptype over object with patched tp_basicsize.
 struc PyNLDecoderObject
@@ -161,6 +163,7 @@ TW_FAST_BUF      equ 0x0080  ; t_buffer is exact BufferedReader/Writer/Random
 TW_HAS_SNAPSHOT  equ 0x0100  ; t_snapshot is active (t_snapshot_b may be empty)
 TW_STRICT_ERR    equ 0x0200  ; t_errors == "strict"
 TW_WRITE_VER_OK  equ 0x0400  ; t_write_ver holds verified unshadowed dk_version
+TW_FINALIZING    equ 0x0800
 
 ; Newline modes for TextIOWrapper
 TW_NL_NONE       equ 0       ; newline=None (universal, translate to '\n')

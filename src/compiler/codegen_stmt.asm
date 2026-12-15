@@ -38,6 +38,7 @@ extern cg_loop_pop
 extern cg_loop_push
 extern cg_loop_top
 extern cg_expr
+extern cg_slice_bounds_2
 extern cg_jump_if
 extern cg_set_attr_loc
 extern cg_set_loc
@@ -315,6 +316,37 @@ DEF_FUNC cg_store, CSV_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.b]
+    ; Python 3.12: emit OP_STORE_SLICE for 2-arg slices (obj[start:stop] = val).
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_SLICE
+    jne .subscr_store_plain
+    cmp byte [rax + AstNode.subkind], 2
+    jne .subscr_store_plain
+    pop rdx
+    pop rcx
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_slice_bounds_2
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+    mov rdi, r12
+    mov esi, OP_STORE_SLICE
+    xor edx, edx
+    mov rcx, [rbp - CSV_LINE]
+    call cg_emit
+    jmp .ok
+.subscr_store_plain:
+    pop rdx
+    pop rcx
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
@@ -1148,8 +1180,6 @@ DEF_FUNC_LOCAL cg_s_augassign, CST_FRAME
     jmp .ret
 
 .aug_subscr:
-    ; obj; idx; COPY 2; COPY 2; BINARY_SUBSCR; rhs; BINARY_OP; SWAP 3; SWAP 2;
-    ; STORE_SUBSCR
     mov ecx, [rax + AstNode.b]
     mov [rbp - CST_I], rcx              ; the index expression
     mov edx, [rax + AstNode.a]
@@ -1158,6 +1188,75 @@ DEF_FUNC_LOCAL cg_s_augassign, CST_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, [rbp - CST_I]
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_SLICE
+    jne .aug_subscr_plain
+    cmp byte [rax + AstNode.subkind], 2
+    jne .aug_subscr_plain
+
+    ; 2-arg slice: obj; start; stop; COPY 3; COPY 3; COPY 3; BINARY_SLICE;
+    ; rhs; BINARY_OP; SWAP 4; SWAP 3; SWAP 2; STORE_SLICE
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_I]
+    call cg_slice_bounds_2
+    test eax, eax
+    jz .fail
+
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 3
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 3
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 3
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_BINARY_SLICE
+    xor edx, edx
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+
+    call .aug_rhs_and_op
+    test eax, eax
+    jz .fail
+
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 4
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 3
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 2
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_STORE_SLICE
+    xor edx, edx
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov eax, 1
+    jmp .ret
+
+.aug_subscr_plain:
+    ; obj; idx; COPY 2; COPY 2; BINARY_SUBSCR; rhs; BINARY_OP; SWAP 3; SWAP 2;
+    ; STORE_SUBSCR
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CST_I]

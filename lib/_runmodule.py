@@ -106,6 +106,7 @@ def _make_spec(spec_name, path, pkg):
 def run():
     """Execute the module named by sys.argv[0] in __main__'s namespace."""
     name = sys.argv[0]
+    sys.audit("cpython.run_module", name)
     try:
         import runpy
     except ImportError:
@@ -139,6 +140,7 @@ def run():
 
 def run_path():
     """Execute a directory or zip archive containing __main__.py / __main__.pyc."""
+    sys.audit("cpython.run_module", "__main__")
     path = sys.argv[0]
     if sys.path and sys.path[0] == "":
         sys.path[0] = path

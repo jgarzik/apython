@@ -23,6 +23,7 @@ extern obj_decref
 extern type_is_subtype
 extern set_exception
 extern dunder_name_obj
+extern dunder_call_1
 extern obj_getattr_opt
 extern exc_new
 
@@ -53,7 +54,9 @@ section .text
 ;;   -> rax = Value
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC builtin_id
+BID_VAL   equ 8
+BID_FRAME equ 16
+DEF_FUNC builtin_id, BID_FRAME
 
     cmp rsi, 1
     jne .id_error
@@ -63,17 +66,37 @@ DEF_FUNC builtin_id
     jae .id_smallint
 
     call val_from_i64
-    leave
-    ret
+    jmp .id_audit
 
 .id_smallint:
     V_TO_I64 rdi
     call val_from_i64
+
+.id_audit:
+    mov [rbp - BID_VAL], rax
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .id_ret
+    extern audit_emit_cstr1
+    CSTRING rdi, "builtins.id"
+    mov rsi, rax
+    call audit_emit_cstr1       ; err: tested below before decref/return
+    test rax, rax
+    js .id_audit_fail
+.id_ret:
+    mov rax, [rbp - BID_VAL]
+    leave
+    ret
+.id_audit_fail:
+    mov rax, [rbp - BID_VAL]
+    DECREF_V rax, rcx
+    RET_NULL
     leave
     ret
 
 .id_error:
     SET_EXC exc_TypeError_type, "id() takes exactly one argument"
+    RET_NULL
     leave
     ret
 END_FUNC builtin_id
@@ -303,34 +326,11 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     mov rdi, [rdi]                     ; args[0] payload
 
     mov rax, [rdi + PyObject.ob_type]
-    mov rcx, rax                       ; save type
     mov rax, [rax + PyTypeObject.tp_iternext]
     test rax, rax
-    jnz .next_have_iternext
-
-    ; tp_iternext NULL — try __next__ on heaptype
-    mov rdx, [rcx + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
     jz .next_type_error
-    mov rbx, rdi                       ; save iterator
-    extern dunder_next
-    lea rsi, [rel dunder_next]
-    extern dunder_call_1
-    call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .next_got_value`
-    test rax, rax               ; dunder_call_1 answers with a Value; 0 is the miss
-    jnz .next_got_value                ; got a Value -- NOT .next_got_val,
-                                       ; which packs a (payload, tag) pair and
-                                       ; would read rdx as a tag it never set
-    ; NULL from __next__ — check for StopIteration in current_exception
-    mov rax, [gs:ThreadState.current_exception]
-    test rax, rax
-    jz .next_stop                      ; no exception, clean exhaustion
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_StopIteration_type]
-    cmp rcx, rdx
-    jne .next_got_val_null             ; other exception: leave it, propagate
-    ; It's StopIteration — leave it as current_exception for raise
-    jmp .next_stop
+    jmp .next_have_iternext
+
 .next_got_val_null:
     ; Non-StopIteration exception set — return NULL to propagate
     RET_NULL
@@ -345,12 +345,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     jz .next_stop
 
 .next_got_val:
-    pop rbx
-    leave
-    ret
-
-.next_got_value:
-    ; __next__ through dunder_call_1 already answered with a Value
     pop rbx
     leave
     ret
@@ -2073,6 +2067,20 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     cmp rax, rcx
     je .inp_lost_stdout
 
+    ; Emit PEP 578 builtins.input(prompt_or_None) with raw prompt object.
+    cmp qword [rel audit_hook_count], 0
+    je .inp_audit_done
+    LOAD_NONE rsi
+    cmp qword [rbp - INP_NARGS], 0
+    je .inp_audit_emit
+    mov rax, [rbp - INP_ARGS]
+    mov rsi, [rax]
+.inp_audit_emit:
+    CSTRING rdi, "builtins.input"
+    call audit_emit_cstr1
+    ERR_M1 .inp_fail
+.inp_audit_done:
+
     ; Convert prompt to str(prompt) if provided.
     cmp qword [rbp - INP_NARGS], 0
     je .inp_try_rl
@@ -2096,6 +2104,21 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     je .inp_write_prompt
     push rax
     sub rsp, 8
+    cmp qword [rel audit_hook_count], 0
+    je .inp_rl_no_audit
+    mov rsi, rax
+    CSTRING rdi, "builtins.input/result"
+    call audit_emit_cstr1       ; err: tested below after cleanup
+    test rax, rax
+    jns .inp_rl_no_audit
+    call .inp_cleanup
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    RET_NULL
+    leave
+    ret
+.inp_rl_no_audit:
     call .inp_cleanup
     add rsp, 8
     pop rax
@@ -3285,7 +3308,6 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rax, [rbp - BBP_HOOK]
     test rax, rax
     jz .bbp_lost
-    extern audit_emit_cstr1
     CSTRING rdi, "builtins.breakpoint"
     mov rsi, rax
     call audit_emit_cstr1

@@ -1302,12 +1302,20 @@ END_FUNC systrace_hook_arg
 ;; once no thread is tracing.
 ;; Fails: 0
 ;; ============================================================================
+SST_HOOK  equ 8
+SST_FRAME equ 16
 global sys_settrace_func
-DEF_FUNC sys_settrace_func
+DEF_FUNC sys_settrace_func, SST_FRAME
     call systrace_hook_arg      ; err: checked via edx below
     test edx, edx
     jnz .sst_fail
-    mov rsi, rax
+    mov [rbp - SST_HOOK], rax
+    extern audit_emit_cstr0
+    CSTRING rdi, "sys.settrace"
+    call audit_emit_cstr0       ; err: checked below before releasing hook arg
+    test rax, rax
+    js .sst_audit_fail
+    mov rsi, [rbp - SST_HOOK]
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
     ; The frame making this call is part-way through a line.  If it has a
@@ -1327,6 +1335,11 @@ DEF_FUNC sys_settrace_func
     INCREF rax
     leave
     ret
+.sst_audit_fail:
+    mov rax, [rbp - SST_HOOK]
+    test rax, rax
+    jz .sst_fail
+    DECREF_V rax, rcx
 .sst_fail:
     RET_NULL
     leave
@@ -1417,18 +1430,30 @@ END_FUNC sys_gettrace_func
 ;; function's slot logic and its own global.
 ;; Fails: 0
 ;; ============================================================================
+SSP_HOOK  equ 8
+SSP_FRAME equ 16
 global sys_setprofile_func
-DEF_FUNC sys_setprofile_func
+DEF_FUNC sys_setprofile_func, SSP_FRAME
     call systrace_hook_arg      ; err: checked via edx below
     test edx, edx
     jnz .ssp_fail
-    mov rsi, rax
+    mov [rbp - SSP_HOOK], rax
+    CSTRING rdi, "sys.setprofile"
+    call audit_emit_cstr0       ; err: checked below before releasing hook arg
+    test rax, rax
+    js .ssp_audit_fail
+    mov rsi, [rbp - SSP_HOOK]
     mov rdi, [gs:ThreadState.ts_self]
     call sysprofile_install
     LOAD_NONE rax
     INCREF rax
     leave
     ret
+.ssp_audit_fail:
+    mov rax, [rbp - SSP_HOOK]
+    test rax, rax
+    jz .ssp_fail
+    DECREF_V rax, rcx
 .ssp_fail:
     RET_NULL
     leave

@@ -1104,7 +1104,20 @@ DEF_FUNC array_type_new, ATN_FRAME
     jz .atn_bad_code
     mov [rbp - ATN_CODE], rax
 
-    mov rdi, rax
+    ; Emit PEP 578 array.__new__(typecode_str, initializer_or_None)
+    extern audit_emit_cstr2
+    CSTRING rdi, "array.__new__"
+    mov rsi, [rbp - ATN_ARR]    ; 1-char typecode str
+    LOAD_NONE rdx
+    cmp qword [rbp - ATN_NARGS], 2
+    jb .atn_aud_go
+    mov rcx, [rbp - ATN_ARGS]
+    mov rdx, [rcx + ARG1]
+.atn_aud_go:
+    call audit_emit_cstr2
+    ERR_M1 .atn_null
+
+    mov rdi, [rbp - ATN_CODE]
     mov rsi, [rbp - ATN_TYPE]
     call array_new_empty_type
     test rax, rax
@@ -2958,6 +2971,29 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_method_buffer, "__buffer__"
     AM_ADD_METHOD wrap_releasebuffer,  "__release_buffer__"
     AM_ADD_METHOD array_method_iter,        "__iter__"
+    extern dict_add_getattr
+    mov rdi, rbx
+    CSTRING rsi, "typecode"
+    lea rdx, [rel array_getattr]
+    call dict_add_getattr
+    mov rdi, rbx
+    CSTRING rsi, "itemsize"
+    lea rdx, [rel array_getattr]
+    call dict_add_getattr
+    CSTRING rdi, "__module__"
+    call str_from_cstr_heap
+    mov [rbp - AMC_KEY], rax
+    CSTRING rdi, "array"
+    call str_from_cstr_heap
+    mov [rbp - AMC_FN], rax
+    mov rdi, rbx
+    mov rsi, [rbp - AMC_KEY]
+    mov rdx, rax
+    call dict_set               ; err: new type dict
+    mov rdi, [rbp - AMC_KEY]
+    call obj_decref
+    mov rdi, [rbp - AMC_FN]
+    call obj_decref
     AM_ADD_METHOD array_method_contains,    "__contains__"
     AM_ADD_METHOD array_method_add,         "__add__"
     AM_ADD_METHOD array_method_iadd,        "__iadd__"

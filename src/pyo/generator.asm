@@ -1234,6 +1234,73 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ret
 END_FUNC gen_dealloc
 
+;; ============================================================================
+;; gen_method_del(rdi = args, rsi = nargs) -> rax = None or 0
+;; __del__() slot wrapper for generator, coroutine, and async_generator.
+;; Mirrors gen_dealloc's finalization logic without freeing the object.
+;; Fails: 0
+;; ============================================================================
+GMD_UNR   equ 8
+GMD_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+global gen_method_del
+DEF_FUNC gen_method_del, GMD_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "__del__() takes no keyword arguments", .gmd_fail
+    mov rbx, [rdi + ARG0]
+
+    mov rdi, [rbx + PyGenObject.gi_frame]
+    test rdi, rdi
+    jz .gmd_none
+    cmp qword [rbx + PyGenObject.gi_started], 0
+    jne .gmd_check_suspended
+    IS_OBJ_TYPE rbx, coro_type
+    jne .gmd_none
+    DUNDER_EXC_SAVE r12
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, rbx
+    call coro_warn_never_awaited
+    jmp .gmd_finish
+
+.gmd_check_suspended:
+    cmp qword [rdi + PyFrame.instr_ptr], 0
+    je .gmd_none
+    DUNDER_EXC_SAVE r12
+    mov qword [gs:ThreadState.current_exception], 0
+    cmp qword [rbx + PyGenObject.ag_finalizer], 0
+    jne .gmd_hand_over
+    mov rdi, rbx
+    call gen_dealloc_close
+    jmp .gmd_finish
+.gmd_hand_over:
+    mov rdi, rbx
+    call async_gen_call_finalizer
+.gmd_finish:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .gmd_restore
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - GMD_UNR], rdi
+    mov rsi, rbx
+    call traceback_print_unraisable
+    mov rdi, [rbp - GMD_UNR]
+    call obj_decref
+.gmd_restore:
+    mov [gs:ThreadState.current_exception], r12
+.gmd_none:
+    RET_NONE
+    pop r12
+    pop rbx
+    leave
+    ret
+.gmd_fail:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gen_method_del
+
 ;; async_gen_call_finalizer(rdi = async generator) -> void
 ;; Takes the snapshotted hook before calling Python. The caller owns a
 ;; reference to the generator and saves and reports exceptions.
@@ -2323,16 +2390,102 @@ DEF_FUNC gen_get_%1
 END_FUNC gen_get_%1
 %endmacro
 DEF_GEN_GETTER name,    gi_name
-DEF_GEN_GETTER code,    gi_code
 
 ;; ============================================================================
-;; gen_get_frame(rdi = the generator) -> rax = its frame object, or None
+;; gen_audit_attr(rdi = gen, rsi = gen_cstr, rdx = coro_cstr, rcx = ag_cstr)
+;;   -> rax = 0 ok, -1 audit error
+;; Fails: -1
+;; ============================================================================
+GAA_GEN   equ 8
+GAA_ATTR  equ 16
+GAA_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL gen_audit_attr, GAA_FRAME
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .gaa_ok
+    mov [rbp - GAA_GEN], rdi
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, coro_type
+    je .gaa_coro
+    IS_TYPE rax, async_gen_type
+    je .gaa_ag
+    mov rdi, rsi
+    jmp .gaa_make
+.gaa_coro:
+    mov rdi, rdx
+    jmp .gaa_make
+.gaa_ag:
+    mov rdi, rcx
+.gaa_make:
+    call str_from_cstr_heap
+    mov [rbp - GAA_ATTR], rax
+    extern audit_emit_cstr2
+    CSTRING rdi, "object.__getattr__"
+    mov rsi, [rbp - GAA_GEN]
+    mov rdx, rax
+    call audit_emit_cstr2       ; err: preserved across decref below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GAA_ATTR]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.gaa_ok:
+    xor eax, eax
+    leave
+    ret
+END_FUNC gen_audit_attr
+
+;; ============================================================================
+;; gen_get_code(rdi = the generator/coro/async_gen) -> rax = code or None / 0
+;; Fails: 0
+;; ============================================================================
+GGC_SELF  equ 8
+GGC_FRAME equ 16
+DEF_FUNC gen_get_code, GGC_FRAME
+    mov [rbp - GGC_SELF], rdi
+    CSTRING rsi, "gi_code"
+    CSTRING rdx, "cr_code"
+    CSTRING rcx, "ag_code"
+    call gen_audit_attr
+    ERR_M1 .ggc_fail
+    mov rdi, [rbp - GGC_SELF]
+    mov rax, [rdi + PyGenObject.gi_code]
+    test rax, rax
+    jnz .ggc_have
+    LOAD_NONE rax
+    leave
+    ret
+.ggc_have:
+    INCREF_V rax, rdx
+    leave
+    ret
+.ggc_fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC gen_get_code
+
+;; ============================================================================
+;; gen_get_frame(rdi = the generator) -> rax = its frame object, or None / 0
 ;;
-;; gi_frame / cr_frame getter: returns an owned PyFrameObject view via
+;; gi_frame / cr_frame / ag_frame getter: returns an owned PyFrameObject view via
 ;; frameobj_for while the generator is alive (enabling frame.clear() on
 ;; suspended generators), or None once exhausted.
+;; Fails: 0
 ;; ============================================================================
-DEF_FUNC gen_get_frame
+GGF_SELF  equ 8
+GGF_FRAME equ 16
+DEF_FUNC gen_get_frame, GGF_FRAME
+    mov [rbp - GGF_SELF], rdi
+    CSTRING rsi, "gi_frame"
+    CSTRING rdx, "cr_frame"
+    CSTRING rcx, "ag_frame"
+    call gen_audit_attr
+    ERR_M1 .ggf_fail
+    mov rdi, [rbp - GGF_SELF]
     mov rax, [rdi + PyGenObject.gi_frame]
     test rax, rax
     jz .ggf_none
@@ -2345,6 +2498,10 @@ DEF_FUNC gen_get_frame
     ret
 .ggf_none:
     LOAD_NONE rax
+    leave
+    ret
+.ggf_fail:
+    RET_NULL
     leave
     ret
 END_FUNC gen_get_frame

@@ -60,11 +60,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 (`sys._is_gil_enabled()` is `False`). CPython's `threading`, `queue`, and
 `concurrent.futures` run unchanged.
 
-- **Signals are blocked in every thread but the main one.** CPython leaves
-  them deliverable anywhere and runs handlers on the main thread. A program
-  sees the same behavior unless it inspects another thread's signal mask.
-- **`_thread._local` and `RLock` are Python classes.** Their behavior is the
-  standard library's; their `type()` is an ordinary class.
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
 
@@ -105,9 +100,3 @@ Threads are pthreads running bytecode in parallel with no GIL
   `n >= 1 << 29`. CPython's OpenSSL wrapper raises `SystemError` for the
   first and attempts the allocation for the second. The limits and wording
   are those of CPython's built-in `_sha3`.
-- **`hmac` picks its OpenSSL path by name.** `hmac.py` tests
-  `isinstance(digestmod, (str, type(openssl_sha256)))`. Here
-  `openssl_sha256` is a Python function, so a caller's lambda passes that
-  test. `_hashlib.hmac_new` then raises `UnsupportedDigestmodError`, which
-  `hmac.py` catches to fall back to its Python implementation. The result is
-  CPython's; only the branch taken differs.

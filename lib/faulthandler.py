@@ -1,14 +1,14 @@
 """Dump Python stacks on fatal signals, user signals, and timeouts."""
 
-import signal
-import sys
+import signal as _signal
+import sys as _sys
 
 import _faulthandler
 from _faulthandler import (
     cancel_dump_traceback_later, disable, is_enabled,
     _read_null, _sigabrt, _sigfpe, _sigsegv, _stack_overflow,
 )
-from operator import index
+from operator import index as _index
 
 __all__ = [
     "enable", "disable", "is_enabled", "dump_traceback",
@@ -16,12 +16,12 @@ __all__ = [
     "dump_traceback_later", "cancel_dump_traceback_later",
 ]
 
-_FATAL = frozenset((signal.SIGILL, signal.SIGABRT, signal.SIGBUS,
-                    signal.SIGFPE, signal.SIGSEGV))
+_FATAL = frozenset((_signal.SIGILL, _signal.SIGABRT, _signal.SIGBUS,
+                    _signal.SIGFPE, _signal.SIGSEGV))
 
 def _destination(file):
     if file is None:
-        file = sys.stderr
+        file = _sys.stderr
         if file is None:
             raise RuntimeError("sys.stderr is None")
     elif isinstance(file, int):
@@ -51,8 +51,8 @@ def dump_traceback(file=None, all_threads=True):
 
 
 def _signum(signum):
-    signum = index(signum)
-    if not 0 < signum < signal.NSIG:
+    signum = _index(signum)
+    if not 0 < signum < _signal.NSIG:
         raise ValueError("signal number out of range")
     if signum in _FATAL:
         raise RuntimeError("signal %d cannot be registered, use enable() instead"

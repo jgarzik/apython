@@ -60,6 +60,9 @@ test_asyncio_unix_signal
 test_attr_cache_type_reuse
 test_attr_mro_first
 test_attr_value_immediates
+test_audit_core
+test_audit_posix
+test_audit_stdlib
 test_audioop
 test_await_raises
 test_awaitable
@@ -186,6 +189,7 @@ test_codecs_zlib_edges
 test_collections_module
 test_collections_tuplegetter
 test_comp_inline_locals
+test_comp_inlined_positions
 test_compare_jump_spec
 test_compare_raises
 test_compare_reflected_op
@@ -242,6 +246,7 @@ test_compile_qualname
 test_compile_scope_rules
 test_compile_scope_unbound
 test_compile_single_mode
+test_compile_slice_ops
 test_compile_subscript_except
 test_compile_syntax_gaps
 test_compile_ternary_or
@@ -530,6 +535,7 @@ test_hashlib_digests
 test_hashlib_openssl
 test_hashlib_sha3_blake2
 test_hashlib_sys_socket_parity
+test_hmac_malloc_hygiene
 test_identity_values
 test_immediate_args
 test_immediate_operands
@@ -729,6 +735,7 @@ test_nanbox_int
 test_native_stack_recursion
 test_new
 test_new_subclass_init
+test_next_non_iterator
 test_next_propagates
 test_none
 test_none_bool_singleton
@@ -1101,11 +1108,14 @@ test_thread_global_writer
 test_thread_helgrind_regressions
 test_thread_ic
 test_thread_ic_tid_recycle
+test_thread_local_native
 test_thread_lock
 test_thread_lock_native
 test_thread_parallel
 test_thread_races
+test_thread_rlock_native
 test_thread_sharded_rc
+test_thread_sigmask
 test_thread_stress
 test_thread_stw_detach
 test_thread_unlatch
@@ -1140,6 +1150,7 @@ test_type_call_class_setattr
 test_type_comments
 test_type_constructors
 test_type_delattr
+test_type_descriptors_p2
 test_type_dict
 test_type_flags
 test_type_flags_version_race
@@ -1198,6 +1209,7 @@ test_warnings_frames
 test_warnings_module
 test_weakref
 test_weakref_chain_compact
+test_weakref_proxy_wrappers
 test_weakref_remove_dead_race
 test_weakref_slots_dict
 test_weakref_subclass_kwargs

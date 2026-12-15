@@ -10,6 +10,12 @@
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "errno.inc"
+%include "audit.inc"
+
+extern audit_emit_typed
+extern audit_posix_path_val
+extern audit_hook_count
+extern ap_memcpy
 
 extern dict_set_str
 extern list_new
@@ -810,6 +816,22 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
     mov [rbp - XA_ATTR], rax
     mov [rbp - XA_AOWN], rdx
 
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax]
+    mov rsi, [rbp - XA_POWN]
+    call audit_posix_path_val
+    mov rbx, rax
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax + 8]
+    mov rsi, [rbp - XA_AOWN]
+    call audit_posix_path_val
+    mov rcx, rax
+    mov rdx, rbx
+    CSTRING rdi, "os.getxattr"
+    mov esi, AUDIT_D2(AUDIT_T_OBJ, AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .gxa_fail
+
     ; Query size first, then allocate and read (with ERANGE retry)
     mov qword [rbp - XA_SZ], 0
 .gxa_query:
@@ -972,6 +994,42 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     mov [rbp - XA_FLAGS], rax
 
 .sxa_do:
+    cmp qword [rel audit_hook_count], 0
+    je .sxa_no_audit
+    mov rdi, [rbp - XA_VLEN]
+    call bytes_new
+    push rax
+    sub rsp, 8
+    mov rdx, [rbp - XA_VLEN]
+    test rdx, rdx
+    jz .sxa_aud_copied
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rbp - XA_VAL]
+    call ap_memcpy
+.sxa_aud_copied:
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax]
+    mov rsi, [rbp - XA_POWN]
+    call audit_posix_path_val
+    mov rbx, rax
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax + 8]
+    mov rsi, [rbp - XA_AOWN]
+    call audit_posix_path_val
+    mov rcx, rax
+    mov rdx, rbx
+    CSTRING rdi, "os.setxattr"
+    mov esi, AUDIT_D4(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_INT)
+    mov r8, [rsp + 8]
+    movsxd r9, dword [rbp - XA_FLAGS]
+    call audit_emit_typed       ; err: tested below after decref
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test rbx, rbx
+    js .sxa_fail
+.sxa_no_audit:
     mov rdi, [rbp - XA_PATH]
     mov rsi, [rbp - XA_ATTR]
     mov rdx, [rbp - XA_VAL]
@@ -1074,6 +1132,22 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
     mov [rbp - XA_ATTR], rax
     mov [rbp - XA_AOWN], rdx
 
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax]
+    mov rsi, [rbp - XA_POWN]
+    call audit_posix_path_val
+    mov rbx, rax
+    mov rax, [rbp - XA_ARGS]
+    mov rdi, [rax + 8]
+    mov rsi, [rbp - XA_AOWN]
+    call audit_posix_path_val
+    mov rcx, rax
+    mov rdx, rbx
+    CSTRING rdi, "os.removexattr"
+    mov esi, AUDIT_D2(AUDIT_T_OBJ, AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .rxa_fail
+
     mov rdi, [rbp - XA_PATH]
     mov rsi, [rbp - XA_ATTR]
     cmp qword [rbp - XA_ISFD], 0
@@ -1174,6 +1248,20 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     mov [rbp - XA_PATH], rax
 
 .lxa_query_init:
+    mov rdi, [rbp - XA_FLAGS]
+    test rdi, rdi
+    jz .lxa_aud_none
+    mov rsi, [rbp - XA_POWN]
+    call audit_posix_path_val
+    mov rdx, rax
+    jmp .lxa_aud_go
+.lxa_aud_none:
+    LOAD_NONE rdx
+.lxa_aud_go:
+    CSTRING rdi, "os.listxattr"
+    mov esi, AUDIT_D1(AUDIT_T_OBJ)
+    call audit_emit_typed
+    ERR_M1 .lxa_fail
     mov qword [rbp - XA_SZ], 0
 .lxa_query:
     mov rdi, [rbp - XA_PATH]

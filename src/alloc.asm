@@ -191,11 +191,10 @@ DEF_FUNC_LOCAL ap_span_create, AS_FRAME
 %ifdef NO_POOL
     jmp .asc_off
 %else
-    ; APYTHON_MALLOC=libc switches the pools off without a rebuild, which is
-    ; what a valgrind run wants: a block recycled through a free list is not a
-    ; freed block, so every use-after-free in the interpreter would go
-    ; invisible.  The Makefile's NO_INT_FREELIST paragraph says this about one
-    ; type; this says it about all of them.
+    ; PYTHONMALLOC=malloc|malloc_debug (validated in main_env_flags) or
+    ; APYTHON_MALLOC=libc switches the pools off without a rebuild.
+    cmp byte [rel ap_force_libc_malloc], 0
+    jne .asc_off
     CSTRING rdi, "APYTHON_MALLOC"
     extern getenv
     call getenv
@@ -865,6 +864,9 @@ ap_span_ladder:
     dq AP_SPAN_TRY_2
 
 section .bss
+global ap_force_libc_malloc
+ap_force_libc_malloc: resb 1
+alignb 8
 alignb 64
 ; Global allocator lock (32-bit futex) guarding span creation, pool carving,
 ; and ap_global_free batch spill/refill.

@@ -2075,6 +2075,12 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     call cg_pop_handler
 
     ; Normal exit: SWAP (K + 1); STORE_FAST slot_{K-1}..slot_0; JUMP_FORWARD done
+    ; Restore location to the comprehension span (END_FOR left curloc on the
+    ; clause's iterable span).
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_SWAP
     mov rdx, [rbp - CI_N]
