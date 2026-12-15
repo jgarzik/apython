@@ -62,7 +62,6 @@ extern gc_track
 extern gc_untrack
 extern gc_dealloc
 extern gc_visit_inst_dict
-extern gc_visit_child
 extern add_new_staticmethod
 extern builtin_func_new
 extern obj_as_index

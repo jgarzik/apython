@@ -16,10 +16,8 @@ extern ap_free
 extern ap_strcmp
 extern snprintf
 extern obj_decref
-extern obj_incref
 extern obj_call_n
 extern obj_richcompare_bool
-extern obj_is_true
 extern dict_new
 extern dict_get
 extern dict_set
@@ -41,7 +39,6 @@ extern descr_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern gc_visit_child
 extern gc_visit_inst_dict
 extern weakref_type
 extern weakref_clear_for
