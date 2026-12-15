@@ -91,6 +91,9 @@ extern rt_fork_gen
 extern rt_fork_reinit_lock
 extern rt_mutex_lock
 extern rt_mutex_unlock
+extern tstate_list_lock
+extern thread_local_init_type
+extern thread_local_type
 extern signal_run_pending
 extern signal_mark_pending
 extern systrace_install
@@ -286,10 +289,14 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call obj_decref
 .te_no_ns_portions:
     xor r13d, r13d                      ; saved sentinels list (or 0)
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
     mov r12, [gs:ThreadState.ts_dict]
+    mov qword [gs:ThreadState.ts_dict], 0
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
     test r12, r12
     jz .te_no_dict
-    mov qword [gs:ThreadState.ts_dict], 0
     ; Pop "sentinels" BEFORE dropping ts_dict so _thread._local values are
     ; destroyed before t.join() wakes, while sentinels stay alive until below.
     lea rdi, [rel tc_n_sentinels]
@@ -654,14 +661,22 @@ END_FUNC tc_set_stack_size
 ;; What _thread._local keeps its per-thread namespaces in.  Released when the
 ;; thread ends.
 ;; ============================================================================
-DEF_FUNC_LOCAL tc_thread_dict
+DEF_FUNC_LOCAL tc_thread_dict, 8    ; + 1 push = 16, 16-aligned
+    push rbx
     mov rax, [gs:ThreadState.ts_dict]
     test rax, rax
     jnz .ttd_have
     call dict_new
-    mov [gs:ThreadState.ts_dict], rax
+    mov rbx, rax
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov [gs:ThreadState.ts_dict], rbx
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    mov rax, rbx
 .ttd_have:
     INCREF rax
+    pop rbx
     leave
     ret
 END_FUNC tc_thread_dict
@@ -2611,6 +2626,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     call type_stamp_methods
 .tmc_rl_ready:
 
+    call thread_local_init_type
+
     call dict_new
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
 
@@ -2686,6 +2703,13 @@ DEF_FUNC thread_module_create, TMC_FRAME
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel thread_rlock_type]
+    call dict_set_str           ; err: new module dict
+
+    lea rdi, [rel tloc_n_local]
+    call str_intern_cstr
+    mov rdi, r12
+    mov rsi, rax
+    lea rdx, [rel thread_local_type]
     call dict_set_str           ; err: new module dict
 
     lea rdi, [rel tc_name]
@@ -2860,6 +2884,7 @@ tl_tp_name:           db "_thread.lock", 0
 tl_n_dunder_module:   db "__module__", 0
 rl_tp_name:           db "_thread.RLock", 0
 rl_n_RLock:           db "RLock", 0
+tloc_n_local:         db "_local", 0
 rl_n_is_owned:        db "_is_owned", 0
 rl_n_acquire_restore: db "_acquire_restore", 0
 rl_n_release_save:    db "_release_save", 0

@@ -1195,6 +1195,10 @@ extern thread_lock_type
     dq thread_lock_type
 extern thread_rlock_type
     dq thread_rlock_type
+extern thread_local_type
+    dq thread_local_type
+extern thread_localdummy_type
+    dq thread_localdummy_type
     dq task_type
     dq 0
 
