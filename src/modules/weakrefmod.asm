@@ -1698,6 +1698,28 @@ DEF_FUNC_LOCAL proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     ret
 END_FUNC proxy_repr
 
+;; proxy_str(rdi = PyWeakRefObject*) -> rax = PyStrObject* or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_str, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    call proxy_referent
+    ERR_NULL .fail
+    mov rbx, rax
+    mov rdi, rax
+    extern obj_str
+    call obj_str                ; err: 0 returned after cleanup
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+.fail:
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_str
+
 ;; proxy_call(rdi = proxy, rsi = args, rdx = nargs) -> rax = result Value or 0
 DEF_FUNC_LOCAL proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
     push rbx
@@ -2237,7 +2259,7 @@ proxy_type:
     dq PyWeakRefObject_size
     dq ref_dealloc
     dq proxy_repr
-    dq proxy_repr
+    dq proxy_str
     dq hash_not_implemented     ; tp_hash — a proxy is unhashable
     dq 0                        ; tp_call
     dq proxy_getattr
@@ -2274,7 +2296,7 @@ callableproxy_type:
     dq PyWeakRefObject_size
     dq ref_dealloc
     dq proxy_repr
-    dq proxy_repr
+    dq proxy_str
     dq hash_not_implemented     ; tp_hash — a proxy is unhashable
     dq proxy_call
     dq proxy_getattr
@@ -3192,22 +3214,326 @@ DEF_FUNC_LOCAL proxy_method_bytes, PDB_FRAME
     ret
 END_FUNC proxy_method_bytes
 
+;; ============================================================================
+;; Slot wrappers for weakref.ProxyType & weakref.CallableProxyType tp_dict
+;; ============================================================================
+%macro PROXY_UNARY_WRAP 2
+;; proxy_method_%1(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_%1
+    NO_KEYWORDS_RET "wrapper takes no keyword arguments", .fail
+    mov rdi, [rdi + ARG0]
+    call %2                     ; err: 0 propagated directly
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_%1
+%endmacro
+
+%macro PROXY_BINOP_WRAP 2
+;; proxy_method_%1(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_%1
+    NO_KEYWORDS_RET "wrapper takes no keyword arguments", .fail
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call %2                     ; err: 0 propagated directly
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_%1
+%endmacro
+
+%macro PROXY_RBINOP_WRAP 2
+;; proxy_method_%1(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_%1
+    NO_KEYWORDS_RET "wrapper takes no keyword arguments", .fail
+    mov rax, [rdi + ARG0]
+    mov rdi, [rdi + ARG1]
+    mov rsi, rax
+    call %2                     ; err: 0 propagated directly
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_%1
+%endmacro
+
+%macro PROXY_CMP_WRAP 2
+;; proxy_method_%1(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_%1
+    NO_KEYWORDS_RET "wrapper takes no keyword arguments", .fail
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    mov edx, %2
+    call proxy_richcompare      ; err: 0 propagated directly
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_%1
+%endmacro
+
+PROXY_UNARY_WRAP neg,    proxy_nb_neg
+PROXY_UNARY_WRAP pos,    proxy_nb_pos
+PROXY_UNARY_WRAP abs,    proxy_nb_abs
+PROXY_UNARY_WRAP invert, proxy_nb_invert
+PROXY_UNARY_WRAP int,    proxy_nb_int
+PROXY_UNARY_WRAP float,  proxy_nb_float
+PROXY_UNARY_WRAP repr,   proxy_repr
+PROXY_UNARY_WRAP str,    proxy_str
+PROXY_UNARY_WRAP iter,   proxy_iter
+
+PROXY_BINOP_WRAP add,       proxy_nb_add
+PROXY_BINOP_WRAP sub,       proxy_nb_sub
+PROXY_BINOP_WRAP mul,       proxy_nb_mul
+PROXY_BINOP_WRAP mod,       proxy_nb_mod
+PROXY_BINOP_WRAP divmod,    proxy_nb_divmod
+PROXY_BINOP_WRAP pow,       proxy_nb_pow
+PROXY_BINOP_WRAP lshift,    proxy_nb_lshift
+PROXY_BINOP_WRAP rshift,    proxy_nb_rshift
+PROXY_BINOP_WRAP and,       proxy_nb_and
+PROXY_BINOP_WRAP xor,       proxy_nb_xor
+PROXY_BINOP_WRAP or,        proxy_nb_or
+PROXY_BINOP_WRAP floordiv,  proxy_nb_floordiv
+PROXY_BINOP_WRAP truediv,   proxy_nb_truediv
+PROXY_BINOP_WRAP matmul,    proxy_nb_matmul
+PROXY_BINOP_WRAP iadd,      proxy_nb_iadd
+PROXY_BINOP_WRAP isub,      proxy_nb_isub
+PROXY_BINOP_WRAP imul,      proxy_nb_imul
+PROXY_BINOP_WRAP imod,      proxy_nb_imod
+PROXY_BINOP_WRAP ipow,      proxy_nb_ipow
+PROXY_BINOP_WRAP ilshift,   proxy_nb_ilshift
+PROXY_BINOP_WRAP irshift,   proxy_nb_irshift
+PROXY_BINOP_WRAP iand,      proxy_nb_iand
+PROXY_BINOP_WRAP ixor,      proxy_nb_ixor
+PROXY_BINOP_WRAP ior,       proxy_nb_ior
+PROXY_BINOP_WRAP ifloordiv, proxy_nb_ifloordiv
+PROXY_BINOP_WRAP itruediv,  proxy_nb_itruediv
+PROXY_BINOP_WRAP imatmul,   proxy_nb_imatmul
+PROXY_BINOP_WRAP getitem,   proxy_subscript
+PROXY_BINOP_WRAP getattribute, proxy_getattr
+
+PROXY_RBINOP_WRAP radd,      proxy_nb_add
+PROXY_RBINOP_WRAP rsub,      proxy_nb_sub
+PROXY_RBINOP_WRAP rmul,      proxy_nb_mul
+PROXY_RBINOP_WRAP rmod,      proxy_nb_mod
+PROXY_RBINOP_WRAP rdivmod,   proxy_nb_divmod
+PROXY_RBINOP_WRAP rpow,      proxy_nb_pow
+PROXY_RBINOP_WRAP rlshift,   proxy_nb_lshift
+PROXY_RBINOP_WRAP rrshift,   proxy_nb_rshift
+PROXY_RBINOP_WRAP rand,      proxy_nb_and
+PROXY_RBINOP_WRAP rxor,      proxy_nb_xor
+PROXY_RBINOP_WRAP ror,       proxy_nb_or
+PROXY_RBINOP_WRAP rfloordiv, proxy_nb_floordiv
+PROXY_RBINOP_WRAP rtruediv,  proxy_nb_truediv
+PROXY_RBINOP_WRAP rmatmul,   proxy_nb_matmul
+
+PROXY_CMP_WRAP lt, PY_LT
+PROXY_CMP_WRAP le, PY_LE
+PROXY_CMP_WRAP eq, PY_EQ
+PROXY_CMP_WRAP ne, PY_NE
+PROXY_CMP_WRAP gt, PY_GT
+PROXY_CMP_WRAP ge, PY_GE
+
+;; proxy_method_bool(rdi = args, rsi = nargs) -> rax = bool or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_bool
+    NO_KEYWORDS_RET "__bool__() takes no keyword arguments", .fail
+    mov rdi, [rdi + ARG0]
+    call proxy_nb_bool
+    ERR_M1 .fail
+    lea rcx, [rel bool_true]
+    test eax, eax
+    jnz .ret_b
+    lea rcx, [rel bool_false]
+.ret_b:
+    mov rax, rcx
+    INCREF rax
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_bool
+
+;; proxy_method_len(rdi = args, rsi = nargs) -> rax = int or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_len
+    NO_KEYWORDS_RET "__len__() takes no keyword arguments", .fail
+    mov rdi, [rdi + ARG0]
+    call proxy_length
+    ERR_M1 .fail
+    mov rdi, rax
+    call val_from_i64
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_len
+
+;; proxy_method_contains(rdi = args, rsi = nargs) -> rax = bool or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_contains
+    NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call proxy_contains
+    ERR_M1 .fail
+    lea rcx, [rel bool_true]
+    test eax, eax
+    jnz .ret_b
+    lea rcx, [rel bool_false]
+.ret_b:
+    mov rax, rcx
+    INCREF rax
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_contains
+
+;; proxy_method_setitem(rdi = args, rsi = nargs) -> rax = None or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_setitem
+    NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call proxy_ass_subscript
+    ERR_M1 .fail
+    RET_NONE
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_setitem
+
+;; proxy_method_delitem(rdi = args, rsi = nargs) -> rax = None or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_delitem
+    NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    xor edx, edx
+    call proxy_ass_subscript
+    ERR_M1 .fail
+    RET_NONE
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_delitem
+
+;; proxy_method_setattr(rdi = args, rsi = nargs) -> rax = None or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_setattr
+    NO_KEYWORDS_RET "__setattr__() takes no keyword arguments", .fail
+    mov rdx, [rdi + ARG2]
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call proxy_setattr
+    ERR_M1 .fail
+    RET_NONE
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_setattr
+
+;; proxy_method_delattr(rdi = args, rsi = nargs) -> rax = None or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_delattr
+    NO_KEYWORDS_RET "__delattr__() takes no keyword arguments", .fail
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    xor edx, edx
+    call proxy_setattr
+    ERR_M1 .fail
+    RET_NONE
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC proxy_method_delattr
+
+;; proxy_method_next(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_next
+    NO_KEYWORDS_RET "__next__() takes no keyword arguments", .fail
+    mov rdi, [rdi + ARG0]
+    call proxy_iternext
+    ERR_PENDING .fail
+    test rax, rax
+    jnz .ret_v
+    extern exc_StopIteration_type
+    SET_EXC exc_StopIteration_type, ""
+.fail:
+    RET_NULL
+.ret_v:
+    leave
+    ret
+END_FUNC proxy_method_next
+
+;; proxy_method_call(rdi = args, rsi = nargs) -> rax = Value or 0
+;; CallableProxyType.__call__(self, *args, **kwargs)
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_method_call
+    mov rdx, rsi
+    dec rdx
+    lea rsi, [rdi + ARG1]
+    mov rdi, [rdi + ARG0]
+    call proxy_call             ; err: 0 propagated directly
+    leave
+    ret
+END_FUNC proxy_method_call
+
 ;; proxy_populate_dict(rdi = tp_dict) -> nothing
-DEF_FUNC_LOCAL proxy_populate_dict, 8
+DEF_FUNC_LOCAL proxy_populate_dict, 8 ; + 3 pushes = 32, 16-aligned
     push rbx
+    push r12
+    push r13
     mov rbx, rdi
-    CSTRING rsi, "__reversed__"
-    lea rdx, [rel proxy_method_reversed]
-    extern dict_add_builtin_func
-    call dict_add_builtin_func
+
+    lea r12, [rel proxy_common_methods]
+    extern add_method_to_dict_checked
+.loop:
+    mov rsi, [r12]
+    test rsi, rsi
+    jz .after_table
+    mov rdx, [r12 + 8]
+    mov ecx, [r12 + 16]
+    mov r8d, [r12 + 20]
     mov rdi, rbx
-    CSTRING rsi, "__index__"
-    lea rdx, [rel proxy_method_index]
-    call dict_add_builtin_func
-    mov rdi, rbx
-    CSTRING rsi, "__bytes__"
-    lea rdx, [rel proxy_method_bytes]
-    call dict_add_builtin_func
+    call add_method_to_dict_checked
+    add r12, 24
+    jmp .loop
+.after_table:
     CSTRING rdi, "__hash__"
     call str_from_cstr_heap
     push rax
@@ -3219,6 +3545,8 @@ DEF_FUNC_LOCAL proxy_populate_dict, 8
     mov rdi, [rsp + 8]
     call obj_decref
     add rsp, 16
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -3227,13 +3555,14 @@ END_FUNC proxy_populate_dict
 ;; proxy_install_methods() -> nothing; installs dunders on weakref and proxy types
 DEF_FUNC_LOCAL proxy_install_methods, 8
     push rbx
-    ; Install __eq__ and __ne__ on weakref_type so ref.__eq__/ref.__ne__ bind cleanly.
+    ; Install __eq__, __ne__, and __callback__ on weakref_type.
     mov rbx, [rel weakref_type + PyTypeObject.tp_dict]
     test rbx, rbx
     jz .pim_proxies
     mov rdi, rbx
     CSTRING rsi, "__eq__"
     lea rdx, [rel ref_method_eq]
+    extern dict_add_builtin_func
     call dict_add_builtin_func
     mov rdi, rbx
     CSTRING rsi, "__ne__"
@@ -3256,6 +3585,14 @@ DEF_FUNC_LOCAL proxy_install_methods, 8
     mov rbx, rax
     mov rdi, rbx
     call proxy_populate_dict
+    mov rdi, rbx
+    CSTRING rsi, "__reversed__"
+    lea rdx, [rel proxy_method_reversed]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    CSTRING rsi, "__bytes__"
+    lea rdx, [rel proxy_method_bytes]
+    call dict_add_builtin_func
     mov [rel proxy_type + PyTypeObject.tp_dict], rbx
     lea rdi, [rel proxy_type]
     call type_stamp_methods
@@ -3266,6 +3603,13 @@ DEF_FUNC_LOCAL proxy_install_methods, 8
     mov rbx, rax
     mov rdi, rbx
     call proxy_populate_dict
+    extern add_method_to_dict_checked_kw
+    mov rdi, rbx
+    CSTRING rsi, "__call__"
+    lea rdx, [rel proxy_method_call]
+    mov ecx, 1
+    mov r8, -1
+    call add_method_to_dict_checked_kw
     mov [rel callableproxy_type + PyTypeObject.tp_dict], rbx
     lea rdi, [rel callableproxy_type]
     call type_stamp_methods
@@ -3277,6 +3621,152 @@ DEF_FUNC_LOCAL proxy_install_methods, 8
 END_FUNC proxy_install_methods
 
 section .rodata
+%macro PM_STR 2
+pm_n_%1: db %2, 0
+%endmacro
+PM_STR abs,          "__abs__"
+PM_STR add,          "__add__"
+PM_STR and,          "__and__"
+PM_STR bool,         "__bool__"
+PM_STR contains,     "__contains__"
+PM_STR delattr,      "__delattr__"
+PM_STR delitem,      "__delitem__"
+PM_STR divmod,       "__divmod__"
+PM_STR eq,           "__eq__"
+PM_STR float,        "__float__"
+PM_STR floordiv,     "__floordiv__"
+PM_STR ge,           "__ge__"
+PM_STR getattribute, "__getattribute__"
+PM_STR getitem,      "__getitem__"
+PM_STR gt,           "__gt__"
+PM_STR iadd,         "__iadd__"
+PM_STR iand,         "__iand__"
+PM_STR ifloordiv,    "__ifloordiv__"
+PM_STR ilshift,      "__ilshift__"
+PM_STR imatmul,      "__imatmul__"
+PM_STR imod,         "__imod__"
+PM_STR imul,         "__imul__"
+PM_STR index,        "__index__"
+PM_STR int,          "__int__"
+PM_STR invert,       "__invert__"
+PM_STR ior,          "__ior__"
+PM_STR ipow,         "__ipow__"
+PM_STR irshift,      "__irshift__"
+PM_STR isub,         "__isub__"
+PM_STR iter,         "__iter__"
+PM_STR itruediv,     "__itruediv__"
+PM_STR ixor,         "__ixor__"
+PM_STR le,           "__le__"
+PM_STR len,          "__len__"
+PM_STR lshift,       "__lshift__"
+PM_STR lt,           "__lt__"
+PM_STR matmul,       "__matmul__"
+PM_STR mod,          "__mod__"
+PM_STR mul,          "__mul__"
+PM_STR ne,           "__ne__"
+PM_STR neg,          "__neg__"
+PM_STR next,         "__next__"
+PM_STR or,           "__or__"
+PM_STR pos,          "__pos__"
+PM_STR pow,          "__pow__"
+PM_STR radd,         "__radd__"
+PM_STR rand,         "__rand__"
+PM_STR rdivmod,      "__rdivmod__"
+PM_STR repr,         "__repr__"
+PM_STR rfloordiv,    "__rfloordiv__"
+PM_STR rlshift,      "__rlshift__"
+PM_STR rmatmul,      "__rmatmul__"
+PM_STR rmod,         "__rmod__"
+PM_STR rmul,         "__rmul__"
+PM_STR ror,          "__ror__"
+PM_STR rpow,         "__rpow__"
+PM_STR rrshift,      "__rrshift__"
+PM_STR rshift,       "__rshift__"
+PM_STR rsub,         "__rsub__"
+PM_STR rtruediv,     "__rtruediv__"
+PM_STR rxor,         "__rxor__"
+PM_STR setattr,      "__setattr__"
+PM_STR setitem,      "__setitem__"
+PM_STR str,          "__str__"
+PM_STR sub,          "__sub__"
+PM_STR truediv,      "__truediv__"
+PM_STR xor,          "__xor__"
+
+align 8
+proxy_common_methods:
+%macro PM_ENT 4
+    dq pm_n_%1, proxy_method_%2
+    dd %3, %4
+%endmacro
+    PM_ENT abs,          abs,          1, 1
+    PM_ENT add,          add,          2, 2
+    PM_ENT and,          and,          2, 2
+    PM_ENT bool,         bool,         1, 1
+    PM_ENT contains,     contains,     2, 2
+    PM_ENT delattr,      delattr,      2, 2
+    PM_ENT delitem,      delitem,      2, 2
+    PM_ENT divmod,       divmod,       2, 2
+    PM_ENT eq,           eq,           2, 2
+    PM_ENT float,        float,        1, 1
+    PM_ENT floordiv,     floordiv,     2, 2
+    PM_ENT ge,           ge,           2, 2
+    PM_ENT getattribute, getattribute, 2, 2
+    PM_ENT getitem,      getitem,      2, 2
+    PM_ENT gt,           gt,           2, 2
+    PM_ENT iadd,         iadd,         2, 2
+    PM_ENT iand,         iand,         2, 2
+    PM_ENT ifloordiv,    ifloordiv,    2, 2
+    PM_ENT ilshift,      ilshift,      2, 2
+    PM_ENT imatmul,      imatmul,      2, 2
+    PM_ENT imod,         imod,         2, 2
+    PM_ENT imul,         imul,         2, 2
+    PM_ENT index,        index,        1, 1
+    PM_ENT int,          int,          1, 1
+    PM_ENT invert,       invert,       1, 1
+    PM_ENT ior,          ior,          2, 2
+    PM_ENT ipow,         ipow,         2, 2
+    PM_ENT irshift,      irshift,      2, 2
+    PM_ENT isub,         isub,         2, 2
+    PM_ENT iter,         iter,         1, 1
+    PM_ENT itruediv,     itruediv,     2, 2
+    PM_ENT ixor,         ixor,         2, 2
+    PM_ENT le,           le,           2, 2
+    PM_ENT len,          len,          1, 1
+    PM_ENT lshift,       lshift,       2, 2
+    PM_ENT lt,           lt,           2, 2
+    PM_ENT matmul,       matmul,       2, 2
+    PM_ENT mod,          mod,          2, 2
+    PM_ENT mul,          mul,          2, 2
+    PM_ENT ne,           ne,           2, 2
+    PM_ENT neg,          neg,          1, 1
+    PM_ENT next,         next,         1, 1
+    PM_ENT or,           or,           2, 2
+    PM_ENT pos,          pos,          1, 1
+    PM_ENT pow,          pow,          2, 2
+    PM_ENT radd,         radd,         2, 2
+    PM_ENT rand,         rand,         2, 2
+    PM_ENT rdivmod,      rdivmod,      2, 2
+    PM_ENT repr,         repr,         1, 1
+    PM_ENT rfloordiv,    rfloordiv,    2, 2
+    PM_ENT rlshift,      rlshift,      2, 2
+    PM_ENT rmatmul,      rmatmul,      2, 2
+    PM_ENT rmod,         rmod,         2, 2
+    PM_ENT rmul,         rmul,         2, 2
+    PM_ENT ror,          ror,          2, 2
+    PM_ENT rpow,         rpow,         2, 2
+    PM_ENT rrshift,      rrshift,      2, 2
+    PM_ENT rshift,       rshift,       2, 2
+    PM_ENT rsub,         rsub,         2, 2
+    PM_ENT rtruediv,     rtruediv,     2, 2
+    PM_ENT rxor,         rxor,         2, 2
+    PM_ENT setattr,      setattr,      3, 3
+    PM_ENT setitem,      setitem,      3, 3
+    PM_ENT str,          str,          1, 1
+    PM_ENT sub,          sub,          2, 2
+    PM_ENT truediv,      truediv,      2, 2
+    PM_ENT xor,          xor,          2, 2
+    dq 0, 0, 0
+
 wrm_name:              db "_weakref", 0
 wrm_proxy:             db "proxy", 0
 wrm_getweakrefcount:   db "getweakrefcount", 0
