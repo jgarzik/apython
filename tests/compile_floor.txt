@@ -1087,6 +1087,7 @@ test_sys_gc_edges
 test_sys_is_finalizing
 test_sys_version_platform
 test_sysconfig_venv_recalc
+test_syslog_native
 test_termios
 test_thread_basic
 test_thread_biased_lock

@@ -92,11 +92,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 ## Standard-library modules
 
-- **`syslog` writes to `/dev/log` itself.** It implements the same priority
-  arithmetic, mask, ident, and option flags as libc's `syslog(3)`. It lacks
-  the `SOCK_STREAM` fallback and `LOG_CONS`. An undeliverable message is
-  dropped silently in both, so a program sees a difference only where the
-  console fallback would have been the sole delivery.
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.

@@ -67,6 +67,7 @@ extern stat_module_create
 extern statistics_module_create
 extern struct_module_create
 extern symtable_module_create
+extern syslog_module_create
 extern pyexpat_module_create
 extern thread_module_create
 extern faulthandler_module_create
@@ -80,6 +81,7 @@ section .rodata
 
 bm_n_builtins: db "builtins", 0
 bm_n_sys:      db "sys", 0
+bm_n_syslog:   db "syslog", 0
 bm_n_time:     db "time", 0
 bm_n_asyncio_native: db "_asyncio_native", 0
 bm_n_asyncio:  db "_asynciocore", 0
@@ -209,6 +211,7 @@ builtin_module_table:
     dq bm_n_readline, readline_module_create
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
+    dq bm_n_syslog,   syslog_module_create
     dq bm_n_time,     time_module_create
     dq bm_n_unicodedata, unicodedata_module_create
 bmt_end:
