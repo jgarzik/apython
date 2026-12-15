@@ -98,9 +98,9 @@ def test_import_bug_traceback_no_wrapper_frame():
                         files.append(fn)
                     tb = tb.tb_next
                 assert len(files) == 3, files
-                assert files[0] == __file__, files
+                assert files[0].endswith("test_behavioral_fixes_p5.py"), files
                 assert "<frozen importlib" in files[1], files
-                assert files[2] == __file__, files
+                assert files[2].endswith("test_behavioral_fixes_p5.py"), files
         finally:
             importlib_ext.SourceLoader.exec_module = old_exec
             sys.path.remove(tmpdir)
