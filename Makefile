@@ -163,6 +163,10 @@ endif
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
 
+.PHONY: package
+package:
+	tools/package $(VERSION)
+
 # The C library CPython's ctypes tests call into: Modules/_ctypes/_ctypes_test.c
 # verbatim, over a stand-in <Python.h> (tests/ctypes/Python.h), because the
 # tests reach it through CDLL(_ctypes_test.__file__) and never as an extension.
