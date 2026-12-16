@@ -142,11 +142,27 @@ def print_file():
 
 # ---- serialization ---------------------------------------------------------
 
+def _pickle_data():
+    return [{"k%d" % i: (i, str(i), 1.5, None, [i, i + 1])} for i in range(50)]
+
+
+def _pickle_exchange(mode, path):
+    import pickle
+    obj = _pickle_data()
+    if mode == "--write-pickle":
+        with open(path, "wb") as f:
+            f.write(pickle.dumps(obj))
+    else:
+        with open(path, "rb") as f:
+            if pickle.loads(f.read()) != obj:
+                raise ValueError("pickle decoded to a different value")
+
+
 @case
 def pickle_roundtrip():
     import pickle
     import zlib
-    obj = [{"k%d" % i: (i, str(i), 1.5, None, [i, i + 1])} for i in range(50)]
+    obj = _pickle_data()
 
     def run():
         crc = 0
@@ -155,6 +171,32 @@ def pickle_roundtrip():
             crc = zlib.crc32(b, crc)
             pickle.loads(b)
         return crc
+    return run
+
+
+# Same workload as pickle_roundtrip. Keep the opposite operation and
+# checksums out of the hot loop so we can attribute the cost.
+@case
+def pickle_encode():
+    import pickle
+    obj = _pickle_data()
+
+    def run():
+        for _ in range(3000):
+            data = pickle.dumps(obj)
+        return data
+    return run
+
+
+@case
+def pickle_decode():
+    import pickle
+    data = pickle.dumps(_pickle_data())
+
+    def run():
+        for _ in range(3000):
+            obj = pickle.loads(data)
+        return obj
     return run
 
 
@@ -968,6 +1010,9 @@ def ast_parse():
 def main(argv):
     if argv == ["--list"]:
         print(" ".join(CASES))
+        return 0
+    if len(argv) == 2 and argv[0] in ("--write-pickle", "--check-pickle"):
+        _pickle_exchange(*argv)
         return 0
     if len(argv) != 1 or argv[0] not in CASES:
         print("usage: bench_stdlib.py --list | CASE", file=sys.stderr)

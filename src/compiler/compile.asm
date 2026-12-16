@@ -940,11 +940,6 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     mov rcx, [rbp - CAR_FILE]
     mov r8, [rbp - CAR_MODE]
     call comp_init
-    mov rax, [rbp - CS_FV]
-    test eax, eax
-    jle .cs_fv_default
-    mov [rbx + Comp.feature_ver], eax
-.cs_fv_default:
     mov rax, [rbp - CAR_WANTTC]
     mov [rbx + Comp.want_tc], eax
     mov rax, [rbp - CAR_FV]

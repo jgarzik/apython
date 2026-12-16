@@ -17,6 +17,7 @@
 extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
+extern builtin_func_type
 extern clock_gettime
 extern dict_new
 extern dict_set_str
@@ -34,6 +35,7 @@ extern list_append
 extern list_new
 extern math_bind_kw_named
 extern math_to_double
+extern method_descriptor_type
 extern module_new
 extern mon_free_tool_id_fn
 extern mon_missing_obj
@@ -526,8 +528,11 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     V_TEST_PTR rdi, rax
     ja .lnu_incref
     mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .lnu_incref
+    IS_TYPE rax, builtin_func_type
+    je .lnu_is_builtin
+    IS_TYPE rax, method_descriptor_type
+    jne .lnu_incref
+.lnu_is_builtin:
 
     ; Builtin function or method descriptor
     mov r12, [rbx + PyBuiltinObject.func_owner]
@@ -1045,8 +1050,11 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     V_TEST_PTR rdi, rax
     ja .lrc_no
     mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .lrc_no
+    IS_TYPE rax, builtin_func_type
+    je .lrc_is_builtin
+    IS_TYPE rax, method_descriptor_type
+    jne .lrc_no
+.lrc_is_builtin:
 
     ; Unbound method descriptor (func_owner != 0 && func_self == 0):
     ; skip when called without self (arg0 is sys.monitoring.MISSING).
@@ -1061,7 +1069,10 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
 
 .lrc_bound:
     ; Bound builtin method (e.g. a = lst.append; a(1)): canonicalize key to
-    ; the descriptor on func_owner->tp_dict (func_name is already PyStrObject*).
+    ; the descriptor on func_owner->tp_dict (func_name is already PyStrObject*),
+    ; while keeping userObj = rbx so lsprof_normalize_user_obj always sees the
+    ; PyBuiltinObject and normalizes descriptors (including classmethod_descriptor)
+    ; to a descriptive string.
     mov rsi, [rbx + PyBuiltinObject.func_name]
     test rsi, rsi
     jz .lrc_fallback_key
@@ -1069,7 +1080,7 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     call type_lookup_cached
     test rax, rax
     jz .lrc_fallback_key
-    mov rdx, rax
+    mov rdx, rbx
     pop rbx
     leave
     ret

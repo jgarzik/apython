@@ -246,7 +246,8 @@ TPH_MSG   equ 48
 TPH_ARGV  equ 56            ; one Value
 TPH_TMP   equ 64            ; a temporary held across a call
 TPH_HEXC  equ 72            ; the exception the hook raised
-TPH_FRAME equ 72            ; + 1 push = 80, 16-aligned
+TPH_KW    equ 80            ; saved ThreadState.kw_names_pending across hook
+TPH_FRAME equ 88            ; + 1 push = 96, 16-aligned
 
 global traceback_print_unraisable
 DEF_FUNC_BARE traceback_print_unraisable
@@ -371,6 +372,9 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rax, [gs:ThreadState.current_exception]
     mov [rbp - TPH_SAVED], rax
     mov qword [gs:ThreadState.current_exception], 0
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - TPH_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov qword [rbp - TPH_TMP], 0
 
     CSTRING rdi, "sys.unraisablehook"
@@ -411,6 +415,8 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rdi, [rbp - TPH_HEXC]
     call obj_decref
 .tph_no_exc:
+    mov rax, [rbp - TPH_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
     mov rax, [rbp - TPH_SAVED]
     mov [gs:ThreadState.current_exception], rax
     mov rax, [rbp - TPH_TMP]

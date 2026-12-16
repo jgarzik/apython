@@ -83,8 +83,9 @@ def test_socket_recv_into_pins_buffer_across_timeout_wait():
         saw_buffer_error = False
         while time.monotonic() < deadline:
             try:
-                ba.clear()
-                ba.extend(b"\x00" * 16)
+                # Grow without shrinking below 16 so worker's recv_into(ba, 5)
+                # never observes a transiently empty buffer.
+                ba.append(0)
             except BufferError:
                 saw_buffer_error = True
                 break

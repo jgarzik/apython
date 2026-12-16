@@ -2,7 +2,7 @@
 
 VERSION_MAJOR = 0
 VERSION_MINOR = 9
-VERSION_PATCH = 0
+VERSION_PATCH = 2
 VERSION = $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_PATCH)
 
 NASM = nasm
@@ -162,6 +162,10 @@ endif
 .PHONY: all install uninstall clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
+
+.PHONY: package
+package:
+	tools/package $(VERSION)
 
 # The C library CPython's ctypes tests call into: Modules/_ctypes/_ctypes_test.c
 # verbatim, over a stand-in <Python.h> (tests/ctypes/Python.h), because the

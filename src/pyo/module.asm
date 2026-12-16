@@ -88,6 +88,9 @@ DEF_FUNC module_new_of, MNO_FRAME
     mov [rbp - MNO_TMP], rdi
     mov rsi, r13
     call gc_alloc
+    ; Every instance holds a reference to its type (matching builtin_sub_alloc
+    ; and instance_dealloc); immortal module_type ignores INCREF/DECREF.
+    INCREF r13
     mov rcx, [rbp - MNO_TMP]
     ; ob_ref_local=1, ob_type set by gc_alloc
     mov rdx, PyModuleObject_size
@@ -225,9 +228,11 @@ END_FUNC module_stamp_builtins
 ;; module_dealloc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
 global module_dealloc
-DEF_FUNC module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC module_dealloc
     push rbx
+    push r12
     mov rbx, rdi
+    mov r12, [rbx + PyObject.ob_type]
 
     ; XDECREF name
     mov rdi, [rbx + PyModuleObject.mod_name]
@@ -243,7 +248,10 @@ DEF_FUNC module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 .no_dict:
     mov rdi, rbx
     call gc_dealloc
+    mov rdi, r12
+    call obj_decref
 
+    pop r12
     pop rbx
     leave
     ret
@@ -1791,6 +1799,12 @@ DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below
     VISIT_PTR rdi
     mov rdi, [rbx + PyModuleObject.mod_name]
     VISIT_PTR rdi
+    ; ModuleType heap subclasses hold a counted reference to ob_type.
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .no_type
+    VISIT_PTR rax
+.no_type:
 
     pop rbx
     leave

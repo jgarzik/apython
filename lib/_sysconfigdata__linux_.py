@@ -82,6 +82,7 @@ build_time_vars = {
     "CFLAGS": "",
     "CCSHARED": "",
     "LDSHARED": "",
+    "LDCXXSHARED": "",
     "LDFLAGS": "",
     "LDLIBRARY": "",
     "LIBRARY": "",

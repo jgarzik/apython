@@ -93,7 +93,7 @@ On Debian or Ubuntu:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y nasm gcc libgmp-dev zlib1g-dev libbz2-dev \
+sudo apt-get install -y nasm cpio gcc libgmp-dev zlib1g-dev libbz2-dev \
   liblzma-dev libssl-dev libexpat1-dev libffi-dev libsqlite3-dev \
   libgdbm-dev libgdbm-compat-dev uuid-dev libcrypt-dev libncurses-dev \
   python3.12

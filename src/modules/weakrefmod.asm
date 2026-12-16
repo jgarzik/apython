@@ -255,6 +255,7 @@ WC_LIST  equ 16
 WC_IDX   equ 24
 WC_EXC   equ 32
 WC_GC    equ 40                 ; 1 when called from GC STW (skip cyclic trash wrs)
+WC_KW    equ 48                 ; saved ThreadState.kw_names_pending across callback
 WC_FRAME equ 48                 ; + 2 pushes = 64
 
 ;; weakref_detach_for_gc(rdi = obj) -> rax = WC_LIST or 0
@@ -420,6 +421,9 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
 
     DUNDER_EXC_SAVE [rbp - WC_EXC]
     mov qword [gs:ThreadState.current_exception], 0
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    mov [rbp - WC_KW], rcx
+    mov qword [gs:ThreadState.kw_names_pending], 0
     INCREF rbx
     sub rsp, 16
     mov [rsp], rbx
@@ -436,7 +440,7 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     mov rax, [rbp - WC_EXC]
     mov [gs:ThreadState.current_exception], rax
     test rdi, rdi
-    jz .cb_drop_cb
+    jz .cb_restore_kw
     push rdi
     sub rsp, 8
     mov rsi, r12
@@ -445,6 +449,9 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     add rsp, 8
     pop rdi
     call obj_decref
+.cb_restore_kw:
+    mov rax, [rbp - WC_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
 .cb_drop_cb:
     mov rdi, r12
     DECREF_V rdi, rcx

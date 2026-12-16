@@ -2290,6 +2290,16 @@ slot_table:
     dq sl_gt_name,     SLOT_DIRECT,   PyTypeObject.tp_richcompare, slot_tp_richcompare
     dq sl_ge_name,     SLOT_DIRECT,   PyTypeObject.tp_richcompare, slot_tp_richcompare
     dq sl_contains_name, SLOT_SEQUENCE, PySequenceMethods.sq_contains, slot_sq_contains
+    ; Mirror CPython's SQSLOT(..., NULL) entries (Objects/typeobject.c): when a
+    ; heaptype overrides __add__, __mul__, __rmul__, __iadd__, or __imul__,
+    ; clear the inherited builtin sequence slot so numeric dispatch (nb_add /
+    ; nb_multiply / nb_iadd / nb_imul) handles both normal and in-place ops
+    ; without falling back to the base type's sq_concat / sq_repeat.
+    dq sl_add_name,   SLOT_SEQUENCE, PySequenceMethods.sq_concat,         0
+    dq sl_mul_name,   SLOT_SEQUENCE, PySequenceMethods.sq_repeat,         0
+    dq sl_rmul_name,  SLOT_SEQUENCE, PySequenceMethods.sq_repeat,         0
+    dq sl_iadd_name,  SLOT_SEQUENCE, PySequenceMethods.sq_inplace_concat, 0
+    dq sl_imul_name,  SLOT_SEQUENCE, PySequenceMethods.sq_inplace_repeat, 0
     dq sl_add_name, SLOT_NUMBER, PyNumberMethods.nb_add, slot_nb_add
     dq sl_radd_name, SLOT_NUMBER, PyNumberMethods.nb_add, slot_nb_add
     dq sl_sub_name, SLOT_NUMBER, PyNumberMethods.nb_subtract, slot_nb_sub

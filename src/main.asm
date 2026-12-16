@@ -1182,91 +1182,9 @@ DEF_FUNC main, 8
     jmp .check_uncaught
 
 .system_exit:
-    ; SystemExit.code: absent or None -> 0, an int -> that status, anything
-    ; else -> print it on stderr and exit 1.
-    mov rax, [rdi + PyExceptionObject.exc_args]
-    test rax, rax
-    jz .se_zero
-    mov rcx, [rax + PyTupleObject.ob_size]
-    test rcx, rcx
-    jz .se_zero
-    mov rcx, [rax + PyTupleObject.ob_item]
-    mov rax, [rcx]                 ; args[0] as a Value
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .se_zero
-    V_IS_INT rax, rcx
-    jae .se_int
-    V_TEST_PTR rax, rcx
-    ja .se_print_val                ; float / non-int value: print str(val) to stderr
-    mov rcx, [rax + PyObject.ob_type]
-    extern int_type
-    IS_TYPE rcx, int_type
-    je .se_bigint
-    ; True and False are ints: sys.exit(False) exits 0, not 1.
-    extern bool_type
-    IS_TYPE rcx, bool_type
-    je .se_bigint
-.se_print_val:
-    ; Flush stdout, convert value to str, write str + '\n' to stderr, exit 1.
-    push rax
-    sub rsp, 8
-    call fileobj_flush_std
-    add rsp, 8
-    pop rdi
-    ; Clear current_exception briefly while calling obj_str / stderr.write
-    mov rcx, [gs:ThreadState.current_exception]
-    push rcx
-    sub rsp, 8
     mov qword [gs:ThreadState.current_exception], 0
-    extern obj_str
-    call obj_str                ; err: 0 checked below
-    ERR_NULL .se_print_err_clear
-    push rax                        ; save str obj (rsp aligned: 3 pushes? wait: +16 above = aligned)
-    sub rsp, 8
-    mov rdi, rax
-    call main_write_stderr_line
-    add rsp, 8
-    pop rdi
-    call obj_decref
-.se_print_err_clear:
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .se_print_restore
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-.se_print_restore:
-    add rsp, 8
-    pop rcx
-    mov [gs:ThreadState.current_exception], rcx
-    jmp .se_one
-
-.se_bigint:
-    ; A heap int still has to fit a process status; take it modulo 256 the
-    ; way the kernel does with the low byte of the syscall argument.
-    mov rdi, rax
-    extern int_to_i64
-    call int_to_i64
+    call main_handle_system_exit
     mov ebx, eax
-    and ebx, 0xff
-    jmp .se_finish
-
-.se_int:
-    V_TO_I64 rax
-    mov ebx, eax
-    and ebx, 0xff
-    jmp .se_finish
-
-.se_one:
-    mov ebx, 1
-    jmp .se_finish
-
-.se_zero:
-    xor ebx, ebx
-.se_finish:
-    mov rdi, [gs:ThreadState.current_exception]
-    call obj_decref
-    mov qword [gs:ThreadState.current_exception], 0
     jmp .exit_cleanup
 
 .exit_ok:
@@ -2963,6 +2881,120 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     leave
     ret
 END_FUNC main_write_stderr_line
+
+;; ============================================================================
+;; main_handle_system_exit(rdi = PyExceptionObject* owned) -> eax = exit status
+;;
+;; Consumes the owned SystemExit reference (caller has cleared
+;; current_exception).  Follows CPython's _Py_HandleSystemExit:
+;;   - Read `exc.code`; if absent or raising, discard that error and fall back
+;;     to printing `exc`.
+;;   - `None` -> status 0.
+;;   - Any `int` (including `bool`, `IntEnum`, and custom `int` subclasses):
+;;     status is value & 0xff when it fits signed int64, or 255 when wider
+;;     than signed int64 (matching PyLong_AsLong overflow).
+;;   - Anything else -> write str(val) + '\n' to stderr, status 1.
+;; ============================================================================
+MHSE_VAL   equ 8
+MHSE_KEY   equ 16
+MHSE_STR   equ 24
+MHSE_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL main_handle_system_exit, MHSE_FRAME
+    mov [rbp - MHSE_VAL], rdi
+
+    call fileobj_flush_std
+
+    CSTRING rdi, "code"
+    call str_from_cstr_heap
+    mov [rbp - MHSE_KEY], rax
+
+    mov rdi, [rbp - MHSE_VAL]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared on failure -> fall back to exc
+    mov rcx, rax
+    mov rdi, [rbp - MHSE_KEY]
+    mov [rbp - MHSE_KEY], rcx
+    call obj_decref
+
+    mov rax, [rbp - MHSE_KEY]
+    test rax, rax
+    jz .mhse_getattr_failed
+
+    ; Replace owned exc with owned code.
+    mov rdi, [rbp - MHSE_VAL]
+    mov [rbp - MHSE_VAL], rax
+    call obj_decref
+    mov rax, [rbp - MHSE_VAL]
+    jmp .mhse_check_val
+
+.mhse_getattr_failed:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .mhse_fallback_val
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.mhse_fallback_val:
+    mov rax, [rbp - MHSE_VAL]
+
+.mhse_check_val:
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .mhse_zero
+
+    mov rdi, rax
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    je .mhse_i64
+    cmp edx, INT_KIND_GMP
+    je .mhse_overflow
+
+    ; Non-int value: print str(val) + '\n' to stderr and exit 1.
+    mov rdi, [rbp - MHSE_VAL]
+    extern obj_str
+    call obj_str                ; err: 0 checked below
+    ERR_NULL .mhse_print_err_clear
+    mov [rbp - MHSE_STR], rax
+    mov rdi, rax
+    call main_write_stderr_line
+    mov rdi, [rbp - MHSE_STR]
+    call obj_decref
+.mhse_print_err_clear:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .mhse_one
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.mhse_one:
+    mov rdi, [rbp - MHSE_VAL]
+    DECREF_V rdi, rcx
+    mov eax, 1
+    leave
+    ret
+
+.mhse_i64:
+    mov [rbp - MHSE_KEY], rdi
+    mov rdi, [rbp - MHSE_VAL]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - MHSE_KEY]
+    and eax, 0xff
+    leave
+    ret
+
+.mhse_overflow:
+    mov rdi, [rbp - MHSE_VAL]
+    DECREF_V rdi, rcx
+    mov eax, 0xff
+    leave
+    ret
+
+.mhse_zero:
+    mov rdi, [rbp - MHSE_VAL]
+    DECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
+END_FUNC main_handle_system_exit
 
 ;; main_run_excepthook(rdi = PyExceptionObject*) -> void
 ;; Audits sys.excepthook and invokes sys.excepthook(type, exc, tb), falling

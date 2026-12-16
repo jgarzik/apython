@@ -8,7 +8,7 @@
 %include "errno.inc"
 
 
-extern faultdump_dump, faultdump_refresh, faultdump_write
+extern faultdump_dump, faultdump_dump_signal, faultdump_refresh, faultdump_write
 extern eval_hooks_set, eval_hook_mask
 extern sigaction, __errno_location, sigfillset, pthread_sigmask
 extern pthread_create, pthread_join, sys_exit_now, ap_memcpy
@@ -102,7 +102,6 @@ fh_fatal_config: resq 1         ; fd low word, all_threads high word
 fh_lock: resd 1
 fh_enabled: resd 1
 fh_reporting: resd 1
-fh_user_count: resd 1
 fh_user_generation: resd 1
 alignb 8
 fh_user_slots: resb FH_NSIG * UserSignal_size
@@ -118,19 +117,6 @@ fh_watch_length: resd 1
 fh_watch_text: resb FH_WATCH_TEXT_MAX
 
 section .text
-
-;; fh_update_hooks_locked() -> nothing
-DEF_FUNC_LOCAL fh_update_hooks_locked
-    mov edi, 2                 ; eval_hook_mask bit for published stacks
-    mov eax, [rel fh_enabled]
-    or eax, [rel fh_user_count]
-    xor esi, esi
-    test eax, eax
-    setne sil
-    call eval_hooks_set
-    leave
-    ret
-END_FUNC fh_update_hooks_locked
 
 ;; fh_reraise(edi = signal) -> nothing, signal-safe
 DEF_FUNC_BARE_LOCAL fh_reraise
@@ -182,7 +168,7 @@ DEF_FUNC_LOCAL fh_fatal_signal
     shr r14, 32
     mov esi, r14d
     mov ecx, 1
-    call faultdump_dump
+    call faultdump_dump_signal
     mov dword [rel fh_reporting], 0
 .raise:
     mov edi, ebx
@@ -266,7 +252,6 @@ DEF_FUNC faulthandler_enable_fd, FHE_FRAME
     cmp ebx, FH_FATAL_COUNT
     jb .install
     mov dword [rel fh_enabled], 1
-    call fh_update_hooks_locked
 .publish:
     xchg [rel fh_fatal_file], r13
     xor ebx, ebx
@@ -442,7 +427,6 @@ DEF_FUNC_LOCAL fh_disable
     mov edi, FH_FATAL_COUNT
     call fh_restore_fatal
     mov dword [rel fh_enabled], 0
-    call fh_update_hooks_locked
     xchg [rel fh_fatal_file], r12
     lea rbx, [rel bool_true]
 .release:
@@ -626,7 +610,7 @@ DEF_FUNC_LOCAL fh_user_signal, 24
     mov esi, r14d
     and esi, 1
     xor ecx, ecx
-    call faultdump_dump
+    call faultdump_dump_signal
     test r14b, 2
     jz .done
     cmp r13, [r12 + UserSignal.config]
@@ -714,7 +698,6 @@ DEF_FUNC_LOCAL fh_register, 8
     call sigaction
     test eax, eax
     js .locked_error
-    inc dword [rel fh_user_count]
 .publish:
     ; Distinguish a pending handler for the old settings even if a caller
     ; installs the same descriptor and flags again.
@@ -725,7 +708,6 @@ DEF_FUNC_LOCAL fh_register, 8
     or r14, rax
     mov [rbx + UserSignal.config], r14
     xchg [rbx + UserSignal.file], r13
-    call fh_update_hooks_locked
     RT_UNLOCK fh_lock
     XDECREF_V r13, rax
     mov edi, 1
@@ -785,8 +767,6 @@ DEF_FUNC_LOCAL fh_unregister, 8
     xor edx, edx
     call sigaction
     xchg [rbx + UserSignal.file], r13
-    dec dword [rel fh_user_count]
-    call fh_update_hooks_locked
     lea rax, [rel bool_true]
 .unlock:
     mov rbx, rax
@@ -973,7 +953,7 @@ DEF_FUNC_LOCAL fh_watch, 296
     ; Refresh the whole world only when arming diagnostics for the first
     ; time, including threads that blocked before any hook was installed.
     xor edi, edi
-    test qword [rel eval_hook_mask], 12
+    test qword [rel eval_hook_mask], 8
     setz dil
     mov esi, 1
     call faultdump_refresh

@@ -459,20 +459,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test eax, eax
     jz .get_tb
 
-    ; Check "code" (for SystemExit.code).  Only SystemExit has it; on any
-    ; other exception `code` is an ordinary instance attribute.
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "code"
-    call ap_strcmp
-    test eax, eax
-    jnz .not_code
-    mov rdi, rbx
-    lea rsi, [rel exc_SystemExit_type]
-    call exc_isinstance         ; err: a static type is never refused
-    test eax, eax
-    jnz .get_code
-.not_code:
-
     ; Check "value" (for StopIteration.value).  Only StopIteration has it; on
     ; any other exception (such as pickle._Stop) `value` is an ordinary
     ; instance attribute in exc_dict.
@@ -796,7 +782,23 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call ap_strcmp
     test eax, eax
     jz .eg_import_msg
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "code"
+    call ap_strcmp
+    test eax, eax
+    jz .eg_system_exit_code
     jmp .eg_miss
+
+.eg_system_exit_code:
+    ; SystemExit.code default when neither the MRO nor exc_dict overrides it:
+    ; args[0] when len(args) == 1, the whole args tuple when len(args) > 1,
+    ; and None when args is empty.
+    mov rdi, rbx
+    lea rsi, [rel exc_SystemExit_type]
+    call exc_isinstance         ; err: a static type is never refused
+    test eax, eax
+    jz .eg_miss
+    jmp .code_from_args
 
 .eg_import_msg:
     ; ImportError.msg, a C member in CPython: args[0] when there is exactly
@@ -984,18 +986,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     leave
     ret
 
-.get_code:
-    ; An explicit `e.code = x` wins; otherwise code is args[0] when there is
-    ; exactly one argument, the whole args tuple when there are more, and
-    ; None when there are none.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .code_from_args
-    mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
-    test rax, rax
-    jnz .found_in_dict
 .code_from_args:
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax
@@ -1152,6 +1142,25 @@ DEF_FUNC exc_setattr, ESA_FRAME
     leave
     ret
 .esa_exception:
+    ; __class__ assignment/deletion delegates to instance_set_class (matching
+    ; object.__class__.__set__ on compatible exception subclasses).
+    cmp qword [r12 + PyStrObject.ob_size], 9
+    jne .esa_not_class
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jnz .esa_not_class
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - ESA_VAL]
+    extern instance_set_class
+    call instance_set_class     ; err: status returned directly
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_not_class:
 
     ; A NULL value is a DELETE: op_delete_attr calls tp_setattr(obj, name,
     ; NULL).  Writing that straight into the dict left an entry whose key was

@@ -681,6 +681,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern method_getattr
     lea rdx, [rel method_getattr]
     cmp rax, rdx
+    je .la_getattr_as_is
+    extern structseq_getattr
+    lea rdx, [rel structseq_getattr]
+    cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
@@ -2715,6 +2719,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     cmp rcx, rdx
     je .ga_getattr_as_is
     lea rdx, [rel method_getattr]
+    cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel structseq_getattr]
     cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:

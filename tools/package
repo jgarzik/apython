@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Called by make package. Exercise the extracted archive outside the checkout.
+set -euo pipefail
+version=${1:?missing version}
+name=apython-$version-linux-x86_64
+dist=$PWD/build/dist
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+make install DESTDIR="$work" PREFIX="/$name"
+cp LICENSE lib/LICENSE.python README.md "$work/$name/"
+mkdir "$work/check"
+# Omit local bytecode caches, which embed paths from the staged installation.
+tar --exclude=__pycache__ --owner=0 --group=0 -C "$work" -czf "$work/$name.tar.gz" "$name"
+cd "$work/check"
+tar -xzf "$work/$name.tar.gz"
+exe=$PWD/$name/bin/apython
+"$exe" --version | grep -F "(apython $version)"
+"$exe" -I -c '
+import json, pathlib, sqlite3, ssl, sys
+root = pathlib.Path(sys.executable).resolve().parent.parent
+assert pathlib.Path(sys.prefix) == root
+assert pathlib.Path(json.__file__).is_relative_to(root)
+assert sqlite3.connect(":memory:").execute("select 42").fetchone() == (42,)
+'
+"$exe" -I -m venv --without-pip env
+env/bin/python -c 'import sys; assert sys.prefix != sys.base_prefix'
+mkdir -p "$dist"
+mv "$work/$name.tar.gz" "$dist/"
+cd "$dist"
+sha256sum "$name.tar.gz" > SHA256SUMS

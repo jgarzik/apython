@@ -141,7 +141,11 @@ Conformance and benchmark figures come from these tools:
   `.pyc`, after checking that both produce the same output.
   `tests/run_stdlib_bench.sh` times standard-library work in-process, one
   case per process, pinned to one core, and exits nonzero when a case falls
-  below `FLOOR` (0.95x of CPython).
+  below `FLOOR` (0.95x of CPython). Run
+  `PYTHON=python3.12 tests/run_stdlib_bench.sh pickle_encode pickle_decode pickle_roundtrip`
+  to isolate serialization costs. Before timing any pickle case, the runner
+  checks that each interpreter can decode the other's default-protocol
+  output and recover the original value.
 - **A/B of two builds.** `tools/ab_bench.py` times two binaries interleaved
   on one pinned core, and `tools/hot_ir.py` turns callgrind output into
   per-function and per-instruction counts.
@@ -149,3 +153,23 @@ Conformance and benchmark figures come from these tools:
 - **Measurement traps.** Put hot loops inside a function. Run a padding
   control before believing a small delta, because code and data layout
   alone move microbenchmarks.
+
+## Releasing
+
+1. Set the three version fields in `Makefile`. Run `make package` with
+   the default build in a clean checkout. It stages `make install`, tests
+   the extracted interpreter and a new virtual environment outside the
+   checkout, and writes a Linux x86-64 tarball and `SHA256SUMS` in
+   `build/dist/`. The binary uses the system shared libraries.
+2. After CI passes and the changes land on main, prepare a notes file with
+   the release title on the first line, a blank line, then the Markdown
+   release notes. Tag the reviewed commit with the matching version, for
+   example `git tag -a v0.9.2 --cleanup=verbatim -F NOTES <commit>`.
+3. `git push origin v0.9.2` triggers publication. CI reruns the normal and
+   diagnostic gates on the tag. The release job verifies the version,
+   checksum and annotated tag, attests the archive and checksum file, and
+   publishes them to GitHub Releases using the tag title and notes.
+
+The release runner uses Ubuntu 24.04. To check a download, put both files
+in one directory and run `sha256sum -c SHA256SUMS`. Verify provenance with
+`gh attestation verify apython-0.9.2-linux-x86_64.tar.gz --repo jgarzik/apython`.

@@ -834,8 +834,15 @@ DEF_FUNC_BARE op_binary_op
     cmp r9d, 5              ; NB_MULTIPLY
     je .binop_try_right_seq
     cmp r9d, 18             ; NB_INPLACE_MULTIPLY
-    je .binop_try_right_seq
-    jmp .binop_left_type
+    jne .binop_left_type
+    ; An int subclass overriding __mul__ (without __imul__) falls back to its
+    ; __mul__ before right's sq_repeat.
+    mov edx, 5
+    call binop_left_wrapper
+    mov rdi, [rsp + BO_LEFT]
+    mov rsi, [rsp + BO_RIGHT]
+    test rax, rax
+    jnz .binop_left_type
 
 .binop_try_right_seq:
     ; Check right operand's tp_as_sequence->sq_repeat
@@ -875,6 +882,15 @@ DEF_FUNC_BARE op_binary_op
     mov rsi, [rsp + BO_RIGHT]
     test eax, eax
     jz .binop_left_seq_done
+    ; An int subclass on the right overriding __mul__/__rmul__ gets its
+    ; reflected turn before left's sq_repeat.
+    mov rdi, rsi
+    mov edx, 5
+    call binop_left_wrapper
+    mov rdi, [rsp + BO_LEFT]
+    mov rsi, [rsp + BO_RIGHT]
+    test rax, rax
+    jnz .binop_left_seq_done
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -927,8 +943,22 @@ DEF_FUNC_BARE op_binary_op
     cmp r9d, 5                  ; NB_MULTIPLY
     je .binop_seq_from_stack
     cmp r9d, 13                 ; NB_INPLACE_ADD
-    je .binop_seq_from_stack
+    je .binop_seq_iadd_check
     cmp r9d, 18                 ; NB_INPLACE_MULTIPLY
+    jne .binop_number_ok
+    ; NB_INPLACE_MULTIPLY: if left defines nb_multiply (e.g. a sequence subclass
+    ; overriding __mul__), fall back to nb_multiply before sq_inplace_repeat.
+    cmp qword [rax + PyNumberMethods.nb_multiply], 0
+    jne .binop_number_ok
+    jmp .binop_seq_from_stack
+.binop_seq_iadd_check:
+    ; NB_INPLACE_ADD: keep inherited sq_inplace_concat (e.g. list.__iadd__);
+    ; otherwise if left defines nb_add (e.g. str/tuple/bytes subclass overriding
+    ; __add__), fall back to nb_add before sq_concat.
+    mov rdx, [rcx + PyTypeObject.tp_as_sequence]
+    cmp qword [rdx + PySequenceMethods.sq_inplace_concat], 0
+    jnz .binop_seq_from_stack
+    cmp qword [rax + PyNumberMethods.nb_add], 0
     jne .binop_number_ok
 .binop_seq_from_stack:
     pop rax                    ; the type, for the sequence fallback
@@ -950,14 +980,31 @@ DEF_FUNC_BARE op_binary_op
     cmp r9d, 13
     jl .binop_try_right_slot
 
-    ; For a HEAPTYPE that fallback goes through the dunder arm so __i<op>__=None
-    ; blocks the fallback to __<op>__.
+    ; For a HEAPTYPE, if the base non-inplace op is handled by a slot wrapper
+    ; (e.g. a str/list/int subclass overriding __add__ or __mul__ without
+    ; __iadd__/__imul__), call that nb_* slot directly (bypassing float
+    ; coercion, matching line 759 and CPython's binary_iop1 -> binary_op1).
+    ; Note that an explicit `__i<op>__ = None` installs slot_nb_i<op> and was
+    ; already handled above.
     mov rcx, [rsp + BO_LEFT]
     V_TEST_PTR rcx, rax
     ja .binop_fb_remap
     mov rcx, [rcx + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jnz .binop_try_dunder
+    jz .binop_fb_remap
+    mov rdi, [rsp + BO_LEFT]
+    mov edx, r9d
+    sub edx, 13
+    call binop_left_wrapper
+    test rax, rax
+    jz .binop_try_dunder
+    mov ecx, r9d
+    sub ecx, 13
+    lea rdx, [rel binary_op_offsets]
+    mov r8, [rdx + rcx*8]       ; effective non-inplace offset for right-slot try
+    mov rdi, [rsp + BO_LEFT]
+    mov rsi, [rsp + BO_RIGHT]
+    jmp .binop_have_method
 
 .binop_fb_remap:
     ; Map inplace op to non-inplace offset
@@ -1082,9 +1129,21 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_seq_have_concat
 
 .binop_seq_irepeat:
+    cmp qword [rsp + BO_SEQFB], 0
+    jne .binop_seq_irepeat_direct
+    mov qword [rsp + BO_SEQFB], 1
+    jmp .binop_try_right_slot
+.binop_seq_irepeat_direct:
+    mov qword [rsp + BO_SEQFB], 0
+    mov rdi, [rsp + BO_LEFT]
+    mov rsi, [rsp + BO_RIGHT]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    test rax, rax
+    jz .binop_dunder_start
     mov rcx, [rax + PySequenceMethods.sq_inplace_repeat]
     test rcx, rcx
-    jz .binop_seq_repeat_left
+    jz .binop_seq_repeat_direct
     mov rax, rcx
     jmp .binop_seq_have_repeat
 
@@ -1100,28 +1159,40 @@ DEF_FUNC_BARE op_binary_op
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
-    jz .binop_try_dunder
+    jz .binop_dunder_start
     mov rax, [rax + PySequenceMethods.sq_concat]
     test rax, rax
-    jz .binop_try_right_slot
+    jz .binop_dunder_start
 .binop_seq_have_concat:
     ; sq_concat(left Value, right Value): rdi/rsi already set
     call rax
     ERR_PENDING_JUMP
     test rax, rax
-    jz .binop_try_dunder
+    jz .binop_dunder_start
     jmp .binop_have_result
 
 .binop_seq_repeat_left:
+    cmp qword [rsp + BO_SEQFB], 0
+    jne .binop_seq_repeat_direct
+    mov qword [rsp + BO_SEQFB], 1
+    jmp .binop_try_right_slot
+.binop_seq_repeat_direct:
+    mov qword [rsp + BO_SEQFB], 0
+    mov rdi, [rsp + BO_LEFT]
+    mov rsi, [rsp + BO_RIGHT]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    test rax, rax
+    jz .binop_dunder_start
     mov rax, [rax + PySequenceMethods.sq_repeat]
     test rax, rax
-    jz .binop_try_right_slot
+    jz .binop_dunder_start
 .binop_seq_have_repeat:
     ; sq_repeat(left=sequence Value, right=count Value)
     call rax
     ERR_PENDING_JUMP
     test rax, rax
-    jz .binop_try_dunder
+    jz .binop_dunder_start
     jmp .binop_have_result
 
 .binop_try_right_slot:
@@ -1194,6 +1265,10 @@ DEF_FUNC_BARE op_binary_op
     mov ecx, r9d
     cmp ecx, 13
     je .binop_seq_iconcat_direct
+    cmp ecx, 5
+    je .binop_seq_repeat_direct
+    cmp ecx, 18
+    je .binop_seq_irepeat_direct
     jmp .binop_seq_concat_direct
 
 .binop_dunder_start:
@@ -1225,6 +1300,15 @@ DEF_FUNC_BARE op_binary_op
 .binop_dunder_no_wrapper:
     cmp r9d, 13
     jl .binop_left_dunder
+
+    ; If left has a slot wrapper for the base op, .binop_fb_remap already ran
+    ; it when nb_i<op> was NULL; do not call __<op>__ a second time.
+    mov rdi, [rsp + BO_LEFT]
+    mov edx, r9d
+    sub edx, 13
+    call binop_left_wrapper
+    test rax, rax
+    jnz .binop_try_right_dunder
 
     ; --- Inplace dunder probe ---
     push r9
