@@ -141,7 +141,11 @@ Conformance and benchmark figures come from these tools:
   `.pyc`, after checking that both produce the same output.
   `tests/run_stdlib_bench.sh` times standard-library work in-process, one
   case per process, pinned to one core, and exits nonzero when a case falls
-  below `FLOOR` (0.95x of CPython).
+  below `FLOOR` (0.95x of CPython). Run
+  `PYTHON=python3.12 tests/run_stdlib_bench.sh pickle_encode pickle_decode pickle_roundtrip`
+  to isolate serialization costs. Before timing any pickle case, the runner
+  checks that each interpreter can decode the other's default-protocol
+  output and recover the original value.
 - **A/B of two builds.** `tools/ab_bench.py` times two binaries interleaved
   on one pinned core, and `tools/hot_ir.py` turns callgrind output into
   per-function and per-instruction counts.

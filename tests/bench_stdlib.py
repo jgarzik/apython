@@ -174,6 +174,32 @@ def pickle_roundtrip():
     return run
 
 
+# Same workload as pickle_roundtrip. Keep the opposite operation and
+# checksums out of the hot loop so we can attribute the cost.
+@case
+def pickle_encode():
+    import pickle
+    obj = _pickle_data()
+
+    def run():
+        for _ in range(3000):
+            data = pickle.dumps(obj)
+        return data
+    return run
+
+
+@case
+def pickle_decode():
+    import pickle
+    data = pickle.dumps(_pickle_data())
+
+    def run():
+        for _ in range(3000):
+            obj = pickle.loads(data)
+        return obj
+    return run
+
+
 @case
 def struct_pack():
     import struct

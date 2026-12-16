@@ -7,8 +7,11 @@ largest gaps in these areas. See [CONTRIBUTING.md](../CONTRIBUTING.md#measuring)
 for the benchmark and profiling commands.
 
 - Scope CSV acceleration as a separate project.
-- Size pickle, decimal, and datetime individually. For pickle, measure encode
-  and decode separately and verify round trips across both interpreters.
+- Size decimal and datetime individually.
+- Profile pickle encoding first. On a Core Ultra 9 285K pinned to CPU 2,
+  3,000 encodes took 1,341 ms and decodes took 590 ms (CPython 3.12.3
+  took 12 and 16 ms). Both cross-interpreter reads passed. This focused
+  measurement uses a different control from the full sweep above.
 - Decide which common workloads must meet the 0.95x release floor. Report
   the full stdlib suite either way. A universal floor requires work on
   additional stand-ins and native hot paths, including collections,
