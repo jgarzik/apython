@@ -31,6 +31,16 @@ PYC=$(ls "$BD/__pycache__/bench_stdlib."*.pyc)
 
 if [ $# -gt 0 ]; then CASES="$*"; else CASES=$("$PYTHON" "$PYC" --list); fi
 
+# Read each producer's bytes with the other interpreter before timing.
+for c in $CASES; do
+    [[ $c == pickle_* ]] || continue
+    "$PYTHON" "$PYC" --write-pickle "$BD/cpython.pkl" &&
+    "$APYTHON" "$PYC" --check-pickle "$BD/cpython.pkl" &&
+    "$APYTHON" "$PYC" --write-pickle "$BD/apython.pkl" &&
+    "$PYTHON" "$PYC" --check-pickle "$BD/apython.pkl" || exit 1
+    break
+done
+
 printf "%-24s %9s %9s %8s\n" "case (best ms)" "apython" "cpython" "speedup"
 slow=""; bad=0
 for c in $CASES; do
