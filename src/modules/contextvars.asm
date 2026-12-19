@@ -212,7 +212,7 @@ END_FUNC ctx_find
 
 ;; contextvar_current(rdi = a ContextVar) -> rax = its value in this thread's
 ;;   context, owned, or 0 when it is unset there
-DEF_FUNC_LOCAL contextvar_current
+DEF_FUNC contextvar_current
     mov rax, [gs:ThreadState.ts_context]
     test rax, rax
     jz .unset
@@ -229,7 +229,7 @@ END_FUNC contextvar_current
 
 ;; contextvar_store(rdi = a ContextVar, rsi = a Value) -> nothing
 ;; Sets it in this thread's context, with no token.
-DEF_FUNC_LOCAL contextvar_store
+DEF_FUNC contextvar_store
     push rdi
     push rsi
     call ctx_current

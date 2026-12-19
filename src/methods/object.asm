@@ -2759,8 +2759,8 @@ DEF_DUNDER_BINARY timedelta, floordiv, nb_floor_divide, 0, dunder_operand_any
 DEF_DUNDER_BINARY timedelta, rfloordiv, nb_floor_divide, 1, dunder_operand_any
 DEF_DUNDER_BINARY timedelta, truediv, nb_true_divide, 0, dunder_operand_any
 DEF_DUNDER_BINARY timedelta, rtruediv, nb_true_divide, 1, dunder_operand_any
-DEF_DUNDER_DIVMOD timedelta, divmod, 0, dunder_operand_any
-DEF_DUNDER_DIVMOD timedelta, rdivmod, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, divmod, nb_divmod, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rdivmod, nb_divmod, 1, dunder_operand_any
 DEF_DUNDER_UNARY timedelta, neg, nb_negative
 DEF_DUNDER_UNARY timedelta, pos, nb_positive
 DEF_DUNDER_UNARY timedelta, abs, nb_absolute
@@ -2778,3 +2778,30 @@ DEF_DUNDER_STRREPR contextvar, repr, "__repr__"
 DEF_DUNDER_HASH contextvar
 DEF_DUNDER_STRREPR contexttoken, repr, "__repr__"
 DEF_DUNDER_STRREPR tokenmissing, repr, "__repr__"
+
+; decimal.Decimal.  Only an int converts to one, which its slots decide.
+extern decimal_type
+DEF_DUNDER_STRREPR decimal, repr, "__repr__"
+DEF_DUNDER_STRREPR decimal, str, "__str__"
+DEF_DUNDER_HASH decimal
+DEF_RICHCMP_PAIR decimal
+DEF_DUNDER_BINARY decimal, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, mul, nb_multiply, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rmul, nb_multiply, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, mod, nb_remainder, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rmod, nb_remainder, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, truediv, nb_true_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rtruediv, nb_true_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, floordiv, nb_floor_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rfloordiv, nb_floor_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, divmod, nb_divmod, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rdivmod, nb_divmod, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, pow, nb_power, 0, dunder_operand_any, 0, dec_pow_args, 0
+DEF_DUNDER_BINARY decimal, rpow, nb_power, 1, dunder_operand_any, 0, dec_pow_args, 0
+DEF_DUNDER_UNARY decimal, neg, nb_negative
+DEF_DUNDER_UNARY decimal, pos, nb_positive
+DEF_DUNDER_UNARY decimal, abs, nb_absolute
+DEF_DUNDER_BOOL decimal

@@ -3037,6 +3037,7 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     test rdi, rdi
     jz .rfl_no_context
     mov qword [gs:ThreadState.ts_context], 0
+    inc qword [gs:ThreadState.ts_context_ver]
     call obj_decref
 .rfl_no_context:
     mov rdi, [gs:ThreadState.ts_dict]

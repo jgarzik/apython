@@ -489,6 +489,8 @@ DEF_FUNC builtin_resolve_arity, 8       ; + 1 push = 16, 16-aligned
     jz .keywords
     and qword [rbx + PyBuiltinObject.func_flags], ~BF_KWARGS
 .keywords:
+    test ecx, ecx
+    jz .unlimited                       ; nothing but how it refuses them
     shr rax, 8
     cmp qword [rbx + PyBuiltinObject.func_owner], 1
     sbb rax, -1                         ; self counts

@@ -58,6 +58,7 @@ Trade-offs that shape the rest of this document:
 | `src/include/` | Struct layouts (`object.inc`, `threadstate.inc`) and macros (`macros.inc`, `value.inc`, `sync.inc`) |
 | `src/*.asm` | Runtime services: allocator, GC, synchronization, import, marshal, slots, tracebacks, tracing |
 | `stdlib/`, `lib/` | CPython's `Lib/`, and Python stand-ins for its C modules |
+| `vendor/` | libmpdec, unmodified C, built and linked in under `decimal` |
 
 No hand-written `.asm` file exceeds 128 KB; split a file along an existing
 seam before it reaches the cap.

@@ -144,6 +144,12 @@ LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--fatal-warnings -l
 SRCS = $(wildcard src/*.asm) $(wildcard src/*/*.asm) $(wildcard src/*/*/*.asm)
 # Objects mirror the source tree under build/$(VARIANT)/.
 OBJS = $(SRCS:src/%.asm=$(OBJDIR)/%.o)
+# libmpdec, the arithmetic under src/modules/decimal*.asm, is CPython's copy
+# unchanged (tools/vendor_libmpdec.sh) and is linked in.  mpdecimal.h wants a
+# pyconfig.h to exist; vendor/include has one.
+MPDEC_OBJS = $(patsubst vendor/%.c,$(OBJDIR)/vendor/%.o,$(wildcard vendor/libmpdec/*.c))
+OBJS += $(MPDEC_OBJS)
+MPDEC_CFLAGS = -O2 -DCONFIG_64=1 -DASM=1 -Ivendor/include -Ivendor/libmpdec
 HEADERS = $(wildcard src/include/*.inc) $(wildcard src/compiler/*.inc)
 
 # Flag stamp per variant directory so NASMFLAGS changes still trigger rebuilds.
@@ -262,6 +268,10 @@ uninstall:
 $(OBJDIR)/%.o: src/%.asm $(FALLBACK_HEADERS) $(FLAGSTAMP)
 	@mkdir -p $(@D)
 	$(NASM) $(NASMFLAGS) -o $@ $<
+
+$(OBJDIR)/vendor/%.o: vendor/%.c $(wildcard vendor/libmpdec/*.h) vendor/include/pyconfig.h
+	@mkdir -p $(@D)
+	$(CC) $(MPDEC_CFLAGS) -c -o $@ $<
 
 ifeq ($(HAS_DEPS),1)
 include $(DEPSFILE)

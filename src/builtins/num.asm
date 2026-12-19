@@ -2009,14 +2009,9 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     jmp .bcc_done
 
 .bcc_protocols:
-    ; Only a heaptype can carry these; a builtin that had one would already
-    ; have been recognised above.
     mov rdi, [rbp - BCC_SELF]
     V_TEST_PTR rdi, rax
     ja .bcc_no
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .bcc_no
 
     DUNDER_EXC_SAVE [rbp - BCC_EXC]
     cmp qword [rbp - BCC_DUN], 0

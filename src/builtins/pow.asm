@@ -399,9 +399,45 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     FAIL exc_ValueError_type, "complex modulo", .pow_propagate
 
 .pow_not_all_ints:
+    ; A modulus is also for the type of the exponent, or of the modulus, to
+    ; take.  Decimal is the one type with a three-operand power of its own.
+    xor r12d, r12d
+.pow_find_decimal:
+    mov rdi, [r13 + r12*8]
+    V_TEST_PTR rdi, rax
+    ja .pow_next_operand
+    mov rdi, [rdi + PyObject.ob_type]
+    extern decimal_type
+    lea rsi, [rel decimal_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .pow_decimal
+.pow_next_operand:
+    inc r12d
+    cmp r12d, 3
+    jb .pow_find_decimal
+.pow_no_type:
     mov rdi, r13
     call pow_set_ternary_type_error
     jmp .pow_propagate
+
+.pow_decimal:
+    mov rdi, r13
+    mov esi, 3
+    extern dec_pow_args
+    call dec_pow_args
+    ERR_NULL .pow_propagate
+    CMP_SYM rax, notimpl_singleton
+    jne .pow_decimal_done
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_no_type
+.pow_decimal_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .pow_not_invertible:
     SET_EXC exc_ValueError_type, "base is not invertible for the given modulus"

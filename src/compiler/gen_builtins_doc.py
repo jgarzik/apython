@@ -45,6 +45,7 @@ import _sre
 import _curses
 import _pickle
 import _contextvars
+import _decimal
 import _queue
 import _random
 
@@ -79,8 +80,19 @@ def arity_of(name, call):
     except TypeError as e:
         if str(e).endswith(" takes no keyword arguments"):
             refusal = 64
-            if str(e).startswith(name + "()"):
-                refusal = 64 | 128
+    except BaseException:
+        pass
+    # A method bound to its object names itself with less than one that is not.
+    if refusal and isinstance(call, functools.partial):
+        bound = getattr(call.args[0], name, None)
+    else:
+        bound = call
+    try:
+        if refusal:
+            bound(zzz=1)
+    except TypeError as e:
+        if str(e).startswith(name + "()"):
+            refusal = 64 | 128
     except BaseException:
         pass
     try:
@@ -96,9 +108,14 @@ def arity_of(name, call):
         # does, deque.rotate, words its own.
         m = re.search(r"%s%s(?:\(\))? %s$" % (r"(?:^|\.)" if style < 3 else "^",
                                              re.escape(name), pattern), text)
+        if not m and style in (4, 6):
+            m = re.search("^function " + pattern + "$", text)
+            unnamed = 32
+        else:
+            unnamed = 0
         if m:
-            return style | refusal | (int(m.group(1)) if m.groups() else style - 1) << 8
-    return 0
+            return unnamed | style | refusal | (int(m.group(1)) if m.groups() else style - 1) << 8
+    return refusal if refusal & 128 else 0
 
 
 def record(owner, name, obj, call=None):
@@ -157,6 +174,8 @@ core_types = [
     _datetime.datetime, _datetime.tzinfo, _datetime.timezone,
     type(_datetime.date.min.isocalendar()),
     _contextvars.Context, _contextvars.ContextVar, _contextvars.Token,
+    _decimal.Decimal, _decimal.Context, type(_decimal.localcontext()),
+    type(_decimal.Context().flags).__mro__[1],
     _random.Random, _queue.SimpleQueue, _struct.Struct, _io._TextIOBase,
     type(zlib.compressobj()), type(zlib.decompressobj()),
     type(_hashlib.openssl_md5()), collections.OrderedDict,
@@ -183,6 +202,7 @@ instances = [
     _datetime.datetime.min, _datetime.timezone.utc, _datetime.tzinfo(),
     {}.keys(), {}.values(), {}.items(),
     _contextvars.Context(), _contextvars.ContextVar("x"),
+    _decimal.Decimal(), _decimal.Context(), _decimal.localcontext(),
     _random.Random(), _queue.SimpleQueue(), _struct.Struct("i"),
     zlib.compressobj(), zlib.decompressobj(), _hashlib.openssl_md5(),
     collections.OrderedDict(), collections.defaultdict(),
@@ -205,7 +225,8 @@ def method_call(tp, attr, val):
 
 for tp in core_types:
     tname = tp.__name__
-    if tname in ("time", "array"):      # a module has the plain name
+    # A module has the plain name, or another type here does.
+    if tname in ("time", "array") or tp is _decimal.Context:
         tname = "%s.%s" % (tp.__module__, tname)
     record("", tname, tp)
     for attr in sorted(tp.__dict__.keys()):
@@ -260,6 +281,7 @@ native_mods = [
     ("array", array),
     ("_sqlite3", sqlite3),
     ("_pickle", _pickle),
+    ("decimal", _decimal),
 ]
 for mname in """_json _operator _collections _thread _weakref binascii select
         _codecs _queue _string marshal fcntl resource termios _ssl _asyncio

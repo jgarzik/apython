@@ -104,7 +104,7 @@ LSC_A1    equ 16
 LSC_A2    equ 24
 LSC_RES   equ 32
 LSC_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL loc_str_from_cstr, LSC_FRAME
+DEF_FUNC loc_str_from_cstr, LSC_FRAME
     xor ecx, ecx
     xor edx, edx
 .scan:

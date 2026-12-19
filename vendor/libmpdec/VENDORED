@@ -1,0 +1,4 @@
+CPython v3.12.12
+commit 4a5632fbf9bf59477c540e3f53fa7cdbeea3e3f5
+Copied from Modules/_decimal/libmpdec/ by tools/vendor_libmpdec.sh,
+minus its benchmark programs.

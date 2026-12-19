@@ -286,6 +286,7 @@ DEF_FUNC_BARE builtin_func_call
     test qword [rdi + PyBuiltinObject.func_flags], BF_KWARGS
     jnz .bfc_keywords_ok
     extern set_builtin_no_kwargs
+    xor esi, esi
     jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
 .bfc_keywords_ok:
     ; Check min_args (0 = no check)
@@ -392,6 +393,7 @@ DEF_FUNC_BARE builtin_func_call
     jnz .bfc_bound_keywords_ok
     mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
     mov rdi, rbx
+    mov esi, 1
     call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
     jmp .bfc_bound_cleanup
 .bfc_bound_keywords_ok:

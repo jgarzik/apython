@@ -301,6 +301,7 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call sre_cpcache_clear_thread
     xor edi, edi
     xchg rdi, [gs:ThreadState.ts_context]
+    inc qword [gs:ThreadState.ts_context_ver]   ; what was read from it is stale
     test rdi, rdi
     jz .te_no_context
     call obj_decref

@@ -426,6 +426,7 @@ RBA_OVER  equ 32            ; 1 = too many, 0 = too few
 RBA_BUF   equ 240
 RBA_TMP   equ 248           ; a temporary held across a call
 RBA_NKW   equ 256
+RBA_ARITY equ 264           ; what builtin_arity_of answered
 RBA_FRAME equ 272           ; + 0 pushes = 272, 16-aligned
 global set_builtin_arity
 DEF_FUNC set_builtin_arity, RBA_FRAME
@@ -471,6 +472,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
 .rba_method:
     mov rdi, [rbp - RBA_DESC]
     call builtin_arity_of
+    mov [rbp - RBA_ARITY], rax
     mov ecx, eax
     and ecx, BAR_STYLE
     shr rax, 8
@@ -577,30 +579,45 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     ret
 
 .rba_expected:
-    CSTRING rsi, "%S expected at most %d argument%s, got %d"
+    CSTRING rsi, "%s expected at most %d argument%s, got %d"
     cmp qword [rbp - RBA_OVER], 0
     jne .rba_compose
-    CSTRING rsi, "%S expected at least %d argument%s, got %d"
+    CSTRING rsi, "%s expected at least %d argument%s, got %d"
     mov rax, [rbp - RBA_WANT]
     jmp .rba_compose
 .rba_expected_n:
-    CSTRING rsi, "%S expected %d argument%s, got %d"
+    CSTRING rsi, "%s expected %d argument%s, got %d"
     jmp .rba_compose
 .rba_exactly:
-    CSTRING rsi, "%S() takes exactly %d argument%s (%d given)"
+    CSTRING rsi, "%s() takes exactly %d argument%s (%d given)"
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jz .rba_compose
+    CSTRING rsi, "%s takes exactly %d argument%s (%d given)"
     jmp .rba_compose
 .rba_at_most:
     mov rcx, [rbp - RBA_NKW]
     add [rbp - RBA_GOT], rcx    ; it counts the keywords too
-    CSTRING rsi, "%S() takes at most %d argument%s (%d given)"
+    CSTRING rsi, "%s() takes at most %d argument%s (%d given)"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_at_most_named
+    CSTRING rsi, "%s() takes at least %d argument%s (%d given)"
+    mov rax, [rbp - RBA_WANT]
+.rba_at_most_named:
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jz .rba_compose
+    CSTRING rsi, "%s takes at most %d argument%s (%d given)"
     cmp qword [rbp - RBA_OVER], 0
     jne .rba_compose
-    CSTRING rsi, "%S() takes at least %d argument%s (%d given)"
-    mov rax, [rbp - RBA_WANT]
+    CSTRING rsi, "%s takes at least %d argument%s (%d given)"
 .rba_compose:
     ; rsi = the format, rax = the count in it
+    CSTRING rdx, "function"
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jnz .rba_subject
     mov rdx, [rbp - RBA_DESC]
     mov rdx, [rdx + PyBuiltinObject.func_name]
+    add rdx, PyStrObject.data
+.rba_subject:
     mov rcx, rax
     CSTRING r8, "s"
     cmp rax, 1
@@ -615,7 +632,8 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
 END_FUNC set_builtin_arity
 
 ;; ============================================================================
-;; set_builtin_no_kwargs(rdi = PyBuiltinObject*) -> rax = 0
+;; set_builtin_no_kwargs(rdi = PyBuiltinObject*, esi = 1 if it was called
+;;   bound to its object) -> rax = 0
 ;;
 ;; Clears kw_names_pending and raises TypeError matching CPython 3.12:
 ;;   wrapper <name>() takes no keyword arguments    (BUILTIN_KIND_WRAPPER)
@@ -625,6 +643,7 @@ END_FUNC set_builtin_arity
 RNK_DESC  equ 8
 RNK_BUF   equ 240
 RNK_CUR   equ 248
+RNK_BOUND equ 256
 RNK_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
 global set_builtin_no_kwargs
 DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
@@ -641,11 +660,18 @@ DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
 .rnk_not_wrapper:
     mov [rbp - RNK_CUR], rdi
     mov rdi, rcx
+    mov [rbp - RNK_BOUND], esi
     call builtin_arity_of
     mov rdi, [rbp - RNK_CUR]
+    mov rsi, [rbp - RNK_DESC]
+    cmp qword [rsi + PyBuiltinObject.func_owner], 0
+    je .rnk_may_be_bare
+    cmp dword [rbp - RNK_BOUND], 0
+    je .rnk_owner               ; a descriptor always says whose it is
+.rnk_may_be_bare:
     test eax, BAR_BARE
     jnz .rnk_bare_name
-    mov rsi, [rbp - RNK_DESC]
+.rnk_owner:
     call msg_append_owner
     mov rdi, rax
 .rnk_bare_name:

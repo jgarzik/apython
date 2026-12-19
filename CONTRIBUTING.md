@@ -16,6 +16,8 @@ are all welcome.
 
 ## Ground rules
 
+- **Never edit `vendor/libmpdec/`.** It is CPython's copy; re-vendor it with
+  `tools/vendor_libmpdec.sh`.
 - **Never edit `stdlib/`.** It is CPython's `Lib/`, unmodified. Re-vendor it
   with `tools/vendor_stdlib.sh`; put any needed difference in `lib/` (see
   [lib/README.md](lib/README.md)).

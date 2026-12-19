@@ -17,8 +17,11 @@ BAR_EXPECTED    equ 3           ; "expected at most M arguments, got N"
 BAR_AT_MOST     equ 4           ; "takes at most M arguments (N given)"
 BAR_EXPECTED_N  equ 5           ; "expected M arguments, got N"
 BAR_EXACTLY     equ 6           ; "takes exactly M arguments (N given)"
-BAR_STYLE       equ 0x3f
+BAR_STYLE       equ 0x1f
+BAR_UNNAMED     equ 0x20        ; the last of those and "takes at most" call it
+                                ; "function", whatever it is
 BAR_NO_KEYWORDS equ 0x40        ; it refuses keywords
-BAR_BARE        equ 0x80        ; and goes by its name alone when it does
+BAR_BARE        equ 0x80        ; and goes by its name alone when it does, unless
+                                ; it is a method that was not bound
 
 %endif ; BUILTINDOC_INC

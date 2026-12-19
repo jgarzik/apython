@@ -10,10 +10,10 @@ entry in the commit that fixes it and adds its test.
 - Modules: `_zoneinfo`, `ossaudiodev`.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
-  `os.DirEntry.path`, `decimal.Context` fields,
-  `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`, `unicodedata.UCD`,
-  `itertools.islice.__next__`, `NotImplementedType.__bool__`, and
-  `threading.ExceptHookArgs` structseq fields.
+  `os.DirEntry.path`, `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`,
+  `unicodedata.UCD`, `itertools.islice.__next__`,
+  `NotImplementedType.__bool__`, and `threading.ExceptHookArgs` structseq
+  fields.
 
 ### Type dictionaries
 
@@ -63,7 +63,6 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Python stand-in that needs a native module:** `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
   `sqlite3`, `operator` getters, `re.search`, and weak

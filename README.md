@@ -164,3 +164,5 @@ apython is licensed under the MIT License; see [LICENSE](LICENSE).
 The vendored CPython standard library (`stdlib/`) and CPython-derived files in
 `lib/` are covered by the Python Software Foundation License; see
 [lib/LICENSE.python](lib/LICENSE.python) and [lib/README.md](lib/README.md).
+`vendor/libmpdec/`, the arithmetic under `decimal`, is under the BSD license at
+the head of each of its files.
