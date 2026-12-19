@@ -753,7 +753,7 @@ STS_TYPE equ 24
 STS_FRAME equ 40                    ; 40 + 3 pushes = 64, keeps rsp 16-aligned
 
 ; The fourth CACHE word is a backoff counter (cf. CPython's ADAPTIVE_BACKOFF_*)
-; preventing sites that cannot hit -- such as STORE_ATTR in __init__ on fresh
+; preventing sites that cannot hit -- such as STORE_ATTR on fresh
 ; empty instance dicts, where guard 2 always misses -- from thrashing
 ; specialize/deopt writes into the bytecode buffer on every construction.
 STS_BACKOFF equ 6                   ; CACHE[+6], a word; +0 and +4 are in use
@@ -877,9 +877,21 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jne .sts_name_free_mt
 %endif
 
-    LOAD_INST_DICT rbx, r12, .sts_out
+    LOAD_INST_WORD rbx, r12, .sts_out
     test rbx, rbx
     jz .sts_out
+    test ebx, INST_VALUES_TAG
+    jz .sts_dict
+    mov rdi, r12
+    mov rsi, r13
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .sts_out
+    or eax, IC_INDEX_IN_KEYS
+    mov r12, rax
+    jmp .sts_install
+.sts_dict:
 
     ; Where the name sits in the dense array.
     mov rdi, rbx
@@ -889,7 +901,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     ERR_DICT_IDX .sts_out
     test rax, rax
     js .sts_out
-    cmp rax, 0xFFFF                 ; the cache field is 16 bits wide
+    cmp rax, IC_INDEX_IN_KEYS       ; the cache field has 15 bits for it
     jae .sts_out
     mov r12, rax                    ; the index
 
@@ -902,6 +914,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     cmp qword [rdx + DictEntry.value], 0
     je .sts_out
 
+.sts_install:
     ; Install: version, index, then the opcode byte last.
     mov rcx, [rbp - STS_IP]
     mov eax, [rbp - STS_VER]
@@ -932,7 +945,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     test rax, rax
     jz .sts_mt_drop_dict
     xor r8d, r8d
-    cmp rdx, 0xFFFF
+    cmp rdx, IC_INDEX_IN_KEYS
     jae .sts_mt_drop_val
     cmp rcx, r13
     jne .sts_mt_drop_val

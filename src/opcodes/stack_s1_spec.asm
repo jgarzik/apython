@@ -751,10 +751,16 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     cmp edx, dword [rbx]
     jne .lai_s1_deopt
 
-    LOAD_INST_DICT rsi, rdi, .lai_s1_deopt
+    LOAD_INST_WORD rsi, rdi, .lai_s1_deopt
     test rsi, rsi
     jz .lai_s1_deopt
+    test esi, INST_VALUES_TAG
+    jz .lai_s1_dict
+    IC_GUARD_INST_VALUE .lai_s1_deopt
+    jmp .lai_s1_hit
+.lai_s1_dict:
     IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_deopt
+.lai_s1_hit:
 
     CLEAR_ATTR_ERROR_PENDING_VM
     INCREF_V_VM rax, rdx

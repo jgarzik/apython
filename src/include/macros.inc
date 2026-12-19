@@ -990,6 +990,30 @@ ARG15 equ 120
     cmp %1, TP_DICT_AT_TAIL
     je %%tail
     mov %1, [%2 + %1]
+    test %1, INST_VALUES_TAG
+    jz %%done
+    push %2
+    extern inst_values_to_dict_p
+    call inst_values_to_dict_p
+    pop %1
+    jmp %%done
+%%tail:
+    INST_DICT_TAIL %1, %2
+    mov %1, [%1]
+%%done:
+%endmacro
+
+; LOAD_INST_WORD dst, inst, none_label
+; As LOAD_INST_DICT, but leaves an instance's InstValues block a block: dst is
+; a PyDictObject*, 0, or an InstValues* with INST_VALUES_TAG.
+%macro LOAD_INST_WORD 3
+    mov %1, [%2 + PyObject.ob_type]
+    mov %1, [%1 + PyTypeObject.tp_dictoffset]
+    test %1, %1
+    jz %3
+    cmp %1, TP_DICT_AT_TAIL
+    je %%tail
+    mov %1, [%2 + %1]
     jmp %%done
 %%tail:
     INST_DICT_TAIL %1, %2

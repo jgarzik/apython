@@ -132,8 +132,12 @@
 ; Validates cached dense index at CACHE[+4] in instance dict rsi against
 ; co_names[ecx >> name_shift], leaving entry pointer in rdx and non-NULL
 ; value in rax. Preserves rcx, rdi, rsi, r14. Clobbers rax, rdx, r8, r9, r10.
+;
+; An index with IC_INDEX_IN_KEYS is one into the type's InstKeys.  It is tried
+; on a dict too: the dict that replaced an InstValues block has the same order.
 %macro IC_GUARD_INST_DICT_ENTRY 2
     movzx r8d, word [rbx + 4]
+    and r8d, ~IC_INDEX_IN_KEYS
     cmp r8, [rsi + PyDictObject.dk_nentries]
     jae %2
     mov rdx, [rsi + PyDictObject.entries]
@@ -151,6 +155,19 @@
     mov rax, [rdx + DictEntry.value]
     test rax, rax
     jz %2
+%endmacro
+
+; IC_GUARD_INST_VALUE fail_label
+; Loads into rax the value at the index in CACHE[+4] of the InstValues block
+; rsi (tagged).  The type version in the cache makes the index good for the
+; name.  Leaves the index in r8.  Clobbers rax, r8.
+%macro IC_GUARD_INST_VALUE 1
+    movzx r8d, word [rbx + 4]
+    btr r8d, 15
+    jnc %1
+    cmp r8d, [rsi - INST_VALUES_TAG + InstValues.count]
+    jae %1
+    mov rax, [rsi - INST_VALUES_TAG + InstValues.values + r8*8]
 %endmacro
 
 ; IC_PROBE_NO_SHADOW ok_label, fail_label

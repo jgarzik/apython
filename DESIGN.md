@@ -97,6 +97,25 @@ Layout facts that code elsewhere depends on:
   live in a side table, and `obj_dealloc` consults it only while any weak
   reference is live.
 
+### Instance attributes
+
+The `__dict__` word of a plain instance (a header and that word: no
+`__slots__`, no builtin base) is 0, a dict, or a tagged pointer to an
+`InstValues` block that holds only the values. The names are in the type's
+`InstKeys`, which only grows, so an index means the same name for the life of
+the type, and a block always holds the type's first names in order
+(`src/pyo/instance_values.asm`).
+
+- `LOAD_INST_DICT` replaces a block by a private dict, so code that uses it
+  needs to know nothing of blocks. Only hot paths read the word with
+  `LOAD_INST_WORD` and handle the block themselves.
+- Blocks are made and changed only while the process has one thread. With
+  more, they are only exchanged for dicts, under a lock.
+- The dict that replaces a block has the same order, so an index in an inline
+  cache (`IC_INDEX_IN_KEYS`) is good for both.
+- A method cache records at install time whether the name is in `InstKeys`.
+  Adding a name there that the type defines changes the type's version.
+
 ## Eval loop
 
 Callee-saved registers hold VM state across the direct-threaded dispatch loop:

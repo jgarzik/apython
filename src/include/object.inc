@@ -1003,7 +1003,42 @@ struc PyHeapType
     .ht_structseq: resq 1
     .ht_qualname:  resq 1
     .ht_init_func: resq 1   ; 0=unspecializable, 1=trivial object.__init__, else borrowed PyFuncObject*
+    .ht_keys:      resq 1   ; owned InstKeys*, 0 until an instance needs one
 endstruc
+
+; The attributes of a plain instance (src/pyo/instance_values.asm).  InstKeys
+; is the attribute names of a type in the order its instances set them;
+; InstValues is the values of the first `count` of them for one instance.
+INST_KEYS_MAX equ 30
+struc InstKeys
+    .count:  resd 1
+    .misses: resd 1         ; what setting names in another order has cost
+    .names:  resq INST_KEYS_MAX     ; owned, interned PyStrObject*
+endstruc
+struc InstValues
+    .count:    resd 1
+    .capacity: resd 1
+    .values:                ; Value[capacity], the first count of them set
+endstruc
+INST_VALUES_TAG equ 1       ; added to an InstValues* in an inst_dict word
+
+; In the inline caches (ic_guards.inc): the flag on an attribute index that is
+; one into the InstKeys, and where LOAD_ATTR_METHOD_WITH_VALUES keeps whether
+; the method's name is among them.
+IC_INDEX_IN_KEYS  equ 0x8000
+IC_METHOD_IN_KEYS equ 14
+
+; IF_INST_NOT_PLAIN type, label
+; On to the label unless instances of this type are a header and the word for
+; their __dict__: no __slots__, and nothing of a builtin base's.
+%macro IF_INST_NOT_PLAIN 2
+    cmp qword [%1 + PyTypeObject.tp_dictoffset], PyInstanceObject.inst_dict
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_basicsize], PyInstanceObject_size
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_tailslots], 0
+    jne %2
+%endmacro
 
 HT_INIT_TRIVIAL     equ 1
 HT_QUALNAME         equ PyHeapType.ht_qualname

@@ -507,6 +507,7 @@ These load `rax` only; write the epilogue and `ret` yourself.
 | `BINOP_REQUIRE_LEFT` | First instruction of a binary slot that must validate its left operand |
 | `MRO_NEXT walker, origin` | Step an MRO walk. Calls; `walker` is not `rdi`, `origin` is not `rsi` |
 | `LOAD_INST_DICT dst, inst, none_lbl`, `STORE_INST_DICT inst, val, scratch, none_lbl` | Instance `__dict__` access for any layout |
+| `LOAD_INST_WORD dst, inst, none_lbl` | The same word without making a dict of an `InstValues` block |
 | `SLOT_ADDR dst, inst, off` | Address of a `__slots__` word, including tail slots |
 | `ENTRY_CLASSIFY entry, empty, tomb` | Classify a `DictEntry`; falls through if occupied |
 | `VISIT_V v, scratch`, `VISIT_PTR p` | `tp_traverse` helpers. They `call r14`, the collector's visit callback, so a traverse must not use `r14` |
@@ -586,7 +587,7 @@ Mixing the two double-decrefs the slot.
   arity matches, and the code object is a plain function. `__code__` is
   mutable.
 - **Back off only sites that can never hit**, such as `STORE_ATTR` on a fresh
-  instance dict in `__init__`. Backoff on a polymorphic site that hits in
+  instance dict. Backoff on a polymorphic site that hits in
   streaks is a measured loss.
 - **Fix every copy.** A specialized handler is a second copy of the generic
   logic; a fix applied to one shows the bug only on warm sites.

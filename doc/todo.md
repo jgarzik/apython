@@ -73,11 +73,6 @@ the work each needs:
 
 - **Native or mixed paths to profile:** `sqlite3`.
 
-## Garbage collection
-
-- A plain instance uses more than twice CPython's memory. A `__slots__`
-  instance uses less.
-
 ## Release checks
 
 - Run the normal and diagnostic gates on the release candidate. Exercise

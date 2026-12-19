@@ -973,17 +973,27 @@ DEF_FUNC op_load_attr, LA_FRAME
 %endif
 
     mov rdi, [rbp - LA_OBJ]
-    LOAD_INST_DICT rsi, rdi, .la_simple_push
+    LOAD_INST_WORD rsi, rdi, .la_simple_push
     test rsi, rsi
     jz .la_simple_push
+    test esi, INST_VALUES_TAG
+    jz .la_ic_inst_dict
+    mov rsi, [rbp - LA_NAME]
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .la_simple_push
+    or eax, IC_INDEX_IN_KEYS
+    jmp .la_ic_inst_write
+.la_ic_inst_dict:
     mov rdi, rsi
     mov rsi, [rbp - LA_NAME]
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
     je .la_simple_push             ; gone already: do not cache a miss
-    cmp rax, 0xFFFF
-    ja .la_simple_push             ; the index does not fit the cache
+    cmp rax, IC_INDEX_IN_KEYS
+    jae .la_simple_push            ; the index does not fit the cache
 
     ; Ensure stored dict key matches co_names by pointer identity.
     mov rdi, [rbp - LA_OBJ]
@@ -995,6 +1005,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rdx, [rcx + DictEntry.key]
     jne .la_simple_push
 
+.la_ic_inst_write:
     mov word [rbx + 4], ax         ; CACHE[+4] = dense index
     mov rcx, [rbp - LA_TAGTYPE]
     mov ecx, [rcx + PyTypeObject.tp_version]
@@ -1098,10 +1109,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     call dict_get_with_index       ; rax=val(owned), rdx=idx, rcx=stored key
     test rax, rax
     jz .la_ic_inst_mt_miss
-    ; Check index <= 0xFFFF and key pointer identity; release lookup value.
+    ; Check that the index fits and key pointer identity; release lookup value.
     xor r8d, r8d                   ; r8d = 1 if cacheable
-    cmp rdx, 0xFFFF
-    ja .la_ic_inst_mt_drop_val
+    cmp rdx, IC_INDEX_IN_KEYS
+    jae .la_ic_inst_mt_drop_val
     cmp rcx, [rbp - LA_NAME]
     jne .la_ic_inst_mt_drop_val
     mov r8d, 1
@@ -1314,6 +1325,28 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, [rbp - LA_PRE_VER]
     jne .la_method_push
 %endif
+    ; Could an instance's InstValues block hide the name?
+    push rax
+    push rcx
+    push rdx
+    xor eax, eax
+    test r8, TYPE_FLAG_HEAPTYPE
+    jz .la_ic_wv_shadow
+    mov rdi, [rcx + PyHeapType.ht_keys]
+    test rdi, rdi
+    jz .la_ic_wv_shadow
+    sub rsp, 8
+    mov rsi, [rbp - LA_NAME]
+    extern inst_keys_find
+    call inst_keys_find
+    add rsp, 8
+    not rax
+    shr rax, 63
+.la_ic_wv_shadow:
+    mov r8d, eax
+    pop rdx
+    pop rcx
+    pop rax
     RT_LOCK_GATED ic_spec_lock
     cmp byte [rel rt_threaded], 0
     je .la_ic_wv_write
@@ -1321,6 +1354,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_ic_wv_unlock           ; already published in MT: keep immutable
 .la_ic_wv_write:
     mov [rbx], eax                 ; CACHE[+0] = type version
+    mov byte [rbx + IC_METHOD_IN_KEYS], r8b
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov rdx, [rdx + PyDictObject.dk_version]

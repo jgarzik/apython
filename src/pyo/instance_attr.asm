@@ -795,12 +795,33 @@ DEF_FUNC_LOCAL inst_dict_get, 8         ; + 1 push = 16, 16-aligned
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .idg_mt
-    LOAD_INST_DICT rdi, rbx, .idg_miss
+    LOAD_INST_WORD rdi, rbx, .idg_miss
     test rdi, rdi
     jz .idg_miss
+    test edi, INST_VALUES_TAG
+    jnz .idg_values
+.idg_dict:
     pop rbx
     leave
     jmp dict_get
+.idg_values:
+    extern str_type
+    IS_OBJ_TYPE rsi, str_type
+    jne .idg_values_to_dict
+    mov rdi, rbx
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .idg_miss
+    mov rcx, [rbx + PyInstanceObject.inst_dict]
+    mov rax, [rcx - INST_VALUES_TAG + InstValues.values + rax*8]
+    INCREF_V rax, rcx
+    pop rbx
+    leave
+    ret
+.idg_values_to_dict:
+    LOAD_INST_DICT rdi, rbx, .idg_miss
+    jmp .idg_dict
 .idg_mt:
     OBJ_LOCK rbx
     LOAD_INST_DICT rax, rbx, .idg_mt_unlock_miss
@@ -1593,6 +1614,22 @@ DEF_FUNC instance_setattr, ISA_FRAME
     xor r14d, r14d                      ; r14 = pinned dict to decref (0 in ST)
     cmp byte [rel rt_threaded], 0
     jne .sa_plain_mt
+    LOAD_INST_WORD rdi, rbx, .sa_no_dict_slot
+    test rdi, rdi
+    jz .sa_try_values
+    test edi, INST_VALUES_TAG
+    jz .sa_have_dict
+.sa_try_values:
+    test r13, r13
+    jz .sa_not_values           ; a deletion needs a dict
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    extern inst_values_set
+    call inst_values_set
+    test eax, eax
+    jnz .sa_ok
+.sa_not_values:
     LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
     test rdi, rdi
     jnz .sa_have_dict
@@ -2029,6 +2066,8 @@ DEF_FUNC instance_set_class, ISC_FRAME
 .isc_no_wr_pre:
     mov rdi, r12
     call obj_incref
+    LOAD_INST_DICT rax, rbx, .isc_no_values     ; a block means nothing to another type
+.isc_no_values:
     OBJ_LOCK rbx
     mov rdi, r12
     xchg [rbx + PyObject.ob_type], rdi

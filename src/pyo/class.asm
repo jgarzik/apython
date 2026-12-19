@@ -167,18 +167,6 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     jmp .del_restore
 END_FUNC obj_call_finalizer
 
-; IF_INST_NOT_PLAIN type, label
-; On to the label unless instances of this type are a header and the word for
-; their __dict__: no __slots__, and nothing of a builtin base's.
-%macro IF_INST_NOT_PLAIN 2
-    cmp qword [%1 + PyTypeObject.tp_dictoffset], PyInstanceObject.inst_dict
-    jne %2
-    cmp qword [%1 + PyTypeObject.tp_basicsize], PyInstanceObject_size
-    jne %2
-    cmp qword [%1 + PyTypeObject.tp_tailslots], 0
-    jne %2
-%endmacro
-
 ;; instance_dealloc(rdi=self) -> void
 ID_EXC   equ 8
 ID_OWNED equ 16          ; whether the reference below is ours to drop
@@ -204,7 +192,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov rdi, [rbx + PyInstanceObject.inst_dict]
     test rdi, rdi
     jz .id_no_storage
+    test edi, INST_VALUES_TAG
+    jnz .id_values
     call obj_decref
+    jmp .id_no_storage
+.id_values:
+    extern inst_values_free
+    call inst_values_free
     jmp .id_no_storage
 
 .id_any:
@@ -2195,6 +2189,10 @@ DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     call obj_decref
 .utd_no_qualname:
 
+    mov rdi, [rbx + PyHeapType.ht_keys]
+    extern inst_keys_free
+    call inst_keys_free
+
     ; DECREF tp_base if present
     mov rdi, [rbx + PyTypeObject.tp_base]
     test rdi, rdi
@@ -2442,9 +2440,15 @@ DEF_FUNC instance_traverse
     mov rdi, [rbx + PyInstanceObject.inst_dict]
     test rdi, rdi
     jz .it_plain_type
+    test edi, INST_VALUES_TAG
+    jnz .it_plain_values
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jz .it_plain_dict
     call dict_traverse
+    jmp .it_plain_type
+.it_plain_values:
+    extern inst_values_traverse
+    call inst_values_traverse
     jmp .it_plain_type
 .it_plain_dict:
     call r14
@@ -2608,13 +2612,18 @@ DEF_FUNC instance_clear, 8            ; + 3 pushes = 32, 16-aligned
     mov rbx, rdi
 
     ; XDECREF + NULL the instance dict, wherever this family keeps it
-    LOAD_INST_DICT rdi, rbx, .ic_slots
+    LOAD_INST_WORD rdi, rbx, .ic_slots
     test rdi, rdi
     jz .ic_slots
     xor eax, eax
     STORE_INST_DICT rbx, rax, rcx, .ic_decref
 .ic_decref:
+    test edi, INST_VALUES_TAG
+    jnz .ic_values
     call obj_decref
+    jmp .ic_slots
+.ic_values:
+    call inst_values_free
 
 .ic_slots:
     ; Clear __slots__ values (zero before DECREF for reentrancy safety)

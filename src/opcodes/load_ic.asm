@@ -135,7 +135,8 @@ END_FUNC op_load_attr_method_no_dict
 ;; Guards: the type's VERSION matches, tp_dict dk_version matches, and the
 ;; instance dict cannot shadow the name.
 ;; CACHE layout at rbx: [+0]=type version(32b), [+4]=dk_version(16b),
-;;                      [+6]=descr(64b)
+;;                      [+6]=descr(64b),
+;;                      [+14]=1 if the name is among the type's InstKeys
 ;;
 ;; Guard on the monotonic global type version rather than the type pointer:
 ;; versions are never reused, so a freed class replaced by a new one at the
@@ -200,9 +201,16 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     mov rax, [rdi + rax]
     test rax, rax
     jz .lam_no_shadow             ; lazy, and never created
+    test eax, INST_VALUES_TAG
+    jnz .lam_values
     cmp qword [rax + PyDictObject.ob_size], 0
     je .lam_no_shadow             ; empty: nothing to shadow with
     IC_PROBE_NO_SHADOW .lam_no_shadow, .lam_deopt
+.lam_values:
+    ; The name was not among the type's InstKeys at install time, and adding
+    ; it there changes the version.
+    cmp byte [rbx + IC_METHOD_IN_KEYS], 0
+    jne .lam_deopt
 .lam_no_shadow:
 
     ; Guards passed! CPython order: method (deeper), obj/self (TOS)
@@ -230,6 +238,8 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     mov rax, [rdi + rax]
     test rax, rax
     jz .lam_mt_unlock_inst
+    test eax, INST_VALUES_TAG
+    jnz .lam_mt_values
     lea rdx, [rel dict_type]
     cmp [rax + PyObject.ob_type], rdx
     jne .lam_mt_unlock_inst_deopt
@@ -237,6 +247,11 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     cmp qword [rax + PyDictObject.ob_size], 0
     je .lam_mt_unlock_both
     IC_PROBE_NO_SHADOW .lam_mt_unlock_both, .lam_mt_unlock_both_deopt
+
+.lam_mt_values:
+    cmp byte [rbx + IC_METHOD_IN_KEYS], 0
+    je .lam_mt_unlock_inst
+    jmp .lam_mt_unlock_inst_deopt
 
 .lam_mt_unlock_both:
     OBJ_UNLOCK_MT_VM_S1 rax
@@ -295,7 +310,8 @@ END_FUNC op_load_attr_method_with_values
 ;;
 ;; CACHE, 18 bytes, the same budget the method cache spends:
 ;;     [+0]   the type's version, 4 bytes
-;;     [+4]   the dense index into the instance dict's entry array, 2 bytes
+;;     [+4]   the dense index into the instance dict's entry array, 2 bytes;
+;;            with IC_INDEX_IN_KEYS, the index into an InstValues block also
 ;;     [+6]   spare
 ;;
 ;; The NAME is not cached.  It is taken from co_names at hit time, which costs
@@ -348,10 +364,16 @@ DEF_FUNC_BARE op_load_attr_instance_value
 
     ; Guard 2: there is an instance dict, and the cached slot is inside the
     ; part of its dense array that has ever been used.
-    LOAD_INST_DICT rsi, rdi, .lai_deopt
+    LOAD_INST_WORD rsi, rdi, .lai_deopt
     test rsi, rsi
     jz .lai_deopt
+    test esi, INST_VALUES_TAG
+    jz .lai_dict
+    IC_GUARD_INST_VALUE .lai_deopt
+    jmp .lai_hit
+.lai_dict:
     IC_GUARD_INST_DICT_ENTRY 1, .lai_deopt
+.lai_hit:
 
     ; Hit.  attr_error_pending says a __getattr__ raised an AttributeError
     ; that raise_no_attribute should hand over rather than replace, and every
@@ -842,10 +864,14 @@ END_FUNC op_load_attr_property
 ;; same MRO again before reaching dict_set, which hashes the name and probes.
 ;; This writes the entry in place.
 ;;
-;; CACHE, 8 bytes -- STORE_ATTR's four entries, which held nothing until now:
+;; CACHE, 8 bytes -- STORE_ATTR's four entries:
 ;;     [+0]  the type's version, 4 bytes
-;;     [+4]  the dense index into the instance dict's entry array, 2 bytes
-;;     [+6]  spare
+;;     [+4]  the dense index into the instance dict's entry array, 2 bytes;
+;;           with IC_INDEX_IN_KEYS, the index into an InstValues block also
+;;     [+6]  the deopt backoff counter
+;;
+;; An index just past the values of a block appends to it, which is what the
+;; stores of an __init__ do.
 ;;
 ;; Eight bytes is why the version exists.  LOAD_ATTR_INSTANCE has eighteen and
 ;; spends ten of them on a type POINTER plus the class dict's version; there is
@@ -890,9 +916,11 @@ DEF_FUNC_BARE op_store_attr_instance_value
 
     ; Guard 2: there is an instance dict, and the cached slot is inside the
     ; part of its dense array that has ever been used.
-    LOAD_INST_DICT rsi, rdi, .sai_deopt
+    LOAD_INST_WORD rsi, rdi, .sai_deopt
     test rsi, rsi
-    jz .sai_deopt
+    jz .sai_first
+    test esi, INST_VALUES_TAG
+    jnz .sai_values
     IC_GUARD_INST_DICT_ENTRY 0, .sai_deopt
     IC_GUARD_DICT_TRACKED .sai_deopt
 
@@ -908,6 +936,52 @@ DEF_FUNC_BARE op_store_attr_instance_value
     DECREF_V_LEAF r14, rcx            ; the object's stack reference
 
     DISPATCH_SKIP 4
+
+.sai_values:
+    movzx r8d, word [rbx + 4]
+    btr r8d, 15
+    jnc .sai_deopt
+    mov eax, [rsi - INST_VALUES_TAG + InstValues.count]
+    cmp r8d, eax
+    ja .sai_deopt
+    lea rdx, [rsi - INST_VALUES_TAG + InstValues.values + r8*8]
+    je .sai_append
+    mov rsi, [r13 - 16]             ; the value, owned by the stack
+    mov rax, [rdx]
+    mov [rdx], rsi
+    sub r13, 16
+    mov r14, rdi
+    DECREF_V_LEAF rax, rcx
+    DECREF_V_LEAF r14, rcx
+    DISPATCH_SKIP 4
+.sai_append:
+    cmp eax, [rsi - INST_VALUES_TAG + InstValues.capacity]
+    jae .sai_grow
+    mov rax, [r13 - 16]
+    mov [rdx], rax
+    inc dword [rsi - INST_VALUES_TAG + InstValues.count]
+.sai_appended:
+    sub r13, 16
+    DECREF_V_LEAF rdi, rcx
+    DISPATCH_SKIP 4
+
+.sai_first:
+    ; No attributes yet.  Only the type's first name starts a block.
+    cmp word [rbx + 4], IC_INDEX_IN_KEYS
+    jne .sai_deopt
+    xor r8d, r8d
+.sai_grow:
+    mov r14d, ecx                   ; the oparg, should it come to a deopt
+    PUBLISH_FRAME
+    mov rsi, r8
+    mov rdx, [r13 - 16]
+    extern inst_values_put
+    call inst_values_put
+    mov ecx, r14d
+    test eax, eax
+    jz .sai_deopt
+    mov rdi, [r13 - 8]
+    jmp .sai_appended
 %ifndef NO_THREADED_IC
 .sai_mt:
     mov rdi, [r13 - 8]
@@ -977,8 +1051,8 @@ DEF_FUNC_BARE op_store_attr_instance_value
     ; module has enough names, so the deopt jumps with ecx rather than
     ; rewinding rbx.  Nothing has been popped.
     ;
-    ; Back off re-specialization on Guard-2 misses (such as STORE_ATTR in
-    ; __init__ on fresh empty instance dicts) to skip STS_BACKOFF_N executions
+    ; Back off re-specialization on Guard-2 misses (such as STORE_ATTR on
+    ; fresh empty instance dicts) to skip STS_BACKOFF_N executions
     ; instead of thrashing the bytecode buffer.
     mov word [rbx + 6], 63          ; STS_BACKOFF_N, in src/opcodes/load.asm
     mov byte [rbx - 2], OP_STORE_ATTR
