@@ -230,6 +230,5 @@ iter_type_table:
     ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW_PICKLE list_rev_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
-    ITER_ROW sre_scanner
     ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0
 ITER_TYPE_COUNT equ ($ - iter_type_table) / ITER_ROW_SIZE

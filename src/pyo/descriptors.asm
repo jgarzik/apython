@@ -6,7 +6,10 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "builtindoc.inc"
+extern clinic_bind
+extern type_attr_doc
 extern str_type
 extern generic_alias_dealloc
 extern bool_true
@@ -1077,10 +1080,13 @@ extern obj_repr
 MPC_ARG   equ 8
 MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
-    cmp rdx, 1
-    jne .mpc_arity
-    mov rdi, [rsi]                  ; the mapping
-    mov [rbp - MPC_ARG], rdi
+    mov rdi, rsi
+    mov rsi, rdx
+    lea rdx, [rel mpc_spec]
+    lea rcx, [rbp - MPC_ARG]
+    call clinic_bind
+    ERR_M1 .mpc_fail
+    mov rdi, [rbp - MPC_ARG]        ; the mapping
     V_TEST_PTR rdi, rax
     ja .mpc_error
     mov rax, [rdi + PyObject.ob_type]
@@ -1100,9 +1106,6 @@ DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
     mov rsi, [rbp - MPC_ARG]
     CSTRING rdi, `mappingproxy() argument must be a mapping, not \x01`
     call set_type_error_with_name
-    jmp .mpc_fail
-.mpc_arity:
-    SET_EXC exc_TypeError_type, "mappingproxy() takes exactly 1 argument"
 .mpc_fail:
     RET_NULL
     leave
@@ -1527,20 +1530,10 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     leave
     ret
 .gda_doc_static:
-    mov rdi, [rcx + PyTypeObject.tp_name]
-    test rdi, rdi
-    jz .gda_doc_none
-    lea rsi, [rdx + PyStrObject.data]
-    extern builtin_doc_lookup
-    call builtin_doc_lookup
-    test rax, rax
-    jz .gda_doc_none
-    mov rdi, [rax + BuiltinDoc.doc]
-    test rdi, rdi
-    jz .gda_doc_none
-    call str_from_cstr
+    mov rdi, rcx
+    mov rsi, rdx
     leave
-    ret
+    jmp type_attr_doc
 .gda_doc_none:
     LOAD_NONE rax
     INCREF rax
@@ -1965,7 +1958,7 @@ DEF_FUNC member_read_field
     cmp eax, MD_I64_RO
     je .i64
     cmp eax, MD_INT
-    je .int
+    jae .int
     mov rax, [rsi + rcx]
     V_FROM_F64 rax, rdx
     leave
@@ -2269,10 +2262,19 @@ DEF_FUNC member_descr_getattr, MDA_FRAME
     mov rax, [rbp - MDA_SELF]
     mov rdi, [rax + PyMemberDescrObject.md_doc]
     test rdi, rdi
-    jz .mda_doc_none
+    jz .mda_doc_table
     call str_from_cstr_heap
     leave
     ret
+.mda_doc_table:
+    mov rdi, [rax + PyMemberDescrObject.md_owner]
+    mov rsi, [rax + PyMemberDescrObject.md_name]
+    test rdi, rdi
+    jz .mda_doc_none
+    test dword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .mda_doc_none
+    leave
+    jmp type_attr_doc
 .mda_doc_none:
     LOAD_NONE rax
     leave
@@ -2566,6 +2568,7 @@ END_FUNC mappingproxy_method_new
 
 section .rodata
 
+CLINIC_SPEC mpc_spec, "mappingproxy", 0, 1, 1, 1, "mapping"
 sm_name_str: db "staticmethod", 0
 align 8
 cm_name_str: db "classmethod", 0

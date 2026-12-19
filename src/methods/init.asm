@@ -13,6 +13,7 @@
 %include "opcodes.inc"
 
 ; External functions
+extern sre_types_init
 extern dict_set_str
 extern frameobj_method_clear
 extern frame_object_type
@@ -1453,63 +1454,8 @@ DEF_FUNC methods_init, MI_FRAME
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- re.Pattern type dict (__copy__, __deepcopy__, __module__) ---
-    call dict_new
-    mov rbx, rax
-    extern sre_pattern_copy_method
-    ADD_FN mn___copy__, sre_pattern_copy_method
-    ADD_FN mn___deepcopy__, sre_pattern_copy_method
-    CSTRING rdi, "__module__"
-    call str_intern_cstr
-    push rax
-    sub rsp, 8
-    CSTRING rdi, "re"
-    call str_from_cstr_heap
-    mov rdx, rax
-    add rsp, 8
-    pop rsi
-    mov rdi, rbx
-    push rdx
-    sub rsp, 8
-    call dict_set_str
-    add rsp, 8
-    pop rdi
-    call obj_decref
-    extern sre_pattern_type
-    lea rax, [rel sre_pattern_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- re.Match type dict (__copy__, __deepcopy__, __getitem__, __module__) ---
-    call dict_new
-    mov rbx, rax
-    extern sre_match_copy_method
-    extern sre_match_method_getitem
-    ADD_FN mn___copy__, sre_match_copy_method
-    ADD_FN mn___deepcopy__, sre_match_copy_method
-    ADD_FN_N mn___getitem__, sre_match_method_getitem, 2, 2
-    CSTRING rdi, "__module__"
-    call str_intern_cstr
-    push rax
-    sub rsp, 8
-    CSTRING rdi, "re"
-    call str_from_cstr_heap
-    mov rdx, rax
-    add rsp, 8
-    pop rsi
-    mov rdi, rbx
-    push rdx
-    sub rsp, 8
-    call dict_set_str
-    add rsp, 8
-    pop rdi
-    call obj_decref
-    extern sre_match_type
-    lea rax, [rel sre_match_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
+    ;; --- re.Pattern, re.Match and _sre.SRE_Scanner ---
+    call sre_types_init
 
     ;; A coroutine is awaited rather than iterated, so it gets the same
     ;; three methods and the cr_* spellings of the same fields.
@@ -2833,7 +2779,6 @@ mn___reduce__:  db "__reduce__", 0
 mn___alloc__:   db "__alloc__", 0
 global mn___copy__
 mn___copy__:    db "__copy__", 0
-mn___deepcopy__: db "__deepcopy__", 0
 global mn___setstate__
 mn___setstate__: db "__setstate__", 0
 global mn___length_hint__

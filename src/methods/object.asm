@@ -875,7 +875,6 @@ extern seq_iter_type
 extern csv_reader_type
 extern reversed_iter_type
 extern list_rev_iter_type
-extern sre_scanner_type
 extern scandir_iter_type
 
 DEF_DUNDER_ITER list_iter
@@ -953,8 +952,6 @@ DEF_DUNDER_ITER reversed_iter
 DEF_DUNDER_NEXT reversed_iter
 DEF_DUNDER_ITER list_rev_iter
 DEF_DUNDER_NEXT list_rev_iter
-DEF_DUNDER_ITER sre_scanner
-DEF_DUNDER_NEXT sre_scanner
 DEF_DUNDER_ITER scandir_iter
 DEF_DUNDER_NEXT scandir_iter
 

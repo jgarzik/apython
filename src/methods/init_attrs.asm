@@ -582,46 +582,6 @@ tb_attr_names:
     dq an_tb_frame, an_tb_lasti, an_tb_lineno, an_tb_next
 TB_ATTR_COUNT equ ($ - tb_attr_names) / 8
 
-an_sm_group:    db "group", 0
-an_sm_groups:   db "groups", 0
-an_sm_gdict:    db "groupdict", 0
-an_sm_start:    db "start", 0
-an_sm_end:      db "end", 0
-an_sm_span:     db "span", 0
-an_sm_expand:   db "expand", 0
-an_sm_pos:      db "pos", 0
-an_sm_endpos:   db "endpos", 0
-an_sm_lastidx:  db "lastindex", 0
-an_sm_lastgrp:  db "lastgroup", 0
-an_sm_re:       db "re", 0
-an_sm_string:   db "string", 0
-an_sm_regs:     db "regs", 0
-align 8
-sre_match_attr_names:
-    dq an_sm_group, an_sm_groups, an_sm_gdict, an_sm_start, an_sm_end
-    dq an_sm_span, an_sm_expand, an_sm_pos, an_sm_endpos, an_sm_lastidx
-    dq an_sm_lastgrp, an_sm_re, an_sm_string, an_sm_regs
-SRE_MATCH_ATTR_COUNT equ ($ - sre_match_attr_names) / 8
-
-an_sp_search:   db "search", 0
-an_sp_match:    db "match", 0
-an_sp_fullm:    db "fullmatch", 0
-an_sp_split:    db "split", 0
-an_sp_findall:  db "findall", 0
-an_sp_finditer: db "finditer", 0
-an_sp_sub:      db "sub", 0
-an_sp_subn:     db "subn", 0
-an_sp_flags:    db "flags", 0
-an_sp_gindex:   db "groupindex", 0
-an_sp_pattern:  db "pattern", 0
-an_sp_scanner:  db "scanner", 0
-align 8
-sre_pat_attr_names:
-    dq an_sp_search, an_sp_match, an_sp_fullm, an_sp_split, an_sp_findall
-    dq an_sp_finditer, an_sp_sub, an_sp_subn, an_sp_flags, an_sm_groups
-    dq an_sp_gindex, an_sp_pattern, an_sp_scanner
-SRE_PAT_ATTR_COUNT equ ($ - sre_pat_attr_names) / 8
-
 an_se_msg:      db "msg", 0
 an_se_filename: db "filename", 0
 an_se_lineno:   db "lineno", 0
@@ -749,8 +709,6 @@ attr_type_table:
     ATTR_ROW union_type,             union_getattr,          union_attr_names,   UNION_ATTR_COUNT
     ATTR_ROW method_type,            method_getattr,         method_attr_names,  METHOD_ATTR_COUNT
     ATTR_ROW traceback_type,         traceback_getattr,      tb_attr_names,      TB_ATTR_COUNT
-    ATTR_ROW sre_match_type,         sre_match_getattr,      sre_match_attr_names, SRE_MATCH_ATTR_COUNT
-    ATTR_ROW sre_pattern_type,       sre_pattern_getattr,    sre_pat_attr_names, SRE_PAT_ATTR_COUNT
     ATTR_ROW exc_SyntaxError_type,   exc_getattr,            syntaxerr_attr_names, SYNTAXERR_ATTR_COUNT
     ATTR_ROW exc_BaseExceptionGroup_type, eg_getattr,        eg_attr_names,      EG_ATTR_COUNT
     ATTR_ROW exc_ImportError_type,   exc_getattr,            importerr_attr_names, IMPORTERR_ATTR_COUNT
@@ -820,4 +778,5 @@ static_versioned_types:
     VER_TYPE traceback_type
     VER_TYPE sre_match_type
     VER_TYPE sre_pattern_type
+    VER_TYPE sre_scanner_type
     dq 0

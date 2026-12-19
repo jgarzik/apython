@@ -4,25 +4,37 @@
 %include "macros.inc"
 %include "object.inc"
 %include "sre.inc"
+%include "clinic.inc"
 
+section .rodata
+CLINIC_SPEC sre_spec_match, "match", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_fullmatch, "fullmatch", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_search, "search", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_findall, "findall", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_finditer, "finditer", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_scanner, "scanner", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_sub, "sub", 0, 2, 3, 3, "repl", "string", "count"
+CLINIC_SPEC sre_spec_subn, "subn", 0, 2, 3, 3, "repl", "string", "count"
+
+section .text
+
+extern exc_TypeError_type
+extern callable_iter_new
+extern obj_getattr_opt
+extern sre_args_range
+extern sre_args_split
+extern sre_args_sub
+extern str_intern_cstr
 extern bytes_type
 extern ap_malloc
 extern ap_free
 extern obj_decref
 extern obj_incref
 extern str_new_heap
-extern dict_new
 extern list_new
 extern tuple_new
 extern type_type
 extern str_type
-extern builtin_func_new
-extern builtin_func_new_kw
-extern mappingproxy_new
-extern sp_parse_spe
-extern sp_parse_split
-extern sp_parse_sub
-extern method_new
 ; SRE engine functions
 extern sre_match
 extern sre_template_parse
@@ -483,51 +495,19 @@ DEF_FUNC_LOCAL sre_pattern_do_match, PM_FRAME
     ret
 END_FUNC sre_pattern_do_match
 
-;; ============================================================================
-;; sp_arg_i64(rdi: argument Value) -> rax: int64
-;; Fails: -1
-;;
-;; Normalizes pos/endpos integer arguments (SmallInt, bool, compact heap
-;; ints, GMP ints, and int subclasses) to int64.
-;; Clobbers rax, rcx, rdx, rdi, rsi, r8-r11 like any call.
-;; ============================================================================
-extern obj_as_index
-DEF_FUNC sp_arg_i64
-    ; Preserves every register except rax; the callers keep the pattern,
-    ; the string and the argument count live across these calls.
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    call obj_as_index           ; err: -1 with OverflowError/TypeError propagated directly
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    leave
-    ret
-END_FUNC sp_arg_i64
-
 ;; sre_pattern_match_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 SPM_POS   equ 8
 SPM_END   equ 16
 SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC_LOCAL sre_pattern_match_method, SPM_FRAME
+DEF_FUNC sre_pattern_match_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]         ; user args
     dec rsi                    ; user nargs
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_match]
+    call sre_args_range
     ERR_NULL .match_fail
     mov rdi, rbx
     mov rsi, rax
@@ -548,14 +528,15 @@ END_FUNC sre_pattern_match_method
 ;; ============================================================================
 ;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_pattern_search_method, SPM_FRAME
+DEF_FUNC sre_pattern_search_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_search]
+    call sre_args_range
     ERR_NULL .search_fail
     mov rdi, rbx
     mov rsi, rax
@@ -576,14 +557,15 @@ END_FUNC sre_pattern_search_method
 ;; ============================================================================
 ;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_pattern_fullmatch_method, SPM_FRAME
+DEF_FUNC sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_fullmatch]
+    call sre_args_range
     ERR_NULL .fm_fail
     mov rdi, rbx
     mov rsi, rax
@@ -773,12 +755,12 @@ FA_PAT      equ 8
 FA_STR      equ 16
 FA_LIST     equ 24
 FA_STATE    equ 24 + SRE_State_size   ; state base at BOTTOM of frame
-FA_POS      equ FA_STATE + 8          ; sp_parse_spe's pos out-parameter
+FA_POS      equ FA_STATE + 8          ; sre_args_range's pos out-parameter
 FA_ENDPOS   equ FA_STATE + 16         ; ...and its endpos
 FA_I        equ FA_STATE + 24         ; group index / position across calls
 FA_FRAME    equ FA_STATE + 24         ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
+DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -792,7 +774,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     dec rsi
     lea rdx, [rbp - FA_POS]
     lea rcx, [rbp - FA_ENDPOS]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_findall]
+    call sre_args_range
     ERR_NULL .fa_fail_early
     mov [rbp - FA_STR], rax
 
@@ -1025,7 +1008,7 @@ SUB_TMP2     equ SUB_STATE + 16    ; sre_concat's answer, across the decrefs
 SUB_FRAME    equ SUB_STATE + 24    ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SUB_BASE     equ SUB_FRAME + 40       ; rsp after the prologue's five pushes
 
-DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
+DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1039,7 +1022,8 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
     dec rsi
     lea rdx, [rbp - SUB_STR]
     lea rcx, [rbp - SUB_COUNT]
-    call sp_parse_sub
+    lea r8, [rel sre_spec_sub]
+    call sre_args_sub
     ERR_NULL .sub_abort_out
     mov [rbp - SUB_REPL], rax
 
@@ -1571,7 +1555,7 @@ SN_TMP2     equ SN_STATE + 16     ; sre_concat's answer, across the decrefs
 SN_FRAME    equ SN_STATE + 24     ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SN_BASE     equ SN_FRAME + 40         ; rsp after the prologue's five pushes
 
-DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
+DEF_FUNC sre_pattern_subn_method, SN_FRAME
     push rbx
     push r12
     push r13
@@ -1584,7 +1568,8 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
     dec rsi
     lea rdx, [rbp - SN_STR]
     lea rcx, [rbp - SN_COUNT]
-    call sp_parse_sub
+    lea r8, [rel sre_spec_subn]
+    call sre_args_sub
     ERR_NULL .subn_abort_out
     mov [rbp - SN_REPL], rax
 
@@ -2097,7 +2082,7 @@ SP_LASTEND  equ 48
 SP_STATE    equ 48 + SRE_State_size  ; state base at BOTTOM of frame
 SP_FRAME    equ 48 + SRE_State_size
 
-DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
+DEF_FUNC sre_pattern_split_method, SP_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -2110,7 +2095,7 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SP_MAX]
-    call sp_parse_split
+    call sre_args_split
     ERR_NULL .split_fail_early
     mov [rbp - SP_STR], rax
     mov qword [rbp - SP_NSPLIT], 0
@@ -2271,275 +2256,6 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
 END_FUNC sre_pattern_split_method
 
 ;; ============================================================================
-;; sre_pattern_getattr(PyObject* self, PyObject* name) -> rax = Value
-;; ============================================================================
-DEF_FUNC sre_pattern_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self (pattern)
-    mov r12, rsi               ; name string
-
-    ; Get name as C string
-    lea rdi, [r12 + PyStrObject.data]
-
-    ; Check known attributes
-    lea rsi, [rel sp_match_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_match
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_search_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_search
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_fullmatch_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_fullmatch
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_findall_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_findall
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_sub_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_sub
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_subn_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_subn
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_split_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_split
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_pattern_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_pattern_attr
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_flags_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_flags
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_groups_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_groups
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_groupindex_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_groupindex
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_finditer_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_finditer
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_scanner_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_scanner
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_copy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_copy
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_deepcopy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_copy
-
-    ; Not found
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_match:
-    lea rdi, [rel sre_pattern_match_method]
-    lea rsi, [rel sp_match_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_search:
-    lea rdi, [rel sre_pattern_search_method]
-    lea rsi, [rel sp_search_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_fullmatch:
-    lea rdi, [rel sre_pattern_fullmatch_method]
-    lea rsi, [rel sp_fullmatch_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_findall:
-    lea rdi, [rel sre_pattern_findall_method]
-    lea rsi, [rel sp_findall_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_sub:
-    lea rdi, [rel sre_pattern_sub_method]
-    lea rsi, [rel sp_sub_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_subn:
-    lea rdi, [rel sre_pattern_subn_method]
-    lea rsi, [rel sp_subn_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_split:
-    lea rdi, [rel sre_pattern_split_method]
-    lea rsi, [rel sp_split_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_finditer:
-    lea rdi, [rel sre_pattern_finditer_method]
-    lea rsi, [rel sp_finditer_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_scanner:
-    lea rdi, [rel sre_pattern_finditer_method]
-    lea rsi, [rel sp_scanner_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_copy:
-    lea rdi, [rel sre_pattern_copy_method]
-    lea rsi, [rel sp_copy_str]
-    call builtin_func_new
-
-.ga_bind:
-    ; rax = builtin func from builtin_func_new.  The name (r12) and self
-    ; (rbx) are not needed past method_new, so they carry the two results.
-    mov r12, rax                ; save func
-    mov rdi, rax                ; func
-    mov rsi, rbx                ; self (pattern)
-    call method_new
-    mov rbx, rax
-    mov rdi, r12                ; DECREF unbound func
-    call obj_decref
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_pattern_attr:
-    ; Return pattern.pattern (the regex string)
-    mov rax, [rbx + SRE_PatternObject.pattern]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_flags:
-    mov eax, [rbx + SRE_PatternObject.flags]     ; resd 1: 32-bit, zero-extends
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_groups:
-    mov eax, [rbx + SRE_PatternObject.groups]
-    movsx rax, eax
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_groupindex:
-    mov rdi, [rbx + SRE_PatternObject.groupindex]
-    test rdi, rdi
-    jz .ga_empty_dict
-    call mappingproxy_new
-    pop r12
-    pop rbx
-    leave
-    ret
-.ga_empty_dict:
-    call dict_new
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call mappingproxy_new
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sre_pattern_getattr
-
-;; ============================================================================
-;; sre_strcmp(rdi = str1, rsi = str2) -> eax = 0 if equal, 1 otherwise
-;; ============================================================================
-DEF_FUNC sre_strcmp
-    ; rdi = str1, rsi = str2
-.cmp_loop:
-    movzx eax, byte [rdi]
-    movzx ecx, byte [rsi]
-    cmp al, cl
-    jne .cmp_ne
-    test al, al
-    jz .cmp_eq
-    inc rdi
-    inc rsi
-    jmp .cmp_loop
-.cmp_eq:
-    xor eax, eax
-    leave
-    ret
-.cmp_ne:
-    mov eax, 1
-    leave
-    ret
-END_FUNC sre_strcmp
-
-;; ============================================================================
-;; sre_pattern_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
-;; __copy__ / __deepcopy__ — patterns are effectively immutable.
-;; Returns self (INCREF'd).
-;; ============================================================================
-global sre_pattern_copy_method
-DEF_FUNC sre_pattern_copy_method
-    mov rax, [rdi]             ; self payload
-    INCREF rax
-    leave
-    ret
-END_FUNC sre_pattern_copy_method
-
-;; ============================================================================
 ;; sre_pattern_hash(PyObject* self) -> i64
 ;; hash(pattern_str) XOR flags XOR (groups << 16)
 ;; ============================================================================
@@ -2665,57 +2381,91 @@ DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
 END_FUNC sre_pattern_richcompare
 
 ;; ============================================================================
-;; sre_pattern_finditer_method(rdi = args, rsi = nargs) -> rax = scanner Value or 0
-;; Pattern.finditer(string, pos=0, endpos=sys.maxsize)
-;; Returns an SRE_Scanner iterator.
+;; sre_pattern_scanner_method(rdi = args, rsi = nargs) -> rax = a scanner
+;; Fails: 0
+;;
+;; scanner(string, pos=0, endpos=sys.maxsize)
 ;; ============================================================================
-FIT_POS   equ 8
-FIT_END   equ 16
-FIT_STR   equ 24
-FIT_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-FIT_BASE  equ 48
-DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
-    push rbx
-    push r12
-    push r13
-
-    mov rbx, [rdi]             ; self = pattern
-    lea rdi, [rdi + ARG1]         ; user args
-    dec rsi                    ; user nargs
-    lea rdx, [rbp - FIT_POS]
-    lea rcx, [rbp - FIT_END]
-    call sp_parse_spe
-    ERR_NULL .fi_fail
-    mov [rbp - FIT_STR], rax
-
-    mov rdi, rax
-    mov rsi, rbx
-    extern sre_require_subject
-    call sre_require_subject
-    ERR_M1 .fi_fail
-    mov rdi, rbx               ; pattern
-    mov rsi, [rbp - FIT_STR]
-    mov rdx, [rbp - FIT_POS]
-    mov rcx, [rbp - FIT_END]
-    call sre_scanner_new        ; err: 0 returned directly to caller
-
-
-    pop r13
-    pop r12
-    pop rbx
+DEF_FUNC sre_pattern_scanner_method
+    lea rdx, [rel sre_spec_scanner]
     leave
-    ret
+    jmp sre_scanner_open
+END_FUNC sre_pattern_scanner_method
 
-.fi_fail:
-    ; Reached with the arguments still pushed, so rsp is set, not popped.
-    lea rsp, [rbp - FIT_BASE]
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
+;; ============================================================================
+;; sre_pattern_finditer_method(rdi = args, rsi = nargs) -> rax = an iterator
+;; Fails: 0
+;;
+;; finditer(string, pos=0, endpos=sys.maxsize): as in CPython, what
+;; iter(scanner.search, None) makes.
+;; ============================================================================
+FIT_SCAN  equ 8
+FIT_BOUND equ 16
+FIT_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
+    lea rdx, [rel sre_spec_finditer]
+    call sre_scanner_open
+    ERR_NULL .out
+    mov [rbp - FIT_SCAN], rax
+    CSTRING rdi, "search"
+    call str_intern_cstr
+    mov [rbp - FIT_BOUND], rax
+    mov rdi, [rbp - FIT_SCAN]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: the type has the method
+    xchg rax, [rbp - FIT_BOUND]
+    mov rdi, rax
+    call obj_decref             ; the name
+    mov rdi, [rbp - FIT_SCAN]
+    call obj_decref             ; the bound method has it
+    mov rdi, [rbp - FIT_BOUND]
+    LOAD_NONE rsi
+    call callable_iter_new
+    xchg rax, [rbp - FIT_BOUND]
+    mov rdi, rax
+    call obj_decref
+    mov rax, [rbp - FIT_BOUND]
+.out:
     leave
     ret
 END_FUNC sre_pattern_finditer_method
+
+;; sre_scanner_open(rdi = args, rsi = nargs, rdx = a ClinicSpec) -> rax = a
+;;   scanner over what the arguments say
+;; Fails: 0
+SSO_PAT   equ 8
+SSO_STR   equ 16
+SSO_POS   equ 24
+SSO_END   equ 32
+SSO_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sre_scanner_open, SSO_FRAME
+    mov r8, rdx
+    mov rax, [rdi]
+    mov [rbp - SSO_PAT], rax
+    add rdi, ARG1
+    dec rsi
+    lea rdx, [rbp - SSO_POS]
+    lea rcx, [rbp - SSO_END]
+    call sre_args_range
+    ERR_NULL .fail
+    mov [rbp - SSO_STR], rax
+    mov rdi, rax
+    mov rsi, [rbp - SSO_PAT]
+    extern sre_require_subject
+    call sre_require_subject
+    ERR_M1 .fail
+    mov rdi, [rbp - SSO_PAT]
+    mov rsi, [rbp - SSO_STR]
+    mov rdx, [rbp - SSO_POS]
+    mov rcx, [rbp - SSO_END]
+    call sre_scanner_new        ; err: its 0 is this function's own
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC sre_scanner_open
 
 ;; ============================================================================
 ;; SRE_Scanner implementation
@@ -2847,16 +2597,7 @@ DEF_FUNC_LOCAL sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligne
 END_FUNC sre_scanner_dealloc
 
 ;; ============================================================================
-;; sre_scanner_iter_self(rdi=self) -> rax (no edx, tp_iter convention)
-;; ============================================================================
-DEF_FUNC_BARE_LOCAL sre_scanner_iter_self
-    INCREF rdi
-    mov rax, rdi
-    ret
-END_FUNC sre_scanner_iter_self
-
-;; ============================================================================
-;; sre_scanner_iternext(rdi=self) -> rax = a match object, or 0
+;; sre_scanner_next(rdi=self) -> rax = a match object, or 0
 ;; Fails: 0?
 ;; Returns next match via sre_search, or NULL on exhaustion.
 ;; ============================================================================
@@ -2865,7 +2606,7 @@ SI_STATE   equ 8 + SRE_State_size
 SI_MATCH   equ SI_STATE + 8     ; the new match object, across sre_state_fini
 SI_FRAME   equ SI_STATE + 8     ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
+DEF_FUNC_LOCAL sre_scanner_next, SI_FRAME
     push rbx
     push r12
     push r13
@@ -2973,21 +2714,29 @@ DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
     lea rdi, [rbp - SI_STATE]
     call sre_state_fini
     jmp .si_exhausted
-END_FUNC sre_scanner_iternext
+END_FUNC sre_scanner_next
 
 ;; ============================================================================
 ;; sre_scanner_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.search() — same as iternext but returns None instead of NULL
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_scanner_search_method
+DEF_FUNC sre_scanner_search_method
+    cmp rsi, 1
+    jne .args
     mov rdi, [rdi]             ; self = args[0] payload
-    call sre_scanner_iternext
+    call sre_scanner_next
     ERR_PENDING .ssm_done
     ; If NULL (exhausted), return None
     test rax, rax
     jnz .ssm_done
     RET_NONE
 .ssm_done:
+    leave
+    ret
+.args:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "search() takes no arguments"
+    RET_NULL
     leave
     ret
 END_FUNC sre_scanner_search_method
@@ -3001,10 +2750,12 @@ SM2_STATE  equ 8 + SRE_State_size
 SM2_MATCH  equ SM2_STATE + 8    ; the new match object, across sre_state_fini
 SM2_FRAME  equ SM2_STATE + 8    ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
+DEF_FUNC sre_scanner_match_method, SM2_FRAME
     push rbx
     push r12
     push r13
+    cmp rsi, 1
+    jne .args
 
     mov rbx, [rdi]             ; self = args[0] payload
     mov [rbp - SM2_SELF], rbx
@@ -3082,7 +2833,7 @@ DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
 .sm2_no_match:
     lea rdi, [rbp - SM2_STATE]
     call sre_state_fini
-    ; The scan is over -- see sre_scanner_iternext's .si_no_match.
+    ; The scan is over -- see sre_scanner_next's .si_no_match.
     mov rbx, [rbp - SM2_SELF]
     mov qword [rbx + SRE_ScannerObject.pos], -1
 
@@ -3096,86 +2847,20 @@ DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
     leave
     ret
 
+.args:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "match() takes no arguments", .failed
 .sm2_raised:
     lea rdi, [rbp - SM2_STATE]
     call sre_state_fini
-    xor eax, eax
+.failed:
+    RET_NULL
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC sre_scanner_match_method
-
-;; ============================================================================
-;; sre_scanner_getattr(rdi=self, rsi=name) -> (rax, edx)
-;; ============================================================================
-DEF_FUNC_LOCAL sre_scanner_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; name
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sc_match_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_match
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sc_search_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_search
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_pattern_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_pattern
-
-    ; Not found
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sga_match:
-    lea rdi, [rel sre_scanner_match_method]
-    lea rsi, [rel sc_match_str]
-    call builtin_func_new
-    jmp .sga_bind
-.sga_search:
-    lea rdi, [rel sre_scanner_search_method]
-    lea rsi, [rel sc_search_str]
-    call builtin_func_new
-
-.sga_bind:
-    ; The name (r12) and self (rbx) are not needed past method_new, so they
-    ; carry the two results.
-    mov r12, rax
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    mov rbx, rax
-    mov rdi, r12
-    call obj_decref
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sga_pattern:
-    mov rax, [rbx + SRE_ScannerObject.pattern]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sre_scanner_getattr
 
 ;; ============================================================================
 ;; Type definitions
@@ -3196,11 +2881,11 @@ sre_scanner_type:
     dq 0                       ; tp_str
     dq 0                       ; tp_hash
     dq 0                       ; tp_call
-    dq sre_scanner_getattr     ; tp_getattr
+    dq 0                       ; tp_getattr
     dq 0                       ; tp_setattr
     dq 0                       ; tp_richcompare
-    dq sre_scanner_iter_self   ; tp_iter
-    dq sre_scanner_iternext    ; tp_iternext
+    dq 0                       ; tp_iter
+    dq 0                       ; tp_iternext
     dq 0                       ; tp_init
     dq 0                       ; tp_new
     dq 0                       ; tp_as_number
@@ -3235,7 +2920,7 @@ sre_pattern_type:
     dq sre_pattern_repr        ; tp_str
     dq sre_pattern_hash        ; tp_hash
     dq 0                       ; tp_call (patterns aren't directly callable)
-    dq sre_pattern_getattr     ; tp_getattr
+    dq 0                       ; tp_getattr
     dq 0                       ; tp_setattr
     dq sre_pattern_richcompare ; tp_richcompare
     dq 0                       ; tp_iter
@@ -3264,23 +2949,6 @@ sp_type_name:     db "re.Pattern", 0
 sp_join_item:      db "sequence item ", 0
 sp_join_want_str:  db ": expected str instance, bytes found", 0
 sp_join_want_bytes: db ": expected a bytes-like object, str found", 0
-sp_match_str:     db "match", 0
-sp_search_str:    db "search", 0
-sp_fullmatch_str: db "fullmatch", 0
-sp_findall_str:   db "findall", 0
-sp_finditer_str:  db "finditer", 0
-sp_sub_str:       db "sub", 0
-sp_subn_str:      db "subn", 0
-sp_split_str:     db "split", 0
-sp_pattern_str:   db "pattern", 0
-sp_flags_str:     db "flags", 0
-sp_groups_str:    db "groups", 0
-sp_groupindex_str: db "groupindex", 0
-sp_scanner_str:    db "scanner", 0
-sp_copy_str:       db "__copy__", 0
-sp_deepcopy_str:   db "__deepcopy__", 0
 
 ; Scanner type rodata
 sc_type_name:      db "_sre.SRE_Scanner", 0
-sc_match_str:      db "match", 0
-sc_search_str:     db "search", 0

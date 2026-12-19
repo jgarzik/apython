@@ -8,6 +8,9 @@ entry in the commit that fixes it and adds its test.
 ### Missing names
 
 - Modules: `ossaudiodev`.
+- The type `builtin_method`, which is what CPython binds a C method that asked
+  for its defining class as, `re.compile("").match` for one. Here it is a
+  `builtin_function_or_method`.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
   `os.DirEntry.path`, `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`,
@@ -69,8 +72,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Native or mixed paths to profile:** `unicodedata.normalize`, small
-  `hashlib` digests, `subprocess`, `tokenize`, `sqlite3`, `re.search`, and
-  weak reference creation.
+  `hashlib` digests, `subprocess`, `tokenize`, and `sqlite3`.
 - **The collector:** `itertools` combinatorics, half of whose time goes to
   collections while the results pile up.
 

@@ -676,6 +676,7 @@ MD_OBJECT_RO    equ 3           ; a Value; unset reads as None
 MD_BOOL_RO      equ 4           ; a byte
 MD_I64_RO       equ 5           ; a C long
 MD_INT          equ 6           ; a C int, and the one that takes a store
+MD_INT_RO       equ 7           ; a C int
 
 struc PyMemberDescrObject
     OB_HEAD

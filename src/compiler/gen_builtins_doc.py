@@ -102,9 +102,9 @@ def arity_of(name, call):
     except TypeError as e:
         text = str(e)
     except BaseException:
-        return 0
+        return refusal if refusal & 128 else 0
     else:
-        return 0
+        return refusal if refusal & 128 else 0
     for pattern, style in STYLES:
         # Only the first two say whose method it is; one of the others that
         # does, deque.rotate, words its own.
@@ -171,7 +171,7 @@ core_types = [
     types.MappingProxyType, types.SimpleNamespace,
     types.ClassMethodDescriptorType, types.GetSetDescriptorType,
     types.MemberDescriptorType,
-    re.Pattern, re.Match,
+    re.Pattern, re.Match, type(re.compile("").scanner("")),
     _curses.window,
     _pickle.Pickler, _pickle.Unpickler, _pickle.PickleBuffer,
     _csv.Dialect, _csv.Reader, _csv.Writer,

@@ -14,6 +14,7 @@
 %include "object.inc"
 %include "builtindoc.inc"
 
+extern type_short_name
 extern ap_strcmp
 extern bfg_get_cached
 extern bfr_close
@@ -42,6 +43,8 @@ extern obj_decref
 extern set_exception
 extern str_from_cstr
 extern str_from_cstr_heap
+
+extern builtin_doc_lookup
 
 section .text
 
@@ -318,9 +321,10 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ; A method is qualified by the type that owns it.
     cmp qword [rbx + PyBuiltinObject.func_owner], 0
     je .bfg_name
+    mov rdi, [rbx + PyBuiltinObject.func_owner]
+    call type_short_name
+    mov rsi, rax
     lea rdi, [rbp - BFG_BUF]
-    mov rsi, [rbx + PyBuiltinObject.func_owner]
-    mov rsi, [rsi + PyTypeObject.tp_name]
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "."
@@ -376,6 +380,52 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
 END_FUNC builtin_func_getattr
 
 ;; ============================================================================
+;; type_attr_doc_row(rdi = a static type, rsi = an attribute's name, a C string)
+;;   -> rax = its BuiltinDoc, or 0
+;;
+;; By the type's whole tp_name, then by the last part of it.
+;; ============================================================================
+TADR_TYPE  equ 8
+TADR_NAME  equ 16
+TADR_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL type_attr_doc_row, TADR_FRAME
+    mov [rbp - TADR_TYPE], rdi
+    mov [rbp - TADR_NAME], rsi
+    mov rdi, [rdi + PyTypeObject.tp_name]
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .out
+    mov rdi, [rbp - TADR_TYPE]
+    call type_short_name
+    mov rdi, rax
+    mov rsi, [rbp - TADR_NAME]
+    call builtin_doc_lookup
+.out:
+    leave
+    ret
+END_FUNC type_attr_doc_row
+
+;; ============================================================================
+;; type_attr_doc(rdi = a static type, rsi = an attribute's name, a str)
+;;   -> rax = its docstring, or None
+;; ============================================================================
+DEF_FUNC type_attr_doc
+    add rsi, PyStrObject.data
+    call type_attr_doc_row
+    test rax, rax
+    jz .none
+    mov rdi, [rax + BuiltinDoc.doc]
+    test rdi, rdi
+    jz .none
+    leave
+    jmp str_from_cstr
+.none:
+    LOAD_NONE rax
+    leave
+    ret
+END_FUNC type_attr_doc
+
+;; ============================================================================
 ;; bfg_lookup_doc_row(rdi = PyBuiltinObject*) -> rax = doc row* or 0
 ;; Resolves owner cstr (func_owner->tp_name, else func_module, else "") and
 ;; name cstr (func_name) and queries builtin_doc_lookup.
@@ -387,36 +437,10 @@ DEF_FUNC_LOCAL bfg_lookup_doc_row, 8    ; + 1 push = 16-aligned
     test rsi, rsi
     jz .bldr_miss
     lea rsi, [rsi + PyStrObject.data]
-    mov rax, [rbx + PyBuiltinObject.func_owner]
-    test rax, rax
+    mov rdi, [rbx + PyBuiltinObject.func_owner]
+    test rdi, rdi
     jz .bldr_try_mod
-    mov rdi, [rax + PyTypeObject.tp_name]
-    extern builtin_doc_lookup
-    call builtin_doc_lookup
-    test rax, rax
-    jnz .bldr_done
-    ; Dotted tp_name (e.g. "functools._lru_cache_wrapper", "_io.FileIO"):
-    ; retry using the short type name after the last dot.
-    mov rax, [rbx + PyBuiltinObject.func_owner]
-    mov rcx, [rax + PyTypeObject.tp_name]
-    xor rdx, rdx
-.bldr_scan_dot:
-    movzx eax, byte [rcx]
-    test al, al
-    jz .bldr_dot_done
-    cmp al, '.'
-    jne .bldr_dot_next
-    lea rdx, [rcx + 1]
-.bldr_dot_next:
-    inc rcx
-    jmp .bldr_scan_dot
-.bldr_dot_done:
-    test rdx, rdx
-    jz .bldr_miss
-    mov rdi, rdx
-    mov rsi, [rbx + PyBuiltinObject.func_name]
-    lea rsi, [rsi + PyStrObject.data]
-    call builtin_doc_lookup
+    call type_attr_doc_row
     jmp .bldr_done
 .bldr_try_mod:
     mov rax, [rbx + PyBuiltinObject.func_module]
