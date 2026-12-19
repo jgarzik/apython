@@ -1,20 +1,8 @@
-; gcmod.asm - the `gc` module
+; gc.asm - the `gc` module, and what the collector reports at shutdown.
 ;
-; There was no gc module at all, and gc_collect_gen had three callers, every
-; one of them inside gc.asm.  Nothing else in the tree even declared it, so
-; there was no way to ask for a collection -- and gc.collect() is what a test
-; for a reference cycle is written around.
-;
-; What is here is the part of CPython's gc that answers about this collector:
-; collect, enable/disable/isenabled, the counts and the thresholds, the two
-; lists, get_objects, is_tracked, get_referents and the debug flags.
-;
-; get_objects is a walk of the three generation lists, which are circular and
-; doubly linked with static sentinels -- a header here once claimed the
-; collector kept no list it could hand back, which was never true.  What is
-; still absent is get_referrers, which needs a reverse edge nothing records,
-; and freeze/unfreeze and get_stats, which are about machinery this collector
-; does not have.
+; The module is the Python-visible side of src/gc.asm: collect, the switches,
+; counts, thresholds and debug flags, gc.garbage and gc.callbacks, and the
+; walks over tracked objects.
 
 %include "macros.inc"
 %include "object.inc"
@@ -1280,15 +1268,13 @@ DEF_FUNC gc_module_create, GMC_FRAME
     mov edx, GC_DEBUG_LEAK
     call gm_add_int
 
-    ; gc.garbage and gc.callbacks: both always empty here.  Nothing is ever
-    ; put in garbage, because nothing is declared uncollectable -- a __del__
-    ; no longer keeps a cycle alive in CPython either -- and there is no
-    ; callback machinery to run.  They exist because code reads them.
+    ; gc.garbage and gc.callbacks.  Nothing is declared uncollectable, so
+    ; only DEBUG_SAVEALL, or the program itself, puts anything in garbage.
+    ; The collector reads both lists by pointer and holds a reference of its
+    ; own to each: a program may delete or rebind the module's.
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_garbage]
     call gm_add_empty_list
-    ; The collector needs this one by name: DEBUG_SAVEALL puts the unreachable
-    ; set in it instead of clearing it.  The module dict owns the reference.
     mov [rel gc_garbage_list], rax
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_callbacks]
@@ -1313,7 +1299,136 @@ DEF_FUNC gc_module_create, GMC_FRAME
     ret
 END_FUNC gc_module_create
 
-;; gm_add_empty_list(rdi = dict, rsi = name cstr) -> rax = PyListObject* (borrowed)
+;; ============================================================================
+;; gc_dump_shutdown_stats() -> nothing
+;;
+;; What CPython says at exit about a gc.garbage that is not empty: a
+;; ResourceWarning with the count and, under DEBUG_UNCOLLECTABLE, the objects.
+;; DEBUG_SAVEALL says nothing, since that puts ordinary garbage in the list.
+;; ============================================================================
+GDS_ARGS  equ 32                ; four Values: message, category, file, line
+GDS_REPR  equ 40
+GDS_FRAME equ 40                ; + 1 push = 48, 16-aligned
+global gc_dump_shutdown_stats
+DEF_FUNC gc_dump_shutdown_stats, GDS_FRAME
+    push rbx
+    mov rbx, [rel gc_garbage_list]
+    test rbx, rbx
+    jz .gds_out
+    cmp qword [rbx + PyListObject.ob_size], 0
+    je .gds_out
+    test qword [rel gc_debug], GC_DEBUG_SAVEALL
+    jnz .gds_out
+
+    extern cew_lookup_warn_explicit
+    call cew_lookup_warn_explicit
+    test rax, rax
+    jz .gds_list
+    mov [rbp - GDS_REPR], rax   ; borrowed, until the call is made
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "gc: "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyListObject.ob_size]
+    extern msg_append_i64
+    call msg_append_i64
+    mov rdi, rax
+    CSTRING rsi, " uncollectable objects at shutdown"
+    call rbt_append_cstr
+    test qword [rel gc_debug], GC_DEBUG_UNCOLLECTABLE
+    jnz .gds_have_msg
+    mov rdi, rax
+    CSTRING rsi, "; use gc.set_debug(gc.DEBUG_UNCOLLECTABLE) to list them"
+    call rbt_append_cstr
+.gds_have_msg:
+    TS_LEA rdi, ts_errbuf
+    call str_from_cstr_heap
+    mov [rbp - GDS_ARGS], rax
+    extern exc_ResourceWarning_type
+    lea rax, [rel exc_ResourceWarning_type]
+    mov [rbp - GDS_ARGS + 8], rax
+    lea rdi, [rel gm_n_gc]
+    call str_from_cstr_heap
+    mov [rbp - GDS_ARGS + 16], rax
+    mov rax, V_INT(0)
+    mov [rbp - GDS_ARGS + 24], rax
+    mov rdi, [rbp - GDS_REPR]
+    lea rsi, [rbp - GDS_ARGS]
+    mov edx, 4
+    extern obj_call_n
+    call obj_call_n
+    ERR_NULL .gds_warned        ; a warning made an error, reported below
+    DECREF_V rax, rcx
+.gds_warned:
+    mov rdi, [rbp - GDS_ARGS]
+    call obj_decref
+    mov rdi, [rbp - GDS_ARGS + 16]
+    call obj_decref
+    xor edi, edi
+    call gds_report
+
+.gds_list:
+    test qword [rel gc_debug], GC_DEBUG_UNCOLLECTABLE
+    jz .gds_out
+    mov rdi, rbx
+    extern obj_repr
+    call obj_repr
+    ERR_NULL .gds_bad_repr
+    mov [rbp - GDS_REPR], rax
+    CSTRING rdi, "      "
+    call str_from_cstr_heap
+    mov [rbp - GDS_ARGS], rax
+    mov rdi, rax
+    mov rsi, [rbp - GDS_REPR]
+    extern str_concat
+    call str_concat             ; err: reported below
+    mov [rbp - GDS_ARGS + 8], rax
+    mov rdi, [rbp - GDS_ARGS]
+    call obj_decref
+    mov rdi, [rbp - GDS_REPR]
+    call obj_decref
+    mov rdi, [rbp - GDS_ARGS + 8]
+    test rdi, rdi
+    jz .gds_bad_repr
+    extern main_write_stderr_line
+    call main_write_stderr_line
+    mov rdi, [rbp - GDS_ARGS + 8]
+    call obj_decref
+    xor ebx, ebx
+.gds_bad_repr:
+    mov rdi, rbx
+    call gds_report
+.gds_out:
+    pop rbx
+    leave
+    ret
+END_FUNC gc_dump_shutdown_stats
+
+;; ============================================================================
+;; gds_report(rdi = the object at fault, or 0) -> nothing
+;; Hand the pending exception, if there is one, to the unraisable hook.
+;; ============================================================================
+DEF_FUNC_LOCAL gds_report
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .gdr_out
+    mov rsi, rdi
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    push rdi
+    sub rsp, 8
+    extern traceback_print_unraisable
+    call traceback_print_unraisable
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.gdr_out:
+    leave
+    ret
+END_FUNC gds_report
+
+;; gm_add_empty_list(rdi = dict, rsi = name cstr) -> rax = PyListObject*, a
+;; reference of the caller's own besides the dict's
 GME_LIST  equ 8
 GME_KEY   equ 16
 GME_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
@@ -1335,9 +1450,7 @@ DEF_FUNC_LOCAL gm_add_empty_list, GME_FRAME
     call dict_set_str
     mov rdi, [rbp - GME_KEY]
     call obj_decref
-    mov rdi, [rbp - GME_LIST]
-    call obj_decref
-    mov rax, [rbp - GME_LIST]           ; borrowed; the module dict owns it
+    mov rax, [rbp - GME_LIST]
     pop r12
     pop rbx
     leave

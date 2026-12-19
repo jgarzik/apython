@@ -255,6 +255,9 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
     mov edi, 2
     call gc_collect_gen
+    ; Reported here, while the warnings module can still be imported.
+    extern gc_dump_shutdown_stats
+    call gc_dump_shutdown_stats
 
     ; Disable new imports (matching CPython's finalize_modules_delete_special)
     ; so __del__ finalizers cannot re-execute module bodies once modules are

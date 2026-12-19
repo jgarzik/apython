@@ -2780,7 +2780,8 @@ MWSL_METH equ 32
 MWSL_ARG  equ 40
 MWSL_KW   equ 48
 MWSL_FRAME equ 48           ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
+global main_write_stderr_line
+DEF_FUNC main_write_stderr_line, MWSL_FRAME
     mov [rbp - MWSL_STR], rdi
     mov rax, [rel sys_module_obj]
     test rax, rax

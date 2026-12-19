@@ -481,16 +481,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov rdi, [rbp - UNH_KEY]
     call obj_decref
     mov rax, [rbp - UNH_S1]
-    test rax, rax
-    jz .suh_no_object
-    V_TEST_PTR rax, rcx
-    ja .suh_drop_object
-    mov [rbp - UNH_OBJ], rax
-    jmp .suh_no_object
-.suh_drop_object:
-    mov rdi, rax
-    XDECREF_V rdi, rcx
-.suh_no_object:
+    mov [rbp - UNH_OBJ], rax            ; any Value, or 0
 
     CSTRING rdi, "exc_value"
     call str_from_cstr_heap
@@ -533,11 +524,9 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
 .suh_drop:
     mov rdi, [rbp - UNH_EXC]
     XDECREF_V rdi, rcx
-    mov rdi, [rbp - UNH_OBJ]
-    test rdi, rdi
-    jz .suh_done
-    call obj_decref
 .suh_done:
+    mov rdi, [rbp - UNH_OBJ]
+    XDECREF_V rdi, rcx
     LOAD_NONE rax
     leave
     ret

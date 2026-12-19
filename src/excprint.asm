@@ -134,6 +134,13 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
 .sink_ready:
     cmp qword [rbp - TPU_MSG], 0
     jnz .message_text
+    ; With neither a message nor an object there is nothing to put first.
+    mov rax, [rbp - TPU_OBJ]
+    test rax, rax
+    jz .print
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .print
     CSTRING rdi, "Exception ignored in: "
     call tb_write_cstr
     jmp .name
@@ -172,7 +179,7 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
 END_FUNC traceback_unraisable_default_msg
 
 ;; tb_unraisable_name(rdi = the exception being reported, rsi = the object to
-;; name, or 0) -> nothing -- writes "<repr>\n", or a stand-in when there is no
+;; name) -> nothing -- writes "<repr>\n", or a stand-in when there is no
 ;; repr to be had.  The exception is only there to be put back: a repr can raise.
 TUN_EXC   equ 8
 TUN_REPR  equ 16
@@ -180,8 +187,6 @@ TUN_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov [rbp - TUN_EXC], rdi
     mov rdi, rsi
-    test rdi, rdi
-    jz .tpu_unknown
     call obj_repr               ; err: 0 checked below
     V_TEST_PTR rax, rdx
     ja .tpu_failed
@@ -209,11 +214,6 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     call obj_decref
 .tpu_failed_msg:
     CSTRING rdi, "<object repr() failed>"
-    call tb_write_cstr
-    jmp .tpu_newline
-
-.tpu_unknown:
-    CSTRING rdi, "<unknown>"
     call tb_write_cstr
 
 .tpu_newline:
