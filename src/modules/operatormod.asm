@@ -11,7 +11,7 @@
 %include "methodinit.inc"
 %include "itertools.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern async_import_attr
 extern bool_false
 extern bool_true
@@ -1327,7 +1327,7 @@ DEF_GETTER_NEW methodcaller
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel operator_%1_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     CSTRING rdi, "__module__"
     CSTRING rsi, "operator"
     mov rdx, rbx

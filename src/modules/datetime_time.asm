@@ -6,7 +6,7 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new_checked
 extern classmethod_descriptor_type
 extern clinic_bind
@@ -585,7 +585,7 @@ DEF_FUNC dtime_init_type, 8             ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel time_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_NK time_n_isoformat, time_isoformat, 1, -1
     ADD_FN_NK time_n_strftime, time_strftime, 1, -1
     ADD_FN_N mn___format__, date_format, 1, -1

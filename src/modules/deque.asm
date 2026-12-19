@@ -2509,8 +2509,8 @@ DEF_FUNC collectionscore_module_create
     call add_class_getitem
     mov rdi, rbx
     lea rsi, [rel deque_method_new]
-    extern add_new_staticmethod
-    call add_new_staticmethod
+    extern dict_add_new
+    call dict_add_new
     lea rdi, [rel dq_n_dunder_module]
     lea rsi, [rel dq_n_collections]
     mov rdx, rbx

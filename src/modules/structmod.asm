@@ -18,7 +18,7 @@ extern PyBuffer_Release
 extern PyObject_GetBuffer
 extern add_method_to_dict_checked
 extern add_method_to_dict_checked_kw
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern ap_realloc
@@ -2440,7 +2440,7 @@ DEF_FUNC struct_module_create, SMC_FRAME
     ; __new__ (staticmethod) and __init__ (kw-accepting)
     mov rdi, rbx
     lea rsi, [rel struct_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel st_n_dunder_init]

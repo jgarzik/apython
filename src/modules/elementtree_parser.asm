@@ -42,7 +42,7 @@ extern runtime_warn
 extern str_concat
 extern sys_modules_dict
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
@@ -3278,7 +3278,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel tb_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]
@@ -3341,7 +3341,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel xp_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]

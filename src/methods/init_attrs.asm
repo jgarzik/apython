@@ -22,7 +22,7 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
 extern dict_add_getattr
 extern dict_add_builtin_func
@@ -100,7 +100,10 @@ DEF_FUNC attr_types_init, ATI_FRAME
     mov rsi, [rax + rcx*8]
     mov rdi, [rbp - ATI_DICT]
     mov rdx, [rbx + ATTR_ROW_GETATTR]
-    call dict_add_getattr
+    mov rcx, [rbx + ATTR_ROW_TYPE]
+    mov rcx, [rcx + PyTypeObject.tp_setattr]
+    extern dict_add_getattr_rw
+    call dict_add_getattr_rw            ; a type with no tp_setattr has no setter
     inc qword [rbp - ATI_NAME]
     jmp .ati_name_loop
 
@@ -181,7 +184,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern ellipsis_method_new
     mov rdi, rbx
     lea rsi, [rel ellipsis_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel ellipsis_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -198,7 +201,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern notimpl_method_new
     mov rdi, rbx
     lea rsi, [rel notimpl_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel notimpl_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -220,7 +223,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern none_method_new
     mov rdi, rbx
     lea rsi, [rel none_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     ; NoneType.__doc__ is None (do not inherit object.__doc__).
     CSTRING rdi, "__doc__"
     extern str_intern_cstr

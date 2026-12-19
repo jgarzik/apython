@@ -61,7 +61,7 @@ extern hash_not_implemented
 extern gc_alloc
 extern gc_track
 extern str_new_heap
-extern add_new_staticmethod
+extern dict_add_new
 extern new_check_class
 extern exc_MemoryError_type
 
@@ -3068,7 +3068,7 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_method_init,        "__init__"
     mov rdi, rbx
     lea rsi, [rel array_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     extern add_class_getitem
     call add_class_getitem

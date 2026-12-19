@@ -44,7 +44,7 @@ extern weakref_clear_for
 extern ref_deref
 extern getset_descr_type
 extern builtin_func_new
-extern add_new_staticmethod
+extern dict_add_new
 extern add_method_to_dict_checked
 extern set_no_attribute
 extern set_exception
@@ -1149,7 +1149,7 @@ DEF_FUNC thread_local_init_type, 8  ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel local_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel tloc_n_getattribute]

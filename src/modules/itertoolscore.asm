@@ -30,7 +30,7 @@ extern obj_decref
 extern type_type
 
 extern add_class_getitem
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern builtin_func_new_checked
 extern builtin_sub_alloc
@@ -941,7 +941,7 @@ IT_DEFINE_NEW _tee_dataobject, 0, 0
 %macro IT_COMMON_METHODS 2      ; %1 = the type, %2 = its __reduce__, or 0
     mov rdi, rbx
     lea rsi, [rel itertools_%1_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     CSTRING rdi, "__module__"
     CSTRING rsi, "itertools"
     mov rdx, rbx

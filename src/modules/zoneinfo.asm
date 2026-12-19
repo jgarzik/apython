@@ -11,7 +11,7 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern async_import
@@ -2514,7 +2514,7 @@ DEF_FUNC_LOCAL zi_init_type, 8          ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel zoneinfo_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_CLASSMETHOD_N zi_n_clear_cache, zi_c_clear_cache, 1, BUILTIN_MAX_KW(2)
     ADD_CLASSMETHOD_N zi_n_no_cache, zi_c_no_cache, 1, BUILTIN_MAX_KW(40)
     ADD_CLASSMETHOD_N zi_n_from_file, zi_c_from_file, 1, BUILTIN_MAX_KW(40)

@@ -16,7 +16,7 @@
 %define PICKLE_INC_NO_EXTERN
 %include "pickle.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern ba_add_fn
@@ -2487,7 +2487,7 @@ DEF_FUNC_LOCAL pk_types_init, 8 ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel pk_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_NK pk_n_init, pk_method_init, 1, -1
     ADD_FN_NK pk_n_dump, pk_method_dump, 1, -1
     ADD_FN_N pk_n_clear_memo, pk_method_clear_memo, 1, 1
@@ -2503,7 +2503,7 @@ DEF_FUNC_LOCAL pk_types_init, 8 ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel ul_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_NK pk_n_init, ul_method_init, 1, -1
     ADD_FN_NK pk_n_load, ul_method_load, 1, -1
     ADD_FN_NK pk_n_find_class, ul_method_find_class, 1, -1

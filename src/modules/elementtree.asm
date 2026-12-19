@@ -12,7 +12,7 @@
 
 
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_strcmp
 extern snprintf
 extern bool_false
@@ -1837,7 +1837,7 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
 
     mov rdi, rbx
     lea rsi, [rel et_element_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel et_n_init]

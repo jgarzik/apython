@@ -1134,6 +1134,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rsi, rbx
     extern member_read_field
     call member_read_field
+    ERR_NULL .getattr_unwind
     jmp .found_slot_ret
 
 .found_getset:

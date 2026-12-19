@@ -975,6 +975,22 @@ ARG15 equ 120
     dec qword [gs:ThreadState.c_recursion_depth]
 %endmacro
 
+; GETSET_OF reg, label
+; reg is a descriptor: go to label unless it is a getset, or a member over one
+; (MD_ACCESSOR), whose getset replaces it.
+%macro GETSET_OF 2
+    extern getset_descr_type
+    IS_OBJ_TYPE %1, getset_descr_type
+    je %%have
+    extern member_descr_type
+    IS_OBJ_TYPE %1, member_descr_type
+    jne %2
+    cmp qword [%1 + PyMemberDescrObject.md_nullable], MD_ACCESSOR
+    jne %2
+    mov %1, [%1 + PyMemberDescrObject.md_offset]
+%%have:
+%endmacro
+
 ; Instance __dict__ access via the type's tp_dictoffset (rather than a fixed
 ; +24).  Subclasses of list, tuple, dict, or set embed the base layout first
 ; so the dict offset varies by family; str and bytes subclasses store the dict

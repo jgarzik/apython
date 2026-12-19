@@ -60,7 +60,7 @@ extern buf_call_method_1
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
 extern instance_new
 extern obj_decref
@@ -2620,7 +2620,7 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
 
     mov rdi, rbx
     mov rsi, [rbp - BBT_NEW]
-    call add_new_staticmethod
+    call dict_add_new
 
     ; __init__ (accepts kwargs)
     mov rdi, rbx

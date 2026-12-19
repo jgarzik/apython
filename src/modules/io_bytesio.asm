@@ -32,7 +32,7 @@ extern ap_free
 extern ap_realloc
 extern ap_memcpy
 extern ap_strcmp
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_copy_shallow
 extern dict_method_update
 extern dict_type
@@ -1632,7 +1632,7 @@ DEF_FUNC io_make_bytesio, MBI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel bytesio_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,    bytesio_init_fn
     IO_METHOD im_n_read,       bytesio_read_fn
     IO_METHOD im_n_read1,      bytesio_read_fn

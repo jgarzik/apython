@@ -7,7 +7,7 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_sub_alloc
 extern clinic_bind
 extern core_publish
@@ -312,7 +312,7 @@ DEF_FUNC tzinfo_init_type, 8            ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel tzinfo_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_N tz_n_tzname, tzinfo_tzname, 2, 2
     ADD_FN_N tz_n_utcoffset, tzinfo_utcoffset, 2, 2
     ADD_FN_N tz_n_dst, tzinfo_dst, 2, 2
@@ -738,7 +738,7 @@ DEF_FUNC timezone_init_type, 8          ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel timezone_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_N tz_n_tzname, timezone_tzname, 2, 2
     ADD_FN_N tz_n_utcoffset, timezone_utcoffset, 2, 2
     ADD_FN_N tz_n_dst, timezone_dst, 2, 2

@@ -19,7 +19,7 @@
 %include "errno.inc"
 
 
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_strlen
 extern bool_false
 extern bool_true
@@ -531,7 +531,7 @@ END_FUNC semlock_type_new
 
 ;; ============================================================================
 ;; semlock_method_new(rdi = args, rsi = nargs) -> rax = SemLock, or 0 on error
-;; Bound to SemLock.__new__ via add_new_staticmethod.
+;; Bound to SemLock.__new__ via dict_add_new.
 ;; ============================================================================
 DEF_FUNC_LOCAL semlock_method_new, 16
     test rsi, rsi
@@ -1375,7 +1375,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     ; __new__ staticmethod
     mov rdi, rbx
     lea rsi, [rel semlock_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     ; _rebuild classmethod
     lea rdi, [rel semlock_method_rebuild]

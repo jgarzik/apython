@@ -747,58 +747,50 @@ DEF_FUNC_LOCAL add_staticmethod, ASM_FRAME
     ret
 END_FUNC add_staticmethod
 
-;; add_new_staticmethod(rdi = type dict, rsi = function) -> void; register `function`
-;; as the type's __new__, wrapped so it is not bound to the instance.
-extern staticmethod_construct
-global add_new_staticmethod
-DEF_FUNC add_new_staticmethod, 8            ; 3 pushes, so rsp is 16-aligned
+;; ============================================================================
+;; dict_add_new(rdi = type dict, rsi = function) -> nothing
+;;
+;; Register `function` as the type's __new__.  CPython keeps the builtin itself
+;; there, "<built-in method __new__ of type object at 0x...>", and a builtin of
+;; that kind does not bind.  type_stamp_methods gives it its owner.
+;; ============================================================================
+global dict_add_new
+DEF_FUNC dict_add_new, 8                ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
     mov rbx, rdi
-    mov r13, rsi                ; the function to register
-
-    ; Build the plain builtin-function object first.
-    sub rsp, 16
+    mov r13, rsi
     lea rdi, [rel mn___new__]
     call str_intern_cstr
-    mov r12, rax                ; the name, ours
+    mov r12, rax                        ; the name, ours
 
-    mov rdi, r13                            ; func ptr
-    lea rsi, [rel mn___new__]               ; name
     ; No minimum: the arity refusal belongs to new_check_class, which words it
     ; as CPython does -- "list.__new__(): not enough arguments" rather than the
     ; generic count message this would have given.
+    mov rdi, r13
+    lea rsi, [rel mn___new__]
     xor edx, edx
-    mov rcx, -1                             ; no maximum
+    mov rcx, -1                         ; no maximum
     call builtin_func_new_checked
     mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
-    mov [rsp], rax              ; args[0] for staticmethod()
+    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    mov r13, rax
 
-    lea rdi, [rel staticmethod_type]
-    mov rsi, rsp
-    mov edx, 1
-    call staticmethod_construct ; err: the exact type and one argument, which it never refuses
-    mov [rsp + 8], rax          ; the staticmethod wrapper
-
-    mov rdi, [rsp]              ; the raw function
-    call obj_decref
-    mov rdx, [rsp + 8]          ; the staticmethod wrapper
-    mov rdi, rbx                ; the type dict
-    mov rsi, r12                ; name
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
     call dict_set_str
-    mov rdi, [rsp + 8]
+    mov rdi, r13
     call obj_decref
     mov rdi, r12
     call obj_decref
-    add rsp, 16
-
     pop r13
     pop r12
     pop rbx
     leave
     ret
-END_FUNC add_new_staticmethod
+END_FUNC dict_add_new
 
 ;; add_class_getitem(rdi = type dict) -> void
 ;; PEP 585: list[int] and friends.  The __class_getitem__ path in
@@ -956,7 +948,7 @@ DEF_FUNC methods_init, MI_FRAME
     ; type by asking whether __new__ is in its __dict__.
     mov rdi, rbx
     lea rsi, [rel str_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     ADD_FN_N mn_upper, str_method_upper, 1, 1
 
@@ -1194,7 +1186,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern slice_method_new
     mov rdi, rbx
     lea rsi, [rel slice_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel slice_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -1213,7 +1205,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern generic_alias_method_new
     mov rdi, rbx
     lea rsi, [rel generic_alias_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     extern generic_alias_mro_entries
     ADD_FN ga_n_mro_entries, generic_alias_mro_entries
     extern generic_alias_method_or, generic_alias_method_ror
@@ -1253,7 +1245,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern namespace_method_new
     mov rdi, rbx
     lea rsi, [rel namespace_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     extern namespace_method_reduce
     ADD_FN_N mn___reduce__, namespace_method_reduce, 1, 1
     extern namespace_type
@@ -1267,7 +1259,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern mappingproxy_method_new
     mov rdi, rbx
     lea rsi, [rel mappingproxy_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     call add_class_getitem
     extern mappingproxy_method_get
@@ -1312,7 +1304,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel module_method_new]
-    call add_new_staticmethod       ; __new__ takes the class, not an instance
+    call dict_add_new       ; __new__ takes the class, not an instance
     extern module_method_init
     ADD_FN mn___init__, module_method_init
     ; PEP 562: a module's own __dir__ lives in its INSTANCE dict, where
@@ -1592,7 +1584,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel list_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     call add_class_getitem
@@ -1666,7 +1658,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel dict_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     extern dict_method_contains
     ADD_FN_N mn___contains__, dict_method_contains, 2, 2
@@ -1738,7 +1730,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel tuple_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     call add_class_getitem
@@ -1795,7 +1787,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel set_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     call set_add_shared_methods
 
@@ -1860,7 +1852,7 @@ DEF_FUNC methods_init, MI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel frozenset_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     call set_add_shared_methods
 
@@ -1913,7 +1905,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern super_method_new
     mov rdi, rbx
     lea rsi, [rel super_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     extern super_method_init
     ADD_FN_KW mn___init__, super_method_init
     ;; An unbound super is a descriptor: it binds itself to the instance the
@@ -1939,7 +1931,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern ref_method_new
     mov rdi, rbx
     lea rsi, [rel ref_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     extern ref_method_init
     ADD_FN_NK mn___init__, ref_method_init, 1, 3
     extern ref_method_call
@@ -1956,35 +1948,9 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    ; Create builtin_func for object_new_fn (stored directly in object.__dict__
-    ; as BUILTIN_KIND_ON_TYPE, matching CPython's <built-in method __new__ of
-    ; type object> rather than a staticmethod wrapper).
-    lea rdi, [rel object_new_fn]
-    lea rsi, [rel mn___new__]
-    call builtin_func_new_kw
-    lea rcx, [rel object_type]
-    mov [rax + PyBuiltinObject.func_owner], rcx
-    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
-    mov [rbp - MI_VAL], rax     ; save builtin_func
-
-    ; Create key string
-    lea rdi, [rel mn___new__]
-    call str_intern_cstr
-    mov [rbp - MI_KEY], rax     ; save key
-
-    ; dict_set_str(dict, key, builtin_func)
     mov rdi, rbx
-    mov rsi, rax                ; key
-    mov rdx, [rbp - MI_VAL]     ; builtin_func
-    call dict_set_str
-
-    ; DECREF key
-    mov rdi, [rbp - MI_KEY]
-    call obj_decref
-
-    ; DECREF the builtin_func (dict_set did INCREF)
-    mov rdi, [rbp - MI_VAL]
-    call obj_decref
+    lea rsi, [rel object_new_fn]
+    call dict_add_new
 
     ; Order matches CPython's object.__dict__ so vars(object) agrees verbatim.
     ADD_FN_N mn___repr__, object_method_repr, 1, 1
@@ -2102,30 +2068,9 @@ DEF_FUNC methods_init, MI_FRAME
     mov rbx, rax
 
     extern type_method_new
-    lea rdi, [rel type_method_new]
-    lea rsi, [rel mn___new__]
-    call builtin_func_new_kw
-    mov [rbp - MI_KEY], rax
-    mov edi, PyStaticMethodObject_size
-    lea rsi, [rel staticmethod_type]
-    call gc_alloc
-    mov rcx, [rbp - MI_KEY]
-    mov [rax + PyStaticMethodObject.sm_callable], rcx
-    mov qword [rax + PyStaticMethodObject.sm_dict], 0
-    mov r12, rax
-    mov rdi, rax
-    call gc_track
-    lea rdi, [rel mn___new__]
-    call str_intern_cstr
-    mov [rbp - MI_KEY], rax
     mov rdi, rbx
-    mov rsi, rax
-    mov rdx, r12
-    call dict_set_str
-    mov rdi, [rbp - MI_KEY]
-    call obj_decref
-    mov rdi, r12
-    call obj_decref
+    lea rsi, [rel type_method_new]
+    call dict_add_new
 
     extern type_method_init
     ADD_FN_KW mn___init__, type_method_init
@@ -2154,30 +2099,13 @@ DEF_FUNC methods_init, MI_FRAME
     lea rdi, [rel bool_type]
     call subclass_register
 
-    ; Register bool.__new__ in bool_type.tp_dict (as BUILTIN_KIND_ON_TYPE,
-    ; matching CPython's static method classification in inspect).
     mov [rbp - MI_SAVED], rbx
     call dict_new
     mov rbx, rax
     extern bool_method_new
-    lea rdi, [rel bool_method_new]
-    lea rsi, [rel mn___new__]
-    call builtin_func_new
-    lea rcx, [rel bool_type]
-    mov [rax + PyBuiltinObject.func_owner], rcx
-    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
-    mov [rbp - MI_VAL], rax
-    lea rdi, [rel mn___new__]
-    call str_intern_cstr
-    mov [rbp - MI_KEY], rax
     mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - MI_VAL]
-    call dict_set_str
-    mov rdi, [rbp - MI_KEY]
-    call obj_decref
-    mov rdi, [rbp - MI_VAL]
-    call obj_decref
+    lea rsi, [rel bool_method_new]
+    call dict_add_new
     extern bool_method_and
     extern bool_method_or
     extern bool_method_xor
@@ -2382,7 +2310,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern bytes_method_new
     mov rdi, rbx
     lea rsi, [rel bytes_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel bytes_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2518,7 +2446,7 @@ DEF_FUNC methods_init, MI_FRAME
     extern bytearray_method_new
     mov rdi, rbx
     lea rsi, [rel bytearray_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel bytearray_type]
     mov [rax + PyTypeObject.tp_dict], rbx

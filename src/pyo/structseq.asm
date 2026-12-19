@@ -1184,6 +1184,10 @@ DEF_FUNC structseq_init_type, SSI_FRAME
     mov rdi, [rbp - SSI_TYPE]
     extern type_stamp_methods
     call type_stamp_methods
+    mov rdi, [rbp - SSI_TYPE]
+    mov esi, 1
+    extern type_fields_to_members
+    call type_fields_to_members
 
 .ssi_done:
     pop r13

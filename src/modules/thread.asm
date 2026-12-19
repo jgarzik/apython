@@ -61,7 +61,7 @@ extern descr_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new
 extern obj_as_index
 extern set_exception
@@ -2663,7 +2663,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel rl_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     lea rsi, [rel tl_n_acquire]
     lea rdx, [rel rl_acquire]

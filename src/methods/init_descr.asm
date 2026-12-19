@@ -10,7 +10,7 @@
 %include "methodinit.inc"
 
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_method_call
 extern method_descriptor_method_call
 extern wrapper_descriptor_method_call
@@ -115,7 +115,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     mov rdi, rbx
     lea rsi, [rel method_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel method_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -178,7 +178,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
     lea rsi, [rel staticmethod_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel staticmethod_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -198,7 +198,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
     mov rdi, rbx
     lea rsi, [rel classmethod_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel classmethod_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -230,7 +230,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     TYPE_GETATTR dm___isabstractmethod__, property_isabstract
     mov rdi, rbx
     lea rsi, [rel property_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel property_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax

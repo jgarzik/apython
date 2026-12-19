@@ -19,11 +19,7 @@ entry in the commit that fixes it and adds its test.
 
 ### Type dictionaries
 
-- Fields that CPython keeps in member descriptors are getset descriptors on
-  exceptions, `code`, `function`, `method`, `property`, `super`, `type`, the
-  built-in method types, the union and alias types and the structseqs.
-- `__new__` in a static type's dictionary is a `staticmethod`, not a built-in
-  function, and is absent from most exceptions, `range`, `reversed` and
+- `__new__` is absent from most exceptions, `range`, `reversed` and
   `memoryview`.
 - Slot wrappers (`__repr__`, `__eq__` and the orderings, `__hash__`, set
   operations) are absent from `function`, `method`, `code`, `cell`,

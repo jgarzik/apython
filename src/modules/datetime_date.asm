@@ -6,7 +6,7 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new_checked
 extern bytes_hash_raw
 extern classmethod_descriptor_type
@@ -1111,7 +1111,7 @@ DEF_FUNC_LOCAL iso_init_type, 8         ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel iso_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_FN_N mn___reduce__, iso_reduce, 1, 1
     ADD_DUNDER mn___repr__, iso_calendar_method_repr, 1
     DT_GETSET date_n_year, iso_year
@@ -1137,7 +1137,7 @@ DEF_FUNC date_init_type, 8              ; + 1 push = 16, 16-aligned
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel date_new]
-    call add_new_staticmethod
+    call dict_add_new
     ADD_CLASSMETHOD_N date_n_fromtimestamp, date_fromtimestamp, 2, 2
     ADD_CLASSMETHOD_N date_n_fromordinal, date_fromordinal, 1, -1
     ADD_CLASSMETHOD_N date_n_fromisoformat, date_fromisoformat, 2, 2

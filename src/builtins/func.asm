@@ -1066,6 +1066,12 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jne .tsm_next
     cmp qword [rax + PyBuiltinObject.func_owner], 0
     jne .tsm_next               ; a shared body keeps its first owner
+    cmp qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    jne .tsm_kind               ; not a __new__
+    mov rdx, [rbp - TSM_TYPE]
+    mov [rax + PyBuiltinObject.func_owner], rdx
+    jmp .tsm_next
+.tsm_kind:
 
     push rcx
     push r8
@@ -1126,6 +1132,10 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jmp .tsm_loop
 .tsm_unlock_done:
     OBJ_UNLOCK rbx
+    mov rdi, [rbp - TSM_TYPE]
+    xor esi, esi
+    extern type_fields_to_members
+    call type_fields_to_members
     ; Populate __doc__ in static type tp_dicts from builtins_doc_table (skipping
     ; type_type, whose tp_dict holds the __doc__ getset descriptor for classes).
     mov r12, [rbp - TSM_TYPE]

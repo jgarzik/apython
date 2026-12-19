@@ -111,7 +111,7 @@ DEF_FUNC iter_types_init, ITI_FRAME
 
     ; Expose __new__ on the subclassable builtin iterator types so
     ; super().__new__(cls, *args) reaches tp_new instead of object.__new__.
-    extern add_new_staticmethod
+    extern dict_add_new
     extern enumerate_method_new
     extern zip_method_new
     extern map_method_new
@@ -120,22 +120,22 @@ DEF_FUNC iter_types_init, ITI_FRAME
     lea rax, [rel enumerate_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel enumerate_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel zip_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel zip_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel map_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel map_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel filter_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel filter_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     pop rbx
     leave

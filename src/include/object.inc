@@ -677,6 +677,7 @@ MD_BOOL_RO      equ 4           ; a byte
 MD_I64_RO       equ 5           ; a C long
 MD_INT          equ 6           ; a C int, and the one that takes a store
 MD_INT_RO       equ 7           ; a C int
+MD_ACCESSOR     equ 8           ; md_offset is an owned getset that answers for it
 
 struc PyMemberDescrObject
     OB_HEAD

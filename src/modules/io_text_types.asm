@@ -59,7 +59,7 @@ extern im_a_closed
 ; --- runtime / objects ---
 extern ap_free
 extern ap_strcmp
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new
 extern property_type
 extern property_construct
@@ -3420,7 +3420,7 @@ DEF_FUNC io_make_text_types, MTT_FRAME
 
     mov rdi, rbx
     lea rsi, [rel tw_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,        tw_init_fn
     IO_METHOD_KW tw_n_reconfigure, tw_reconfigure_fn
     IO_METHOD im_n_write,          tw_write_fn

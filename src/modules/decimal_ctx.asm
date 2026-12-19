@@ -13,7 +13,7 @@
 %include "decimal.inc"
 
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern bool_true
 extern builtin_sub_alloc
@@ -1657,7 +1657,7 @@ DEF_FUNC_LOCAL ctx_init_types
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel ctx_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     xor r12d, r12d
 .method:
     lea rax, [rel ctx_methods]
@@ -1690,7 +1690,7 @@ DEF_FUNC_LOCAL ctx_init_types
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel sd_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     xor r12d, r12d
 .signal_method:
     lea rax, [rel sd_methods]

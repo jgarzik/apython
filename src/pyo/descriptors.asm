@@ -1947,10 +1947,13 @@ END_FUNC member_check_receiver
 ;; ============================================================================
 ;; member_read_field(rdi = a descriptor of a kind from MD_READONLY up,
 ;;                   rsi = an instance of its class) -> rax = the Value, owned
+;; Fails: 0
 ;; ============================================================================
 DEF_FUNC member_read_field
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     mov rax, [rdi + PyMemberDescrObject.md_nullable]
+    cmp eax, MD_ACCESSOR
+    je .accessor
     cmp eax, MD_OBJECT_RO
     je .object
     cmp eax, MD_BOOL_RO
@@ -1989,6 +1992,10 @@ DEF_FUNC member_read_field
     movsxd rdi, dword [rsi + rcx]
     leave
     jmp val_from_i64
+.accessor:
+    mov rdi, rcx
+    leave
+    jmp getset_descr_get
 END_FUNC member_read_field
 
 ;; ============================================================================
@@ -2172,6 +2179,16 @@ DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     leave
     jmp member_store_int
 .mds_refuse:
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_ACCESSOR
+    jne .mds_no_setter
+    mov rdi, [rdi + PyMemberDescrObject.md_offset]
+    cmp qword [rdi + PyGetSetDescrObject.gs_set], 0
+    je .mds_no_setter
+    mov rsi, [rbp - MDS_RECV]
+    mov rdx, [rbp - MDS_VAL]
+    leave
+    jmp getset_descr_set
+.mds_no_setter:
     SET_EXC exc_AttributeError_type, "readonly attribute"
     mov rax, -1
     leave

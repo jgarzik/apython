@@ -697,11 +697,9 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; defaults instead of recursing or leaking the descriptor object.
     V_TEST_PTR rax, rdx
     ja .eg_type_found
-    mov rcx, [rax + PyObject.ob_type]
-    extern getset_descr_type
-    IS_TYPE rcx, getset_descr_type
-    jne .eg_type_found
-    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
+    mov rcx, rax
+    GETSET_OF rcx, .eg_type_found
+    CMP_SYM qword [rcx + PyGetSetDescrObject.gs_get], exc_getattr
     jne .eg_type_found
     mov rdi, rax
     call obj_decref
@@ -2119,47 +2117,10 @@ END_FUNC exc_add_note_cstr
 ;; ============================================================================
 EIM_KEY   equ 8
 EIM_FN    equ 16
-EIM_TMP   equ 24            ; the staticmethod, across the decref
 EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; EXC_ADD_METHOD impl, "name" -- register a method entry in BaseException's
 ;; tp_dict (rbx holds the dict).
-;; EXC_ADD_STATIC impl, "name" -- the same, wrapped in a staticmethod so that
-;; reading it off an INSTANCE does not bind the instance as its first argument.
-%macro EXC_ADD_STATIC 2
-    CSTRING rdi, %2
-    call str_from_cstr_heap
-    mov [rbp - EIM_KEY], rax
-    lea rdi, [rel %1]
-    CSTRING rsi, %2
-    extern builtin_func_new_kw
-    call builtin_func_new_kw
-    mov [rbp - EIM_FN], rax
-    sub rsp, 16
-    mov [rsp], rax
-    ; The class to build, which staticmethod_construct no longer ignores.
-    extern staticmethod_type
-    lea rdi, [rel staticmethod_type]
-    mov rsi, rsp
-    mov edx, 1
-    extern staticmethod_construct
-    call staticmethod_construct
-    add rsp, 16
-    mov [rbp - EIM_TMP], rax
-    mov rdi, [rbp - EIM_FN]
-    call obj_decref             ; the staticmethod holds it now
-    mov rax, [rbp - EIM_TMP]
-    mov [rbp - EIM_FN], rax
-    mov rdi, rbx
-    mov rsi, [rbp - EIM_KEY]
-    mov rdx, rax
-    call dict_set
-    mov rdi, [rbp - EIM_KEY]
-    call obj_decref
-    mov rdi, [rbp - EIM_FN]
-    call obj_decref
-%endmacro
-
 %macro EXC_ADD_METHOD_KW 2
     CSTRING rdi, %2
     call str_from_cstr_heap
@@ -2367,6 +2328,10 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
     extern exc_method_setstate
     EXC_ADD_METHOD exc_method_setstate, "__setstate__"
+    extern dict_add_new
+    mov rdi, rbx
+    lea rsi, [rel exc_method_new]
+    call dict_add_new
     ; Stamp the owner on it, which is what makes builtin_func_call check the
     ; receiver.  Without it `BaseException.__init__([], 'a')` wrote a tuple
     ; into a list's 57th byte -- exc_args' offset -- and released whatever
@@ -2374,14 +2339,6 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     lea rdi, [rel exc_BaseException_type]
     extern type_stamp_methods
     call type_stamp_methods
-
-    ; __new__ goes in after the stamp AND inside a staticmethod.  Its first
-    ; argument is the class being built, not a BaseException, so the receiver
-    ; check the stamp installs would refuse every correct call -- and a bare
-    ; builtin function BINDS on instance access, which put the instance in
-    ; args[0] for `ValueError("x").__new__(ValueError)`.  A staticmethod is
-    ; what CPython makes __new__, and it is what stops both.
-    EXC_ADD_STATIC exc_method_new, "__new__"
 
     call dict_new
     test rax, rax
@@ -2393,9 +2350,11 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD oserror_reduce, "__reduce__"
     EXC_ADD_METHOD_KW oserror_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    mov rdi, rbx
+    lea rsi, [rel oserror_method_new]
+    call dict_add_new
     lea rdi, [rel exc_OSError_type]
     call type_stamp_methods
-    EXC_ADD_STATIC oserror_method_new, "__new__"
     mov rdi, rbx
     extern oserror_install_members
     call oserror_install_members

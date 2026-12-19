@@ -1737,8 +1737,8 @@ END_FUNC ts_imm_append
 %macro TGA_DROP_GETSET 1
     V_TEST_PTR rax, rcx
     ja %%keep
-    IS_OBJ_TYPE rax, getset_descr_type
-    jne %%keep
+    mov rcx, rax
+    GETSET_OF rcx, %%keep
     mov rdi, rax
     call obj_decref
     jmp %1
@@ -2939,8 +2939,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; its instances; with no docstring, the descriptor is the answer.
     V_TEST_PTR rax, rcx
     ja .tga_ret_owned
-    IS_OBJ_TYPE rax, getset_descr_type
-    jne .tga_ret_owned
+    mov rcx, rax
+    GETSET_OF rcx, .tga_ret_owned
     mov [rbp - TGA_TMP], rax
     mov rdi, [r12 + PyTypeObject.tp_name]
     call type_doc_row_lookup

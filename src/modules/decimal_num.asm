@@ -13,7 +13,7 @@
 %include "statictype.inc"
 %include "decimal.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern clinic_bind
@@ -2846,7 +2846,7 @@ DEF_FUNC dec_init_type
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel dec_new]
-    call add_new_staticmethod
+    call dict_add_new
     xor r12d, r12d
 .method:
     lea rax, [rel dec_methods]

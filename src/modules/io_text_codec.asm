@@ -23,7 +23,7 @@ extern buf_call_method_2
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
 extern instance_new
 extern obj_decref
@@ -1745,7 +1745,7 @@ DEF_FUNC io_make_nldecoder, MNLD_FRAME
 
     mov rdi, rbx
     lea rsi, [rel nld_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,     nld_init_fn
     IO_METHOD_KW nld_n_decode,  nld_decode_fn
     IO_METHOD nld_n_getstate,   nld_getstate_fn

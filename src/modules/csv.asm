@@ -15,7 +15,7 @@
 %include "methodinit.inc"
 %include "clinic.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_memcpy
 extern ap_realloc
@@ -2242,7 +2242,7 @@ DEF_FUNC_LOCAL csv_state_init, CSI_FRAME
     CSV_MEMBER csv_n_strict, PyCsvDialect.strict, MD_BOOL_RO, csv_dialect_type
     mov rdi, rbx
     lea rsi, [rel csv_dialect_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov [rel csv_dialect_type + PyTypeObject.tp_dict], rbx
 
     call dict_new

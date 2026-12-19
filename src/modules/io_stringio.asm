@@ -45,7 +45,7 @@ extern ap_free
 extern ap_memcpy
 extern ap_memmove
 extern ap_memset
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
 extern dict_copy_shallow
 extern dict_method_update
@@ -3008,7 +3008,7 @@ DEF_FUNC io_make_stringio, MSI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel stringio_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,        stringio_init_fn
     IO_METHOD im_n_read,           stringio_read_fn
     IO_METHOD sio_n_readline,      stringio_readline_fn

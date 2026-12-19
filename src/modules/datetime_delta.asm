@@ -10,7 +10,7 @@
 %include "datetime.inc"
 
 extern bool_true
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_sub_alloc
 extern clinic_bind
 extern core_publish
@@ -1323,7 +1323,7 @@ DEF_FUNC timedelta_init_type
     mov rbx, rax
     mov rdi, rax
     lea rsi, [rel delta_new]
-    call add_new_staticmethod
+    call dict_add_new
     xor r12d, r12d
 .member:
     mov rdi, rbx
