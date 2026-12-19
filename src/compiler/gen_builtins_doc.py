@@ -412,7 +412,8 @@ for mname in """_json _operator _collections _thread _weakref binascii select
         _curses _curses_panel _sqlite3 _opcode _contextvars _zoneinfo
         _random _posixshmem _multiprocessing _crypt _dbm _gdbm _uuid spwd
         audioop _lsprof _ctypes _multibytecodec _codecs_cn _codecs_hk
-        _codecs_iso2022 _codecs_jp _codecs_kr _codecs_tw""".split():
+        _codecs_iso2022 _codecs_jp _codecs_kr _codecs_tw
+        ossaudiodev""".split():
     try:
         native_mods.append((mname, importlib.import_module(mname)))
     except ImportError:

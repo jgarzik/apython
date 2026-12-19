@@ -7,7 +7,6 @@ entry in the commit that fixes it and adds its test.
 
 ### Missing names
 
-- Modules: `ossaudiodev`.
 - The type `builtin_method`, which is what CPython binds a C method that asked
   for its defining class as, `re.compile("").match` for one. Here it is a
   `builtin_function_or_method`.
