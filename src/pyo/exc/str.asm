@@ -1159,13 +1159,15 @@ END_FUNC evca_is_str
 
 ;; ============================================================================
 ;; exc_validate_ctor_args(rdi = PyTypeObject*, rsi = args, rdx = nargs)
-;;   -> rax = 0 (ok), -1 (TypeError pending), or owned PyBytesObject* to replace
-;;      args[1] for UnicodeDecodeError(encoding, bytearray, ...)
+;;   -> rax = 0 (ok), -1 (an exception pending), or an owned object to replace
+;;      args[1]: the bytes of UnicodeDecodeError(encoding, bytearray, ...), or
+;;      the tuple of SyntaxError(msg, iterable)
 ;; Fails: -1
 ;; ============================================================================
 EVCA_TYPE  equ 8
 EVCA_ARGS  equ 16
 EVCA_NARGS equ 24
+EVCA_OWNED equ 32           ; a tuple made of args[1], or 0
 EVCA_FRAME equ 40           ; + 1 push = 48, 16-aligned
 global exc_validate_ctor_args
 DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
@@ -1173,6 +1175,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     mov [rbp - EVCA_TYPE], rdi
     mov [rbp - EVCA_ARGS], rsi
     mov [rbp - EVCA_NARGS], rdx
+    mov qword [rbp - EVCA_OWNED], 0
 
     cmp rdx, 2
     jne .evca_chk_uni
@@ -1183,33 +1186,51 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     mov rax, [rbp - EVCA_ARGS]
     mov rbx, [rax + ARG1]                  ; args[1] = info sequence
     V_TEST_PTR rbx, rcx
-    ja .evca_ok
+    ja .evca_to_tuple
     mov rax, [rbx + PyObject.ob_type]
     IS_TYPE rax, tuple_type
     je .evca_chk_len
     extern list_type
     IS_TYPE rax, list_type
     je .evca_chk_len
-    IS_TYPE rax, str_type
-    jne .evca_ok
+.evca_to_tuple:
+    ; Any other iterable: the location attributes are read back out of args,
+    ; so the tuple made of it has to stay there.
+    mov rdi, rbx
+    extern tuple_from_iterable
+    call tuple_from_iterable
+    ERR_NULL .evca_err
+    mov rbx, rax
+    mov [rbp - EVCA_OWNED], rax
 .evca_chk_len:
-    ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
-    mov rcx, [rbx + PyTupleObject.ob_size]
-    cmp rcx, 4
-    je .evca_ok
-    cmp rcx, 6
-    je .evca_ok
-    cmp rcx, 5
+    ; PyTupleObject and PyListObject both have ob_size at +24.
+    mov rsi, [rbx + PyTupleObject.ob_size]
+    cmp rsi, 4
+    je .evca_loc_ok
+    cmp rsi, 6
+    je .evca_loc_ok
+    cmp rsi, 5
     je .evca_need_end_off
-    cmp rcx, 4
-    jl .evca_too_few
-    SET_EXC exc_TypeError_type, "function takes at most 6 arguments"
-    jmp .evca_err
-.evca_too_few:
-    SET_EXC exc_TypeError_type, "function takes at least 4 arguments"
-    jmp .evca_err
+    CSTRING rdi, "function takes at least 4 arguments ("
+    jb .evca_loc_count
+    CSTRING rdi, "function takes at most 6 arguments ("
+.evca_loc_count:
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .evca_loc_err
+.evca_loc_ok:
+    mov rax, [rbp - EVCA_OWNED]
+    pop rbx
+    leave
+    ret
 .evca_need_end_off:
     SET_EXC exc_TypeError_type, "end_offset must be provided when end_lineno is provided"
+.evca_loc_err:
+    mov rdi, [rbp - EVCA_OWNED]
+    test rdi, rdi
+    jz .evca_err
+    call obj_decref
 .evca_err:
     mov rax, -1
     pop rbx
@@ -1419,7 +1440,6 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     mov rsi, rcx
     CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
     CSTRING rdx, " given)"
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .eki_fail
 

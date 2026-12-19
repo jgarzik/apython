@@ -131,19 +131,21 @@ DEF_FUNC bytes_method_hex, BH_FRAME
 
     cmp rsi, 2
     jl .bh_no_sep
-    push rdi
-    push rsi
-    mov rdi, [rdi + ARG1]
+    mov rax, [rdi + ARG1]
+    mov [rbp - BH_TMP], rax
+    mov eax, 1
+    cmp rsi, 3
+    jl .bh_have_group
+    mov rdi, [rdi + ARG2]
+    call obj_as_index            ; converted before the separator is looked at
+    ERR_M1 .bh_fail
+.bh_have_group:
+    mov [rbp - BH_GROUP], rax
+    mov rdi, [rbp - BH_TMP]
     call bh_sep_char             ; refuses anything but a 1-char str
-    pop rsi
-    pop rdi
     ERR_M1 .bh_fail
     mov [rbp - BH_SEP], rax
-    cmp rsi, 3
-    jl .bh_no_sep
-    mov rdi, [rdi + 16]
-    call obj_as_index
-    ERR_M1 .bh_fail
+    mov rax, [rbp - BH_GROUP]
     ; A POSITIVE group counts from the right and a negative one from the
     ; left, which is only the same when the length divides: b"abcde"
     ; groups as 61-6263-6465 one way and 6162-6364-65 the other.  Zero

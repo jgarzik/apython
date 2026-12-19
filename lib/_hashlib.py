@@ -254,6 +254,7 @@ def new(name, data=b"", *, usedforsecurity=True):
     """new(name, data=b'', *, usedforsecurity=True) -> a digest object."""
     if not isinstance(name, str):
         raise TypeError("name must be a string")
+    data = _bytes_arg(data)
     try:
         handle = _core.new(name, usedforsecurity)
     except ValueError:

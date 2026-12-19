@@ -52,7 +52,7 @@ extern ap_free
 extern ap_memcpy
 extern ap_realloc
 extern float_from_f64
-extern get_iterator_opt
+extern get_iterator
 extern rbt_append_cstr
 extern str_cp_at
 extern hash_not_implemented
@@ -996,10 +996,8 @@ DEF_FUNC array_extend_iterable, AEI_FRAME
     ; The real tag, not heap ptr: array('i', 5) hands an int IMMEDIATE here,
     ; and calling it a pointer dereferences the number 5.
     mov rdi, rbx
-    call get_iterator_opt
-    ERR_PENDING .aei_fail
-    test rax, rax
-    jz .aei_not_iterable
+    call get_iterator
+    ERR_NULL .aei_fail
     mov [rbp - AEI_ITER], rax
 .aei_loop:
     mov rdi, [rbp - AEI_ITER]
@@ -1040,8 +1038,6 @@ DEF_FUNC array_extend_iterable, AEI_FRAME
     pop rbx
     leave
     ret
-.aei_not_iterable:
-    FAIL exc_TypeError_type, "cannot extend array from a non-iterable", .aei_fail
 END_FUNC array_extend_iterable
 
 ;; ============================================================================
@@ -1143,8 +1139,7 @@ DEF_FUNC array_type_new, ATN_FRAME
     test qword [rcx + PyTypeObject.tp_flags], \
          TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .atn_init_bytes
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, str_type
     je .atn_init_str
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .atn_init_str
@@ -1182,14 +1177,21 @@ DEF_FUNC array_type_new, ATN_FRAME
     leave
     ret
 .atn_bad_str:
-    SET_EXC exc_TypeError_type, \
-            "cannot use a str to initialize an array with non-'u' typecode"
-    jmp .atn_drop
+    CSTRING rsi, "cannot use a str to initialize an array with typecode '%s'"
+    jmp .atn_bad_init
 .atn_bad_uarray:
-    SET_EXC exc_TypeError_type, \
-            "cannot use a unicode array to initialize an array with non-'u' typecode"
+    CSTRING rsi, "cannot use a unicode array to initialize an array with typecode '%s'"
+.atn_bad_init:
+    lea rdi, [rel exc_TypeError_type]
+    mov rdx, [rbp - ATN_ARGS]
+    mov rdx, [rdx]
+    add rdx, PyStrObject.data
+    extern exc_format
+    call exc_format
 .atn_drop:
     mov rdi, [rbp - ATN_ARR]
+    test rdi, rdi
+    jz .atn_null
     call obj_decref
 .atn_null:
     RET_NULL                    ; tp_new: rax = 0 and edx = 0
@@ -1198,6 +1200,29 @@ DEF_FUNC array_type_new, ATN_FRAME
 .atn_kw_err:
     FAIL exc_TypeError_type, "array.array() takes no keyword arguments", .atn_null
 .atn_bad_code:
+    ; An initialiser no array could be built from is reported before the code.
+    cmp qword [rbp - ATN_NARGS], 2
+    jne .atn_code_error
+    mov rdi, [rbp - ATN_ARGS]
+    mov rdi, [rdi + ARG1]
+    mov qword [rbp - ATN_ARR], 0
+    V_TEST_PTR rdi, rcx
+    ja .atn_iterable
+    mov rcx, [rdi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .atn_bad_str
+    IS_TYPE rcx, str_type
+    je .atn_bad_str
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_ARRAY_SUBCLASS
+    jz .atn_iterable
+    cmp qword [rdi + PyArrayObject.ob_code], 'u'
+    je .atn_bad_uarray
+.atn_iterable:
+    call get_iterator
+    ERR_NULL .atn_null
+    mov rdi, rax
+    call obj_decref
+.atn_code_error:
     FAIL exc_ValueError_type, \
           "bad typecode (must be b, B, u, h, H, i, I, l, L, q, Q, f or d)", \
           .atn_null

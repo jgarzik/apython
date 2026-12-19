@@ -1811,7 +1811,9 @@ DEF_FUNC_LOCAL struct_method_pack_into
     leave
     ret
 .too_few:
-    FAIL exc_TypeError_type, "pack_into expected at least 2 arguments", .fail
+    lea rdi, [rsi - 1]
+    call st_pack_into_too_few
+    jmp .fail
 .no_kw:
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "Struct.pack_into() takes no keyword arguments", .fail
@@ -2002,14 +2004,27 @@ DEF_FUNC_LOCAL st_fn_pack, SFP_FRAME
     ret
 END_FUNC st_fn_pack
 
+;; st_pack_into_too_few(rdi = how many of buffer and offset were given)
+;;   -> nothing; struct.error is pending
+DEF_FUNC_LOCAL st_pack_into_too_few
+    CSTRING rax, "pack_into expected buffer argument"
+    test rdi, rdi
+    jz .raise
+    CSTRING rax, "pack_into expected offset argument"
+.raise:
+    mov rdi, rax
+    call st_mod_set_error
+    leave
+    ret
+END_FUNC st_pack_into_too_few
+
 ;; st_fn_pack_into(rdi = args, rsi = nargs) -> rax = None or 0
 ;; Fails: 0
 SFPI_ARGS  equ 8
 SFPI_NARGS equ 16
 SFPI_ST    equ 24
 SFPI_RES   equ 32
-SFPI_MSG   equ 112              ; 80-byte snprintf buffer at [rbp - 112]
-SFPI_FRAME equ 112              ; + 0 pushes = 112, 16-aligned
+SFPI_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
     cmp qword [gs:ThreadState.kw_names_pending], 0
     jne .no_kw
@@ -2039,15 +2054,20 @@ DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "_struct.pack_into() takes no keyword arguments", .fail
 .too_few:
-    mov rcx, rsi
-    lea rdi, [rbp - SFPI_MSG]
-    mov esi, 80
-    lea rdx, [rel st_e_mod_pi_min]
-    xor eax, eax
-    call snprintf wrt ..plt
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - SFPI_MSG]
-    call set_exception
+    test rsi, rsi
+    jz .no_fmt
+    mov [rbp - SFPI_NARGS], rsi
+    mov rdi, [rdi]
+    call st_cache_get           ; a bad format is reported first
+    ERR_NULL .fail
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - SFPI_NARGS]
+    dec rdi
+    call st_pack_into_too_few
+    jmp .fail
+.no_fmt:
+    FAIL exc_TypeError_type, "missing format argument", .fail
 .fail:
     RET_NULL
     leave
@@ -2747,7 +2767,6 @@ st_e_toolong:     db "total struct size too long", 0
 st_e_dangling:    db "repeat count given without format specifier", 0
 st_e_pack_nargs:  db "pack expected %lld items for packing (got %lld)", 0
 st_e_pi_nargs:    db "pack_into expected %lld items for packing (got %lld)", 0
-st_e_mod_pi_min:  db "pack_into expected at least 3 arguments, got %lld", 0
 st_e_unpack_len:  db "unpack requires a buffer of %lld bytes", 0
 st_e_off_oob:     db "offset %lld out of range for %lld-byte buffer", 0
 st_e_pi_space:    db "pack_into requires a buffer of at least %llu bytes for packing %lld bytes at offset %lld (actual buffer size is %lld)", 0

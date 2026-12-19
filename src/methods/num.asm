@@ -670,7 +670,11 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     pop r8
     pop rcx
     pop rax
-    jmp .ifb_error
+.ifb_order_type:
+    CSTRING rdi, `from_bytes() argument 'byteorder' must be str, not \x01`
+    mov rsi, [rbp - IFB_KWVAL]
+    call set_type_error_with_name
+    jmp .ifb_failed
 
 .ifb_kw_done:
     mov rsi, r8                     ; only the positionals remain
@@ -683,6 +687,20 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_no_kw:
     cmp rsi, 3
     jg .ifb_too_many
+    jl .ifb_have_order
+    ; args[2] = byteorder, 'big' by default, is looked at before the bytes.
+    mov rdi, [rbp - IFB_ARGS]
+    mov rdi, [rdi + ARG2]
+    mov [rbp - IFB_KWVAL], rdi
+    mov [rbp - IFB_NARGS], rsi
+    call itb_order_from_str
+    mov rsi, [rbp - IFB_NARGS]
+    test rax, rax
+    jz .ifb_order_error
+    cmp rax, 2
+    je .ifb_order_type
+    mov [rbp - IFB_ORDER], rax
+.ifb_have_order:
 
     ; args[1] is any iterable of ints, not only a bytes: ipaddress passes a
     ; map object.  Anything that is not already a bytes goes through bytes()
@@ -730,24 +748,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_have_bytes:
     mov [rbp - IFB_BYTES], rax
 
-    ; args[2] = byteorder.  It has defaulted to 'big' since 3.11, and reading
-    ; it unconditionally walked off the end of the argument array -- which is
-    ; how ipaddress calls it.
-    cmp rsi, 3
-    jl .ifb_have_order
-    mov rdi, [rbp - IFB_ARGS]
-    mov rdi, [rdi + ARG2]            ; args[2] = byteorder
-    mov [rbp - IFB_NARGS], rsi
-    call itb_order_from_str
-    mov rsi, [rbp - IFB_NARGS]
-    test rax, rax
-    jz .ifb_order_error
-    cmp rax, 2
-    je .ifb_error
-    mov [rbp - IFB_ORDER], rax
-
-.ifb_have_order:
-    mov rax, [rbp - IFB_BYTES]
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rax + PyBytesObject.ob_size]
     mov rdx, [rbp - IFB_ORDER]
@@ -824,7 +824,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     call set_type_error_with_name
     jmp .ifb_failed
 .ifb_error:
-    SET_EXC exc_TypeError_type, "from_bytes() requires (bytes, byteorder) arguments"
+    SET_EXC exc_TypeError_type, "from_bytes() missing required argument 'bytes' (pos 1)"
     jmp .ifb_failed
 
 .ifb_order_error:

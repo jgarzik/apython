@@ -105,7 +105,7 @@ def _as_ssize_t(val):
 def crc32(data, value=0):
     """The CRC-32 of data, continuing from value."""
     try:
-        return _zlibcore.crc32(_as_bytes(data), value & 0xffffffff)
+        return _zlibcore.crc32(_as_bytes(data), _as_index(value) & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
 
@@ -113,7 +113,7 @@ def crc32(data, value=0):
 def adler32(data, value=1):
     """The Adler-32 checksum of data, continuing from value."""
     try:
-        return _zlibcore.adler32(_as_bytes(data), value & 0xffffffff)
+        return _zlibcore.adler32(_as_bytes(data), _as_index(value) & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
 
@@ -124,8 +124,11 @@ class _Stream:
     def __init__(self, mode, level, wbits, memLevel, strategy):
         self._handle = -1
         # Invalid initialization options raise ValueError (matching CPython).
-        self._handle = _zlibcore.stream_new(
-            mode, level, wbits, memLevel, strategy)
+        try:
+            self._handle = _zlibcore.stream_new(
+                mode, level, wbits, memLevel, strategy)
+        except ValueError:
+            raise ValueError("Invalid initialization option") from None
 
     def _set_dict(self, zdict):
         try:
@@ -173,6 +176,10 @@ class Compress(_Stream):
     def _init(self, level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
               wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
               strategy=Z_DEFAULT_STRATEGY, zdict=None):
+        level, method, wbits, memLevel, strategy = map(
+            _as_index, (level, method, wbits, memLevel, strategy))
+        if zdict is not None:
+            zdict = _as_bytes(zdict)
         if method != DEFLATED:
             raise ValueError("Invalid initialization option")
         _Stream.__init__(self, _DEFLATE, level, wbits, memLevel, strategy)
@@ -217,12 +224,18 @@ class Decompress(_Stream):
         raise TypeError("cannot create 'zlib.Decompress' instances")
 
     def _init(self, wbits=MAX_WBITS, zdict=b""):
+        wbits = _as_index(wbits)
+        try:
+            zdict = _as_bytes(zdict)
+        except TypeError:
+            raise TypeError("zdict argument must support the buffer "
+                            "protocol") from None
         _Stream.__init__(self, _INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
         self.unused_data = b""
         self.unconsumed_tail = b""
         self.eof = False
-        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+        if zdict:
             self._set_dict(zdict)
 
     def _refresh(self):
@@ -281,7 +294,7 @@ class _ZlibDecompressor(_Stream):
         self.needs_input = True
         self.unused_data = b""
         self._pending = b""
-        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+        if zdict:
             self._set_dict(zdict)
 
     def decompress(self, data, max_length=-1):
@@ -323,22 +336,26 @@ def decompressobj(wbits=MAX_WBITS, zdict=b""):
 
 def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
     """Compress data in one call."""
+    data = _as_bytes(data)
     try:
         c = compressobj(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
-    except ValueError as e:
-        raise error(str(e)) from None
+    except ValueError:
+        raise error("Bad compression level") from None
     return c.compress(data) + c.flush()
 
 
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
     """Decompress data in one call."""
+    data = _as_bytes(data)
+    wbits = _as_index(wbits)
     bufsize = _as_ssize_t(bufsize)
     if bufsize < 0:
         raise ValueError("bufsize must be non-negative")
     try:
         d = decompressobj(wbits)
-    except ValueError as e:
-        raise error(str(e)) from None
+    except ValueError:
+        raise error("Error -2 while preparing to decompress data: "
+                    "inconsistent stream state") from None
     out = d.decompress(data)
     out += d.flush()
     if not d.eof:

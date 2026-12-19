@@ -1067,6 +1067,20 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
 
 END_FUNC tuple_richcompare_inner
 
+;; tuple_from_iterable(rdi = Value, borrowed) -> rax = a tuple of it, owned
+;; Fails: 0
+TFI_ARG   equ 8
+TFI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC tuple_from_iterable, TFI_FRAME
+    mov [rbp - TFI_ARG], rdi
+    lea rdi, [rel tuple_type]
+    lea rsi, [rbp - TFI_ARG]
+    mov edx, 1
+    call tuple_type_call        ; err: its 0 is this function's own
+    leave
+    ret
+END_FUNC tuple_from_iterable
+
 ;; ============================================================================
 ;; tuple_type_call(rdi = PyTypeObject *type, rsi = Value *args, rdx = nargs) -> rax = tuple Value
 ;; Constructor: tuple() or tuple(iterable)

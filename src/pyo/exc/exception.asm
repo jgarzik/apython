@@ -645,7 +645,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rax, [rcx]
     jmp .syn_have
 .syn_loc:
-    ; Anything short of a real tuple in args[1] means the attribute is absent,
+    ; Anything short of a tuple or list in args[1] means the attribute is absent,
     ; which is None -- `SyntaxError('boom')` has a msg and no location.
     cmp qword [rax + PyTupleObject.ob_size], 2
     jl .return_none
@@ -656,7 +656,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
+    je .syn_loc_seq
+    extern list_type
+    IS_TYPE rcx, list_type
     jne .return_none
+.syn_loc_seq:                   ; the two keep ob_size and ob_item alike
     movsxd rcx, r14d
     cmp [rax + PyTupleObject.ob_size], rcx
     jl .return_none
@@ -1939,7 +1943,6 @@ EAN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 extern list_new
 extern list_append
-extern list_type
 
 DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     cmp rsi, 2
@@ -2963,6 +2966,17 @@ DEF_FUNC exc_type_call, ETC_FRAME
     pop rdi
     test rdi, rdi
     jz .done
+    IS_OBJ_TYPE rdi, tuple_type
+    jne .repl_object
+    ; SyntaxError's location: its attributes are read out of args[1].
+    mov rax, [rbp - ETC_EXC]
+    mov rax, [rax + PyExceptionObject.exc_args]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rcx, [rax + 8]
+    mov [rax + 8], rdi
+    DECREF_V rcx, rdx
+    jmp .done
+.repl_object:
     ; Store converted bytes as .object while preserving original .args[1].
     push rdi
     sub rsp, 8

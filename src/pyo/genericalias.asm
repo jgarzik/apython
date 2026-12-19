@@ -122,8 +122,7 @@ DEF_FUNC generic_alias_new_for
     push rax
     test rbx, rbx
     jz .gan_no_orig_inc
-    mov rdi, rbx
-    call obj_incref
+    INCREF_V rbx, rcx           ; any object at all: GenericAlias(5, int)
 .gan_no_orig_inc:
     ; Transfer ownership if we allocated the wrapper tuple; else INCREF
     test r14d, r14d
@@ -172,7 +171,7 @@ DEF_FUNC generic_alias_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     mov rdi, [rbx + PyGenericAliasObject.ga_origin]
     test rdi, rdi
     jz .gad_args
-    call obj_decref
+    DECREF_V rdi, rcx
 .gad_args:
     mov rax, [rbx + PyGenericAliasObject.ga_args]
     test rax, rax
@@ -493,8 +492,6 @@ DEF_FUNC generic_alias_construct
     ; its own __repr__ and __getitem__ are never found.
     mov rcx, [rsi + ARG1]          ; the argument, whatever it is
     mov rsi, [rsi]              ; the origin
-    V_TEST_PTR rsi, rax
-    ja .gac_error
     mov rdx, rcx
     call generic_alias_new_for
     test rax, rax
@@ -639,7 +636,7 @@ DEF_FUNC generic_alias_mro_entries
     call tuple_new
     add rsp, 8
     pop rdi
-    INCREF rdi
+    INCREF_V rdi, rcx
     mov rcx, [rax + PyTupleObject.ob_item]
     mov [rcx], rdi
     leave
@@ -1031,6 +1028,8 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     mov [rbp - GAC_SELF], rdi
     mov rax, [rdi + PyGenericAliasObject.ga_origin]
     mov rdi, rax
+    V_TEST_PTR rax, rcx
+    ja .gac_bad
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
@@ -1095,9 +1094,11 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     leave
     ret
 .gac_bad:
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "generic alias is not callable"
-    call set_exception
+    mov rsi, [rbp - GAC_SELF]
+    mov rsi, [rsi + PyGenericAliasObject.ga_origin]
+    CSTRING rdi, `'\x01' object is not callable`
+    extern set_type_error_with_name
+    call set_type_error_with_name
 .gac_fail:
     RET_NULL
     leave
@@ -1278,10 +1279,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     ret
 .gag_origin:
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    push rax
-    mov rdi, rax
-    call obj_incref
-    pop rax
+    INCREF_V rax, rcx
     pop rbx
     leave
     ret

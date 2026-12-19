@@ -474,26 +474,25 @@ DEF_FUNC_LOCAL ba_b2a_hex_fn, BHX_FRAME
     mov rdi, [rbp - BHX_OUT2]   ; slot 0 = data
     test rdi, rdi
     jz .missing_data
+    lea rsi, [rbp - BHX_VIEW]
+    xor edx, edx
+    call ba_get_buffer
+    ERR_NULL .fail
+    mov [rbp - BHX_PTR], rax
+    mov [rbp - BHX_LEN], rdx
 
-    ; Parse optional sep (slot 1 = [rbp - BHX_OUT1])
     mov qword [rbp - BHX_SEP], -1
     mov qword [rbp - BHX_GRP], 1
     mov qword [rbp - BHX_RIGHT], 1
-    mov rdi, [rbp - BHX_OUT1]
-    test rdi, rdi
-    jz .no_sep_arg
-    call ba_sep_char
-    ERR_M1 .fail
-    mov [rbp - BHX_SEP], rax
-
-    ; Parse optional bytes_per_sep (slot 2 = [rbp - BHX_OUT0])
+    ; Optional bytes_per_sep (slot 2 = [rbp - BHX_OUT0]), which is converted
+    ; before sep is looked at, and even when there is no sep.
     mov rdi, [rbp - BHX_OUT0]
     test rdi, rdi
-    jz .get_buf_sep
-    call obj_as_index           ; err: checked via ERR_M1 below
-    ERR_M1 .fail
+    jz .bps_done
+    call obj_as_index
+    ERR_M1 .fail_rel
     test rax, rax
-    jz .disable_sep
+    jz .bps_store
     jg .bps_pos
     ; Negative: group from left; handle INT64_MIN safely
     mov qword [rbp - BHX_RIGHT], 0
@@ -504,33 +503,20 @@ DEF_FUNC_LOCAL ba_b2a_hex_fn, BHX_FRAME
 .bps_pos:
     mov qword [rbp - BHX_RIGHT], 1
 .bps_store:
-    mov [rbp - BHX_GRP], rax
-    jmp .get_buf_sep
+    mov [rbp - BHX_GRP], rax    ; 0 is no separator at all
 
-.disable_sep:
-    mov qword [rbp - BHX_SEP], -1
-    jmp .get_buf_sep
 
-.no_sep_arg:
-    ; If bytes_per_sep was passed without sep, CPython still validates it via
-    ; obj_as_index (or accepts int) and ignores it since sep is absent.
-    mov rdi, [rbp - BHX_OUT0]
+.bps_done:
+    ; Optional sep (slot 1 = [rbp - BHX_OUT1])
+    mov rdi, [rbp - BHX_OUT1]
     test rdi, rdi
-    jz .get_buf_sep
-    call obj_as_index           ; err: checked via ERR_M1 below
-    ERR_M1 .fail
-
-.get_buf_sep:
-    mov rdi, [rbp - BHX_OUT2]
-    lea rsi, [rbp - BHX_VIEW]
-    xor edx, edx
-    call ba_get_buffer
-    ERR_NULL .fail
-    mov [rbp - BHX_PTR], rax
-    mov [rbp - BHX_LEN], rdx
-
-    cmp qword [rbp - BHX_SEP], 0
-    jge .encode_sep
+    jz .encode_nosep
+    call ba_sep_char
+    ERR_M1 .fail_rel
+    cmp qword [rbp - BHX_GRP], 0
+    je .encode_nosep
+    mov [rbp - BHX_SEP], rax
+    jmp .encode_sep
 
 .encode_nosep:
     mov r12, [rbp - BHX_LEN]    ; n
@@ -626,6 +612,9 @@ DEF_FUNC_LOCAL ba_b2a_hex_fn, BHX_FRAME
     FAIL exc_TypeError_type, "argument given by name and position", .fail
 .missing_data:
     FAIL exc_TypeError_type, "b2a_hex() missing required argument 'data' (pos 1)", .fail
+.fail_rel:
+    lea rdi, [rbp - BHX_VIEW]
+    call ba_release_buffer
 .fail:
     RET_NULL
     pop r12
