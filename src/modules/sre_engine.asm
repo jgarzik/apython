@@ -25,6 +25,9 @@ extern exc_RuntimeError_type
 extern sre_getchar
 extern sre_category
 extern sre_charset
+extern sre_item_run
+extern sre_span
+extern sre_char_span
 extern sre_at
 extern sre_ascii_tolower
 extern sre_unicode_tolower
@@ -1591,68 +1594,19 @@ DEF_FUNC sre_match, SM_MFRAME
     ; Loading a u32 with a 32-bit move zero-extends, so max is 4294967295 as a
     ; signed 64-bit value -- positive, and larger than any real count.
     mov r14d, [rbx]            ; skip
-    mov ecx, [rbx + 4]        ; min, zero-extended into rcx
-    mov r8d, [rbx + 8]        ; max, likewise
+    mov r8d, [rbx + 8]        ; max, zero-extended
     add rbx, 12                ; past skip/min/max, pointing at body pattern
 
-    ; First, match minimum required repetitions
-    mov r9, rcx                ; remaining minimum
-    test r9, r9
-    jz .ro_min_done
-
-.ro_min_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push rcx
-    push r14
     mov rdi, r12
-    mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop rcx
-    pop r8
-    pop r9
-    test eax, eax
-    jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
-    dec r9
-    test r9, r9
-    jnz .ro_min_loop
-.ro_min_done:
-
-    ; Now greedily match up to max
-    mov r9, rcx                ; current count = min
-    cmp r9, r8
-    jge .ro_greedy_done
-
-.ro_greedy_loop:
-    mov [rbp - SM_FRAME_TMP], r13
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push rcx
-    push r14
-    mov rdi, r12
-    mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop rcx
-    pop r8
-    pop r9
-    test eax, eax
-    jz .ro_greedy_body_fail
-    mov r13, [r12 + SRE_State.str_pos]
-    inc r9
-    cmp r9, r8
-    jl .ro_greedy_loop
-    jmp .ro_greedy_done
-
-.ro_greedy_body_fail:
-    mov r13, [rbp - SM_FRAME_TMP]
-.ro_greedy_done:
+    mov rsi, rbx
+    mov rdx, r13
+    mov ecx, r8d
+    call sre_item_run
+    mov ecx, [rbx - 8]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    mov r9, rax                ; current count
+    add r13, rax
     lea rdx, [rbx - 12]       ; skip_word_addr
     mov eax, r14d              ; skip
     lea r14, [rdx + rax*4]    ; tail pattern
@@ -1661,6 +1615,56 @@ DEF_FUNC sre_match, SM_MFRAME
 .ro_tail_loop:
     cmp r9, rcx
     je .ro_tail_direct         ; at minimum: no shorter match to try on failure
+
+    ; What the tail opens with can settle it without an attempt.  The tail has
+    ; to be inside the program first: see .dispatch.
+    mov rax, [r12 + SRE_State.pattern]
+    test rax, rax
+    jz .ro_tail_push
+    mov rdx, [rax + SRE_PatternObject.code_len]
+    shl rdx, 2
+    add rdx, [rax + SRE_PatternObject.code]
+    lea rax, [r14 + 8]
+    sub rdx, rax                ; >= 0: the opcode and one operand are inside
+    cmp rdx, -4
+    jl .ro_tail_push
+    mov eax, [r14]
+    cmp eax, SRE_OP_SUCCESS
+    je .ro_tail_success
+    cmp eax, SRE_OP_LITERAL
+    jne .ro_tail_push
+    test rdx, rdx
+    js .ro_tail_push
+
+    ; A literal: back off to where one is.
+    mov rdi, r12
+    call sre_string_len
+    mov r10, rax
+    mov r11d, [r14 + 4]
+.ro_tail_literal:
+    cmp r13, r10
+    jae .ro_tail_back
+    mov rsi, r13
+    call sre_getchar
+    cmp eax, r11d
+    je .ro_tail_push
+.ro_tail_back:
+    dec r13
+    dec r9
+    cmp r9, rcx
+    jne .ro_tail_literal
+    jmp .ro_tail_direct
+
+.ro_tail_success:
+    ; Nothing follows, so the longest run is the answer -- unless this is the
+    ; whole pattern's SUCCESS, which can still refuse a position.
+    cmp dword [rbp - SM_TOPLEVEL], 0
+    je .ro_tail_direct
+    mov eax, [r12 + SRE_State.match_all]
+    or eax, [r12 + SRE_State.must_advance]
+    jz .ro_tail_direct
+
+.ro_tail_push:
 
     mov [rbp - SM_COUNT], r9
     mov [rbp - SM_LASTPOS], rcx
@@ -1720,33 +1724,19 @@ DEF_FUNC sre_match, SM_MFRAME
     ; MIN_REPEAT_ONE skip min max [pattern] — non-greedy repeat
     mov r14d, [rbx]            ; skip
     mov ecx, [rbx + 4]        ; min
-    mov r8d, [rbx + 8]        ; max
     add rbx, 12
 
-    ; Match minimum
-    mov r9d, ecx
-    test r9d, r9d
+    ; Match the minimum, and no more
+    test ecx, ecx
     jz .mro_min_done
-.mro_min_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push r14
-    push rcx
     mov rdi, r12
     mov rsi, rbx
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop rcx
-    pop r14
-    pop r8
-    pop r9
-    test eax, eax
-    jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
-    dec r9d
-    test r9d, r9d
-    jnz .mro_min_loop
+    mov rdx, r13
+    call sre_item_run
+    mov ecx, [rbx - 8]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    add r13, rax
 .mro_min_done:
 
     ; Calculate tail: skip_word_addr + skip*4
@@ -1803,18 +1793,15 @@ DEF_FUNC sre_match, SM_MFRAME
     mov edx, [rbx - 4]          ; zero-extended u32 max
     cmp r9, rdx
     jge .op_failure
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r14
     mov rdi, r12
     mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop r9
-    test eax, eax
+    mov rdx, r13
+    mov ecx, 1
+    call sre_item_run
+    test rax, rax
     jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
+    inc r13
+    mov r9, [rbp - SM_COUNT]
     inc r9
     jmp .mro_tail_loop
 
@@ -2334,48 +2321,19 @@ DEF_FUNC sre_match, SM_MFRAME
 .op_possessive_repeat_one:
     ; POSSESSIVE_REPEAT_ONE skip min max item SUCCESS tail.  The item is one
     ; character wide and holds no marks, so a failed attempt has nothing to
-    ; undo; skip lands on the tail itself.  Kept in the same frame slots as
-    ; POSSESSIVE_REPEAT -- the push-based version called sre_match with rsp
-    ; 8 off in its minimum loop.
-    mov eax, [rbx]
-    mov [rbp - SM_PR_SKIP], rax
-    mov eax, [rbx + 4]
-    mov [rbp - SM_PR_MIN], rax
-    mov eax, [rbx + 8]
-    mov [rbp - SM_PR_MAX], rax
-    mov [rbp - SM_PR_START], r13
-    mov qword [rbp - SM_PR_COUNT], 0
-    add rbx, 12                ; the item
-
-.pro_loop:
-    ; 64-bit and signed: MAXREPEAT is 0xFFFFFFFF, which as an int32 is -1.
-    ; See op_repeat_one for the whole story.
-    mov rax, [rbp - SM_PR_COUNT]
-    cmp rax, [rbp - SM_PR_MAX]
-    jge .pro_done
-    mov [r12 + SRE_State.str_pos], r13
+    ; undo; skip lands on the tail itself.
     mov rdi, r12
-    mov rsi, rbx
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    test eax, eax
-    jz .pro_done
-    mov r13, [r12 + SRE_State.str_pos]
-    inc qword [rbp - SM_PR_COUNT]
-    jmp .pro_loop
-.pro_done:
-    mov rax, [rbp - SM_PR_COUNT]
-    cmp rax, [rbp - SM_PR_MIN]
-    jl .pro_fail
-    mov [r12 + SRE_State.str_pos], r13
-    mov rax, [rbp - SM_PR_SKIP]
-    lea rbx, [rbx - 12 + rax*4]    ; skip_word_addr + skip*4: the tail
+    lea rsi, [rbx + 12]        ; the item
+    mov rdx, r13
+    mov ecx, [rbx + 8]         ; max
+    call sre_item_run
+    mov ecx, [rbx + 4]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    add r13, rax
+    mov eax, [rbx]
+    lea rbx, [rbx + rax*4]     ; skip_word_addr + skip*4: the tail
     jmp .dispatch
-
-.pro_fail:
-    mov r13, [rbp - SM_PR_START]
-    mov [r12 + SRE_State.str_pos], r13
-    jmp .op_failure
 
 .op_groupref_ignore:
     ; GROUPREF_IGNORE group — case-insensitive group reference
@@ -2588,7 +2546,8 @@ END_FUNC sre_match
 
 ;; ============================================================================
 ;; sre_save_marks(SRE_State* state) -> void*
-;; Save marks snapshot for backtracking. Returns malloc'd buffer.
+;; Save marks snapshot for backtracking. Returns malloc'd buffer, or 0 when no
+;; mark is set: sre_restore_marks and ap_free both take that.
 ;; ============================================================================
 DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2624,11 +2583,7 @@ DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 
 .save_empty:
-    mov edi, 24
-    call ap_malloc
-    mov qword [rax], 0
-    mov qword [rax + 8], -1
-    mov qword [rax + 16], -1
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -2650,6 +2605,14 @@ DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     ; Restore header
     mov rcx, [rbx + SRE_State.marks_size]
     mov [rbp - SRM_OLD], rcx
+    xor ecx, ecx
+    test r12, r12
+    jnz .restore_header
+    mov [rbx + SRE_State.marks_size], rcx
+    mov qword [rbx + SRE_State.lastmark], -1
+    mov qword [rbx + SRE_State.lastindex], -1
+    jmp .restore_done
+.restore_header:
     mov rcx, [r12]             ; marks_size
     mov [rbx + SRE_State.marks_size], rcx
     mov rcx, [r12 + 8]        ; lastmark
@@ -2712,11 +2675,16 @@ END_FUNC sre_restore_marks
 ;; Linear scan: try sre_match at each position from pos to endpos.  The -1
 ;; is the matcher's own exception (SRE_State.error), in all of rax.
 ;; ============================================================================
-DEF_FUNC sre_search, 40
+SRS_SET    equ 8            ; the INFO block's charset, or 0
+SRS_PREFIX equ 16           ; the first character of its prefix, or -1
+SRS_FRAME  equ 40           ; + 3 pushes = 64, 16-aligned
+DEF_FUNC sre_search, SRS_FRAME
     push rbx
     push r12
     push r13
 
+    mov qword [rbp - SRS_SET], 0
+    mov qword [rbp - SRS_PREFIX], -1
     mov r12, rdi               ; state
     mov r13, [rdi + SRE_State.str_pos]  ; starting pos
     mov [r12 + SRE_State.search_origin], r13
@@ -2740,6 +2708,26 @@ DEF_FUNC sre_search, 40
     cmp rax, rbx
     ja .search_fail
     sub rbx, rax               ; max valid start position
+    test eax, eax
+    jz .search_info_skip       ; an empty match has no first character
+    ; What a match can start with: INFO skip flags min max, then either
+    ; <prefix length> <prefix skip> <prefix> or a charset.
+    mov eax, [rcx + 8]
+    test eax, SRE_INFO_PREFIX
+    jz .search_info_charset
+    cmp rdx, 8
+    jb .search_info_skip
+    cmp dword [rcx + 20], 0
+    je .search_info_skip
+    mov eax, [rcx + 28]
+    mov [rbp - SRS_PREFIX], rax
+    jmp .search_info_skip
+.search_info_charset:
+    test eax, SRE_INFO_CHARSET
+    jz .search_info_skip
+    lea rax, [rcx + 20]
+    mov [rbp - SRS_SET], rax
+.search_info_skip:
     mov eax, [rcx + 4]         ; skip words past INFO
     inc eax
     cmp rax, rdx
@@ -2765,6 +2753,27 @@ DEF_FUNC sre_search, 40
     cmp r13, rbx
     ja .search_fail
 
+    ; Go to the next character a match can start with.
+    mov rdi, r12
+    mov rdx, r13
+    lea rcx, [rbx + 1]
+    xor r8d, r8d
+    mov rsi, [rbp - SRS_SET]
+    test rsi, rsi
+    jz .search_prefix
+    call sre_span
+    jmp .search_skipped
+.search_prefix:
+    mov rsi, [rbp - SRS_PREFIX]
+    test rsi, rsi
+    js .search_attempt
+    call sre_char_span
+.search_skipped:
+    mov r13, rax
+    cmp r13, rbx
+    ja .search_fail
+
+.search_attempt:
     ; Reset marks for each attempt
     mov rdi, r12
     call sre_state_reset_marks
