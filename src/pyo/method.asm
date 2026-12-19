@@ -120,9 +120,16 @@ DEF_FUNC_LOCAL method_wrapper_new, MWN_FRAME
     mov rbx, rdi                ; wrapper_descriptor
     mov r12, rsi                ; self Value
 
-    mov edi, PyMethodObject_size
+    ; TYPE_FLAG_BUILTIN_FUNC promises a readable func_ptr, and the readers that
+    ; look for one particular function rely on it.  This has none: a zero word
+    ; past the fields says so.
+%if PyBuiltinObject.func_ptr != PyMethodObject_size
+  %error a method-wrapper needs its zero word at PyBuiltinObject.func_ptr
+%endif
+    mov edi, PyMethodObject_size + 8
     lea rsi, [rel method_wrapper_type]
     call gc_alloc
+    mov qword [rax + PyBuiltinObject.func_ptr], 0
     mov [rax + PyMethodObject.im_func], rbx
     mov [rax + PyMethodObject.im_self], r12
 
