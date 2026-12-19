@@ -19,6 +19,7 @@
 %include "value.inc"
 %include "opcodes.inc"
 
+extern str_type
 extern dict_get
 extern dict_get_str
 extern dict_set_str
@@ -411,19 +412,27 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     RT_UNLOCK_GATED weakref_lock
     test r12, r12
     jz .cb_loop
-    V_TEST_PTR r12, rax
-    ja .cb_drop_cb
-    mov rax, [r12 + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    test rax, rax
-    jz .cb_drop_cb
-
     DUNDER_EXC_SAVE [rbp - WC_EXC]
     mov qword [gs:ThreadState.current_exception], 0
     mov rcx, [gs:ThreadState.kw_names_pending]
     mov [rbp - WC_KW], rcx
     mov qword [gs:ThreadState.kw_names_pending], 0
     INCREF rbx
+    ; ref() takes any object for a callback; one that cannot be called is
+    ; reported when the time comes to call it.
+    V_TEST_PTR r12, rax
+    ja .cb_uncallable
+    mov rax, [r12 + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    test rax, rax
+    jnz .cb_call
+.cb_uncallable:
+    mov rsi, r12
+    CSTRING rdi, `'\x01' object is not callable`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .cb_no_result
+.cb_call:
     sub rsp, 16
     mov [rsp], rbx
     mov rdi, r12
@@ -620,11 +629,7 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov [rbx + PyWeakRefObject.wr_object], rax
     mov rax, [rbp - WM_CB]
     mov [rbx + PyWeakRefObject.wr_callback], rax
-    test rax, rax
-    jz .no_cb
-    mov rdi, rax
-    call obj_incref
-.no_cb:
+    INCREF_V rax, rcx           ; any Value at all, or 0
     mov qword [rbx + PyWeakRefObject.wr_hash], -1
 
     ; A subclass may have an instance dict beyond our fields; zero it.
@@ -854,76 +859,212 @@ DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     ret
 END_FUNC ref_deref
 
-;; ref_repr(rdi = PyWeakRefObject *self) -> rax = PyStrObject*
-RR_SELF  equ 8
-RR_OBJ   equ 16
-RR_BUF   equ 1048
-RR_FRAME equ 1056           ; + 2 pushes = 1072, 16-aligned
-DEF_FUNC_LOCAL ref_repr, RR_FRAME
+;; ============================================================================
+;; wr_repr_build(rdi = the reference, rsi = its referent, owned, or 0 when it is
+;;   dead, edx = 1 for a proxy) -> rax = PyStrObject*
+;;
+;;   <weakref at 0x..; to 'T' at 0x.. (name)>     name: the referent's __name__
+;;   <weakref at 0x..; dead>                      looked up on its type, if a str
+;;   <weakproxy at 0x.. to T at 0x..>             None stands in for a dead one
+;;
+;; Releases the referent.
+;; ============================================================================
+extern ap_strlen
+extern ap_memcpy
+extern ap_malloc
+extern ap_free
+extern dunder_lookup
+extern dunder_bind
+extern rbt_append_cstr
+extern obj_repr_address
+extern none_singleton
+WRB_SELF  equ 8
+WRB_OBJ   equ 16
+WRB_PROXY equ 24
+WRB_NAME  equ 32            ; owned str, or 0
+WRB_TNLEN equ 40
+WRB_BUF   equ 48
+WRB_EXC   equ 56
+WRB_FIXED equ 160           ; the text around the two names, addresses included
+WRB_FRAME equ 72            ; + 1 push = 80, 16-aligned
+DEF_FUNC_LOCAL wr_repr_build, WRB_FRAME
     push rbx
-    push r12
-    mov [rbp - RR_SELF], rdi
-    mov qword [rbp - RR_OBJ], 0
-    WR_LOCK
-    mov rax, [rbp - RR_SELF]
-    mov rax, [rax + PyWeakRefObject.wr_object]
-    test rax, rax
-    jz .rr_unlock
-    mov rbx, rax
+    mov [rbp - WRB_SELF], rdi
+    mov [rbp - WRB_PROXY], rdx
+    mov qword [rbp - WRB_NAME], 0
+    mov qword [rbp - WRB_TNLEN], 0
+    test rsi, rsi
+    jnz .wrb_have_obj
+    test edx, edx
+    jz .wrb_have_obj
+    LOAD_NONE rsi
+    INCREF rsi
+.wrb_have_obj:
+    mov [rbp - WRB_OBJ], rsi
+    test rsi, rsi
+    jz .wrb_measured
+    mov rdi, [rsi + PyObject.ob_type]
+    mov rdi, [rdi + PyTypeObject.tp_name]
+    call ap_strlen
+    mov [rbp - WRB_TNLEN], rax
+    cmp qword [rbp - WRB_PROXY], 0
+    jne .wrb_measured
+
+    ; __name__ is for decoration: one that is missing, raises or is not a str
+    ; is left out.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - WRB_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, [rbp - WRB_OBJ]
+    mov rdi, [rdi + PyObject.ob_type]
+    CSTRING rsi, "__name__"
+    call dunder_lookup
+    V_TEST_PTR rax, rcx
+    ja .wrb_name_done           ; absent, or a number
     mov rdi, rax
+    mov rsi, [rbp - WRB_OBJ]
+    call dunder_bind            ; err: edx = 2, rax = 0, cleared just below
+    ERR_NULL .wrb_name_done
+    V_TEST_PTR rax, rcx
+    ja .wrb_name_done           ; a number owns nothing worth releasing here
+    mov rcx, [rax + PyObject.ob_type]
+    IS_TYPE rcx, str_type
+    je .wrb_name_str
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .wrb_name_str
+    mov rdi, rax
+    call obj_decref
+    jmp .wrb_name_done
+.wrb_name_str:
+    mov [rbp - WRB_NAME], rax
+.wrb_name_done:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov rax, [rbp - WRB_EXC]
+    mov [gs:ThreadState.current_exception], rax
+    test rdi, rdi
+    jz .wrb_measured
+    call obj_decref
+
+.wrb_measured:
+    mov rdi, [rbp - WRB_TNLEN]
+    mov rax, [rbp - WRB_NAME]
+    test rax, rax
+    jz .wrb_sized
+    add rdi, [rax + PyStrObject.ob_size]
+.wrb_sized:
+    add rdi, WRB_FIXED
+    call ap_malloc
+    mov [rbp - WRB_BUF], rax
+
+    mov rdi, rax
+    CSTRING rsi, "<weakref"
+    CSTRING rax, "<weakproxy"
+    cmp qword [rbp - WRB_PROXY], 0
+    cmovne rsi, rax
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - WRB_SELF]
+    call obj_repr_address       ; ends in '>', which each form below replaces
+    lea rdi, [rax - 1]
+    CSTRING rsi, " to "
+    cmp qword [rbp - WRB_PROXY], 0
+    jne .wrb_lead
+    CSTRING rsi, "; dead>"
+    cmp qword [rbp - WRB_OBJ], 0
+    je .wrb_lead
+    CSTRING rsi, "; to '"
+.wrb_lead:
+    call rbt_append_cstr
+    mov rbx, rax
+    cmp qword [rbp - WRB_OBJ], 0
+    je .wrb_finish
+
+    mov rsi, [rbp - WRB_OBJ]
+    mov rsi, [rsi + PyObject.ob_type]
+    mov rsi, [rsi + PyTypeObject.tp_name]
+    mov rdi, rbx
+    mov rdx, [rbp - WRB_TNLEN]
+    call ap_memcpy
+    add rbx, [rbp - WRB_TNLEN]
+    cmp qword [rbp - WRB_PROXY], 0
+    jne .wrb_address
+    mov byte [rbx], 0x27        ; a closing quote
+    inc rbx
+.wrb_address:
+    mov rdi, rbx
+    mov rsi, [rbp - WRB_OBJ]
+    call obj_repr_address
+    mov rbx, rax
+    cmp qword [rbp - WRB_NAME], 0
+    je .wrb_finish
+    lea rdi, [rbx - 1]
+    CSTRING rsi, " ("
+    call rbt_append_cstr
+    mov rbx, rax
+    mov rsi, [rbp - WRB_NAME]
+    mov rdx, [rsi + PyStrObject.ob_size]
+    lea rsi, [rsi + PyStrObject.data]
+    mov rdi, rbx
+    call ap_memcpy
+    mov rax, [rbp - WRB_NAME]
+    add rbx, [rax + PyStrObject.ob_size]
+    mov word [rbx], ")>"
+    add rbx, 2
+
+.wrb_finish:
+    mov rdi, [rbp - WRB_BUF]
+    mov rsi, rbx
+    sub rsi, rdi
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, [rbp - WRB_BUF]
+    call ap_free
+    mov rdi, [rbp - WRB_NAME]
+    test rdi, rdi
+    jz .wrb_no_name
+    call obj_decref
+.wrb_no_name:
+    mov rdi, [rbp - WRB_OBJ]
+    test rdi, rdi
+    jz .wrb_out
+    call obj_decref
+.wrb_out:
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC wr_repr_build
+
+;; wr_referent_or_null(rdi = a reference or proxy) -> rax = OWNED referent, or 0
+;; when it is dead; nothing is raised
+DEF_FUNC_LOCAL wr_referent_or_null, 8   ; + 1 push = 16, 16-aligned
+    push rbx
+    WR_LOCK
+    mov rbx, [rdi + PyWeakRefObject.wr_object]
+    test rbx, rbx
+    jz .wron_out
+    mov rdi, rbx
     call obj_try_incref
     test eax, eax
-    jz .rr_unlock
-    mov [rbp - RR_OBJ], rbx
-.rr_unlock:
+    jnz .wron_out
+    xor ebx, ebx
+.wron_out:
     WR_UNLOCK
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC wr_referent_or_null
 
-    lea rbx, [rbp - RR_BUF]
-    xor r12d, r12d
-    cmp qword [rbp - RR_OBJ], 0
-    jz .dead
-    CSTRING rsi, "<weakref at 0x0; to '"
-    jmp .copy_prefix
-.dead:
-    CSTRING rsi, "<weakref at 0x0; dead>"
-.copy_prefix:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .prefix_done
-    inc rsi
-    mov [rbx + r12], al
-    inc r12
-    jmp .copy_prefix
-.prefix_done:
-    mov rax, [rbp - RR_OBJ]
-    test rax, rax
-    jz .finish
-    mov rsi, [rax + PyObject.ob_type]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-.copy_name:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .name_done
-    cmp r12, RR_BUF - 16
-    jae .name_done
-    inc rsi
-    mov [rbx + r12], al
-    inc r12
-    jmp .copy_name
-.name_done:
-    mov byte [rbx + r12], 0x27      ; a closing quote
-    mov byte [rbx + r12 + 1], '>'
-    add r12, 2
-.finish:
-    mov rdi, [rbp - RR_OBJ]
-    test rdi, rdi
-    jz .rr_make
-    call obj_decref
-.rr_make:
+;; ref_repr(rdi = PyWeakRefObject *self) -> rax = PyStrObject*
+DEF_FUNC_LOCAL ref_repr, 8              ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call wr_referent_or_null
+    mov rsi, rax
     mov rdi, rbx
-    mov rsi, r12
-    call str_new_heap
-    pop r12
+    xor edx, edx
+    call wr_repr_build
     pop rbx
     leave
     ret
@@ -1530,11 +1671,7 @@ DEF_FUNC ref_clear
     mov qword [rbx + PyWeakRefObject.wr_callback], 0
     WR_UNLOCK
 
-    test r12, r12
-    jz .rc_done
-    mov rdi, r12
-    call obj_decref
-.rc_done:
+    DECREF_V r12, rcx           ; any Value at all, or 0
     pop r12
     pop rbx
     leave
@@ -1684,21 +1821,15 @@ DEF_FUNC_LOCAL proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC proxy_setattr
 
-;; proxy_repr(rdi = proxy) -> rax = PyStrObject* or 0
-DEF_FUNC_LOCAL proxy_repr, 8                  ; + 1 push = 16, 16-aligned
+;; proxy_repr(rdi = proxy) -> rax = PyStrObject*, about the proxy itself
+DEF_FUNC_LOCAL proxy_repr, 8            ; + 1 push = 16, 16-aligned
     push rbx
-    call proxy_referent
-    ERR_NULL .fail
-    mov rbx, rax
-    mov rdi, rax
-    call obj_repr               ; err: 0 returned after cleanup
-    push rax
-    sub rsp, 8
+    mov rbx, rdi
+    call wr_referent_or_null
+    mov rsi, rax
     mov rdi, rbx
-    call obj_decref
-    add rsp, 8
-    pop rax
-.fail:
+    mov edx, 1
+    call wr_repr_build
     pop rbx
     leave
     ret
@@ -1996,7 +2127,6 @@ END_FUNC wr_getweakrefs_func
 ;; taken as a shorter one.
 ;; ============================================================================
 WRD_FRAME equ 8             ; + 1 push = 16, 16-aligned
-extern set_type_error_with_name
 DEF_FUNC_LOCAL wr_remove_dead_func, WRD_FRAME
     push rbx
     cmp rsi, 2
