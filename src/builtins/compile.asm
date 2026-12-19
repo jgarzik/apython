@@ -193,7 +193,7 @@ END_FUNC comp_audit_compile
 ;; ============================================================================
 CRS_ARGS  equ 40            ; 5 Values at [rbp-40 .. rbp-8]
 CRS_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL co_raise_surrogate_err, CRS_FRAME
+DEF_FUNC co_raise_surrogate_err, CRS_FRAME
     push rbx
     push r12
     mov rbx, rdi                ; str_obj

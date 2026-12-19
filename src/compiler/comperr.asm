@@ -1050,7 +1050,7 @@ END_FUNC comp_flush_warnings
 CLW_TMP   equ 8
 CLW_MOD   equ 16
 CLW_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL cew_lookup_warn_explicit, CLW_FRAME
+DEF_FUNC cew_lookup_warn_explicit, CLW_FRAME
     mov rax, [rel cew_warn_explicit]
     test rax, rax
     jnz .clw_done

@@ -74,6 +74,7 @@ extern stat_module_create
 extern statistics_module_create
 extern struct_module_create
 extern symtable_module_create
+extern tokenize_module_create
 extern syslog_module_create
 extern pyexpat_module_create
 extern thread_module_create
@@ -149,6 +150,7 @@ bm_n_stat:     db "_stat", 0
 bm_n_statistics: db "_statistics", 0
 bm_n_struct:     db "_struct", 0
 bm_n_symtable: db "_symtable", 0
+bm_n_tokenize: db "_tokenize", 0
 bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
 bm_n_thread:   db "_threadcore", 0
@@ -213,6 +215,7 @@ builtin_module_table:
     dq bm_n_symtable, symtable_module_create
     dq bm_n_testtracemalloc, testtracemalloc_module_create
     dq bm_n_thread,   thread_module_create
+    dq bm_n_tokenize, tokenize_module_create
     dq bm_n_tracemalloc, tracemalloc_module_create
     dq bm_n_uuid,     uuid_module_create
     dq bm_n_warnings, warnings_module_create

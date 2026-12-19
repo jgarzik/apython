@@ -2436,14 +2436,13 @@ sm_n_string:      db "_string", 0
 sm_n_random:      db "_random", 0
 sm_n_typing:      db "_typing", 0
 sm_n_atexit:      db "atexit", 0
-sm_n_tokenize:    db "_tokenize", 0
 sm_n_ast:         db "_ast", 0
 align 8
 sm_supplied_names:
     dq sm_n_thread, sm_n_imp, sm_n_codecs, sm_n_collections
     dq sm_n_string, sm_n_random, sm_n_typing
-    dq sm_n_atexit, sm_n_tokenize, sm_n_ast
-SM_SUPPLIED_COUNT equ 10
+    dq sm_n_atexit, sm_n_ast
+SM_SUPPLIED_COUNT equ 9
 sm_audit:         db "audit", 0
 sm_addaudithook:  db "addaudithook", 0
 sm_getfsencoding: db "getfilesystemencoding", 0
