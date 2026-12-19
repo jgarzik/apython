@@ -31,7 +31,6 @@ extern itertools_stop
 extern obj_decref
 extern type_type
 
-extern call_iternext
 extern clinic_bind
 extern exc_RuntimeError_type
 extern exc_ValueError_type

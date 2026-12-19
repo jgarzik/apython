@@ -30,8 +30,6 @@ extern dict_get
 extern dict_new
 extern dict_pop_key
 extern dict_set
-extern dict_set_str
-extern exc_AttributeError_type
 extern exc_Exception_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
@@ -49,7 +47,6 @@ extern iter_self
 extern list_append_own
 extern list_from_iterable
 extern list_new
-extern member_descr_new
 extern module_new
 extern new_check_class
 extern obj_call_n
@@ -61,7 +58,6 @@ extern oserror_is_number
 extern str_from_cstr_heap
 extern str_intern_cstr
 extern str_new
-extern str_new_heap
 extern str_type
 extern tuple_new
 extern type_from_parts

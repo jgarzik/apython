@@ -59,7 +59,6 @@ extern io_msg_binto
 extern ap_strlen
 extern bytes_from_data
 extern exc_BufferError_type
-extern exc_OSError_type
 extern exc_OverflowError_type
 extern exc_StopIteration_type
 extern im_a_closed

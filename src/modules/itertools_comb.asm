@@ -29,7 +29,6 @@ extern it_tuple1
 extern obj_decref
 extern type_type
 
-extern ap_free
 extern ap_malloc
 extern clinic_bind
 extern exc_MemoryError_type

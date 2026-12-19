@@ -40,7 +40,6 @@ extern str_type
 ; Set entry layout constants (must match set.asm)
 
 ; --- moved to a sibling file by the split ---
-extern list_method_insert
 
 section .text
 

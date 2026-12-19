@@ -30,7 +30,6 @@ extern descr_wrapper_isabstract
 extern dict_add_builtin_func
 extern dict_add_getattr
 extern dict_add_getattr_rw
-extern dict_add_getset
 extern dict_new
 extern dict_set_str
 extern func_method_call

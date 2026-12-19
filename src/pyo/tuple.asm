@@ -24,7 +24,6 @@ extern obj_as_index_seq
 extern recursion_limit
 extern exc_RecursionError_type
 extern exc_OverflowError_type
-extern exc_MemoryError_type
 
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*

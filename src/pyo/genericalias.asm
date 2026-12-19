@@ -17,7 +17,6 @@ extern ga_name_str
 extern generic_alias_as_number
 
 ; --- the rest of the tree ---
-extern ap_free
 extern builtin_sub_alloc
 extern ap_strcmp
 extern bool_false

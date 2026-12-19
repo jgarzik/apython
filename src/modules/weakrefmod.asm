@@ -29,7 +29,6 @@ extern gc_dealloc
 extern obj_incref
 extern obj_decref
 extern obj_hash
-extern obj_repr
 extern obj_richcompare
 extern obj_richcompare_bool
 extern type_is_subtype

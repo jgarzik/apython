@@ -55,7 +55,6 @@ extern instance_setattr
 extern int_fits_i64
 extern int_to_i64
 extern int_type
-extern list_append_steal
 extern list_new
 extern method_new
 extern method_type

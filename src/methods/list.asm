@@ -22,7 +22,6 @@ extern list_grow_items
 extern ap_memmove
 extern ap_strcmp
 extern obj_decref
-extern list_append_steal
 extern list_append_slow
 extern list_type
 extern tuple_type

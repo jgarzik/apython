@@ -41,7 +41,6 @@ extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern gc_visit_inst_dict
 extern getset_descr_new
 extern math_bind_kw_named
 extern module_new

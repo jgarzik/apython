@@ -47,7 +47,6 @@ extern float_type
 extern frozenset_type
 extern func_type
 extern get_iterator
-extern import_module
 extern int_fits_i64
 extern int_method_bit_length
 extern int_repr

@@ -25,7 +25,6 @@ extern dict_contains
 extern dict_iter_type
 extern dict_value_iter_type
 extern dict_item_iter_type
-extern dict_iter_next
 extern set_type
 extern frozenset_type
 extern set_type_call

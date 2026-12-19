@@ -28,7 +28,6 @@ extern exc_RuntimeError_type
 extern exc_GeneratorExit_type
 extern exc_StopAsyncIteration_type
 extern method_new
-extern builtin_func_new
 extern exc_set_context
 
 ; The awaitables live in asyncgen.asm; these are what this file reaches for.

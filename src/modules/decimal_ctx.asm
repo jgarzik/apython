@@ -88,7 +88,6 @@ extern str_intern_cstr
 extern str_vformat
 extern tuple_new
 extern tuple_type
-extern type_is_subtype
 extern type_stamp_methods
 extern type_type
 extern val_from_i64

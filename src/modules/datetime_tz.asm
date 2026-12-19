@@ -37,7 +37,6 @@ extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_hash
-extern str_from_cstr_heap
 extern str_new
 extern str_vformat
 extern timedelta_type

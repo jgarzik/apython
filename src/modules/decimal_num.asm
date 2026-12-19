@@ -19,7 +19,6 @@ extern ap_malloc
 extern clinic_bind
 extern complex_from_doubles
 extern complex_type
-extern core_publish
 extern core_publish_str
 extern ctx_optional
 extern dec_alloc
@@ -30,7 +29,6 @@ extern dec_finish
 extern dec_from_any
 extern dec_from_float_exact
 extern dec_is_float
-extern dec_is_subtype
 extern dec_max_settings
 extern dec_mpd_to_int
 extern dec_no_memory
@@ -55,7 +53,6 @@ extern float_from_f64
 extern float_to_f64
 extern float_type
 extern float_type_call
-extern gc_dealloc
 extern import_module
 extern instance_setattr
 extern int_floordiv
@@ -74,7 +71,6 @@ extern obj_getattr_opt
 extern obj_is_true
 extern builtin_isinstance
 extern str_from_cstr_heap
-extern str_new
 extern str_vformat
 extern strlen
 extern builtin_func_new_checked

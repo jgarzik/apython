@@ -38,7 +38,6 @@ extern obj_decref
 extern dict_type
 extern raise_exception
 extern eval_exception_unwind
-extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_NameError_type
 extern rt_threaded

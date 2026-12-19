@@ -21,7 +21,6 @@ extern date_min
 extern date_type
 extern delta_make
 extern deprecation_warn
-extern dict_add_getset
 extern dict_new
 extern dict_set_str
 extern dt_bad_arg
@@ -86,7 +85,6 @@ extern time_fields
 extern time_shared_init
 extern timedelta_type
 extern timezone_new_checked
-extern timezone_utc
 extern type_stamp_methods
 extern type_type
 extern val_from_i64

@@ -39,7 +39,6 @@ extern descr_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern gc_visit_inst_dict
 extern weakref_type
 extern weakref_clear_for
 extern ref_deref

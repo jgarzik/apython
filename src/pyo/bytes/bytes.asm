@@ -9,7 +9,6 @@ extern str_new_heap
 extern exc_new
 extern str_from_cstr_heap
 extern type_is_subtype
-extern exc_MemoryError_type
 extern int_fits_i64
 extern set_exception
 extern ap_realloc

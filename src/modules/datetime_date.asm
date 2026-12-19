@@ -18,11 +18,9 @@ extern delta_make
 extern dict_add_getset
 extern dict_new
 extern dict_set_str
-extern dt_bad_arg
 extern dt_bind
 extern dt_broken_down
 extern dt_call_method
-extern dt_check_tz
 extern dt_clear
 extern dt_compared
 extern dt_count_args
@@ -41,7 +39,6 @@ extern dt_ord_to_ymd
 extern dt_parse_date
 extern dt_pickled
 extern dt_put2
-extern dt_put_cstr
 extern dt_put_date
 extern dt_put_digits
 extern dt_put_hms

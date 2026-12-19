@@ -9,7 +9,6 @@
 %include "clinic.inc"
 %include "datetime.inc"
 
-extern bool_false
 extern bool_true
 extern add_new_staticmethod
 extern builtin_sub_alloc
@@ -28,11 +27,9 @@ extern dt_put_digits
 extern dt_put_int
 extern dt_put2
 extern dt_type_is
-extern dunder_operand_any
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_format
-extern float_from_f64
 extern float_int
 extern float_method_as_integer_ratio
 extern float_to_f64
@@ -74,7 +71,6 @@ extern obj_hash
 extern str_new
 extern str_vformat
 extern tuple_new
-extern type_is_subtype
 extern type_stamp_methods
 extern type_type
 extern val_from_i64

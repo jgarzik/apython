@@ -23,7 +23,6 @@ extern ap_memcpy
 extern bool_false
 extern bool_true
 extern binop_is_count
-extern builtin_func_new
 extern call_iternext
 extern dict_add_builtin_func
 extern dict_add_getset
