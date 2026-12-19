@@ -25,14 +25,16 @@ extern dict_add_none
 extern type_add_slots
 extern dict_copy_shallow
 extern dict_get
-extern dict_items_view_type
 extern dict_new
 extern dict_pop_key
 extern dict_set
 extern dict_tp_iter
+extern dict_iter_dealloc
+extern dict_iter_next
+extern iter_self
+extern iter_traverse_one
+extern iter_clear_one
 extern dict_type
-extern dict_values_view_type
-extern dict_view_new
 extern exc_format
 extern exc_install
 extern exc_LookupError_type
@@ -406,50 +408,35 @@ DEF_FUNC_LOCAL ctx_richcompare, 8 ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC ctx_richcompare
 
-;; ctx_iter(rdi = a context) -> rax = an iterator over its variables
-DEF_FUNC_LOCAL ctx_iter, 8      ; + 1 push = 16, 16-aligned
+;; ctx_iter_of(rdi = a context, esi = what to give of each variable: 0 for it,
+;;   1 for its value, 2 for both) -> rax = an iterator
+DEF_FUNC_LOCAL ctx_iter_of
     push rbx
+    push r12
+    mov r12d, esi
     call ctx_snapshot
     mov rbx, rax
     mov rdi, rax
     call dict_tp_iter
+    mov [rax + PyDictIterObject.it_kind], r12
+    lea rcx, [rel ctx_iter_types]
+    mov rcx, [rcx + r12*8]
+    mov [rax + PyObject.ob_type], rcx
     mov rdi, rbx
     mov rbx, rax
     call obj_decref
     mov rax, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC ctx_iter
-
-;; ctx_iter_view(rdi = a context, rsi = the view's kind, rdx = its type)
-;;   -> rax = an iterator over that view of its variables
-DEF_FUNC_LOCAL ctx_iter_view
-    push rbx
-    push r12
-    push rsi
-    push rdx
-    call ctx_snapshot
-    mov rbx, rax
-    mov rdi, rax
-    pop rdx
-    pop rsi
-    call dict_view_new
-    mov rdi, rbx
-    mov rbx, rax
-    call obj_decref
-    mov rdi, rbx
-    mov rax, [rbx + PyObject.ob_type]
-    call [rax + PyTypeObject.tp_iter]
-    mov r12, rax
-    mov rdi, rbx
-    call obj_decref
-    mov rax, r12
     pop r12
     pop rbx
     leave
     ret
-END_FUNC ctx_iter_view
+END_FUNC ctx_iter_of
+
+;; ctx_iter(rdi = a context) -> rax = an iterator over its variables
+DEF_FUNC_BARE_LOCAL ctx_iter
+    xor esi, esi
+    jmp ctx_iter_of
+END_FUNC ctx_iter
 
 ;; ctx_method_keys(rdi = args, rsi = nargs) -> rax = an iterator
 DEF_FUNC_BARE_LOCAL ctx_method_keys
@@ -461,17 +448,27 @@ END_FUNC ctx_method_keys
 DEF_FUNC_BARE_LOCAL ctx_method_values
     mov rdi, [rdi]
     mov esi, 1
-    lea rdx, [rel dict_values_view_type]
-    jmp ctx_iter_view
+    jmp ctx_iter_of
 END_FUNC ctx_method_values
 
 ;; ctx_method_items(rdi = args, rsi = nargs) -> rax = an iterator
 DEF_FUNC_BARE_LOCAL ctx_method_items
     mov rdi, [rdi]
     mov esi, 2
-    lea rdx, [rel dict_items_view_type]
-    jmp ctx_iter_view
+    jmp ctx_iter_of
 END_FUNC ctx_method_items
+
+;; ctx_iter_len(rdi = one of the iterators) -> rax = how many variables its
+;;   context has, until it runs out
+DEF_FUNC_BARE_LOCAL ctx_iter_len
+    xor eax, eax
+    mov rdi, [rdi + PyDictIterObject.it_dict]
+    test rdi, rdi
+    jz .none
+    mov rax, [rdi + PyDictObject.ob_size]
+.none:
+    ret
+END_FUNC ctx_iter_len
 
 ;; ctx_method_copy(rdi = args, rsi = nargs) -> rax = a copy
 DEF_FUNC_BARE_LOCAL ctx_method_copy
@@ -1165,6 +1162,27 @@ DEF_FUNC contextvars_module_create
 END_FUNC contextvars_module_create
 
 section .data
+align 8
+ctx_iter_types: dq ctx_keys_iter_type, ctx_values_iter_type, ctx_items_iter_type
+ctx_iter_sequence:
+    dq ctx_iter_len             ; sq_length
+    times PySequenceMethods_size / 8 - 1 dq 0
+
+%macro CTX_ITER_TYPE 2          ; type, its name
+TYPE_BEGIN %1, %2, PyDictIterObject_size
+    TYPE_SLOT tp_dealloc, dict_iter_dealloc
+    TYPE_SLOT tp_iter, iter_self
+    TYPE_SLOT tp_iternext, dict_iter_next
+    TYPE_SLOT tp_as_sequence, ctx_iter_sequence
+    TYPE_SLOT tp_flags, TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL
+    TYPE_SLOT tp_traverse, iter_traverse_one
+    TYPE_SLOT tp_clear, iter_clear_one
+TYPE_END
+%endmacro
+CTX_ITER_TYPE ctx_keys_iter_type, cv_tn_keys
+CTX_ITER_TYPE ctx_values_iter_type, cv_tn_values
+CTX_ITER_TYPE ctx_items_iter_type, cv_tn_items
+
 TYPE_BEGIN pycontext_type, cv_tn_context, PyContext_size
     TYPE_SLOT tp_dealloc, ctx_dealloc
     TYPE_SLOT tp_hash, hash_not_implemented
@@ -1225,6 +1243,9 @@ section .rodata
 CLINIC_SPEC cvar_spec, "ContextVar", 1, 1, 1, 1, "default"
 
 cv_tn_context:     db "_contextvars.Context", 0
+cv_tn_keys:   db "keys", 0
+cv_tn_values: db "values", 0
+cv_tn_items:  db "items", 0
 cv_tn_var:         db "_contextvars.ContextVar", 0
 cv_tn_token:       db "_contextvars.Token", 0
 cv_tn_missing:     db "Token.MISSING", 0

@@ -2730,7 +2730,9 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyBufferedObject_size
-    MARK_OPAQUE rbx, rax
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     cmp qword [rel buffered_base_dealloc], 0
     jne .bbt_have_dealloc
     mov rax, [rbx + PyTypeObject.tp_dealloc]

@@ -157,6 +157,70 @@ DEF_FUNC object_method_getstate
     jmp rd_getstate_default
 END_FUNC object_method_getstate
 
+;; ============================================================================
+;; type_mark_opaque(rdi = a class made here in place of a type CPython has in C,
+;;   which cannot be copied or pickled by its fields) -> nothing
+;; ============================================================================
+DEF_FUNC_BARE type_mark_opaque
+    mov rax, TYPE_FLAG_OPAQUE
+    lock or [rdi + PyTypeObject.tp_flags], rax
+    jmp type_name_module
+END_FUNC type_mark_opaque
+
+;; ============================================================================
+;; type_name_module(rdi = a class) -> nothing; what is said of it now names its
+;;   module: 'zlib.Compress', where its __name__ is still 'Compress'
+;; ============================================================================
+TMO_TYPE  equ 8
+TMO_KEY   equ 16
+TMO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC type_name_module, TMO_FRAME
+    mov [rbp - TMO_TYPE], rdi
+    extern type_short_name
+    call type_short_name
+    mov rdi, [rbp - TMO_TYPE]
+    cmp rax, [rdi + PyTypeObject.tp_name]
+    jne .done                   ; it has one already
+    lea rdi, [rel rd_t_module]
+    call str_intern_cstr
+    mov [rbp - TMO_KEY], rax
+    mov rsi, rax
+    mov rdi, [rbp - TMO_TYPE]
+    mov rdi, [rdi + PyTypeObject.tp_dict]
+    extern dict_get_str
+    call dict_get_str
+    mov rdi, [rbp - TMO_KEY]
+    mov [rbp - TMO_KEY], rax    ; the module's name
+    call obj_decref
+    mov rax, [rbp - TMO_KEY]
+    test rax, rax               ; err: a str key; 0 is that it has none
+    jz .done
+    TS_LEA rdi, ts_errbuf
+    lea rsi, [rax + PyStrObject.data]
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov word [rax], '.'
+    lea rdi, [rax + 1]
+    mov rsi, [rbp - TMO_TYPE]
+    mov rsi, [rsi + PyTypeObject.tp_name]
+    call rbt_append_cstr
+    TS_LEA rdi, ts_errbuf
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    add rax, PyStrObject.data
+    mov rdi, [rbp - TMO_TYPE]
+    mov rcx, TYPE_FLAG_MODULE_IN_NAME
+    lock or [rdi + PyTypeObject.tp_flags], rcx
+    xchg [rdi + PyTypeObject.tp_name], rax
+    lea rdi, [rax - PyStrObject.data]
+    call obj_decref
+    mov rdi, [rbp - TMO_KEY]
+    call obj_decref
+.done:
+    leave
+    ret
+END_FUNC type_name_module
+
 ;; rd_opaque(rdi = a type) -> ZF clear when it, or a class it derives from, is
 ;;   marked TYPE_FLAG_OPAQUE
 ;; ABI: leaf
@@ -292,26 +356,6 @@ DEF_FUNC_LOCAL rd_getstate_default, GSD_FRAME
     CSTRING rsi, "cannot pickle %N objects"
     jmp .raise
 .refused:
-    ; The stand-in for a C type goes by that type's whole name.
-    mov rax, [rbp - GSD_TYPE]
-    bt qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OPAQUE_BIT
-    jnc .bare
-    mov rdi, rax
-    mov rsi, [rel RDN(MODULE)]
-    call obj_getattr_opt
-    ERR_PENDING .fail
-    test rax, rax
-    jz .bare
-    mov [rbp - GSD_SLOTS], rax
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "cannot pickle '%S.%N' object"
-    mov rdx, rax
-    mov rcx, [rbp - GSD_TYPE]
-    call exc_format
-    mov rdi, [rbp - GSD_SLOTS]
-    DECREF_V rdi, rcx
-    jmp .return_null
-.bare:
     CSTRING rsi, "cannot pickle '%N' object"
 .raise:
     lea rdi, [rel exc_TypeError_type]
@@ -775,9 +819,12 @@ DEF_FUNC_LOCAL rd_common, RCM_FRAME
     leave
     ret
 .refused:
+    ; copyreg says it, of the class's __name__.
+    mov rdi, [rbp - RCM_FN]
+    call type_short_name
+    mov rdx, rax
     lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "cannot pickle '%N' object"
-    mov rdx, [rbp - RCM_FN]
+    CSTRING rsi, "cannot pickle '%s' object"
     call exc_format
 .fail:
     RET_NULL

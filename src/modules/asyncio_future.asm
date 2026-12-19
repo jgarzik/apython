@@ -874,7 +874,10 @@ DEF_FUNC future_finalize_impl, FFIN_FRAME
     ; Build "<TypeName> exception was never retrieved"
     mov rdi, [rbp - FFIN_FUT]
     mov rax, [rdi + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
+    mov rdi, rax
+    extern type_short_name
+    call type_short_name
+    mov rsi, rax
     TS_LEA rdi, ts_errbuf
     call rbt_append_cstr
     mov rdi, rax
@@ -2539,7 +2542,9 @@ DEF_FUNC async_future_init, AFI_FRAME
 
     ; Patch layout and lifecycle slots on Future.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFutureObject_size
-    MARK_OPAQUE rbx, rax
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     lea rax, [rel future_dealloc]
     mov [rbx + PyTypeObject.tp_dealloc], rax
     lea rax, [rel future_traverse]

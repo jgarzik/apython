@@ -179,6 +179,7 @@ pn_parser_new:      db "parser_new", 0
 pn_parser_child:    db "parser_child", 0
 pn_parser_free:     db "parser_free", 0
 pn_parser_status:   db "parser_status", 0
+pn_parser_input_context: db "parser_input_context", 0
 pn_error_string:    db "ErrorString", 0
 pn_set_handler:     db "parser_set_handler", 0
 pn_parse:           db "parser_parse", 0
@@ -905,6 +906,57 @@ DEF_FUNC_LOCAL px_parser_free, PF_FRAME
 END_FUNC px_parser_free
 
 ;; ============================================================================
+;; _pyexpatcore.parser_input_context(handle) -> bytes: the input from where the
+;;   current event began; None outside a handler
+;; Fails: 0
+;; ============================================================================
+PIC_OFFSET equ 8
+PIC_SIZE   equ 16
+PIC_FRAME  equ 24               ; + 1 push = 32, 16-aligned
+extern XML_GetInputContext
+DEF_FUNC_LOCAL px_parser_input_context, PIC_FRAME
+    push rbx
+    mov rbx, rsp
+    and rsp, -16
+    cmp rsi, 1
+    jne .nargs
+    xor esi, esi
+    call px_arg_int
+    ERR_M1 .fail
+    mov rdi, rax
+    call px_handle_at
+    ERR_NULL .fail
+    cmp qword [rax + PxHandle.in_callback], 0
+    je .none
+    mov rdi, [rax + PxHandle.parser]
+    lea rsi, [rbp - PIC_OFFSET]
+    lea rdx, [rbp - PIC_SIZE]
+    call XML_GetInputContext wrt ..plt
+    test rax, rax
+    jz .none
+    movsxd rcx, dword [rbp - PIC_OFFSET]
+    movsxd rsi, dword [rbp - PIC_SIZE]
+    lea rdi, [rax + rcx]
+    sub rsi, rcx
+    extern bytes_from_data
+    call bytes_from_data
+.out:
+    mov rsp, rbx
+    pop rbx
+    leave
+    ret
+.none:
+    LOAD_NONE rax
+    INCREF rax
+    jmp .out
+.nargs:
+    SET_EXC exc_TypeError_type, "parser_input_context() takes exactly one argument"
+.fail:
+    xor eax, eax
+    jmp .out
+END_FUNC px_parser_input_context
+
+;; ============================================================================
 ;; _pyexpatcore.parser_status(handle)
 ;;     -> (code, lineno, column, byteindex, buffer_used, buffer_size, buffer_text)
 ;;
@@ -1125,6 +1177,7 @@ DEF_FUNC pyexpat_module_create, PM_FRAME
     MODULE_ADD_FUNC px_parser_child,  pn_parser_child
     MODULE_ADD_FUNC px_parser_free,   pn_parser_free
     MODULE_ADD_FUNC px_parser_status, pn_parser_status
+    MODULE_ADD_FUNC px_parser_input_context, pn_parser_input_context
     MODULE_ADD_FUNC px_error_string,  pn_error_string
     MODULE_ADD_FUNC px_set_handler,   pn_set_handler
     MODULE_ADD_FUNC px_parse,         pn_parse

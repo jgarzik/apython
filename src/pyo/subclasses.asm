@@ -389,6 +389,20 @@ unnamed_static_types:
     dq dict_item_iter_type
     extern dict_rev_iter_type
     dq dict_rev_iter_type
+    extern dict_rev_value_iter_type
+    dq dict_rev_value_iter_type
+    extern dict_rev_item_iter_type
+    dq dict_rev_item_iter_type
+    extern ctx_keys_iter_type
+    dq ctx_keys_iter_type
+    extern ctx_values_iter_type
+    dq ctx_values_iter_type
+    extern ctx_items_iter_type
+    dq ctx_items_iter_type
+    extern line_iter_type
+    dq line_iter_type
+    extern positions_iter_type
+    dq positions_iter_type
     extern dict_keys_view_type
     dq dict_keys_view_type
     extern dict_values_view_type

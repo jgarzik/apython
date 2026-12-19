@@ -828,6 +828,8 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
 
 .cpo_done:
     mov rdi, [rbp - CPO_LIST]
+    extern positions_iter_type
+    lea rsi, [rel positions_iter_type]
     call code_list_iterator
     leave
     ret
@@ -842,15 +844,18 @@ DEF_FUNC code_method_co_positions, CPO_FRAME
     FAIL exc_TypeError_type, "co_positions() takes no arguments", .cpo_failed
 END_FUNC code_method_co_positions
 
-;; code_list_iterator(rdi = owned list) -> iterator, or 0
+;; code_list_iterator(rdi = owned list, rsi = the iterator's type) -> iterator, or 0
 ;; Transfer the temporary list to the iterator and consume our reference.
 CLI_LIST  equ 8
 CLI_ITER  equ 16
 CLI_FRAME equ 16
 DEF_FUNC_LOCAL code_list_iterator, CLI_FRAME
     mov [rbp - CLI_LIST], rdi
+    mov [rbp - CLI_ITER], rsi
     extern list_iter_new
     call list_iter_new
+    mov rcx, [rbp - CLI_ITER]
+    mov [rax + PyObject.ob_type], rcx
     mov [rbp - CLI_ITER], rax
     mov rdi, [rbp - CLI_LIST]
     call obj_decref
@@ -2582,6 +2587,8 @@ DEF_FUNC code_method_co_lines
     call code_lines_list
     ERR_NULL .out
     mov rdi, rax
+    extern line_iter_type
+    lea rsi, [rel line_iter_type]
     call code_list_iterator
 .out:
     leave

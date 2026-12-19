@@ -13,6 +13,7 @@ class defined in Python.  Entry points map stream runtime errors to
 """
 
 from _iocore import _opaque_type
+from _operator import attrgetter as _attrgetter
 
 import sys as _sys
 import _zlibcore
@@ -120,8 +121,15 @@ def adler32(data, value=1):
         raise error(str(e)) from None
 
 
+def _read_only(slot, doc=None):
+    """A field that a program can read and only this module sets."""
+    return property(_attrgetter(slot), doc=doc)
+
+
 class _Stream:
     """What Compress and Decompress share: one core handle, closed once."""
+
+    __slots__ = ("_handle",)
 
     def __init__(self, mode, level, wbits, memLevel, strategy):
         self._handle = -1
@@ -165,7 +173,7 @@ class _Stream:
 
 @_opaque_type
 class Compress(_Stream):
-    """What compressobj() returns."""
+    __slots__ = ("_flushed",)
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create 'zlib.Compress' instances")
@@ -216,7 +224,11 @@ class Compress(_Stream):
 
 @_opaque_type
 class Decompress(_Stream):
-    """What decompressobj() returns."""
+    __slots__ = ("_unused", "_tail", "_eof")
+
+    unused_data = _read_only("_unused")
+    unconsumed_tail = _read_only("_tail")
+    eof = _read_only("_eof")
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create 'zlib.Decompress' instances")
@@ -230,18 +242,18 @@ class Decompress(_Stream):
                             "protocol") from None
         _Stream.__init__(self, _INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
-        self.unused_data = b""
-        self.unconsumed_tail = b""
-        self.eof = False
+        self._unused = b""
+        self._tail = b""
+        self._eof = False
         if zdict:
             self._set_dict(zdict)
 
     def _refresh(self):
         eof, tail, unused = _zlibcore.stream_state(self._handle)
-        self.eof = eof
-        self.unconsumed_tail = tail
+        self._eof = eof
+        self._tail = tail
         if unused:
-            self.unused_data += unused
+            self._unused += unused
 
     def decompress(self, data, /, max_length=0):
         max_length = _as_ssize_t(max_length)
@@ -270,9 +282,9 @@ class Decompress(_Stream):
         new_handle = _zlibcore.stream_copy(self._handle)
         clone = object.__new__(Decompress)
         clone._handle = new_handle
-        clone.unused_data = self.unused_data
-        clone.unconsumed_tail = self.unconsumed_tail
-        clone.eof = self.eof
+        clone._unused = self._unused
+        clone._tail = self._tail
+        clone._eof = self._eof
         return clone
 
     def __copy__(self):
@@ -284,25 +296,45 @@ class Decompress(_Stream):
 
 @_opaque_type
 class _ZlibDecompressor(_Stream):
-    """The one-shot-per-block decompressor gzip and tarfile read through."""
+    """Create a decompressor object for decompressing data incrementally.
+
+  wbits = 15
+  zdict
+     The predefined compression dictionary. This is a sequence of bytes
+     (such as a bytes object) containing subsequences that are expected
+     to occur frequently in the data that is to be compressed. Those
+     subsequences that are expected to be most common should come at the
+     end of the dictionary. This must be the same dictionary as used by the
+     compressor that produced the input data."""
+
+    __slots__ = ("_eof", "_needs_input", "_unused", "_pending")
+
+    eof = _read_only(
+        "_eof", "True if the end-of-stream marker has been reached.")
+    needs_input = _read_only(
+        "_needs_input", "True if more input is needed before more "
+        "decompressed data can be produced.")
+    unused_data = _read_only(
+        "_unused", "Data found after the end of the compressed stream.")
 
     def __init__(self, wbits=MAX_WBITS, zdict=b""):
         super().__init__(_INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
-        self.eof = False
-        self.needs_input = True
-        self.unused_data = b""
+        self._eof = False
+        self._needs_input = True
+        self._unused = b""
         self._pending = b""
         if zdict:
             self._set_dict(zdict)
 
     def decompress(self, data, max_length=-1):
-        if self.eof:
+        max_length = _as_ssize_t(max_length)
+        if self._eof:
             raise EOFError("End of stream already reached")
         if max_length == 0:
             if data:
                 self._pending += bytes(data)
-                self.needs_input = False
+                self._needs_input = False
             return b""
         if self._pending:
             data = self._pending + bytes(data)
@@ -310,10 +342,10 @@ class _ZlibDecompressor(_Stream):
         limit = 0 if max_length < 0 else max_length
         out = self._feed(data, Z_NO_FLUSH, limit)
         eof, tail, unused = _zlibcore.stream_state(self._handle)
-        self.eof = eof
+        self._eof = eof
         if unused:
-            self.unused_data += unused
-        self.needs_input = not tail and not self._pending
+            self._unused += unused
+        self._needs_input = not (eof or tail or self._pending)
         return out
 
 

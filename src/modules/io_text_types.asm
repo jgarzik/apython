@@ -3512,7 +3512,9 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyTextIOWrapperObject_size
-    MARK_OPAQUE rbx, rax
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     mov [rel io_textiowrapper_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel tw_base_dealloc], rax

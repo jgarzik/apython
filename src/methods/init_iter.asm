@@ -104,6 +104,19 @@ DEF_FUNC iter_types_init, ITI_FRAME
     jmp .iti_loop
 
 .iti_done:
+    lea rbx, [rel sized_iter_types]
+.iti_sized:
+    mov rax, [rbx]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel mn___len__]
+    mov rdx, [rbx + 8]
+    call dict_add_builtin_func
+    mov rdi, [rbx]
+    call type_stamp_methods
+    add rbx, 16
+    cmp qword [rbx], 0
+    jne .iti_sized
+
     lea rax, [rel enumerate_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     extern add_class_getitem
@@ -223,6 +236,13 @@ iter_type_table:
     ITER_ROW_PICKLE dict_value_iter, dictiter_reduce, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_item_iter, dictiter_reduce, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_rev_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW_PICKLE dict_rev_value_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW_PICKLE dict_rev_item_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW line_iter
+    ITER_ROW ctx_keys_iter
+    ITER_ROW ctx_values_iter
+    ITER_ROW ctx_items_iter
+    ITER_ROW positions_iter
     ITER_ROW_PICKLE enumerate_iter, enumerate_iter_reduce, 0, 0
     ITER_ROW_PICKLE zip_iter, zip_iter_reduce, zip_iter_setstate, 0
     ITER_ROW_PICKLE map_iter, map_iter_reduce, 0, 0
@@ -233,3 +253,14 @@ iter_type_table:
     ITER_ROW_PICKLE list_rev_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0
 ITER_TYPE_COUNT equ ($ - iter_type_table) / ITER_ROW_SIZE
+
+;; The iterators len() takes, each with its __len__.
+extern ctx_keys_iter_method_len
+extern ctx_values_iter_method_len
+extern ctx_items_iter_method_len
+extern mn___len__
+sized_iter_types:
+    dq ctx_keys_iter_type, ctx_keys_iter_method_len
+    dq ctx_values_iter_type, ctx_values_iter_method_len
+    dq ctx_items_iter_type, ctx_items_iter_method_len
+    dq 0

@@ -825,7 +825,14 @@ DEF_FUNC dict_view_reversed, DVREV_FRAME
     push rdi
     mov edi, PyDictIterObject_size
     extern dict_rev_iter_type
+    extern dict_rev_value_iter_type
+    extern dict_rev_item_iter_type
     lea rsi, [rel dict_rev_iter_type]
+    lea rax, [rel dict_rev_value_iter_type]
+    lea rcx, [rel dict_rev_item_iter_type]
+    cmp qword [rbx + PyDictViewObject.dv_kind], 1
+    cmove rsi, rax
+    cmova rsi, rcx
     call gc_alloc
     pop rdi
     pop rdi                         ; rdi = the dict again

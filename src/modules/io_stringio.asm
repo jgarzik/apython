@@ -3070,6 +3070,9 @@ DEF_FUNC io_make_stringio, MSI_FRAME
     mov rbx, rax
     mov rdi, rbx
     call type_stamp_methods
+    mov rdi, rbx
+    extern type_name_module
+    call type_name_module
     mov rdi, [rbp - MSI_NAME]
     call obj_decref
     mov rdi, [rbp - MSI_BASES]

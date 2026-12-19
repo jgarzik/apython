@@ -11,14 +11,6 @@ entry in the commit that fixes it and adds its test.
 - The type `builtin_method`, which is what CPython binds a C method that asked
   for its defining class as, `re.compile("").match` for one. Here it is a
   `builtin_function_or_method`.
-- Members readable on an instance but absent from its type, so `inspect` and
-  `mock` cannot see them: `os.DirEntry.path`, `zlib._ZlibDecompressor`,
-  `pyexpat.XMLParserType`, `unicodedata.UCD`, and `threading.ExceptHookArgs`
-  structseq fields.
-
-### Python stand-ins that show
-
-- `collections.defaultdict.__doc__` is `None`.
 
 ### Argument checks
 

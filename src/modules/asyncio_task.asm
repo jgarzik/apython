@@ -2803,7 +2803,9 @@ DEF_FUNC async_task_init, ATI_FRAME
 
     ; Patch layout and lifecycle slots on Task.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyTaskObject_size
-    MARK_OPAQUE rbx, rax
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     lea rax, [rel task_dealloc]
     mov [rbx + PyTypeObject.tp_dealloc], rax
     lea rax, [rel task_traverse]

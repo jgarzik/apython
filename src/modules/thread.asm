@@ -31,6 +31,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
@@ -38,6 +39,7 @@
 %include "errno.inc"
 
 
+extern type_add_slots
 extern bool_true
 extern bool_false
 extern ap_malloc
@@ -2652,7 +2654,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rax, [rel thread_lock_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
-    call type_stamp_methods
+    mov esi, SL_REPR
+    call type_add_slots
 .tmc_tl_ready:
 
     ; Initialize thread_rlock_type (_thread.RLock) tp_dict once
@@ -2737,7 +2740,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rax, [rel thread_rlock_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
-    call type_stamp_methods
+    mov esi, SL_REPR
+    call type_add_slots
 .tmc_rl_ready:
 
     call thread_local_init_type

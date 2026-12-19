@@ -102,7 +102,7 @@ im_v_locale:        db "locale", 0
 section .text
 
 ;; ============================================================================
-;; io_new_type(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
+;; io_new_class(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
 ;;
 ;; A class with an empty body, built the way `class X(B): pass` is.  __module__
 ;; is set to "_io" in the namespace rather than patched afterwards, because
@@ -115,7 +115,7 @@ INT_S1    equ 32            ; S1/S2: key and value strings, then the result
 INT_S2    equ 40
 INT_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
-DEF_FUNC_LOCAL io_new_type, INT_FRAME
+DEF_FUNC_LOCAL io_new_class, INT_FRAME
     mov [rbp - INT_BASES], rsi
     call str_from_cstr_heap
     mov [rbp - INT_NAME], rax
@@ -167,6 +167,24 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ret
 .int_fail:
     xor eax, eax
+    leave
+    ret
+END_FUNC io_new_class
+
+;; ============================================================================
+;; io_new_type(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
+;;
+;; The same for what CPython has as a type in C.
+;; ============================================================================
+DEF_FUNC_LOCAL io_new_type
+    call io_new_class
+    push rax
+    push rax
+    mov rdi, rax
+    extern type_name_module
+    call type_name_module
+    pop rax
+    pop rcx
     leave
     ret
 END_FUNC io_new_type
@@ -437,7 +455,7 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov [rbp - IMC_BASE], rax
     lea rdi, [rel im_n_Unsupported]
     mov rsi, rax
-    call io_new_type
+    call io_new_class
     mov r13, rax
     mov [rel io_unsupported_type], rax   ; the raise sites in FileIO need it
     mov rdi, [rbp - IMC_BASE]
@@ -3541,7 +3559,9 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; room for the fields past PyInstanceObject's layout, and a dealloc that
     ; closes the descriptor before the generic one releases the dict.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFileIOObject_size
-    MARK_OPAQUE rbx, rax
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     mov [rel io_fileio_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel fileio_base_dealloc], rax
@@ -3671,6 +3691,12 @@ DEF_FUNC_LOCAL io_mark_type
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .bad
     lock or [rax + PyTypeObject.tp_flags], rdx
+    push rax
+    push rax
+    mov rdi, rax
+    call type_name_module
+    pop rax
+    pop rcx
     INCREF rax
     leave
     ret
@@ -3691,9 +3717,12 @@ DEF_FUNC io_cannot_pickle_fn
     mov rdi, [rdi]
     extern value_type
     call value_type
+    mov rdi, rax
+    extern type_short_name
+    call type_short_name
     mov rdx, rax
     lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "cannot pickle '%N' instances"
+    CSTRING rsi, "cannot pickle '%s' instances"
     extern exc_format
     call exc_format
     RET_NULL

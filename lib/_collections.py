@@ -19,6 +19,7 @@ __all__ = ["deque", "defaultdict", "OrderedDict", "_tuplegetter"]
 
 from _collectionscore import (
     OrderedDict, deque, _deque_iterator, _deque_reverse_iterator)
+from _iocore import _opaque_base_type
 from _operator import index as _index
 import sys as _sys
 import _thread
@@ -26,25 +27,23 @@ import _thread
 _repr_running = set()
 
 
+@_opaque_base_type
 class defaultdict(dict):
+    """defaultdict(default_factory=None, /, [...]) --> dict with default factory
+
+The default factory is called without arguments to produce
+a new value when a key is not present, in __getitem__ only.
+A defaultdict compares equal to a dict with the same items.
+All remaining arguments are treated the same as if they were
+passed to the dict constructor, including keyword arguments.
+"""
+
+    # dict's own lookup calls __missing__ for a subclass, so there is no
+    # __getitem__ here; one would cost every read its direct path.
+
     __module__ = "collections"
-    """defaultdict(default_factory=None, /, [...]) --> dict with a default.
-
-    A real dict subclass, which is not a detail: isinstance(d, dict) is what
-    json, pprint, copy and a great deal of ordinary code branch on, and every
-    dict method this class does not mention -- setdefault, clear, popitem,
-    fromkeys, ==, reversed -- is inherited rather than forwarded.  It used to
-    be a plain class holding a dict in self._data, and CPython's own
-    test_defaultdict reported 988 errors against it.
-
-    __missing__ is the whole of the default behaviour, and the interpreter
-    already consults it on any dict subclass: dict_subscript checks the type
-    and calls it, so `d[k]` reaches this without a __getitem__ here.  Defining
-    one would be worse than redundant -- it would force a mapping slot table
-    of this class's own and lose the direct read.
-    """
-
-    __slots__ = ("default_factory",)
+    __slots__ = {"default_factory":
+                 "Factory for default value called by __missing__()."}
 
     def __init__(self, default_factory=None, /, *args, **kwargs):
         if default_factory is not None and not callable(default_factory):
@@ -52,7 +51,12 @@ class defaultdict(dict):
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
 
-    def __missing__(self, key):
+    def __missing__(self, key, /):
+        """__missing__(key) # Called by __getitem__ for missing key; pseudo-code:
+  if self.default_factory is None: raise KeyError((key,))
+  self[key] = value = self.default_factory()
+  return value
+"""
         if self.default_factory is None:
             raise KeyError(key)
         value = self.default_factory()
@@ -70,12 +74,14 @@ class defaultdict(dict):
         finally:
             _repr_running.discard(key)
 
-    def copy(self):
+    def copy(self, /):
+        """D.copy() -> a shallow copy of D."""
         return type(self)(self.default_factory, self)
 
     __copy__ = copy
 
-    def __reduce__(self):
+    def __reduce__(self, /):
+        """Return state information for pickling."""
         args = () if self.default_factory is None else (self.default_factory,)
         return type(self), args, None, None, iter(self.items())
 
@@ -94,10 +100,6 @@ class defaultdict(dict):
         new = type(self)(self.default_factory, other)
         new.update(self)
         return new
-
-    def __ior__(self, other):
-        self.update(other)
-        return self
 
 
 # _tuplegetter(index, doc) -- tuple item data descriptor for namedtuple.

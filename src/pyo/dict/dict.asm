@@ -4,6 +4,7 @@
 %include "opcodes.inc"
 %include "macros.inc"
 %include "object.inc"
+%include "statictype.inc"
 
 extern exc_MemoryError_type
 extern mem_has
@@ -2696,7 +2697,7 @@ END_FUNC dict_iter_next
 ;; ============================================================================
 ;; dict_iter_dealloc(rdi=PyDictIterObject *self) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2961,6 +2962,8 @@ dict_iter_name: db "dict_keyiterator", 0
 dict_value_iter_name: db "dict_valueiterator", 0
 dict_item_iter_name: db "dict_itemiterator", 0
 dict_rev_iter_name: db "dict_reversekeyiterator", 0
+dict_rev_value_iter_name: db "dict_reversevalueiterator", 0
+dict_rev_item_iter_name: db "dict_reverseitemiterator", 0
 
 dict_name_str: db "dict", 0
 
@@ -3181,44 +3184,19 @@ dict_item_iter_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
-; Dict reverse key iterator type
-align 8
-global dict_rev_iter_type
-dict_rev_iter_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq dict_rev_iter_name       ; tp_name
-    dq PyDictIterObject_size    ; tp_basicsize
-    dq dict_iter_dealloc        ; tp_dealloc (reuse forward iter dealloc)
-    dq 0                        ; tp_repr
-    dq 0                        ; tp_str
-    dq 0                        ; tp_hash
-    dq 0                        ; tp_call
-    dq 0                        ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq dict_iter_self           ; tp_iter (return self)
-    dq dict_rev_iter_next       ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
-    dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
-    dq iter_clear_one                        ; tp_clear
-    dq 0 ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-    dq 0                        ; tp_version
-    dq 0                        ; tp_descr_get
-    dq 0                        ; tp_descr_set
-
+%macro REV_ITER_TYPE 2          ; type, its name
+TYPE_BEGIN %1, %2, PyDictIterObject_size
+    TYPE_SLOT tp_dealloc, dict_iter_dealloc
+    TYPE_SLOT tp_iter, dict_iter_self
+    TYPE_SLOT tp_iternext, dict_rev_iter_next
+    TYPE_SLOT tp_flags, TYPE_FLAG_HAVE_GC
+    TYPE_SLOT tp_traverse, iter_traverse_one
+    TYPE_SLOT tp_clear, iter_clear_one
+TYPE_END
+%endmacro
+REV_ITER_TYPE dict_rev_iter_type, dict_rev_iter_name
+REV_ITER_TYPE dict_rev_value_iter_type, dict_rev_value_iter_name
+REV_ITER_TYPE dict_rev_item_iter_type, dict_rev_item_iter_name
 
 section .rodata
 

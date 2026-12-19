@@ -1338,6 +1338,9 @@ TYPE_FLAG_IMMUTABLETYPE       equ (1 << 38)
 ; dict and slots show: object.__reduce_ex__ refuses it and what derives from it.
 TYPE_FLAG_OPAQUE_BIT          equ 39
 TYPE_FLAG_OPAQUE              equ (1 << TYPE_FLAG_OPAQUE_BIT)
+; A heap type whose tp_name has its module in front, as a static type's has;
+; its __name__ is what follows the last dot.
+TYPE_FLAG_MODULE_IN_NAME      equ (1 << 41)
 ; A static type whose dict has a __format__ that is not the spec
 ; mini-language's.  It is bit 8 of the upper half.
 TYPE_FLAG_OWN_FORMAT_HI       equ (1 << 8)

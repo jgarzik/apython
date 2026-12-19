@@ -29,6 +29,7 @@ import _socket
 import sqlite3
 import _stat
 import _struct
+import _thread
 import sys
 import time
 import types
@@ -228,6 +229,8 @@ core_types += [type(obj) for obj in [
     weakref.proxy(_proxied), weakref.proxy(set()), *_helpers]]
 for obj in (_helpers[3], _helpers[2], _helpers[1], _awaited):
     obj.close()
+core_types += [type(_thread.allocate_lock()), _thread.RLock, posix.DirEntry,
+               unicodedata.UCD]
 # The struct sequences, which have no other mark in common.
 core_types += sorted((tp for tp in tuple.__subclasses__()
                       if "n_sequence_fields" in tp.__dict__),

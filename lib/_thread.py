@@ -146,36 +146,42 @@ def _set_sentinel():
     return sentinel
 
 
-class _ExceptHookArgs(tuple):
-    """The named 4-tuple threading.excepthook is handed.
+def _field(index):
+    return property(lambda self: self[index])
 
-    CPython's is a structseq; the fields are what the stdlib reads."""
+
+class _ExceptHookArgs(tuple):
+    """ExceptHookArgs
+
+Type used to pass arguments to threading.excepthook."""
 
     __slots__ = ()
+    __module__ = "_thread"
+    n_fields = n_sequence_fields = 4
+    n_unnamed_fields = 0
+    __match_args__ = ("exc_type", "exc_value", "exc_traceback", "thread")
 
-    def __new__(cls, seq):
-        return tuple.__new__(cls, seq)
+    def __new__(cls, sequence, dict=None):
+        try:
+            sequence = tuple(sequence)
+        except TypeError:
+            raise TypeError("constructor requires a sequence") from None
+        if len(sequence) != 4:
+            raise TypeError("_thread._ExceptHookArgs() takes a 4-sequence "
+                            "(%d-sequence given)" % len(sequence))
+        return tuple.__new__(cls, sequence)
 
-    @property
-    def exc_type(self):
-        return self[0]
+    exc_type, exc_value, exc_traceback, thread = map(_field, range(4))
 
-    @property
-    def exc_value(self):
-        return self[1]
-
-    @property
-    def exc_traceback(self):
-        return self[2]
-
-    @property
-    def thread(self):
-        return self[3]
+    def __reduce__(self):
+        return type(self), (tuple(self), {})
 
     def __repr__(self):
         return ("_thread._ExceptHookArgs(exc_type=%r, exc_value=%r, "
-                "exc_traceback=%r, thread=%r)"
-                % (self[0], self[1], self[2], self[3]))
+                "exc_traceback=%r, thread=%r)" % tuple(self))
+
+
+del _field
 
 
 def _excepthook(args):

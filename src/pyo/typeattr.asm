@@ -1533,6 +1533,14 @@ DEF_FUNC type_setattr
     sub rcx, PyStrObject.data
     mov rdi, rcx
     call obj_decref
+    mov rax, TYPE_FLAG_MODULE_IN_NAME
+    test [rbx + PyTypeObject.tp_flags], rax
+    jz .ts_rename_done
+    not rax
+    lock and [rbx + PyTypeObject.tp_flags], rax
+    mov rdi, rbx
+    extern type_name_module
+    call type_name_module
 .ts_rename_done:
     xor eax, eax
     pop rcx
@@ -2497,6 +2505,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 .tga_name_heap:
+    mov rax, TYPE_FLAG_MODULE_IN_NAME
+    test rcx, rax
+    jz .tga_name_whole
+    mov rdi, r12
+    extern type_short_name
+    call type_short_name
+    mov rdi, rax
+.tga_name_whole:
     extern str_intern_cstr
     call str_intern_cstr
     pop r12
