@@ -1332,6 +1332,7 @@ SEARCH_INDEX    equ 2
 
 ; An operator index past the opcode's own: obj_binary_op's for divmod().
 NB_DIVMOD equ 26
+NB_CONCAT equ 0x100             ; a flag: name the failure as a concatenation
 
 ;; ============================================================================
 ;; PyFrame

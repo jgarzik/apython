@@ -8,6 +8,9 @@
 %include "object.inc"
 %include "opcodes.inc"
 
+extern str_new_heap
+extern str_vformat
+extern obj_as_index_object
 extern dict_get
 extern complex_to_parts
 extern obj_incref
@@ -18,7 +21,6 @@ extern complex_type
 extern int_to_i64
 extern obj_as_index
 extern int_base_str
-extern int_is_integer
 extern int_neg
 extern float_from_f64
 extern float_int
@@ -734,103 +736,121 @@ DEF_FUNC builtin_chr, BC_FRAME
 END_FUNC builtin_chr
 
 ;; ============================================================================
-;; 6. builtin_hex(rdi=args, rsi=nargs) -> rax=Value (hex(n))
+;; radix_str(rdi = args, rsi = nargs, edx = the bits in a digit, ecx = the
+;;   letter after the 0, r8 = the function's refusal of another count)
+;;   -> rax = the integer written in that base
 ;; Fails: 0
 ;; ============================================================================
-HEXB_VAL   equ 8
-HEXB_STR   equ 16
-HEXB_OUT   equ 24
-HEXB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_hex, HEXB_FRAME
-    push rbx
-    push r12
+RXS_BITS   equ 8
+RXS_LETTER equ 16               ; as a C string
+RXS_INT    equ 24               ; the integer, owned
+RXS_FMT    equ 48               ; str_vformat's arguments: sign, letter, digits
+RXS_DIGITS equ 56               ; what int_base_str allocated
+RXS_END    equ 64               ; the digits of an int64 end here
+RXS_FRAME  equ 144              ; + 0 pushes = 144, 16-aligned
+DEF_FUNC_LOCAL radix_str, RXS_FRAME
     cmp rsi, 1
-    jne .hex_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_hex(2**70)
-    ; came out as "0x0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
+    jne .wrong_count
+    mov [rbp - RXS_BITS], rdx
+    mov [rbp - RXS_LETTER], rcx
     mov rdi, [rdi]
-    mov [rbp - HEXB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .hex_have_value
-    mov rdi, [rbp - HEXB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - HEXB_VAL], rax
-.hex_have_value:
-    mov rdi, [rbp - HEXB_VAL]
-    mov esi, 16
+    call obj_as_index_object
+    ERR_NULL .fail
+    V_IS_INT rax, rdx
+    jb .wide
+    V_TO_I64 rax
+    ; One digit at a time from the low end.
+    mov ecx, [rbp - RXS_BITS]
+    mov r8d, 1
+    shl r8d, cl
+    dec r8d                     ; the mask of a digit
+    mov r9, rax
+    mov rdx, rax
+    neg rdx
+    cmovs rdx, rax              ; its magnitude
+    lea r10, [rel radix_digits]
+    lea rsi, [rbp - RXS_END]
+    mov r11, rsi
+.digit:
+    mov eax, edx
+    and eax, r8d
+    mov al, [r10 + rax]
+    dec rsi
+    mov [rsi], al
+    shr rdx, cl
+    jnz .digit
+    mov al, [rbp - RXS_LETTER]
+    mov [rsi - 1], al
+    mov byte [rsi - 2], '0'
+    sub rsi, 2
+    test r9, r9
+    jns .signed
+    dec rsi
+    mov byte [rsi], '-'
+.signed:
+    mov rdi, rsi
+    neg rsi
+    add rsi, r11                ; how many characters
+    call str_new_heap
+    leave
+    ret
+.wide:
+    mov [rbp - RXS_INT], rax
+    mov rdi, rax
+    mov ecx, [rbp - RXS_BITS]
+    mov esi, 1
+    shl esi, cl
     xor edx, edx
     call int_base_str
-    mov [rbp - HEXB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .hex_positive
-    inc rbx
-.hex_positive:
-    xor ecx, ecx
-.hex_len:
-    cmp byte [rbx + rcx], 0
-    je .hex_have_len
-    inc rcx
-    jmp .hex_len
-.hex_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - HEXB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - HEXB_STR]
-    cmp byte [r8], '-'
-    jne .hex_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.hex_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'x'
-    add rdx, 2
-    xor r9d, r9d
-.hex_copy:
-    cmp r9, r12
-    jge .hex_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .hex_copy
-.hex_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - HEXB_STR]
+    mov [rbp - RXS_DIGITS], rax
+    CSTRING rdx, ""
+    cmp byte [rax], '-'
+    jne .positive
+    CSTRING rdx, "-"
+    inc rax
+.positive:
+    mov [rbp - RXS_FMT], rdx
+    lea rcx, [rbp - RXS_LETTER]
+    mov [rbp - RXS_FMT + 8], rcx
+    mov [rbp - RXS_FMT + 16], rax
+    CSTRING rdi, "%s0%s%s"
+    lea rsi, [rbp - RXS_FMT]
+    call str_vformat            ; err: passed on once the digits are released
+    mov rdi, [rbp - RXS_INT]
+    mov [rbp - RXS_INT], rax
+    call obj_decref
+    mov rdi, [rbp - RXS_DIGITS]
     call ap_free
-    mov rdi, [rbp - HEXB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - HEXB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
+    mov rax, [rbp - RXS_INT]
     leave
     ret
-
-.hex_nargs_error:
+.wrong_count:
+    mov rdi, r8
     CSTRING rdx, " given)"
-    CSTRING rdi, "hex() takes exactly one argument ("
     call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
+.fail:
     RET_NULL
-    pop r12
-    pop rbx
     leave
     ret
-END_FUNC builtin_hex
+END_FUNC radix_str
+
+%macro DEF_RADIX 3              ; %1 = the name, %2 = bits to a digit, %3 = letter
+;; builtin_%1(rdi = args, rsi = nargs) -> rax = a str
+;; Fails: 0
+DEF_FUNC_BARE builtin_%1
+    mov edx, %2
+    mov ecx, %3
+    CSTRING r8, {%str(%1), "() takes exactly one argument ("}
+    jmp radix_str
+END_FUNC builtin_%1
+%endmacro
+DEF_RADIX hex, 4, 'x'
+DEF_RADIX oct, 3, 'o'
+DEF_RADIX bin, 1, 'b'
+
+section .rodata
+radix_digits: db "0123456789abcdef"
+section .text
 
 ; Note: builtin_eval_fn lives in compiler/evalexec.asm, backed by the source
 ; compiler.
@@ -1385,208 +1405,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
 END_FUNC int_round_to_power10
 
 
-;; ============================================================================
-;; builtin_bin(rdi=args, rsi=nargs) -> rax=Value (bin(x))
-;; Returns binary string representation: '0b...' or '-0b...'
-;; Fails: 0
-;; ============================================================================
-global builtin_bin
-BINB_VAL   equ 8
-BINB_STR   equ 16
-BINB_OUT   equ 24
-BINB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_bin, BINB_FRAME
-    push rbx
-    push r12
-    cmp rsi, 1
-    jne .bin_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_bin(2**70)
-    ; came out as "0b0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
-    mov rdi, [rdi]
-    mov [rbp - BINB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .bin_have_value
-    mov rdi, [rbp - BINB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - BINB_VAL], rax
-.bin_have_value:
-    mov rdi, [rbp - BINB_VAL]
-    mov esi, 2
-    xor edx, edx
-    call int_base_str
-    mov [rbp - BINB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .bin_positive
-    inc rbx
-.bin_positive:
-    xor ecx, ecx
-.bin_len:
-    cmp byte [rbx + rcx], 0
-    je .bin_have_len
-    inc rcx
-    jmp .bin_len
-.bin_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - BINB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - BINB_STR]
-    cmp byte [r8], '-'
-    jne .bin_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.bin_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'b'
-    add rdx, 2
-    xor r9d, r9d
-.bin_copy:
-    cmp r9, r12
-    jge .bin_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .bin_copy
-.bin_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - BINB_STR]
-    call ap_free
-    mov rdi, [rbp - BINB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - BINB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.bin_nargs_error:
-    CSTRING rdx, " given)"
-    CSTRING rdi, "bin() takes exactly one argument ("
-    call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC builtin_bin
-
-;; ============================================================================
-;; builtin_oct(rdi=args, rsi=nargs) -> rax=Value (oct(x))
-;; Returns octal string representation: '0o...' or '-0o...'
-;; Fails: 0
-;; ============================================================================
-global builtin_oct
-OCTB_VAL   equ 8
-OCTB_STR   equ 16
-OCTB_OUT   equ 24
-OCTB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_oct, OCTB_FRAME
-    push rbx
-    push r12
-    cmp rsi, 1
-    jne .oct_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_oct(2**70)
-    ; came out as "0o0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
-    mov rdi, [rdi]
-    mov [rbp - OCTB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .oct_have_value
-    mov rdi, [rbp - OCTB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - OCTB_VAL], rax
-.oct_have_value:
-    mov rdi, [rbp - OCTB_VAL]
-    mov esi, 8
-    xor edx, edx
-    call int_base_str
-    mov [rbp - OCTB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .oct_positive
-    inc rbx
-.oct_positive:
-    xor ecx, ecx
-.oct_len:
-    cmp byte [rbx + rcx], 0
-    je .oct_have_len
-    inc rcx
-    jmp .oct_len
-.oct_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - OCTB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - OCTB_STR]
-    cmp byte [r8], '-'
-    jne .oct_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.oct_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'o'
-    add rdx, 2
-    xor r9d, r9d
-.oct_copy:
-    cmp r9, r12
-    jge .oct_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .oct_copy
-.oct_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - OCTB_STR]
-    call ap_free
-    mov rdi, [rbp - OCTB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - OCTB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.oct_nargs_error:
-    CSTRING rdx, " given)"
-    CSTRING rdi, "oct() takes exactly one argument ("
-    call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC builtin_oct
-
 ; const_one is read by round() and pow(); it lived in a .rodata block shared
 ; with format()'s name string, which is now in builtins_obj.asm.
 section .text
@@ -1878,9 +1696,9 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov rax, [rcx + PyNumberMethods.nb_float]
     test rax, rax
     jnz .bcc_call_conv
-    mov rax, [rcx + PyNumberMethods.nb_index]
-    test rax, rax
-    jz .bcc_no
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .bcc_no
+    lea rax, [rel obj_as_index_object]
 .bcc_call_conv:
     call rax                    ; rdi is still self; returns a Value
     test rax, rax

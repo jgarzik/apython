@@ -2539,12 +2539,10 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .float_bad_type
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .float_bad_type
-    call rcx                    ; returns int Value, or 0 on error
-    test rax, rax
-    jz .float_dunder_raised
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .float_bad_type
+    call obj_as_index_object
+    ERR_NULL .float_dunder_raised
     mov [rbp - BF_RET], rax
     lea rdi, [rbp - BF_RET]
     mov esi, 1

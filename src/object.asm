@@ -4,6 +4,12 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_fits_i64
+extern exc_OverflowError_type
+extern exc_IndexError_type
+extern __gmpz_cmp_si
+extern str_vformat
+extern deprecation_warn
 extern dict_get_mro
 extern ap_free
 extern str_from_cstr
@@ -677,8 +683,10 @@ OAI_MODE  equ 8             ; 0 = refuse what will not fit, 1 = clamp to it,
 ; subscript says "list indices must be integers or slices, not float" and
 ; names the container as well as the key.
 OAI_MSG   equ 16
-OAI_GOT   equ 24            ; what a bad __index__ answered, held to be named
-OAI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+OAI_GOT   equ 24            ; the int __index__ answered, owned, or 0
+OAI_ITEM  equ 32            ; what was given, to be named
+OAI_RES   equ 40
+OAI_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC obj_as_index, OAI_FRAME
     mov qword [rbp - OAI_MODE], 0
     xor esi, esi
@@ -686,6 +694,8 @@ oai_body:
     mov [rbp - OAI_MSG], rsi
     V_IS_INT rdi, rax
     jae .oai_immediate
+    mov qword [rbp - OAI_GOT], 0
+    mov [rbp - OAI_ITEM], rdi
     V_TEST_PTR rdi, rax
     ja .oai_error
     ; An int subclass wraps an int inside a PyInstanceObject layout rather than
@@ -717,43 +727,34 @@ oai_body:
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
     jz .oai_error
-    mov rax, [rax + PyNumberMethods.nb_index]
-    test rax, rax
-    jz .oai_error
-    call rax                    ; nb_index returns a Value
-    ERR_PENDING .oai_fail       ; it raised: that exception stands
-    ; __index__ must itself return an int; one level only, so a class whose
-    ; __index__ returns another such class is an error rather than a loop.
-    V_IS_INT rax, rdx
-    jae .oai_dunder_imm
-    V_TEST_PTR rax, rdx
-    ja .oai_bad_index
-    mov rcx, [rax + PyObject.ob_type]
-    REQUIRE_INT_TYPE rcx, rsi, .oai_bad_index
+    cmp qword [rax + PyNumberMethods.nb_index], 0
+    je .oai_error
+    call obj_as_index_object    ; an exact int, owned
+    ERR_NULL .oai_fail
     mov rdi, rax
-    call int_unwrap             ; __index__ may itself return an int subclass
-    cmp edx, INT_KIND_I64
-    je .oai_unwrapped_imm
-    jmp .oai_to_i64
-.oai_dunder_imm:
-    V_TO_I64 rax
-    leave
-    ret
+    V_IS_INT rax, rdx
+    jae .oai_immediate
+    mov [rbp - OAI_GOT], rax
 
 ;; A heap int, which may be wider than an index.  int_to_i64 truncates
 ;; through __gmpz_get_si, so `[1][2**70]` answered [1]'s first element and
 ;; `chr(2**70)` answered "\x00" -- a wrong ANSWER, not a refusal.  CPython
 ;; raises here; a SLICE bound is the exception, and clamps.
 .oai_to_i64:
-    push rdi
-    push rdi
-    extern int_fits_i64
+    mov [rbp - OAI_RES], rdi
     call int_fits_i64
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - OAI_RES]
     test eax, eax
     jz .oai_too_wide
     call int_to_i64
+.oai_release:
+    mov rdi, [rbp - OAI_GOT]
+    test rdi, rdi
+    jz .oai_out
+    mov [rbp - OAI_RES], rax
+    call obj_decref
+    mov rax, [rbp - OAI_RES]
+.oai_out:
     leave
     ret
 
@@ -761,44 +762,36 @@ oai_body:
     cmp qword [rbp - OAI_MODE], 1
     je .oai_clamp
     cmp qword [rbp - OAI_MODE], 2
-    je .oai_too_wide_seq
-    extern exc_OverflowError_type
-    FAIL exc_OverflowError_type, \
-        "Python int too large to convert to C ssize_t", .oai_fail
+    jae .oai_too_wide_seq
+    SET_EXC exc_OverflowError_type, \
+        "Python int too large to convert to C ssize_t"
+    jmp .oai_wide_refused
 .oai_too_wide_seq:
     ; CPython passes the exception TYPE to PyNumber_AsSsize_t, and every
     ; sequence subscript passes IndexError: `[1][2**70]` is an IndexError
     ; there, not an OverflowError, and the sentence is a different one.
-    extern exc_IndexError_type
-    FAIL exc_IndexError_type, \
-        "cannot fit 'int' into an index-sized integer", .oai_fail
+    lea rdi, [rel exc_IndexError_type]
+    je .oai_cannot_fit
+    lea rdi, [rel exc_OverflowError_type]
+.oai_cannot_fit:
+    CSTRING rsi, "cannot fit '%T' into an index-sized integer"
+    mov rdx, [rbp - OAI_ITEM]
+    call exc_format
+.oai_wide_refused:
+    mov rax, -1
+    jmp .oai_release
 .oai_clamp:
     ; A slice bound past either end is that end, which is what CPython's
     ; _PyEval_SliceIndex does.  The sign is the mpz's: a heap int this wide
     ; always has one.
     lea rdi, [rdi + PyIntObject.mpz]
-    extern __gmpz_cmp_si
     xor esi, esi
     call __gmpz_cmp_si wrt ..plt
     test eax, eax
     mov rax, 0x7FFFFFFFFFFFFFFF
-    jns .oai_clamped
+    jns .oai_release
     mov rax, 0x8000000000000000
-.oai_clamped:
-    leave
-    ret
-
-.oai_bad_index:
-    ; Name what it did return.  CPython says "__index__ returned non-int
-    ; (type str)", and the word that identifies the mistake was the one
-    ; missing.
-    mov [rbp - OAI_GOT], rax
-    mov rsi, rax
-    lea rdi, [rel oai_bad_index_msg]
-    call set_type_error_with_name
-    mov rdi, [rbp - OAI_GOT]
-    DECREF_V rdi, rcx           ; named; nb_index handed it over owned
-    jmp .oai_fail
+    jmp .oai_release
 
 .oai_error:
     ; Name the type.  This is the single funnel for every __index__ context --
@@ -829,6 +822,7 @@ END_FUNC obj_as_index
 OAO_ARG   equ 8
 OAO_GOT   equ 16
 OAO_RES   equ 24
+OAO_KIND  equ 32
 OAO_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global obj_as_index_object
 DEF_FUNC obj_as_index_object, OAO_FRAME
@@ -880,10 +874,28 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     mov [rbp - OAO_GOT], rax
     mov rdi, rax
     call int_unwrap
+    mov [rbp - OAO_RES], rdi
+    mov [rbp - OAO_KIND], rdx
     cmp edx, INT_KIND_I64
-    je .oao_dunder_i64
+    je .oao_strict
     cmp edx, INT_KIND_GMP
     jne .oao_bad_ptr
+.oao_strict:
+    CSTRING rdi, "__index__ returned non-int (type %T).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python."
+    lea rsi, [rbp - OAO_GOT]
+    call str_vformat
+    ERR_NULL .oao_drop
+    mov [rbp - OAO_ARG], rax
+    lea rdi, [rax + PyStrObject.data]
+    call deprecation_warn
+    mov rdi, [rbp - OAO_ARG]
+    mov [rbp - OAO_ARG], rax
+    call obj_decref
+    cmp dword [rbp - OAO_ARG], 0
+    je .oao_drop
+    mov rdi, [rbp - OAO_RES]
+    cmp dword [rbp - OAO_KIND], INT_KIND_I64
+    je .oao_dunder_i64
     INCREF rdi
     mov [rbp - OAO_RES], rdi
     mov rdi, [rbp - OAO_GOT]
@@ -903,6 +915,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     mov rsi, [rbp - OAO_GOT]
     lea rdi, [rel oai_bad_index_msg]
     call set_type_error_with_name
+.oao_drop:
     mov rdi, [rbp - OAO_GOT]
     call obj_decref
     RET_NULL
@@ -985,6 +998,7 @@ END_FUNC obj_as_index_msg
 
 section .rodata
 oai_not_an_index: db "'", 1, "' object cannot be interpreted as an integer", 0
+src_not_a_count: db "can't multiply sequence by non-int of type '", 1, "'", 0
 oai_bad_index_msg: db "__index__ returned non-int (type ", 1, ")", 0
 section .text
 
@@ -1704,93 +1718,14 @@ END_FUNC binop_is_count
 ;; seq_repeat_count(rsi = the count, a Value) -> rax = the count as an i64
 ;; Fails: -1
 ;;
-;; Shared by every sequence's sq_repeat and sq_inplace_repeat (matching
-;; CPython's sequence_repeat / PyNumber_AsSsize_t): accepts __index__ and
-;; raises OverflowError("cannot fit 'int' into an index-sized integer") when
-;; the count exceeds int64 range rather than truncating.
+;; For every sequence's sq_repeat and sq_inplace_repeat.  obj_as_index, with
+;; what CPython's PyNumber_Multiply says of a count that is none.
 ;; ============================================================================
-SRC_ARG   equ 8             ; the count as the caller passed it, for the message
-SRC_HELD  equ 16            ; an __index__ result, owned across the conversion
-SRC_FRAME equ 32            ; + 0 pushes = 16-aligned
-DEF_FUNC seq_repeat_count, SRC_FRAME
-    mov [rbp - SRC_ARG], rsi
-    mov qword [rbp - SRC_HELD], 0
-    V_IS_INT rsi, rax
-    jae .src_have_int
-    V_TEST_PTR rsi, rax
-    ja .src_bad
-    mov rax, [rsi + PyObject.ob_type]
-    IS_TYPE rax, int_type
-    je .src_have_int
-    IS_TYPE rax, bool_type
-    je .src_have_int
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    test rcx, TYPE_FLAG_INT_SUBCLASS
-    jnz .src_have_int
-
-    ; Not an int.  __index__ makes it one, exactly where a subscript would.
-    mov rcx, [rax + PyTypeObject.tp_as_number]
-    test rcx, rcx
-    jz .src_bad
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .src_bad
+DEF_FUNC seq_repeat_count, OAI_FRAME
     mov rdi, rsi
-    call rcx                    ; nb_index answers a Value
-    ERR_PENDING .src_fail
-    test rax, rax
-    jz .src_bad
-    mov [rbp - SRC_HELD], rax
-    mov rsi, rax
-    ; and it has to BE an int; one level only, as obj_as_index does it.
-    V_IS_INT rsi, rax
-    jae .src_have_int
-    V_TEST_PTR rsi, rax
-    ja .src_bad_index
-    mov rax, [rsi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .src_bad_index
-
-.src_have_int:
-    mov rdi, rsi
-    push rdi
-    push rdi
-    call int_fits_i64
-    pop rdi
-    pop rdi
-    test eax, eax
-    jz .src_overflow
-    call int_to_i64
-    mov [rbp - SRC_ARG], rax    ; the answer, across the release below
-    call .src_release
-    mov rax, [rbp - SRC_ARG]
-    leave
-    ret
-
-;; Give back the __index__ result, if there was one.  Every exit needs it.
-.src_release:
-    mov rdi, [rbp - SRC_HELD]
-    test rdi, rdi
-    jz .src_release_done
-    mov qword [rbp - SRC_HELD], 0
-    XDECREF_V rdi, rax
-.src_release_done:
-    ret
-
-.src_bad_index:
-    call .src_release
-    FAIL exc_TypeError_type, "__index__ returned non-int", .src_fail
-.src_overflow:
-    call .src_release
-    FAIL exc_OverflowError_type, "cannot fit 'int' into an index-sized integer", .src_fail
-.src_bad:
-    call .src_release
-    mov rsi, [rbp - SRC_ARG]
-    CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
-    call set_type_error_with_name
-.src_fail:
-    mov rax, -1
-    leave
-    ret
+    mov qword [rbp - OAI_MODE], 3
+    lea rsi, [rel src_not_a_count]
+    jmp oai_body
 END_FUNC seq_repeat_count
 
 
@@ -2128,7 +2063,8 @@ OBO_EXC   equ 40
 OBO_LTYPE equ 48
 OBO_LSLOT equ 56
 OBO_RSLOT equ 64            ; 0 once it has had its turn
-OBO_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+OBO_FLAGS equ 72            ; the operator as it was asked for, NB_CONCAT included
+OBO_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
 extern binary_op_offsets
 extern notimpl_singleton
@@ -2167,7 +2103,8 @@ extern notimpl_singleton
 
 ;; ============================================================================
 ;; obj_binary_op(rdi = left Value, rsi = right Value, edx = an NB_* index, the
-;;   in-place ones from 13 and NB_DIVMOD included) -> rax = the result Value
+;;   in-place ones from 13 and NB_DIVMOD included, with NB_CONCAT or not)
+;;   -> rax = the result Value
 ;; Fails: 0
 ;;
 ;; CPython's binary_iop1 and binary_op1, then what PyNumber_Add and
@@ -2182,7 +2119,8 @@ extern notimpl_singleton
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi
-    mov edx, edx
+    mov [rbp - OBO_FLAGS], rdx
+    movzx edx, dl
     mov [rbp - OBO_OP], rdx
 
     ; A slot runs arbitrary Python, and the caller's operands are usually
@@ -2347,6 +2285,14 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     jmp .obo_error
 
 .obo_unsupported_msg:
+    test dword [rbp - OBO_FLAGS], NB_CONCAT
+    jz .obo_operator
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "'%T' object can't be concatenated"
+    mov rdx, [rbp - OBO_LEFT]
+    call exc_format
+    jmp .obo_error
+.obo_operator:
     ; Python 2's `print >> stream, ...` gets a hint.
     cmp qword [rbp - OBO_OP], 9  ; NB_RSHIFT
     jne .obo_no_hint

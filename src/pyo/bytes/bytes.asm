@@ -4,6 +4,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_isinstance
+extern value_type
 extern mem_fits
 extern str_new_heap
 extern exc_new
@@ -2093,97 +2095,32 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ; an object fell past the buffer test into the iterable road and came back
     ; as "cannot convert 'C' object to bytes".
     ;
-    ; The slot is PEEKED and then called directly rather than going through
-    ; obj_as_index, for one reason: CPython asks PyNumber_AsSsize_t and CLEARS
-    ; a TypeError from it before falling through to PyBytes_FromObject, so an
-    ; __index__ that answers a non-int leaves the argument to be tried as an
-    ; ITERABLE.  obj_as_index raises instead, non-locally, and there would be
-    ; nothing to catch.  Two loads, and only for an argument that is none of
-    ; the four named types above.
+    ; CPython clears a TypeError from it before falling through to the buffer
+    ; and then the iterable, so an __index__ that answers a non-int leaves the
+    ; argument to be tried as those.
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .bls_not_index
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .bls_not_index
-    call rcx                    ; nb_index answers an owned Value
-    test rax, rax
-    jnz .bls_index_got
-    ; CPython clears TypeError from __index__ and falls through to buffer/iterable
-    ; (issues #29159 and #34974).
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .bls_not_index
+    mov rsi, rdi
+    call seq_repeat_count       ; its refusals are this one's, but for a TypeError
+    ERR_M1 .bls_index_failed
+    mov rbx, rax
+    jmp .bls_count_have
+.bls_index_failed:
     mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .bls_propagate
-    mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_TypeError_type]
-    call type_is_subtype
+    call exc_isinstance         ; err: static exc type cannot fail
     test eax, eax
     jz .bls_propagate
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
+    ; The road resumed at expects rdi = the argument and rax = its type.
     mov rdi, [rbp - BLS_ARGS]
     mov rdi, [rdi]
     mov rax, [rdi + PyObject.ob_type]
-    jmp .bls_not_index
-.bls_index_got:
-    mov [rbp - BLS_IDXOBJ], rax
-    V_IS_INT rax, rcx
-    jae .bls_index_immediate
-    V_TEST_PTR rax, rcx
-    ja .bls_index_not_int       ; a float immediate is not an int
-    mov rcx, [rax + PyObject.ob_type]
-    REQUIRE_INT_TYPE rcx, rsi, .bls_index_not_int
-
-    ; A heap int, which may be wider than an index.
-    mov rdi, rax
-    call int_fits_i64
-    test eax, eax
-    jz .bls_index_overflow
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call int_to_i64
-    mov rbx, rax
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call obj_decref
-    jmp .bls_count_have
-
-.bls_index_immediate:
-    V_TO_I64 rax
-    mov rbx, rax
-    jmp .bls_count_have
-
-.bls_index_not_int:
-    ; __index__ answered something that is not an int at all.  Nothing was
-    ; raised, so falling through to the iterable road IS CPython's cleared
-    ; TypeError: bytes(C()) for such a C is "cannot convert 'C' object to
-    ; bytes", unless C is also iterable, in which case it is iterated.
-    ;
-    ; The road resumed at expects rdi = the argument and rax = its TYPE, the
-    ; two the dispatch above set up.  Both were spent getting here, so both are
-    ; put back; reading a float immediate's bits as a type was a segfault.
-    mov rdi, [rbp - BLS_IDXOBJ]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - BLS_ARGS]
-    mov rdi, [rdi]
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .bls_not_index
-
-.bls_index_overflow:
-    ; Named for the ORIGINAL argument, as PyNumber_AsSsize_t names it:
-    ; bytes(2**70) says 'int' and bytes(C()) says 'C'.
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call obj_decref
-    mov rdi, [rbp - BLS_ARGS]
-    mov rdi, [rdi]
-    extern value_type
-    call value_type
-    mov rsi, rax
-    CSTRING rdi, `cannot fit '\x01' into an index-sized integer`
-    call type_name_message
-    mov rsi, rax
-    lea rdi, [rel exc_OverflowError_type]
-    call set_exception
-    jmp .bls_fail
 
 .bls_not_index:
     IS_TYPE rax, str_type

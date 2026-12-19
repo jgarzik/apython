@@ -201,9 +201,9 @@ DEF_FUNC math_to_double, MTD_FRAME
     mov rcx, [rax + PyNumberMethods.nb_float]
     test rcx, rcx
     jnz .mtd_call
-    mov rcx, [rax + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .mtd_no
+    cmp qword [rax + PyNumberMethods.nb_index], 0
+    je .mtd_no
+    lea rcx, [rel obj_as_index_object]
 .mtd_call:
     mov rdi, [rbp - MTD_VAL]
     call rcx

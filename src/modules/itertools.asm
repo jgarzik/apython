@@ -6,6 +6,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_add
+extern obj_as_index_object
 extern ap_malloc
 extern gc_alloc
 extern gc_track
@@ -22,7 +24,6 @@ extern tuple_new
 extern list_from_iterable
 extern obj_richcompare_bool
 extern set_exception
-extern int_type
 extern int_to_i64
 extern list_method_sort
 extern type_type
@@ -335,72 +336,25 @@ END_FUNC get_iterator_opt
 ;; iterable first and raises TypeError).  If 0 with current_exception != 0,
 ;; __index__ itself raised and the caller propagates it.
 ;; ============================================================================
-DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
-    push rbx
-    V_IS_INT rdi, rax
-    jae .eps_smallint
-    V_TEST_PTR rdi, rax
-    ja .eps_not_int
-    mov rbx, rdi
-    mov rax, [rbx + PyObject.ob_type]
-    IS_TYPE rax, int_type
-    je .eps_exact_int
-    extern bool_type
-    IS_TYPE rax, bool_type
-    je .eps_bool
+EPS_VAL   equ 8
+EPS_FRAME equ 16
+DEF_FUNC_LOCAL enum_parse_start, EPS_FRAME ; + 0 pushes = 16, 16-aligned
+    mov [rbp - EPS_VAL], rdi
+    call value_type
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
-    jnz .eps_int_sub
-    mov rcx, [rax + PyTypeObject.tp_as_number]
-    test rcx, rcx
-    jz .eps_not_int
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .eps_not_int
-    mov rdi, rbx
-    call rcx                    ; returns owned int (or subclass) Value, or 0
+    jnz .convert
+    mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
-    jz .eps_not_int             ; exception pending if __index__ raised
-    V_IS_INT rax, rdx
-    jae .eps_done
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
-    je .eps_done
-    ; Normalize int subclass / bool returned by __index__ to exact int.
-    mov rbx, rax
-    mov rdi, rbx
-    mov rsi, V_INT(0)
-    extern int_add
-    call int_add
-    push rax
-    push rax
-    mov rdi, rbx
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    jmp .eps_done
-.eps_int_sub:
-    mov rdi, rbx
-    mov rsi, V_INT(0)
-    call int_add
-    jmp .eps_done
-.eps_bool:
-    mov rax, V_INT(0)
-    CMP_SYM rbx, bool_true
-    jne .eps_done
-    mov rax, V_INT(1)
-    jmp .eps_done
-.eps_exact_int:
-    INCREF rbx
-    mov rax, rbx
-    jmp .eps_done
-.eps_smallint:
-    mov rax, rdi
-    jmp .eps_done
-.eps_not_int:
-    xor eax, eax
-.eps_done:
-    pop rbx
+    jz .no
+    cmp qword [rax + PyNumberMethods.nb_index], 0
+    je .no
+.convert:
+    mov rdi, [rbp - EPS_VAL]
+    call obj_as_index_object    ; err: 0 is this function's too
+    leave
+    ret
+.no:
+    RET_NULL
     leave
     ret
 END_FUNC enum_parse_start
