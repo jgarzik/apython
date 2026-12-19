@@ -1974,14 +1974,14 @@ END_FUNC buf_read1_unlocked
 
 ;; ============================================================================
 ;; buf_peek_unlocked(rdi = self, rsi = size) -> rax = owned bytes or 0
+;; The size is a hint nothing heeds, as in CPython: the answer is what is
+;; buffered, and only an empty buffer reads the stream, once.
 ;; Fails: 0
 ;; Caller MUST hold buf_lock_enter(self).
 ;; ============================================================================
-DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
+DEF_FUNC buf_peek_unlocked, 8   ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
     mov rbx, rdi
-    mov r12, rsi
 
     call buf_check_detached
     ERR_NULL .bpk_fail
@@ -1998,65 +1998,22 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     ERR_M1 .bpk_fail
 .bpk_no_flush:
 
-    ; want = clamp(size, 0, b_size)
-    test r12, r12
-    jns .bpk_clamp_hi
-    xor r12d, r12d
-.bpk_clamp_hi:
-    cmp r12, [rbx + PyBufferedObject.b_size]
-    cmovg r12, [rbx + PyBufferedObject.b_size]
+    ; What is buffered is the answer, however much was asked for.
+    mov rcx, [rbx + PyBufferedObject.b_read_end]
+    cmp rcx, [rbx + PyBufferedObject.b_pos]
+    jg .bpk_return_buf
 
-    ; Compute have = readahead
-    xor ecx, ecx
-    mov rdx, [rbx + PyBufferedObject.b_read_end]
-    test rdx, rdx
-    js .bpk_have_set
-    mov rax, [rbx + PyBufferedObject.b_pos]
-    mov rcx, rdx
-    sub rcx, rax
-    jns .bpk_have_set
-    xor ecx, ecx
-.bpk_have_set:
-    test rcx, rcx
-    jle .bpk_refill
-    cmp rcx, r12
-    jge .bpk_return_buf
-
-.bpk_refill:
-    ; Compact existing readahead to offset 0, then read up to b_size - have
-    test rcx, rcx
-    jz .bpk_compacted
-    mov rax, [rbx + PyBufferedObject.b_pos]
-    test rax, rax
-    jz .bpk_compacted
-    mov rdi, [rbx + PyBufferedObject.b_buf]
-    lea rsi, [rdi + rax]
-    mov rdx, rcx
-    push rcx
-    sub rsp, 8
-    call ap_memmove
-    add rsp, 8
-    pop rcx
-.bpk_compacted:
     mov qword [rbx + PyBufferedObject.b_pos], 0
-    mov [rbx + PyBufferedObject.b_read_end], rcx
-    mov rdx, [rbx + PyBufferedObject.b_size]
-    sub rdx, rcx
-    jle .bpk_return_buf
+    mov qword [rbx + PyBufferedObject.b_read_end], 0
     mov rdi, rbx
     mov rsi, [rbx + PyBufferedObject.b_buf]
-    add rsi, rcx
-    push rcx
-    sub rsp, 8
+    mov rdx, [rbx + PyBufferedObject.b_size]
     call buf_raw_read_into      ; err: -1 / -2 checked below
-    add rsp, 8
-    pop rcx
     cmp rax, -2
-    je .bpk_return_buf          ; EAGAIN: return whatever is buffered
+    je .bpk_empty               ; EAGAIN
     test rax, rax
     js .bpk_fail
-    add rcx, rax
-    mov [rbx + PyBufferedObject.b_read_end], rcx
+    mov [rbx + PyBufferedObject.b_read_end], rax
 
 .bpk_return_buf:
     mov rcx, [rbx + PyBufferedObject.b_read_end]
@@ -2069,14 +2026,12 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     add rdi, rax
     mov rsi, rcx
     call bytes_from_data
-    pop r12
     pop rbx
     leave
     ret
 .bpk_empty:
     xor edi, edi
     call bytes_new
-    pop r12
     pop rbx
     leave
     ret
@@ -2086,7 +2041,6 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     call set_exception
 .bpk_fail:
     RET_NULL
-    pop r12
     pop rbx
     leave
     ret
