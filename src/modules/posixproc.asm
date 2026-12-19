@@ -1150,8 +1150,6 @@ section .text
 ;;   posix_putenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;;   posix_unsetenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;; ============================================================================
-POSIX_PATH_KIND_PLAIN equ 0     ; matches posixpath.asm
-
 %macro PXE_PATH_DONE 1          ; %1 = a frame slot holding what rdx returned
     mov rdi, %1
     test rdi, rdi
@@ -1182,16 +1180,16 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     mov rbx, rdi
 
     mov rdi, [rbx]
-    CSTRING rsi, "putenv: name"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .ppe_fail
     mov [rbp - PPE_NAME], rax
     mov [rbp - PPE_ON], rdx
 
     mov rdi, [rbx + ARG1]
-    CSTRING rsi, "putenv: value"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .ppe_fail
     mov [rbp - PPE_VALUE], rax
@@ -1267,8 +1265,8 @@ DEF_FUNC_LOCAL posix_unsetenv, PUE_FRAME
     mov rbx, rdi
 
     mov rdi, [rbx]
-    CSTRING rsi, "unsetenv: name"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .pue_fail
     mov [rbp - PUE_NAME], rax

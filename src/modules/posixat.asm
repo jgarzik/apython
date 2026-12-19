@@ -10,6 +10,7 @@
 %include "posix.inc"
 %include "src/include/macros.inc"
 %include "attach.inc"
+%include "posixpath.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "audit.inc"
@@ -618,12 +619,14 @@ PU_PVAL  equ 32
 PU_POWN  equ 40
 PU_DFD   equ 48
 PU_FLAG  equ 56
-PU_FRAME equ 64             ; + 2 pushes = 80
+PU_WHO   equ 64
+PU_FRAME equ 64             ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
     push rbx
     push r12
     mov [rbp - PU_ARGS], rdi
     mov [rbp - PU_FLAG], rdx
+    mov [rbp - PU_WHO], rcx
     mov qword [rbp - PU_POWN], 0
     mov qword [rbp - PU_DFD], PAT_AT_FDCWD
 
@@ -659,13 +662,7 @@ DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
 .pu_have_pv:
     mov [rbp - PU_PVAL], rax
     mov rdi, rax
-    cmp qword [rbp - PU_FLAG], 0
-    jne .pu_rmdir_lbl
-    CSTRING rsi, "unlink: path"
-    jmp .pu_path_call
-.pu_rmdir_lbl:
-    CSTRING rsi, "rmdir: path"
-.pu_path_call:
+    mov rsi, [rbp - PU_WHO]
     mov edx, PAT_KIND_PLAIN
     call posix_path_arg
     ERR_NULL .pu_fail
@@ -735,12 +732,21 @@ END_FUNC pat_unlink_common
 
 ;; pat_unlink(rdi = args, rsi = nargs) -> None
 DEF_FUNC_BARE_LOCAL pat_unlink
+    CSTRING rcx, "unlink: path"
     xor edx, edx
     jmp pat_unlink_common
 END_FUNC pat_unlink
 
+;; pat_remove(rdi = args, rsi = nargs) -> None
+DEF_FUNC_BARE_LOCAL pat_remove
+    CSTRING rcx, "remove: path"
+    xor edx, edx
+    jmp pat_unlink_common
+END_FUNC pat_remove
+
 ;; pat_rmdir(rdi = args, rsi = nargs) -> None
 DEF_FUNC_BARE_LOCAL pat_rmdir
+    CSTRING rcx, "rmdir: path"
     mov edx, PAT_AT_REMOVEDIR
     jmp pat_unlink_common
 END_FUNC pat_rmdir
@@ -895,12 +901,16 @@ PRN_DOWN  equ 80
 PRN_SDFD  equ 88
 PRN_DDFD  equ 96
 PRN_FLW   equ 104
-PRN_FRAME equ 112           ; + 2 pushes = 128
+PRN_SWHO  equ 112
+PRN_DWHO  equ 120
+PRN_FRAME equ 128           ; + 2 pushes = 144, 16-aligned
 DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     push rbx
     push r12
     mov [rbp - PRN_ARGS], rdi
     mov [rbp - PRN_ISLK], rdx
+    mov [rbp - PRN_SWHO], rcx
+    mov [rbp - PRN_DWHO], r8
     mov qword [rbp - PRN_SOWN], 0
     mov qword [rbp - PRN_DOWN], 0
     mov qword [rbp - PRN_SDFD], PAT_AT_FDCWD
@@ -987,13 +997,7 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     mov [rbp - PRN_DVAL], rax
 
     mov rdi, [rbp - PRN_SVAL]
-    cmp qword [rbp - PRN_ISLK], 0
-    jne .prn_lk_slbl
-    CSTRING rsi, "rename: src"
-    jmp .prn_s_call
-.prn_lk_slbl:
-    CSTRING rsi, "link: src"
-.prn_s_call:
+    mov rsi, [rbp - PRN_SWHO]
     mov edx, PAT_KIND_PLAIN
     call posix_path_arg
     ERR_NULL .prn_fail
@@ -1001,13 +1005,7 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
     mov [rbp - PRN_SOWN], rdx
 
     mov rdi, [rbp - PRN_DVAL]
-    cmp qword [rbp - PRN_ISLK], 0
-    jne .prn_lk_dlbl
-    CSTRING rsi, "rename: dst"
-    jmp .prn_d_call
-.prn_lk_dlbl:
-    CSTRING rsi, "link: dst"
-.prn_d_call:
+    mov rsi, [rbp - PRN_DWHO]
     mov edx, PAT_KIND_PLAIN
     call posix_path_arg
     ERR_NULL .prn_fail_s
@@ -1121,12 +1119,24 @@ END_FUNC pat_two_path_common
 
 ;; pat_rename(rdi = args, rsi = nargs) -> None
 DEF_FUNC_BARE_LOCAL pat_rename
+    CSTRING rcx, "rename: src"
+    CSTRING r8, "rename: dst"
     xor edx, edx
     jmp pat_two_path_common
 END_FUNC pat_rename
 
+;; pat_replace(rdi = args, rsi = nargs) -> None; rename(2) already replaces
+DEF_FUNC_BARE_LOCAL pat_replace
+    CSTRING rcx, "replace: src"
+    CSTRING r8, "replace: dst"
+    xor edx, edx
+    jmp pat_two_path_common
+END_FUNC pat_replace
+
 ;; pat_link(rdi = args, rsi = nargs) -> None
 DEF_FUNC_BARE_LOCAL pat_link
+    CSTRING rcx, "link: src"
+    CSTRING r8, "link: dst"
     mov edx, 1
     jmp pat_two_path_common
 END_FUNC pat_link
@@ -1661,8 +1671,7 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov rax, [rcx + 8]
 .pcw_have_u:
     mov rdi, rax
-    call obj_as_index
-    ERR_M1 .pcw_fail
+    ID_ARG "uid", .pcw_fail
     mov [rbp - PCH_UID], rax
 
     ; gid (pos 2 or kw "gid")
@@ -1679,8 +1688,7 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov rax, [rcx + 16]
 .pcw_have_g:
     mov rdi, rax
-    call obj_as_index
-    ERR_M1 .pcw_fail
+    ID_ARG "gid", .pcw_fail
     mov [rbp - PCH_GID], rax
 
     ; path (pos 0 or kw "path")
@@ -2682,11 +2690,11 @@ DEF_FUNC posixat_register, PAR_FRAME
     MODULE_ADD_FUNC_KW pat_stat,     pat_n_stat
     MODULE_ADD_FUNC_KW pat_lstat,    pat_n_lstat
     MODULE_ADD_FUNC_KW pat_unlink,   pat_n_unlink
-    MODULE_ADD_FUNC_KW pat_unlink,   pat_n_remove
+    MODULE_ADD_FUNC_KW pat_remove,   pat_n_remove
     MODULE_ADD_FUNC_KW pat_rmdir,    pat_n_rmdir
     MODULE_ADD_FUNC_KW pat_mkdir,    pat_n_mkdir
     MODULE_ADD_FUNC_KW pat_rename,   pat_n_rename
-    MODULE_ADD_FUNC_KW pat_rename,   pat_n_replace
+    MODULE_ADD_FUNC_KW pat_replace,  pat_n_replace
     MODULE_ADD_FUNC_KW pat_link,     pat_n_link
     MODULE_ADD_FUNC_KW pat_symlink,  pat_n_symlink
     MODULE_ADD_FUNC_KW pat_readlink, pat_n_readlink

@@ -757,9 +757,12 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
         # what imports this), so the lookup is done by hand.
         fspath = getattr(type(file), "__fspath__", None)
         if fspath is not None:
-            file = fspath(file)
-            if not isinstance(file, (str, bytes)):
-                raise TypeError("expected __fspath__() to return str or bytes")
+            path = fspath(file)
+            if not isinstance(path, (str, bytes)):
+                raise TypeError("expected %s.__fspath__() to return str or "
+                                "bytes, not %s" % (type(file).__name__,
+                                                   type(path).__name__))
+            file = path
         if not isinstance(file, (str, bytes)):
             # CPython names the kinds it takes rather than showing the value:
             # "expected str, bytes or os.PathLike object, not float".  The old

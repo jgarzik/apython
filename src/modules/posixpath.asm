@@ -4,7 +4,7 @@
 ; Shared path-conversion helpers for posix and _io.FileIO: posix_path_arg
 ; turns str, str subclasses, bytes, bytes subclasses, or one __fspath__ step
 ; into a NUL-terminated C string while rejecting embedded NULs before reaching
-; the kernel.  POSIX_PATH_KIND_IO selects _io's error wording.
+; the kernel.
 ;
 ; The message builders it calls -- posix_typename_of, posix_copy_bounded,
 ; posix_set_typename -- and the buffer they write into stay in posix.asm,
@@ -22,24 +22,20 @@ extern bytes_from_data
 extern str_new_heap
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern exc_UnicodeEncodeError_type
 extern obj_decref
 extern set_exception
 extern str_type
 extern bytes_type
-extern posix_copy_bounded
-extern posix_typename_of
-extern pm_msgbuf
-extern pm_msg_fspath
-extern pm_msg_path
-extern pm_msg_shouldbe
-extern pm_msg_not
-extern pm_msg_io
-extern pm_msg_expected
-extern pm_kind_plain
-extern pm_kind_fd
-extern pm_kind_fd_none
+extern co_raise_surrogate_err
 extern dunder_call_1
+extern exc_format
+
+global posix_path_type_err
+
+section .rodata
+pp_kind_plain:   db " or os.PathLike", 0
+pp_kind_fd:      db ", os.PathLike or integer", 0
+pp_kind_fd_none: db ", os.PathLike, integer or None", 0
 
 section .text
 
@@ -105,14 +101,12 @@ END_FUNC posix_embedded_nul
 ;; name or a path out of what it finds has to build it of the argument's own
 ;; kind.  Callers that only pass the string to a syscall ignore it.
 ;;
-;; Every refusal -- a bad type, an embedded NUL, a __fspath__ that raised or
-;; answered something that is not a path -- is 0 with the exception pending.
+;; Every refusal -- a bad type, an embedded NUL, a surrogate that stands for
+;; no byte, a __fspath__ that raised or answered something that is not a path
+;; -- is 0 with the exception pending.  With a prefix the wording is that of
+;; CPython's path_t converter, which names the function, the argument and the
+;; kinds it takes; without one it is PyUnicode_FSConverter's.
 ;; Fails: 0
-;;
-;; CPython names the function and the argument in its refusal -- "stat: path
-;; should be string, bytes, os.PathLike or integer, not float" -- and lists
-;; the kinds THAT function takes.  This said only "path should be string,
-;; bytes, or os.PathLike, not float" for all thirteen callers.
 global posix_path_arg
 DEF_FUNC posix_path_arg, PPA_FRAME
     mov [rbp - PPA_WHO], rsi
@@ -241,13 +235,27 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     inc r10
     jmp .ppa_sd_loop
 .ppa_sd_bad_surr:
-    mov rdi, rax
+    ; The error names the characters by position: a byte that starts one is
+    ; any that is not 10xxxxxx.
+    mov [rbp - PPA_PTR], rax
+    xor esi, esi                ; code points before the surrogate
+    xor ecx, ecx
+.ppa_sd_count:
+    cmp rcx, r10
+    jae .ppa_sd_raise
+    mov dl, [r8 + rcx]
+    and dl, 0xC0
+    cmp dl, 0x80
+    setne dl
+    movzx edx, dl
+    add rsi, rdx
+    inc rcx
+    jmp .ppa_sd_count
+.ppa_sd_raise:
+    call co_raise_surrogate_err ; err: it always raises
+    mov rdi, [rbp - PPA_PTR]
     call obj_decref
-    POSIX_PATH_DONE [rbp - PPA_OWNED]
-    lea rdi, [rel exc_UnicodeEncodeError_type]
-    CSTRING rsi, "surrogates not allowed"
-    call set_exception
-    jmp .ppa_fail_out
+    jmp .ppa_propagate
 .ppa_sd_done:
     mov byte [r9 + r11], 0
     mov [rax + PyBytesObject.ob_size], r11
@@ -297,104 +305,93 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     jmp .ppa_fail_out
 
 .ppa_embedded_nul:
-    ; The __fspath__ result is still held here, and set_exception does not
-    ; abandon the frame -- but releasing before setting keeps the order the
-    ; other arms use.
-    POSIX_PATH_DONE [rbp - PPA_OWNED]
-    lea rdi, [rel exc_ValueError_type]
-    CSTRING rsi, "embedded null byte"
-    call set_exception
-    jmp .ppa_fail_out
+    mov rdi, [rbp - PPA_WHO]
+    call posix_path_nul_err
+    jmp .ppa_propagate
 
 .ppa_bad:
-    ; Two different failures share this label: the argument was never a path,
-    ; or its __fspath__ handed back something that is not one.  CPython words
-    ; them differently, and the second names the class.
-    mov rax, [rbp - PPA_ORIG]
-    cmp rax, [rbp - PPA_VAL]
-    je .ppa_bad_plain
-
-    lea rdi, [rel pm_msgbuf]
-    lea rsi, [rel pm_msg_expected]
-    mov edx, 40
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rbp - PPA_ORIG]
-    call posix_typename_of
-    mov rdi, rax
-    lea rsi, [rel pm_msg_fspath]
-    mov edx, 60
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rbp - PPA_VAL]
-    call posix_typename_of
-    POSIX_PATH_DONE [rbp - PPA_OWNED]
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel pm_msgbuf]
-    call set_exception
-    jmp .ppa_fail_out
-
-.ppa_bad_plain:
-    POSIX_PATH_DONE [rbp - PPA_OWNED]
-    cmp qword [rbp - PPA_KINDS], POSIX_PATH_KIND_IO
-    je .ppa_bad_io
-    lea rdi, [rel pm_msgbuf]
-    mov rsi, [rbp - PPA_WHO]
-    test rsi, rsi
-    jz .ppa_no_who
-    mov edx, 40                     ; the prefix already reads "<func>: <arg>"
-    call posix_copy_bounded
-    mov rdi, rax
-    jmp .ppa_kinds
-.ppa_bad_io:
-    lea rdi, [rel pm_msgbuf]
-    lea rsi, [rel pm_msg_io]
-    mov edx, 56
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rbp - PPA_VAL]
-    call posix_typename_of
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel pm_msgbuf]
-    call set_exception
-    jmp .ppa_fail_out
-.ppa_no_who:
-    lea rsi, [rel pm_msg_path]
-    mov edx, 8
-    call posix_copy_bounded
-    mov rdi, rax
-.ppa_kinds:
-    lea rsi, [rel pm_msg_shouldbe]
-    mov edx, 32
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rcx, [rbp - PPA_KINDS]
-    lea rsi, [rel pm_kind_plain]
-    cmp rcx, POSIX_PATH_KIND_FD
-    je .ppa_kind_fd
-    cmp rcx, POSIX_PATH_KIND_FD_NONE
-    je .ppa_kind_fd_none
-    jmp .ppa_kind_copy
-.ppa_kind_fd:
-    lea rsi, [rel pm_kind_fd]
-    jmp .ppa_kind_copy
-.ppa_kind_fd_none:
-    lea rsi, [rel pm_kind_fd_none]
-.ppa_kind_copy:
-    mov edx, 48
-    call posix_copy_bounded
-    mov rdi, rax
-    lea rsi, [rel pm_msg_not]
-    mov edx, 8
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rbp - PPA_VAL]
-    call posix_typename_of
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel pm_msgbuf]
-    call set_exception
-    jmp .ppa_fail_out
+    mov rdi, [rbp - PPA_WHO]
+    mov rsi, [rbp - PPA_KINDS]
+    mov rdx, [rbp - PPA_ORIG]
+    mov rcx, [rbp - PPA_VAL]
+    call posix_path_type_err
+    jmp .ppa_propagate
 END_FUNC posix_path_arg
+
+;; ============================================================================
+;; posix_path_type_err(rdi = "<func>: <arg>" or 0, rsi = the accepted kinds,
+;;                     rdx = the argument, rcx = the argument, or what its
+;;                     __fspath__ answered) -> rax = 0
+;; The TypeError for an argument that is not a path.
+;; ============================================================================
+DEF_FUNC posix_path_type_err
+    cmp rdx, rcx
+    jne .bad_result
+    test rdi, rdi
+    jz .no_name
+    mov r8, rdx
+    mov rdx, rdi
+    lea rcx, [rel pp_kind_plain]
+    cmp rsi, POSIX_PATH_KIND_FD
+    jne .not_fd
+    lea rcx, [rel pp_kind_fd]
+.not_fd:
+    cmp rsi, POSIX_PATH_KIND_FD_NONE
+    jne .have_kind
+    lea rcx, [rel pp_kind_fd_none]
+.have_kind:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%s should be string, bytes%s, not %T"
+    call exc_format
+    leave
+    ret
+.no_name:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "expected str, bytes or os.PathLike object, not %T"
+    call exc_format
+    leave
+    ret
+.bad_result:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "expected %T.__fspath__() to return str or bytes, not %T"
+    call exc_format
+    leave
+    ret
+END_FUNC posix_path_type_err
+
+;; ============================================================================
+;; posix_path_nul_err(rdi = "<func>: <arg>" or 0) -> rax = 0
+;; The ValueError for a path with a NUL in it.
+;; ============================================================================
+PNE_FUNC  equ 48            ; the function's name, cut from the prefix
+PNE_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL posix_path_nul_err, PNE_FRAME
+    test rdi, rdi
+    jz .no_name
+    lea rdx, [rbp - PNE_FUNC]
+    xor eax, eax
+.copy:
+    mov cl, [rdi + rax]
+    cmp cl, ':'
+    je .copied
+    mov [rdx + rax], cl
+    inc eax
+    cmp eax, PNE_FUNC - 1
+    jb .copy
+.copied:
+    mov byte [rdx + rax], 0
+    lea rcx, [rdi + rax + 2]
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "%s: embedded null character in %s"
+    call exc_format
+    leave
+    ret
+.no_name:
+    SET_EXC exc_ValueError_type, "embedded null byte"
+    xor eax, eax
+    leave
+    ret
+END_FUNC posix_path_nul_err
 
 ;; ============================================================================
 ;; posix_fs_decode_bytes(rdi = const uint8_t *data, rsi = size_t len)
@@ -750,10 +747,10 @@ PNP_LEN     equ 48
 PNP_OUT     equ 56
 PNP_SLASHES equ 64
 PNP_DEPTH   equ 72
-PNP_FRAME   equ 80              ; + 3 pushes = 104? Wait: 80 + 24 = 104 -> use 88!
-PNP_FRAME_A equ 88              ; + 3 pushes = 112, 16-aligned
+PNP_ORIG    equ 80
+PNP_FRAME   equ 88              ; + 3 pushes = 112, 16-aligned
 global posix_path_normpath
-DEF_FUNC posix_path_normpath, PNP_FRAME_A
+DEF_FUNC posix_path_normpath, PNP_FRAME
     push rbx
     push r12
     push r13
@@ -763,6 +760,7 @@ DEF_FUNC posix_path_normpath, PNP_FRAME_A
 
     mov rax, [rdi + ARG0]
     mov [rbp - PNP_VAL], rax
+    mov [rbp - PNP_ORIG], rax
     mov qword [rbp - PNP_OWNED], 0
 
 .pnp_classify:
@@ -966,7 +964,11 @@ DEF_FUNC posix_path_normpath, PNP_FRAME_A
     SET_EXC exc_TypeError_type, "_path_normpath() takes exactly 1 argument"
     jmp .pnp_fail_early
 .pnp_bad_type:
-    SET_EXC exc_TypeError_type, "_path_normpath: path should be string, bytes or os.PathLike"
+    CSTRING rdi, "_path_normpath: path"
+    mov esi, POSIX_PATH_KIND_PLAIN
+    mov rdx, [rbp - PNP_ORIG]
+    mov rcx, [rbp - PNP_VAL]
+    call posix_path_type_err
 .pnp_fail:
     mov rdi, [rbp - PNP_OWNED]
     test rdi, rdi

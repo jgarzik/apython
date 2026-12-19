@@ -1158,10 +1158,10 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     cmp qword [rbp - FI_CLOSEFD], 0
     je .fi_closefd_path
     ; Convert via posix_path_arg so str, str subclasses, bytes, bytes
-    ; subclasses, and os.PathLike are all accepted with _io's error wording
+    ; subclasses, and os.PathLike are all accepted with the converter's wording
     ; and embedded-NUL rejection (a C path stops at its first NUL).
-    xor esi, esi                ; the whole sentence comes from the kind
-    mov edx, 3                  ; POSIX_PATH_KIND_IO: _io's own sentence
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .fi_path_refused   ; 0 with the exception already pending
     mov [rbp - FI_PATHOBJ], rdx

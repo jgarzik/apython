@@ -25,6 +25,8 @@ extern exc_KeyError_type
 extern exc_MemoryError_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
+extern exc_format
+extern value_type
 extern list_append
 extern list_new
 extern module_new
@@ -494,7 +496,12 @@ DEF_FUNC_LOCAL grp_getgrnam_fn, GGN_FRAME
     FAIL exc_MemoryError_type, "out of memory", .fail
 
 .bad_type:
-    FAIL exc_TypeError_type, "getgrnam() argument must be str", .fail
+    mov rdi, rbx
+    call value_type
+    mov rdx, rax
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "getgrnam() argument 'name' must be str, not %A"
+    call exc_format
 .fail:
     RET_NULL
     pop r12

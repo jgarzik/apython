@@ -19,6 +19,7 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posixpath.inc"
 %include "posix.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
@@ -859,7 +860,7 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     jnz .psd_int_fd
 .psd_path_arg:
     CSTRING rsi, "scandir: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    mov edx, POSIX_PATH_KIND_FD_NONE
     call posix_path_arg
     ERR_NULL .psd_fail
     mov rbx, rax

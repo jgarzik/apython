@@ -2322,7 +2322,8 @@ EV_BLT   equ 48
 EV_OWNLOC equ 56         ; a locals dict we materialised, ours to release
 EV_DEC   equ 64          ; decoded PyStrObject* for PEP 263 bytes source, or 0
 EV_CLOS  equ 72          ; exec's closure= tuple (borrowed), or 0
-EV_FRAME equ 88          ; + 3 pushes = 112
+EV_ISBYTES equ 80        ; the source is a bytes-like
+EV_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 
 section .bss
 ; Set by ev_resolve_ns when it had to build the locals mapping itself; the
@@ -2717,6 +2718,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]
+    extern comp_check_source
     extern comp_extract_source_buf
     call comp_extract_source_buf        ; err: rax==0 && rdx!=0 jumps to .propagate
     test rax, rax
@@ -2728,8 +2730,15 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     mov qword [rbp - EV_DEC], 0
     mov r12, rax
     mov r13, [rbp - EV_CODE]
-    test rdx, rdx
-    jz .strip
+    mov [rbp - EV_ISBYTES], rdx
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, edx
+    mov rdx, r13
+    call comp_check_source
+    ERR_NULL .propagate
+    cmp qword [rbp - EV_ISBYTES], 0
+    je .strip
     ; bytes-like source may carry a PEP 263 coding cookie or UTF-8 BOM.
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
@@ -2931,8 +2940,15 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     mov qword [rbp - EV_DEC], 0
     mov r12, rax
     mov r13, [rbp - EV_CODE]
-    test rdx, rdx
-    jz .ex_have_src
+    mov [rbp - EV_ISBYTES], rdx
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, edx
+    mov rdx, r13
+    call comp_check_source
+    ERR_NULL .propagate
+    cmp qword [rbp - EV_ISBYTES], 0
+    je .ex_have_src
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
     push rax

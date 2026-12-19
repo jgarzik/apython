@@ -7,6 +7,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "attach.inc"
+%include "posixpath.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "errno.inc"
@@ -717,16 +718,22 @@ DEF_FUNC_LOCAL pio_parse_follow_kw, PFK_FRAME
     ret
 END_FUNC pio_parse_follow_kw
 
-;; pio_path_or_fd(rdi = Value, rsi = is_fd_out*, rdx = own_out*) -> rax = cstr_or_fd, r8 = 0/-1
+;; pio_path_or_fd(rdi = Value, rsi = is_fd_out*, rdx = own_out*,
+;;                rcx = "<func>: path", r8 = the accepted kinds)
+;;   -> rax = cstr_or_fd, r8 = 0/-1
 ;; Fails: -1
 POF_ISFD  equ 8
 POF_OWN   equ 16
-POF_FRAME equ 32
+POF_WHO   equ 24
+POF_KINDS equ 32
+POF_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     push rbx
     push r12
     mov [rbp - POF_ISFD], rsi
     mov [rbp - POF_OWN], rdx
+    mov [rbp - POF_WHO], rcx
+    mov [rbp - POF_KINDS], r8
     mov qword [rsi], 0
     mov qword [rdx], 0
     ; Integer immediate or int subclass -> fd
@@ -740,8 +747,8 @@ DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     jnz .pof_int
 .pof_path:
     mov rdi, rbx
-    xor esi, esi
-    mov edx, -1
+    mov rsi, [rbp - POF_WHO]
+    mov rdx, [rbp - POF_KINDS]
     call posix_path_arg
     ERR_NULL .pof_err
     mov rcx, [rbp - POF_OWN]
@@ -802,6 +809,8 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "getxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .gxa_fail
@@ -809,8 +818,8 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "getxattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .gxa_fail
     mov [rbp - XA_ATTR], rax
@@ -963,6 +972,8 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "setxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .sxa_fail
@@ -970,8 +981,8 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "setxattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .sxa_fail
     mov [rbp - XA_ATTR], rax
@@ -1118,6 +1129,8 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "removexattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .rxa_fail
@@ -1125,8 +1138,8 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "removexattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .rxa_fail
     mov [rbp - XA_ATTR], rax
@@ -1238,6 +1251,8 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     mov [rbp - XA_FLAGS], rdi
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "listxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD_NONE
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .lxa_fail

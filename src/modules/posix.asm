@@ -45,9 +45,9 @@ extern obj_decref
 extern set_exception
 extern set_oserror
 extern set_oserror_owned
-extern set_oserror_owned2
-extern set_type_error_with_name
 extern exc_TypeError_type
+extern exc_format
+extern posix_path_type_err
 extern exc_ValueError_type
 extern exc_OSError_type
 extern str_from_cstr_heap
@@ -81,8 +81,6 @@ extern posix_statvfs
 extern posix_fstatvfs
 extern statvfs_result_type
 
-extern sys_stat
-extern sys_lstat
 extern sys_fstat
 extern sys_open
 extern sys_close
@@ -91,26 +89,14 @@ extern posix_dup
 extern posix_dup2
 extern sys_getpid
 extern sys_getcwd
-extern sys_mkdir
-extern sys_rmdir
-extern sys_unlink
-extern sys_rename
-extern sys_readlink
-extern sys_chmod
-extern sys_access
 extern sys_umask
 extern sys_pipe2
 extern sys_getdents64
 extern sys_getrandom
 extern obj_as_index
 extern obj_is_true
-extern ap_strcmp
 extern sys_uname
 extern sys_ftruncate
-extern sys_chdir
-extern sys_truncate
-extern sys_link
-extern sys_chown
 extern sys_fchmod
 extern sys_fsync
 extern posix_fork
@@ -139,8 +125,6 @@ extern posix_register_at_fork
 extern pm_atfork_before
 extern pm_atfork_parent
 extern pm_atfork_child
-extern sys_utimensat
-extern tuple_type
 extern sys_fcntl
 extern sys_ioctl
 
@@ -325,143 +309,8 @@ DEF_FUNC posix_stat_result, 40
     ret
 END_FUNC posix_stat_result
 
-;; ============================================================================
-;; posix_stat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
-;; posix.stat(path) / posix.lstat(path) / posix.fstat(fd)
-;; ============================================================================
-PST_PATH  equ 8
-PST_OWNED equ 16                     ; what posix_path_arg asked us to release
-PST_NPOS  equ 24                     ; positional count, past the keywords
-PST_BUF   equ 32 + StatBuf_size
-PST_FRAME equ 32 + StatBuf_size      ; derived, not hand-picked: a struct in a
-                                     ; frame outgrows a guessed offset silently
-
-DEF_FUNC_LOCAL posix_stat, PST_FRAME
-    test rsi, rsi
-    jz .pst_argerr
-    ; follow_symlinks=False makes this lstat.  The keyword was accepted and
-    ; dropped -- nothing here read kw_names_pending -- so os.stat followed the
-    ; link either way, and os.path.islink() could not tell.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    test rax, rax
-    jz .pst_no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rcx, [rax + PyTupleObject.ob_size]
-    mov rdx, rsi
-    sub rdx, rcx
-    mov [rbp - PST_NPOS], rdx   ; the frame, not rdx: ap_strcmp clobbers it
-    mov r9, [rax + PyTupleObject.ob_item]
-    xor r8d, r8d
-.pst_kw_loop:
-    cmp r8, rcx
-    jge .pst_no_kw
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [r9 + r8*8]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "follow_symlinks"
-    call ap_strcmp
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    test r11d, r11d
-    jnz .pst_kw_next
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [rbp - PST_NPOS]
-    add r10, r8
-    mov rdi, [rdi + r10*8]
-    call obj_is_true
-    ERR_M1 .pst_fail            ; `leave` drops what is parked
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    test r11d, r11d
-    jnz .pst_kw_next
-    ; A real tail call: posix_lstat builds its own frame, so this one has to
-    ; be gone before the jump or its rsp is never restored.
-    mov esi, 1                      ; nargs for lstat, which takes no keywords
-    leave
-    jmp posix_lstat
-.pst_kw_next:
-    inc r8
-    jmp .pst_kw_loop
-.pst_no_kw:
-    mov rdi, [rdi]
-    mov [rbp - PST_PATH], rdi
-    ; os.stat(fd) is os.fstat(fd): CPython's stat takes an open file
-    ; descriptor wherever it takes a path, and os.path.exists relies on it.
-    call int_is_integer
-    test eax, eax
-    jnz .pst_fd
-    mov rdi, [rbp - PST_PATH]
-    CSTRING rsi, "stat: path"
-    mov edx, POSIX_PATH_KIND_FD
-    call posix_path_arg
-    ERR_NULL .pst_fail
-    mov [rbp - PST_OWNED], rdx
-    lea rsi, [rbp - PST_BUF]
-    mov rdi, rax
-    call sys_stat
-    POSIX_PATH_CHECK_RET rax, [rbp - PST_PATH], [rbp - PST_OWNED], .pst_fail
-    lea rdi, [rbp - PST_BUF]
-    call posix_stat_result
-    leave
-    ret
-.pst_fd:
-    mov rdi, [rbp - PST_PATH]
-    call posix_int_arg
-    ERR_M1 .pst_fail
-    lea rsi, [rbp - PST_BUF]
-    mov rdi, rax
-    call sys_fstat
-    POSIX_CHECK_RET rax, 0, .pst_fail
-    lea rdi, [rbp - PST_BUF]
-    call posix_stat_result
-    leave
-    ret
-.pst_fail:
-    xor eax, eax
-    leave
-    ret
-.pst_argerr:
-    FAIL exc_TypeError_type, "stat() takes at least 1 argument", .pst_fail
-END_FUNC posix_stat
-
-;; posix_lstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
-DEF_FUNC_LOCAL posix_lstat, PST_FRAME
-    test rsi, rsi
-    jz .plst_argerr
-    mov rdi, [rdi]
-    mov [rbp - PST_PATH], rdi
-    CSTRING rsi, "lstat: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .plst_fail
-    mov [rbp - PST_OWNED], rdx
-    lea rsi, [rbp - PST_BUF]
-    mov rdi, rax
-    call sys_lstat
-    POSIX_PATH_CHECK_RET rax, [rbp - PST_PATH], [rbp - PST_OWNED], .plst_fail
-    lea rdi, [rbp - PST_BUF]
-    call posix_stat_result
-    leave
-    ret
-.plst_fail:
-    xor eax, eax
-    leave
-    ret
-.plst_argerr:
-    FAIL exc_TypeError_type, "lstat() takes at least 1 argument", .plst_fail
-END_FUNC posix_lstat
+PST_BUF   equ StatBuf_size
+PST_FRAME equ ((StatBuf_size + 15) / 16) * 16  ; + 0 pushes, 16-aligned
 
 ;; posix_fstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
 DEF_FUNC_LOCAL posix_fstat, PST_FRAME
@@ -765,11 +614,6 @@ END_FUNC posix_getcwdb
 ;; is the whole reason posix_path_arg hands the Value back rather than only
 ;; the pointer.
 ;; ============================================================================
-P1_PATH   equ 8
-P1_PTR    equ 16
-P1_OWNED  equ 24            ; what posix_path_arg asked us to release
-P1_MODE   equ 32            ; the mode, converted before the path is resolved
-P1_FRAME  equ 48            ; + 0 pushes = 48
 
 ;; ============================================================================
 ;; posix_set_missing(rdi = the function's name, rsi = the parameter's name,
@@ -817,448 +661,6 @@ DEF_FUNC posix_set_missing, PRM_FRAME
     ret
 END_FUNC posix_set_missing
 
-%macro POSIX_ONE_PATH 4         ; %1 = name, %2 = the syscall,
-                                ; %3 = the function's name for the arity
-                                ; message, %4 = the "<func>: path" prefix
-DEF_FUNC %1, P1_FRAME
-    test rsi, rsi
-    jz %%argerr
-    mov rdi, [rdi]
-    mov [rbp - P1_PATH], rdi
-    CSTRING rsi, %4
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL %%fail
-    mov [rbp - P1_OWNED], rdx
-    mov rdi, rax
-    call %2
-    POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], %%fail
-    LOAD_NONE rax
-    leave
-    ret
-%%fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-%%argerr:
-    PM_MISSING %3, "path", 1, %%fail
-END_FUNC %1
-%endmacro
-
-POSIX_ONE_PATH posix_unlink, sys_unlink, "unlink", "unlink: path"
-POSIX_ONE_PATH posix_rmdir,  sys_rmdir,  "rmdir",  "rmdir: path"
-POSIX_ONE_PATH posix_chdir,  sys_chdir,  "chdir",  "chdir: path"
-
-;; posix_mkdir(rdi=args, rsi=nargs) -> rax=None (0 on error); mkdir(path, mode=0o777)
-DEF_FUNC_LOCAL posix_mkdir, P1_FRAME
-    test rsi, rsi
-    jz .pmk_argerr
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    ; The mode is converted FIRST: posix_int_arg raises for a bad one, and a
-    ; raise abandons the C stack, so resolving the path before it would
-    ; strand the string __fspath__ built.
-    mov esi, 0o777
-    cmp r12, 2
-    jl .pmk_have_mode
-    mov rdi, [rbx + ARG1]
-    call posix_int_arg
-    ERR_M1 .pmk_fail
-    mov rsi, rax
-.pmk_have_mode:
-    mov [rbp - P1_MODE], rsi
-    mov rdi, [rbx]
-    mov [rbp - P1_PATH], rdi
-    CSTRING rsi, "mkdir: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .pmk_fail
-    mov [rbp - P1_PTR], rax
-    mov [rbp - P1_OWNED], rdx
-    mov rsi, [rbp - P1_MODE]
-.pmk_go:
-    mov rdi, [rbp - P1_PTR]
-    call sys_mkdir
-    POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], .pmk_fail
-    LOAD_NONE rax
-    pop r12
-    pop rbx
-    leave
-    ret
-.pmk_fail:
-    xor eax, eax
-    xor edx, edx
-    pop r12
-    pop rbx
-    leave
-    ret
-.pmk_argerr:
-    SET_EXC exc_TypeError_type, "mkdir() takes at least 1 argument"
-    leave
-    ret
-END_FUNC posix_mkdir
-
-;; posix_chmod(rdi=args, rsi=nargs) -> rax=None (0 on error); chmod(path, mode)
-DEF_FUNC_LOCAL posix_chmod, P1_FRAME
-    cmp rsi, 2
-    jl .pch_argerr
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov rdi, [rbx + ARG1]
-    call posix_int_arg          ; the mode first: see mkdir
-    ERR_M1 .pch_fail
-    mov [rbp - P1_MODE], rax
-    mov rdi, [rbx]
-    mov [rbp - P1_PATH], rdi
-    CSTRING rsi, "chmod: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .pch_fail
-    mov r12, rax
-    mov [rbp - P1_OWNED], rdx
-    mov rsi, [rbp - P1_MODE]
-    mov rdi, r12
-    call sys_chmod
-    POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], .pch_fail
-    LOAD_NONE rax
-    pop r12
-    pop rbx
-    leave
-    ret
-.pch_fail:
-    xor eax, eax
-    xor edx, edx
-    pop r12
-    pop rbx
-    leave
-    ret
-.pch_argerr:
-    SET_EXC exc_TypeError_type, "chmod() takes at least 2 arguments"
-    leave
-    ret
-END_FUNC posix_chmod
-
-;; posix_rename(rdi=args, rsi=nargs) -> rax=None (0 on error); rename/replace(src, dst)
-;;
-;; rename(2) already replaces the destination, so os.replace and os.rename are
-;; the same call here -- which is what they are on POSIX in CPython too.  The
-;; two paths must BOTH be resolved before either syscall argument is used:
-;; posix_path_arg can run __fspath__, which is arbitrary Python.
-PRN_SRC   equ 8
-PRN_DST   equ 16
-PRN_SPTR  equ 24
-PRN_SOWN  equ 32            ; what each posix_path_arg asked us to release
-PRN_DOWN  equ 40
-PRN_FRAME equ 56            ; + 1 push = 64, 16-aligned
-
-DEF_FUNC_LOCAL posix_rename, PRN_FRAME
-    push rbx
-    cmp rsi, 2
-    jl .prn_argerr
-    mov rbx, rdi
-    mov rdi, [rbx]
-    mov [rbp - PRN_SRC], rdi
-    mov qword [rbp - PRN_SOWN], 0
-    mov qword [rbp - PRN_DOWN], 0
-    CSTRING rsi, "rename: src"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .prn_fail
-    mov [rbp - PRN_SPTR], rax
-    mov [rbp - PRN_SOWN], rdx
-    mov rdi, [rbx + ARG1]
-    mov [rbp - PRN_DST], rdi
-    CSTRING rsi, "rename: dst"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .prn_fail
-    mov [rbp - PRN_DOWN], rdx
-    mov rsi, rax
-    mov rdi, [rbp - PRN_SPTR]
-    call sys_rename
-    ; Both paths stay alive across the check: CPython reports
-    ; "... : 'src' -> 'dst'", and this named only the source because the
-    ; destination was released first.
-    cmp rax, -4095
-    jb .prn_ok
-    mov rdi, rax
-    neg rdi
-    mov rsi, [rbp - PRN_SRC]
-    mov rdx, [rbp - PRN_SOWN]
-    mov rcx, [rbp - PRN_DST]
-    mov r8, [rbp - PRN_DOWN]
-    call set_oserror_owned2     ; releases both resolved paths
-    jmp .prn_fail_out
-.prn_ok:
-    POSIX_PATH_DONE [rbp - PRN_DOWN]
-    POSIX_PATH_DONE [rbp - PRN_SOWN]
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.prn_fail:
-    ; The second path may have failed after the first was resolved.
-    POSIX_PATH_DONE [rbp - PRN_DOWN]
-    POSIX_PATH_DONE [rbp - PRN_SOWN]
-.prn_fail_out:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.prn_argerr:
-    FAIL exc_TypeError_type, "rename() takes exactly 2 arguments", .prn_fail_out
-END_FUNC posix_rename
-
-;; posix_symlink(rdi=args, rsi=nargs) -> rax=None (0 on error); symlink(src, dst)
-;;
-;; readlink, lstat and stat's follow_symlinks=False were all here, so a link
-;; could be inspected and read but never made -- which is why the regression
-;; test for follow_symlinks had to make do with a regular file.
-;;
-;; Both paths are resolved before either is used, for the reason rename's
-;; are: posix_path_arg can run __fspath__, which is arbitrary Python.
-;; symlink(2) takes (target, linkpath), which is the same order as the
-;; Python signature.
-PSL_SRC   equ 8
-PSL_DST   equ 16
-PSL_SPTR  equ 24
-PSL_SOWN  equ 32
-PSL_DOWN  equ 40
-PSL_FRAME equ 56            ; + 1 push = 64, 16-aligned
-
-DEF_FUNC_LOCAL posix_symlink, PSL_FRAME
-    push rbx
-    cmp rsi, 2
-    jl .psl_argerr
-    mov rbx, rdi
-    mov rdi, [rbx]
-    mov [rbp - PSL_SRC], rdi
-    mov qword [rbp - PSL_SOWN], 0
-    mov qword [rbp - PSL_DOWN], 0
-    CSTRING rsi, "symlink: src"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .psl_fail
-    mov [rbp - PSL_SPTR], rax
-    mov [rbp - PSL_SOWN], rdx
-    mov rdi, [rbx + ARG1]
-    mov [rbp - PSL_DST], rdi
-    CSTRING rsi, "symlink: dst"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .psl_fail
-    mov [rbp - PSL_DOWN], rdx
-    mov rsi, rax
-    mov rdi, [rbp - PSL_SPTR]
-    extern sys_symlink
-    call sys_symlink
-    ; The error names the LINK, which is the path that could not be created;
-    ; CPython's symlink reports both, target first.
-    cmp rax, -4095
-    jb .psl_ok
-    mov rdi, rax
-    neg rdi
-    mov rsi, [rbp - PSL_SRC]
-    mov rdx, [rbp - PSL_SOWN]
-    mov rcx, [rbp - PSL_DST]
-    mov r8, [rbp - PSL_DOWN]
-    call set_oserror_owned2     ; releases both resolved paths
-    jmp .psl_fail_out
-.psl_ok:
-    POSIX_PATH_DONE [rbp - PSL_DOWN]
-    POSIX_PATH_DONE [rbp - PSL_SOWN]
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.psl_fail:
-    POSIX_PATH_DONE [rbp - PSL_DOWN]
-    POSIX_PATH_DONE [rbp - PSL_SOWN]
-.psl_fail_out:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.psl_argerr:
-    FAIL exc_TypeError_type, "symlink() takes at least 2 arguments", .psl_fail_out
-END_FUNC posix_symlink
-
-;; posix.readlink(path) -> str
-PRL_PATH  equ 8
-PRL_BUF   equ 16
-PRL_SIZE  equ 24
-PRL_PTR   equ 32
-PRL_OWNED equ 40            ; what posix_path_arg asked us to release
-PRL_ISBYTES equ 48          ; the argument's kind: the answer is built of it
-PRL_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-
-DEF_FUNC_LOCAL posix_readlink, PRL_FRAME
-    test rsi, rsi
-    jz .prl_argerr
-    mov rdi, [rdi]
-    mov qword [rbp - PRL_OWNED], 0
-    mov [rbp - PRL_PATH], rdi
-    CSTRING rsi, "readlink: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .prl_fail
-    mov [rbp - PRL_PTR], rax
-    mov [rbp - PRL_OWNED], rdx
-    mov [rbp - PRL_ISBYTES], rcx
-    mov qword [rbp - PRL_SIZE], 512
-.prl_try:
-    mov rdi, [rbp - PRL_SIZE]
-    call ap_malloc
-    test rax, rax
-    jz .prl_fail
-    mov [rbp - PRL_BUF], rax
-    mov rdi, [rbp - PRL_PTR]
-    mov rsi, rax
-    mov rdx, [rbp - PRL_SIZE]
-    call sys_readlink
-    ; readlink truncates silently rather than reporting ERANGE, so a result
-    ; that exactly fills the buffer means "there may be more".
-    cmp rax, -4095
-    jae .prl_err
-    cmp rax, [rbp - PRL_SIZE]
-    jl .prl_have
-    mov rdi, [rbp - PRL_BUF]
-    push rax
-    push rax
-    call ap_free
-    pop rax
-    pop rax
-    shl qword [rbp - PRL_SIZE], 1
-    cmp qword [rbp - PRL_SIZE], 1 << 20
-    jb .prl_try
-    POSIX_PATH_DONE [rbp - PRL_OWNED]
-    mov edi, ENAMETOOLONG
-    mov rsi, [rbp - PRL_PATH]
-    call set_oserror
-    jmp .prl_fail
-.prl_err:
-    mov rdi, [rbp - PRL_BUF]
-    push rax
-    push rax
-    call ap_free
-    pop rax
-    pop rax
-    POSIX_PATH_CHECK_RET rax, [rbp - PRL_PATH], [rbp - PRL_OWNED], .prl_fail
-.prl_have:
-    POSIX_PATH_DONE [rbp - PRL_OWNED]
-    ; readlink(b'x') answers a bytes in CPython, as scandir and listdir do.
-    ; The target is not NUL-terminated -- readlink does not terminate it -- so
-    ; the length is carried rather than measured.
-    mov rdi, [rbp - PRL_BUF]
-    mov rsi, rax
-    mov rdx, [rbp - PRL_ISBYTES]
-    call posix_sized_object
-    push rax
-    push rdx
-    mov rdi, [rbp - PRL_BUF]
-    call ap_free
-    pop rdx
-    pop rax
-    leave
-    ret
-.prl_fail:
-    POSIX_PATH_DONE [rbp - PRL_OWNED]
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-.prl_argerr:
-    SET_EXC exc_TypeError_type, "readlink() takes exactly 1 argument"
-    leave                       ; PRL_OWNED is not set yet; rax = 0
-    ret
-END_FUNC posix_readlink
-
-;; ============================================================================
-;; The file-descriptor calls: open, close, read, write, lseek, dup, access.
-;; posix_open(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
-;; ============================================================================
-POP_PATH  equ 8
-POP_PTR   equ 16
-POP_OWNED equ 24            ; what posix_path_arg asked us to release
-POP_FLAGS equ 32            ; both converted before the path is resolved
-POP_MODE  equ 40
-POP_FRAME equ 48            ; + 2 pushes = 64
-
-DEF_FUNC_LOCAL posix_open, POP_FRAME
-    cmp rsi, 2
-    jl .pop_argerr
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    ; The flags and the mode are converted FIRST: posix_int_arg raises for a
-    ; bad one, and a raise abandons the C stack, so resolving the path before
-    ; them would strand the string __fspath__ built.
-    mov rdi, [rbx + ARG1]
-    call posix_int_arg
-    ERR_M1 .pop_fail
-    mov [rbp - POP_FLAGS], rax
-    mov qword [rbp - POP_MODE], 0o777
-    cmp r12, 3
-    jl .pop_have_mode
-    mov rdi, [rbx + ARG2]
-    call posix_int_arg
-    ERR_M1 .pop_fail
-    mov [rbp - POP_MODE], rax
-.pop_have_mode:
-    mov rdi, [rbx]
-    mov [rbp - POP_PATH], rdi
-    CSTRING rsi, "open: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .pop_fail
-    mov [rbp - POP_PTR], rax
-    mov [rbp - POP_OWNED], rdx
-.pop_go:
-    mov rdi, [rbp - POP_PTR]
-    mov rsi, [rbp - POP_FLAGS]
-    mov rdx, [rbp - POP_MODE]
-    BLOCKING_CALL sys_open
-    cmp rax, -EINTR
-    jne .pop_checked
-    extern eval_breaker, signal_run_pending
-    test qword [rel eval_breaker], EB_SIGNAL
-    jz .pop_go
-    call signal_run_pending
-    test eax, eax
-    jz .pop_go
-    mov rdi, [rbp - POP_OWNED]
-    test rdi, rdi
-    jz .pop_fail
-    call obj_decref
-    jmp .pop_fail
-.pop_checked:
-    POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
-    mov rdi, rax
-    call val_from_i64
-    pop r12
-    pop rbx
-    leave
-    ret
-.pop_fail:
-    xor eax, eax
-    xor edx, edx
-    pop r12
-    pop rbx
-    leave
-    ret
-.pop_argerr:
-    SET_EXC exc_TypeError_type, "open() takes at least 2 arguments"
-    leave
-    ret
-END_FUNC posix_open
-
 ;; ============================================================================
 ;; posix_int_arg(rdi = a Value) -> rax = the integer it holds
 ;; Fails: -1
@@ -1291,106 +693,15 @@ DEF_FUNC posix_int_arg, PIA_FRAME
 .pia_range:
     FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pia_fail
 .pia_bad:
-    mov rdi, [rbp - PIA_S1]
-    lea rsi, [rel pm_int_required]
-    mov rdx, rdi
     lea rdi, [rel exc_TypeError_type]
-    call posix_set_typename
+    CSTRING rsi, "'%T' object cannot be interpreted as an integer"
+    mov rdx, [rbp - PIA_S1]
+    call exc_format
 .pia_fail:
     mov rax, -1
     leave
     ret
 END_FUNC posix_int_arg
-
-;; posix_set_typename(rdi = type, rsi = prefix cstr, rdx = the object)
-;;   -> rax = 0, the exception pending
-;; Builds "<prefix> <typename> ..." the way CPython words it.
-DEF_FUNC_LOCAL posix_set_typename, 16     ; + 2 pushes = 32, 16-aligned
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rdx
-    TS_LEA rdi, ts_errbuf
-    mov byte [rdi], 0x27        ; an apostrophe
-    inc rdi
-    mov rsi, r12
-    test rsi, rsi
-    jz .prt_int
-    V_TEST_PTR rsi, rax
-    ja .prt_immediate
-    mov rsi, [rsi + PyObject.ob_type]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    jmp .prt_have
-.prt_immediate:
-    ; An immediate is an int or a float, and the message has to say which.
-    V_IS_FLOAT rsi, rax         ; the macro leaves "float" as below-or-equal
-    ja .prt_int
-    lea rsi, [rel pm_name_float]
-    jmp .prt_have
-.prt_int:
-    lea rsi, [rel pm_name_int]
-.prt_have:
-    mov edx, 40
-    call posix_copy_bounded
-    mov byte [rax], 0x27
-    inc rax
-    mov rdi, rax
-    lea rsi, [rel pm_int_required]
-    mov edx, 80
-    call posix_copy_bounded
-    mov rdi, rbx
-    TS_LEA rsi, ts_errbuf
-    call set_exception          ; rax = 0
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC posix_set_typename
-
-;; posix_copy_bounded(rdi = dest, rsi = src cstr, rdx = max) -> rax = the NUL
-;; posix_typename_of(rdi = dest, rsi = a Value) -> rax = the NUL after the name
-global posix_typename_of
-DEF_FUNC posix_typename_of
-    test rsi, rsi
-    jz .pto_int
-    V_TEST_PTR rsi, rax
-    ja .pto_immediate
-    mov rsi, [rsi + PyObject.ob_type]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    jmp .pto_have
-.pto_immediate:
-    V_IS_FLOAT rsi, rax
-    ja .pto_int
-    lea rsi, [rel pm_name_float]
-    jmp .pto_have
-.pto_int:
-    lea rsi, [rel pm_name_int]
-.pto_have:
-    mov edx, 40
-    call posix_copy_bounded
-    leave
-    ret
-END_FUNC posix_typename_of
-
-;; posix_copy_bounded(rdi=dest, rsi=src cstr, rdx=max) -> rax=NUL ptr
-global posix_copy_bounded
-DEF_FUNC posix_copy_bounded
-    xor ecx, ecx
-.pcb_loop:
-    cmp rcx, rdx
-    jge .pcb_done
-    mov al, [rsi + rcx]
-    test al, al
-    jz .pcb_done
-    mov [rdi + rcx], al
-    inc rcx
-    jmp .pcb_loop
-.pcb_done:
-    lea rax, [rdi + rcx]
-    mov byte [rax], 0
-    leave
-    ret
-END_FUNC posix_copy_bounded
 
 ;; posix_close(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC_LOCAL posix_close, 16
@@ -1604,60 +915,6 @@ DEF_FUNC_LOCAL posix_lseek, 16
     leave
     ret
 END_FUNC posix_lseek
-
-;; posix.access(path, mode) -> bool -- and it answers False rather than
-;; raising, which is the one call in the family that swallows its errno.
-PAC_OWNED equ 8
-PAC_MODE  equ 16
-PAC_FRAME equ 32            ; + 2 pushes = 48
-
-DEF_FUNC_LOCAL posix_access, PAC_FRAME
-    cmp rsi, 2
-    jl .pac_argerr
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov qword [rbp - PAC_OWNED], 0
-    mov rdi, [rbx + 8]
-    call posix_int_arg          ; the mode first: see mkdir
-    ERR_M1 .pac_fail
-    mov [rbp - PAC_MODE], rax
-    mov rdi, [rbx]
-    CSTRING rsi, "access: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .pac_fail
-    mov r12, rax
-    mov [rbp - PAC_OWNED], rdx
-    mov rsi, [rbp - PAC_MODE]
-    mov rdi, r12
-    call sys_access
-    POSIX_PATH_DONE [rbp - PAC_OWNED]
-    test rax, rax
-    jnz .pac_false
-    lea rax, [rel bool_true]
-    jmp .pac_out
-.pac_false:
-    lea rax, [rel bool_false]
-.pac_out:
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-.pac_fail:
-    POSIX_PATH_DONE [rbp - PAC_OWNED]
-    xor eax, eax
-    xor edx, edx
-    pop r12
-    pop rbx
-    leave
-    ret
-.pac_argerr:
-    SET_EXC exc_TypeError_type, "access() takes exactly 2 arguments"
-    leave
-    ret
-END_FUNC posix_access
 
 ;; posix.pipe() -> (r, w)
 PPI_FDS   equ 8             ; two ints
@@ -1928,172 +1185,6 @@ DEF_FUNC_LOCAL posix_ftruncate, PFT_FRAME
     ret
 END_FUNC posix_ftruncate
 
-
-;; ============================================================================
-;; File-system calls: truncate, link, chown, fchmod, fsync, dup2 and utime.
-;; ============================================================================
-
-;; posix_truncate(rdi=args, rsi=nargs) -> rax=None (0 on error); truncate(path, length)
-PTR_PATH  equ 8
-PTR_OWNED equ 16
-PTR_LEN   equ 24
-PTR_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL posix_truncate, PTR_FRAME
-    push rbx
-    cmp rsi, 2
-    jl .ptr_argerr
-    mov rbx, rdi
-    ; The length is converted first: a raise abandons the C stack, and doing
-    ; it after the path would strand whatever __fspath__ built.
-    mov rdi, [rbx + ARG1]
-    call posix_int_arg
-    ERR_M1 .ptr_fail
-    mov [rbp - PTR_LEN], rax
-    mov rdi, [rbx]
-    mov [rbp - PTR_PATH], rdi
-    CSTRING rsi, "truncate: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .ptr_fail
-    mov [rbp - PTR_OWNED], rdx
-    mov rdi, rax
-    mov rsi, [rbp - PTR_LEN]
-    call sys_truncate
-    POSIX_PATH_CHECK_RET rax, [rbp - PTR_PATH], [rbp - PTR_OWNED], .ptr_fail
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.ptr_fail:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.ptr_argerr:
-    PM_MISSING "truncate", "length", 2, .ptr_fail
-END_FUNC posix_truncate
-
-;; posix_link(rdi=args, rsi=nargs) -> rax=None (0 on error); link(src, dst)
-PLK_SRC   equ 8
-PLK_SOWN  equ 16
-PLK_SPTR  equ 24
-PLK_DST   equ 32
-PLK_DOWN  equ 40
-PLK_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL posix_link, PLK_FRAME
-    push rbx
-    cmp rsi, 2
-    jl .plk_argerr
-    mov rbx, rdi
-    mov qword [rbp - PLK_SOWN], 0
-    mov qword [rbp - PLK_DOWN], 0
-    mov rdi, [rbx]
-    mov [rbp - PLK_SRC], rdi
-    CSTRING rsi, "link: src"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .plk_fail
-    mov [rbp - PLK_SPTR], rax
-    mov [rbp - PLK_SOWN], rdx
-    mov rdi, [rbx + ARG1]
-    mov [rbp - PLK_DST], rdi
-    CSTRING rsi, "link: dst"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .plk_fail
-    mov [rbp - PLK_DOWN], rdx
-    mov rsi, rax
-    mov rdi, [rbp - PLK_SPTR]
-    call sys_link
-    ; Both paths stay alive across the check: the message names them both.
-    cmp rax, -4095
-    jb .plk_ok
-    mov rdi, rax
-    neg rdi
-    mov rsi, [rbp - PLK_SRC]
-    mov rdx, [rbp - PLK_SOWN]
-    mov rcx, [rbp - PLK_DST]
-    mov r8, [rbp - PLK_DOWN]
-    call set_oserror_owned2     ; releases both resolved paths
-    jmp .plk_fail_out
-.plk_ok:
-    call .plk_release
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.plk_release:
-    mov rdi, [rbp - PLK_SOWN]
-    test rdi, rdi
-    jz .plk_rel_d
-    mov qword [rbp - PLK_SOWN], 0
-    call obj_decref
-.plk_rel_d:
-    mov rdi, [rbp - PLK_DOWN]
-    test rdi, rdi
-    jz .plk_rel_done
-    mov qword [rbp - PLK_DOWN], 0
-    call obj_decref
-.plk_rel_done:
-    ret
-.plk_fail:
-    call .plk_release
-.plk_fail_out:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.plk_argerr:
-    PM_MISSING "link", "dst", 2, .plk_fail_out
-END_FUNC posix_link
-
-;; posix_chown(rdi=args, rsi=nargs) -> rax=None (0 on error); chown(path, uid, gid)
-PCH_PATH  equ 8
-PCH_OWNED equ 16
-PCH_UID   equ 24
-PCH_GID   equ 32
-PCH_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL posix_chown, PCH_FRAME
-    push rbx
-    cmp rsi, 3
-    jl .pch_argerr
-    mov rbx, rdi
-    mov rdi, [rbx + ARG1]
-    call posix_int_arg
-    ERR_M1 .pch_fail
-    mov [rbp - PCH_UID], rax
-    mov rdi, [rbx + ARG2]
-    call posix_int_arg
-    ERR_M1 .pch_fail
-    mov [rbp - PCH_GID], rax
-    mov rdi, [rbx]
-    mov [rbp - PCH_PATH], rdi
-    CSTRING rsi, "chown: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .pch_fail
-    mov [rbp - PCH_OWNED], rdx
-    mov rdi, rax
-    mov rsi, [rbp - PCH_UID]
-    mov rdx, [rbp - PCH_GID]
-    call sys_chown
-    POSIX_PATH_CHECK_RET rax, [rbp - PCH_PATH], [rbp - PCH_OWNED], .pch_fail
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.pch_fail:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.pch_argerr:
-    PM_MISSING "chown", "gid", 3, .pch_fail
-END_FUNC posix_chown
-
 ;; The three that take descriptors and no path.
 %macro POSIX_FD_ONLY 5          ; %1 = name, %2 = the syscall,
                                 ; %3/%4/%5 = the clinic message's three parts
@@ -2161,113 +1252,8 @@ DEF_FUNC %1, PFI_FRAME
     ret
 END_FUNC %1
 %endmacro
+
 POSIX_FD_INT posix_fchmod, sys_fchmod, "fchmod", "mode", 2
-
-;;
-;; The argv array is built on the machine stack rather than the heap: this
-;; runs in a freshly forked child, where the allocator's locks belong to a
-;; thread that no longer exists.  There is one thread here, so that is
-;; theatre -- but the array has to outlive nothing, and the stack is where it
-;; naturally goes.
-;; ============================================================================
-; The vector grows UPWARD from its base, so its slot is the DEEPEST one --
-; naming it 32 put the first pointer over PXV_ARGS and the second over
-; PXV_PATH.
-;; posix_utime(rdi=args, rsi=nargs) -> rax=None (0 on error); utime(path, times=None)
-;;
-;; utimensat is the only member of the family Linux still keeps.  A NULL
-;; times means "now", which is what utime(path) alone does; a two-element
-;; (atime, mtime) is converted to the pair of timespecs it wants.
-PUT_PATH  equ 8
-PUT_OWNED equ 16
-PUT_TIMES equ 48            ; two struct timespec, 16 bytes each
-PUT_S1    equ 80            ; spill slots, by nesting depth
-PUT_FRAME equ 88            ; 72 + 8 slots + 8 pad, + 1 push = 96, 16-aligned
-DEF_FUNC_LOCAL posix_utime, PUT_FRAME
-    push rbx
-    test rsi, rsi
-    jz .put_argerr
-    mov rbx, rdi
-    mov r8, rsi
-
-    ; A NULL times argument is "set both to now".
-    xor r9d, r9d
-    cmp r8, 2
-    jl .put_have_times
-    mov rdi, [rbx + ARG1]
-    LOAD_NONE rax
-    cmp rdi, rax
-    je .put_have_times
-    ; A two-element sequence of seconds.  Fractional seconds are accepted and
-    ; truncated, as CPython's utime(path, (a, m)) does for a float pair.
-    V_TEST_PTR rdi, rax
-    ja .put_bad_times
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, tuple_type
-    jne .put_bad_times
-    cmp qword [rdi + PyTupleObject.ob_size], 2
-    jne .put_bad_times
-    mov rax, [rdi + PyTupleObject.ob_item]
-    mov [rbp - PUT_S1], rax
-    mov rdi, [rax]
-    call posix_time_seconds
-    ERR_M1 .put_fail1
-    mov [rbp - PUT_TIMES], rax
-    mov qword [rbp - PUT_TIMES + 8], 0
-    mov rax, [rbp - PUT_S1]
-    mov [rbp - PUT_S1], rax
-    mov rdi, [rax + 8]
-    call posix_time_seconds
-    ERR_M1 .put_fail1
-    mov [rbp - PUT_TIMES + 16], rax
-    mov qword [rbp - PUT_TIMES + 24], 0
-    mov rax, [rbp - PUT_S1]
-    lea r9, [rbp - PUT_TIMES]
-
-.put_have_times:
-    mov [rbp - PUT_OWNED], r9   ; parked across posix_path_arg
-    mov rdi, [rbx]
-    mov [rbp - PUT_PATH], rdi
-    CSTRING rsi, "utime: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
-    call posix_path_arg
-    ERR_NULL .put_fail
-    mov r9, [rbp - PUT_OWNED]
-    mov [rbp - PUT_OWNED], rdx
-    mov rsi, rax
-    mov edi, -100               ; AT_FDCWD
-    mov rdx, r9
-    xor ecx, ecx
-    call sys_utimensat
-    ; CPython's utime does not put the filename in the OSError, unlike every
-    ; other path call here, so neither does this.
-    mov [rbp - PUT_S1], rax
-    mov rdi, [rbp - PUT_OWNED]
-    test rdi, rdi
-    jz .put_no_release
-    mov qword [rbp - PUT_OWNED], 0
-    call obj_decref
-.put_no_release:
-    mov rax, [rbp - PUT_S1]
-    POSIX_CHECK_RET rax, 0, .put_fail
-    LOAD_NONE rax
-    pop rbx
-    leave
-    ret
-.put_fail:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.put_fail1:
-    mov rcx, [rbp - PUT_S1] ; the times tuple's items, parked
-    jmp .put_fail
-.put_bad_times:
-    FAIL exc_TypeError_type, "utime: 'times' must be either a tuple of two ints or None", .put_fail
-.put_argerr:
-    PM_MISSING "utime", "path", 1, .put_fail
-END_FUNC posix_utime
 
 ;; posix_time_seconds(rdi = a Value) -> rax = whole seconds
 ;; An int stays exact; a float truncates toward zero.
@@ -2569,7 +1555,8 @@ END_FUNC posix_urandom
 ;; posix.fspath(path) -> the path itself, or what __fspath__ gives
 PFS_OBJ   equ 8             ; the argument, kept for the message
 PFS_EXC   equ 16            ; current_exception before __fspath__ ran
-PFS_FRAME equ 16            ; + 0 pushes = 16
+PFS_RES   equ 24            ; what __fspath__ answered
+PFS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 
 DEF_FUNC_LOCAL posix_fspath, PFS_FRAME
     test rsi, rsi
@@ -2629,37 +1616,23 @@ DEF_FUNC_LOCAL posix_fspath, PFS_FRAME
     ret
 
 .pfs_bad_result:
-    ; The class whose __fspath__ misbehaved, then what it answered -- the
-    ; same two-name message posix_path_arg composes.
-    push rax                    ; the result, released once its name is copied:
-    push rax                    ; twice, to keep rsp 16-byte aligned
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel pm_msg_expected]
-    mov edx, 40
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rbp - PFS_OBJ]
-    call posix_typename_of
-    mov rdi, rax
-    lea rsi, [rel pm_msg_fspath]
-    mov edx, 60
-    call posix_copy_bounded
-    mov rdi, rax
-    mov rsi, [rsp]
-    call posix_typename_of
-    pop rdi
-    pop rdi
+    mov [rbp - PFS_RES], rax
+    mov rcx, rax
+    call .pfs_refuse
+    mov rdi, [rbp - PFS_RES]
     DECREF_V rdi, rcx           ; a Value: __fspath__ may answer an immediate
-    lea rdi, [rel exc_TypeError_type]
-    TS_LEA rsi, ts_errbuf
-    call set_exception
     jmp .pfs_propagate
-
 .pfs_bad:
-    mov rsi, [rbp - PFS_OBJ]
-    CSTRING rdi, `expected str, bytes or os.PathLike object, not \x01`
-    call set_type_error_with_name
+    mov rcx, [rbp - PFS_OBJ]
+    call .pfs_refuse
     jmp .pfs_propagate
+.pfs_refuse:                    ; rcx = what is not a path
+    sub rsp, 8
+    xor edi, edi
+    mov rdx, [rbp - PFS_OBJ]
+    call posix_path_type_err
+    add rsp, 8
+    ret
 .pfs_argerr:
     FAIL exc_TypeError_type, "fspath() takes exactly 1 argument", .pfs_propagate
 END_FUNC posix_fspath
@@ -2801,10 +1774,7 @@ DEF_FUNC posix_module_create, 40
     jz .pmc_fail
     mov r12, rax                ; MODULE_ADD_FUNC wants the dict here
 
-    MODULE_ADD_FUNC_KW posix_stat, pm_n_stat
-    MODULE_ADD_FUNC_KW posix_lstat, pm_n_lstat
     MODULE_ADD_FUNC posix_fstat, pm_n_fstat
-    MODULE_ADD_FUNC posix_listdir, pm_n_listdir
     extern posixproc_register_env
     mov rdi, r12
     call posixproc_register_env ; putenv and unsetenv, from posixproc.asm
@@ -2826,23 +1796,12 @@ DEF_FUNC posix_module_create, 40
     call posixio_register       ; readv/writev/splice/copy_file_range/xattr
     MODULE_ADD_FUNC posix_getcwd, pm_n_getcwd
     MODULE_ADD_FUNC posix_getcwdb, pm_n_getcwdb
-    MODULE_ADD_FUNC posix_open, pm_n_open
     MODULE_ADD_FUNC posix_close, pm_n_close
     MODULE_ADD_FUNC posix_read, pm_n_read
     MODULE_ADD_FUNC posix_write, pm_n_write
     MODULE_ADD_FUNC posix_lseek, pm_n_lseek
     MODULE_ADD_FUNC posix_dup, pm_n_dup
-    MODULE_ADD_FUNC posix_access, pm_n_access
     MODULE_ADD_FUNC posix_fspath, pm_n_fspath
-    MODULE_ADD_FUNC posix_unlink, pm_n_unlink
-    MODULE_ADD_FUNC posix_unlink, pm_n_remove      ; os.remove IS unlink
-    MODULE_ADD_FUNC posix_mkdir, pm_n_mkdir
-    MODULE_ADD_FUNC posix_rmdir, pm_n_rmdir
-    MODULE_ADD_FUNC posix_rename, pm_n_rename
-    MODULE_ADD_FUNC posix_symlink, pm_n_symlink
-    MODULE_ADD_FUNC posix_rename, pm_n_replace     ; rename(2) already replaces
-    MODULE_ADD_FUNC posix_chmod, pm_n_chmod
-    MODULE_ADD_FUNC posix_readlink, pm_n_readlink
     MODULE_ADD_FUNC posix_pipe, pm_n_pipe
     MODULE_ADD_FUNC posix_getpid, pm_n_getpid
     MODULE_ADD_FUNC posix_umask, pm_n_umask
@@ -2863,10 +1822,6 @@ DEF_FUNC posix_module_create, 40
     extern posix_path_normpath
     MODULE_ADD_FUNC posix_path_normpath, pm_n_path_normpath
     MODULE_ADD_FUNC posix_ftruncate, pm_n_ftruncate
-    MODULE_ADD_FUNC posix_chdir, pm_n_chdir
-    MODULE_ADD_FUNC posix_truncate, pm_n_truncate
-    MODULE_ADD_FUNC posix_link, pm_n_link
-    MODULE_ADD_FUNC posix_chown, pm_n_chown
     MODULE_ADD_FUNC posix_fchmod, pm_n_fchmod
     MODULE_ADD_FUNC posix_fsync, pm_n_fsync
     MODULE_ADD_FUNC_KW posix_dup2, pm_n_dup2
@@ -2901,7 +1856,6 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_abort, pm_n_abort
     MODULE_ADD_FUNC posix_kill, pm_n_kill
     MODULE_ADD_FUNC posix_setsid, pm_n_setsid
-    MODULE_ADD_FUNC posix_utime, pm_n_utime
     MODULE_ADD_FUNC posix_get_inheritable, pm_n_get_inheritable
     MODULE_ADD_FUNC posix_set_inheritable, pm_n_set_inheritable
     MODULE_ADD_FUNC posix_device_encoding, pm_n_device_encoding
@@ -3015,58 +1969,18 @@ END_FUNC posix_module_create
 section .rodata
 
 pm_n_posix:      db "posix", 0
-pm_n_stat:       db "stat", 0
-pm_n_lstat:      db "lstat", 0
 pm_n_fstat:      db "fstat", 0
-pm_n_listdir:    db "listdir", 0
 pm_n_getcwd:     db "getcwd", 0
 pm_n_getcwdb:    db "getcwdb", 0
-pm_n_open:       db "open", 0
 pm_n_close:      db "close", 0
 pm_n_read:       db "read", 0
 pm_n_write:      db "write", 0
 pm_n_lseek:      db "lseek", 0
 pm_n_dup:        db "dup", 0
-pm_n_access:     db "access", 0
 pm_n_fspath:     db "fspath", 0
-pm_n_unlink:     db "unlink", 0
-pm_n_remove:     db "remove", 0
-pm_n_mkdir:      db "mkdir", 0
-pm_n_rmdir:      db "rmdir", 0
-pm_n_rename:     db "rename", 0
-pm_n_symlink:    db "symlink", 0
-pm_n_replace:    db "replace", 0
-pm_n_chmod:      db "chmod", 0
-pm_n_readlink:   db "readlink", 0
 pm_n_pipe:       db "pipe", 0
 pm_n_getpid:     db "getpid", 0
-pm_int_required: db " object cannot be interpreted as an integer", 0
 
-section .bss
-global pm_msgbuf
-pm_msgbuf: resb 192
-
-section .rodata
-pm_name_int:     db "int", 0
-pm_name_float:   db "float", 0
-global pm_msg_expected
-pm_msg_expected: db "expected ", 0
-global pm_msg_path
-pm_msg_path:     db "path", 0
-global pm_msg_shouldbe
-pm_msg_shouldbe: db " should be string, bytes", 0
-global pm_kind_plain
-pm_kind_plain:   db " or os.PathLike", 0
-global pm_kind_fd
-pm_kind_fd:      db ", os.PathLike or integer", 0
-global pm_kind_fd_none
-pm_kind_fd_none: db ", os.PathLike, integer or None", 0
-global pm_msg_not
-pm_msg_not:      db ", not ", 0
-global pm_msg_io
-pm_msg_io:       db "expected str, bytes or os.PathLike object, not ", 0
-global pm_msg_fspath
-pm_msg_fspath:   db ".__fspath__() to return str or bytes, not ", 0
 pm_n_umask:      db "umask", 0
 pm_n_isatty:     db "isatty", 0
 pm_n_ioctl:      db "_ioctl", 0
@@ -3078,10 +1992,6 @@ pm_n_prlimit:    db "_prlimit", 0
 pm_n_getrusage:  db "_getrusage", 0
 pm_n_path_normpath: db "_path_normpath", 0
 pm_n_ftruncate:  db "ftruncate", 0
-pm_n_chdir:      db "chdir", 0
-pm_n_truncate:   db "truncate", 0
-pm_n_link:       db "link", 0
-pm_n_chown:      db "chown", 0
 pm_n_fchmod:     db "fchmod", 0
 pm_n_fsync:      db "fsync", 0
 pm_n_dup2:       db "dup2", 0
@@ -3101,7 +2011,6 @@ pm_n_exit_now:   db "_exit", 0
 pm_n_abort:      db "abort", 0
 pm_n_kill:       db "kill", 0
 pm_n_setsid:     db "setsid", 0
-pm_n_utime:      db "utime", 0
 pm_n_get_inheritable: db "get_inheritable", 0
 pm_n_set_inheritable: db "set_inheritable", 0
 pm_n_device_encoding: db "device_encoding", 0

@@ -605,8 +605,6 @@ def _utf_8_encode_handled(s, errors):
                 i += 1
                 continue
         while j < n and 0xD800 <= ord(s[j]) <= 0xDFFF:
-            if errors == "surrogateescape" and 0xDC80 <= ord(s[j]) <= 0xDCFF:
-                break
             j += 1
         if handler is None:
             # Looked up only once something has actually failed, which is

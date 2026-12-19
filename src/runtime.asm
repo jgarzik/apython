@@ -187,15 +187,6 @@ DEF_FUNC_BARE sys_mkdir
 END_FUNC sys_mkdir
 
 ;; ============================================================================
-;; sys_rmdir(const char *path) -> int
-;; ============================================================================
-DEF_FUNC_BARE sys_rmdir
-    mov rax, SYS_rmdir
-    syscall
-    ret
-END_FUNC sys_rmdir
-
-;; ============================================================================
 ;; sys_unlink(const char *path) -> int
 ;; ============================================================================
 DEF_FUNC_BARE sys_unlink
@@ -212,34 +203,6 @@ DEF_FUNC_BARE sys_rename
     syscall
     ret
 END_FUNC sys_rename
-
-;; ============================================================================
-;; sys_symlink(const char *target, const char *linkpath) -> int
-;; ============================================================================
-global sys_symlink
-DEF_FUNC_BARE sys_symlink
-    mov rax, SYS_symlink
-    syscall
-    ret
-END_FUNC sys_symlink
-
-;; ============================================================================
-;; sys_readlink(const char *path, char *buf, size_t size) -> ssize_t
-;; ============================================================================
-DEF_FUNC_BARE sys_readlink
-    mov rax, SYS_readlink
-    syscall
-    ret
-END_FUNC sys_readlink
-
-;; ============================================================================
-;; sys_chmod(const char *path, mode_t mode) -> int
-;; ============================================================================
-DEF_FUNC_BARE sys_chmod
-    mov rax, SYS_chmod
-    syscall
-    ret
-END_FUNC sys_chmod
 
 ;; ============================================================================
 ;; sys_access(const char *path, int mode) -> int
@@ -326,48 +289,6 @@ DEF_FUNC_BARE sys_ftruncate
 END_FUNC sys_ftruncate
 
 ;; ============================================================================
-;; The eight the posix module was short of.  Each is the bare syscall; the
-;; argument checking and the OSError live in src/modules/posix.asm.
-;; sys_chdir(const char *path) -> int
-;; ============================================================================
-global sys_chdir
-DEF_FUNC_BARE sys_chdir
-    mov rax, SYS_chdir
-    syscall
-    ret
-END_FUNC sys_chdir
-
-;; ============================================================================
-;; sys_truncate(const char *path, off_t length) -> int
-;; ============================================================================
-global sys_truncate
-DEF_FUNC_BARE sys_truncate
-    mov rax, SYS_truncate
-    syscall
-    ret
-END_FUNC sys_truncate
-
-;; ============================================================================
-;; sys_link(const char *old, const char *new) -> int
-;; ============================================================================
-global sys_link
-DEF_FUNC_BARE sys_link
-    mov rax, SYS_link
-    syscall
-    ret
-END_FUNC sys_link
-
-;; ============================================================================
-;; sys_chown(const char *path, uid_t uid, gid_t gid) -> int
-;; ============================================================================
-global sys_chown
-DEF_FUNC_BARE sys_chown
-    mov rax, SYS_chown
-    syscall
-    ret
-END_FUNC sys_chown
-
-;; ============================================================================
 ;; sys_fchmod(int fd, mode_t mode) -> int
 ;; ============================================================================
 global sys_fchmod
@@ -406,20 +327,6 @@ DEF_FUNC_BARE sys_dup3
     syscall
     ret
 END_FUNC sys_dup3
-
-;; ============================================================================
-;; sys_utimensat(int dirfd, const char *path, const struct timespec times[2],
-;; int flags) -> int
-;; utime(path, times) goes through this: utimensat is the only one of the
-;; family Linux still keeps, and AT_FDCWD with a NULL times means "now".
-;; ============================================================================
-global sys_utimensat
-DEF_FUNC_BARE sys_utimensat
-    mov r10, rcx                ; the fourth syscall argument is r10, not rcx
-    mov rax, SYS_utimensat
-    syscall
-    ret
-END_FUNC sys_utimensat
 
 ;; ============================================================================
 ;; sys_uname(struct utsname *buf) -> int

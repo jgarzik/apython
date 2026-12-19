@@ -422,7 +422,7 @@ DEF_FUNC_LOCAL psys_system, PSYSTEM_FRAME
     jne .sy_argerr
     mov rdi, [rdi]
     xor esi, esi
-    mov edx, -1
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .sy_fail
     mov [rbp - PSYSTEM_CMD], rax
@@ -934,7 +934,7 @@ DEF_FUNC_LOCAL psys_memfd_create, MFC_FRAME
     mov r12, rsi
     mov rdi, [rbx]
     xor esi, esi
-    mov edx, -1
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .mfc_fail
     mov [rbp - MFC_NAME], rax
@@ -1737,8 +1737,8 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     test rdi, rdi
     jz .mf_argerr
 .mf_have_path:
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "mkfifo: path"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .mf_fail
     mov [rbp - MK_PATH], rax
@@ -1932,8 +1932,8 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     test rdi, rdi
     jz .mn_argerr
 .mn_have_path:
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "mknod: path"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .mn_fail
     mov [rbp - MK_PATH], rax
@@ -2010,12 +2010,10 @@ DEF_FUNC_LOCAL psys_fchown, FC_FRAME
     ERR_M1 .fc_fail
     mov [rbp - FC_FD], rax
     mov rdi, [rbx + 8]
-    call obj_as_index
-    ERR_M1 .fc_fail
+    ID_ARG "uid", .fc_fail
     mov r12, rax
     mov rdi, [rbx + 16]
-    call obj_as_index
-    ERR_M1 .fc_fail
+    ID_ARG "gid", .fc_fail
     mov rbx, rax
     CSTRING rdi, "os.chown"
     mov esi, AUDIT_D4(AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT, AUDIT_T_INT)
@@ -2068,19 +2066,17 @@ DEF_FUNC_LOCAL psys_lchown, LC_FRAME
     jne .lc_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "lchown: path"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .lc_fail
     mov [rbp - LC_PATH], rax
     mov [rbp - LC_OWN], rdx
     mov rdi, [rbx + 8]
-    call obj_as_index
-    ERR_M1 .lc_fail_own
+    ID_ARG "uid", .lc_fail_own
     mov r12, rax
     mov rdi, [rbx + 16]
-    call obj_as_index
-    ERR_M1 .lc_fail_own
+    ID_ARG "gid", .lc_fail_own
     push rax
     sub rsp, 8
     mov rdi, [rbx]
@@ -2153,8 +2149,8 @@ DEF_FUNC_LOCAL psys_chroot, CH_FRAME
     jne .ch_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "chroot: path"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .ch_fail
     mov [rbp - CH_PATH], rax
