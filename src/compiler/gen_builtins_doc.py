@@ -35,6 +35,7 @@ import unicodedata
 import zlib
 import array
 import _bisect
+import _csv
 import _heapq
 import _io
 import errno
@@ -99,6 +100,7 @@ core_types = [
     re.Pattern, re.Match,
     _curses.window,
     _pickle.Pickler, _pickle.Unpickler, _pickle.PickleBuffer,
+    _csv.Dialect, _csv.Reader, _csv.Writer,
 ]
 for tp in core_types:
     tname = tp.__name__
@@ -142,6 +144,7 @@ native_mods = [
     ("_stat", _stat),
     ("_struct", _struct),
     ("_bisect", _bisect),
+    ("_csv", _csv),
     ("_heapq", _heapq),
     ("_signal", signal),
     ("signal", signal),

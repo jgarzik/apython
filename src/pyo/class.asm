@@ -1471,7 +1471,7 @@ DEF_FUNC type_call
     mov rsi, PyTypeObject.tp_new
     call base_slot
     test rax, rax
-    jz .tc_plain_new
+    jz .tc_no_base_new
     CMP_SYM rax, type_call
     je .tc_plain_new
     extern object_type_call
@@ -1486,6 +1486,14 @@ DEF_FUNC type_call
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
+
+.tc_no_base_new:
+    ; Not even the static type at the root of the chain has a constructor: a
+    ; subclass of one that only the interpreter may build is no more callable.
+    CSTRING rdi, `cannot create '\x01' instances`
+    mov rsi, rbx
+    call set_type_error_with_typename
+    jmp .tc_fail
 
 .tc_plain_new:
     ; Default: instance_new(type)

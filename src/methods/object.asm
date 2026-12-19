@@ -1039,6 +1039,7 @@ extern map_iter_type
 extern filter_iter_type
 extern callable_iter_type
 extern seq_iter_type
+extern csv_reader_type
 extern reversed_iter_type
 extern list_rev_iter_type
 extern sre_scanner_type
@@ -1062,6 +1063,8 @@ DEF_DUNDER_ITER deque_iter
 DEF_DUNDER_NEXT deque_iter
 DEF_DUNDER_ITER odict_iter
 DEF_DUNDER_NEXT odict_iter
+DEF_DUNDER_ITER csv_reader
+DEF_DUNDER_NEXT csv_reader
 DEF_DUNDER_ITER deque_rev_iter
 DEF_DUNDER_NEXT deque_rev_iter
 DEF_DUNDER_ITER bytearray_iter

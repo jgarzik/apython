@@ -2219,7 +2219,7 @@ BAF_MOD   equ 24
 BAF_VAL   equ 32
 BAF_KEY   equ 40
 BAF_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL ba_add_fn, BAF_FRAME
+DEF_FUNC ba_add_fn, BAF_FRAME
     mov [rbp - BAF_DICT], rdi
     mov [rbp - BAF_NAME], rsi
     mov [rbp - BAF_MOD], rcx

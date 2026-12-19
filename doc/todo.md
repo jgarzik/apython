@@ -12,7 +12,7 @@ entry in the commit that fixes it and adds its test.
   `__rmod__`, `__rtruediv__`.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
-  `os.DirEntry.path`, `_csv.Dialect` and `decimal.Context` fields,
+  `os.DirEntry.path`, `decimal.Context` fields,
   `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`, `unicodedata.UCD`,
   `itertools.islice.__next__`, `NotImplementedType.__bool__`, and
   `threading.ExceptHookArgs` structseq fields.
@@ -26,6 +26,12 @@ entry in the commit that fixes it and adds its test.
   declare `__dict__` or `__weakref__` in its `__slots__`, and
   `operator.itemgetter` can be subclassed.
 - `collections.defaultdict.__doc__` is `None`.
+
+### Argument checks
+
+- Native module functions that take no arguments say `time() takes no
+  arguments` where CPython says `time.time() takes no arguments (1 given)`:
+  `time`, `sys`, `posix` and others. `_thread.get_ident(1)` is accepted.
 
 ### Cause not yet known
 
@@ -46,7 +52,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Python stand-ins that need a native module:** `pickle`, `csv`,
+- **Python stand-ins that need a native module:** `pickle`,
   `datetime`, `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,

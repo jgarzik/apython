@@ -189,7 +189,7 @@ DEF_FUNC oserror_install_members, OIM_FRAME
     lea rdx, [rel exc_OSError_type]
     extern member_descr_new
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 1
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_OBJECT
     mov rdx, rax
     mov rsi, [rbp - OIM_NAME]
     mov rdi, rbx
@@ -566,12 +566,15 @@ DEF_FUNC oserror_method_init, OMI_FRAME
 END_FUNC oserror_method_init
 
 ;; oserror_is_number(rdi = Value) -> eax = boolean, as in PyNumber_Check
-DEF_FUNC_LOCAL oserror_is_number
+DEF_FUNC oserror_is_number
     extern value_type
     call value_type
     test qword [rax + PyTypeObject.tp_flags], \
         TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_COMPLEX_SUBCLASS
     jnz .yes
+    extern bool_type
+    IS_TYPE rax, bool_type      ; which carries no int flag
+    je .yes
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .no
