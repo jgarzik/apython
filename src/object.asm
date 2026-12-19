@@ -226,6 +226,9 @@ DEF_FUNC_BARE obj_dealloc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
     jz .no_weakrefs
     extern weakref_live
+    ; Unlocked: this object's own weakrefs were counted before its last
+    ; reference could go, and no others matter.
+    HG_DISABLE_CHECKING_SYM weakref_live, 8
     cmp qword [rel weakref_live], 0
     je .no_weakrefs
     extern weakref_clear_for

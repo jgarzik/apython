@@ -406,6 +406,13 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     ret
 
 .ble_threaded:
+%ifdef HELGRIND
+    ; b_owner is read unlocked on purpose: only its own thread can match it.
+    lea rax, [rbx + PyBufferedObject.b_owner]
+    HG_DISABLE_CHECKING rax, 8
+    lea rax, [rbx + PyBufferedObject.b_lock_word]
+    HG_DISABLE_CHECKING rax, 4
+%endif
     ; Reset lock state after fork if generation changed
     mov rax, [rel rt_fork_gen]
     cmp [rbx + PyBufferedObject.b_fork_gen], rax
@@ -467,6 +474,10 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     ret
 
 .ble_acquired:
+%ifdef HELGRIND
+    lea rax, [rbx + PyBufferedObject.b_lock_word]
+    HG_HAPPENS_AFTER rax
+%endif
     mov [rbx + PyBufferedObject.b_owner], r12
     xor eax, eax
     pop r12
@@ -523,6 +534,10 @@ DEF_FUNC_BARE buf_lock_leave
     ret
 .bll_threaded:
     push rax
+%ifdef HELGRIND
+    lea rax, [rdi + PyBufferedObject.b_lock_word]
+    HG_HAPPENS_BEFORE rax
+%endif
     xor eax, eax
     xchg [rdi + PyBufferedObject.b_lock_word], eax
     cmp eax, 2
