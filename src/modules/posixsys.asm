@@ -70,6 +70,7 @@ extern lchown
 extern chroot
 extern confstr
 extern fpathconf
+extern posix_fildes_arg
 extern pathconf
 extern fdatasync
 extern sync
@@ -383,7 +384,7 @@ DEF_FUNC_LOCAL psys_login_tty, 16
     cmp rsi, 1
     jne .lt_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_fildes_arg
     ERR_M1 .lt_fail
     mov edi, eax
     call login_tty
@@ -766,7 +767,7 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     cmp rsi, 1
     jne .efr_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_fildes_arg
     ERR_M1 .efr_fail
     mov r12d, eax
 .efr_retry:
@@ -822,7 +823,7 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     jne .efw_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_fildes_arg
     ERR_M1 .efw_fail
     mov [rbp - EFW_FD], rax
     mov rdi, [rbx + 8]
@@ -2330,7 +2331,7 @@ DEF_FUNC_LOCAL psys_fpathconf, 16
     jne .fpc_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_fildes_arg
     ERR_M1 .fpc_fail
     mov r12d, eax
     mov rdi, [rbx + 8]
@@ -2546,7 +2547,7 @@ DEF_FUNC_LOCAL psys_fdatasync, 16 ; + 0 pushes = 16, 16-aligned
     cmp rsi, 1
     jne .bad_arity
     mov rdi, [rdi + ARG0]
-    call obj_as_index
+    call posix_fildes_arg
     ERR_M1 .fail
     mov edi, eax
     ALLOW_THREADS_BEGIN

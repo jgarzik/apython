@@ -444,3 +444,7 @@ def _index(value):
         raise TypeError("__index__ returned non-int (type %s)"
                         % (type(result).__name__,))
     return result
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

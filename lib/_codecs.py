@@ -123,7 +123,7 @@ class _Whole:
     whole input, so a truncated character at the end of THAT is an error, and
     CPython's registered decoders pass final=True for exactly this reason --
     `b"+A".decode("utf-7")` raises where `_codecs.utf_7_decode(b"+A")` does
-    not.  Not a descriptor, for the reason _Builtin is not.
+    not.  Not a descriptor, as CPython's builtin is not.
     """
 
     __slots__ = ("_fn",)
@@ -455,32 +455,6 @@ for _n, _h in (("strict", strict_errors),
 del _n, _h
 
 
-# --- the stateless codecs -------------------------------------------------
-#
-# In CPython every function below is a C builtin, and a C builtin assigned to a
-# class attribute does not bind: `_buffer_decode = codecs.utf_8_decode` in
-# encodings/utf_8.py, and `encode = codecs.utf_8_encode` in its StreamWriter,
-# stay plain callables that never see a self.  A Python `def` is a descriptor
-# and binds, so those attributes turned into methods and every call arrived
-# with one argument too many.  A plain callable object is not a descriptor, so
-# wrapping restores the C behaviour exactly where it matters.
-
-class _Builtin:
-    """A callable that is not a descriptor, the way a C function is."""
-
-    __slots__ = ("_fn", "__name__")
-
-    def __init__(self, fn):
-        self._fn = fn
-        self.__name__ = fn.__name__
-
-    def __call__(self, *args, **kw):
-        return self._fn(*args, **kw)
-
-    def __repr__(self):
-        return "<built-in function %s>" % self.__name__
-
-
 def _as_bytes(data):
     if isinstance(data, bytes):
         return data
@@ -703,8 +677,7 @@ def _utf_8_decode_handled(b, errors):
     return "".join(out)
 
 
-utf_8_decode = _Builtin(_utf_8_decode)
-utf_8_encode = _Builtin(utf_8_encode)
+utf_8_decode = _utf_8_decode
 
 
 def _encode_charset(codec, s, errors, limit, reason):
@@ -1296,10 +1269,6 @@ def raw_unicode_escape_decode(data, errors=None, final=True):
 # be non-binding, not just utf-8's: ascii.py, latin_1.py and every
 # charmap-based module do `encode = codecs.<name>_encode` in their StreamWriter
 # and `decode = codecs.<name>_decode` in their StreamReader.
-for _n in ("ascii_encode", "ascii_decode", "latin_1_encode", "latin_1_decode",
-           "charmap_decode", "charmap_encode", "escape_encode", "escape_decode"):
-    globals()[_n] = _Builtin(globals()[_n])
-del _n
 
 iso8859_1_encode = latin_1_encode
 iso8859_1_decode = latin_1_decode
@@ -2401,52 +2370,14 @@ def _stream_pair(codecs, encode, decode):
 
     # Assigned after the class body rather than in it, for the reason the
     # `_Whole` docstring above gives: a plain function in a class body is a
-    # method, and these take no self.  A staticmethod is what CPython's
-    # encodings modules end up with, because theirs are builtins.
+    # method, and these take no self.
     StreamWriter.encode = staticmethod(encode)
     StreamReader.decode = staticmethod(decode)
     return StreamReader, StreamWriter
 
 
-# --- what a class body may hold ---------------------------------------------
-#
-# CPython's encodings/*.py store these in class bodies -- utf_16_le.py has
-# `decode = codecs.utf_16_le_decode` inside its StreamReader, and every other
-# encoding module does the same.  That works there because CPython's _codecs
-# is C and a builtin_function_or_method is not a descriptor.  These are
-# ordinary Python functions and DID bind, so `self` arrived where the data
-# belonged and every stream read raised "cannot convert 'StreamReader' object
-# to bytes".
-#
-# staticmethod is the smallest thing that answers it: callable directly since
-# 3.10, not a descriptor in a class body, and it forwards __name__,
-# __module__, __qualname__ and __doc__ to the function underneath, so nothing
-# that introspects a codec can tell the difference.
-#
-# The list is explicit rather than a decorator on each def, so that what is
-# PUBLIC is written down in one place -- the private helpers (_utf_n_decode,
-# _as_bytes, the charmap internals) are deliberately not here, because nothing
-# outside this file may hold them in a class body.
-for _name in (
-    "ascii_encode", "ascii_decode",
-    "latin_1_encode", "latin_1_decode",
-    "iso8859_1_encode", "iso8859_1_decode",
-    "utf_8_encode", "utf_8_decode",
-    "utf_8_sig_encode", "utf_8_sig_decode",
-    "utf_7_encode", "utf_7_decode",
-    "utf_16_encode", "utf_16_decode", "utf_16_ex_decode",
-    "utf_16_le_encode", "utf_16_le_decode",
-    "utf_16_be_encode", "utf_16_be_decode",
-    "utf_32_encode", "utf_32_decode", "utf_32_ex_decode",
-    "utf_32_le_encode", "utf_32_le_decode",
-    "utf_32_be_encode", "utf_32_be_decode",
-    "unicode_escape_encode", "unicode_escape_decode",
-    "raw_unicode_escape_encode", "raw_unicode_escape_decode",
-    "escape_encode", "escape_decode",
-    "charmap_encode", "charmap_decode", "charmap_build",
-    "readbuffer_encode",
-):
-    _f = globals().get(_name)
-    if _f is not None and not isinstance(_f, staticmethod):
-        globals()[_name] = staticmethod(_f)
-del _name, _f
+# As builtins they can be held in a class body, as encodings/*.py hold them,
+# without binding.
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

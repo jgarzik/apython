@@ -147,3 +147,7 @@ def _count_elements(mapping, iterable):
     mapping_get = mapping.get
     for elem in iterable:
         mapping[elem] = mapping_get(elem, 0) + 1
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

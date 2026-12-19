@@ -1649,6 +1649,7 @@ struc PyBuiltinObject
 endstruc
 
 BF_KWARGS             equ 1
+BF_REQUIRED           equ 2   ; keywords may make up min_args, and the one missing is named
 ; max_args of a builtin registered with no counts and not yet called: the first
 ; call looks CPython's limit up (builtin_resolve_arity).  The specialized call
 ; paths leave such a one alone, so to them it is never seen.

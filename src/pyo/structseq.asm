@@ -718,6 +718,15 @@ DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
 .ssc_bad_dict:
     FAIL exc_TypeError_type, "constructor takes a dict as second argument", .ssc_fail
 .ssc_argerr:
+    test rdx, rdx
+    jz .ssc_missing
+    CSTRING rdi, "structseq() takes at most 2 arguments ("
+    mov rsi, rdx
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .ssc_fail
+.ssc_missing:
     FAIL exc_TypeError_type, "structseq() missing required argument 'sequence' (pos 1)", .ssc_fail
 END_FUNC structseq_type_new
 

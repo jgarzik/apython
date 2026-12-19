@@ -393,3 +393,7 @@ def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
         raise error("Error -5 while decompressing data: incomplete or "
                     "truncated stream")
     return out
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

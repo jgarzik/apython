@@ -2424,3 +2424,7 @@ def _decode_cert(buf):
         if uris:
             retval['crlDistributionPoints'] = tuple(uris)
     return retval
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

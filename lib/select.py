@@ -132,16 +132,6 @@ def select(rlist, wlist, xlist, timeout=None):
     return out
 
 
-# CPython's select() is a C function, which is NOT a descriptor: storing it in
-# a class body keeps the function, and `self._select(r, w, x, t)` passes four
-# arguments.  Lib/selectors.py is written against exactly that --
-# `_select = select.select` in SelectSelector's body -- and a PYTHON function
-# there binds instead, so every call arrived one argument too long.  A
-# staticmethod is the Python spelling of "callable, and not a descriptor that
-# binds": subprocess.communicate() over the select backend could not run
-# without it, and hung with the child's pipe still open.
-select = staticmethod(select)
-
 
 def _validate_eventmask(eventmask):
     if not isinstance(eventmask, int):
@@ -219,11 +209,6 @@ def poll():
     obj._fds = {}
     obj._running = False
     return obj
-
-
-# Non-binding callable so class attributes like selectors.PollSelector._selector_cls = select.poll
-# do not bind self.
-poll = staticmethod(poll)
 
 
 @_opaque_type
@@ -336,3 +321,7 @@ class epoll:
         for i in range(0, len(flat), 2):
             out.append((flat[i], flat[i + 1]))
         return out
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

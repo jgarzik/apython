@@ -7,7 +7,10 @@ struc BuiltinDoc
     .name:      resq 1
     .sig:       resq 1          ; __text_signature__, or 0
     .doc:       resq 1          ; __doc__, or 0
-    .arity:     resq 1          ; a BAR_* style, the limit << 8; or 0
+    .arity:     resq 1          ; a BAR_* style, the limit << 8, and one more
+                                ; than the fewest it takes << 32; or 0
+    .required:  resq 1          ; "a,b": what it must be given, when it says
+                                ; which one is missing; or 0
 endstruc
 
 ;; How CPython words a wrong argument count.
@@ -23,5 +26,10 @@ BAR_UNNAMED     equ 0x20        ; the last of those and "takes at most" call it
 BAR_NO_KEYWORDS equ 0x40        ; it refuses keywords
 BAR_BARE        equ 0x80        ; and goes by its name alone when it does, unless
                                 ; it is a method that was not bound
+BAR_LIMIT_SHIFT equ 8
+BAR_MIN_SHIFT   equ 32
+; In the byte above the fewest:
+BAR_AT_LEAST_POS equ 1          ; "takes at least M positional arguments (N given)"
+BAR_EXACTLY_POS equ 2           ; "takes exactly M positional arguments (N given)"
 
 %endif ; BUILTINDOC_INC

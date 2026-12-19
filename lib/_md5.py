@@ -152,3 +152,7 @@ def md5(data=b"", *, usedforsecurity=True):
     # and `if data:` skipped the check entirely for both.
     obj.update(data)
     return obj
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

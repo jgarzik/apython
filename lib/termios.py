@@ -427,3 +427,7 @@ def tcsetwinsize(fd, winsz):
     out[2] = cols & 0xFF
     out[3] = (cols >> 8) & 0xFF
     _ioctl(fd, TIOCSWINSZ, bytes(out))
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

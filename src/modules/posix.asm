@@ -1192,7 +1192,8 @@ DEF_FUNC %1, 16
     test rsi, rsi
     jz %%argerr
     mov rdi, [rdi]
-    call posix_int_arg
+    extern posix_fildes_arg
+    call posix_fildes_arg
     ERR_M1 %%fail
     mov rdi, rax
     BLOCKING_CALL %2

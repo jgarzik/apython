@@ -54,3 +54,5 @@ def _run_exitfuncs():
 
 
 _impcore._atexit_run = _run_exitfuncs
+
+_impcore._as_builtins(globals())

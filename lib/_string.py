@@ -157,3 +157,7 @@ def formatter_field_name_split(field_name):
         else:
             raise ValueError("Only '.' or '[' may follow ']' in format string")
     return first, iter(rest)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

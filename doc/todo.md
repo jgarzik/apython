@@ -12,13 +12,6 @@ entry in the commit that fixes it and adds its test.
   for its defining class as, `re.compile("").match` for one. Here it is a
   `builtin_function_or_method`.
 
-### Argument checks
-
-- `sys.excepthook` accepts any number of arguments.
-- Functions written in Python in `lib/` that stand in for native ones word a
-  wrong argument count as a Python function does: `_io.open_code`,
-  `signal.getsignal`, `time.strptime`.
-
 ### Memory
 
 - Running out through many small objects ends the process where CPython raises

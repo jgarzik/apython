@@ -1187,3 +1187,7 @@ __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
 __all__.extend([_n for _n in dir(_c) if (_n.isupper() or _n == "AF_DECnet") and _n in globals()])
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

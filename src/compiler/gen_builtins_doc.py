@@ -15,6 +15,7 @@ import functools
 import _functools
 import gc
 import importlib
+import inspect
 import itertools
 import operator
 import json
@@ -60,7 +61,7 @@ import weakref
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
 
-entries = {}  # (owner, name) -> (sig_or_None, doc_or_None, arity)
+entries = {}  # (owner, name) -> (sig_or_None, doc_or_None, arity, required)
 
 # How CPython words a wrong argument count, which depends on how the function
 # parses its arguments: the BAR_* styles builtins/doc.asm defines.
@@ -69,11 +70,18 @@ STYLES = (
     (r"takes exactly one argument \(40 given\)", 2),
     (r"expected at most (\d+) arguments?, got 40", 3),
     (r"takes at most (\d+) arguments? \(40 given\)", 4),
-    (r"expected (\d+) arguments, got 40", 5),
-    (r"takes exactly (\d+) arguments \(40 given\)", 6),
+    (r"expected (\d+) arguments?, got 40", 5),
+    (r"takes exactly (\d+) arguments? \(40 given\)", 6),
 )
 # No limit to ask for and an effect instead, or not the same in every 3.12.
 NOT_ASKED = {"print", "breakpoint", "getunicodeinternedsize"}
+# Crashes, ends or stops the process, or changes how it runs, with none.
+NOT_ASKED_WITH_NONE = {
+    "_exit", "abort", "exit", "fork", "forkpty", "pause", "input", "setsid",
+    "_sigsegv", "_sigabrt", "_sigfpe", "_stack_overflow", "_read_null",
+    "_fatal_error_c_thread", "_fatal_error", "interrupt_main", "enable",
+    "disable", "dump_traceback",
+}
 
 
 def arity_of(name, call):
@@ -126,6 +134,61 @@ def arity_of(name, call):
     return refusal if refusal & 128 else 0
 
 
+def required_of(sig):
+    """The positional parameters a text signature has no default for, or
+    None when it does not parse."""
+    try:
+        params = list(inspect.signature(
+            eval("lambda %s: 0" % re.sub(r"\$\w+, ?/?,? ?|\$\w+", "", sig[1:-1],
+                                         count=1))).parameters.values())
+    except (SyntaxError, NameError, ValueError):
+        return None
+    return [p.name for p in params
+            if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY,
+                                                   p.POSITIONAL_OR_KEYWORD)]
+
+
+def fewest_of(name, call, sig, arity):
+    """How few arguments it takes, with BAR_AT_LEAST_POS or BAR_EXACTLY_POS
+    in the next byte when it words that so, and the names of those when its
+    complaint names the one that is missing; None for what is not known."""
+    if arity & 31 not in (3, 4) or name in NOT_ASKED:
+        return None, None
+    names = required_of(sig) if sig else None
+    if names == []:
+        return 0, None
+    if names is None and (name in NOT_ASKED_WITH_NONE
+                          or isinstance(call, functools.partial)):
+        return None, None
+    asked = []
+    while True:
+        try:
+            call(*[object()] * len(asked))
+        except TypeError as e:
+            text = str(e)
+        except BaseException:
+            break
+        else:
+            break
+        if not asked:
+            m = re.search(r"at least (\d+) arguments?\b", text)
+            if m:
+                return int(m.group(1)), None
+            m = re.search(r"^%s\(\) takes (at least|exactly) (\d+) positional "
+                          r"arguments? \(0 given\)$" % re.escape(name), text)
+            if m:
+                return (int(m.group(2))
+                        + (2 if m.group(1) == "exactly" else 1) * 256), None
+        m = re.search(r"^%s\(\) missing required argument '(\w+)' \(pos %d\)$"
+                      % (re.escape(name), len(asked) + 1), text)
+        if not m:
+            break
+        if names:               # nothing more is asked: it might do something
+            return len(names), ",".join(names)
+        asked.append(m.group(1))
+    return (len(asked), ",".join(asked)) if asked else (None, None)
+
+
 def record(owner, name, obj, call=None):
     sig = getattr(obj, "__text_signature__", None)
     doc = getattr(obj, "__doc__", None)
@@ -138,7 +201,10 @@ def record(owner, name, obj, call=None):
         return
     key = (owner, name)
     if key not in entries:
-        entries[key] = (sig, doc, arity)
+        fewest, required = fewest_of(name, call, sig, arity)
+        if fewest is not None:
+            arity |= fewest + 1 << 32
+        entries[key] = (sig, doc, arity, required)
 
 
 # 1. Builtins module (owner = "")
@@ -326,7 +392,7 @@ native_mods = [
     ("_csv", _csv),
     ("_datetime", _datetime),
     ("_heapq", _heapq),
-    ("_signal", signal),
+    ("_signal", importlib.import_module("_signal")),
     ("signal", signal),
     ("_socket", _socket),
     ("_sre", _sre),
@@ -345,7 +411,8 @@ for mname in """_json _operator _collections _thread _weakref binascii select
         _posixsubprocess faulthandler atexit _typing grp pwd syslog readline
         _curses _curses_panel _sqlite3 _opcode _contextvars _zoneinfo
         _random _posixshmem _multiprocessing _crypt _dbm _gdbm _uuid spwd
-        audioop _lsprof _ctypes""".split():
+        audioop _lsprof _ctypes _multibytecodec _codecs_cn _codecs_hk
+        _codecs_iso2022 _codecs_jp _codecs_kr _codecs_tw""".split():
     try:
         native_mods.append((mname, importlib.import_module(mname)))
     except ImportError:
@@ -380,8 +447,9 @@ sorted_keys = sorted(entries.keys(), key=lambda kv: (kv[0].encode("utf-8"), kv[1
 
 rows = []
 for owner, name in sorted_keys:
-    sig, doc, arity = entries[(owner, name)]
-    rows.append((intern_str(owner), intern_str(name), intern_str(sig), intern_str(doc), arity))
+    sig, doc, arity, required = entries[(owner, name)]
+    rows.append((intern_str(owner), intern_str(name), intern_str(sig), intern_str(doc), arity,
+                 intern_str(required)))
 
 out = []
 w = out.append

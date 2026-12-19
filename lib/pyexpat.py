@@ -569,3 +569,7 @@ def _expat_error(code, lineno, column):
     err.lineno = lineno
     err.offset = column
     return err
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

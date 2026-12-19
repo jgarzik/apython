@@ -191,12 +191,18 @@ DEF_FUNC_LOCAL slot_compare, SCM_FRAME
     leave
     ret
 .identity:
-    cmp qword [rbp - SCM_OP], PY_EQ
-    jne .declined
+    ; object's: equal to itself, and not unequal to itself
     mov rax, [rbx]
     cmp rax, [rbx + ARG1]
     jne .declined
+    cmp qword [rbp - SCM_OP], PY_NE
+    je .not_unequal
+    cmp qword [rbp - SCM_OP], PY_EQ
+    jne .declined
     RET_TRUE
+    jmp .out
+.not_unequal:
+    RET_FALSE
     jmp .out
 END_FUNC slot_compare
 

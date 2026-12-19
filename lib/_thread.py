@@ -235,15 +235,19 @@ def _setswitchinterval(interval):
     _core.set_interval(int(interval * 1e9))
 
 
-_getswitchinterval.__name__ = _getswitchinterval.__qualname__ = "getswitchinterval"
-_setswitchinterval.__name__ = _setswitchinterval.__qualname__ = "setswitchinterval"
+import _impcore
+_impcore._as_builtins(globals())
 
 
 def _install_sys():
     import sys
 
-    sys.getswitchinterval = _getswitchinterval
-    sys.setswitchinterval = _setswitchinterval
+    names = {"__name__": "sys", "getswitchinterval": _getswitchinterval,
+             "setswitchinterval": _setswitchinterval}
+    _impcore._as_builtins(names)
+    sys.getswitchinterval = names["getswitchinterval"]
+    sys.setswitchinterval = names["setswitchinterval"]
 
 
 _install_sys()
+del _impcore

@@ -272,3 +272,7 @@ def sha384(data=b"", *, usedforsecurity=True):
 
 def sha512(data=b"", *, usedforsecurity=True):
     return _make(SHA512Type, "sha512", _H512, 128, 64, True, data)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

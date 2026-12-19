@@ -128,7 +128,7 @@ def get_frozen_object(name, data=None):
         raise ImportError(
             "Frozen object named %r is invalid" % (name,), name=name
         ) from None
-    if not isinstance(co, type(get_frozen_object.__code__)):
+    if not isinstance(co, type((lambda: 0).__code__)):
         raise TypeError("frozen object %r is not a code object" % (name,))
     return co
 
@@ -306,3 +306,5 @@ def _siphash13(k0, k1, data):
     for _ in range(3):
         v0, v1, v2, v3 = _sipround(v0, v1, v2, v3)
     return ((v0 ^ v1) ^ (v2 ^ v3)) & _MASK
+
+_impcore._as_builtins(globals())

@@ -1583,11 +1583,9 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov rdi, [rbx]
-    call posix_int_arg
+    extern posix_fildes_arg
+    call posix_fildes_arg
     ERR_M1 .psns_fail
-    movsxd rcx, eax
-    cmp rax, rcx
-    jne .psns_ovf
     mov [rbp - PSNS_FD], rax
     xor esi, esi
     cmp r12, 2

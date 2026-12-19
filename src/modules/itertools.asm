@@ -610,8 +610,34 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     jmp .enum_fail
 
 .enum_error:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "enumerate() requires 1 or 2 arguments"
+    ; r12 = how many arguments, the keywords with them
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    cmp r12, 2
+    ja .enum_too_many
+    test r12, r12
+    jz .enum_missing
+    CSTRING rdx, "start"                ; enumerate(start=1)
+    test rax, rax
+    jz .enum_bad_keyword
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdx, [rax + r9*8]               ; the one the search stopped at
+    add rdx, PyStrObject.data
+.enum_bad_keyword:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "'%s' is an invalid keyword argument for enumerate()"
+    extern exc_format
+    call exc_format
+    jmp .enum_fail
+.enum_missing:
+    SET_EXC exc_TypeError_type, "enumerate() missing required argument 'iterable'"
+    jmp .enum_fail
+.enum_too_many:
+    CSTRING rdi, "enumerate() takes at most 2 arguments ("
+    mov rsi, r12
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
 .enum_fail:
     mov rdi, [rbp - EN_START]
     XDECREF_V rdi, rcx
@@ -1753,7 +1779,6 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
     CSTRING rdi, "filter expected 2 arguments, got "
     mov rsi, r12
     xor edx, edx
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .filter_fail
 .filter_iter_failed:

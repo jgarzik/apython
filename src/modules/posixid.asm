@@ -746,6 +746,83 @@ DEF_FUNC_LOCAL posixid_buffer_arg, 16
     ret
 END_FUNC posixid_buffer_arg
 
+;; ============================================================================
+;; posix_fildes_arg(rdi = a Value) -> rax = the descriptor it is, or the one
+;;   its fileno() answers
+;; Fails: -1
+;; ============================================================================
+PFD_ARG   equ 8
+PFD_CALL  equ 16
+PFD_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
+DEF_FUNC posix_fildes_arg, PFD_FRAME
+    mov [rbp - PFD_ARG], rdi
+    mov qword [rbp - PFD_CALL], 0
+    extern str_intern_cstr
+    call int_is_integer
+    test eax, eax
+    jnz .number
+    CSTRING rdi, "fileno"
+    call str_intern_cstr
+    mov rdi, [rbp - PFD_ARG]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt
+    ERR_PENDING .fail
+    test rax, rax
+    jz .none
+    mov [rbp - PFD_CALL], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n             ; err: tested below, once the method is released
+    mov rdi, [rbp - PFD_CALL]
+    mov [rbp - PFD_CALL], rax
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - PFD_CALL]
+    test rdi, rdi
+    jz .fail
+    mov [rbp - PFD_ARG], rdi
+    call int_is_integer
+    test eax, eax
+    jnz .number
+    SET_EXC exc_TypeError_type, "fileno() returned a non-integer"
+    jmp .release
+.number:
+    mov rdi, [rbp - PFD_ARG]
+    call posix_int_arg
+    ERR_M1 .release
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .wide
+    test eax, eax
+    js .negative
+    mov [rbp - PFD_ARG], rax
+    mov rdi, [rbp - PFD_CALL]
+    XDECREF_V rdi, rcx
+    mov rax, [rbp - PFD_ARG]
+    leave
+    ret
+.none:
+    SET_EXC exc_TypeError_type, "argument must be an int, or have a fileno() method."
+    jmp .fail
+.wide:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+    jmp .release
+.negative:
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "file descriptor cannot be a negative integer (%d)"
+    mov rdx, rax
+    call exc_format
+.release:
+    mov rdi, [rbp - PFD_CALL]
+    XDECREF_V rdi, rcx
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC posix_fildes_arg
+
 ;; posixid_fchdir(fd) -> None -- chdir to an open directory descriptor.
 ;; Fails: 0
 PFC_FD    equ 8
@@ -754,7 +831,7 @@ DEF_FUNC_LOCAL posixid_fchdir, PFC_FRAME
     test rsi, rsi
     jz .pfc_argerr
     mov rdi, [rdi]
-    call posix_int_arg
+    call posix_fildes_arg
     ERR_M1 .pfc_fail
     mov [rbp - PFC_FD], rax
     CSTRING rdi, "os.chdir"
@@ -2513,7 +2590,15 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
     SET_EXC exc_TypeError_type, "sched_param() got an unexpected keyword argument"
     jmp .spn_fail
 .spn_argerr:
-    SET_EXC exc_TypeError_type, "sched_param() takes exactly 1 argument"
+    test rdx, rdx
+    jz .spn_missing
+    CSTRING rdi, "sched_param() takes at most 1 argument ("
+    mov rsi, rdx
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    jmp .spn_fail
+.spn_missing:
+    SET_EXC exc_TypeError_type, "sched_param() missing required argument 'sched_priority' (pos 1)"
 .spn_fail:
     RET_NULL
     pop r12

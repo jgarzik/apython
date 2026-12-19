@@ -455,9 +455,21 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov rdi, [rbp - RBA_DESC]
     call builtin_arity_of
     mov [rbp - RBA_ARITY], rax
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_style
+    mov rcx, rax
+    shr rcx, BAR_MIN_SHIFT + 8
+    CSTRING rsi, "%s() takes at least %d positional argument%s (%d given)"
+    cmp ecx, BAR_AT_LEAST_POS
+    je .rba_positional
+    CSTRING rsi, "%s() takes exactly %d positional argument%s (%d given)"
+    cmp ecx, BAR_EXACTLY_POS
+    je .rba_positional
+.rba_style:
     mov ecx, eax
     and ecx, BAR_STYLE
-    shr rax, 8
+    shr rax, BAR_LIMIT_SHIFT
+    and eax, 0xffffff
     cmp ecx, BAR_EXPECTED
     je .rba_expected
     cmp ecx, BAR_AT_MOST
@@ -591,6 +603,8 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     cmp qword [rbp - RBA_OVER], 0
     jne .rba_compose
     CSTRING rsi, "%s takes at least %d argument%s (%d given)"
+.rba_positional:
+    mov rax, [rbp - RBA_WANT]
 .rba_compose:
     ; rsi = the format, rax = the count in it
     CSTRING rdx, "function"

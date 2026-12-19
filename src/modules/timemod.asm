@@ -842,17 +842,12 @@ END_FUNC time_sleep_func
 ;; caches _warnings.warn and for the same reason: the import is the expensive
 ;; half and it cannot change.
 ;; ============================================================================
-;; The argument array grows UPWARD from its base, so its offset is the
-;; LARGER number: args[0] is at [rbp - TSP_ARGS] and args[1] eight bytes
-;; above it.  Writing TSP_ARGS as 8 put args[1] at [rbp], which is the saved
-;; rbp.
 ;; Fails: 0
-TSP_ARGS  equ 24            ; the two Values handed to _strptime_time
-TSP_NARGS equ 32            ; how many -- rsi does not survive the import
-TSP_TMP   equ 40
-TSP_MOD   equ 48            ; the module, and then the function, while looked up
-TSP_KW    equ 56            ; the parked kw_names_pending
-TSP_FRAME equ 72            ; + 1 push = 80, 16-aligned
+TSP_NARGS equ 8            ; how many -- rsi does not survive the import
+TSP_TMP   equ 16
+TSP_MOD   equ 24            ; the module, and then the function, while looked up
+TSP_KW    equ 32            ; the parked kw_names_pending
+TSP_FRAME equ 40            ; + 1 push = 48, 16-aligned
 extern import_module
 extern obj_call_n
 DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
@@ -901,40 +896,10 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     mov [gs:ThreadState.kw_names_pending], rax
 
 .tsp_have:
-    ; strptime(string) and strptime(string, format), which is CPython's
-    ; signature; _strptime_time has the same default.
-    mov rsi, [rbp - TSP_NARGS]
-    test rsi, rsi
-    jz .tsp_args
-    cmp rsi, 2
-    ja .tsp_args
-    mov qword [rbp - TSP_TMP], 0
-    mov rax, [rbx]
-    mov [rbp - TSP_ARGS], rax
-    cmp rsi, 2
-    jne .tsp_default_format
-    mov rax, [rbx + 8]
-    mov [rbp - TSP_ARGS + 8], rax
-    jmp .tsp_call
-.tsp_default_format:
-    lea rdi, [rel tm_strptime_default]
-    call str_from_cstr_heap
-    test rax, rax
-    jz .tsp_fail
-    mov [rbp - TSP_ARGS + 8], rax
-    mov [rbp - TSP_TMP], rax            ; ours to release
-.tsp_call:
     mov rdi, [rel tm_strptime_impl]
-    lea rsi, [rbp - TSP_ARGS]
-    mov edx, 2
+    mov rsi, rbx
+    mov rdx, [rbp - TSP_NARGS]
     call obj_call_n             ; err: 0 goes to the caller as it stands
-    mov [rbp - TSP_MOD], rax            ; the answer, across the release
-    mov rdi, [rbp - TSP_TMP]
-    test rdi, rdi
-    jz .tsp_done
-    call obj_decref
-.tsp_done:
-    mov rax, [rbp - TSP_MOD]
     pop rbx
     leave
     ret
@@ -953,14 +918,11 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     pop rbx
     leave
     ret
-.tsp_args:
-    FAIL exc_TypeError_type, "strptime() takes 1 or 2 arguments", .tsp_fail
 END_FUNC time_strptime_func
 
 section .rodata
 tm_strptime_mod:     db "_strptime", 0
 tm_strptime_attr:    db "_strptime_time", 0
-tm_strptime_default: db "%a %b %d %H:%M:%S %Y", 0
 section .bss
 ; _strptime._strptime_time, looked up once and kept for the process.
 tm_strptime_impl: resq 1

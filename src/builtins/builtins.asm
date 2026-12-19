@@ -337,12 +337,13 @@ DEF_FUNC_BARE builtin_func_call
     jmp .bfc_receiver_ok
 
 .bfc_pywrap:
-    ; Delegate verbatim to wrapped Python callable (preserving rsi, rdx, and
-    ; kw_names_pending).
-    mov rdi, [rdi + PyBuiltinObject.func_self]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    jmp rax
+    ; func_self is the Python function, not a receiver.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_receiver_ok
+    sub r8, [r9 + PyTupleObject.ob_size]
+    jmp .bfc_receiver_ok
 
 .bfc_bound:
     ; Prepend func_self to args and invoke the underlying builtin with
@@ -483,9 +484,32 @@ DEF_FUNC_BARE builtin_func_call
     ; "list.append() takes exactly one argument (0 given)".  Both of these
     ; said "function takes at most N arguments" -- with a literal N, and
     ; naming neither the method nor what it was actually given.
+    test qword [rdi + PyBuiltinObject.func_flags], BF_REQUIRED
+    jnz .bfc_required
     mov rcx, [rdi + PyBuiltinObject.min_args]
     xor r9d, r9d                ; too few
     jmp .bfc_arity
+.bfc_required:
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    mov rsi, r8
+    mov rdx, r9
+    extern builtin_check_required
+    call builtin_check_required ; err: tested below, after the pops
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jz .bfc_no_min_check        ; the keywords have the rest
+    RET_NULL
+    mov [gs:ThreadState.kw_names_pending], rax
+    ret
 .bfc_too_many:
     ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
@@ -498,6 +522,8 @@ DEF_FUNC_BARE builtin_func_call
 .bfc_arity_keywords:
     mov r10, rax
     mov rdx, r8                 ; the positional count, which is what is wrong
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfc_arity_counted
     mov rax, [rdi + PyBuiltinObject.func_owner]
     or rax, [rdi + PyBuiltinObject.func_kind]
     jz .bfc_arity_counted       ; a module's function: there is no self

@@ -238,3 +238,7 @@ def lockf(fd, cmd, len=_UNSET, start=_UNSET, whence=0):
     packed = _struct.pack(_FLOCK, l_type, whence, start, len, 0)
     _posix._fcntl(fd, command, packed)
     return None
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

@@ -272,3 +272,7 @@ class MultibyteStreamWriter(MultibyteIncrementalEncoder):
                 _Stateful.reset(self)
         elif not hasattr(self, "_state"):
             _Stateful.reset(self)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

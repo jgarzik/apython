@@ -2207,3 +2207,7 @@ def connect(
         uri=uri,
         autocommit=autocommit,
     )
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

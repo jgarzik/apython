@@ -95,3 +95,7 @@ def dump_traceback_later(timeout, repeat=False, file=None, exit=False):
     header = ("Timeout (%s)!\n" % when).encode("ascii")
     _faulthandler.dump_traceback_later(fd, micros, bool(repeat), bool(exit),
                                        header, file)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

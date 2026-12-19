@@ -63,6 +63,9 @@ Threads are pthreads running bytecode in parallel with no GIL
   result is readable before its worker has marked itself idle, and with no GIL
   a second `submit` can fall in between. CPython's own
   `test_idle_thread_reuse` asserts that it does not.
+- **`unittest.mock` counts calls without a lock.** `call_count += 1` in
+  several threads at once can lose one, as on any build without a GIL.
+  `test_to_thread_concurrent` in CPython's `test_asyncio` can fail of it.
 
 ## Tracing
 
@@ -85,6 +88,10 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 ## Standard-library modules
 
+- **A class written in Python words a wrong call its own way.** The classes
+  of the stand-ins in `lib/` raise the same `TypeError` as CPython's for
+  arguments that do not fit, with the message a Python `__init__` gives.
+  Functions are worded as CPython's.
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.

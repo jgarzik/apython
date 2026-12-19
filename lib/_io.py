@@ -1011,14 +1011,9 @@ def _init_stdio():
     sys.stderr = sys.__stderr__ = stderr_obj
 
 
-# Wrap open and open_code as non-binding builtin_function_or_method objects so
-# storing io.open as a class attribute (e.g. `class C: open = io.open`) does
-# not bind `self` as its first argument, matching CPython's C _io module.
-import _impcore as _impcore_mod
-open = _impcore_mod._wrap_cfunc(open, "_io")
-open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
-text_encoding = _impcore_mod._wrap_cfunc(text_encoding, "_io")
-del _impcore_mod
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore
 
 for _tp in (_IOBase, _RawIOBase, _BufferedIOBase, _TextIOBase,
             FileIO, BytesIO, StringIO, BufferedReader, BufferedWriter,

@@ -157,3 +157,7 @@ def getpagesize():
     # posix.sysconf is not here; the page size is 4096 on every x86-64 Linux
     # this runs on, and mmap already assumes it.
     return 4096
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

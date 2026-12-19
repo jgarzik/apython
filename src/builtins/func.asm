@@ -140,26 +140,19 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_doc:
-    ; For BUILTIN_KIND_PYWRAP, check wrapped Python callable's __doc__ first.
-    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
-    jne .bfg_doc_table
-    mov rdi, [rbx + PyBuiltinObject.func_self]
-    mov rsi, [rbp - BFG_NAME]
-    extern obj_getattr_opt
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    test rax, rax
-    jz .bfg_doc_table
-    LOAD_NONE rcx
-    cmp rax, rcx
-    jne .bfg_ret_rax
-    mov rdi, rax
-    call obj_decref
-.bfg_doc_table:
     mov rdi, rbx
     call bfg_lookup_doc_row
     test rax, rax
-    jz .bfg_none
+    jz .bfg_ask_wrapped
     mov rdi, [rax + BuiltinDoc.doc]
+    jmp .bfg_row_text
+.bfg_text_sig:
+    mov rdi, rbx
+    call bfg_lookup_doc_row
+    test rax, rax
+    jz .bfg_ask_wrapped
+    mov rdi, [rax + BuiltinDoc.sig]
+.bfg_row_text:
     test rdi, rdi
     jz .bfg_none
     call str_from_cstr
@@ -167,33 +160,17 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     pop rbx
     leave
     ret
-
-.bfg_text_sig:
-    ; For BUILTIN_KIND_PYWRAP, check wrapped callable's __text_signature__ first.
+.bfg_ask_wrapped:
+    ; CPython has no such function, so a Python one's own will have to do.
     cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
-    jne .bfg_sig_table
+    jne .bfg_none
     mov rdi, [rbx + PyBuiltinObject.func_self]
     mov rsi, [rbp - BFG_NAME]
+    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
-    jz .bfg_sig_table
-    LOAD_NONE rcx
-    cmp rax, rcx
-    jne .bfg_ret_rax
-    mov rdi, rax
-    call obj_decref
-.bfg_sig_table:
-    mov rdi, rbx
-    call bfg_lookup_doc_row
-    test rax, rax
     jz .bfg_none
-    mov rdi, [rax + BuiltinDoc.sig]
-    test rdi, rdi
-    jz .bfg_none
-    call str_from_cstr
-    pop rbx
-    leave
-    ret
+    jmp .bfg_ret_rax
 
 .bfg_objclass:
     ; Only method_descriptor and wrapper_descriptor carry __objclass__.
@@ -468,7 +445,20 @@ END_FUNC bfg_lookup_doc_row
 ;; builtin_arity_of(rdi = PyBuiltinObject*) -> rax = how CPython counts its
 ;;   arguments, as BuiltinDoc.arity has it, or 0 when that is not known
 ;; ============================================================================
-DEF_FUNC builtin_arity_of, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC builtin_arity_of
+    call builtin_arity_row
+    test rax, rax
+    jz .done
+    mov rax, [rax + BuiltinDoc.arity]
+.done:
+    leave
+    ret
+END_FUNC builtin_arity_of
+
+;; ============================================================================
+;; builtin_arity_row(rdi = PyBuiltinObject*) -> rax = its BuiltinDoc, or 0
+;; ============================================================================
+DEF_FUNC_LOCAL builtin_arity_row, 8     ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     call bfg_lookup_doc_row
@@ -478,33 +468,118 @@ DEF_FUNC builtin_arity_of, 8            ; + 1 push = 16, 16-aligned
     ; function of that name, unless the module is builtins.
     mov rcx, [rax + BuiltinDoc.owner]
     cmp byte [rcx], 0
-    jne .known
+    jne .done
     mov rcx, [rbx + PyBuiltinObject.func_module]
     test rcx, rcx
-    jz .known
+    jz .done
     cmp dword [rcx + PyStrObject.data], 'buil'
-    jne .unknown
-.known:
-    mov rax, [rax + BuiltinDoc.arity]
+    je .done
+    xor eax, eax
 .done:
     pop rbx
     leave
     ret
-.unknown:
+END_FUNC builtin_arity_row
+
+;; ============================================================================
+;; builtin_check_required(rdi = a PyBuiltinObject with BF_REQUIRED, rsi = the
+;;   count of positional arguments, rdx = the names of its keywords, or 0)
+;;   -> eax = 0, they include all it must have
+;; Fails: -1
+;;   "open() missing required argument 'flags' (pos 2)"
+;; ============================================================================
+BCR_SELF  equ 8
+BCR_NPOS  equ 16
+BCR_KW    equ 24
+BCR_POS   equ 32
+BCR_LEN   equ 40
+BCR_FRAME equ 40                        ; + 1 push = 48, 16-aligned
+DEF_FUNC builtin_check_required, BCR_FRAME
+    push rbx                            ; the rest of the names
+    mov [rbp - BCR_SELF], rdi
+    mov [rbp - BCR_NPOS], rsi
+    mov [rbp - BCR_KW], rdx
+    mov qword [rbp - BCR_POS], 0
+    call builtin_arity_row
+    mov rbx, [rax + BuiltinDoc.required]
+.name:
+    xor ecx, ecx
+.length:
+    mov al, [rbx + rcx]
+    test al, al
+    jz .measured
+    cmp al, ','
+    je .measured
+    inc rcx
+    jmp .length
+.measured:
+    mov [rbp - BCR_LEN], rcx
+    mov rax, [rbp - BCR_POS]
+    inc qword [rbp - BCR_POS]
+    cmp rax, [rbp - BCR_NPOS]
+    jl .given
+    mov rdx, [rbp - BCR_KW]
+    test rdx, rdx
+    jz .missing
+    mov r8, [rdx + PyTupleObject.ob_size]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+.keyword:
+    dec r8
+    js .missing
+    mov rdi, [rdx + r8*8]
+    mov rcx, [rbp - BCR_LEN]
+    cmp [rdi + PyStrObject.ob_size], rcx
+    jne .keyword
+    add rdi, PyStrObject.data
+    mov rsi, rbx
+    repe cmpsb
+    jne .keyword
+.given:
+    add rbx, [rbp - BCR_LEN]
+    inc rbx
+    cmp byte [rbx - 1], 0
+    jne .name
     xor eax, eax
     jmp .done
-END_FUNC builtin_arity_of
+.missing:
+    mov rdi, rbx
+    mov rsi, [rbp - BCR_LEN]
+    extern str_new_heap
+    call str_new_heap
+    mov rbx, rax
+    mov rdx, [rbp - BCR_SELF]
+    mov rdx, [rdx + PyBuiltinObject.func_name]
+    mov rcx, rax
+    mov r8, [rbp - BCR_POS]
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%S() missing required argument '%S' (pos %d)"
+    extern exc_format
+    call exc_format
+    mov rdi, rbx
+    call obj_decref
+    mov eax, -1
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_check_required
 
 ;; ============================================================================
 ;; builtin_resolve_arity(rdi = PyBuiltinObject*, max_args BUILTIN_MAX_UNKNOWN)
 ;;   -> nothing; its counts are CPython's, or it is marked as having no limit
 ;; ============================================================================
-DEF_FUNC builtin_resolve_arity, 8       ; + 1 push = 16, 16-aligned
+BRA_ROW   equ 8
+BRA_FRAME equ 24                        ; + 1 push = 32, 16-aligned
+DEF_FUNC builtin_resolve_arity, BRA_FRAME
     push rbx
     mov rbx, rdi
     cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je .unlimited                       ; whether a class comes first varies
-    call builtin_arity_of
+    call builtin_arity_row
+    test rax, rax
+    jz .unlimited
+    mov [rbp - BRA_ROW], rax
+    mov rax, [rax + BuiltinDoc.arity]
     test rax, rax
     jz .unlimited
     mov ecx, eax
@@ -515,14 +590,34 @@ DEF_FUNC builtin_resolve_arity, 8       ; + 1 push = 16, 16-aligned
 .keywords:
     test ecx, ecx
     jz .unlimited                       ; nothing but how it refuses them
-    shr rax, 8
+    mov rdx, rax
+    shr rax, BAR_LIMIT_SHIFT
+    and eax, 0xffffff
     cmp qword [rbx + PyBuiltinObject.func_owner], 1
     sbb rax, -1                         ; self counts
     cmp ecx, BAR_EXPECTED
-    je .store
+    je .fewest
     cmp ecx, BAR_AT_MOST
-    je .store
+    je .fewest
     mov [rbx + PyBuiltinObject.min_args], rax
+    jmp .store
+.fewest:
+    shr rdx, BAR_MIN_SHIFT
+    movzx edx, dl
+    sub rdx, 1
+    jbe .store                          ; not known, or none
+    cmp qword [rbx + PyBuiltinObject.min_args], 0
+    jne .store
+    mov rcx, [rbp - BRA_ROW]
+    cmp qword [rcx + BuiltinDoc.required], 0
+    je .fewest_counted
+    cmp qword [rbx + PyBuiltinObject.func_owner], 0
+    jne .store                          ; a method sees to it itself
+    or qword [rbx + PyBuiltinObject.func_flags], BF_REQUIRED
+.fewest_counted:
+    cmp qword [rbx + PyBuiltinObject.func_owner], 1
+    sbb rdx, -1
+    mov [rbx + PyBuiltinObject.min_args], rdx
     jmp .store
 .unlimited:
     mov rax, -1
@@ -681,68 +776,58 @@ DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
 END_FUNC bound_builtin_new
 
 ;; ============================================================================
-;; builtin_pywrap_new(rdi = PyObject *pyfunc, rsi = PyStrObject *modname or 0)
+;; pywrap_call(rdi = args, rsi = nargs, rdx = the PyBuiltinObject) -> rax = what
+;;   the Python function it wraps returns
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL pywrap_call
+    xchg rdi, rdx
+    xchg rsi, rdx
+    mov rdi, [rdi + PyBuiltinObject.func_self]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    jmp rax
+END_FUNC pywrap_call
+
+;; ============================================================================
+;; builtin_pywrap_new(rdi = PyObject *pyfunc, rsi = PyStrObject *modname,
+;;                    rdx = PyStrObject *name)
 ;;   -> rax = builtin_func_type PyBuiltinObject* wrapping pyfunc (non-binding)
 ;; ============================================================================
 global builtin_pywrap_new
-DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
+DEF_FUNC builtin_pywrap_new             ; + 4 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
+    push r14
+    mov r14, rdx                        ; name
     mov rbx, rdi                        ; pyfunc
-    mov r12, rsi                        ; modname or 0
+    mov r12, rsi                        ; modname
 
     mov edi, PyBuiltinObject_size
     lea rsi, [rel builtin_func_type]
     call gc_alloc
     mov r13, rax
 
-    mov qword [r13 + PyBuiltinObject.func_flags], 0
-    mov qword [r13 + PyBuiltinObject.func_ptr], 0
+    mov qword [r13 + PyBuiltinObject.func_flags], BF_KWARGS
+    lea rax, [rel pywrap_call]
+    mov [r13 + PyBuiltinObject.func_ptr], rax
     mov qword [r13 + PyBuiltinObject.min_args], 0
-    mov qword [r13 + PyBuiltinObject.max_args], -1
+    mov qword [r13 + PyBuiltinObject.max_args], BUILTIN_MAX_UNKNOWN
     mov qword [r13 + PyBuiltinObject.func_owner], 0
     mov qword [r13 + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
     mov [r13 + PyBuiltinObject.func_self], rbx
     INCREF_V rbx, rax
 
-    ; Extract __name__ from pyfunc (if available)
-    CSTRING rdi, "__name__"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov [r13 + PyBuiltinObject.func_name], rax
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    ; Module name: explicit arg if given, else pyfunc.__module__
-    test r12, r12
-    jz .bpw_mod_from_fn
+    INCREF r14
+    mov [r13 + PyBuiltinObject.func_name], r14
     INCREF r12
     mov [r13 + PyBuiltinObject.func_module], r12
-    jmp .bpw_track
-.bpw_mod_from_fn:
-    CSTRING rdi, "__module__"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    mov [r13 + PyBuiltinObject.func_module], rax
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-.bpw_track:
     mov rdi, r13
     call gc_track
 
     mov rax, r13
+    pop r14
     pop r13
     pop r12
     pop rbx
