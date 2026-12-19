@@ -2413,13 +2413,7 @@ END_FUNC dq_iter_reduce
 ;;                       THE MODULE
 ;; ############################################################################
 
-;; DQ_SLOT name, impl, nargs -- a dunder the generators in methods/object.asm
-;; define over the type's own slot.
-%macro DQ_SLOT 3
-    extern %2
-    ADD_FN_N %1, %2, %3, %3
-%endmacro
-
+;; ADD_DUNDER name, impl, nargs -- a dunder the generators in methods/object.asm
 ;; DQ_DICT -- put a new dict in rbx, and the static __new__ the type needs
 %macro DQ_FINISH 2              ; %1 = the type, %2 = its name in the module
     lea rdi, [rel %1]
@@ -2428,11 +2422,11 @@ END_FUNC dq_iter_reduce
     lea rdi, [rel %2]
     lea rsi, [rel %1]
     mov rdx, r12
-    call dq_publish
+    call core_publish
 %endmacro
 
-;; dq_publish(rdi = name, rsi = object, rdx = dict) -> nothing
-DEF_FUNC_LOCAL dq_publish
+;; core_publish(rdi = name, rsi = object, rdx = dict) -> nothing
+DEF_FUNC core_publish
     push rbx
     push r12
     push rsi
@@ -2449,7 +2443,28 @@ DEF_FUNC_LOCAL dq_publish
     pop rbx
     leave
     ret
-END_FUNC dq_publish
+END_FUNC core_publish
+
+;; core_publish_str(rdi = name, rsi = text, rdx = dict) -> nothing
+CPS_DICT  equ 8
+CPS_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC core_publish_str, CPS_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CPS_DICT], rdx
+    mov rdi, rsi
+    call str_from_cstr_heap
+    mov rdi, rbx
+    mov rbx, rax
+    mov rsi, rax
+    mov rdx, [rbp - CPS_DICT]
+    call core_publish
+    mov rdi, rbx
+    call obj_decref
+    pop rbx
+    leave
+    ret
+END_FUNC core_publish_str
 
 ;; ============================================================================
 ;; collectionscore_module_create() -> rax = the module
@@ -2485,20 +2500,20 @@ DEF_FUNC collectionscore_module_create
     ADD_FN_N dq_n_delitem, deque_method_delitem, 2, 2
     ADD_FN_N dq_n_contains, deque_method_contains, 2, 2
     ADD_FN_NK dq_n_init, deque_method_init, 1, -1
-    DQ_SLOT dq_n_len, deque_method_len, 1
-    DQ_SLOT dq_n_iter, deque_method_iter, 1
-    DQ_SLOT dq_n_repr, deque_method_repr, 1
-    DQ_SLOT dq_n_add, deque_method_add, 2
-    DQ_SLOT dq_n_iadd, deque_method_iadd, 2
-    DQ_SLOT dq_n_mul, deque_method_mul, 2
-    DQ_SLOT dq_n_rmul, deque_method_rmul, 2
-    DQ_SLOT dq_n_imul, deque_method_imul, 2
-    DQ_SLOT dq_n_eq, deque_method_eq, 2
-    DQ_SLOT dq_n_ne, deque_method_ne, 2
-    DQ_SLOT dq_n_lt, deque_method_lt, 2
-    DQ_SLOT dq_n_le, deque_method_le, 2
-    DQ_SLOT dq_n_gt, deque_method_gt, 2
-    DQ_SLOT dq_n_ge, deque_method_ge, 2
+    ADD_DUNDER dq_n_len, deque_method_len, 1
+    ADD_DUNDER dq_n_iter, deque_method_iter, 1
+    ADD_DUNDER dq_n_repr, deque_method_repr, 1
+    ADD_DUNDER dq_n_add, deque_method_add, 2
+    ADD_DUNDER dq_n_iadd, deque_method_iadd, 2
+    ADD_DUNDER dq_n_mul, deque_method_mul, 2
+    ADD_DUNDER dq_n_rmul, deque_method_rmul, 2
+    ADD_DUNDER dq_n_imul, deque_method_imul, 2
+    ADD_DUNDER dq_n_eq, deque_method_eq, 2
+    ADD_DUNDER dq_n_ne, deque_method_ne, 2
+    ADD_DUNDER dq_n_lt, deque_method_lt, 2
+    ADD_DUNDER dq_n_le, deque_method_le, 2
+    ADD_DUNDER dq_n_gt, deque_method_gt, 2
+    ADD_DUNDER dq_n_ge, deque_method_ge, 2
     GEN_GETSET dq_n_maxlen, deque_get_maxlen
     mov rdi, rbx
     call add_class_getitem
@@ -2506,49 +2521,39 @@ DEF_FUNC collectionscore_module_create
     lea rsi, [rel deque_method_new]
     extern add_new_staticmethod
     call add_new_staticmethod
-    lea rdi, [rel dq_n_collections]
-    call str_from_cstr_heap
-    push rax
-    push rax
     lea rdi, [rel dq_n_dunder_module]
-    mov rsi, rax
+    lea rsi, [rel dq_n_collections]
     mov rdx, rbx
-    call dq_publish
-    pop rdi
-    pop rdi
-    call obj_decref
+    call core_publish_str
     lea rdi, [rel dq_n_hash]
     LOAD_NONE rsi
     mov rdx, rbx
-    call dq_publish
-    lea rdi, [rel dq_doc]
-    call str_from_cstr_heap
-    push rax
-    push rax
+    call core_publish
     lea rdi, [rel dq_n_doc]
-    mov rsi, rax
+    lea rsi, [rel dq_doc]
     mov rdx, rbx
-    call dq_publish
-    pop rdi
-    pop rdi
-    call obj_decref
+    call core_publish_str
     DQ_FINISH deque_type, dq_n_deque
 
     call dict_new
     mov rbx, rax
-    DQ_SLOT dq_n_iter, deque_iter_method_iter, 1
-    DQ_SLOT dq_n_next, deque_iter_method_next, 1
+    ADD_DUNDER dq_n_iter, deque_iter_method_iter, 1
+    ADD_DUNDER dq_n_next, deque_iter_method_next, 1
     ADD_FN_N dq_n_length_hint, dq_iter_length_hint, 1, 1
     ADD_FN_N dq_n_reduce, dq_iter_reduce, 1, 1
     DQ_FINISH deque_iter_type, dq_n_iter_type
 
     call dict_new
     mov rbx, rax
-    DQ_SLOT dq_n_iter, deque_rev_iter_method_iter, 1
-    DQ_SLOT dq_n_next, deque_rev_iter_method_next, 1
+    ADD_DUNDER dq_n_iter, deque_rev_iter_method_iter, 1
+    ADD_DUNDER dq_n_next, deque_rev_iter_method_next, 1
     ADD_FN_N dq_n_length_hint, dq_iter_length_hint, 1, 1
     ADD_FN_N dq_n_reduce, dq_iter_reduce, 1, 1
     DQ_FINISH deque_rev_iter_type, dq_n_rev_iter_type
+
+    mov rdi, r12
+    extern odict_types_init
+    call odict_types_init
 
     lea rdi, [rel dq_n_module]
     call str_from_cstr_heap

@@ -62,6 +62,7 @@ extern task_type
 extern set_type
 extern frozenset_type
 extern deque_type
+extern odict_type
 extern int_type
 extern float_type
 extern tuple_type
@@ -1306,6 +1307,7 @@ wcr_message: db "cannot create weak reference to '", 1, "' object", 0
 align 8
 weakref_allowed_types:
     dq deque_type
+    dq odict_type
     dq set_type
     dq frozenset_type
     dq type_type

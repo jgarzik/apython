@@ -391,12 +391,15 @@ DEF_FUNC instance_dealloc, ID_FRAME
     jmp .id_no_storage
 
 .id_dict_storage:
-    ; dict_clear_gc releases the table as well as the contents -- an emptied
+    ; The base's own tp_clear: dict's, or OrderedDict's, which has a list of
+    ; nodes as well.  Either releases the table with the contents -- an emptied
     ; dict is handed back to the shared empty one -- so there is nothing left
     ; here to free.  Freeing it anyway handed free() a static address.
-    extern dict_clear_gc
+    mov rdi, rax
+    mov esi, PyTypeObject.tp_clear
+    call base_slot
     mov rdi, rbx
-    call dict_clear_gc
+    call rax
     jmp .id_no_storage
 
 .id_list_storage:
@@ -2349,6 +2352,7 @@ object_type:
     dq 0                        ; tp_descr_set
 
 
+extern dict_clear_gc
 section .text
 
 ;; ============================================================================

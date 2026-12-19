@@ -40,7 +40,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Python stand-ins that need a native module:** `pickle`, `csv`,
-  `datetime`, `decimal`, `OrderedDict`.
+  `datetime`, `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
   `contextvars`, `sqlite3`, `operator` getters, `re.search`, and weak

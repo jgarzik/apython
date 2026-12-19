@@ -372,6 +372,7 @@ DEF_FUNC dict_release_tables, 8         ; + 1 push = 16, 16-aligned
     call ap_free
     mov rdi, [rbx + PyDictObject.dk_indices]
     call ap_free
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov qword [rbx + PyDictObject.capacity], 1
     mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
     lea rax, [rel dict_empty_entries]
@@ -434,6 +435,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
     mov [rbx + PyDictObject.entries], rcx
     lea rcx, [rel dict_empty_indices]
     mov [rbx + PyDictObject.dk_indices], rcx
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov qword [rbx + PyDictObject.capacity], 1
     mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
 
@@ -487,6 +489,7 @@ DEF_FUNC dict_alloc_tables
     push r12
     mov rbx, rdi
     mov r12, rsi
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov [rbx + PyDictObject.capacity], r12
 
     ; dense entries, zero-filled (capacity is a power of 2 >= 8, so
@@ -2980,6 +2983,7 @@ dict_number_methods:
 
 ; Dict sequence methods (for 'in' operator)
 align 8
+global dict_sequence_methods
 dict_sequence_methods:
     dq dict_len                 ; sq_length
     dq 0                        ; sq_concat
@@ -3204,8 +3208,10 @@ section .rodata
 ;; page tables rather than by argument.
 ;; ============================================================================
 align 8
+global dict_empty_indices
 dict_empty_indices:
     dq DICT_IX_EMPTY
+global dict_empty_entries
 dict_empty_entries:
     times DICT_ENTRY_SIZE / 8 dq 0
 

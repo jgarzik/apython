@@ -860,6 +860,12 @@ extern deque_iter_type
 extern deque_rev_iter_type
 DEF_DUNDER_LEN deque
 DEF_DUNDER_ITER deque
+extern odict_type
+extern odict_iter_type
+extern odict_keys_view_type
+extern odict_values_view_type
+extern odict_items_view_type
+DEF_DUNDER_ITER odict
 DEF_DUNDER_LEN dict
 DEF_DUNDER_LEN str
 ;; ============================================================================
@@ -1054,6 +1060,8 @@ DEF_DUNDER_ITER bytes_iter
 DEF_DUNDER_NEXT bytes_iter
 DEF_DUNDER_ITER deque_iter
 DEF_DUNDER_NEXT deque_iter
+DEF_DUNDER_ITER odict_iter
+DEF_DUNDER_NEXT odict_iter
 DEF_DUNDER_ITER deque_rev_iter
 DEF_DUNDER_NEXT deque_rev_iter
 DEF_DUNDER_ITER bytearray_iter
@@ -2150,6 +2158,9 @@ DEF_DUNDER_BINARY bytearray, rmod, nb_remainder, 1, dunder_operand_is_bytes
 DEF_DUNDER_BINARY dict, or,  nb_or, 0, dunder_operand_any
 DEF_DUNDER_BINARY dict, ror, nb_or, 1, dunder_operand_any
 DEF_SEQ_DUNDER    dict, ior, dict_nb_ior
+DEF_DUNDER_BINARY odict, or,  nb_or, 0, dunder_operand_any
+DEF_DUNDER_BINARY odict, ror, nb_or, 1, dunder_operand_any
+DEF_SEQ_DUNDER    odict, ior, odict_ior
 
 ;; Set and frozenset each register their own eight operator descriptors so
 ;; each accepts only its own receiver type (rejecting e.g.
@@ -2248,6 +2259,7 @@ DEF_DUNDER_STRREPR set, repr, "__repr__"
 DEF_DUNDER_STRREPR frozenset, repr, "__repr__"
 DEF_DUNDER_STRREPR bytearray, repr, "__repr__"
 DEF_DUNDER_STRREPR deque, repr, "__repr__"
+DEF_DUNDER_STRREPR odict, repr, "__repr__"
 DEF_DUNDER_STRREPR bool, repr, "__repr__"
 DEF_DUNDER_STRREPR range_obj, repr, "__repr__"
 DEF_DUNDER_STRREPR slice, repr, "__repr__"
@@ -2268,6 +2280,9 @@ DEF_DUNDER_ITER memoryview
 DEF_DUNDER_ITER dict_keys_view
 DEF_DUNDER_ITER dict_values_view
 DEF_DUNDER_ITER dict_items_view
+DEF_DUNDER_ITER odict_keys_view
+DEF_DUNDER_ITER odict_values_view
+DEF_DUNDER_ITER odict_items_view
 DEF_DUNDER_LEN dict_keys_view
 DEF_DUNDER_LEN dict_values_view
 DEF_DUNDER_LEN dict_items_view
@@ -2710,6 +2725,7 @@ DEF_RICHCMP_PAIR complex
 DEF_RICHCMP_PAIR memoryview
 DEF_RICHCMP_PAIR slice
 DEF_RICHCMP_PAIR deque
+DEF_RICHCMP_PAIR odict
 DEF_RICHCMP_PAIR range
 DEF_DUNDER_HASH range
 DEF_DUNDER_HASH memoryview
@@ -2862,22 +2878,30 @@ DEF_FUNC new_check_class, NCC_FRAME
     inc r11
     jmp .ncc_mro_loop
 .ncc_mro_object:
+    xor edx, edx
     mov rax, [r10 + PyTypeObject.tp_new]
     jmp .ncc_check_new
 .ncc_walk_base:
     extern base_slot
     mov rsi, PyTypeObject.tp_new
     call base_slot                      ; fallback when tp_mro is absent
+    xor edx, edx
 .ncc_check_new:
     test rax, rax
     jz .ncc_ok                          ; no static base with one at all
     cmp rax, [rbx + PyTypeObject.tp_new]
+    je .ncc_ok
+    ; OrderedDict inherits dict's __new__, though its own constructor is the
+    ; one its type is called through.
+    CMP_SYM rdx, odict_type
     jne .ncc_not_safe
-    jmp .ncc_ok
+    lea rdx, [rel dict_type]
+    mov rax, [rdx + PyTypeObject.tp_new]
+    jmp .ncc_check_new
 .ncc_static:
+    mov rdx, rdi
     mov rax, [rdi + PyTypeObject.tp_new]
-    cmp rax, [rbx + PyTypeObject.tp_new]
-    jne .ncc_not_safe
+    jmp .ncc_check_new
 .ncc_ok:
     mov rax, [rbp - NCC_ARGS]
     mov rax, [rax]

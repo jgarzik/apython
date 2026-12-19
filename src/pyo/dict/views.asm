@@ -222,12 +222,15 @@ DEF_FUNC_LOCAL dict_view_repr, DVR_FRAME
     mov [rbp - DVR_LIST], rax
     mov rbx, rax
 
+    ; Through the slots: an OrderedDict's view has its own iterator.
     mov rdi, [rbp - DVR_VIEW]
-    call dict_view_iter
+    mov rax, [rdi + PyObject.ob_type]
+    call [rax + PyTypeObject.tp_iter]
     mov r12, rax
 .dvr_loop:
     mov rdi, r12
-    call dict_iter_next       ; err: no Python runs between two steps, so the dict cannot change size under it
+    mov rax, [r12 + PyObject.ob_type]
+    call [rax + PyTypeObject.tp_iternext] ; err: a failure is looked for below
     test rax, rax
     jz .dvr_done
     push rax
@@ -246,8 +249,12 @@ DEF_FUNC_LOCAL dict_view_repr, DVR_FRAME
     mov rdi, r12
     call obj_decref
 
+    xor eax, eax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .dvr_have_text
     mov rdi, rbx
     call obj_repr               ; err: 0 returned after cleanup
+.dvr_have_text:
     mov [rbp - DVR_TEXT], rax
     mov rdi, rbx
     call obj_decref
@@ -731,6 +738,9 @@ END_FUNC dict_view_richcompare
 
 section .rodata
 
+odict_keys_view_name: db "odict_keys", 0
+odict_values_view_name: db "odict_values", 0
+odict_items_view_name: db "odict_items", 0
 dict_keys_view_name: db "dict_keys", 0
 dict_values_view_name: db "dict_values", 0
 dict_items_view_name: db "dict_items", 0
@@ -1101,6 +1111,117 @@ dict_items_view_type:
     dq dict_items_view_seq_methods ; tp_as_sequence
     dq 0                        ; tp_as_mapping
     dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq 0                        ; tp_bases
+    dq iter_traverse_one                        ; tp_traverse
+    dq iter_clear_one                        ; tp_clear
+    dq 0 ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+
+; The three views of an OrderedDict, which walk it in its own order.
+extern odict_view_iter
+align 8
+global odict_keys_view_type
+odict_keys_view_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq odict_keys_view_name     ; tp_name
+    dq PyDictViewObject_size    ; tp_basicsize
+    dq dict_view_dealloc        ; tp_dealloc
+    dq dict_view_repr           ; tp_repr
+    dq dict_view_repr           ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq dict_view_richcompare    ; tp_richcompare
+    dq odict_view_iter           ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq dict_view_num_methods    ; tp_as_number
+    dq dict_keys_view_seq_methods ; tp_as_sequence (with sq_contains)
+    dq 0                        ; tp_as_mapping
+    dq dict_keys_view_type         ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq 0                        ; tp_bases
+    dq iter_traverse_one                        ; tp_traverse
+    dq iter_clear_one                        ; tp_clear
+    dq 0 ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+align 8
+global odict_values_view_type
+odict_values_view_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq odict_values_view_name   ; tp_name
+    dq PyDictViewObject_size    ; tp_basicsize
+    dq dict_view_dealloc        ; tp_dealloc
+    dq dict_view_repr           ; tp_repr
+    dq dict_view_repr           ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare (a values view is not set-like)
+    dq odict_view_iter           ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq dict_view_num_methods    ; tp_as_number
+    dq dict_view_sequence_methods ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq dict_values_view_type       ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq 0                        ; tp_bases
+    dq iter_traverse_one                        ; tp_traverse
+    dq iter_clear_one                        ; tp_clear
+    dq 0 ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+align 8
+global odict_items_view_type
+odict_items_view_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq odict_items_view_name    ; tp_name
+    dq PyDictViewObject_size    ; tp_basicsize
+    dq dict_view_dealloc        ; tp_dealloc
+    dq dict_view_repr           ; tp_repr
+    dq dict_view_repr           ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq dict_view_richcompare    ; tp_richcompare
+    dq odict_view_iter           ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq dict_view_num_methods    ; tp_as_number
+    dq dict_items_view_seq_methods ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq dict_items_view_type        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC                        ; tp_flags

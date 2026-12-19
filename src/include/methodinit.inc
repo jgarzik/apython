@@ -142,6 +142,23 @@
     _CLASSMETHOD_INSTALL %1
 %endmacro
 
+; Any number of arguments and keywords; the function words the refusals.
+%macro ADD_CLASSMETHOD_NK 3             ; %1 = name, %2 = function, %3 = least
+    lea rdi, [rel %2]
+    lea rsi, [rel %1]
+    mov edx, %3
+    mov rcx, -1
+    call builtin_func_new_checked
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+    _CLASSMETHOD_INSTALL %1
+%endmacro
+
+; A by-name dunder that a generator in methods/object.asm made.
+%macro ADD_DUNDER 3                     ; %1 = name, %2 = function, %3 = arguments
+    extern %2
+    ADD_FN_N %1, %2, %3, %3
+%endmacro
+
 %macro ADD_CLASSMETHOD_N 4
     lea rdi, [rel %2]
     lea rsi, [rel %1]

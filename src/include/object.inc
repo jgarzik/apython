@@ -339,7 +339,10 @@ struc PyDictObject
     .dk_kind:  resd 1     ; +80: 1 while all keys are exact str
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
     .dk_keys_version: resq 1 ; +88: structural key version (insert/delete/clear only)
-    .dk_pad:   resq 2     ; +96..+111: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
+    ; Counts the tables this dict has been given, so that OrderedDict can tell
+    ; that entries moved.  Never initialised here: only a change means anything.
+    .dk_resizes: resq 1   ; +96
+    .dk_pad:   resq 1     ; +104: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
 endstruc
 
 DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
