@@ -27,7 +27,7 @@ extern ap_memcpy
 extern bytes_from_data
 extern cew_lookup_warn_explicit
 extern clinic_bind
-extern co_raise_surrogate_err
+extern str_check_utf8
 extern core_publish
 extern core_publish_str
 extern dict_new
@@ -719,41 +719,6 @@ DEF_FUNC_LOCAL tk_reserve
 END_FUNC tk_reserve
 
 ;; ============================================================================
-;; tk_check_text(rdi = a str) -> rax = 0 when it can be written as UTF-8
-;; Fails: -1, with UnicodeEncodeError for its first surrogate
-;; ============================================================================
-DEF_FUNC_LOCAL tk_check_text
-    mov rcx, [rdi + PyStrObject.ob_size]
-    cmp rcx, [rdi + PyStrObject.ob_length]
-    je .fine                    ; ASCII
-    lea rdx, [rdi + PyStrObject.data]
-    add rcx, rdx
-    mov rsi, -1                 ; the character's index
-.next:
-    cmp rdx, rcx
-    jae .fine
-    movzx eax, byte [rdx]
-    inc rdx
-    mov r8d, eax
-    and r8d, 0xC0
-    cmp r8d, 0x80
-    je .next
-    inc rsi
-    cmp eax, 0xED
-    jne .next
-    cmp byte [rdx], 0xA0
-    jb .next
-    call co_raise_surrogate_err ; err: it always raises
-    mov rax, -1
-    leave
-    ret
-.fine:
-    xor eax, eax
-    leave
-    ret
-END_FUNC tk_check_text
-
-;; ============================================================================
 ;; tk_readline() -> rax = 0, with what readline() answered added to the buffer;
 ;;   nothing is added once it has no more
 ;; Fails: -1
@@ -797,7 +762,7 @@ DEF_FUNC_LOCAL tk_readline, TRL_FRAME
     jz .not_str
 .have_text:
     mov rdi, r12
-    call tk_check_text
+    call str_check_utf8
     ERR_M1 .drop
     mov rdi, [r12 + PyStrObject.ob_size]
     add rdi, 2                  ; a newline it may lack, and the NUL

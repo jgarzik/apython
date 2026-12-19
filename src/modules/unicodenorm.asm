@@ -969,6 +969,53 @@ DEF_FUNC_BARE ucd32_normalize
 END_FUNC ucd32_normalize
 
 ;; ============================================================================
+;; udn_form_args(rdi = args, rsi = nargs, rdx = the function's name) -> rax = 0
+;;   when they are two strs, a form and a string
+;; Fails: -1, the TypeError pending
+;; ============================================================================
+DEF_FUNC_LOCAL udn_form_args
+    cmp rsi, 2
+    jne .count
+    mov r8, rdi
+    xor ecx, ecx                ; the argument's index
+.next:
+    mov rdi, [r8 + rcx*8]
+    V_TEST_PTR rdi, rax
+    ja .type
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .is_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .type
+.is_str:
+    inc ecx
+    cmp ecx, 2
+    jb .next
+    xor eax, eax
+    leave
+    ret
+.type:
+    inc ecx
+    mov r8, rdi
+    CSTRING rsi, "%s() argument %d must be str, not %T"
+    LOAD_NONE rax
+    cmp rdi, rax
+    jne .raise
+    CSTRING rsi, "%s() argument %d must be str, not None"
+    jmp .raise
+.count:
+    mov rcx, rsi
+    CSTRING rsi, "%s expected 2 arguments, got %d"
+.raise:
+    lea rdi, [rel exc_TypeError_type]
+    extern exc_format
+    call exc_format
+    mov rax, -1
+    leave
+    ret
+END_FUNC udn_form_args
+
+;; ============================================================================
 ;; udn_normalize_body(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 ;;
@@ -977,28 +1024,15 @@ END_FUNC ucd32_normalize
 ;; untouched; each names a database and nothing else.
 ;; ============================================================================
 DEF_FUNC_LOCAL udn_normalize_body
-    cmp rsi, 2
-    jne .arity
+    push rdi
+    push rdi
+    CSTRING rdx, "normalize"
+    call udn_form_args
+    pop rdi
+    pop rdi
+    ERR_M1 .propagate
     mov rax, [rdi]                      ; the form
-    mov r10, [rdi + ARG1]                  ; the string
-    V_TEST_PTR rax, rcx
-    ja .bad_form
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, str_type
-    je .form_is_str
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bad_form
-.form_is_str:
-
-    V_TEST_PTR r10, rcx
-    ja .bad_str
-    mov rcx, [r10 + PyObject.ob_type]
-    IS_TYPE rcx, str_type
-    je .arg_is_str
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bad_str
-.arg_is_str:
-
+    mov r10, [rdi + ARG1]               ; the string
     ; "NFC", "NFD", "NFKC", "NFKD" -- four short names, so the test is the
     ; bytes rather than a table.
     lea rcx, [rax + PyStrObject.data]
@@ -1046,12 +1080,6 @@ DEF_FUNC_LOCAL udn_normalize_body
     ret
 .bad_name:
     FAIL exc_ValueError_type, "invalid normalization form", .propagate
-.bad_form:
-    FAIL exc_TypeError_type, "normalize() argument 1 must be str", .propagate
-.bad_str:
-    FAIL exc_TypeError_type, "normalize() argument 2 must be str", .propagate
-.arity:
-    FAIL exc_TypeError_type, "normalize() takes exactly 2 arguments", .propagate
 END_FUNC udn_normalize_body
 
 ;; ============================================================================
@@ -1090,8 +1118,13 @@ END_FUNC ucd32_is_normalized
 ;; ============================================================================
 DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     mov [rbp - INZ_FN], rax
-    cmp rsi, 2
-    jne .inz_arity
+    push rdi
+    push rsi
+    CSTRING rdx, "is_normalized"
+    call udn_form_args
+    pop rsi
+    pop rdi
+    ERR_M1 .inz_propagate
     mov r10, [rdi + ARG1]              ; the string, checked by the shared body
     mov [rbp - INZ_STR], r10
     ; Through the THUNK, not the shared body: the thunk is what names the
@@ -1143,8 +1176,6 @@ DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     RET_NULL
     leave
     ret
-.inz_arity:
-    FAIL exc_TypeError_type, "is_normalized() takes exactly 2 arguments", .inz_propagate
 END_FUNC udn_is_normalized_body
 
 ;; ============================================================================
@@ -1239,12 +1270,11 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     call udn_select
     pop rsi
     pop rdi
-    cmp rsi, 1
-    jne .arity
-    mov rdi, [rdi]
-    call ud_one_codepoint_ext
-    cmp rax, -1
-    je .type
+    CSTRING rdx, "decomposition"
+    mov ecx, 1
+    extern ud_char_arg
+    call ud_char_arg
+    ERR_M1 .fail
     mov [rbp - UDD_CP], rax
     mov qword [rbp - UDD_LEN], 0
 
@@ -1330,11 +1360,6 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     jns .uah_loop
     ret
 
-.type:
-    SET_EXC exc_TypeError_type, "decomposition() argument must be a unicode character"
-    jmp .fail
-.arity:
-    SET_EXC exc_TypeError_type, "decomposition() takes exactly 1 argument"
 .fail:
     RET_NULL
     pop r12
@@ -1343,33 +1368,3 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     ret
 END_FUNC udn_decomposition_body
 
-;; ============================================================================
-;; ud_one_codepoint_ext(rdi = a Value) -> rax = the code point, or -1
-;;
-;; unicodedata.asm's own ud_one_codepoint is file-local; this is the same test
-;; for this file, and it also answers for a Hangul syllable, which
-;; decomposition() has to handle without a table row.
-;; ============================================================================
-extern str_cp_at
-DEF_FUNC_LOCAL ud_one_codepoint_ext
-    V_TEST_PTR rdi, rax
-    ja .no
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .is_str
-    ; A str SUBCLASS is a str: CPython's unicode converter accepts one, and an
-    ; exact ob_type compare refused every entry point here for it.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .no
-.is_str:
-    cmp qword [rdi + PyStrObject.ob_length], 1
-    jne .no
-    xor esi, esi
-    call str_cp_at
-    leave
-    ret
-.no:
-    mov rax, -1
-    leave
-    ret
-END_FUNC ud_one_codepoint_ext

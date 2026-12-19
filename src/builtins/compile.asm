@@ -257,6 +257,41 @@ DEF_FUNC co_raise_surrogate_err, CRS_FRAME
 END_FUNC co_raise_surrogate_err
 
 ;; ============================================================================
+;; str_check_utf8(rdi = a str) -> rax = 0 when it can be written as UTF-8
+;; Fails: -1, with UnicodeEncodeError for its first surrogate
+;; ============================================================================
+DEF_FUNC str_check_utf8
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, [rdi + PyStrObject.ob_length]
+    je .fine                    ; ASCII
+    lea rdx, [rdi + PyStrObject.data]
+    add rcx, rdx
+    mov rsi, -1                 ; the character's index
+.next:
+    cmp rdx, rcx
+    jae .fine
+    movzx eax, byte [rdx]
+    inc rdx
+    mov r8d, eax
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    je .next
+    inc rsi
+    cmp eax, 0xED
+    jne .next
+    cmp byte [rdx], 0xA0
+    jb .next
+    call co_raise_surrogate_err ; err: it always raises
+    mov rax, -1
+    leave
+    ret
+.fine:
+    xor eax, eax
+    leave
+    ret
+END_FUNC str_check_utf8
+
+;; ============================================================================
 ;; comp_check_source(rdi = the source object, rsi = its characters,
 ;;                   rdx = how many bytes, ecx = 1 for a bytes-like)
 ;;   -> rax = 1

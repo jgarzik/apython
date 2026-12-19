@@ -634,12 +634,10 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     mov eax, 0x7FFFFFFF
     cmp rdx, rax
     ja .str_too_big
-    ; Reject lone surrogates (UTF-8 check fails on U+D800..U+DFFF).
-    lea rdi, [rsi + PyStrObject.data]
-    mov rsi, rdx
-    call bytes_utf8_check
-    cmp rax, -1
-    jne .str_bad_utf8
+    mov rdi, rsi
+    extern str_check_utf8
+    call str_check_utf8
+    ERR_M1 .out
     mov rsi, [rbp - CSR_VAL]
     mov rdx, [rsi + PyStrObject.ob_size]
     mov rdi, [rbp - CSR_CTX]
@@ -650,9 +648,7 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     leave
     ret
 
-.str_bad_utf8:
-    SET_EXC exc_UnicodeEncodeError_type, "surrogates not allowed"
-    mov rax, -1
+.out:
     leave
     ret
 
