@@ -290,6 +290,14 @@ reservation, with per-thread caches and a libc fallback for large blocks. A
 block recycled through a free list is not a freed block, so memory checkers
 need `APYTHON_MALLOC=libc`.
 
+`ap_malloc` does not fail: without memory the process ends. A size that comes
+from the running program (`bytes(n)`, `s.ljust(n)`, a length in a pickle, a
+list that has doubled again) is therefore asked about first, with `mem_fits`
+or `mem_fits_values`, which raise `MemoryError`. Asking costs nothing below
+`MEM_ASK`. A function that grows a table returns the failure and leaves the
+table as it was; a loop that appends to a list it is building checks each
+append (`list_append_own`).
+
 Reference counting frees most objects immediately. `src/gc.asm` is a
 generational cycle collector for the rest. A type that sets
 `TYPE_FLAG_HAVE_GC` must allocate every instance with `gc_alloc`, free with

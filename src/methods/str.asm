@@ -10,6 +10,9 @@
 
 
 ; External functions
+extern str_new
+extern str_char_table
+extern mem_fits
 extern str_alloc_bytes
 extern str_cp_width
 extern ap_malloc
@@ -1098,6 +1101,9 @@ DEF_FUNC str_method_replace
     cmp rdx, [rbp - RPL_ALLOC]
     jl .replace_space_ok
     shl rdx, 1
+    mov rdi, rdx
+    call mem_fits
+    ERR_NULL .replace_no_memory
     mov [rbp - RPL_ALLOC], rdx
     mov rdi, [rbp - RPL_BUF]
     mov rsi, rdx
@@ -1186,7 +1192,7 @@ DEF_FUNC str_method_replace
 .replace_make_str:
     mov rdi, [rbp - RPL_BUF]
     mov rsi, [rbp - RPL_WPOS]       ; result length
-    call str_new_heap
+    call str_new
     mov [rbp - RPL_TMP], rax
 
     mov rdi, [rbp - RPL_BUF]
@@ -1212,7 +1218,11 @@ DEF_FUNC str_method_replace
     add rax, r14               ; + self_len
     inc rax                         ; + NUL
     mov [rbp - RPL_ALLOC], rax          ; buf_alloc
-    mov rdi, rax
+    mov qword [rbp - RPL_BUF], 0
+    lea rdi, [rax*2]                ; here and in the result
+    call mem_fits
+    ERR_NULL .replace_no_memory
+    mov rdi, [rbp - RPL_ALLOC]
     call ap_malloc
     mov [rbp - RPL_BUF], rax          ; buf_ptr
     mov qword [rbp - RPL_WPOS], 0      ; write_pos = 0
@@ -1295,6 +1305,19 @@ DEF_FUNC str_method_replace
     call set_type_error_with_name
 .repl_fail:
     xor eax, eax
+    add rsp, RPL_LOCALS
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.replace_no_memory:
+    mov rdi, [rbp - RPL_BUF]
+    call ap_free
+    RET_NULL
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1446,6 +1469,8 @@ DEF_FUNC str_method_join
     ; Allocate the RESULT, not a scratch buffer.  The pieces are copied into
     ; it once; there is no second malloc, no second copy and no rescan.
     mov rdi, r15
+    call mem_fits
+    ERR_NULL .join_no_memory
     mov rsi, [rbp - SJ_CPLEN]
     call str_alloc_bytes
     mov [rbp - SJ_RESULT], rax
@@ -1656,6 +1681,13 @@ DEF_FUNC str_method_join
     pop rbx
     leave
     ret
+
+.join_no_memory:
+    OBJ_UNLOCK r12
+    mov rdi, rbx
+    call obj_decref             ; the separator this borrowed
+    JOIN_RELEASE_TMP
+    jmp .join_fail
 
 .join_materialise_failed:
     ; Nothing to raise: whatever the iterable did is already pending, and this
@@ -1980,13 +2012,18 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_u1_eof_app:
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    extern list_append_steal
-    call list_append_steal          ; err: a list built here is not being sorted
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .spi_append_failed
     jmp .spi_done
 
 .spi_u1_hit:
     mov rdi, r13
     sub rdi, r12
+    cmp rdi, 1
+    je .spi_u1_hit_one
+    cmp rdi, 2
+    jbe .spi_u1_hit_short
     mov rsi, r14
     call str_alloc_bytes
     mov rdx, r13
@@ -2012,10 +2049,22 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     call ap_memcpy
     add rsp, 8
     pop rax
+    jmp .spi_u1_hit_app
+.spi_u1_hit_short:                  ; none, or perhaps one of two bytes
+    mov rsi, rdi
+    mov rdi, r12
+    call str_new
+    jmp .spi_u1_hit_app
+.spi_u1_hit_one:
+    movzx eax, byte [r12]
+    shl eax, 6                      ; * STR_CHAR_STRIDE
+    lea rcx, [rel str_char_table]
+    add rax, rcx
 .spi_u1_hit_app:
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    call list_append_steal          ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .spi_append_failed
     lea r12, [r13 + 1]
     mov r8, [rbp - SPI_END]
     mov rax, [rbp - SPI_SEP]
@@ -2109,7 +2158,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r14                    ; piece length
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r14
-    call .spi_emit_front
+    call .spi_emit
     mov r12, r13
     cmp qword [rbp - SPI_MAX], 0
     jl .spi_sepr_loop
@@ -2119,7 +2168,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_sepr_tail:
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r12
-    call .spi_emit_front
+    call .spi_emit
     jmp .spi_done
 
     ; ---- whitespace --------------------------------------------------------
@@ -2245,7 +2294,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r13
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
-    call .spi_emit_front
+    call .spi_emit
     jmp .spi_done
 
 .spi_wsr_scan:
@@ -2265,7 +2314,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r13
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
-    call .spi_emit_front
+    call .spi_emit
     mov r12, r13
     cmp qword [rbp - SPI_MAX], 0
     jl .spi_wsr_loop
@@ -2273,6 +2322,14 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     jmp .spi_wsr_loop
 
 .spi_done:
+    cmp qword [rbp - SPI_RIGHT], 0
+    je .spi_out
+    mov rax, [rbp - SPI_LIST]   ; the pieces came last first
+    mov rdi, [rax + PyListObject.ob_item]
+    mov rsi, [rax + PyListObject.ob_size]
+    extern list_reverse_values
+    call list_reverse_values
+.spi_out:
     mov rax, [rbp - SPI_LIST]
     pop r14
     pop r13
@@ -2301,6 +2358,8 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 ;; Append a piece (rdi = data, rsi = length) to the result list.
 ;; A piece, as a new str.  rdi = its bytes, rsi = its length.
 .spi_piece:
+    cmp rsi, 2
+    jbe .spi_piece_short
     cmp qword [rbp - SPI_ASCII], 0
     je .spi_piece_general
     ; This is reached by `call`, so rsp is 8 past aligned on entry and the
@@ -2318,43 +2377,30 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     call ap_memcpy
     pop rax
     ret
+.spi_piece_short:
+    jmp str_new
 .spi_piece_general:
     jmp str_new_heap
 
 .spi_emit:
     push r12
     push r13
+    sub rsp, 8                  ; aligned, the return address included
     call .spi_piece
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .spi_append_failed
+    add rsp, 8
     pop r13
     pop r12
     ret
 
-;; The same, but inserted at the front: the right-hand scans produce pieces
-;; in reverse.
-.spi_emit_front:
-    push r12
-    push r13
-    call .spi_piece
-    ; list.insert(0, piece), through the method's own args-array interface
-    sub rsp, 32
-    mov rcx, [rbp - SPI_LIST]
-    mov [rsp], rcx
-    mov rcx, [rel v_int_bias]       ; the Value for 0
-    mov [rsp + 8], rcx
-    mov [rsp + 16], rax
-    push rax
-    lea rdi, [rsp + 8]
-    mov esi, 3
-    call list_method_insert         ; err: a fresh list and the index 0 cannot be refused
-    pop rdi
-    add rsp, 32
+.spi_append_failed:
+    lea rsp, [rbp - SPI_FRAME - 32]
+    mov rdi, [rbp - SPI_LIST]
     call obj_decref
-    pop r13
-    pop r12
-    ret
+    jmp .spi_fail
 END_FUNC str_split_impl
 
 ;; str_method_split(rdi = args, rsi = nargs) -> rax = list Value, or 0 on error

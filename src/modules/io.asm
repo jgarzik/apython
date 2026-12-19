@@ -27,6 +27,7 @@
 
 
 ; --- from io_bytesio.asm / io_stringio.asm ---
+extern mem_fits
 extern dict_set
 extern dict_set_str
 extern bytesio_check
@@ -1446,9 +1447,9 @@ DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     je .fr_empty
 
     mov rdi, [rbp - FR_SIZE]
+    call mem_fits
+    ERR_NULL .fail
     call ap_malloc
-    test rax, rax
-    jz .fr_nomem
     mov [rbp - FR_BUF], rax
     mov rdi, [rbp - FR_SELF]
     mov rdi, [rdi + PyFileIOObject.fio_fd]
@@ -1509,8 +1510,6 @@ DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     LOAD_NONE rax
     leave
     ret
-.fr_nomem:
-    FAIL exc_OSError_type, "out of memory", .fail
 .fr_not_readable:
     call fileio_set_not_readable
     jmp .fail
@@ -1606,8 +1605,6 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov qword [rbp - FRA_LEN], 0
     mov rdi, rax
     call ap_malloc
-    test rax, rax
-    jz .fra_nomem
     mov [rbp - FRA_BUF], rax
 
 .fra_loop:
@@ -1617,12 +1614,14 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ; Full: double, so the total copying stays linear in the file's size.
     mov rax, [rbp - FRA_CAP]
     add rax, rax
+    mov rdi, rax
     mov [rbp - FRA_CAP], rax
+    call mem_fits
+    ERR_NULL .fra_nomem_free
+    mov rax, [rbp - FRA_CAP]
     mov rdi, [rbp - FRA_BUF]
     mov rsi, rax
     call ap_realloc
-    test rax, rax
-    jz .fra_nomem_free
     mov [rbp - FRA_BUF], rax
 .fra_room:
     mov rdi, [rbp - FRA_SELF]
@@ -1681,8 +1680,6 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
 .fra_nomem_free:
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-.fra_nomem:
-    SET_EXC exc_OSError_type, "out of memory"
 .fail:
     RET_NULL
     leave

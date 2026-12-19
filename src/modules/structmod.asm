@@ -13,6 +13,7 @@
 %include "sync.inc"
 %include "structmod.inc"
 
+extern mem_fits
 extern PyBuffer_Release
 extern PyObject_GetBuffer
 extern add_method_to_dict_checked
@@ -1195,6 +1196,8 @@ DEF_FUNC_LOCAL st_pack_core, SPC_FRAME
     jne .bad_nargs
 
     mov rdi, [rdi + PyStructObject.s_size]
+    call mem_fits
+    ERR_NULL .refused
     call bytes_new
     mov [rbp - SPC_OUT], rax
 
@@ -1226,6 +1229,7 @@ DEF_FUNC_LOCAL st_pack_core, SPC_FRAME
     call snprintf wrt ..plt
     lea rdi, [rbp - SPC_BUF]
     call st_mod_set_error
+.refused:
     RET_NULL
     leave
     ret

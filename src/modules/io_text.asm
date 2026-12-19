@@ -12,6 +12,7 @@
 %include "io.inc"
 
 ; --- from io.asm / io_buffered.asm / io_buffered_types.asm / io_text_codec.asm ---
+extern mem_fits
 extern io_unsupported_type
 extern io_bufferedreader_type
 extern io_bufferedwriter_type
@@ -2276,6 +2277,11 @@ DEF_FUNC tw_read_core, TRD_FRAME
     add r9, r9
     jmp .trd_app_dbl
 .trd_app_realloc:
+    mov rdi, r9
+    mov rsi, rcx
+    call mem_fits
+    ERR_NULL .trd_fail
+    mov rcx, rsi
     mov [rbp - TRD_CAP], r9
     push r8
     push rcx

@@ -11,6 +11,8 @@
 %include "clinic.inc"
 %include "itertools.inc"
 
+extern mem_fits
+extern mem_fits_values
 extern it_build
 extern it_clear
 extern it_dealloc
@@ -66,6 +68,8 @@ DEF_FUNC_LOCAL cb_buffer
     cmp rdi, rax
     jae .too_many
     lea rdi, [rdi*8 + 8]
+    call mem_fits
+    ERR_NULL .out
     call ap_malloc
     xor ecx, ecx
 .zero:
@@ -176,6 +180,8 @@ DEF_FUNC_LOCAL itertools_product_new, PN_FRAME
     mov [rbp - PN_NARGS], r13
 
     mov rdi, r14
+    call mem_fits_values
+    ERR_NULL .fail
     call tuple_new
     mov r15, rax
     xor r13d, r13d

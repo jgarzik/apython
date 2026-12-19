@@ -845,8 +845,9 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rax = owned str Value
     mov rdi, r14
     mov rsi, rax
-    extern list_append_steal
-    call list_append_steal    ; err: a list built here is not being sorted
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -872,7 +873,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rax = owned Value (str or None)
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -929,7 +931,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; Append tuple to list (transfer ownership)
     mov rdi, r14
     mov rsi, rbx
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
 
@@ -2162,7 +2165,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     ; Append capturing groups 1..N
     test r15d, r15d
@@ -2194,7 +2198,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
 .split_cap_append:
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     inc ebx                    ; rbx is callee-saved: it survives both calls
     jmp .split_cap_loop
@@ -2232,7 +2237,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini

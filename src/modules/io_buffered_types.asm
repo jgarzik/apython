@@ -601,7 +601,7 @@ DEF_FUNC_LOCAL bt_init_common, BIC_FRAME
     call set_exception
     jmp .bic_fail
 .bic_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .bic_fail
 .bic_dup_raw:
     SET_EXC exc_TypeError_type, "argument given by name ('raw') and position (1)"

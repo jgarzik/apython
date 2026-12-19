@@ -17,7 +17,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern str_new_heap
 extern str_new
 extern str_alloc_bytes
 extern str_from_cstr_heap
@@ -903,7 +902,7 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
 .bd_empty:
     CSTRING rdi, ""
     xor esi, esi
-    call str_new_heap
+    call str_new
     pop r12
     pop rbx
     leave

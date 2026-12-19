@@ -229,6 +229,44 @@ DEF_FUNC_BARE_LOCAL si_place
 END_FUNC si_place
 
 ;; ============================================================================
+;; str_shared_char(rdi = bytes, rsi = length) -> rax = the string of one latin-1
+;;   character, or of none, that every user of it shares, or 0 when it is neither
+;; Clobbers: rax, rcx
+;;
+;; These are interned without being in the table, and every function that makes
+;; a string of one character returns them, as CPython's does.
+;; ============================================================================
+global str_shared_char
+DEF_FUNC_BARE str_shared_char
+    xor eax, eax
+    cmp rsi, 2
+    ja .no
+    je .two
+    mov ecx, 256                ; the empty string's entry
+    test rsi, rsi
+    jz .have
+    movzx ecx, byte [rdi]
+    cmp ecx, 0x80
+    jae .no
+.have:
+    shl ecx, 6                  ; * STR_CHAR_STRIDE
+    extern str_char_table
+    lea rax, [rel str_char_table]
+    add rax, rcx
+.no:
+    ret
+.two:
+    movzx ecx, byte [rdi]
+    sub ecx, 0xC2               ; U+0080..U+00FF are C2 or C3, and one more
+    cmp ecx, 1
+    ja .no
+    shl ecx, 6
+    add cl, [rdi + 1]
+    movzx ecx, cl
+    jmp .have
+END_FUNC str_shared_char
+
+;; ============================================================================
 ;; str_intern_bytes(const char *data, int64_t len) -> rax = PyStrObject*, edx
 ;;
 ;; The interned string for these bytes, creating it if this is the first time.
@@ -253,6 +291,12 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     mov rdi, [rbp - SIB_DATA]
     call str_hash_bytes
     mov [rbp - SIB_HASH], rax
+    mov rdi, [rbp - SIB_DATA]
+    mov rsi, [rbp - SIB_LEN]
+    call str_shared_char
+    mov rcx, [rbp - SIB_HASH]
+    test rax, rax
+    jnz .sib_shared
 
     RT_LOCK_GATED strintern_lock
 
@@ -280,6 +324,10 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     call obj_incref
     RT_UNLOCK_GATED strintern_lock
     mov rax, rbx
+    jmp .sib_return
+
+.sib_shared:
+    mov [rax + PyStrObject.ob_hash], rcx
     jmp .sib_return
 
 .sib_insert:
@@ -391,6 +439,18 @@ DEF_FUNC str_intern, SINT_FRAME
     call str_hash_bytes
     mov [rbp - SINT_HASH], rax
     mov [rbx + PyStrObject.ob_hash], rax
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, [rbx + PyStrObject.ob_size]
+    call str_shared_char
+    test rax, rax
+    jz .sint_not_char
+    mov rcx, [rbp - SINT_HASH]
+    mov [rax + PyStrObject.ob_hash], rcx
+    pop r12
+    pop rbx
+    leave
+    ret
+.sint_not_char:
 
     ; Same growth rule as str_intern_bytes: never past half full.
     RT_LOCK_GATED strintern_lock
@@ -540,6 +600,12 @@ SII_SELF  equ 8
 SII_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC str_is_interned, SII_FRAME
     mov [rbp - SII_SELF], rdi
+    mov rsi, [rdi + PyStrObject.ob_size]
+    lea rdi, [rdi + PyStrObject.data]
+    call str_shared_char
+    test rax, rax
+    jnz .sii_answer
+    mov rdi, [rbp - SII_SELF]
     mov rdx, [rdi + PyStrObject.ob_hash]
     cmp rdx, -1
     jne .sii_lookup
@@ -555,6 +621,7 @@ DEF_FUNC str_is_interned, SII_FRAME
     lea rdi, [rdi + PyStrObject.data]
     call si_lookup
     RT_UNLOCK_GATED strintern_lock
+.sii_answer:
     xor ecx, ecx
     cmp rax, [rbp - SII_SELF]
     sete cl

@@ -15,6 +15,7 @@
 %include "object.inc"
 %include "methodinit.inc"
 
+extern mem_fits
 extern add_class_getitem
 extern ap_free
 extern ap_malloc
@@ -127,9 +128,9 @@ DEF_FUNC_LOCAL dq_grow, DQG_FRAME
 .have_cap:
     mov [rbp - DQG_CAP], rax
     lea rdi, [rax*8]
+    call mem_fits
+    ERR_NULL .no_memory
     call ap_malloc
-    test rax, rax
-    jz .no_memory
     mov [rbp - DQG_NEW], rax
 
     ; The old buffer is full: [head, cap) then [0, head).
@@ -170,7 +171,6 @@ DEF_FUNC_LOCAL dq_grow, DQG_FRAME
     leave
     ret
 .no_memory:
-    SET_EXC exc_MemoryError_type, "out of memory"
     mov rax, -1
     leave
     ret

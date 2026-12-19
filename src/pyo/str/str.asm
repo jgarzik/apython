@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits
 extern dict_get
 
 ;; ============================================================================
@@ -1671,6 +1672,8 @@ SNS_OBJ   equ 16
 SNS_ASCII equ 24
 SNS_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
 DEF_FUNC str_new_slice, SNS_FRAME
+    cmp rdx, 2
+    jbe .sns_piece
     push rbx
     push r12
     mov rbx, rdi                ; the parent
@@ -1710,10 +1713,16 @@ DEF_FUNC str_new_slice, SNS_FRAME
     pop rbx
     leave
     ret
+.sns_piece:
+    lea rdi, [rdi + PyStrObject.data + rsi]
+    mov rsi, rdx
+    leave
+    jmp str_new
 END_FUNC str_new_slice
 
 ;; ============================================================================
-;; str_char_table -- the 256 one-character latin-1 strings, as real objects
+;; str_char_table -- the 256 one-character latin-1 strings and the empty one,
+;;   as real objects
 ;;
 ;; Pre-built singletons for all 256 latin-1 code points (matching CPython's
 ;; LATIN1(ch) cache) so `s[i]` and `for ch in s` return a static object
@@ -1761,6 +1770,15 @@ str_char_table:
     times 6 db 0
 %assign sci sci+1
 %endrep
+; The entry after the last character: the empty string.
+    dq 0x00000000FFFFFFFF
+    dq 0
+    dq str_type
+    dq 0                        ; ob_size
+    dq -1                       ; ob_hash, not yet computed
+    dq 0                        ; ob_length
+    dq 0                        ; ob_cp_index
+    dq 0                        ; data: the NUL
 section .text
 
 ;; ============================================================================
@@ -1780,40 +1798,19 @@ END_FUNC str_char
 ;; Creates a string from data with given length.
 ;; ============================================================================
 DEF_FUNC_BARE str_new
-    ; One ASCII byte is one of the 128 objects that already exist.  This is
-    ; what `s[i]`, `for ch in s` and `chr()` almost always ask for, and it is
-    ; the difference between returning a pointer and doing a malloc, a copy
+    ; One latin-1 character, and none, are objects that already exist.  They
+    ; are what `s[i]`, `for ch in s` and `chr()` almost always ask for, and it
+    ; is the difference between returning a pointer and doing a malloc, a copy
     ; and a code-point scan.
     cmp rsi, 2
     ja str_new_heap
-    je .sn_two
-    cmp rsi, 1
-    jne str_new_heap
-    movzx eax, byte [rdi]
-    test al, 0x80
-    jnz str_new_heap            ; a lead byte: not a whole character on its own
-.sn_have_cp:
-    mov rdi, rax
-    jmp str_char
-.sn_two:
-    ; The two-byte encodings of U+0080..U+00FF, and only those: lead bytes
-    ; 0xC2 and 0xC3 with one continuation byte.  Anything else two bytes long
-    ; is either a fragment or a character outside the table.
-    movzx eax, byte [rdi]
-    mov ecx, eax
-    and ecx, 0xFE
-    cmp ecx, 0xC2
-    jne str_new_heap
-    movzx ecx, byte [rdi + 1]
-    mov edx, ecx
-    and edx, 0xC0
-    cmp edx, 0x80
-    jne str_new_heap
-    and eax, 0x1F
-    shl eax, 6
-    and ecx, 0x3F
-    or eax, ecx
-    jmp .sn_have_cp
+    sub rsp, 8
+    extern str_shared_char
+    call str_shared_char
+    add rsp, 8
+    test rax, rax
+    jz str_new_heap             ; a fragment, or a character outside the table
+    ret
 END_FUNC str_new
 
 ;; ============================================================================
@@ -2538,6 +2535,8 @@ DEF_FUNC str_concat
 
     ; Allocate new string (+ 8 for NUL padding for 8-byte strcmp)
     lea rdi, [r13 + PyStrObject.data + 8]
+    call mem_fits
+    ERR_NULL .concat_out
     call ap_malloc
     mov r14, rax            ; save new str
 
@@ -2571,6 +2570,7 @@ DEF_FUNC str_concat
     mov rax, r14
     mov qword [rax + PyStrObject.data + r13], 0
 
+.concat_out:
     pop r14
     pop r13
     pop r12
@@ -2651,11 +2651,11 @@ DEF_FUNC str_repeat, SRE_FRAME
     ; ("a"*16) * (2**60) wrapped to 0, allocated 40 bytes, and then ran the
     ; copy loop 2**60 times into it.
     jo .srep_overflow
-    cmp r14, 0x10000000                     ; 256M bytes
-    ja .srep_toobig
 
     ; Allocate new string (+ 8 for NUL padding for 8-byte strcmp)
     lea rdi, [r14 + PyStrObject.data + 8]
+    call mem_fits
+    ERR_NULL .srep_decline
     call ap_malloc
     mov [rbp - SRE_OBJ], rax
 
@@ -2707,12 +2707,12 @@ DEF_FUNC str_repeat, SRE_FRAME
     pop rbx
     leave
     ret
-.srep_toobig:
-    ; Too large to allocate is a MemoryError in CPython; only a count that
-    ; does not fit an index is an OverflowError.  list and bytes have said so
-    ; since they were written; str sent both cases to the one label.
-    FAIL exc_MemoryError_type, "", .srep_decline
 .srep_overflow:
+    ; The limit is in characters, and the count there may still fit.
+    imul r12, [rbx + PyStrObject.ob_length]
+    jo .srep_too_long
+    FAIL exc_MemoryError_type, "", .srep_decline
+.srep_too_long:
     FAIL exc_OverflowError_type, "repeated string is too long", .srep_decline
 END_FUNC str_repeat
 
@@ -3180,7 +3180,11 @@ DEF_FUNC_LOCAL str_getslice, SGS_FRAME
     ; Code-point count is already known ([rbp - SGS_LEN]): allocate directly
     ; and memcpy without rescanning code points.
     mov [rbp - SGS_POS], rax        ; byte length
+    cmp rax, 2
+    jbe .sgs_step1_one              ; perhaps one that exists
     mov rdi, rax
+    call mem_fits
+    ERR_NULL .sgs_fail
     mov rsi, [rbp - SGS_LEN]
     call str_alloc_bytes
     mov [rbp - SGS_OUT], rax

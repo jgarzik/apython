@@ -46,7 +46,7 @@ extern bool_false
 extern tuple_type
 extern str_type
 extern list_new
-extern list_append
+extern list_append_own
 extern obj_repr
 extern str_from_cstr_heap
 extern ap_malloc
@@ -233,17 +233,10 @@ DEF_FUNC_LOCAL dict_view_repr, DVR_FRAME
     call [rax + PyTypeObject.tp_iternext] ; err: a failure is looked for below
     test rax, rax
     jz .dvr_done
-    push rax
-    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi
-    ; dict_iter_next hands back an OWNED reference and list_append takes its
-    ; own, so without this every element leaked -- and for an items view the
-    ; leaked object is a freshly built tuple, so a loop grew without bound.
-    DECREF_V rdi, rsi
+    call list_append_own
+    ERR_M1 .dvr_done            ; which finds the exception
     jmp .dvr_loop
 .dvr_done:
     mov rdi, r12

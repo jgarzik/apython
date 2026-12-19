@@ -4,6 +4,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_MemoryError_type
+extern mem_has
 extern set_exception
 extern get_iterator_opt
 extern list_type
@@ -538,7 +540,8 @@ DEF_FUNC_LOCAL set_find_slot
 END_FUNC set_find_slot
 
 ;; ============================================================================
-;; set_resize_to(rdi = set, rsi = the new capacity) -> void
+;; set_resize_to(rdi = set, rsi = the new capacity) -> eax = 1, or 0 with the
+;;   set as it was when there is no memory for more
 ;; Rebuild the table at the capacity asked for, rehashing nothing: every
 ;; entry carries the hash it was stored with.
 ;; ============================================================================
@@ -552,6 +555,10 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
 
     mov rbx, rdi                ; set
     mov r14, rsi                ; the capacity asked for
+    imul rdi, rsi, SET_ENTRY_SIZE
+    call mem_has
+    test eax, eax
+    jz .out
 
     ; Save old entries and capacity
     mov r12, [rbx + PySetObject.entries]    ; old entries
@@ -624,13 +631,13 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
 .rehash_done:
     ; Free the previous entries array -- unless it is the shared empty table, which
     ; lives in .rodata and belongs to no set.
-    lea rax, [rel set_empty_entries]
-    cmp r12, rax
+    CMP_SYM r12, set_empty_entries
     je .rehash_freed
     mov rdi, r12
     call ap_free
 .rehash_freed:
-
+    mov eax, 1
+.out:
     pop r15
     pop r14
     pop r13
@@ -641,7 +648,7 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
 END_FUNC set_resize_to
 
 ;; ============================================================================
-;; set_resize(rdi = set) -> void
+;; set_resize(rdi = set) -> eax = 1, or 0 as set_resize_to
 ;;
 ;; Rebuild at the size the LIVE count asks for: CPython's
 ;; `used > 50000 ? used*2 : used*4`, rounded up to the next power of two.
@@ -722,7 +729,8 @@ DEF_FUNC set_reserve, 8         ; + 1 push = 16, 16-aligned
 END_FUNC set_reserve
 
 ;; ============================================================================
-;; set_clone_into(rdi = a fresh empty set, rsi = the source set) -> void
+;; set_clone_into(rdi = a fresh empty set, rsi = the source set) -> rax = 0
+;; Fails: -1
 ;;
 ;; Copy the source's table wholesale instead of re-inserting its elements.
 ;; The destination takes the source's CAPACITY, so the entry array transfers
@@ -748,6 +756,12 @@ DEF_FUNC set_clone_into, 16             ; + 4 pushes = 48, 16-aligned
 
     cmp qword [r12 + PySetObject.ob_size], 0
     je .sci_done                ; nothing to carry; the default table is right
+
+    mov rdi, [r12 + PySetObject.capacity]
+    shl rdi, 4                  ; * SET_ENTRY_SIZE
+    call mem_has
+    test eax, eax
+    jz .sci_no_memory
 
     ; Free the destination's current table and allocate directly; the memcpy
     ; below overwrites every byte so zeroing and re-probing are unnecessary.
@@ -797,12 +811,19 @@ DEF_FUNC set_clone_into, 16             ; + 4 pushes = 48, 16-aligned
 
 .sci_done:
     OBJ_UNLOCK2 rbx, r12
+    xor eax, eax
+.sci_out:
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
     ret
+.sci_no_memory:
+    OBJ_UNLOCK2 rbx, r12
+    SET_EXC exc_MemoryError_type, ""
+    mov rax, -1
+    jmp .sci_out
 END_FUNC set_clone_into
 
 ;; ============================================================================
@@ -1033,8 +1054,8 @@ DEF_FUNC_LOCAL set_apply_set, 8      ; + 5 pushes = 48, 16-aligned
     jne .reserve
     cmp qword [rbx + PySetObject.ob_size], 0
     jne .reserve
-    call set_clone_into
-    jmp .done
+    call set_clone_into         ; err: -1 is this one's too
+    jmp .out
 
 .reserve:
     test byte [rbp - SAS_FLAGS], SAD_TOGGLE
@@ -1051,6 +1072,10 @@ DEF_FUNC_LOCAL set_apply_set, 8      ; + 5 pushes = 48, 16-aligned
     jnz .loop
     cmp byte [rel rt_threaded], 0
     jne .loop
+    mov rax, [rbx + PySetObject.ob_size]
+    add rax, r14
+    cmp rax, [rbx + PySetObject.capacity]
+    jae .loop                   ; there was no memory for that: add says so
     mov r8, [rbx + PySetObject.entries]
     mov r9, [rbx + PySetObject.capacity]
     dec r9
@@ -1210,6 +1235,8 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
 
     mov rdi, rbx
     call set_resize
+    test eax, eax
+    jz .sad_no_memory
     ; Fresh table has no tombstones and no duplicates; pure integer probe.
     mov r14, [rbx + PySetObject.entries]
     mov rdx, [rbx + PySetObject.capacity]
@@ -1275,6 +1302,9 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     OBJ_UNLOCK rbx
     DECREF_V r14, rcx
     jmp .sad_release_pin
+.sad_no_memory:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_MemoryError_type, ""
 .sad_fail:
     mov rax, -1                 ; unhashable, or __eq__ raised; nothing was stored
     jmp .sad_out
@@ -1557,6 +1587,9 @@ DEF_FUNC set_update_from_range, 8   ; + 5 pushes = 48, 16-aligned
     cmp qword [rbx + PySetObject.dk_tombstones], 0
     jne .sufr_general
 
+    cmp r14, [rbx + PySetObject.capacity]
+    jae .sufr_general                       ; no memory for that: set_add says so
+
     ; Fresh empty set + strictly unique immediate ints from range (step != 0).
     mov r8, [rbx + PySetObject.entries]
     mov r9, [rbx + PySetObject.capacity]
@@ -1690,6 +1723,10 @@ DEF_FUNC set_update_from_seq, 8     ; + 5 pushes = 48, 16-aligned
     mov r13, [r12 + PyListObject.ob_size]
     mov rdi, [r12 + PyListObject.ob_item]
 .sufs_pfx_run:
+    mov rax, [rbx + PySetObject.ob_size]
+    add rax, r13
+    cmp rax, [rbx + PySetObject.capacity]
+    jae .sufs_general               ; no memory for that: set_add says so
     mov r8, [rbx + PySetObject.entries]
     mov r9, [rbx + PySetObject.capacity]
     dec r9                          ; mask
@@ -2403,11 +2440,11 @@ DEF_FUNC set_type_call, STC_FRAME
     ; `set(s)` compared current_exception against stack garbage and, whenever
     ; an exception happened to be in flight -- a __del__ running while a
     ; frame unwinds -- decided the construction had raised, dropped the
-    ; finished set and returned NULL.  Nothing in set_clone_into can raise:
-    ; it is a memcpy and a run of INCREFs.
+    ; finished set and returned NULL.
     mov rdi, rbx
     mov rsi, r12
     call set_clone_into
+    ERR_M1 .stc_iter_raised
     jmp .stc_done
 .stc_sized_done:
 
@@ -2803,6 +2840,7 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rdi, rbx
     mov rsi, r12
     call set_clone_into
+    ERR_M1 .ftc_iter_raised
     jmp .ftc_done               ; past the exception check; see .stc_clone
 .ftc_sized_done:
 

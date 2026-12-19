@@ -24,6 +24,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_OverflowError_type
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -593,8 +594,9 @@ DEF_FUNC_LOCAL rc_words, RW_FRAME
     ERR_M1 .rw_fail
     test rax, rax
     js .rw_negative
-    test rax, rax
     jz .rw_empty
+    cmp rax, 0x7FFFFFFF
+    jg .rw_too_many
 
     ; words = (k - 1) / 32 + 1, and the last word's width is what is left.
     mov rcx, rax
@@ -610,8 +612,6 @@ DEF_FUNC_LOCAL rc_words, RW_FRAME
     mov rdi, [rbp - RW_W]
     shl rdi, 2
     call bytes_new
-    test rax, rax
-    jz .rw_oom
     mov [rbp - RW_OUT], rax
 
     mov rax, [rbp - RW_ST]
@@ -652,15 +652,13 @@ DEF_FUNC_LOCAL rc_words, RW_FRAME
 .rw_empty:
     xor edi, edi
     call bytes_new
-    test rax, rax
-    jz .rw_oom
     pop rbx
     leave
     ret
 .rw_negative:
     FAIL exc_ValueError_type, "number of bits must be non-negative", .rw_fail
-.rw_oom:
-    FAIL exc_ValueError_type, "out of memory", .rw_fail
+.rw_too_many:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .rw_fail
 .rw_arity:
     SET_EXC exc_TypeError_type, "words() takes exactly two arguments"
 .rw_fail:

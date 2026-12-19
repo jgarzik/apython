@@ -14,6 +14,7 @@
 ; Set entry layout (must match set.asm)
 SET_ENTRY_KEY     equ 8
 
+extern mem_fits
 extern ap_malloc
 extern ap_free
 extern ap_realloc
@@ -167,8 +168,8 @@ RB_FRAME3 equ 40           ; + 3 pushes = 64, 16-aligned
 ; buf_ensure_space(needed)
 ; Ensures buf has at least 'needed' more bytes available.
 ; Uses the RB_* slots
-; Clobbers rdi, rsi, rax
-%macro BUF_ENSURE 1
+; Clobbers rdi, rsi, rax, rcx; to %2 with a MemoryError when there is no room
+%macro BUF_ENSURE 2
     mov rax, [rbp - RB_USED]          ; used
     add rax, %1                ; used + needed
     inc rax                    ; +1 for NUL
@@ -179,6 +180,8 @@ RB_FRAME3 equ 40           ; + 3 pushes = 64, 16-aligned
     shl rdi, 1                 ; cap * 2
     cmp rdi, rax
     cmovb rdi, rax             ; max(cap*2, needed)
+    call mem_fits
+    ERR_NULL %2
     mov [rbp - RB_CAP], rdi          ; save new capacity
     mov rsi, rdi               ; new size
     mov rdi, [rbp - RB_PTR]           ; old ptr
@@ -246,7 +249,7 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     ; If not first element, append ", "
     test r12, r12
     jz .lr_no_comma
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .lr_pin_failed
     BUF_BYTE ','
     BUF_BYTE ' '
 .lr_no_comma:
@@ -263,7 +266,7 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     ; Append repr string to buffer
     mov [rbp - RB_STR], rax  ; save repr str for DECREF
     mov rcx, [rax + PyStrObject.ob_size]
-    BUF_ENSURE rcx
+    BUF_ENSURE rcx, .lr_copy_failed
     ; Copy repr data into buffer
     mov rsi, [rbp - RB_STR]             ; repr str
     lea rsi, [rsi + PyStrObject.data]
@@ -287,13 +290,16 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     OBJ_UNLOCK rbx
 .lr_done:
     ; Append ']' and NUL
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .lr_elem_failed
     BUF_BYTE ']'
     mov rax, [rbp - RB_PTR]
     mov rcx, [rbp - RB_USED]
     mov byte [rax + rcx], 0    ; NUL terminate
 
     ; Convert to PyStrObject
+    mov rdi, rcx
+    call mem_fits
+    ERR_NULL .lr_elem_failed
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
     mov [rbp - RB_STR], rax  ; save result
@@ -313,6 +319,12 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     leave
     ret
 
+.lr_copy_failed:
+    mov rdi, [rbp - RB_STR]
+    call obj_decref
+    jmp .lr_elem_failed
+.lr_pin_failed:
+    DECREF_V r13, rax
 .lr_elem_failed:
     ; An element's repr failed.  Skipping it left the exception pending with
     ; a perfectly good-looking string as the result, so it surfaced later at
@@ -379,7 +391,7 @@ DEF_FUNC tuple_repr, RB_FRAME3
 
     test r12, r12
     jz .tr_no_comma
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .tr_elem_failed
     BUF_BYTE ','
     BUF_BYTE ' '
 .tr_no_comma:
@@ -392,7 +404,7 @@ DEF_FUNC tuple_repr, RB_FRAME3
 
     mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
-    BUF_ENSURE rcx
+    BUF_ENSURE rcx, .tr_copy_failed
     mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
@@ -413,16 +425,19 @@ DEF_FUNC tuple_repr, RB_FRAME3
     ; Single-element tuple needs trailing comma
     cmp r13, 1
     jne .tr_no_trailing
-    BUF_ENSURE 1
+    BUF_ENSURE 1, .tr_elem_failed
     BUF_BYTE ','
 .tr_no_trailing:
 
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .tr_elem_failed
     BUF_BYTE ')'
     mov rax, [rbp - RB_PTR]
     mov rcx, [rbp - RB_USED]
     mov byte [rax + rcx], 0
 
+    mov rdi, rcx
+    call mem_fits
+    ERR_NULL .tr_elem_failed
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
     mov [rbp - RB_STR], rax
@@ -438,6 +453,9 @@ DEF_FUNC tuple_repr, RB_FRAME3
     leave
     ret
 
+.tr_copy_failed:
+    mov rdi, [rbp - RB_STR]
+    call obj_decref
 .tr_elem_failed:
     mov rdi, [rbp - RB_PTR]
     call ap_free
@@ -518,7 +536,7 @@ DEF_FUNC dict_repr, RB_FRAME
     ; Print separator if not first
     test r14, r14
     jz .dr_no_comma
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .dr_pin_failed
     BUF_BYTE ','
     BUF_BYTE ' '
 .dr_no_comma:
@@ -533,7 +551,7 @@ DEF_FUNC dict_repr, RB_FRAME
 
     mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
-    BUF_ENSURE rcx
+    BUF_ENSURE rcx, .dr_key_copy_failed
     mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
@@ -547,7 +565,7 @@ DEF_FUNC dict_repr, RB_FRAME
 
 .dr_after_key:
     ; Append ": "
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .dr_key_failed
     BUF_BYTE ':'
     BUF_BYTE ' '
 
@@ -563,7 +581,7 @@ DEF_FUNC dict_repr, RB_FRAME
 
     mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
-    BUF_ENSURE rcx
+    BUF_ENSURE rcx, .dr_copy_failed
     mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
@@ -588,12 +606,15 @@ DEF_FUNC dict_repr, RB_FRAME
 .dr_unlock_done:
     OBJ_UNLOCK rbx
 .dr_done:
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .dr_elem_failed
     BUF_BYTE '}'
     mov rax, [rbp - RB_PTR]
     mov rcx, [rbp - RB_USED]
     mov byte [rax + rcx], 0
 
+    mov rdi, rcx
+    call mem_fits
+    ERR_NULL .dr_elem_failed
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
     mov [rbp - RB_STR], rax
@@ -610,9 +631,17 @@ DEF_FUNC dict_repr, RB_FRAME
     leave
     ret
 
+.dr_key_copy_failed:
+    mov r13, [rbp - RB_STR]
+.dr_pin_failed:
+    DECREF_V r13, rax
 .dr_key_failed:
     mov rdi, [rbp - RB_HELD]
     DECREF_V rdi, rax
+    jmp .dr_elem_failed
+.dr_copy_failed:
+    mov rdi, [rbp - RB_STR]
+    call obj_decref
 .dr_elem_failed:
     mov rdi, [rbp - RB_PTR]
     call ap_free
@@ -720,7 +749,7 @@ DEF_FUNC set_repr, RB_FRAME
     movzx r13d, byte [r14]      ; not rax: BUF_ENSURE clobbers it
     test r13b, r13b
     jz .sr_name_done
-    BUF_ENSURE 1
+    BUF_ENSURE 1, .sr_elem_failed
     mov rcx, [rbp - RB_PTR]
     mov rdx, [rbp - RB_USED]
     mov [rcx + rdx], r13b
@@ -753,7 +782,7 @@ DEF_FUNC set_repr, RB_FRAME
     ; Print separator if not first
     test r14, r14
     jz .sr_no_comma
-    BUF_ENSURE 2
+    BUF_ENSURE 2, .sr_pin_failed
     BUF_BYTE ','
     BUF_BYTE ' '
 .sr_no_comma:
@@ -768,7 +797,7 @@ DEF_FUNC set_repr, RB_FRAME
 
     mov [rbp - RB_STR], rax
     mov rcx, [rax + PyStrObject.ob_size]
-    BUF_ENSURE rcx
+    BUF_ENSURE rcx, .sr_copy_failed
     mov rsi, [rbp - RB_STR]
     lea rsi, [rsi + PyStrObject.data]
     mov rdi, [rbp - RB_PTR]
@@ -793,7 +822,7 @@ DEF_FUNC set_repr, RB_FRAME
 .sr_unlock_done:
     OBJ_UNLOCK rbx
 .sr_done:
-    BUF_ENSURE 3
+    BUF_ENSURE 3, .sr_elem_failed
     BUF_BYTE '}'
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel set_type]
@@ -805,6 +834,9 @@ DEF_FUNC set_repr, RB_FRAME
     mov rcx, [rbp - RB_USED]
     mov byte [rax + rcx], 0
 
+    mov rdi, rcx
+    call mem_fits
+    ERR_NULL .sr_elem_failed
     mov rdi, [rbp - RB_PTR]
     call str_from_cstr_heap
     mov [rbp - RB_STR], rax
@@ -821,6 +853,12 @@ DEF_FUNC set_repr, RB_FRAME
     leave
     ret
 
+.sr_copy_failed:
+    mov rdi, [rbp - RB_STR]
+    call obj_decref
+    jmp .sr_elem_failed
+.sr_pin_failed:
+    DECREF_V r13, rax
 .sr_elem_failed:
     mov rdi, [rbp - RB_PTR]
     call ap_free

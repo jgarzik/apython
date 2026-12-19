@@ -40,10 +40,6 @@ extern exc_ValueError_type
 extern exc_IndexError_type
 extern exc_MemoryError_type
 
-; Cap repeated array byte allocations at 1 GiB so pathological `a * (maxsize//N + 1)`
-; raises MemoryError cleanly rather than exhausting host RAM.
-ARRAY_MAX_BYTES equ 0x40000000
-
 section .text
 
 ;; ============================================================================
@@ -160,8 +156,6 @@ DEF_FUNC array_concat, AC_FRAME
     mov rax, rbx
     imul rax, rcx
     jo .ac_unlock_nomem
-    cmp rax, ARRAY_MAX_BYTES
-    ja .ac_unlock_nomem
 
     mov rdi, [rbp - AC_RES]
     mov rsi, rbx
@@ -210,7 +204,7 @@ DEF_FUNC array_concat, AC_FRAME
     mov rdi, [rbp - AC_SELF]
     mov rsi, [rbp - AC_OTHER]
     OBJ_UNLOCK2 rdi, rsi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .ac_drop
 .ac_unlock_drop:
     mov rdi, [rbp - AC_SELF]
@@ -323,8 +317,6 @@ DEF_FUNC array_repeat, ARP2_FRAME
     mov rdx, rax
     imul rdx, rcx               ; total bytes
     jo .ar_unlock_nomem
-    cmp rdx, ARRAY_MAX_BYTES
-    ja .ar_unlock_nomem
 
     mov rdx, rbx
     imul rdx, rcx
@@ -386,7 +378,7 @@ DEF_FUNC array_repeat, ARP2_FRAME
 .ar_unlock_nomem:
     mov rdi, [rbp - ARP2_SELF]
     OBJ_UNLOCK rdi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .ar_drop
 .ar_unlock_drop:
     mov rdi, [rbp - ARP2_SELF]
@@ -456,8 +448,6 @@ DEF_FUNC array_inplace_repeat, AIR_FRAME
     mov rdx, rax
     imul rdx, rcx               ; total bytes
     jo .air_unlock_nomem
-    cmp rdx, ARRAY_MAX_BYTES
-    ja .air_unlock_nomem
 
     mov rdx, rbx
     imul rdx, rcx
@@ -510,7 +500,7 @@ DEF_FUNC array_inplace_repeat, AIR_FRAME
 .air_unlock_nomem:
     mov rdi, [rbp - AIR_SELF]
     OBJ_UNLOCK rdi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .air_fail
 .air_unlock_fail:
     mov rdi, [rbp - AIR_SELF]
@@ -1023,7 +1013,7 @@ DEF_FUNC array_ass_subscript_full, AASF_FRAME
     jmp .aasf_fail
 .aasf_val_unlock_nomem:
     OBJ_UNLOCK rbx
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .aasf_fail
 .aasf_unlock_fail:
     OBJ_UNLOCK rbx

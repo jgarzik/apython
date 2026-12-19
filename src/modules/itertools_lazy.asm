@@ -43,7 +43,7 @@ extern exc_ValueError_type
 extern it_wrong_type
 extern get_iterator
 extern list_append
-extern list_append_steal
+extern list_append_own
 extern list_new
 extern list_type
 extern obj_as_c_long
@@ -1632,7 +1632,8 @@ DEF_FUNC_LOCAL itertools_batched_next
     jz .long_ended
     mov rdi, r12
     mov rsi, rax
-    call list_append_steal      ; err: nothing else has the list
+    call list_append_own
+    ERR_M1 .drop
     inc r13
     cmp r13, r14
     jb .long_next

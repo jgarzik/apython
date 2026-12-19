@@ -9,11 +9,12 @@
 ;
 ; Below the object model, like the rest of runtime.asm was: nothing here can
 ; allocate a Python object or raise a Python exception, and out of memory is
-; fatal_error rather than a return of NULL -- which is why not one of the 183
-; call sites in the tree has a failure path.
+; fatal_error rather than a return of NULL.  A size the running program chose is
+; put to mem_fits first, which answers with a MemoryError.
 
 %include "macros.inc"
 %include "object.inc"
+%include "syscall.inc"
 
 extern fatal_error
 
@@ -545,6 +546,129 @@ DEF_FUNC_BARE ap_malloc_raw
     lea rdi, [rel ap_oom_msg]
     call fatal_error        ; never returns
 END_FUNC ap_malloc_raw
+
+;; ============================================================================
+;; mem_has(rdi = bytes) -> eax = 1 when the system can give that much more, or 0
+;; Clobbers: rax, rcx
+;;
+;; For a size that comes from the program being run: bytes(n), s.ljust(n),
+;; os.read(fd, n), a length in a pickle, a list that has doubled again.
+;; ap_malloc cannot fail, so this is asked first.  mem_fits is the same with a
+;; MemoryError for the 0.  Below MEM_ASK the answer is yes without asking; above
+;; it the kernel is asked by mapping that much and giving it back, which costs
+;; far less than filling it will.  The size is taken as unsigned, so a negative
+;; one is refused.
+;; ============================================================================
+MF_SLACK    equ 1 << 22         ; and the small objects that go with it
+MF_RDI      equ 8
+MF_RSI      equ 16
+MF_RDX      equ 24
+MF_R8       equ 32
+MF_R9       equ 40
+MF_R10      equ 48
+MF_R11      equ 56
+MF_FRAME    equ 64              ; + 0 pushes = 64, 16-aligned
+DEF_FUNC mem_has, MF_FRAME
+    mov eax, 1
+    cmp rdi, MEM_ASK
+    ja .ask
+    leave
+    ret
+.ask:
+    mov [rbp - MF_RDI], rdi
+    mov [rbp - MF_RSI], rsi
+    mov [rbp - MF_RDX], rdx
+    mov [rbp - MF_R8], r8
+    mov [rbp - MF_R9], r9
+    mov [rbp - MF_R10], r10
+    mov [rbp - MF_R11], r11
+    mov rsi, rdi
+    shr rdi, 47
+    jnz .refuse
+    add rsi, MF_SLACK
+    mov [rbp - MF_FRAME], rsi
+    xor edi, edi
+    mov edx, 3                  ; PROT_READ | PROT_WRITE
+    mov r10d, 0x22              ; MAP_PRIVATE | MAP_ANONYMOUS
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_mmap
+    syscall
+    cmp rax, -4095
+    jae .refuse
+    mov rdi, rax
+    mov rsi, [rbp - MF_FRAME]
+    mov eax, SYS_munmap
+    syscall
+    mov eax, 1
+.out:
+    mov rdi, [rbp - MF_RDI]
+    mov rsi, [rbp - MF_RSI]
+    mov rdx, [rbp - MF_RDX]
+    mov r8, [rbp - MF_R8]
+    mov r9, [rbp - MF_R9]
+    mov r10, [rbp - MF_R10]
+    mov r11, [rbp - MF_R11]
+    leave
+    ret
+.refuse:
+    xor eax, eax
+    jmp .out
+END_FUNC mem_has
+
+;; mem_fits(rdi = bytes) -> rax = 1 when the system can give that much more
+;; Fails: 0
+;; Clobbers: rax, rcx
+DEF_FUNC mem_fits, MF_FRAME
+    mov eax, 1
+    cmp rdi, MEM_ASK
+    ja .ask
+    leave
+    ret
+.ask:
+    call mem_has
+    test eax, eax
+    jnz .out
+    mov [rbp - MF_RDI], rdi
+    mov [rbp - MF_RSI], rsi
+    mov [rbp - MF_RDX], rdx
+    mov [rbp - MF_R8], r8
+    mov [rbp - MF_R9], r9
+    mov [rbp - MF_R10], r10
+    mov [rbp - MF_R11], r11
+    extern exc_MemoryError_type
+    extern set_exception
+    SET_EXC exc_MemoryError_type, ""
+    mov rdi, [rbp - MF_RDI]
+    mov rsi, [rbp - MF_RSI]
+    mov rdx, [rbp - MF_RDX]
+    mov r8, [rbp - MF_R8]
+    mov r9, [rbp - MF_R9]
+    mov r10, [rbp - MF_R10]
+    mov r11, [rbp - MF_R11]
+    xor eax, eax
+.out:
+    leave
+    ret
+END_FUNC mem_fits
+
+;; mem_fits_values(rdi = how many Values) -> rax = 1 when there is room for them
+;; Fails: 0
+;; Clobbers: rax, rcx
+DEF_FUNC mem_fits_values
+    push rdi
+    push rdi
+    mov rcx, rdi
+    shr rcx, 60
+    mov rcx, -1
+    lea rdi, [rdi*8]
+    cmovnz rdi, rcx
+    call mem_fits               ; err: 0 is this one's too
+    pop rdi
+    pop rdi
+    leave
+    ret
+END_FUNC mem_fits_values
 
 ;; ============================================================================
 ;; ap_free(rdi = ptr) -> void

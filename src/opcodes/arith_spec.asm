@@ -20,6 +20,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+extern mem_fits
 section .text.hot
 
 extern opcode_table
@@ -823,7 +824,10 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     ; Free any lazily built UTF-8 code-point index before ap_realloc modifies rdi.
     extern str_cp_index_free
     call str_cp_index_free              ; preserves rdi, rsi
-    call ap_realloc                     ; fatal on failure; never returns 0
+    cmp rsi, MEM_ASK
+    ja .sai_ask_memory                  ; small ones need not ask
+.sai_grow:
+    call ap_realloc
 
     ; realloc may have moved the object, and its header still describes the
     ; string as it was -- which is exactly what the copy offset needs.
@@ -868,6 +872,13 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
+.sai_ask_memory:
+    mov r9, rdi
+    mov rdi, rsi
+    call mem_fits                       ; preserves all but rax and rcx
+    ERR_NULL_JUMP                       ; the operands are the unwinder's to drop
+    mov rdi, r9
+    jmp .sai_grow
 END_FUNC op_binary_op_inplace_add_unicode
 
 ;; ============================================================================

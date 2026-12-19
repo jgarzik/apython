@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "value.inc"
+extern mem_fits
 extern ap_memcmp
 extern ap_memmove
 extern ap_realloc
@@ -464,8 +465,8 @@ DEF_FUNC bytearray_resize, BRS_FRAME
     ; SET_EXC, not RAISE: bytearray_ass_subscript holds an owned source buffer
     ; and an owned temp bytearray across this call, and a RAISE abandons the C
     ; stack and both of them.  The 0 return already means failure and cannot
-    ; be confused with anything -- its only other producer would be
-    ; ap_realloc, which calls fatal_error rather than returning NULL.
+    ; be confused with anything: the only other is mem_fits, which raises
+    ; too.
     cmp rsi, [rdi + PyByteArrayObject.ob_size]
     je .brs_exports_ok
     cmp qword [rdi + PyByteArrayObject.ob_exports], 0
@@ -498,11 +499,13 @@ DEF_FUNC bytearray_resize, BRS_FRAME
     mov eax, 16
 .brs_cap_ok:
     mov [rbp - BRS_CAP], rax
+    lea rdi, [rax + 1]          ; + 1 for the NUL
+    call mem_fits
+    ERR_NULL .brs_fail
+    mov rsi, rdi
+    mov rdi, [rbp - BRS_SELF]
     mov rdi, [rdi + PyByteArrayObject.ob_bytes]
-    lea rsi, [rax + 1]          ; + 1 for the NUL
     call ap_realloc             ; ap_realloc(NULL, n) is malloc(n)
-    test rax, rax
-    jz .brs_fail
     mov rdi, [rbp - BRS_SELF]
     mov [rdi + PyByteArrayObject.ob_bytes], rax
     mov rcx, [rbp - BRS_CAP]
@@ -1998,8 +2001,6 @@ DEF_FUNC bytearray_repeat, BAO_FRAME
     mov [rbp - BAO_ARG], rax
     imul rax, rdx
     jo .brp_unlock_toobig
-    cmp rax, 0x10000000
-    ja .brp_unlock_toobig
     mov rsi, rax
     xor edi, edi
     call bytearray_new
@@ -2153,8 +2154,6 @@ DEF_FUNC bytearray_inplace_repeat, BAO_FRAME
     mov rax, rsi
     imul rax, rdx
     jo .bir_unlock_toobig
-    cmp rax, 0x10000000
-    ja .bir_unlock_toobig
     mov rdi, [rbp - BAO_SELF]
     mov rsi, rax
     call bytearray_resize
@@ -2489,5 +2488,6 @@ bas_msg_to:   db " to extended slice of size ", 0
 bytearray_enc_msg: db `bytearray() argument 'encoding' must be str, not \x01`, 0
 bytearray_arity_msg: db "bytearray() takes at most 3 arguments (", 0
 bytearray_conv_msg: db `cannot convert '\x01' object to bytearray`, 0
+global bytearray_extend_conv_msg
 bytearray_extend_conv_msg: db `can't extend bytearray with \x01`, 0
 bytearray_slice_conv_msg: db "can assign only bytes, buffers, or iterables of ints in range(0, 256)", 0

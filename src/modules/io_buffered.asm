@@ -12,6 +12,7 @@
 %include "errno.inc"
 
 ; --- from io.asm ---
+extern mem_fits
 extern io_fileio_type
 extern io_unsupported_type
 extern io_read_retry
@@ -1647,6 +1648,9 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     add rsi, rax
     cmp rsi, [rbp - BRU_CAP]
     jle .bru_m_copy_small
+    mov rdi, rsi
+    call mem_fits
+    ERR_NULL .bru_m_no_memory
     mov rdi, [rbp - BRU_OUT]
     mov [rbp - BRU_CAP], rsi
     call ap_realloc
@@ -1676,9 +1680,12 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     cmovl rax, rsi
     cmp rax, r12
     cmovg rax, r12
-    mov [rbp - BRU_CAP], rax
-    mov rdi, [rbp - BRU_OUT]
+    mov rdi, rax
     mov rsi, rax
+    call mem_fits
+    ERR_NULL .bru_m_fail
+    mov [rbp - BRU_CAP], rsi
+    mov rdi, [rbp - BRU_OUT]
     push rdx
     sub rsp, 8
     call ap_realloc
@@ -1720,6 +1727,8 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     pop rbx
     leave
     ret
+.bru_m_no_memory:
+    add rsp, 16
 .bru_m_fail:
     mov rdi, [rbp - BRU_OUT]
     call ap_free
@@ -1774,6 +1783,9 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     jge .bru_ra_read
     mov rsi, [rbp - BRU_CAP]
     add rsi, rsi
+    mov rdi, rsi
+    call mem_fits
+    ERR_NULL .bru_m_fail
     mov [rbp - BRU_CAP], rsi
     mov rdi, [rbp - BRU_OUT]
     call ap_realloc

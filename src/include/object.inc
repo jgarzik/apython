@@ -1423,6 +1423,10 @@ TC_SEQ       equ 40             ; 64-bit seqlock counter (even=stable, odd=writi
 TC_ENTRY     equ 64
 TC_SHIFT     equ 6
 
+; A request above this many bytes asks the system whether it can be met
+; (mem_fits) before it is made; below it there is always room.
+MEM_ASK equ 1 << 24
+
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion
 ; does not park megabytes there for ever.  A pool record is (head, count),

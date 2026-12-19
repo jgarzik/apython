@@ -28,6 +28,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits
 extern dict_set_str
 extern dict_new
 extern dict_set
@@ -35,7 +36,8 @@ extern obj_decref
 extern str_from_cstr_heap
 extern builtin_func_new
 extern list_new
-extern list_append
+extern list_append_own
+extern mem_fits_values
 extern tuple_new
 extern obj_as_index
 extern set_exception
@@ -251,11 +253,13 @@ DEF_FUNC array_reserve, AR_FRAME
     mov rdi, [rbp - AR_ARR]
     imul rax, [rdi + PyArrayObject.ob_isize]
     mov rsi, rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .arr_raised
+    mov rdi, [rbp - AR_ARR]
     mov rdi, [rdi + PyArrayObject.ob_data]
     call ap_realloc
     mov rcx, [rbp - AR_S1]
-    test rax, rax
-    jz .arr_nomem
     mov rdi, [rbp - AR_ARR]
     mov [rdi + PyArrayObject.ob_data], rax
     mov [rdi + PyArrayObject.ob_cap], rcx
@@ -265,10 +269,6 @@ DEF_FUNC array_reserve, AR_FRAME
     ret
 .arr_raised:
     RET_NULL
-    leave
-    ret
-.arr_nomem:
-    SET_EXC exc_MemoryError_type, "out of memory"
     leave
     ret
 END_FUNC array_reserve
@@ -1247,15 +1247,14 @@ END_FUNC array_type_new
 ATL_ARR   equ 8
 ATL_LIST  equ 16
 ATL_I     equ 24
-ATL_S1    equ 40            ; spill slots, by nesting depth
-ATL_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
+ATL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global array_tolist
 DEF_FUNC array_tolist, ATL_FRAME
     mov [rbp - ATL_ARR], rdi
-    xor edi, edi
+    mov rdi, [rdi + PyArrayObject.ob_size]
+    call mem_fits_values
+    ERR_NULL .atl_null
     call list_new
-    test rax, rax
-    jz .atl_null
     mov [rbp - ATL_LIST], rax
     mov qword [rbp - ATL_I], 0
 .atl_loop:
@@ -1269,12 +1268,10 @@ DEF_FUNC array_tolist, ATL_FRAME
     OBJ_UNLOCK rcx
     test rax, rax
     jz .atl_drop
-    mov [rbp - ATL_S1], rax
     mov rdi, [rbp - ATL_LIST]
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - ATL_S1]
-    DECREF_V rdi, rcx
+    call list_append_own
+    ERR_M1 .atl_drop
     inc qword [rbp - ATL_I]
     jmp .atl_loop
 .atl_unlock_done:

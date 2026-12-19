@@ -6,6 +6,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
@@ -259,6 +260,8 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
     add r14, 7
     shr r14, 3                      ; r14 = mag_bytes
     mov rdi, [rbp - ITBN_LEN]
+    call mem_fits
+    ERR_NULL .itbn_fail
     call bytes_new
     mov [rbp - ITBN_OUT], rax
     lea r12, [rax + PyBytesObject.data]
@@ -413,6 +416,8 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
 
 .itbn_zero:
     mov rdi, [rbp - ITBN_LEN]
+    call mem_fits
+    ERR_NULL .itbn_fail
     call bytes_new
     mov [rbp - ITBN_OUT], rax
     mov rdx, [rbp - ITBN_LEN]
@@ -455,6 +460,7 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
 
 .itbn_overflow:
     SET_EXC exc_OverflowError_type, "int too big to convert"
+.itbn_fail:
     RET_NULL
     pop r14
     pop r13

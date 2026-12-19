@@ -4,6 +4,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_MemoryError_type
+extern mem_fits_values
 extern get_iterator_opt
 extern int_is_integer
 extern ap_malloc
@@ -277,6 +279,7 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
     mov rdi, rbx
     mov rsi, rax
     call list_grow_items
+    ERR_NULL .lefl_no_memory
 
 .lefl_have_room:
     mov rdi, [rbx + PyListObject.ob_item]
@@ -331,10 +334,14 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
     pop rbx
     leave
     ret
+.lefl_no_memory:
+    OBJ_UNLOCK2 rbx, r12
+    jmp .lefl_refused
 .lefl_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK2 rbx, r12
     call set_list_sorting_error
+.lefl_refused:
     mov rax, -1
     pop r14
     pop r13
@@ -386,6 +393,7 @@ DEF_FUNC list_extend_from_dict, LEFD_FRAME
     mov rdi, rbx
     mov rsi, rax
     call list_grow_items
+    ERR_NULL .lefd_no_memory
 
 .lefd_have_room:
     mov r8, [rbx + PyListObject.ob_item]
@@ -424,10 +432,14 @@ DEF_FUNC list_extend_from_dict, LEFD_FRAME
     pop rbx
     leave
     ret
+.lefd_no_memory:
+    OBJ_UNLOCK2 rbx, r12
+    jmp .lefd_refused
 .lefd_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK2 rbx, r12
     call set_list_sorting_error
+.lefd_refused:
     mov rax, -1
     pop r14
     pop r13
@@ -475,6 +487,7 @@ DEF_FUNC list_extend_from_set
     mov rdi, rbx
     mov rsi, rax
     call list_grow_items
+    ERR_NULL .lefs_no_memory
 
 .lefs_have_room:
     mov r8, [rbx + PyListObject.ob_item]
@@ -507,10 +520,14 @@ DEF_FUNC list_extend_from_set
     pop rbx
     leave
     ret
+.lefs_no_memory:
+    OBJ_UNLOCK2 rbx, r12
+    jmp .lefs_refused
 .lefs_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK2 rbx, r12
     call set_list_sorting_error
+.lefs_refused:
     mov rax, -1
     pop r14
     pop r13
@@ -578,6 +595,7 @@ DEF_FUNC list_extend_from_array, LEFA_FRAME
     mov rdi, rbx
     mov rsi, rax
     call list_grow_items
+    ERR_NULL .lefa_no_memory
     cmp qword [rbp - LEFA_SELF], 0
     je .lefa_have_room
     mov r12, rax                        ; the source moved with the array
@@ -619,10 +637,14 @@ DEF_FUNC list_extend_from_array, LEFA_FRAME
     leave
     ret
 
+.lefa_no_memory:
+    OBJ_UNLOCK rbx
+    jmp .lefa_refused
 .lefa_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
+.lefa_refused:
     mov rax, -1
     jmp .lefa_ret
 END_FUNC list_extend_from_array
@@ -631,9 +653,9 @@ END_FUNC list_extend_from_array
 ;; list_append(rdi=list, rsi=item Value) -> rax = 0
 ;; ABI: leaf
 ;; Fails: -1
-;; Append item, growing if needed.  INCREFs the item.  The one refusal is a
-;; list that is being sorted, so a caller appending to a list it built itself
-;; has nothing to check and says so.
+;; Append item, growing if needed.  INCREFs the item.  Refuses a list that is
+;; being sorted, and one the system has no room to grow.  A caller appending a
+;; few items to a list it built itself has neither to check, and says so.
 ;; ============================================================================
 DEF_FUNC_BARE list_append
     OBJ_LOCK rdi
@@ -659,8 +681,7 @@ END_FUNC list_append
 ;; list_append_steal(rdi=list, rsi=owned item Value) -> rax = 0
 ;; ABI: leaf
 ;; Fails: -1
-;; Append item, stealing the caller's reference on success (0).  On error (-1,
-;; list being sorted), caller retains ownership of rsi.
+;; Append item, stealing the caller's reference on success (0).  On error (-1), caller retains ownership of rsi.
 ;; ============================================================================
 DEF_FUNC_BARE list_append_steal
     OBJ_LOCK rdi
@@ -680,6 +701,48 @@ DEF_FUNC_BARE list_append_steal
     mov edx, 1                  ; steal = 1 (consume on success)
     jmp list_append_slow        ; enters with OBJ_LOCK rdi HELD
 END_FUNC list_append_steal
+
+;; ============================================================================
+;; list_append_own(rdi = list, rsi = owned item Value) -> rax = 0
+;; Fails: -1
+;; Append an item and give up the reference to it either way, which is what
+;; building a list of new objects wants.
+;; ============================================================================
+DEF_FUNC_BARE list_append_own
+    OBJ_LOCK rdi
+    mov rcx, [rdi + PyListObject.ob_item]
+    test rcx, rcx
+    jz .slow
+    mov rax, [rdi + PyListObject.ob_size]
+    cmp rax, [rdi + PyListObject.allocated]
+    jge .slow
+    mov [rcx + rax * 8], rsi
+    inc rax
+    mov [rdi + PyListObject.ob_size], rax
+    OBJ_UNLOCK rdi
+    xor eax, eax
+    ret
+.slow:
+    jmp list_append_own_slow    ; enters with OBJ_LOCK rdi HELD
+END_FUNC list_append_own
+
+;; list_append_own_slow(rdi = list, rsi = owned item Value) -> rax = 0
+;; Fails: -1
+DEF_FUNC_LOCAL list_append_own_slow, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rsi
+    mov edx, 1
+    call list_append_slow
+    ERR_M1 .drop
+.out:
+    pop rbx
+    leave
+    ret
+.drop:
+    DECREF_V rbx, rcx
+    mov rax, -1
+    jmp .out
+END_FUNC list_append_own_slow
 
 ;; ============================================================================
 ;; list_append_slow(rdi=list, rsi=item Value, edx=steal) -> rax = 0
@@ -708,6 +771,7 @@ DEF_FUNC list_append_slow, 8    ; + 3 pushes = 32, 16-aligned
     shl rsi, 1                  ; new_cap = old * 2 (list_grow_items floors at 8)
     mov rdi, rbx
     call list_grow_items
+    ERR_NULL .las_no_memory
 
 .las_no_grow:
     mov rax, [rbx + PyListObject.ob_size]
@@ -728,10 +792,14 @@ DEF_FUNC list_append_slow, 8    ; + 3 pushes = 32, 16-aligned
     leave
     ret
 
+.las_no_memory:
+    OBJ_UNLOCK rbx
+    jmp .las_refused
 .las_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
     call set_list_sorting_error
+.las_refused:
     mov rax, -1
     jmp .las_ret
 END_FUNC list_append_slow
@@ -915,7 +983,6 @@ section .text
 ;; ============================================================================
 LAS_VTAG  equ 8
 LAS_TEMP  equ 16       ; temp list from generic iterable (NULL if not used)
-LAS_EXC   equ 24       ; current_exception, to tell "exhausted" from "raised"
 LAS_SRCLEN   equ 32    ; the two lengths, for the mismatch message: the
 LAS_SLICELEN equ 40    ; registers holding them do not survive its unwind
 LAS_OLDLEN   equ 48    ; old_len, across list_copy
@@ -1048,6 +1115,11 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     leave
     ret
 
+.las_slice_no_memory:
+    ; Nothing has moved yet: the array of displaced items only borrows them.
+    OBJ_UNLOCK rbx
+    mov rdi, [rbp - LAS_RECYCLE]
+    call ap_free
 .las_slice_fail:
     ; The error exit of the slice arm.  The temporary list -- a copy of self,
     ; or what a generic iterable was drained into -- is the one thing it can
@@ -1166,44 +1238,16 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; Create temp list
     xor edi, edi
     call list_new
-    mov [rsp], rax              ; [rsp]=templist, [rsp+8]=iter, [rsp+16]=old_len, [rsp+24]=pad
-    DUNDER_EXC_SAVE [rbp - LAS_EXC]
-
-.las_gen_loop:
-    mov rdi, [rsp + 8]         ; iterator
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .las_gen_done
-    mov rdi, [rsp + 8]
-    call rax
-    test rax, rax
-    jz .las_gen_done
-    push rax
-    sub rsp, 8
-    mov rdi, [rsp + 16]       ; temp list (2 qwords deeper)
-    mov rsi, rax
-    call list_append          ; err: the temp list was built just above
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rsi
-    jmp .las_gen_loop
-
-.las_gen_done:
-    ; tp_iternext answers NULL for "exhausted" and for a raise alike, so the
-    ; two are told apart by the pending exception.  Without this a
-    ; __getitem__ that raised was read as the end of the sequence and the
-    ; assignment quietly succeeded with a short list.
-    EXC_RAISED_SINCE [rbp - LAS_EXC], rcx, .las_gen_raised
-    pop r12                     ; temp list (becomes new value)
-    pop rdi                     ; iterator
-    pop rcx                     ; old_len (restore)
+    mov [rsp], rax              ; [rsp] = the temp list
+    mov rdi, rax
+    mov rdx, [rsp + 8]
+    mov rsi, rdx                ; its length is what is asked here, not r12's
+    call list_extend_iter
+    ERR_M1 .las_gen_raised
+    pop r12                     ; the temp list becomes the value
+    pop rdi                     ; the iterator, which is gone
+    pop rcx                     ; old_len
     add rsp, 8                  ; drop alignment pad
-    push rcx                    ; save old_len (obj_decref clobbers rcx)
-    push r12                    ; save temp list for DECREF later
-    call obj_decref             ; DECREF iterator
-    pop r12                     ; restore temp list
-    pop rcx                     ; restore old_len
 
     ; Use temp list as value — jump to list path
     mov r8, [r12 + PyListObject.ob_size]
@@ -1219,35 +1263,8 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jmp .las_have_items
 
 .las_gen_raised:
-    ; An exception from inside the iteration.  Release the temp list and the
-    ; iterator and hand the pending exception back to the caller.
-    ;
-    ; Everything is popped BEFORE either call: a `call` with one push still
-    ; on the stack is 8 bytes out of alignment, and obj_dealloc reaches
-    ; glibc, which uses aligned SSE.
-    pop rdi                     ; temp list
-    mov [rbp - LAS_TEMP], rdi
-    pop rdi                     ; iterator
-    mov [rbp - LAS_EXC], rdi    ; the snapshot is finished with
-    pop rcx                     ; the saved old_len, discarded
-    add rsp, 8                  ; drop alignment pad
-    jmp .las_gen_release
-
-.ext_gen_raised:
-    pop rdi                     ; temp list
-    mov [rbp - LAS_TEMP], rdi
-    pop rdi                     ; iterator
-    mov [rbp - LAS_EXC], rdi
-
-.las_gen_release:
-    mov rdi, [rbp - LAS_TEMP]
+    mov rdi, [rsp]              ; the temp list
     call obj_decref
-    mov qword [rbp - LAS_TEMP], 0
-    mov rdi, [rbp - LAS_EXC]
-    call obj_decref
-
-    ; Both are released; the pending exception goes out through the slice
-    ; arm's exit like every other refusal.
     jmp .las_slice_fail
 
 .las_type_error_pop:
@@ -1329,6 +1346,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
 .las_use_double:
     mov rdi, rbx
     call list_grow_items
+    ERR_NULL .las_slice_no_memory
 
 .las_no_realloc:
     add rsp, 8             ; alignment
@@ -1510,36 +1528,14 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     push rax                    ; the temp list's slot, keeping rsp aligned
     xor edi, edi
     call list_new
-    mov [rsp], rax              ; [rsp] = temp list, [rsp+8] = iterator
-    DUNDER_EXC_SAVE [rbp - LAS_EXC]
-.ext_gen_loop:
-    mov rdi, [rsp + 8]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .ext_gen_done
-    mov rdi, [rsp + 8]
-    call rax
-    test rax, rax
-    jz .ext_gen_done
-    push rax
-    push rax                    ; twice, to keep rsp 16-byte aligned
-    mov rdi, [rsp + 16]         ; the temp list, two pushes deeper
-    mov rsi, rax
-    call list_append          ; err: the temp list was built just above
-    pop rdi
-    pop rdi
-    DECREF_V rdi, rsi           ; list_append took its own reference
-    jmp .ext_gen_loop
-.ext_gen_done:
-    EXC_RAISED_SINCE [rbp - LAS_EXC], rcx, .ext_gen_raised
+    mov [rsp], rax              ; [rsp] = the temp list
+    mov rdi, rax
+    mov rdx, [rsp + 8]
+    mov rsi, rdx                ; its length is what is asked here, not r12's
+    call list_extend_iter
+    ERR_M1 .las_gen_raised
     pop r12                     ; the temp list becomes the value
-    pop rdi                     ; the iterator
-    push r12
-    push r12
-    call obj_decref
-    pop r12
-    pop r12
+    pop rdi                     ; the iterator, which is gone
     mov [rbp - LAS_TEMP], r12   ; released at the shared exit
     ; The iteration ran Python, which may have shrunk this list under the
     ; slice the bounds were clamped to.  A slice that no longer fits selects
@@ -2298,6 +2294,8 @@ DEF_FUNC list_concat, LCC_FRAME
     mov r14, [r12 + PyListObject.ob_size]   ; r14 = len(b)
 
     lea rdi, [r13 + r14]
+    call mem_fits_values
+    ERR_NULL .lc_no_memory
     call list_new_filled_untracked
     mov [rbp - LCC_NEW], rax
 
@@ -2338,11 +2336,15 @@ DEF_FUNC list_concat, LCC_FRAME
     pop rbx
     leave
     ret
+.lc_no_memory:
+    OBJ_UNLOCK2 rbx, r12
+    jmp .lc_fail
 .lc_type_error:
     mov rsi, r12
     CSTRING rdi, `can only concatenate list (not "\x01") to list`
     extern set_type_error_with_name
     call set_type_error_with_name
+.lc_fail:
     RET_NULL
     pop r14
     pop r13
@@ -2397,10 +2399,10 @@ DEF_FUNC list_repeat, LRP_FRAME
     mov r14, r13
     imul r14, r12                            ; r14 = total items
     jo .rep_unlock_overflow
-    cmp r14, 0x10000000
-    ja .rep_unlock_toobig
-
     mov rdi, r14
+    call mem_fits_values
+    ERR_NULL .rep_unlock_decline
+
     call list_new_filled_untracked
     mov [rbp - LRP_NEW], rax
     mov [rax + PyListObject.ob_size], r14
@@ -2451,9 +2453,9 @@ DEF_FUNC list_repeat, LRP_FRAME
     leave
     ret
 
-.rep_unlock_toobig:
+.rep_unlock_decline:
     OBJ_UNLOCK rbx
-    jmp .rep_toobig
+    jmp .rep_decline
 .rep_unlock_overflow:
     OBJ_UNLOCK rbx
     jmp .rep_overflow
@@ -2467,11 +2469,6 @@ DEF_FUNC list_repeat, LRP_FRAME
     pop rbx
     leave
     ret
-.rep_toobig:
-    ; Too large to allocate is a MemoryError in CPython; only a count that
-    ; does not fit an index is an OverflowError.
-    extern exc_MemoryError_type
-    FAIL exc_MemoryError_type, "", .rep_decline
 .rep_overflow:
     extern exc_OverflowError_type
     FAIL exc_OverflowError_type, "too many items for list repetition", .rep_decline
@@ -2484,8 +2481,6 @@ END_FUNC list_repeat
 ;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
 LIC_SELF   equ 8
-LIC_ITER   equ 16
-LIC_EXC    equ 24           ; current_exception before the iteration started
 ; The right operand as it ARRIVED.  The refusal names its type, and the
 ; (payload, tag) pair it was unpacked into does not survive the fast paths:
 ; .lic_list reuses r13 for a length, so the tag read there was a size.
@@ -2572,38 +2567,11 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     ERR_PENDING .lic_fail
     test rax, rax
     jz .lic_type_error
-    mov [rbp - LIC_ITER], rax
-
-    DUNDER_EXC_SAVE [rbp - LIC_EXC]
-.lic_gen_loop:
-    mov rdi, [rbp - LIC_ITER]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .lic_gen_done
-    mov rdi, [rbp - LIC_ITER]
-    call rax
-    test rax, rax
-    jz .lic_gen_done
-
-    push rax
-    sub rsp, 8
     mov rdi, rbx
-    mov rsi, rax
-    call list_append
-    ERR_M1 .lic_append_failed
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rsi
-    jmp .lic_gen_loop
-
-.lic_gen_done:
-    mov rdi, [rbp - LIC_ITER]
-    call obj_decref
-
-    ; NULL is exhaustion or a raise alike: `L += G()` for a raising
-    ; __getitem__ appended a short run and handed L back as a success.
-    EXC_RAISED_SINCE [rbp - LIC_EXC], rcx, .lic_gen_raised
+    mov rsi, r12
+    mov rdx, rax
+    call list_extend_iter
+    ERR_M1 .lic_fail
 
 .lic_done:
     ; Return (self, heap ptr) — INCREF self
@@ -2615,19 +2583,8 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     leave
     ret
 
-.lic_append_failed:
-    ; Another thread began sorting this list while the iterator ran.  The
-    ; item and the iterator are still ours.
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rsi
-    mov rdi, [rbp - LIC_ITER]
-    call obj_decref
-    jmp .lic_fail
-
 .lic_sorting:
     call set_list_sorting_error
-.lic_gen_raised:
 .lic_fail:
     RET_NULL
     pop r13
@@ -2713,9 +2670,11 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     mov r13, rax
     imul rax, r12
     jo .lir_unlock_toobig
-    cmp rax, 0x10000000
-    ja .lir_unlock_toobig
     mov [rbp - LIR_NEWSIZE], rax
+    mov rdi, rax
+    call mem_fits_values
+    ERR_NULL .lir_unlock_toobig
+    mov rax, [rbp - LIR_NEWSIZE]
 
     mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, rax
@@ -2796,7 +2755,7 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 END_FUNC list_inplace_repeat
 
 ;; ============================================================================
-;; obj_length_hint(rdi = iterable Value) -> rax = hint >= 0 (capped at 1M), or -1
+;; obj_length_hint(rdi = iterable Value) -> rax = hint >= 0, or -1
 ;; Fails: -1
 ;; Implements CPython's PyObject_LengthHint(obj, 0): checks sq_length /
 ;; mp_length first (suppressing TypeError and falling through), then
@@ -2891,10 +2850,6 @@ DEF_FUNC obj_length_hint, OLH_FRAME
     leave
     ret
 .olh_clamp:
-    cmp rax, 1048576
-    jbe .olh_ret
-    mov eax, 1048576
-.olh_ret:
     leave
     ret
 .olh_hint_not_int:
@@ -2915,6 +2870,69 @@ DEF_FUNC obj_length_hint, OLH_FRAME
 END_FUNC obj_length_hint
 
 ;; ============================================================================
+;; list_extend_iter(rdi = list, rsi = iterable Value, rdx = its iterator, owned)
+;;   -> rax = 0
+;; Fails: -1
+;; Append everything the iterator has.  What the iterable says its length is
+;; counts only for refusing one there is no room for, and a length the list
+;; could not have is ignored, as in CPython: the iterable may be lying.
+;; ============================================================================
+LEI_ITEM  equ 8
+LEI_EXC   equ 16
+LEI_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC list_extend_iter, LEI_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rdx
+    mov rdi, rsi
+    call obj_length_hint
+    ERR_M1 .fail
+    add rax, [rbx + PyListObject.ob_size]
+    jo .start
+    mov rdi, rax
+    call mem_fits_values
+    ERR_NULL .fail
+.start:
+    DUNDER_EXC_SAVE [rbp - LEI_EXC]
+.loop:
+    mov rdi, r12
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    test rax, rax
+    jz .exhausted
+    call rax                    ; a Value, or 0 at the end and on an error
+    test rax, rax
+    jz .exhausted
+    mov [rbp - LEI_ITEM], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call list_append_steal
+    ERR_M1 .append_failed
+    jmp .loop
+
+.exhausted:
+    mov rdi, r12
+    call obj_decref
+    xor eax, eax
+    EXC_RAISED_SINCE [rbp - LEI_EXC], rcx, .raised
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+.append_failed:
+    mov rdi, [rbp - LEI_ITEM]
+    DECREF_V rdi, rsi
+.fail:
+    mov rdi, r12
+    call obj_decref
+.raised:
+    mov rax, -1
+    jmp .out
+END_FUNC list_extend_iter
+
+;; ============================================================================
 ;; list_from_iterable(rdi = iterable Value) -> rax = PyListObject*, or 0
 ;; Fails: 0
 ;; Build a new list from any iterable, taking bulk fast paths for exact built-in
@@ -2924,6 +2942,7 @@ END_FUNC obj_length_hint
 LFI_ITER    equ 8       ; iterator object (generic fallback)
 LFI_EXC     equ 16      ; current_exception on entry
 LFI_SRC     equ 24      ; iterable Value across fallback calls
+LFI_ITEM    equ 32      ; what is being appended
 LFI_FRAME   equ 40      ; + 3 pushes = 64, 16-aligned
 global list_from_iterable
 DEF_FUNC list_from_iterable, LFI_FRAME
@@ -3081,6 +3100,8 @@ DEF_FUNC list_from_iterable, LFI_FRAME
     call [rax + PySequenceMethods.sq_length]
     mov r13, rax
     mov rdi, rax
+    call mem_fits_values
+    ERR_NULL .lfi_fail
     call list_new_filled
     mov rcx, r13
     test rcx, rcx
@@ -3151,11 +3172,17 @@ DEF_FUNC list_from_iterable, LFI_FRAME
     ERR_NULL .lfi_fail
     mov [rbp - LFI_ITER], rax
 
-    ; Propagate a length or __length_hint__ error before allocating the list.
+    ; Propagate a length or __length_hint__ error before allocating the list,
+    ; and refuse one there is no room for before taking anything.
     mov rdi, [rbp - LFI_SRC]
     call obj_length_hint
     ERR_M1 .lfi_length_hint_failed
-    mov r13, rax
+    mov rdi, rax
+    call mem_fits_values
+    ERR_NULL .lfi_length_hint_failed
+    mov r13d, 1048576           ; a hint may be wrong: believe it up to here
+    cmp rdi, r13
+    cmovb r13, rdi
     mov rdi, r13
     call list_new
     mov rbx, rax            ; rbx = new list
@@ -3169,9 +3196,11 @@ DEF_FUNC list_from_iterable, LFI_FRAME
     jz .lfi_done            ; StopIteration
 
     ; Append item to list, transferring iternext's owned reference
+    mov [rbp - LFI_ITEM], rax
     mov rdi, rbx
     mov rsi, rax
-    call list_append_steal      ; err: the list was built just above
+    call list_append_steal
+    ERR_M1 .lfi_append_failed
     jmp .lfi_loop
 
 .lfi_done:
@@ -3187,6 +3216,11 @@ DEF_FUNC list_from_iterable, LFI_FRAME
     leave
     ret
 
+.lfi_append_failed:
+    mov rdi, [rbp - LFI_ITEM]
+    DECREF_V rdi, rsi
+    mov rdi, [rbp - LFI_ITER]
+    call obj_decref
 .lfi_exc_cleanup:
     mov rdi, rbx
     call obj_decref
@@ -3719,6 +3753,7 @@ END_FUNC list_clear
 
 ;; ============================================================================
 ;; list_grow_items(rdi = PyListObject*, rsi = new_cap) -> rax = new ob_item
+;; Fails: 0, the list as it was
 ;; Allocates fresh item buffer if allocated == 0 (static list_empty_items),
 ;; otherwise reallocates ob_item. Floors new_cap at 8. Caller holds OBJ_LOCK.
 ;; ============================================================================
@@ -3732,6 +3767,9 @@ DEF_FUNC list_grow_items
     jae .lgi_cap_ok
     mov r12d, 8
 .lgi_cap_ok:
+    mov rdi, r12
+    call mem_fits_values
+    ERR_NULL .lgi_out
     cmp qword [rbx + PyListObject.allocated], 0
     je .lgi_fresh
     mov [rbx + PyListObject.allocated], r12
@@ -3750,6 +3788,7 @@ DEF_FUNC list_grow_items
     shl rdi, 3
     call ap_malloc
     mov [rbx + PyListObject.ob_item], rax
+.lgi_out:
     pop r12
     pop rbx
     leave

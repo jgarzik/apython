@@ -5,6 +5,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_MemoryError_type
+extern mem_has
 extern obj_richcompare_bool
 extern ap_malloc
 extern gc_alloc
@@ -1269,15 +1271,8 @@ DEF_FUNC dict_get_with_index, 8      ; + 1 push = 16, 16-aligned
 END_FUNC dict_get_with_index
 
 ;; ============================================================================
-;; dict_find_slot(rdi=dict, rsi=key, rdx=hash, rcx=key_tag)
-;;   -> rax = entry ptr, rdx = 1 if existing key found, 0 if empty/tombstone slot
-;; Internal helper used by dict_set.
-;; Tombstone reuse: if no match found but a tombstone was seen, returns it
-;; instead of the empty slot, so inserts reclaim deleted entries.
-;; ============================================================================
-
-;; ============================================================================
-;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> void
+;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> eax = 1, or 0 with
+;;   the dict as it was when there is no memory for that many
 ;; Reallocate tables to rsi capacity and rehash all live entries
 ;; ============================================================================
 DR_DICT  equ 8
@@ -1291,6 +1286,10 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     push r14
     mov rbx, rdi
     mov r12, rsi                ; the capacity asked for
+    imul rdi, rsi, DICT_ENTRY_SIZE + 8
+    call mem_has
+    test eax, eax
+    jz .dr_out
     mov [rbp - DR_DICT], rbx
     mov rax, [rbx + PyDictObject.entries]
     mov [rbp - DR_OLDE], rax
@@ -1398,10 +1397,11 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     HG_HAPPENS_BEFORE rbx
     mov [rbx + PyDictObject.dk_nentries], r14
     mov rdi, [rbp - DR_OLDE]
-    lea rax, [rel dict_empty_entries]
-    cmp rdi, rax
-    je .dr_out
+    CMP_SYM rdi, dict_empty_entries
+    je .dr_rebuilt
     call ap_free
+.dr_rebuilt:
+    mov eax, 1
 .dr_out:
     pop r14
     pop r13
@@ -1412,7 +1412,8 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
 END_FUNC dict_resize_to
 
 ;; ============================================================================
-;; dict_resize(rdi = dict) -> void
+;; dict_resize(rdi = dict) -> eax = 1, or 0 with the dict as it was when there
+;;   is no memory for more
 ;;
 ;; Rebuild at whatever capacity the live count warrants: double it when the
 ;; dict is at least half full, and otherwise keep it, which compacts a table
@@ -1614,8 +1615,12 @@ DEF_FUNC dict_merge_fast_st, 8          ; + 5 pushes = 48, 16-aligned
     mov dword [rbx + PyDictObject.dk_kind], 0
 .dmf_kind_ok:
     mov r14, [rbx + PyDictObject.capacity]
-    dec r14                             ; mask
     mov r15, [rbx + PyDictObject.dk_nentries]
+    xor r10d, r10d
+    lea rax, [r15 + r13]
+    cmp rax, r14
+    jae .dmf_done                       ; no memory for that: dict_set says so
+    dec r14                             ; mask
     mov r8, [rbx + PyDictObject.dk_indices]
     mov r9, [rbx + PyDictObject.entries]
     xor r10d, r10d                      ; src index
@@ -1996,6 +2001,8 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
 
     mov rdi, rbx
     call dict_resize
+    test eax, eax
+    jz .ds_no_memory
 
     ; The slot is stale after a rebuild, and the replacement is found by
     ; PROBING FOR AN EMPTY ONE rather than by looking the key up again.
@@ -2060,6 +2067,9 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     pop rbx
     leave
     ret
+.ds_no_memory:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_MemoryError_type, ""
 .ds_raised:
     ; A key's __eq__ or __hash__ raised.  Nothing was stored; caller keeps refs.
     mov rax, -1
@@ -2139,6 +2149,8 @@ DEF_FUNC dict_setdefault, DSD_FRAME
 
     mov rdi, rbx
     call dict_resize
+    test eax, eax
+    jz .dsd_no_memory
     mov rcx, [rbx + PyDictObject.capacity]
     dec rcx
     mov r12, r13
@@ -2189,6 +2201,9 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     leave
     ret
 
+.dsd_no_memory:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_MemoryError_type, ""
 .dsd_raised:
     RET_NULL
     pop r13

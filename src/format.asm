@@ -24,6 +24,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits
 extern str_new_heap
 extern ap_malloc
 extern obj_str
@@ -73,9 +74,6 @@ FS_ZCOERCE equ 152       ; PEP 682's `z`: a result that rounds to zero loses
 FS_TMP    equ 168        ; a temporary held across a call
 FS_FILLLEN equ 176       ; byte length of the UTF-8 fill char (1..4)
 FS_FRAME  equ 184           ; + 5 pushes = 224, 16-aligned
-
-; The widest field this will build.  See .fs_after_width.
-FS_MAX_WIDTH equ 0x10000000
 
 section .bss
 ; Set by format_apply_spec_printf and read once, at the top of
@@ -286,15 +284,10 @@ DEF_FUNC format_apply_spec, FS_FRAME
     inc r14
     jmp .fs_width_loop
 .fs_after_width:
-    ; A width is padding, and padding is a buffer.  CPython has no cap and
-    ; simply asks the allocator, which answers MemoryError; ap_malloc has no
-    ; way to answer at all -- it calls fatal_error -- so `"%*d" % (2**40, 5)`
-    ; printed "Fatal: out of memory" and ended the process.  The cap is
-    ; list_repeat's, 256M, and the divergence it buys is a MemoryError where
-    ; CPython would have spent a quarter of a gigabyte building a field of
-    ; spaces.
-    cmp r15, FS_MAX_WIDTH
-    ja .fs_width_too_big
+    ; A width is padding, and padding is a buffer, built here and then copied.
+    lea rdi, [r15*2]
+    call mem_fits
+    ERR_NULL .fs_fail
     mov [rbp - FS_WIDTH], r15
 
     ; ---- [grouping] --------------------------------------------------------
@@ -355,11 +348,13 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ja .fs_prec_too_big
     ; And a precision is a buffer, the same as a width: float_format_spec
     ; renders through snprintf, whose answer is an int, and a precision near
-    ; INT_MAX makes it return -1 rather than a length.  The cap is the width's
-    ; and the divergence is the same shape -- a MemoryError where CPython
-    ; would have spent two gigabytes on decimal places.
-    cmp r15, FS_MAX_WIDTH
+    ; INT_MAX makes it return -1 rather than a length.  The last few
+    ; hundred below it are refused for that.
+    cmp r15, 0x7FFFFFFF - 400
     ja .fs_width_too_big
+    lea rdi, [r15*2]
+    call mem_fits
+    ERR_NULL .fs_fail
     mov [rbp - FS_PREC], r15
 
 .fs_after_prec:

@@ -30,6 +30,7 @@
 %include "object.inc"
 %include "posix.inc"
 %include "attach.inc"
+extern mem_fits
 extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"
@@ -1437,9 +1438,9 @@ DEF_FUNC_LOCAL posix_read, PRD_FRAME
     jnz .prd_alloc
     mov edi, 1                      ; read(fd, buf, 0) still wants a buffer
 .prd_alloc:
+    call mem_fits
+    ERR_NULL .prd_fail
     call ap_malloc
-    test rax, rax
-    jz .prd_fail
     mov [rbp - PRD_BUF], rax
     mov rdi, r12
     mov rsi, rax
@@ -2510,9 +2511,9 @@ DEF_FUNC_LOCAL posix_urandom, PUR_FRAME
     jnz .pur_alloc
     mov edi, 1
 .pur_alloc:
+    call mem_fits
+    ERR_NULL .pur_fail
     call ap_malloc
-    test rax, rax
-    jz .pur_fail
     mov [rbp - PUR_BUF], rax
     ; getrandom can return short; loop until the whole buffer is filled.
     xor ecx, ecx

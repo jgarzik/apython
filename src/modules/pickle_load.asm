@@ -14,6 +14,7 @@
 %include "value.inc"
 %include "pickle.inc"
 
+extern mem_fits
 extern __errno_location
 extern ap_free
 extern ap_memcpy
@@ -1439,10 +1440,8 @@ DEF_FUNC_LOCAL ul_read_bytes, 8 ; + 1 push = 16, 16-aligned
 .file:
     ; The length is the pickle's word.  Past any memory it is refused, and
     ; with nothing to read from it is already wrong.
-    bt rdi, 46
-    jc .no_memory
-    shr rdi, 46
-    jnz .no_memory
+    call mem_fits
+    ERR_NULL .fail
     cmp qword [rbx + PyUnpickler.read], 0
     je .truncated
     mov rdi, r12
@@ -1456,9 +1455,6 @@ DEF_FUNC_LOCAL ul_read_bytes, 8 ; + 1 push = 16, 16-aligned
     pop r12
     leave
     ret
-.no_memory:
-    SET_EXC exc_MemoryError_type, ""
-    jmp .fail
 .truncated:
     call ul_truncated
     jmp .fail

@@ -2008,10 +2008,9 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     OBJ_UNLOCK rbx
     mov rdi, [rbp - TIR_LIST]
     mov rsi, [rbp - TIR_KEY]
-    extern list_append
-    call list_append            ; err: tested below
-    mov rdi, [rbp - TIR_KEY]
-    DECREF_V rdi, rdx
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_grab_val:
     mov r8, [rax + DictEntry.value]
@@ -2020,9 +2019,8 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     OBJ_UNLOCK rbx
     mov rdi, [rbp - TIR_LIST]
     mov rsi, [rbp - TIR_KEY]
-    call list_append            ; err: list_append on fresh list
-    mov rdi, [rbp - TIR_KEY]
-    DECREF_V rdi, rdx
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_grab_item:
     mov r9, [rax + DictEntry.value]
@@ -2040,12 +2038,10 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     mov r9, [rbp - TIR_VAL]
     mov [rdx], r8               ; steals key ref
     mov [rdx + 8], r9           ; steals val ref
-    mov r12, rax
     mov rdi, [rbp - TIR_LIST]
-    mov rsi, r12
-    call list_append            ; err: fresh list
-    mov rdi, r12
-    call obj_decref
+    mov rsi, rax
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_item_oom:
     mov rdi, [rbp - TIR_KEY]

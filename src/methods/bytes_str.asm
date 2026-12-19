@@ -17,19 +17,21 @@
 
 %include "macros.inc"
 %include "object.inc"
+extern mem_fits
 extern obj_is_true
 %include "opcodes.inc"
 
 
 extern bytes_like_ptr_len
 extern bytes_from_data
+extern bytes_copy_data
 extern bytes_new
 extern obj_as_index
 extern obj_decref
 extern ap_memcpy
 extern ap_memset
 extern list_new
-extern list_append
+extern list_append_own
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -95,7 +97,7 @@ DEF_FUNC_LOCAL bytes_case_impl, BCS_FRAME
 
     mov rdi, [rbp - BCS_DATA]
     mov rsi, [rbp - BCS_LEN]
-    call bytes_from_data
+    call bytes_copy_data
     test rax, rax
     jz .bcs_oom
 
@@ -178,7 +180,7 @@ DEF_FUNC_LOCAL bytes_case_impl, BCS_FRAME
     leave
     ret
 .bcs_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     RET_NULL
     leave
     ret
@@ -528,9 +530,9 @@ DEF_FUNC_LOCAL bytes_just_impl, BJU_FRAME
     mov [rbp - BJU_LEFT], r8
 
     mov rdi, [rbp - BJU_WIDTH]
+    call mem_fits
+    ERR_NULL .bju_oom
     call bytes_new
-    test rax, rax
-    jz .bju_oom
     mov [rbp - BJU_OBJ], rax
 
     ; Fill the whole buffer, then drop the subject into place: one memset
@@ -612,7 +614,7 @@ DEF_FUNC_LOCAL bytes_just_impl, BJU_FRAME
     leave
     ret
 .bju_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     RET_NULL
     leave
     ret
@@ -680,7 +682,7 @@ DEF_FUNC bytes_method_zfill, BZF_FRAME
     jg .bzf_pad
     mov rdi, [rbp - BZF_DATA]
     mov rsi, [rbp - BZF_LEN]
-    call bytes_from_data
+    call bytes_copy_data
     test rax, rax
     jz .bzf_oom
     jmp .bzf_out
@@ -688,9 +690,9 @@ DEF_FUNC bytes_method_zfill, BZF_FRAME
 .bzf_pad:
     mov [rbp - BZF_FILL], rax   ; the number of zeroes
     mov rdi, [rbp - BZF_WIDTH]
+    call mem_fits
+    ERR_NULL .bzf_oom
     call bytes_new
-    test rax, rax
-    jz .bzf_oom
     mov [rbp - BZF_OBJ], rax
 
     lea rdi, [rax + PyBytesObject.data]
@@ -734,7 +736,7 @@ DEF_FUNC bytes_method_zfill, BZF_FRAME
     leave
     ret
 .bzf_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     RET_NULL
     leave
     ret
@@ -907,7 +909,7 @@ DEF_FUNC bytes_method_expandtabs, BET_FRAME
     leave
     ret
 .bet_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     RET_NULL
     leave
     ret
@@ -1027,12 +1029,10 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
     call bytes_from_data
     test rax, rax
     jz .bsl_oom_list
-    mov r15, rax
     mov rdi, r14
     mov rsi, rax
-    call list_append            ; takes its own reference -- err: a list built here is not being sorted
-    mov rdi, r15
-    call obj_decref
+    call list_append_own
+    ERR_M1 .bsl_append_failed
     mov r13, [rbp - BSL_NEXT]
     jmp .bsl_loop
 
@@ -1052,11 +1052,15 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
 .bsl_args:
     SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
     jmp .bsl_fail
+.bsl_append_failed:
+    mov rdi, r14
+    call obj_decref
+    jmp .bsl_fail
 .bsl_oom_list:
     mov rdi, r14                ; the lines so far
     call obj_decref
 .bsl_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .bsl_fail:
     RET_NULL
     pop r15
@@ -1250,7 +1254,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     leave
     ret
 .btr_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .btr_fail
 END_FUNC bytes_method_translate
 
@@ -1364,7 +1368,7 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     call set_type_error_counted
     jmp .bmt_fail
 .bmt_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .bmt_fail:
     lea rdi, [rbp - BMT_V2]
     call PyBuffer_Release
@@ -1481,7 +1485,7 @@ DEF_FUNC_LOCAL bytes_affix_impl, BRA_FRAME
     SET_EXC exc_TypeError_type, "takes exactly one argument"
     jmp .bra_fail
 .bra_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .bra_fail:
     lea rdi, [rbp - BRA_VIEW]
     call PyBuffer_Release

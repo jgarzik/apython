@@ -21,6 +21,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits_values
 extern int_type
 extern bool_true
 extern bool_false
@@ -1047,6 +1048,10 @@ DEF_FUNC_LOCAL int_mul_views, MG_FRAME
     je .on_stack                ; one limb over inline, and the top is often zero
     cmp rdi, INT_MAX_LIMBS
     ja .too_big
+    shl rdi, 2                  ; GMP aborts when it finds no room to work in
+    call mem_fits_values
+    ERR_NULL .refused
+    lea rdi, [r13 + rbx]
     call int_alloc_cap
     mov [rbp - MG_OBJ], rax
     mov rdi, rdx
@@ -1094,6 +1099,7 @@ DEF_FUNC_LOCAL int_mul_views, MG_FRAME
     IA_LEAVE
 .too_big:
     SET_EXC exc_MemoryError_type, "integer result too large to represent"
+.refused:
     xor eax, eax
     IA_LEAVE
 END_FUNC int_mul_views
@@ -1895,6 +1901,8 @@ DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
 .cap_known:
     cmp rdi, INT_MAX_LIMBS
     ja .too_wide
+    call mem_fits_values
+    ERR_NULL .refused
     call int_alloc_cap
     mov [rbp - LS_OBJ], rax
     ; the whole limbs shifted in are zero
@@ -1944,6 +1952,7 @@ DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
     IA_LEAVE
 .too_wide:
     SET_EXC exc_OverflowError_type, "too many digits in integer"
+.refused:
     xor eax, eax
     IA_LEAVE
 END_FUNC int_lshift_views

@@ -14,6 +14,8 @@
 %include "io.inc"
 
 ; --- from io.asm, the half this came out of ---
+extern exc_MemoryError_type
+extern mem_fits
 extern dict_set_str
 extern io_bases1
 extern io_set_number
@@ -155,9 +157,6 @@ DEF_FUNC_LOCAL bytesio_reserve
     ; safe against a negative arriving from a caller that did not check.
     test r12, r12
     js .bre_fail
-    mov eax, 0x7fffffff
-    cmp r12, rax
-    jg .bre_fail
     cmp r12, [rbx + PyBytesIOObject.bio_cap]
     jle .bre_ok
     mov rax, [rbx + PyBytesIOObject.bio_cap]
@@ -170,6 +169,11 @@ DEF_FUNC_LOCAL bytesio_reserve
     jge .bre_have_cap
     mov rax, r12
 .bre_have_cap:
+    mov rsi, rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .bre_fail
+    mov rax, rsi
     mov rdi, [rbx + PyBytesIOObject.bio_buf]
     mov rsi, rax
     mov [rsp], rax
@@ -234,7 +238,7 @@ DEF_FUNC_LOCAL bytesio_new_fn, 8        ; + 1 push (rbx) = 16, 16-aligned
 .bn_nomem:
     mov rdi, rbx
     call obj_decref
-    FAIL exc_OSError_type, "out of memory", .bn_fail
+    FAIL exc_MemoryError_type, "", .bn_fail
 .bn_badtype:
     FAIL exc_TypeError_type, "BytesIO.__new__(X): X is not a subtype of BytesIO", .bn_fail
 .bn_argerr:
@@ -358,7 +362,7 @@ DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
     lea rdi, [rbp - BI_VIEW]
     call PyBuffer_Release
 .bi_nomem:
-    FAIL exc_OSError_type, "out of memory", .bi_fail
+    FAIL exc_MemoryError_type, "", .bi_fail
 .bi_exported:
     FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bi_fail
 .bi_bad_kw:
@@ -665,7 +669,7 @@ DEF_FUNC_LOCAL bytesio_write_fn, BW_FRAME
     jmp .bw_rel_fail
 .bw_unlock_nomem:
     OBJ_UNLOCK rdi
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .bw_rel_fail:
     lea rdi, [rbp - BW_VIEW]
     call PyBuffer_Release
@@ -1580,7 +1584,7 @@ DEF_FUNC_LOCAL bytesio_setstate_fn, BSS_FRAME
     jmp .bss_rel_fail
 .bss_unlock_nomem:
     OBJ_UNLOCK rdi
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .bss_rel_fail
 .bss_bad_pos_type:
     SET_EXC exc_TypeError_type, "second item of state must be an integer"

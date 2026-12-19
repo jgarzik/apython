@@ -25,6 +25,7 @@
 %include "attach.inc"
 %include "audit.inc"
 
+extern mem_fits
 extern audit_emit_typed
 %include "syscall.inc"
 %include "errno.inc"
@@ -584,9 +585,9 @@ DEF_FUNC_LOCAL posixid_pread, PR_FRAME
     js .pr_negative
     mov [rbp - PR_LEN], rax
     mov rdi, rax
+    call mem_fits
+    ERR_NULL .pr_fail
     call bytes_new
-    test rax, rax
-    jz .pr_fail
     mov [rbp - PR_BUF], rax
     mov rdi, [rbx + 16]
     call posix_int_arg

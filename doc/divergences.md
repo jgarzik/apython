@@ -59,6 +59,10 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
+- **`ThreadPoolExecutor` may start a worker it did not need.** A future's
+  result is readable before its worker has marked itself idle, and with no GIL
+  a second `submit` can fall in between. CPython's own
+  `test_idle_thread_reuse` asserts that it does not.
 
 ## Tracing
 

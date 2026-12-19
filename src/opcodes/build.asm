@@ -1064,18 +1064,11 @@ END_FUNC op_list_append
 ;; ecx = position (list at stack[-(ecx)] after pop)
 ;; Pop TOS (iterable), extend list.
 ;; ============================================================================
-; CURSOR holds the items pointer on the fast path, the iterator on the slow one
 LE_LIST     equ 8
 LE_ITERABLE equ 16
-LE_COUNT    equ 24
-LE_CURSOR   equ 32
-LE_EXC      equ 40        ; current_exception before the iteration started
-LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
-LE_TYPE     equ 56        ; the operand's type, for the message
-DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+LE_TYPE     equ 24        ; the operand's type, for the message
+DEF_FUNC op_list_extend, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
     PUBLISH_FRAME
-    ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
-
     ; TOS = iterable
     VPOP rsi                   ; rsi = iterable Value
     mov [rbp - LE_ITERABLE], rsi          ; save iterable
@@ -1145,48 +1138,12 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ERR_PENDING_JUMP
     test rax, rax
     jz .extend_type_error
-    mov [rbp - LE_CURSOR], rax          ; save iterator (reusing locals slot)
-
-    DUNDER_EXC_SAVE [rbp - LE_EXC]
-.extend_generic_loop:
-    mov rdi, [rbp - LE_CURSOR]         ; iterator
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .extend_generic_done
-    mov rdi, [rbp - LE_CURSOR]
-    call rax                   ; tp_iternext(iter) → Value or NULL (0)
-    test rax, rax
-    jz .extend_generic_done    ; StopIteration
-
-    ; Append to list (steal-on-success)
-    push rax
-    sub rsp, 8                 ; 16-byte align
-    mov rdi, [rbp - LE_LIST]          ; list
-    mov rsi, rax
-    call list_append_steal
-    ERR_M1 .extend_generic_fail
-    add rsp, 16
-    jmp .extend_generic_loop
-
-.extend_generic_fail:
-    mov rdi, [rsp + 8]
-    DECREF_V_VM rdi, rsi
-    add rsp, 16
-    mov rdi, [rbp - LE_CURSOR]
-    call obj_decref
-    leave
-    jmp eval_exception_unwind
-
-.extend_generic_done:
-    ; DECREF iterator
-    mov rdi, [rbp - LE_CURSOR]
-    call obj_decref
-
-    ; tp_iternext returns NULL both on clean exhaustion and when iteration
-    ; (e.g. __next__ or legacy __getitem__) raised; distinguish the two here so
-    ; exceptions propagate immediately instead of silently truncating the list.
-    EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_generic_raised
+    mov rdi, [rbp - LE_LIST]
+    mov rsi, [rbp - LE_ITERABLE]
+    mov rdx, rax
+    extern list_extend_iter
+    call list_extend_iter
+    ERR_M1_JUMP
 
 .extend_done:
     ; DECREF iterable
@@ -1195,13 +1152,6 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 
     leave
     DISPATCH
-
-.extend_generic_raised:
-    ; The iterable is not released here.  The unwinder restores r13 to the
-    ; pre-instruction value stack depth, where VPOP_VAL had not yet taken the
-    ; iterable off, so the unwind owns that reference.
-    leave
-    jmp eval_exception_unwind
 
 .extend_type_error:
     ; LIST_EXTEND is what `*x` compiles to in a display and in a call with

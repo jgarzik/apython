@@ -30,6 +30,8 @@
 %include "object.inc"
 
 
+extern exc_OverflowError_type
+extern mem_fits
 extern dict_new
 extern module_new
 extern str_from_cstr_heap
@@ -1506,12 +1508,15 @@ DEF_FUNC_LOCAL hc_pbkdf2, 88
     ERR_M1 .fail
     test rax, rax
     jle .bad_dklen
+    cmp rax, 0x7FFFFFFF
+    jg .long_dklen
     mov [rbp - PK_DKLEN], rax
 
-    mov rdi, rax
+    lea rdi, [rax*2]            ; here and as the bytes returned
+    call mem_fits
+    ERR_NULL .fail
+    mov rdi, [rbp - PK_DKLEN]
     call ap_malloc
-    test rax, rax
-    jz .oom
     mov [rbp - PK_OUT], rax
 
     ; int PKCS5_PBKDF2_HMAC(const char *pass, int passlen,
@@ -1564,6 +1569,9 @@ DEF_FUNC_LOCAL hc_pbkdf2, 88
     pop rbx
     leave
     ret
+.long_dklen:
+    SET_EXC exc_OverflowError_type, "key length is too great."
+    jmp .fail
 .bad_iter:
 .bad_dklen:
     lea rdi, [rel exc_ValueError_type]

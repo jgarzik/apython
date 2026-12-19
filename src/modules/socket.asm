@@ -24,6 +24,7 @@
 %include "errno.inc"
 
 
+extern mem_fits
 extern dict_set_str
 extern dict_new
 extern module_new
@@ -89,11 +90,6 @@ extern socket_dns_register
 
 ; The largest sockaddr this file ever handles: sockaddr_un is 110 bytes.
 SOCKADDR_MAX equ 128
-
-; The largest single recv this will attempt.  ap_malloc is fatal on failure,
-; so a size that cannot be met has to be refused rather than tried; list
-; repetition draws the same line in the same place.
-SOCK_MAX_RECV equ 0x10000000
 
 ; O_CLOEXEC for a socket, which is where the accept path needs it.
 SOCK_CLOEXEC equ 0o2000000
@@ -743,9 +739,11 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     ERR_M1 .src_fail
     test rax, rax
     js .src_negative
-    cmp rax, SOCK_MAX_RECV
-    ja .src_toobig
     mov [rbp - SRC_N], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .src_fail
+    mov rax, rdi
     mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .src_fail
@@ -1119,9 +1117,11 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     ERR_M1 .rmg_cleanup_fail
     test rax, rax
     js .rmg_bad_anc
-    cmp rax, SOCK_MAX_RECV
-    ja .rmg_toobig
     mov [rbp - RMG_CLEN], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .rmg_cleanup_fail
+    mov rax, rdi
     test rax, rax
     jz .rmg_no_ctrl
     mov rdi, rax
@@ -1346,9 +1346,11 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     ERR_M1 .srf_fail
     test rax, rax
     js .srf_negative
-    cmp rax, SOCK_MAX_RECV
-    ja .srf_toobig
     mov [rbp - SRF_N], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .srf_fail
+    mov rax, rdi
     mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .srf_fail

@@ -46,7 +46,7 @@ extern int_fits_i64
 extern int_to_i64
 extern int_type
 extern iter_self
-extern list_append_steal
+extern list_append_own
 extern list_from_iterable
 extern list_new
 extern member_descr_new
@@ -910,8 +910,7 @@ DEF_FUNC_LOCAL csv_save_field, CSF_FRAME
 .append:
     mov rdi, rbx
     mov rsi, rax
-    call list_append_steal      ; err: the list is the reader's own
-    xor eax, eax
+    call list_append_own        ; err: -1 is this one's too
     pop rbx
     leave
     ret

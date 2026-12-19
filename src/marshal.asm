@@ -52,6 +52,7 @@ MARSHAL_FLAG_REF              equ 0x80
 ; .pyc file header
 PYC_MAGIC_3_12    equ 0x0a0d0dcb  ; 3531 in little-endian with \r\n
 PYC_HEADER_SIZE   equ 16          ; magic(4) + flags(4) + timestamp/size(8)
+extern mem_fits
 extern dict_set_str
 extern str_intern_bytes
 extern bool_true
@@ -462,6 +463,8 @@ DEF_FUNC_LOCAL marshal_read_bytes, 16
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rdi, [r11 + MarshalState.marshal_tmpcap]
     jbe .mrbs_have_buf
+    call mem_fits
+    ERR_NULL .mrbs_sfail
     mov rsi, rdi
     mov r11, [gs:ThreadState.ts_marshal]
     mov rdi, [r11 + MarshalState.marshal_tmpbuf]

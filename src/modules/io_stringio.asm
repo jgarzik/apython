@@ -10,6 +10,8 @@
 %include "io.inc"
 
 ; --- from io.asm / io_bytesio.asm ---
+extern exc_MemoryError_type
+extern mem_fits
 extern dict_set_str
 extern io_bases1
 extern io_set_number
@@ -298,7 +300,7 @@ END_FUNC sio_parse_size_or_none
 
 ;; ============================================================================
 ;; sio_reserve(rdi = self, rsi = needed_bytes) -> eax = 1 ok, 0 OOM
-;; Doubling growth with 64-byte floor and 0x7fffffff cap.
+;; Doubling growth with 64-byte floor.
 ;; ============================================================================
 DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     push rbx
@@ -307,9 +309,6 @@ DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     mov r12, rsi
     test r12, r12
     js .sr_fail
-    mov eax, 0x7fffffff
-    cmp r12, rax
-    jg .sr_fail
     cmp r12, [rbx + PyStringIOObject.sio_cap]
     jle .sr_ok
     mov rax, [rbx + PyStringIOObject.sio_cap]
@@ -322,6 +321,11 @@ DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     jge .sr_have_cap
     mov rax, r12
 .sr_have_cap:
+    mov rsi, rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .sr_fail
+    mov rax, rsi
     mov rdi, [rbx + PyStringIOObject.sio_buf]
     mov rsi, rax
     mov r12, rax
@@ -975,7 +979,7 @@ DEF_FUNC stringio_write_utf8, SWU_FRAME
     call set_exception
     jmp .swu_fail
 .swu_oom:
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .swu_fail:
     mov rax, -1
     pop r14
@@ -1496,7 +1500,7 @@ DEF_FUNC_LOCAL stringio_init_fn, SI_FRAME
     jmp .si_fail
 .si_unlock_oom:
     OBJ_UNLOCK rbx
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .si_fail
 .si_argerr:
     SET_EXC exc_TypeError_type, "StringIO.__init__() missing self"
@@ -2887,7 +2891,7 @@ DEF_FUNC_LOCAL stringio_setstate_fn, SSS_FRAME
     ret
 .sss_unlock_oom:
     OBJ_UNLOCK rbx
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .sss_fail
 .sss_closed:
     lea rdi, [rel exc_ValueError_type]

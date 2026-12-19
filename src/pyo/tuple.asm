@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern mem_fits_values
 extern exc_TypeError_type
 extern gc_alloc
 extern gc_track
@@ -718,6 +719,8 @@ DEF_FUNC tuple_concat
 
     ; Allocate new tuple
     lea rdi, [r13 + r14]
+    call mem_fits_values
+    ERR_NULL .tc_fail
     call tuple_new
     push rax                ; save new tuple
 
@@ -763,6 +766,7 @@ DEF_FUNC tuple_concat
     CSTRING rdi, `can only concatenate tuple (not "\x01") to tuple`
     extern set_type_error_with_name
     call set_type_error_with_name
+.tc_fail:
     RET_NULL
     pop r14
     pop r13
@@ -823,11 +827,11 @@ DEF_FUNC tuple_repeat
     mov r14, r13
     imul r14, r12            ; r14 = total items
     jo .trep_overflow        ; the product wrapped; (1,) * (2**61) wrapped
-    cmp r14, 0x10000000      ; 256M items, as list_repeat caps at
-    ja .trep_toobig
 
     ; Allocate new tuple
     mov rdi, r14
+    call mem_fits_values
+    ERR_NULL .trep_decline
     call tuple_new
     push rax                ; save new tuple
 
@@ -864,12 +868,6 @@ DEF_FUNC tuple_repeat
     pop rbx
     leave
     ret
-.trep_toobig:
-    ; Too large to allocate is a MemoryError in CPython; only a count that
-    ; does not fit an index is an OverflowError.  list and bytes have said so
-    ; since they were written; tuple sent both cases to the one label.
-    extern set_exception
-    SET_EXC exc_MemoryError_type, ""
 .trep_decline:
     xor eax, eax
     xor edx, edx
@@ -1134,48 +1132,15 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     ret
 
 .ttc_build:
-    ; Create empty list, iterate into it, convert to tuple
-    xor edi, edi
-    extern list_new
-    call list_new
-    mov [rbp - TTC_LIST], rax
-    mov rbx, rax            ; rbx = temp list
-
-    ; Get iterator from arg
+    ; Through a list, which knows how to grow
     mov rdi, [r12]          ; args[0]
-    extern get_iterator
-    call get_iterator
-    ERR_NULL .ttc_exc_cleanup
-    mov [rbp - TTC_ITER], rax
-
-    ; Iterate and append to list
-.ttc_loop:
-    mov rdi, [rbp - TTC_ITER]
-    extern call_iternext
-    call call_iternext          ; err: .ttc_done checks EXC_RAISED_SINCE
-    test rax, rax
-    jz .ttc_done
-
-    push rax                ; save item Value
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, rax
-    extern list_append
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi                 ; item Value
-    DECREF_V rdi, rsi
-    jmp .ttc_loop
-
-.ttc_done:
-    ; DECREF iterator
-    mov rdi, [rbp - TTC_ITER]
-    call obj_decref
-
-    ; Did iternext raise, or was something already being handled?  Inside an
-    ; `except` block current_exception is the exception being handled, so a
-    ; bare test made tuple(x) there re-raise it.
-    EXC_RAISED_SINCE [rbp - TTC_EXC], rax, .ttc_exc_cleanup
+    extern list_from_iterable
+    call list_from_iterable
+    ERR_NULL .ttc_fail
+    mov rbx, rax            ; rbx = temp list
+    mov rdi, [rbx + PyListObject.ob_size]
+    call mem_fits_values
+    ERR_NULL .ttc_drop_list
 
     ; Convert list to tuple
     mov rcx, [rbx + PyListObject.ob_size]
@@ -1230,7 +1195,7 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     leave
     ret
 
-.ttc_exc_cleanup:
+.ttc_drop_list:
     ; DECREF the temp list, return NULL
     mov rdi, rbx
     call obj_decref
