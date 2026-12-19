@@ -507,6 +507,7 @@ DEF_FUNC op_unpack_ex
     call list_copy
     mov rdi, [rbp - UEX_IPAY]
     mov [rbp - UEX_IPAY], rax
+    mov [r13], rax             ; the slot it came from owns it, for the unwinder
     push rax
     push rax
     call obj_decref
@@ -672,13 +673,14 @@ DEF_FUNC op_unpack_ex
     ; left the exception to surface somewhere unrelated.
     EXC_RAISED_SINCE [rbp - UEX_EXC], rcx, .ue_gen_raised
 
-    ; DECREF original iterable
+    ; Replace iterable with temp list, in the slot it came from too: that is
+    ; what the unwinder releases
     mov rdi, [rbp - UEX_IPAY]
-    DECREF_V_VM rdi, rsi
-
-    ; Replace iterable with temp list
     mov rax, [rbp - UEX_TMPL]
     mov [rbp - UEX_IPAY], rax
+    mov [r13], rax
+    DECREF_V_VM rdi, rsi
+    mov rax, [rbp - UEX_IPAY]
 
     ; Now fall through to .ue_list path (reload rdi — clobbered by DECREF_V above)
     mov rdi, rax
@@ -702,7 +704,6 @@ DEF_FUNC op_unpack_ex
     mov rdi, rcx
     mov rsi, rax
     mov edx, 1                  ; the target list has a star in it
-    PUBLISH_SP_VM
     call raise_unpack_count
     ud2
 
