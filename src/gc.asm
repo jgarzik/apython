@@ -1311,6 +1311,51 @@ DEF_FUNC_LOCAL gc_drain_obj_buf, 8      ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC gc_drain_obj_buf
 
+;; gc_drain_brc_buf(rdi = PyObject** buf, rsi = count) -> rax = objects freed
+;;
+;; gc_drain_obj_buf for the dead objects brc_drain_all_stw returned.  A thread
+;; that holds a Python lock takes them onto its own queue instead: their
+;; finalizers may want that lock (brc_drain_if_safe).
+GBB_N     equ 8
+GBB_FRAME equ 8                 ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL gc_drain_brc_buf, GBB_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    extern brc_locks_held
+    call brc_locks_held
+    test rax, rax
+    jg .gbb_requeue
+    mov [rbp - GBB_N], r12
+    mov rdi, rbx
+    mov rsi, r12
+    call gc_drain_obj_buf
+    mov rax, [rbp - GBB_N]
+    jmp .gbb_done
+.gbb_requeue:
+    xor r13d, r13d
+.gbb_loop:
+    cmp r13, r12
+    jae .gbb_free
+    mov rdi, [rbx + r13 * 8]
+    extern brc_requeue_dead
+    call brc_requeue_dead
+    inc r13
+    jmp .gbb_loop
+.gbb_free:
+    mov rdi, rbx
+    call free wrt ..plt
+    xor eax, eax
+.gbb_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_drain_brc_buf
+
 ;; ============================================================================
 ;; The gc.set_debug() reporting.  Goes to stderr via sys_write without
 ;; allocating or calling into Python.
@@ -1870,7 +1915,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     sub rsp, 8
     mov rdi, [rbp - GCG_BRC_BUF]
     mov rsi, [rbp - GCG_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
     mov rdi, [rbp - GCG_QSBR_BUF]
@@ -2228,7 +2273,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     ; Drop deferred BRC objects and temp +1 refs on resurrected objects unlocked
     mov rdi, [rbp - GCG_BRC_BUF]
     mov rsi, [rbp - GCG_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
     mov rdi, [rbp - GCG_QSBR_BUF]
@@ -2984,7 +3029,8 @@ DEF_FUNC_LOCAL gc_drain_deferred_fixpoint, GDF_FRAME
 
     mov rdi, [rbp - GDF_BRC_BUF]
     mov rsi, [rbp - GDF_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
+    mov [rbp - GDF_BRC_LEN], rax
     mov rdi, [rbp - GDF_QSBR_BUF]
     mov rsi, [rbp - GDF_QSBR_LEN]
     call ic_qsbr_decref_buf
@@ -2992,6 +3038,11 @@ DEF_FUNC_LOCAL gc_drain_deferred_fixpoint, GDF_FRAME
     mov rsi, [rbp - GDF_SRC_LEN]
     call ic_qsbr_decref_buf
 
+    ; Dead objects put back on this thread's queue are not progress.
+    mov rax, [rbp - GDF_BRC_LEN]
+    or rax, [rbp - GDF_SRC_LEN]
+    or rax, [rbp - GDF_QSBR_LEN]
+    jz .gdf_done
     dec ebx
     jnz .gdf_loop
 .gdf_done:

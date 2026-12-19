@@ -1348,7 +1348,7 @@ DEF_FUNC posix_wait, PW_FRAME
     mov qword [rbp - PW_STATUS], 0
     xor edx, edx
     xor ecx, ecx
-    BLOCKING_CALL sys_wait4
+    BLOCKING_WAIT_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pw_fail
     mov [rbp - PW_PID], rax
     mov edi, 2
@@ -1409,7 +1409,7 @@ DEF_FUNC posix_waitpid, PWP_FRAME
     lea rsi, [rbp - PWP_STATUS]
     mov qword [rbp - PWP_STATUS], 0
     xor ecx, ecx                    ; no rusage
-    BLOCKING_CALL sys_wait4
+    BLOCKING_WAIT_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pwp_fail
     mov [rbp - PWP_PID], rax
     mov edi, 2

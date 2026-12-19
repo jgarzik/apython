@@ -67,6 +67,10 @@ REF_FLAGS_MASK     equ 3
 BRC_NBUCKETS       equ 64
 BRC_BUCKET_MASK    equ (BRC_NBUCKETS - 1)
 BRC_BUCKET_STRIDE  equ 64       ; cache-line padded per bucket
+BRC_LOCK_TIDS      equ 4096     ; owner tids whose held Python locks are counted
+BRC_HELD_MAX       equ 65536    ; queue length that merges even with a lock held
+LOCK_OBJ_HOLDER    equ 60       ; PyThreadLockObject.holder (thread.asm checks it)
+LOCK_UNTRACKED     equ 0xFFFFFFFF ; holder word of a lock not counted as held
 
 ; Striped per-thread IC reader locks (cache-line padded, indexed by ts_tid & 63)
 IC_READ_LOCK_CNT    equ 64

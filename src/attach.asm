@@ -42,7 +42,6 @@ extern stw_start_world
 extern stw_notify_unlink
 extern stw_reset_after_fork
 extern brc_register_thread
-extern brc_drain_thread
 extern brc_reset_after_fork
 extern alloc_fork_prepare
 extern alloc_fork_done
@@ -339,8 +338,16 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     extern ic_qsbr_flush
     call ic_qsbr_flush
-    mov rdi, [gs:ThreadState.ts_self]
-    call brc_drain_thread
+    ; Unlatching needs the queue empty, and merging waits for this thread's
+    ; Python locks; releasing the last one raises the bit again.
+    call brc_drain_if_safe
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .rtut_drained
+    extern brc_locks_held
+    call brc_locks_held
+    test rax, rax
+    jg .rtut_done
+.rtut_drained:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
     cmp qword [rel tstate_count], 1
@@ -493,8 +500,8 @@ DEF_FUNC eval_breaker_slow
 .ebs_brc:
     test qword [gs:ThreadState.ts_eval_breaker], EB_BRC_MERGE
     jz .ebs_gc
-    mov rdi, [gs:ThreadState.ts_self]
-    call brc_drain_thread
+    extern brc_drain_if_safe
+    call brc_drain_if_safe
 .ebs_gc:
     test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
     jz .ebs_unlatch
@@ -708,6 +715,52 @@ DEF_FUNC_BARE rt_blocking_call
 .gbc_direct:
     jmp rax
 END_FUNC rt_blocking_call
+
+;; ============================================================================
+;; rt_blocking_wait_call(rax = fn, args as for fn) -> rax, rdx = fn's result
+;;
+;; rt_blocking_call for BLOCKING_WAIT_CALL: merges this thread's queued objects
+;; before it detaches (brc_wait_detach).
+;; ============================================================================
+global rt_blocking_wait_call
+DEF_FUNC_BARE rt_blocking_wait_call
+    cmp byte [rel rt_threaded], 0
+    je .gbw_direct
+    cmp qword [rel rt_finalizing], 0
+    je .gbw_detach
+    mov r10, [gs:ThreadState.ts_self]
+    cmp r10, [rel tstate_main_ptr]
+    je .gbw_direct
+.gbw_detach:
+    push rbp
+    mov rbp, rsp
+    sub rsp, GBC_FRAME
+    mov [rbp - GBC_FN], rax
+    mov [rbp - GBC_ARGS], rdi
+    mov [rbp - GBC_ARGS + 8], rsi
+    mov [rbp - GBC_ARGS + 16], rdx
+    mov [rbp - GBC_ARGS + 24], rcx
+    mov [rbp - GBC_ARGS + 32], r8
+    mov [rbp - GBC_ARGS + 40], r9
+    extern brc_wait_detach
+    call brc_wait_detach
+    mov rdi, [rbp - GBC_ARGS]
+    mov rsi, [rbp - GBC_ARGS + 8]
+    mov rdx, [rbp - GBC_ARGS + 16]
+    mov rcx, [rbp - GBC_ARGS + 24]
+    mov r8, [rbp - GBC_ARGS + 32]
+    mov r9, [rbp - GBC_ARGS + 40]
+    call [rbp - GBC_FN]
+    mov [rbp - GBC_ARGS], rax
+    mov [rbp - GBC_ARGS + 8], rdx
+    call rt_attach
+    mov rax, [rbp - GBC_ARGS]
+    mov rdx, [rbp - GBC_ARGS + 8]
+    leave
+    ret
+.gbw_direct:
+    jmp rax
+END_FUNC rt_blocking_wait_call
 
 ;; ============================================================================
 ;; rt_is_multithreaded() -> eax = 1 if more than one thread exists or is

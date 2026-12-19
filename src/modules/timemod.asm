@@ -761,7 +761,7 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
 .sleep_again:
     ; The GIL is given up for the sleep: other threads run while this one
     ; waits.  Everything the syscall touches is in this frame.
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     mov eax, SYS_nanosleep
     lea rdi, [rbp - TSL_SEC]
     lea rsi, [rbp - TSL_REM]

@@ -120,6 +120,8 @@ struc ThreadState
     .ts_brc_buf:          resq 1  ; libc-malloc'd PyObject** BRC merge queue
     .ts_brc_len:          resq 1  ; queued object count in ts_brc_buf
     .ts_brc_cap:          resq 1  ; capacity of ts_brc_buf
+    .ts_locks_held:       resq 1  ; Python locks acquired less those this thread
+                                  ;   released (see brc_locks_held)
     .ts_qsbr_buf:         resq 1  ; libc-malloc'd PyObject** deferred IC retire batch
     .ts_qsbr_len:         resq 1  ; retired object count in ts_qsbr_buf
     .ts_dict:             resq 1  ; this thread's own dict, or NULL: where

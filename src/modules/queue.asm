@@ -711,7 +711,7 @@ DEF_FUNC_LOCAL sq_method_get, SMG_FRAME
     mov [rbp - SMG_TS + 8], rdx
 
 .wait_loop:
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     cmp qword [rbp - SMG_HASTMO], 0
     je .wait_forever
     mov rdi, [rbx + PySimpleQueueObject.sq_sem]

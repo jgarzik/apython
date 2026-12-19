@@ -173,9 +173,20 @@ core, `src/attach.asm` thread attachment and fork safety, and
 - **Biased reference counting.** The owning thread increments and decrements
   `ob_ref_local` non-atomically. Other threads update `ob_ref_shared`
   atomically; a remote decrement that goes negative queues the object to its
-  owner for merging. Shared callables, types, and descriptors move to
-  per-thread refcount shards to avoid contention. Static singletons, built-in
-  methods, and interned strings are immortal.
+  owner for merging, or merges it on the spot if the owner is detached. Shared
+  callables, types, and descriptors move to per-thread refcount shards to
+  avoid contention, and then die only at a collection; nested functions never
+  do, since they are made to be dropped. Static singletons, built-in methods,
+  and interned strings are immortal.
+- **Finalizers and held locks.** CPython runs a finalizer in the thread that
+  dropped the last reference. Here a merge runs it in the owner, which may hold
+  a Python lock the finalizer wants. `ThreadState.ts_locks_held` counts those
+  locks, and an owner merges (`brc_drain_if_safe`) only when it holds none;
+  releasing the last raises `EB_BRC_MERGE` again. A lock that another thread
+  releases is a signal, not mutual exclusion, and stops being counted. Enter a
+  wait of unbounded length through `ALLOW_THREADS_BEGIN_WAIT` or
+  `BLOCKING_WAIT_CALL`, which merge first: an object still queued when its
+  owner blocks outlives its last reference for the whole wait.
 - **Adaptive asymmetric biased object locks.** `OBJ_LOCK` guards each mutable
   container and user instance as a strictly leaf critical section (never held
   across a Python callback, a blocking syscall, or a decref that may reach

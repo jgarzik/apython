@@ -378,10 +378,7 @@ exclude test.test_compile.TestSpecifics.test_compiler_recursion_limit Tests CPyt
 exclude test.test_compile.TestSpecifics.test_merge_code_attrs Asserts CPython compiler constant/attribute table merging internals.
 exclude test.test_compile.TestSpecifics.test_merge_constants Asserts CPython compiler constant-folding merging internals.
 retest test.test_compile.TestSpecifics.test_uses_slice_instructions Emits CPython 3.12 BINARY_SLICE/STORE_SLICE for 2-arg slices.
-exclude test.test_concurrent_futures.test_process_pool.ProcessPoolForkProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
-exclude test.test_concurrent_futures.test_process_pool.ProcessPoolForkserverProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
-exclude test.test_concurrent_futures.test_process_pool.ProcessPoolSpawnProcessPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
-exclude test.test_concurrent_futures.test_thread_pool.ThreadPoolExecutorTest.test_no_stale_references Relies on CPython synchronous refcount dealloc without gc.collect (apython uses deferred cross-thread BRC merge).
+retest test.test_concurrent_futures.executor.ExecutorTest.test_no_stale_references Behavioural Python test guarded by cpython_only.
 exclude test.test_coroutines.CAPITest.* Exercises CPython C API tp_await slot via _testcapi.
 exclude test.test_ctypes.test_frombuffer.Test.test_fortran_contiguous Requires _testbuffer C extension (doc/divergences.md).
 exclude test.test_ctypes.test_parameters.SimpleTypesTestCase.test_from_param_result_refcount Asserts CPython exact sys.getrefcount values.

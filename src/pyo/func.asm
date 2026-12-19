@@ -2925,7 +2925,7 @@ cell_type:
     dq 0                      ; tp_base
     dq 0                      ; tp_dict
     dq 0                      ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
     dq 0                      ; tp_bases
     dq cell_traverse                        ; tp_traverse
     dq cell_clear                        ; tp_clear

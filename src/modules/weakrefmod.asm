@@ -295,9 +295,8 @@ DEF_FUNC_LOCAL weakref_detach_impl, WC_FRAME
     jnz .wdf_lock
     cmp qword [gs:ThreadState.ts_brc_len], 0
     je .wdf_lock
-    mov rdi, [gs:ThreadState.ts_self]
-    extern brc_drain_thread
-    call brc_drain_thread
+    extern brc_drain_if_safe
+    call brc_drain_if_safe
 .wdf_lock:
     WR_LOCK
     mov rdi, [rbp - WC_OBJ]

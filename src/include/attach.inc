@@ -53,4 +53,20 @@ EB_GC_COLLECT equ 16            ; deferred auto-GC collection on this thread
     call rt_blocking_call
 %endmacro
 
+; ALLOW_THREADS_BEGIN_WAIT -- ALLOW_THREADS_BEGIN for a wait of unbounded
+; length.  First merges the objects other threads dropped, so none outlives its
+; last reference for as long as the wait lasts.  Finalizers and weakref
+; callbacks run here: the caller holds no leaf lock and no borrowed reference.
+%macro ALLOW_THREADS_BEGIN_WAIT 0
+    extern brc_wait_detach
+    call brc_wait_detach
+%endmacro
+
+; BLOCKING_WAIT_CALL fn -- BLOCKING_CALL with the same merge first.
+%macro BLOCKING_WAIT_CALL 1
+    extern rt_blocking_wait_call
+    lea rax, [rel %1]
+    call rt_blocking_wait_call
+%endmacro
+
 %endif ; ATTACH_INC

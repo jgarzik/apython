@@ -489,7 +489,7 @@ DEF_FUNC_LOCAL uring_wait_and_drain, UWAD_FRAME
     mov ecx, IORING_ENTER_GETEVENTS
     xor r8d, r8d
     xor r9d, r9d
-    BLOCKING_CALL sys_io_uring_enter
+    BLOCKING_WAIT_CALL sys_io_uring_enter
 
     ; Drain CQ ring
     mov r11, [gs:ThreadState.ts_eventloop]

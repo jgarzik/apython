@@ -510,7 +510,7 @@ DEF_FUNC_LOCAL poll_wait_and_drain, PWAD_FRAME
 
 .pwd_do_poll:
     ; Call poll(poll_fds, nfds, timeout_ms) detached so STW pauses do not wait
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rdi, [r11 + EventLoopState.poll_fds]
     mov r11, [gs:ThreadState.ts_eventloop]

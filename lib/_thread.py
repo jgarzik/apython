@@ -137,8 +137,11 @@ def _set_sentinel():
     Thread.join then waits by trying to take it again, which succeeds only
     once the thread that asked for it is gone.  The bootstrap releases it;
     for the main thread, threading._shutdown does.
+
+    A thread holds this for its whole life, so it is not an ordinary lock: one
+    of those puts off merging the objects other threads dropped.
     """
-    sentinel = allocate_lock()
+    sentinel = _core.sentinel_lock()
     _core.thread_dict().setdefault("sentinels", []).append(sentinel)
     return sentinel
 
