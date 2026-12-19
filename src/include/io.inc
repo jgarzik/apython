@@ -165,6 +165,33 @@ TW_STRICT_ERR    equ 0x0200  ; t_errors == "strict"
 TW_WRITE_VER_OK  equ 0x0400  ; t_write_ver holds verified unshadowed dk_version
 TW_FINALIZING    equ 0x0800
 
+; Change bits of a live wrapper's t_flags.  Threads may share the wrapper, so
+; the change is atomic; a bit that is already right is not written at all.
+; %1 = PyTextIOWrapperObject* reg, %2 = one TW_* bit.  Clobbers flags.
+%macro TW_SET 2
+    HG_TW_FLAGS %1
+    test dword [%1 + PyTextIOWrapperObject.t_flags], %2
+    jnz %%done
+    lock or dword [%1 + PyTextIOWrapperObject.t_flags], %2
+%%done:
+%endmacro
+
+%macro TW_CLEAR 2
+    HG_TW_FLAGS %1
+    test dword [%1 + PyTextIOWrapperObject.t_flags], %2
+    jz %%done
+    lock and dword [%1 + PyTextIOWrapperObject.t_flags], ~(%2)
+%%done:
+%endmacro
+
+%macro HG_TW_FLAGS 1            ; the word is atomic: no races to report
+%ifdef HELGRIND
+    add %1, PyTextIOWrapperObject.t_flags
+    HG_DISABLE_CHECKING %1, 4
+    sub %1, PyTextIOWrapperObject.t_flags
+%endif
+%endmacro
+
 ; Newline modes for TextIOWrapper
 TW_NL_NONE       equ 0       ; newline=None (universal, translate to '\n')
 TW_NL_EMPTY      equ 1       ; newline=""   (universal, no translate, no write translate)

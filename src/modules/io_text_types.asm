@@ -1213,7 +1213,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     jne .ttn_subclass
 
     ; Disable telling during iteration
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    TW_CLEAR rbx, TW_TELLING
 
     ; Fast open check: if t_dec_str is non-empty and unconsumed, stream was open!
     ; (Still verify TW_OK and buffer not closed when buffer is empty or detached.)
@@ -1265,7 +1265,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     call tw_reset_snapshot
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
     jz .ttn_ret_eof
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    TW_SET rbx, TW_TELLING
 .ttn_ret_eof:
     RET_NULL
     pop rbx
@@ -1273,7 +1273,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     ret
 
 .ttn_subclass:
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    TW_CLEAR rbx, TW_TELLING
     mov rdi, rbx
     lea rsi, [rel tw_n_readline]
     call dunder_call_1
@@ -1301,7 +1301,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     call tw_reset_snapshot
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
     jz .ttn_ret_eof
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    TW_SET rbx, TW_TELLING
     jmp .ttn_ret_eof
 .ttn_sub_drop:
     mov rdi, rdx
@@ -2010,7 +2010,7 @@ DEF_FUNC_LOCAL tw_seek_fn, TSK_FRAME_A
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], rax
     mov rax, [rbp - TSK_LIMBS + 8]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
     ; If chars_to_skip > 0: feed bytes_to_feed and skip chars_to_skip!
     cmp qword [rbp - TSK_LIMBS + 24], 0
@@ -2049,7 +2049,7 @@ DEF_FUNC_LOCAL tw_seek_fn, TSK_FRAME_A
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], rax
     mov rax, [rbp - TSK_LIMBS + 8]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
     mov rcx, [rbp - TSK_LIMBS + 24] ; chars_to_skip
     cmp [r12 + PyStrObject.ob_length], rcx
@@ -2184,10 +2184,14 @@ DEF_FUNC_LOCAL tw_flush_fn, 8   ; + 1 push = 16, 16-aligned
     ERR_NULL .twfl_fail
     DECREF_V rax, rcx
 .twfl_done:
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    ; telling = seekable, with no moment at which another thread's tell() could
+    ; find it off.
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
-    jz .twfl_ret
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    jz .twfl_not_telling
+    TW_SET rbx, TW_TELLING
+    jmp .twfl_ret
+.twfl_not_telling:
+    TW_CLEAR rbx, TW_TELLING
 .twfl_ret:
     RET_NONE
     pop rbx
@@ -2406,7 +2410,7 @@ DEF_FUNC_LOCAL tw_detach_fn, 8  ; + 1 push = 16, 16-aligned
     test rax, rax
     jz .twdt_detached
     mov qword [rbx + PyTextIOWrapperObject.t_buffer], 0
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_FAST_BUF
+    TW_CLEAR rbx, TW_FAST_BUF
     pop rbx
     leave
     ret
@@ -3579,12 +3583,12 @@ DEF_FUNC_LOCAL tw_set_finalizing
     leave
     ret
 .set_true:
-    or dword [rdi + PyTextIOWrapperObject.t_flags], TW_FINALIZING
+    TW_SET rdi, TW_FINALIZING
     xor eax, eax
     leave
     ret
 .set_false:
-    and dword [rdi + PyTextIOWrapperObject.t_flags], ~TW_FINALIZING
+    TW_CLEAR rdi, TW_FINALIZING
     xor eax, eax
     leave
     ret
