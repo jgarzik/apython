@@ -1489,6 +1489,18 @@ DS_KEY   equ 16
 DS_VAL   equ 24
 DS_STEAL equ 32            ; bit 0 = steal val, bit 1 = steal key
 DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+; DICT_FULL_AT count, capacity reg, label
+; On to the label when a table of that capacity does not hold count entries.
+; Clobbers rax, rcx.
+%macro DICT_FULL_AT 3
+    lea rax, [%1]
+    mov rcx, %2
+    shr rcx, 2
+    lea rcx, [rcx + rcx*2]      ; capacity * 3/4
+    cmp rax, rcx
+    ja %3
+%endmacro
+
 ;; dict_append_string_entries(rdi = reserved destination, rsi = source) -> source index
 ;; Fast prefix of DICT_UPDATE. Matching hashes and shared dictionaries use
 ;; the general merge, which handles overwrites and equality.
@@ -1518,11 +1530,12 @@ DEF_FUNC dict_append_string_entries, 8   ; + 5 pushes = 48, 16-aligned
     mov r12, [rsi + PyDictObject.entries]
     mov r13, [rsi + PyDictObject.dk_nentries]
     mov r14, [rdi + PyDictObject.capacity]
-    dec r14
     mov r15, [rdi + PyDictObject.dk_nentries]
+    xor r10d, r10d
+    DICT_FULL_AT r15 + r13, r14, .done  ; no memory for that: dict_set says so
+    dec r14
     mov r8, [rdi + PyDictObject.dk_indices]
     mov r9, [rdi + PyDictObject.entries]
-    xor r10d, r10d
 .loop:
     cmp r10, r13
     jae .done
@@ -1617,9 +1630,7 @@ DEF_FUNC dict_merge_fast_st, 8          ; + 5 pushes = 48, 16-aligned
     mov r14, [rbx + PyDictObject.capacity]
     mov r15, [rbx + PyDictObject.dk_nentries]
     xor r10d, r10d
-    lea rax, [r15 + r13]
-    cmp rax, r14
-    jae .dmf_done                       ; no memory for that: dict_set says so
+    DICT_FULL_AT r15 + r13, r14, .dmf_done  ; no memory for that: dict_set says so
     dec r14                             ; mask
     mov r8, [rbx + PyDictObject.dk_indices]
     mov r9, [rbx + PyDictObject.entries]
@@ -2137,8 +2148,9 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     mov dword [rbx + PyDictObject.dk_kind], 0
 .dsd_kind_known:
 
-    ; Ensure room for one more dense entry.
-    mov rax, [rbx + PyDictObject.dk_nentries]
+    ; Room for one more, counting deleted slots as dict_set_impl does.
+    mov rax, [rbx + PyDictObject.ob_size]
+    add rax, [rbx + PyDictObject.dk_tombstones]
     inc rax
     mov rcx, [rbx + PyDictObject.capacity]
     mov rdx, rcx
