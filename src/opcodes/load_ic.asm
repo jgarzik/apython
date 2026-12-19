@@ -30,6 +30,10 @@
 %include "ic_guards.inc"
 section .text.hot
 
+extern dict_get_index
+extern dict_get_with_index
+extern ic_spec_lock
+extern op_load_attr_module_s1
 extern rt_threaded
 extern dict_type
 
@@ -484,6 +488,99 @@ DEF_FUNC_BARE op_load_attr_slot
     jmp op_load_attr
 END_FUNC op_load_attr_slot
 
+
+;; ============================================================================
+;; op_load_attr_module (78) -> DISPATCH_S1 (the value in r14)
+;;
+;; Specialized LOAD_ATTR for a name in a module's own dict, in both forms.  The
+;; entry is read by its place and proved as op_load_global_module's is: the
+;; place is inside the table and the key there is the very name object.  So any
+;; module may be at the site, and no version is needed.
+;;
+;; The state with the object in r14 is the one that has the code.
+;;
+;; CACHE layout at rbx: [+0]=index + 1 (32b)
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_module
+    VPOP r14
+    jmp op_load_attr_module_s1
+END_FUNC op_load_attr_module
+
+;; load_attr_module_install(rdi = a module, rsi = a name, rdx = the CACHE)
+;;   -> nothing; specializes the site if the name is in the module's dict
+;;
+;; The site itself goes on as it was, so a name that is not there, or a table
+;; that cannot be cached, needs no answer.
+LAMI_CACHE equ 8
+LAMI_NAME  equ 16
+LAMI_DICT  equ 24
+LAMI_INDEX equ 32
+LAMI_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC load_attr_module_install, LAMI_FRAME
+    mov rax, "__dict__"         ; which module_getattr does not look up
+    cmp [rsi + PyStrObject.data], rax
+    je .out
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    test rdi, rdi
+    jz .out
+    cmp dword [rdi + PyDictObject.dk_kind], 0
+    je .out                     ; a key that is no str may run Python
+    mov [rbp - LAMI_CACHE], rdx
+    mov [rbp - LAMI_NAME], rsi
+    mov [rbp - LAMI_DICT], rdi
+    cmp byte [rel rt_threaded], 0
+    jne .threaded
+    call dict_get_index         ; err: every key is a str, so nothing raises
+    cmp rax, 0x7FFFFFFE
+    ja .out                     ; -1 is a miss
+    mov rdi, [rbp - LAMI_DICT]
+    imul rdx, rax, DICT_ENTRY_SIZE
+    add rdx, [rdi + PyDictObject.entries]
+    mov rcx, [rbp - LAMI_NAME]
+    cmp [rdx + DictEntry.key], rcx
+    jne .out
+    or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    mov rdx, [rbp - LAMI_CACHE]
+    inc eax
+    mov [rdx], eax
+    mov byte [rdx - 2], OP_LOAD_ATTR_MODULE
+.out:
+    leave
+    ret
+
+.threaded:
+%ifdef NO_THREADED_IC
+    jmp .out
+%else
+    call dict_get_with_index    ; err: every key is a str, so nothing raises
+    test rax, rax
+    jz .out
+    mov [rbp - LAMI_INDEX], rdx
+    cmp rcx, [rbp - LAMI_NAME]
+    setne cl
+    cmp rdx, 0x7FFFFFFE
+    seta dl
+    or cl, dl
+    mov [rbp - LAMI_NAME], rcx
+    mov rdi, rax
+    DECREF_V rdi, rdx
+    cmp byte [rbp - LAMI_NAME], 0
+    jne .out
+    mov rdi, [rbp - LAMI_DICT]
+    lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    mov rdx, [rbp - LAMI_CACHE]
+    mov eax, [rbp - LAMI_INDEX]
+    inc eax
+    RT_LOCK ic_spec_lock
+    cmp dword [rdx], 0
+    jne .published              ; a site is written once while threads run
+    mov [rdx], eax
+    mov byte [rdx - 2], OP_LOAD_ATTR_MODULE
+.published:
+    RT_UNLOCK ic_spec_lock
+    jmp .out
+%endif
+END_FUNC load_attr_module_install
 
 ;; ============================================================================
 ;; op_load_attr_property (77) -> nothing; replaces TOS with the getter's result
@@ -1369,7 +1466,7 @@ cq_stride:
     db  4,  2,  4,  2,  2,  4,  4,  8,  8,  4,  2,  2,  8,  8,  2,  2  ;  16.. 31
     db  2,  2,  8,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ;  32.. 47
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2,  4,  2,  4,  2  ;  48.. 63
-    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2, 20, 20,  2,  2  ;  64.. 79
+    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2, 20, 20, 20,  2  ;  64.. 79
     db  2, 20, 20,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2, 10  ;  80.. 95
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 20,  4,  2,  2,  2, 10  ;  96..111
     db 10, 10,  2,  2, 10,  2,  2,  2,  2,  2,  4,  4,  2,  2,  2,  2  ; 112..127

@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "marshal.inc"
 
+extern module_intern_names
 extern dict_get
 extern dict_set
 extern dict_get_str
@@ -366,6 +367,8 @@ DEF_FUNC import_init, II_FRAME
     call dict_set_str
     mov rdi, [rbp - II_KEY]
     call obj_decref
+    mov rdi, [rel sys_module_obj]
+    call module_intern_names
 
     ; Register builtins module in sys.modules
     lea rdi, [rel im_builtins]
@@ -384,6 +387,8 @@ DEF_FUNC import_init, II_FRAME
     ; in CPython -- `len.__self__` is <module 'builtins'> there, and pickling
     ; a builtin by name goes through it.  sys.modules holds the reference.
     mov [rel builtins_module_obj], rax
+    mov rdi, rax
+    call module_intern_names
     mov rdi, [rbp - II_NAME]    ; DECREF name (module_new INCREF'd)
     call obj_decref
 
@@ -985,7 +990,7 @@ DEF_FUNC import_module_level, IML_FRAME
 
     ; Non-empty fromlist: if mod has __path__, call _handle_fromlist
     CSTRING rdi, "__path__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov rbx, rax
     mov rdi, [rbp - IML_MOD]
     mov rsi, rbx
@@ -1984,7 +1989,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     push rax                    ; save tp_getattr
     push r13                    ; save parent module
     lea rdi, [rel im_dunder_path]
-    call str_from_cstr_heap
+    call str_intern_cstr
     pop r13                     ; restore parent module
     pop rcx                     ; restore tp_getattr
     sub rsp, 8                  ; keep rsp 16-aligned across tp_getattr
@@ -2250,7 +2255,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     mov r15, rax                ; module dict
 
     lea rdi, [rel im_dunder_name]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2263,7 +2268,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call str_from_cstr_heap
     mov [rbp - IES_VAL], rax
     lea rdi, [rel im_dunder_package]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2275,7 +2280,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call obj_decref
 
     lea rdi, [rel im_dunder_loader]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2285,7 +2290,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call obj_decref
 
     lea rdi, [rel im_dunder_spec]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2295,7 +2300,7 @@ DEF_FUNC_LOCAL import_load_embedded_standin, IES_FRAME
     call obj_decref
 
     lea rdi, [rel im_dunder_builtins]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IES_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2501,7 +2506,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Set __name__
     lea rdi, [rel im_dunder_name]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2526,7 +2531,7 @@ DEF_FUNC import_load_module, IF_FRAME
     call str_from_cstr_heap
     mov [rbp - IF_VAL], rax                    ; file str
     lea rdi, [rel im_dunder_file]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2556,7 +2561,7 @@ DEF_FUNC import_load_module, IF_FRAME
     call str_from_cstr_heap
     mov [rbp - IF_VAL], rax
     lea rdi, [rel im_dunder_cached]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2569,7 +2574,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Set __loader__ = None
     lea rdi, [rel im_dunder_loader]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2580,7 +2585,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Set __spec__ = None
     lea rdi, [rel im_dunder_spec]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2595,7 +2600,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Package: __package__ = name, __path__ = [dir]
     lea rdi, [rel im_dunder_package]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2659,7 +2664,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Set __path__ in dict
     lea rdi, [rel im_dunder_path]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2698,7 +2703,7 @@ DEF_FUNC import_load_module, IF_FRAME
 .store_package:
     mov [rbp - IF_VAL], rax
     lea rdi, [rel im_dunder_package]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax
@@ -2728,7 +2733,7 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Set __builtins__ in module dict
     lea rdi, [rel im_dunder_builtins]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - IF_TMP], rax
     mov rdi, r15
     mov rsi, rax

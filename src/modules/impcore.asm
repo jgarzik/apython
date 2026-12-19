@@ -24,6 +24,7 @@
 %include "attach.inc"
 %include "syscall.inc"
 
+extern module_intern_names
 extern dict_new
 extern dict_get
 extern module_new
@@ -139,6 +140,8 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     test rax, rax
     jz .icbn_unlock_fail
     mov rbx, rax
+    mov rdi, rax
+    call module_intern_names
     mov rdi, [rel builtin_modules_cache]
     mov rsi, [rbp - ICBN_NAME]
     mov rdx, rbx

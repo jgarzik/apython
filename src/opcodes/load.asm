@@ -17,6 +17,8 @@
 %include "opcodes.inc"
 section .text.hot
 
+extern load_attr_module_install
+extern module_type
 extern dict_get_index
 extern dict_get_mro
 extern dict_get
@@ -654,7 +656,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern module_getattr
     lea rdx, [rel module_getattr]
     cmp rax, rdx
-    je .la_getattr_as_is
+    je .la_module
     ; So does a SUPER's: super_lookup has already run the whole descriptor
     ; protocol against __self__, and what it answers is final.  Running the
     ; block below again bound `super(C, C).prop` -- the property itself, as
@@ -687,6 +689,15 @@ DEF_FUNC op_load_attr, LA_FRAME
     lea rdx, [rel structseq_getattr]
     cmp rax, rdx
     jne .la_getattr_go
+    jmp .la_getattr_as_is
+.la_module:
+    IS_OBJ_TYPE rdi, module_type
+    jne .la_getattr_as_is       ; a subclass may have a property of the name
+    mov rdx, rbx
+    call load_attr_module_install
+    lea rax, [rel module_getattr]
+    mov rdi, [rbp - LA_OBJ]
+    mov rsi, [rbp - LA_NAME]
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
 .la_getattr_go:

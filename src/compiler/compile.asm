@@ -24,6 +24,7 @@
 
 PYCF_ALLOW_TOP_LEVEL_AWAIT equ 0x2000
 
+extern str_intern_cstr
 extern dict_get
 extern dict_set
 extern set_exception
@@ -2476,7 +2477,7 @@ DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
     push r12
     mov rbx, rdi
     lea rdi, [rel ev_builtins_name]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov r12, rax
 
     mov rdi, rbx

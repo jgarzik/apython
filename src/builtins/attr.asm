@@ -13,6 +13,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern str_interned_or_self
 extern str_type
 extern exc_AttributeError_type
 extern type_is_subtype
@@ -280,6 +281,7 @@ END_FUNC builtin_hasattr
 ;; ============================================================================
 SETA_EXC equ 16     ; the exception pending before tp_setattr ran
 SETA_GENERIC equ 24 ; non-zero when this is object.__setattr__
+SETA_NAME equ 32    ; the name, owned: the interned string if there is one
 
 DEF_FUNC_BARE builtin_setattr
     xor edx, edx                       ; go through the type's tp_setattr
@@ -346,13 +348,24 @@ DEF_FUNC_LOCAL setattr_impl
     lea rax, [rel instance_setattr]
 .setattr_have_store:
 
-    push rax                           ; save the store to call
-    mov rdi, [rbx]                     ; args[0] payload (obj)
-    mov rsi, [rbx + ARG1]               ; args[1] Value (name, 8-byte stride)
-    mov rdx, [rbx + ARG2]               ; args[2] Value (value, 8-byte stride)
-    pop rax                            ; restore tp_setattr
+    mov [rbp - SETA_NAME], rax          ; the store to call, for now
+    mov rax, [rbx + ARG1]
+    cmp qword [rbp - SETA_GENERIC], 0
+    jne .own_name               ; only setattr() itself looks for the interned one
+    mov rdi, rax
+    call str_interned_or_self
+    jmp .have_name
+.own_name:
+    INCREF rax
+.have_name:
+    xchg rax, [rbp - SETA_NAME]
+    mov rdi, [rbx]
+    mov rsi, [rbp - SETA_NAME]
+    mov rdx, [rbx + ARG2]
     DUNDER_EXC_SAVE [rbp - SETA_EXC]
     call rax
+    mov rdi, [rbp - SETA_NAME]
+    call obj_decref
 
     ; tp_setattr reports failure by leaving an exception pending rather than
     ; in a return register.  Compare against the entry snapshot because

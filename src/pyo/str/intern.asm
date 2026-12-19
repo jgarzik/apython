@@ -43,6 +43,7 @@
 %include "object.inc"
 %include "value.inc"
 
+extern obj_hash
 extern ap_malloc
 extern ap_free
 extern ap_memcmp
@@ -511,6 +512,46 @@ DEF_FUNC str_intern, SINT_FRAME
     leave
     ret
 END_FUNC str_intern
+
+;; ============================================================================
+;; str_interned_or_self(rdi = PyStrObject*) -> rax = PyStrObject*, owned
+;;
+;; str_intern for a name a program may have made up: the interned string if
+;; there is one, else the string itself, which the table does not then keep for
+;; good.
+;; ============================================================================
+DEF_FUNC str_interned_or_self, SINT_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    IS_OBJ_TYPE rbx, str_type
+    jne .own
+    call obj_hash               ; err: an exact str's
+    mov [rbp - SINT_HASH], rax
+    RT_LOCK_GATED strintern_lock
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, [rbx + PyStrObject.ob_size]
+    mov rdx, [rbp - SINT_HASH]
+    call si_lookup
+    mov r12, rax
+    test rax, rax
+    jz .release
+    mov rdi, rax
+    call obj_incref
+.release:
+    RT_UNLOCK_GATED strintern_lock
+    mov rax, r12
+    test rax, rax
+    jnz .out
+.own:
+    INCREF rbx
+    mov rax, rbx
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC str_interned_or_self
 
 ;; ============================================================================
 ;; str_intern_cstr(rdi = const char *) -> rax = PyStrObject*

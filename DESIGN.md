@@ -203,7 +203,7 @@ core, `src/attach.asm` thread attachment and fork safety, and
   threshold are bulk-revoked so future allocations start pre-inflated and
   pre-existing handed-off objects inflate without further `membarrier` IPIs.
 - **Concurrent inline caches and type cache.** Inline caches (including
-  `OP_LOAD_ATTR_SLOT` for `__slots__` reads) stay active with threads running.
+  `OP_LOAD_ATTR_SLOT` for `__slots__` reads and `OP_LOAD_ATTR_MODULE`) stay active with threads running.
   Cold installs serialize under `ic_spec_lock` and publish once. Lock-free
   readers bracket IC and seqlock-guarded `type_lookup_cached` reads with
   `ts_ic_active` (`IC_READ_LOCK_VM`), a thread-local store; rare mutators

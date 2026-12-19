@@ -6,6 +6,7 @@
 %include "compiler.inc"
 %include "errno.inc"
 
+extern str_intern_cstr
 extern dict_get_str
 extern dict_set_str
 extern bool_init
@@ -749,10 +750,10 @@ DEF_FUNC main, 8
 
     ; Set __name__ = "__main__" in globals
     lea rdi, [rel __name__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save key str
     lea rdi, [rel __main__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save value str
     mov rdx, rax                ; value = "__main__" str
     mov rsi, [rsp + 8]          ; key = "__name__" str
@@ -767,7 +768,7 @@ DEF_FUNC main, 8
     ; and reading it was a NameError.  The body's own STORE_NAME overwrites
     ; this when there is a docstring.
     lea rdi, [rel __doc__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -785,7 +786,7 @@ DEF_FUNC main, 8
     cmp qword [rel cmd_is_stdin], 0
     jne .main_no_file
     lea rdi, [rel __file__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, rbx                ; script path, as given on the command line
     extern sys_decode_argv_cstr
@@ -801,7 +802,7 @@ DEF_FUNC main, 8
     call obj_decref
     ; Set __cached__ = None, matching CPython.
     CSTRING rdi, "__cached__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -813,7 +814,7 @@ DEF_FUNC main, 8
 
     ; Set __package__ = None in globals (top-level module has no package)
     lea rdi, [rel __package__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -824,7 +825,7 @@ DEF_FUNC main, 8
 
     ; Set __spec__ = None in globals (CPython always defines __main__.__spec__)
     lea rdi, [rel __spec__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -837,7 +838,7 @@ DEF_FUNC main, 8
     extern builtins_dict_global
     extern builtins_module_obj
     lea rdi, [rel __builtins__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -851,7 +852,7 @@ DEF_FUNC main, 8
 
     ; Create __main__ module and register in sys.modules
     lea rdi, [rel __main__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save "__main__" name str
     mov rdi, rax
     mov rsi, r14                ; dict = globals
@@ -952,7 +953,7 @@ DEF_FUNC main, 8
     CMP_SYM qword [rel cmd_source], main_repl_cmd
     je .stdin_meta_done
     lea rdi, [rel __file__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     CSTRING rdi, "<stdin>"
     call str_from_cstr_heap
@@ -966,7 +967,7 @@ DEF_FUNC main, 8
     pop rdi
     call obj_decref
     CSTRING rdi, "__cached__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, r14
     mov rsi, rax
@@ -3200,7 +3201,7 @@ DEF_FUNC_LOCAL main_run_startup, MIS_FRAME
     call dict_new
     mov [rbp - MIS_DICT], rax
     lea rdi, [rel __builtins__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     sub rsp, 8
     mov rdi, [rbp - MIS_DICT]

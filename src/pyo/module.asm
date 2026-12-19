@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "sync.inc"
 
+extern str_intern
 extern builtin_func_type
 extern dict_get
 extern dict_set
@@ -45,6 +46,51 @@ DEF_FUNC module_new
     leave
     jmp module_new_of
 END_FUNC module_new
+
+;; ============================================================================
+;; module_intern_names(rdi = a module no Python has seen) -> nothing
+;;
+;; Make every name in its dict the interned string, as CPython's
+;; PyDict_SetItemString does.  The code that reads a name holds that string, and
+;; the inline caches compare the two by address.
+;; ============================================================================
+MIN_LEFT  equ 8
+MIN_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC module_intern_names, MIN_FRAME
+    push rbx
+    push r12
+    test rdi, rdi
+    jz .done
+    IS_OBJ_TYPE rdi, module_type
+    jne .done
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rax, [rdi + PyDictObject.dk_nentries]
+    mov [rbp - MIN_LEFT], rax
+    mov rbx, [rdi + PyDictObject.entries]
+.next:
+    dec qword [rbp - MIN_LEFT]
+    js .done
+    mov rdi, [rbx + DictEntry.key]
+    test rdi, rdi
+    jz .skip
+    V_TEST_PTR rdi, rax
+    ja .skip
+    IS_OBJ_TYPE rdi, str_type
+    jne .skip
+    mov r12, rdi
+    call str_intern
+    mov [rbx + DictEntry.key], rax
+    mov rdi, r12
+    call obj_decref
+.skip:
+    add rbx, DICT_ENTRY_SIZE
+    jmp .next
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_intern_names
 
 ;; ============================================================================
 ;; module_new_of(rdi = name_str, rsi = dict or NULL, rdx = the type,
@@ -119,7 +165,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; and reading a module's own __name__ is ordinary code, not introspection.
     ; CPython's module init writes it into the dict for the same reason.
     lea rdi, [rel mod_name_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
@@ -131,7 +177,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; __doc__ = None when absent (preserving any pre-populated docstring such
     ; as builtins.__doc__).
     lea rdi, [rel mod_doc_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
@@ -410,7 +456,7 @@ DEF_FUNC_LOCAL mg_getattr_name
     test rax, rax
     jnz .mgn_done
     CSTRING rdi, "__getattr__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .mgn_done                ; 0, and the caller treats it as "no hook"
     mov rdx, rax
@@ -441,7 +487,7 @@ DEF_FUNC_LOCAL mg_dir_name
     test rax, rax
     jnz .mdn_done
     CSTRING rdi, "__dir__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .mdn_done
     mov rdx, rax
@@ -2007,7 +2053,7 @@ section .text
 ;; MTN_SET_NONE key -- one dict entry bound to None, on the module in MTN_MOD.
 %macro MTN_SET_NONE 1
     lea rdi, [rel %1]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     push rax                    ; pad
     mov rcx, [rbp - MTN_MOD]
@@ -2069,7 +2115,7 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     push rcx
     push rcx                    ; pad
     lea rdi, [rel mod_doc_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     pop rcx
     pop rcx
     mov rsi, rax
@@ -2138,7 +2184,7 @@ END_FUNC module_type_new
     push rsi
     push rdi
     lea rdi, [rel %1]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     push rax                    ; pad
     mov rcx, [rbp - MMI_SELF]
