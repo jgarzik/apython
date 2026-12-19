@@ -60,7 +60,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_RuntimeError_type
 extern exc_BufferError_type
-extern exc_UnicodeEncodeError_type
 
 ; libsqlite3 callback-side functions.
 extern sqlite3_user_data

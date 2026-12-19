@@ -23,7 +23,6 @@ extern method_type
 extern none_type
 extern obj_as_c_long
 extern obj_decref
-extern obj_getattr_opt
 extern object_collect_slotnames
 extern object_type
 extern pk_call0

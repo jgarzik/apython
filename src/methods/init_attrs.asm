@@ -25,7 +25,6 @@
 
 extern dict_add_new
 extern dict_new
-extern dict_add_getattr
 extern dict_add_builtin_func
 extern type_stamp_methods
 extern dict_view_reversed

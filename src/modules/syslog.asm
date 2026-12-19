@@ -26,13 +26,10 @@ extern dict_get_str
 extern dict_new
 extern dict_set_str
 extern exc_TypeError_type
-extern exc_UnicodeEncodeError_type
 extern exc_ValueError_type
-extern exc_install
 extern list_type
 extern module_new
 extern obj_as_index
-extern obj_call_n
 extern obj_decref
 extern set_exception
 extern str_from_cstr_heap

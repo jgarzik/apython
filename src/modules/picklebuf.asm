@@ -25,7 +25,6 @@ extern PyBuffer_IsContiguous
 extern PyBuffer_Release
 extern PyObject_GetBuffer
 extern set_exception
-extern type_stamp_methods
 extern type_type
 extern wrap_buffer_common
 extern wrap_releasebuffer

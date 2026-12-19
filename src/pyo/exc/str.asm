@@ -19,7 +19,6 @@ extern ap_malloc
 extern ap_memcpy
 extern bytes_type
 extern dict_copy_shallow
-extern dict_del
 extern dict_get
 extern exc_AttributeError_type
 extern exc_KeyError_type
