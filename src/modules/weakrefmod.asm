@@ -120,6 +120,12 @@ END_FUNC weakref_table_get
 DEF_FUNC_LOCAL weakref_chain, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
+    mov rax, rdi
+    shr rax, 4
+    and eax, WR_BLOOM_MASK
+    lea rcx, [rel weakref_bucket_cnt]
+    cmp dword [rcx + rax*4], 0
+    je .none                    ; nothing in its bucket has an entry
     mov rax, [rel weakref_table]
     test rax, rax
     jz .none
@@ -700,18 +706,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
 .reg_insert:
     call weakref_table_get
     mov [rbp - WM_REF], rax
-    mov rdi, rax
-    mov rsi, [rbp - WM_OBJ]
-    add rsi, [rel v_int_bias]
-    call dict_get_str
+    mov rdi, [rbp - WM_OBJ]
+    call weakref_chain
     test rax, rax
-    jz .mk_new_chain
-    mov [rbp - WM_S1], rax
-    mov rdi, rax
-    call obj_decref             ; table still holds ref under weakref_lock
-    mov rax, [rbp - WM_S1]
-    jmp .have_chain
-.mk_new_chain:
+    jnz .have_chain
     ; Mark referent's type so obj_dealloc knows instances may have weakrefs.
     mov rcx, [rbp - WM_OBJ]
     mov rcx, [rcx + PyObject.ob_type]
