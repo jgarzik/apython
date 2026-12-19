@@ -1496,6 +1496,7 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     mov ecx, CO_ASYNC_GENERATOR
 .have_kind:
     or dword [r12 + CompUnit.flags], ecx
+    inc dword [r12 + CompUnit.nblocks]  ; the handler around the whole body
     mov rdi, r12
     mov esi, OP_RETURN_GENERATOR
     xor edx, edx

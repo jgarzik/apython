@@ -11,6 +11,7 @@
 %include "value.inc"
 %include "opcodes.inc"
 %include "compiler.inc"
+extern cg_check_blocks
 extern buf_init
 extern buf_free
 extern buf_push_u32
@@ -737,6 +738,13 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
 .async_head:
     ; `async for` leaves the loop by raising StopAsyncIteration, so the exit
     ; edge is an exception edge and the head has to sit in a protected region.
+    inc dword [r12 + CompUnit.nblocks]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_check_blocks
+    test eax, eax
+    jz .fail
     mov rdi, r12
     mov rsi, [rbp - CC5_EXIT]
     xor edx, edx
@@ -837,6 +845,7 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     mov esi, OP_END_FOR
     jmp .sync_end
 .async_end:
+    dec dword [r12 + CompUnit.nblocks]
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13

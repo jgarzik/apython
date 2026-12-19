@@ -15,6 +15,7 @@
 %include "compiler.inc"
 
 extern ast_at
+extern comp_error_node
 extern ast_span_at
 extern comp_keep
 extern ast_child
@@ -274,6 +275,7 @@ DEF_FUNC cg_unit_init, CU_FRAME
     mov esi, 8
     call buf_init
     mov dword [rbx + CompUnit.cur_handler], -1
+    mov dword [rbx + CompUnit.nblocks], 0
     mov qword [rbx + CompUnit.comp], 0
     lea rdi, [rbx + CompUnit.labels]
     mov esi, 4
@@ -681,6 +683,7 @@ DEF_FUNC cg_loop_push, 16
     mov [rax + LoopFrame.npop], edx
     mov edx, [rbx + CompUnit.finallys + Buf.len]
     mov [rax + LoopFrame.fdepth], edx
+    inc dword [rbx + CompUnit.nblocks]
     pop r12
     pop rbx
     leave
@@ -690,8 +693,28 @@ END_FUNC cg_loop_push
 ;; cg_loop_pop(rdi = CompUnit *u) -> nothing
 DEF_FUNC_BARE cg_loop_pop
     dec qword [rdi + CompUnit.loops + Buf.len]
+    dec dword [rdi + CompUnit.nblocks]
     ret
 END_FUNC cg_loop_pop
+
+;; ============================================================================
+;; cg_check_blocks(rdi = Comp *c, rsi = CompUnit *u, edx = node) -> eax = 1 ok, 0 error
+;; CPython gives each code object room for CO_MAXBLOCKS nested blocks: a loop,
+;; a with, a try body, a handler or a finally.  Call after opening one; the
+;; error is at `node`, the statement or clause that opened it.
+;; ============================================================================
+CO_MAXBLOCKS equ 21
+global cg_check_blocks
+DEF_FUNC_BARE cg_check_blocks
+    cmp dword [rsi + CompUnit.nblocks], CO_MAXBLOCKS
+    ja .ccb_over
+    mov eax, 1
+    ret
+.ccb_over:
+    mov esi, edx
+    CSTRING rdx, "too many statically nested blocks"
+    jmp comp_error_node         ; err: its 0 is this function's own
+END_FUNC cg_check_blocks
 
 ;; cg_loop_top(rdi = CompUnit *u) -> rax = LoopFrame*, or 0
 DEF_FUNC_BARE cg_loop_top

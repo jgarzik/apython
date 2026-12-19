@@ -34,6 +34,7 @@ extern comp_keep
 extern cg_emit
 extern cg_emit_jump
 extern cg_emit_jump_back
+extern cg_check_blocks
 extern cg_loop_pop
 extern cg_loop_push
 extern cg_loop_top
@@ -2877,6 +2878,12 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     mov rdx, [rbp - CST_I]              ; continue
     xor ecx, ecx                        ; nothing to pop
     call cg_loop_push
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_check_blocks
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13
@@ -3031,6 +3038,12 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
     mov rdx, [rbp - CST_I]              ; continue
     mov ecx, 1                          ; break must drop the iterator
     call cg_loop_push
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_check_blocks
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13

@@ -9,8 +9,6 @@ entry in the commit that fixes it and adds its test.
 
 - `sys.getsizeof(array)` ignores the buffer.
 - `socket.AddressFamily(1)` prints as `AF_LOCAL`, not `AF_UNIX`.
-- `compile()` accepts more than 20 statically nested blocks, where CPython
-  raises `SyntaxError: too many statically nested blocks`.
 
 ### Missing names
 

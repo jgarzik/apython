@@ -751,7 +751,7 @@ struc CompUnit
     .handlers:  resb Buf_size   ; Handler[]
     .finallys:  resb Buf_size   ; per enclosing block: (handler << 32) | node
     .cur_handler: resd 1        ; index into .handlers, -1 = unprotected
-    .pad4:      resd 1
+    .nblocks:   resd 1          ; statically nested blocks open, as CPython counts them
     .labels:    resb Buf_size   ; int32[]: label id -> instruction index, -1 unbound
     .consts:    resb Buf_size   ; Value[]   (borrowed)
     .names:     resb Buf_size   ; PyStrObject*[] (borrowed)
