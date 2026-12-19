@@ -2621,7 +2621,13 @@ DEF_FUNC curses_win_init_type, CWI_FRAME
 .finish:
     lea rax, [rel curses_win_type]
     mov [rax + PyTypeObject.tp_dict], r12
-    mov rdi, rax
+    mov rdi, r12
+    CSTRING rsi, "encoding"
+    lea rdx, [rel cw_getattr]
+    lea rcx, [rel cw_setattr]
+    extern dict_add_getattr_rw
+    call dict_add_getattr_rw
+    lea rdi, [rel curses_win_type]
     call type_stamp_methods
     mov dword [rel cw_inited], 1
 .done:

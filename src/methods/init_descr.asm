@@ -51,7 +51,6 @@ extern member_descr_type
 extern method_descriptor_type
 extern method_method_call
 extern method_wrapper_method_call
-extern method_method_get
 extern method_method_new
 extern method_reduce
 extern method_type
@@ -111,7 +110,6 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     call dict_new
     mov rbx, rax
     ADD_FN_KW dm___call__, method_method_call
-    ADD_FN_N dm___get__, method_method_get, 2, 3
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     mov rdi, rbx
     lea rsi, [rel method_method_new]
@@ -224,9 +222,12 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     PROP_GETATTR dm_fget
     PROP_GETATTR dm_fset
     PROP_GETATTR dm_fdel
-    PROP_GETATTR dm_getter
-    PROP_GETATTR dm_setter
-    PROP_GETATTR dm_deleter
+    extern property_method_getter
+    ADD_FN dm_getter, property_method_getter
+    extern property_method_setter
+    ADD_FN dm_setter, property_method_setter
+    extern property_method_deleter
+    ADD_FN dm_deleter, property_method_deleter
     TYPE_GETATTR dm___isabstractmethod__, property_isabstract
     mov rdi, rbx
     lea rsi, [rel property_method_new]

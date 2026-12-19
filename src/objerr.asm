@@ -1480,12 +1480,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     pop rax
     test rax, rax               ; a Value; 0 is the miss
     jz .rna_pending_fill
-    ; AttributeError's constructor writes name=None and obj=None whether or
-    ; not the keywords were given (exc_store_named), so "absent" here is None
-    ; as well as missing -- CPython's members are NULL in both cases.
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .rna_pending_fill
     DECREF_V rax, rcx
     jmp .rna_pending_raise
 .rna_pending_fill:
@@ -1515,8 +1509,14 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; A module names itself rather than its type: CPython says
     ; "module 'sys' has no attribute 'zzz'", not "'module' object has ...".
     ; The name is the one thing that tells you WHICH module was asked.
-    IS_TYPE r12, module_type
-    je .rna_module
+    test r12, r12
+    jz .rna_plain
+    mov rdi, r12
+    lea rsi, [rel module_type]
+    call type_is_subtype
+    test eax, eax
+    mov rdi, [rbp - RNA_TMP]
+    jnz .rna_module
 
     ; And a class names itself, for the same reason: CPython says
     ; "type object 'C' has no attribute 'x'" where this said
@@ -1525,8 +1525,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; type, so its own tp_name is the one to print, and TYPE_FLAG_METATYPE on
     ; its type is what says so: it is set on `type`, on both metatypes here,
     ; and on any class deriving from type.
-    test r12, r12
-    jz .rna_plain
     mov rax, [r12 + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_METATYPE
     jnz .rna_class
@@ -2283,6 +2281,8 @@ END_FUNC exc_set_bad_keyword
 ;; exc_store_named(rdi = exc, rsi = family (1=Attr, 2=Import, 3=Name),
 ;;                 rdx = v1 ('name') or 0, rcx = v2 ('obj'/'path') or 0,
 ;;                 r8 = v3 ('name_from') or 0) -> void
+;;
+;; One that is 0 is left out, and reads as None.
 ;; ============================================================================
 ESN_EXC   equ 8
 ESN_FAM   equ 16
@@ -2298,74 +2298,63 @@ DEF_FUNC exc_store_named, ESN_FRAME
     mov [rbp - ESN_V2], rcx
     mov [rbp - ESN_V3], r8
 
-    ; Family 1, 2, 3 all carry .name
-    CSTRING rdi, "name"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
-    mov rdx, [rbp - ESN_V1]
-    test rdx, rdx
-    jnz .esn_have1
-    LOAD_NONE rdx
-.esn_have1:
-    xor ecx, ecx
-    call exc_setattr            ; err: `name` is no field name
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    ; Family 3 (NameError) carries only .name
+    CSTRING rsi, "name"
+    call exc_store_field
     cmp qword [rbp - ESN_FAM], 3
-    je .esn_done
-
+    je .done
+    CSTRING rsi, "path"
+    CSTRING rcx, "obj"
     cmp qword [rbp - ESN_FAM], 1
-    je .esn_second_obj
-    CSTRING rdi, "path"
-    jmp .esn_second
-.esn_second_obj:
-    CSTRING rdi, "obj"
-.esn_second:
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    cmove rsi, rcx
     mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
     mov rdx, [rbp - ESN_V2]
-    test rdx, rdx
-    jnz .esn_have2
-    LOAD_NONE rdx
-.esn_have2:
-    xor ecx, ecx
-    call exc_setattr            ; err: nor is `path` or `obj`
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    ; Family 2 (ImportError) also carries .name_from
+    call exc_store_field
     cmp qword [rbp - ESN_FAM], 2
-    jne .esn_done
-    CSTRING rdi, "name_from"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    jne .done
+    CSTRING rsi, "name_from"
     mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
     mov rdx, [rbp - ESN_V3]
-    test rdx, rdx
-    jnz .esn_have3
-    LOAD_NONE rdx
-.esn_have3:
-    xor ecx, ecx
-    call exc_setattr            ; err: nor is `name_from`
-    add rsp, 8
-    pop rdi
-    call obj_decref
-.esn_done:
+    call exc_store_field
+.done:
     leave
     ret
 END_FUNC exc_store_named
+
+;; ============================================================================
+;; exc_store_field(rdi = exc, rsi = a name, a C string, rdx = a Value, or 0 to
+;;                 have none) -> nothing
+;; ============================================================================
+ESF_EXC   equ 8
+ESF_VAL   equ 16
+ESF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL exc_store_field, ESF_FRAME
+    push rbx
+    mov [rbp - ESF_EXC], rdi
+    mov [rbp - ESF_VAL], rdx
+    mov rdi, rsi
+    call str_intern_cstr
+    mov rbx, rax
+    mov rsi, rax
+    mov rdi, [rbp - ESF_EXC]
+    mov rdx, [rbp - ESF_VAL]
+    test rdx, rdx
+    jz .absent
+    xor ecx, ecx
+    call exc_setattr            ; err: none of them is a checked field
+    jmp .stored
+.absent:
+    mov rdi, [rdi + PyExceptionObject.exc_dict]
+    test rdi, rdi
+    jz .stored
+    extern dict_del_opt
+    call dict_del_opt           ; err: a str key; -1 is that it was not there
+.stored:
+    mov rdi, rbx
+    call obj_decref
+    pop rbx
+    leave
+    ret
+END_FUNC exc_store_field
 
 ;; ============================================================================
 ;; exc_set_import(rdi = type, rsi = msg C str, rdx = name or 0,

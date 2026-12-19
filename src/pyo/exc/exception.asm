@@ -19,6 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern set_type_error_with_name
 extern dict_get_mro
 extern dict_get
 extern dict_set
@@ -1781,14 +1782,11 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
 END_FUNC exc_method_with_traceback
 
 ;; ============================================================================
-;; exc_method_new(args, nargs) -> a bare exception of args[0]'s type
+;; exc_method_new(args, nargs, rdx = the builtin) -> a bare exception of
+;;   args[0]'s type, or 0
+;; Fails: 0
 ;;
-;; BaseException.__new__.  CPython has one and this tree did not, so
-;; `ValueError.__new__(ValueError)` resolved up the MRO to object.__new__ --
-;; which is a different function with a different rule.  It happened to work
-;; while object.__new__ accepted anything; once it started refusing types
-;; whose allocation it does not own, every `cls.__new__(cls)` on an exception
-;; became a TypeError.  copyreg and unittest both write that idiom.
+;; The __new__ of BaseException and of the exceptions in exc_new_types.
 ;;
 ;; The remaining arguments become `.args`, as CPython's does -- `__init__` is
 ;; what interprets them, and `__new__` only has to record them.
@@ -1799,33 +1797,25 @@ EMN_ARGS  equ 24
 EMN_NARGS equ 32
 EMN_TUP   equ 40
 EMN_I     equ 48
+EMN_OWNER equ 56            ; the type whose __new__ this is
 EMN_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
+DEF_FUNC exc_method_new, EMN_FRAME
     push rbx
-    test rsi, rsi
-    jz .emn_no_type
     mov [rbp - EMN_NARGS], rsi
     mov [rbp - EMN_ARGS], rdi
-    mov rbx, [rdi]              ; args[0] = the class
-    ; ...if it IS a class.  Nothing checked, so `ValueError("x").__new__(V)`
-    ; -- which reaches here with the INSTANCE in args[0], because the wrapper
-    ; below binds -- built an exception whose exc_type was an instance and
-    ; aborted with "double free or corruption" when it was freed.
-    V_TEST_PTR rbx, rax
-    ja .emn_not_a_type
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .emn_not_a_type
-    mov rdi, rbx
-    lea rsi, [rel exc_BaseException_type]
-    call type_is_subtype
-    test eax, eax
-    jz .emn_not_an_exc
+    mov rax, [rdx + PyBuiltinObject.func_owner]
+    mov [rbp - EMN_OWNER], rax
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, rax
+    extern new_check_class
+    call new_check_class        ; a type, and a subtype of the owner
+    ERR_NULL .emn_fail
+    mov rbx, rax                ; the class
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jnz .emn_oserror
 
-    ; BaseExceptionGroup subclasses delegate here via super().__new__(cls, msg,
-    ; excs); dispatch them to eg_new so eg_exceptions is properly populated.
+    ; An exception group needs its exceptions, which its own __new__ takes.
     mov rdi, rbx
     lea rsi, [rel exc_BaseExceptionGroup_type]
     call type_is_subtype
@@ -1885,20 +1875,14 @@ DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     leave
     ret
 .emn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
-.emn_no_type:
-    FAIL exc_TypeError_type, \
-          "BaseException.__new__(): not enough arguments", .emn_fail
-.emn_not_a_type:
-    mov rsi, rbx
-    CSTRING rdi, `BaseException.__new__(X): X is not a type object (\x01)`
-    extern set_type_error_with_name
-    call set_type_error_with_name
-    jmp .emn_fail
 .emn_group:
+    lea rsi, [rel exc_BaseExceptionGroup_type]
+    cmp [rbp - EMN_OWNER], rsi
+    jne .emn_not_safe
     ; Hand the whole call on, minus the class, which eg_type_call takes as its
     ; first argument in the tp_new shape rather than in the args array.
     mov rdi, rbx
@@ -1911,19 +1895,13 @@ DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     extern eg_type_call
     jmp eg_type_call
 
-.emn_not_an_exc:
-    ; raise_type_error_with_TYPENAME: the argument here IS a class, so the
-    ; name wanted is its own and not its type's, which is always "type".
-    mov rsi, rbx
-    CSTRING rdi, \
-        `BaseException.__new__(\x01): \x01 is not a subtype of BaseException`
-    extern set_type_error_with_typename
-    call set_type_error_with_typename
-    jmp .emn_fail
 .emn_oserror:
-    mov rsi, rbx
-    CSTRING rdi, `BaseException.__new__(\x01) is not safe, use OSError.__new__()`
-    call set_type_error_with_typename
+    lea rsi, [rel exc_OSError_type]
+.emn_not_safe:
+    mov rdi, [rbp - EMN_OWNER]
+    mov edx, 3
+    extern set_new_bad_class
+    call set_new_bad_class
     jmp .emn_fail
 END_FUNC exc_method_new
 
@@ -2176,7 +2154,6 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ERD_SELF  equ 8
 ERD_ARGS  equ 16
 ERD_STATE equ 24
-ERD_OWN   equ 32
 ERD_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
@@ -2201,40 +2178,36 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
 .erd_args_ready:
     mov [rbp - ERD_ARGS], rax           ; owned; ir_reduce_tuple takes it
 
-    ; Build optional state dict (AttributeError omits 'obj' per GH-103352).
     mov rdi, [rbp - ERD_SELF]
     extern exc_reduce_state
-    call exc_reduce_state               ; rax = dict or 0, rdx = 1 if owned
+    call exc_reduce_state       ; err: asked below; 0 is mostly "nothing"
     mov [rbp - ERD_STATE], rax
-    mov [rbp - ERD_OWN], rdx
-    test rax, rax
-    jz .erd_no_state
-    mov rdx, rax
-    mov ecx, 1
-    jmp .erd_build
-.erd_no_state:
-    xor edx, edx
+    ERR_PENDING .erd_drop_args
+    mov rdx, [rbp - ERD_STATE]
     xor ecx, ecx
-.erd_build:
+    test rdx, rdx
+    setnz cl
     mov rsi, [rbp - ERD_ARGS]
     mov rdi, [rbp - ERD_SELF]
     mov rdi, [rdi + PyObject.ob_type]   ; type(self), borrowed
     extern ir_reduce_tuple
     call ir_reduce_tuple
-    cmp qword [rbp - ERD_OWN], 0
-    je .erd_ret_check
-    push rax
-    sub rsp, 8
+    mov [rbp - ERD_ARGS], rax
     mov rdi, [rbp - ERD_STATE]
+    test rdi, rdi
+    jz .erd_no_state
     call obj_decref
-    add rsp, 8
-    pop rax
+.erd_no_state:
+    mov rax, [rbp - ERD_ARGS]
 .erd_ret_check:
     test rax, rax
     jz .erd_failed
     leave
     ret
 
+.erd_drop_args:
+    mov rdi, [rbp - ERD_ARGS]
+    call obj_decref
 .erd_failed:
     xor eax, eax
     xor edx, edx
@@ -2369,6 +2342,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_ImportError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    EXC_ADD_METHOD exc_method_reduce, "__reduce__"
     lea rdi, [rel exc_ImportError_type]
     call type_stamp_methods
 
@@ -2379,6 +2353,9 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_AttributeError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    EXC_ADD_METHOD exc_method_reduce, "__reduce__"
+    extern attribute_error_getstate
+    EXC_ADD_METHOD attribute_error_getstate, "__getstate__"
     lea rdi, [rel exc_AttributeError_type]
     call type_stamp_methods
 
@@ -2468,7 +2445,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     xor r12d, r12d
 .eim_sub_loop:
     cmp r12, EXC_INIT_SUB_COUNT
-    jge .eim_out
+    jge .eim_new
     lea rax, [rel exc_init_subtypes]
     mov r13, [rax + r12 * 8]
     mov rbx, [r13 + PyTypeObject.tp_dict]
@@ -2491,6 +2468,19 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     call type_stamp_methods
     inc r12
     jmp .eim_sub_loop
+.eim_new:
+    lea r12, [rel exc_new_types]
+.eim_new_loop:
+    mov r13, [r12]
+    test r13, r13
+    jz .eim_out
+    mov rdi, [r13 + PyTypeObject.tp_dict]
+    lea rsi, [rel exc_method_new]
+    call dict_add_new
+    mov rdi, r13
+    call type_stamp_methods
+    add r12, 8
+    jmp .eim_new_loop
 .eim_out:
     pop r13
     pop r12
@@ -2500,6 +2490,48 @@ DEF_FUNC exc_install_methods, EIM_FRAME
 END_FUNC exc_install_methods
 
 section .rodata
+align 8
+; The exceptions with a __new__ of their own; the rest inherit one.
+exc_new_types:
+    dq exc_ArithmeticError_type
+    dq exc_AssertionError_type
+    dq exc_BufferError_type
+    dq exc_BytesWarning_type
+    dq exc_DeprecationWarning_type
+    dq exc_EOFError_type
+    dq exc_EncodingWarning_type
+    dq exc_Exception_type
+    dq exc_FloatingPointError_type
+    dq exc_FutureWarning_type
+    dq exc_GeneratorExit_type
+    dq exc_ImportWarning_type
+    dq exc_IndexError_type
+    dq exc_KeyboardInterrupt_type
+    dq exc_LookupError_type
+    dq exc_MemoryError_type
+    dq exc_NotImplementedError_type
+    dq exc_OverflowError_type
+    dq exc_PendingDeprecationWarning_type
+    dq exc_RecursionError_type
+    dq exc_ReferenceError_type
+    dq exc_ResourceWarning_type
+    dq exc_RuntimeError_type
+    dq exc_RuntimeWarning_type
+    dq exc_StopAsyncIteration_type
+    dq exc_SyntaxWarning_type
+    dq exc_SystemError_type
+    dq exc_TypeError_type
+    dq exc_UnicodeDecodeError_type
+    dq exc_UnicodeEncodeError_type
+    dq exc_UnicodeError_type
+    dq exc_UnicodeTranslateError_type
+    dq exc_UnicodeWarning_type
+    dq exc_UserWarning_type
+    dq exc_ValueError_type
+    dq exc_Warning_type
+    dq exc_ZeroDivisionError_type
+    dq 0
+
 align 8
 exc_init_subtypes:
     dq exc_Exception_type

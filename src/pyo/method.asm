@@ -1159,32 +1159,6 @@ DEF_FUNC_LOCAL method_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC method_clear
 
-;; ============================================================================
-;; method.__get__(self, obj, objtype=None) -> self
-;;
-;; A bound method is already bound, so binding it again answers itself -- which
-;; is CPython's method_descr_get, and what makes `hasattr(c.m, '__get__')` True
-;; there.  It matters because that is how inspect, enum and dataclasses ask
-;; whether something is a descriptor, and a bound method stored in a class body
-;; must stay the method it already is.
-;; Fails: 0
-;; ============================================================================
-global method_method_get
-DEF_FUNC method_method_get
-    cmp rsi, 2
-    jl .mdg_arity
-    cmp rsi, 3
-    jg .mdg_arity
-    mov rax, [rdi]              ; args[0] = self, the bound method
-    INCREF_V rax, rcx
-    leave
-    ret
-.mdg_arity:
-    SET_EXC exc_TypeError_type, "__get__() takes 2 or 3 arguments"
-    leave
-    ret
-END_FUNC method_method_get
-
 extern new_from_slot
 
 ;; ============================================================================

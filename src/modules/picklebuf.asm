@@ -6,6 +6,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 %include "value.inc"
 
 extern ap_free
@@ -282,7 +283,9 @@ DEF_FUNC picklebuf_init_type, 8 ; + 1 push (rbx) = 16, 16-aligned
     call dict_add_builtin_func
     lea rdi, [rel picklebuf_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
-    call type_stamp_methods
+    mov esi, SL_NEW
+    extern type_add_slots
+    call type_add_slots
 .pbi_done:
     pop rbx
     leave

@@ -11,6 +11,9 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern dict_new
+extern dict_del_opt
+extern dict_set_str
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
@@ -963,9 +966,12 @@ DEF_FUNC unicode_error_str, UES_FRAME
 END_FUNC unicode_error_str
 
 ;; ============================================================================
-;; exc_reduce_state(rdi = PyExceptionObject *self)
-;; -> rax = dict (or 0 if empty), rdx = 1 if owned copy else 0 if borrowed
-;; For AttributeError, omits 'obj' from the pickled state (GH-103352).
+;; exc_reduce_state(rdi = an exception) -> rax = what a pickle keeps besides its
+;;   arguments, a dict that the caller owns; 0 for nothing, or when it raised
+;; Fails: 0
+;;
+;; AttributeError's has the arguments too, and leaves `obj` out, which is often
+;; something no pickle could hold (GH-103352).
 ;; ============================================================================
 ERS_SELF  equ 8
 ERS_DICT  equ 16
@@ -973,66 +979,70 @@ ERS_KEY   equ 24
 ERS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC exc_reduce_state, ERS_FRAME
     mov [rbp - ERS_SELF], rdi
-    mov rax, [rdi + PyExceptionObject.exc_dict]
-    test rax, rax
-    jz .ers_none
-    cmp qword [rax + PyDictObject.ob_size], 0
-    je .ers_none
-    mov [rbp - ERS_DICT], rax
-
-    ; Only AttributeError strips 'obj'
     lea rsi, [rel exc_AttributeError_type]
     call exc_isinstance         ; err: static type
+    mov rdi, [rbp - ERS_SELF]
+    mov rdi, [rdi + PyExceptionObject.exc_dict]
     test eax, eax
-    jz .ers_borrowed
+    jnz .attribute_error
+    xor eax, eax
+    test rdi, rdi
+    jz .out
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    je .out
+    mov rax, rdi
+    INCREF rax
+.out:
+    leave
+    ret
 
+.attribute_error:
+    test rdi, rdi
+    jz .fresh
+    call dict_copy_shallow
+    ERR_NULL .out
+    jmp .have_copy
+.fresh:
+    call dict_new
+.have_copy:
+    mov [rbp - ERS_DICT], rax
     CSTRING rdi, "obj"
     call str_from_cstr_heap
-    test rax, rax
-    jz .ers_borrowed
     mov [rbp - ERS_KEY], rax
     mov rdi, [rbp - ERS_DICT]
     mov rsi, rax
-    call dict_get               ; err: str key lookup never raises
-    test rax, rax
-    jz .ers_drop_key_borrowed
-
-    ; Copy exc_dict and delete 'obj'
+    call dict_del_opt           ; err: a str key; -1 is that it was not there
+    mov rdi, [rbp - ERS_KEY]
+    call obj_decref
+    mov rdx, [rbp - ERS_SELF]
+    mov rdx, [rdx + PyExceptionObject.exc_args]
+    test rdx, rdx
+    jz .no_args
+    CSTRING rdi, "args"
+    call str_from_cstr_heap
+    mov [rbp - ERS_KEY], rax
     mov rdi, [rbp - ERS_DICT]
-    call dict_copy_shallow      ; err: checked below
-    test rax, rax
-    jz .ers_drop_key_borrowed
-    mov [rbp - ERS_DICT], rax
-    mov rdi, rax
-    mov rsi, [rbp - ERS_KEY]
-    call dict_del               ; err: key is known present
+    mov rsi, rax
+    mov rdx, [rbp - ERS_SELF]
+    mov rdx, [rdx + PyExceptionObject.exc_args]
+    call dict_set_str
     mov rdi, [rbp - ERS_KEY]
     call obj_decref
+.no_args:
     mov rax, [rbp - ERS_DICT]
-    cmp qword [rax + PyDictObject.ob_size], 0
-    jne .ers_owned
-    mov rdi, rax
-    call obj_decref
-    jmp .ers_none
-
-.ers_drop_key_borrowed:
-    mov rdi, [rbp - ERS_KEY]
-    call obj_decref
-.ers_borrowed:
-    mov rax, [rbp - ERS_DICT]
-    xor edx, edx
-    leave
-    ret
-.ers_owned:
-    mov edx, 1
-    leave
-    ret
-.ers_none:
-    xor eax, eax
-    xor edx, edx
     leave
     ret
 END_FUNC exc_reduce_state
+
+;; ============================================================================
+;; attribute_error_getstate(rdi = args, rsi = nargs) -> rax = the state, or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC attribute_error_getstate
+    mov rdi, [rdi]
+    leave
+    jmp exc_reduce_state
+END_FUNC attribute_error_getstate
 
 ;; ============================================================================
 ;; exc_method_setstate(rdi = args Value[], rsi = nargs) -> None or 0

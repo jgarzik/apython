@@ -58,7 +58,6 @@ extern dec_text
 extern dec_tuple_type
 extern decimal_type
 extern dict_add_getset
-extern dict_add_none
 extern dict_get
 extern dict_new
 extern dict_set
@@ -92,9 +91,6 @@ extern type_stamp_methods
 extern type_type
 extern val_from_i64
 extern mn___repr__
-extern mn___hash__
-extern mn___eq__
-extern mn___ne__
 extern mn___len__
 extern mn___iter__
 extern mn___getitem__
@@ -1703,12 +1699,11 @@ DEF_FUNC_LOCAL ctx_init_types
     add r12d, 32
     cmp r12d, sd_methods_end - sd_methods
     jb .signal_method
-    mov rdi, rbx
-    lea rsi, [rel mn___hash__]
-    call dict_add_none
     lea rdi, [rel dec_sigmixin_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
-    call type_stamp_methods
+    mov esi, SL_COMPARE | SL_NO_HASH
+    extern type_add_slots
+    call type_add_slots
 
     call dict_new
     mov rbx, rax
@@ -2256,8 +2251,6 @@ ctx_methods_end:
 sd_methods:
     dq ctx_d_init, sd_method_init, 1, -1
     dq mn___repr__, sd_method_repr, 1, 1
-    dq mn___eq__, sd_method_eq, 2, 2
-    dq mn___ne__, sd_method_ne, 2, 2
     dq mn___len__, sd_method_len, 1, 1
     dq mn___iter__, sd_method_iter, 1, 1
     dq mn___getitem__, sd_method_getitem, 2, 2

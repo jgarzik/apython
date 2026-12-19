@@ -1248,6 +1248,13 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_add_new
     extern namespace_method_reduce
     ADD_FN_N mn___reduce__, namespace_method_reduce, 1, 1
+    extern namespace_method_init
+    ADD_FN_KW mn___init__, namespace_method_init
+    mov rdi, rbx
+    CSTRING rsi, "__dict__"
+    extern namespace_getattr
+    lea rdx, [rel namespace_getattr]
+    call dict_add_getattr
     extern namespace_type
     lea rax, [rel namespace_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2439,6 +2446,8 @@ DEF_FUNC methods_init, MI_FRAME
     ; owner and the receiver check refuses the other type, as CPython does.
     extern bytearray_method_reduce
     ADD_FN_N mn___reduce__, bytearray_method_reduce, 1, 1
+    extern bytearray_method_reduce_ex
+    ADD_FN_N mn___reduce_ex__, bytearray_method_reduce_ex, 1, 2
     extern bytearray_method_alloc
     ADD_FN_N mn___alloc__, bytearray_method_alloc, 1, 1
     extern bytearray_method_init
@@ -2522,6 +2531,8 @@ DEF_FUNC methods_init, MI_FRAME
     ; After the two above, for the same reason: it adds into the dict it finds.
     extern attr_types_init
     call attr_types_init
+    extern slot_types_init
+    call slot_types_init
 
     pop r12
     pop rbx

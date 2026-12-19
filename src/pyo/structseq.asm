@@ -35,6 +35,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 
 
 extern ap_malloc
@@ -1182,8 +1183,12 @@ DEF_FUNC structseq_init_type, SSI_FRAME
     call dict_add_builtin_func
 
     mov rdi, [rbp - SSI_TYPE]
-    extern type_stamp_methods
-    call type_stamp_methods
+    mov esi, SL_REPR
+    mov eax, SL_REPR | SL_NEW
+    CMP_SYM qword [rdi + PyTypeObject.tp_new], structseq_disallow_new
+    cmovne esi, eax
+    extern type_add_slots
+    call type_add_slots
     mov rdi, [rbp - SSI_TYPE]
     mov esi, 1
     extern type_fields_to_members

@@ -1475,89 +1475,116 @@ END_FUNC namespace_new
 
 ;; ============================================================================
 ;; namespace_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = Value
-;;
-;; types.SimpleNamespace(**kwargs).  There was no tp_new at all, so calling the
-;; type fell through to the ordinary class-construction path: the object came
-;; from instance_new with no ns_dict -- "namespace has no attribute storage" on
-;; the first assignment -- and was then freed at the object pointer by
-;; namespace_dealloc, sixteen bytes above the block gc_alloc had handed out.
-;;
-;; CPython takes keywords only, and says so.
 ;; Fails: 0
+;;
+;; types.SimpleNamespace(**kwargs).  A subclass gets an empty one, for its
+;; __init__ to fill: the arguments are that one's to judge.
 ;; ============================================================================
-NTC_TYPE  equ 8
-NTC_NS    equ 16
-NTC_ARGS  equ 24
-NTC_NARGS equ 32
-NTC_KW    equ 40
-NTC_I     equ 48
-NTC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+NTC_NS    equ 8
+NTC_ARGS  equ 16
+NTC_NARGS equ 24
+NTC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL namespace_type_call, NTC_FRAME
-    mov [rbp - NTC_TYPE], rdi
     mov [rbp - NTC_ARGS], rsi
     mov [rbp - NTC_NARGS], rdx
-
-    ; The keywords, taken now: a tp_new is expected to consume them, and
-    ; type_call hands __init__ its own saved copy.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - NTC_KW], rax
+    mov rax, rdi
+    CMP_SYM rax, namespace_type
+    je .exact
     mov qword [gs:ThreadState.kw_names_pending], 0
-    xor ecx, ecx
-    test rax, rax
-    jz .ntc_no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-.ntc_no_kw:
-    ; nargs counts the keyword VALUES too; whatever is left is positional.
-    mov rdx, [rbp - NTC_NARGS]
-    sub rdx, rcx
-    test rdx, rdx
-    jnz .ntc_positional
-
-    mov rdi, [rbp - NTC_TYPE]
     call namespace_alloc
-    test rax, rax
-    jz .ntc_fail
+    leave
+    ret
+.exact:
+    call namespace_alloc
     mov [rbp - NTC_NS], rax
-
-    ; Every keyword becomes an attribute.  With no positionals the values
-    ; start at args[0], in the order the names are in.
-    mov qword [rbp - NTC_I], 0
-.ntc_kw_loop:
-    mov rax, [rbp - NTC_KW]
-    test rax, rax
-    jz .ntc_done
-    mov rcx, [rbp - NTC_I]
-    cmp rcx, [rax + PyTupleObject.ob_size]
-    jge .ntc_done
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rsi, [rdx + rcx*8]                  ; the name
-    mov rdx, [rbp - NTC_ARGS]
-    mov rdx, [rdx + rcx*8]                  ; the value
-    mov rdi, [rbp - NTC_NS]
-    mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
-    call dict_set
-    ERR_M1 .ntc_set_raised
-    inc qword [rbp - NTC_I]
-    jmp .ntc_kw_loop
-
-.ntc_done:
+    mov rdi, rax
+    mov rsi, [rbp - NTC_ARGS]
+    mov rdx, [rbp - NTC_NARGS]
+    call namespace_update
+    ERR_M1 .failed
     mov rax, [rbp - NTC_NS]
     leave
     ret
-
-.ntc_fail:
-    xor eax, eax
-    xor edx, edx
+.failed:
+    mov rdi, [rbp - NTC_NS]
+    call obj_decref
+    RET_NULL
     leave
     ret
-
-.ntc_positional:
-    FAIL exc_TypeError_type, "no positional arguments expected", .ntc_fail
-.ntc_set_raised:
-    mov rdi, [rbp - NTC_NS]     ; the namespace being filled
-    call obj_decref
-    jmp .ntc_fail
 END_FUNC namespace_type_call
+
+;; ============================================================================
+;; namespace_update(rdi = a namespace, rsi = args, rdx = nargs, the pending
+;;                  keywords among them) -> rax = 0
+;; Fails: -1
+;;
+;; Every keyword becomes an attribute, and there may be nothing else.
+;; ============================================================================
+NSU_KW    equ 8
+NSU_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL namespace_update, NSU_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - NSU_KW], rax
+    xor r13d, r13d
+    xor ecx, ecx
+    test rax, rax
+    jz .counted
+    mov rcx, [rax + PyTupleObject.ob_size]
+.counted:
+    cmp rdx, rcx
+    jne .positional
+.keyword:
+    cmp r13, rcx
+    jge .done
+    mov rax, [rbp - NSU_KW]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + r13*8]
+    mov rdx, [r12 + r13*8]
+    mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
+    call dict_set
+    ERR_M1 .out
+    inc r13
+    mov rax, [rbp - NSU_KW]
+    mov rcx, [rax + PyTupleObject.ob_size]
+    jmp .keyword
+.positional:
+    SET_EXC exc_TypeError_type, "no positional arguments expected"
+    mov rax, -1
+    jmp .out
+.done:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC namespace_update
+
+;; ============================================================================
+;; namespace_method_init(rdi = args, rsi = nargs) -> rax = None, or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC namespace_method_init
+    lea rdx, [rsi - 1]
+    lea rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    call namespace_update
+    ERR_M1 .failed
+    RET_NONE
+    leave
+    ret
+.failed:
+    RET_NULL
+    leave
+    ret
+END_FUNC namespace_method_init
 
 ;; namespace_set(rdi = ns, rsi = name cstr, rdx = value Value) -> void
 ;; Helper for building one from assembly; steals nothing, INCREFs via dict_set.
@@ -1649,7 +1676,7 @@ END_FUNC namespace_clear
 ;; namespace_getattr(rdi = self, rsi = name) -> Value or NULL
 NSG_NAME  equ 8
 NSG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL namespace_getattr, NSG_FRAME
+DEF_FUNC namespace_getattr, NSG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - NSG_NAME], rsi
@@ -2353,23 +2380,25 @@ DEF_FUNC module_method_init, MMI_FRAME
     ret
 END_FUNC module_method_init
 
-extern new_from_slot
 
 ;; ============================================================================
 ;; namespace_method_new(args, nargs) -> Value    -- types.SimpleNamespace.__new__
 ;;
-;; types.SimpleNamespace keeps its constructor in tp_new and had no entry of its own in
-;; tp_dict, so `types.SimpleNamespace.__new__` resolved along the MRO to object.__new__ and
-;; was refused.  That is every `super().__new__(cls, ...)` in a subclass, and
-;; every copy, deepcopy and pickle of one, since the reduce protocol
-;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
-;; subclass defining __new__ does not re-enter itself.
+;; SimpleNamespace.__new__ ignores every argument but the class: they are
+;; __init__'s.
+;; Fails: 0
 ;; ============================================================================
 DEF_FUNC namespace_method_new
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel namespace_type]
-    call new_from_slot          ; err: its 0 is this __new__'s own
+    extern new_check_class
+    call new_check_class
+    ERR_NULL .out
+    mov rdi, rax
+    call namespace_alloc
+.out:
     leave
     ret
 END_FUNC namespace_method_new

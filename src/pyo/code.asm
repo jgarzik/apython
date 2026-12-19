@@ -544,29 +544,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     test eax, eax
     jz .return_freevars
 
-    ; co_positions() is a method, not a field.
-    lea rdi, [rel co_attr_positions]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_positions
-
-    ; and so is co_lines(), which dis, trace and inspect all walk.
-    lea rdi, [rel co_attr_lines]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_lines
-
-    ; _varname_from_oparg(i), which is how dis names the operand of
-    ; LOAD_FAST and its family: the oparg indexes co_localsplusnames, not
-    ; co_varnames, so a cell or a free variable is reached by the same number.
-    lea rdi, [rel co_attr_varname]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_varname
-
     ; co_code (and _co_code_adaptive, used by dis(..., adaptive=True)) returns
     ; a despecialized bytes copy of the code object's bytecode.
     lea rdi, [rel co_n_code]
@@ -588,13 +565,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     call ap_strcmp
     test eax, eax
     jz .return_lnotab
-
-    ; Check for replace
-    lea rdi, [rel cr_attr_replace]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_replace
 
     ; Everything else is a straight field read.  Only three of the seventeen
     ; co_* were reachable from Python, which is most of what inspect,
@@ -649,17 +619,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     leave
     ret
 
-.return_replace:
-    ; Bound too, for the same reason: `co.replace` names its own code object.
-    call _get_co_replace_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
 .return_lnotab:
     CSTRING rdi, "co_lnotab is deprecated, use co_lines instead."
     extern deprecation_warn
@@ -689,39 +648,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     mov rsi, [rax + PyBytesObject.ob_size]
     call code_despecialize_buf
     mov rax, [rbp - CGA_TMP]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_lines:
-    call _get_co_lines_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_varname:
-    call _get_varname_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_positions:
-    ; A *bound* method: `code.co_positions()` and `f = code.co_positions`
-    ; must both know which code object they belong to.
-    call _get_co_positions_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    extern method_new
-    call method_new
     pop r12
     pop rbx
     leave
@@ -795,7 +721,7 @@ CPO_L2    equ 64            ; start column, or -1
 CPO_L3    equ 56            ; end column, or -1
 CPO_CUR   equ 120           ; the three-word resume cursor, ascending from here
 CPO_FRAME equ 128           ; + 0 pushes = 128
-DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
+DEF_FUNC code_method_co_positions, CPO_FRAME
     cmp rsi, 1                  ; bound, so self is the only argument
     jne .cpo_args
     mov rdi, [rdi]
@@ -941,7 +867,6 @@ co_n_qualname:    db "co_qualname", 0
 co_n_filename:    db "co_filename", 0
 co_n_consts:      db "co_consts", 0
 co_n_names:       db "co_names", 0
-co_n_localsplusnames: db "co_localsplusnames", 0
 co_n_firstlineno: db "co_firstlineno", 0
 co_n_flags:       db "co_flags", 0
 co_n_nlocals:     db "co_nlocals", 0
@@ -959,7 +884,6 @@ code_attr_table:
     dq co_n_filename,    PyCodeObject.co_filename,    0
     dq co_n_consts,      PyCodeObject.co_consts,      0
     dq co_n_names,       PyCodeObject.co_names,       0
-    dq co_n_localsplusnames, PyCodeObject.co_localsplusnames, 0
     dq co_n_firstlineno, PyCodeObject.co_firstlineno, 1
     dq co_n_flags,       PyCodeObject.co_flags,       1
     dq co_n_nlocals,     PyCodeObject.co_nlocals,     1
@@ -1068,35 +992,7 @@ cr_field_table:
     dq 0, 0, 0
 CR_ROW equ 24
 
-cr_attr_replace: db "replace", 0
-
-section .bss
-_co_positions_cache: resq 1
-_co_lines_cache: resq 1
-_co_replace_cache: resq 1
-_varname_cache: resq 1
-
 section .text
-
-;; ============================================================================
-;; _get_co_replace_builtin() -> rax = the one builtin behind code.replace
-;;
-;; Built on first use and kept: `co.replace` is a bound method made fresh for
-;; each code object, but the callable underneath it is the same one.
-;; ============================================================================
-DEF_FUNC_LOCAL _get_co_replace_builtin
-    mov rax, [rel _co_replace_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel code_method_replace]
-    lea rsi, [rel cr_attr_replace]
-    extern builtin_func_new_kw
-    call builtin_func_new_kw
-    mov [rel _co_replace_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_co_replace_builtin
 
 ;; ============================================================================
 ;; code_tuple_all_str(rdi = PyTupleObject*) -> rax = 0 or -1
@@ -2682,7 +2578,7 @@ section .text
 
 ;; ============================================================================
 ;; code.co_lines() -> an iterator of (start, end, lineno)
-DEF_FUNC_LOCAL code_method_co_lines
+DEF_FUNC code_method_co_lines
     call code_lines_list
     ERR_NULL .out
     mov rdi, rax
@@ -3004,25 +2900,6 @@ cbl_pair:
 END_FUNC code_build_lnotab
 
 ;; ============================================================================
-;; _get_co_lines_builtin() -> rax = the co_lines builtin, borrowed
-;;
-;; Made once and cached, the way the co_positions one is.
-;; ============================================================================
-DEF_FUNC_LOCAL _get_co_lines_builtin
-    mov rax, [rel _co_lines_cache]
-    test rax, rax
-    jnz .gcl_ret
-    lea rdi, [rel code_method_co_lines]
-    lea rsi, [rel co_attr_lines]
-    extern builtin_func_new
-    call builtin_func_new
-    mov [rel _co_lines_cache], rax
-.gcl_ret:
-    leave
-    ret
-END_FUNC _get_co_lines_builtin
-
-;; ============================================================================
 ;; code_method_varname_from_oparg(args, nargs) -> rax = a Value
 ;;   -- code._varname_from_oparg(i)
 ;;
@@ -3034,7 +2911,7 @@ END_FUNC _get_co_lines_builtin
 ;; Out of range is an IndexError, which is what PyTuple_GetItem raises there.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
+DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
     jne .vfo_argerr
@@ -3066,37 +2943,5 @@ DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligne
     ret
 END_FUNC code_method_varname_from_oparg
 
-;; ============================================================================
-;; _get_varname_builtin() -> rax = the _varname_from_oparg builtin, borrowed
-;; ============================================================================
-DEF_FUNC_LOCAL _get_varname_builtin
-    mov rax, [rel _varname_cache]
-    test rax, rax
-    jnz .gvn_ret
-    lea rdi, [rel code_method_varname_from_oparg]
-    lea rsi, [rel co_attr_varname]
-    call builtin_func_new
-    mov [rel _varname_cache], rax
-.gvn_ret:
-    leave
-    ret
-END_FUNC _get_varname_builtin
-
-;; _get_co_positions_builtin() -> rax = PyBuiltinObject* (cached)
-DEF_FUNC_LOCAL _get_co_positions_builtin
-    mov rax, [rel _co_positions_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel code_method_co_positions]
-    lea rsi, [rel co_attr_positions]
-    call builtin_func_new
-    mov [rel _co_positions_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_co_positions_builtin
 
 section .rodata
-co_attr_positions: db "co_positions", 0
-co_attr_lines: db "co_lines", 0
-co_attr_varname: db "_varname_from_oparg", 0

@@ -22,6 +22,7 @@ extern core_publish_str
 extern dict_add_getset
 extern dict_add_member
 extern dict_add_none
+extern type_add_slots
 extern dict_copy_shallow
 extern dict_get
 extern dict_items_view_type
@@ -1060,7 +1061,8 @@ DEF_FUNC_LOCAL cv_ready, 8      ; + 1 push = 16, 16-aligned
     call dict_add_none
     lea rdi, [rel pycontext_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
-    call type_stamp_methods
+    mov esi, SL_NEW
+    call type_add_slots
 
     call dict_new
     mov rbx, rax
@@ -1079,7 +1081,8 @@ DEF_FUNC_LOCAL cv_ready, 8      ; + 1 push = 16, 16-aligned
     call dict_add_member
     lea rdi, [rel contextvar_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
-    call type_stamp_methods
+    mov esi, SL_NEW
+    call type_add_slots
 
     call dict_new
     mov rbx, rax
@@ -1105,7 +1108,8 @@ DEF_FUNC_LOCAL cv_ready, 8      ; + 1 push = 16, 16-aligned
     call core_publish
     lea rdi, [rel contexttoken_type]
     mov [rdi + PyTypeObject.tp_dict], rbx
-    call type_stamp_methods
+    mov esi, SL_NEW
+    call type_add_slots
 
     call dict_new
     mov rbx, rax

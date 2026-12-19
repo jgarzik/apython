@@ -154,5 +154,6 @@ field_table:
            "__flags__", "__itemsize__", "__weakrefoffset__"
     FIELDS generic_alias_type, "__args__", "__origin__", "__unpacked__"
     FIELDS union_type, "__args__"
+    FIELDS namespace_type, "__dict__"
     FIELDS weakref_type, "__callback__"
     dq 0

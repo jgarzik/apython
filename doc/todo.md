@@ -12,18 +12,12 @@ entry in the commit that fixes it and adds its test.
   for its defining class as, `re.compile("").match` for one. Here it is a
   `builtin_function_or_method`.
 - Members readable on an instance but absent from its type, so `inspect` and
-  `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
-  `os.DirEntry.path`, `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`,
-  `unicodedata.UCD`, `NotImplementedType.__bool__`, and
-  `threading.ExceptHookArgs` structseq fields.
+  `mock` cannot see them: `os.DirEntry.path`, `zlib._ZlibDecompressor`,
+  `pyexpat.XMLParserType`, `unicodedata.UCD`, and `threading.ExceptHookArgs`
+  structseq fields.
 
 ### Type dictionaries
 
-- `__new__` is absent from most exceptions, `range`, `reversed` and
-  `memoryview`.
-- Slot wrappers (`__repr__`, `__eq__` and the orderings, `__hash__`, set
-  operations) are absent from `function`, `method`, `code`, `cell`,
-  `mappingproxy`, the dict views, the alias types and `SimpleNamespace`.
 - `sys.flags` and the other `sys` structseqs have no docstring, and member
   descriptors (`slice.start`, `timedelta.days`, `re.Pattern.flags`) have none
   either.

@@ -1709,6 +1709,11 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     extern add_class_getitem
     call add_class_getitem
 
+    mov rdi, rbx
+    extern exc_method_new
+    lea rsi, [rel exc_method_new]
+    extern dict_add_new
+    call dict_add_new
     lea rdi, [rel exc_BaseExceptionGroup_type]
     call type_stamp_methods
 .egi_out:

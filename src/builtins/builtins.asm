@@ -315,9 +315,9 @@ DEF_FUNC_BARE builtin_func_call
     ; Extract func_ptr from self
     mov rax, [rdi + PyBuiltinObject.func_ptr]
     ; Call func_ptr(args, nargs) — builtins return a Value, so this stays a
-    ; tail call.
-    mov rdi, rsi                ; args
-    mov rsi, rdx                ; nargs
+    ; tail call.  A __new__ looks in the builtin for its type.
+    xchg rdi, rsi               ; args
+    xchg rsi, rdx               ; nargs, and the builtin
     jmp rax
 
 .bfc_resolve:
@@ -418,6 +418,7 @@ DEF_FUNC_BARE builtin_func_call
     mov r12, rax                ; remember new_args buffer
     mov rdi, rax                ; args
     mov rsi, r14                ; nargs + 1
+    mov rdx, rbx
     mov rax, [rbx + PyBuiltinObject.func_ptr]
     call rax
     jmp .bfc_bound_cleanup
@@ -606,10 +607,16 @@ bko_wrapper_names:
 section .rodata
 BKO_NAME "__abs__"
 BKO_NAME "__add__"
+BKO_NAME "__aiter__"
 BKO_NAME "__and__"
+BKO_NAME "__anext__"
+BKO_NAME "__await__"
 BKO_NAME "__bool__"
+BKO_NAME "__buffer__"
 BKO_NAME "__call__"
+BKO_NAME "__del__"
 BKO_NAME "__delattr__"
+BKO_NAME "__delete__"
 BKO_NAME "__delitem__"
 BKO_NAME "__divmod__"
 BKO_NAME "__eq__"
@@ -622,19 +629,27 @@ BKO_NAME "__gt__"
 BKO_NAME "__hash__"
 BKO_NAME "__iadd__"
 BKO_NAME "__iand__"
+BKO_NAME "__ifloordiv__"
+BKO_NAME "__ilshift__"
+BKO_NAME "__imatmul__"
+BKO_NAME "__imod__"
 BKO_NAME "__imul__"
 BKO_NAME "__index__"
 BKO_NAME "__init__"
 BKO_NAME "__int__"
 BKO_NAME "__invert__"
 BKO_NAME "__ior__"
+BKO_NAME "__ipow__"
+BKO_NAME "__irshift__"
 BKO_NAME "__isub__"
 BKO_NAME "__iter__"
+BKO_NAME "__itruediv__"
 BKO_NAME "__ixor__"
 BKO_NAME "__le__"
 BKO_NAME "__len__"
 BKO_NAME "__lshift__"
 BKO_NAME "__lt__"
+BKO_NAME "__matmul__"
 BKO_NAME "__mod__"
 BKO_NAME "__mul__"
 BKO_NAME "__ne__"
@@ -646,9 +661,11 @@ BKO_NAME "__pow__"
 BKO_NAME "__radd__"
 BKO_NAME "__rand__"
 BKO_NAME "__rdivmod__"
+BKO_NAME "__release_buffer__"
 BKO_NAME "__repr__"
 BKO_NAME "__rfloordiv__"
 BKO_NAME "__rlshift__"
+BKO_NAME "__rmatmul__"
 BKO_NAME "__rmod__"
 BKO_NAME "__rmul__"
 BKO_NAME "__ror__"
@@ -658,6 +675,7 @@ BKO_NAME "__rshift__"
 BKO_NAME "__rsub__"
 BKO_NAME "__rtruediv__"
 BKO_NAME "__rxor__"
+BKO_NAME "__set__"
 BKO_NAME "__setattr__"
 BKO_NAME "__setitem__"
 BKO_NAME "__str__"

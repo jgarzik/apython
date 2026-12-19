@@ -187,4 +187,16 @@
     call dict_add_getset
 %endmacro
 
+; What a type gets, as the bits of type_add_slots' mask.
+SL_COMPARE  equ 1 << 0                  ; the six comparisons
+SL_HASH     equ 1 << 1
+SL_NO_HASH  equ 1 << 2                  ; __hash__ is None
+SL_REPR     equ 1 << 3
+SL_STR      equ 1 << 4
+SL_SIZEOF   equ 1 << 5
+SL_GETATTR  equ 1 << 6
+SL_BOOL     equ 1 << 7
+SL_SETOPS   equ 1 << 8
+SL_NEW      equ 1 << 9
+
 %endif ; METHODINIT_INC

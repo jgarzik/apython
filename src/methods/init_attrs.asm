@@ -21,6 +21,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 
 extern dict_add_new
 extern dict_new
@@ -130,6 +131,14 @@ DEF_FUNC attr_types_init, ATI_FRAME
     mov ecx, 1
     mov r8d, -1
     call add_method_to_dict_checked_kw
+    extern code_method_co_lines
+    extern code_method_co_positions
+    extern code_method_varname_from_oparg
+    lea rbx, [rel code_type]
+    mov rbx, [rbx + PyTypeObject.tp_dict]
+    ADD_FN_N an_co_lines, code_method_co_lines, 1, 1
+    ADD_FN_N an_co_positions, code_method_co_positions, 1, 1
+    ADD_FN_N an_co_varname, code_method_varname_from_oparg, 2, 2
     lea rdi, [rel code_type]
     call type_stamp_methods
 
@@ -516,7 +525,7 @@ an_co_qualname: db "co_qualname", 0
 an_co_filename: db "co_filename", 0
 an_co_consts:   db "co_consts", 0
 an_co_names:    db "co_names", 0
-an_co_lpnames:  db "co_localsplusnames", 0
+an_co_adaptive: db "_co_code_adaptive", 0
 an_co_varnames: db "co_varnames", 0
 an_co_cellvars: db "co_cellvars", 0
 an_co_freevars: db "co_freevars", 0
@@ -532,16 +541,17 @@ an_co_exctable: db "co_exceptiontable", 0
 an_co_code:     db "co_code", 0
 an_co_lines:    db "co_lines", 0
 an_co_positions: db "co_positions", 0
+an_co_varname:  db "_varname_from_oparg", 0
 an_co_lnotab:   db "co_lnotab", 0
 an_co_replace:  db "replace", 0
 
 align 8
 code_attr_names:
     dq an_co_name, an_co_qualname, an_co_filename, an_co_consts, an_co_names
-    dq an_co_lpnames, an_co_varnames, an_co_cellvars, an_co_freevars
+    dq an_co_adaptive, an_co_varnames, an_co_cellvars, an_co_freevars
     dq an_co_firstln, an_co_flags, an_co_nlocals, an_co_stacksize
     dq an_co_argcount, an_co_posonly, an_co_kwonly, an_co_linetable
-    dq an_co_exctable, an_co_code, an_co_lines, an_co_positions, an_co_lnotab
+    dq an_co_exctable, an_co_code, an_co_lnotab
 CODE_ATTR_COUNT equ ($ - code_attr_names) / 8
 
 ; --- builtin functions & descriptors ----------------------------------------
@@ -573,7 +583,7 @@ an_m_func:      db "__func__", 0
 an_m_wrapped:   db "__wrapped__", 0
 align 8
 method_attr_names:
-    dq an_m_func, an_b_self, an_b_name, an_b_qualname, an_b_doc, an_b_module
+    dq an_m_func, an_b_self, an_b_doc
 METHOD_ATTR_COUNT equ ($ - method_attr_names) / 8
 
 an_tb_frame:    db "tb_frame", 0
@@ -611,7 +621,7 @@ an_ie_path:     db "path", 0
 an_ie_nfrom:    db "name_from", 0
 align 8
 importerr_attr_names:
-    dq an_ie_name, an_ie_path, an_ie_nfrom
+    dq an_se_msg, an_ie_name, an_ie_path, an_ie_nfrom
 IMPORTERR_ATTR_COUNT equ ($ - importerr_attr_names) / 8
 
 an_si_value:    db "value", 0
@@ -619,6 +629,12 @@ align 8
 stopiter_attr_names:
     dq an_si_value
 STOPITER_ATTR_COUNT equ ($ - stopiter_attr_names) / 8
+
+an_sx_code:     db "code", 0
+align 8
+sysexit_attr_names:
+    dq an_sx_code
+SYSEXIT_ATTR_COUNT equ ($ - sysexit_attr_names) / 8
 
 an_ae_obj:      db "obj", 0
 align 8
@@ -716,6 +732,7 @@ attr_type_table:
     ATTR_ROW exc_BaseExceptionGroup_type, eg_getattr,        eg_attr_names,      EG_ATTR_COUNT
     ATTR_ROW exc_ImportError_type,   exc_getattr,            importerr_attr_names, IMPORTERR_ATTR_COUNT
     ATTR_ROW exc_StopIteration_type, exc_getattr,            stopiter_attr_names, STOPITER_ATTR_COUNT
+    ATTR_ROW exc_SystemExit_type,    exc_getattr,            sysexit_attr_names, SYSEXIT_ATTR_COUNT
     ATTR_ROW exc_AttributeError_type, exc_getattr,           attrerr_attr_names, ATTRERR_ATTR_COUNT
     ATTR_ROW exc_NameError_type,     exc_getattr,            nameerr_attr_names, NAMEERR_ATTR_COUNT
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT

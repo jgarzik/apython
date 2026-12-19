@@ -744,10 +744,12 @@ BRD_SELF  equ 8
 BRD_STR   equ 16
 BRD_ARGS  equ 24
 BRD_STATE equ 32
+BRD_PROTO equ 40
 BRD_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC bytearray_method_reduce, BRD_FRAME
+DEF_FUNC_LOCAL bytearray_reduce, BRD_FRAME
     push rbx
     mov rbx, [rdi]                      ; args[0] = self, always a pointer
+    mov [rbp - BRD_PROTO], rsi
     mov [rbp - BRD_SELF], rbx
 
     OBJ_LOCK rbx
@@ -757,6 +759,8 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
 
     mov rdi, [rbx + PyByteArrayObject.ob_bytes]
     mov rsi, [rbx + PyByteArrayObject.ob_size]
+    cmp qword [rbp - BRD_PROTO], 3
+    jge .brd_bytes
     extern bytes_latin1_to_str
     call bytes_latin1_to_str
     OBJ_UNLOCK rbx
@@ -781,6 +785,18 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
     mov rcx, [rbp - BRD_ARGS]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
+    jmp .brd_wrap
+
+.brd_bytes:
+    call bytes_from_data
+    OBJ_UNLOCK rbx
+    mov [rbp - BRD_STR], rax
+    mov edi, 1
+    call tuple_new
+    mov [rbp - BRD_ARGS], rax
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - BRD_STR]
+    mov [rcx], rdx                      ; the tuple takes its reference
     jmp .brd_wrap
 
 .brd_unlock_empty:
@@ -832,4 +848,42 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
     pop rbx
     leave
     ret
+END_FUNC bytearray_reduce
+
+;; ============================================================================
+;; bytearray_method_reduce(rdi = args, rsi = nargs) -> rax = the reduction, or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC bytearray_method_reduce
+    mov esi, 2
+    leave
+    jmp bytearray_reduce
 END_FUNC bytearray_method_reduce
+
+;; ============================================================================
+;; bytearray_method_reduce_ex(rdi = args, rsi = nargs) -> rax = the reduction
+;;   for a pickle protocol, 0 when none is given; or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC bytearray_method_reduce_ex, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    xor eax, eax
+    cmp rsi, 2
+    jl .have_protocol
+    mov rdi, [rdi + ARG1]
+    extern obj_as_index
+    call obj_as_index
+    ERR_M1 .failed
+.have_protocol:
+    mov rdi, rbx
+    mov rsi, rax
+    pop rbx
+    leave
+    jmp bytearray_reduce
+.failed:
+    RET_NULL
+    pop rbx
+    leave
+    ret
+END_FUNC bytearray_method_reduce_ex
