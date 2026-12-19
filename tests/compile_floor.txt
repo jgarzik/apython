@@ -103,6 +103,7 @@ test_builtin_hostile
 test_builtin_kwargs
 test_builtin_kwargs_reject
 test_builtin_mappings_await
+test_builtin_method_type
 test_builtin_not_descriptor
 test_builtins_curses_pyexpat_surface
 test_builtins_doctest_parity
@@ -825,6 +826,7 @@ test_oserror
 test_oserror_subclass_errno
 test_ossaudiodev_mod
 test_os_write_buffer
+test_out_of_memory_growth
 test_out_of_memory
 test_ownership_steal
 test_path_arg_refusals
@@ -893,6 +895,7 @@ test_print_sink_lifetime
 test_print_tag
 test_print_to_object
 test_private_shims_parity
+test_profile_c_events
 test_property_callables
 test_property_doc
 test_property_getattr_hook
@@ -1149,6 +1152,7 @@ test_super_proxy
 test_syntax_error_args
 test_syntax_error_location
 test_syntax_error_offset
+test_syntax_error_places
 test_syntax_messages
 test_syntax_postparse
 test_syntax_taberror_offsets
