@@ -19,6 +19,7 @@ extern cg_emit
 extern cg_error
 extern cg_expr
 extern cg_has_star
+extern cg_unpack_seq
 extern cg_name
 extern cg_nameop
 extern cg_set_attr_loc
@@ -415,66 +416,13 @@ DEF_FUNC cg_e_call, CC2_FRAME
     jmp .kwargs
 
 .build_args:
-    ; Positional arguments become a list, extended by each *a, then a tuple.
-    mov rdi, r12
-    mov esi, OP_BUILD_LIST
-    xor edx, edx
-    mov rcx, [rbp - CC2_LINE]
-    call cg_emit
-    mov qword [rbp - CC2_I], 0
-.pos_loop:
-    mov rax, [rbp - CC2_I]
-    cmp rax, [rbp - CC2_N]
-    jae .pos_done
-    call .child_at
-    mov [rbp - CC2_CHILD], rax
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_at
-    movzx eax, byte [rax + AstNode.kind]
-    cmp eax, AST_KEYWORD
-    je .pos_next
-    cmp eax, AST_DOUBLESTARRED
-    je .pos_next
-    cmp eax, AST_STARRED
-    je .pos_star
-
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, [rbp - CC2_CHILD]
-    call cg_expr
+    mov rdx, r13
+    mov ecx, AST_TUPLE
+    call cg_unpack_seq
     test eax, eax
     jz .fail
-    mov rdi, r12
-    mov esi, OP_LIST_APPEND
-    mov edx, 1
-    mov rcx, [rbp - CC2_LINE]
-    call cg_emit
-    jmp .pos_next
-.pos_star:
-    mov rdi, rbx
-    mov rsi, [rbp - CC2_CHILD]
-    call ast_at
-    mov edx, [rax + AstNode.a]
-    mov rdi, rbx
-    mov rsi, r12
-    call cg_expr
-    test eax, eax
-    jz .fail
-    mov rdi, r12
-    mov esi, OP_LIST_EXTEND
-    mov edx, 1
-    mov rcx, [rbp - CC2_LINE]
-    call cg_emit
-.pos_next:
-    inc qword [rbp - CC2_I]
-    jmp .pos_loop
-.pos_done:
-    mov rdi, r12
-    mov esi, OP_CALL_INTRINSIC_1
-    mov edx, INTRINSIC_LIST_TO_TUPLE
-    mov rcx, [rbp - CC2_LINE]
-    call cg_emit
 
 .kwargs:
     ; Keywords become a dict, merged by each **k.  It is emitted only when

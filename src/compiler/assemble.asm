@@ -35,6 +35,7 @@ extern comp_error
 extern sym_at
 extern ap_strcmp
 extern tuple_new
+extern comp_merge_owned
 extern op_meta
 
 extern exc_SyntaxError_type
@@ -1231,6 +1232,9 @@ DEF_FUNC asm_assemble, AA_FRAME
     mov rdi, [rbp - AA_LTBUF + Buf.data]
     mov rsi, [rbp - AA_LTBUF + Buf.len]
     call bytes_from_data
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
     mov [rbp - AA_SPEC + CodeSpec.linetable], rax
     lea rdi, [rbp - AA_LTBUF]
     call buf_free
@@ -1257,12 +1261,18 @@ DEF_FUNC asm_assemble, AA_FRAME
     call asm_tuple_from_values
     test rax, rax
     jz .oom
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
     mov [rbp - AA_SPEC + CodeSpec.consts], rax
 
     lea rdi, [r12 + CompUnit.names]
     call asm_tuple_from_values
     test rax, rax
     jz .oom
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
     mov [rbp - AA_SPEC + CodeSpec.names], rax
 
     ; co_localsplusnames comes from the scope's settled layout: varnames, then
@@ -1274,12 +1284,18 @@ DEF_FUNC asm_assemble, AA_FRAME
     call asm_localsplus_tuple
     test rax, rax
     jz .oom
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
     mov [rbp - AA_SPEC + CodeSpec.localsplusnames], rax
     mov rdi, rax
     mov rsi, r12
     call asm_kinds_bytes
-    mov [rbp - AA_SPEC + CodeSpec.localspluskinds], rax
     mov [rbp - AA_SPEC + CodeSpec.nlocals], edx
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
+    mov [rbp - AA_SPEC + CodeSpec.localspluskinds], rax
 
     ; --- the exception table ---
     mov rdi, r12
@@ -1294,6 +1310,9 @@ DEF_FUNC asm_assemble, AA_FRAME
     mov rdi, [rbp - AA_LTBUF + Buf.data]
     mov rsi, [rbp - AA_LTBUF + Buf.len]
     call bytes_from_data
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_merge_owned
     mov [rbp - AA_SPEC + CodeSpec.exceptiontable], rax
     lea rdi, [rbp - AA_LTBUF]
     call buf_free

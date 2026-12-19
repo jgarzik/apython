@@ -233,6 +233,7 @@ DEF_FUNC comp_init, CI_FRAME
     mov dword [rbx + Comp.pending_tc], 0
     mov dword [rbx + Comp.tree_h], 0
     mov dword [rbx + Comp.want_ast], 0
+    mov qword [rbx + Comp.const_cache], 0
     mov dword [rbx + Comp.feature_ver], 12
     mov dword [rbx + Comp.allow_suite_tc], 0
     lea rdi, [rbx + Comp.scopes]
@@ -287,8 +288,8 @@ END_FUNC comp_init
 ;; ============================================================================
 ;; comp_free(rdi = Comp *c) -> nothing
 ;; Releases everything a compilation allocated, on the success and failure
-;; paths alike.  comp.objs is the only refcounted holding, which is exactly why
-;; every PyObject the front end builds is put there.
+;; paths alike.  comp.objs holds every PyObject the front end builds, and
+;; Comp.const_cache its own references to the constants that were merged.
 ;; ============================================================================
 DEF_FUNC comp_free, 8
     push rbx
@@ -312,6 +313,12 @@ DEF_FUNC comp_free, 8
     mov r12, [rbx + Comp.objs + Buf.data]   ; obj_dealloc clobbers caller-saved
     jmp .obj_loop
 .objs_done:
+    mov rdi, [rbx + Comp.const_cache]
+    test rdi, rdi
+    jz .no_const_cache
+    mov qword [rbx + Comp.const_cache], 0
+    call obj_decref
+.no_const_cache:
 
     mov rdi, rbx
     call sym_free_all

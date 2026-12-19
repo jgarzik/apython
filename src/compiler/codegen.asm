@@ -14,6 +14,7 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
+extern cg_e_seq
 extern ast_at
 extern comp_error_node
 extern ast_span_at
@@ -428,100 +429,34 @@ END_FUNC cg_emit
 ;; ============================================================================
 ;; cg_const(CompUnit *u, Value v) -> rax = index into co_consts
 ;;
-;; Deduplicates on the raw Value word.  That is exactly conservative: identical
-;; words are the same object or the same immediate, so nothing is merged that
-;; must stay distinct -- notably 1 and 1.0 and True, whose encodings differ,
-;; and 0.0 and -0.0, whose bit patterns do.  Two equal heap constants stay
-;; separate, which costs a slot and is never wrong.
+;; Equal constants share a slot.  comp_merge_const answers one Value for all of
+;; them, so comparing the raw words is enough -- and it keeps apart what == does
+;; not: 1, 1.0 and True, and 0.0 and -0.0.
 ;; ============================================================================
-;; ============================================================================
-;; cg_const(CompUnit *u, Value v) -> rax = index into co_consts
-;; Deduplicates by pointer identity and, for exact str/bytes constants, by
-;; byte content so repeated string/bytes literals share one co_consts slot.
-;; ============================================================================
-CGC_UNIT  equ 8
-CGC_VAL   equ 16
-CGC_TYPE  equ 24
-CGC_LEN   equ 32
-CGC_DATA  equ 40
-CGC_FRAME equ 40                ; + 3 pushes = 64, 16-aligned
-DEF_FUNC cg_const, CGC_FRAME
+DEF_FUNC cg_const, 8            ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
-    mov [rbp - CGC_UNIT], rdi
-    mov [rbp - CGC_VAL], rsi
-    mov qword [rbp - CGC_TYPE], 0
-
-    ; Check if rsi is an exact str or bytes object eligible for value dedup.
-    V_TEST_PTR rsi, rcx
-    ja .scan_start
-    mov rax, [rsi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .is_str
-    IS_TYPE rax, bytes_type
-    jne .scan_start
-    mov [rbp - CGC_TYPE], rax
-    mov rax, [rsi + PyBytesObject.ob_size]
-    mov [rbp - CGC_LEN], rax
-    lea rax, [rsi + PyBytesObject.data]
-    mov [rbp - CGC_DATA], rax
-    jmp .scan_start
-.is_str:
-    mov [rbp - CGC_TYPE], rax
-    mov rax, [rsi + PyStrObject.ob_size]
-    mov [rbp - CGC_LEN], rax
-    lea rax, [rsi + PyStrObject.data]
-    mov [rbp - CGC_DATA], rax
-
-.scan_start:
-    mov r12, [rbx + CompUnit.consts + Buf.len]
-    xor r13d, r13d
-.scan:
-    cmp r13, r12
-    jae .append
+    mov rdi, [rbx + CompUnit.comp]
+    extern comp_merge_const
+    call comp_merge_const
+    mov rcx, [rbx + CompUnit.consts + Buf.len]
     mov rdx, [rbx + CompUnit.consts + Buf.data]
-    mov rdi, [rdx + r13*8]
-    cmp rdi, [rbp - CGC_VAL]
+    xor edi, edi
+.scan:
+    cmp rdi, rcx
+    jae .append
+    cmp [rdx + rdi*8], rax
     je .found
-    mov rcx, [rbp - CGC_TYPE]
-    test rcx, rcx
-    jz .next
-    V_TEST_PTR rdi, rax
-    ja .next
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .next
-    IS_TYPE rcx, str_type
-    jne .cmp_bytes
-    mov rdx, [rdi + PyStrObject.ob_size]
-    cmp rdx, [rbp - CGC_LEN]
-    jne .next
-    lea rdi, [rdi + PyStrObject.data]
-    jmp .do_memcmp
-.cmp_bytes:
-    mov rdx, [rdi + PyBytesObject.ob_size]
-    cmp rdx, [rbp - CGC_LEN]
-    jne .next
-    lea rdi, [rdi + PyBytesObject.data]
-.do_memcmp:
-    mov rsi, [rbp - CGC_DATA]
-    call ap_memcmp
-    test eax, eax
-    jz .found
-.next:
-    inc r13
+    inc rdi
     jmp .scan
 .append:
     lea rdi, [rbx + CompUnit.consts]
-    mov rsi, [rbp - CGC_VAL]
+    mov rsi, rax
     call buf_push_ptr_local
-    mov r13, [rbx + CompUnit.consts + Buf.len]
-    dec r13
+    mov rdi, [rbx + CompUnit.consts + Buf.len]
+    dec rdi
 .found:
-    mov rax, r13
-    pop r13
-    pop r12
+    mov rax, rdi
     pop rbx
     leave
     ret
@@ -2645,181 +2580,6 @@ DEF_FUNC cg_has_star, 8
     leave
     ret
 END_FUNC cg_has_star
-
-;; ============================================================================
-;; cg_e_seq(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
-;;
-;; Without any unpacking this is just the elements followed by one BUILD_*.
-;; With a `*x` among them the container is built empty and extended, because
-;; BUILD_* takes a fixed count and cannot absorb an iterable of unknown length.
-;; A tuple takes the list route and is converted at the end, which is what
-;; CPython does and why INTRINSIC_LIST_TO_TUPLE exists.
-;; ============================================================================
-CS_I     equ 32
-CS_N     equ 40
-CS_LINE  equ 48
-CS_KIND  equ 56
-CS_OPEN  equ 64
-CS_ADD   equ 72
-CS_EXT   equ 80
-; The element being emitted.  It was a bare r14 -- which is the caller's, and
-; main keeps argv there across the compile, so a display anywhere in the file
-; handed back a different argv and the crash landed in sys.argv construction.
-CS_ELT   equ 88
-CS_FRAME equ 104         ; + 3 pushes = 128
-DEF_FUNC_LOCAL cg_e_seq, CS_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    movzx ecx, byte [rax + AstNode.kind]
-    mov [rbp - CS_KIND], rcx
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - CS_N], rcx
-    mov ecx, [rax + AstNode.lineno]
-    mov [rbp - CS_LINE], rcx
-
-    ; Pick the opcode trio for this container kind.
-    mov rax, [rbp - CS_KIND]
-    cmp eax, AST_LIST
-    je .as_list
-    cmp eax, AST_SET
-    je .as_set
-    ; a tuple
-    mov qword [rbp - CS_OPEN], OP_BUILD_LIST
-    mov qword [rbp - CS_ADD], OP_LIST_APPEND
-    mov qword [rbp - CS_EXT], OP_LIST_EXTEND
-    jmp .have_ops
-.as_list:
-    mov qword [rbp - CS_OPEN], OP_BUILD_LIST
-    mov qword [rbp - CS_ADD], OP_LIST_APPEND
-    mov qword [rbp - CS_EXT], OP_LIST_EXTEND
-    jmp .have_ops
-.as_set:
-    mov qword [rbp - CS_OPEN], OP_BUILD_SET
-    mov qword [rbp - CS_ADD], OP_SET_ADD
-    mov qword [rbp - CS_EXT], OP_SET_UPDATE
-.have_ops:
-
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, AST_STARRED
-    call cg_has_star
-    test eax, eax
-    jnz .unpacked
-    ; Large literals build incrementally so co_stacksize stays O(1).
-    cmp qword [rbp - CS_N], 32
-    ja .unpacked
-
-    ; The simple shape: every element, then one BUILD_*.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_children
-    test eax, eax
-    jz .fail
-    mov rax, [rbp - CS_KIND]
-    mov esi, OP_BUILD_TUPLE
-    cmp eax, AST_TUPLE
-    je .emit_build
-    mov esi, OP_BUILD_LIST
-    cmp eax, AST_LIST
-    je .emit_build
-    mov esi, OP_BUILD_SET
-.emit_build:
-    mov rdi, r12
-    mov rdx, [rbp - CS_N]
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-    mov eax, 1
-    jmp .ret
-
-.unpacked:
-    mov rdi, r12
-    mov rsi, [rbp - CS_OPEN]
-    xor edx, edx
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-
-    mov qword [rbp - CS_I], 0
-.up_loop:
-    mov rax, [rbp - CS_I]
-    cmp rax, [rbp - CS_N]
-    jae .up_done
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
-    mov rdx, [rbp - CS_I]
-    mov rdi, rbx
-    call ast_child
-    mov [rbp - CS_ELT], rax
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_at
-    movzx eax, byte [rax + AstNode.kind]
-    cmp eax, AST_STARRED
-    je .up_star
-
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - CS_ELT]
-    call cg_expr
-    test eax, eax
-    jz .fail
-    mov rdi, r12
-    mov rsi, [rbp - CS_ADD]
-    mov edx, 1
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-    jmp .up_next
-
-.up_star:
-    mov rdi, rbx
-    mov rsi, [rbp - CS_ELT]
-    call ast_at
-    mov edx, [rax + AstNode.a]
-    mov rdi, rbx
-    mov rsi, r12
-    call cg_expr
-    test eax, eax
-    jz .fail
-    mov rdi, r12
-    mov rsi, [rbp - CS_EXT]
-    mov edx, 1
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-
-.up_next:
-    inc qword [rbp - CS_I]
-    jmp .up_loop
-.up_done:
-    ; A tuple was accumulated as a list; convert it.
-    cmp qword [rbp - CS_KIND], AST_TUPLE
-    jne .up_ok
-    mov rdi, r12
-    mov esi, OP_CALL_INTRINSIC_1
-    mov edx, INTRINSIC_LIST_TO_TUPLE
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-.up_ok:
-    mov eax, 1
-    jmp .ret
-.fail:
-    xor eax, eax
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC cg_e_seq
 
 ;; ============================================================================
 ;; cg_e_dict(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error

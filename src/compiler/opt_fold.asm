@@ -1171,6 +1171,10 @@ DEF_FUNC_LOCAL opt_set_to_frozenset, 56 ; + 3 pushes = 80
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    extern comp_merge_const
+    call comp_merge_const
     mov rdi, [rbp - OSF_SET]
     mov rsi, rax
     call set_add                        ; err: nonzero -> .abort clears exc

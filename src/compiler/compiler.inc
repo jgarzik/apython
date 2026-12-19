@@ -715,6 +715,7 @@ struc Comp
                                     ; being checked may match everything
     .psu_line:  resd 1              ; SUITE_FOR header line number
     .post_parse: resd 1             ; non-zero once lex/parse finished (symtab/codegen)
+    .const_cache: resq 1            ; constmerge.asm's dict, or 0; owned
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .tree_h:    resd 1              ; the height of the tallest expression tree
