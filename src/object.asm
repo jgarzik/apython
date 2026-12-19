@@ -2854,6 +2854,18 @@ DEF_FUNC type_repr, TR_FRAME
     ; the bare name was printed, so every class repr differed from CPython's.
     ; Builtins live in "builtins" and are shown unqualified.
     mov rdi, [rbp - TR_TYPE]
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tr_ask_module
+    ; A static type's tp_name carries the module already: "collections.deque".
+    mov rsi, [rdi + PyTypeObject.tp_name]
+.tr_find_dot:
+    movzx eax, byte [rsi]
+    inc rsi
+    cmp al, '.'
+    je .tr_name
+    test al, al
+    jnz .tr_find_dot
+.tr_ask_module:
     mov rdi, [rdi + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tr_name

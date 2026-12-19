@@ -16,6 +16,9 @@ entry in the commit that fixes it and adds its test.
   `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`, `unicodedata.UCD`,
   `itertools.islice.__next__`, `NotImplementedType.__bool__`, and
   `threading.ExceptHookArgs` structseq fields.
+- `slice`, `range` and `functools.partial` fields are getset descriptors where
+  CPython has member descriptors, so `inspect.ismemberdescriptor` and the
+  refusal of a store differ.
 
 ### Cause not yet known
 
@@ -37,7 +40,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Python stand-ins that need a native module:** `pickle`, `csv`,
-  `datetime`, `decimal`, `deque`, `OrderedDict`.
+  `datetime`, `decimal`, `OrderedDict`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
   `contextvars`, `sqlite3`, `operator` getters, `re.search`, and weak

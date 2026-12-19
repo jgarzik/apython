@@ -855,6 +855,11 @@ END_FUNC %1_method_iter
 extern range_obj_type
 
 ; list and tuple already have hand-written ones.
+extern deque_type
+extern deque_iter_type
+extern deque_rev_iter_type
+DEF_DUNDER_LEN deque
+DEF_DUNDER_ITER deque
 DEF_DUNDER_LEN dict
 DEF_DUNDER_LEN str
 ;; ============================================================================
@@ -1047,6 +1052,10 @@ DEF_DUNDER_ITER str_ascii_iter
 DEF_DUNDER_NEXT str_ascii_iter
 DEF_DUNDER_ITER bytes_iter
 DEF_DUNDER_NEXT bytes_iter
+DEF_DUNDER_ITER deque_iter
+DEF_DUNDER_NEXT deque_iter
+DEF_DUNDER_ITER deque_rev_iter
+DEF_DUNDER_NEXT deque_rev_iter
 DEF_DUNDER_ITER bytearray_iter
 DEF_DUNDER_NEXT bytearray_iter
 DEF_DUNDER_ITER memoryview_iter
@@ -2105,6 +2114,12 @@ DEF_SEQ_DUNDER  list, mul,   list_repeat, count
 DEF_SEQ_RDUNDER list, rmul,  list_repeat, count
 DEF_SEQ_DUNDER  list, imul,  list_inplace_repeat, count
 
+DEF_SEQ_DUNDER  deque, add,  deque_concat
+DEF_SEQ_DUNDER  deque, iadd, deque_inplace_concat
+DEF_SEQ_DUNDER  deque, mul,  deque_repeat, count
+DEF_SEQ_RDUNDER deque, rmul, deque_repeat, count
+DEF_SEQ_DUNDER  deque, imul, deque_inplace_repeat, count
+
 DEF_SEQ_DUNDER  str, add,      str_concat
 DEF_SEQ_DUNDER  str, mul,      str_repeat, count
 DEF_SEQ_RDUNDER str, rmul,     str_repeat, count
@@ -2232,6 +2247,7 @@ DEF_DUNDER_STRREPR dict, repr, "__repr__"
 DEF_DUNDER_STRREPR set, repr, "__repr__"
 DEF_DUNDER_STRREPR frozenset, repr, "__repr__"
 DEF_DUNDER_STRREPR bytearray, repr, "__repr__"
+DEF_DUNDER_STRREPR deque, repr, "__repr__"
 DEF_DUNDER_STRREPR bool, repr, "__repr__"
 DEF_DUNDER_STRREPR range_obj, repr, "__repr__"
 DEF_DUNDER_STRREPR slice, repr, "__repr__"
@@ -2693,6 +2709,7 @@ DEF_RICHCMP_PAIR bytearray
 DEF_RICHCMP_PAIR complex
 DEF_RICHCMP_PAIR memoryview
 DEF_RICHCMP_PAIR slice
+DEF_RICHCMP_PAIR deque
 DEF_RICHCMP_PAIR range
 DEF_DUNDER_HASH range
 DEF_DUNDER_HASH memoryview
