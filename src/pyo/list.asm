@@ -4,6 +4,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_format
+extern int_unwrap
 extern exc_MemoryError_type
 extern mem_fits_values
 extern get_iterator_opt
@@ -2755,19 +2757,31 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 END_FUNC list_inplace_repeat
 
 ;; ============================================================================
-;; obj_length_hint(rdi = iterable Value) -> rax = hint >= 0, or -1
+;; obj_length_hint(rdi = iterable Value) -> rax = hint >= 0, 0 without one
 ;; Fails: -1
-;; Implements CPython's PyObject_LengthHint(obj, 0): checks sq_length /
+;; ============================================================================
+DEF_FUNC_BARE obj_length_hint
+    xor esi, esi
+    jmp obj_length_hint_or
+END_FUNC obj_length_hint
+
+;; ============================================================================
+;; obj_length_hint_or(rdi = iterable Value, rsi = what to answer without a
+;;   hint) -> rax = that, or the hint, >= 0
+;; Fails: -1
+;; CPython's PyObject_LengthHint: checks sq_length /
 ;; mp_length first (suppressing TypeError and falling through), then
 ;; __length_hint__ (propagating exceptions, rejecting non-int / negative,
 ;; ignoring NotImplemented).
 ;; ============================================================================
 OLH_OBJ   equ 8
 OLH_EXC   equ 16
-OLH_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-global obj_length_hint
-DEF_FUNC obj_length_hint, OLH_FRAME
+OLH_DEF   equ 24
+OLH_HINT  equ 32
+OLH_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC obj_length_hint_or, OLH_FRAME
     mov [rbp - OLH_OBJ], rdi
+    mov [rbp - OLH_DEF], rsi
     DUNDER_EXC_SAVE [rbp - OLH_EXC]
 
     V_TEST_PTR rdi, rax
@@ -2812,62 +2826,65 @@ DEF_FUNC obj_length_hint, OLH_FRAME
     extern notimpl_singleton
     CMP_SYM rax, notimpl_singleton
     je .olh_hint_drop
-    push rax
-    sub rsp, 8
+    mov [rbp - OLH_HINT], rax
     mov rdi, rax
     call int_is_integer
     test eax, eax
     jz .olh_hint_not_int
-    mov rdi, [rsp + 8]
-    extern int_unwrap
+    mov rdi, [rbp - OLH_HINT]
     call int_unwrap
-    cmp edx, INT_KIND_I64
-    jne .olh_hint_drop_stack
-    test rdi, rdi
+    mov [rbp - OLH_EXC], rdi
+    mov [rbp - OLH_DEF], rdx
+    mov rdi, [rbp - OLH_HINT]
+    DECREF_V rdi, rcx
+    cmp dword [rbp - OLH_DEF], INT_KIND_I64
+    jne .olh_hint_huge
+    mov rax, [rbp - OLH_EXC]
+    test rax, rax
     js .olh_hint_neg
-    mov rax, rdi
-    add rsp, 8
-    pop rdi
-    push rax
-    sub rsp, 8
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
     jmp .olh_clamp
-.olh_hint_drop_stack:
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    jmp .olh_zero
 .olh_hint_drop:
     mov rdi, rax
     call obj_decref
     jmp .olh_zero
 .olh_hint_none:
-    EXC_RAISED_SINCE [rbp - OLH_EXC], rcx, .olh_fail
+    ; No __length_hint__, or one whose TypeError means as much.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .olh_zero
+    cmp rdi, [rbp - OLH_EXC]
+    je .olh_zero
+    lea rsi, [rel exc_TypeError_type]
+    call exc_isinstance         ; err: static exc type cannot fail
+    test eax, eax
+    jz .olh_fail
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
 .olh_zero:
-    xor eax, eax
+    mov rax, [rbp - OLH_DEF]
     leave
     ret
 .olh_clamp:
     leave
     ret
 .olh_hint_not_int:
-    add rsp, 8
-    pop rdi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "__length_hint__ must be an integer, not %T"
+    mov rdx, [rbp - OLH_HINT]
+    call exc_format
+    mov rdi, [rbp - OLH_HINT]
     DECREF_V rdi, rcx
-    SET_EXC exc_TypeError_type, "__length_hint__ must be an integer"
     jmp .olh_fail
+.olh_hint_huge:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C ssize_t", .olh_fail
 .olh_hint_neg:
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
     SET_EXC exc_ValueError_type, "__length_hint__() should return >= 0"
 .olh_fail:
     mov rax, -1
     leave
     ret
-END_FUNC obj_length_hint
+END_FUNC obj_length_hint_or
 
 ;; ============================================================================
 ;; list_extend_iter(rdi = list, rsi = iterable Value, rdx = its iterator, owned)

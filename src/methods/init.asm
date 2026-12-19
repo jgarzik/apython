@@ -2746,6 +2746,7 @@ mn_isupper:     db "isupper", 0
 mn_islower:     db "islower", 0
 mn___new__:     db "__new__", 0
 mn___get__:     db "__get__", 0
+global mn___call__
 mn___call__:    db "__call__", 0
 mn_title:       db "title", 0
 mn_capitalize:  db "capitalize", 0

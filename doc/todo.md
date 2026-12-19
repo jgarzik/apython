@@ -31,7 +31,6 @@ entry in the commit that fixes it and adds its test.
 
 ### Python stand-ins that show
 
-- `operator.itemgetter` can be subclassed.
 - `collections.defaultdict.__doc__` is `None`.
 
 ### Argument checks
@@ -70,8 +69,8 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Native or mixed paths to profile:** `unicodedata.normalize`, small
-  `hashlib` digests, `subprocess`, `tokenize`, `sqlite3`, `operator` getters,
-  `re.search`, and weak reference creation.
+  `hashlib` digests, `subprocess`, `tokenize`, `sqlite3`, `re.search`, and
+  weak reference creation.
 - **The collector:** `itertools` combinatorics, half of whose time goes to
   collections while the results pile up.
 

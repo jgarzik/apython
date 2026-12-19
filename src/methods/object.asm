@@ -894,6 +894,15 @@ DEF_ITERTOOLS_DUNDERS accumulate, batched, chain, combinations, combinations_wit
 DEF_ITERTOOLS_DUNDERS islice, pairwise, permutations, product, repeat, starmap, takewhile, zip_longest, _grouper, _tee
 DEF_DUNDER_STRREPR itertools_count, repr, "__repr__"
 DEF_DUNDER_STRREPR itertools_repeat, repr, "__repr__"
+extern operator_itemgetter_type
+extern operator_attrgetter_type
+extern operator_methodcaller_type
+DEF_DUNDER_STRREPR operator_itemgetter, repr, "__repr__"
+DEF_DUNDER_STRREPR operator_attrgetter, repr, "__repr__"
+DEF_DUNDER_STRREPR operator_methodcaller, repr, "__repr__"
+DEF_DUNDER_CALL operator_itemgetter
+DEF_DUNDER_CALL operator_attrgetter
+DEF_DUNDER_CALL operator_methodcaller
 DEF_DUNDER_ITER tuple_iter
 DEF_DUNDER_NEXT tuple_iter
 DEF_DUNDER_ITER range_iter

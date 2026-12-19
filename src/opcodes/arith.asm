@@ -22,6 +22,7 @@ section .text.hot
 
 section .text.hot
 
+extern obj_unary_op
 extern dunder_call_2
 extern eval_exception_unwind
 extern float_binop_accepts
@@ -36,8 +37,6 @@ extern bool_false
 extern int_type
 extern float_type
 extern float_number_methods
-extern raise_exception
-extern exc_TypeError_type
 extern obj_decref
 extern opcode_table
 
@@ -1321,24 +1320,9 @@ DEF_FUNC_BARE op_unary_negative
     push rdi
     sub rsp, 8
 
-    V_IS_INT rdi, rax
-    jae .neg_smallint_type
-    V_TEST_PTR rdi, rax
-    ja .neg_type_error
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .neg_have_type
-.neg_smallint_type:
-    lea rax, [rel int_type]
-.neg_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .neg_type_error
-    mov rax, [rax + PyNumberMethods.nb_negative]
-    test rax, rax
-    jz .neg_type_error
-
-    ; Call nb_negative(rdi = operand Value) -> rax = result Value
-    call rax
+    mov esi, PyNumberMethods.nb_negative
+    CSTRING rdx, "-"
+    call obj_unary_op
     ERR_NULL_JUMP
 
     ; DECREF old operand, keeping rsp 16-byte aligned
@@ -1364,8 +1348,6 @@ DEF_FUNC_BARE op_unary_negative
     mov [r13 - 8], rdi
     DISPATCH
 
-.neg_type_error:
-    RAISE exc_TypeError_type, "bad operand type for unary -"
 END_FUNC op_unary_negative
 
 ;; ============================================================================
@@ -1386,24 +1368,9 @@ DEF_FUNC_BARE op_unary_invert
     push rdi
     sub rsp, 8                 ; 16-byte align
 
-    V_IS_INT rdi, rax
-    jae .inv_smallint_type
-    V_TEST_PTR rdi, rax
-    ja .inv_type_error
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .inv_have_type
-.inv_smallint_type:
-    lea rax, [rel int_type]
-.inv_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .inv_type_error
-    mov rax, [rax + PyNumberMethods.nb_invert]
-    test rax, rax
-    jz .inv_type_error
-
-    ; Call nb_invert(rdi = operand Value) -> rax = result Value
-    call rax
+    mov esi, PyNumberMethods.nb_invert
+    CSTRING rdx, "~"
+    call obj_unary_op
     ERR_NULL_JUMP
     mov rdi, [rsp + 8]
     mov [rsp + 8], rax
@@ -1418,8 +1385,6 @@ DEF_FUNC_BARE op_unary_invert
     mov [r13 - 8], rdi
     DISPATCH
 
-.inv_type_error:
-    RAISE exc_TypeError_type, "bad operand type for unary ~"
 END_FUNC op_unary_invert
 
 ;; ============================================================================

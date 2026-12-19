@@ -105,6 +105,12 @@ extern json_encoder_type
     dq json_encoder_type
 extern json_scanner_type
     dq json_scanner_type
+extern operator_attrgetter_type
+    dq operator_attrgetter_type
+extern operator_itemgetter_type
+    dq operator_itemgetter_type
+extern operator_methodcaller_type
+    dq operator_methodcaller_type
 extern lru_cache_type
     dq lru_cache_type
 extern partial_type

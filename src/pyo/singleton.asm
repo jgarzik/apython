@@ -294,7 +294,7 @@ BI_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
 global bool_invert
 DEF_FUNC bool_invert, BI_FRAME
     mov [rbp - BI_SELF], rdi
-    CSTRING rdi, "Bitwise inversion '~' on bool is deprecated. This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int."
+    CSTRING rdi, "Bitwise inversion '~' on bool is deprecated and will be removed in Python 3.16. This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int."
     extern deprecation_warn
     call deprecation_warn       ; err: 0 means warning raised an exception
     test eax, eax

@@ -23,6 +23,8 @@ extern set_exception
 extern str_intern_cstr
 extern type_type
 extern value_type
+extern notimpl_singleton
+extern obj_binary_op
 
 section .text
 
@@ -257,7 +259,7 @@ OSR_VAL   equ 8
 OSR_OP    equ 16
 OSR_EXC   equ 24
 OSR_FRAME equ 32                ; + 4 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL obj_search, OSR_FRAME
+DEF_FUNC obj_search, OSR_FRAME
     push rbx
     push r12
     push r13
@@ -330,3 +332,137 @@ DEF_FUNC_LOCAL obj_search, OSR_FRAME
     call exc_format
     jmp .out
 END_FUNC obj_search
+
+;; obj_concat(rdi = a sequence, rsi = another, edx = 1 for +=, else 0) -> rax =
+;;   the two joined
+;; Fails: 0
+;;
+;; PySequence_Concat and PySequence_InPlaceConcat: the sequence's own method
+;; first, then what + does if both are sequences.
+OCC_LEFT  equ 8
+OCC_RIGHT equ 16
+OCC_OP    equ 24
+OCC_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC obj_concat, OCC_FRAME
+    mov [rbp - OCC_LEFT], rdi
+    mov [rbp - OCC_RIGHT], rsi
+    mov [rbp - OCC_OP], rdx
+    V_TEST_PTR rdi, rax
+    ja .refuse
+    mov rax, [rdi + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_sequence]
+    test rcx, rcx
+    jz .number
+    test edx, edx
+    jz .plain
+    mov rax, [rcx + PySequenceMethods.sq_inplace_concat]
+    test rax, rax
+    jnz .call
+.plain:
+    mov rax, [rcx + PySequenceMethods.sq_concat]
+    test rax, rax
+    jz .number
+.call:
+    call rax
+    test rax, rax
+    jz .declined
+    CMP_SYM rax, notimpl_singleton
+    je .refuse
+.out:
+    leave
+    ret
+.declined:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .out
+    jmp .refuse
+.number:
+    call is_sequence
+    test eax, eax
+    jz .refuse
+    mov rdi, [rbp - OCC_RIGHT]
+    call is_sequence
+    test eax, eax
+    jz .refuse
+    mov rdi, [rbp - OCC_LEFT]
+    mov rsi, [rbp - OCC_RIGHT]
+    imul edx, dword [rbp - OCC_OP], 13 ; NB_INPLACE_ADD
+    or edx, NB_CONCAT
+    call obj_binary_op          ; err: 0 is this function's too
+    leave
+    ret
+.refuse:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "'%T' object can't be concatenated"
+    mov rdx, [rbp - OCC_LEFT]
+    call exc_format
+    leave
+    ret
+END_FUNC obj_concat
+
+;; is_sequence(rdi = a Value) -> eax = 1 if it has items by index and is not a
+;;   dict, else 0
+;;
+;; A class with __getitem__ has it as a mapping's slot here, and as both there.
+;; ABI: leaf
+DEF_FUNC_BARE_LOCAL is_sequence
+    xor eax, eax
+    V_TEST_PTR rdi, rcx
+    ja .out
+    mov rcx, [rdi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jnz .out
+    mov rdx, [rcx + PyTypeObject.tp_as_sequence]
+    test rdx, rdx
+    jz .class
+    cmp qword [rdx + PySequenceMethods.sq_item], 0
+    jne .yes
+.class:
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .out
+    mov rdx, [rcx + PyTypeObject.tp_as_mapping]
+    test rdx, rdx
+    jz .out
+    cmp qword [rdx + PyMappingMethods.mp_subscript], 0
+    je .out
+.yes:
+    mov eax, 1
+.out:
+    ret
+END_FUNC is_sequence
+
+;; obj_unary_op(rdi = a Value, esi = the operator's offset in PyNumberMethods,
+;;   rdx = its symbol, for the refusal) -> rax = the result
+;; Fails: 0
+OUO_OBJ   equ 8
+OUO_SLOT  equ 16
+OUO_SYM   equ 24
+OUO_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC obj_unary_op, OUO_FRAME
+    mov [rbp - OUO_OBJ], rdi
+    mov [rbp - OUO_SLOT], rsi
+    mov [rbp - OUO_SYM], rdx
+    call value_type
+    mov rax, [rax + PyTypeObject.tp_as_number]
+    test rax, rax
+    jz .refuse
+    mov ecx, [rbp - OUO_SLOT]
+    mov rax, [rax + rcx]
+    test rax, rax
+    jz .refuse
+    mov rdi, [rbp - OUO_OBJ]
+    call rax
+    ERR_PENDING .out
+    test rax, rax
+    jz .refuse                  ; the slot of a class without the method
+.out:
+    leave
+    ret
+.refuse:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "bad operand type for unary %s: '%T'"
+    mov rdx, [rbp - OUO_SYM]
+    mov rcx, [rbp - OUO_OBJ]
+    call exc_format
+    leave
+    ret
+END_FUNC obj_unary_op

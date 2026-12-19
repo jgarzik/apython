@@ -51,8 +51,8 @@ endstruc
     call it_swap
 %endmacro
 
-; IT_TYPE label, name, slots, next, new, flags, repr
-%macro IT_TYPE 7
+; IT_TYPE label, name, slots, next, new, flags, repr[, call]
+%macro IT_TYPE 7-8 0
 align 8
 global %1
 %1:
@@ -65,7 +65,7 @@ global %1
     dq %7                       ; tp_repr
     dq 0                        ; tp_str
     dq 0                        ; tp_hash
-    dq 0                        ; tp_call
+    dq %8                       ; tp_call
     dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr
     dq 0                        ; tp_richcompare
