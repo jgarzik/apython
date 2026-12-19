@@ -143,7 +143,7 @@ bm_n_marshal:  db "marshal", 0
 bm_n_signal:   db "_signalcore", 0
 bm_n_spwd:     db "spwd", 0
 bm_n_zlib:     db "_zlibcore", 0
-bm_n_hashlib:  db "_hashlibcore", 0
+bm_n_hashlib:  db "_hashlib", 0
 bm_n_ssl:      db "_sslcore", 0
 bm_n_stat:     db "_stat", 0
 bm_n_statistics: db "_statistics", 0

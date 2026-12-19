@@ -1,7 +1,7 @@
 """_ssl - TLS over OpenSSL, the module CPython's Lib/ssl.py is written against.
 
-The public half of the `_sslcore`/`_ssl` split, the same one `_zlibcore`/
-`zlib` and `_hashlibcore`/`_hashlib` use.  `src/modules/ssl.asm` is a table of
+The public half of the `_sslcore`/`_ssl` split, the same one `_sqlite3core`/
+`_sqlite3` use.  `src/modules/ssl.asm` is a table of
 libssl and libcrypto calls behind a handle table -- every row there is one C
 function, called with plain ints, strs and bytes -- and everything a program
 sees is here: _SSLContext, _SSLSocket, MemoryBIO, SSLSession, the exception

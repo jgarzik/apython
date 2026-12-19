@@ -378,7 +378,7 @@ OCD_RES   equ 16
 OCD_A     equ 16 + Py_buffer_size
 OCD_B     equ 16 + 2*Py_buffer_size
 OCD_FRAME equ ((OCD_B + 15) / 16) * 16  ; + 0 pushes, 16-aligned
-DEF_FUNC_LOCAL operator_compare_digest, OCD_FRAME
+DEF_FUNC operator_compare_digest, OCD_FRAME
     mov [rbp - OCD_ARGS], rdi
     mov rsi, [rdi + ARG1]
     mov rdi, [rdi]

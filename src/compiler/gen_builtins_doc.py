@@ -146,6 +146,7 @@ core_types = [
     *(t for t in vars(itertools).values()
       if isinstance(t, type) and t.__module__ == "itertools"),
     operator.itemgetter, operator.attrgetter, operator.methodcaller,
+    _hashlib.HASH, _hashlib.HASHXOF, _hashlib.HMAC,
     object, type, int, bool, float, complex, str, bytes, bytearray,
     list, tuple, dict, set, frozenset, range, slice, memoryview,
     reversed, enumerate, zip, filter, map,

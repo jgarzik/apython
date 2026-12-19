@@ -1,7 +1,7 @@
 """pyexpat - the XML parser the whole of `xml` is built on.
 
 The public half of the `_pyexpatcore`/`pyexpat` split, the same one
-`_zlibcore`/`zlib` and `_hashlibcore`/`_hashlib` use.
+`_zlibcore`/`zlib` and `_sslcore`/`_ssl` use.
 `src/modules/pyexpat.asm` and `src/modules/pyexpat_cb.asm` do what is
 genuinely C -- libexpat's parser and the 22 callback trampolines -- and
 everything here is the surface CPython's `xml` package is written against.

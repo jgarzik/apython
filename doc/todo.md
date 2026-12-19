@@ -41,7 +41,7 @@ entry in the commit that fixes it and adds its test.
 - `sys.excepthook` accepts any number of arguments.
 - Functions written in Python in `lib/` that stand in for native ones word a
   wrong argument count as a Python function does: `_io.open_code`,
-  `signal.getsignal`, `time.strptime`, the `_hashlib` constructors.
+  `signal.getsignal`, `time.strptime`.
 
 ### Memory
 
@@ -71,7 +71,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Native or mixed paths to profile:** small `hashlib` digests, `subprocess`, `tokenize`, and `sqlite3`.
+- **Native or mixed paths to profile:** `subprocess`, `tokenize` and `sqlite3`.
 - **The collector:** `itertools` combinatorics, half of whose time goes to
   collections while the results pile up.
 
