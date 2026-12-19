@@ -1921,12 +1921,22 @@ END_FUNC filter_dealloc
 ;; Fails: 0
 ;; nargs=1: reversed(sequence)
 
+DEF_FUNC_BARE builtin_reversed
+    lea rdx, [rel reversed_iter_type]
+    jmp builtin_reversed_for_type
+END_FUNC builtin_reversed
+
+;; builtin_reversed_for_type(rdi = args, rsi = nargs, rdx = cls) -> an iterator
+;; Fails: 0
+;; An object's own __reversed__ answers whatever the class, as CPython's does.
 BR_S1     equ 16            ; spill slots, by nesting depth
-BR_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
-DEF_FUNC builtin_reversed, BR_FRAME
+BR_CLS    equ 24            ; reversed, or the subclass being made
+BR_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL builtin_reversed_for_type, BR_FRAME
     push rbx
     push r12
     push r13
+    mov [rbp - BR_CLS], rdx
 
     NO_KEYWORDS_RET "reversed() takes no keyword arguments", .rev_fail
 
@@ -2064,18 +2074,23 @@ section .text
     INCREF r12
 
     ; Allocate ReversedIterObject
-    mov edi, ITER_OBJ_SIZE
+    mov rdi, [rbp - BR_CLS]
     lea rsi, [rel reversed_iter_type]
-    call gc_alloc
+    mov edx, ITER_OBJ_SIZE
+    call descr_alloc
 
     mov [rax + IT_FIELD1], r12       ; it_seq
     mov [rax + IT_FIELD2], r13       ; it_index
+    ; A subclass instance was tracked as it was made.
+    CMP_SYM qword [rbp - BR_CLS], reversed_iter_type
+    jne .rev_tracked
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
     mov [rbp - BR_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - BR_S1]
+.rev_tracked:
 
     pop r13
     pop r12
@@ -2100,7 +2115,7 @@ section .text
     pop rbx
     leave
     ret
-END_FUNC builtin_reversed
+END_FUNC builtin_reversed_for_type
 
 ;; reversed_iternext(self) -> rax = Value or NULL
 RI_EXC   equ 8
@@ -2456,9 +2471,9 @@ END_FUNC filter_method_new
 
 ;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_reversed
+    xchg rdi, rsi               ; the arguments, and the class in rsi
+    xchg rsi, rdx               ; nargs, and the class in rdx
+    jmp builtin_reversed_for_type
 END_FUNC reversed_type_call
 
 ;; ============================================================================
