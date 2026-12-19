@@ -213,18 +213,57 @@ def emit_comp(prefix, comp):
     print()
 
 
-def emit_combining(prefix, combining):
-    """Only the nonzero classes, sorted, binary searched: everything else is
-    a starter and the answer is 0."""
-    rows = sorted(combining.items())
-    print(";; %s: %d code points with a nonzero combining class" % (prefix, len(rows)))
+# The high byte of a code point's class word; unicodenorm.asm has the same
+# five.  The first four say that a string holding the character may not be in
+# that form already, the last that it can be the second half of a pair.
+CLS_NFD, CLS_NFKD, CLS_NFC, CLS_NFKC, CLS_SECOND = 1, 2, 4, 8, 16
+
+
+def emit_classes(prefix, ucd, comp, combining):
+    """One word per code point, two tables deep: the combining class in the low
+    byte and the CLS_ flags in the high one.
+
+    A string of characters without a form's flag is in that form: each is its
+    own normal form, none has a combining class to be ordered by, and none
+    composes with the one before it.
+    """
+    second = {b for _, b in comp}
+    second.update(range(VBASE, VBASE + VCOUNT))
+    second.update(range(TBASE + 1, TBASE + TCOUNT))
+
+    def word(cp):
+        ch = chr(cp)
+        ccc = combining.get(cp, 0)
+        flags = CLS_SECOND if cp in second else 0
+        for plain, full, bits in (("NFD", "NFC", (CLS_NFD, CLS_NFC)),
+                                  ("NFKD", "NFKC", (CLS_NFKD, CLS_NFKC))):
+            d = ucd.normalize(plain, ch)
+            if d != ch or ccc:
+                flags |= bits[0]
+            if (ucd.normalize(full, ch) != ch or ccc or cp in second
+                    or ord(d[0]) in second or ord(d[0]) in combining):
+                flags |= bits[1]
+        return flags << 8 | ccc
+
+    blocks = {}
+    index = []
+    for base in range(0, MAX, 256):
+        block = tuple(word(cp) for cp in range(base, base + 256))
+        index.append(blocks.setdefault(block, len(blocks)))
+    assert len(blocks) <= 256
+    print(";; %s: the combining class and normal-form flags of every code point,"
+          % prefix)
+    print(";; in blocks of 256, %d of them distinct" % len(blocks))
+    print("global %s_class_index" % prefix)
+    print("%s_class_index:" % prefix)
+    for i in range(0, len(index), 16):
+        print("    db " + ", ".join("%d" % b for b in index[i:i + 16]))
     print("align 8")
-    print("global %s_ccc" % prefix)
-    print("%s_ccc:" % prefix)
-    for cp, ccc in rows:
-        print("    dd 0x%06x, %d" % (cp, ccc))
-    print("global %s_ccc_count" % prefix)
-    print("%s_ccc_count: dq %d" % (prefix, len(rows)))
+    print("global %s_classes" % prefix)
+    print("%s_classes:" % prefix)
+    for block in blocks:
+        for i in range(0, 256, 8):
+            print("    dw " + ", ".join("0x%04x" % w for w in block[i:i + 8]))
     print()
 
 
@@ -248,7 +287,7 @@ def main():
     emit_decomp("udn", canon, compat)
     emit_raw("udn", raw)
     emit_comp("udn", comp)
-    emit_combining("udn", combining)
+    emit_classes("udn", unicodedata, comp, combining)
 
 
 if __name__ == "__main__":
