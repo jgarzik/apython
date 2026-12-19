@@ -1798,6 +1798,7 @@ DEF_FUNC io_make_nldecoder, MNLD_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyNLDecoderObject_size
+    MARK_OPAQUE rbx, rax
     mov [rel io_nldecoder_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel nld_base_dealloc], rax

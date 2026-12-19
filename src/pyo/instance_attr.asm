@@ -2074,15 +2074,11 @@ DEF_FUNC instance_set_class, ISC_FRAME
 END_FUNC instance_set_class
 
 ;; ============================================================================
-;; object_collect_slotnames(rdi = instance) -> rax = dict / 0 / -1, edx = handled
-;;
-;; Checks cls->tp_dict["__slotnames__"] (matching CPython's _PyType_GetSlotNames
-;; fast path).  Returns:
-;;   edx = 0, rax = 0   -> no __slotnames__ on cls (caller should fall back)
-;;   edx = 1, rax = 0   -> __slotnames__ is None or yielded no attributes
-;;   edx = 1, rax = ptr -> owned dict of {name: getattr(self, name)}
-;;   rax = -1           -> error pending (TypeError, RuntimeError, or from getattr)
+;; object_collect_slotnames(rdi = instance) -> rax = a new {slot: value} of the
+;;   slots that are set, or 0 when there are none
 ;; Fails: -1
+;; The names are the class's own __slotnames__, and copyreg's to find when it
+;; has none, as _PyType_GetSlotNames has it.
 ;; ============================================================================
 OCSN_SELF  equ 8
 OCSN_LIST  equ 16
@@ -2098,8 +2094,8 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov [rbp - OCSN_SELF], rdi
     mov qword [rbp - OCSN_DICT], 0
     mov rax, [rdi + PyObject.ob_type]
-    mov rdi, [rax + PyTypeObject.tp_dict]
-    test rdi, rdi
+    ; A type no class statement made has no __slots__ to name.
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ocsn_not_handled
 
     CSTRING rdi, "__slotnames__"
@@ -2120,7 +2116,13 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     add rsp, 8
     pop rax
     test rax, rax
-    jz .ocsn_not_handled
+    jnz .ocsn_have_names
+    mov rdi, [rbp - OCSN_SELF]
+    mov rdi, [rdi + PyObject.ob_type]
+    extern reduce_slotnames
+    call reduce_slotnames
+    ERR_NULL .ocsn_err
+.ocsn_have_names:
 
     ; None -> explicitly no slots
     LOAD_NONE rcx
@@ -2216,7 +2218,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov rdi, [rbp - OCSN_LIST]
     call obj_decref
     mov rax, [rbp - OCSN_DICT]
-    mov edx, 1
     pop r12
     pop rbx
     leave
@@ -2226,7 +2227,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov rdi, rax
     call obj_decref
     xor eax, eax
-    mov edx, 1
     pop r12
     pop rbx
     leave
@@ -2234,7 +2234,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
 
 .ocsn_not_handled:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
@@ -2242,10 +2241,16 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
 
 .ocsn_changed:
     extern exc_RuntimeError_type
-    SET_EXC exc_RuntimeError_type, "__slotnames__ changed size during iteration"
+    SET_EXC exc_RuntimeError_type, "__slotsname__ changed size during iteration"
     jmp .ocsn_err_list
 .ocsn_bad_type:
-    SET_EXC exc_TypeError_type, "__slotnames__ should be a list or None"
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%N.__slotnames__ should be a list or None, not %T"
+    mov rdx, [rbp - OCSN_SELF]
+    mov rdx, [rdx + PyObject.ob_type]
+    mov rcx, [rbp - OCSN_LIST]
+    extern exc_format
+    call exc_format
     jmp .ocsn_err_list
 .ocsn_err_val:
     mov rdi, rbx
@@ -2262,7 +2267,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     call obj_decref
 .ocsn_err:
     mov rax, -1
-    xor edx, edx
     pop r12
     pop rbx
     leave

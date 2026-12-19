@@ -17,6 +17,8 @@ Both constructors are CLASSES, which is forced rather than chosen: callers read
 plain factory function like `_sha2.sha256` cannot serve.
 """
 
+from _iocore import _opaque_type
+
 BLAKE2B_SALT_SIZE = 16
 BLAKE2B_PERSON_SIZE = 16
 BLAKE2B_MAX_KEY_SIZE = 64
@@ -314,6 +316,7 @@ class _Blake2(metaclass=_Immutable):
         return self.digest().hex()
 
 
+@_opaque_type
 class blake2b(_Blake2):
     name = "blake2b"
     block_size = 128
@@ -328,6 +331,7 @@ class blake2b(_Blake2):
     MAX_DIGEST_SIZE = BLAKE2B_MAX_DIGEST_SIZE
 
 
+@_opaque_type
 class blake2s(_Blake2):
     name = "blake2s"
     block_size = 64

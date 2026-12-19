@@ -6,6 +6,8 @@ data structure and the API, with one current context that `Context.run`
 swaps in and out around the call it is given.
 """
 
+from _iocore import _opaque_type
+
 class _Missing:
     """The sentinel Token.old_value carries when the variable was unset.
     CPython's reprs as <Token.MISSING>, and code checking for it compares
@@ -23,6 +25,7 @@ _NO_DEFAULT = _Missing()
 _GenericAlias = type(list[int])
 
 
+@_opaque_type
 class Token:
     """What `ContextVar.set` hands back, so the change can be undone."""
 
@@ -54,6 +57,7 @@ class Token:
     __class_getitem__ = classmethod(_GenericAlias)
 
 
+@_opaque_type
 class ContextVar:
     """One variable, looked up in whichever context is current."""
 
@@ -131,6 +135,7 @@ class ContextVar:
     __class_getitem__ = classmethod(_GenericAlias)
 
 
+@_opaque_type
 class Context:
     """A mapping from ContextVar to value, and nothing else."""
 

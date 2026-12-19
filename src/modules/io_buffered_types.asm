@@ -8,6 +8,9 @@
 %include "io.inc"
 
 ; --- from io.asm / io_bytesio.asm ---
+extern im_n_reduce
+extern im_n_reduce_ex
+extern io_cannot_pickle_fn
 extern dict_set
 extern dict_set_str
 extern io_bases1
@@ -159,7 +162,6 @@ bt_n_isatty:            db "isatty", 0
 bt_n_dealloc_warn:      db "_dealloc_warn", 0
 bt_n_flush_and_close:   db "flush_and_close", 0
 bt_n_repr:              db "__repr__", 0
-bt_n_getstate:          db "__getstate__", 0
 bt_a_doc:               db "__doc__", 0
 bt_msg_size_or_none:    db "argument should be integer or None, not '", 1, "'", 0
 bt_doc_br:              db "BufferedReader(raw, buffer_size=DEFAULT_BUFFER_SIZE)", 10, "--", 10, 10, "Create a new buffered reader using the given readable raw IO object.", 0
@@ -191,7 +193,6 @@ bt_msg_closed_seek:     db "seek of closed file", 0
 bt_msg_closed_flush:    db "flush of closed file", 0
 bt_msg_closed_ri:       db "readinto of closed file", 0
 bt_msg_closed_op:       db "I/O operation on closed file.", 0
-bt_msg_no_pickle:       db "cannot pickle buffered stream object", 0
 bt_msg_str_to_bin:      db "a bytes-like object is required, not 'str'", 0
 bt_msg_repr_lt:         db "<", 0
 bt_msg_repr_dot:        db ".", 0
@@ -2335,21 +2336,6 @@ DEF_FUNC_LOCAL buf_mode_get_fn, 16 ; + 2 pushes = 32, 16-aligned
 END_FUNC buf_mode_get_fn
 
 ;; ============================================================================
-;; Buffered.__getstate__(self) -> TypeError
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL buf_getstate_fn, 8 ; + 1 push = 16, 16-aligned
-    push rbx
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel bt_msg_no_pickle]
-    call set_exception
-    RET_NULL
-    pop rbx
-    leave
-    ret
-END_FUNC buf_getstate_fn
-
-;; ============================================================================
 ;; Buffered.__repr__(self) -> "<mod.qual name=...>" or "<mod.qual>"
 ;; Fails: 0
 ;; ============================================================================
@@ -2656,7 +2642,8 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     IO_METHOD im_n_seekable,        buf_seekable_fn
     IO_METHOD bt_n_dealloc_warn,    buf_dealloc_warn_fn
     IO_METHOD bt_n_repr,            buf_repr_fn
-    IO_METHOD bt_n_getstate,        buf_getstate_fn
+    IO_METHOD im_n_reduce,          io_cannot_pickle_fn
+    IO_METHOD im_n_reduce_ex,       io_cannot_pickle_fn
 
     ; Common properties
     IO_PROPERTY bt_a_raw,           buf_raw_get_fn
@@ -2743,6 +2730,7 @@ DEF_FUNC_LOCAL bt_build_type, BBT_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyBufferedObject_size
+    MARK_OPAQUE rbx, rax
     cmp qword [rel buffered_base_dealloc], 0
     jne .bbt_have_dealloc
     mov rax, [rbx + PyTypeObject.tp_dealloc]

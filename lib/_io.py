@@ -627,6 +627,7 @@ class _BufferedIOBasePy(_iocore._BufferedIOBase, _IOBasePy):
 _push_down(_BufferedIOBasePy, _iocore._BufferedIOBase)
 
 
+@_iocore._opaque_type
 class BufferedRWPair(_BufferedIOBase):
     """Two unrelated raw streams read from and written to as one object.
 

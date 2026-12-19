@@ -2539,6 +2539,7 @@ DEF_FUNC async_future_init, AFI_FRAME
 
     ; Patch layout and lifecycle slots on Future.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFutureObject_size
+    MARK_OPAQUE rbx, rax
     lea rax, [rel future_dealloc]
     mov [rbx + PyTypeObject.tp_dealloc], rax
     lea rax, [rel future_traverse]

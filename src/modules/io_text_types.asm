@@ -10,6 +10,9 @@
 %include "io.inc"
 
 ; --- from io.asm / io_buffered.asm / io_text_codec.asm / io_text.asm ---
+extern im_n_reduce
+extern im_n_reduce_ex
+extern io_cannot_pickle_fn
 extern dict_set
 extern dict_set_str
 extern io_bases1
@@ -113,7 +116,6 @@ tw_n_fileno:            db "fileno", 0
 tw_n_isatty:            db "isatty", 0
 tw_n_dealloc_warn:      db "_dealloc_warn", 0
 tw_n_repr:              db "__repr__", 0
-tw_n_getstate:          db "__getstate__", 0
 tw_n_iter:              db "__iter__", 0
 tw_n_next:              db "__next__", 0
 tw_n_read1_chk:         db "read1", 0
@@ -173,7 +175,6 @@ tw_msg_bad_whence:      db "unsupported whence", 0
 tw_msg_neg_seek:        db "negative seek position", 0
 tw_msg_reconf_read:     db "It is not possible to set the encoding or newline of stream after the first read", 0
 tw_msg_bad_chunk:       db "a strictly positive integer is required", 0
-tw_msg_no_pickle:       db "cannot pickle '_io.TextIOWrapper' object", 0
 tw_msg_str_expected:    db "write() argument must be str", 0
 tw_msg_int_ovf:         db "Python int too large to convert to C int", 0
 tw_msg_repr_lt:         db "<", 0
@@ -2907,21 +2908,6 @@ DEF_FUNC_LOCAL tw_chunk_size_set_fn, 8 ; + 1 push = 16, 16-aligned
 END_FUNC tw_chunk_size_set_fn
 
 ;; ============================================================================
-;; tw_getstate_fn(rdi = args, rsi = nargs) -> TypeError
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL tw_getstate_fn, 8 ; + 1 push = 16, 16-aligned
-    push rbx
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel tw_msg_no_pickle]
-    call set_exception
-    RET_NULL
-    pop rbx
-    leave
-    ret
-END_FUNC tw_getstate_fn
-
-;; ============================================================================
 ;; tw_repr_append(rdi = acc str owned, rsi = cstr to append) -> rax = new str or 0
 ;; Fails: 0
 ;; Consumes rdi (always decrefs it).
@@ -3455,7 +3441,8 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     IO_METHOD tw_n_isatty,         tw_isatty_fn
     IO_METHOD tw_n_dealloc_warn,   tw_dealloc_warn_fn
     IO_METHOD tw_n_repr,           tw_repr_fn
-    IO_METHOD tw_n_getstate,       tw_getstate_fn
+    IO_METHOD im_n_reduce,         io_cannot_pickle_fn
+    IO_METHOD im_n_reduce_ex,      io_cannot_pickle_fn
 
     IO_PROPERTY tw_a_encoding,       tw_encoding_get_fn
     IO_PROPERTY tw_a_errors,         tw_errors_get_fn
@@ -3525,6 +3512,7 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyTextIOWrapperObject_size
+    MARK_OPAQUE rbx, rax
     mov [rel io_textiowrapper_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel tw_base_dealloc], rax

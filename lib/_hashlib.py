@@ -21,6 +21,7 @@ and only falls back to the builtin on AttributeError or ValueError.
 import _hashlibcore as _core
 import _impcore
 import _thread
+from _iocore import _opaque_type
 
 __all__ = ("HASH", "HASHXOF", "HMAC", "UnsupportedDigestmodError",
            "new", "openssl_md_meth_names", "get_fips_mode",
@@ -56,6 +57,7 @@ class UnsupportedDigestmodError(ValueError):
     """
 
 
+@_opaque_type
 class HASH(metaclass=_HashType):
     """A digest object: update, digest, hexdigest, copy, and four attributes.
 
@@ -120,6 +122,7 @@ class HASH(metaclass=_HashType):
             pass
 
 
+@_opaque_type
 class HASHXOF(HASH):
     """A shake object.
 
@@ -148,6 +151,7 @@ class HASHXOF(HASH):
             return _core.xof_digest(self._h, n).hex()
 
 
+@_opaque_type
 class HMAC(metaclass=_HashType):
     """An HMAC object, with the same surface as HASH.
 
@@ -193,7 +197,8 @@ class HMAC(metaclass=_HashType):
             return HMAC._wrap(_core.hmac_copy(self._h))
 
     def __repr__(self):
-        return "<%s _hashlib.HMAC object @ 0x%x>" % (self.name, id(self))
+        return "<%s HMAC object @ 0x%x>" % (
+            self.name.removeprefix("hmac-"), id(self))
 
     def __del__(self):
         try:

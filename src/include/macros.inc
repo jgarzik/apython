@@ -429,6 +429,12 @@ ARG15 equ 120
     lea %1, [rel %%str]
 %endmacro
 
+; MARK_OPAQUE type, scratch -- set TYPE_FLAG_OPAQUE on a live heaptype
+%macro MARK_OPAQUE 2
+    mov %2, TYPE_FLAG_OPAQUE
+    lock or [%1 + PyTypeObject.tp_flags], %2
+%endmacro
+
 ; CSTRING_DUNDER reg, suffix -- the address of "__<suffix>__".
 ;
 ; A dunder generator knows its own suffix as a bare token, and NASM does not

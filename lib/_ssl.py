@@ -33,6 +33,7 @@ import _socketcore as _sc
 import _weakref
 import os as _os
 import time as _time
+from _iocore import _opaque_type
 
 # --- constants, as this OpenSSL defines them -------------------------------
 
@@ -519,6 +520,7 @@ def _x509_der(x509_h):
 
 # --- the context ------------------------------------------------------------
 
+@_opaque_type
 class _SSLContext(metaclass=_ImmutableType):
     """The SSLContext CPython implements in C; ssl.SSLContext subclasses it."""
 
@@ -1194,6 +1196,7 @@ class _Deadline:
 
 # --- the connection ---------------------------------------------------------
 
+@_opaque_type
 class _SSLSocket(metaclass=_ImmutableType):
     """One TLS connection, over a socket or over a pair of MemoryBIOs."""
 
@@ -1833,6 +1836,7 @@ def _der_to_pem(der):
             + "\n-----END CERTIFICATE-----\n")
 
 
+@_opaque_type
 class Certificate(metaclass=_ImmutableType):
     """One X.509 certificate of a chain, held as its DER."""
 
@@ -1901,6 +1905,7 @@ def _rfc2253(der):
 
 # --- memory BIOs ------------------------------------------------------------
 
+@_opaque_type
 class MemoryBIO(metaclass=_ImmutableType):
     """A buffer OpenSSL reads from or writes to, in place of a socket."""
 
@@ -1968,6 +1973,7 @@ class MemoryBIO(metaclass=_ImmutableType):
 
 # --- sessions ---------------------------------------------------------------
 
+@_opaque_type
 class SSLSession(metaclass=_ImmutableType):
     """A TLS session, to resume on another connection."""
 

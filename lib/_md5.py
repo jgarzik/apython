@@ -10,6 +10,8 @@ constants of the algorithm -- so both are tables here and the round is one
 loop.
 """
 
+from _iocore import _opaque_type
+
 def _tobytes(data):
     """The bytes-like argument every update() and constructor takes.
 
@@ -70,6 +72,7 @@ def _rotl(x, n):
     return ((x << n) | (x >> (32 - n))) & _M32
 
 
+@_opaque_type
 class MD5Type(metaclass=_Immutable):
     name = "md5"
     block_size = 64

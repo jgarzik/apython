@@ -5,6 +5,8 @@ is here for the same reason _sha2 is: `hashlib` will not give out a digest it
 has no module for, and several of CPython's own Lib/ modules ask for one.
 """
 
+from _iocore import _opaque_type
+
 def _tobytes(data):
     """The bytes-like argument every update() and constructor takes.
 
@@ -48,6 +50,7 @@ def _rotl(x, n):
     return ((x << n) | (x >> (32 - n))) & _M32
 
 
+@_opaque_type
 class SHA1Type(metaclass=_Immutable):
     name = "sha1"
     block_size = 64

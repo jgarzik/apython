@@ -3275,6 +3275,6 @@ sp_copy_str:       db "__copy__", 0
 sp_deepcopy_str:   db "__deepcopy__", 0
 
 ; Scanner type rodata
-sc_type_name:      db "re.Scanner", 0
+sc_type_name:      db "_sre.SRE_Scanner", 0
 sc_match_str:      db "match", 0
 sc_search_str:     db "search", 0

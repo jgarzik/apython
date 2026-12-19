@@ -34,6 +34,7 @@ import sys as _sys
 import types as _types
 
 import _pyexpatcore as _core
+from _iocore import _opaque_type
 
 EXPAT_VERSION = _core.EXPAT_VERSION
 features = _core.features
@@ -280,6 +281,7 @@ def _check_expat_string(value, method, argument, optional=False):
         raise ValueError("embedded null character")
 
 
+@_opaque_type
 class xmlparser:
     """The parser object, with libexpat's parser held as an integer handle."""
 

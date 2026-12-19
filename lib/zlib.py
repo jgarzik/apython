@@ -12,6 +12,8 @@ class defined in Python.  Entry points map stream runtime errors to
 `zlib.error` while keeping argument-validation failures as `ValueError`.
 """
 
+from _iocore import _opaque_type
+
 import sys as _sys
 import _zlibcore
 
@@ -154,12 +156,6 @@ class _Stream:
         if h >= 0:
             _zlibcore.stream_free(h)
 
-    def __reduce__(self):
-        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
-
-    def __reduce_ex__(self, protocol):
-        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
-
     def __del__(self):
         try:
             self._close()
@@ -167,6 +163,7 @@ class _Stream:
             pass
 
 
+@_opaque_type
 class Compress(_Stream):
     """What compressobj() returns."""
 
@@ -217,6 +214,7 @@ class Compress(_Stream):
         return self.copy()
 
 
+@_opaque_type
 class Decompress(_Stream):
     """What decompressobj() returns."""
 
@@ -284,6 +282,7 @@ class Decompress(_Stream):
         return self.copy()
 
 
+@_opaque_type
 class _ZlibDecompressor(_Stream):
     """The one-shot-per-block decompressor gzip and tarfile read through."""
 

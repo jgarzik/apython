@@ -1297,6 +1297,10 @@ TYPE_FLAG_MUTABLE_TYPE     equ (1 << 35)
 TYPE_FLAG_HAS_ABSTRACTMETHODS equ (1 << 36)
 TYPE_FLAG_EXC_SUBCLASS        equ (1 << 37)
 TYPE_FLAG_IMMUTABLETYPE       equ (1 << 38)
+; A heaptype that stands for one of CPython's C types and keeps more than its
+; dict and slots show: object.__reduce_ex__ refuses it and what derives from it.
+TYPE_FLAG_OPAQUE_BIT          equ 39
+TYPE_FLAG_OPAQUE              equ (1 << TYPE_FLAG_OPAQUE_BIT)
 
 TYPE_FLAG_BUILTIN_SUB_MASK equ \
     (TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \

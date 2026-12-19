@@ -15,6 +15,7 @@ suite over both.
 """
 
 import _socketcore as _c
+from _iocore import _opaque_type
 
 POLLIN = _c.POLLIN
 POLLPRI = _c.POLLPRI
@@ -152,6 +153,7 @@ def _validate_eventmask(eventmask):
     return eventmask
 
 
+@_opaque_type
 class _poll:
     """The poll object: a registry of descriptors and the events wanted."""
 
@@ -224,6 +226,7 @@ def poll():
 poll = staticmethod(poll)
 
 
+@_opaque_type
 class epoll:
     """epoll(7), with the same surface CPython's select.epoll has.
 

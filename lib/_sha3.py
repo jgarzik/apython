@@ -17,6 +17,8 @@ constructor here is a CLASS rather than a function, because CPython's are:
 then read attributes off it.
 """
 
+from _iocore import _opaque_type
+
 def _tobytes(data):
     """The bytes-like argument every update() and constructor takes.
 
@@ -270,6 +272,7 @@ class _Shake(_Keccak):
         return self._squeeze(self._check_length(length)).hex()
 
 
+@_opaque_type
 class sha3_224(_Sha3):
     name = "sha3_224"
     digest_size = 28
@@ -277,6 +280,7 @@ class sha3_224(_Sha3):
     _rate = 144
 
 
+@_opaque_type
 class sha3_256(_Sha3):
     name = "sha3_256"
     digest_size = 32
@@ -284,6 +288,7 @@ class sha3_256(_Sha3):
     _rate = 136
 
 
+@_opaque_type
 class sha3_384(_Sha3):
     name = "sha3_384"
     digest_size = 48
@@ -291,6 +296,7 @@ class sha3_384(_Sha3):
     _rate = 104
 
 
+@_opaque_type
 class sha3_512(_Sha3):
     name = "sha3_512"
     digest_size = 64
@@ -298,12 +304,14 @@ class sha3_512(_Sha3):
     _rate = 72
 
 
+@_opaque_type
 class shake_128(_Shake):
     name = "shake_128"
     block_size = 168
     _rate = 168
 
 
+@_opaque_type
 class shake_256(_Shake):
     name = "shake_256"
     block_size = 136

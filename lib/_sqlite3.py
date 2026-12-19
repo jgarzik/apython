@@ -14,6 +14,7 @@ import warnings as _warnings
 import weakref as _weakref
 
 import _sqlite3core as _core
+from _iocore import _opaque_type
 
 # ---------------------------------------------------------------------------
 # Version & module metadata
@@ -590,6 +591,7 @@ def _lstrip_sql_bytes(b, pos=0):
     return -1
 
 
+@_opaque_type
 class _Statement:
     __module__ = "sqlite3"
     __slots__ = ("_h", "_is_dml")
@@ -694,6 +696,7 @@ def _to_bytes_like(data, allow_str=False):
 # ---------------------------------------------------------------------------
 
 
+@_opaque_type
 class Blob:
     __module__ = "sqlite3"
     __iter__ = None
@@ -894,6 +897,7 @@ class Blob:
 # ---------------------------------------------------------------------------
 
 
+@_opaque_type
 class Row:
     __module__ = "sqlite3"
     __slots__ = ("_data", "_description")
@@ -964,6 +968,7 @@ class Row:
 # ---------------------------------------------------------------------------
 
 
+@_opaque_type
 class Cursor:
     """SQLite database cursor class."""
 
@@ -1497,6 +1502,7 @@ class Cursor:
 # ---------------------------------------------------------------------------
 
 
+@_opaque_type
 class Connection:
     """SQLite database connection object."""
 

@@ -21,6 +21,7 @@ to LZMAError rather than silently becoming something else.
 """
 
 import _lzmacore
+from _iocore import _opaque_type
 
 __all__ = [
     "CHECK_NONE", "CHECK_CRC32", "CHECK_CRC64", "CHECK_SHA256",
@@ -296,10 +297,8 @@ class _Stream:
         except Exception:
             pass
 
-    def __reduce__(self):
-        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
 
-
+@_opaque_type
 class LZMACompressor(_Stream):
     """Incremental compression, in any of the three container formats."""
 
@@ -350,6 +349,7 @@ class LZMACompressor(_Stream):
         return out
 
 
+@_opaque_type
 class LZMADecompressor(_Stream):
     """Incremental decompression.
 

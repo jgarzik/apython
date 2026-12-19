@@ -1472,7 +1472,7 @@ END_FUNC partial_set_dict
 
 ;; ============================================================================
 ;; partial_method_reduce(rdi = args, rsi = nargs) -> 3-tuple
-;; (type(self), (func,), (func, args, kw_or_None, dict_or_None))
+;; (type(self), (func,), (func, args, kw, dict_or_None))
 ;; ============================================================================
 PRD_T1    equ 8
 PRD_STATE equ 16
@@ -1491,7 +1491,7 @@ DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx
 
-    ; state = (func, args, kw or None, dict or None)
+    ; state = (func, args, kw, dict or None)
     mov edi, 4
     call tuple_new
     mov [rbp - PRD_STATE], rax
@@ -1506,10 +1506,6 @@ DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     mov [r8 + 8], rcx
 
     mov rcx, [rbx + PyPartialObject.p_kw]
-    cmp qword [rcx + PyDictObject.ob_size], 0
-    jne .have_kw
-    LOAD_NONE rcx
-.have_kw:
     INCREF rcx
     mov [r8 + 16], rcx
 

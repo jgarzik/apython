@@ -2058,8 +2058,8 @@ DEF_FUNC methods_init, MI_FRAME
     extern object_method_ge
     ADD_FN_N mn___ge__, object_method_ge, 2, 2
     ADD_FN_KW mn___init__, object_method_init
-    ADD_FN mn___reduce_ex__, object_method_reduce_ex
-    ADD_FN mn___reduce__, object_method_reduce
+    ADD_FN_N mn___reduce_ex__, object_method_reduce_ex, 2, 2
+    ADD_FN_N mn___reduce__, object_method_reduce, 1, 1
     ADD_FN_N mn___getstate__, object_method_getstate, 1, 1
 
     ; __subclasshook__ is a classmethod: it takes the class explicitly.

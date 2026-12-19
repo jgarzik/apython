@@ -84,6 +84,11 @@ im_n_Unsupported:   db "UnsupportedOperation", 0
 im_n_BlockingIO:    db "BlockingIOError", 0
 im_n_BytesIOBuf:    db "_BytesIOBuffer", 0
 im_n_freeze_type:   db "_freeze_type", 0
+im_n_opaque_type:   db "_opaque_type", 0
+global im_n_reduce
+im_n_reduce:        db "__reduce__", 0
+global im_n_reduce_ex
+im_n_reduce_ex:     db "__reduce_ex__", 0
 im_n_defbufsize:    db "DEFAULT_BUFFER_SIZE", 0
 im_n_text_encoding: db "text_encoding", 0
 global im_n_module
@@ -453,6 +458,7 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     MODULE_ADD_FUNC io_text_encoding_fn, im_n_text_encoding
     MODULE_ADD_FUNC io_freeze_type_fn, im_n_freeze_type
+    MODULE_ADD_FUNC io_opaque_type_fn, im_n_opaque_type
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
@@ -3456,6 +3462,8 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     IO_METHOD im_n_flush,    fileio_flush_fn
     IO_METHOD im_n_fileno,   fileio_fileno_fn
     IO_METHOD im_n_isatty,   fileio_isatty_fn
+    IO_METHOD im_n_reduce,   io_cannot_pickle_fn
+    IO_METHOD im_n_reduce_ex, io_cannot_pickle_fn
     IO_METHOD im_n_readable, fileio_readable_fn
     IO_METHOD im_n_writable, fileio_writable_fn
     IO_METHOD im_n_seekable, fileio_seekable_fn
@@ -3532,6 +3540,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; room for the fields past PyInstanceObject's layout, and a dealloc that
     ; closes the descriptor before the generic one releases the dict.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFileIOObject_size
+    MARK_OPAQUE rbx, rax
     mov [rel io_fileio_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel fileio_base_dealloc], rax
@@ -3616,3 +3625,48 @@ DEF_FUNC_LOCAL io_freeze_type_fn
     leave
     ret
 END_FUNC io_freeze_type_fn
+
+;; ============================================================================
+;; io_opaque_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type
+;;   marked TYPE_FLAG_OPAQUE; a decorator for lib/'s stand-ins for C types
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL io_opaque_type_fn
+    cmp rsi, 1
+    jne .bad
+    mov rax, [rdi + ARG0]
+    V_TEST_PTR rax, rcx
+    ja .bad
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .bad
+    MARK_OPAQUE rax, rcx
+    INCREF rax
+    leave
+    ret
+.bad:
+    SET_EXC exc_TypeError_type, "_opaque_type() expects a type object"
+    RET_NULL
+    leave
+    ret
+END_FUNC io_opaque_type_fn
+
+;; ============================================================================
+;; io_cannot_pickle_fn(rdi = args, rsi = nargs) -> 0 (TypeError)
+;; Fails: 0
+;; FileIO's, the buffered types' and TextIOWrapper's __reduce__ and
+;; __reduce_ex__, for every protocol.
+;; ============================================================================
+DEF_FUNC io_cannot_pickle_fn
+    mov rdi, [rdi]
+    extern value_type
+    call value_type
+    mov rdx, rax
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "cannot pickle '%N' instances"
+    extern exc_format
+    call exc_format
+    RET_NULL
+    leave
+    ret
+END_FUNC io_cannot_pickle_fn
