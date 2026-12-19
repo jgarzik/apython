@@ -1461,7 +1461,7 @@ END_FUNC pk_set_memo
 
 ;; pk_as_number(rdi = Value) -> rax = it, as PyLong_AsSsize_t; rdx = 0
 ;; Fails: rdx = -1
-DEF_FUNC_LOCAL pk_as_number, 8  ; + 1 push = 16, 16-aligned
+DEF_FUNC pk_as_number, 8  ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     call pk_is_int
@@ -1490,7 +1490,7 @@ DEF_FUNC_LOCAL pk_as_number, 8  ; + 1 push = 16, 16-aligned
 END_FUNC pk_as_number
 
 ;; pk_is_int(rdi = Value) -> eax = whether it is an int, a bool included
-DEF_FUNC_LOCAL pk_is_int
+DEF_FUNC pk_is_int
     V_IS_INT rdi, rax
     jae .yes
     xor eax, eax

@@ -57,8 +57,50 @@ extern et_xmlparser_type
     dq et_xmlparser_type
 extern exc_ExceptionGroup_type
     dq exc_ExceptionGroup_type
-extern islice_type
-    dq islice_type
+extern itertools__grouper_type
+    dq itertools__grouper_type
+extern itertools__tee_type
+    dq itertools__tee_type
+extern itertools__tee_dataobject_type
+    dq itertools__tee_dataobject_type
+extern itertools_accumulate_type
+    dq itertools_accumulate_type
+extern itertools_batched_type
+    dq itertools_batched_type
+extern itertools_chain_type
+    dq itertools_chain_type
+extern itertools_combinations_type
+    dq itertools_combinations_type
+extern itertools_combinations_with_replacement_type
+    dq itertools_combinations_with_replacement_type
+extern itertools_compress_type
+    dq itertools_compress_type
+extern itertools_count_type
+    dq itertools_count_type
+extern itertools_cycle_type
+    dq itertools_cycle_type
+extern itertools_dropwhile_type
+    dq itertools_dropwhile_type
+extern itertools_filterfalse_type
+    dq itertools_filterfalse_type
+extern itertools_groupby_type
+    dq itertools_groupby_type
+extern itertools_islice_type
+    dq itertools_islice_type
+extern itertools_pairwise_type
+    dq itertools_pairwise_type
+extern itertools_permutations_type
+    dq itertools_permutations_type
+extern itertools_product_type
+    dq itertools_product_type
+extern itertools_repeat_type
+    dq itertools_repeat_type
+extern itertools_starmap_type
+    dq itertools_starmap_type
+extern itertools_takewhile_type
+    dq itertools_takewhile_type
+extern itertools_zip_longest_type
+    dq itertools_zip_longest_type
 extern json_encoder_type
     dq json_encoder_type
 extern json_scanner_type

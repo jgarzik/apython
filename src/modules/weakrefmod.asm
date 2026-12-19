@@ -1307,6 +1307,8 @@ wcr_message: db "cannot create weak reference to '", 1, "' object", 0
 align 8
 weakref_allowed_types:
     dq deque_type
+    extern itertools__tee_type
+    dq itertools__tee_type
     dq odict_type
     dq set_type
     dq frozenset_type

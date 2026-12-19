@@ -118,7 +118,7 @@ END_FUNC call_iternext
 ;; pending as an error, so the iterator clears it before handing NULL back.
 ;; Clobbers the caller-saved registers.
 ;; ============================================================================
-DEF_FUNC_LOCAL clear_stopiteration
+DEF_FUNC clear_stopiteration
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .cs_done

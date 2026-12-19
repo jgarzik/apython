@@ -140,7 +140,7 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
 END_FUNC tya_fetch
 
 ;; CPython's Py_TPFLAGS_*, for the bits this tree can answer honestly.
-CPY_TPFLAGS_COMPAT                 equ 0x00000002
+CPY_TPFLAGS_STATIC_BUILTIN         equ 0x00000002
 CPY_TPFLAGS_SEQUENCE               equ 0x00000020
 CPY_TPFLAGS_MAPPING                equ 0x00000040
 CPY_TPFLAGS_DISALLOW_INSTANTIATION equ 0x00000080
@@ -281,7 +281,7 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     mov rcx, [rdi + PyTypeObject.tp_flags]
     ; READY, and the compatibility bit every CPython type carries.  A type
     ; that can be asked for its flags at all is ready by construction here.
-    mov eax, CPY_TPFLAGS_READY | CPY_TPFLAGS_COMPAT
+    mov eax, CPY_TPFLAGS_READY
 
     test ecx, TYPE_FLAG_HEAPTYPE
     jz .tcf_static
@@ -298,8 +298,10 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     mov r12d, eax
     extern type_has_heap_twin
     call type_has_heap_twin
-    neg eax
-    and eax, CPY_TPFLAGS_HEAPTYPE
+    test eax, eax
+    mov eax, CPY_TPFLAGS_HEAPTYPE
+    mov edx, CPY_TPFLAGS_STATIC_BUILTIN
+    cmovz eax, edx
     or eax, r12d
     or eax, CPY_TPFLAGS_VALID_VERSION_TAG
     mov rdx, TYPE_FLAG_MUTABLE_TYPE

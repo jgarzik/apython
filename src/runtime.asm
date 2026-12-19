@@ -1303,6 +1303,21 @@ swar_himask:  dq 0x8080808080808080
 
 section .text
 
+;; type_short_name(rdi = PyTypeObject*) -> rax = its tp_name past the last dot
+;; ABI: leaf
+DEF_FUNC_BARE type_short_name
+    mov rax, [rdi + PyTypeObject.tp_name]
+    mov rcx, rax
+.next:
+    mov dl, [rcx]
+    inc rcx
+    cmp dl, '.'
+    cmove rax, rcx
+    test dl, dl
+    jnz .next
+    ret
+END_FUNC type_short_name
+
 ;; ============================================================================
 ;; ap_strcmp(const char *a, const char *b) -> int
 ;; 8-byte fast path with byte-at-a-time fallback, returns <0 / 0 / >0

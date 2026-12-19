@@ -880,6 +880,20 @@ extern scandir_iter_type
 
 DEF_DUNDER_ITER list_iter
 DEF_DUNDER_NEXT list_iter
+
+;; itertools' iterators, whose types are in src/modules/itertools*.asm
+%macro DEF_ITERTOOLS_DUNDERS 1-*
+%rep %0
+extern itertools_%1_type
+DEF_DUNDER_ITER itertools_%1
+DEF_DUNDER_NEXT itertools_%1
+%rotate 1
+%endrep
+%endmacro
+DEF_ITERTOOLS_DUNDERS accumulate, batched, chain, combinations, combinations_with_replacement, compress, count, cycle, dropwhile, filterfalse, groupby
+DEF_ITERTOOLS_DUNDERS islice, pairwise, permutations, product, repeat, starmap, takewhile, zip_longest, _grouper, _tee
+DEF_DUNDER_STRREPR itertools_count, repr, "__repr__"
+DEF_DUNDER_STRREPR itertools_repeat, repr, "__repr__"
 DEF_DUNDER_ITER tuple_iter
 DEF_DUNDER_NEXT tuple_iter
 DEF_DUNDER_ITER range_iter

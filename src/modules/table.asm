@@ -27,7 +27,7 @@ extern errno_module_create
 extern posix_module_create
 extern pwd_module_create
 extern io_module_create
-extern itertoolscore_module_create
+extern itertools_module_create
 extern posixshmem_module_create
 extern gc_module_create
 extern grp_module_create
@@ -101,7 +101,7 @@ bm_n_weakref:  db "_weakref", 0
 bm_n_posix:    db "posix", 0
 bm_n_pwd:      db "pwd", 0
 bm_n_io:       db "_iocore", 0
-bm_n_itertoolscore: db "_itertoolscore", 0
+bm_n_itertools: db "itertools", 0
 bm_n_posixshmem: db "_posixshmem", 0
 bm_n_gc:       db "gc", 0
 bm_n_grp:      db "grp", 0
@@ -183,7 +183,7 @@ builtin_module_table:
     dq bm_n_heapq,    heapq_module_create
     dq bm_n_impcore,  impcore_module_create
     dq bm_n_io,       io_module_create
-    dq bm_n_itertoolscore, itertoolscore_module_create
+    dq bm_n_itertools, itertools_module_create
     dq bm_n_json,     json_module_create
     dq bm_n_locale,   locale_module_create
     dq bm_n_lsprof,   lsprof_module_create

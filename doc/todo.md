@@ -11,9 +11,8 @@ entry in the commit that fixes it and adds its test.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
   `os.DirEntry.path`, `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`,
-  `unicodedata.UCD`, `itertools.islice.__next__`,
-  `NotImplementedType.__bool__`, and `threading.ExceptHookArgs` structseq
-  fields.
+  `unicodedata.UCD`, `NotImplementedType.__bool__`, and
+  `threading.ExceptHookArgs` structseq fields.
 
 ### Type dictionaries
 
@@ -32,9 +31,7 @@ entry in the commit that fixes it and adds its test.
 
 ### Python stand-ins that show
 
-- A subclass of `itertools.chain`, `count`, `cycle` or `groupby` cannot
-  declare `__dict__` or `__weakref__` in its `__slots__`, and
-  `operator.itemgetter` can be subclassed.
+- `operator.itemgetter` can be subclassed.
 - `collections.defaultdict.__doc__` is `None`.
 
 ### Argument checks
@@ -63,10 +60,11 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Native or mixed paths to profile:** `itertools` combinatorics,
-  `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
-  `sqlite3`, `operator` getters, `re.search`, and weak
-  reference creation.
+- **Native or mixed paths to profile:** `unicodedata.normalize`, small
+  `hashlib` digests, `subprocess`, `tokenize`, `sqlite3`, `operator` getters,
+  `re.search`, and weak reference creation.
+- **The collector:** `itertools` combinatorics, half of whose time goes to
+  collections while the results pile up.
 
 ## Garbage collection
 

@@ -2815,6 +2815,7 @@ mn_fromkeys:    db "fromkeys", 0
 mn___reversed__: db "__reversed__", 0
 global mn___format__
 mn___format__:  db "__format__", 0
+global mn___sizeof__
 mn___sizeof__:  db "__sizeof__", 0
 mn___doc__:     db "__doc__", 0
 mn___init_subclass__: db "__init_subclass__", 0
@@ -2829,6 +2830,7 @@ mn___del__:     db "__del__", 0
 global mn___reduce__
 mn___reduce__:  db "__reduce__", 0
 mn___alloc__:   db "__alloc__", 0
+global mn___copy__
 mn___copy__:    db "__copy__", 0
 mn___deepcopy__: db "__deepcopy__", 0
 global mn___setstate__

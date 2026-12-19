@@ -142,6 +142,8 @@ for name in sorted(dir(builtins)):
 
 # 2. Core builtin types and their methods/descriptors (owner = tp.__name__)
 core_types = [
+    *(t for t in vars(itertools).values()
+      if isinstance(t, type) and t.__module__ == "itertools"),
     object, type, int, bool, float, complex, str, bytes, bytearray,
     list, tuple, dict, set, frozenset, range, slice, memoryview,
     reversed, enumerate, zip, filter, map,

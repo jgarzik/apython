@@ -247,8 +247,16 @@ DEF_FUNC set_missing_receiver, RMR_FRAME
     ; unbound method <owner>.<name>() needs an argument
     CSTRING rsi, "unbound method "
     call rbt_append_cstr
-    mov rdi, rax
-    call .rmr_owner_name
+    push rax
+    push rax
+    mov rcx, [rbp - RMR_DESC]
+    mov rdi, [rcx + PyBuiltinObject.func_owner]
+    extern type_short_name
+    call type_short_name
+    mov rsi, rax
+    pop rdi
+    pop rdi
+    call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "."
     call rbt_append_cstr
