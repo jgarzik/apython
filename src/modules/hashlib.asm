@@ -22,8 +22,6 @@
 extern ap_free
 extern ap_malloc
 extern ap_strcmp
-extern bool_false
-extern bool_true
 extern bytes_from_data
 extern bytes_method_hex
 extern bytes_new
