@@ -1315,6 +1315,8 @@ DEF_FUNC list_method_init, LDI_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ldi_no_keywords                     ; still list's own __new__
 .ldi_kw_done:
+    cmp r12, 2
+    ja .ldi_too_many
 
     ; self = args[0]
     mov rax, [rbx]          ; self (list)
@@ -1342,6 +1344,13 @@ DEF_FUNC list_method_init, LDI_FRAME
     pop rbx
     leave
     ret
+.ldi_too_many:
+    lea rsi, [r12 - 1]
+    CSTRING rdi, "list expected at most 1 argument, got "
+    xor edx, edx
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .ldi_fail
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
 .ldi_fail:

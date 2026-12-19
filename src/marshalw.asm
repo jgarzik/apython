@@ -1600,10 +1600,8 @@ global marshal_load_fn
 DEF_FUNC marshal_load_fn, MDL_FRAME
     mov qword [rbp - MDL_READ], 0
     mov qword [rbp - MDL_RI], 0
-    test rsi, rsi
-    jz .mdl_args
-    cmp rsi, 2
-    ja .mdl_args
+    cmp rsi, 1
+    jne .mdl_args
     mov rdi, [rdi]
 
     mov [rbp - MDL_FILE], rdi
@@ -1712,7 +1710,11 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     leave
     ret
 .mdl_args:
-    FAIL exc_TypeError_type, "load() takes 1 or 2 arguments", .mdl_fail
+    CSTRING rdi, "marshal.load() takes exactly one argument ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .mdl_fail
 END_FUNC marshal_load_fn
 
 ;; ============================================================================

@@ -7,6 +7,9 @@ entry in the commit that fixes it and adds its test.
 
 ### Wrong results
 
+- `SyntaxError(x, y)` accepts a `y` that is not iterable, and
+  `weakref.getweakrefcount` and `getweakrefs` an argument too many.
+- `types.GenericAlias(x, y)` refuses an `x` that is a number.
 
 ### Missing names
 

@@ -129,22 +129,43 @@ END_FUNC gc_mod_collect
 ;; enable / disable / isenabled
 ;; ============================================================================
 DEF_FUNC gc_mod_enable
+    test rsi, rsi
+    jnz .gm_takes_no_enable
     mov qword [rel gc_enabled], 1
     LOAD_NONE rax
+    leave
+    ret
+.gm_takes_no_enable:
+    CSTRING rdi, "gc.enable() takes no arguments ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    RET_NULL
     leave
     ret
 END_FUNC gc_mod_enable
 
 ;; gc_mod_disable(rdi = args, rsi = nargs) -> rax = None Value
 DEF_FUNC gc_mod_disable
+    test rsi, rsi
+    jnz .gm_takes_no_disable
     mov qword [rel gc_enabled], 0
     LOAD_NONE rax
+    leave
+    ret
+.gm_takes_no_disable:
+    CSTRING rdi, "gc.disable() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
     leave
     ret
 END_FUNC gc_mod_disable
 
 ;; gc_mod_isenabled(rdi = args, rsi = nargs) -> rax = bool Value
 DEF_FUNC gc_mod_isenabled
+    test rsi, rsi
+    jnz .gm_takes_no_isenabled
     cmp qword [rel gc_enabled], 0
     je .gmi_false
     RET_TRUE
@@ -152,6 +173,13 @@ DEF_FUNC gc_mod_isenabled
     ret
 .gmi_false:
     RET_FALSE
+    leave
+    ret
+.gm_takes_no_isenabled:
+    CSTRING rdi, "gc.isenabled() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
     leave
     ret
 END_FUNC gc_mod_isenabled
@@ -625,6 +653,8 @@ GGS_I     equ 24
 GGS_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC gc_mod_get_stats, GGS_FRAME
     push rbx
+    test rsi, rsi
+    jnz .gm_takes_no_get_stats
     xor edi, edi
     call list_new
     mov [rbp - GGS_LIST], rax
@@ -662,6 +692,14 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
     jmp .ggs_loop
 .ggs_done:
     mov rax, [rbp - GGS_LIST]
+    pop rbx
+    leave
+    ret
+.gm_takes_no_get_stats:
+    CSTRING rdi, "gc.get_stats() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
     pop rbx
     leave
     ret

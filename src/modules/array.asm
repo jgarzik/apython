@@ -2028,8 +2028,6 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     mov [rbp - AFU_ARR], rdi
     mov [rbp - AFU_STR], rsi
 
-    cmp qword [rdi + PyArrayObject.ob_code], 'u'
-    jne .afu_not_u
     V_TEST_PTR rsi, rax
     ja .afu_not_str
     mov rax, [rsi + PyObject.ob_type]
@@ -2038,6 +2036,8 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .afu_not_str
 .afu_str_ok:
+    cmp qword [rdi + PyArrayObject.ob_code], 'u'
+    jne .afu_not_u
     call array_no_exports
     ERR_NULL .afu_fail
     mov rsi, [rbp - AFU_STR]
@@ -2139,7 +2139,9 @@ DEF_FUNC array_fromunicode_str, AFU_FRAME
     FAIL exc_ValueError_type, \
          "fromunicode() may only be called on unicode type arrays", .afu_fail
 .afu_not_str:
-    FAIL exc_TypeError_type, "fromunicode() argument must be str", .afu_fail
+    CSTRING rdi, `fromunicode() argument must be str, not \x01`
+    call set_type_error_with_name
+    jmp .afu_fail
 END_FUNC array_fromunicode_str
 
 ;; array_method_fromunicode(args, nargs) -> None
@@ -2861,6 +2863,24 @@ DEF_FUNC array_method_sizeof
     ret
 END_FUNC array_method_sizeof
 
+;; array_method_repr(args, nargs) -> repr(self), by name
+DEF_FUNC array_method_repr
+    cmp rsi, 1
+    jne .amr_arity
+    mov rdi, [rdi]
+    call array_repr             ; err: its 0 is this method's own answer
+    leave
+    ret
+.amr_arity:
+    dec rsi
+    CSTRING rdi, "expected 0 arguments, got "
+    xor edx, edx
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC array_method_repr
+
 ;; ============================================================================
 ;; array_getattr(rdi = the array, rsi = the name str) -> rax = a Value
 ;;
@@ -2975,6 +2995,7 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_method_byteswap,    "byteswap"
     AM_ADD_METHOD array_method_buffer_info, "buffer_info"
     AM_ADD_METHOD array_method_sizeof, "__sizeof__"
+    AM_ADD_METHOD array_method_repr, "__repr__"
     AM_ADD_METHOD array_method_insert,      "insert"
     AM_ADD_METHOD array_method_pop,         "pop"
     AM_ADD_METHOD array_method_remove,      "remove"

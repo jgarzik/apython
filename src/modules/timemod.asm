@@ -301,8 +301,8 @@ TCG_TS    equ 16            ; struct timespec: tv_sec, tv_nsec
 TCG_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcg_args
+    cmp rsi, 1
+    jne .tcg_args
     mov rdi, [rdi]
     call tm_clock_id_arg
     ERR_M1 .tcg_fail
@@ -331,7 +331,10 @@ DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     call set_oserror
     jmp .tcg_fail
 .tcg_args:
-    SET_EXC exc_TypeError_type, "clock_gettime() takes exactly 1 argument"
+    CSTRING rdi, "clock_gettime() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
 .tcg_fail:
     RET_NULL
     pop rbx
@@ -346,8 +349,8 @@ END_FUNC time_clock_gettime_func
 ;; ============================================================================
 DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcgn_args
+    cmp rsi, 1
+    jne .tcgn_args
     mov rdi, [rdi]
     call tm_clock_id_arg
     ERR_M1 .tcgn_fail
@@ -373,7 +376,9 @@ DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     call set_oserror
     jmp .tcgn_fail
 .tcgn_args:
-    SET_EXC exc_TypeError_type, "clock_gettime_ns() takes exactly 1 argument"
+    CSTRING rdi, "clock_gettime() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
 .tcgn_fail:
     RET_NULL
     pop rbx
@@ -388,8 +393,8 @@ END_FUNC time_clock_gettime_ns_func
 ;; ============================================================================
 DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcr_args
+    cmp rsi, 1
+    jne .tcr_args
     mov rdi, [rdi]
     call tm_clock_id_arg
     ERR_M1 .tcr_fail
@@ -417,7 +422,9 @@ DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     call set_oserror
     jmp .tcr_fail
 .tcr_args:
-    SET_EXC exc_TypeError_type, "clock_getres() takes exactly 1 argument"
+    CSTRING rdi, "clock_getres() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
 .tcr_fail:
     RET_NULL
     pop rbx
@@ -516,7 +523,6 @@ extern namespace_new
 extern namespace_set
 extern bool_true
 extern bool_false
-extern set_type_error_counted
 extern set_type_error_with_name
 extern ap_strcmp
 extern type_is_subtype
@@ -1319,6 +1325,9 @@ tm_sleep: db "sleep", 0
 tm_monotonic:    db "monotonic", 0
 tm_perf_counter: db "perf_counter", 0
 tm_localtime:    db "localtime", 0
+tm_most_gmtime:  db "gmtime() takes at most 1 argument (", 0
+tm_most_localtime: db "localtime() takes at most 1 argument (", 0
+tm_most_ctime:   db "ctime() takes at most 1 argument (", 0
 tm_gmtime:       db "gmtime", 0
 tm_mktime:       db "mktime", 0
 tm_strftime:     db "strftime", 0
@@ -1828,8 +1837,10 @@ END_FUNC tm_set_libc_oserror
 TLT_TM    equ 64             ; a struct tm, 56 bytes
 TLT_SECS  equ 72
 TLT_FRAME equ 80            ; + 0 pushes = 80
-%macro DEF_TIME_CONVERT 2   ; %1 = the exposed name, %2 = the libc call
+%macro DEF_TIME_CONVERT 3   ; %1 = the exposed name, %2 = the libc call,
+                            ; %3 = the message for an argument too many
 DEF_FUNC time_%1_func, TLT_FRAME
+    lea rdx, [rel %3]
     call time_seconds_arg
     ERR_M1 %%fail
     mov [rbp - TLT_SECS], rax
@@ -1854,8 +1865,8 @@ DEF_FUNC time_%1_func, TLT_FRAME
     ret
 END_FUNC time_%1_func
 %endmacro
-DEF_TIME_CONVERT localtime, localtime_r
-DEF_TIME_CONVERT gmtime,    gmtime_r
+DEF_TIME_CONVERT localtime, localtime_r, tm_most_localtime
+DEF_TIME_CONVERT gmtime,    gmtime_r, tm_most_gmtime
 
 ;; time_seconds_arg(rdi = args, rsi = nargs) -> rax = int64 seconds
 ;; Optional first argument truncated to whole seconds, defaulting to now.
@@ -1865,6 +1876,8 @@ TSA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     test rsi, rsi
     jz .tsa_now
+    cmp rsi, 1
+    ja .tsa_too_many
     mov rdi, [rdi]
     LOAD_NONE rax
     cmp rdi, rax
@@ -1886,6 +1899,13 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     ret
 .tsa_ovf:
     SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
+    mov rax, -1
+    leave
+    ret
+.tsa_too_many:
+    mov rdi, rdx
+    CSTRING rdx, " given)"
+    call set_type_error_counted
     mov rax, -1
     leave
     ret
@@ -2154,6 +2174,7 @@ END_FUNC time_asctime_func
 ;; time_ctime_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
+    lea rdx, [rel tm_most_ctime]
     call time_seconds_arg
     ERR_M1 .tct_failed
     mov [rbp - TAC_SECS], rax

@@ -15,6 +15,7 @@
 %include "opcodes.inc"
 
 ; External functions
+extern exc_ValueError_type
 extern frozenset_type
 extern require_self_refused
 extern int_is_integer
@@ -1521,6 +1522,23 @@ DEF_FUNC %1_method_%2, DB_FRAME
     mov rdi, [rbp - DB_ARGV]
     test eax, eax
     jz %%notimpl
+    mov rax, [rdi + 16]
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je %%modulus_ok
+%if %8 == 2
+    SET_EXC exc_ValueError_type, "complex modulo"
+    RET_NULL
+    leave
+    ret
+%else
+    mov rdi, rax
+    call %5
+    mov rdi, [rbp - DB_ARGV]
+    test eax, eax
+    jz %%notimpl
+%endif
+%%modulus_ok:
 %endif
 %if %4
     ; Reflected: self is the BASE's right operand, so the pair swaps.
@@ -1764,12 +1782,12 @@ DEF_DUNDER_BINARY complex, truediv, nb_true_divide, 0, dunder_operand_is_complex
 ; The operand is checked before the modulus, as int's is: complex's slot
 ; declines a non-complex operand outright, so `z.__pow__("x", 0)` is
 ; NotImplemented rather than a complaint about the modulus.
-DEF_DUNDER_BINARY complex, pow, nb_power, 0, dunder_operand_is_complex, 0, builtin_pow_fn, 1
+DEF_DUNDER_BINARY complex, pow, nb_power, 0, dunder_operand_is_complex, 0, builtin_pow_fn, 2
 DEF_DUNDER_BINARY complex, radd, nb_add, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rsub, nb_subtract, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rmul, nb_multiply, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rtruediv, nb_true_divide, 1, dunder_operand_is_complex
-DEF_DUNDER_BINARY complex, rpow, nb_power, 1, dunder_operand_is_complex, 0, builtin_pow_fn, 1
+DEF_DUNDER_BINARY complex, rpow, nb_power, 1, dunder_operand_is_complex, 0, builtin_pow_fn, 2
 DEF_DUNDER_UNARY complex, neg, nb_negative
 DEF_DUNDER_UNARY complex, pos, nb_positive
 DEF_DUNDER_UNARY complex, abs, nb_absolute

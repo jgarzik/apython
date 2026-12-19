@@ -537,7 +537,7 @@ END_FUNC generic_alias_method_new
 ;; ============================================================================
 DEF_FUNC generic_alias_class_getitem
     cmp rsi, 2
-    jl .gacg_bad
+    jne .gacg_bad
     mov rax, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rax
