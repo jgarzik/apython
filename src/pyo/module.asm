@@ -1405,6 +1405,8 @@ NSD_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL namespace_dealloc, NSD_FRAME
     push rbx
     mov rbx, rdi
+    extern gc_untrack
+    call gc_untrack
     mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
     test rdi, rdi
     jz .nsd_free
@@ -1424,6 +1426,51 @@ DEF_FUNC_LOCAL namespace_dealloc, NSD_FRAME
     leave
     ret
 END_FUNC namespace_dealloc
+
+;; ============================================================================
+;; namespace_traverse(rdi = self, r14 = the visitor) -> nothing
+;; The attributes, and for a subclass its class and its __slots__.
+;; ============================================================================
+DEF_FUNC_LOCAL namespace_traverse
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .nst_done
+    VISIT_PTR rax
+    mov r12d, PySimpleNamespaceObject_size
+.nst_slots:
+    mov rax, [rbx + PyObject.ob_type]
+    cmp r12, [rax + PyTypeObject.tp_basicsize]
+    jae .nst_done
+    mov rdi, [rbx + r12]
+    VISIT_V rdi, rax
+    add r12, 8
+    jmp .nst_slots
+.nst_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC namespace_traverse
+
+;; namespace_clear(rdi = self) -> rax = 0
+DEF_FUNC_LOCAL namespace_clear
+    xor eax, eax
+    xchg rax, [rdi + PySimpleNamespaceObject.ns_dict]
+    test rax, rax
+    jz .nsc_done
+    mov rdi, rax
+    call obj_decref
+.nsc_done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC namespace_clear
 
 ;; namespace_getattr(rdi = self, rsi = name) -> Value or NULL
 NSG_NAME  equ 8
@@ -1764,10 +1811,10 @@ namespace_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq namespace_traverse           ; tp_traverse
+    dq namespace_clear              ; tp_clear
     ; ns_dict IS the instance dict, and saying so is what lets the generic
     ; machinery find it: object.__getstate__ reads tp_dictoffset, so with a
     ; zero here `copy.copy(SimpleNamespace(a=1))` answered `namespace()` --
