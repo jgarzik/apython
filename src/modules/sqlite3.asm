@@ -1920,9 +1920,7 @@ DEF_FUNC_LOCAL sq_bind_double, SBD_FRAME
     mov [rbp - SBD_IDX], rax
     mov rdi, [rbp - SBD_ARGS]
     mov rax, [rdi + ARG2]
-    V_IS_FLOAT rax, rcx
-    jae .bad_float
-    V_TO_F64 rax
+    V_FLOAT_BITS_OR rax, rcx, .bad_float
     mov [rbp - SBD_VAL], rax
     mov rdi, [rbp - SBD_ARGS]
     xor esi, esi

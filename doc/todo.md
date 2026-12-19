@@ -7,10 +7,6 @@ entry in the commit that fixes it and adds its test.
 
 ### Wrong results
 
-- Distinct NaN objects are identical: `float("nan") in [float("nan")]` is
-  `True`, `[nan1] == [nan2]` is `True`, and a set merges them.
-- Negative NaNs lose their sign, and NaNs read through `struct` with the sign
-  set lose their payload. `math.copysign(1.0, float("-nan"))` returns `1.0`.
 - `sys.getsizeof(array)` ignores the buffer.
 - `socket.AddressFamily(1)` prints as `AF_LOCAL`, not `AF_UNIX`.
 - `compile()` accepts more than 20 statically nested blocks, where CPython

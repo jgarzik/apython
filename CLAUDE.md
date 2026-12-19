@@ -38,7 +38,8 @@ make regen                  # regenerate committed tables (needs CPython 3.12)
 - A diagnostic flag builds `./apython-<variant>`, not `./apython`. When
   changing exception handling, run
   `make EXC_STRICT=1 && APYTHON=./apython-exc-strict bash tests/run_tests.sh`.
-  When changing value boxing, run `./apython --selftest-value` and
+  When changing value boxing, run `./apython --selftest-value` and the
+  `FLOAT_STRESS=1` build (CONTRIBUTING.md), and
   `make INT_STRESS=1 && APYTHON=./apython-int-stress-8 bash tests/run_tests.sh`.
 - Remove fixed entries from `tests/known_failures.txt` and raise floor files
   (`--record`) in the commit that earns them.

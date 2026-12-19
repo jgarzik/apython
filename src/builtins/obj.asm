@@ -680,6 +680,15 @@ sum_absmask: dq 0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF
 sum_inf:     dq 0x7FF0000000000000, 0x7FF0000000000000
 section .text
 
+; The total has moved to SM_FSUM: release the Value, leaving one that owns
+; nothing.
+%macro SUM_DROP_ACC 0
+    mov rdi, [rbp - SM_ACC]
+    mov rax, V_INT(0)
+    mov [rbp - SM_ACC], rax
+    DECREF_V rdi, rcx
+%endmacro
+
 ;; 14. builtin_sum(rdi = args, rsi = nargs) - sum(iterable[, start])
 ;;   -> rax = Value
 ;; ============================================================================
@@ -790,16 +799,13 @@ DEF_FUNC builtin_sum, SM_FRAME
     ; 1.0.  CPython seeds f_result from `result` before its loop for the same
     ; reason.
     ;
-    ; A float is an immediate here, so SM_ACC owns nothing and there is no
-    ; reference to hand over; a float SUBCLASS is a pointer, fails this test,
-    ; and correctly keeps the generic protocol.
-    V_TEST_F64_M [rbp - SM_ACC], rcx
-    ja .sum_loop
+    ; A float SUBCLASS keeps the generic protocol.
     mov rax, [rbp - SM_ACC]
-    V_TO_F64 rax
+    V_EXACT_FLOAT_BITS_OR rax, rcx, .sum_loop
     mov [rbp - SM_FSUM], rax
     mov qword [rbp - SM_COMP], 0        ; c = +0.0
     mov qword [rbp - SM_PHASE], 1
+    SUM_DROP_ACC
 
 .sum_loop:
     mov rdi, rbx
@@ -860,14 +866,12 @@ DEF_FUNC builtin_sum, SM_FRAME
     ; is never re-entered, because CPython's float loop is not either.
     cmp qword [rbp - SM_PHASE], 0
     jne .sum_check_done
-    V_TEST_F64_M [rbp - SM_ACC], rcx
-    ja .sum_check_done
-    mov rax, [rbp - SM_ACC]
-    V_TO_F64 rax
+    V_EXACT_FLOAT_BITS_OR rax, rcx, .sum_loop
     mov [rbp - SM_FSUM], rax
     mov qword [rbp - SM_COMP], 0        ; c = +0.0
     mov qword [rbp - SM_PHASE], 1
-    mov rax, [rbp - SM_ACC]
+    SUM_DROP_ACC
+    jmp .sum_loop
 .sum_check_done:
     test rax, rax
     jz .sum_fail
@@ -883,11 +887,21 @@ DEF_FUNC builtin_sum, SM_FRAME
     jbe .sum_c_float
     V_TEST_INT_M [rbp - SM_ITEM], rcx
     jae .sum_c_int
-    jmp .sum_c_leave
+    mov rdi, [rbp - SM_ITEM]
+    V_TEST_PTR rdi, rcx
+    ja .sum_c_leave
+    IS_OBJ_TYPE rdi, float_type
+    jne .sum_c_leave
+    mov rax, [rdi + PyFloatObject.value]        ; a NaN: keep its bits alone
+    mov [rbp - SM_ITEM], rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SM_ITEM]
+    jmp .sum_c_bits
 
 .sum_c_float:
     mov rax, [rbp - SM_ITEM]
     V_TO_F64 rax
+.sum_c_bits:
     movq xmm2, rax                      ; x
     movsd xmm0, [rbp - SM_FSUM]         ; s
     movapd xmm1, xmm0

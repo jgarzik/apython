@@ -489,9 +489,9 @@ DEF_FUNC int_power, IPW_FRAME
     cvtsi2sd xmm0, r12
 .neg_exp_have_exp:
     movq rsi, xmm0
-    V_FROM_F64 rsi, rax
+    V_FROM_F64_TMP rsi, rax
     mov rdi, [rbp - IPW_BASED]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     pop r14
     pop r13
     pop r12

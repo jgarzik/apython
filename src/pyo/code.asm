@@ -1533,10 +1533,12 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     IS_TYPE rax, float_type
     jne .not_float
     cmp rdi, rsi
+    je .eq                      ; a NaN is itself and no other
+    V_FLOAT_BITS_OR rdi, rcx, .ne
+    V_FLOAT_BITS_OR rsi, rcx, .ne
+    cmp rdi, rsi
     jne .ne
-    mov rax, rdi
-    V_TO_F64 rax
-    movq xmm0, rax
+    movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .ne
     jmp .eq

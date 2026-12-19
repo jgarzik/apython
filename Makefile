@@ -34,6 +34,14 @@ NASMFLAGS += -DINT_STRESS_BOX=$(INT_STRESS_THRESHOLD)
 VARIANT_PARTS += int-stress-$(INT_STRESS_THRESHOLD)
 endif
 
+# FLOAT_STRESS=1 makes every float a heap PyFloatObject, as only a NaN is
+# otherwise, so the normal suite finds code that forgets to release a float or
+# takes one to be an immediate.
+ifdef FLOAT_STRESS
+NASMFLAGS += -DFLOAT_STRESS
+VARIANT_PARTS += float-stress
+endif
+
 # NO_INT_FREELIST=1 sends every heap integer back to libc instead of onto
 # int.asm's free list.  Do this when running under valgrind: a recycled block
 # is not a freed one, so a use-after-free on an integer is invisible while the

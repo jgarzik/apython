@@ -12,7 +12,7 @@ Let `high16 = v >> 48`:
 | `high16` | Meaning | Decode |
 |---|---|---|
 | `0x0000` | `PyObject*`, stored raw; `v == 0` is NULL | Use as-is |
-| `0x0001`-`0xFFF1` | float64 | `bits = v - V_F64_OFF` |
+| `0x0001`-`0xFFF1` | float64, never a NaN | `bits = v - V_F64_OFF` |
 | `0xFFF2` | Async sleep sentinel | `delay_ns = v & V_MASK48` |
 | `0xFFF3` | Async I/O-wait sentinel | `fd \| dir<<32 = v & V_MASK48` |
 | `0xFFF4`-`0xFFF7` | Reserved | |
@@ -22,8 +22,7 @@ Let `high16 = v >> 48`:
 V_F64_OFF    equ 0x0001000000000000 ; 2^48
 V_INT_LO     equ 0xFFF8000000000000
 V_INT_BIAS   equ 0xFFFC000000000000 ; immediate range [-2^50, 2^50)
-V_NAN_LIM    equ 0xFFF1000000000000 ; raw doubles at or above are purified
-V_CANON_NAN  equ 0x7FF8000000000000
+V_INF_X2     equ 0xFFE0000000000000 ; an infinity's bits, doubled; above = NaN
 V_PTR_MAX_M1 equ 0x0000FFFFFFFFFFFE ; (v-1) <= this means non-NULL pointer
 V_MASK48     equ 0x0000FFFFFFFFFFFF ; payload of an async sentinel
 ```
@@ -49,13 +48,23 @@ stored as raw pointers.
   together, so a refcount operation on an arbitrary Value is one compare and
   one branch.
 
-## NaN purification
+## A NaN is an object
 
-Raw doubles at or above `V_NAN_LIM` are negative NaNs with high mantissa bits
-set, including x86's default quiet NaN. They would collide with the integer
-tag range, so `V_FROM_F64` canonicalizes them to `V_CANON_NAN` without a
-branch. Other NaNs pass through unchanged. Python renders every NaN as `nan`,
-so only code that inspects NaN sign or payload bits can observe this.
+A NaN is the one float with an identity: `x in [x]` is true of one NaN and
+false of another, and its sign and payload are readable. So a NaN is a heap
+`PyFloatObject` of exact type `float`, and an immediate float is never a NaN.
+
+- **`V_FROM_F64` returns an owned Value.** It doubles the bits, which drops
+  the sign, and compares with `V_INF_X2`; a NaN takes the cold path to
+  `val_box_f64_p`. The result needs a `DECREF_V` like any other Value.
+- **`V_FROM_F64_TMP` makes a borrowed one.** It folds a NaN to one immediate
+  bit pattern, for an argument to a function that only reads the number. Its
+  result must not reach Python.
+- **"Is a float immediate" is not "is a float".** Use `V_FLOAT_BITS_OR` to
+  read any float, subclasses included, and `V_EXACT_FLOAT_BITS_OR` for an
+  exact one. Both accept the heap form.
+- **Returning self is returning the object.** `+x`, `float(x)`, `x.real`, and
+  `x.conjugate()` hand back the operand and take a reference to it.
 
 ## Integers
 
@@ -116,11 +125,15 @@ Every one of these slots holds one Value word:
 ## Testing
 
 - `./apython --selftest-value` checks the integer boundaries around `2^50`,
-  float edge cases (signed zero, infinities, subnormals, NaNs, the
-  purification threshold), pointer classification, refcount gating, and the
+  float edge cases (signed zero, infinities, subnormals, boxed NaNs),
+  pointer classification, refcount gating, and the
   async sentinels. A failure reports `group*1000 + case + 1`.
 - `make INT_STRESS=1` builds `./apython-int-stress-8`, which heap-boxes every
   integer with `|n| >= 8` so the ordinary suite exercises the heap paths:
   `APYTHON=./apython-int-stress-8 bash tests/run_tests.sh`.
+- `make FLOAT_STRESS=1` builds `./apython-float-stress`, which heap-boxes
+  every float, so a path that forgets the heap form fails on ordinary
+  numbers and one that forgets to release it leaks visibly.
+- `tests/test_nan_object.py` covers the identity, sign, and payload of a NaN.
 - `tests/test_nanbox_int.py` and `tests/test_nanbox_float.py` cover the same
   boundaries from Python.

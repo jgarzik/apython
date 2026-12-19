@@ -86,6 +86,7 @@ make EXC_STRICT=1 && APYTHON=./apython-exc-strict bash tests/run_tests.sh
 |------|---------------|--------|----------|
 | `EXC_STRICT=1` | `exc-strict` | Traps (`ud2`) when an instruction ends or a frame is entered with a stale pending exception | Changing exception handling |
 | `INT_STRESS=1` | `int-stress-8` | Heap-boxes every integer with `\|n\| >= 8`; fails `check-cpython`, which tests small-int identity | Changing value boxing or integer paths |
+| `FLOAT_STRESS=1` | `float-stress` | Makes every float a heap object, as only a NaN is otherwise; fails tests of a float's identity or size | Changing value boxing or float paths |
 | `NO_INT_FREELIST=1` | `no-int-freelist` | Returns freed heap integers to libc | Running under Valgrind |
 | `NO_POOL=1` | `no-pool` | Compiles out the pool allocator | Isolating allocator bugs |
 | `POOL_TINY=1` | `pool-tiny` | Shrinks the pool to 1 MiB so programs cross into libc | Changing the allocator |

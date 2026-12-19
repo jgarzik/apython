@@ -391,9 +391,16 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     bswap rax
 .arec_fc_append:
     V_FROM_F64 rax, rdx
+    push rax
+    sub rsp, 8
     mov rdi, [rbp - AREC_OUT]
     mov rsi, rax
-    call array_append_value
+    call array_append_value     ; err: 0 checked after the item is released
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     ERR_NULL .arec_drop_fail
     inc rbx
     jmp .arec_fc_loop

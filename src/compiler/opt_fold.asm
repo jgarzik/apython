@@ -120,6 +120,9 @@ DEF_FUNC_BARE_LOCAL opt_num_methods
     je .is_bool
     IS_TYPE rax, complex_type
     je .is_complex
+    extern float_type
+    IS_TYPE rax, float_type             ; a folded NaN
+    je .is_float
 .none:
     xor eax, eax
     ret
@@ -277,6 +280,8 @@ DEF_FUNC_BARE opt_const_truthy
     je .check_ob_size
     IS_TYPE rax, complex_type
     je .is_complex
+    IS_TYPE rax, float_type
+    je .heap_float
 .unknown:
     mov eax, -1
     ret
@@ -287,8 +292,12 @@ DEF_FUNC_BARE opt_const_truthy
     setnz al
     movzx eax, al
     ret
+.heap_float:
+    mov rdi, [rdi + PyFloatObject.value]
+    jmp .float_bits
 .is_float:
     V_TO_F64 rdi
+.float_bits:
     movq xmm0, rdi
     xorpd xmm1, xmm1
     ucomisd xmm0, xmm1

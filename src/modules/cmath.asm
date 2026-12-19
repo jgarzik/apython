@@ -1079,10 +1079,15 @@ END_FUNC cmath_isclose
     mov rbx, rax
     mov rax, %2
     V_FROM_F64 rax, rcx
+    push rax                    ; cmath.nan is an object: dict_set takes its own
+    sub rsp, 8
     mov rdi, r12
     mov rsi, rbx
     mov rdx, rax
     call dict_set
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
     mov rdi, rbx
     call obj_decref
 %endmacro

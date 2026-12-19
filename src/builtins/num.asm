@@ -597,12 +597,14 @@ DEF_FUNC float_type_call, FTC_FRAME
     call builtin_float          ; rax = float Value, or 0 on error
     ERR_NULL .ftc_fail
     CMP_SYM qword [rbp - FTC_TYPE], float_type
-    je .ftc_out                 ; float() itself: the immediate Value is the answer
+    je .ftc_out                 ; float() itself: the Value is the answer
 
     ; A subclass instance carries the double where float_to_f64 reads it,
     ; at the base's own offset.
-    V_TO_F64 rax
+    mov rdi, rax
+    V_FLOAT_BITS_OR rax, rcx, .ftc_fail
     mov [rbp - FTC_BITS], rax
+    DECREF_V rdi, rcx           ; a NaN is an object
     mov rdi, [rbp - FTC_TYPE]
     call builtin_sub_alloc
     mov rcx, [rbp - FTC_BITS]
@@ -1207,7 +1209,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ; the values that need GMP.
     roundsd xmm0, xmm0, 0
     movq rdi, xmm0
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     call float_int            ; err: the 0 is this function's own answer
     pop rbx
     leave

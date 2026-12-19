@@ -808,8 +808,9 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     ; an int is rejected converting to _PyTime_t, a float converting back out
     ; to the platform's timespec.  The wording is what a program greps for.
     mov rax, [rbp - TSL_ARG]
-    V_IS_FLOAT rax, rcx
-    jbe .sleep_overflow_float
+    V_FLOAT_BITS_OR rax, rcx, .sleep_overflow_int
+    jmp .sleep_overflow_float
+.sleep_overflow_int:
     FAIL exc_OverflowError_type, \
           "timestamp too large to convert to C _PyTime_t", .sleep_handler_raised
 .sleep_overflow_float:
@@ -1868,9 +1869,7 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .tsa_now
-    V_IS_FLOAT rdi, rax
-    ja .tsa_int
-    V_TO_F64 rdi
+    V_FLOAT_BITS_OR rdi, rax, .tsa_int
     movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .tsa_nan
@@ -2245,15 +2244,15 @@ DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     mov [rbp - TCS_CLK], rax
     mov rax, [rbp - TCS_ARGS]
     mov rdi, [rax + ARG1]
-    V_IS_FLOAT rdi, rcx
-    jb .tcs_float
+    V_FLOAT_BITS_OR rdi, rcx, .tcs_int
+    jmp .tcs_float
+.tcs_int:
     call obj_as_index
     ERR_M1 .tcs_fail
     mov [rbp - TCS_TS], rax
     mov qword [rbp - TCS_TS + 8], 0
     jmp .tcs_call
-.tcs_float:
-    V_TO_F64 rdi
+.tcs_float:                     ; rdi = the raw bits
     movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .tcs_valerr              ; NaN

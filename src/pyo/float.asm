@@ -26,10 +26,8 @@ extern strtod
 ; GMP for int-to-double conversion
 
 ;; ============================================================================
-;; float_from_f64(xmm0 = double) -> rax = Value
-;; ABI: leaf
-;; Clobbers: rax, rdx
-;; Encode a double in xmm0 as a NaN-boxed float Value.
+;; float_from_f64(xmm0 = double) -> rax = owned Value
+;; Encode a double in xmm0 as a float Value; a NaN is a new heap float.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64
     movq rax, xmm0
@@ -534,9 +532,8 @@ DEF_FUNC float_hash, FH_FRAME
     ret
 
 .fh_nan:
-    ; Python 3.10+ hashes NaN by object identity (matching object.__hash__,
-    ; which unboxes immediate floats via V_TO_F64 and uses the pointer for
-    ; heap float subclasses).
+    ; Python 3.10+ hashes a NaN by object identity, as object.__hash__ does.
+    ; Only V_FROM_F64_TMP makes an immediate one.
     mov rax, [rbp - FH_ORIG]
     V_TEST_PTR rax, rcx
     jbe .fh_nan_chk
@@ -659,8 +656,6 @@ DEF_FUNC_BARE float_bool
     xor eax, eax
     ret
 END_FUNC float_bool
-
-;; float_dealloc removed — floats are inline Values, no heap allocation
 
 ;; ============================================================================
 ;; float_binop_accepts(rdi = Value) -> eax = 1 when this operand
@@ -912,10 +907,9 @@ END_FUNC float_mod
 ;; ============================================================================
 ;; float_neg / float_pos / float_abs (rdi = operand Value) -> a float Value
 ;;
-;; Only a float subclass instance reaches these; op_unary_negative flips an
-;; immediate's sign bit directly without consulting the slot.  CPython gives
-;; -F(x) and abs(F(x)) a plain float rather than an F, so returning a
-;; NaN-boxed float Value matches CPython.
+;; A heap NaN or a float subclass instance reaches these; op_unary_negative
+;; flips an immediate's sign bit without consulting the slot.  CPython gives
+;; -F(x) and abs(F(x)) a plain float rather than an F, and so does this.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL float_neg
     V_TEST_PTR rdi, rax
@@ -957,10 +951,14 @@ END_FUNC float_abs
 DEF_FUNC_BARE_LOCAL float_pos
     V_TEST_PTR rdi, rax
     ja .fpos_immediate
+    IS_OBJ_TYPE rdi, float_type
+    je .fpos_exact
     mov rdi, [rdi + PyFloatObject.value]
     mov rax, rdi
     V_FROM_F64 rax, rdx
     ret
+.fpos_exact:
+    INCREF rdi                  ; a NaN: +x is x
 .fpos_immediate:
     mov rax, rdi                ; already a float Value
     ret
@@ -1090,9 +1088,9 @@ DEF_FUNC float_pow, FB_FRAME
     je .fpow_iw_integral
     ; Fractional: complex_pow, which already answers correctly for these.
     mov rdi, [rbp - FB_LEFT]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     mov rsi, [rbp - FB_RIGHT]
-    V_FROM_F64 rsi, rax
+    V_FROM_F64_TMP rsi, rax
     extern complex_pow
     leave
     jmp complex_pow
@@ -2035,8 +2033,14 @@ DEF_FUNC float_get_real
     mov rax, rdi
     V_TEST_PTR rax, rcx
     ja .fgr_out                 ; already a float immediate
+    IS_OBJ_TYPE rax, float_type
+    je .fgr_exact
     mov rax, [rax + PyFloatObject.value]
     V_FROM_F64 rax, rcx
+    leave
+    ret
+.fgr_exact:
+    INCREF rax                  ; a NaN: its own real part
 .fgr_out:
     leave
     ret
@@ -2468,7 +2472,7 @@ float_type:
     dq type_type              ; ob_type
     dq float_name_str         ; tp_name
     dq PyFloatObject_size     ; tp_basicsize
-    dq 0                      ; tp_dealloc (inline floats, no heap alloc)
+    dq 0                      ; tp_dealloc: a heap NaN is just freed
     dq float_repr             ; tp_repr
     dq float_repr             ; tp_str (same as repr for float)
     dq float_hash             ; tp_hash

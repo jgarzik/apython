@@ -288,6 +288,9 @@ DEF_FUNC_LOCAL unp_const_val, UCV_FRAME
     mov rax, [rsi + PyObject.ob_type]
     IS_TYPE rax, tuple_type
     je .ucv_tuple
+    extern float_type
+    IS_TYPE rax, float_type
+    je .ucv_set_inf
     IS_TYPE rax, complex_type
     jne .ucv_repr
 .ucv_set_inf:

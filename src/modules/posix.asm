@@ -2272,9 +2272,7 @@ END_FUNC posix_utime
 ;; An int stays exact; a float truncates toward zero.
 ;; Fails: -1
 DEF_FUNC_LOCAL posix_time_seconds
-    V_IS_FLOAT rdi, rax
-    ja .pts_int
-    V_TO_F64 rdi
+    V_FLOAT_BITS_OR rdi, rax, .pts_int
     movq xmm0, rdi
     cvttsd2si rax, xmm0
     leave

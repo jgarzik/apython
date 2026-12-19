@@ -427,7 +427,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; an immediate.
     mov rdi, [rbp - FS_VALUE]
     mov rax, [rdi + PyFloatObject.value]
-    V_FROM_F64 rax, rcx
+    V_FROM_F64_TMP rax, rcx
     mov [rbp - FS_VALUE], rax
     jmp .fs_family_done
 .fs_not_int_sub:
@@ -2243,7 +2243,7 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rax, [r12 - FS_PREC]
     test rax, rax
     jge .ffb_empty_with_prec
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     extern float_repr
     call float_repr             ; rdi = float Value
     ; With `#` and no precision the point is kept even when repr did not need
@@ -2835,7 +2835,7 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     jge .fcb_build_spec
     mov rax, [rbp - FCB_SELF]
     mov rdi, [rax + PyComplexObject.cval_real]
-    V_FROM_F64 rdi, rcx
+    V_FROM_F64_TMP rdi, rcx
     call float_repr
     mov rdi, rax
     mov rsi, [r12 - FS_ALT]
@@ -2843,7 +2843,7 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbp - FCB_RE], rax
     mov rax, [rbp - FCB_SELF]
     mov rdi, [rax + PyComplexObject.cval_imag]
-    V_FROM_F64 rdi, rcx
+    V_FROM_F64_TMP rdi, rcx
     call float_repr
     mov rdi, rax
     mov rsi, [r12 - FS_ALT]

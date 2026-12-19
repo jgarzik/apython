@@ -388,7 +388,10 @@ operands must be distinct registers.
 | `V_IS_FLOAT v, scratch` | `jb` = float immediate |
 | `V_TEST_PTR_M`, `V_TEST_INT_M`, `V_TEST_F64_M` `m64, scratch` | The same tests on a `Value` in memory |
 | `V_EXACT_INT_OR v, scratch, label` | Branch unless `v` is an exact `int` (immediate or heap, not `bool` or a subclass) |
-| `V_FROM_F64 bits, scratch` | Float bits to `Value`, in place; canonicalizes tag-space NaNs |
+| `V_FROM_F64 bits, scratch` | Float bits to an **owned** `Value`, in place; a NaN becomes a heap object |
+| `V_FROM_F64_TMP bits, scratch` | The same for a borrowed argument that never reaches Python; owns nothing |
+| `V_FLOAT_BITS_OR v, scratch, label` | Any float, immediate, heap, or subclass, to raw bits; branches otherwise |
+| `V_EXACT_FLOAT_BITS_OR v, scratch, label` | The same, refusing a subclass |
 | `V_TO_F64 v`, `V_TO_I64 v` | `Value` to raw bits or int64, in place; the caller knows the kind |
 | `V_FROM_I64 i, scratch, ovf_label` | int64 to `Value`; branches out of range, and the caller boxes |
 | `V_PACK_I64 i, scratch` | int64 to `Value`, boxing out of range. Contains a `call`; scratch is not `rax` |

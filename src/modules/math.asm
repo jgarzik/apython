@@ -32,6 +32,7 @@
 %include "value.inc"
 
 
+extern float_type
 extern dict_new
 extern dict_set
 extern module_new
@@ -704,8 +705,8 @@ DEF_FUNC math_%1, MRD_FRAME
 %%do:
     and rsp, -16
     call %2 wrt ..plt
-    call float_from_f64
-    mov rdi, rax
+    movq rdi, xmm0
+    V_FROM_F64_TMP rdi, rax
     call float_int              ; == PyLong_FromDouble, wording included
     leave
     ret
@@ -779,8 +780,8 @@ DEF_FUNC_LOCAL math_trunc, MTR_FRAME
     movq xmm0, rdi
     and rsp, -16
     call trunc wrt ..plt
-    call float_from_f64
-    mov rdi, rax
+    movq rdi, xmm0
+    V_FROM_F64_TMP rdi, rax
     call float_int            ; err: the 0 is this function's own answer
     leave
     ret
@@ -2020,7 +2021,8 @@ DEF_FUNC_LOCAL math_dist, MDS_FRAME
     movsd xmm1, xmm0
     movsd xmm0, [rbp - MDS_FRAME]
     subsd xmm0, xmm1
-    call float_from_f64
+    movq rax, xmm0
+    V_FROM_F64_TMP rax, rcx     ; the buffer owns nothing
     mov rcx, [rbp - MDS_I]
     mov rdx, [rbp - MDS_BUF]
     mov [rdx + rcx*8], rax
@@ -3005,7 +3007,13 @@ DEF_FUNC_LOCAL msp_flt_kind, MFK_FRAME
     IS_TYPE rax, int_type
     je .mfk_heap_int
     IS_TYPE rax, bool_type
+    je .mfk_heap_int
+    IS_TYPE rax, float_type
     jne .mfk_no
+    movsd xmm0, [rdi + PyFloatObject.value]     ; a NaN
+    mov eax, 2
+    leave
+    ret
 .mfk_heap_int:
     call float_to_f64           ; rounds to nearest, as PyLong_AsDouble does
     movapd xmm1, xmm0
@@ -3370,17 +3378,20 @@ MATH_PREDICATE finite
 ;; math_module_create() -> PyObject*
 ;; ============================================================================
 ;; MATH_ADD_FLOAT name_cstr, label holding the raw bits.  r12 = the dict.
-;; A float Value owns nothing, so there is no DECREF for the value -- unlike
-;; the int form, where V_PACK on anything outside +-2^50 allocates.
 %macro MATH_ADD_FLOAT 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
     mov [rbp - MMC_S1], rax
     mov rdx, [rel %2]
     V_FROM_F64 rdx, rcx
+    push rdx                    ; math.nan is an object: dict_set takes its own
+    sub rsp, 8
     mov rdi, r12
     mov rsi, [rbp - MMC_S1]
     call dict_set
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - MMC_S1]
     call obj_decref
 %endmacro
@@ -3543,8 +3554,7 @@ mm_v_pi:  dq 0x400921fb54442d18     ; 3.141592653589793
 mm_v_e:   dq 0x4005bf0a8b145769     ; 2.718281828459045
 mm_v_tau: dq 0x401921fb54442d18     ; 6.283185307179586
 mm_v_inf: dq 0x7ff0000000000000
-; A POSITIVE quiet NaN: V_FROM_F64 canonicalises only the negative ones, so
-; this survives unchanged and copysign(1.0, math.nan) is 1.0, as CPython has.
+; A POSITIVE quiet NaN: copysign(1.0, math.nan) is 1.0, as CPython has.
 mm_v_nan: dq 0x7ff8000000000000
 
 mm_d_floor: db "__floor__", 0

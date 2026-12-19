@@ -914,6 +914,15 @@ END_FUNC float_self_bits
 DEF_FUNC_BARE float_method_conjugate
     sub rsp, 8                  ; a bare function: realign for the call
     mov rdi, [rdi]              ; args[0] = self
+    V_TEST_PTR rdi, rax
+    ja .fmc_bits
+    IS_OBJ_TYPE rdi, float_type
+    jne .fmc_bits
+    INCREF rdi                  ; an exact float is its own conjugate
+    mov rax, rdi
+    add rsp, 8
+    ret
+.fmc_bits:
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
     add rsp, 8
@@ -1907,6 +1916,10 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     lea rsi, [rbp - FFH_RES]
     mov edx, 1
     call obj_call_n             ; err: 0 goes to the caller as it stands
+    mov rdi, [rbp - FFH_RES]
+    mov [rbp - FFH_RES], rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - FFH_RES]
     pop r13
     pop r12
     pop rbx
@@ -2232,7 +2245,7 @@ END_FUNC float_method_ceil
 ;; and this boxes the double and tail-jumps to float_int.
 DEF_FUNC_BARE_LOCAL float_method_to_int
     movq rdi, xmm0
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     extern float_int
     jmp float_int
 END_FUNC float_method_to_int

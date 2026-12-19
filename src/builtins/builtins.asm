@@ -2287,7 +2287,12 @@ DEF_FUNC builtin_float, BF_FRAME
     test rax, rax
     jz .float_dunder_raised
     V_IS_FLOAT rax, rdx
-    jae .float_dunder_wrong     ; it answered, but not with a float
+    jb .float_dunder_ok
+    V_TEST_PTR rax, rdx
+    ja .float_dunder_wrong      ; it answered, but not with a float
+    IS_OBJ_TYPE rax, float_type
+    jne .float_dunder_wrong
+.float_dunder_ok:
     leave
     ret
 

@@ -1242,8 +1242,7 @@ DEF_FUNC complex_repr, CR_FRAME
     ; delegating the '-' loses the separator entirely and (nan-nanj) rendered
     ; as (nannanj).  CPython formats the part with Py_DTSF_SIGN, which gives
     ; a NaN '+' whatever its sign.  Only reachable through complex("nan-nanj"):
-    ; a float immediate cannot hold a negative NaN, since V_FROM_F64
-    ; canonicalises one, but a complex stores raw doubles.
+    ; a complex stores raw doubles, so a negative NaN gets here as it is.
     movq xmm0, rax
     ucomisd xmm0, xmm0
     jnp .cr_imag_signed         ; ordered: a real negative, sign and all
@@ -1293,7 +1292,7 @@ CRA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL complex_repr_append, CRA_FRAME
     mov [rbp - CRA_CUR], rdi
     mov rdi, rsi
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_repr             ; rax = PyStrObject*
     mov [rbp - CRA_STR], rax
     mov rdx, [rax + PyStrObject.ob_size]
@@ -1343,11 +1342,11 @@ DEF_FUNC_LOCAL complex_hash, CH_FRAME
     mov rax, [rdi + PyComplexObject.cval_imag]
     mov [rbp - CH_IMAG], rax
     mov rdi, [rdi + PyComplexObject.cval_real]
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_hash
     mov rbx, rax
     mov rdi, [rbp - CH_IMAG]
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_hash
     mov ecx, 1000003
     imul rax, rcx
@@ -1397,7 +1396,7 @@ DEF_FUNC_LOCAL complex_compare, CC_FRAME
     jp .cc_false                ; imag is NaN -> never equal to int
     jne .cc_false               ; imag != 0.0 -> never equal to int
     mov rdi, [rbp - CC_A]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     mov rsi, [rbp - CC_RSAVE]
     mov edx, [rbp - CC_OP]
     extern float_compare

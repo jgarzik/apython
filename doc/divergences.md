@@ -46,11 +46,8 @@ accurate for apython's layout.
   `sys.getsizeof('abc')` differ from CPython because the header carries
   biased-refcount fields, integers use 64-bit limbs, and strings are UTF-8.
   Tests that assert exact sizes (`test.support.check_sizeof`) fail.
-- **Negative NaNs lose their sign and payload.** NaN-boxing canonicalizes
-  them to the positive quiet NaN (see [valuebox.md](valuebox.md)). Every NaN
-  still prints as `nan`.
 - **NaN-boxed immediates have value-derived identity.** Small integers and
-  floats are unboxed machine words rather than heap allocations, so two
+  floats other than NaNs are unboxed machine words rather than heap allocations, so two
   independently unmarshaled copies of the same value have the same `id()`
   (`test_marshal.InstancingTestCase`).
 
