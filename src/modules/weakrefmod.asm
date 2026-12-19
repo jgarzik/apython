@@ -1720,7 +1720,24 @@ DEF_FUNC_LOCAL proxy_getattr
     mov rdi, r12
     mov rsi, rbx
     extern obj_getattr_raw
-    call obj_getattr_raw        ; err: 0 (absent or raised) is tp_getattr's answer
+    call obj_getattr_raw        ; err: told apart below
+    test rax, rax
+    jnz .have
+    ; Absent is an answer here, not "look on the type": the proxy type's own
+    ; dict names every slot there is, whatever the referent has.
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .absent
+    cmp qword [gs:ThreadState.attr_error_pending], 0
+    je .raised
+.absent:
+    mov rdi, r12
+    mov rsi, rbx
+    xor edx, edx
+    extern set_attribute_error
+    call set_attribute_error
+.raised:
+    xor eax, eax
+.have:
     push rax
     sub rsp, 8
     mov rdi, r12
@@ -1959,7 +1976,7 @@ END_FUNC wr_proxy_func
 DEF_FUNC_LOCAL wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 1
-    jl .zero
+    jne .arity
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .zero
@@ -1997,6 +2014,14 @@ DEF_FUNC_LOCAL wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
+.arity:
+    CSTRING rdi, "_weakref.getweakrefcount() takes exactly one argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    pop rbx
+    leave
+    ret
 END_FUNC wr_getweakrefcount_func
 
 ;; wr_getweakrefs_func(rdi = args, rsi = nargs) -> rax = list Value
@@ -2010,7 +2035,7 @@ DEF_FUNC_LOCAL wr_getweakrefs_func, WGR_FRAME
     push rbx
     push r12
     cmp rsi, 1
-    jl .empty
+    jne .arity
     mov r12, [rdi]
     V_TEST_PTR r12, rax
     ja .empty
@@ -2109,6 +2134,15 @@ DEF_FUNC_LOCAL wr_getweakrefs_func, WGR_FRAME
 .empty:
     xor edi, edi
     call list_new
+    pop r12
+    pop rbx
+    leave
+    ret
+.arity:
+    CSTRING rdi, "_weakref.getweakrefs() takes exactly one argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
     pop r12
     pop rbx
     leave
