@@ -339,11 +339,31 @@ END_FUNC opt_const_truthy
 ;; ============================================================================
 OSC_NODE  equ 16
 OSC_IDX   equ 24
-OSC_FRAME equ 24                        ; + 1 push = 32
+OSC_VAL   equ 32
+OSC_FRAME equ 40                        ; + 1 push = 48, 16-aligned
 DEF_FUNC_LOCAL opt_set_const, OSC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - OSC_NODE], rsi
+    ; A folded string is interned on comp_intern's rule, as a literal is.
+    V_TEST_PTR rdx, rax
+    ja .osc_store
+    IS_OBJ_TYPE rdx, str_type
+    jne .osc_store
+    mov [rbp - OSC_VAL], rdx
+    lea rdi, [rdx + PyStrObject.data]
+    mov rsi, [rdx + PyStrObject.ob_size]
+    extern str_all_name_chars
+    call str_all_name_chars
+    mov rdx, [rbp - OSC_VAL]
+    test eax, eax
+    jz .osc_store
+    mov rdi, rdx
+    extern str_intern_steal
+    call str_intern_steal
+    mov rdx, rax
+.osc_store:
+    mov rdi, rbx
     mov rsi, rdx
     call ast_obj                        ; rax = obj index
     mov [rbp - OSC_IDX], rax

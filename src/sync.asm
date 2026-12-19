@@ -13,6 +13,7 @@
 extern str_type
 extern bytes_type
 extern int_type
+extern tuple_type
 
 
 extern dict_version_clock
@@ -3226,6 +3227,55 @@ DEF_FUNC_LOCAL rc_promote_enqueue, 8    ; + 1 push (rbx) = 16, 16-aligned
     leave
     ret
 END_FUNC rc_promote_enqueue
+
+;; ============================================================================
+;; rc_share_const_p(rdi = PyObject *obj, a contended code constant) -> nothing
+;; ABI: preserve
+;; Clobbers: rdi
+;;
+;; Shard the refcount of a constant several threads load, as rc_promote_enqueue
+;; does for a function they call.  Only types that cannot run code when they
+;; die, since a sharded object dies at a collection.  The last quarter of the
+;; table is left to functions, types and modules.
+;; ============================================================================
+global rc_share_const_p
+DEF_FUNC_BARE rc_share_const_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    sub rsp, 8
+    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP * 3 / 4
+    jae .rsc_done
+    cmp dword [rel rc_promote_len], RC_PROMOTE_CAP
+    jae .rsc_done
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .rsc_share
+    IS_TYPE rax, tuple_type
+    je .rsc_share
+    IS_TYPE rax, bytes_type
+    je .rsc_share
+    IS_TYPE rax, int_type
+    jne .rsc_done
+.rsc_share:
+    call rc_promote_enqueue
+.rsc_done:
+    add rsp, 8
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rc_share_const_p
 
 ;; ============================================================================
 ;; rc_promote_pending_stw() -> nothing

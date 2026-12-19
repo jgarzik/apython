@@ -122,6 +122,8 @@ struc ThreadState
     .ts_brc_cap:          resq 1  ; capacity of ts_brc_buf
     .ts_locks_held:       resq 1  ; Python locks acquired less those this thread
                                   ;   released (see brc_locks_held)
+    .ts_const_tick:       resd 1  ; remote constant loads, for RCF_CONST sampling
+                          resd 1
     .ts_qsbr_buf:         resq 1  ; libc-malloc'd PyObject** deferred IC retire batch
     .ts_qsbr_len:         resq 1  ; retired object count in ts_qsbr_buf
     .ts_dict:             resq 1  ; this thread's own dict, or NULL: where

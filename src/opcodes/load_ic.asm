@@ -1324,7 +1324,7 @@ DEF_FUNC_BARE op_load_fast_load_const
     mov r14, [r15 + ThreadState.eval_co_consts]
     mov r14, [r14 + rdx*8]
     INCREF_V_VM rax, r8
-    INCREF_V_VM r14, r8
+    INCREF_CONST_VM r14, r8
     mov [r13], rax
     add r13, 8
     DISPATCH_S1_SKIP 1
@@ -1352,7 +1352,7 @@ END_FUNC op_store_fast_jump_backward
 DEF_FUNC_BARE op_load_const_store_fast
     mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx*8]
-    INCREF_V_VM rax, r8
+    INCREF_CONST_VM rax, r8
     movzx edx, byte [rbx + 1]
     mov rdi, [r12 + PyFrame.localsplus + rdx*8]
     mov [r12 + PyFrame.localsplus + rdx*8], rax

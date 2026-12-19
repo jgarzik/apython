@@ -79,7 +79,7 @@ DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
     mov r14, [r15 + ThreadState.eval_co_consts]
     mov r14, [r14 + rcx * 8]
-    INCREF_V_VM r14, rdx
+    INCREF_CONST_VM r14, rdx
     DISPATCH_S1
 END_FUNC op_load_const
 

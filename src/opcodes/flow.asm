@@ -88,7 +88,7 @@ DEF_FUNC_BARE op_return_const
     PUBLISH_FRAME
     mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]
-    INCREF_V_VM rax, rdx
+    INCREF_CONST_VM rax, rdx
     mov qword [r12 + PyFrame.instr_ptr], 0  ; mark frame as "returned" (not yielded)
     jmp eval_return
 END_FUNC op_return_const

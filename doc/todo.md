@@ -13,9 +13,6 @@ entry in the commit that fixes it and adds its test.
   set lose their payload. `math.copysign(1.0, float("-nan"))` returns `1.0`.
 - `sys.getsizeof(array)` ignores the buffer.
 - `socket.AddressFamily(1)` prints as `AF_LOCAL`, not `AF_UNIX`.
-- A string the compiler folds is not interned: `"ab" + "cd"` in two functions
-  gives two objects, where CPython gives one. Threads sharing such a constant
-  contend on its refcount and scale worse than one thread.
 - `compile()` accepts more than 20 statically nested blocks, where CPython
   raises `SyntaxError: too many statically nested blocks`.
 

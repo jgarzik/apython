@@ -176,7 +176,9 @@ core, `src/attach.asm` thread attachment and fork safety, and
   owner for merging, or merges it on the spot if the owner is detached. Shared
   callables, types, and descriptors move to per-thread refcount shards to
   avoid contention, and then die only at a collection; nested functions never
-  do, since they are made to be dropped. Static singletons, built-in methods,
+  do, since they are made to be dropped. A code constant that several threads
+  load is sharded too (`rc_share_const_p`), if its type cannot run code when it
+  dies. Static singletons, built-in methods,
   and interned strings are immortal.
 - **Finalizers and held locks.** CPython runs a finalizer in the thread that
   dropped the last reference. Here a merge runs it in the owner, which may hold

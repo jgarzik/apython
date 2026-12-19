@@ -276,6 +276,9 @@ INT_KIND_GMP  equ 2
 ;;              either cold call, for lazily-published leaf handlers.  Uses
 ;;              scratch, or r11 when RCF_SAVED (scratch is restored first).
 ;;
+;; RCF_CONST    INC: the object is a code constant, so sample remote loads to
+;;              find the contended ones (rc_share_const_p).  Needs r15.
+;;
 ;; DEC's owner-zero path calls obj_decref_local_zero, which clobbers every
 ;; caller-saved register (rdi too, unless RCF_KEEPRDI).
 ;; --------------------------------------------------------------------------
@@ -283,6 +286,7 @@ INT_KIND_GMP  equ 2
 %define RCF_SAVED   2
 %define RCF_KEEPRDI 4
 %define RCF_LEAF    8
+%define RCF_CONST   16
 
 ; disp_ip publication for RCF_LEAF (internal to _RC_DEC).
 %macro _RC_LEAF_PUBLISH 2       ; %1 scratch, %2 RCF_*
@@ -320,6 +324,25 @@ INT_KIND_GMP  equ 2
     __?SECT?__
 %endmacro
 
+; A remote load of a code constant: every RC_CONST_SAMPLE-th asks for the
+; constant to be sharded.  Internal to _RC_INC; preserves all GPRs.
+RC_CONST_SAMPLE equ 64
+%macro _RC_SAMPLE_CONST 2       ; %1 object reg, %2 RCF_*
+%if (%2) & RCF_CONST
+    inc dword [r15 + ThreadState.ts_const_tick]
+    test dword [r15 + ThreadState.ts_const_tick], RC_CONST_SAMPLE - 1
+    jnz %%no
+    push rdi
+    push rdi                    ; twice: rsp stays 16-aligned
+    mov rdi, %1
+    extern rc_share_const_p
+    call rc_share_const_p
+    pop rdi
+    pop rdi
+%%no:
+%endif
+%endmacro
+
 %ifndef NO_COLD_SPLIT
 ; Hot path: owner and immortal objects never leave the caller's code; the
 ; remote and sharded arms and the dealloc calls live in .text.unlikely.
@@ -341,6 +364,7 @@ INT_KIND_GMP  equ 2
     je %%sharded
     HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    _RC_SAMPLE_CONST %1, %5
     jmp %%done
 %%sharded:
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
@@ -438,6 +462,7 @@ INT_KIND_GMP  equ 2
     je %%sharded
     HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    _RC_SAMPLE_CONST %1, %5
     jmp %%done
 %%sharded:
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
@@ -518,6 +543,11 @@ INT_KIND_GMP  equ 2
 ; Handler-only form: reads ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro INCREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
     _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE
+%endmacro
+
+; INCREF_V_VM for a Value just read from co_consts.
+%macro INCREF_CONST_VM 2        ; %1 = value, %2 = scratch (clobbered)
+    _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE | RCF_CONST
 %endmacro
 
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label
