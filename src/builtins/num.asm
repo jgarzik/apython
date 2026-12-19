@@ -189,305 +189,111 @@ DEF_FUNC builtin_abs
 END_FUNC builtin_abs
 
 ;; ============================================================================
-;; builtin_divmod(args, nargs) - divmod(a, b) -> (a // b, a % b)
+;; builtin_divmod(rdi = args, rsi = how many) -> rax = divmod(a, b)
 ;; Fails: 0
 ;; ============================================================================
-DM_QTAG equ 8               ; the quotient's tag, across the remainder's call
-DM_FRAME equ 8              ; + 5 pushes = 48, 16-aligned.  DM_QTAG is a frame
-                            ; slot and not a `push` because a push here flips
-                            ; the parity for the whole remainder half of the
-                            ; body -- and nb_remainder for an int is int_mod,
-                            ; which calls GMP.  157 of the misaligned GMP
-                            ; calls in the tree arrived through here.
-DEF_FUNC builtin_divmod, DM_FRAME
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    ; 0 until there is a quotient: .divmod_fail releases r15 if non-zero.
-    xor r15d, r15d
-
+DEF_FUNC builtin_divmod
     cmp rsi, 2
-    jne .divmod_error
-
-    mov rbx, [rdi]              ; args[0] = a (Value)
-    mov r12, [rdi + ARG1]          ; args[1] = b (Value)
-
-    ; nb_divmod first (with CPython's reflected-first rule for proper
-    ; subclasses, then left's nb_divmod, then right's nb_divmod for __rdivmod__)
-    ; before falling back to // and %.
-    mov rdi, rbx
-    mov rsi, r12
-    CSTRING rdx, "__rdivmod__"
-    extern slot_binop_reflect_first
-    call slot_binop_reflect_first
-    cmp ecx, 2
-    je .divmod_fail
-    cmp ecx, 1
-    je .divmod_ret_val
-
-    mov rdi, rbx
-    extern value_number_methods
-    call value_number_methods
-    test rax, rax
-    jz .divmod_try_right_slot
-    mov rax, [rax + PyNumberMethods.nb_divmod]
-    test rax, rax
-    jz .divmod_try_right_slot
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
-    test rax, rax
-    jnz .divmod_ret_val
-
-.divmod_try_right_slot:
-    ; Try right operand's nb_divmod (handles __rdivmod__ on heaptypes, e.g.
-    ; divmod(1, testme)).  Skip when both operands have the exact same type.
-    mov rdi, rbx
-    extern value_type
-    call value_type
-    mov r13, rax
-    mov rdi, r12
-    call value_type
-    cmp rax, r13
-    je .divmod_no_slot
-    mov rdi, r12
-    call value_number_methods
-    test rax, rax
-    jz .divmod_no_slot
-    mov rax, [rax + PyNumberMethods.nb_divmod]
-    test rax, rax
-    jz .divmod_no_slot
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_no_slot
-.divmod_ret_val:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    jne .count
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    mov edx, NB_DIVMOD
+    extern obj_binary_op
+    call obj_binary_op          ; err: 0 is this function's too
     leave
     ret
-
-.divmod_no_slot:
-    ; A zero float divisor is diagnosed here only when BOTH operands are real
-    ; (int/float), so divmod(1j, 0.0) falls through to TypeError as in CPython.
-    mov rdi, rbx
-    extern float_binop_accepts
-    call float_binop_accepts
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, r12
-    call float_binop_accepts
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, r12
-    call divmod_is_zero
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, rbx
-    call divmod_is_float
-    test eax, eax
-    jnz .divmod_float_zero
-    mov rdi, r12
-    call divmod_is_float
-    test eax, eax
-    jnz .divmod_float_zero
-.divmod_no_float_zero:
-
-    ; Dispatch through the left operand's numeric protocol, the same way the //
-    ; and % operators do.
-    mov rdi, rbx
-    call value_number_methods
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_floor_divide]
-    test rax, rax
-    jz .divmod_type_error
-
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    ; A slot may decline: this branch taught int_floordiv and int_mod to
-    ; answer NULL for a non-int operand, and op_binary_op to fall back on the
-    ; other operand's slot.  divmod() is the other direct caller and was not
-    ; taught, so the NULL went into the result tuple and `divmod(7, 2.0)`
-    ; produced an object with no repr instead of (3.0, 1.0).
-    test rax, rax
-    jnz .divmod_have_quot
-    mov rdi, r12
-    call value_number_methods   ; the RIGHT operand's, as the reflected op
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_floor_divide]
-    test rax, rax
-    jz .divmod_type_error
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_type_error
-.divmod_have_quot:
-    mov r15, rax                ; r15 = quotient Value
-
-    ; Same for the remainder.
-    mov rdi, rbx
-    call value_number_methods
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_remainder]
-    test rax, rax
-    jz .divmod_type_error
-
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jnz .divmod_have_rem
-    mov rdi, r12
-    call value_number_methods
-    test rax, rax
-    jz .divmod_pop_type_error
-    mov rax, [rax + PyNumberMethods.nb_remainder]
-    test rax, rax
-    jz .divmod_pop_type_error
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_pop_type_error
-.divmod_have_rem:
-    mov r12, rax                ; r12 = remainder Value
-
-    ; Create 2-tuple (quotient, remainder)
-    mov edi, 2
-    extern tuple_new
-    call tuple_new
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov [rbx], r15
-    mov [rbx + 8], r12
-
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.divmod_error:
+.count:
     CSTRING rdi, "divmod expected 2 arguments, got "
     xor edx, edx
     call set_type_error_counted
-    jmp .divmod_fail
-
-.divmod_pop_type_error:
-.divmod_type_error:
-    ; Name both operands, as CPython does: with two of them, "unsupported"
-    ; alone does not say which.
-    mov rdi, rbx
-    mov rsi, r12
-    CSTRING rdx, "unsupported operand type(s) for divmod()"
-    extern set_binop_type_error
-    call set_binop_type_error
-    jmp .divmod_fail
-.divmod_float_zero:
-    extern exc_ZeroDivisionError_type
-    SET_EXC exc_ZeroDivisionError_type, "float divmod()"
-.divmod_fail:
-    ; Release the quotient when the remainder computation fails.
-    XDECREF_V r15, rsi
     RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
     leave
     ret
 END_FUNC builtin_divmod
 
-;; ============================================================================
-;; divmod_is_float(rdi = Value) -> eax = 1 for a float or a
-;; float subclass instance
-;; divmod_is_zero(rdi = Value)  -> eax = 1 for a zero int or float
-;;
-;; divmod(1.5, 0) is "float divmod()" in CPython even though the divisor is an
-;; int, so the two questions are asked separately: is the divisor zero, and is
-;; either operand a float.
-;; ============================================================================
-DEF_FUNC_LOCAL divmod_is_float
-    V_IS_FLOAT rdi, rax
-    jb .dif_yes
-    V_TEST_PTR rdi, rax
-    ja .dif_no
-    IS_OBJ_TYPE rdi, float_type
-    je .dif_yes
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
-    jz .dif_no
-.dif_yes:
-    mov eax, 1
+;; int_divmod(rdi = left Value, rsi = right Value) -> rax = (left // right,
+;;   left % right), 0 with nothing raised when either is not an int
+;; Fails: 0?
+DEF_FUNC int_divmod
+    extern it_pair
+    extern int_floordiv
+    extern int_mod
+    lea rdx, [rel int_floordiv]
+    lea rcx, [rel int_mod]
+    call divmod_pair            ; err: 0 is this function's too
     leave
     ret
-.dif_no:
-    xor eax, eax
-    leave
-    ret
-END_FUNC divmod_is_float
+END_FUNC int_divmod
 
-;; ============================================================================
-;; divmod_is_zero(rdi = Value) -> eax = 1 if zero, 0 otherwise
-;; ============================================================================
-DEF_FUNC_LOCAL divmod_is_zero
-    V_IS_INT rdi, rax
-    jae .diz_int
-    V_IS_FLOAT rdi, rax
-    jb .diz_raw
-    V_TEST_PTR rdi, rax
-    ja .diz_no
-    IS_OBJ_TYPE rdi, float_type
-    je .diz_obj
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
-    jnz .diz_obj
-    jmp .diz_no                 ; a heap int is never zero: it would be compact
-.diz_obj:
-    movsd xmm0, [rdi + PyFloatObject.value]
-    jmp .diz_test
-.diz_raw:
-    V_TO_F64 rdi
-    movq xmm0, rdi
-.diz_test:
+;; float_divmod(rdi = left Value, rsi = right Value) -> rax as int_divmod, for
+;;   a float beside a float or an int
+;; Fails: 0?
+FDM_LEFT  equ 8
+FDM_RIGHT equ 16
+FDM_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC float_divmod, FDM_FRAME
+    extern float_binop_accepts
+    extern float_floordiv
+    extern float_mod
+    mov [rbp - FDM_LEFT], rdi
+    mov [rbp - FDM_RIGHT], rsi
+    call float_binop_accepts
+    test eax, eax
+    jz .decline
+    mov rdi, [rbp - FDM_RIGHT]
+    call float_binop_accepts
+    test eax, eax
+    jz .decline
+    mov rdi, [rbp - FDM_RIGHT]
+    extern float_to_f64
+    call float_to_f64
     xorpd xmm1, xmm1
     ucomisd xmm0, xmm1
-    jp .diz_no
-    jne .diz_no
-    mov eax, 1
+    jp .divide                  ; a NaN is not zero
+    je .zero
+.divide:
+    mov rdi, [rbp - FDM_LEFT]
+    mov rsi, [rbp - FDM_RIGHT]
+    lea rdx, [rel float_floordiv]
+    lea rcx, [rel float_mod]
+    call divmod_pair            ; err: 0 is this function's too
     leave
     ret
-.diz_int:
-    V_TO_I64 rdi
-    test rdi, rdi
-    jnz .diz_no
-    mov eax, 1
-    leave
-    ret
-.diz_no:
+.zero:
+    extern exc_ZeroDivisionError_type
+    SET_EXC exc_ZeroDivisionError_type, "float divmod()"
+.decline:
     xor eax, eax
     leave
     ret
-END_FUNC divmod_is_zero
+END_FUNC float_divmod
+
+;; divmod_pair(rdi = left Value, rsi = right Value, rdx = a // slot, rcx = the
+;;   % slot of the same type) -> rax = a tuple of what they answer, or 0 with
+;;   nothing raised when the first declines
+;; Fails: 0?
+DMP_LEFT  equ 8
+DMP_RIGHT equ 16
+DMP_MOD   equ 24
+DMP_QUOT  equ 32
+DMP_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL divmod_pair, DMP_FRAME
+    mov [rbp - DMP_LEFT], rdi
+    mov [rbp - DMP_RIGHT], rsi
+    mov [rbp - DMP_MOD], rcx
+    call rdx
+    ERR_NULL .out               ; declined, or raised
+    mov [rbp - DMP_QUOT], rax
+    mov rdi, [rbp - DMP_LEFT]
+    mov rsi, [rbp - DMP_RIGHT]
+    call [rbp - DMP_MOD]
+    mov rsi, rax
+    mov rdi, [rbp - DMP_QUOT]
+    call it_pair                ; err: 0 is this function's too
+.out:
+    leave
+    ret
+END_FUNC divmod_pair
 
 ; tp_call wrappers: shift (type, args, nargs) → (args, nargs)
 global int_type_call

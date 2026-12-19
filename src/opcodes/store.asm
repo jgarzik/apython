@@ -697,22 +697,9 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     mov [rbp - DS_OBJ], rdi    ; save obj
     mov [rbp - DS_KEY], rsi    ; save key
 
-    ; Non-pointer obj can't have items deleted
-    V_TEST_PTR rdi, rax
-    ja .ds_error
-
-    ; Call mp_ass_subscript(obj, key Value, NULL) -- a NULL value means delete
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_mapping]
-    test rax, rax
-    jz .ds_error
-    mov rax, [rax + PyMappingMethods.mp_ass_subscript]
-    test rax, rax
-    jz .ds_error
-
-    xor edx, edx               ; value = 0 (delete)
-    call rax
-    movsxd rax, eax
+    xor edx, edx               ; a deletion
+    extern obj_setitem
+    call obj_setitem            ; err: -1 is told apart below
     mov [rbp - DS_RET], rax    ; DECREF_V below clobbers it
 
     ; DECREF key and obj
@@ -721,8 +708,6 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     mov rdi, [rbp - DS_OBJ]
     DECREF_V_VM rdi, rsi
 
-    ; Check return value: mp_ass_subscript implementations such as array report
-    ; failure via SET_EXC and -1 rather than jumping directly to unwind.
     cmp qword [rbp - DS_RET], 0
     jl .ds_raised
 
@@ -738,9 +723,6 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     leave
     PUBLISH_SP_VM
     jmp eval_exception_unwind
-
-.ds_error:
-    RAISE exc_TypeError_type, "object does not support item deletion"
 END_FUNC op_delete_subscr
 
 ;; ============================================================================

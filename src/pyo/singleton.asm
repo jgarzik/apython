@@ -8,6 +8,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_divmod
 extern str_from_cstr
 extern int_add
 extern int_sub
@@ -328,7 +329,7 @@ bool_number_methods:
     dq int_sub              ; nb_subtract
     dq int_mul              ; nb_multiply
     dq int_mod              ; nb_remainder
-    dq 0                    ; nb_divmod
+    dq int_divmod           ; nb_divmod
     dq int_power            ; nb_power
     dq int_neg              ; nb_negative
     dq bool_positive        ; nb_positive

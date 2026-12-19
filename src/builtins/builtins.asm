@@ -2379,7 +2379,7 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_dunder_wrong:
     ; Falling through to the generic path was worse than wrong: rdi held the
     ; unpacked PAYLOAD of whatever __float__ returned rather than the object,
-    ; so `def __float__(self): return 1` had binop_is_number read ob_type off
+    ; so `def __float__(self): return 1` had float_binop_accepts read ob_type off
     ; address 1.
     ;
     ; CPython names BOTH classes here -- "Wrong.__float__ returned non-float
@@ -2515,8 +2515,8 @@ DEF_FUNC builtin_float, BF_FRAME
     ; float(None) and float([1]) quietly produced 0.0.
     mov [rbp - BF_S1], rdi
     mov [rbp - BF_S2], rdi
-    extern binop_is_number
-    call binop_is_number
+    extern float_binop_accepts
+    call float_binop_accepts
     mov rdi, [rbp - BF_S2]
     mov rdi, [rbp - BF_S1]
     test eax, eax

@@ -1020,25 +1020,6 @@ global dunder_lt
 global dunder_le
 global dunder_gt
 global dunder_ge
-global dunder_add
-global dunder_radd
-global dunder_sub
-global dunder_rsub
-global dunder_mul
-global dunder_rmul
-global dunder_truediv
-global dunder_rtruediv
-global dunder_floordiv
-global dunder_rfloordiv
-global dunder_mod
-global dunder_rmod
-global dunder_pow
-global dunder_rpow
-global dunder_and
-global dunder_or
-global dunder_xor
-global dunder_lshift
-global dunder_rshift
 global dunder_iter
 global dunder_aiter
 global dunder_anext
@@ -1050,28 +1031,9 @@ global dunder_len
 global dunder_bool
 global dunder_call
 global obj_call_n
-global dunder_iadd
-global dunder_isub
-global dunder_imul
-global dunder_iand
-global dunder_ifloordiv
-global dunder_ilshift
-global dunder_imatmul
-global dunder_imod
-global dunder_ior
-global dunder_ipow
-global dunder_irshift
-global dunder_itruediv
-global dunder_ixor
-global dunder_rmatmul
-global dunder_rand
 global dunder_ror
-global dunder_rxor
-global dunder_rlshift
-global dunder_rrshift
 global dunder_repr
 global dunder_str
-global dunder_matmul
 global dunder_get
 global dunder_enter
 global dunder_del
@@ -1082,25 +1044,6 @@ dunder_lt:       db "__lt__", 0
 dunder_le:       db "__le__", 0
 dunder_gt:       db "__gt__", 0
 dunder_ge:       db "__ge__", 0
-dunder_add:      db "__add__", 0
-dunder_radd:     db "__radd__", 0
-dunder_sub:      db "__sub__", 0
-dunder_rsub:     db "__rsub__", 0
-dunder_mul:      db "__mul__", 0
-dunder_rmul:     db "__rmul__", 0
-dunder_truediv:  db "__truediv__", 0
-dunder_rtruediv: db "__rtruediv__", 0
-dunder_floordiv: db "__floordiv__", 0
-dunder_rfloordiv: db "__rfloordiv__", 0
-dunder_mod:      db "__mod__", 0
-dunder_rmod:     db "__rmod__", 0
-dunder_pow:      db "__pow__", 0
-dunder_rpow:     db "__rpow__", 0
-dunder_and:      db "__and__", 0
-dunder_or:       db "__or__", 0
-dunder_xor:      db "__xor__", 0
-dunder_lshift:   db "__lshift__", 0
-dunder_rshift:   db "__rshift__", 0
 dunder_iter:     db "__iter__", 0
 dunder_next:     db "__next__", 0
 dunder_aiter:    db "__aiter__", 0
@@ -1111,28 +1054,9 @@ dunder_contains: db "__contains__", 0
 dunder_len:      db "__len__", 0
 dunder_bool:     db "__bool__", 0
 dunder_call:     db "__call__", 0
-dunder_iadd:     db "__iadd__", 0
-dunder_isub:     db "__isub__", 0
-dunder_imul:     db "__imul__", 0
-dunder_iand:     db "__iand__", 0
-dunder_ifloordiv: db "__ifloordiv__", 0
-dunder_ilshift:  db "__ilshift__", 0
-dunder_imatmul:  db "__imatmul__", 0
-dunder_imod:     db "__imod__", 0
-dunder_ior:      db "__ior__", 0
-dunder_ipow:     db "__ipow__", 0
-dunder_irshift:  db "__irshift__", 0
-dunder_itruediv: db "__itruediv__", 0
-dunder_ixor:     db "__ixor__", 0
-dunder_rmatmul:  db "__rmatmul__", 0
-dunder_rand:     db "__rand__", 0
 dunder_ror:      db "__ror__", 0
-dunder_rxor:     db "__rxor__", 0
-dunder_rlshift:  db "__rlshift__", 0
-dunder_rrshift:  db "__rrshift__", 0
 dunder_repr:     db "__repr__", 0
 dunder_str:      db "__str__", 0
-dunder_matmul:   db "__matmul__", 0
 dunder_get:      db "__get__", 0
 dunder_enter:    db "__enter__", 0
 dunder_del:      db "__del__", 0
@@ -1148,62 +1072,6 @@ cmp_dunder_table:
     dq dunder_ne            ; 3 = PY_NE
     dq dunder_gt            ; 4 = PY_GT
     dq dunder_ge            ; 5 = PY_GE
-
-; Binary op -> dunder name lookup table (indexed by NB_* code)
-; Covers NB_ADD(0) through NB_XOR(12)
-global binop_dunder_table
-align 8
-binop_dunder_table:
-    dq dunder_add           ; 0  = NB_ADD
-    dq dunder_and           ; 1  = NB_AND
-    dq dunder_floordiv      ; 2  = NB_FLOOR_DIVIDE
-    dq dunder_lshift        ; 3  = NB_LSHIFT
-    dq dunder_matmul        ; 4  = NB_MATRIX_MULTIPLY
-    dq dunder_mul           ; 5  = NB_MULTIPLY
-    dq dunder_mod           ; 6  = NB_REMAINDER
-    dq dunder_or            ; 7  = NB_OR
-    dq dunder_pow           ; 8  = NB_POWER
-    dq dunder_rshift        ; 9  = NB_RSHIFT
-    dq dunder_sub           ; 10 = NB_SUBTRACT
-    dq dunder_truediv       ; 11 = NB_TRUE_DIVIDE
-    dq dunder_xor           ; 12 = NB_XOR
-
-; Reflected binary op -> dunder name lookup table
-global binop_rdunder_table
-align 8
-binop_rdunder_table:
-    dq dunder_radd          ; 0  = NB_ADD -> __radd__
-    dq dunder_rand          ; 1  = NB_AND -> __rand__
-    dq dunder_rfloordiv     ; 2  = NB_FLOOR_DIVIDE -> __rfloordiv__
-    dq dunder_rlshift       ; 3  = NB_LSHIFT -> __rlshift__
-    dq dunder_rmatmul       ; 4  = NB_MATRIX_MULTIPLY -> __rmatmul__
-    dq dunder_rmul          ; 5  = NB_MULTIPLY -> __rmul__
-    dq dunder_rmod          ; 6  = NB_REMAINDER -> __rmod__
-    dq dunder_ror           ; 7  = NB_OR -> __ror__
-    dq dunder_rpow          ; 8  = NB_POWER -> __rpow__
-    dq dunder_rrshift       ; 9  = NB_RSHIFT -> __rrshift__
-    dq dunder_rsub          ; 10 = NB_SUBTRACT -> __rsub__
-    dq dunder_rtruediv      ; 11 = NB_TRUE_DIVIDE -> __rtruediv__
-    dq dunder_rxor          ; 12 = NB_XOR -> __rxor__
-
-; Inplace binary op -> dunder name lookup table
-; Indexed by (NB_INPLACE_* - 13), same 0-12 order as binop_dunder_table
-global binop_inplace_dunder_table
-align 8
-binop_inplace_dunder_table:
-    dq dunder_iadd           ; 0  = NB_ADD -> __iadd__
-    dq dunder_iand           ; 1  = NB_AND -> __iand__
-    dq dunder_ifloordiv      ; 2  = NB_FLOOR_DIVIDE -> __ifloordiv__
-    dq dunder_ilshift        ; 3  = NB_LSHIFT -> __ilshift__
-    dq dunder_imatmul        ; 4  = NB_MATRIX_MULTIPLY -> __imatmul__
-    dq dunder_imul           ; 5  = NB_MULTIPLY -> __imul__
-    dq dunder_imod           ; 6  = NB_REMAINDER -> __imod__
-    dq dunder_ior            ; 7  = NB_OR -> __ior__
-    dq dunder_ipow           ; 8  = NB_POWER -> __ipow__
-    dq dunder_irshift        ; 9  = NB_RSHIFT -> __irshift__
-    dq dunder_isub           ; 10 = NB_SUBTRACT -> __isub__
-    dq dunder_itruediv       ; 11 = NB_TRUE_DIVIDE -> __itruediv__
-    dq dunder_ixor           ; 12 = NB_XOR -> __ixor__
 
 section .text
 

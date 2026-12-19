@@ -1325,6 +1325,14 @@ PY_NE equ 3
 PY_GT equ 4
 PY_GE equ 5
 
+; What obj_search answers.
+SEARCH_CONTAINS equ 0
+SEARCH_COUNT    equ 1
+SEARCH_INDEX    equ 2
+
+; An operator index past the opcode's own: obj_binary_op's for divmod().
+NB_DIVMOD equ 26
+
 ;; ============================================================================
 ;; PyFrame
 ;; ============================================================================

@@ -22,9 +22,7 @@ section .text.hot
 extern eval_exception_unwind
 extern set_type_error_with_name
 extern set_type_error_with_typename
-extern set_binop_type_error
 extern set_binop_type_error_ex
-extern set_typed_message
 extern set_callable_arg
 extern set_attribute_error
 extern set_not_callable_error
@@ -65,17 +63,6 @@ DEF_FUNC raise_type_error_with_typename
 END_FUNC raise_type_error_with_typename
 
 ;; ============================================================================
-;; raise_binop_type_error(set_binop_type_error's arguments)
-;;   -> does not return: the twin, then the unwind
-;; ============================================================================
-DEF_FUNC raise_binop_type_error
-    NORETURN_ALIGN
-    call set_binop_type_error
-    leave
-    jmp eval_exception_unwind
-END_FUNC raise_binop_type_error
-
-;; ============================================================================
 ;; raise_binop_type_error_ex(set_binop_type_error_ex's arguments)
 ;;   -> does not return: the twin, then the unwind
 ;; ============================================================================
@@ -85,17 +72,6 @@ DEF_FUNC raise_binop_type_error_ex
     leave
     jmp eval_exception_unwind
 END_FUNC raise_binop_type_error_ex
-
-;; ============================================================================
-;; raise_typed_message(set_typed_message's arguments)
-;;   -> does not return: the twin, then the unwind
-;; ============================================================================
-DEF_FUNC raise_typed_message
-    NORETURN_ALIGN
-    call set_typed_message
-    leave
-    jmp eval_exception_unwind
-END_FUNC raise_typed_message
 
 ;; ============================================================================
 ;; raise_callable_arg(set_callable_arg's arguments)

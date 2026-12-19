@@ -744,10 +744,20 @@ END_FUNC slot_tp_richcompare
 ;;
 ;; Fails: -1
 ;; ============================================================================
-SC_EXC   equ 8
+SC_SELF  equ 8
+SC_VAL   equ 16
 SC_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL slot_sq_contains, SC_FRAME
-    DUNDER_EXC_SAVE [rbp - SC_EXC]
+    mov [rbp - SC_SELF], rdi
+    mov [rbp - SC_VAL], rsi
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel sl_contains_name]
+    call dunder_lookup
+    IS_NONE rax
+    je .sc_blocked
+    XDECREF_V rax, rcx
+    mov rdi, [rbp - SC_SELF]
+    mov rsi, [rbp - SC_VAL]
     lea rdx, [rel sl_contains_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .sc_failed
     test rax, rax
@@ -772,6 +782,16 @@ DEF_FUNC_LOCAL slot_sq_contains, SC_FRAME
     ; installed when the class defines the name -- so slot_failed's
     ; no-exception arm is the honest answer for it rather than a silent False.
     call slot_failed
+    mov rax, -1
+    leave
+    ret
+.sc_blocked:
+    ; `__contains__ = None` says the class is no container, however it iterates.
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "'%T' object is not a container"
+    mov rdx, [rbp - SC_SELF]
+    extern exc_format
+    call exc_format
     mov rax, -1
     leave
     ret
@@ -880,8 +900,11 @@ DEF_FUNC %1, SB_FRAME
     jz %%no_reflect
     cmp ecx, 2
     je %%raised
+    ja %%reflected_declined
     leave
     ret                         ; rax is already a Value
+%%reflected_declined:
+    mov qword [rbp - SB_OTHER], 0
 %%no_reflect:
 %endif
 
@@ -936,10 +959,9 @@ DEF_FUNC %1, SB_FRAME
     ret
 
 %%none_or_raised:
+    ; A class that defines only __rop__ holds this slot and has no __op__.
     EXC_RAISED_SINCE [rbp - SB_EXC], rcx, %%raised
-    xor eax, eax
-    leave
-    ret
+    jmp %%try_other
 %%raised:
     xor eax, eax                ; NULL, and the exception is pending
     leave
@@ -951,14 +973,10 @@ END_FUNC %1
 ;; slot_binop_reflect_first(rdi = left Value, rsi = right Value,
 ;;                          rdx = the reflected name's C string)
 ;;   -> rax = a result VALUE with ecx = 1, or ecx = 0 to carry on,
-;;      or ecx = 2 when the reflected call raised
+;;      ecx = 2 when the reflected call raised, ecx = 3 when it declined
 ;;
 ;; The status is in ecx and not edx because the answer is already a Value:
 ;; edx would be read as its tag, and int immediate is 1.
-;;
-;; Global, because obj_binary_op asks the same question: `sum([1, 2, MyInt(3)])`
-;; has to answer MyInt.__radd__ for the same reason `1 + MyInt(3)` does, and
-;; the two go through different functions.
 ;;
 ;; CPython's SLOT1BINFULL prologue.  The reflected form runs FIRST when the
 ;; right operand's type is a proper subclass of the left's and overrides the
@@ -976,8 +994,7 @@ SBR_EXC   equ 32
 SBR_LMETH equ 40
 SBR_LTYPE equ 48            ; the left type, which value_type may synthesise
 SBR_FRAME equ 64            ; + 0 pushes = 64
-global slot_binop_reflect_first
-DEF_FUNC slot_binop_reflect_first, SBR_FRAME
+DEF_FUNC_LOCAL slot_binop_reflect_first, SBR_FRAME
     mov [rbp - SBR_LEFT], rdi
     mov [rbp - SBR_RIGHT], rsi
     mov [rbp - SBR_NAME], rdx
@@ -1059,6 +1076,10 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
 .sbr_drop_notimpl:
     mov rdi, rax                ; dunder_call_2 hands back an owned reference
     call obj_decref
+    xor eax, eax
+    mov ecx, 3
+    leave
+    ret
 .sbr_no:
     xor eax, eax
     xor ecx, ecx
@@ -2227,42 +2248,6 @@ sl_set_name:    db "__set__", 0
 sl_delete_name: db "__delete__", 0
 
 align 8
-;; ============================================================================
-;; slot_binop_wrappers -- the wrapper installed for each NB_* op, indexed
-;; exactly as arith.asm's binary_op_offsets is: 0..12 forward, 13..25
-;; in-place.  op_binary_op reads it to answer one question it cannot get from
-;; the slot alone, now that every heaptype overriding an operator holds the
-;; same function there: is this type's own __op__ what the slot would call?
-;; ============================================================================
-global slot_binop_wrappers
-slot_binop_wrappers:
-    dq slot_nb_add
-    dq slot_nb_and
-    dq slot_nb_floordiv
-    dq slot_nb_lshift
-    dq slot_nb_matmul
-    dq slot_nb_mul
-    dq slot_nb_mod
-    dq slot_nb_or
-    dq slot_nb_pow
-    dq slot_nb_rshift
-    dq slot_nb_sub
-    dq slot_nb_truediv
-    dq slot_nb_xor
-    dq slot_nb_iadd
-    dq slot_nb_iand
-    dq slot_nb_ifloordiv
-    dq slot_nb_ilshift
-    dq slot_nb_imatmul
-    dq slot_nb_imul
-    dq slot_nb_imod
-    dq slot_nb_ior
-    dq slot_nb_ipow
-    dq slot_nb_irshift
-    dq slot_nb_isub
-    dq slot_nb_itruediv
-    dq slot_nb_ixor
-
 slot_table:
     dq sl_call_name,   SLOT_DIRECT,   PyTypeObject.tp_call,     slot_tp_call
     dq sl_iter_name,   SLOT_DIRECT,   PyTypeObject.tp_iter,     slot_tp_iter

@@ -12,6 +12,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern float_divmod
 extern set_exception
 extern str_from_cstr
 extern int_type
@@ -2434,7 +2435,7 @@ float_number_methods:
     dq float_sub              ; nb_subtract     +8
     dq float_mul              ; nb_multiply     +16
     dq float_mod              ; nb_remainder    +24
-    dq 0                      ; nb_divmod       +32
+    dq float_divmod           ; nb_divmod       +32
     dq float_pow              ; nb_power        +40
     dq float_neg              ; nb_negative     +48
     dq float_pos              ; nb_positive     +56

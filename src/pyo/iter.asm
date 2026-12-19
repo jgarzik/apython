@@ -867,11 +867,28 @@ DEF_FUNC_LOCAL range_obj_mp_subscript, RMS_FRAME
     ; the Value with V_PACK, which clobbers the register the tag was in.
     mov rax, rsi
     V_TEST_PTR rax, rcx
-    ja .rms_int                     ; an immediate can only be an index
+    ja .rms_immediate
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel slice_type]
     cmp rcx, rdx
     je .rms_slice
+    mov rcx, [rcx + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .rms_refuse
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    jne .rms_int
+.rms_refuse:
+    mov rdx, rsi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "range indices must be integers or slices, not %T"
+    extern exc_format
+    call exc_format
+    pop rbx
+    leave
+    ret
+.rms_immediate:
+    V_IS_INT rax, rcx
+    jb .rms_refuse
 
 .rms_int:
     cmp qword [rbx + PyRangeObject.wide], 0

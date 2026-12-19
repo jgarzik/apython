@@ -14,6 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_divmod
 extern set_exception
 extern type_type
 
@@ -687,7 +688,7 @@ int_number_methods:
     dq int_sub              ; nb_subtract     +8
     dq int_mul              ; nb_multiply     +16
     dq int_mod              ; nb_remainder    +24
-    dq 0                    ; nb_divmod       +32
+    dq int_divmod           ; nb_divmod       +32
     dq int_power            ; nb_power        +40
     dq int_neg              ; nb_negative     +48
     dq int_pos              ; nb_positive     +56
