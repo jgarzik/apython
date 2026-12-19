@@ -50,6 +50,11 @@ import _decimal
 import _zoneinfo
 import _queue
 import _random
+import grp
+import pwd
+import resource
+import spwd
+import weakref
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
@@ -187,6 +192,46 @@ core_types = [
     type(_hashlib.openssl_md5()), collections.OrderedDict,
     collections.defaultdict,
 ]
+
+
+
+class _Sequence:
+    def __getitem__(self, index):
+        raise IndexError
+
+
+class _Proxied:
+    def __call__(self):
+        pass
+
+
+async def _coroutine():
+    pass
+
+
+async def _async_generator():
+    yield
+
+
+_proxied = _Proxied()
+_awaited, _agen = _coroutine(), _async_generator()
+_helpers = [_awaited.__await__(), _agen.asend(None), _agen.athrow(ValueError),
+            anext(_agen, None)]
+core_types += [type(obj) for obj in [
+    iter([]), reversed([]), iter(()), iter(""), iter("\u0100"), iter(b""),
+    iter(bytearray()), iter(memoryview(b"")), iter(range(0)),
+    iter(range(1 << 70)), iter(set()), iter({}), iter({}.values()),
+    iter({}.items()), reversed({}), reversed({}.values()),
+    reversed({}.items()), iter(collections.OrderedDict()), iter(_Sequence()),
+    iter(int, 0), iter(list[int]), iter(collections.deque()),
+    reversed(collections.deque()), weakref.ref(_proxied),
+    weakref.proxy(_proxied), weakref.proxy(set()), *_helpers]]
+for obj in (_helpers[3], _helpers[2], _helpers[1], _awaited):
+    obj.close()
+# The struct sequences, which have no other mark in common.
+core_types += sorted((tp for tp in tuple.__subclasses__()
+                      if "n_sequence_fields" in tp.__dict__),
+                     key=lambda tp: (tp.__module__, tp.__name__))
 
 # An instance of each type whose methods can be asked how many arguments
 # they take.

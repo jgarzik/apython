@@ -124,3 +124,21 @@ class C(metaclass=M, k=1):
 
 print(L([1, 2]), L([1]).made, C.kw, E(1, 2).seen, E(1, 2).args)
 print([a.kind for a in inspect.classify_class_attrs(list) if a.name == "__new__"])
+
+print("-- docstrings")
+
+
+class Seq:
+    def __getitem__(self, i):
+        raise IndexError
+
+
+for tp in (type(sys.flags), type(sys.version_info), type(sys.hash_info),
+           type(sys.float_info), type(sys.int_info), time.struct_time):
+    print(tp.__name__, repr(tp.__doc__)[:60], repr(tp.__repr__.__doc__))
+print(type(sys.flags).utf8_mode.__doc__, "|", type(sys.version_info).major.__doc__)
+for it in (iter([]), iter(()), iter({}), iter(set()), iter(""), iter(b""),
+           iter(range(0)), iter(Seq()), iter(int, 0), reversed([])):
+    tp = type(it)
+    print(tp.__name__, tp.__next__.__doc__, "|",
+          getattr(getattr(tp, "__length_hint__", None), "__doc__", None))

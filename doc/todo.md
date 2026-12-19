@@ -16,12 +16,6 @@ entry in the commit that fixes it and adds its test.
   `pyexpat.XMLParserType`, `unicodedata.UCD`, and `threading.ExceptHookArgs`
   structseq fields.
 
-### Type dictionaries
-
-- `sys.flags` and the other `sys` structseqs have no docstring, and member
-  descriptors (`slice.start`, `timedelta.days`, `re.Pattern.flags`) have none
-  either.
-
 ### Python stand-ins that show
 
 - `collections.defaultdict.__doc__` is `None`.
