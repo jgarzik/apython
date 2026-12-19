@@ -1236,6 +1236,27 @@ TP_DICT_AT_TAIL equ -1
 %%not_a_type:
 %endmacro
 
+; Can the value be part of a reference cycle?  CPython's
+; _PyObject_GC_MAY_BE_TRACKED: an immediate cannot, nor an object whose type
+; the collector does not follow, a static type, a plain object(), or a tuple
+; that is itself untracked.  %1 = the value, %2 = scratch, %3 = label to take
+; when it cannot.  The including file needs tuple_type and object_type.
+%macro GC_SKIP_UNTRACKABLE 3
+    V_TEST_PTR %1, %2
+    ja %3
+    mov %2, [%1 + PyObject.ob_type]
+    test qword [%2 + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
+    jz %3
+    GC_SKIP_STATIC_TYPE %1, %2, %3
+    IS_TYPE %2, object_type
+    je %3
+    IS_TYPE %2, tuple_type
+    jne %%may
+    cmp qword [%1 - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    je %3
+%%may:
+%endmacro
+
 ; Require that a type object is str or a str subclass; jump to %3 otherwise.
 ; %1 = register holding the PyTypeObject*, %2 = scratch, %3 = fail label.
 %macro REQUIRE_STR_TYPE 3

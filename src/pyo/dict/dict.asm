@@ -24,6 +24,7 @@ extern str_hash
 extern obj_incref
 extern type_type
 extern tuple_type
+extern object_type
 
 ;; ============================================================================
 ;; dict_ver_refill() -> rax = first version of a fresh 4096-version block
@@ -204,16 +205,7 @@ DEF_FUNC dict_new_from_const_keys, DNCK_FRAME
     ; Track whether any value is GC-trackable (skip once already marked).
     cmp qword [rbp - DNCK_TRACK], 0
     jne .dnck_next
-    V_TEST_PTR rax, rcx
-    ja .dnck_next
-    mov rcx, [rax + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dnck_next
-    IS_TYPE rcx, tuple_type
-    jne .dnck_mark_track
-    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .dnck_next
-.dnck_mark_track:
+    GC_SKIP_UNTRACKABLE rax, rcx, .dnck_next
     mov qword [rbp - DNCK_TRACK], 1
 .dnck_next:
     inc r15
@@ -1719,42 +1711,21 @@ END_FUNC dict_merge_fast_st
 ;; ============================================================================
 ;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;
-;; CPython's _PyDict_MaybeUntrack, from the other end: it untracks during a
-;; collection, and this never tracks in the first place until there is a
-;; reason to.  Either is what makes `gc.is_tracked({})` and
-;; `gc.is_tracked({1: 2})` False -- a dict of numbers and strings cannot be
-;; part of a cycle, so walking it during every collection buys nothing.
-;;
-;; "Trackable" is CPython's _PyObject_GC_MAY_BE_TRACKED: an immediate is not,
-;; a str or bytes is not, and a tuple counts only while it is tracked itself.
-;; gc_track is idempotent, so this is safe to call on every insertion.
+;; Track a dict from the moment it holds something that could be part of a
+;; cycle (GC_SKIP_UNTRACKABLE).  A dict of numbers and strings cannot, so
+;; walking it in every collection buys nothing; a full collection untracks a
+;; dict that has gone back to that (src/gc.asm).  gc_track is idempotent, so
+;; this is safe to call on every insertion.
 ;; ============================================================================
 DEF_FUNC_BARE dict_maybe_track
     cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .dmt_ret                ; already in a generation
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jnz .dmt_ret                ; private instance __dict__: owner traverses inline
-    ; Check key (rsi): immediates and non-GC types (str, bytes, None, bool) are not trackable.
-    V_TEST_PTR rsi, rcx
-    ja .dmt_check_val
-    mov rcx, [rsi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dmt_check_val
-    IS_TYPE rcx, tuple_type
-    jne .dmt_do_track
-    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    jne .dmt_do_track
+    GC_SKIP_UNTRACKABLE rsi, rcx, .dmt_check_val
+    jmp .dmt_do_track
 .dmt_check_val:
-    ; Check value (rdx).
-    V_TEST_PTR rdx, rcx
-    ja .dmt_ret
-    mov rcx, [rdx + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dmt_ret
-    IS_TYPE rcx, tuple_type
-    jne .dmt_do_track
-    cmp qword [rdx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .dmt_ret
+    GC_SKIP_UNTRACKABLE rdx, rcx, .dmt_ret
 .dmt_do_track:
     jmp gc_track
 .dmt_ret:

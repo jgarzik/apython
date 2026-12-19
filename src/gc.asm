@@ -1609,12 +1609,13 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .phase4_loop
 .phase4_done:
 
-    ; Untrack plain tuples in GCG_YOUNG whose elements are all non-GC or
-    ; already-untracked plain tuples (CPython's untrack_tuples /
-    ; _PyTuple_MaybeUntrack).  Walking forward in allocation order untracks
+    ; Untrack the plain tuples in GCG_YOUNG that hold nothing that could be
+    ; part of a cycle (CPython's untrack_tuples) and, in a full collection,
+    ; the dicts (untrack_dicts).  Walking forward in allocation order untracks
     ; nested tuple trees (e.g. binary trees) bottom-up in a single pass.
     extern tuple_type
-    lea r8, [rel tuple_type]
+    extern object_type
+    extern dict_type
     xor r14d, r14d                      ; those that stay tracked
     mov rbx, [r12 + PyGC_Head.gc_next]
 .ut_loop:
@@ -1623,28 +1624,48 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     inc r14
     mov r13, [rbx + PyGC_Head.gc_next]  ; save next before possible unlink
     lea rdi, [rbx + GC_HEAD_SIZE]
-    cmp [rdi + PyObject.ob_type], r8
-    jne .ut_next
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, tuple_type
+    jne .ut_not_tuple
     mov rcx, [rdi + PyTupleObject.ob_size]
-    test rcx, rcx
-    jz .ut_unlink
     mov rsi, [rdi + PyTupleObject.ob_item]
 .ut_elem:
     dec rcx
-    js .ut_unlink                       ; every element is atomic or untracked
+    js .ut_unlink                       ; nothing in it could make a cycle
     mov rax, [rsi + rcx * 8]
     test rax, rax
     jz .ut_next                         ; NULL = half-built tuple: keep tracked!
-    V_TEST_PTR rax, rdx
-    ja .ut_elem                         ; SmallInt / float immediate
-    mov rdx, [rax + PyObject.ob_type]
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
-    jz .ut_elem                         ; atomic non-GC, non-type object
-    cmp rdx, r8                         ; only trust untracked exact tuple_type
-    jne .ut_next
-    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .ut_elem
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_elem
     jmp .ut_next
+
+.ut_not_tuple:
+    cmp dword [rbp - GCG_GEN], 2
+    jne .ut_next
+    IS_TYPE rax, dict_type
+    jne .ut_next
+    ; A namespace with inline caches on it stays: their stores do not all ask
+    ; whether the dict is tracked.
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .ut_next
+    mov rcx, [rdi + PyDictObject.dk_nentries]
+    mov rsi, [rdi + PyDictObject.entries]
+.ut_entry:
+    dec rcx
+    js .ut_unlink
+    mov rax, [rsi + DictEntry.value]
+    test rax, rax
+    jz .ut_entry_next                   ; deleted
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_key
+    jmp .ut_next
+.ut_key:
+    mov rax, [rsi + DictEntry.key]
+    test rax, rax
+    jz .ut_entry_next
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_entry_next
+    jmp .ut_next
+.ut_entry_next:
+    add rsi, DICT_ENTRY_SIZE
+    jmp .ut_entry
 .ut_unlink:
     mov rax, [rbx + PyGC_Head.gc_prev]
     and rax, GC_PREV_MASK
