@@ -2623,55 +2623,38 @@ END_FUNC code_audit_new
 ;; ============================================================================
 ;; code_despecialize_buf(rdi = buf, rsi = byte_len) -> nothing
 ;;
-;; Reverse in-place bytecode specialization (all 38 specialized opcodes across
-;; CPython slots 6..166 and apython-only slots 200..213) and zero any
-;; inline-cache payload words written into trailing CACHE entries.
+;; Give a copy of bytecode the form that Python code sees: every specialized
+;; opcode is its general one again and every CACHE word is zero.  A general
+;; opcode's are cleared too, since a site may have been specialized before.
+;; ABI: leaf
 ;; ============================================================================
-DEF_FUNC code_despecialize_buf
-    xor rcx, rcx
+DEF_FUNC_BARE code_despecialize_buf
+    xor ecx, ecx
     lea r8, [rel cd_base_op]
-    lea r9, [rel cd_cache_bytes]
-.cdb_loop:
+    lea r9, [rel op_meta]
+.next:
     lea rdx, [rcx + 2]
     cmp rdx, rsi
-    ja .cdb_done
+    ja .done
     movzx eax, byte [rdi + rcx]
-    cmp eax, 95                         ; STORE_ATTR backoff counter in CACHE
-    je .cdb_zero8
-    cmp eax, 171                        ; CALL backoff counter in CACHE
-    je .cdb_zero6
     movzx r10d, byte [r8 + rax]
     test r10d, r10d
-    jz .cdb_next
+    jz .general
     mov byte [rdi + rcx], r10b
-    movzx r10d, byte [r9 + rax]
-    test r10d, r10d
-    jz .cdb_next
-    ; Zero r10 bytes starting at rdi + rcx + 2, clamped to rsi.
-    lea r11, [rcx + 2]
-.cdb_zloop:
-    cmp r11, rsi
-    jae .cdb_zdone
-    mov byte [rdi + r11], 0
-    inc r11
-    dec r10d
-    jnz .cdb_zloop
-.cdb_zdone:
-    mov rcx, r11
-    jmp .cdb_loop
-.cdb_zero8:
-    mov r10d, 8
-    lea r11, [rcx + 2]
-    jmp .cdb_zloop
-.cdb_zero6:
-    mov r10d, 6
-    lea r11, [rcx + 2]
-    jmp .cdb_zloop
-.cdb_next:
-    add rcx, 2
-    jmp .cdb_loop
-.cdb_done:
-    leave
+    mov eax, r10d
+.general:
+    movzx r10d, byte [r9 + rax*4]   ; cache word count at op_meta[op].cache (+0)
+    mov rcx, rdx
+    lea r10, [rdx + r10*2]
+    cmp r10, rsi
+    cmova r10, rsi
+.clear:
+    cmp rcx, r10
+    jae .next
+    mov byte [rdi + rcx], 0
+    inc rcx
+    jmp .clear
+.done:
     ret
 END_FUNC code_despecialize_buf
 
@@ -2694,24 +2677,6 @@ cd_base_op:
     db   0,   0,   0,   0,   0,   0,   0,   0, 122, 122, 122, 122, 122, 122, 122, 122  ; 192..207
     db 122, 122, 107, 107, 107, 107, 124, 125, 124, 125, 100, 122, 122,  93, 171, 107  ; 208..223
     db 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107,   0,   0  ; 224..239
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
-; Trailing CACHE byte count to zero for specialized opcodes 0..255.
-cd_cache_bytes:
-    db   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   2,   0,   0,   2,   2,   0  ;   0.. 15
-    db   2,   0,   2,   0,   0,   2,   2,   6,   6,   0,   0,   0,   6,   6,   0,   0  ;  16.. 31
-    db   0,   0,   6,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   0,   2,   0  ;  48.. 63
-    db   2,   0,   0,   0,   0,   0,   0,   0,   0,  18,   0,   0,  18,  18,   0,   0  ;  64.. 79
-    db   0,  18,  18,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   8  ;  96..111
-    db   8,   8,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 112..127
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 128..143
-    db   0,   0,   0,   0,   8,   0,   0,   0,   0,   8,   0,   0,   0,   0,   0,   0  ; 144..159
-    db   2,   2,   0,   0,   0,   0,   2,   2,   0,   0,   0,   0,   0,   0,   0,   0  ; 160..175
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 176..191
-    db   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   2,   2,   2,   2,   2,   2  ; 192..207
-    db   2,   2,   2,   2,   2,   2,   0,   0,   0,   0,   0,   2,   2,   2,   6,   2  ; 208..223
-    db   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   0,   0  ; 224..239
     db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
 section .text
 
