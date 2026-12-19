@@ -2964,6 +2964,12 @@ DEF_FUNC marshal_module_init, MMI_FRAME
     mov rdi, [rbp - MMI_VAL]
     DECREF_V rdi, rcx
 
+    mov rdi, [rbx + PyModuleObject.mod_dict]
+    mov rsi, [rbx + PyModuleObject.mod_name]
+    xor edx, edx
+    extern module_stamp_builtins
+    call module_stamp_builtins
+
     mov rax, rbx
     pop rbx
     leave

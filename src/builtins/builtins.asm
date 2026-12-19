@@ -158,7 +158,7 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + PyBuiltinObject.func_name], r13
     mov [rax + PyBuiltinObject.func_ptr], rbx
     mov qword [rax + PyBuiltinObject.min_args], 0  ; 0 = no check
-    mov qword [rax + PyBuiltinObject.max_args], -1 ; -1 = no max check
+    mov qword [rax + PyBuiltinObject.max_args], BUILTIN_MAX_UNKNOWN
     mov qword [rax + PyBuiltinObject.func_owner], 0
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_FUNCTION
     mov qword [rax + PyBuiltinObject.func_module], 0
@@ -189,7 +189,8 @@ END_FUNC builtin_func_new_kw
 ;; Like builtin_func_new but sets arg count bounds for validation.
 ;; rdx = min_args (including self), rcx = max_args:
 ;;   >= 0 : positional max (rejects keywords)
-;;   -1   : unlimited positionals (rejects keywords unless BF_KWARGS set)
+;;   -1   : unlimited positionals (rejects keywords unless BF_KWARGS set), or
+;;          CPython's limit if the first call finds it has one
 ;;   <= -2: positional max = (-max_args) - 2 (automatically sets BF_KWARGS)
 ;; ============================================================================
 DEF_FUNC builtin_func_new_checked
@@ -199,6 +200,8 @@ DEF_FUNC builtin_func_new_checked
     mov r15, rcx                ; max_args
     call builtin_func_new
     mov [rax + PyBuiltinObject.min_args], r14
+    cmp r15, -1
+    je .bfnc_done               ; left as BUILTIN_MAX_UNKNOWN
     mov [rax + PyBuiltinObject.max_args], r15
     cmp r15, -2
     jg .bfnc_done
@@ -300,6 +303,8 @@ DEF_FUNC_BARE builtin_func_call
     cmp rcx, -1
     je .bfc_no_max_check
     jge .bfc_have_max
+    cmp rcx, BUILTIN_MAX_UNKNOWN
+    je .bfc_resolve
     neg rcx
     sub rcx, 2
 .bfc_have_max:
@@ -313,6 +318,22 @@ DEF_FUNC_BARE builtin_func_call
     mov rdi, rsi                ; args
     mov rsi, rdx                ; nargs
     jmp rax
+
+.bfc_resolve:
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    extern builtin_resolve_arity
+    call builtin_resolve_arity
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    jmp .bfc_receiver_ok
 
 .bfc_pywrap:
     ; Delegate verbatim to wrapped Python callable (preserving rsi, rdx, and
@@ -384,6 +405,8 @@ DEF_FUNC_BARE builtin_func_call
     cmp rcx, -1
     je .bfc_bound_call
     jge .bfc_bound_have_max
+    cmp rcx, BUILTIN_MAX_UNKNOWN
+    je .bfc_bound_call          ; bound by something that did not look it up
     neg rcx
     sub rcx, 2
 .bfc_bound_have_max:
@@ -464,7 +487,13 @@ DEF_FUNC_BARE builtin_func_call
     ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
 .bfc_arity:
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .bfc_arity_keywords
+    mov rax, [rax + PyTupleObject.ob_size]
+.bfc_arity_keywords:
+    mov r10, rax
     mov rdx, r8                 ; the positional count, which is what is wrong
     mov rax, [rdi + PyBuiltinObject.func_owner]
     or rax, [rdi + PyBuiltinObject.func_kind]
@@ -475,6 +504,7 @@ DEF_FUNC_BARE builtin_func_call
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r9                 ; which way it was wrong
+    mov r8, r10                 ; and how many keywords came with them
     extern set_builtin_arity
     jmp set_builtin_arity       ; rdi = the descriptor; its 0 is ours
 END_FUNC builtin_func_call

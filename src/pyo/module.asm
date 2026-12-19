@@ -154,9 +154,23 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; Stamp __module__ on every module-level builtin function in this dict
     ; that does not already carry one (so time.sleep, math.sin, posix.getpid,
     ; etc. report their owning module and pickle by reference).
+    test rbx, rbx
+    jz .mn_tracked
+    mov rdi, rbx
+    call module_public_name
+    mov [rbp - MNO_TMP], rax
+    mov rdi, r12
+    mov rsi, rax
+    xor edx, edx
+    cmp rax, rbx
+    setne dl
+    call module_stamp_builtins
     mov rdi, r12
     mov rsi, rbx
+    xor edx, edx
     call module_stamp_builtins
+    mov rdi, [rbp - MNO_TMP]
+    call obj_decref
 
 .mn_tracked:
     mov rdi, [rbp - MNO_RES]
@@ -170,12 +184,127 @@ DEF_FUNC module_new_of, MNO_FRAME
     ret
 END_FUNC module_new_of
 
+section .rodata
+msb_core0: db "_asyncio_native", 0
+msb_public0: db "_asyncio", 0
+msb_core1: db "_faulthandler", 0
+msb_public1: db "faulthandler", 0
+msb_core2: db "_impcore", 0
+msb_public2: db "_imp", 0
+msb_core3: db "_signalcore", 0
+msb_public3: db "_signal", 0
+msb_core4: db "_threadcore", 0
+msb_public4: db "_thread", 0
+msb_own0: db "create_builtin", 0
+msb_own1: db "dump_traceback", 0
+msb_own2: db "dump_traceback_later", 0
+msb_own3: db "enable", 0
+msb_own4: db "find_frozen", 0
+msb_own5: db "getitimer", 0
+msb_own6: db "interrupt_main", 0
+msb_own7: db "register", 0
+msb_own8: db "set_wakeup_fd", 0
+msb_own9: db "setitimer", 0
+msb_own10: db "unregister", 0
+;; The module that re-exports each private core's functions.
+align 8
+msb_public_names:
+    dq msb_core0, msb_public0
+    dq msb_core1, msb_public1
+    dq msb_core2, msb_public2
+    dq msb_core3, msb_public3
+    dq msb_core4, msb_public4
+    dq 0
+;; The functions of those cores that lib/ wraps and does not re-export: they
+;; take other arguments than the public functions of the same name.
+msb_wrapped_names:
+    dq msb_own0
+    dq msb_own1
+    dq msb_own2
+    dq msb_own3
+    dq msb_own4
+    dq msb_own5
+    dq msb_own6
+    dq msb_own7
+    dq msb_own8
+    dq msb_own9
+    dq msb_own10
+    dq 0
+section .text
+
 ;; ============================================================================
-;; module_stamp_builtins(rdi = mod_dict, rsi = name_str) -> void
+;; module_public_name(rdi = a module's name, a str) -> rax = the name its
+;;   functions go by, a str, owned: a module in lib/ built on a private core
+;;   re-exports the core's functions, which are the public module's
+;; ============================================================================
+DEF_FUNC_LOCAL module_public_name
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rbx, [rel msb_public_names]
+.next:
+    mov rsi, [rbx]
+    test rsi, rsi
+    jz .as_is
+    lea rdi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .found
+    add rbx, 16
+    jmp .next
+.found:
+    mov rdi, [rbx + 8]
+    call str_from_cstr_heap
+    jmp .done
+.as_is:
+    mov rax, r12
+    INCREF rax
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_public_name
+
+;; ============================================================================
+;; module_is_wrapped_name(rdi = a str) -> eax = 1 when msb_wrapped_names has it
+;; ============================================================================
+DEF_FUNC_LOCAL module_is_wrapped_name
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rbx, [rel msb_wrapped_names]
+.next:
+    mov rsi, [rbx]
+    test rsi, rsi
+    jz .no
+    lea rdi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    add rbx, 8
+    test eax, eax
+    jnz .next
+    mov eax, 1
+    jmp .done
+.no:
+    xor eax, eax
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_is_wrapped_name
+
+;; ============================================================================
+;; module_stamp_builtins(rdi = mod_dict, rsi = name_str, edx = 1 to pass over
+;;   what msb_wrapped_names has) -> void
 ;; Set PyBuiltinObject.func_module = name_str on every plain builtin function
 ;; in mod_dict that has no func_module and no func_owner yet.
 ;; ============================================================================
-DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
+MSB_PUBLIC equ 8
+MSB_IDX    equ 16
+MSB_FUNC   equ 24
+MSB_FRAME  equ 24               ; + 3 pushes = 48, 16-aligned
+DEF_FUNC module_stamp_builtins, MSB_FRAME
     push rbx
     push r12
     push r13
@@ -185,14 +314,14 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     jz .done
     mov rbx, rdi                        ; dict
     mov r13, rsi                        ; name_str
+    mov [rbp - MSB_PUBLIC], rdx
     OBJ_LOCK rbx
     mov r12, [rbx + PyDictObject.entries]
     test r12, r12
     jz .unlock
-    mov rcx, [rbx + PyDictObject.capacity]
     xor r8d, r8d
 .loop:
-    cmp r8, rcx
+    cmp r8, [rbx + PyDictObject.capacity]
     jge .unlock
     mov rax, r8
     imul rax, DICT_ENTRY_SIZE
@@ -209,6 +338,17 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     jne .next
     cmp qword [rax + PyBuiltinObject.func_module], 0
     jne .next
+    cmp qword [rbp - MSB_PUBLIC], 0
+    je .stamp
+    mov [rbp - MSB_IDX], r8
+    mov [rbp - MSB_FUNC], rax
+    mov rdi, [rax + PyBuiltinObject.func_name]
+    call module_is_wrapped_name
+    mov r8, [rbp - MSB_IDX]
+    test eax, eax
+    jnz .next
+    mov rax, [rbp - MSB_FUNC]
+.stamp:
     mov [rax + PyBuiltinObject.func_module], r13
     INCREF r13
 .next:

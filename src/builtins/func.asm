@@ -12,6 +12,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "builtindoc.inc"
 
 extern ap_strcmp
 extern bfg_get_cached
@@ -155,7 +156,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     call bfg_lookup_doc_row
     test rax, rax
     jz .bfg_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .bfg_none
     call str_from_cstr
@@ -183,7 +184,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     call bfg_lookup_doc_row
     test rax, rax
     jz .bfg_none
-    mov rdi, [rax + 16]                 ; BDOC_SIG
+    mov rdi, [rax + BuiltinDoc.sig]
     test rdi, rdi
     jz .bfg_none
     call str_from_cstr
@@ -438,6 +439,73 @@ DEF_FUNC_LOCAL bfg_lookup_doc_row, 8    ; + 1 push = 16-aligned
     leave
     ret
 END_FUNC bfg_lookup_doc_row
+
+;; ============================================================================
+;; builtin_arity_of(rdi = PyBuiltinObject*) -> rax = how CPython counts its
+;;   arguments, as BuiltinDoc.arity has it, or 0 when that is not known
+;; ============================================================================
+DEF_FUNC builtin_arity_of, 8            ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call bfg_lookup_doc_row
+    test rax, rax
+    jz .done
+    ; A module's function found under the builtins' empty owner is another
+    ; function of that name, unless the module is builtins.
+    mov rcx, [rax + BuiltinDoc.owner]
+    cmp byte [rcx], 0
+    jne .known
+    mov rcx, [rbx + PyBuiltinObject.func_module]
+    test rcx, rcx
+    jz .known
+    cmp dword [rcx + PyStrObject.data], 'buil'
+    jne .unknown
+.known:
+    mov rax, [rax + BuiltinDoc.arity]
+.done:
+    pop rbx
+    leave
+    ret
+.unknown:
+    xor eax, eax
+    jmp .done
+END_FUNC builtin_arity_of
+
+;; ============================================================================
+;; builtin_resolve_arity(rdi = PyBuiltinObject*, max_args BUILTIN_MAX_UNKNOWN)
+;;   -> nothing; its counts are CPython's, or it is marked as having no limit
+;; ============================================================================
+DEF_FUNC builtin_resolve_arity, 8       ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    je .unlimited                       ; whether a class comes first varies
+    call builtin_arity_of
+    test rax, rax
+    jz .unlimited
+    mov ecx, eax
+    and ecx, BAR_STYLE
+    test eax, BAR_NO_KEYWORDS
+    jz .keywords
+    and qword [rbx + PyBuiltinObject.func_flags], ~BF_KWARGS
+.keywords:
+    shr rax, 8
+    cmp qword [rbx + PyBuiltinObject.func_owner], 1
+    sbb rax, -1                         ; self counts
+    cmp ecx, BAR_EXPECTED
+    je .store
+    cmp ecx, BAR_AT_MOST
+    je .store
+    mov [rbx + PyBuiltinObject.min_args], rax
+    jmp .store
+.unlimited:
+    mov rax, -1
+.store:
+    mov [rbx + PyBuiltinObject.max_args], rax
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_resolve_arity
 ;; ============================================================================
 ;; bfg_get_builtin() -> rax = the shared `__get__` builtin, borrowed, or 0
 ;;
@@ -536,6 +604,10 @@ DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
     push r13
     mov rbx, rdi                        ; descr
     mov r12, rsi                        ; self Value
+    cmp qword [rbx + PyBuiltinObject.max_args], BUILTIN_MAX_UNKNOWN
+    jne .bbn_counted                    ; what is copied is the answer
+    call builtin_resolve_arity
+.bbn_counted:
 
     mov edi, PyBuiltinObject_size
     lea rsi, [rel builtin_func_type]
@@ -1064,7 +1136,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tsm_doc_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .tsm_doc_none
     call str_from_cstr_heap

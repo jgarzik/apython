@@ -44,32 +44,83 @@ import _hashlib
 import _sre
 import _curses
 import _pickle
+import _contextvars
+import _queue
+import _random
 
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
 
-entries = {}  # (owner, name) -> (sig_or_None, doc_or_None)
+entries = {}  # (owner, name) -> (sig_or_None, doc_or_None, arity)
+
+# How CPython words a wrong argument count, which depends on how the function
+# parses its arguments: the BAR_* styles builtins/doc.asm defines.
+STYLES = (
+    (r"takes no arguments \(40 given\)", 1),
+    (r"takes exactly one argument \(40 given\)", 2),
+    (r"expected at most (\d+) arguments?, got 40", 3),
+    (r"takes at most (\d+) arguments? \(40 given\)", 4),
+    (r"expected (\d+) arguments, got 40", 5),
+    (r"takes exactly (\d+) arguments \(40 given\)", 6),
+)
+# No limit to ask for and an effect instead, or not the same in every 3.12.
+NOT_ASKED = {"print", "breakpoint", "getunicodeinternedsize"}
 
 
-def record(owner, name, obj):
+def arity_of(name, call):
+    """What calling with far too many arguments says: a style, and above it
+    the limit.  The style has BAR_NO_KEYWORDS and BAR_BARE in it where they
+    hold."""
+    if name in NOT_ASKED or call is None:
+        return 0
+    refusal = 0
+    try:
+        call(zzz=1)
+    except TypeError as e:
+        if str(e).endswith(" takes no keyword arguments"):
+            refusal = 64
+            if str(e).startswith(name + "()"):
+                refusal = 64 | 128
+    except BaseException:
+        pass
+    try:
+        call(*[None] * 40)
+    except TypeError as e:
+        text = str(e)
+    except BaseException:
+        return 0
+    else:
+        return 0
+    for pattern, style in STYLES:
+        # Only the first two say whose method it is; one of the others that
+        # does, deque.rotate, words its own.
+        m = re.search(r"%s%s(?:\(\))? %s$" % (r"(?:^|\.)" if style < 3 else "^",
+                                             re.escape(name), pattern), text)
+        if m:
+            return style | refusal | (int(m.group(1)) if m.groups() else style - 1) << 8
+    return 0
+
+
+def record(owner, name, obj, call=None):
     sig = getattr(obj, "__text_signature__", None)
     doc = getattr(obj, "__doc__", None)
     if not isinstance(sig, str):
         sig = None
     if not isinstance(doc, str):
         doc = None
-    if sig is None and doc is None:
+    arity = arity_of(name, call)
+    if sig is None and doc is None and not arity:
         return
     key = (owner, name)
     if key not in entries:
-        entries[key] = (sig, doc)
+        entries[key] = (sig, doc, arity)
 
 
 # 1. Builtins module (owner = "")
 record("", "builtins", builtins)
 for name in sorted(dir(builtins)):
     obj = getattr(builtins, name)
-    record("", name, obj)
+    record("", name, obj, obj if isinstance(obj, types.BuiltinFunctionType) else None)
 
 # 2. Core builtin types and their methods/descriptors (owner = tp.__name__)
 core_types = [
@@ -105,16 +156,64 @@ core_types = [
     _datetime.timedelta, _datetime.date, _datetime.time,
     _datetime.datetime, _datetime.tzinfo, _datetime.timezone,
     type(_datetime.date.min.isocalendar()),
+    _contextvars.Context, _contextvars.ContextVar, _contextvars.Token,
+    _random.Random, _queue.SimpleQueue, _struct.Struct, _io._TextIOBase,
+    type(zlib.compressobj()), type(zlib.decompressobj()),
+    type(_hashlib.openssl_md5()), collections.OrderedDict,
+    collections.defaultdict,
 ]
+
+# An instance of each type whose methods can be asked how many arguments
+# they take.
+_raw = _io.BytesIO
+instances = [
+    object(), int, 1, 1.5, 1j, "", b"", bytearray(), [], (), {}, set(),
+    frozenset(), range(1), slice(1), memoryview(b""), iter([]), Exception(),
+    ImportError(), OSError(), ExceptionGroup("", [ValueError()]),
+    (x for x in ()), array.array("i"), collections.deque(), _raw(),
+    _io.BufferedReader(_raw()), _io.BufferedWriter(_raw()),
+    _io.BufferedRandom(_raw()), _io.BufferedRWPair(_raw(), _raw()),
+    _io.TextIOWrapper(_raw()), _io.StringIO(),
+    _io.IncrementalNewlineDecoder(None, False), _io.FileIO("/dev/null"),
+    functools.lru_cache(len), functools.partial(len),
+    types.MappingProxyType({}), re.compile(""), re.match("", ""),
+    _pickle.Pickler(_raw()), _pickle.Unpickler(_raw()),
+    _pickle.PickleBuffer(b""), _csv.reader([]), _csv.writer(_raw()),
+    _datetime.timedelta(), _datetime.date.min, _datetime.time(),
+    _datetime.datetime.min, _datetime.timezone.utc, _datetime.tzinfo(),
+    {}.keys(), {}.values(), {}.items(),
+    _contextvars.Context(), _contextvars.ContextVar("x"),
+    _random.Random(), _queue.SimpleQueue(), _struct.Struct("i"),
+    zlib.compressobj(), zlib.decompressobj(), _hashlib.openssl_md5(),
+    collections.OrderedDict(), collections.defaultdict(),
+]
+
+
+def method_call(tp, attr, val):
+    """The method `attr` of `tp`, on something it can be called with."""
+    if isinstance(val, (classmethod, staticmethod, types.ClassMethodDescriptorType)):
+        return getattr(tp, attr)
+    if isinstance(val, types.MethodDescriptorType):
+        for obj in instances:
+            if type(obj) is tp:
+                return functools.partial(val, obj)
+        for obj in instances:
+            if isinstance(obj, tp):
+                return functools.partial(val, obj)
+    return None
+
+
 for tp in core_types:
     tname = tp.__name__
+    if tname in ("time", "array"):      # a module has the plain name
+        tname = "%s.%s" % (tp.__module__, tname)
     record("", tname, tp)
     for attr in sorted(tp.__dict__.keys()):
         try:
             val = tp.__dict__[attr]
         except Exception:
             continue
-        record(tname, attr, val)
+        record(tname, attr, val, method_call(tp, attr, val))
 
 # Also record descriptors on all remaining builtin classes (e.g. exception subclasses)
 for name in sorted(dir(builtins)):
@@ -162,6 +261,18 @@ native_mods = [
     ("_sqlite3", sqlite3),
     ("_pickle", _pickle),
 ]
+for mname in """_json _operator _collections _thread _weakref binascii select
+        _codecs _queue _string marshal fcntl resource termios _ssl _asyncio
+        pyexpat _bz2 _lzma _elementtree _statistics _blake2 _md5 _sha1 _sha2
+        _sha3 _abc _ast _imp _symtable _tracemalloc _warnings _locale
+        _posixsubprocess faulthandler atexit _typing grp pwd syslog readline
+        _curses _curses_panel _sqlite3 _opcode _contextvars
+        _random _posixshmem _multiprocessing _crypt _dbm _gdbm _uuid spwd
+        audioop _lsprof _ctypes""".split():
+    try:
+        native_mods.append((mname, importlib.import_module(mname)))
+    except ImportError:
+        pass
 for mname, mod in native_mods:
     for attr in sorted(dir(mod)):
         try:
@@ -169,7 +280,8 @@ for mname, mod in native_mods:
         except Exception:
             continue
         if callable(val):
-            record(mname, attr, val)
+            record(mname, attr, val,
+                   val if isinstance(val, types.BuiltinFunctionType) else None)
 
 # Build deduplicated string pool
 str_pool = {}
@@ -191,8 +303,8 @@ sorted_keys = sorted(entries.keys(), key=lambda kv: (kv[0].encode("utf-8"), kv[1
 
 rows = []
 for owner, name in sorted_keys:
-    sig, doc = entries[(owner, name)]
-    rows.append((intern_str(owner), intern_str(name), intern_str(sig), intern_str(doc)))
+    sig, doc, arity = entries[(owner, name)]
+    rows.append((intern_str(owner), intern_str(name), intern_str(sig), intern_str(doc), arity))
 
 out = []
 w = out.append
@@ -204,11 +316,7 @@ w('%include "macros.inc"')
 w("")
 w("extern ap_strcmp")
 w("")
-w("BDOC_OWNER equ 0")
-w("BDOC_NAME  equ 8")
-w("BDOC_SIG   equ 16")
-w("BDOC_DOC   equ 24")
-w("BDOC_SIZE  equ 32")
+w('%include "builtindoc.inc"')
 w("")
 w("section .text")
 w("")
@@ -234,11 +342,10 @@ w("    cmp r14, r15")
 w("    jge .bdl_miss")
 w("    lea rbx, [r14 + r15]")
 w("    shr rbx, 1                          ; mid = (lo + hi) >> 1")
-w("    mov rax, rbx")
-w("    shl rax, 5                          ; mid * 32")
+w("    imul rax, rbx, BuiltinDoc_size")
 w("    lea rcx, [rel builtins_doc_table]")
 w("    add rcx, rax")
-w("    mov rdi, [rcx + BDOC_OWNER]")
+w("    mov rdi, [rcx + BuiltinDoc.owner]")
 w("    mov rsi, r12")
 w("    push rcx")
 w("    sub rsp, 8")
@@ -248,7 +355,7 @@ w("    pop rcx")
 w("    test eax, eax")
 w("    jl .bdl_right")
 w("    jg .bdl_left")
-w("    mov rdi, [rcx + BDOC_NAME]")
+w("    mov rdi, [rcx + BuiltinDoc.name]")
 w("    mov rsi, r13")
 w("    push rcx")
 w("    sub rsp, 8")
@@ -281,8 +388,8 @@ w("")
 w("section .rodata")
 w("align 8")
 w("builtins_doc_table:")
-for o_lbl, n_lbl, s_lbl, d_lbl in rows:
-    w(f"    dq {o_lbl}, {n_lbl}, {s_lbl}, {d_lbl}")
+for row in rows:
+    w("    dq " + ", ".join(map(str, row)))
 w(f"BUILTINS_DOC_COUNT equ {len(rows)}")
 w("")
 

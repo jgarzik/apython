@@ -3018,7 +3018,7 @@ tc_mod_thread:        db "_thread", 0
 tc_n_start:           db "start", 0
 tc_n_get_ident:       db "get_ident", 0
 tc_n_get_native_id:   db "get_native_id", 0
-tc_n_count:           db "count", 0
+tc_n_count:           db "_count", 0
 tc_n_set_stack_size:  db "set_stack_size", 0
 tc_n_thread_dict:     db "thread_dict", 0
 tc_n_sentinel_lock:   db "sentinel_lock", 0

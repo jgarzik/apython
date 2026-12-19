@@ -384,6 +384,7 @@ END_FUNC exc_getattr
 ;; exc_getattr_where(rdi = exception, rsi = name, rdx = origin out or 0,
 ;;                   rcx = allow unbound methods) -> Value, or 0
 EGW_ORIGIN equ 8
+EGW_UNBND  equ 16
 EGW_FRAME  equ 16               ; + 4 pushes = 48, 16-aligned
 DEF_FUNC exc_getattr_where, EGW_FRAME
     push rbx
@@ -392,6 +393,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     push r14
 
     mov [rbp - EGW_ORIGIN], rdx ; save origin-out ptr for .found_in_dict
+    mov [rbp - EGW_UNBND], rcx
     test rdx, rdx
     jz .egw_no_origin
     mov qword [rdx], 0
@@ -950,6 +952,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .fit_bind:
+    cmp qword [rbp - EGW_UNBND], 0
+    je .fit_bind_it
+    mov rcx, [rbp - EGW_ORIGIN]
+    mov qword [rcx], 2          ; the caller pushes the two separately
+    jmp .fit_raw
+.fit_bind_it:
     push rax
     sub rsp, 8
     mov rdi, rax

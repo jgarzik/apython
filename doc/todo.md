@@ -39,9 +39,10 @@ entry in the commit that fixes it and adds its test.
 
 ### Argument checks
 
-- Native module functions that take no arguments say `time() takes no
-  arguments` where CPython says `time.time() takes no arguments (1 given)`:
-  `time`, `sys`, `posix` and others. `_thread.get_ident(1)` is accepted.
+- `sys.excepthook` accepts any number of arguments.
+- Functions written in Python in `lib/` that stand in for native ones word a
+  wrong argument count as a Python function does: `_io.open_code`,
+  `signal.getsignal`, `time.strptime`, the `_hashlib` constructors.
 
 ### Cause not yet known
 

@@ -2288,86 +2288,6 @@ DEF_FUNC gen_close_impl, GC_FRAME
 END_FUNC gen_close_impl
 
 ;; ============================================================================
-;; gen_getattr(PyGenObject *self, PyObject *name) -> rax = Value
-;; Attribute lookup for generators: handles send, close, throw
-;; ============================================================================
-DEF_FUNC gen_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; name
-
-    lea rdi, [r12 + PyStrObject.data]
-
-    ; Check "send"
-    CSTRING rsi, "send"
-    call ap_strcmp
-    test eax, eax
-    jz .gga_send
-
-    ; Check "close"
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "close"
-    call ap_strcmp
-    test eax, eax
-    jz .gga_close
-
-    ; Check "throw"
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "throw"
-    call ap_strcmp
-    test eax, eax
-    jz .gga_throw
-
-    ; Not found
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.gga_send:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_send_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.gga_close:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_close_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.gga_throw:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_throw_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC gen_getattr
-
-;; ============================================================================
 ;; The generator protocol, by name.
 ;;
 ;; gen_type had no tp_dict at all, so `hasattr(gen, "__next__")` was False and
@@ -2537,96 +2457,8 @@ DEF_FUNC gen_get_running
 END_FUNC gen_get_running
 
 ;; ============================================================================
-;; coro_getattr(PyGenObject *self, PyObject *name) -> rax = Value
-;; Attribute lookup for coroutines: send, close, throw, cr_await, cr_running
-;; ============================================================================
-DEF_FUNC coro_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; name
-
-    lea rdi, [r12 + PyStrObject.data]
-
-    ; Check "send"
-    CSTRING rsi, "send"
-    call ap_strcmp
-    test eax, eax
-    jz .cga_send
-
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "close"
-    call ap_strcmp
-    test eax, eax
-    jz .cga_close
-
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "throw"
-    call ap_strcmp
-    test eax, eax
-    jz .cga_throw
-
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "cr_running"
-    call ap_strcmp
-    test eax, eax
-    jz .cga_cr_running
-
-    ; Not found
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-
-    ; Return bound methods carrying the coroutine receiver so storing or
-    ; calling them indirectly (e.g. `f = c.close; f()` or unittest.addCleanup)
-    ; supplies `self` even outside LOAD_METHOD's fast path.
-.cga_send:
-    call _get_gen_send_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.cga_close:
-    call _get_gen_close_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.cga_throw:
-    call _get_gen_throw_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.cga_cr_running:
-    ; Return bool for cr_running
-    mov rax, [rbx + PyGenObject.gi_running]
-    RET_BOOL_RAX
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC coro_getattr
-
-;; ============================================================================
 ;; async_gen_getattr(PyGenObject *self, PyObject *name) -> rax = Value
 ;; Attribute lookup for async generators: asend, aclose, athrow
-;; Also supports send, close, throw (same underlying operations)
 ;; ============================================================================
 DEF_FUNC async_gen_getattr
     push rbx
@@ -2642,34 +2474,16 @@ DEF_FUNC async_gen_getattr
     jz .aga_asend
 
     lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "send"
-    call ap_strcmp
-    test eax, eax
-    jz .aga_send
-
-    lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "aclose"
     call ap_strcmp
     test eax, eax
     jz .aga_aclose
 
     lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "close"
-    call ap_strcmp
-    test eax, eax
-    jz .aga_close
-
-    lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "athrow"
     call ap_strcmp
     test eax, eax
     jz .aga_athrow
-
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "throw"
-    call ap_strcmp
-    test eax, eax
-    jz .aga_throw
 
     RET_NULL
     pop r12
@@ -2704,45 +2518,6 @@ DEF_FUNC async_gen_getattr
     ; shared an arm, so `await agen.asend(v)` awaited the wrapped yield the
     ; sync path had already produced and v never reached the generator.
     call _get_agen_asend_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.aga_send:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_send_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.aga_close:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_close_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.aga_throw:
-    ; A *bound* method: returning the raw builtin left self to LOAD_ATTR's
-    ; method fast path, so `f = gen.send; f(None)` and `gen.send(*args)` both
-    ; called it with no generator.
-    call _get_gen_throw_builtin
     mov rdi, rax
     mov rsi, rbx
     call method_new
@@ -2925,51 +2700,6 @@ gti_name: db "throw", 0
 gti_deprecated: db "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.", 0
 section .text
 
-;; Lazy-init helpers for gen method builtins
-;; ============================================================================
-
-;; _get_gen_send_builtin() -> rax = PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_gen_send_builtin
-    mov rax, [rel _gen_send_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _gen_send_impl]
-    CSTRING rsi, "send"
-    call builtin_func_new
-    mov [rel _gen_send_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_gen_send_builtin
-
-;; _get_gen_close_builtin() -> rax = PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_gen_close_builtin
-    mov rax, [rel _gen_close_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _gen_close_impl]
-    CSTRING rsi, "close"
-    call builtin_func_new
-    mov [rel _gen_close_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_gen_close_builtin
-
-;; _get_gen_throw_builtin() -> rax = PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_gen_throw_builtin
-    mov rax, [rel _gen_throw_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _gen_throw_impl]
-    CSTRING rsi, "throw"
-    call builtin_func_new
-    mov [rel _gen_throw_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_gen_throw_builtin
-
 ;; ============================================================================
 ;; Data section
 ;; ============================================================================
@@ -2983,11 +2713,7 @@ async_gen_name_str: db "async_generator", 0
 async_gen_repr_str: db "async_generator object", 0
 
 section .data
-; Cached builtin singletons for gen methods
 align 8
-_gen_send_cache: dq 0
-_gen_close_cache: dq 0
-_gen_throw_cache: dq 0
 
 align 8
 global gen_type
@@ -3003,7 +2729,7 @@ gen_type:
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
     extern gen_setattr
-    dq gen_getattr              ; tp_getattr (.send, .close, .throw)
+    dq 0                        ; tp_getattr
     dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq gen_iter_self            ; tp_iter (return self)
@@ -3040,7 +2766,7 @@ coro_type:
     dq coro_repr                ; tp_str
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
-    dq coro_getattr             ; tp_getattr
+    dq 0                        ; tp_getattr
     dq gen_setattr              ; tp_setattr (__name__, __qualname__)
     dq 0                        ; tp_richcompare
     dq 0                        ; tp_iter (coroutines are awaitable, not iterable)

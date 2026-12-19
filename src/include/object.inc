@@ -1596,6 +1596,10 @@ struc PyBuiltinObject
 endstruc
 
 BF_KWARGS             equ 1
+; max_args of a builtin registered with no counts and not yet called: the first
+; call looks CPython's limit up (builtin_resolve_arity).  The specialized call
+; paths leave such a one alone, so to them it is never seen.
+BUILTIN_MAX_UNKNOWN   equ -0x40000000
 
 BUILTIN_KIND_FUNCTION equ 0
 BUILTIN_KIND_METHOD   equ 1

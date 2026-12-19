@@ -299,6 +299,8 @@ DEF_FUNC op_call, CL_FRAME
     cmp rax, -1
     je .cl_spec_bi_emit
     jge .cl_spec_bi_max
+    cmp rax, BUILTIN_MAX_UNKNOWN
+    je .cl_no_spec                      ; this call is the one that finds out
     neg rax
     sub rax, 2
 .cl_spec_bi_max:

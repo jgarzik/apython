@@ -6,6 +6,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "builtindoc.inc"
 extern str_type
 extern generic_alias_dealloc
 extern bool_true
@@ -1534,7 +1535,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     call builtin_doc_lookup
     test rax, rax
     jz .gda_doc_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .gda_doc_none
     call str_from_cstr

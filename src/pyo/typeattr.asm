@@ -18,6 +18,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "builtindoc.inc"
 %include "value.inc"
 
 extern str_intern_steal
@@ -2785,7 +2786,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
-    mov rdi, [rax + 16]                 ; BDOC_SIG
+    mov rdi, [rax + BuiltinDoc.sig]
     test rdi, rdi
     jz .tga_ret_none
     call str_from_cstr_heap
@@ -2919,7 +2920,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .tga_ret_none
     call str_from_cstr_heap
@@ -2937,7 +2938,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tga_doc_descr
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .tga_doc_descr
     call str_from_cstr_heap

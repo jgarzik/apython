@@ -23,7 +23,7 @@ TIMEOUT_MAX = 9223372036.0
 
 get_ident = _core.get_ident
 get_native_id = _core.get_native_id
-_count = _core.count
+_count = _core._count
 
 
 LockType = _core.LockType

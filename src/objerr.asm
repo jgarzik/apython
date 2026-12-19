@@ -14,6 +14,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "builtindoc.inc"
 
 ; --- the message primitives, which stay in object.asm ---
 extern msg_append_i64
@@ -22,6 +23,8 @@ extern rbt_typename
 
 ; --- what the messages describe ---
 extern value_type
+extern type_is_subtype
+extern builtin_arity_of
 extern ap_strcmp
 
 ; --- recording ---
@@ -345,13 +348,67 @@ DEF_FUNC set_wrapper_arity, RWA_FRAME
 END_FUNC set_wrapper_arity
 
 ;; ============================================================================
+;; msg_append_owner(rdi = a message cursor, rsi = the PyBuiltinObject)
+;;   -> rax = the cursor, past what goes before the function's name
+;;
+;; "dict." for a method, "_struct." for a module's function, nothing for one
+;; of the builtins module's.  A bound method goes by its receiver's type, which
+;; may be a subclass of the one it was found on.
+;; ============================================================================
+MAO_CUR   equ 8
+MAO_FUNC  equ 16
+MAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL msg_append_owner, MAO_FRAME
+    mov [rbp - MAO_CUR], rdi
+    mov [rbp - MAO_FUNC], rsi
+    mov rax, [rsi + PyBuiltinObject.func_owner]
+    test rax, rax
+    jz .module
+    cmp qword [rsi + PyBuiltinObject.func_self], 0
+    je .have_type
+    cmp qword [rsi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    je .have_type
+    mov rdi, [rsi + PyBuiltinObject.func_self]
+    call value_type
+.have_type:
+    mov rsi, [rax + PyTypeObject.tp_name]
+    extern arp_short_name
+    call arp_short_name         ; "collections.deque" is just "deque" here
+.append:
+    mov rdi, [rbp - MAO_CUR]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "."
+    call rbt_append_cstr
+    leave
+    ret
+.module:
+    mov rsi, [rsi + PyBuiltinObject.func_module]
+    test rsi, rsi
+    jz .nothing
+    lea rsi, [rsi + PyStrObject.data]
+    cmp dword [rsi], 'buil'
+    jne .append
+.nothing:
+    mov rax, [rbp - MAO_CUR]
+    leave
+    ret
+END_FUNC msg_append_owner
+
+;; ============================================================================
 ;; set_builtin_arity(rdi = the PyBuiltinObject, rsi = the count given,
-;;                     rdx = the count wanted, ecx = 0 too few / 1 too many)
+;;                     rdx = the count wanted, ecx = 0 too few / 1 too many,
+;;                     r8 = how many keywords were given as well)
 ;;   -- neither count includes self
 ;;   -> rax = 0, always, with the exception pending:
 ;;      the message, as a TypeError
 ;;
-;; CPython's shapes, which differ by whether the method takes a fixed number:
+;; CPython's shapes go by how the function parses its arguments, which the
+;; table behind builtin_arity_of has for those that are CPython's too:
+;;   cbreak expected at most 1 argument, got 2
+;;   split() takes at most 2 arguments (3 given)
+;;   unpack expected 2 arguments, got 3
+;; For the rest, by whether the method takes a fixed number:
 ;;   list.append() takes exactly one argument (2 given)
 ;;   str.upper() takes no arguments (1 given)
 ;;   hex() takes at most 2 arguments (3 given)
@@ -368,13 +425,15 @@ RBA_WANT  equ 24
 RBA_OVER  equ 32            ; 1 = too many, 0 = too few
 RBA_BUF   equ 240
 RBA_TMP   equ 248           ; a temporary held across a call
-RBA_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
+RBA_NKW   equ 256
+RBA_FRAME equ 272           ; + 0 pushes = 272, 16-aligned
 global set_builtin_arity
 DEF_FUNC set_builtin_arity, RBA_FRAME
     mov [rbp - RBA_DESC], rdi
     mov [rbp - RBA_GOT], rsi
     mov [rbp - RBA_WANT], rdx
     mov [rbp - RBA_OVER], rcx
+    mov [rbp - RBA_NKW], r8
 
     ; A slot wrapper has its own wording, and never names itself.
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
@@ -410,10 +469,24 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     jmp set_wrapper_arity
 
 .rba_method:
+    mov rdi, [rbp - RBA_DESC]
+    call builtin_arity_of
+    mov ecx, eax
+    and ecx, BAR_STYLE
+    shr rax, 8
+    cmp ecx, BAR_EXPECTED
+    je .rba_expected
+    cmp ecx, BAR_AT_MOST
+    je .rba_at_most
+    cmp ecx, BAR_EXPECTED_N
+    je .rba_expected_n
+    cmp ecx, BAR_EXACTLY
+    je .rba_exactly
+
     lea rdi, [rbp - RBA_BUF]
     mov rcx, [rbp - RBA_DESC]
     cmp qword [rcx + PyBuiltinObject.func_owner], 0
-    je .rba_bare_name
+    je .rba_module
     ; str slice-search methods (find, rfind, index, rindex, count, startswith,
     ; endswith) omit the "str." prefix in CPython's arity TypeErrors.
     CMP_SYM qword [rcx + PyBuiltinObject.func_owner], str_type
@@ -422,35 +495,20 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     jne .rba_with_owner
     cmp qword [rcx + PyBuiltinObject.max_args], 4
     je .rba_bare_name
-.rba_with_owner:
-    mov rsi, [rcx + PyBuiltinObject.func_owner]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    extern arp_short_name
-    call arp_short_name         ; "collections.deque" is just "deque" here
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "."
-    call rbt_append_cstr
-    mov rdi, rax
-.rba_bare_name:
+    jmp .rba_with_owner
+.rba_module:
     ; A module's function of no arguments, or of exactly one, goes by its
     ; module's name too: "_csv.list_dialects() takes no arguments (1 given)".
-    mov rcx, [rbp - RBA_DESC]
-    mov rsi, [rcx + PyBuiltinObject.func_module]
-    test rsi, rsi
-    jz .rba_no_module
     mov rax, [rcx + PyBuiltinObject.min_args]
     cmp rax, [rcx + PyBuiltinObject.max_args]
-    jne .rba_no_module
+    jne .rba_bare_name
     cmp rax, 1
-    ja .rba_no_module
-    lea rsi, [rsi + PyStrObject.data]
-    call rbt_append_cstr
+    ja .rba_bare_name
+.rba_with_owner:
+    mov rsi, rcx
+    call msg_append_owner
     mov rdi, rax
-    CSTRING rsi, "."
-    call rbt_append_cstr
-    mov rdi, rax
-.rba_no_module:
+.rba_bare_name:
     mov rcx, [rbp - RBA_DESC]
     mov rsi, [rcx + PyBuiltinObject.func_name]
     lea rsi, [rsi + PyStrObject.data]
@@ -517,6 +575,43 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     call set_exception
     leave
     ret
+
+.rba_expected:
+    CSTRING rsi, "%S expected at most %d argument%s, got %d"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_compose
+    CSTRING rsi, "%S expected at least %d argument%s, got %d"
+    mov rax, [rbp - RBA_WANT]
+    jmp .rba_compose
+.rba_expected_n:
+    CSTRING rsi, "%S expected %d argument%s, got %d"
+    jmp .rba_compose
+.rba_exactly:
+    CSTRING rsi, "%S() takes exactly %d argument%s (%d given)"
+    jmp .rba_compose
+.rba_at_most:
+    mov rcx, [rbp - RBA_NKW]
+    add [rbp - RBA_GOT], rcx    ; it counts the keywords too
+    CSTRING rsi, "%S() takes at most %d argument%s (%d given)"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_compose
+    CSTRING rsi, "%S() takes at least %d argument%s (%d given)"
+    mov rax, [rbp - RBA_WANT]
+.rba_compose:
+    ; rsi = the format, rax = the count in it
+    mov rdx, [rbp - RBA_DESC]
+    mov rdx, [rdx + PyBuiltinObject.func_name]
+    mov rcx, rax
+    CSTRING r8, "s"
+    cmp rax, 1
+    jne .rba_plural
+    CSTRING r8, ""
+.rba_plural:
+    mov r9, [rbp - RBA_GOT]
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    leave
+    ret
 END_FUNC set_builtin_arity
 
 ;; ============================================================================
@@ -529,7 +624,8 @@ END_FUNC set_builtin_arity
 ;; ============================================================================
 RNK_DESC  equ 8
 RNK_BUF   equ 240
-RNK_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
+RNK_CUR   equ 248
+RNK_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
 global set_builtin_no_kwargs
 DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -543,15 +639,14 @@ DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
     mov rdi, rax
     jmp .rnk_bare_name
 .rnk_not_wrapper:
-    cmp qword [rcx + PyBuiltinObject.func_owner], 0
-    je .rnk_bare_name
-    mov rsi, [rcx + PyBuiltinObject.func_owner]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    call arp_short_name         ; "collections.deque" is just "deque" here
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "."
-    call rbt_append_cstr
+    mov [rbp - RNK_CUR], rdi
+    mov rdi, rcx
+    call builtin_arity_of
+    mov rdi, [rbp - RNK_CUR]
+    test eax, BAR_BARE
+    jnz .rnk_bare_name
+    mov rsi, [rbp - RNK_DESC]
+    call msg_append_owner
     mov rdi, rax
 .rnk_bare_name:
     mov rcx, [rbp - RNK_DESC]
@@ -2071,7 +2166,6 @@ DEF_FUNC exc_kw_family, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .ekf_attr
