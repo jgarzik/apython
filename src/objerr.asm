@@ -420,6 +420,24 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     call rbt_append_cstr
     mov rdi, rax
 .rba_bare_name:
+    ; A module's function of no arguments, or of exactly one, goes by its
+    ; module's name too: "_csv.list_dialects() takes no arguments (1 given)".
+    mov rcx, [rbp - RBA_DESC]
+    mov rsi, [rcx + PyBuiltinObject.func_module]
+    test rsi, rsi
+    jz .rba_no_module
+    mov rax, [rcx + PyBuiltinObject.min_args]
+    cmp rax, [rcx + PyBuiltinObject.max_args]
+    jne .rba_no_module
+    cmp rax, 1
+    ja .rba_no_module
+    lea rsi, [rsi + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "."
+    call rbt_append_cstr
+    mov rdi, rax
+.rba_no_module:
     mov rcx, [rbp - RBA_DESC]
     mov rsi, [rcx + PyBuiltinObject.func_name]
     lea rsi, [rsi + PyStrObject.data]
@@ -516,6 +534,7 @@ DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
     je .rnk_bare_name
     mov rsi, [rcx + PyBuiltinObject.func_owner]
     mov rsi, [rsi + PyTypeObject.tp_name]
+    call arp_short_name         ; "collections.deque" is just "deque" here
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "."

@@ -466,8 +466,12 @@ DEF_FUNC_BARE builtin_func_call
 .bfc_arity:
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdx, r8                 ; the positional count, which is what is wrong
+    mov rax, [rdi + PyBuiltinObject.func_owner]
+    or rax, [rdi + PyBuiltinObject.func_kind]
+    jz .bfc_arity_counted       ; a module's function: there is no self
     dec rcx                     ; self counts in neither number
     dec rdx
+.bfc_arity_counted:
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r9                 ; which way it was wrong

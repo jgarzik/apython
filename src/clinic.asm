@@ -131,7 +131,7 @@ DEF_FUNC clinic_bind, CB_FRAME
     mov rcx, [rbx + ClinicSpec.names + r8*8]
     lea r8, [rax + 1]
     mov rdx, [rbx + ClinicSpec.fname]
-    CSTRING rsi, "argument for %s() given by name ('%s') and position (%d)"
+    CSTRING rsi, "argument for %s given by name ('%s') and position (%d)"
     jmp .raise
 .unexpected:
     mov qword [rbp - CB_I], 0
@@ -148,8 +148,8 @@ DEF_FUNC clinic_bind, CB_FRAME
     mov rax, [rbp - CB_I]
     mov rcx, [r15 + PyTupleObject.ob_item]
     mov rdx, [rcx + rax*8]
-    mov rcx, [rbx + ClinicSpec.fname]
-    CSTRING rsi, "'%S' is an invalid keyword argument for %s()"
+    mov rcx, [rbx + ClinicSpec.forname]
+    CSTRING rsi, "'%S' is an invalid keyword argument for %s"
     jmp .raise
 
 .missing:
@@ -159,7 +159,7 @@ DEF_FUNC clinic_bind, CB_FRAME
     lea r9, [rcx + 1]
     mov rcx, [rbx + ClinicSpec.names + r8*8]
     mov r8, r9
-    CSTRING rsi, "%s() missing required argument '%s' (pos %d)"
+    CSTRING rsi, "%s missing required argument '%s' (pos %d)"
     jmp .raise
 
 .too_many:
@@ -171,10 +171,10 @@ DEF_FUNC clinic_bind, CB_FRAME
     jne .many_plural
     CSTRING r9, ""
 .many_plural:
-    CSTRING rsi, "%s() takes at most %d argument%s (%d given)"
+    CSTRING rsi, "%s takes at most %d argument%s (%d given)"
     test r13, r13
     jnz .count_after
-    CSTRING rsi, "%s() takes at most %d keyword argument%s (%d given)"
+    CSTRING rsi, "%s takes at most %d keyword argument%s (%d given)"
 .count_after:
     xchg r8, r9
     jmp .raise
@@ -184,21 +184,21 @@ DEF_FUNC clinic_bind, CB_FRAME
     mov rcx, [rbx + ClinicSpec.maxpos]
     test rcx, rcx
     jz .no_positional
-    CSTRING rsi, "%s() takes exactly %d positional argument%s (%d given)"
+    CSTRING rsi, "%s takes exactly %d positional argument%s (%d given)"
     cmp [rbx + ClinicSpec.minpos], rcx
     jge .positional_count
-    CSTRING rsi, "%s() takes at most %d positional argument%s (%d given)"
+    CSTRING rsi, "%s takes at most %d positional argument%s (%d given)"
     jmp .positional_count
 .no_positional:
-    CSTRING rsi, "%s() takes no positional arguments"
+    CSTRING rsi, "%s takes no positional arguments"
     jmp .raise
 .too_few_positional:
     mov rdx, [rbx + ClinicSpec.fname]
     mov rcx, rax
-    CSTRING rsi, "%s() takes exactly %d positional argument%s (%d given)"
+    CSTRING rsi, "%s takes exactly %d positional argument%s (%d given)"
     cmp rcx, [rbx + ClinicSpec.maxpos]
     jge .positional_count
-    CSTRING rsi, "%s() takes at least %d positional argument%s (%d given)"
+    CSTRING rsi, "%s takes at least %d positional argument%s (%d given)"
 .positional_count:
     CSTRING r8, "s"
     cmp rcx, 1

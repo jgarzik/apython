@@ -95,7 +95,9 @@ DEF_FUNC builtin_id, BID_FRAME
     ret
 
 .id_error:
-    SET_EXC exc_TypeError_type, "id() takes exactly one argument"
+    CSTRING rdx, " given)"
+    CSTRING rdi, "id() takes exactly one argument ("
+    call set_type_error_counted
     RET_NULL
     leave
     ret
@@ -126,7 +128,9 @@ DEF_FUNC builtin_hash_fn
     ret
 
 .hash_nargs_error:
-    SET_EXC exc_TypeError_type, "hash() takes exactly one argument"
+    CSTRING rdx, " given)"
+    CSTRING rdi, "hash() takes exactly one argument ("
+    call set_type_error_counted
     leave
     ret
 END_FUNC builtin_hash_fn
