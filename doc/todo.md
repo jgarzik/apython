@@ -1,29 +1,74 @@
 # Before 1.0
 
+## Known defects
+
+Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
+entry in the commit that fixes it and adds its test.
+
+### Wrong results
+
+- Distinct NaN objects are identical: `float("nan") in [float("nan")]` is
+  `True`, `[nan1] == [nan2]` is `True`, and a set merges them.
+- Negative NaNs lose their sign, and NaNs read through `struct` with the sign
+  set lose their payload. `math.copysign(1.0, float("-nan"))` returns `1.0`.
+- `sys.getsizeof(array)` ignores the buffer.
+- `socket.AddressFamily(1)` prints as `AF_LOCAL`, not `AF_UNIX`.
+- `compile()` accepts more than 20 statically nested blocks, where CPython
+  raises `SyntaxError: too many statically nested blocks`.
+- An object passed to a `ThreadPoolExecutor` or `ProcessPoolExecutor` task is
+  not freed within 30 seconds of its last use
+  (`test_concurrent_futures` `test_no_stale_references`).
+
+### Missing names
+
+- Modules: `_zoneinfo`, `ossaudiodev`.
+- `unicodedata.ucd_3_2_0.name`, `socket.AF_DECnet`, `zlib.__version__`,
+  `sys._debugmallocstats`, and the `sys` stack-trampoline functions.
+- Reflected `datetime.timedelta` methods: `__rdivmod__`, `__rfloordiv__`,
+  `__rmod__`, `__rtruediv__`.
+- Members readable on an instance but absent from its type, so `inspect` and
+  `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
+  `os.DirEntry.path`, `_csv.Dialect` and `decimal.Context` fields,
+  `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`, `unicodedata.UCD`,
+  `itertools.islice.__next__`, `NotImplementedType.__bool__`, and
+  `threading.ExceptHookArgs` structseq fields.
+
+### Cause not yet known
+
+- `test_zipfile` `PyZipFileTests.test_write_pyfile_bad_syntax` failed once in
+  a parallel sweep (empty output where `SyntaxError` was expected) and passed
+  three runs alone.
+
+### Conformance scope
+
+- `tests/conformance_scope.txt` excludes tests that have nothing to do with
+  the C API or subinterpreters, the two areas outside the goal. Remove rules
+  whose tests pass, and fix the rest. Tests that assert CPython's exact object
+  sizes or bytecode offsets may stay excluded.
+
 ## Performance
 
-The pinned stdlib sweep against a local non-PGO CPython 3.12.12 found the
-largest gaps in these areas. See [CONTRIBUTING.md](../CONTRIBUTING.md#measuring)
-for the benchmark and profiling commands.
+No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
+`FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
+the work each needs:
 
-- Scope CSV acceleration as a separate project.
-- Size decimal and datetime individually.
-- Profile pickle encoding first. On a Core Ultra 9 285K pinned to CPU 2,
-  3,000 encodes took 1,341 ms and decodes took 590 ms (CPython 3.12.3
-  took 12 and 16 ms). Both cross-interpreter reads passed. This focused
-  measurement uses a different control from the full sweep above.
-- Decide which common workloads must meet the 0.95x release floor. Report
-  the full stdlib suite either way. A universal floor requires work on
-  additional stand-ins and native hot paths, including collections,
-  itertools, Unicode normalization, regex, and asyncio.
+- **Python stand-ins that need a native module:** `pickle`, `csv`,
+  `datetime`, `decimal`, `deque`, `OrderedDict`.
+- **Native or mixed paths to profile:** `itertools` combinatorics,
+  `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
+  `contextvars`, `sqlite3`, `operator` getters, `re.search`, and weak
+  reference creation.
 
-## Core runtime and release checks
+## Garbage collection
 
-- Profile allocation-heavy instances. Measure generation-2 scan frequency,
-  scaling with live-object count, pause time, and peak RSS before changing
-  GC scheduling. Compare CPython's long-lived-object heuristic. Keep shared-key
-  instance dictionaries, weakref table changes, and the bytearray snapshot
-  refactor as separate projects if profiling warrants them.
+- Building many live containers costs more than CPython once the collector
+  runs: a million tuples, and a million plain instances. With the collector
+  off the tuple case is faster than CPython.
+- A plain instance uses more than twice CPython's memory. A `__slots__`
+  instance uses less.
+
+## Release checks
+
 - Run the normal and diagnostic gates on the release candidate. Exercise
   native source and CPython bytecode, and run the free-threaded tests with
   normal locking and with the Helgrind build's fallback path.
