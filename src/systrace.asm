@@ -50,6 +50,10 @@
 %include "opcodes.inc"
 
 
+extern bound_builtin_new
+extern method_descriptor_type
+extern type_is_subtype
+extern value_type
 extern obj_call_n
 extern method_type
 extern obj_decref
@@ -541,16 +545,18 @@ DEF_FUNC_LOCAL systrace_profile, 48
 END_FUNC systrace_profile
 
 ;; ============================================================================
-;; systrace_c_callable(rdi = the callable Value) -> rax = the builtin, or 0
+;; systrace_c_callable(rdi = the callable Value, rsi = its arguments, rdx = how
+;;                     many) -> rax = what the c_* events name, owned, or 0
 ;;
-;; The profile hook's c_* events are for C functions only, and the argument
-;; they carry is the function itself.  A builtin bound to an instance is an
-;; ordinary method object here where CPython has a second builtin type, so
-;; both shapes have to be unwrapped.
+;; They are for C functions only, and carry the function itself.  A method
+;; called through its type is named bound to its first argument, as CPython
+;; names it, and is passed over when that is not one it takes.  So is a slot
+;; wrapper.
 ;; ============================================================================
-global systrace_c_callable
-DEF_FUNC_BARE systrace_c_callable
-    xor eax, eax
+SCB_ARGS  equ 16
+SCB_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC systrace_c_callable, SCB_FRAME
+    push rbx
     cmp qword [gs:ThreadState.sys_profilefunc], 0
     je .scc_no
     cmp qword [gs:ThreadState.tracing_depth], 0
@@ -558,22 +564,46 @@ DEF_FUNC_BARE systrace_c_callable
     V_TEST_PTR rdi, rcx
     ja .scc_no
     mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .scc_yes
-    lea rdx, [rel method_type]
-    cmp rcx, rdx
-    jne .scc_no
+    IS_TYPE rcx, method_type
+    jne .scc_unwrapped
+    lea rsi, [rdi + PyMethodObject.im_self]
+    mov edx, 1
     mov rdi, [rdi + PyMethodObject.im_func]
-    test rdi, rdi
-    jz .scc_no
     V_TEST_PTR rdi, rcx
     ja .scc_no
     mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .scc_no
-.scc_yes:
+.scc_unwrapped:
     mov rax, rdi
+    IS_BUILTIN_TYPE rcx
+    je .scc_yes
+    IS_TYPE rcx, method_descriptor_type
+    jne .scc_no
+    test rdx, rdx
+    jz .scc_no
+    mov rbx, rdi
+    mov rdi, [rsi]
+    mov [rbp - SCB_ARGS], rdi
+    call value_type
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .scc_bind
+    call type_is_subtype
+    test eax, eax
+    jz .scc_no
+.scc_bind:
+    mov rdi, rbx
+    mov rsi, [rbp - SCB_ARGS]
+    call bound_builtin_new
+    jmp .scc_out
+.scc_yes:
+    INCREF rax
+    jmp .scc_out
 .scc_no:
+    xor eax, eax
+.scc_out:
+    pop rbx
+    leave
     ret
 END_FUNC systrace_c_callable
 
