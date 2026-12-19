@@ -666,6 +666,16 @@ struc PyMappingProxyObject
     .mp_mapping: resq 1 ; +24: the wrapped dict (owned)
 endstruc
 
+;; What a member descriptor reads, CPython's PyMemberDef type.  Everything from
+;; MD_READONLY up refuses a store and a delete.
+MD_OBJECT_EX    equ 0           ; a Value; unset is an AttributeError
+MD_OBJECT       equ 1           ; a Value; unset reads as None
+MD_READONLY     equ 2
+MD_DOUBLE_RO    equ 2           ; a C double
+MD_OBJECT_RO    equ 3           ; a Value; unset reads as None
+MD_BOOL_RO      equ 4           ; a byte
+MD_I64_RO       equ 5           ; a C long
+
 struc PyMemberDescrObject
     OB_HEAD
     ; The byte offset of the slot within an instance.  NEGATIVE for a slot at
@@ -676,7 +686,7 @@ struc PyMemberDescrObject
     ; The class it was built for, borrowed -- the type owns the dict that
     ; owns this.  Only the repr reads it: "<member 'x' of 'S' objects>".
     .md_owner:  resq 1  ; +40
-    .md_nullable: resq 1 ; 0 = T_OBJECT_EX, 1 = nullable T_OBJECT, 2 = readonly T_DOUBLE
+    .md_nullable: resq 1 ; +48: an MD_* kind
     .md_doc:    resq 1  ; +56: optional C string docstring ptr, or 0
 endstruc
 

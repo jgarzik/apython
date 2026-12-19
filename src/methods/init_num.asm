@@ -366,7 +366,7 @@ DEF_FUNC init_num_types, INN_FRAME
     mov rsi, rax
     lea rdx, [rel complex_type]
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_DOUBLE_RO
     CSTRING rcx, "the real part of a complex number"
     mov [rax + PyMemberDescrObject.md_doc], rcx
     mov rdx, rax
@@ -388,7 +388,7 @@ DEF_FUNC init_num_types, INN_FRAME
     mov rsi, rax
     lea rdx, [rel complex_type]
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_DOUBLE_RO
     CSTRING rcx, "the imaginary part of a complex number"
     mov [rax + PyMemberDescrObject.md_doc], rcx
     mov rdx, rax

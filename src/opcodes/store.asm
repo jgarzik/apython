@@ -847,8 +847,8 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jmp .sts_name_free
 
 .sts_member:
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .sts_member_readonly
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .sts_member_readonly
     mov rax, [rdi + PyMemberDescrObject.md_offset]
     push rax
     sub rsp, 8

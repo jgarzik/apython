@@ -8,6 +8,8 @@
 %include "object.inc"
 extern str_type
 extern generic_alias_dealloc
+extern bool_true
+extern bool_false
 extern generic_alias_traverse
 extern generic_alias_clear
 
@@ -1905,6 +1907,47 @@ DEF_FUNC member_check_receiver, MCR_FRAME
 END_FUNC member_check_receiver
 
 ;; ============================================================================
+;; member_read_field(rdi = a descriptor of a kind from MD_READONLY up,
+;;                   rsi = an instance of its class) -> rax = the Value, owned
+;; ============================================================================
+DEF_FUNC member_read_field
+    mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    mov rax, [rdi + PyMemberDescrObject.md_nullable]
+    cmp eax, MD_OBJECT_RO
+    je .object
+    cmp eax, MD_BOOL_RO
+    je .bool
+    cmp eax, MD_I64_RO
+    je .i64
+    mov rax, [rsi + rcx]
+    V_FROM_F64 rax, rdx
+    leave
+    ret
+.object:
+    OBJ_LOCK rsi
+    mov rax, [rsi + rcx]
+    INCREF_V rax, rdx
+    OBJ_UNLOCK rsi
+    test rax, rax
+    jnz .out
+    LOAD_NONE rax
+.out:
+    leave
+    ret
+.bool:
+    cmp byte [rsi + rcx], 0
+    lea rax, [rel bool_true]
+    lea rcx, [rel bool_false]
+    cmove rax, rcx
+    leave
+    ret
+.i64:
+    mov rdi, [rsi + rcx]
+    leave
+    jmp val_from_i64
+END_FUNC member_read_field
+
+;; ============================================================================
 ;; member_descr_get(rdi = the descriptor, rsi = the instance Value)
 ;;   -> rax = the slot's Value, owned; 0 with the exception pending when the
 ;;      slot has never been assigned or the receiver is of the wrong layout
@@ -1926,8 +1969,8 @@ DEF_FUNC member_descr_get, MDG_FRAME
     mov rdi, [rbp - MDG_SELF]
     mov rsi, [rbp - MDG_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .mdg_double
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .mdg_field
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
     mov rax, [rdx]
@@ -1937,11 +1980,9 @@ DEF_FUNC member_descr_get, MDG_FRAME
     OBJ_UNLOCK rsi
     leave
     ret
-.mdg_double:
-    mov rax, [rsi + rcx]
-    V_FROM_F64 rax, rdx
+.mdg_field:
     leave
-    ret
+    jmp member_read_field
 .mdg_unlock_unset:
     OBJ_UNLOCK rsi
 
@@ -1986,8 +2027,8 @@ DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     ERR_NULL .mds_fail
 
     mov rdi, [rbp - MDS_SELF]
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .mds_readonly
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .mds_readonly
     mov rsi, [rbp - MDS_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi

@@ -1086,8 +1086,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     call member_check_receiver  ; refuses when the layouts do not match
     ERR_NULL .getattr_unwind
     mov rcx, [r13 + PyMemberDescrObject.md_offset]
-    cmp qword [r13 + PyMemberDescrObject.md_nullable], 2
-    je .found_slot_double
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .found_slot_field
     OBJ_LOCK rbx
     SLOT_ADDR rdx, rbx, rcx
     mov rax, [rdx]             ; slot Value
@@ -1108,9 +1108,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     je .slot_not_set
     LOAD_NONE rax
     jmp .found_slot_ret
-.found_slot_double:
-    mov rax, [rbx + rcx]
-    V_FROM_F64 rax, rdx
+.found_slot_field:
+    mov rdi, r13
+    mov rsi, rbx
+    extern member_read_field
+    call member_read_field
     jmp .found_slot_ret
 
 .found_getset:
