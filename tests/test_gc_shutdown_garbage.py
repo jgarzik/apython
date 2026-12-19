@@ -59,6 +59,7 @@ def cycles(n):
         x.append(x)
 
 
+gc.disable()        # only the collections asked for are to be seen
 garbage, calls = gc.garbage, []
 gc.callbacks.append(lambda phase, info: calls.append(phase))
 del gc.garbage, gc.callbacks
