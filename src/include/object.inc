@@ -667,7 +667,7 @@ struc PyMappingProxyObject
 endstruc
 
 ;; What a member descriptor reads, CPython's PyMemberDef type.  Everything from
-;; MD_READONLY up refuses a store and a delete.
+;; MD_READONLY up refuses a store and a delete, but for MD_INT.
 MD_OBJECT_EX    equ 0           ; a Value; unset is an AttributeError
 MD_OBJECT       equ 1           ; a Value; unset reads as None
 MD_READONLY     equ 2
@@ -675,6 +675,7 @@ MD_DOUBLE_RO    equ 2           ; a C double
 MD_OBJECT_RO    equ 3           ; a Value; unset reads as None
 MD_BOOL_RO      equ 4           ; a byte
 MD_I64_RO       equ 5           ; a C long
+MD_INT          equ 6           ; a C int, and the one that takes a store
 
 struc PyMemberDescrObject
     OB_HEAD

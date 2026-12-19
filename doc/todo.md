@@ -62,7 +62,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Python stand-ins that need a native module:** `pickle`,
+- **Python stand-ins that need a native module:**
   `datetime`, `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,

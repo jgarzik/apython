@@ -26,6 +26,7 @@ section .text.hot
 
 extern raise_exception
 extern obj_incref
+extern exc_AttributeError_type
 extern obj_decref
 extern func_type
 extern exc_NameError_type
@@ -2891,6 +2892,9 @@ END_FUNC obj_getattr_raw
 ;; `isinstance(m, C)` for a module with a PEP 562 hook ended the program with
 ;; a traceback for an AttributeError nothing had raised at it.
 ;;
+;; A property, a getset or __getattribute__ that raises AttributeError is the
+;; same answer, and is told from any other failure by its type.
+;;
 ;; The same exception can be pending behind an attribute that was FOUND.  A
 ;; module's tp_getattr asks its PEP 562 hook before the type's own attributes
 ;; are consulted, so for `__class__` the hook raises, the walk goes on to find
@@ -2910,6 +2914,26 @@ DEF_FUNC obj_getattr_opt, GAO_FRAME
     call attr_miss_swallow
     mov rax, [rbp - GAO_VAL]
 .gao_out:
+    test rax, rax
+    jz .gao_absent
+.gao_ret:
+    leave
+    ret
+.gao_absent:
+    ; A property or a getset says "absent" by raising AttributeError too.
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .gao_ret
+    mov rdi, [rcx + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .gao_fail
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.current_exception]
+    call obj_decref
+.gao_fail:
+    xor eax, eax
     leave
     ret
 END_FUNC obj_getattr_opt

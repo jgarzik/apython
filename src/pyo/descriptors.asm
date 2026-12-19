@@ -26,6 +26,9 @@ extern set_exception
 extern rbt_typename
 extern rbt_append_cstr
 extern exc_TypeError_type
+extern exc_OverflowError_type
+extern obj_as_index
+extern runtime_warn
 extern exc_AttributeError_type
 extern obj_call_n
 extern method_new
@@ -1960,6 +1963,8 @@ DEF_FUNC member_read_field
     je .bool
     cmp eax, MD_I64_RO
     je .i64
+    cmp eax, MD_INT
+    je .int
     mov rax, [rsi + rcx]
     V_FROM_F64 rax, rdx
     leave
@@ -1986,7 +1991,74 @@ DEF_FUNC member_read_field
     mov rdi, [rsi + rcx]
     leave
     jmp val_from_i64
+.int:
+    movsxd rdi, dword [rsi + rcx]
+    leave
+    jmp val_from_i64
 END_FUNC member_read_field
+
+;; ============================================================================
+;; obj_as_c_long(rdi = Value) -> rax = it as an int64, rdx = 0
+;; Fails: rdx = -1
+;; CPython's PyLong_AsLong: __index__, and OverflowError in its words.
+;; ============================================================================
+DEF_FUNC obj_as_c_long
+    call obj_as_index           ; err: -1 is looked into at .maybe
+    cmp rax, -1
+    je .maybe
+.ok:
+    xor edx, edx
+    leave
+    ret
+.maybe:
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .ok
+    mov rax, [rcx + PyObject.ob_type]
+    CMP_SYM rax, exc_OverflowError_type
+    jne .fail
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C long"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_c_long
+
+;; ============================================================================
+;; member_store_int(rdi = where, rsi = a Value, or 0 to delete) -> rax = 0
+;; Fails: -1
+;; The store half of MD_INT, CPython's T_INT.
+;; ============================================================================
+MSI_WHERE equ 8
+MSI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL member_store_int, MSI_FRAME
+    mov [rbp - MSI_WHERE], rdi
+    test rsi, rsi
+    jz .delete
+    mov rdi, rsi
+    call obj_as_c_long          ; err: rdx says
+    test rdx, rdx
+    js .fail
+    mov rcx, [rbp - MSI_WHERE]
+    mov [rcx], eax
+    movsxd rcx, eax
+    cmp rcx, rax
+    je .ok
+    CSTRING rdi, "Truncation of value to int"
+    call runtime_warn
+    test eax, eax
+    jz .fail
+.ok:
+    xor eax, eax
+    leave
+    ret
+.delete:
+    SET_EXC exc_TypeError_type, "can't delete numeric/char attribute"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC member_store_int
 
 ;; ============================================================================
 ;; member_descr_get(rdi = the descriptor, rsi = the instance Value)
@@ -2097,6 +2169,15 @@ DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     ret
 
 .mds_readonly:
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_INT
+    jne .mds_refuse
+    mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    mov rdi, [rbp - MDS_RECV]
+    add rdi, rcx
+    mov rsi, [rbp - MDS_VAL]
+    leave
+    jmp member_store_int
+.mds_refuse:
     SET_EXC exc_AttributeError_type, "readonly attribute"
     mov rax, -1
     leave

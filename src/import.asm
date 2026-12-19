@@ -357,7 +357,7 @@ DEF_FUNC import_init, II_FRAME
     call dict_new
     mov [rel builtin_modules_cache], rax
     CSTRING rdi, "sys"
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - II_KEY], rax
     mov rdi, [rel builtin_modules_cache]
     mov rsi, rax
@@ -369,12 +369,12 @@ DEF_FUNC import_init, II_FRAME
 
     ; Register builtins module in sys.modules
     lea rdi, [rel im_builtins]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - II_KEY], rax
 
     ; Create builtins module wrapping existing builtins dict
     lea rdi, [rel im_builtins]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - II_NAME], rax
     mov rdi, rax
     mov rsi, [rel builtins_dict_global]

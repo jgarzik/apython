@@ -144,8 +144,11 @@ def object_reduce_ex(obj, protocol):
                 break
         if cls_reduce is not _MISSING and cls_reduce is not _OBJECT_REDUCE:
             return getattr(obj, "__reduce__")()
-    if type(obj) in _UNPICKLABLE_TYPES:
-        raise TypeError("cannot pickle '%s' object" % (type(obj).__name__,))
+    cls = type(obj)
+    if cls in _UNPICKLABLE_TYPES:
+        raise TypeError("cannot pickle '%s' object" % (cls.__name__,))
+    if cls.__module__ == "_pickle":
+        raise TypeError("cannot pickle '_pickle.%s' object" % (cls.__name__,))
     if protocol >= 2:
         return _reduce_newobj(obj)
     return copyreg._reduce_ex(obj, protocol)

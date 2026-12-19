@@ -22,6 +22,8 @@
     mov [gs:ThreadState.kw_names_pending], %1
 %endmacro
 
+extern ap_free
+extern ap_malloc
 extern dict_get_mro
 extern str_intern_cstr
 extern obj_decref
@@ -890,6 +892,16 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     ret                     ; rax is already the Value
 END_FUNC dunder_call_3
 
+; The arguments' copy, when it was too big for the frame.
+%macro OCN_FREE 0
+    mov rdi, [rbp - OCN_ARGS]
+    lea rax, [rbp - OCN_BUF]
+    cmp rdi, rax
+    je %%framed
+    call ap_free
+%%framed:
+%endmacro
+
 ;; ============================================================================
 ;; obj_call_n(Value callable, Value *args, uint64_t nargs) -> Value, or 0
 ;;
@@ -900,14 +912,14 @@ END_FUNC dunder_call_3
 ;; "unreadable attribute" rather than calling it.
 ;;
 ;; Returns 0 with a TypeError pending when the object is not callable, and 0
-;; with the callee's own exception pending when the call raised.  nargs is
-;; bounded because the self-prepended copy lives in this frame; every
-;; descriptor use passes one or two.
+;; with the callee's own exception pending when the call raised.  The
+;; self-prepended copy of up to OCN_MAX arguments lives in this frame.
 ;; Fails: 0
 ;; ============================================================================
 OCN_MAX equ 8
 
 OCN_FN    equ 8
+OCN_ARGS  equ 16
 OCN_BUF   equ 32 + (OCN_MAX + 1) * 8
 OCN_FRAME equ ((OCN_BUF + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 DEF_FUNC obj_call_n, OCN_FRAME
@@ -946,11 +958,16 @@ DEF_FUNC obj_call_n, OCN_FRAME
     ja .not_callable
     mov [rbp - OCN_FN], rax
 
-    cmp r13, OCN_MAX
-    ja .ocn_drop_not_callable
-
-    ; args' = [self, args...]
+    ; args' = [self, args...], in the frame when they fit
     lea rdi, [rbp - OCN_BUF]
+    mov [rbp - OCN_ARGS], rdi
+    cmp r13, OCN_MAX
+    jbe .have_buf
+    lea rdi, [r13*8 + 8]
+    call ap_malloc
+    mov [rbp - OCN_ARGS], rax
+    mov rdi, rax
+.have_buf:
     mov [rdi], rbx
     xor ecx, ecx
 .copy:
@@ -967,20 +984,20 @@ DEF_FUNC obj_call_n, OCN_FRAME
     test rcx, rcx
     jz .ocn_drop_not_callable
     mov rdi, rax
-    lea rsi, [rbp - OCN_BUF]
+    mov rsi, [rbp - OCN_ARGS]
     lea rdx, [r13 + 1]
     call rcx
-    push rax
-    sub rsp, 8
+    mov r12, rax
     mov rdi, [rbp - OCN_FN]
     call obj_decref
-    add rsp, 8
-    pop rax
+    OCN_FREE
+    mov rax, r12
     jmp .ret
 
 .ocn_drop_not_callable:
     mov rdi, [rbp - OCN_FN]
     call obj_decref
+    OCN_FREE
 .not_callable:
     ; CPython names the type: "'int' object is not callable" is what tells a
     ; caller WHICH of its values was not a function.

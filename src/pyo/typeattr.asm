@@ -20,6 +20,7 @@
 %include "object.inc"
 %include "value.inc"
 
+extern str_intern_steal
 extern dict_get_mro
 extern dict_set
 extern dict_set_str
@@ -2341,6 +2342,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, r8
     extern str_new_heap
     call str_new_heap
+    mov rdi, rax
+    call str_intern_steal
     pop r12
     pop rbx
     leave
@@ -2440,7 +2443,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
-    call str_from_cstr_heap
+    call str_intern_cstr
     pop r12
     pop rbx
     leave
