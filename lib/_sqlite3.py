@@ -10,6 +10,8 @@ import functools as _functools
 import os as _os
 import sys as _sys
 import _thread
+from _thread import get_ident as _get_ident
+from operator import index as _index
 import warnings as _warnings
 import weakref as _weakref
 
@@ -407,6 +409,16 @@ _SQLITE_FLOAT = 2
 _SQLITE_TEXT = 3
 _SQLITE_BLOB = 4
 _SQLITE_NULL = 5
+_NO_ROW = object()
+
+
+class _ArraySize(int):
+    # The type of fetchmany()'s default, which is displayed as CPython's 1.
+    pass
+
+
+_ARRAYSIZE = _ArraySize(1)
+_BAD_TEXT = -1       # fetch_rows() in place of a step() result
 
 _SQLITE_OPEN_READWRITE = 0x00000002
 _SQLITE_OPEN_CREATE = 0x00000004
@@ -1000,7 +1012,7 @@ class Cursor:
         self._closed = False
         self._locked = False
         self._rowcount = -1
-        self.row_factory = None
+        self._row_factory = None
         self._initialized = False
 
         connection._check_thread()
@@ -1350,7 +1362,7 @@ class Cursor:
                     raw = _core.column_blob(stmt_h, col_idx)
                     if raw is None:
                         raw = b""
-                    text_preview = raw.decode("latin1")
+                    text_preview = raw.decode("ascii", "replace")
                     raise OperationalError(
                         f"Could not decode to UTF-8 column '{cname}' "
                         f"with text '{text_preview}'"
@@ -1384,7 +1396,7 @@ class Cursor:
                         out[i] = raw.decode("utf-8")
                     except UnicodeDecodeError:
                         cname = _core.column_name(stmt_h, i) or ""
-                        text_preview = raw.decode("latin1")
+                        text_preview = raw.decode("ascii", "replace")
                         raise OperationalError(
                             f"Could not decode to UTF-8 column '{cname}' "
                             f"with text '{text_preview}'"
@@ -1398,75 +1410,110 @@ class Cursor:
     def __iter__(self):
         return self
 
-    def __next__(self):
-        self._check_cursor()
-        if self._statement is None:
-            raise StopIteration
-
-        stmt = self._statement
-        self._locked = True
-        try:
-            row = self._fetch_one_row()
-        finally:
-            self._locked = False
-
-        rc = _core.step(stmt._h)
+    def _end_of_rows(self, stmt, rc):
+        # What follows a step() that gave no further row.
         if rc == SQLITE_DONE:
             if stmt._is_dml:
                 self._rowcount = _core.changes(self._connection._db)
             stmt._reset()
             self._statement = None
-        elif rc != SQLITE_ROW:
+        else:
             stmt._reset()
             self._statement = None
             _raise_sqlite_error(self._connection._db)
 
-        rf = self.row_factory
+    def _next_row(self):
+        # The next row, or _NO_ROW.
+        try:
+            con = self._connection
+            usable = (
+                self._initialized and not self._closed and not self._locked
+                and con._initialized and con._db
+                and (not con._check_same_thread
+                     or con._thread_ident == _get_ident())
+            )
+        except AttributeError:
+            usable = False
+        if not usable:
+            self._check_cursor()
+        stmt = self._statement
+        if stmt is None:
+            return _NO_ROW
+
+        tf = con._text_factory
+        if (tf is str or tf is bytes) and not con._detect_types:
+            rows, rc = _core.fetch_rows(stmt._h, tf is bytes, 1)
+            if rows:
+                row = rows[0]
+            else:
+                # Text that is not UTF-8: this raises.
+                row = self._fetch_one_row()
+        else:
+            self._locked = True
+            try:
+                row = self._fetch_one_row()
+            finally:
+                self._locked = False
+            rc = _core.step(stmt._h)
+        if rc != SQLITE_ROW:
+            self._end_of_rows(stmt, rc)
+
+        rf = self._row_factory
         if rf is not None:
             row = rf(self, row)
         return row
 
+    def __next__(self):
+        row = self._next_row()
+        if row is _NO_ROW:
+            raise StopIteration
+        return row
+
+    def _fetch_rows(self, maxrows):
+        # Up to maxrows rows, or all of them when maxrows is not positive.
+        self._check_cursor()
+        rows = []
+        stmt = self._statement
+        con = self._connection
+        tf = con._text_factory
+        if (
+            stmt is not None and self._row_factory is None
+            and (tf is str or tf is bytes)
+            and not con._detect_types and not con._has_callbacks
+        ):
+            rows, rc = _core.fetch_rows(stmt._h, tf is bytes, maxrows)
+            if rc != SQLITE_ROW and rc != _BAD_TEXT:
+                self._end_of_rows(stmt, rc)
+                return rows
+            if len(rows) == maxrows:
+                return rows
+            # Text that is not UTF-8: _next_row() raises.
+        while True:
+            row = self._next_row()
+            if row is _NO_ROW:
+                return rows
+            rows.append(row)
+            if len(rows) == maxrows:
+                return rows
+
     def fetchone(self):
         """Fetches one row from the resultset."""
-        try:
-            return self.__next__()
-        except StopIteration:
-            return None
+        row = self._next_row()
+        return None if row is _NO_ROW else row
 
-    def fetchmany(self, size=None):
+    def fetchmany(self, size=_ARRAYSIZE):
         """Fetches several rows from the resultset."""
-        if size is None:
-            maxrows = self.arraysize
+        if size is _ARRAYSIZE:
+            maxrows = self._arraysize
         else:
-            if not isinstance(size, int):
-                raise TypeError("an integer is required")
-            maxrows = int(size)
-        rows = []
-        if maxrows == 0:
-            self._check_cursor()
-            return rows
-        count = 0
-        while True:
-            try:
-                row = self.__next__()
-            except StopIteration:
-                break
-            rows.append(row)
-            count += 1
-            if count == maxrows:
-                break
-        return rows
+            maxrows = _index(size)
+            if not -2147483648 <= maxrows <= 2147483647:
+                raise OverflowError("Python int too large to convert to C int")
+        return self._fetch_rows(maxrows)
 
     def fetchall(self):
         """Fetches all rows from the resultset."""
-        rows = []
-        while True:
-            try:
-                row = self.__next__()
-            except StopIteration:
-                break
-            rows.append(row)
-        return rows
+        return self._fetch_rows(-1)
 
     def setinputsizes(self, sizes, /):
         """Required by DB-API. Does nothing in sqlite3."""
@@ -1594,8 +1641,9 @@ class Connection:
         self._cursors = []
         self._blobs = []
         self._created_cursors = 0
-        self.row_factory = None
-        self.text_factory = str
+        self._has_callbacks = False
+        self._row_factory = None
+        self._text_factory = str
         self._callbacks = {}
         self._statement_cache = None
         self._db = db_h
@@ -1889,6 +1937,7 @@ class Connection:
                     "deterministic=True requires SQLite 3.8.3 or higher"
                 )
             flags |= _SQLITE_DETERMINISTIC
+        self._has_callbacks = True
         rc = _core.create_function(self._db, name_b, narg, flags, func)
         if rc != SQLITE_OK:
             raise OperationalError("Error creating function")
@@ -1904,6 +1953,7 @@ class Connection:
         self._check_connection()
         name_b = _encode_cstr(name, "name")
         n_arg = _check_cint(n_arg)
+        self._has_callbacks = True
         rc = _core.create_aggregate(self._db, name_b, n_arg, aggregate_class)
         if rc != SQLITE_OK:
             raise OperationalError("Error creating aggregate")
@@ -1924,6 +1974,7 @@ class Connection:
             self._check_connection()
             name_b = _encode_cstr(name, "name")
             num_params = _check_cint(num_params)
+            self._has_callbacks = True
             rc = _core.create_window_function(
                 self._db, name_b, num_params, aggregate_class
             )
@@ -1942,6 +1993,7 @@ class Connection:
         name_b = _encode_cstr(name, "name")
         if callback is not None and not callable(callback):
             raise TypeError("parameter must be callable")
+        self._has_callbacks = True
         rc = _core.create_collation(self._db, name_b, callback)
         if rc != SQLITE_OK:
             _raise_sqlite_error(self._db)
@@ -1955,6 +2007,7 @@ class Connection:
         """Sets authorizer callback."""
         self._check_thread()
         self._check_connection()
+        self._has_callbacks = True
         rc = _core.set_authorizer(self._db, authorizer_callback)
         if rc != SQLITE_OK:
             self._callbacks.pop("auth", None)
@@ -1969,6 +2022,7 @@ class Connection:
         self._check_thread()
         self._check_connection()
         n = _check_cint(n)
+        self._has_callbacks = True
         _core.set_progress_handler(self._db, progress_handler, n)
         if progress_handler is None:
             self._callbacks.pop("progress", None)
@@ -1979,6 +2033,7 @@ class Connection:
         """Sets a trace callback called for each SQL statement."""
         self._check_thread()
         self._check_connection()
+        self._has_callbacks = True
         _core.set_trace_callback(self._db, trace_callback)
         if trace_callback is None:
             self._callbacks.pop("trace", None)
