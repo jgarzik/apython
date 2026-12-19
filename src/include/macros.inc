@@ -912,6 +912,18 @@ ARG15 equ 120
     cmp qword [%1 + PyObject.ob_type], %2
 %endmacro
 
+; ZF when a type-pointer register holds the type of a builtin function or of a
+; bound builtin method: builtin_function_or_method, or its subclass
+; builtin_method.
+%macro IS_BUILTIN_TYPE 1        ; %1 = type reg
+    extern builtin_func_type
+    extern builtin_method_type
+    cmp %1, builtin_func_type
+    je %%is
+    cmp %1, builtin_method_type
+%%is:
+%endmacro
+
 ; Load the None singleton (immortal) into a register.  Clobbers only %1.
 %macro LOAD_NONE 1              ; %1 = dest
     extern none_singleton

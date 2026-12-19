@@ -27,7 +27,6 @@ extern rbt_append_cstr
 extern str_from_cstr
 extern str_new_heap
 extern func_type
-extern builtin_func_type
 extern type_type
 extern exc_TypeError_type
 extern set_exception
@@ -60,8 +59,7 @@ DEF_FUNC_BARE method_new
     lea rcx, [rel method_descriptor_type]
     cmp rax, rcx
     je .mn_bound_builtin
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
+    IS_BUILTIN_TYPE rax
     je .mn_bound_builtin
     jmp method_new_exact
 .mn_bound_builtin:

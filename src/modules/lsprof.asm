@@ -17,7 +17,6 @@
 extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
-extern builtin_func_type
 extern clock_gettime
 extern dict_new
 extern dict_set_str
@@ -528,7 +527,7 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     V_TEST_PTR rdi, rax
     ja .lnu_incref
     mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .lnu_is_builtin
     IS_TYPE rax, method_descriptor_type
     jne .lnu_incref
@@ -1050,7 +1049,7 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     V_TEST_PTR rdi, rax
     ja .lrc_no
     mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .lrc_is_builtin
     IS_TYPE rax, method_descriptor_type
     jne .lrc_no

@@ -892,8 +892,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     V_TEST_PTR rax, rcx
     ja .la_simple_push          ; not a heap pointer
     mov rcx, [rax + PyObject.ob_type]
-    extern builtin_func_type
-    IS_TYPE rcx, builtin_func_type
+    IS_BUILTIN_TYPE rcx
     je .la_simple_push          ; __new__, say, which is not a descriptor
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .la_simple_push
@@ -1194,8 +1193,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_unwrap_bound_method
     ; A bound builtin_function_or_method (func_self != 0) or PYWRAP is already
     ; complete and must NOT push LA_OBJ as an extra self argument.
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
+    IS_BUILTIN_TYPE rcx
     jne .la_not_bound_builtin
     cmp qword [rax + PyBuiltinObject.func_self], 0
     jne .la_not_method
@@ -1267,7 +1265,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_not_method
     IS_TYPE rax, method_wrapper_type
     je .la_not_method
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .la_not_method
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
 
@@ -2895,7 +2893,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     V_TEST_PTR rax, rcx
     ja .ga_done
     mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, builtin_func_type
+    IS_BUILTIN_TYPE rcx
     je .ga_done                 ; __new__, say, which is not a descriptor
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .ga_done

@@ -31,5 +31,7 @@ BAR_MIN_SHIFT   equ 32
 ; In the byte above the fewest:
 BAR_AT_LEAST_POS equ 1          ; "takes at least M positional arguments (N given)"
 BAR_EXACTLY_POS equ 2           ; "takes exactly M positional arguments (N given)"
+BAR_DEFINING_BIT equ 48         ; it is told which class defines it, so that binding
+                                ; it makes a builtin_method (METH_METHOD)
 
 %endif ; BUILTINDOC_INC

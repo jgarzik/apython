@@ -34,6 +34,8 @@ accurate for apython's layout.
   header one word wider, where CPython reports `-1`. A `__slots__` class
   matches CPython. `gc.get_referrers` also reports an instance's `__dict__`
   as a referrer.
+- **A bound `builtin_method` has its docstring.** `re.compile("").match.__doc__`
+  is `None` in CPython, whose type hides the one the method has.
 - **Weak references live in a side table.** `__weakrefoffset__` is `-1` for a
   weak-referenceable type and `0` otherwise, never a byte offset. An inline
   head would add a field and a zeroing store to every weak-referenceable

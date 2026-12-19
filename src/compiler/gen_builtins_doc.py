@@ -11,6 +11,7 @@ table looked up via binary search by (owner_cstr, name_cstr).
 """
 import builtins
 import collections
+import ctypes
 import functools
 import _functools
 import gc
@@ -189,6 +190,16 @@ def fewest_of(name, call, sig, arity):
     return (len(asked), ",".join(asked)) if asked else (None, None)
 
 
+def takes_defining_class(obj):
+    """Whether a C method asked for the class that defines it: METH_METHOD in
+    the ml_flags of its PyMethodDef, which is the fifth word of the object."""
+    if not isinstance(obj, (types.MethodDescriptorType,
+                            types.ClassMethodDescriptorType)):
+        return False
+    method = ctypes.c_void_p.from_address(id(obj) + 40).value
+    return bool(ctypes.c_int.from_address(method + 16).value & 0x200)
+
+
 def record(owner, name, obj, call=None):
     sig = getattr(obj, "__text_signature__", None)
     doc = getattr(obj, "__doc__", None)
@@ -197,6 +208,8 @@ def record(owner, name, obj, call=None):
     if not isinstance(doc, str):
         doc = None
     arity = arity_of(name, call)
+    if takes_defining_class(obj):
+        arity |= 1 << 48        # BAR_DEFINING_BIT
     if sig is None and doc is None and not arity:
         return
     key = (owner, name)
@@ -297,6 +310,14 @@ for obj in (_helpers[3], _helpers[2], _helpers[1], _awaited):
     obj.close()
 core_types += [type(_thread.allocate_lock()), _thread.RLock, posix.DirEntry,
                unicodedata.UCD]
+# Types that only their modules' functions make.
+for mname in "_asyncio", "_curses_panel", "_dbm", "_gdbm", "_lsprof":
+    importlib.import_module(mname)
+core_types += sorted((tp for tp in object.__subclasses__()
+                      if tp.__module__ in ("_asyncio", "_curses_panel", "_dbm",
+                                           "_gdbm", "_lsprof")
+                      and not issubclass(tp, types.ModuleType)),
+                     key=lambda tp: (tp.__module__, tp.__name__))
 # The struct sequences, which have no other mark in common.
 core_types += sorted((tp for tp in tuple.__subclasses__()
                       if "n_sequence_fields" in tp.__dict__),

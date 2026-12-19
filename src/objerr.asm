@@ -459,6 +459,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     jne .rba_style
     mov rcx, rax
     shr rcx, BAR_MIN_SHIFT + 8
+    movzx ecx, cl
     CSTRING rsi, "%s() takes at least %d positional argument%s (%d given)"
     cmp ecx, BAR_AT_LEAST_POS
     je .rba_positional

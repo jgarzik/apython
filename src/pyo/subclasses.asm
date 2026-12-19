@@ -295,6 +295,8 @@ unnamed_static_types:
     dq func_type
     extern builtin_func_type
     dq builtin_func_type
+    extern builtin_method_type
+    dq builtin_method_type
     extern method_type
     dq method_type
     extern gen_type

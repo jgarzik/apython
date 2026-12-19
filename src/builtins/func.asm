@@ -216,10 +216,18 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_self_unbound:
+    test qword [rbx + PyBuiltinObject.func_flags], BF_STATIC
+    jnz .bfg_self_none
     mov rax, [rbx + PyBuiltinObject.func_owner]
     test rax, rax
     jz .bfg_self_mod
     INCREF rax
+    pop rbx
+    leave
+    ret
+
+.bfg_self_none:
+    LOAD_NONE rax
     pop rbx
     leave
     ret
@@ -716,7 +724,8 @@ END_FUNC builtin_func_clear
 
 ;; ============================================================================
 ;; bound_builtin_new(rdi = PyBuiltinObject *descr, rsi = Value self)
-;;   -> rax = new bound builtin_func_type PyBuiltinObject* (owned)
+;;   -> rax = a new bound PyBuiltinObject* (owned): a builtin_method when the
+;;      method is told its defining class, else a builtin_function_or_method
 ;; ============================================================================
 global bound_builtin_new
 DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
@@ -729,9 +738,23 @@ DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
     jne .bbn_counted                    ; what is copied is the answer
     call builtin_resolve_arity
 .bbn_counted:
+    test qword [rbx + PyBuiltinObject.func_flags], BF_BOUND
+    jnz .bbn_settled
+    mov rdi, rbx
+    call builtin_arity_of
+    mov ecx, BF_BOUND
+    bt rax, BAR_DEFINING_BIT
+    jnc .bbn_settle
+    mov ecx, BF_BOUND | BF_DEFINING
+.bbn_settle:
+    lock or [rbx + PyBuiltinObject.func_flags], rcx
+.bbn_settled:
 
     mov edi, PyBuiltinObject_size
     lea rsi, [rel builtin_func_type]
+    lea rax, [rel builtin_method_type]
+    test qword [rbx + PyBuiltinObject.func_flags], BF_DEFINING
+    cmovnz rsi, rax
     extern gc_alloc
     call gc_alloc
     mov r13, rax
@@ -886,7 +909,7 @@ DEF_FUNC builtin_func_richcompare
     V_TEST_PTR rsi, rax
     ja .bfrc_notimpl
     mov rax, [rsi + PyObject.ob_type]
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     jne .bfrc_notimpl
     ; Pointer equality always matches
     cmp rdi, rsi
@@ -1204,6 +1227,9 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov r9, [rbp - TSM_TYPE]
     mov [rdx + PyBuiltinObject.func_owner], r9
     mov qword [rdx + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    IS_OBJ_TYPE rax, staticmethod_type
+    jne .tsm_next
+    or qword [rdx + PyBuiltinObject.func_flags], BF_STATIC
     jmp .tsm_next
 
 .tsm_getset:

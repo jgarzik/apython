@@ -12,6 +12,7 @@ global build_class_obj
 build_class_obj: dq 0
 
 builtin_func_name_str: db "builtin_function_or_method", 0
+builtin_method_name_str: db "builtin_method", 0
 method_descriptor_name_str: db "method_descriptor", 0
 wrapper_descriptor_name_str: db "wrapper_descriptor", 0
 
@@ -49,6 +50,44 @@ builtin_func_type:
     dq 0                        ; tp_as_sequence
     dq 0                        ; tp_as_mapping
     dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
+    dq 0                        ; tp_bases
+    dq builtin_func_traverse    ; tp_traverse
+    dq builtin_func_clear       ; tp_clear
+    dq 0 ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
+
+; What binding a method makes when the method is told its defining class
+align 8
+global builtin_method_type
+builtin_method_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq builtin_method_name_str   ; tp_name
+    dq PyBuiltinObject_size     ; tp_basicsize
+    dq builtin_func_dealloc     ; tp_dealloc
+    dq builtin_func_repr        ; tp_repr
+    dq builtin_func_repr        ; tp_str
+    dq builtin_func_hash        ; tp_hash
+    dq builtin_func_call        ; tp_call
+    dq builtin_func_getattr     ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq builtin_func_richcompare ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq builtin_func_type        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
     dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags

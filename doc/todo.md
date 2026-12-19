@@ -5,12 +5,6 @@
 Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
 entry in the commit that fixes it and adds its test.
 
-### Missing names
-
-- The type `builtin_method`, which is what CPython binds a C method that asked
-  for its defining class as, `re.compile("").match` for one. Here it is a
-  `builtin_function_or_method`.
-
 ### Memory
 
 - Running out through many small objects ends the process where CPython raises
