@@ -6,6 +6,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 
+extern float_type
 extern set_exception
 extern __gmpz_add
 extern __gmpz_clear
@@ -430,20 +431,26 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call dunder_lookup
     V_TEST_PTR rax, rdx
     ja .pow_three_gmp
-    ; If __pow__ is int's own builtin wrapper (inherited by an int subclass
-    ; without overriding __pow__), fall straight through to GMP modular pow to
-    ; avoid infinite recursion.
+    ; int's and float's own __pow__, which a subclass inherits, come back here
+    ; with three operands: calling one would be a recursion with no floor.
+    ; int's goes straight to GMP modular pow, float's to its refusal.
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .pow_three_not_int_bi
     extern method_wrapper_type
     IS_TYPE rcx, method_wrapper_type
     je .pow_three_not_int_bi
+    CMP_SYM qword [rax + PyBuiltinObject.func_owner], float_type
+    je .pow_three_float_bi
     CMP_SYM qword [rax + PyBuiltinObject.func_owner], int_type
     jne .pow_three_not_int_bi
     mov rdi, rax
     call obj_decref
     jmp .pow_three_gmp
+.pow_three_float_bi:
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_not_all_ints
 .pow_three_not_int_bi:
     mov r12, rax                ; the function (owned)
 
