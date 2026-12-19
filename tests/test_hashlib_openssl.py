@@ -234,23 +234,15 @@ for label, fn in (("unknown name", lambda: _hashlib.new("nosuch")),
 
 print()
 print("== a shake length is validated ==")
-# Only that it IS validated, not how: CPython's OpenSSL HASHXOF has no length
-# check at all here.  `digest(-1)` gives it
-# `SystemError: Negative size passed to PyBytes_FromStringAndSize` and
-# `digest(2**32)` makes it try to allocate four gigabytes.  Refusing both is
-# deliberate and recorded in doc/divergences.md; comparing the wording against
-# a SystemError would be comparing against a bug.
+# There is no limit but memory: a length no machine has is a MemoryError, one
+# that does not fit is an OverflowError, and a negative one a SystemError.
 h = _hashlib.new("shake_128")
-refused = 0
-for length in (-1, -10, 1 << 29, 2 ** 32, 2 ** 64 + 10):
+for length in (-1, -10, 2 ** 50, 2 ** 62, 2 ** 64 + 10):
     for meth in (h.digest, h.hexdigest):
         try:
             meth(length)
-        except (ValueError, OverflowError):
-            refused += 1
-        except BaseException:
-            pass
-print("lengths refused out of 10:", refused >= 2)
+        except (MemoryError, OverflowError, SystemError) as e:
+            print(length, type(e).__name__)
 print("a sane length still works:", len(h.digest(32)), len(h.hexdigest(32)))
 
 print()

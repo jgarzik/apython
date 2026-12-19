@@ -73,7 +73,9 @@ for field in ("eof", "needs_input", "unused_data"):
 
 print("-- xmlparser")
 parser = pyexpat.ParserCreate()
-print([n for n in dir(type(parser)) if not n.startswith("_")])
+# Later releases of 3.12 have limits for attacks, if their expat has them.
+print([n for n in dir(type(parser)) if not n.startswith("_")
+       and "Protection" not in n and "AllocTracker" not in n])
 parser.buffer_text = True
 parser.ordered_attributes = 1
 parser.StartElementHandler = print

@@ -1044,6 +1044,62 @@ DEF_FUNC_BARE ap_memcmp
     ret
 END_FUNC ap_memcmp
 
+section .rodata
+align 16
+hxw_digits: db "0123456789abcdef"
+hxw_nibble: times 16 db 0x0f
+section .text
+
+;; ============================================================================
+;; hex_write(rdi = where to, rsi = the bytes, rdx = how many) -> nothing
+;; Two lower-case digits for each.  Leaves r8 to r11 alone.
+;; ============================================================================
+DEF_FUNC_BARE hex_write
+    movdqa xmm3, [rel hxw_digits]
+    movdqa xmm4, [rel hxw_nibble]
+    sub rdx, 16
+    jb .short
+.vector:
+    movdqu xmm0, [rsi]
+    movdqa xmm1, xmm0
+    psrlw xmm0, 4
+    pand xmm0, xmm4             ; the high nibbles
+    pand xmm1, xmm4
+    movdqa xmm2, xmm0
+    punpcklbw xmm0, xmm1        ; high, low, high, low ...
+    punpckhbw xmm2, xmm1
+    movdqa xmm1, xmm3
+    pshufb xmm1, xmm0
+    movdqa xmm0, xmm3
+    pshufb xmm0, xmm2
+    movdqu [rdi], xmm1
+    movdqu [rdi + 16], xmm0
+    add rsi, 16
+    add rdi, 32
+    sub rdx, 16
+    jae .vector
+.short:
+    add rdx, 16
+    jz .done
+    lea rcx, [rel hxw_digits]
+    push rbx
+.byte:
+    movzx eax, byte [rsi]
+    mov ebx, eax
+    shr eax, 4
+    and ebx, 15
+    movzx eax, byte [rcx + rax]
+    mov ah, [rcx + rbx]
+    mov [rdi], ax
+    inc rsi
+    add rdi, 2
+    dec rdx
+    jnz .byte
+    pop rbx
+.done:
+    ret
+END_FUNC hex_write
+
 ;; ============================================================================
 ;; ap_memchr(rdi = buf, rsi = len, rdx = byte) -> rax = first match, or 0
 ;;

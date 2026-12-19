@@ -172,12 +172,11 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     test rcx, rcx
     jz .bh_empty
 
-    ; Allocate temp buffer: 2 chars per byte, plus a separator between groups
     lea rdi, [rcx * 2]
     cmp qword [rbp - BH_SEP], 0
-    jl .bh_sized
-    add rdi, rcx                ; at most one separator per byte
-.bh_sized:
+    jl .bh_plain
+    ; A temporary: 2 digits for each byte, and at most one separator
+    add rdi, rcx
     mov [rbp - BH_HEXLEN], rdi
     call ap_malloc
     mov [rbp - BH_BUF], rax
@@ -193,8 +192,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     cmp r8, rcx
     jge .bh_done
     ; The separator goes before every group but the first.
-    cmp qword [rbp - BH_SEP], 0
-    jl .bh_no_group_sep
     test r8, r8
     jz .bh_no_group_sep
     push rax
@@ -261,6 +258,21 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     mov rdi, [rbp - BH_BUF]
     call ap_free
 
+    mov rax, [rbp - BH_TMP]
+    leave
+    ret
+
+.bh_plain:
+    mov rsi, rdi                ; all of it ASCII
+    extern str_alloc_bytes
+    call str_alloc_bytes
+    mov [rbp - BH_TMP], rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - BH_SELF]
+    mov rdx, [rsi + PyBytesObject.ob_size]
+    add rsi, PyBytesObject.data
+    extern hex_write
+    call hex_write
     mov rax, [rbp - BH_TMP]
     leave
     ret

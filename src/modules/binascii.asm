@@ -525,19 +525,9 @@ DEF_FUNC_LOCAL ba_b2a_hex_fn, BHX_FRAME
     mov rbx, rax
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbp - BHX_PTR]
-    lea r8, [rel ba_hex_lut2]
-    mov rcx, r12
-    test rcx, rcx
-    jz .nosep_done
-.nosep_loop:
-    movzx eax, byte [rsi]
-    movzx edx, word [r8 + rax*2]
-    mov [rdi], dx
-    inc rsi
-    add rdi, 2
-    dec rcx
-    jnz .nosep_loop
-.nosep_done:
+    mov rdx, r12
+    extern hex_write
+    call hex_write
     lea rdi, [rbp - BHX_VIEW]
     call ba_release_buffer
     mov rax, rbx
