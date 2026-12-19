@@ -2257,11 +2257,46 @@ END_FUNC sys_exit_now
 ;; ============================================================================
 ;; sys_close_range(unsigned first, unsigned last, int flags) -> int
 ;; Linux 5.9.  The only way to shut every inherited descriptor without
-;; enumerating /proc, which is what a forked child cannot safely read.
+;; enumerating /proc, which is what a forked child cannot safely read.  An
+;; older kernel has them closed one by one, up to the limit on how many there
+;; may be.
 ;; ============================================================================
 DEF_FUNC_BARE sys_close_range
-    mov rax, SYS_close_range
+    mov eax, SYS_close_range
     syscall
+    cmp rax, -ENOSYS
+    jne .out
+    push rbx
+    push r12
+    sub rsp, 24
+    mov ebx, edi
+    mov r12d, esi
+    xor edi, edi
+    mov esi, RLIMIT_NOFILE
+    xor edx, edx
+    mov r10, rsp
+    mov eax, SYS_prlimit64
+    syscall
+    test eax, eax
+    jnz .each
+    mov rax, [rsp]              ; the soft limit: one more than the highest
+    dec rax
+    cmp r12, rax
+    cmova r12, rax
+.each:
+    cmp rbx, r12
+    ja .closed
+    mov edi, ebx
+    mov eax, SYS_close
+    syscall
+    inc ebx
+    jmp .each
+.closed:
+    xor eax, eax
+    add rsp, 24
+    pop r12
+    pop rbx
+.out:
     ret
 END_FUNC sys_close_range
 
