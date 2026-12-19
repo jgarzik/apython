@@ -167,6 +167,18 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     jmp .del_restore
 END_FUNC obj_call_finalizer
 
+; IF_INST_NOT_PLAIN type, label
+; On to the label unless instances of this type are a header and the word for
+; their __dict__: no __slots__, and nothing of a builtin base's.
+%macro IF_INST_NOT_PLAIN 2
+    cmp qword [%1 + PyTypeObject.tp_dictoffset], PyInstanceObject.inst_dict
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_basicsize], PyInstanceObject_size
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_tailslots], 0
+    jne %2
+%endmacro
+
 ;; instance_dealloc(rdi=self) -> void
 ID_EXC   equ 8
 ID_OWNED equ 16          ; whether the reference below is ours to drop
@@ -187,8 +199,16 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; its own finalizer resurrects keep the weakrefs that pointed at it.  If
     ; it did resurrect, obj_dealloc returned and this never ran at all.
 
-    ; Check if this is an int subclass — XDECREF int_value (tag-aware)
     mov rax, [rbx + PyObject.ob_type]
+    IF_INST_NOT_PLAIN rax, .id_any
+    mov rdi, [rbx + PyInstanceObject.inst_dict]
+    test rdi, rdi
+    jz .id_no_storage
+    call obj_decref
+    jmp .id_no_storage
+
+.id_any:
+    ; Check if this is an int subclass — XDECREF int_value (tag-aware)
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
     jz .no_int_value
@@ -2417,6 +2437,25 @@ DEF_FUNC instance_traverse
     push r15                    ; r14 is the visit callback, VISIT_V's own
 
     mov rbx, rdi
+    mov rax, [rbx + PyObject.ob_type]
+    IF_INST_NOT_PLAIN rax, .it_any
+    mov rdi, [rbx + PyInstanceObject.inst_dict]
+    test rdi, rdi
+    jz .it_plain_type
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .it_plain_dict
+    call dict_traverse
+    jmp .it_plain_type
+.it_plain_dict:
+    call r14
+.it_plain_type:
+    mov rdi, [rbx + PyObject.ob_type]
+    test dword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .it_base_done
+    call r14
+    jmp .it_base_done
+
+.it_any:
 
     ; Visit the instance dict, wherever this family keeps it.
     ; A private (unmaterialized) instance dict is not GC-tracked separately:

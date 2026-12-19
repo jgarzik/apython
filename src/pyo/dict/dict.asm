@@ -2264,6 +2264,11 @@ DEF_FUNC dict_dealloc                   ; 4 pushes = 32, 16-aligned
     jz .dde_no_idx
     call ap_free
 .dde_no_idx:
+    ; gc_dealloc counts a free; an instance's own dict was never counted.
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .dde_counted
+    inc qword [gs:ThreadState.ts_gen0_count]
+.dde_counted:
     mov rdi, rbx
     call gc_dealloc
     pop r14
@@ -3254,6 +3259,18 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
     mov r13, [rbx + PyDictObject.dk_nentries]
     test r13, r13
     jz .done
+    cmp dword [rbx + PyDictObject.dk_kind], 0
+    je .loop
+
+    ; Every key is a str: nothing to visit.  A deleted entry's value is 0.
+.str_loop:
+    mov rdi, [r12 + DictEntry.value]
+    VISIT_V rdi, rsi
+    add r12, DICT_ENTRY_SIZE
+    dec r13
+    jnz .str_loop
+    jmp .done
+
 .loop:
     dec r13
     ; Check for empty/tombstone

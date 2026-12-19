@@ -2832,6 +2832,7 @@ DEF_FUNC dict_materialize_private
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jz .dmp_done
     lock and dword [rdi + PyDictObject.dk_flags], ~DICT_FLAG_INST_PRIVATE
+    inc qword [gs:ThreadState.ts_gen0_count]
     call gc_track
 .dmp_done:
     leave

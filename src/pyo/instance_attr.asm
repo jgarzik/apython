@@ -1626,6 +1626,7 @@ DEF_FUNC instance_setattr, ISA_FRAME
     call dict_new
     mov r14, rax
     or dword [r14 + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    dec qword [gs:ThreadState.ts_gen0_count]    ; part of the instance, until exposed
     OBJ_LOCK rbx
     LOAD_INST_DICT rdi, rbx, .sa_unlock_no_dict
     test rdi, rdi

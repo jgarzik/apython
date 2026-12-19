@@ -72,11 +72,9 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Native or mixed paths to profile:** `sqlite3`.
-- **The collector:** `gc_many_instances`.
 
 ## Garbage collection
 
-- Building a million plain instances costs about twice what it costs CPython.
 - A plain instance uses more than twice CPython's memory. A `__slots__`
   instance uses less.
 
