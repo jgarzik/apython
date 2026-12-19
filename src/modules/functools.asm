@@ -1403,30 +1403,6 @@ END_FUNC partial_repr
 ;; partial getsets: func, args, keywords, __dict__
 ;; ============================================================================
 
-;; partial_get_func(rdi = PyPartialObject*) -> Value
-DEF_FUNC_LOCAL partial_get_func
-    mov rax, [rdi + PyPartialObject.p_func]
-    INCREF_V rax, rcx
-    leave
-    ret
-END_FUNC partial_get_func
-
-;; partial_get_args(rdi = PyPartialObject*) -> PyTupleObject*
-DEF_FUNC_LOCAL partial_get_args
-    mov rax, [rdi + PyPartialObject.p_args]
-    INCREF rax
-    leave
-    ret
-END_FUNC partial_get_args
-
-;; partial_get_keywords(rdi = PyPartialObject*) -> PyDictObject*
-DEF_FUNC_LOCAL partial_get_keywords
-    mov rax, [rdi + PyPartialObject.p_kw]
-    INCREF rax
-    leave
-    ret
-END_FUNC partial_get_keywords
-
 ;; partial_get_dict(rdi = PyPartialObject*) -> PyDictObject* or 0
 DEF_FUNC_LOCAL partial_get_dict, 8      ; + 1 push = 16, 16-aligned
     push rbx
@@ -1830,63 +1806,25 @@ DEF_FUNC functools_module_create, FMC_FRAME
     call dict_new
     mov rbx, rax
 
-    ; Read-only getsets: func, args, keywords
-    lea rdi, [rel ft_n_func]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_func]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
-    lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
+    extern dict_add_member
     mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
-
-    lea rdi, [rel ft_n_args]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_args]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
+    lea rsi, [rel ft_n_func]
+    mov edx, PyPartialObject.p_func
     lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
-
-    lea rdi, [rel ft_n_keywords]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_keywords]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
+    lea rsi, [rel ft_n_args]
+    mov edx, PyPartialObject.p_args
     lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
+    lea rsi, [rel ft_n_keywords]
+    mov edx, PyPartialObject.p_kw
+    lea rcx, [rel partial_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
     ; __dict__ getset (rejects delete with TypeError)
     lea rdi, [rel ft_n_dunder_dict]

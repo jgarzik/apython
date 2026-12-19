@@ -1123,32 +1123,33 @@ DEF_FUNC methods_init, MI_FRAME
     extern range_method_hash
     ADD_FN_N mn___hash__, range_method_hash, 1, 1
 
-    ; start, stop and step are read-only: a range is immutable.
+    ; The Values, not the int64s beside them: a wide bound has no int64.
+    extern range_obj_type
+    extern dict_add_member
     mov rdi, rbx
     lea rsi, [rel gs_start]
-    extern range_get_start
-    lea rdx, [rel range_get_start]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PyRangeObject.vstart
+    lea rcx, [rel range_obj_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
     lea rsi, [rel gs_stop]
-    extern range_get_stop
-    lea rdx, [rel range_get_stop]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PyRangeObject.vstop
+    lea rcx, [rel range_obj_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
     lea rsi, [rel gs_step]
-    extern range_get_step
-    lea rdx, [rel range_get_step]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PyRangeObject.vstep
+    lea rcx, [rel range_obj_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
     extern range_reduce
     ADD_FN_N mn___reduce__, range_reduce, 1, 1
     ; nb_bool by name: `bool(range(0))` always worked, `range.__bool__` did not.
     extern range_method_bool
     ADD_FN_N mn___bool__, range_method_bool, 1, 1
-    extern range_obj_type
     lea rax, [rel range_obj_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -1161,30 +1162,30 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
+    extern slice_type
     extern slice_method_indices
     ADD_FN_N mn_indices, slice_method_indices, 2, 2
     extern slice_reduce
     ADD_FN_N mn___reduce__, slice_reduce, 1, 1
     mov rdi, rbx
     lea rsi, [rel gs_start]
-    extern slice_get_start
-    lea rdx, [rel slice_get_start]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PySliceObject.start
+    lea rcx, [rel slice_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
     lea rsi, [rel gs_stop]
-    extern slice_get_stop
-    lea rdx, [rel slice_get_stop]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PySliceObject.stop
+    lea rcx, [rel slice_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
     lea rsi, [rel gs_step]
-    extern slice_get_step
-    lea rdx, [rel slice_get_step]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PySliceObject.step
+    lea rcx, [rel slice_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
-    extern slice_type
     ; slice keeps its constructor in tp_new; without an entry here
     ; `slice.__new__` resolved to object.__new__ and was refused.
     extern slice_method_hash

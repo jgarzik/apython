@@ -1741,21 +1741,6 @@ DEF_FUNC range_method_count, RMC_FRAME
     ret
 END_FUNC range_method_count
 
-;; The three fields, as getset descriptors.  A range is immutable, so there
-;; is no setter.
-%macro DEF_RANGE_GETTER 1
-DEF_FUNC range_get_%1
-    ; The Value, not the int64 beside it: a wide bound has no int64.
-    mov rax, [rdi + PyRangeObject.v%1]
-    INCREF_V rax, rcx
-    leave
-    ret
-END_FUNC range_get_%1
-%endmacro
-DEF_RANGE_GETTER start
-DEF_RANGE_GETTER stop
-DEF_RANGE_GETTER step
-
 ;; The by-name protocol.  range answered `hasattr(range, "index")` and
 ;; `hasattr(range, "__getitem__")` with False, because range_obj_type had no
 ;; tp_dict at all -- every one of these lived only in a slot.  The stdlib asks

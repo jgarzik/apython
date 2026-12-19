@@ -941,6 +941,47 @@ DEF_FUNC member_descr_new, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC member_descr_new
 
 ;; ============================================================================
+;; dict_add_member(rdi = a type's dict, rsi = the name as a C string,
+;;                 rdx = the field's offset, rcx = the type, borrowed,
+;;                 r8 = an MD_* kind) -> nothing
+;;
+;; CPython's PyMemberDef: a field of a native type, read through a descriptor.
+;; ============================================================================
+extern str_intern_cstr
+extern dict_set_str
+DAM_DICT  equ 8
+DAM_OFF   equ 16
+DAM_TYPE  equ 24
+DAM_KIND  equ 32
+DAM_NAME  equ 40
+DAM_DESCR equ 48
+DAM_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC dict_add_member, DAM_FRAME
+    mov [rbp - DAM_DICT], rdi
+    mov [rbp - DAM_OFF], rdx
+    mov [rbp - DAM_TYPE], rcx
+    mov [rbp - DAM_KIND], r8
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - DAM_NAME], rax
+    mov rdi, [rbp - DAM_OFF]
+    mov rsi, rax
+    mov rdx, [rbp - DAM_TYPE]
+    call member_descr_new       ; which takes the name
+    mov [rbp - DAM_DESCR], rax
+    mov rcx, [rbp - DAM_KIND]
+    mov [rax + PyMemberDescrObject.md_nullable], rcx
+    mov rdi, [rbp - DAM_DICT]
+    mov rsi, [rbp - DAM_NAME]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - DAM_DESCR]
+    call obj_decref
+    leave
+    ret
+END_FUNC dict_add_member
+
+;; ============================================================================
 ;; member_descr_repr(rdi = the descriptor) -> "<member 'x' of 'S' objects>"
 ;;
 ;; CPython's wording (matching method descriptor repr), naming both the slot and

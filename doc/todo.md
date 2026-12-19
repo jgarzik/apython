@@ -16,9 +16,23 @@ entry in the commit that fixes it and adds its test.
   `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`, `unicodedata.UCD`,
   `itertools.islice.__next__`, `NotImplementedType.__bool__`, and
   `threading.ExceptHookArgs` structseq fields.
-- `slice`, `range` and `functools.partial` fields are getset descriptors where
-  CPython has member descriptors, so `inspect.ismemberdescriptor` and the
-  refusal of a store differ.
+
+### Type dictionaries
+
+- A static type's own descriptor beats the metatype's: `types.FunctionType.__module__`
+  and `property.__doc__` answer a getset descriptor, not a string.
+- `object.__subclasses__()` leaves out the static types that no Python code
+  has subclassed or named, such as `types.FunctionType`.
+- Fields that CPython keeps in member descriptors are getset descriptors on
+  exceptions, `code`, `function`, `method`, `property`, `super`, `type`, the
+  descriptor types, the union and alias types and the structseqs.
+- `__new__` in a static type's dictionary is a `staticmethod`, not a built-in
+  function, and is absent from most exceptions, `range`, `reversed` and
+  `memoryview`.
+- Slot wrappers (`__repr__`, `__eq__` and the orderings, `__hash__`, set
+  operations) are absent from `function`, `method`, `code`, `cell`,
+  `mappingproxy`, the dict views, the alias types and `SimpleNamespace`.
+- `sys.flags` and the other `sys` structseqs have no docstring.
 
 ### Python stand-ins that show
 

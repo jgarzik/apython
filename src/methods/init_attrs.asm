@@ -668,13 +668,7 @@ nameerr_attr_names:
     dq an_ie_name
 NAMEERR_ATTR_COUNT equ ($ - nameerr_attr_names) / 8
 
-an_sl_start:    db "start", 0
-an_sl_stop:     db "stop", 0
-an_sl_step:     db "step", 0
 align 8
-slice_attr_names:
-    dq an_sl_start, an_sl_stop, an_sl_step
-SLICE_ATTR_COUNT equ ($ - slice_attr_names) / 8
 
 an_pr_fget:     db "fget", 0
 an_pr_fset:     db "fset", 0
@@ -763,7 +757,6 @@ attr_type_table:
     ATTR_ROW exc_StopIteration_type, exc_getattr,            stopiter_attr_names, STOPITER_ATTR_COUNT
     ATTR_ROW exc_AttributeError_type, exc_getattr,           attrerr_attr_names, ATTRERR_ATTR_COUNT
     ATTR_ROW exc_NameError_type,     exc_getattr,            nameerr_attr_names, NAMEERR_ATTR_COUNT
-    ATTR_ROW slice_type,             slice_getattr,          slice_attr_names,   SLICE_ATTR_COUNT
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
     extern classmethod_descriptor_type
     extern classmethod_descr_getattr

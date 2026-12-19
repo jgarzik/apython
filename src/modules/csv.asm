@@ -2119,43 +2119,14 @@ END_FUNC csv_field_size_limit
 ;;                       THE MODULE
 ;; ############################################################################
 
-;; csv_add_member(rdi = name, rsi = offset, rdx = an MD_* kind, rcx = the type,
-;;                rbx = its dict) -> nothing
-CAM_KIND  equ 8
-CAM_NAME  equ 16
-CAM_DESCR equ 24
-CAM_OFF   equ 32
-CAM_TYPE  equ 40
-CAM_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL csv_add_member, CAM_FRAME
-    mov [rbp - CAM_OFF], rsi
-    mov [rbp - CAM_KIND], rdx
-    mov [rbp - CAM_TYPE], rcx
-    call str_intern_cstr
-    mov [rbp - CAM_NAME], rax
-    mov rdi, [rbp - CAM_OFF]
-    mov rsi, rax
-    mov rdx, [rbp - CAM_TYPE]
-    call member_descr_new       ; which takes the name
-    mov [rbp - CAM_DESCR], rax
-    mov rcx, [rbp - CAM_KIND]
-    mov [rax + PyMemberDescrObject.md_nullable], rcx
-    mov rdi, rbx
-    mov rsi, [rbp - CAM_NAME]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - CAM_DESCR]
-    call obj_decref
-    leave
-    ret
-END_FUNC csv_add_member
-
+extern dict_add_member
 %macro CSV_MEMBER 4             ; %1 = name, %2 = field, %3 = kind, %4 = type
-    lea rdi, [rel %1]
-    mov esi, %2
-    mov edx, %3
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    mov edx, %2
     lea rcx, [rel %4]
-    call csv_add_member
+    mov r8d, %3
+    call dict_add_member
 %endmacro
 
 %macro CSV_GETSET 2             ; %1 = name, %2 = getter
