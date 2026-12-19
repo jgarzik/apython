@@ -7,7 +7,7 @@ entry in the commit that fixes it and adds its test.
 
 ### Missing names
 
-- Modules: `_zoneinfo`, `ossaudiodev`.
+- Modules: `ossaudiodev`.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
   `os.DirEntry.path`, `zlib._ZlibDecompressor`, `pyexpat.XMLParserType`,

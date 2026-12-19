@@ -95,7 +95,7 @@ DEF_FUNC_BARE_LOCAL dt_is_leap
 END_FUNC dt_is_leap
 
 ;; dt_days_in_month(edi = year, esi = month) -> eax; keeps esi and edi
-DEF_FUNC_LOCAL dt_days_in_month
+DEF_FUNC dt_days_in_month
     call dt_is_leap
     cmp esi, 2
     je .february

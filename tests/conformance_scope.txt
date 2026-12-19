@@ -70,25 +70,11 @@ exclude test.test_types.SubinterpreterTests.* Exercises CPython subinterpreters 
 exclude test.test_xxtestfuzz.* Exercises CPython's _xxtestfuzz C extension fuzzer.
 exclude test.test_complex.ComplexTest.test_constructor_negative_nans_from_string NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
 exclude test.test_float.InfNanTest.test_nan_signs NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
-exclude test.test_decimal.CUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
-exclude test.test_decimal.PyUsabilityTest.test_nan_to_float NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
 exclude test.test_long.LongTest.test___sizeof__ Asserts CPython PyLongObject 30-bit digit sizes (doc/divergences.md).
 exclude test.test_unicode.UnicodeTest.test_raiseMemError Asserts CPython PEP-393 PyASCIIObject/PyCompactUnicodeObject struct sizes (doc/divergences.md).
 exclude test.test_marshal.InstancingTestCase.testFloat NaN-boxed float immediates have value-derived identity (doc/divergences.md).
 exclude test.test_marshal.InstancingTestCase.testInt NaN-boxed small-int immediates have value-derived identity (doc/divergences.md).
-exclude test.test_decimal.CWhitebox.* Whitebox tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
-exclude test.test_decimal.CCoverage.* Coverage tests for CPython's C _decimal (libmpdec) extension (doc/divergences.md).
-exclude test.test_decimal.CContextSubclassing.* Tests C _decimal Context C-level subclassing (doc/divergences.md).
-exclude test.test_decimal.CFormatTest.test_n_format Tests C _decimal libmpdec locale formatting quirk (doc/divergences.md).
-exclude test.test_decimal.SignatureTest.test_inspect_module Checks C _decimal C-function signatures (doc/divergences.md).
-exclude test.test_decimal.SignatureTest.test_inspect_types Checks C _decimal C-type signatures (doc/divergences.md).
-exclude decimal.Context Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
-exclude decimal.Decimal.compare_total Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
-exclude decimal.Decimal.copy_sign Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
-exclude decimal.Decimal.fma Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
-exclude decimal.Decimal.quantize Doctest defined only in C _decimal docstrings (_decimal alias, doc/divergences.md).
 exclude test.test_doctest.test_doctest.test_wrapped_c_func Guarded by module-level check_impl_detail(cpython=True) so undefined under apython; behavior covered in tests/test_binascii_native.py.
-exclude test.test_zoneinfo.test_zoneinfo.ExtensionBuiltTest.test_cache_location Smoke test asserting C _zoneinfo stores caches in C globals rather than ZoneInfo._weak_cache (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_explicit_first_line Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_from_traceback_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
@@ -188,7 +174,6 @@ retest test.test_ctypes.test_structures.StructureTestCase.test_packed_c_limits B
 retest test.test_csv.MiscTestCase.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_curses.TestCurses.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_dataclasses.TestSlots.test_slots_with_wrong_init_subclass Behavioural Python test guarded by cpython_only.
-retest test.test_decimal.PythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
 retest test.test_dbm_gnu.TestGdbm.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_deque.TestSubclass.test_bug_31608 Behavioural Python test guarded by cpython_only.
 retest test.test_dict.DictTest.test_dict_items_result_gc Behavioural Python test guarded by cpython_only.

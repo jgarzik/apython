@@ -2739,6 +2739,9 @@ DEF_DUNDER_STRREPR timezone, repr, "__repr__"
 DEF_DUNDER_STRREPR timezone, str, "__str__"
 DEF_DUNDER_HASH timezone
 DEF_RICHCMP_PAIR timezone
+extern zoneinfo_type
+DEF_DUNDER_STRREPR zoneinfo, repr, "__repr__"
+DEF_DUNDER_STRREPR zoneinfo, str, "__str__"
 DEF_DUNDER_BINARY timedelta, add, nb_add, 0, dunder_operand_any
 DEF_DUNDER_BINARY timedelta, radd, nb_add, 1, dunder_operand_any
 DEF_DUNDER_BINARY timedelta, sub, nb_subtract, 0, dunder_operand_any

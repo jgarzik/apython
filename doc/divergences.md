@@ -84,9 +84,6 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **`_zoneinfo` is absent.** `zoneinfo` uses its pure-Python
-  `zoneinfo._zoneinfo` fallback, and
-  `test_zoneinfo.ExtensionBuiltTest.test_cache_location` shows it.
 - **SHAKE digest lengths are validated.** `_hashlib.HASHXOF.digest(n)` and
   `hexdigest(n)` raise `ValueError` for a negative `n` and for
   `n >= 1 << 29`. CPython's OpenSSL wrapper raises `SystemError` for the

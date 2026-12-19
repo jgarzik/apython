@@ -745,13 +745,19 @@ DEF_FUNC gc_mod_is_tracked
     ja .git_false                       ; an immediate is not an object at all
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .git_false
-    GC_SKIP_STATIC_TYPE rdi, rax, .git_false
+    jz .git_static
+    GC_SKIP_STATIC_TYPE rdi, rax, .git_static
     cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     je .git_false
+.git_true:
     RET_TRUE
     leave
     ret
+.git_static:
+    extern type_has_heap_twin
+    call type_has_heap_twin
+    test eax, eax
+    jnz .git_true
 .git_false:
     RET_FALSE
     leave

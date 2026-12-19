@@ -295,6 +295,12 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     ; A static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set, and
     ; CPython stamps VALID_VERSION_TAG on the ones it has readied.  A static
     ; type with no tp_new disallows instantiation.
+    mov r12d, eax
+    extern type_has_heap_twin
+    call type_has_heap_twin
+    neg eax
+    and eax, CPY_TPFLAGS_HEAPTYPE
+    or eax, r12d
     or eax, CPY_TPFLAGS_VALID_VERSION_TAG
     mov rdx, TYPE_FLAG_MUTABLE_TYPE
     test rcx, rdx

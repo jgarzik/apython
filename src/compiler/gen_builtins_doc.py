@@ -46,6 +46,7 @@ import _curses
 import _pickle
 import _contextvars
 import _decimal
+import _zoneinfo
 import _queue
 import _random
 
@@ -175,7 +176,7 @@ core_types = [
     type(_datetime.date.min.isocalendar()),
     _contextvars.Context, _contextvars.ContextVar, _contextvars.Token,
     _decimal.Decimal, _decimal.Context, type(_decimal.localcontext()),
-    type(_decimal.Context().flags).__mro__[1],
+    type(_decimal.Context().flags).__mro__[1], _zoneinfo.ZoneInfo,
     _random.Random, _queue.SimpleQueue, _struct.Struct, _io._TextIOBase,
     type(zlib.compressobj()), type(zlib.decompressobj()),
     type(_hashlib.openssl_md5()), collections.OrderedDict,
@@ -203,6 +204,7 @@ instances = [
     {}.keys(), {}.values(), {}.items(),
     _contextvars.Context(), _contextvars.ContextVar("x"),
     _decimal.Decimal(), _decimal.Context(), _decimal.localcontext(),
+    _zoneinfo.ZoneInfo("UTC"),
     _random.Random(), _queue.SimpleQueue(), _struct.Struct("i"),
     zlib.compressobj(), zlib.decompressobj(), _hashlib.openssl_md5(),
     collections.OrderedDict(), collections.defaultdict(),
@@ -288,7 +290,7 @@ for mname in """_json _operator _collections _thread _weakref binascii select
         pyexpat _bz2 _lzma _elementtree _statistics _blake2 _md5 _sha1 _sha2
         _sha3 _abc _ast _imp _symtable _tracemalloc _warnings _locale
         _posixsubprocess faulthandler atexit _typing grp pwd syslog readline
-        _curses _curses_panel _sqlite3 _opcode _contextvars
+        _curses _curses_panel _sqlite3 _opcode _contextvars _zoneinfo
         _random _posixshmem _multiprocessing _crypt _dbm _gdbm _uuid spwd
         audioop _lsprof _ctypes""".split():
     try:
