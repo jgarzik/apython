@@ -307,7 +307,7 @@ section .text
 ;; ============================================================================
 DAN_DICT  equ 8
 DAN_FRAME equ 16            ; + 0 pushes = 16
-DEF_FUNC_LOCAL dict_add_none, DAN_FRAME
+DEF_FUNC dict_add_none, DAN_FRAME
     mov [rbp - DAN_DICT], rdi
     mov rdi, rsi
     call str_intern_cstr
@@ -2837,10 +2837,13 @@ global mn___length_hint__
 mn___length_hint__: db "__length_hint__", 0
 global mn___reduce_ex__
 mn___reduce_ex__: db "__reduce_ex__", 0
+global mn___getitem__
 mn___getitem__: db "__getitem__", 0
 mn___setitem__: db "__setitem__", 0
 mn___delitem__: db "__delitem__", 0
+global mn___contains__
 mn___contains__: db "__contains__", 0
+global mn___len__
 mn___len__:     db "__len__", 0
 global mn___lt__
 mn___lt__:      db "__lt__", 0

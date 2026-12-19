@@ -2765,3 +2765,16 @@ DEF_DUNDER_UNARY timedelta, neg, nb_negative
 DEF_DUNDER_UNARY timedelta, pos, nb_positive
 DEF_DUNDER_UNARY timedelta, abs, nb_absolute
 DEF_DUNDER_BOOL timedelta
+
+extern pycontext_type
+extern contextvar_type
+extern contexttoken_type
+extern tokenmissing_type
+DEF_DUNDER_LEN pycontext
+DEF_DUNDER_ITER pycontext
+DEF_RICHCMP_PAIR pycontext
+DEF_SEQ_DUNDER pycontext, getitem, context_subscript
+DEF_DUNDER_STRREPR contextvar, repr, "__repr__"
+DEF_DUNDER_HASH contextvar
+DEF_DUNDER_STRREPR contexttoken, repr, "__repr__"
+DEF_DUNDER_STRREPR tokenmissing, repr, "__repr__"

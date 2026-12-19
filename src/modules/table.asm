@@ -57,6 +57,7 @@ extern lzma_module_create
 extern opcode_module_create
 extern pickle_module_create
 extern queue_module_create
+extern contextvars_module_create
 extern unicodedata_module_create
 extern socket_module_create
 extern marshal_module_init
@@ -129,6 +130,7 @@ bm_n_lzmacore: db "_lzmacore", 0
 bm_n_opcode:   db "_opcode", 0
 bm_n_pickle: db "_pickle", 0
 bm_n_queue:    db "_queue", 0
+bm_n_contextvars: db "_contextvars", 0
 bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
 bm_n_marshal:  db "marshal", 0
@@ -189,6 +191,7 @@ builtin_module_table:
     dq bm_n_posixshmem, posixshmem_module_create
     dq bm_n_pyexpat,  pyexpat_module_create
     dq bm_n_queue,    queue_module_create
+    dq bm_n_contextvars, contextvars_module_create
     dq bm_n_randomcore, random_module_create
     dq bm_n_signal,   signal_module_create
     dq bm_n_socket,   socket_module_create

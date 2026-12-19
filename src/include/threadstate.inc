@@ -128,6 +128,8 @@ struc ThreadState
     .ts_qsbr_len:         resq 1  ; retired object count in ts_qsbr_buf
     .ts_dict:             resq 1  ; this thread's own dict, or NULL: where
                                   ;   _thread._local keeps its namespaces
+    .ts_context:          resq 1  ; the current contextvars.Context, owned, or NULL
+    .ts_context_ver:      resq 1  ; changes whenever what it maps may have
     .import_path_override: resq 1 ; search path for one import, or NULL
     .comp_inherit_future: resq 1  ; PEP 563 inherited by the next compile
     .comp_optimize_override: resq 1 ; 0 = use SF_OPTIMIZE; 1/2/3 = optimize 0/1/2

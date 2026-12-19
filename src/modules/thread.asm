@@ -299,6 +299,12 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call native_asyncio_clear_running_loop
     extern sre_cpcache_clear_thread
     call sre_cpcache_clear_thread
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.ts_context]
+    test rdi, rdi
+    jz .te_no_context
+    call obj_decref
+.te_no_context:
     mov rdi, [gs:ThreadState.ts_import_ns_portions]
     test rdi, rdi
     jz .te_no_ns_portions

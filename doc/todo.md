@@ -66,7 +66,7 @@ the work each needs:
 - **Python stand-in that needs a native module:** `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
-  `contextvars`, `sqlite3`, `operator` getters, `re.search`, and weak
+  `sqlite3`, `operator` getters, `re.search`, and weak
   reference creation.
 
 ## Garbage collection

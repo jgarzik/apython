@@ -219,6 +219,35 @@ DEF_FUNC_LOCAL sb_append_i64, SBI_FRAME
 END_FUNC sb_append_i64
 
 ;; ============================================================================
+;; sb_append_addr(rdi = StrBuf*, rsi = an address) -> nothing
+;; What %p makes of it: 0x, and lowercase hex with no leading zeros.
+;; ============================================================================
+SAA_END   equ 8
+SAA_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sb_append_addr, SAA_FRAME
+    lea rcx, [rbp - SAA_END]
+.digit:
+    mov eax, esi
+    and eax, 15
+    lea edx, [rax + 'a' - 10]
+    add eax, '0'
+    cmp eax, '9'
+    cmova eax, edx
+    dec rcx
+    mov [rcx], al
+    shr rsi, 4
+    jnz .digit
+    sub rcx, 2
+    mov word [rcx], '0x'
+    lea rdx, [rbp - SAA_END]
+    sub rdx, rcx
+    mov rsi, rcx
+    call sb_append_bytes
+    leave
+    ret
+END_FUNC sb_append_addr
+
+;; ============================================================================
 ;; sb_finish_str(rdi = StrBuf*) -> rax = owned PyStrObject*
 ;; Releases any spilled buffer in StrBuf.
 ;; ============================================================================
@@ -372,6 +401,8 @@ DEF_FUNC str_vformat, SVF_FRAME
     je .svf_i64
     cmp al, 'u'
     je .svf_u64
+    cmp al, 'p'
+    je .svf_addr
     cmp al, 'R'
     je .svf_repr
     ; Unknown specifier: emit literally
@@ -461,6 +492,13 @@ DEF_FUNC str_vformat, SVF_FRAME
     lea rdi, [rbp - SVF_SB]
     mov edx, 1
     call sb_append_i64
+    jmp .svf_loop
+
+.svf_addr:
+    mov rsi, [r13]
+    add r13, 8
+    lea rdi, [rbp - SVF_SB]
+    call sb_append_addr
     jmp .svf_loop
 
 .svf_repr:
