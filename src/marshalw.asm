@@ -1844,7 +1844,6 @@ extern sys_stat
 extern sys_mkdir
 extern sys_unlink
 extern sys_rename
-extern sys_getpid
 extern ap_strlen
 extern sys_module_obj
 
@@ -1950,14 +1949,15 @@ DEF_FUNC pyc_write_cache, PW_FRAME
     mov rbx, [r11 + MarshalState.ts_pycw_dirlen]
     mov byte [rdi + rbx], '/'
 
-    ; The temporary: the target plus ".<pid><tid>", renamed into place at the end.
+    ; The temporary: the target plus ".<tid>", renamed into place at the end.
+    ; The kernel's thread id is unique across processes as well as threads.
     call ts_get_path_scratch
     lea rdi, [rax + TS_PATH_PYTMP]
     lea rsi, [rax + TS_PATH_PYCW]
     mov rdx, [rbp - PW_CLEN]
     call ap_memcpy
-    call sys_getpid
-    xor rax, [gs:ThreadState.ts_native_id]
+    mov eax, SYS_gettid
+    syscall
     mov rbx, [rbp - PW_CLEN]
     mov r8, rax
     call ts_get_path_scratch
@@ -2066,13 +2066,13 @@ END_FUNC pyc_write_cache
 
 section .rodata
 pycw_dirname:     db "__pycache__", 0
-pycw_dirname_len  equ 11
+pycw_dirname_len  equ $ - pycw_dirname - 1
 ; The tag is this interpreter's, not CPython's.  import.asm READS both and
 ; writes only this one: bytecode from our compiler under CPython's tag would
 ; be picked up by a python3 running in the same tree, and the sweeps in tests/
 ; measure apython against exactly such a shared tree.
 pycw_suffix:      db ".apython-312.pyc", 0
-pycw_suffix_len   equ 17
+pycw_suffix_len   equ $ - pycw_suffix - 1
 
 section .bss
 
