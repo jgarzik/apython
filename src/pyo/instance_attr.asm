@@ -1725,6 +1725,11 @@ DEF_FUNC instance_setattr, ISA_FRAME
     call type_is_subtype
     test eax, eax
     jnz .sa_layout_dict_readonly
+    ; Instances that keep no dict have no such attribute to replace.
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAS_SLOTS
+    jnz .sa_no_dict_slot
+    LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
     ; Replace the instance dict outright.  CPython's subtype_setdict: only a
     ; dict (or a subclass of one) is accepted, and a DELETE clears the slot --
     ; after which the next read builds a fresh empty one, which is why
@@ -1809,46 +1814,11 @@ DEF_FUNC instance_setattr, ISA_FRAME
 .sa_no_dict_error:
 .sa_no_dict_slot:
     ; This type's instances have no dict slot -- a str subclass, or a class
-    ; with __slots__.  If the attribute exists on the type MRO (e.g. a class
-    ; attribute or method), CPython reports "'<cls>' object attribute '<name>'
-    ; is read-only"; otherwise "'<cls>' object has no attribute '<name>'".
-    mov rdi, [rbx + PyObject.ob_type]
-    mov rsi, r12
-    call type_lookup_cached
-    test rax, rax
-    jz .sa_no_dict_missing
-    DECREF_V rax, rcx
-    ; Compose "'<cls>' object attribute '<name>' is read-only" in a stack buffer.
-    sub rsp, 256
-    mov rdi, rsp
-    mov byte [rdi], "'"
-    inc rdi
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    test rsi, rsi
-    jnz .sa_ro_have_cls
-    CSTRING rsi, "object"
-.sa_ro_have_cls:
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' object attribute '"
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [r12 + PyStrObject.data]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is read-only"
-    call rbt_append_cstr
-    lea rdi, [rel exc_AttributeError_type]
-    mov rsi, rsp
-    call set_exception
-    add rsp, 256
-    jmp .sa_fail
-.sa_no_dict_missing:
+    ; with __slots__.
     mov rdi, rbx
     mov rsi, r12
-    call set_no_attribute_store ; only a store or a delete lands here
+    extern set_store_refused
+    call set_store_refused
 .sa_fail:
     mov rax, -1
     pop r14
@@ -2084,7 +2054,9 @@ DEF_FUNC instance_set_class, ISC_FRAME
     SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
     jmp .isc_fail
 .isc_type_err:
-    SET_EXC exc_TypeError_type, "__class__ must be set to a class"
+    mov rdi, [rbp - ISC_NEW]
+    extern set_class_store_refused
+    call set_class_store_refused
     jmp .isc_fail
 .isc_layout_err:
     SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"

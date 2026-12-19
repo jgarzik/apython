@@ -406,9 +406,16 @@ DEF_FUNC op_store_attr, SA_FRAME
     call ap_strcmp
     test eax, eax
     jz .sa_class_err
-    RAISE exc_AttributeError_type, "cannot set attribute"
+    mov rdi, [rbp - SA_OBJ]
+    mov rsi, [rbp - SA_NAME]
+    extern set_store_refused
+    call set_store_refused
+    jmp eval_exception_unwind
 .sa_class_err:
-    RAISE exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    mov rdi, [rbp - SA_VAL]
+    extern set_class_store_refused
+    call set_class_store_refused
+    jmp eval_exception_unwind
 END_FUNC op_store_attr
 
 ;; ============================================================================
@@ -668,7 +675,10 @@ DEF_FUNC op_delete_attr, DA_FRAME
     call ap_strcmp
     test eax, eax
     jz .da_class_err
-    RAISE exc_AttributeError_type, "cannot delete attribute"
+    mov rdi, [rbp - DA_OBJ]
+    mov rsi, [rbp - DA_NAME]
+    call set_store_refused
+    jmp eval_exception_unwind
 .da_class_err:
     RAISE exc_TypeError_type, "can't delete __class__ attribute"
 END_FUNC op_delete_attr

@@ -412,6 +412,8 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
 .rba_with_owner:
     mov rsi, [rcx + PyBuiltinObject.func_owner]
     mov rsi, [rsi + PyTypeObject.tp_name]
+    extern arp_short_name
+    call arp_short_name         ; "collections.deque" is just "deque" here
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "."
@@ -1613,6 +1615,110 @@ DEF_FUNC set_no_attribute_store, RNA_FRAME
     mov qword [rbp - RNA_ISSET], 1
     jmp set_attribute_error.rna_fresh
 END_FUNC set_no_attribute_store
+
+;; ============================================================================
+;; set_store_refused(rdi = the object as a Value, rsi = the name, interned)
+;;   -> rax = 0, always, with the AttributeError pending
+;;
+;; A store or a delete on an object that keeps no such attribute.  What it says
+;; depends on what the type has under the name: a getset without a setter names
+;; its owner, anything else there is "read-only", and only a name the type does
+;; not have at all is "no attribute".
+;; ============================================================================
+SSR_OBJ   equ 8
+SSR_NAME  equ 16
+SSR_DESC  equ 24
+SSR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC set_store_refused, SSR_FRAME
+    mov [rbp - SSR_OBJ], rdi
+    mov [rbp - SSR_NAME], rsi
+    call value_type
+    test rax, rax
+    jz .absent
+    mov rdi, rax
+    mov rsi, [rbp - SSR_NAME]
+    extern type_lookup_cached
+    call type_lookup_cached
+    test rax, rax
+    jz .absent
+    V_TEST_PTR rax, rcx
+    ja .readonly
+    extern member_descr_type
+    IS_OBJ_TYPE rax, member_descr_type
+    je .member
+    extern getset_descr_type
+    IS_OBJ_TYPE rax, getset_descr_type
+    jne .release
+    cmp qword [rax + PyGetSetDescrObject.gs_set], 0
+    jne .release
+    mov [rbp - SSR_DESC], rax
+    mov rdi, rax
+    mov rsi, [rbp - SSR_OBJ]
+    xor edx, edx
+    extern getset_descr_set
+    call getset_descr_set       ; err: refusing is what it is called for
+    mov rdi, [rbp - SSR_DESC]
+    call obj_decref
+    jmp .out
+.release:
+    DECREF_V rax, rcx
+.readonly:
+    mov rdi, [rbp - SSR_OBJ]
+    call value_type
+    mov rdx, [rax + PyTypeObject.tp_name]
+    mov rcx, [rbp - SSR_NAME]
+    lea rcx, [rcx + PyStrObject.data]
+    lea rdi, [rel exc_AttributeError_type]
+    CSTRING rsi, "'%s' object attribute '%s' is read-only"
+    call exc_format
+.out:
+    xor eax, eax
+    leave
+    ret
+.member:
+    DECREF_V rax, rcx
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    leave
+    ret
+.absent:
+    mov rdi, [rbp - SSR_OBJ]
+    mov rsi, [rbp - SSR_NAME]
+    call set_no_attribute_store
+    leave
+    ret
+END_FUNC set_store_refused
+
+;; ============================================================================
+;; set_class_store_refused(rdi = the Value assigned to __class__, or 0 for a
+;;                         delete) -> rax = 0, always, with TypeError pending
+;;
+;; What a __class__ that cannot be changed says: the value is judged first, so
+;; `o.__class__ = 5` names the int whatever o is.
+;; ============================================================================
+DEF_FUNC set_class_store_refused
+    test rdi, rdi
+    jz .delete
+    V_TEST_PTR rdi, rax
+    ja .not_class
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .not_class
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    leave
+    ret
+.delete:
+    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
+    leave
+    ret
+.not_class:
+    mov rdx, rdi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "__class__ must be set to a class, not '%T' object"
+    call exc_format
+    xor eax, eax
+    leave
+    ret
+END_FUNC set_class_store_refused
 
 ;; ============================================================================
 ;; method_one_arg_check(rsi = nargs, self included, rdx = the no-keywords

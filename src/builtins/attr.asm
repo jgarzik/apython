@@ -385,15 +385,17 @@ DEF_FUNC_LOCAL setattr_impl
     call ap_strcmp
     test eax, eax
     jnz .setattr_no_attr_msg
-    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    mov rdi, [rbx + ARG2]
+    extern set_class_store_refused
+    call set_class_store_refused
     jmp .setattr_raised
 .setattr_no_attr_msg:
     ; CPython reports the missing attribute, not a generic "unsupported":
     ; setattr(5, "x", 1) is AttributeError: 'int' object has no attribute 'x'.
     mov rdi, [rbx]
     mov rsi, [rbx + ARG1]
-    extern set_no_attribute_store
-    call set_no_attribute_store
+    extern set_store_refused
+    call set_store_refused
     jmp .setattr_raised
 
 .setattr_error:
@@ -521,7 +523,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
 .da2_no_attr_msg:
     mov rdi, [rbp - DA2_OBJ]
     mov rsi, [rbp - DA2_NAME]
-    call set_no_attribute_store
+    call set_store_refused
     jmp .da2_raised
 
 .da2_nargs_error:
