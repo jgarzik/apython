@@ -228,7 +228,11 @@ DEF_FUNC float_format_spec, FS_FRAME
     and rsp, -16              ; ensure alignment
 
     movq xmm0, rdi
-    movsd [rbp - FS_VALUE], xmm0      ; save value
+    ucomisd xmm0, xmm0
+    jnp .ffs_signed
+    btr rdi, 63                       ; a NaN is written without its sign
+.ffs_signed:
+    mov [rbp - FS_VALUE], rdi         ; save value
 
     ; Parse spec: look for optional '.', digits, then type char (f/e/g)
     ; Simple parser: find precision and type

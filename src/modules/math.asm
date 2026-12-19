@@ -484,6 +484,18 @@ MB_NAME  equ 24
 MB_N     equ 32
 MB_ARGS  equ 40             ; the argument array, across the first conversion
 MB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
+;; m_atan2(xmm0 = y, xmm1 = x) -> xmm0 = the angle.  CPython answers Py_NAN for
+;; a NaN of either sign; libm hands back the one it was given.
+DEF_FUNC_BARE_LOCAL m_atan2
+    ucomisd xmm0, xmm1
+    jp .ma2_nan
+    jmp atan2 wrt ..plt
+.ma2_nan:
+    mov rax, V_CANON_NAN
+    movq xmm0, rax
+    ret
+END_FUNC m_atan2
+
 %macro MATH_BINARY 2
 DEF_FUNC math_%1, MB_FRAME
     lea rax, [rel mm_n_%1]
@@ -508,7 +520,7 @@ DEF_FUNC math_%1, MB_FRAME
     movsd xmm0, [rbp - MB_X]
     movsd xmm1, [rbp - MB_Y]
     and rsp, -16
-    call %2 wrt ..plt
+    call %2
     movsd xmm1, [rbp - MB_X]
     movsd xmm2, [rbp - MB_Y]
     call math_ret_2             ; err: its 0 is this one's
@@ -622,10 +634,10 @@ MATH_GAMMA gamma,  tgamma
 MATH_GAMMA lgamma, lgamma
 MATH_UNARY fabs,   fabs,   0
 
-MATH_BINARY atan2,     atan2
-MATH_BINARY copysign,  copysign
-MATH_BINARY fmod,      fmod
-MATH_BINARY remainder, remainder
+MATH_BINARY atan2,     m_atan2
+MATH_BINARY copysign,  copysign wrt ..plt
+MATH_BINARY fmod,      fmod wrt ..plt
+MATH_BINARY remainder, remainder wrt ..plt
 ; math_nextafter has custom keyword-only steps=1 support below.
 
 ;; ============================================================================

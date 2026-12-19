@@ -272,6 +272,78 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
 END_FUNC cm_ret
 
 ;; ============================================================================
+;; cm_nan_answer(xmm0 = x, xmm1 = y, rsi = a cm_nan_* table, edx = CMN_*)
+;;   -> eax = 1 and xmm0, xmm1 = the answer, when x or y is a NaN;
+;;      eax = 0 and both unchanged when neither is
+;;
+;; libm picks a NaN's sign, and here and there a zero's, differently from
+;; CPython, which answers every non-finite argument from tables.  Only their
+;; NaN rows are needed: the rest of them libm agrees with.  No argument
+;; holding a NaN is an error, so the answer is final.
+;;
+;; asin, atan, sin and tan are the hyperbolic function of iz, times -i; cos is
+;; cosh(iz).
+;; ============================================================================
+CMN_PLAIN  equ 0
+CMN_ROTATE equ 1            ; f(z) = -i g(iz)
+CMN_TURN   equ 2            ; f(z) = g(iz)
+DEF_FUNC_BARE_LOCAL cm_nan_answer
+    xor eax, eax
+    ucomisd xmm0, xmm1
+    jp .cna_nan
+    ret
+.cna_nan:
+    movq r8, xmm0
+    movq r9, xmm1
+    test edx, edx
+    jz .cna_turned
+    xchg r8, r9                 ; iz = -y + ix
+    btc r8, 63
+.cna_turned:
+    ; Rows 0-6: (a kind of x, nan).  Rows 7-13: (nan, a kind of y).
+    mov rcx, 0x7ff0000000000000
+    mov rax, r9
+    btr rax, 63
+    xor r10d, r10d
+    cmp rax, rcx
+    ja .cna_kind
+    mov r8, r9
+    mov r10d, 7
+.cna_kind:
+    ; -inf, negative, -0.0, 0.0, positive, inf, nan
+    mov rax, r8
+    btr rax, 63
+    mov r11d, 2                 ; a zero
+    test rax, rax
+    jz .cna_signed
+    mov r11d, 6
+    cmp rax, rcx
+    ja .cna_row
+    mov r11d, 1                 ; a finite number
+    jb .cna_signed
+    xor r11d, r11d              ; an infinity
+.cna_signed:
+    test r8, r8
+    js .cna_row
+    neg r11d                    ; the positive kinds mirror the negative
+    add r11d, 5
+.cna_row:
+    add r10d, r11d
+    shl r10d, 4
+    movsd xmm0, [rsi + r10]
+    movsd xmm1, [rsi + r10 + 8]
+    cmp edx, CMN_ROTATE
+    jne .cna_done
+    movq rax, xmm0              ; -i (a + bi) = b - ai
+    movsd xmm0, xmm1
+    btc rax, 63
+    movq xmm1, rax
+.cna_done:
+    mov eax, 1
+    ret
+END_FUNC cm_nan_answer
+
+;; ============================================================================
 ;; One function per libm entry point.  `%2 wrt ..plt` is how math.asm reaches
 ;; glibc, and `and rsp, -16` before it is why: glibc's float paths use aligned
 ;; SSE stores, and a handler is entered at the opposite parity from a function.
@@ -279,12 +351,18 @@ END_FUNC cm_ret
 CM_A      equ 16            ; the argument's two doubles, kept for cm_ret
 CM_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-%macro CMATH_UNARY 3        ; %1 = python name, %2 = libm symbol,
-                            ; %3 = 1 when an infinite result is an OVERFLOW
+%macro CMATH_UNARY 5        ; %1 = python name, %2 = libm symbol,
+                            ; %3 = 1 when an infinite result is an OVERFLOW,
+                            ; %4 = whose NaN table answers, %5 = and how
 DEF_FUNC cmath_%1, CM_FRAME
     lea rdx, [rel cm_n_%1]
     call cm_arg1
     ERR_M1 %%fail
+    lea rsi, [rel %4]
+    mov edx, %5
+    call cm_nan_answer
+    test eax, eax
+    jnz %%answered
     movsd [rbp - CM_A], xmm0
     movsd [rbp - CM_A + 8], xmm1
     and rsp, -16
@@ -296,6 +374,10 @@ DEF_FUNC cmath_%1, CM_FRAME
     call cm_ret                 ; err: its 0 is this function's 0
     leave
     ret
+%%answered:
+    call complex_from_doubles
+    leave
+    ret
 %%fail:
     xor eax, eax
     leave
@@ -303,68 +385,38 @@ DEF_FUNC cmath_%1, CM_FRAME
 END_FUNC cmath_%1
 %endmacro
 
-CMATH_UNARY sqrt,  csqrt,  0
-CMATH_UNARY exp,   cexp,   1
-CMATH_UNARY log10, clog10, 0
-CMATH_UNARY acos,  cacos,  0
-CMATH_UNARY asin,  casin,  0
-CMATH_UNARY atan,  catan,  0
-CMATH_UNARY cos,   ccos,   1
-CMATH_UNARY sin,   csin,   1
-CMATH_UNARY asinh, casinh, 0
-CMATH_UNARY atanh, catanh, 0
-CMATH_UNARY cosh,  ccosh,  1
-CMATH_UNARY sinh,  csinh,  1
-
-;; ============================================================================
-;; cmath.acosh(z) -> complex
-;; CPython special value: acosh(±0.0, nan) = (nan, nan) (glibc gives pi/2 imag).
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL cmath_acosh, CM_FRAME
-    lea rdx, [rel cm_n_acosh]
-    call cm_arg1
-    ERR_M1 .cah_fail
-    movsd [rbp - CM_A], xmm0
-    movsd [rbp - CM_A + 8], xmm1
-    mov rcx, 0x7ff0000000000000
-    movq rax, xmm0
-    btr rax, 63
-    test rax, rax
-    jnz .cah_libm
-    movq rax, xmm1
-    btr rax, 63
-    cmp rax, rcx
-    jbe .cah_libm
-    movsd xmm0, xmm1
-    call complex_from_doubles
-    leave
-    ret
-.cah_libm:
-    and rsp, -16
-    extern cacosh
-    call cacosh wrt ..plt
-    xor edi, edi
-    movsd xmm2, [rbp - CM_A]
-    movsd xmm3, [rbp - CM_A + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-.cah_fail:
-    RET_NULL
-    leave
-    ret
-END_FUNC cmath_acosh
+CMATH_UNARY sqrt,  csqrt,  0, cm_nan_sqrt,  CMN_PLAIN
+CMATH_UNARY exp,   cexp,   1, cm_nan_exp,   CMN_PLAIN
+CMATH_UNARY log10, clog10, 0, cm_nan_log,   CMN_PLAIN
+CMATH_UNARY acos,  cacos,  0, cm_nan_acos,  CMN_PLAIN
+CMATH_UNARY asin,  casin,  0, cm_nan_asinh, CMN_ROTATE
+CMATH_UNARY atan,  catan,  0, cm_nan_atanh, CMN_ROTATE
+CMATH_UNARY cos,   ccos,   1, cm_nan_cosh,  CMN_TURN
+CMATH_UNARY sin,   csin,   1, cm_nan_sinh,  CMN_ROTATE
+CMATH_UNARY asinh, casinh, 0, cm_nan_asinh, CMN_PLAIN
+CMATH_UNARY atanh, catanh, 0, cm_nan_atanh, CMN_PLAIN
+CMATH_UNARY cosh,  ccosh,  1, cm_nan_cosh,  CMN_PLAIN
+CMATH_UNARY sinh,  csinh,  1, cm_nan_sinh,  CMN_PLAIN
+CMATH_UNARY acosh, cacosh, 0, cm_nan_acosh, CMN_PLAIN
 
 ;; ============================================================================
 ;; cmath.tanh(z) -> complex
-;; CPython special values: tanh(±0.0, ±inf) -> ValueError, tanh(±0.0, nan) -> (nan, nan).
+;; tanh(±0.0, ±inf) is a ValueError to CPython and a NaN to libm.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL cmath_tanh, CM_FRAME
     lea rdx, [rel cm_n_tanh]
     call cm_arg1
     ERR_M1 .cth_fail
+    lea rsi, [rel cm_nan_tanh]
+    mov edx, CMN_PLAIN
+    call cm_nan_answer
+    test eax, eax
+    jz .cth_number
+    call complex_from_doubles
+    leave
+    ret
+.cth_number:
     movsd [rbp - CM_A], xmm0
     movsd [rbp - CM_A + 8], xmm1
     mov rcx, 0x7ff0000000000000
@@ -375,12 +427,7 @@ DEF_FUNC_LOCAL cmath_tanh, CM_FRAME
     movq rax, xmm1
     btr rax, 63
     cmp rax, rcx
-    jb .cth_libm
-    je .cth_domain
-    movsd xmm0, xmm1
-    call complex_from_doubles
-    leave
-    ret
+    jne .cth_libm
 .cth_domain:
     SET_EXC exc_ValueError_type, "math domain error"
     jmp .cth_fail
@@ -402,13 +449,22 @@ END_FUNC cmath_tanh
 
 ;; ============================================================================
 ;; cmath.tan(z) -> complex
-;; CPython special values: tan(±inf, ±0.0) -> ValueError, tan(nan, ±0.0) -> (nan, nan).
+;; tan(±inf, ±0.0) is a ValueError to CPython and a NaN to libm.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL cmath_tan, CM_FRAME
     lea rdx, [rel cm_n_tan]
     call cm_arg1
     ERR_M1 .ct_fail
+    lea rsi, [rel cm_nan_tanh]
+    mov edx, CMN_ROTATE
+    call cm_nan_answer
+    test eax, eax
+    jz .ct_number
+    call complex_from_doubles
+    leave
+    ret
+.ct_number:
     movsd [rbp - CM_A], xmm0
     movsd [rbp - CM_A + 8], xmm1
     mov rcx, 0x7ff0000000000000
@@ -419,12 +475,7 @@ DEF_FUNC_LOCAL cmath_tan, CM_FRAME
     movq rax, xmm0
     btr rax, 63
     cmp rax, rcx
-    jb .ct_libm
-    je .ct_domain
-    movsd xmm1, xmm0
-    call complex_from_doubles
-    leave
-    ret
+    jne .ct_libm
 .ct_domain:
     SET_EXC exc_ValueError_type, "math domain error"
     jmp .ct_fail
@@ -443,6 +494,20 @@ DEF_FUNC_LOCAL cmath_tan, CM_FRAME
     leave
     ret
 END_FUNC cmath_tan
+
+;; cm_log(xmm0, xmm1 = z) -> xmm0, xmm1 = its logarithm, a NaN as CPython has it
+DEF_FUNC_LOCAL cm_log
+    lea rsi, [rel cm_nan_log]
+    xor edx, edx                ; CMN_PLAIN
+    call cm_nan_answer
+    test eax, eax
+    jnz .cl_out
+    extern clog
+    call clog wrt ..plt
+.cl_out:
+    leave
+    ret
+END_FUNC cm_log
 
 ;; ============================================================================
 ;; cmath.log(z[, base]) -> the natural logarithm, or the one to that base
@@ -473,9 +538,7 @@ DEF_FUNC_LOCAL cmath_log, CML_FRAME
     movsd [rbp - CML_ARG], xmm0
     movsd [rbp - CML_ARG + 8], xmm1
 
-    and rsp, -16
-    extern clog
-    call clog wrt ..plt
+    call cm_log
     movsd [rbp - CML_Z], xmm0
     movsd [rbp - CML_Z + 8], xmm1
 
@@ -498,8 +561,7 @@ DEF_FUNC_LOCAL cmath_log, CML_FRAME
     jz .cml_domain
     movsd xmm0, [rbp - CML_B]
     movsd xmm1, [rbp - CML_B + 8]
-    and rsp, -16
-    call clog wrt ..plt
+    call cm_log
     ; log(base) == 0+0j (base == 1+0j) -> math domain error
     movq rax, xmm0
     movq rdx, xmm1
@@ -622,6 +684,17 @@ DEF_FUNC_BARE_LOCAL cm_div
     ret
 END_FUNC cm_div
 
+;; cm_float(xmm0 = a double) -> rax = it as a Value; a NaN is CPython's Py_NAN
+;; whatever its sign was
+DEF_FUNC_BARE_LOCAL cm_float
+    ucomisd xmm0, xmm0
+    jnp .cf_number
+    mov rax, V_CANON_NAN
+    movq xmm0, rax
+.cf_number:
+    jmp float_from_f64
+END_FUNC cm_float
+
 ;; ============================================================================
 ;; cmath.phase(z) -> the argument, in radians: atan2(imag, real)
 ;; ============================================================================
@@ -635,8 +708,7 @@ DEF_FUNC_LOCAL cmath_phase
     and rsp, -16
     extern atan2
     call atan2 wrt ..plt
-    movq rdi, xmm0
-    call float_from_f64
+    call cm_float
     leave
     ret
 .cph_fail:
@@ -677,16 +749,14 @@ DEF_FUNC_LOCAL cmath_polar, CMP_FRAME
     SET_EXC exc_OverflowError_type, "math range error"
     jmp .cmp_fail
 .cmp_hypot_ok:
-    movq rdi, xmm0
-    call float_from_f64
+    call cm_float
     mov [rbp - CMP_TUP], rax
 
     movsd xmm0, [rbp - CMP_R + 8]
     movsd xmm1, [rbp - CMP_R]
     and rsp, -16
     call atan2 wrt ..plt
-    movq rdi, xmm0
-    call float_from_f64
+    call cm_float
     mov [rbp - CMP_R], rax
 
     mov edi, 2
@@ -733,8 +803,20 @@ DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     test eax, eax
     jz .cmr_type
     movsd [rbp - CRT_PHI], xmm0
+    movsd xmm1, xmm0
+    movsd xmm0, [rbp - CRT_R]
+    lea rsi, [rel cm_nan_rect]
+    xor edx, edx                ; CMN_PLAIN
+    call cm_nan_answer
+    test eax, eax
+    jz .cmr_number
+    call complex_from_doubles
+    leave
+    ret
+.cmr_number:
+    movsd xmm0, [rbp - CRT_PHI]
 
-    ; CPython cmath.rect special values for inf/nan/zero
+    ; CPython cmath.rect special values for inf/zero
     mov rcx, 0x7ff0000000000000
     mov rax, [rbp - CRT_R]
     btr rax, 63                 ; |r|
@@ -744,19 +826,13 @@ DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     jne .cmr_chk_rzero
     cmp rdx, rcx
     jb .cmr_chk_pzero
-    je .cmr_domain              ; rect(±inf, ±inf) -> ValueError
-    ; rect(±inf, nan) -> (+inf, nan)
-    movq xmm0, rcx
-    movsd xmm1, [rbp - CRT_PHI]
-    call complex_from_doubles
-    leave
-    ret
+    jmp .cmr_domain             ; rect(±inf, ±inf) -> ValueError
 .cmr_chk_rzero:
     test rax, rax
     jnz .cmr_chk_pzero
     cmp rdx, rcx
     jb .cmr_libm
-    ; rect(±0.0, ±inf/nan) -> (0.0, 0.0)
+    ; rect(±0.0, ±inf) -> (0.0, 0.0)
     xorpd xmm0, xmm0
     xorpd xmm1, xmm1
     call complex_from_doubles
@@ -767,17 +843,14 @@ DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     jnz .cmr_libm
     cmp rax, rcx
     jb .cmr_libm
-    ; rect(±inf/nan, ±0.0) -> (r, signed_zero)
+    ; rect(±inf, ±0.0) -> (r, signed_zero)
     movsd xmm0, [rbp - CRT_R]
     xorpd xmm1, xmm1
-    cmp rax, rcx
-    ja .cmr_pzero_ret           ; r is nan -> (nan, +0.0)
     mov rax, [rbp - CRT_R]
     xor rax, [rbp - CRT_PHI]
     mov rdx, 0x8000000000000000
     and rax, rdx
     movq xmm1, rax
-.cmr_pzero_ret:
     call complex_from_doubles
     leave
     ret
@@ -1173,6 +1246,174 @@ DEF_FUNC cmath_module_create, CMC_FRAME
 END_FUNC cmath_module_create
 
 section .rodata
+align 8
+; CPython's *_special_values, the cells with a NaN in: (x, nan) for x = -inf,
+; negative, -0.0, 0.0, positive, inf, nan; then (nan, y) for the same.
+cm_nan_acos:
+    dq 0x7FF8000000000000, 0x7FF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x3FF921FB54442D18, 0x7FF8000000000000
+    dq 0x3FF921FB54442D18, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0xFFF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_acosh:
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_asinh:
+    dq 0xFFF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x8000000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_atanh:
+    dq 0x8000000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x8000000000000000, 0x7FF8000000000000
+    dq 0, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0, 0xBFF921FB54442D18
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0, 0x3FF921FB54442D18
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_cosh:
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_exp:
+    dq 0, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x8000000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_log:
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_sinh:
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0, 0x7FF8000000000000
+    dq 0, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x8000000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_sqrt:
+    dq 0x7FF8000000000000, 0x7FF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0xFFF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF0000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_tanh:
+    dq 0xBFF0000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x3FF0000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x8000000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+cm_nan_rect:
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0, 0
+    dq 0, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF0000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
+    dq 0x7FF8000000000000, 0x7FF8000000000000
 cm_name:       db "cmath", 0
 cm_n_sqrt:     db "sqrt", 0
 cm_n_exp:      db "exp", 0

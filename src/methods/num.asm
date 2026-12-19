@@ -1329,6 +1329,7 @@ DEF_FUNC float_method_hex, FH_FRAME
     jmp .fh_make_str
 
 .fh_nan:
+    mov r12, [rbp - FH_BUF]     ; over the sign, which a NaN is written without
     mov byte [r12], 'n'
     mov byte [r12+1], 'a'
     mov byte [r12+2], 'n'
