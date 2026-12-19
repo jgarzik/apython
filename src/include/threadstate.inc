@@ -47,6 +47,8 @@ TS_PATH_SIZE   equ 20608
 TS_ERRBUF_SIZE equ 512
 TS_NUMBUF_SIZE equ 32
 
+TUPLE_POOL_SIZES equ 19         ; the longest tuple a free list keeps
+
 struc ThreadState
     ; ---- line 0: the dispatch loop's words --------------------------------
     .current_exception:   resq 1  ; PyExceptionObject* or NULL -- IN FLIGHT
@@ -175,7 +177,7 @@ struc ThreadState
     .ts_slice_pool_head:  resq 1  ; PySliceObject freelist head
     .ts_slice_pool_count: resd 1  ; PySliceObject freelist count
     .ts_slice_pool_pad:   resd 1
-    .ts_tuple_pool:       resq 6  ; 3 x (head:8, count:4, pad:4) for 1/2/3-tuples
+    .ts_tuple_pool:       resq 2 * TUPLE_POOL_SIZES ; (head:8, count:4, pad:4) for each length from 1
     .ts_gen0:             resq 2  ; private PyGC_Head sentinel for this thread's gen0 (GC_TAG_LOCAL=7)
     .ts_gen0_count:       resq 1  ; this thread's gen0 allocation count (lock-free)
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup

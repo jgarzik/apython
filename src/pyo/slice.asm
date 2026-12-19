@@ -14,7 +14,6 @@
 extern set_exception
 extern gc_alloc
 extern gc_track
-extern gc_track_pooled
 extern gc_dealloc
 extern obj_decref
 extern str_from_cstr
@@ -58,7 +57,7 @@ DEF_FUNC slice_new, 8            ; + 3 pushes = 32, 16-aligned
     mov [rax + PySliceObject.stop], r12
     mov [rax + PySliceObject.step], r13
     mov rdi, rax
-    call gc_track_pooled
+    call gc_track
     mov rax, [rbp - SN_TEMPOBJ]
     pop r13
     pop r12

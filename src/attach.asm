@@ -483,7 +483,7 @@ END_FUNC rt_attach_if_threaded
 ;;   2. EB_SIGNAL: run pending signal handlers on the main thread only
 ;;      (worker threads never yield or block for signals).
 ;;   3. EB_BRC_MERGE: drain this thread's remote BRC merge queue.
-;;   4. EB_GC_COLLECT: run deferred gen0 auto-GC with zero leaf locks held.
+;;   4. EB_GC_COLLECT: collect garbage, with zero leaf locks held.
 ;; ============================================================================
 DEF_FUNC eval_breaker_slow
     test qword [rel eval_breaker], EB_STOP_WORLD
@@ -506,15 +506,8 @@ DEF_FUNC eval_breaker_slow
     test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
     jz .ebs_unlatch
     lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_GC_COLLECT
-    extern gc_enabled
-    extern gc_collecting
-    extern gc_collect_gen
-    cmp qword [rel gc_enabled], 0
-    je .ebs_unlatch
-    cmp qword [rel gc_collecting], 0
-    jne .ebs_unlatch
-    xor edi, edi
-    call gc_collect_gen
+    extern gc_collect_auto
+    call gc_collect_auto
 .ebs_unlatch:
     test qword [rel eval_breaker], EB_RC_PROMOTE
     jz .ebs_check_unlatch

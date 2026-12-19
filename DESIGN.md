@@ -215,8 +215,9 @@ core, `src/attach.asm` thread attachment and fork safety, and
   `ts_gen0` list and promote to shared shards if the object becomes shared or
   during collection. The cycle collector stops the world for reachability,
   snapshot, and weakref detach; weakref callbacks, finalizers, and `tp_clear`
-  run afterward with the world started. While threaded, an automatic collection
-  is deferred to the next eval-breaker check so it never runs under a leaf lock.
+  run afterward with the world started. An automatic collection waits for the
+  next eval-breaker check, so it never runs under a leaf lock or halfway
+  through native code.
 - **Eval-breaker checks.** `CHECK_EVAL_SIGNALS` polls on `RESUME`, backward
   jumps, and call returns. Long native loops (the regex engine, sort) poll
   too. Signal handlers run on the main thread.
@@ -302,7 +303,10 @@ Reference counting frees most objects immediately. `src/gc.asm` is a
 generational cycle collector for the rest. A type that sets
 `TYPE_FLAG_HAVE_GC` must allocate every instance with `gc_alloc`, free with
 `gc_dealloc`, and track it; a mixed type corrupts the heap, because
-`gc_dealloc` backs up over the GC head.
+`gc_dealloc` backs up over the GC head. `gc_alloc` counts allocations, except
+those a free list serves, and `gc_collect_auto` picks the generation by
+CPython's rules; a full pass also waits until the long-lived objects have grown
+by a quarter.
 
 ## Standard library and import
 

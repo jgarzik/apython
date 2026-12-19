@@ -8,7 +8,6 @@ extern mem_fits_values
 extern exc_TypeError_type
 extern gc_alloc
 extern gc_track
-extern gc_track_pooled
 extern gc_dealloc
 extern ap_free
 extern obj_decref
@@ -25,6 +24,23 @@ extern recursion_limit
 extern exc_RecursionError_type
 extern exc_OverflowError_type
 
+; The free lists: one for each length up to TUPLE_POOL_SIZES, on each thread.
+; They are CPython's, sizes and all, because a tuple from one is not counted as
+; an allocation -- so how often the collector runs depends on them.
+TUPLE_POOL_MAX   equ 2000
+TUPLE_POOL_HEAD  equ 0
+TUPLE_POOL_COUNT equ 8
+
+; TUPLE_POOL_OF length, none -- rcx = the free list for it, or on to `none`.
+%macro TUPLE_POOL_OF 2
+    lea rcx, [%1 - 1]
+    cmp rcx, TUPLE_POOL_SIZES
+    jae %2
+    shl ecx, 4
+    lea rcx, [rcx + ThreadState.ts_tuple_pool]
+    add rcx, [gs:ThreadState.ts_self]
+%endmacro
+
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*
 ;; Allocate a tuple with room for 'size' 8-byte Value items, zero-filled.
@@ -38,27 +54,8 @@ DEF_FUNC tuple_new
 
     mov r12, rdi                ; r12 = size (item count)
 
-    ; Try pool for small tuples (size 1-3)
-    cmp r12, 1
-    je .try_pool_1
-    cmp r12, 2
-    je .try_pool_2
-    cmp r12, 3
-    je .try_pool_3
-    jmp .alloc_fresh
-.try_pool_1:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 0]
-    jmp .try_pool
-.try_pool_2:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 16]
-    jmp .try_pool
-.try_pool_3:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 32]
-.try_pool:
-    mov rax, [rcx + TUPLE_POOL_HEAD]  ; head
+    TUPLE_POOL_OF r12, .alloc_fresh
+    mov rax, [rcx + TUPLE_POOL_HEAD]
     test rax, rax
     jz .alloc_fresh
     mov rdx, [rax]                      ; next link in dead header
@@ -69,7 +66,6 @@ DEF_FUNC tuple_new
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1
-    ; Zero inline items (size 1..3) and link into gen0 without GCS_COUNT++
     lea rdi, [rbx + PyTupleObject_size]
     xor eax, eax
     mov rcx, r12
@@ -79,7 +75,7 @@ DEF_FUNC tuple_new
     dec rcx
     jnz .pool_zero_loop
     mov rdi, rbx
-    call gc_track_pooled
+    call gc_track
     mov rax, rbx
     pop r12
     pop rbx
@@ -139,25 +135,7 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
     mov r13, rdi                        ; r13 = items ptr
     mov r12, rsi                        ; r12 = count
 
-    cmp r12, 2
-    je .tfs_pool_2
-    cmp r12, 1
-    je .tfs_pool_1
-    cmp r12, 3
-    je .tfs_pool_3
-    jmp .tfs_fresh
-.tfs_pool_1:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 0]
-    jmp .tfs_try_pool
-.tfs_pool_2:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 16]
-    jmp .tfs_try_pool
-.tfs_pool_3:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 32]
-.tfs_try_pool:
+    TUPLE_POOL_OF r12, .tfs_fresh
     mov rax, [rcx + TUPLE_POOL_HEAD]
     test rax, rax
     jz .tfs_fresh
@@ -169,7 +147,7 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1
-    ; Copy 1..3 items directly into inline ob_item
+    ; Copy the items directly into inline ob_item
     cmp r12, 2
     jne .tfs_pool_copy_gen
     mov rax, [r13]
@@ -187,7 +165,7 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
     jb .tfs_pool_copy_loop
 .tfs_pool_track:
     mov rdi, rbx
-    call gc_track_pooled
+    call gc_track
     mov rax, rbx
     pop r13
     pop r12
@@ -326,13 +304,6 @@ END_FUNC tuple_len
 
 ;; tuple_dealloc(rdi = PyObject *self) -> void
 ;; DECREF_V each item, then free self or return to pool
-TUPLE_POOL_MAX equ 2000
-
-; Same (head, count) record shape as the frame pools, and the same reason to
-; name the offset rather than write [rcx + 8].
-TUPLE_POOL_HEAD  equ 0
-TUPLE_POOL_COUNT equ 8
-
 DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -358,26 +329,7 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     lea rax, [rbx + PyTupleObject_size]
     cmp [rbx + PyTupleObject.ob_item], rax
     jne .free_self
-    ; Try to pool small tuples (size 1-3)
-    cmp r12, 2
-    je .pool_2
-    cmp r12, 1
-    je .pool_1
-    cmp r12, 3
-    je .pool_3
-    jmp .free_self
-.pool_1:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 0]
-    jmp .try_push
-.pool_2:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 16]
-    jmp .try_push
-.pool_3:
-    mov rcx, [gs:ThreadState.ts_self]
-    lea rcx, [rcx + ThreadState.ts_tuple_pool + 32]
-.try_push:
+    TUPLE_POOL_OF r12, .free_self
     cmp dword [rcx + TUPLE_POOL_COUNT], TUPLE_POOL_MAX
     jge .free_self
     ; obj_dealloc already untracked this GC object before calling tp_dealloc.
@@ -1233,8 +1185,7 @@ END_FUNC tuple_type_call
 
 ;; ============================================================================
 ;; tuple_pool_drain() -> nothing
-;; Return all cached 1/2/3-tuples (headers + item arrays) on this thread's
-;; pool to ap_free / gc_dealloc.
+;; Give back every tuple on this thread's free lists.
 ;; ============================================================================
 global tuple_pool_drain
 DEF_FUNC tuple_pool_drain
@@ -1245,7 +1196,7 @@ DEF_FUNC tuple_pool_drain
     mov r12, [gs:ThreadState.ts_self]
     xor r13d, r13d
 .tpd_bucket:
-    cmp r13d, 3
+    cmp r13d, TUPLE_POOL_SIZES
     jae .tpd_done
     mov rax, r13
     shl rax, 4

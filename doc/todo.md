@@ -72,17 +72,11 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 the work each needs:
 
 - **Native or mixed paths to profile:** `sqlite3`.
-- **The collector:** `itertools` combinatorics, half of whose time goes to
-  collections while the results pile up.
+- **The collector:** `gc_many_instances`.
 
 ## Garbage collection
 
-- Building many live containers costs more than CPython once the collector
-  runs: a million tuples, and a million plain instances. With the collector
-  off the tuple case is faster than CPython.
-- `exec("def f(): return 0", {})` in a loop makes cyclic garbage and never
-  starts an automatic collection, so memory grows until `gc.collect()`; some
-  frees are counted that were never counted as allocations.
+- Building a million plain instances costs about twice what it costs CPython.
 - A plain instance uses more than twice CPython's memory. A `__slots__`
   instance uses less.
 
