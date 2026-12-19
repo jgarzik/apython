@@ -115,6 +115,8 @@ exclude test.test_dis.TestFinderMethods.test_findlabels Asserts exact CPython by
 exclude test.test_peepholer.TestTranforms.test_static_swaps_match_sequence Asserts exact CPython bytecode swap sequence layout (doc/divergences.md).
 exclude test.test_syntax Module doctest asserts exact CPython PEG parser SyntaxError diagnostic wording (doc/divergences.md).
 
+retest test.test_decimal.PythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
+retest test.test_decimal.CPythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.
 retest test.test_sys_settrace.TraceOpcodesTestCase Checks Python-visible opcode trace events.
