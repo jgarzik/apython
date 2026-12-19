@@ -1527,6 +1527,7 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PV_NODE], rax
+    mov dword [rbx + Comp.tree_h], 1
 .dot_loop:
     mov rdi, rbx
     call par_kind
@@ -1548,7 +1549,13 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PV_NODE], rax
-    jmp .dot_loop
+    inc dword [rbx + Comp.tree_h]
+    mov rdi, rbx
+    extern par_height_ok
+    call par_height_ok
+    test eax, eax
+    jnz .dot_loop
+    jmp .fail
 .done:
     mov rax, [rbp - PV_NODE]
     pop rbx

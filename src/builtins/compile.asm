@@ -737,7 +737,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_RAW], rsi
     lea rsi, [rbp - CO_RAW]
     mov edx, 1
+    ; The walk is Python and recurses with the tree.
+    sub qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     call obj_call_n             ; err: .propagate, below
+    add qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     mov [rbp - CO_S1], rax
     mov rdi, [rbp - CO_RAW]
     call obj_decref

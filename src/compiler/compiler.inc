@@ -514,10 +514,28 @@ CMODE_FUNC_TYPE equ 3
 PYCF_DONT_IMPLY_DEDENT       equ 0x0200
 PYCF_ALLOW_INCOMPLETE_INPUT  equ 0x4000
 
-; The parser's own recursion guard.  apython's recursion_depth counts Python
-; frames only, so deeply nested parentheses would otherwise blow the machine
-; stack before anything noticed.
-COMP_MAX_DEPTH equ 200
+; The front end's own recursion guards.  ThreadState.recursion_depth counts
+; Python frames only, so a source that nests deeply would otherwise run off the
+; machine stack before anything noticed.  Both are where CPython gives up.
+;
+; COMP_MAX_DEPTH bounds the parser's recursion, which a prefix operator, a
+; conditional or an `elif` deepens: a MemoryError, as CPython's parser raises.
+; COMP_MAX_HEIGHT bounds the TREE, which a chain (`a.b.c`, `a + b + c`)
+; deepens without any recursion in the parser, and every later pass walks by
+; recursion: a RecursionError.
+;
+; COMP_LEVEL_STACK is more machine stack than any pass uses for one level, so
+; that a thread with a small stack, or one already deep in calls, is refused
+; sooner rather than overrun.  Neither bound is looked at before
+; COMP_SHALLOW levels.
+COMP_MAX_DEPTH   equ 5971
+COMP_MAX_HEIGHT  equ 9997
+COMP_SHALLOW     equ 100
+COMP_LEVEL_STACK equ 640
+; How many Python frames past the recursion limit lib/_ast_build.py and
+; lib/_ast_load.py may use, which walk a tree by recursion: CPython does both
+; in C, where the limit does not count them.
+COMP_PY_LEVELS   equ COMP_MAX_HEIGHT * 4
 
 ;; ===========================================================================
 ;; Pratt binding powers.  Higher binds tighter; a handler that recurses at its
@@ -692,11 +710,16 @@ struc Comp
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
+    .want_ast:  resd 1              ; the tree itself is what was asked for
+    .pat_irref: resd 1              ; codegen_match.asm: whether the pattern
+                                    ; being checked may match everything
     .psu_line:  resd 1              ; SUITE_FOR header line number
     .post_parse: resd 1             ; non-zero once lex/parse finished (symtab/codegen)
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
-    .warn_pad:  resd 1
+    .tree_h:    resd 1              ; the height of the tallest expression tree
+                                    ; built so far inside the par_expr now
+                                    ; running (COMP_MAX_HEIGHT)
     .warns:     resb CompWarn_size * COMP_MAX_WARNS
     .lex:       resb Lexer_size
 endstruc

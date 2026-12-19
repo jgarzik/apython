@@ -231,6 +231,8 @@ DEF_FUNC comp_init, CI_FRAME
     call buf_init
     mov dword [rbx + Comp.want_tc], 0
     mov dword [rbx + Comp.pending_tc], 0
+    mov dword [rbx + Comp.tree_h], 0
+    mov dword [rbx + Comp.want_ast], 0
     mov dword [rbx + Comp.feature_ver], 12
     mov dword [rbx + Comp.allow_suite_tc], 0
     lea rdi, [rbx + Comp.scopes]
@@ -943,6 +945,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     call comp_init
     mov rax, [rbp - CAR_WANTTC]
     mov [rbx + Comp.want_tc], eax
+    mov dword [rbx + Comp.want_ast], 1
     mov rax, [rbp - CAR_FV]
     test eax, eax
     jle .car_fv_default

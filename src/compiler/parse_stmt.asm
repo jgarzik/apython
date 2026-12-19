@@ -2381,8 +2381,8 @@ END_FUNC par_statement_any
 ;; ============================================================================
 ;; ps_if(rdi=Comp *c) -> rax = AST_IF node, 0 error (`if` / `elif` / `else`)
 ;; An `elif` is parsed as an `if` nested inside the outer one's else block,
-;; which is what makes an arbitrarily long chain need no special handling in
-;; either the parser or the code generator.
+;; which is what makes a chain need no special handling in either the parser or
+;; the code generator.  The chain is as long as COMP_MAX_DEPTH lets it be.
 ;; ============================================================================
 PIF_LINE  equ 16
 PIF_TEST  equ 24
@@ -2439,8 +2439,15 @@ DEF_FUNC_LOCAL ps_if, PIF_FRAME
     mov rdi, rbx
     call ast_mark
     mov [rbp - PIF_MARK], rax
+    inc dword [rbx + Comp.depth]
+    mov rdi, rbx
+    extern par_depth_ok
+    call par_depth_ok
+    test eax, eax
+    jz .too_deep
     mov rdi, rbx
     call ps_if
+    dec dword [rbx + Comp.depth]
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2473,6 +2480,8 @@ DEF_FUNC_LOCAL ps_if, PIF_FRAME
     pop rbx
     leave
     ret
+.too_deep:
+    dec dword [rbx + Comp.depth]
 .fail:
     xor eax, eax
     pop rbx

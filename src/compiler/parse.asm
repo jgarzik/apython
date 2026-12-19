@@ -76,6 +76,7 @@ PE_MINBP equ 16
 PE_LEFT  equ 24
 PE_RULE  equ 32
 PE_START equ 40          ; the token this expression begins at
+PE_TREEH equ 48          ; Comp.tree_h as the caller had it
 PE_FRAME equ 56          ; + 1 push = 64
 
 section .text
@@ -676,8 +677,12 @@ DEF_FUNC par_expr, PE_FRAME
     ; only, so without this a pathological "((((..." walks off the stack long
     ; before anything notices.
     inc dword [rbx + Comp.depth]
-    cmp dword [rbx + Comp.depth], COMP_MAX_DEPTH
-    jae .too_deep
+    cmp dword [rbx + Comp.depth], COMP_SHALLOW
+    jae .check_depth
+.depth_ok:
+    mov eax, [rbx + Comp.tree_h]
+    mov [rbp - PE_TREEH], eax
+    mov dword [rbx + Comp.tree_h], 0
 
     ; Where the whole expression begins.  An infix node is built when its
     ; operator is reached, so ast_make stamps it with the operator's position
@@ -702,6 +707,9 @@ DEF_FUNC par_expr, PE_FRAME
     mov [rbp - PE_LEFT], rax
     test rax, rax
     jz .fail
+    inc dword [rbx + Comp.tree_h]       ; one above its tallest operand
+    cmp dword [rbx + Comp.tree_h], COMP_SHALLOW
+    jae .check_height
 
 .loop:
     mov rdi, rbx
@@ -728,9 +736,23 @@ DEF_FUNC par_expr, PE_FRAME
     mov edx, [rbp - PE_START]
     extern ast_start_at
     call ast_start_at
-    jmp .loop
+    inc dword [rbx + Comp.tree_h]
+    cmp dword [rbx + Comp.tree_h], COMP_SHALLOW
+    jb .loop
+.check_height:
+    mov rdi, rbx
+    call par_height_ok
+    test eax, eax
+    jnz .loop
+    jmp .fail
 
 .done:
+    ; The caller sees the taller of this and what it had before.
+    mov eax, [rbp - PE_TREEH]
+    cmp eax, [rbx + Comp.tree_h]
+    jbe .height_kept
+    mov [rbx + Comp.tree_h], eax
+.height_kept:
     dec dword [rbx + Comp.depth]
     mov rax, [rbp - PE_LEFT]
     pop rbx
@@ -743,10 +765,11 @@ DEF_FUNC par_expr, PE_FRAME
     call par_syntax_error
     jmp .fail
 
-.too_deep:
+.check_depth:
     mov rdi, rbx
-    CSTRING rsi, "too many nested parentheses"
-    call par_syntax_error
+    call par_depth_ok
+    test eax, eax
+    jnz .depth_ok
 .fail:
     dec dword [rbx + Comp.depth]
     xor eax, eax
@@ -754,6 +777,63 @@ DEF_FUNC par_expr, PE_FRAME
     leave
     ret
 END_FUNC par_expr
+
+;; ============================================================================
+;; par_depth_ok(rdi = Comp *c) -> eax = 1 when the parser may recurse to
+;; Comp.depth, 0 after recording the MemoryError that says it may not
+;; ============================================================================
+DEF_FUNC par_depth_ok
+    mov eax, [rdi + Comp.depth]
+    cmp eax, COMP_MAX_DEPTH
+    jae .pdo_no
+    imul rax, rax, COMP_LEVEL_STACK
+    add rax, [gs:ThreadState.eval_stack_floor]
+    cmp rsp, rax
+    jb .pdo_no
+    mov eax, 1
+    leave
+    ret
+.pdo_no:
+    extern exc_MemoryError_type
+    lea rsi, [rel exc_MemoryError_type]
+    CSTRING rdx, "Parser stack overflowed - Python source too complex to parse"
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error             ; answers the 0 this does
+    leave
+    ret
+END_FUNC par_depth_ok
+
+;; ============================================================================
+;; par_height_ok(rdi = Comp *c) -> eax = 1 when the passes after the parser
+;; may walk a tree Comp.tree_h tall, 0 after recording the RecursionError
+;;
+;; The error is worded for what was asked for: the tree itself, or the code.
+;; ============================================================================
+DEF_FUNC par_height_ok
+    mov eax, [rdi + Comp.tree_h]
+    cmp eax, COMP_MAX_HEIGHT
+    jae .pho_no
+    imul rax, rax, COMP_LEVEL_STACK
+    add rax, [gs:ThreadState.eval_stack_floor]
+    cmp rsp, rax
+    jb .pho_no
+    mov eax, 1
+    leave
+    ret
+.pho_no:
+    extern exc_RecursionError_type
+    lea rsi, [rel exc_RecursionError_type]
+    CSTRING rdx, "maximum recursion depth exceeded during compilation"
+    CSTRING rcx, "maximum recursion depth exceeded during ast construction"
+    cmp dword [rdi + Comp.want_ast], 0
+    cmovne rdx, rcx
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error             ; answers the 0 this does
+    leave
+    ret
+END_FUNC par_height_ok
 
 ;; ============================================================================
 ;; par_number(Comp *c, Token *t) -> rax = Value, or 0 with an error recorded
