@@ -305,14 +305,13 @@ END_FUNC semlock_dealloc
 ;; ============================================================================
 ;; semlock_traverse(rdi = PySemLockObject*, r14 = visit callback) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL semlock_traverse, 8      ; + 1 push = 16-aligned
+DEF_FUNC_LOCAL semlock_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-.done:
+    mov rdi, rbx
+    mov esi, PySemLockObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret

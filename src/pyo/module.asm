@@ -1431,28 +1431,16 @@ END_FUNC namespace_dealloc
 ;; namespace_traverse(rdi = self, r14 = the visitor) -> nothing
 ;; The attributes, and for a subclass its class and its __slots__.
 ;; ============================================================================
-DEF_FUNC_LOCAL namespace_traverse
+DEF_FUNC_LOCAL namespace_traverse, 8    ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
     mov rbx, rdi
     mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
     extern gc_visit_inst_dict
     call gc_visit_inst_dict
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .nst_done
-    VISIT_PTR rax
-    mov r12d, PySimpleNamespaceObject_size
-.nst_slots:
-    mov rax, [rbx + PyObject.ob_type]
-    cmp r12, [rax + PyTypeObject.tp_basicsize]
-    jae .nst_done
-    mov rdi, [rbx + r12]
-    VISIT_V rdi, rax
-    add r12, 8
-    jmp .nst_slots
-.nst_done:
-    pop r12
+    mov rdi, rbx
+    mov esi, PySimpleNamespaceObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -1838,7 +1826,7 @@ section .text
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
 global module_traverse
-DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC module_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1846,13 +1834,9 @@ DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below
     VISIT_PTR rdi
     mov rdi, [rbx + PyModuleObject.mod_name]
     VISIT_PTR rdi
-    ; ModuleType heap subclasses hold a counted reference to ob_type.
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .no_type
-    VISIT_PTR rax
-.no_type:
-
+    mov rdi, rbx
+    mov esi, PyModuleObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret

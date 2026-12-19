@@ -52,6 +52,7 @@ extern coro_type
 extern gen_gc_finalize
 extern weakref_live
 extern weakref_detach_for_gc
+extern weakref_trash_clear
 extern weakref_run_callbacks
 extern rt_threaded
 extern rt_mutex_lock
@@ -1841,6 +1842,8 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     je .snap_wr_done
     mov r13, [rbx + PyGC_Head.gc_next]
     lea rdi, [rbx + GC_HEAD_SIZE]
+    call weakref_trash_clear
+    lea rdi, [rbx + GC_HEAD_SIZE]
     call weakref_detach_for_gc
     test rax, rax
     jz .snap_wr_next
@@ -2988,6 +2991,46 @@ DEF_FUNC gc_visit_inst_dict
     leave
     ret
 END_FUNC gc_visit_inst_dict
+
+;; ============================================================================
+;; gc_visit_subclass(rdi = object, rsi = the size its static type gives it,
+;;                   r14 = visit callback) -> nothing
+;;
+;; What a heap subclass adds to an instance of a static type: the reference to
+;; the class, and every word past the static size -- __slots__ values, and a
+;; __dict__ that may be private.  The tp_traverse of a static type that can be
+;; subclassed ends with this; for an instance of the type itself it is a no-op.
+;; ============================================================================
+DEF_FUNC gc_visit_subclass, 8           ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx + PyObject.ob_type]
+    test dword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .done
+    VISIT_PTR r13
+.word:
+    cmp r12, [r13 + PyTypeObject.tp_basicsize]
+    jae .done
+    mov rdi, [rbx + r12]
+    cmp r12, [r13 + PyTypeObject.tp_dictoffset]
+    je .dict
+    VISIT_V rdi, rax
+    jmp .next
+.dict:
+    call gc_visit_inst_dict
+.next:
+    add r12, 8
+    jmp .word
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_visit_subclass
 
 ;; ============================================================================
 ;; gc_drain_deferred_fixpoint() -> void

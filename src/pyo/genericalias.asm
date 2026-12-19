@@ -130,12 +130,6 @@ DEF_FUNC generic_alias_new_for
     mov rax, r12
     INCREF_V rax, rcx
 .gan_args_owned:
-    ; A heaptype subclass is named by its instances and must be held.
-    IS_TYPE r13, generic_alias_type
-    je .gan_done
-    mov rdi, r13
-    call obj_incref
-.gan_done:
     pop rax
     pop r14
     pop r13
@@ -168,22 +162,56 @@ global generic_alias_dealloc
 DEF_FUNC generic_alias_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
-    mov rdi, [rbx + PyGenericAliasObject.ga_origin]
-    test rdi, rdi
-    jz .gad_args
-    DECREF_V rdi, rcx
-.gad_args:
-    mov rax, [rbx + PyGenericAliasObject.ga_args]
-    test rax, rax
-    jz .gad_free
-    DECREF_V rax, rcx
-.gad_free:
+    extern gc_untrack
+    call gc_untrack
     mov rdi, rbx
-    call ap_free
+    call generic_alias_clear
+    mov rdi, rbx
+    extern gc_dealloc
+    call gc_dealloc
     pop rbx
     leave
     ret
 END_FUNC generic_alias_dealloc
+
+;; ============================================================================
+;; generic_alias_clear(rdi = the alias) -> nothing; both fields released
+;;
+;; With generic_alias_traverse, what frees a class that names itself in its
+;; own annotations: `class C: x: list[C]`.  union_type shares the pair.
+;; ============================================================================
+global generic_alias_clear
+DEF_FUNC generic_alias_clear, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    xor eax, eax
+    xchg rax, [rbx + PyGenericAliasObject.ga_origin]
+    XDECREF_V rax, rcx
+    xor eax, eax
+    xchg rax, [rbx + PyGenericAliasObject.ga_args]
+    XDECREF_V rax, rcx
+    pop rbx
+    leave
+    ret
+END_FUNC generic_alias_clear
+
+;; generic_alias_traverse(rdi = the alias, r14 = visit callback) -> nothing
+global generic_alias_traverse
+DEF_FUNC generic_alias_traverse, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + PyGenericAliasObject.ga_origin]
+    VISIT_V rax, rcx
+    mov rax, [rbx + PyGenericAliasObject.ga_args]
+    VISIT_V rax, rcx
+    mov rdi, rbx
+    mov esi, PyGenericAliasObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
+    pop rbx
+    leave
+    ret
+END_FUNC generic_alias_traverse
 
 ;; ============================================================================
 ;; generic_alias_construct(rdi = type, rsi = args, rdx = nargs)
@@ -246,7 +274,6 @@ END_FUNC generic_alias_iter
 DEF_FUNC_LOCAL ga_iter_dealloc, 8
     push rbx
     mov rbx, rdi
-    extern gc_untrack
     call gc_untrack
     mov rdi, [rbx + GAITER_OBJ]
     test rdi, rdi
@@ -255,7 +282,6 @@ DEF_FUNC_LOCAL ga_iter_dealloc, 8
     call obj_decref
 .done:
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
     pop rbx
     leave
@@ -3389,10 +3415,10 @@ generic_alias_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq generic_alias_traverse   ; tp_traverse
+    dq generic_alias_clear      ; tp_clear
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

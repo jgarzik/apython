@@ -1619,10 +1619,84 @@ DEF_FUNC_LOCAL ref_traverse, 8            ; 1 push, so rsp is 16-aligned
     mov rbx, rdi
     mov rax, [rbx + PyWeakRefObject.wr_callback]
     VISIT_V rax, rcx
+    mov rdi, rbx
+    mov esi, PyWeakRefObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
 END_FUNC ref_traverse
+
+;; ============================================================================
+;; ref_unlink(rdi = a ref) -> nothing; it refers to nothing from here on
+;;
+;; weakref_lock is held by the caller.
+;; ============================================================================
+DEF_FUNC_LOCAL ref_unlink, 8            ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyWeakRefObject.wr_object]
+    mov qword [rbx + PyWeakRefObject.wr_object], 0
+    test rdi, rdi
+    jz .ru_unlinked
+    call weakref_chain
+    test rax, rax
+    jz .ru_unlinked
+    mov rcx, [rax + PyListObject.ob_size]
+    mov rdx, [rax + PyListObject.ob_item]
+    xor r8d, r8d
+.ru_scan:
+    cmp r8, rcx
+    jge .ru_unlinked
+    cmp [rdx + r8*8], rbx
+    je .ru_hit
+    inc r8
+    jmp .ru_scan
+.ru_hit:
+    ; Close the gap in order.  A hole left here was scanned by every later
+    ; creation, so a live referent whose references kept dying made
+    ; weakref.ref() quadratic and grew its chain without bound.
+    dec rcx
+    mov [rax + PyListObject.ob_size], rcx
+.ru_shift:
+    cmp r8, rcx
+    jae .ru_shifted
+    mov r9, [rdx + r8*8 + 8]
+    mov [rdx + r8*8], r9
+    inc r8
+    jmp .ru_shift
+.ru_shifted:
+    mov qword [rdx + rcx*8], 0
+.ru_unlinked:
+    pop rbx
+    leave
+    ret
+END_FUNC ref_unlink
+
+;; ============================================================================
+;; weakref_trash_clear(rdi = an unreachable object) -> nothing
+;;
+;; A reference that is itself garbage is cleared before any finalizer runs,
+;; so a __del__ in the same garbage cannot reach a live object through one
+;; whose callback is never going to be called.  Safe inside STW.
+;; ============================================================================
+DEF_FUNC weakref_trash_clear, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel ref_traverse]
+    cmp [rax + PyTypeObject.tp_traverse], rcx
+    jne .done                   ; neither a ref, a proxy nor a subclass of one
+    mov rbx, rdi
+    WR_LOCK
+    mov rdi, rbx
+    call ref_unlink
+    WR_UNLOCK
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC weakref_trash_clear
 
 ;; ============================================================================
 ;; ref_clear(rdi = a ref) -> nothing; the callback released and the field zeroed
@@ -1638,39 +1712,8 @@ DEF_FUNC ref_clear
     ; Unlink from referent's chain and detach callback under weakref_lock,
     ; then release callback strictly outside the lock.
     WR_LOCK
-    mov rdi, [rbx + PyWeakRefObject.wr_object]
-    mov qword [rbx + PyWeakRefObject.wr_object], 0
-    test rdi, rdi
-    jz .rc_unlinked
-    call weakref_chain
-    test rax, rax
-    jz .rc_unlinked
-    mov rcx, [rax + PyListObject.ob_size]
-    mov rdx, [rax + PyListObject.ob_item]
-    xor r8d, r8d
-.rc_scan:
-    cmp r8, rcx
-    jge .rc_unlinked
-    cmp [rdx + r8*8], rbx
-    je .rc_hit
-    inc r8
-    jmp .rc_scan
-.rc_hit:
-    ; Close the gap in order.  A hole left here was scanned by every later
-    ; creation, so a live referent whose references kept dying made
-    ; weakref.ref() quadratic and grew its chain without bound.
-    dec rcx
-    mov [rax + PyListObject.ob_size], rcx
-.rc_shift:
-    cmp r8, rcx
-    jae .rc_shifted
-    mov r9, [rdx + r8*8 + 8]
-    mov [rdx + r8*8], r9
-    inc r8
-    jmp .rc_shift
-.rc_shifted:
-    mov qword [rdx + rcx*8], 0
-.rc_unlinked:
+    mov rdi, rbx
+    call ref_unlink
     mov r12, [rbx + PyWeakRefObject.wr_callback]
     mov qword [rbx + PyWeakRefObject.wr_callback], 0
     WR_UNLOCK

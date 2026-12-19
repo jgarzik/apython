@@ -8,6 +8,8 @@
 %include "object.inc"
 extern str_type
 extern generic_alias_dealloc
+extern generic_alias_traverse
+extern generic_alias_clear
 
 extern descr_alloc
 extern ap_strcmp
@@ -3054,10 +3056,10 @@ union_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq TYPE_FLAG_FINAL              ; tp_flags
+    dq TYPE_FLAG_FINAL | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq generic_alias_traverse   ; tp_traverse
+    dq generic_alias_clear      ; tp_clear
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -3230,6 +3232,10 @@ DEF_FUNC_LOCAL staticmethod_traverse, 8
 .smt_dict:
     mov rdi, [rbx + PyStaticMethodObject.sm_dict]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, PyStaticMethodObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -3264,6 +3270,9 @@ DEF_FUNC_LOCAL classmethod_traverse, 8
 .cmt_dict:
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, PyClassMethodObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -3297,6 +3306,9 @@ DEF_FUNC_LOCAL property_traverse, 8        ; rsp 16-aligned at the call the macr
     VISIT_V rax, rcx
     mov rax, [rbx + PyPropertyObject.prop_doc]
     VISIT_V rax, rcx
+    mov rdi, rbx
+    mov esi, PyPropertyObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret

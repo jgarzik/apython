@@ -259,10 +259,8 @@ DEF_FUNC_LOCAL pk_dealloc, 0            ; + 2 pushes = 16, 16-aligned
 END_FUNC pk_dealloc
 
 ;; pk_traverse(rdi = self) -> void (GC visitor callback in r14)
-DEF_FUNC_LOCAL pk_traverse, 8           ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL pk_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PK_IMPL]
@@ -271,25 +269,10 @@ DEF_FUNC_LOCAL pk_traverse, 8           ; + 3 pushes = 32, 16-aligned
     VISIT_V rdi, rax
     mov rdi, [rbx + PK_DICT]
     call gc_visit_inst_dict
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .pkt_tail
-    VISIT_PTR rax
-.pkt_tail:
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PK_OBJ_SIZE
-.pkt_loop:
-    cmp r13, r12
-    jae .pkt_done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .pkt_loop
-.pkt_done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PK_OBJ_SIZE
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret

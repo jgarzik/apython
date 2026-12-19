@@ -732,8 +732,8 @@ END_FUNC enumerate_iternext
 ;;
 ;; All wrapper iterators are GC-tracked so reference cycles through them are
 ;; collected.  enumerate and reversed hold one owned pointer at IT_FIELD1 (+24)
-;; and a raw integer at IT_FIELD2 (+32), so they reuse iter_traverse_one and
-;; iter_clear_one unchanged.  The other three need their own:
+;; and a raw integer at IT_FIELD2 (+32), so they share iter_sub_traverse and
+;; need no clear of their own.  The other three do:
 ;;
 ;;   filter  two owned pointers, and the first is legitimately NULL for
 ;;           filter(None, xs), so a clear must not read 0 as "already done"
@@ -758,6 +758,10 @@ DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros
 .ft_iter:
     mov rdi, [rbx + IT_FIELD2]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, ITER_OBJ_SIZE
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -786,10 +790,13 @@ END_FUNC filter_clear
 
 ;; iters_array_traverse(rdi = self) -> nothing
 ;; zip: an iterator array at IT_FIELD1 (+24) walked by a count at IT_FIELD2 (+32).
-DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+IAT_SELF  equ 8
+IAT_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL iters_array_traverse, IAT_FRAME
     push rbx
     push r12
     push r13
+    mov [rbp - IAT_SELF], rdi
     mov rbx, [rdi + IT_FIELD1]
     mov r12, [rdi + IT_FIELD2]
     test rbx, rbx
@@ -803,12 +810,29 @@ DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the m
     inc r13
     jmp .iat_loop
 .iat_done:
+    mov rdi, [rbp - IAT_SELF]
+    mov esi, ZIP_OBJ_SIZE
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC iters_array_traverse
+
+;; iter_sub_traverse(rdi = self, r14 = visit callback) -> nothing
+;; enumerate and reversed: the one iterator, and what a subclass adds
+DEF_FUNC_LOCAL iter_sub_traverse, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call iter_traverse_one
+    mov rdi, rbx
+    mov esi, ITER_OBJ_SIZE
+    call gc_visit_subclass
+    pop rbx
+    leave
+    ret
+END_FUNC iter_sub_traverse
 
 ;; iters_array_clear(rdi = self) -> nothing
 IAC_S1    equ 16            ; spill slots, by nesting depth
@@ -869,6 +893,9 @@ DEF_FUNC_LOCAL map_traverse      ; + 4 pushes = 32, 16-aligned at every VISIT ca
     inc r15
     jmp .mt_loop
 .mt_done:
+    mov rdi, rbx
+    mov esi, MAP_OBJ_SIZE
+    call gc_visit_subclass
     pop r15
     pop r13
     pop r12
@@ -2960,7 +2987,7 @@ enumerate_iter_type:
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
+    dq iter_sub_traverse                        ; tp_traverse
     dq enumerate_clear                          ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
@@ -3188,7 +3215,7 @@ reversed_iter_type:
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
+    dq iter_sub_traverse                        ; tp_traverse
     dq iter_clear_one                           ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots

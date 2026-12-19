@@ -812,19 +812,10 @@ DEF_FUNC_LOCAL deque_traverse, 8        ; + 3 pushes = 32, 16-aligned
     VISIT_V rdi, rax
     jmp .elements
 .fields:
-    mov r13, [rbx + PyObject.ob_type]
-    test dword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR r13
-    mov r12d, PyDequeObject_size
-.tail:
-    cmp r12, [r13 + PyTypeObject.tp_basicsize]
-    jae .done
-    mov rdi, [rbx + r12]
-    add r12, 8
-    VISIT_V rdi, rax
-    jmp .tail
-.done:
+    mov rdi, rbx
+    mov esi, PyDequeObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx

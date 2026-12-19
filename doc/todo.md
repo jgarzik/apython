@@ -20,6 +20,13 @@ entry in the commit that fixes it and adds its test.
   CPython has member descriptors, so `inspect.ismemberdescriptor` and the
   refusal of a store differ.
 
+### Python stand-ins that show
+
+- A subclass of `itertools.chain`, `count`, `cycle` or `groupby` cannot
+  declare `__dict__` or `__weakref__` in its `__slots__`, and
+  `operator.itemgetter` can be subclassed.
+- `collections.defaultdict.__doc__` is `None`.
+
 ### Cause not yet known
 
 - `test_zipfile` `PyZipFileTests.test_write_pyfile_bad_syntax` failed once in

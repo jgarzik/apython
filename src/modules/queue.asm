@@ -253,22 +253,10 @@ DEF_FUNC_LOCAL sq_traverse, 8           ; + 3 pushes = 32, 16-aligned
     jmp .buf_loop
 
 .v_type:
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PySimpleQueueObject_size
-.tail_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .tail_loop
-
-.done:
+    mov rdi, rbx
+    mov esi, PySimpleQueueObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx

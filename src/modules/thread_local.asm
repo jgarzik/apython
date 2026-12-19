@@ -449,10 +449,8 @@ END_FUNC local_ldict
 ;; ============================================================================
 ;; local_traverse(rdi = PyThreadLocalObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL local_traverse, 8    ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL local_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyThreadLocalObject.args]
@@ -461,32 +459,10 @@ DEF_FUNC_LOCAL local_traverse, 8    ; + 3 pushes = 32, 16-aligned
     VISIT_PTR rdi
     mov rdi, [rbx + PyThreadLocalObject.dummies]
     VISIT_PTR rdi
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyThreadLocalObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rcx, [rbx + PyObject.ob_type]
-    cmp r13, [rcx + PyTypeObject.tp_dictoffset]
-    je .vt_dict
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    jmp .vt_next
-.vt_dict:
-    mov rdi, [rbx + r13]
-    call gc_visit_inst_dict
-.vt_next:
-    add r13, 8
-    jmp .vt_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyThreadLocalObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret

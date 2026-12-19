@@ -985,30 +985,10 @@ DEF_FUNC_LOCAL struct_traverse, 8 ; + 3 pushes (rbx, r12, r13) = 32, 16-aligned
     push r12
     push r13
     mov rbx, rdi
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyStructObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rcx, [rbx + PyObject.ob_type]
-    cmp r13, [rcx + PyTypeObject.tp_dictoffset]
-    je .vt_dict
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    jmp .vt_next
-.vt_dict:
-    mov rdi, [rbx + r13]
-    call gc_visit_inst_dict
-.vt_next:
-    add r13, 8
-    jmp .vt_loop
-.done:
+    mov rdi, rbx
+    mov esi, PyStructObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx

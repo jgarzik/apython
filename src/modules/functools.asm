@@ -562,10 +562,8 @@ END_FUNC partial_dealloc
 
 ;; partial_traverse(rdi = self) -> void
 ;; tp_traverse slot (apython GC ABI: visitor callback in r14).
-DEF_FUNC_LOCAL partial_traverse, 8      ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL partial_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyPartialObject.p_func]
@@ -577,26 +575,10 @@ DEF_FUNC_LOCAL partial_traverse, 8      ; + 3 pushes = 32, 16-aligned
     mov rdi, [rbx + PyPartialObject.p_dict]
     extern gc_visit_inst_dict
     call gc_visit_inst_dict
-
-    ; Visit heap subclass type and any subclass __slots__ past PyPartialObject_size
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .v_tail
-    VISIT_PTR rax
-.v_tail:
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyPartialObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .vt_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyPartialObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret

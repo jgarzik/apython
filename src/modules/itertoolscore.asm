@@ -410,6 +410,10 @@ DEF_FUNC_LOCAL islice_traverse, 8       ; + 1 push (rbx) = 16, 16-aligned
     jz .it_done
     VISIT_PTR rdi
 .it_done:
+    mov rdi, rbx
+    mov esi, PyISliceObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
