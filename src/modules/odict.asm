@@ -1306,12 +1306,18 @@ DEF_FUNC_LOCAL odict_richcompare, ORC_FRAME
     cmp eax, ecx
     jne .as_dicts               ; the contents already differ
 
+    ; A node is only read under its own lock, after the state has been seen
+    ; to be the one the node was found in.
+    OBJ_LOCK rbx
     mov rax, [rbx + PyODictObject.od_state]
     mov [rbp - ORC_STATEA], rax
+    mov r14, [rbx + PyODictObject.od_first]
+    OBJ_UNLOCK rbx
+    OBJ_LOCK r12
     mov rax, [r12 + PyODictObject.od_state]
     mov [rbp - ORC_STATEB], rax
-    mov r14, [rbx + PyODictObject.od_first]
     mov r15, [r12 + PyODictObject.od_first]
+    OBJ_UNLOCK r12
 .loop:
     test r14, r14
     jz .end_a
@@ -1324,6 +1330,7 @@ DEF_FUNC_LOCAL odict_richcompare, ORC_FRAME
     mov rax, [r14 + ODictNode.key]
     INCREF_V rax, rcx
     mov [rbp - ORC_KEYA], rax
+    mov r14, [r14 + ODictNode.next]
     OBJ_UNLOCK rbx
     OBJ_LOCK r12
     mov rax, [r12 + PyODictObject.od_state]
@@ -1332,6 +1339,7 @@ DEF_FUNC_LOCAL odict_richcompare, ORC_FRAME
     mov rax, [r15 + ODictNode.key]
     INCREF_V rax, rcx
     mov [rbp - ORC_KEYB], rax
+    mov r15, [r15 + ODictNode.next]
     OBJ_UNLOCK r12
     mov rdi, [rbp - ORC_KEYA]
     mov rsi, [rbp - ORC_KEYB]
@@ -1352,8 +1360,6 @@ DEF_FUNC_LOCAL odict_richcompare, ORC_FRAME
     jne .mutated
     cmp dword [rbp - ORC_NODEB], 0
     je .differ
-    mov r14, [r14 + ODictNode.next]
-    mov r15, [r15 + ODictNode.next]
     jmp .loop
 .end_a:
     test r15, r15
@@ -1951,9 +1957,11 @@ DEF_FUNC_LOCAL od_get_dict
     push rbx
     push r12
     mov rbx, rdi
+    OBJ_LOCK rbx
     mov r12, [rbx + PyODictObject.od_dict]
     test r12, r12
     jnz .have
+    OBJ_UNLOCK rbx
     call dict_new
     mov r12, rax
     mov rdi, rax
@@ -1963,22 +1971,24 @@ DEF_FUNC_LOCAL od_get_dict
     test rcx, rcx
     jnz .raced
     mov [rbx + PyODictObject.od_dict], r12
-    OBJ_UNLOCK rbx
-    jmp .have
-.raced:
-    OBJ_UNLOCK rbx
-    mov rdi, r12
-    mov r12, rcx
-    call obj_decref
 .have:
+    INCREF_OBJ r12, rcx
+    OBJ_UNLOCK rbx
+.owned:
     mov rdi, r12
     call dict_materialize_private
-    INCREF_OBJ r12, rcx
     mov rax, r12
     pop r12
     pop rbx
     leave
     ret
+.raced:
+    INCREF_OBJ rcx, rax
+    OBJ_UNLOCK rbx
+    mov rdi, r12
+    mov r12, rcx
+    call obj_decref
+    jmp .owned
 END_FUNC od_get_dict
 
 ;; od_set_dict(rdi = od, rsi = a dict Value, or 0 to delete) -> rax = 0
@@ -1993,7 +2003,9 @@ DEF_FUNC_LOCAL od_set_dict
     jz .refused
     INCREF_OBJ rsi, rax
     OBJ_LOCK rdi
+    OBJ_LOCK rdi
     xchg rsi, [rdi + PyODictObject.od_dict]
+    OBJ_UNLOCK rdi
     OBJ_UNLOCK rdi
     test rsi, rsi
     jz .done
@@ -2110,20 +2122,39 @@ DEF_FUNC_BARE_LOCAL odict_view_reversed
     jmp od_iter_new
 END_FUNC odict_view_reversed
 
+;; iter_clear_seq(rdi = odict_iterator) -> nothing; ends the iteration, and
+;;   of two threads that get here only one drops the reference
+DEF_FUNC_LOCAL iter_clear_seq
+    xor eax, eax
+    xchg rax, [rdi + PyODictIterObject.it_seq]
+    test rax, rax
+    jz .done
+    mov rdi, rax
+    call obj_decref
+.done:
+    leave
+    ret
+END_FUNC iter_clear_seq
+
 ;; ============================================================================
 ;; odict_iter_next(rdi = odict_iterator) -> rax = the next Value, owned
 ;; Fails: 0?
 ;; ============================================================================
 OIN_VAL   equ 8
-OIN_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+OIN_RES   equ 16
+OIN_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL odict_iter_next, OIN_FRAME
     push rbx
     push r12
     push r13
     mov rbx, rdi
+    ; Held across the step: the thread that ends the iteration drops it_seq.
+    OBJ_LOCK rbx
     mov r12, [rbx + PyODictIterObject.it_seq]
     test r12, r12
-    jz .stop
+    jz .over
+    INCREF_OBJ r12, rax
+    OBJ_UNLOCK rbx
     OBJ_LOCK r12
     mov rsi, [rbx + PyODictIterObject.it_node]
     test rsi, rsi
@@ -2183,6 +2214,11 @@ DEF_FUNC_LOCAL odict_iter_next, OIN_FRAME
     mov rdx, [rbp - OIN_VAL]
     mov [rcx + 8], rdx
 .out:
+    mov [rbp - OIN_RES], rax
+    mov rdi, r12
+    call obj_decref
+    mov rax, [rbp - OIN_RES]
+.return:
     pop r13
     pop r12
     pop rbx
@@ -2242,19 +2278,21 @@ DEF_FUNC_LOCAL odict_iter_next, OIN_FRAME
     OBJ_UNLOCK r12
     FAIL exc_RuntimeError_type, "OrderedDict changed size during iteration", .stop
 .mutated:
-    mov qword [rbx + PyODictIterObject.it_seq], 0
     OBJ_UNLOCK r12
-    mov rdi, r12
-    call obj_decref
+    mov rdi, rbx
+    call iter_clear_seq
     FAIL exc_RuntimeError_type, "OrderedDict mutated during iteration", .stop
 .finished:
-    mov qword [rbx + PyODictIterObject.it_seq], 0
     OBJ_UNLOCK r12
-    mov rdi, r12
-    call obj_decref
+    mov rdi, rbx
+    call iter_clear_seq
 .stop:
     RET_NULL
     jmp .out
+.over:
+    OBJ_UNLOCK rbx
+    RET_NULL
+    jmp .return
 END_FUNC odict_iter_next
 
 ;; od_iter_dealloc(rdi = odict_iterator) -> nothing
@@ -2290,6 +2328,7 @@ DEF_FUNC_LOCAL od_iter_reduce
     jz .out
     mov r12, rax
     mov ecx, PyObject_size
+    OBJ_LOCK rbx
 .copy:
     mov rdx, [rbx + rcx]
     mov [r12 + rcx], rdx
@@ -2301,6 +2340,7 @@ DEF_FUNC_LOCAL od_iter_reduce
     jz .list
     INCREF_OBJ rdx, rcx
 .list:
+    OBJ_UNLOCK rbx
     mov rdi, r12
     call gc_track
     mov rdi, r12
