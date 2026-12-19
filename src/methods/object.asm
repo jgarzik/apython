@@ -2711,3 +2711,57 @@ DEF_FUNC bytes_method_new
     ret
 END_FUNC bytes_method_new
 
+;; The date types, whose objects are all real ones: no immediates to unbox.
+extern timedelta_type
+extern date_type
+extern dtime_type
+extern datetime_type
+extern timezone_type
+extern iso_calendar_type
+DEF_DUNDER_STRREPR iso_calendar, repr, "__repr__"
+DEF_DUNDER_STRREPR timedelta, repr, "__repr__"
+DEF_DUNDER_STRREPR timedelta, str, "__str__"
+DEF_DUNDER_HASH timedelta
+DEF_RICHCMP_PAIR timedelta
+DEF_DUNDER_STRREPR date, repr, "__repr__"
+DEF_DUNDER_STRREPR date, str, "__str__"
+DEF_DUNDER_HASH date
+DEF_RICHCMP_PAIR date
+DEF_DUNDER_STRREPR dtime, repr, "__repr__"
+DEF_DUNDER_STRREPR dtime, str, "__str__"
+DEF_DUNDER_HASH dtime
+DEF_RICHCMP_PAIR dtime
+DEF_DUNDER_STRREPR datetime, repr, "__repr__"
+DEF_DUNDER_STRREPR datetime, str, "__str__"
+DEF_DUNDER_HASH datetime
+DEF_RICHCMP_PAIR datetime
+DEF_DUNDER_STRREPR timezone, repr, "__repr__"
+DEF_DUNDER_STRREPR timezone, str, "__str__"
+DEF_DUNDER_HASH timezone
+DEF_RICHCMP_PAIR timezone
+DEF_DUNDER_BINARY timedelta, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY date, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY date, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY date, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY date, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY datetime, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY datetime, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY datetime, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY datetime, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, mul, nb_multiply, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rmul, nb_multiply, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, mod, nb_remainder, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rmod, nb_remainder, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, floordiv, nb_floor_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rfloordiv, nb_floor_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, truediv, nb_true_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rtruediv, nb_true_divide, 1, dunder_operand_any
+DEF_DUNDER_DIVMOD timedelta, divmod, 0, dunder_operand_any
+DEF_DUNDER_DIVMOD timedelta, rdivmod, 1, dunder_operand_any
+DEF_DUNDER_UNARY timedelta, neg, nb_negative
+DEF_DUNDER_UNARY timedelta, pos, nb_positive
+DEF_DUNDER_UNARY timedelta, abs, nb_absolute
+DEF_DUNDER_BOOL timedelta

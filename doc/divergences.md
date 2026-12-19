@@ -84,12 +84,11 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **`_datetime` and `_decimal` are aliases; `_zoneinfo` is absent.** `_datetime`
-  and `_decimal` re-export the pure-Python stdlib implementations so that
+- **`_decimal` is an alias; `_zoneinfo` is absent.** `_decimal` re-exports the
+  pure-Python stdlib implementation so that
   `test.support.import_fresh_module` succeeds, and `zoneinfo` uses its
-  pure-Python `zoneinfo._zoneinfo` fallback. C-extension-specific whitebox and
-  descriptor-type tests (`test_decimal` `CWhitebox`/`CCoverage`,
-  `datetime.timedelta.days` as a `member_descriptor`, and
+  pure-Python `zoneinfo._zoneinfo` fallback. C-extension-specific whitebox
+  tests (`test_decimal` `CWhitebox`/`CCoverage` and
   `test_zoneinfo.ExtensionBuiltTest.test_cache_location`) reflect that
   difference. See [lib/README.md](../lib/README.md).
 - **SHAKE digest lengths are validated.** `_hashlib.HASHXOF.digest(n)` and

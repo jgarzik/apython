@@ -36,6 +36,7 @@ import zlib
 import array
 import _bisect
 import _csv
+import _datetime
 import _heapq
 import _io
 import errno
@@ -101,6 +102,9 @@ core_types = [
     _curses.window,
     _pickle.Pickler, _pickle.Unpickler, _pickle.PickleBuffer,
     _csv.Dialect, _csv.Reader, _csv.Writer,
+    _datetime.timedelta, _datetime.date, _datetime.time,
+    _datetime.datetime, _datetime.tzinfo, _datetime.timezone,
+    type(_datetime.date.min.isocalendar()),
 ]
 for tp in core_types:
     tname = tp.__name__
@@ -145,6 +149,7 @@ native_mods = [
     ("_struct", _struct),
     ("_bisect", _bisect),
     ("_csv", _csv),
+    ("_datetime", _datetime),
     ("_heapq", _heapq),
     ("_signal", signal),
     ("signal", signal),

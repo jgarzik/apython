@@ -52,12 +52,11 @@ Follow an existing pair when adding one.
 
 ## Alias modules
 
-`_datetime.py` and `_decimal.py` stand in for CPython's C accelerators.
+`_decimal.py` stands in for CPython's C accelerator.
 `test.support.import_fresh_module` returns `None` when a module in its `fresh`
 list cannot be imported, and the test file then dies at import.
 
 - An alias re-exports the pure-Python implementation. It is no faster, and
   nothing measured through it is native speed.
 - An alias must survive both halves of `import_fresh_module`: once with the
-  accelerator blocked and once with the pure module blocked. `_datetime`
-  therefore loads `_pydatetime`'s source when the import is refused.
+  accelerator blocked and once with the pure module blocked.

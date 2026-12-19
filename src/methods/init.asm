@@ -2835,6 +2835,7 @@ global mn___setstate__
 mn___setstate__: db "__setstate__", 0
 global mn___length_hint__
 mn___length_hint__: db "__length_hint__", 0
+global mn___reduce_ex__
 mn___reduce_ex__: db "__reduce_ex__", 0
 mn___getitem__: db "__getitem__", 0
 mn___setitem__: db "__setitem__", 0
@@ -2905,6 +2906,7 @@ global mn___hash__
 mn___hash__:    db "__hash__", 0
 mn___subclasshook__: db "__subclasshook__", 0
 mn___getstate__: db "__getstate__", 0
+global mn___getattribute__
 mn___getattribute__: db "__getattribute__", 0
 mn___delattr__: db "__delattr__", 0
 mn___setattr__: db "__setattr__", 0
@@ -2969,6 +2971,7 @@ global mn___rmul__
 mn___rmul__:    db "__rmul__", 0
 mn___iadd__:    db "__iadd__", 0
 mn___init__:    db "__init__", 0
+global mn___str__
 mn___str__:     db "__str__", 0
 mn___class_getitem__: db "__class_getitem__", 0
 mn___repr__:    db "__repr__", 0

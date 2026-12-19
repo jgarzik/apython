@@ -1403,7 +1403,7 @@ section .text
 ;; ---- tuple_traverse ----
 ;; tuple_traverse(rdi = PyTupleObject *self, r14 = visit) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL tuple_traverse
+DEF_FUNC tuple_traverse
     push rbx
     push r12
     push r13

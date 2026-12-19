@@ -1301,6 +1301,10 @@ TYPE_FLAG_IMMUTABLETYPE       equ (1 << 38)
 ; dict and slots show: object.__reduce_ex__ refuses it and what derives from it.
 TYPE_FLAG_OPAQUE_BIT          equ 39
 TYPE_FLAG_OPAQUE              equ (1 << TYPE_FLAG_OPAQUE_BIT)
+; A static type whose dict has a __format__ that is not the spec
+; mini-language's.  It is bit 8 of the upper half.
+TYPE_FLAG_OWN_FORMAT_HI       equ (1 << 8)
+TYPE_FLAG_OWN_FORMAT          equ (TYPE_FLAG_OWN_FORMAT_HI << 32)
 
 TYPE_FLAG_BUILTIN_SUB_MASK equ \
     (TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \

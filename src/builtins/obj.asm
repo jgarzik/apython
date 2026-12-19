@@ -2685,7 +2685,10 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_OBJ]
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .fmt_own_format
+    test dword [rax + PyTypeObject.tp_flags + 4], TYPE_FLAG_OWN_FORMAT_HI
     jz .fmt_apply_spec
+.fmt_own_format:
     mov rsi, [rbp - FMT_SPEC]
     extern dunder_call_2
     lea rdx, [rel fmt_dunder_name]

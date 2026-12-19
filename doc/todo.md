@@ -8,8 +8,6 @@ entry in the commit that fixes it and adds its test.
 ### Missing names
 
 - Modules: `_zoneinfo`, `ossaudiodev`.
-- Reflected `datetime.timedelta` methods: `__rdivmod__`, `__rfloordiv__`,
-  `__rmod__`, `__rtruediv__`.
 - Members readable on an instance but absent from its type, so `inspect` and
   `mock` cannot see them: `SystemExit.code`, `ImportError.msg`,
   `os.DirEntry.path`, `decimal.Context` fields,
@@ -28,7 +26,9 @@ entry in the commit that fixes it and adds its test.
 - Slot wrappers (`__repr__`, `__eq__` and the orderings, `__hash__`, set
   operations) are absent from `function`, `method`, `code`, `cell`,
   `mappingproxy`, the dict views, the alias types and `SimpleNamespace`.
-- `sys.flags` and the other `sys` structseqs have no docstring.
+- `sys.flags` and the other `sys` structseqs have no docstring, and member
+  descriptors (`slice.start`, `timedelta.days`, `re.Pattern.flags`) have none
+  either.
 
 ### Python stand-ins that show
 
@@ -62,8 +62,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Python stand-ins that need a native module:**
-  `datetime`, `decimal`.
+- **Python stand-in that needs a native module:** `decimal`.
 - **Native or mixed paths to profile:** `itertools` combinatorics,
   `unicodedata.normalize`, small `hashlib` digests, `subprocess`, `tokenize`,
   `contextvars`, `sqlite3`, `operator` getters, `re.search`, and weak
@@ -74,6 +73,9 @@ the work each needs:
 - Building many live containers costs more than CPython once the collector
   runs: a million tuples, and a million plain instances. With the collector
   off the tuple case is faster than CPython.
+- `exec("def f(): return 0", {})` in a loop makes cyclic garbage and never
+  starts an automatic collection, so memory grows until `gc.collect()`; some
+  frees are counted that were never counted as allocations.
 - A plain instance uses more than twice CPython's memory. A `__slots__`
   instance uses less.
 
