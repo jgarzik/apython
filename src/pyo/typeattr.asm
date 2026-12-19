@@ -978,7 +978,7 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
     jmp .tsb_fail
 .tsb_final_err:
-    mov rdi, [rbx + PyTypeObject.tp_name]
+    mov rdi, rbx
     extern set_final_base
     call set_final_base
     jmp .tsb_fail

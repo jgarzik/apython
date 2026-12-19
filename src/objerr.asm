@@ -82,30 +82,43 @@ DEF_FUNC set_typed_message
 END_FUNC set_typed_message
 
 ;; ============================================================================
-;; set_final_base(rdi = the type's name, as a C string)
-;;   -> rax = 0, always, with the exception pending:
-;;      the message, as a TypeError
+;; set_final_base(rdi = the type) -> rax = 0, always, with the TypeError pending
 ;;
 ;; "type 'bool' is not an acceptable base type", for a type CPython gives no
-;; Py_TPFLAGS_BASETYPE.
+;; Py_TPFLAGS_BASETYPE.  A stand-in for a C type goes by that type's whole name,
+;; "type '_bz2.BZ2Compressor'": a static type's name holds what CPython's does.
 ;; ============================================================================
-RFB_BUF   equ 176
-RFB_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
+RFB_TYPE  equ 8
+RFB_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global set_final_base
 DEF_FUNC set_final_base, RFB_FRAME
-    mov rdx, rdi
-    lea rdi, [rbp - RFB_BUF]
-    CSTRING rsi, "type '"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, rdx
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is not an acceptable base type"
-    call rbt_append_cstr
+    mov [rbp - RFB_TYPE], rdi
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .bare
+    CSTRING rdi, "__module__"
+    call str_intern_cstr
+    mov rdi, [rbp - RFB_TYPE]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: 0 leaves the name bare, and the error is replaced
+    test rax, rax
+    jz .bare
+    mov rcx, [rbp - RFB_TYPE]
+    mov [rbp - RFB_TYPE], rax
+    mov rdx, rax
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - RFB_BUF]
-    call set_exception
+    CSTRING rsi, "type '%S.%N' is not an acceptable base type"
+    call exc_format
+    mov rdi, [rbp - RFB_TYPE]
+    DECREF_V rdi, rcx
+    RET_NULL
+    leave
+    ret
+.bare:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "type '%N' is not an acceptable base type"
+    mov rdx, [rbp - RFB_TYPE]
+    call exc_format
+    RET_NULL
     leave
     ret
 END_FUNC set_final_base

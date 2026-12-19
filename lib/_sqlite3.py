@@ -14,7 +14,7 @@ import warnings as _warnings
 import weakref as _weakref
 
 import _sqlite3core as _core
-from _iocore import _opaque_type
+from _iocore import _final_type, _opaque_base_type, _opaque_type
 
 # ---------------------------------------------------------------------------
 # Version & module metadata
@@ -480,6 +480,7 @@ def _encode_cstr(val, name="argument"):
 # ---------------------------------------------------------------------------
 
 
+@_final_type
 class PrepareProtocol:
     __module__ = "sqlite3"
 
@@ -897,7 +898,7 @@ class Blob:
 # ---------------------------------------------------------------------------
 
 
-@_opaque_type
+@_opaque_base_type
 class Row:
     __module__ = "sqlite3"
     __slots__ = ("_data", "_description")
@@ -968,7 +969,7 @@ class Row:
 # ---------------------------------------------------------------------------
 
 
-@_opaque_type
+@_opaque_base_type
 class Cursor:
     """SQLite database cursor class."""
 
@@ -1502,7 +1503,7 @@ class Cursor:
 # ---------------------------------------------------------------------------
 
 
-@_opaque_type
+@_opaque_base_type
 class Connection:
     """SQLite database connection object."""
 

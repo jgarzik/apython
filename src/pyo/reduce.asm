@@ -157,24 +157,48 @@ DEF_FUNC object_method_getstate
     jmp rd_getstate_default
 END_FUNC object_method_getstate
 
+;; rd_opaque(rdi = a type) -> ZF clear when it, or a class it derives from, is
+;;   marked TYPE_FLAG_OPAQUE
+;; ABI: leaf
+;; Clobbers rax, rcx, rdx and rsi.
+DEF_FUNC_BARE_LOCAL rd_opaque
+    mov rsi, TYPE_FLAG_OPAQUE
+    mov rax, [rdi + PyTypeObject.tp_mro]
+    test rax, rax
+    jz .own
+    mov rcx, [rax + PyTupleObject.ob_size]
+    mov rax, [rax + PyTupleObject.ob_item]
+.next:
+    dec rcx
+    js .none
+    mov rdx, [rax + rcx*8]
+    test [rdx + PyTypeObject.tp_flags], rsi
+    jz .next
+    ret
+.none:
+    xor eax, eax                        ; ZF set
+    ret
+.own:
+    test [rdi + PyTypeObject.tp_flags], rsi
+    ret
+END_FUNC rd_opaque
+
 ;; rd_hides_state(rdi = a type) -> eax = 1 when an object of it keeps more than
 ;;   a dict and slots show
-;; ABI: leaf
 ;; A class statement adds nothing hidden, so the answer is that of the first
-;; type of its line that no class statement made, or that says so.
-DEF_FUNC_BARE_LOCAL rd_hides_state
-    mov rax, TYPE_FLAG_OPAQUE
-.base:
-    mov rcx, [rdi + PyTypeObject.tp_flags]
-    test rcx, rax
+;; type of its line that no class statement made, unless a class says so.
+DEF_FUNC_LOCAL rd_hides_state
+    call rd_opaque
     jnz .hides
-    test ecx, TYPE_FLAG_HEAPTYPE
+.base:
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .static
     mov rdi, [rdi + PyTypeObject.tp_base]
     test rdi, rdi
     jnz .base
 .shows:
     xor eax, eax
+    leave
     ret
 .static:
     IS_TYPE rdi, object_type
@@ -183,6 +207,7 @@ DEF_FUNC_BARE_LOCAL rd_hides_state
     je .shows
 .hides:
     mov eax, 1
+    leave
     ret
 END_FUNC rd_hides_state
 
@@ -604,8 +629,12 @@ DEF_FUNC_LOCAL rd_reduce_newobj, RNO_FRAME
     mov [rbx], rax
     mov rbx, rax                        ; its type, which the tuple holds
 
-    ; Whether the arguments, or its items, carry what is in it already.
+    ; Whether the arguments, or its items, carry what is in it already.  They
+    ; never do for a stand-in, whose slots hold a handle no copy may share.
+    mov rdi, rbx
+    call rd_opaque
     mov esi, 1
+    jnz .state
     mov rax, [rbp - RNO_HASARGS]
     test rax, rax
     jnz .carried
@@ -727,15 +756,8 @@ DEF_FUNC_LOCAL rd_common, RCM_FRAME
     call value_type
     mov [rbp - RCM_FN], rax
     mov rdi, rax
-.base:
-    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .shows
-    bt qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_OPAQUE_BIT
-    jc .refused
-    mov rdi, [rdi + PyTypeObject.tp_base]
-    test rdi, rdi
-    jnz .base
-.shows:
+    call rd_opaque
+    jnz .refused
     mov rdi, [rel RDN(REDUCE_EX)]
     call rd_copyreg
     ERR_NULL .fail

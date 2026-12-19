@@ -22,13 +22,13 @@ own output rather than against a distribution.
 """
 
 import _randomcore as _core
-from _iocore import _opaque_type
+from _iocore import _opaque_base_type
 
 _N = 624
 _MASK32 = 0xffffffff
 
 
-@_opaque_type
+@_opaque_base_type
 class Random:
     """MT19937.  The five methods random.Random actually calls."""
 

@@ -21,7 +21,7 @@ and only falls back to the builtin on AttributeError or ValueError.
 import _hashlibcore as _core
 import _impcore
 import _thread
-from _iocore import _opaque_type
+from _iocore import _opaque_base_type, _opaque_type
 
 __all__ = ("HASH", "HASHXOF", "HMAC", "UnsupportedDigestmodError",
            "new", "openssl_md_meth_names", "get_fips_mode",
@@ -57,7 +57,7 @@ class UnsupportedDigestmodError(ValueError):
     """
 
 
-@_opaque_type
+@_opaque_base_type
 class HASH(metaclass=_HashType):
     """A digest object: update, digest, hexdigest, copy, and four attributes.
 

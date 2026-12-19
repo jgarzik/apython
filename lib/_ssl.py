@@ -33,7 +33,7 @@ import _socketcore as _sc
 import _weakref
 import os as _os
 import time as _time
-from _iocore import _opaque_type
+from _iocore import _opaque_base_type, _opaque_type
 
 # --- constants, as this OpenSSL defines them -------------------------------
 
@@ -520,7 +520,7 @@ def _x509_der(x509_h):
 
 # --- the context ------------------------------------------------------------
 
-@_opaque_type
+@_opaque_base_type
 class _SSLContext(metaclass=_ImmutableType):
     """The SSLContext CPython implements in C; ssl.SSLContext subclasses it."""
 

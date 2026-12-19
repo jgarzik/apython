@@ -800,7 +800,7 @@ TFP_RSP   equ 40 + TFP_SUB
     inc r9
     jmp .tfp_final_scan
 .tfp_final_base:
-    mov rdi, [rcx + PyTypeObject.tp_name]
+    mov rdi, rcx
     extern set_final_base
     call set_final_base
     jmp .tfp_fail_ns

@@ -85,6 +85,8 @@ im_n_BlockingIO:    db "BlockingIOError", 0
 im_n_BytesIOBuf:    db "_BytesIOBuffer", 0
 im_n_freeze_type:   db "_freeze_type", 0
 im_n_opaque_type:   db "_opaque_type", 0
+im_n_opaque_base:   db "_opaque_base_type", 0
+im_n_final_type:    db "_final_type", 0
 global im_n_reduce
 im_n_reduce:        db "__reduce__", 0
 global im_n_reduce_ex
@@ -459,6 +461,8 @@ DEF_FUNC io_module_create, IMC_FRAME
     MODULE_ADD_FUNC io_text_encoding_fn, im_n_text_encoding
     MODULE_ADD_FUNC io_freeze_type_fn, im_n_freeze_type
     MODULE_ADD_FUNC io_opaque_type_fn, im_n_opaque_type
+    MODULE_ADD_FUNC io_opaque_base_type_fn, im_n_opaque_base
+    MODULE_ADD_FUNC io_final_type_fn, im_n_final_type
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
@@ -3627,11 +3631,40 @@ DEF_FUNC_LOCAL io_freeze_type_fn
 END_FUNC io_freeze_type_fn
 
 ;; ============================================================================
-;; io_opaque_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type
-;;   marked TYPE_FLAG_OPAQUE; a decorator for lib/'s stand-ins for C types
+;; The decorators for lib/'s stand-ins for C types.
+;;
+;; io_opaque_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type marked
+;;   TYPE_FLAG_OPAQUE and TYPE_FLAG_FINAL
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL io_opaque_type_fn
+    mov rdx, TYPE_FLAG_OPAQUE | TYPE_FLAG_FINAL
+    leave
+    jmp io_mark_type
+END_FUNC io_opaque_type_fn
+
+;; io_opaque_base_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type
+;;   marked TYPE_FLAG_OPAQUE alone: it may have subclasses
+;; Fails: 0
+DEF_FUNC_LOCAL io_opaque_base_type_fn
+    mov rdx, TYPE_FLAG_OPAQUE
+    leave
+    jmp io_mark_type
+END_FUNC io_opaque_base_type_fn
+
+;; io_final_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type marked
+;;   TYPE_FLAG_FINAL alone
+;; Fails: 0
+DEF_FUNC_LOCAL io_final_type_fn
+    mov edx, TYPE_FLAG_FINAL
+    leave
+    jmp io_mark_type
+END_FUNC io_final_type_fn
+
+;; io_mark_type(rdi = args, rsi = nargs, rdx = flags) -> rax = args[0], a type
+;;   that now has those flags
+;; Fails: 0
+DEF_FUNC_LOCAL io_mark_type
     cmp rsi, 1
     jne .bad
     mov rax, [rdi + ARG0]
@@ -3640,16 +3673,16 @@ DEF_FUNC_LOCAL io_opaque_type_fn
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .bad
-    MARK_OPAQUE rax, rcx
+    lock or [rax + PyTypeObject.tp_flags], rdx
     INCREF rax
     leave
     ret
 .bad:
-    SET_EXC exc_TypeError_type, "_opaque_type() expects a type object"
+    SET_EXC exc_TypeError_type, "a type object is expected"
     RET_NULL
     leave
     ret
-END_FUNC io_opaque_type_fn
+END_FUNC io_mark_type
 
 ;; ============================================================================
 ;; io_cannot_pickle_fn(rdi = args, rsi = nargs) -> 0 (TypeError)
