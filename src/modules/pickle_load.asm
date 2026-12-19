@@ -694,9 +694,9 @@ DEF_FUNC_LOCAL ul_marker
     test rcx, rcx
     jle .none
     mov rax, [rbx + PyUnpickler.marks]
-    push qword [rax + rcx*8 - 8]
-    call ul_drop_mark
-    pop rax
+    mov r8, [rax + rcx*8 - 8]
+    call ul_drop_mark           ; leaves r8
+    mov rax, r8
     leave
     ret
 .none:

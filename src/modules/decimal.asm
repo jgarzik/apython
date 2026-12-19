@@ -33,13 +33,11 @@ extern float_int
 extern float_to_f64
 extern float_type
 extern gc_visit_subclass
-extern instance_dealloc
 extern int_base_str
 extern int_fits_i64
 extern int_is_integer
 extern int_mul
 extern int_new_gmp
-extern int_neg
 extern int_power
 extern int_shrink
 extern int_to_i64
@@ -57,7 +55,6 @@ extern mpd_qset_ssize
 extern mpd_qset_string
 extern mpd_qset_uint
 extern mpd_del
-extern mpd_set_flags
 extern mpd_setdigits
 extern mpd_seterror
 extern mpd_setspecial
@@ -68,7 +65,6 @@ extern obj_decref
 extern str_decimal_ascii
 extern str_new
 extern str_type
-extern strcmp
 extern strlen
 extern tuple_from_iterable
 extern tuple_type
@@ -1338,21 +1334,23 @@ DEF_FUNC_LOCAL dec_from_seq, DSQ_FRAME
     neg rax
 .magnitude:
     mov ecx, 10
-    xor r8d, r8d
-.split:
+    mov r8, rax
+.count:                         ; one place for each digit, and the first
+    inc r14
     xor edx, edx
     div rcx
-    push rdx
-    inc r8d
     test rax, rax
-    jnz .split
-.join:
-    pop rdx
+    jnz .count
+    mov r9, r14
+    mov rax, r8
+.place:                         ; then the digits, from the last
+    xor edx, edx
+    div rcx
     add dl, '0'
-    mov [r14], dl
-    inc r14
-    dec r8d
-    jnz .join
+    dec r9
+    mov [r9], dl
+    test rax, rax
+    jnz .place
 .terminate:
     mov byte [r14], 0
     mov rdi, [rbp - DSQ_TYPE]

@@ -2450,10 +2450,11 @@ DEF_FUNC odict_types_init
     mov rdi, rbx
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
     call obj_decref
+    add rsp, 16
     lea rdi, [rel od_n_doc]
     lea rsi, [rel od_doc]
     mov rdx, rbx

@@ -10,6 +10,9 @@ Rule: every call -- `@plt`, indirect, and internal -- runs with
 `rsp % 16 == 0`, save calls to `;; ABI: preserve` helpers and to callees
 that realign rsp themselves.  There is no floor: one misaligned call fails.
 
+Vendored C is held to the first two kinds only.  The compiler knows its own
+static functions and calls one that needs no alignment without it.
+
 - `--sites` lists every misaligned call as `def-file:line func -> callee`.
 - `--why NAME` lists the jumps that give NAME each of its entry parities.
 - File-local (DEF_FUNC_LOCAL) functions are sized LOCAL FUNC symbols, so
@@ -59,6 +62,17 @@ def find_preserve_helpers():
 
 
 PRESERVE_HELPERS = find_preserve_helpers()
+
+
+def find_vendored():
+    """Names of the functions that vendor/ defines, each at a line's start."""
+    found = set()
+    for dirpath, _, filenames in os.walk(os.path.join(ROOT, "vendor")):
+        for fn in filenames:
+            if fn.endswith((".c", ".h")):
+                text = open(os.path.join(dirpath, fn), errors="replace").read()
+                found |= set(re.findall(r"^(\w+)\(", text, re.M))
+    return frozenset(found)
 
 SKIP_FUNCS = frozenset((
     "main",
@@ -421,6 +435,10 @@ def main():
         return 1
 
     nfuncs, ncalls, plt_bad, indirect_bad, internal_bad = scan(BINARY)
+    vendored = find_vendored()
+    # `.` starts the suffix of a clone the compiler made: f.constprop.0
+    internal_bad = {name: calls for name, calls in internal_bad.items()
+                    if name.split(".")[0] not in vendored}
 
     if plt_bad:
         print("FAIL align probe: misaligned @plt call(s):")

@@ -17,8 +17,6 @@
 %include "clinic.inc"
 
 extern add_class_getitem
-extern bool_true
-extern bool_false
 extern core_publish
 extern core_publish_str
 extern dict_add_getset
@@ -160,10 +158,11 @@ DEF_FUNC_LOCAL ctx_snapshot
     push rax
     mov rdi, rax
     call dict_copy_shallow
-    pop rdi
+    mov rdi, [rsp]
     mov [rsp], rax
     call obj_decref
     pop rax
+    pop rcx
     leave
     ret
 END_FUNC ctx_snapshot

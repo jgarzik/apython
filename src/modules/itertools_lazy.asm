@@ -16,7 +16,6 @@ extern it_call1
 extern it_call2
 extern it_clear
 extern it_dealloc
-extern it_index
 extern it_iter_self
 extern it_n
 extern it_next
@@ -37,7 +36,6 @@ extern type_type
 extern call_iternext
 extern clinic_bind
 extern exc_OverflowError_type
-extern exc_RuntimeError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern it_wrong_type
@@ -50,7 +48,6 @@ extern obj_as_c_long
 extern obj_binary_op
 extern obj_call_n
 extern obj_is_true
-extern obj_richcompare_bool
 extern set_exception
 extern str_vformat
 extern tuple_from_iterable
@@ -552,10 +549,11 @@ DEF_FUNC itertools_cycle_method_reduce
     push rax
     mov rdi, rax
     call get_iterator           ; err: a list has one
-    pop rdi
+    mov rdi, [rsp]
     mov [rsp], rax
     call obj_decref
     pop rax
+    pop rcx
     mov rcx, [rbx + CY_INDEX]
     mov [rax + PyListIterObject.it_index], rcx
 .have_it:

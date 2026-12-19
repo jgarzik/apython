@@ -838,10 +838,11 @@ DEF_FUNC_LOCAL islice_method_reduce, IR_FRAME
     push rax
     mov rdi, rax
     call get_iterator           ; err: a list has one
-    pop rdi
+    mov rdi, [rsp]
     mov [rsp], rax
     call obj_decref
     pop rax
+    pop rcx
     mov [rbp - IR_PARTS], rax
     mov r8, V_INT(0)
     mov [rbp - IR_PARTS + 8], r8
