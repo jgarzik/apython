@@ -831,60 +831,6 @@ DEF_FUNC bool_method_new
 END_FUNC bool_method_new
 
 ;; ============================================================================
-;; getset_descriptor attribute getters for getset_descr_type.tp_dict
-;; Expose __name__, __qualname__, __objclass__ in dir(getset_descriptor).
-;; Fails: 0
-;; ============================================================================
-extern getset_descr_getattr
-
-;; Shared helper: gsd_attr_get(rdi = descr, rsi = attr_name_cstr) -> Value or 0
-GSD_SELF  equ 8
-GSD_NAME  equ 16
-GSD_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL gsd_attr_get, GSD_FRAME
-    mov [rbp - GSD_SELF], rdi
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov [rbp - GSD_NAME], rax
-    mov rdi, [rbp - GSD_SELF]
-    mov rsi, rax
-    call getset_descr_getattr
-    mov rdx, rax
-    mov rdi, [rbp - GSD_NAME]
-    push rdx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    leave
-    ret
-END_FUNC gsd_attr_get
-
-;; gsd_get_name(rdi = descr) -> PyStrObject* or 0
-;; Fails: 0
-global gsd_get_name
-DEF_FUNC_BARE gsd_get_name
-    CSTRING rsi, "__name__"
-    jmp gsd_attr_get
-END_FUNC gsd_get_name
-
-;; gsd_get_qualname(rdi = descr) -> PyStrObject* or 0
-;; Fails: 0
-global gsd_get_qualname
-DEF_FUNC_BARE gsd_get_qualname
-    CSTRING rsi, "__qualname__"
-    jmp gsd_attr_get
-END_FUNC gsd_get_qualname
-
-;; gsd_get_objclass(rdi = descr) -> PyTypeObject* or 0
-;; Fails: 0
-global gsd_get_objclass
-DEF_FUNC_BARE gsd_get_objclass
-    CSTRING rsi, "__objclass__"
-    jmp gsd_attr_get
-END_FUNC gsd_get_objclass
-
-;; ============================================================================
 ;; bool bitwise dunder wrappers (__and__, __or__, __xor__, __rand__, __ror__, __rxor__)
 ;; Registered on bool_type.tp_dict so bool defines its own bitwise methods
 ;; matching CPython (and inspect.classify_class_attrs(bool)).

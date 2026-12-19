@@ -2128,7 +2128,7 @@ END_FUNC member_descr_set
 MDA_SELF  equ 8
 MDA_NAME  equ 16            ; the name str, across ap_strcmp
 MDA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
+DEF_FUNC member_descr_getattr, MDA_FRAME
     mov [rbp - MDA_SELF], rdi
     test rsi, rsi
     jz .mda_miss

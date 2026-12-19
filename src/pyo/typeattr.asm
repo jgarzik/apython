@@ -1721,6 +1721,20 @@ DEF_FUNC_LOCAL ts_imm_append
     ret
 END_FUNC ts_imm_append
 
+; TGA_DROP_GETSET label -- rax is an owned Value from the type's own dict.  A
+; getset there describes the type's INSTANCES, and the metatype's descriptor of
+; the same name outranks it: release it and go to label.
+%macro TGA_DROP_GETSET 1
+    V_TEST_PTR rax, rcx
+    ja %%keep
+    IS_OBJ_TYPE rax, getset_descr_type
+    jne %%keep
+    mov rdi, rax
+    call obj_decref
+    jmp %1
+%%keep:
+%endmacro
+
 ;; ============================================================================
 ;; type_getattr(PyTypeObject *self, PyObject *name) -> PyObject*
 ;; Look up an attribute on a type object itself (class variables).
@@ -1738,6 +1752,7 @@ TGA_MRO_I    equ 48         ; current index in pinned tp_mro
 TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
 TGA_TMP      equ 64         ; the lone base, across tuple_new
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
+extern getset_descr_type
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
     jmp type_getattr_meta
@@ -2297,6 +2312,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call dict_get_mro
     test rax, rax
     jz .tga_module_builtin
+    TGA_DROP_GETSET .tga_module_builtin
     pop r12
     pop rbx
     leave
@@ -2346,7 +2362,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, rbx
     call dict_get_mro               ; a Value; 0 is the only miss
     test rax, rax
-    jnz .tga_found
+    jz .tga_ann_try_meta
+    TGA_DROP_GETSET .tga_really_really_not_found
+    jmp .tga_found
 .tga_ann_try_meta:
     mov qword [rbp - TGA_FALLBACK], 1
     jmp .tga_meta_start
@@ -2752,7 +2770,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, rbx
     call dict_get_mro
     test rax, rax
-    jnz .tga_ret_owned
+    jz .tga_ts_static
+    TGA_DROP_GETSET .tga_ts_static
+    jmp .tga_ret_owned
 .tga_ts_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ts_from_doc
@@ -2884,7 +2904,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jnz .tga_ret_owned
     LOAD_NONE rcx
     cmp rax, rcx
-    jne .tga_ret_owned
+    jne .tga_doc_own
     mov rdi, rax
     call obj_decref
 .tga_doc_static:
@@ -2900,6 +2920,29 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rdi, rdi
     jz .tga_ret_none
     call str_from_cstr_heap
+    jmp .tga_ret_owned
+
+.tga_doc_own:
+    ; A static type's docstring comes before a __doc__ descriptor it keeps for
+    ; its instances; with no docstring, the descriptor is the answer.
+    V_TEST_PTR rax, rcx
+    ja .tga_ret_owned
+    IS_OBJ_TYPE rax, getset_descr_type
+    jne .tga_ret_owned
+    mov [rbp - TGA_TMP], rax
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    call type_doc_row_lookup
+    test rax, rax
+    jz .tga_doc_descr
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .tga_doc_descr
+    call str_from_cstr_heap
+    xchg rax, [rbp - TGA_TMP]
+    mov rdi, rax
+    call obj_decref
+.tga_doc_descr:
+    mov rax, [rbp - TGA_TMP]
     jmp .tga_ret_owned
 
 .tga_ret_none:

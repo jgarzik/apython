@@ -41,13 +41,13 @@ extern getset_descr_method_get
 extern getset_descr_method_set
 extern getset_descr_new
 extern getset_descr_type
-extern gsd_get_name
-extern gsd_get_objclass
-extern gsd_get_qualname
+extern getset_descr_getattr
+extern member_descr_getattr
+extern member_descr_reduce
+extern dict_add_member
 extern member_descr_method_delete
 extern member_descr_method_get
 extern member_descr_method_set
-extern member_descr_new
 extern member_descr_type
 extern method_descriptor_type
 extern method_method_call
@@ -148,21 +148,12 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     mov rdi, r12
     call obj_decref
 
-    lea rdi, [rel dm___globals__]
-    call str_intern_cstr
-    mov r12, rax
-    mov edi, PyFuncObject.func_globals
-    mov rsi, rax
-    call member_descr_new
-    mov r13, rax
     mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, r13
-    call obj_decref
-    mov rdi, r12
-    call obj_decref
+    lea rsi, [rel dm___globals__]
+    mov edx, PyFuncObject.func_globals
+    lea rcx, [rel func_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
     ADD_FN dm___get__, func_method_get
     ADD_FN_KW dm___call__, func_method_call
@@ -254,19 +245,24 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ADD_FN dm___delete__, getset_descr_method_delete
     mov rdi, rbx
     CSTRING rsi, "__name__"
-    lea rdx, [rel gsd_get_name]
-    xor ecx, ecx
-    call dict_add_getset
-    mov rdi, rbx
-    CSTRING rsi, "__qualname__"
-    lea rdx, [rel gsd_get_qualname]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PyGetSetDescrObject.gs_name
+    lea rcx, [rel getset_descr_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
     mov rdi, rbx
     CSTRING rsi, "__objclass__"
-    lea rdx, [rel gsd_get_objclass]
-    xor ecx, ecx
-    call dict_add_getset
+    mov edx, PyGetSetDescrObject.gs_owner
+    lea rcx, [rel getset_descr_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    mov rdi, rbx
+    CSTRING rsi, "__qualname__"
+    lea rdx, [rel getset_descr_getattr]
+    call dict_add_getattr
+    mov rdi, rbx
+    CSTRING rsi, "__doc__"
+    lea rdx, [rel getset_descr_getattr]
+    call dict_add_getattr
     lea rax, [rel getset_descr_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -278,6 +274,27 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ADD_FN dm___get__, member_descr_method_get
     ADD_FN dm___set__, member_descr_method_set
     ADD_FN dm___delete__, member_descr_method_delete
+    ADD_FN_N dm___reduce__, member_descr_reduce, 1, 1
+    mov rdi, rbx
+    CSTRING rsi, "__name__"
+    mov edx, PyMemberDescrObject.md_name
+    lea rcx, [rel member_descr_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    mov rdi, rbx
+    CSTRING rsi, "__objclass__"
+    mov edx, PyMemberDescrObject.md_owner
+    lea rcx, [rel member_descr_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    mov rdi, rbx
+    CSTRING rsi, "__qualname__"
+    lea rdx, [rel member_descr_getattr]
+    call dict_add_getattr
+    mov rdi, rbx
+    CSTRING rsi, "__doc__"
+    lea rdx, [rel member_descr_getattr]
+    call dict_add_getattr
     lea rax, [rel member_descr_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax

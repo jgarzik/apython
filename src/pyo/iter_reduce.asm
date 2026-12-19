@@ -632,6 +632,21 @@ DEF_FUNC builtin_func_reduce
 END_FUNC builtin_func_reduce
 
 ;; ============================================================================
+;; member_descr_reduce(rdi = args Value[], rsi = nargs, 1) -> rax = a Value
+;; Fails: 0
+;;
+;; (getattr, (__objclass__, __name__)), as every descriptor reduces.
+;; ============================================================================
+DEF_FUNC member_descr_reduce
+    mov rax, [rdi]
+    mov rdi, [rax + PyMemberDescrObject.md_owner]
+    mov rsi, [rax + PyMemberDescrObject.md_name]
+    call ir_bound_reduce
+    leave
+    ret
+END_FUNC member_descr_reduce
+
+;; ============================================================================
 ;; method_reduce(rdi = args Value[], rsi = nargs) -> rax = a Value
 ;; Fails: 0
 ;;
