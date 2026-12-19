@@ -42,6 +42,7 @@ SC_GINDEX   equ 56
 SC_IGROUP   equ 64
 SC_CODEBUF  equ 72
 SC_CODELEN  equ 80
+SC_ISBYTES  equ 88            ; is the pattern a buffer, not a str?
 SC_S1     equ 96            ; spill slots, by nesting depth
 SC_FRAME  equ 104           ; 88 + 8 slots + 8 pad, + 5 pushes = 144, 16-aligned
 
@@ -97,9 +98,7 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
 
     ; Every one of these is read as the object it should be from here on, so
     ; each is checked first; an int or a float is not an object at all.
-    ; CPython accepts None, a str or a bytes-like pattern, and looks at it
-    ; last; the engine reads only str and bytes specially, so all that is
-    ; refused here is a number.
+    ; The pattern is looked at last, as CPython does.
     mov rax, [rbp - SC_CODE]
     V_TEST_PTR rax, rcx
     ja .bad_code
@@ -137,9 +136,31 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     cmp rcx, rdx
     jne .bad_indexgroup
 .igroup_ok:
-    mov rax, [rbp - SC_PATTERN]
-    V_TEST_PTR rax, rcx
+    ; The pattern: None, a str, or anything with a buffer.
+    mov rdi, [rbp - SC_PATTERN]
+    V_TEST_PTR rdi, rcx
     ja .bad_pattern
+    mov qword [rbp - SC_ISBYTES], 0
+    LOAD_NONE rcx
+    cmp rdi, rcx
+    je .pattern_ok
+    extern str_type
+    mov rcx, [rdi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .pattern_ok
+    IS_TYPE rcx, str_type
+    je .pattern_ok
+    mov qword [rbp - SC_ISBYTES], 1
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jnz .pattern_ok
+    mov rdi, [rbp - SC_PATTERN]
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
+    jz .bad_pattern
+.pattern_ok:
 
     ; Convert code list to u32 array
     ; Get list size
@@ -257,20 +278,8 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     ; bytes.  The engine is the same either way -- bytes are byte-indexed,
     ; which is the ASCII path it already has -- so all this records is which
     ; kind was asked for.
-    mov qword [rbx + SRE_PatternObject.is_bytes], 0
-    mov rax, [rbp - SC_PATTERN]
-    V_TEST_PTR rax, rcx
-    ja .pattern_kind_done
-    mov rcx, [rax + PyObject.ob_type]
-    extern bytes_type
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
-    je .pattern_is_bytes
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jz .pattern_kind_done
-.pattern_is_bytes:
-    mov qword [rbx + SRE_PatternObject.is_bytes], 1
-.pattern_kind_done:
+    mov rax, [rbp - SC_ISBYTES]
+    mov [rbx + SRE_PatternObject.is_bytes], rax
 
     ; Return pattern object
     mov rax, rbx
