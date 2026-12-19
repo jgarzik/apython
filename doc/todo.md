@@ -71,7 +71,7 @@ No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run
 `FLOOR=0.5 PYTHON=python3.12 tests/run_stdlib_bench.sh`. Below it today, by
 the work each needs:
 
-- **Native or mixed paths to profile:** `subprocess` and `sqlite3`.
+- **Native or mixed paths to profile:** `sqlite3`.
 - **The collector:** `itertools` combinatorics, half of whose time goes to
   collections while the results pile up.
 

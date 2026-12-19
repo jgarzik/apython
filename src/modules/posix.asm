@@ -100,7 +100,6 @@ extern sys_ftruncate
 extern sys_fchmod
 extern sys_fsync
 extern posix_fork
-extern posix_raw_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
 ; the process family.
 extern posix_wait
@@ -115,6 +114,7 @@ extern posix_wstopsig
 extern posix_wifcontinued
 extern posix_wcoredump
 extern posix_execv
+extern posix_execve
 extern posix_close_range
 extern posix_pidfd_open
 extern posix_exit_now
@@ -1838,7 +1838,6 @@ DEF_FUNC posix_module_create, 40
     mov [rel pm_atfork_child], rax
 
     MODULE_ADD_FUNC posix_fork, pm_n_fork
-    MODULE_ADD_FUNC posix_raw_fork, pm_n_raw_fork
     MODULE_ADD_FUNC_KW posix_register_at_fork, pm_n_reg_at_fork
     extern posix_getpriority, posix_setpriority, posix_unshare, posix_tcsetpgrp, posix_setns
     MODULE_ADD_FUNC posix_getpriority, pm_n_getpriority
@@ -1846,10 +1845,8 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_unshare, pm_n_unshare
     MODULE_ADD_FUNC posix_tcsetpgrp, pm_n_tcsetpgrp
     MODULE_ADD_FUNC posix_setns, pm_n_setns
-    MODULE_ADD_FUNC posix_execv, pm_n_execv
-    ; execve is the same function: it takes the environment as a third
-    ; argument, and execv is that call with the argument left off.
-    MODULE_ADD_FUNC posix_execv, pm_n_execve
+    MODULE_ADD_FUNC_KW posix_execv, pm_n_execv
+    MODULE_ADD_FUNC_KW posix_execve, pm_n_execve
     MODULE_ADD_FUNC posix_close_range, pm_n_close_range
     MODULE_ADD_FUNC_KW posix_pidfd_open, pm_n_pidfd_open
     MODULE_ADD_FUNC posix_exit_now, pm_n_exit_now
@@ -1996,7 +1993,6 @@ pm_n_fchmod:     db "fchmod", 0
 pm_n_fsync:      db "fsync", 0
 pm_n_dup2:       db "dup2", 0
 pm_n_fork:       db "fork", 0
-pm_n_raw_fork:   db "_raw_fork", 0
 pm_n_reg_at_fork: db "register_at_fork", 0
 pm_n_getpriority: db "getpriority", 0
 pm_n_setpriority: db "setpriority", 0

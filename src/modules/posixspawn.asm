@@ -25,16 +25,13 @@ extern obj_is_true
 extern set_oserror
 extern set_exception
 extern exc_TypeError_type
-extern exc_ValueError_type
 extern ap_strcmp
-extern ap_malloc
-extern ap_free
 extern posix_path_arg
 extern get_iterator
 extern call_iternext
-extern obj_getattr_raw
-extern obj_call_n
 extern tuple_type
+extern xv_args_env
+extern xv_free
 extern sig_iterable_to_sigset
 extern sched_param_type
 extern posix_spawn
@@ -68,477 +65,6 @@ C_SPAWN_SETSCHEDULER  equ 32
 C_SPAWN_SETSID        equ 128
 
 section .text
-
-;; ============================================================================
-;; psp_strdup(rdi = const char *) -> rax = ap_malloc'd NUL-terminated copy or 0
-;; ============================================================================
-DEF_FUNC_LOCAL psp_strdup, 16
-    push rbx
-    push r12
-    mov rbx, rdi
-    xor ecx, ecx
-.ps_len:
-    cmp byte [rbx + rcx], 0
-    je .ps_alloc
-    inc rcx
-    jmp .ps_len
-.ps_alloc:
-    lea r12, [rcx + 1]
-    mov rdi, r12
-    call ap_malloc
-    test rax, rax
-    jz .ps_done
-    mov rdi, rax
-    mov rsi, rbx
-    mov rcx, r12
-    rep movsb
-.ps_done:
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC psp_strdup
-
-;; ============================================================================
-;; psp_free_strvec(rdi = char **vec) -> void (NULL-safe)
-;; ============================================================================
-global psp_free_strvec
-DEF_FUNC psp_free_strvec, 16
-    push rbx
-    push r12
-    test rdi, rdi
-    jz .pfv_done
-    mov rbx, rdi
-    xor r12d, r12d
-.pfv_loop:
-    mov rdi, [rbx + r12*8]
-    test rdi, rdi
-    jz .pfv_free_arr
-    call ap_free
-    inc r12
-    jmp .pfv_loop
-.pfv_free_arr:
-    mov rdi, rbx
-    call ap_free
-.pfv_done:
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC psp_free_strvec
-
-;; ============================================================================
-;; psp_vec_push(rdi = char ***vec_ptr, rsi = cnt_ptr, rdx = cap_ptr,
-;;              rcx = char *item) -> 0 / -1
-;; Fails: -1
-;; ============================================================================
-PVP_VPTR  equ 8
-PVP_CPTR  equ 16
-PVP_CAP   equ 24
-PVP_ITEM  equ 32
-PVP_FRAME equ 48            ; + 2 pushes = 64
-DEF_FUNC_LOCAL psp_vec_push, PVP_FRAME
-    push rbx
-    push r12
-    mov [rbp - PVP_VPTR], rdi
-    mov [rbp - PVP_CPTR], rsi
-    mov [rbp - PVP_CAP], rdx
-    mov [rbp - PVP_ITEM], rcx
-
-    mov rbx, [rsi]              ; cnt
-    mov r12, [rdx]              ; cap
-    lea rax, [rbx + 2]          ; need room for item + NULL sentinel
-    cmp rax, r12
-    jle .pvp_store
-
-    shl r12, 1
-    mov rdi, r12
-    shl rdi, 3
-    call ap_malloc
-    test rax, rax
-    jz .pvp_fail
-    mov rdi, rax
-    mov rcx, [rbp - PVP_VPTR]
-    mov rsi, [rcx]
-    mov rcx, rbx
-    rep movsq
-    push rax
-    push rax
-    mov rcx, [rbp - PVP_VPTR]
-    mov rdi, [rcx]
-    call ap_free
-    pop rax
-    pop rax
-    mov rcx, [rbp - PVP_VPTR]
-    mov [rcx], rax
-    mov rdx, [rbp - PVP_CAP]
-    mov [rdx], r12
-.pvp_store:
-    mov rcx, [rbp - PVP_VPTR]
-    mov rax, [rcx]
-    mov rdx, [rbp - PVP_ITEM]
-    mov [rax + rbx*8], rdx
-    mov qword [rax + rbx*8 + 8], 0
-    inc rbx
-    mov rsi, [rbp - PVP_CPTR]
-    mov [rsi], rbx
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-.pvp_fail:
-    mov rax, -1
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC psp_vec_push
-
-;; ============================================================================
-;; psp_build_argv(rdi = iterable Value) -> rax = char **vec or 0
-;; Fails: 0
-;; ============================================================================
-PBA_SRC   equ 8
-PBA_ITER  equ 16
-PBA_VEC   equ 24
-PBA_CNT   equ 32
-PBA_CAP   equ 40
-PBA_ITEM  equ 48
-PBA_OWNED equ 56
-PBA_FRAME equ 64            ; + 2 pushes = 80
-DEF_FUNC_LOCAL psp_build_argv, PBA_FRAME
-    push rbx
-    push r12
-    mov [rbp - PBA_SRC], rdi
-    mov qword [rbp - PBA_VEC], 0
-    mov qword [rbp - PBA_CNT], 0
-    mov qword [rbp - PBA_CAP], 32
-
-    mov edi, 32 * 8
-    call ap_malloc
-    test rax, rax
-    jz .pba_fail
-    mov qword [rax], 0
-    mov [rbp - PBA_VEC], rax
-
-    mov rdi, [rbp - PBA_SRC]
-    call get_iterator
-    ERR_NULL .pba_fail
-    mov [rbp - PBA_ITER], rax
-    mov r12, rax
-
-.pba_loop:
-    mov rdi, r12
-    call call_iternext          ; err: checked at .pba_end
-    test rax, rax
-    jz .pba_end
-    mov [rbp - PBA_ITEM], rax
-    mov qword [rbp - PBA_OWNED], 0
-    mov rdi, rax
-    xor esi, esi
-    mov edx, -1                 ; accept str, bytes, PathLike
-    call posix_path_arg
-    ERR_NULL .pba_item_err
-    mov [rbp - PBA_OWNED], rdx
-    mov rdi, rax
-    call psp_strdup
-    mov rbx, rax
-    ; Release owned path and item regardless of strdup result
-    mov rdi, [rbp - PBA_OWNED]
-    test rdi, rdi
-    jz .pba_no_own
-    call obj_decref
-.pba_no_own:
-    mov rdi, [rbp - PBA_ITEM]
-    DECREF_V rdi, rcx
-    test rbx, rbx
-    jz .pba_fail_iter
-    lea rdi, [rbp - PBA_VEC]
-    lea rsi, [rbp - PBA_CNT]
-    lea rdx, [rbp - PBA_CAP]
-    mov rcx, rbx
-    call psp_vec_push
-    ERR_M1 .pba_push_err
-    jmp .pba_loop
-
-.pba_push_err:
-    mov rdi, rbx
-    call ap_free
-    jmp .pba_fail_iter
-.pba_item_err:
-    mov rdi, [rbp - PBA_ITEM]
-    DECREF_V rdi, rcx
-    jmp .pba_fail_iter
-
-.pba_end:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .pba_fail_iter
-    mov rdi, r12
-    call obj_decref
-    cmp qword [rbp - PBA_CNT], 0
-    je .pba_empty
-    mov rax, [rbp - PBA_VEC]
-    pop r12
-    pop rbx
-    leave
-    ret
-.pba_empty:
-    SET_EXC exc_ValueError_type, "argv must not be empty"
-    jmp .pba_fail
-.pba_fail_iter:
-    mov rdi, r12
-    call obj_decref
-.pba_fail:
-    mov rdi, [rbp - PBA_VEC]
-    call psp_free_strvec
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC psp_build_argv
-
-;; ============================================================================
-;; psp_build_env(rdi = mapping Value) -> rax = char **envp or 0
-;; Calls env.items(), iterates (k, v) pairs, builds "K=V" C strings.
-;; Fails: 0
-;; ============================================================================
-PBE_SRC   equ 8
-PBE_ITEMS equ 16
-PBE_ITER  equ 24
-PBE_VEC   equ 32
-PBE_CNT   equ 40
-PBE_CAP   equ 48
-PBE_PAIR  equ 56
-PBE_KOWN  equ 64
-PBE_VOWN  equ 72
-PBE_KSTR  equ 80
-PBE_VSTR  equ 88
-PBE_KLEN  equ 96
-PBE_VLEN  equ 104
-PBE_NAME  equ 112
-PBE_FRAME equ 128           ; + 2 pushes = 144
-global psp_build_env
-DEF_FUNC psp_build_env, PBE_FRAME
-    push rbx
-    push r12
-    mov [rbp - PBE_SRC], rdi
-    mov qword [rbp - PBE_VEC], 0
-    mov qword [rbp - PBE_CNT], 0
-    mov qword [rbp - PBE_CAP], 64
-    mov qword [rbp - PBE_ITEMS], 0
-    mov qword [rbp - PBE_ITER], 0
-
-    mov edi, 64 * 8
-    call ap_malloc
-    test rax, rax
-    jz .pbe_fail
-    mov qword [rax], 0
-    mov [rbp - PBE_VEC], rax
-
-    ; Call env.items()
-    CSTRING rdi, "items"
-    call str_from_cstr_heap
-    test rax, rax
-    jz .pbe_fail
-    mov [rbp - PBE_NAME], rax
-    mov rdi, [rbp - PBE_SRC]
-    mov rsi, rax
-    call obj_getattr_raw        ; err: 0 checked below
-    push rax
-    push rax
-    mov rdi, [rbp - PBE_NAME]
-    call obj_decref
-    pop rax
-    pop rax
-    test rax, rax
-    jz .pbe_not_map
-    mov rbx, rax
-    mov rdi, rbx
-    xor esi, esi
-    xor edx, edx
-    call obj_call_n             ; err: 0 checked below after decref
-    push rax
-    push rax
-    mov rdi, rbx
-    DECREF_V rdi, rcx
-    pop rax
-    pop rax
-    test rax, rax
-    jz .pbe_fail
-    mov [rbp - PBE_ITEMS], rax
-
-    mov rdi, rax
-    call get_iterator
-    ERR_NULL .pbe_fail
-    mov [rbp - PBE_ITER], rax
-    mov r12, rax
-
-.pbe_loop:
-    mov rdi, r12
-    call call_iternext          ; err: checked at .pbe_end
-    test rax, rax
-    jz .pbe_end
-    mov [rbp - PBE_PAIR], rax
-    mov qword [rbp - PBE_KOWN], 0
-    mov qword [rbp - PBE_VOWN], 0
-
-    V_TEST_PTR rax, rcx
-    ja .pbe_pair_bad
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, tuple_type
-    jne .pbe_pair_bad
-    cmp qword [rax + PyTupleObject.ob_size], 2
-    jne .pbe_pair_bad
-
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rbx]              ; key
-    xor esi, esi
-    mov edx, -1
-    call posix_path_arg
-    ERR_NULL .pbe_pair_err
-    mov [rbp - PBE_KSTR], rax
-    mov [rbp - PBE_KOWN], rdx
-
-    mov rax, [rbp - PBE_PAIR]
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rbx + 8]          ; value
-    xor esi, esi
-    mov edx, -1
-    call posix_path_arg
-    ERR_NULL .pbe_pair_err
-    mov [rbp - PBE_VSTR], rax
-    mov [rbp - PBE_VOWN], rdx
-
-    ; Scan key length and reject '=' in key
-    mov rsi, [rbp - PBE_KSTR]
-    xor ecx, ecx
-.pbe_kscan:
-    mov al, [rsi + rcx]
-    test al, al
-    jz .pbe_kdone
-    cmp al, '='
-    je .pbe_key_eq
-    inc rcx
-    jmp .pbe_kscan
-.pbe_kdone:
-    mov [rbp - PBE_KLEN], rcx
-
-    ; Scan value length
-    mov rsi, [rbp - PBE_VSTR]
-    xor ecx, ecx
-.pbe_vscan:
-    cmp byte [rsi + rcx], 0
-    je .pbe_vdone
-    inc rcx
-    jmp .pbe_vscan
-.pbe_vdone:
-    mov [rbp - PBE_VLEN], rcx
-
-    ; Allocate klen + 1 + vlen + 1
-    mov rdi, [rbp - PBE_KLEN]
-    add rdi, rcx
-    add rdi, 2
-    call ap_malloc
-    test rax, rax
-    jz .pbe_pair_err
-    mov rbx, rax
-
-    ; Copy key, '=', value, '\0'
-    mov rdi, rbx
-    mov rsi, [rbp - PBE_KSTR]
-    mov rcx, [rbp - PBE_KLEN]
-    rep movsb
-    mov byte [rdi], '='
-    inc rdi
-    mov rsi, [rbp - PBE_VSTR]
-    mov rcx, [rbp - PBE_VLEN]
-    rep movsb
-    mov byte [rdi], 0
-
-    ; Release temporary Python refs
-    mov rdi, [rbp - PBE_KOWN]
-    test rdi, rdi
-    jz .pbe_no_kown
-    call obj_decref
-.pbe_no_kown:
-    mov rdi, [rbp - PBE_VOWN]
-    test rdi, rdi
-    jz .pbe_no_vown
-    call obj_decref
-.pbe_no_vown:
-    mov rdi, [rbp - PBE_PAIR]
-    DECREF_V rdi, rcx
-
-    lea rdi, [rbp - PBE_VEC]
-    lea rsi, [rbp - PBE_CNT]
-    lea rdx, [rbp - PBE_CAP]
-    mov rcx, rbx
-    call psp_vec_push
-    ERR_M1 .pbe_push_err
-    jmp .pbe_loop
-
-.pbe_push_err:
-    mov rdi, rbx
-    call ap_free
-    jmp .pbe_fail
-.pbe_key_eq:
-    SET_EXC exc_ValueError_type, "illegal environment variable name"
-    jmp .pbe_pair_err
-.pbe_pair_bad:
-    SET_EXC exc_TypeError_type, "env mapping items must be 2-tuples"
-.pbe_pair_err:
-    mov rdi, [rbp - PBE_KOWN]
-    test rdi, rdi
-    jz .pbe_pe_no_k
-    call obj_decref
-.pbe_pe_no_k:
-    mov rdi, [rbp - PBE_VOWN]
-    test rdi, rdi
-    jz .pbe_pe_no_v
-    call obj_decref
-.pbe_pe_no_v:
-    mov rdi, [rbp - PBE_PAIR]
-    DECREF_V rdi, rcx
-    jmp .pbe_fail
-
-.pbe_end:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .pbe_fail
-    mov rdi, [rbp - PBE_ITER]
-    call obj_decref
-    mov rdi, [rbp - PBE_ITEMS]
-    DECREF_V rdi, rcx
-    mov rax, [rbp - PBE_VEC]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.pbe_not_map:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .pbe_fail
-    SET_EXC exc_TypeError_type, "env must be a mapping"
-.pbe_fail:
-    mov rdi, [rbp - PBE_ITER]
-    test rdi, rdi
-    jz .pbe_f_no_it
-    call obj_decref
-.pbe_f_no_it:
-    mov rdi, [rbp - PBE_ITEMS]
-    test rdi, rdi
-    jz .pbe_f_no_items
-    DECREF_V rdi, rcx
-.pbe_f_no_items:
-    mov rdi, [rbp - PBE_VEC]
-    call psp_free_strvec
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC psp_build_env
 
 ;; ============================================================================
 ;; psp_parse_file_actions(rdi = iterable Value, rsi = posix_spawn_file_actions_t*)
@@ -877,26 +403,28 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     ; 1. Convert path (args[0])
     mov rax, [rbp - PSC_ARGS]
     mov rdi, [rax]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "posix_spawn: path"
+    CSTRING rcx, "posix_spawnp: path"
+    cmp qword [rbp - PSC_IS_P], 0
+    cmovne rsi, rcx
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_PATH], rax
     mov [rbp - PSC_POWN], rdx
 
-    ; 2. Build argv (args[1])
+    ; 2. argv and the environment (args[1], args[2])
     mov rax, [rbp - PSC_ARGS]
     mov rdi, [rax + ARG1]
-    call psp_build_argv
+    mov rsi, [rax + ARG2]
+    CSTRING rdx, "posix_spawn"
+    CSTRING rcx, "posix_spawnp"
+    cmp qword [rbp - PSC_IS_P], 0
+    cmovne rdx, rcx
+    lea rcx, [rbp - PSC_ENVP]
+    call xv_args_env
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_ARGV], rax
-
-    ; 3. Build envp (args[2])
-    mov rax, [rbp - PSC_ARGS]
-    mov rdi, [rax + ARG2]
-    call psp_build_env
-    ERR_NULL .psc_cleanup_fail
-    mov [rbp - PSC_ENVP], rax
 
     ; Emit PEP 578 os.posix_spawn(path, argv, env)
     mov rax, [rbp - PSC_ARGS]
@@ -912,7 +440,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     call audit_emit_typed
     ERR_M1 .psc_cleanup_fail
 
-    ; 4. file_actions
+    ; 3. file_actions
     mov rdi, [rbp - PSC_KW_FA]
     test rdi, rdi
     jz .psc_no_fa
@@ -930,7 +458,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     ERR_M1 .psc_cleanup_fail
 .psc_no_fa:
 
-    ; 5. Initialize spawnattr (always safe & cheap to init)
+    ; 4. Initialize spawnattr (always safe & cheap to init)
     lea rdi, [rbp - PSC_ATTR]
     call posix_spawnattr_init
     test eax, eax
@@ -1143,10 +671,10 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     mov qword [rbp - PSC_HAS_AT], 0
 .pcr_no_at:
     mov rdi, [rbp - PSC_ARGV]
-    call psp_free_strvec
+    call xv_free
     mov qword [rbp - PSC_ARGV], 0
     mov rdi, [rbp - PSC_ENVP]
-    call psp_free_strvec
+    call xv_free
     mov qword [rbp - PSC_ENVP], 0
     mov rdi, [rbp - PSC_POWN]
     test rdi, rdi
