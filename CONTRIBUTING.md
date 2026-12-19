@@ -40,6 +40,7 @@ it.
 | `make check-stdlib` | Import ratchet over a CPython `Lib/` checkout | Touching import or built-in modules |
 | `make check-pkg` | CPython's package-style test directories (`test_email/`, `test_asyncio/`, ...) | Same |
 | `make check-helgrind` | Helgrind race detection over the threading tests | Touching locks, refcounting, or GC |
+| `make check-memcheck` | Memcheck over the differential suite and the CPython corpus | Touching refcounting, object layout, or an allocator; before a release |
 | `make check-re`, `check-dtoa`, `check-round` | Large differential corpora for regex, float `repr`, and `round` | Touching those engines |
 
 For a per-commit check, `python3 tools/fast_check.py [NAME...]` runs the
@@ -116,6 +117,8 @@ Combined flags join their suffixes in `Makefile` order. Run
   make NO_INT_FREELIST=1
   APYTHON_MALLOC=libc valgrind ./apython-no-int-freelist script.py
   ```
+
+  `python3 tools/memcheck.py FILE...` does this for many programs at once.
 
   A green `make check` is not evidence of memory safety; Valgrind finds
   refcount bugs the differential suite cannot see.

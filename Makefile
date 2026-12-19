@@ -159,7 +159,7 @@ endif
 
 # (PYTHON defined above for dependency generation)
 
-.PHONY: all install uninstall clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
+.PHONY: all install uninstall clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind check-memcheck lib-pyc
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
 
@@ -367,6 +367,11 @@ check-round: $(TARGET)
 check-helgrind:
 	$(MAKE) HELGRIND=1 NO_INT_FREELIST=1 apython-no-int-freelist-helgrind
 	@APYTHON=./apython-no-int-freelist-helgrind bash tests/helgrind_probe.sh
+
+# Run Valgrind Memcheck over the differential suite and the CPython corpus.
+check-memcheck:
+	$(MAKE) NO_INT_FREELIST=1 apython-no-int-freelist
+	@$(PYTHON) tools/memcheck.py
 
 # CPython test suite targets
 # The CPython-derived test corpus.  One list, used by both the compile step

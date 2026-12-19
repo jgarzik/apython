@@ -1,0 +1,14 @@
+# wcsxfrm reads whole vectors, past the end of a string but inside its page.
+{
+   glibc-wcsxfrm-vector-read
+   Memcheck:Addr32
+   fun:__wcpncpy_avx2
+   fun:wcsxfrm_l
+}
+# bind() of an empty AF_UNIX address passes length 2: the family and no path.
+{
+   bind-unix-autobind
+   Memcheck:Param
+   socketcall.bind(my_addr.sun_path)
+   fun:sys_bind
+}
