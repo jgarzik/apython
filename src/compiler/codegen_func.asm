@@ -1895,6 +1895,7 @@ END_FUNC cg_return_none
 ;; cg_s_functiondef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 CSF_BEFORE equ 8
+CSF_VALUE equ 16          ; the returned value's node
 CSF_LINE  equ 32
 CSF_FRAME equ 40          ; + 3 pushes = 64
 DEF_FUNC cg_s_functiondef, CSF_FRAME
@@ -2034,6 +2035,23 @@ DEF_FUNC cg_s_return, CSF_FRAME
     ; the value it is returning is already on the stack while that happens.
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     mov [rbp - CSF_BEFORE], rax         ; before-unwind instr count
+    ; What leaves the blocks is the `return`, but when it returns a constant
+    ; CPython has it all at the constant.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov eax, [rax + AstNode.a]
+    mov [rbp - CSF_VALUE], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .ret_unwind
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CSF_VALUE]
+    call cg_set_loc
+.ret_unwind:
     mov rdi, rbx
     mov rsi, r12
     xor edx, edx

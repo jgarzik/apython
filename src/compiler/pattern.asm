@@ -1066,8 +1066,8 @@ END_FUNC pat_mapping_key_ok
 ;; and it is a shape, not a precedence -- `case 2j + 1:` is "real number
 ;; required in complex literal", `case 1 + 2:` is "imaginary number required",
 ;; and `case 1 * 2:`, `case x + 0j:` and `case 1 + -2j:` are all plain
-;; "invalid syntax".  Anything that is not a binary operation at all is fine
-;; and passes straight through.
+;; "invalid syntax".  A sign on its own takes a number only, and anything that
+;; is not an operation at all passes straight through.
 ;; ============================================================================
 PCX_NODE  equ 8
 PCX_RIGHT equ 16
@@ -1078,6 +1078,8 @@ DEF_FUNC_LOCAL pat_complex_ok, PCX_FRAME
     mov [rbp - PCX_NODE], rsi
     mov rdi, rbx
     call ast_at
+    cmp byte [rax + AstNode.kind], AST_UNARYOP
+    je .pcx_signed
     cmp byte [rax + AstNode.kind], AST_BINOP
     jne .pcx_ok
     movzx ecx, byte [rax + AstNode.subkind]
@@ -1103,6 +1105,13 @@ DEF_FUNC_LOCAL pat_complex_ok, PCX_FRAME
     je .pcx_ok
     cmp eax, 1
     je .pcx_want_imag
+    jmp .pcx_syntax
+.pcx_signed:
+    mov rdi, rbx
+    mov rsi, [rbp - PCX_NODE]
+    call pat_signed_real
+    test eax, eax
+    jnz .pcx_ok                     ; `-1`, but not `-x`
 .pcx_syntax:
     mov rdi, rbx
     CSTRING rsi, "invalid syntax"

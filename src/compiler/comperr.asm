@@ -27,6 +27,9 @@ extern exc_SyntaxError_type
 extern exc_IndentationError_type
 extern exc_TabError_type
 extern tuple_new
+extern dict_new
+extern dict_set
+extern str_from_cstr
 extern obj_decref
 extern str_new_heap
 extern ast_at
@@ -37,6 +40,22 @@ extern type_is_subtype
 extern import_module
 extern comp_set_pending
 extern stat
+
+section .text
+
+AL_NATTRS equ 6
+
+section .rodata
+align 8
+al_attrs:                       ; of the location tuple's fields, in order
+    dq al_a_filename, al_a_lineno, al_a_offset, al_a_text, al_a_end_lineno
+    dq al_a_end_offset
+al_a_filename:   db "filename", 0
+al_a_lineno:     db "lineno", 0
+al_a_offset:     db "offset", 0
+al_a_text:       db "text", 0
+al_a_end_lineno: db "end_lineno", 0
+al_a_end_offset: db "end_offset", 0
 
 section .text
 
@@ -85,12 +104,31 @@ DEF_FUNC comp_attach_location, AL_FRAME
     V_PACK_I64 rcx, rdx
     mov [rsi + 8], rcx
 
+    cmp dword [rbx + Comp.err + CompErr.exact], 0
+    je .convert
+    mov rax, [rbx + Comp.err + CompErr.text]
+    mov qword [rbx + Comp.err + CompErr.text], 0
+    mov [rsi + 24], rax
+    movsxd rcx, dword [rbx + Comp.err + CompErr.col]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 16], rcx
+    movsxd rcx, dword [rbx + Comp.err + CompErr.end_lineno]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 32], rcx
+    movsxd rcx, dword [rbx + Comp.err + CompErr.end_col]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 40], rcx
+    jmp .located
+.convert:
     ; Fetch the line text first so byte columns can be converted to 1-based
     ; Unicode character offsets for UTF-8 lines.  Post-parse (symtab/codegen)
     ; errors only attach source text when filename is an existing file on disk,
     ; matching CPython's _PyErr_ProgramDecodedTextObject.
-    cmp dword [rbx + Comp.post_parse], 0
+    cmp dword [rbx + Comp.err + CompErr.bare], 0
+    jne .from_file
+    cmp dword [rbx + Comp.post_parse], COMP_PARSE
     je .fetch_line
+.from_file:
     mov rdi, [rbx + Comp.filename]
     call comp_filename_is_file
     test eax, eax
@@ -168,6 +206,9 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rdx, [rbp - AL_INNER]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 40], rax
+.located:
+    cmp dword [rbx + Comp.err + CompErr.bare], 0
+    jne .bare
 
     mov edi, 2
     call tuple_new
@@ -201,6 +242,30 @@ DEF_FUNC comp_attach_location, AL_FRAME
     call obj_decref
     jmp .done
 
+.bare:
+    ; The tuple's six fields as attributes of their own.
+    cmp qword [r12 + PyExceptionObject.exc_dict], 0
+    jne .have_dict
+    call dict_new
+    mov [r12 + PyExceptionObject.exc_dict], rax
+.have_dict:
+    xor r13d, r13d
+.next_attr:
+    lea rax, [rel al_attrs]
+    mov rdi, [rax + r13*8]
+    call str_from_cstr
+    mov [rbp - AL_OUTER], rax
+    mov rdi, [r12 + PyExceptionObject.exc_dict]
+    mov rsi, rax
+    mov rdx, [rbp - AL_INNER]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov rdx, [rdx + r13*8]
+    call dict_set               ; err: a str key compares and hashes itself
+    mov rdi, [rbp - AL_OUTER]
+    call obj_decref
+    inc r13d
+    cmp r13d, AL_NATTRS
+    jb .next_attr
 .free_inner:
     mov rdi, [rbp - AL_INNER]
     call obj_decref
@@ -218,7 +283,7 @@ END_FUNC comp_attach_location
 ;; ============================================================================
 CF_STAT  equ 144                ; struct stat (144 bytes)
 CF_FRAME equ 144                ; + 0 pushes = 144, 16-aligned
-DEF_FUNC_LOCAL comp_filename_is_file, CF_FRAME
+DEF_FUNC comp_filename_is_file, CF_FRAME
     test rdi, rdi
     jz .no
     mov rcx, [rdi + PyStrObject.ob_size]
@@ -417,7 +482,7 @@ CSUR_LEN   equ 16
 CSUR_BUF   equ 24
 CSUR_OUT   equ 32
 CSUR_FRAME equ 40           ; + 1 push (rbx) = 48, 16-aligned
-DEF_FUNC_LOCAL ce_str_utf8_replace, CSUR_FRAME
+DEF_FUNC ce_str_utf8_replace, CSUR_FRAME
     push rbx
     mov [rbp - CSUR_P], rdi
     mov [rbp - CSUR_LEN], rsi
@@ -1146,6 +1211,10 @@ DEF_FUNC_BARE comp_error_span
     mov [rdi + Comp.err + CompErr.end_lineno], r9d
     mov [rdi + Comp.err + CompErr.end_col], r10d
     mov dword [rdi + Comp.err + CompErr.set], 1
+    xor eax, eax
+    cmp dword [rdi + Comp.post_parse], COMP_SYMTAB
+    sete al
+    mov [rdi + Comp.err + CompErr.bare], eax
 .already:
     xor eax, eax
     ret
@@ -2074,6 +2143,8 @@ global comp_error_sym_nonlocal
 DEF_FUNC comp_error_sym_nonlocal, CSN_FRAME
     push rbx
     mov rbx, rdi
+    mov dword [rdi + Comp.post_parse], COMP_SYMTAB  ; a nested scope is settled
+                                ; late, and what it refuses is no different
     mov [rbp - CSN_NAME], rdx
     mov [rbp - CSN_MSG], rcx
 

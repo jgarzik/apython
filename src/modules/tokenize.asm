@@ -13,12 +13,16 @@
 ; tk_reserve moves every pointer into it when it grows.
 ;
 ; Functions named tk_* take the object in rbx and preserve it.
+;
+; The compiler reads a source it has refused through the same scan
+; (tk_source_new), with the state in no object and the errors only recorded.
 
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
 %include "methodinit.inc"
 %include "clinic.inc"
+%include "tokenizer.inc"
 
 extern _bytes_decode_impl
 extern ap_free
@@ -57,103 +61,9 @@ extern uflags_of
 extern v_int_bias
 extern value_type
 
-; Token types, from Lib/token.py.
-TK_ENDMARKER     equ 0
-TK_NAME          equ 1
-TK_NUMBER        equ 2
-TK_STRING        equ 3
-TK_NEWLINE       equ 4
-TK_INDENT        equ 5
-TK_DEDENT        equ 6
-TK_COLON         equ 11
-TK_DOT           equ 23
-TK_NOTEQUAL      equ 28
-TK_RARROW        equ 51
-TK_ELLIPSIS      equ 52
-TK_OP            equ 55
-TK_AWAIT         equ 56
-TK_ASYNC         equ 57
-TK_FSTRING_START equ 61
-TK_FSTRING_MIDDLE equ 62
-TK_FSTRING_END   equ 63
-TK_COMMENT       equ 64
-TK_NL            equ 65
-TK_ERRORTOKEN    equ 66
-
-; TokIter.done: why there is nothing more to read.
-TKD_OK       equ 0
-TKD_EOF      equ 1              ; readline() has no more
-TKD_ERROR    equ 2              ; an exception says
-TKD_DECODE   equ 3              ; readline() or the decoding raised
-TKD_DEDENT   equ 4              ; the rest are for tk_report to word
-TKD_TABSPACE equ 5
-TKD_TOODEEP  equ 6
-TKD_LINECONT equ 7
-TKD_UNENDED  equ 8              ; a string without its end: raised already
-
-TK_MAX_INDENT  equ 100
-TK_MAX_LEVEL   equ 200
-TK_MAX_FSTRING equ 150          ; f-strings within f-strings, and the code around
-TK_MAX_FIELDS  equ 3            ; a field in a field's format
-TK_BUFSIZE     equ 8192
-
 UF_PRINTABLE  equ 256
 UF_XID_CONT   equ 512
 UF_XID_START  equ 1024
-
-struc TokMode                   ; row 0 is the code outside any f-string
-    .fstring:     resd 1        ; 1 = reading the literal part, 0 = code
-    .braces:      resd 1        ; brackets open since the f-string began
-    .field:       resd 1        ; the .braces a field's "{" was at, -1 outside
-    .in_spec:     resd 1        ; past a field's colon
-    .quote:       resd 1
-    .quote_size:  resd 1
-    .raw:         resd 1
-    .lineno:      resd 1        ; where the f-string began
-    .start:       resq 1
-    .line_start:  resq 1
-endstruc
-
-struc TokIter
-    OB_HEAD
-    .readline:    resq 1
-    .encoding:    resq 1        ; a str, or 0 when readline() gives strs
-    .buf:         resq 1
-    .cur:         resq 1        ; the next byte to read
-    .inp:         resq 1        ; the end of what has been read
-    .limit:       resq 1        ; how far the buffer goes
-    .start:       resq 1        ; the token being read, or 0
-    .line_start:  resq 1
-    .first_line:  resq 1        ; start of the line a string began on
-    .tok_start:   resq 1        ; the token read, or 0 for one with no text
-    .tok_end:     resq 1
-    .last_line:   resq 1        ; the str last answered as a token's line
-    .last_diff:   resq 1        ; bytes less characters, up to the last column
-    .held:        resq 1        ; an exception for the next step to raise
-    .char1:       resq 1        ; C strings for a message
-    .char2:       resq 1
-    .busy:        resd 1        ; 1 while a step runs
-    .finished:    resd 1
-    .done:        resd 1        ; TKD_*
-    .lineno:      resd 1
-    .first_lineno: resd 1       ; the line a string began on
-    .last_lineno: resd 1
-    .at_bol:      resd 1
-    .pending:     resd 1        ; indents, or dedents when negative, to answer
-    .indent:      resd 1
-    .level:       resd 1        ; brackets open
-    .extra:       resd 1        ; extra_tokens
-    .comment_nl:  resd 1        ; a comment had its line to itself
-    .implicit_nl: resd 1        ; the last line had no newline of its own
-    .erred:       resd 1
-    .mode:        resd 1        ; index into .modes
-    .pad:         resd 1
-    .indents:     resd TK_MAX_INDENT
-    .alt_indents: resd TK_MAX_INDENT
-    .paren_lines: resd TK_MAX_LEVEL
-    .parens:      resb TK_MAX_LEVEL
-    .modes:       resb TokMode_size * TK_MAX_FSTRING
-endstruc
 
 ; What a byte can be.  The table starts at -1, which is end of file.
 TKC_START equ 1                 ; an identifier's first
@@ -427,6 +337,8 @@ tk_error_body:
     mov [rbp - TKE_COL], rax
     mov [rbp - TKE_END], rax
 .have_column:
+    cmp dword [rbx + TokIter.source], 0
+    jne .record
     mov rdi, [rbx + TokIter.line_start]
     xor esi, esi
 .measure:
@@ -451,10 +363,19 @@ tk_error_body:
     lea rdi, [rel exc_SyntaxError_type]
     mov rsi, [rbp - TKE_MSG]
     call tk_raise
+.stop:
     mov dword [rbx + TokIter.done], TKD_ERROR
 .out:
     leave
     ret
+.record:
+    mov rax, [rbp - TKE_MSG]
+    mov rcx, [rbp - TKE_COL]
+    mov rdx, [rbp - TKE_END]
+    mov [rbx + TokIter.err_text], rax
+    mov [rbx + TokIter.err_col], rcx
+    mov [rbx + TokIter.err_end], rdx
+    jmp .stop
 END_FUNC tk_error_at
 
 ;; ============================================================================
@@ -611,6 +532,8 @@ DEF_FUNC_LOCAL tk_warn, TKW_FRAME
     push r12
     mov [rbp - TKW_FMT], rdi
     mov [rbp - TKW_ARG], rsi
+    cmp dword [rbx + TokIter.source], 0
+    jne .silent                 ; the compiler has given it
     call cew_lookup_warn_explicit
     test rax, rax
     jz .silent
@@ -829,6 +752,8 @@ END_FUNC tk_nextc
 DEF_FUNC_LOCAL tk_next_line
     cmp dword [rbx + TokIter.done], TKD_OK
     jne .finish
+    cmp dword [rbx + TokIter.source], 0
+    jne .in_source
     cmp qword [rbx + TokIter.start], 0
     jne .keep
     cmp dword [rbx + TokIter.mode], 0
@@ -874,6 +799,27 @@ DEF_FUNC_LOCAL tk_next_line
     mov rax, -1
     leave
     ret
+.in_source:
+    ; The text stays where it is, and the line takes in one more.
+    mov rdi, [rbx + TokIter.inp]
+    mov rdx, [rbx + TokIter.limit]
+    sub rdx, rdi
+    jz .end_of_file
+    mov esi, 10
+    call memchr wrt ..plt
+    inc rax
+    cmp rax, 1
+    cmove rax, [rbx + TokIter.limit]
+    mov [rbx + TokIter.inp], rax
+    mov rcx, [rbx + TokIter.cur]
+    mov [rbx + TokIter.line_start], rcx
+    inc dword [rbx + TokIter.lineno]
+    cmp qword [rbx + TokIter.start], 0
+    jne .joined
+    mov [rbx + TokIter.buf], rcx
+.joined:
+    leave
+    jmp tk_nextc
 END_FUNC tk_next_line
 
 ;; ============================================================================
@@ -1071,10 +1017,13 @@ DEF_FUNC_LOCAL tk_check_identifier, TCI_FRAME
     leave
     ret
 .not_text:
+    cmp dword [rbx + TokIter.source], 0
+    jne .not_decoded
     mov rdi, [rbx + TokIter.start]
     mov rsi, [rbx + TokIter.cur]
     sub rsi, rdi
     call tk_make_str            ; err: which is what it is called for
+.not_decoded:
     mov dword [rbx + TokIter.done], TKD_DECODE
     mov rax, -1
     pop r13
@@ -1633,6 +1582,9 @@ DEF_FUNC_LOCAL tk_bracket, TBR_FRAME
     mov [rbx + TokIter.parens + rcx], dil
     mov eax, [rbx + TokIter.lineno]
     mov [rbx + TokIter.paren_lines + rcx*4], eax
+    mov rax, [rbx + TokIter.start]
+    sub rax, [rbx + TokIter.line_start]
+    mov [rbx + TokIter.paren_cols + rcx*4], eax
     inc dword [rbx + TokIter.level]
     cmp dword [rbx + TokIter.mode], 0
     je .fine
@@ -2376,6 +2328,100 @@ DEF_FUNC_LOCAL tk_text, TKX_FRAME
     ret
 END_FUNC tk_text
 
+;;; ============================================================================
+;; tk_step() -> rax = the type of the next token; its text is .tok_start to
+;;   .tok_end
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL tk_step
+    mov eax, [rbx + TokIter.mode]
+    imul eax, eax, TokMode_size
+    lea rdi, [rbx + rax + TokIter.modes]
+    cmp dword [rdi + TokMode.fstring], 0
+    jne tk_text
+    jmp tk_code
+END_FUNC tk_step
+
+;; ============================================================================
+;; tk_begin() -> nothing, with the state at the start of a source
+;;
+;; The tables past .modes' first row are written before they are read.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL tk_begin
+    lea rdi, [rbx + PyObject.ob_type]
+    xor eax, eax
+    mov ecx, (TokIter.indents - PyObject.ob_type) / 8
+    rep stosq
+    mov [rbx + TokIter.indents], eax
+    mov [rbx + TokIter.alt_indents], eax
+    mov [rbx + TokIter.modes + TokMode.fstring], eax
+    mov [rbx + TokIter.modes + TokMode.braces], eax
+    mov [rbx + TokIter.modes + TokMode.field], eax
+    mov [rbx + TokIter.modes + TokMode.in_spec], eax
+    mov dword [rbx + TokIter.at_bol], 1
+    ret
+END_FUNC tk_begin
+
+;; ============================================================================
+;; tk_source_new(rdi = UTF-8 text, rsi = its length) -> rax = a TokIter that
+;;   reads it as the compiler does, for tk_source_next and tk_source_free
+;;
+;; The text has at least two NUL bytes after it, and the caller keeps it.
+;; ============================================================================
+TSN_TEXT  equ 8
+TSN_LEN   equ 16
+TSN_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC tk_source_new, TSN_FRAME
+    push rbx
+    mov [rbp - TSN_TEXT], rdi
+    mov [rbp - TSN_LEN], rsi
+    mov edi, TokIter_size
+    call ap_malloc
+    mov rbx, rax
+    call tk_begin
+    mov dword [rbx + TokIter.source], 1
+    mov rax, [rbp - TSN_TEXT]
+    mov [rbx + TokIter.buf], rax
+    mov [rbx + TokIter.cur], rax
+    mov [rbx + TokIter.inp], rax
+    mov [rbx + TokIter.line_start], rax
+    add rax, [rbp - TSN_LEN]
+    mov [rbx + TokIter.limit], rax
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC tk_source_new
+
+;; ============================================================================
+;; tk_source_next(rdi = a TokIter) -> rax = tk_step's answer, where
+;;   TK_ERRORTOKEN has .done say why
+;; ============================================================================
+DEF_FUNC_BARE tk_source_next
+    push rbx
+    mov rbx, rdi
+    call tk_step
+    pop rbx
+    ret
+END_FUNC tk_source_next
+
+;; ============================================================================
+;; tk_source_free(rdi = a TokIter) -> nothing
+;; ============================================================================
+DEF_FUNC tk_source_free, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + TokIter.err_text]
+    test rdi, rdi
+    jz .no_text
+    call obj_decref
+.no_text:
+    mov rdi, rbx
+    call ap_free
+    pop rbx
+    leave
+    ret
+END_FUNC tk_source_free
+
 ;; ============================================================================
 ;; tk_columns(rdi = a str, rsi = from, rdx = to, byte offsets) -> rax = how many
 ;;   characters that is
@@ -2448,16 +2494,7 @@ DEF_FUNC_LOCAL tk_iternext, TIN_FRAME
     lock cmpxchg [rbx + TokIter.busy], edx
     jnz .busy
 
-    mov eax, [rbx + TokIter.mode]
-    imul eax, eax, TokMode_size
-    lea rdi, [rbx + rax + TokIter.modes]
-    cmp dword [rdi + TokMode.fstring], 0
-    jne .text
-    call tk_code
-    jmp .scanned
-.text:
-    call tk_text
-.scanned:
+    call tk_step
     mov r12d, eax
     cmp dword [rbx + TokIter.erred], 0
     jne .error
@@ -2795,19 +2832,10 @@ DEF_FUNC_LOCAL tk_new, TNW_FRAME
     mov edi, TokIter_size
     call ap_malloc
     mov rbx, rax
-    ; The tables past .modes' first row are written before they are read.
-    lea rdi, [rbx + PyObject.ob_type]
-    xor eax, eax
-    mov ecx, (TokIter.indents - PyObject.ob_type) / 8
-    rep stosq
-    mov [rbx + TokIter.indents], eax
-    mov [rbx + TokIter.alt_indents], eax
-    mov qword [rbx + TokIter.modes + TokMode.fstring], rax  ; and .braces
-    mov qword [rbx + TokIter.modes + TokMode.field], rax    ; and .in_spec
+    call tk_begin
     INIT_OBJ_RC rbx
     lea rax, [rel tk_iter_type]
     mov [rbx + PyObject.ob_type], rax
-    mov dword [rbx + TokIter.at_bol], 1
     mov eax, [rbp - TNW_EXTRA]
     mov [rbx + TokIter.extra], eax
     mov rdi, [rbp - TNW_READ]

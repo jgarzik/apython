@@ -33,7 +33,6 @@ extern pf_number
 extern pf_starred
 extern pf_string
 extern pf_unary
-extern pf_yield
 
 section .rodata
 
@@ -121,7 +120,7 @@ prule_table:
     dq pf_starred  , in_binop    
     db BP_TERM    , BP_TERM    , NB_MULTIPLY       , 0           ; TOK_STAR
     dd 0
-    dq pf_starred  , in_binop    
+    dq 0           , in_binop    
     db BP_POWER   , BP_UNARY   , NB_POWER          , 0           ; TOK_DOUBLESTAR -- rbp one level BELOW lbp: right-associative, and its RHS takes a unary
     dd 0
     dq 0           , in_binop    
@@ -322,8 +321,8 @@ prule_table:
     dq 0           , 0           
     db BP_NONE    , BP_NONE    , 0                 , 0           ; TOK_WITH
     dd 0
-    dq pf_yield    , 0           
-    db BP_NONE    , BP_NONE    , 0                 , 0           ; TOK_YIELD -- an expression, not a statement: `x = yield v` receives from send()
+    dq 0           , 0           
+    db BP_NONE    , BP_NONE    , 0                 , 0           ; TOK_YIELD
     dd 0
     dq 0           , 0           
     db BP_NONE    , BP_NONE    , 0                 , 0           ; TOK_TYPE_COMMENT

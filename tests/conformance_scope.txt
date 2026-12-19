@@ -113,7 +113,6 @@ exclude test.test_dis.TestDisTracebackWithFile.test_distb_explicit_arg Asserts e
 exclude test.test_dis.TestDisTracebackWithFile.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.TestFinderMethods.test_findlabels Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_peepholer.TestTranforms.test_static_swaps_match_sequence Asserts exact CPython bytecode swap sequence layout (doc/divergences.md).
-exclude test.test_syntax Module doctest asserts exact CPython PEG parser SyntaxError diagnostic wording (doc/divergences.md).
 
 retest test.test_decimal.PythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
 retest test.test_decimal.CPythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.

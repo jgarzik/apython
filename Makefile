@@ -198,6 +198,8 @@ regen:
 	$(PYTHON) src/compiler/gen_tables.py > src/compiler/tables.asm.new
 	mv src/compiler/tables.asm.new src/compiler/tables.asm
 	$(PYTHON) src/compiler/gen_prule.py
+	$(PYTHON) src/compiler/gen_synerr.py > src/compiler/synerr_tables.asm.new
+	mv src/compiler/synerr_tables.asm.new src/compiler/synerr_tables.asm
 	$(PYTHON) src/compiler/gen_unicodename.py > src/compiler/unicodename.asm.new
 	mv src/compiler/unicodename.asm.new src/compiler/unicodename.asm
 	$(PYTHON) src/compiler/gen_unicodecase.py > src/compiler/unicodecase.asm.new

@@ -136,7 +136,7 @@ END_FUNC lex_emit
 ;; The read may cross the end of the identifier but never the end of the
 ;; buffer: comp.src carries a NUL-padded tail for exactly this.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL lex_keyword
+DEF_FUNC_BARE lex_keyword
     mov eax, TOK_NAME
     cmp rsi, 2
     jb .done
@@ -223,7 +223,7 @@ END_FUNC lex_operator
 ;; everywhere -- but carrying a flag lets the parser test a bit at each
 ;; statement boundary instead of doing a string compare.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL lex_soft
+DEF_FUNC_BARE lex_soft
     xor eax, eax
     cmp rsi, 1
     je .one

@@ -533,7 +533,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov [rbp - PE2_PAREN], rcx
 
     mov rdi, rbx
-    call par_exprlist_stmt              ; an expression, or a bare tuple
+    call par_rhs              ; an expression, or a bare tuple
     test rax, rax
     jz .fail
     mov [rbp - PE2_FIRST], rax
@@ -599,7 +599,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov rdi, rbx
     call par_advance                    ; consume '='
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov [rbp - PE2_FIRST], rax
@@ -683,7 +683,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     jne .bad_aug_target
 .aug_ok:
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov r9, rax
@@ -714,6 +714,8 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     je .ann_bad_tuple
     cmp eax, AST_LIST
     je .ann_bad_list
+    cmp eax, AST_STARRED
+    je .ann_bad_star
     jmp .ann_target_ok
 .ann_bad_tuple:
     mov rdi, rbx
@@ -769,7 +771,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov rdx, rax
@@ -846,6 +848,29 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
 END_FUNC par_expr_stmt
 
 ;; ============================================================================
+;; par_rhs(Comp *c) -> node, or 0: a statement that is an expression, or what
+;;   an assignment assigns, either of which can be a yield
+;; ============================================================================
+extern pf_yield
+DEF_FUNC_LOCAL par_rhs, 8               ; + 1 push = 16
+    push rbx
+    mov rbx, rdi
+    call par_kind
+    mov rdi, rbx
+    cmp eax, TOK_YIELD
+    je .yield
+    call par_exprlist_stmt
+    pop rbx
+    leave
+    ret
+.yield:
+    call pf_yield
+    pop rbx
+    leave
+    ret
+END_FUNC par_rhs
+
+;; ============================================================================
 ;; par_exprlist_stmt(Comp *c) -> node
 ;; An expression, or a bare comma-separated tuple: `a, b` and `x = 1, 2` both
 ;; need one, and neither has brackets to delimit it.  Unparenthesised `:=` is
@@ -893,18 +918,6 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     jne .single
-    ; `yield from x, y` is invalid syntax (unparenthesised yield from cannot
-    ; be an element of a tuple).
-    mov rdi, rbx
-    mov rsi, [rbp - PX2_FIRST]
-    call ast_at
-    cmp byte [rax + AstNode.kind], AST_YIELDFROM
-    jne .start_tuple
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
-    jmp .fail
-.start_tuple:
 
     mov rdi, rbx
     call ast_mark
@@ -930,8 +943,6 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     je .tuple_done
     cmp eax, TOK_RPAR
     je .tuple_done
-    cmp eax, TOK_YIELD
-    je .yield_after_comma
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
     call par_expr
@@ -959,10 +970,6 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     pop rbx
     leave
     ret
-.yield_after_comma:
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -1359,7 +1366,7 @@ DEF_FUNC_LOCAL ps_raise, PK_FRAME
     je .build
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1371,7 +1378,7 @@ DEF_FUNC_LOCAL ps_raise, PK_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1614,7 +1621,14 @@ DEF_FUNC_LOCAL ps_from, PFR_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_IMPORT
-    je .no_module
+    jne .module
+    cmp qword [rbp - PFR_LEVEL], 0
+    jne .no_module
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
+.module:
     mov rdi, rbx
     call par_dotted_name
     test rax, rax
@@ -1914,16 +1928,20 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ret
 
 .pnf_late:
+    ; For codegen to refuse when it gets to it.
     mov rdi, rbx
     mov esi, [rbp - PNF_NODE]
-    CSTRING rdx, "from __future__ imports must occur at the beginning of the file"
-    call comp_error_node
+    call ast_at
+    mov dword [rax + AstNode.c], 1
     pop rbx
     leave
     ret
 
+; CPython looks at the features when the whole file has parsed, and refuses
+; them as its symbol table does.
 .pnf_star:
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "future feature * is not defined"
     call comp_error_node
@@ -1934,6 +1952,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
 .pnf_braces:
     ; CPython's own wording, and it has never been anything else.
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "not a chance"
     call comp_error_node
@@ -1957,6 +1976,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     CSTRING rsi, " is not defined"
     call pnf_append
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     TS_LEA rdx, ts_errbuf
     call comp_error_node
@@ -2751,8 +2771,6 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     je .build
     cmp eax, TOK_DEDENT
     je .build
-    cmp eax, TOK_YIELD
-    je .yield_err
     mov rdi, rbx
     call par_exprlist_stmt
     test rax, rax
@@ -2769,10 +2787,6 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     pop rbx
     leave
     ret
-.yield_err:
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx

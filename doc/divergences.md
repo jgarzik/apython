@@ -17,9 +17,8 @@ tests.
 - **CPython's build and debugger tooling.** GDB helpers, perf trampolines,
   the ASDL parser, and other source-tree tools.
 - **CPython internals.** Type-cache internals, exact bytecode offsets and
-  exception-table layout (`test_dis`, `test_peepholer`), exact object sizes,
-  and bespoke CPython PEG `SyntaxError` diagnostic phrasing (`test_syntax`
-  doctest).
+  exception-table layout (`test_dis`, `test_peepholer`), and exact object
+  sizes.
 - **Subinterpreters.** No multiple isolated interpreter states or
   cross-interpreter channels within one process (`test_interpreters`,
   `test__xxsubinterpreters`, `test__xxinterpchannels`).

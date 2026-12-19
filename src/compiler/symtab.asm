@@ -1471,15 +1471,7 @@ DEF_FUNC sym_visit, SV_FRAME
     cmp dword [rax + Scope.kind], SCOPE_LAMBDA
     je .mg_ok
     cmp dword [rax + Scope.kind], SCOPE_COMP
-    je .mg_in_comp
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    cmp byte [rax + AstNode.kind], AST_YIELDFROM
-    CSTRING rdx, "'yield' outside function"
-    jne .out_of_scope
-    CSTRING rdx, "'yield from' outside function"
-    jmp .out_of_scope
+    jne .children                       ; outside a function: codegen says so
 .mg_in_comp:
     ; Python 3.8+: `yield` and `yield from` are SyntaxErrors inside any
     ; comprehension or generator expression.
@@ -1499,22 +1491,9 @@ DEF_FUNC sym_visit, SV_FRAME
     CSTRING rdx, "'yield' inside generator expression"
     jmp .out_of_scope
 .mg_ok:
-    ; `yield` makes an async def an ASYNC GENERATOR, which is legal; a
-    ; `yield from` in one is not, and CPython says so by name.
-    mov rcx, [rbp - SV_NPTR]
-    cmp byte [rcx + AstNode.kind], AST_YIELDFROM
-    jne .mg_store
-    test dword [rax + Scope.flags], SCF_ASYNC_DEF
-    jz .mg_store
-    CSTRING rdx, "'yield from' inside async function"
-    jmp .out_of_scope
-.mg_store:
     or dword [rax + Scope.flags], SCF_GENERATOR
     jmp .children
 
-;; A `return`, a `yield` or an `await` outside a function is a SyntaxError,
-;; and the span CPython gives is the whole statement rather than its first
-;; token.  The three share everything but the wording.
 .out_of_scope:
     ; rdx = the message, r13 = the node it is about.
     mov rdi, rbx
@@ -1526,12 +1505,8 @@ DEF_FUNC sym_visit, SV_FRAME
 ;; generator.  A block that has both is an async generator; the two flags are
 ;; independent here and only combine in the code generator.
 ;;
-;; It also has to BE one.  This checked the scope's KIND and nothing else, so
-;; `def f(): await x`, `def f(): async for ...` and a comprehension with an
-;; `async for` in it all compiled -- thirty-four assertions in CPython's
-;; test_coroutines.  A comprehension is the one case decided elsewhere: it has
-;; a scope of its own, and CPython reports at the COMPREHENSION rather than at
-;; the await inside it, so sym_enter_comp does it after the walk.
+;; Whether it may is for codegen to say, which meets it in the order the source
+;; has things.
 .mark_coroutine:
     mov rdi, rbx
     mov rsi, r12
@@ -1555,42 +1530,12 @@ DEF_FUNC sym_visit, SV_FRAME
     jmp .out_of_scope
 .mc_not_ann:
     mov ecx, [rax + Scope.kind]
-    cmp ecx, SCOPE_COMP
-    je .mc_ok
-    cmp ecx, SCOPE_FUNCTION
-    je .mc_in_func
-    cmp ecx, SCOPE_LAMBDA
-    je .mc_in_func
+    cmp ecx, SCOPE_CLASS
+    je .children
     cmp ecx, SCOPE_MODULE
-    jne .mc_not_mod
-    cmp dword [rbx + Comp.allow_top_level_await], 0
     jne .mc_ok
-.mc_not_mod:
-    ; A module or a class body.  `await` there is "outside function"; an
-    ; `async for` or `async with` keeps the async wording, as CPython's does.
-    mov rax, [rbp - SV_NPTR]
-    movzx ecx, byte [rax + AstNode.kind]
-    cmp ecx, AST_AWAIT
-    jne .mc_async_word
-    CSTRING rdx, "'await' outside function"
-    jmp .out_of_scope
-.mc_in_func:
-    test dword [rax + Scope.flags], SCF_ASYNC_DEF
-    jnz .mc_ok
-    mov rax, [rbp - SV_NPTR]
-    movzx ecx, byte [rax + AstNode.kind]
-    cmp ecx, AST_AWAIT
-    jne .mc_async_word
-    CSTRING rdx, "'await' outside async function"
-    jmp .out_of_scope
-.mc_async_word:
-    cmp ecx, AST_FOR
-    jne .mc_with_word
-    CSTRING rdx, "'async for' outside async function"
-    jmp .out_of_scope
-.mc_with_word:
-    CSTRING rdx, "'async with' outside async function"
-    jmp .out_of_scope
+    cmp dword [rbx + Comp.allow_top_level_await], 0
+    je .children
 .mc_ok:
     mov rdi, rbx
     mov rsi, r12
@@ -2930,7 +2875,7 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     call sym_at
     test dword [rax + Scope.flags], SCF_COROUTINE
     jz .comp_ok
-    mov [rbp - SEC_OUT], r13            ; blamed unless a comprehension encloses it
+    mov [rbp - SEC_OUT], r12            ; blamed unless a comprehension encloses it
 
     ; ...and the ENCLOSING block becomes a coroutine too.  CPython's
     ; symtable_handle_comprehension computes
@@ -2990,7 +2935,7 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     mov rsi, [rbp - SEC_P]
     call sym_at
     or dword [rax + Scope.flags], SCF_COROUTINE
-    mov ecx, [rax + Scope.node]
+    mov rcx, [rbp - SEC_P]
     mov [rbp - SEC_OUT], rcx
     mov ecx, [rax + Scope.parent]
     jmp .comp_climb
@@ -3008,7 +2953,12 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     jne .comp_bad                       ; a class body is not a function
 .comp_want_async:
     test dword [rax + Scope.flags], SCF_ASYNC_DEF
-    jz .comp_bad
+    jnz .comp_ok
+.comp_bad:
+    mov rdi, rbx
+    mov rsi, [rbp - SEC_OUT]
+    call sym_at
+    or dword [rax + Scope.flags], SCF_ASYNC_MISUSED
 .comp_ok:
     mov rdi, rbx
     mov rsi, r12
@@ -3016,13 +2966,6 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     extern sym_comp_finalize_inline
     call sym_comp_finalize_inline
     mov eax, 1
-    jmp .ret
-.comp_bad:
-    mov rdi, rbx
-    mov esi, [rbp - SEC_OUT]
-    CSTRING rdx, "asynchronous comprehension outside of an asynchronous function"
-    call comp_error_node
-    xor eax, eax
     jmp .ret
 .fail:
     xor eax, eax
@@ -3109,6 +3052,7 @@ DEF_FUNC_LOCAL sym_check_debug, SCD_FRAME
     je .scd_err
     CSTRING rdx, "cannot delete __debug__"
 .scd_err:
+    mov dword [rdi + Comp.post_parse], COMP_CODEGEN ; whose error it is in CPython
     call comp_error_node
     xor eax, eax
     pop rbx

@@ -180,6 +180,7 @@ DEF_FUNC par_params, PP_FRAME
     CSTRING rsi, "' in function definition"
     call comp_msg_cstr
     mov rdx, [rbp - PP_MSG]     ; the message
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB  ; which CPython leaves it to
     jmp .param_error_prev
 
 .posonly_marker:
@@ -299,8 +300,19 @@ DEF_FUNC par_params, PP_FRAME
     mov rdi, rbx
     mov rsi, [rbp - PP_BAD]
     call ast_take_typecomment
-.comma_no_tc:
     jmp .loop
+.comma_no_tc:
+    ; Nor is a type comment allowed on the "*" that names nothing.
+    cmp dword [rbx + Comp.want_tc], 0
+    je .loop
+    cmp qword [rbp - PP_STAR], 0
+    je .loop
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_TYPE_COMMENT
+    jne .loop
+    CSTRING rdx, "bare * has associated type comment"
+    jmp .param_error
 .no_comma:
     ; `def g(\n a = 1  # type: A\n):` -- no trailing comma before the comment.
     cmp qword [rbp - PP_BAD], 0
@@ -579,6 +591,9 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
 .ann_expr:
     mov rdi, rbx
     mov esi, BP_WALRUS
+    mov eax, BP_STAROP
+    test r13d, r13d
+    cmovnz esi, eax
     call par_expr
     test rax, rax
     jz .fail
@@ -754,7 +769,7 @@ DEF_FUNC ps_def, PDF_FRAME
     jmp .fail
 .pdf_ann:
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1112,7 +1127,7 @@ DEF_FUNC_LOCAL par_type_params, PTP_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     mov r8, [rbp - PTP_A]
     test rax, rax
@@ -1305,7 +1320,7 @@ DEF_FUNC ps_type_alias, PTA_FRAME
     jz .fail
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail

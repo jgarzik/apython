@@ -40,6 +40,7 @@ extern comp_intern_cstr
 extern obj_decref
 extern str_from_cstr_heap
 extern sym_at
+extern comp_error_node
 extern sym_get
 extern sym_add
 extern sym_scope_of
@@ -98,12 +99,21 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
     mov rdi, rbx
     mov rsi, [rbp - CM2_SCOPE]
     call sym_at
+    test dword [rax + Scope.flags], SCF_ASYNC_MISUSED
+    jnz .misused
     test dword [rax + Scope.flags], SCF_INLINED
     jz .nested_comp
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
     call cg_e_comp_inlined
+    jmp .ret
+
+.misused:
+    mov rdi, rbx
+    mov rsi, r13
+    CSTRING rdx, "asynchronous comprehension outside of an asynchronous function"
+    call comp_error_node
     jmp .ret
 
 .nested_comp:
@@ -1020,6 +1030,52 @@ DEF_FUNC_LOCAL cg_comp_element, CE4_FRAME
 END_FUNC cg_comp_element
 
 ;; ============================================================================
+;; cg_yield_ok(rdi = Comp*, rsi = CompUnit*, edx = a yield's node) -> eax = 1,
+;;   or 0 with a SyntaxError recorded when no function is being compiled
+;; ============================================================================
+YO_COMP  equ 8
+YO_NODE  equ 16
+YO_FRAME equ 16           ; + 0 pushes = 16
+DEF_FUNC_LOCAL cg_yield_ok, YO_FRAME
+    mov [rbp - YO_COMP], rdi
+    mov [rbp - YO_NODE], rdx
+    mov esi, [rsi + CompUnit.scope]
+    call sym_at
+    mov ecx, [rax + Scope.kind]
+    mov edx, [rax + Scope.flags]
+    mov rdi, [rbp - YO_COMP]
+    mov rsi, [rbp - YO_NODE]
+    cmp ecx, SCOPE_FUNCTION
+    je .function
+    cmp ecx, SCOPE_LAMBDA
+    je .fine
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_YIELDFROM
+    CSTRING rdx, "'yield' outside function"
+    jne .refuse
+    CSTRING rdx, "'yield from' outside function"
+    jmp .refuse
+.function:
+    test edx, SCF_ASYNC_DEF
+    jz .fine
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_YIELDFROM
+    jne .fine
+    CSTRING rdx, "'yield from' inside async function"
+.refuse:
+    mov rdi, [rbp - YO_COMP]
+    mov rsi, [rbp - YO_NODE]
+    call comp_error_node
+    xor eax, eax
+    leave
+    ret
+.fine:
+    mov eax, 1
+    leave
+    ret
+END_FUNC cg_yield_ok
+
+;; ============================================================================
 ;; cg_e_yield(Comp *c, CompUnit *u, uint32_t node) -> 1 ok, 0 error
 ;;
 ;;     <value or None>; YIELD_VALUE; RESUME 1
@@ -1038,6 +1094,9 @@ DEF_FUNC cg_e_yield, CY_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    call cg_yield_ok
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -1114,6 +1173,9 @@ DEF_FUNC cg_e_yieldfrom, CY_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    call cg_yield_ok
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r13
     call ast_at

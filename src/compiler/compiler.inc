@@ -491,6 +491,11 @@ struc CompWarn
 endstruc
 COMP_MAX_WARNS equ 16
 
+; What Comp.post_parse says is under way.
+COMP_PARSE   equ 0
+COMP_SYMTAB  equ 1
+COMP_CODEGEN equ 2
+
 struc CompErr
     .type:   resq 1  ; +0  exception type object
     .msg:    resq 1  ; +8  const char*
@@ -499,8 +504,15 @@ struc CompErr
     .set:    resd 1  ; +24  non-zero once an error is recorded
     .end_lineno: resd 1  ; +28  the end of the span the error covers, which
     .end_col:    resd 1  ; +32  comp_error defaults to the one character at
-    .pad:        resd 1  ; +36  (lineno, col) -- CPython narrows some errors
-endstruc                 ;      to a whole token or a whole subexpression
+    .exact:  resd 1  ; +36  (lineno, col) -- CPython narrows some errors
+                     ;      to a whole token or a whole subexpression
+    .text:   resq 1  ; +40  with .exact, which synerr.asm sets, the line as a
+                     ;      str that is owned here, and the numbers above are
+                     ;      the ones to report
+    .bare:   resd 1  ; +48  1 = the exception's args are the message alone, as
+    .pad:    resd 1  ;      CPython has it for what its symbol table refuses;
+                     ;      where it was is in the attributes only
+endstruc
 
 ; Compilation modes, matching CPython's start symbols.  SINGLE compiles
 ; exactly as EXEC -- there is no PRINT_EXPR here, so the interactive echo is
@@ -714,7 +726,7 @@ struc Comp
     .pat_irref: resd 1              ; codegen_match.asm: whether the pattern
                                     ; being checked may match everything
     .psu_line:  resd 1              ; SUITE_FOR header line number
-    .post_parse: resd 1             ; non-zero once lex/parse finished (symtab/codegen)
+    .post_parse: resd 1             ; COMP_PARSE, then COMP_SYMTAB, COMP_CODEGEN
     .const_cache: resq 1            ; constmerge.asm's dict, or 0; owned
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
@@ -901,6 +913,8 @@ SCF_ANN_BOUND   equ 0x80        ; PEP 695 TypeVar bound / constraint thunk scope
 SCF_ANN_ALIAS   equ 0x100       ; PEP 695 type alias value thunk scope
 SCF_ANNOTATION  equ SCF_ANN_GENERIC | SCF_ANN_BOUND | SCF_ANN_ALIAS
 SCF_NESTED      equ 0x200       ; enclosed in a function/lambda/comp scope (for CO_NESTED)
+SCF_ASYNC_MISUSED equ 0x400     ; an asynchronous comprehension with no async
+                                ; function around it, for codegen to refuse
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none

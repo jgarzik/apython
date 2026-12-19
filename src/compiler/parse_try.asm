@@ -67,7 +67,6 @@ PT2_PAREN equ 112         ; 1 while inside a parenthesised item list
 PT2_STAR  equ 88
 PT2_HLINE equ 120         ; where THIS handler's `except` is, not the `try`
 PT2_LAST  equ 128         ; the body's last statement, to blame a missing clause
-PT2_BARE  equ 136         ; packed TOK_POS of a bare `except:`, or 0 if none
 PT2_TMP   equ 144         ; a temporary held across a call
 PT2_FRAME equ 152         ; + 1 push = 160, 16-byte aligned
 DEF_FUNC ps_try, PT2_FRAME
@@ -113,7 +112,6 @@ DEF_FUNC ps_try, PT2_FRAME
 .have_except:
 
     mov qword [rbp - PT2_STAR], -1
-    mov qword [rbp - PT2_BARE], 0
     mov rdi, rbx
     call ast_mark
     mov [rbp - PT2_HMARK], rax
@@ -172,40 +170,21 @@ DEF_FUNC ps_try, PT2_FRAME
 .set_star:
     mov [rbp - PT2_STAR], rcx
 .not_star:
-    ; A handler after a bare `except:` is always a SyntaxError pointing at the
-    ; bare `except:`.
-    cmp qword [rbp - PT2_BARE], 0
-    je .no_prior_bare
-    mov rax, [rbp - PT2_BARE]
-    mov ecx, eax                        ; lineno
-    shr rax, 32
-    mov r8d, eax                        ; col
-    mov rdi, rbx
-    lea rsi, [rel exc_SyntaxError_type]
-    CSTRING rdx, "default 'except:' must be last"
-    extern comp_error
-    call comp_error
-    jmp .fail
-.no_prior_bare:
-
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COLON
     jne .parse_exc_type
-    ; Bare `except*:` is invalid; bare `except:` is valid only if last.
+    ; Bare `except*:` is invalid; bare `except:` is valid only if last, which
+    ; is for codegen to say.
     cmp qword [rbp - PT2_STAR], 1
-    jne .record_bare
+    jne .handler_suite
     mov rdi, rbx
     CSTRING rsi, "expected one or more exception types"
     call par_syntax_error
     jmp .fail
-.record_bare:
-    mov rax, [rbp - PT2_HLINE]
-    mov [rbp - PT2_BARE], rax
-    jmp .handler_suite
 .parse_exc_type:
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -447,12 +426,20 @@ DEF_FUNC ps_with, PT2_FRAME
 
 .item_loop:
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .item_failed
     mov [rbp - PT2_TYPE], rax
     mov qword [rbp - PT2_NAME], 0
+    cmp qword [rbp - PT2_PAREN], 0
+    je .expression
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    je .restore_plain                   ; `with (*a, b):` is a tuple
+.expression:
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_AS

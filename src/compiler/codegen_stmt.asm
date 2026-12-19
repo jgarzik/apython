@@ -28,6 +28,7 @@ extern ast_at
 extern ast_child
 extern ast_obj_at
 extern sym_at
+extern comp_error_node
 extern comp_intern_cstr
 extern cg_const
 extern comp_keep
@@ -454,13 +455,15 @@ DEF_FUNC cg_store, CSV_FRAME
 
 .two_stars:
     mov rdi, rbx
-    CSTRING rsi, "multiple starred expressions in assignment"
-    call cg_error
+    mov rsi, r13
+    CSTRING rdx, "multiple starred expressions in assignment"
+    call comp_error_node
     jmp .fail
 .starred_top:
     mov rdi, rbx
-    CSTRING rsi, "starred assignment target must be in a list or tuple"
-    call cg_error
+    mov rsi, r13
+    CSTRING rdx, "starred assignment target must be in a list or tuple"
+    call comp_error_node
     jmp .fail
 .bad:
     mov rdi, rbx
@@ -2419,6 +2422,8 @@ DEF_FUNC_LOCAL cg_s_importfrom, CIF_FRAME
     mov [rbp - CIF_LINE], rcx
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - CIF_N], rcx
+    cmp dword [rax + AstNode.c], 0
+    jne .late_future
 
     ; level
     movzx esi, byte [rax + AstNode.subkind]
@@ -2602,6 +2607,11 @@ DEF_FUNC_LOCAL cg_s_importfrom, CIF_FRAME
     call cg_emit
     mov eax, 1
     jmp .ret
+.late_future:
+    mov rdi, rbx
+    mov rsi, r13
+    CSTRING rdx, "from __future__ imports must occur at the beginning of the file"
+    call comp_error_node
 .fail:
     xor eax, eax
 .ret:

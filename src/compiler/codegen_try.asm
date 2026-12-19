@@ -14,6 +14,8 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
+extern comp_error_node
+extern sym_at
 extern ast_at
 extern ast_child
 extern ast_obj_at
@@ -882,8 +884,15 @@ DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_at
-    mov eax, [rax + AstNode.lineno]
-    mov [rbp - CT2_LINE], rax
+    mov ecx, [rax + AstNode.lineno]
+    mov [rbp - CT2_LINE], rcx
+    cmp dword [rax + AstNode.a], 0
+    jne .typed
+    mov rcx, [rbp - CT2_I]
+    inc rcx
+    cmp rcx, [rbp - CT2_N]
+    jne .not_last
+.typed:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CT2_NEXT]
@@ -893,6 +902,13 @@ DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     jz .fail
     inc qword [rbp - CT2_I]
     jmp .clause_loop
+
+.not_last:
+    mov rdi, rbx
+    mov rsi, [rbp - CT2_NEXT]
+    CSTRING rdx, "default 'except:' must be last"
+    call comp_error_node
+    jmp .ret
 
 .exhausted:
     ; No clause matched: re-raise at the last except header's full span (PEP 626).
@@ -1220,6 +1236,15 @@ DEF_FUNC cg_s_with, CW_FRAME
     mov [rbp - CW_LINE], rcx
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - CW_N], rcx
+    cmp byte [rax + AstNode.subkind], 0
+    je .allowed
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_async_ok
+    test eax, eax
+    jz .ret
+.allowed:
     mov qword [rbp - CW_I], 0
     mov rdi, rbx
     mov rsi, r13
@@ -2138,6 +2163,66 @@ DEF_FUNC cg_await_value, AV_FRAME
 END_FUNC cg_await_value
 
 ;; ============================================================================
+;; cg_async_ok(rdi = Comp*, rsi = CompUnit*, edx = the node of an await, an
+;;   `async for` or an `async with`) -> eax = 1, or 0 with a SyntaxError
+;;   recorded when what is being compiled is not asynchronous
+;; ============================================================================
+AO_COMP  equ 8
+AO_NODE  equ 16
+AO_FRAME equ 16           ; + 0 pushes = 16
+DEF_FUNC_LOCAL cg_async_ok, AO_FRAME
+    mov [rbp - AO_COMP], rdi
+    mov [rbp - AO_NODE], rdx
+    mov esi, [rsi + CompUnit.scope]
+    call sym_at
+    mov ecx, [rax + Scope.kind]
+    mov edx, [rax + Scope.flags]
+    mov rdi, [rbp - AO_COMP]
+    cmp ecx, SCOPE_COMP
+    je .fine
+    cmp ecx, SCOPE_FUNCTION
+    je .function
+    cmp ecx, SCOPE_MODULE
+    jne .refuse
+    cmp dword [rdi + Comp.allow_top_level_await], 0
+    je .refuse
+.fine:
+    mov eax, 1
+    leave
+    ret
+.function:
+    test edx, SCF_ASYNC_DEF
+    jnz .fine
+.refuse:
+    push rcx
+    push rcx                            ; 16-byte aligned
+    mov rsi, [rbp - AO_NODE]
+    call ast_at
+    pop rcx
+    pop rcx
+    movzx eax, byte [rax + AstNode.kind]
+    CSTRING rdx, "'async for' outside async function"
+    cmp eax, AST_FOR
+    je .say
+    CSTRING rdx, "'async with' outside async function"
+    cmp eax, AST_AWAIT
+    jne .say
+    CSTRING rdx, "'await' outside async function"
+    cmp ecx, SCOPE_FUNCTION
+    je .say
+    cmp ecx, SCOPE_LAMBDA
+    je .say
+    CSTRING rdx, "'await' outside function"
+.say:
+    mov rdi, [rbp - AO_COMP]
+    mov rsi, [rbp - AO_NODE]
+    call comp_error_node
+    xor eax, eax
+    leave
+    ret
+END_FUNC cg_async_ok
+
+;; ============================================================================
 ;; cg_e_await(Comp *c, CompUnit *u, uint32_t node) -> 1 ok, 0 error
 ;; ============================================================================
 EA_LINE  equ 24
@@ -2149,6 +2234,9 @@ DEF_FUNC cg_e_await, EA_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    call cg_async_ok
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13
@@ -2205,6 +2293,9 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    call cg_async_ok
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13

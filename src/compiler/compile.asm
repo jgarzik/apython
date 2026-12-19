@@ -517,11 +517,13 @@ END_FUNC comp_name_obj
 ;; ============================================================================
 CSP_EXC   equ 16
 CSP_FRAME equ 24
+extern syn_explain
 DEF_FUNC comp_set_pending, CSP_FRAME
     push rbx
     mov rbx, rdi
     cmp dword [rbx + Comp.err + CompErr.set], 0
     je .none
+    call syn_explain            ; rdi = the Comp still
 
     mov rdi, [rbx + Comp.err + CompErr.type]
     mov rsi, [rbx + Comp.err + CompErr.msg]
@@ -627,7 +629,7 @@ DEF_FUNC par_eval_root, PER_FRAME
     mov [rbp - PER_LINE], rcx
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -660,7 +662,7 @@ DEF_FUNC par_eval_root, PER_FRAME
     cmp eax, TOK_ENDMARKER
     je .tuple_done
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1227,7 +1229,7 @@ DEF_FUNC compile_source_ex, CS_FRAME
     test rax, rax
     jz .failed
     mov [rbp - CS_ROOT], rax
-    mov dword [rbx + Comp.post_parse], 1
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
 
     ; The symbol table has to run before anything is emitted: it is what
     ; decides whether each name is a fast local, a cell, a free variable or a
@@ -1253,6 +1255,7 @@ DEF_FUNC compile_source_ex, CS_FRAME
     call sym_finalize
     test eax, eax
     jz .failed
+    mov dword [rbx + Comp.post_parse], COMP_CODEGEN
 
     ; Constant folding & AST peephole rewrites run after symbol analysis and
     ; before codegen (compile_ast_raw returns before this, keeping ast.parse

@@ -988,7 +988,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov [rbx + Comp.tok_idx], r12d
     mov [rbp - FF_START_TOK], r12
 
-    extern par_kind, par_advance
+    extern par_kind, par_advance, pf_yield
 .expr_skip_nl0:
     mov rdi, rbx
     call par_kind
@@ -1004,10 +1004,15 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     je .expr_doublestar_err
     cmp eax, TOK_LAMBDA
     je .expr_lambda_err
-
+    cmp eax, TOK_YIELD
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
+    jne .expr_not_yield
+    call pf_yield
+    jmp .expr_parsed
+.expr_not_yield:
     call par_expr
+.expr_parsed:
     test rax, rax
     jz .expr_failed
     mov [rbp - FF_EXPR], rax
@@ -1040,7 +1045,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     cmp eax, TOK_LAMBDA
     je .expr_lambda_err
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .expr_failed

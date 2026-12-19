@@ -710,6 +710,7 @@ GENERATED = {
     'src/compiler/unicodename.asm',
     'src/compiler/unicodecase.asm',
     'src/compiler/prule.asm',
+    'src/compiler/synerr_tables.asm',
     'src/modules/unicodedataprops.asm',
     'src/modules/unicodenorm_tables.asm',
     'src/modules/ucd32_tables.asm',
