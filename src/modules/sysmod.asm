@@ -1315,6 +1315,10 @@ DEF_FUNC sys_module_init, SMI_FRAME
     SYS_ADD_FUNC sys_getrefcount_func, sm_getrefcount
     SYS_ADD_FUNC sys_getallocatedblocks_func, sm_getallocatedblocks
     SYS_ADD_FUNC sys_is_finalizing_func, sm_is_finalizing
+    SYS_ADD_FUNC sys_activate_trampoline_func, sm_act_tramp
+    SYS_ADD_FUNC sys_deactivate_trampoline_func, sm_deact_tramp
+    SYS_ADD_FUNC sys_is_trampoline_active_func, sm_is_tramp
+    SYS_ADD_FUNC sys_debugmallocstats_func, sm_dbgmalloc
     SYS_ADD_FUNC sys_is_gil_enabled_func, sm_is_gil_enabled
     SYS_ADD_FUNC_KW sys_getunicodeinternedsize_func, sm_getunicodeinternedsize
     SYS_ADD_FUNC_ALIAS sys_unraisablehook_func, sm_unraisablehook, \
@@ -2470,6 +2474,11 @@ sm_displayhook:  db "displayhook", 0
 sm_dunder_displayhook: db "__displayhook__", 0
 sm_getrefcount:  db "getrefcount", 0
 sm_getallocatedblocks: db "getallocatedblocks", 0
+sm_act_tramp:    db "activate_stack_trampoline", 0
+sm_deact_tramp:  db "deactivate_stack_trampoline", 0
+sm_is_tramp:     db "is_stack_trampoline_active", 0
+sm_dbgmalloc:    db "_debugmallocstats", 0
+sm_dbgmalloc_fmt: db "# allocated blocks: %ld", 10, 0
 sm_is_finalizing: db "is_finalizing", 0
 sm_is_gil_enabled: db "_is_gil_enabled", 0
 sm_getunicodeinternedsize: db "getunicodeinternedsize", 0
@@ -2648,6 +2657,107 @@ DEF_FUNC_LOCAL sys_getallocatedblocks_func
     leave
     ret
 END_FUNC sys_getallocatedblocks_func
+
+;; ============================================================================
+;; The stack-trampoline functions, as CPython has them where it was built
+;; without PY_HAVE_PERF_TRAMPOLINE: there is nothing to activate.
+;;
+;; sys_activate_trampoline_func(args, nargs) -> 0, with ValueError or TypeError
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL sys_activate_trampoline_func
+    cmp rsi, 1
+    jne .sat_arity
+    mov rax, [rdi]
+    mov rsi, rax
+    V_TEST_PTR rax, rcx
+    ja .sat_type
+    mov rcx, [rax + PyObject.ob_type]
+    IS_TYPE rcx, str_type
+    je .sat_unavailable
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .sat_unavailable
+.sat_type:
+    CSTRING rdi, `activate_stack_trampoline() argument must be str, not \x01`
+    call set_type_error_with_name
+    RET_NULL
+    leave
+    ret
+.sat_unavailable:
+    SET_EXC exc_ValueError_type, "perf trampoline not available"
+    RET_NULL
+    leave
+    ret
+.sat_arity:
+    CSTRING rdi, "sys.activate_stack_trampoline() takes exactly one argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_activate_trampoline_func
+
+;; sys_deactivate_trampoline_func(args, nargs) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL sys_deactivate_trampoline_func
+    test rsi, rsi
+    jnz .sdt_args
+    LOAD_NONE rax
+    leave
+    ret
+.sdt_args:
+    CSTRING rdi, "sys.deactivate_stack_trampoline() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_deactivate_trampoline_func
+
+;; sys_is_trampoline_active_func(args, nargs) -> False
+;; Fails: 0
+DEF_FUNC_LOCAL sys_is_trampoline_active_func
+    test rsi, rsi
+    jnz .sita_args
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.sita_args:
+    CSTRING rdi, "sys.is_stack_trampoline_active() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_is_trampoline_active_func
+
+;; ============================================================================
+;; sys_debugmallocstats_func(args, nargs) -> None, having written what the
+;;   allocator knows to the C stderr, as CPython does
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL sys_debugmallocstats_func
+    test rsi, rsi
+    jnz .sdm_args
+    call ap_live_blocks
+    mov rdx, rax
+    mov edi, 2
+    lea rsi, [rel sm_dbgmalloc_fmt]
+    xor eax, eax                ; a varargs call with no vector arguments
+    extern dprintf
+    call dprintf wrt ..plt
+    LOAD_NONE rax
+    leave
+    ret
+.sdm_args:
+    CSTRING rdi, "sys._debugmallocstats() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_debugmallocstats_func
 
 ;; ============================================================================
 ;; sys_is_finalizing_func(args, nargs) -> Value: True during teardown

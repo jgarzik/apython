@@ -1186,4 +1186,4 @@ __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
            "if_nameindex", "if_nametoindex", "if_indextoname",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
-__all__.extend([_n for _n in dir(_c) if _n.isupper() and _n in globals()])
+__all__.extend([_n for _n in dir(_c) if (_n.isupper() or _n == "AF_DECnet") and _n in globals()])

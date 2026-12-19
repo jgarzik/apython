@@ -54,6 +54,7 @@ Z_FINISH = 4
 Z_BLOCK = 5
 Z_TREES = 6
 
+__version__ = "1.0"
 ZLIB_VERSION = _zlibcore.ZLIB_VERSION
 ZLIB_RUNTIME_VERSION = _zlibcore.ZLIB_VERSION
 

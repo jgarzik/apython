@@ -2840,6 +2840,27 @@ section .rodata
 array_empty_byte: db 0
 section .text
 
+;; array_method_sizeof(args, nargs) -> the object and its buffer, in bytes
+DEF_FUNC array_method_sizeof
+    cmp rsi, 1
+    jne .ams_arity
+    mov rdx, [rdi]
+    mov rcx, [rdx + PyObject.ob_type]
+    OBJ_LOCK rdx
+    mov rdi, [rdx + PyArrayObject.ob_cap]
+    imul rdi, [rdx + PyArrayObject.ob_isize]
+    OBJ_UNLOCK rdx
+    add rdi, [rcx + PyTypeObject.tp_basicsize]
+    call val_from_i64
+    leave
+    ret
+.ams_arity:
+    SET_EXC exc_TypeError_type, "array.__sizeof__() takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC array_method_sizeof
+
 ;; ============================================================================
 ;; array_getattr(rdi = the array, rsi = the name str) -> rax = a Value
 ;;
@@ -2953,6 +2974,7 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_method_fromfile,    "fromfile"
     AM_ADD_METHOD array_method_byteswap,    "byteswap"
     AM_ADD_METHOD array_method_buffer_info, "buffer_info"
+    AM_ADD_METHOD array_method_sizeof, "__sizeof__"
     AM_ADD_METHOD array_method_insert,      "insert"
     AM_ADD_METHOD array_method_pop,         "pop"
     AM_ADD_METHOD array_method_remove,      "remove"

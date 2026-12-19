@@ -7,14 +7,10 @@ entry in the commit that fixes it and adds its test.
 
 ### Wrong results
 
-- `sys.getsizeof(array)` ignores the buffer.
-- `socket.AddressFamily(1)` prints as `AF_LOCAL`, not `AF_UNIX`.
 
 ### Missing names
 
 - Modules: `_zoneinfo`, `ossaudiodev`.
-- `unicodedata.ucd_3_2_0.name`, `socket.AF_DECnet`, `zlib.__version__`,
-  `sys._debugmallocstats`, and the `sys` stack-trampoline functions.
 - Reflected `datetime.timedelta` methods: `__rdivmod__`, `__rfloordiv__`,
   `__rmod__`, `__rtruediv__`.
 - Members readable on an instance but absent from its type, so `inspect` and

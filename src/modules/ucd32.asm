@@ -21,6 +21,7 @@
 %include "object.inc"
 %include "value.inc"
 
+extern exc_ValueError_type
 extern dict_set_str
 extern dict_new
 extern obj_decref
@@ -297,6 +298,53 @@ DEF_FUNC_LOCAL ucd32_lookup, U32L_FRAME
 END_FUNC ucd32_lookup
 
 ;; ============================================================================
+;; ucd32_name(chr[, default]) -> its name, for a code point 3.2.0 had assigned
+;; Fails: 0
+;; ============================================================================
+U32N_ARGS  equ 8
+U32N_NARGS equ 16
+U32N_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL ucd32_name, U32N_FRAME
+    mov [rbp - U32N_ARGS], rdi
+    mov [rbp - U32N_NARGS], rsi
+    lea rax, [rsi - 1]
+    cmp rax, 1
+    ja .u32n_name               ; not one or two arguments: name() says so
+    mov rdi, [rdi]
+    call ucd32_one_codepoint
+    cmp rax, -1
+    je .u32n_name
+    mov edx, eax
+    lea rdi, [rel ucd32_category_starts]
+    mov rsi, [rel ucd32_category_count]
+    call udp_run_lookup
+    lea rcx, [rel ucd32_category_strings]
+    mov rcx, [rcx + rax * 8]
+    cmp word [rcx], 'Cn'
+    je .u32n_unassigned
+.u32n_name:
+    mov rdi, [rbp - U32N_ARGS]
+    mov rsi, [rbp - U32N_NARGS]
+    extern unicodedata_name
+    call unicodedata_name
+    leave
+    ret
+.u32n_unassigned:
+    cmp qword [rbp - U32N_NARGS], 2
+    jne .u32n_none
+    mov rdi, [rbp - U32N_ARGS]
+    mov rax, [rdi + 8]
+    INCREF_V rax, rcx
+    leave
+    ret
+.u32n_none:
+    SET_EXC exc_ValueError_type, "no such name"
+    RET_NULL
+    leave
+    ret
+END_FUNC ucd32_name
+
+;; ============================================================================
 ;; ucd32_module_create() -> rax = the module object, or 0
 ;;
 ;; A real module rather than a namespace, because `stringprep` does
@@ -326,6 +374,7 @@ DEF_FUNC ucd32_module_create, UMC_FRAME
     MODULE_ADD_FUNC ucd32_decomposition, u32_n_decomposition
     MODULE_ADD_FUNC ucd32_is_normalized, u32_n_is_normalized
     MODULE_ADD_FUNC ucd32_lookup, u32_n_lookup
+    MODULE_ADD_FUNC ucd32_name, u32_n_name
 
     lea rdi, [rel u32_n_version]
     call str_from_cstr_heap
@@ -384,6 +433,7 @@ u32_n_normalize:       db "normalize", 0
 u32_n_decomposition:   db "decomposition", 0
 u32_n_is_normalized:   db "is_normalized", 0
 u32_n_lookup:          db "lookup", 0
+u32_n_name:            db "name", 0
 u32_n_version:         db "unidata_version", 0
 u32_v_version:         db "3.2.0", 0
 ucd_type_name:         db "unicodedata.UCD", 0

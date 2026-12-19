@@ -257,7 +257,8 @@ END_FUNC unicodedata_lookup
 UDN_BUF   equ 152           ; UN_BUFSZ, which uniname_name decodes into
 UDN_DEF   equ 160
 UDN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-DEF_FUNC_LOCAL unicodedata_name, UDN_FRAME
+global unicodedata_name
+DEF_FUNC unicodedata_name, UDN_FRAME
     cmp rsi, 1
     jl .udn_arity
     cmp rsi, 2
