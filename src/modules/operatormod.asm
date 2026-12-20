@@ -356,13 +356,20 @@ END_FUNC operator_length_hint
 ;;
 ;; Keywords are still pending, and go to the call as they are.
 DEF_FUNC_BARE_LOCAL operator_call
-    test rsi, rsi
+    mov rdx, [gs:ThreadState.kw_names_pending]
+    mov rcx, rsi
+    test rdx, rdx
+    jz .counted
+    sub rcx, [rdx + PyTupleObject.ob_size]
+.counted:
+    test rcx, rcx
     jz .none
     lea rdx, [rsi - 1]
     lea rsi, [rdi + ARG1]
     mov rdi, [rdi]
     jmp obj_call_n
 .none:
+    mov qword [gs:ThreadState.kw_names_pending], 0
     sub rsp, 8
     SET_EXC exc_TypeError_type, "call expected at least 1 argument, got 0"
     add rsp, 8

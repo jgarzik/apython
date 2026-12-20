@@ -12,6 +12,7 @@
 %include "object.inc"
 
 %include "io.inc"
+%include "clinic.inc"
 
 ; --- from io.asm, the half this came out of ---
 extern exc_MemoryError_type
@@ -31,7 +32,6 @@ extern bytesio_flush_fn
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
-extern str_data_cmp
 extern dict_add_new
 extern dict_copy_shallow
 extern dict_method_update
@@ -109,7 +109,6 @@ im_n_iter:       db "__iter__", 0
 im_n_next:       db "__next__", 0
 im_n_getstate:   db "__getstate__", 0
 im_n_setstate:   db "__setstate__", 0
-im_kw_initbytes: db "initial_bytes", 0
 
 section .data
 align 8
@@ -261,50 +260,17 @@ BI_VIEW   equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
 BI_FRAME  equ 112           ; + 0 pushes = 112, 16-aligned
 
 DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
     jz .bi_argerr
     mov rcx, [rdi]
     mov [rbp - BI_SELF], rcx
-    mov qword [rbp - BI_ARG], 0
-
-    ; Parse optional single argument (positional or keyword 'initial_bytes')
-    test rax, rax
-    jz .bi_pos_only
-    mov r8, [rax + PyTupleObject.ob_size]   ; nkw
-    mov r9, rsi
-    sub r9, r8                              ; npos (includes self)
-    cmp r8, 1
-    jg .bi_bad_kw
-    test r8, r8
-    jz .bi_pos_only
-    ; Verify the single keyword name is "initial_bytes"
-    push rdi
-    push r9
-    mov r10, [rax + PyTupleObject.ob_item]
-    mov r10, [r10]                          ; kw name str
-    lea rdi, [r10 + PyStrObject.data]
-    lea rsi, [rel im_kw_initbytes]
-    call str_data_cmp
-    pop r9
-    pop rdi
-    test eax, eax
-    jnz .bi_bad_kw
-    cmp r9, 1
-    jg .bi_dup_arg
-    mov rcx, [rdi + r9*8]
-    mov [rbp - BI_ARG], rcx
-    jmp .bi_args_ok
-
-.bi_pos_only:
-    cmp rsi, 2
-    jg .bi_too_many
-    jl .bi_args_ok
-    mov rcx, [rdi + 8]
-    mov [rbp - BI_ARG], rcx
-
-.bi_args_ok:
+    add rdi, 8
+    dec rsi
+    lea rdx, [rel bytesio_spec]
+    lea rcx, [rbp - BI_ARG]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .bi_fail
     mov rax, [rbp - BI_SELF]
     cmp qword [rax + PyBytesIOObject.bio_exports], 0
     jne .bi_exported
@@ -364,12 +330,6 @@ DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
     FAIL exc_MemoryError_type, "", .bi_fail
 .bi_exported:
     FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bi_fail
-.bi_bad_kw:
-    FAIL exc_TypeError_type, "BytesIO() got an unexpected keyword argument", .bi_fail
-.bi_dup_arg:
-    FAIL exc_TypeError_type, "argument for BytesIO() given by name ('initial_bytes') and position (1)", .bi_fail
-.bi_too_many:
-    FAIL exc_TypeError_type, "BytesIO() takes at most 1 argument", .bi_fail
 .bi_fail:
     xor eax, eax
     xor edx, edx
@@ -1703,3 +1663,6 @@ DEF_FUNC io_make_bytesio, MBI_FRAME
     leave
     ret
 END_FUNC io_make_bytesio
+
+section .rodata
+CLINIC_SPEC bytesio_spec, "BytesIO", 0, 0, 1, 1, "initial_bytes"

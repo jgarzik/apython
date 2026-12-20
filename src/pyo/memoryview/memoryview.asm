@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "value.inc"
+%include "clinic.inc"
 extern str_data_cmp
 extern ap_strcmp
 extern bool_false
@@ -37,6 +38,8 @@ extern PyObject_CheckBuffer
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
+
+extern math_bind_kw_named
 
 section .text
 
@@ -506,50 +509,21 @@ END_FUNC memoryview_from_buffer_restricted
 ;; Fails: 0
 ;; Supports memoryview(object) and memoryview(object=...).
 ;; ============================================================================
-MVTC_ARGS  equ 8
-MVTC_KW0   equ 16
+MVTC_OBJ   equ 8
 MVTC_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
 global memoryview_type_call
 DEF_FUNC memoryview_type_call, MVTC_FRAME
-    mov [rbp - MVTC_ARGS], rsi
-    mov qword [rbp - MVTC_KW0], 0
     mov rdi, rsi
     mov rsi, rdx
-    lea rdx, [rel mv_init_kwnames]
-    lea rcx, [rbp - MVTC_KW0]
-    lea r8, [rel mv_fn_init]
-    extern math_bind_kw_named
-    call math_bind_kw_named
+    lea rdx, [rel memoryview_spec]
+    lea rcx, [rbp - MVTC_OBJ]
+    extern clinic_bind
+    call clinic_bind
     ERR_M1 .mv_fail
-    cmp rax, 1
-    ja .mv_too_many
-    test rax, rax
-    jz .mv_chk_kw
-    cmp qword [rbp - MVTC_KW0], 0
-    jne .mv_dup_kw
-    mov rcx, [rbp - MVTC_ARGS]
-    mov rdi, [rcx]
-    jmp .mv_do_call
-.mv_chk_kw:
-    mov rdi, [rbp - MVTC_KW0]
-    test rdi, rdi
-    jz .mv_missing
-.mv_do_call:
+    mov rdi, [rbp - MVTC_OBJ]
     call memoryview_from_object ; err: result returned directly to caller
     leave
     ret
-.mv_missing:
-    SET_EXC exc_TypeError_type, "memoryview() missing required argument 'object' (pos 1)"
-    jmp .mv_fail
-.mv_dup_kw:
-    SET_EXC exc_TypeError_type, "argument for memoryview() given by name and position"
-    jmp .mv_fail
-.mv_too_many:
-    mov rsi, rax
-    CSTRING rdx, " given)"
-    CSTRING rdi, "memoryview() takes at most 1 argument ("
-    extern set_type_error_counted
-    call set_type_error_counted
 .mv_fail:
     RET_NULL
     leave
@@ -1400,16 +1374,20 @@ END_FUNC memoryview_getattr
 ;; tp_repr was 0, so printing one reached obj_repr's fallback and raised
 ;; "build_string expects str".
 ;; ============================================================================
-DEF_FUNC_LOCAL memoryview_repr
+MVR_ARGS  equ 8
+MVR_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL memoryview_repr, MVR_FRAME
+    mov [rbp - MVR_ARGS], rdi
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz .mvr_released
-    CSTRING rdi, "<memory>"
-    call str_from_cstr_heap
-    leave
-    ret
-.mvr_released:
-    CSTRING rdi, "<released memory>"
-    call str_from_cstr_heap
+    jnz .released
+    CSTRING rdi, "<memory at %p>"
+    jmp .format
+.released:
+    CSTRING rdi, "<released memory at %p>"
+.format:
+    lea rsi, [rbp - MVR_ARGS]
+    extern str_vformat
+    call str_vformat            ; err: its 0 is this function's own
     leave
     ret
 END_FUNC memoryview_repr
@@ -3192,11 +3170,9 @@ END_FUNC mv_f64_to_f16
 section .rodata
 mv_fn_tobytes: db "tobytes", 0
 mv_fn_cast:    db "cast", 0
-mv_fn_init:    db "memoryview", 0
 mv_kw_order:   db "order", 0
 mv_kw_format:  db "format", 0
 mv_kw_shape:   db "shape", 0
-mv_kw_object:  db "object", 0
 
 section .data
 align 8
@@ -3204,7 +3180,8 @@ mv_tobytes_kwnames:
     dq mv_kw_order, 0
 mv_cast_kwnames:
     dq mv_kw_format, mv_kw_shape, 0
-mv_init_kwnames:
-    dq mv_kw_object, 0
 
 section .text
+
+section .rodata
+CLINIC_SPEC memoryview_spec, "memoryview", 0, 1, 1, 1, "object"

@@ -2008,7 +2008,7 @@ DEF_FUNC methods_init, MI_FRAME
     ; A classmethod: `super().__init_subclass__()` is how every real one ends.
     lea rdi, [rel object_method_init_subclass]
     lea rsi, [rel mn___init_subclass__]
-    call builtin_func_new
+    call builtin_func_new_kw    ; which it refuses, naming the class
     mov [rbp - MI_KEY], rax
     mov edi, PyClassMethodObject_size
     lea rsi, [rel classmethod_descriptor_type]

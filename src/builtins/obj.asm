@@ -8,6 +8,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "attach.inc"
+%include "clinic.inc"
 
 ; External symbols used
 extern dict_get
@@ -1043,9 +1044,9 @@ MM_ITERNX equ 32
 MM_OP     equ 40
 MM_N      equ 48
 MM_EXC    equ 56
-MM_KEY    equ 64            ; the key= callable, or 0
-MM_HASDEF equ 72            ; 1 when default= was given
-MM_DEFAULT equ 80           ; its Value, borrowed from the argument array
+MM_HASDEF equ 64            ; 1 when default= was given
+MM_DEFAULT equ 72           ; its Value, borrowed from the argument array
+MM_KEY    equ 80            ; the key= callable, or 0; default above it
 MM_BESTKEY equ 88           ; key(best), owned; == MM_BEST when there is no key
 MM_CANDKEY equ 96           ; key(candidate), owned
 MM_NPOS   equ 104           ; positional count, once the keywords are split off
@@ -1128,83 +1129,30 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .mm_no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rcx, [rax + PyTupleObject.ob_size]
-    cmp rcx, 2
-    jg .mm_too_many_kw
-    mov rdx, [rbp - MM_NPOS]
-    sub rdx, rcx
-    mov [rbp - MM_NPOS], rdx
-    mov r9, [rax + PyTupleObject.ob_item]
-    xor r8d, r8d
-.mm_kw_loop:
-    cmp r8, rcx
-    jge .mm_no_kw
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [r9 + r8*8]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "key"
-    call str_data_cmp
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    mov r10, [rbp - MM_NPOS]
-    add r10, r8
-    mov r10, [rdi + r10*8]      ; the keyword's value
-    test r11d, r11d
-    jnz .mm_kw_try_default
+    mov rsi, [rax + PyTupleObject.ob_size]
+    sub [rbp - MM_NPOS], rsi
+    jz .mm_none_given
+    mov rbx, rdi
+    mov rax, [rbp - MM_NPOS]
+    lea rdi, [rdi + rax*8]
+    lea rdx, [rel min_spec]
+    lea rax, [rel max_spec]
+    cmp dword [rbp - MM_OP], PY_GT
+    cmove rdx, rax
+    lea rcx, [rbp - MM_KEY]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .mm_fail
+    mov rdi, rbx
+    cmp qword [rbp - MM_DEFAULT], 0
+    setne byte [rbp - MM_HASDEF]
     LOAD_NONE rax               ; key=None means no key, as CPython has it
-    cmp r10, rax
-    je .mm_kw_next
-    mov [rbp - MM_KEY], r10
-    jmp .mm_kw_next
-.mm_kw_try_default:
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [r9 + r8*8]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "default"
-    call str_data_cmp
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    test r11d, r11d
-    jnz .mm_bad_kw
-    mov r10, [rbp - MM_NPOS]
-    add r10, r8
-    mov r10, [rdi + r10*8]
-    mov [rbp - MM_DEFAULT], r10
-    mov qword [rbp - MM_HASDEF], 1
-.mm_kw_next:
-    inc r8
-    jmp .mm_kw_loop
-.mm_too_many_kw:
-    mov rsi, rcx
-    cmp dword [rbp - MM_OP], PY_GT
-    je .mm_too_many_kw_max
-    CSTRING rdi, "min() takes at most 2 keyword arguments ("
-    jmp .mm_too_many_kw_raise
-.mm_too_many_kw_max:
-    CSTRING rdi, "max() takes at most 2 keyword arguments ("
-.mm_too_many_kw_raise:
-    CSTRING rdx, " given)"
-    call set_type_error_counted
-    jmp .mm_fail
-.mm_bad_kw:
-    cmp dword [rbp - MM_OP], PY_GT
-    je .mm_bad_kw_max
-    FAIL exc_TypeError_type, "invalid keyword argument for min()", .mm_fail
-.mm_bad_kw_max:
-    FAIL exc_TypeError_type, "invalid keyword argument for max()", .mm_fail
+    cmp [rbp - MM_KEY], rax
+    jne .mm_no_kw
+    mov qword [rbp - MM_KEY], 0
+    jmp .mm_no_kw
+.mm_none_given:
+    mov qword [gs:ThreadState.kw_names_pending], 0
 .mm_no_kw:
 
     ; The key is checked here, before anything is allocated: mm_key_of raises
@@ -3369,3 +3317,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     leave
     ret
 END_FUNC builtin_breakpoint
+
+section .rodata
+CLINIC_SPEC min_spec, "min", 0, 0, 0, 0, "key", "default"
+CLINIC_SPEC max_spec, "max", 0, 0, 0, 0, "key", "default"

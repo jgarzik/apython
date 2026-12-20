@@ -150,7 +150,7 @@ END_FUNC slot_method_bool
 ;;
 ;; __new__ of the type the builtin belongs to, through its tp_new.
 ;; ============================================================================
-DEF_FUNC_LOCAL slot_method_new
+DEF_FUNC slot_method_new
     mov rax, [rdx + PyBuiltinObject.func_owner]
     mov rdx, rsi
     mov rsi, rdi

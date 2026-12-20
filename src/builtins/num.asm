@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "clinic.inc"
 
 extern str_new_heap
 extern str_vformat
@@ -299,7 +300,9 @@ END_FUNC divmod_pair
 
 ; tp_call wrappers: shift (type, args, nargs) → (args, nargs)
 global int_type_call
-ITC_FRAME  equ 16            ; + 0 pushes = 16, 16-aligned
+ITC_OUT    equ 16            ; the value and the base
+ITC_ARGS   equ 24
+ITC_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 ;; int_type_call(rdi = type, rsi = args, rdx = nargs) -> the (rax, edx) pair
 ;; Fails: 0
 DEF_FUNC int_type_call, ITC_FRAME
@@ -310,55 +313,22 @@ DEF_FUNC int_type_call, ITC_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .itc_no_kw
-    ; Have keyword args — get count
-    mov rcx, [rax + PyTupleObject.ob_size]   ; n_kw
-    mov r8, rsi
-    sub r8, rcx                               ; n_pos = nargs - n_kw
-    ; Check each keyword name
-    xor r9d, r9d                              ; index
-.itc_kw_loop:
-    cmp r9, rcx
-    jge .itc_kw_checked
-    mov r10, [rax + PyTupleObject.ob_item]        ; kw names payloads
-    mov r10, [r10 + r9*8]                          ; kw name str
-    ; Compare to "base"
-    push rdi
-    push rsi
-    push rcx
-    push rax
-    push r8
-    push r9
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "base"
-    call str_data_cmp
-    mov r11d, eax               ; save strcmp result
-    pop r9
-    pop r8
-    pop rax
-    pop rcx
-    pop rsi
-    pop rdi
-    test r11d, r11d
-    jnz .itc_kw_reject          ; not "base" → reject
-    inc r9
-    jmp .itc_kw_loop
-.itc_kw_checked:
-    ; All keywords are "base". Validate: need exactly 1 positional + 1 keyword
-    cmp rcx, 1
-    jne .itc_kw_reject
-    cmp r8, 1
-    jne .itc_kw_no_pos          ; base= without positional string → TypeError
-    ; Good: int('str', base=N) — args are already [str, base], nargs=2
-    ; Clear kw_names_pending (we consumed it)
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov [rbp - ITC_ARGS], rdi
+    lea rdx, [rel int_spec]
+    lea rcx, [rbp - ITC_OUT]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .itc_fail
+    cmp qword [rbp - ITC_OUT], 0
+    je .itc_no_value
+    mov rdi, [rbp - ITC_ARGS]
+    xor esi, esi
+    cmp qword [rbp - ITC_OUT + 8], 1
+    sbb esi, -2                             ; 2 with a base, else 1
     leave
     jmp builtin_int_fn
-.itc_kw_no_pos:
-    test r8, r8
-    jne .itc_kw_reject
-    FAIL exc_TypeError_type, "int() missing string argument", .itc_fail
-.itc_kw_reject:
-    SET_EXC exc_TypeError_type, "'x' is an invalid keyword argument for int()"
+.itc_no_value:
+    SET_EXC exc_TypeError_type, "int() missing string argument"
 .itc_fail:
     RET_NULL                    ; a tp_new answers the pair
     leave
@@ -1421,92 +1391,18 @@ CTC_VAL   equ 16
 CTC_FRAME equ 16            ; + 0 pushes = 16
 
 CTC_KWV   equ 40                ; 2 Values [real, imag] at -40..-32
-CTC_KWN   equ 48                ; saved kw_names tuple
-CTC_ARGS  equ 56
-CTC_NPOS  equ 64
-CTC_FRAME_KW equ 80             ; + 2 pushes = 96, 16-aligned
+CTC_FRAME_KW equ 48             ; + 0 pushes = 48, 16-aligned
 DEF_FUNC complex_type_call, CTC_FRAME_KW
-    push rbx
-    push r12
     mov [rbp - CTC_TYPE], rdi
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .ctc_call_direct
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov [rbp - CTC_KWN], rax
-    mov [rbp - CTC_ARGS], rsi
-    mov r12, [rax + PyTupleObject.ob_size] ; n_kw
-    mov rbx, rdx
-    sub rbx, r12                ; n_pos
-    mov [rbp - CTC_NPOS], rbx
-    cmp rbx, 2
-    ja .ctc_too_many
-    mov qword [rbp - CTC_KWV], 0
-    mov qword [rbp - CTC_KWV + 8], 0
-    xor ecx, ecx
-.ctc_pos_loop:
-    cmp rcx, rbx
-    jge .ctc_pos_done
-    mov r8, [rsi + rcx*8]
-    mov [rbp - CTC_KWV + rcx*8], r8
-    inc rcx
-    jmp .ctc_pos_loop
-.ctc_pos_done:
-    xor ecx, ecx
-.ctc_kw_loop:
-    cmp rcx, r12
-    jge .ctc_kw_done
-    mov rax, [rbp - CTC_KWN]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    mov r8, [rbp - CTC_NPOS]
-    add r8, rcx
-    mov r9, [rbp - CTC_ARGS]
-    mov r9, [r9 + r8*8]
-    push rcx
-    push r9
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "real"
-    call str_data_cmp
-    test eax, eax
-    jz .ctc_kw_real
-    mov rcx, [rsp + 8]
-    mov rax, [rbp - CTC_KWN]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "imag"
-    call str_data_cmp
-    test eax, eax
-    jnz .ctc_kw_bad
-    mov edx, 1
-    jmp .ctc_kw_store
-.ctc_kw_real:
-    xor edx, edx
-.ctc_kw_store:
-    pop r9
-    pop rcx
-    cmp qword [rbp - CTC_KWV + rdx*8], 0
-    jne .ctc_kw_dup
-    mov [rbp - CTC_KWV + rdx*8], r9
-    inc rcx
-    jmp .ctc_kw_loop
-.ctc_kw_bad:
-    add rsp, 16
-    SET_EXC exc_TypeError_type, "complex() got an unexpected keyword argument"
-    jmp .ctc_kw_err
-.ctc_kw_dup:
-    SET_EXC exc_TypeError_type, "argument for complex() given by name and position"
-    jmp .ctc_kw_err
-.ctc_too_many:
-    SET_EXC exc_TypeError_type, "complex() takes at most 2 arguments"
-.ctc_kw_err:
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-.ctc_kw_done:
+    mov rdi, rsi
+    mov rsi, rdx
+    lea rdx, [rel complex_spec]
+    lea rcx, [rbp - CTC_KWV]
+    call clinic_bind
+    ERR_M1 .ctc_refused
     lea rsi, [rbp - CTC_KWV]
     cmp qword [rbp - CTC_KWV + 8], 0
     je .ctc_kw_no_imag
@@ -1548,8 +1444,10 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     call obj_decref
     mov rax, [rbp - CTC_TYPE]
 .ctc_out:
-    pop r12
-    pop rbx
+    leave
+    ret
+.ctc_refused:
+    RET_NULL
     leave
     ret
 END_FUNC complex_type_call
@@ -2248,3 +2146,7 @@ DEF_FUNC float_str_clean          ; 4 pushes, so rsp stays 16-aligned
     leave
     ret
 END_FUNC float_str_clean
+
+section .rodata
+CLINIC_SPEC int_spec, "int", 1, 0, 2, 2, "base"
+CLINIC_SPEC complex_spec, "complex", 0, 0, 2, 2, "real", "imag"

@@ -87,6 +87,7 @@ im_n_BytesIOBuf:    db "_BytesIOBuffer", 0
 im_n_freeze_type:   db "_freeze_type", 0
 im_n_opaque_type:   db "_opaque_type", 0
 im_n_opaque_base:   db "_opaque_base_type", 0
+im_n_none_if_unset: db "_none_if_unset", 0
 im_n_final_type:    db "_final_type", 0
 global im_n_reduce
 im_n_reduce:        db "__reduce__", 0
@@ -482,6 +483,7 @@ DEF_FUNC io_module_create, IMC_FRAME
     MODULE_ADD_FUNC io_opaque_type_fn, im_n_opaque_type
     MODULE_ADD_FUNC io_opaque_base_type_fn, im_n_opaque_base
     MODULE_ADD_FUNC io_final_type_fn, im_n_final_type
+    MODULE_ADD_FUNC io_none_if_unset_fn, im_n_none_if_unset
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
@@ -3677,6 +3679,30 @@ DEF_FUNC_LOCAL io_final_type_fn
     leave
     jmp io_mark_type
 END_FUNC io_final_type_fn
+
+;; io_none_if_unset_fn(rdi = args, rsi = nargs) -> rax = None
+;; _none_if_unset(slot): a slot of a stand-in that CPython has as a T_OBJECT
+;; member, which reads as None while nothing is in it.
+;; Fails: 0
+DEF_FUNC_LOCAL io_none_if_unset_fn
+    cmp rsi, 1
+    jne .bad
+    mov rax, [rdi + ARG0]
+    V_TEST_PTR rax, rcx
+    ja .bad
+    extern member_descr_type
+    IS_OBJ_TYPE rax, member_descr_type
+    jne .bad
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_OBJECT
+    RET_NONE
+    leave
+    ret
+.bad:
+    SET_EXC exc_TypeError_type, "a slot is expected"
+    RET_NULL
+    leave
+    ret
+END_FUNC io_none_if_unset_fn
 
 ;; io_mark_type(rdi = args, rsi = nargs, rdx = flags) -> rax = args[0], a type
 ;;   that now has those flags

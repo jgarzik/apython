@@ -1061,14 +1061,14 @@ DEF_FUNC array_type_new, ATN_FRAME
     mov [rbp - ATN_NARGS], rdx
 
     ; Handle keyword arguments: array.array() refuses them, while a subclass
-    ; (e.g. ArraySubclassWithKwargs('b', newarg=1)) passes kwargs through to
-    ; __init__, so tp_new strips them from nargs.
+    ; with an __init__ passes them to that, so tp_new strips them from nargs.
+    mov rax, rdi
+    NO_KEYWORDS_TP_INIT_RET array_type, "array.array() takes no keyword arguments", .atn_null
+    mov rdx, [rbp - ATN_NARGS]
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .atn_no_kw
     mov qword [gs:ThreadState.kw_names_pending], 0
-    IS_TYPE rdi, array_type
-    je .atn_kw_err
     mov rcx, [rax + PyTupleObject.ob_size]
     sub rdx, rcx
     mov [rbp - ATN_NARGS], rdx
@@ -1198,8 +1198,6 @@ DEF_FUNC array_type_new, ATN_FRAME
     RET_NULL                    ; tp_new: rax = 0 and edx = 0
     leave
     ret
-.atn_kw_err:
-    FAIL exc_TypeError_type, "array.array() takes no keyword arguments", .atn_null
 .atn_bad_code:
     ; An initialiser no array could be built from is reported before the code.
     cmp qword [rbp - ATN_NARGS], 2
@@ -2404,23 +2402,6 @@ DEF_FUNC array_method_new, AMN_FRAME
     ret
 END_FUNC array_method_new
 
-;; array_method_init(args, nargs) -> None
-;; Matches object.__init__ on array.array (allows subclass __init__ calling
-;; array.array.__init__(self) or default init forwarding).
-DEF_FUNC array_method_init
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp rsi, 1
-    jb .ami_arity
-    LOAD_NONE rax
-    INCREF rax
-    leave
-    ret
-.ami_arity:
-    SET_EXC exc_TypeError_type, "descriptor '__init__' of 'array.array' object needs an argument"
-    xor eax, eax
-    leave
-    ret
-END_FUNC array_method_init
 
 ;; ============================================================================
 ;; The two names fromfile and tofile look up, built once by
@@ -3077,7 +3058,6 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_method_mul,         "__mul__"
     AM_ADD_METHOD array_method_mul,         "__rmul__"
     AM_ADD_METHOD array_method_imul,        "__imul__"
-    AM_ADD_METHOD array_method_init,        "__init__"
     mov rdi, rbx
     lea rsi, [rel array_method_new]
     call dict_add_new

@@ -42,6 +42,7 @@ section .text
 DEF_FUNC staticmethod_method_init
     push rbx
     push r12
+    NO_KEYWORDS_RET "staticmethod() takes no keyword arguments", .smi_fail
     cmp rsi, 2
     jne .smi_bad
     mov rbx, [rdi]                          ; self
@@ -79,6 +80,7 @@ END_FUNC staticmethod_method_init
 DEF_FUNC classmethod_method_init
     push rbx
     push r12
+    NO_KEYWORDS_RET "classmethod() takes no keyword arguments", .cmi_fail
     cmp rsi, 2
     jne .cmi_bad
     mov rbx, [rdi]                          ; self

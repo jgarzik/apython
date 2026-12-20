@@ -7,6 +7,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "clinic.inc"
 
 
 ; External functions
@@ -557,9 +558,9 @@ IFB_NARGS  equ 40
 IFB_ARGS   equ 48
 IFB_ORDER  equ 56       ; 1 = big-endian, -1 = little
 IFB_SIGNED  equ 64
-IFB_KWNAME  equ 72      ; the keyword being matched, and the value given for it
-IFB_KWVAL   equ 80
-IFB_BYTESKW equ 88      ; a bytes= keyword overrides args[1]
+IFB_SIGNEDKW equ 72
+IFB_KWVAL   equ 80      ; byteorder, as it was given
+IFB_BYTESKW equ 88      ; the bytes, when there are keywords, and the two above
 IFB_FRAME   equ 96          ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
@@ -584,106 +585,36 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .ifb_no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-    mov r8, rsi
-    sub r8, rcx                     ; n_pos
-    xor r9d, r9d
-.ifb_kw_loop:
-    cmp r9, rcx
-    jge .ifb_kw_done
-    mov r10, [rax + PyTupleObject.ob_item]
-    mov r10, [r10 + r9*8]
-    mov [rbp - IFB_KWNAME], r10
-    mov r11, r8
-    add r11, r9
-    push rax
-    mov rax, [rbp - IFB_ARGS]
-    mov r11, [rax + r11*8]          ; the value given for it
-    pop rax
-    mov [rbp - IFB_KWVAL], r11
-    push rax
-    push rcx
-    push r8
-    push r9
-
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "signed"
-    call str_data_cmp
-    test eax, eax
-    jnz .ifb_kw_not_signed
+    add rdi, 8
+    dec rsi
+    lea rdx, [rel from_bytes_spec]
+    lea rcx, [rbp - IFB_BYTESKW]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .ifb_failed
     mov rdi, [rbp - IFB_KWVAL]
-    call obj_is_true
-    ERR_M1 .ifb_kw_fail
-    mov [rbp - IFB_SIGNED], rax
-    jmp .ifb_kw_next
-
-.ifb_kw_not_signed:
-    mov r10, [rbp - IFB_KWNAME]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "byteorder"
-    call str_data_cmp
-    test eax, eax
-    jnz .ifb_kw_not_order
-    mov rdi, [rbp - IFB_KWVAL]
+    test rdi, rdi
+    jz .ifb_kw_signed
     call itb_order_from_str
     test rax, rax
-    jz .ifb_kw_bad_order
+    jz .ifb_order_error
     cmp rax, 2
-    je .ifb_kw_bad_type
+    je .ifb_order_type
     mov [rbp - IFB_ORDER], rax
-    jmp .ifb_kw_next
-
-.ifb_kw_not_order:
-    mov r10, [rbp - IFB_KWNAME]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "bytes"
-    call str_data_cmp
-    test eax, eax
-    jnz .ifb_kw_unknown
-    mov r10, [rbp - IFB_KWVAL]
-    mov [rbp - IFB_BYTESKW], r10
-
-.ifb_kw_next:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    inc r9
-    jmp .ifb_kw_loop
-
-.ifb_kw_unknown:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    jmp .ifb_kw_error
-
-.ifb_kw_bad_order:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    jmp .ifb_order_error
-
-.ifb_kw_bad_type:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
+.ifb_kw_signed:
+    mov rdi, [rbp - IFB_SIGNEDKW]
+    test rdi, rdi
+    jz .ifb_have_order
+    call obj_is_true
+    ERR_M1 .ifb_failed
+    mov [rbp - IFB_SIGNED], rax
+    jmp .ifb_have_order
 .ifb_order_type:
     CSTRING rdi, `from_bytes() argument 'byteorder' must be str, not \x01`
     mov rsi, [rbp - IFB_KWVAL]
     call set_type_error_with_name
     jmp .ifb_failed
 
-.ifb_kw_done:
-    mov rsi, r8                     ; only the positionals remain
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp rsi, 2
-    jge .ifb_no_kw
-    cmp qword [rbp - IFB_BYTESKW], 0
-    je .ifb_error                   ; the value itself has to come from
-                                    ; somewhere: bytes= or args[1]
 .ifb_no_kw:
     cmp rsi, 3
     jg .ifb_too_many
@@ -791,8 +722,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     leave
     ret
 
-.ifb_kw_fail:
-    add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
     mov rdi, [rbp - IFB_OWNED]
     test rdi, rdi
@@ -805,10 +734,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     pop rbx
     leave
     ret
-
-.ifb_kw_error:
-    SET_EXC exc_TypeError_type, "from_bytes() got an unexpected keyword argument"
-    jmp .ifb_failed
 
 .ifb_too_many:
     dec rsi
@@ -2256,3 +2181,7 @@ section .rodata
 align 16
 cx_meth_signmask: dq 0x8000000000000000, 0x8000000000000000
 section .text
+
+section .rodata
+CLINIC_SPEC from_bytes_spec, "from_bytes", 0, 1, 2, 2, "bytes", "byteorder", \
+            "signed"

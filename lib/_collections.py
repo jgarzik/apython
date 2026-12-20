@@ -19,7 +19,8 @@ __all__ = ["deque", "defaultdict", "OrderedDict", "_tuplegetter"]
 
 from _collectionscore import (
     OrderedDict, deque, _deque_iterator, _deque_reverse_iterator)
-from _iocore import _final_type, _freeze_type, _opaque_base_type
+from _iocore import (
+    _final_type, _freeze_type, _none_if_unset, _opaque_base_type)
 from _operator import index as _index
 import sys as _sys
 import _thread
@@ -152,6 +153,7 @@ def _count_elements(mapping, iterable):
 
 import _impcore
 _impcore._as_builtins(globals())
+_none_if_unset(defaultdict.default_factory)
 _freeze_type(defaultdict)
 _freeze_type(_tuplegetter)
-del _impcore, _final_type, _freeze_type, _opaque_base_type
+del _impcore, _final_type, _freeze_type, _none_if_unset, _opaque_base_type

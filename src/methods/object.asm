@@ -435,8 +435,21 @@ DEF_FUNC object_method_init_subclass
     leave
     ret
 .omis_bad:
-    SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
-    RET_NULL
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    je .omis_positional
+    mov rsi, [rdi]              ; the class being made
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    CSTRING rdi, `\x01.__init_subclass__() takes no keyword arguments`
+    call set_type_error_with_typename   ; rax = 0
+    leave
+    ret
+.omis_positional:
+    lea rcx, [rsi - 1]
+    mov rdx, [rdi]
+    lea rdi, [rel exc_TypeError_type]
+    extern exc_format
+    CSTRING rsi, "%N.__init_subclass__() takes no arguments (%d given)"
+    call exc_format             ; rax = 0
     leave
     ret
 END_FUNC object_method_init_subclass
@@ -2664,9 +2677,10 @@ END_FUNC new_from_slot
 ;; is a question about the OWNER.  So each type gets four lines that name it,
 ;; and `list.__new__(dict)` stops answering `{}`.
 ;; ============================================================================
-%macro NEW_THUNK 3-4            ; %1 = symbol, %2 = owner type, %3 = the body,
+%macro NEW_THUNK 3-4 none           ; %1 = symbol, %2 = owner type, %3 = the body,
                                 ; %4 = the message when the type takes NO
-                                ; keywords at all
+                                ; keywords at all, or the word `keywords` when
+                                ; the body reads them
 DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     push rbx
     push r12
@@ -2677,7 +2691,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     mov rdx, r12
     call new_check_class        ; refuses a bad class argument; rax = cls
     ERR_NULL %%fail
-%if %0 >= 4
+%ifstr %4
     NO_KEYWORDS_TP_INIT_RET %2, %4, %%fail
     ; Any remaining keywords passed NO_KEYWORDS_TP_INIT_RET because a subclass
     ; overrides __init__: strip them from nargs so immutable __new__ bodies
@@ -2688,6 +2702,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     sub r12, [rax + PyTupleObject.ob_size]
 %%kw_stripped:
 %endif
+%ifnidn %4, keywords
     ; __new__ CONSUMES the keywords, which is the contract type_call states --
     ; it hands them back to __init__ from its own saved copy.  Leaving them set
     ; gave them to whatever the body calls next: a frozenset subclass's
@@ -2695,6 +2710,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     ; `class FS(frozenset)` with its own __init__ was refused under update's
     ; name before its __init__ ever ran.
     mov qword [gs:ThreadState.kw_names_pending], 0
+%endif
     mov rdi, rbx
     mov rsi, r12
     call %3
@@ -2717,10 +2733,10 @@ NEW_THUNK tuple_method_new,     tuple_type,     container_method_new, "tuple() t
 NEW_THUNK dict_method_new,      dict_type,      container_method_new
 NEW_THUNK set_method_new,       set_type,       container_method_new
 NEW_THUNK frozenset_method_new, frozenset_type, container_method_new, "frozenset() takes no keyword arguments"
-NEW_THUNK int_method_new,       int_type,       scalar_method_new
-NEW_THUNK str_method_new,       str_type,       scalar_method_new
+NEW_THUNK int_method_new,       int_type,       scalar_method_new, keywords
+NEW_THUNK str_method_new,       str_type,       scalar_method_new, keywords
 NEW_THUNK float_method_new,     float_type,     scalar_method_new, "float() takes no keyword arguments"
-NEW_THUNK complex_method_new,   complex_type,   scalar_method_new
+NEW_THUNK complex_method_new,   complex_type,   scalar_method_new, keywords
 NEW_THUNK module_method_new,    module_type,    module_tp_new
 
 ;; bytes_method_new(rdi = args including cls, rsi = total count) -> Value

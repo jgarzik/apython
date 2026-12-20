@@ -9,6 +9,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "threadstate.inc"
 %include "sync.inc"
 %include "structmod.inc"
@@ -1087,72 +1088,33 @@ DEF_FUNC_LOCAL struct_method_new, SDN_FRAME
     ret
 END_FUNC struct_method_new
 
+extern clinic_bind
+CLINIC_SPEC st_spec_Struct, "Struct", 0, 1, 1, 1, "format"
+
 ;; ============================================================================
 ;; struct_method_init(rdi = args, rsi = nargs) -> rax = None or 0
 ;; Struct.__init__(self, format)
 ;; Fails: 0
 ;; ============================================================================
-SMI_ARGS  equ 8
-SMI_OUT0  equ 16                ; format (1 kw slot)
+SMI_SELF  equ 8
+SMI_FMT   equ 16                ; the spec's one slot
 SMI_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL struct_method_init, SMI_FRAME
-    mov [rbp - SMI_ARGS], rdi
-    ; Fast path: no kwargs and nargs == 2
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .kw
-    cmp rsi, 2
-    jne .arity_err
-    mov rdi, [rdi]              ; self
-    mov rsi, [rbp - SMI_ARGS]
-    mov rsi, [rsi + ARG1]       ; format
-    jmp .do_init
-
-.kw:
-    ; args[0] is self; bind remaining args[1..nargs-1] against ["format"]
-    cmp rsi, 1
-    jl .arity_err
-    mov qword [rbp - SMI_OUT0], 0
-    add rdi, 8
+    mov rax, [rdi]
+    mov [rbp - SMI_SELF], rax
+    add rdi, ARG1
     dec rsi
-    lea rdx, [rel st_kw_format]
-    lea rcx, [rbp - SMI_OUT0]
-    lea r8, [rel st_n_Struct]
-    call math_bind_kw_named
+    lea rdx, [rel st_spec_Struct]
+    lea rcx, [rbp - SMI_FMT]
+    call clinic_bind
     ERR_M1 .fail
-    ; rax = npos (after self)
-    cmp rax, 1
-    jg .too_many
-    test rax, rax
-    jz .chk_fmt
-    cmp qword [rbp - SMI_OUT0], 0
-    jne .dup_arg
-    mov rcx, [rbp - SMI_ARGS]
-    mov rcx, [rcx + ARG1]
-    mov [rbp - SMI_OUT0], rcx
-.chk_fmt:
-    mov rsi, [rbp - SMI_OUT0]
-    test rsi, rsi
-    jz .missing_fmt
-    mov rdi, [rbp - SMI_ARGS]
-    mov rdi, [rdi]              ; self
-
-.do_init:
-    call st_parse_format        ; err: eax == 0 checked via ERR_NULL below
+    mov rdi, [rbp - SMI_SELF]
+    mov rsi, [rbp - SMI_FMT]
+    call st_parse_format
     ERR_NULL .fail
-    LOAD_NONE rax
-    INCREF rax
+    RET_NONE
     leave
     ret
-
-.arity_err:
-    cmp rsi, 1
-    jle .missing_fmt
-.too_many:
-    FAIL exc_TypeError_type, "Struct() takes at most 1 argument", .fail
-.dup_arg:
-    FAIL exc_TypeError_type, "argument for Struct() given by name ('format') and position (1)", .fail
-.missing_fmt:
-    FAIL exc_TypeError_type, "Struct() missing required argument 'format' (pos 1)", .fail
 .fail:
     RET_NULL
     leave
@@ -2741,13 +2703,8 @@ st_n_iter_unpack: db "iter_unpack", 0
 st_n_clearcache:  db "_clearcache", 0
 st_n_lenhint:     db "__length_hint__", 0
 
-st_kw_str_format: db "format", 0
 st_kw_str_buffer: db "buffer", 0
 st_kw_str_offset: db "offset", 0
-
-align 8
-st_kw_format:
-    dq st_kw_str_format, 0
 
 align 8
 st_kw_unpack_from:

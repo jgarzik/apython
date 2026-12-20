@@ -498,9 +498,9 @@ DEF_FUNC super_construct, SN_FRAME
     ; For a strict subclass of super (e.g. `class mysuper(super)`), allocate an
     ; uninitialized instance of that subclass and let super.__init__ parse args
     ; (matching CPython's super_new / super_init split and descriptors.asm).
-    lea rax, [rel super_type]
-    cmp rdi, rax
+    IS_TYPE rdi, super_type
     jne .sn_alloc_sub
+    NO_KEYWORDS_RET "super() takes no keyword arguments", .sn_fail
 
     test rdx, rdx
     je .sn_zero_arg

@@ -521,6 +521,7 @@ These load `rax` only; write the epilogue and `ret` yourself.
 | `ADD_FN name_sym, impl`, `ADD_FN_KW` | Register a method in the type dict in `rbx` |
 | `ADD_FN_N name_sym, impl, min, max`, `ADD_FN_NK` | The same with arity checked at call time |
 | `GEN_GETSET name_sym, getter`, `GEN_GETSET_RW name_sym, getter, setter` | Register a getset descriptor in the type dict in `rbx` |
+| `CLINIC_SPEC label, "fname", posonly, minpos, maxpos, required, names...` | What a built-in takes. `clinic_bind` sorts a call with keywords into one slot per parameter and refuses it in CPython's words; use it instead of a loop over `kw_names_pending` |
 | `type_add_slots(type, SL_* bits)` | Add the operators the type fills in as slots, `__repr__` or `__eq__` say, and stamp its dictionary; `src/methods/init_slots.asm` has the table for the core types |
 
 ### Hot and cold code

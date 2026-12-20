@@ -164,7 +164,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     call dict_new
     mov rbx, rax
     ADD_FN dm___get__, staticmethod_method_get
-    ADD_FN dm___init__, staticmethod_method_init
+    ADD_FN_KW dm___init__, staticmethod_method_init
     ADD_FN_KW dm___call__, staticmethod_method_call
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
@@ -185,7 +185,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     call dict_new
     mov rbx, rax
     ADD_FN dm___get__, classmethod_method_get
-    ADD_FN dm___init__, classmethod_method_init
+    ADD_FN_KW dm___init__, classmethod_method_init
     DESCR_GETATTR dm___func__
     DESCR_GETATTR dm___wrapped__
     mov rdi, rbx

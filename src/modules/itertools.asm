@@ -5,6 +5,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 
 extern int_add
 extern obj_as_index_object
@@ -971,7 +972,6 @@ END_FUNC enumerate_dealloc
 ;; Supports strict= kwarg (PEP 618)
 extern str_data_cmp
 extern exc_ValueError_type
-extern bool_true
 ZP_ARGS    equ 8
 ZP_NARGS   equ 16
 ZP_NPOS    equ 24
@@ -998,59 +998,25 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     test rax, rax
     jz .zip_no_kw
 
-    ; Parse kwargs
-    mov rcx, [rax + PyTupleObject.ob_size]   ; n_kw
-    mov r12, rsi
-    sub r12, rcx                              ; n_pos
-    mov [rbp - ZP_NPOS], r12
-
-    ; Iterate kwarg names
-    xor r9d, r9d
-.zip_kw_loop:
-    cmp r9, rcx
-    jge .zip_kw_done
-
-    ; Get kwarg name string ptr from tuple
-    mov r10, [rax + PyTupleObject.ob_item]        ; kw names payloads
-    mov r10, [r10 + r9*8]
-
-    ; Compute value offset: (n_pos + kw_idx) * 8
-    mov r11, r12
-    add r11, r9
-    shl r11, 3
-
-    ; Compare with "strict"
-    mov [rbp - ZP_S1], rax
-    mov [rbp - ZP_S2], rcx
-    mov [rbp - ZP_S3], r9
-    mov [rbp - ZP_S4], r11
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "strict"
-    call str_data_cmp
-    mov r10d, eax
-    mov r11, [rbp - ZP_S4]
-    mov r9, [rbp - ZP_S3]
-    mov rcx, [rbp - ZP_S2]
-    mov rax, [rbp - ZP_S1]
-    test r10d, r10d
-    jnz .zip_bad_kw
-
-    ; Extract strict value: compare against bool_true
-    mov rdi, [rbp - ZP_ARGS]
-    mov r10, [rdi + r11]            ; payload
-    lea r8, [rel bool_true]
-    cmp r10, r8
-    sete r10b
-    movzx r10d, r10b
-    mov [rbp - ZP_STRICT], r10
-
-.zip_kw_next:
-    inc r9
-    jmp .zip_kw_loop
-
-.zip_bad_kw:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "zip() got an unexpected keyword argument"
+    mov rsi, [rax + PyTupleObject.ob_size]
+    mov rdi, [rbp - ZP_NARGS]
+    sub rdi, rsi
+    mov [rbp - ZP_NPOS], rdi
+    shl rdi, 3
+    add rdi, [rbp - ZP_ARGS]                ; the keywords' values alone
+    lea rdx, [rel zip_spec]
+    lea rcx, [rbp - ZP_STRICT]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .zip_refused
+    mov rdi, [rbp - ZP_STRICT]
+    test rdi, rdi
+    jz .zip_have_npos
+    call obj_is_true
+    ERR_M1 .zip_refused
+    mov [rbp - ZP_STRICT], rax
+    jmp .zip_have_npos
+.zip_refused:
     RET_NULL
     pop r14
     pop r13
@@ -1058,10 +1024,6 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     pop rbx
     leave
     ret
-
-.zip_kw_done:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    jmp .zip_have_npos
 
 .zip_no_kw:
     mov r12, [rbp - ZP_NARGS]
@@ -1944,10 +1906,17 @@ DEF_FUNC_LOCAL builtin_reversed_for_type, BR_FRAME
     push r13
     mov [rbp - BR_CLS], rdx
 
-    NO_KEYWORDS_RET "reversed() takes no keyword arguments", .rev_fail
-
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
+    mov rax, rdx
+    NO_KEYWORDS_TP_INIT_RET reversed_iter_type, "reversed() takes no keyword arguments", .rev_fail
+    ; Keywords still pending are for a subclass's __init__.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .rev_positional
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    sub r12, [rax + PyTupleObject.ob_size]
+.rev_positional:
 
     cmp r12, 1
     jne .rev_error
@@ -3242,3 +3211,5 @@ list_rev_iter_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
+CLINIC_SPEC zip_spec, "zip", 0, 0, 0, 0, "strict"

@@ -328,71 +328,13 @@ DEF_FUNC property_construct, PC_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .pc_positional
-    mov r13, [rax + PyTupleObject.ob_size]      ; n_kw
-    mov r14, r12
-    sub r14, r13                                ; n_pos
-    xor ecx, ecx
-.pc_kw_loop:
-    cmp rcx, r13
-    jge .pc_kw_done
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]                      ; the keyword's name
-    mov rsi, r14
-    add rsi, rcx
-    mov rsi, [rbx + rsi*8]                      ; the value given for it
-    lea rdi, [rdx + PyStrObject.data]
-
-    push rax
-    push rcx
-    push rsi
-    push rdi
-    CSTRING rsi, "fget"
-    call str_data_cmp
-    test eax, eax
-    jz .pc_kw_slot0
-    mov rdi, [rsp]
-    CSTRING rsi, "fset"
-    call str_data_cmp
-    test eax, eax
-    jz .pc_kw_slot1
-    mov rdi, [rsp]
-    CSTRING rsi, "fdel"
-    call str_data_cmp
-    test eax, eax
-    jz .pc_kw_slot2
-    mov rdi, [rsp]
-    CSTRING rsi, "doc"
-    call str_data_cmp
-    test eax, eax
-    jnz .pc_kw_bad
-    mov edx, 3
-    jmp .pc_kw_store
-.pc_kw_slot0:
-    xor edx, edx
-    jmp .pc_kw_store
-.pc_kw_slot1:
-    mov edx, 1
-    jmp .pc_kw_store
-.pc_kw_slot2:
-    mov edx, 2
-.pc_kw_store:
-    mov rsi, [rsp + 8]                          ; the value
-    mov [rsp + 32 + rdx*8], rsi                 ; past the four pushes
-    pop rdi
-    pop rsi
-    pop rcx
-    pop rax
-    inc rcx
-    jmp .pc_kw_loop
-.pc_kw_bad:
-    pop rdi
-    pop rsi
-    pop rcx
-    pop rax
-    jmp .pc_kw_error
-.pc_kw_done:
-    mov r12, r14                                ; only the positionals remain
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rel property_spec]
+    mov rcx, rsp
+    call clinic_bind
+    ERR_M1 .pc_fail
+    jmp .pc_pos_done
 
 .pc_positional:
     cmp r12, 4
@@ -402,8 +344,6 @@ DEF_FUNC property_construct, PC_FRAME
     cmp rcx, r12
     jge .pc_pos_done
     mov rax, [rbx + rcx*8]
-    cmp qword [rsp + rcx*8], 0
-    jne .pc_dup_error
     mov [rsp + rcx*8], rax
     inc rcx
     jmp .pc_pos_loop
@@ -563,13 +503,6 @@ DEF_FUNC property_construct, PC_FRAME
     CSTRING rdx, " given)"
     CSTRING rdi, "property() takes at most 4 arguments ("
     call set_type_error_counted
-    jmp .pc_fail
-
-.pc_dup_error:
-    FAIL exc_TypeError_type, "property() got multiple values for an argument", .pc_fail
-
-.pc_kw_error:
-    SET_EXC exc_TypeError_type, "property() got an unexpected keyword argument"
 .pc_fail:
     ; Reached with the four collected arguments on the stack, and from the
     ; keyword loop with its own four above them: cut back to the saved
@@ -3540,3 +3473,6 @@ END_FUNC property_clear
 
 section .rodata
 pc_doc_name: db "__doc__", 0
+
+section .rodata
+CLINIC_SPEC property_spec, "property", 0, 0, 4, 4, "fget", "fset", "fdel", "doc"

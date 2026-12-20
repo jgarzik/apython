@@ -1822,6 +1822,12 @@ DEF_FUNC functools_module_create, FMC_FRAME
     mov r8d, MD_OBJECT_RO
     call dict_add_member
 
+    extern slot_method_new
+    extern dict_add_new
+    mov rdi, rbx
+    lea rsi, [rel slot_method_new]
+    call dict_add_new
+
     ; __dict__ getset (rejects delete with TypeError)
     lea rdi, [rel ft_n_dunder_dict]
     call str_from_cstr_heap
