@@ -1668,6 +1668,7 @@ END_FUNC gt_throw_by_name
 GT_SAVED_EXC equ 24    ; the caller's pending exception, put aside
 GT_YF        equ 32    ; the sub-iterator, when this is a delegation
 GT_SAVED_F   equ 40    ; caller's eval_saved_r12 across delegation
+GT_STARTED   equ 48    ; gi_started as it was found
 GT_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
 DEF_FUNC gen_throw, GT_FRAME
     push rbx
@@ -1687,6 +1688,9 @@ DEF_FUNC gen_throw, GT_FRAME
     mov ecx, 1
     lock cmpxchg [rbx + PyGenObject.gi_running], rcx
     jne .gt_error
+
+    mov rax, [rbx + PyGenObject.gi_started]
+    mov [rbp - GT_STARTED], rax
 
     ; The caller's pending exception is put aside rather than released: it
     ; belongs to the caller, and DECREFing it here freed an exception that was
@@ -1928,6 +1932,10 @@ DEF_FUNC gen_throw, GT_FRAME
     mov [gs:ThreadState.current_exception], rcx
     jmp .gt_exhausted_propagating
 .gt_exhausted_pep479:
+    ; What the body lets out is converted.  A generator that never started has
+    ; no body to do it, and a StopIteration thrown into one comes back as it is.
+    cmp qword [rbp - GT_STARTED], 0
+    je .gt_exhausted_propagating
     mov rdi, rbx
     call gen_pep479_check
 .gt_exhausted_propagating:
