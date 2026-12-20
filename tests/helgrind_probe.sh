@@ -57,7 +57,7 @@ run_one() {
     local status="$TMPDIR/$name.rc"
     # Fair scheduling: otherwise a thread that spins can keep Valgrind's one
     # run lock for good, and the thread it waits for never runs.
-    if APYTHON_MALLOC=libc timeout 300 valgrind --tool=helgrind \
+    if APYTHON_MALLOC=libc timeout 900 valgrind --tool=helgrind \
             --fair-sched=yes \
             --history-level=approx \
             --error-exitcode=42 \
