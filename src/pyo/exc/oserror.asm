@@ -492,9 +492,8 @@ DEF_FUNC oserror_method_new, 8
     jmp .return
 .no_keywords:
     mov rsi, [rdi + PyTypeObject.tp_name]
-    xor edi, edi
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
+    extern exc_set_no_keywords
+    call exc_set_no_keywords
     jmp .failed
 .no_type:
     extern exc_TypeError_type
@@ -556,8 +555,7 @@ DEF_FUNC oserror_method_init, OMI_FRAME
     jmp .return
 .no_keywords:
     mov rsi, [rbx + PyTypeObject.tp_name]
-    xor edi, edi
-    call exc_set_bad_keyword
+    call exc_set_no_keywords
     xor eax, eax
 .return:
     pop rbx

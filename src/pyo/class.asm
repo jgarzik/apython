@@ -1952,6 +1952,10 @@ DEF_FUNC type_call
     call type_is_subtype
     test eax, eax
     jz .exc_sub_new_other
+    extern exc_init_after_new
+    mov rdi, [r14 + PyObject.ob_type]
+    call exc_init_after_new
+    jmp .exc_sub_have_init
 
 .exc_sub_have_instance:
 
@@ -1961,6 +1965,7 @@ DEF_FUNC type_call
     extern exc_user_init
     mov rdi, [r14 + PyObject.ob_type]
     call exc_user_init
+.exc_sub_have_init:
     mov [rbp - TC_EXCINIT], rax
     test rax, rax
     jz .exc_sub_no_init

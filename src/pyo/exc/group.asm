@@ -1698,7 +1698,11 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     mov [rel exc_BaseExceptionGroup_type + PyTypeObject.tp_dict], rbx
 
     extern exc_method_init
-    EGI_ADD exc_method_init, "__init__"
+    mov rdi, rbx
+    CSTRING rsi, "__init__"
+    lea rdx, [rel exc_method_init]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
     EGI_ADD eg_method_str, "__str__"
     EGI_ADD eg_method_split, "split"
     EGI_ADD eg_method_subgroup, "subgroup"

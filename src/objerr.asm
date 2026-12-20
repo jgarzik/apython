@@ -14,6 +14,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "builtindoc.inc"
 
 ; --- the message primitives, which stay in object.asm ---
@@ -2259,48 +2260,79 @@ DEF_FUNC exc_kw_family, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_kw_family
 
+extern clinic_bind
+CLINIC_SPEC ekb_attribute, "AttributeError", 0, 0, 0, 0, "name", "obj"
+CLINIC_SPEC ekb_import, "ImportError", 0, 0, 0, 0, "name", "path", "name_from"
+CLINIC_SPEC ekb_name, "NameError", 0, 0, 0, 0, "name"
+
 ;; ============================================================================
-;; exc_set_bad_keyword(rdi = keyword C str or 0, rsi = type name C str) -> 0
+;; exc_bind_keywords(rdi = the family exc_kw_family answers, rsi = args,
+;;                   rdx = nargs, keyword values included, rcx = three slots,
+;;                   r8 = the exception type) -> rax = how many are positional
+;; Fails: -1
+;;
+;; Consumes kw_names_pending.  The slots take the family's keywords, borrowed,
+;; in the order its spec below names them; one not given stays 0.
 ;; ============================================================================
-ERB_NAME  equ 8
-ERB_TYPE  equ 16
+EKB_NPOS  equ 8
+EKB_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC exc_bind_keywords, EKB_FRAME
+    mov [rbp - EKB_NPOS], rdx
+    xor r9d, r9d
+    mov [rcx], r9
+    mov [rcx + 8], r9
+    mov [rcx + 16], r9
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .bound
+    mov r9, [rax + PyTupleObject.ob_size]
+    sub rdx, r9
+    mov [rbp - EKB_NPOS], rdx
+    test rdi, rdi
+    jz .none_taken
+    lea rsi, [rsi + rdx*8]
+    lea rdx, [rel ekb_attribute]
+    cmp edi, 2
+    jb .bind
+    lea rdx, [rel ekb_import]
+    je .bind
+    lea rdx, [rel ekb_name]
+.bind:
+    mov rdi, rsi                ; the keyword values alone
+    mov rsi, r9
+    call clinic_bind
+    ERR_M1 .failed
+.bound:
+    mov rax, [rbp - EKB_NPOS]
+    leave
+    ret
+.none_taken:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rsi, [r8 + PyTypeObject.tp_name]
+    call exc_set_no_keywords
+.failed:
+    mov rax, -1
+    leave
+    ret
+END_FUNC exc_bind_keywords
+
+;; ============================================================================
+;; exc_set_no_keywords(rsi = type name C str) -> 0
+;; ============================================================================
 ERB_BUF   equ 192
 ERB_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
-global exc_set_bad_keyword
-DEF_FUNC exc_set_bad_keyword, ERB_FRAME
-    mov [rbp - ERB_NAME], rdi
-    mov [rbp - ERB_TYPE], rsi
+DEF_FUNC exc_set_no_keywords, ERB_FRAME
     lea rdi, [rbp - ERB_BUF]
-    cmp qword [rbp - ERB_NAME], 0
-    je .erb_none_taken
-    CSTRING rsi, "'"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is an invalid keyword argument for "
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_TYPE]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "()"
-    call rbt_append_cstr
-    jmp .erb_raise
-.erb_none_taken:
-    mov rsi, [rbp - ERB_TYPE]
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "() takes no keyword arguments"
     call rbt_append_cstr
-.erb_raise:
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - ERB_BUF]
     call set_exception
     leave
     ret
-END_FUNC exc_set_bad_keyword
+END_FUNC exc_set_no_keywords
 
 ;; ============================================================================
 ;; exc_store_named(rdi = exc, rsi = family (1=Attr, 2=Import, 3=Name),

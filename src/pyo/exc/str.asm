@@ -1310,7 +1310,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     jmp .evca_ok
 .evca_ute_chk:
     cmp qword [rbp - EVCA_NARGS], 4
-    jne .evca_uni_arity
+    jne .evca_translate_arity
     mov rbx, [rbp - EVCA_ARGS]
     mov rdi, [rbx]
     call evca_is_str
@@ -1384,8 +1384,16 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
 .evca_ude_bad:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
     jmp .evca_err
+.evca_translate_arity:
+    mov rsi, [rbp - EVCA_NARGS]
+    CSTRING rdi, "function takes exactly 4 arguments ("
+    jmp .evca_uni_count
 .evca_uni_arity:
-    SET_EXC exc_TypeError_type, "function takes exactly 5 arguments"
+    mov rsi, [rbp - EVCA_NARGS]
+    CSTRING rdi, "function takes exactly 5 arguments ("
+.evca_uni_count:
+    CSTRING rdx, " given)"
+    call set_type_error_counted
     jmp .evca_err
 .evca_uni_type:
     SET_EXC exc_TypeError_type, "invalid argument type for UnicodeError"
@@ -1409,9 +1417,9 @@ EKI_SELF  equ 8
 EKI_ARGS  equ 16
 EKI_NPOS  equ 24
 EKI_FAM   equ 32
-EKI_KW1   equ 40
+EKI_KW1   equ 56            ; the three exc_bind_keywords fills
 EKI_KW2   equ 48
-EKI_KW3   equ 56
+EKI_KW3   equ 40
 EKI_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
 global exc_kw_method_init
 DEF_FUNC exc_kw_method_init, EKI_FRAME
@@ -1434,119 +1442,16 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     call exc_kw_family
     mov [rbp - EKI_FAM], rax
 
-    mov r12, [gs:ThreadState.kw_names_pending]
-    test r12, r12
-    jz .eki_kw_done
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rcx, [r12 + PyTupleObject.ob_size]
-    sub [rbp - EKI_NPOS], rcx
-    cmp qword [rbp - EKI_FAM], 0
-    je .eki_no_kw
-    cmp qword [rbp - EKI_FAM], 2
-    jne .eki_kw_start
-    cmp rcx, 3
-    jle .eki_kw_start
-    mov rsi, rcx
-    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
-    CSTRING rdx, " given)"
-    call set_type_error_counted
-    jmp .eki_fail
-
-.eki_kw_start:
-    xor edx, edx
-.eki_kw_loop:
-    cmp rdx, [r12 + PyTupleObject.ob_size]
-    jge .eki_kw_done
-    mov rax, [r12 + PyTupleObject.ob_item]
-    mov r8, [rax + rdx*8]
-    mov rax, [rbp - EKI_NPOS]
-    add rax, rdx
-    mov rcx, [rbp - EKI_ARGS]
-    mov r9, [rcx + rax*8]
-
-    push rdx
-    push r8
-    push r9
-    sub rsp, 8
-    cmp qword [r8 + PyStrObject.ob_size], 4
-    jne .eki_chk_2
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name"
-    extern str_data_cmp
-    call str_data_cmp
-    test eax, eax
-    jz .eki_kw_name
-.eki_chk_2:
-    mov r8, [rsp + 16]
-    cmp qword [rbp - EKI_FAM], 3
-    je .eki_kw_bad
-    cmp qword [rbp - EKI_FAM], 1
-    je .eki_chk_obj
-    cmp qword [r8 + PyStrObject.ob_size], 4
-    jne .eki_chk_nf
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "path"
-    call str_data_cmp
-    test eax, eax
-    jz .eki_kw_second
-.eki_chk_nf:
-    mov r8, [rsp + 16]
-    cmp qword [r8 + PyStrObject.ob_size], 9
-    jne .eki_kw_bad
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name_from"
-    call str_data_cmp
-    test eax, eax
-    jz .eki_kw_third
-    jmp .eki_kw_bad
-.eki_chk_obj:
-    cmp qword [r8 + PyStrObject.ob_size], 3
-    jne .eki_kw_bad
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "obj"
-    call str_data_cmp
-    test eax, eax
-    jz .eki_kw_second
-.eki_kw_bad:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    lea rdi, [r8 + PyStrObject.data]
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
-    jmp .eki_fail
-.eki_kw_name:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW1], r9
-    jmp .eki_kw_next
-.eki_kw_second:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW2], r9
-    jmp .eki_kw_next
-.eki_kw_third:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW3], r9
-.eki_kw_next:
-    inc rdx
-    jmp .eki_kw_loop
-
-.eki_no_kw:
-    xor edi, edi
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    call exc_set_bad_keyword
+    mov rdi, rax
+    mov rsi, [rbp - EKI_ARGS]
+    mov rdx, [rbp - EKI_NPOS]
+    lea rcx, [rbp - EKI_KW1]
+    mov r8, [rbx + PyObject.ob_type]
+    extern exc_bind_keywords
+    call exc_bind_keywords
+    ERR_M1 .eki_fail
+    mov [rbp - EKI_NPOS], rax
+    jmp .eki_kw_done
 .eki_fail:
     RET_NULL
     pop r12

@@ -1636,9 +1636,9 @@ ETC_EXC   equ 8
 ETC_ARGS  equ 16
 ETC_NARGS equ 24
 ETC_KWFAM equ 32            ; 0 none, 1 AttributeError, 2 ImportError, 3 NameError
-ETC_KW1   equ 40            ; the 'name' keyword's value, or 0
+ETC_KW1   equ 56            ; the 'name' keyword's value, or 0
 ETC_KW2   equ 48            ; 'obj' for AttributeError, 'path' for ImportError
-ETC_KW3   equ 56            ; 'name_from' for ImportError
+ETC_KW3   equ 40            ; 'name_from' for ImportError
 ETC_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
 ;; ============================================================================
 ;; exc_method_init(args, nargs) -> None -- BaseException.__init__
@@ -1653,6 +1653,7 @@ ETC_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
 ;; ============================================================================
 EMI_SELF  equ 8
 EMI_TUP   equ 16
+EMI_REPL  equ 24            ; what exc_validate_ctor_args put for args[1], or 0
 EMI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 global exc_method_init
@@ -1676,7 +1677,15 @@ DEF_FUNC exc_method_init, EMI_FRAME
     lea rbx, [rdi + ARG1]
     dec rsi
     mov [rbp - EMI_TUP], rsi
-    mov rdi, rsi
+    mov rdx, rsi
+    mov rsi, rbx
+    mov rdi, [rbp - EMI_SELF]
+    mov rdi, [rdi + PyObject.ob_type]
+    extern exc_validate_ctor_args
+    call exc_validate_ctor_args
+    ERR_M1 .emi_fail
+    mov [rbp - EMI_REPL], rax
+    mov rdi, [rbp - EMI_TUP]
     call tuple_new
     test rax, rax
     jz .emi_none
@@ -1692,6 +1701,15 @@ DEF_FUNC exc_method_init, EMI_FRAME
     inc rdx
     jmp .emi_copy
 .emi_copied:
+    mov rax, [rbp - EMI_REPL]
+    test rax, rax
+    jz .emi_store
+    mov rdi, [r8 + ARG1]
+    mov [r8 + ARG1], rax        ; whose reference the tuple takes
+    mov [rbp - EMI_REPL], rcx
+    DECREF_V rdi, rax
+    mov rcx, [rbp - EMI_REPL]
+.emi_store:
     mov rdi, [rbp - EMI_SELF]
     mov rsi, [rdi + PyExceptionObject.exc_args]
     mov [rdi + PyExceptionObject.exc_args], rcx
@@ -1708,8 +1726,9 @@ DEF_FUNC exc_method_init, EMI_FRAME
 .emi_keywords:
     mov rax, [rax + PyObject.ob_type]
     mov rsi, [rax + PyTypeObject.tp_name]
-    xor edi, edi
-    call exc_set_bad_keyword
+    extern exc_set_no_keywords
+    call exc_set_no_keywords
+.emi_fail:
     xor eax, eax
     pop rbx
     leave
@@ -1823,6 +1842,15 @@ DEF_FUNC exc_method_new, EMN_FRAME
     jnz .emn_group
 
     mov [rbp - EMN_TYPE], rbx
+
+    ; __init__ reads the keywords; here they are only not positional.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .emn_positional
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rcx, [rax + PyTupleObject.ob_size]
+    sub [rbp - EMN_NARGS], rcx
+.emn_positional:
 
     ; A bare instance: no message, so exc_new builds an empty args tuple.
     mov rdi, rbx
@@ -2696,6 +2724,28 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_init
 
+;; exc_init_after_new(rdi = PyTypeObject*) -> rax = the __init__ (owned) to run
+;;   on what a Python __new__ answered, or 0
+;;
+;; exc_type_call sets .args itself, so only a Python __init__ follows it.  A
+;; __new__ of the class's own has done none of that: the inherited __init__
+;; does.  OSError's then does nothing, as CPython's oserror_use_init has it.
+DEF_FUNC exc_init_after_new
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
+    jz .any
+    call exc_user_init
+    jmp .out
+.any:
+    lea rsi, [rel exc_init_name]
+    call dunder_lookup
+    V_TEST_PTR rax, rdx
+    jbe .out
+    xor eax, eax
+.out:
+    leave
+    ret
+END_FUNC exc_init_after_new
+
 ;; exc_type_call(rdi = PyTypeObject*, rsi = args, rdx = nargs) -> rax = Value or 0
 DEF_FUNC exc_type_call, ETC_FRAME
     push rbx
@@ -2748,105 +2798,17 @@ DEF_FUNC exc_type_call, ETC_FRAME
     call exc_kw_family
     mov [rbp - ETC_KWFAM], rax
 
-    mov r12, [gs:ThreadState.kw_names_pending]
-    test r12, r12
-    jz .etc_kw_done
-    mov qword [gs:ThreadState.kw_names_pending], 0     ; consumed, however this ends
-    mov rcx, [r12 + PyTupleObject.ob_size]
-    sub [rbp - ETC_NARGS], rcx              ; .args gets the positionals only
-    cmp qword [rbp - ETC_KWFAM], 0
-    je .etc_no_keywords
-    cmp qword [rbp - ETC_KWFAM], 2
-    jne .etc_kw_loop_start
-    cmp rcx, 3
-    jle .etc_kw_loop_start
-    mov rsi, rcx
-    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
-    CSTRING rdx, " given)"
-    call set_type_error_counted
-    jmp .etc_fail
-
-.etc_kw_loop_start:
-    xor edx, edx                            ; the keyword index
-.etc_kw_loop:
-    cmp rdx, [r12 + PyTupleObject.ob_size]
-    jge .etc_kw_done
-    mov rax, [r12 + PyTupleObject.ob_item]
-    mov r8, [rax + rdx*8]                   ; the keyword's name
-    mov rax, [rbp - ETC_NARGS]
-    add rax, rdx
-    mov rcx, [rbp - ETC_ARGS]
-    mov r9, [rcx + rax*8]                   ; the value that goes with it
-
-    push rdx
-    push r8
-    push r9
-    sub rsp, 8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name"
-    call str_data_cmp
-    test eax, eax
-    jz .etc_kw_name
-    mov r8, [rsp + 16]
-    lea rdi, [r8 + PyStrObject.data]
-    cmp qword [rbp - ETC_KWFAM], 3
-    je .etc_kw_bad              ; NameError accepts only 'name'
-    cmp qword [rbp - ETC_KWFAM], 1
-    je .etc_kw_cmp_obj
-    CSTRING rsi, "path"
-    call str_data_cmp
-    test eax, eax
-    jz .etc_kw_second
-    mov r8, [rsp + 16]
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name_from"
-    call str_data_cmp
-    test eax, eax
-    jz .etc_kw_third
-    jmp .etc_kw_bad
-.etc_kw_cmp_obj:
-    CSTRING rsi, "obj"
-    call str_data_cmp
-    test eax, eax
-    jz .etc_kw_second
-.etc_kw_bad:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    lea rdi, [r8 + PyStrObject.data]
-    mov rsi, [rbx + PyTypeObject.tp_name]
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
-    jmp .etc_fail
-.etc_kw_name:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW1], r9
-    jmp .etc_kw_next
-.etc_kw_second:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW2], r9
-    jmp .etc_kw_next
-.etc_kw_third:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW3], r9
-.etc_kw_next:
-    inc rdx
-    jmp .etc_kw_loop
-.etc_no_keywords:
-    xor edi, edi                ; no keyword name: the whole class is refused
-    mov rsi, [rbx + PyTypeObject.tp_name]
-    call exc_set_bad_keyword
-.etc_fail:                      ; refused before anything was built
+    mov rdi, rax
+    mov rsi, [rbp - ETC_ARGS]
+    mov rdx, [rbp - ETC_NARGS]
+    lea rcx, [rbp - ETC_KW1]
+    mov r8, rbx
+    extern exc_bind_keywords
+    call exc_bind_keywords
+    ERR_M1 .etc_fail
+    mov [rbp - ETC_NARGS], rax      ; .args gets the positionals only
+    jmp .etc_kw_done
+.etc_fail:
     xor eax, eax
     pop r12
     pop rbx
@@ -2898,7 +2860,6 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdi, rbx
     mov rsi, [rbp - ETC_ARGS]
     mov rdx, [rbp - ETC_NARGS]
-    extern exc_validate_ctor_args
     call exc_validate_ctor_args
     ERR_M1 .etc_fail
     push rax                            ; optional owned replacement for args[1]
