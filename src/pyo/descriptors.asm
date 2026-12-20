@@ -1959,6 +1959,38 @@ DEF_FUNC obj_as_c_long
 END_FUNC obj_as_c_long
 
 ;; ============================================================================
+;; obj_as_clinic_int(rdi = Value) -> rax = it as a C int, rdx = 0
+;; Fails: rdx = -1
+;; CPython's PyLong_AsInt, whose words are not those of the "i" format
+;; (obj_as_c_int).
+;; ============================================================================
+DEF_FUNC obj_as_clinic_int
+    call obj_as_index           ; err: -1 is looked into at .maybe
+    cmp rax, -1
+    je .maybe
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .range
+.ok:
+    xor edx, edx
+    leave
+    ret
+.maybe:
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .ok
+    mov rcx, [rcx + PyObject.ob_type]
+    CMP_SYM rcx, exc_OverflowError_type
+    jne .fail
+.range:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_clinic_int
+
+;; ============================================================================
 ;; obj_as_c_int(rdi = Value) -> rax = it as a C int, rdx = 0
 ;; Fails: rdx = -1
 ;; ============================================================================

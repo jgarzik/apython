@@ -12,11 +12,11 @@ struc MarshalState
     .marshal_ref_count: resq 1  ;   entries in use
     .marshal_ref_cap:   resq 1  ;   capacity
     .marshal_error:     resq 1  ; MARSHAL_ERR_*, the first refusal recorded
-    .marshal_rsp_floor: resq 1  ; how far down the machine stack it may nest
-    .marshal_read:      resq 1  ; bound file.read for incremental marshal.load
+    .marshal_depth:     resq 1  ; how many objects the one being read is in
     .marshal_readinto:  resq 1  ; bound file.readinto for incremental marshal.load
     .marshal_tmpbuf:    resq 1  ; scratch buffer for streaming marshal_read_bytes
     .marshal_tmpcap:    resq 1  ; capacity of marshal_tmpbuf
+    .reader_end:
     ; ---- marshal writer (src/marshalw.asm) ---------------------------------
     .ts_mw_buf:         resq 1  ; output byte buffer
     .ts_mw_len:         resq 1  ; bytes written
@@ -30,6 +30,9 @@ struc MarshalState
     .ts_pycw_dirlen:    resq 1  ; pyc_cache_path dirlen out
     .ts_pycw_len:       resq 1  ; pyc_cache_path len out
 endstruc
+
+; How deeply one object may nest, read or written.
+MAX_MARSHAL_STACK_DEPTH equ 2000
 
 ; Ensure gs:ThreadState.ts_marshal is allocated; preserves rdi..r9, sets r11.
 %macro ENSURE_MARSHAL 0

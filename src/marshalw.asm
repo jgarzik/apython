@@ -49,7 +49,6 @@ MARSHAL_TYPE_INTERNED         equ 0x74
 MARSHAL_TYPE_ASCII_INTERNED   equ 0x41
 MARSHAL_TYPE_SHORT_ASCII_INTERNED equ 0x5a
 MARSHAL_FLAG_REF              equ 0x80
-MAX_MARSHAL_STACK_DEPTH       equ 2000
 ; A set's entries are sixteen bytes and a dict's twenty-four; the two share a
 ; header and nothing else.
 MW_SET_ENTRY_KEY              equ 8
@@ -453,6 +452,52 @@ DEF_FUNC_LOCAL mw_ref, MWF_FRAME
     ret
 END_FUNC mw_ref
 
+extern PyBuffer_Release
+extern PyObject_GetBuffer
+
+;; ============================================================================
+;; mw_buffer(rdi = an object of no type the format has) -> eax = 1, its bytes
+;;   written, or 0 when it has none lying side by side; nothing is raised
+;; ============================================================================
+MWY_OBJ   equ 8
+MWY_VIEW  equ 112               ; a 96-byte Py_buffer at [rbp - 112]
+MWY_FRAME equ 112               ; + 0 pushes = 112, 16-aligned
+DEF_FUNC_LOCAL mw_buffer, MWY_FRAME
+    mov [rbp - MWY_OBJ], rdi
+    lea rsi, [rbp - MWY_VIEW]
+    mov qword [rsi + Py_buffer.obj], 0
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: -1 is an object that cannot be written
+    test eax, eax
+    js .none
+    mov rdi, [rbp - MWY_OBJ]
+    mov esi, MARSHAL_TYPE_STRING
+    call mw_ref
+    test eax, eax
+    jnz .written
+    mov rdi, [rbp - MWY_VIEW + Py_buffer.len]
+    call mw_long
+    mov rdi, [rbp - MWY_VIEW + Py_buffer.buf]
+    mov rsi, [rbp - MWY_VIEW + Py_buffer.len]
+    call mw_bytes
+.written:
+    lea rdi, [rbp - MWY_VIEW]
+    call PyBuffer_Release
+    mov eax, 1
+    leave
+    ret
+.none:
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .cleared
+    call obj_decref
+.cleared:
+    xor eax, eax
+    leave
+    ret
+END_FUNC mw_buffer
+
 ;; ============================================================================
 ;; mw_object(rdi = a Value) -> nothing; writes it, whatever it is
 ;;
@@ -547,15 +592,7 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     IS_TYPE rax, code_type
     je .mwo_code
     ; Buffer-protocol objects (memoryview, bytearray, array.array, mmap, ...).
-    extern memoryview_type
-    IS_TYPE rax, memoryview_type
-    je .mwo_memoryview
-    mov rdi, rbx
-    extern bytes_like_ptr_len
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jnz .mwo_buffer
-    jmp .mwo_unmarshallable
+    jmp .mwo_buffer
 
 .mwo_null:
     mov edi, MARSHAL_TYPE_NULL
@@ -948,43 +985,11 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     call mw_write_set_sorted
     jmp .mwo_out
 
-.mwo_memoryview:
-    mov rdi, rbx
-    extern memoryview_as_bytes
-    call memoryview_as_bytes    ; err: 0 on released memoryview, recorded below
-    ERR_NULL .mwo_exc_pending
-    mov [rbp - MWO_OBJ], rax    ; temp PyBytesObject* (ours)
-    mov rdi, rbx
-    mov esi, MARSHAL_TYPE_STRING
-    call mw_ref
-    test eax, eax
-    jnz .mwo_mv_drop
-    mov rax, [rbp - MWO_OBJ]
-    mov rdi, [rax + PyBytesObject.ob_size]
-    call mw_long
-    mov rax, [rbp - MWO_OBJ]
-    lea rdi, [rax + PyBytesObject.data]
-    mov rsi, [rax + PyBytesObject.ob_size]
-    call mw_bytes
-.mwo_mv_drop:
-    mov rdi, [rbp - MWO_OBJ]
-    call obj_decref
-    jmp .mwo_out
-
 .mwo_buffer:
-    ; rax = data ptr, r10 = length (from bytes_like_ptr_len)
-    mov [rbp - MWO_OBJ], rax
-    mov [rbp - MWO_N], r10
     mov rdi, rbx
-    mov esi, MARSHAL_TYPE_STRING
-    call mw_ref
+    call mw_buffer
     test eax, eax
-    jnz .mwo_out
-    mov rdi, [rbp - MWO_N]
-    call mw_long
-    mov rdi, [rbp - MWO_OBJ]
-    mov rsi, [rbp - MWO_N]
-    call mw_bytes
+    jz .mwo_unmarshallable
     jmp .mwo_out
 
 .mwo_code:
@@ -1006,10 +1011,6 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
 .mwo_too_deep:
     mov r11, [gs:ThreadState.ts_marshal]
     mov qword [r11 + MarshalState.ts_mw_error], 3
-    jmp .mwo_out
-.mwo_exc_pending:
-    mov r11, [gs:ThreadState.ts_marshal]
-    mov qword [r11 + MarshalState.ts_mw_error], 4
     jmp .mwo_out
 .mwo_unmarshallable:
     mov r11, [gs:ThreadState.ts_marshal]
@@ -1453,9 +1454,10 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     cmp rsi, 2
     jb .mds_audit
     mov rdi, [rdi + 8]
-    extern obj_as_index
-    call obj_as_index
-    ERR_M1 .mds_oom
+    extern obj_as_clinic_int
+    call obj_as_clinic_int           ; err: rdx tells -1 from a failure
+    cmp rdx, -1
+    je .mds_oom
     mov [rbp - MDS_VI64], rax
     mov rdi, rax
     call val_from_i64
@@ -1497,7 +1499,7 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     SET_EXC exc_ValueError_type, "unmarshallable object"
     jmp .mds_oom
 .mds_too_deep:
-    SET_EXC exc_ValueError_type, "too deeply nested"
+    SET_EXC exc_ValueError_type, "object too deeply nested to marshal"
 .mds_oom:
     xor eax, eax
     xor edx, edx
@@ -1508,7 +1510,7 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
 END_FUNC marshal_dumps_fn
 
 ;; ============================================================================
-;; marshal_dump_fn(value, file, version=4) -> None
+;; marshal_dump_fn(value, file, version=4) -> what file.write answered
 ;;
 ;; marshal.dump().  The file is anything with a .write that takes bytes,
 ;; which is what CPython's accepts once its own fast path for a real file
@@ -1518,279 +1520,181 @@ extern obj_getattr_opt
 extern obj_call_n
 extern set_no_attribute
 extern str_intern_cstr
-MDP_ARGS  equ 24            ; the one Value handed to .write; see the note on
-                            ; an argument array growing upward
-MDP_FILE  equ 32
-MDP_BYTES equ 40
-MDP_NAME  equ 48
-MDP_VER   equ 56
-MDP_VI64  equ 64
-MDP_FRAME equ 72            ; + 1 push = 80, 16-aligned
+MDP_FILE  equ 8
+MDP_RES   equ 16
+MDP_ARGS  equ 32            ; two Values, growing upward: value and version,
+                            ; then the bytes
+MDP_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global marshal_dump_fn
 DEF_FUNC marshal_dump_fn, MDP_FRAME
-    push rbx
-    ENSURE_MARSHAL
     cmp rsi, 2
-    jb .mdp_args
+    jb .args
     cmp rsi, 3
-    ja .mdp_args
-    mov rbx, rdi
-    mov rax, [rbx + 8]
+    ja .args
+    mov rax, [rdi + ARG1]
     mov [rbp - MDP_FILE], rax
-    mov rax, V_INT(4)
-    mov [rbp - MDP_VER], rax
-    mov qword [rbp - MDP_VI64], 4
-    cmp rsi, 3
-    jb .mdp_audit
-    mov rdi, [rbx + 16]
-    call obj_as_index
-    ERR_M1 .mdp_propagate
-    mov [rbp - MDP_VI64], rax
-    mov rdi, rax
-    call val_from_i64
-    mov [rbp - MDP_VER], rax
-.mdp_audit:
-    CSTRING rdi, "marshal.dumps"
-    mov rsi, [rbx]
-    mov rdx, [rbp - MDP_VER]
-    call audit_emit_cstr2       ; err: preserved across ver decref below
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - MDP_VER]
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
-    ERR_M1 .mdp_propagate
-
-    call mw_begin
-    mov rax, [rbp - MDP_VI64]
-    mov r11, [gs:ThreadState.ts_marshal]
-    mov [r11 + MarshalState.ts_mw_version], rax
-    mov rdi, [rbx]
-    call mw_object
-    call mw_end
-    test rax, rax
-    jz .mdp_failed
-    mov [rbp - MDP_BYTES], rax
+    mov rax, [rdi]
+    mov [rbp - MDP_ARGS], rax
+    dec rsi                     ; the value, and the version if there is one
+    cmp rsi, 2
+    jb .dumps
+    mov rax, [rdi + ARG2]
+    mov [rbp - MDP_ARGS + 8], rax
+.dumps:
+    lea rdi, [rbp - MDP_ARGS]
+    call marshal_dumps_fn
+    ERR_NULL .fail
     mov [rbp - MDP_ARGS], rax
 
-    ; obj_getattr_opt takes the name as a str and runs the descriptor
-    ; protocol, which is what turns file.write into a BOUND method --
-    ; obj_getattr_str_opt beside it answers only str attributes and would
-    ; call this absent.
-    CSTRING rdi, "write"
-    call str_intern_cstr
-    test rax, rax
-    jz .mdp_release
-    mov [rbp - MDP_NAME], rax
     mov rdi, [rbp - MDP_FILE]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
-    push rax
-    mov rdi, [rbp - MDP_NAME]
-    call obj_decref                     ; ours; the intern table keeps one
-    pop rax
-    pop rcx
-    test rax, rax
-    jz .mdp_no_write
-    mov [rbp - MDP_FILE], rax           ; the bound method, ours
+    CSTRING rsi, "write"
+    call mw_method
+    mov [rbp - MDP_RES], rax
+    ERR_NULL .release
+    mov [rbp - MDP_FILE], rax   ; the bound method, ours
     mov rdi, rax
     lea rsi, [rbp - MDP_ARGS]
     mov edx, 1
-    call obj_call_n             ; err: .mdp_propagate, below
-    push rax
-    push rax
+    call obj_call_n             ; err: 0 is the answer, like any other
+    mov [rbp - MDP_RES], rax
     mov rdi, [rbp - MDP_FILE]
-    DECREF_V rdi, rcx                   ; a Value: `write = 5` is an immediate
-    mov rdi, [rbp - MDP_BYTES]
+    DECREF_V rdi, rcx
+.release:
+    mov rdi, [rbp - MDP_ARGS]
     call obj_decref
-    pop rax
-    pop rcx
-    test rax, rax
-    jz .mdp_propagate
-    ; .write answers the byte count, an int immediate as often as not, so
-    ; this has to go through the Value-aware decref rather than a raw one.
-    mov rdi, rax
-    DECREF_V rdi, rsi
-    LOAD_NONE rax
-    INCREF rax
-    pop rbx
+    mov rax, [rbp - MDP_RES]
     leave
     ret
-
-.mdp_no_write:
-    ; CPython's dump() reaches .write with a plain getattr, so a file without
-    ; one fails as an ordinary AttributeError naming the type -- not as a
-    ; TypeError of marshal's own.
-    mov rdi, [rbp - MDP_BYTES]
-    call obj_decref
-    mov rdi, [rbp - MDP_FILE]
-    mov rsi, [rbp - MDP_NAME]
-    xor edx, edx
-    call set_no_attribute
-    jmp .mdp_propagate
-.mdp_release:
-    mov rdi, [rbp - MDP_BYTES]
-    call obj_decref
-.mdp_propagate:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
+.args:
+    SET_EXC exc_TypeError_type, "dump() takes 2 or 3 arguments"
+.fail:
+    RET_NULL
     leave
     ret
-.mdp_failed:
-    mov r11, [gs:ThreadState.ts_marshal]
-    cmp qword [r11 + MarshalState.ts_mw_error], 2
-    je .mdp_unmarsh
-    mov r11, [gs:ThreadState.ts_marshal]
-    cmp qword [r11 + MarshalState.ts_mw_error], 3
-    je .mdp_too_deep
-    jmp .mdp_propagate
-.mdp_unmarsh:
-    FAIL exc_ValueError_type, "unmarshallable object", .mdp_propagate
-.mdp_too_deep:
-    FAIL exc_ValueError_type, "too deeply nested", .mdp_propagate
-.mdp_args:
-    FAIL exc_TypeError_type, "dump() takes 2 or 3 arguments", .mdp_propagate
 END_FUNC marshal_dump_fn
 
-;; ============================================================================
-;; marshal_load_fn(rdi = the argument array, rsi = how many)
-;;   -> rax = the object the stream named, as a Value
-;;
-;; marshal.load(file).  Reads incrementally through file.readinto (preferred,
-;; matching CPython's r_string) or file.read(n), leaving the stream positioned
-;; immediately after the loaded object so consecutive objects and interleaved
-;; data work.
-;; ============================================================================
+extern audit_emit_cstr0
+extern exc_format
 extern marshal_load_stream
-MDL_ARG0  equ 8
-MDL_READ  equ 16
-MDL_RI    equ 24
-MDL_FILE  equ 32
-MDL_NAME  equ 40
-MDL_RES   equ 48
-MDL_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+extern set_type_error_counted
+
+;; ============================================================================
+;; mw_method(rdi = an object, rsi = a C string) -> rax = its attribute
+;; Fails: 0
+;; ============================================================================
+MWM_OBJ   equ 8
+MWM_NAME  equ 16
+MWM_RES   equ 24
+MWM_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL mw_method, MWM_FRAME
+    mov [rbp - MWM_OBJ], rdi
+    mov rdi, rsi
+    call str_intern_cstr
+    ERR_NULL .fail
+    mov [rbp - MWM_NAME], rax
+    mov rdi, [rbp - MWM_OBJ]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: 0 is looked into below
+    mov [rbp - MWM_RES], rax
+    test rax, rax
+    jnz .found
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .found
+    mov rdi, [rbp - MWM_OBJ]
+    mov rsi, [rbp - MWM_NAME]
+    xor edx, edx
+    call set_no_attribute
+.found:
+    mov rdi, [rbp - MWM_NAME]
+    call obj_decref
+    mov rax, [rbp - MWM_RES]
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC mw_method
+
+;; ============================================================================
+;; marshal_load_fn(rdi = args, rsi = nargs) -> rax = the next object in a file
+;; Fails: 0
+;;
+;; Reads through file.readinto, and no further than the object: what follows it
+;; in the file is there for the next read.
+;; ============================================================================
+MDL_FILE  equ 8
+MDL_ARG0  equ 16
+MDL_RES   equ 24
+MDL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global marshal_load_fn
 DEF_FUNC marshal_load_fn, MDL_FRAME
-    mov qword [rbp - MDL_READ], 0
-    mov qword [rbp - MDL_RI], 0
     cmp rsi, 1
-    jne .mdl_args
+    jne .args
     mov rdi, [rdi]
-
     mov [rbp - MDL_FILE], rdi
-    extern audit_emit_cstr0
     CSTRING rdi, "marshal.load"
     call audit_emit_cstr0
-    ERR_M1 .mdl_fail
+    ERR_M1 .fail
 
-    ; Resolve file.read (required).
-    CSTRING rdi, "read"
-    call str_intern_cstr
-    test rax, rax
-    jz .mdl_fail
-    mov [rbp - MDL_NAME], rax
+    ; file.read(0) is called to see that it answers bytes.
     mov rdi, [rbp - MDL_FILE]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    push rax
-    push rax
-    mov rdi, [rbp - MDL_NAME]
-    call obj_decref
-    pop rax
-    pop rcx
-    test rax, rax
-    jz .mdl_no_read
-    mov [rbp - MDL_READ], rax
-
-    ; Validate file.read(0) returns a bytes-like object (matching CPython).
-    xor edi, edi
-    extern val_from_i64
-    call val_from_i64
+    CSTRING rsi, "read"
+    call mw_method
+    ERR_NULL .fail
+    mov [rbp - MDL_RES], rax
+    xor eax, eax
+    V_PACK_I64 rax, rcx
     mov [rbp - MDL_ARG0], rax
-    mov rdi, [rbp - MDL_READ]
+    mov rdi, [rbp - MDL_RES]
     lea rsi, [rbp - MDL_ARG0]
     mov edx, 1
-    call obj_call_n             ; err: 0 checked below after releasing arg0
-    mov [rbp - MDL_RES], rax
-    mov rdi, [rbp - MDL_ARG0]
+    call obj_call_n             ; err: 0 is tested once the method is released
+    xchg rax, [rbp - MDL_RES]
+    mov rdi, rax
     DECREF_V rdi, rcx
     mov rdi, [rbp - MDL_RES]
     test rdi, rdi
-    jz .mdl_cleanup_fail
-    call bytes_like_ptr_len
-    push rcx
-    sub rsp, 8
-    mov rdi, [rbp - MDL_RES]
-    DECREF_V rdi, rax
-    add rsp, 8
-    pop rcx
-    test ecx, ecx
-    jz .mdl_bad_read_type
-
-    ; Resolve optional file.readinto.
-    CSTRING rdi, "readinto"
-    call str_intern_cstr
-    test rax, rax
-    jz .mdl_cleanup_fail
-    mov [rbp - MDL_NAME], rax
-    mov rdi, [rbp - MDL_FILE]
-    mov rsi, rax
-    call obj_getattr_opt        ; err: checked below for pending exception
-    push rax
-    push rax
-    mov rdi, [rbp - MDL_NAME]
+    jz .fail
+    V_TEST_PTR rdi, rax
+    ja .not_bytes
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, bytes_type
+    je .is_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .not_bytes
+.is_bytes:
     call obj_decref
-    pop rax
-    pop rcx
-    mov [rbp - MDL_RI], rax
-    test rax, rax
-    jnz .mdl_stream
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .mdl_cleanup_fail
 
-.mdl_stream:
-    mov rdi, [rbp - MDL_READ]
-    mov rsi, [rbp - MDL_RI]
-    call marshal_load_stream    ; err: 0 propagates after releasing methods
+    mov rdi, [rbp - MDL_FILE]
+    CSTRING rsi, "readinto"
+    call mw_method
+    ERR_NULL .fail
+    mov [rbp - MDL_FILE], rax
+    mov rdi, rax
+    call marshal_load_stream    ; err: 0 is the answer, with the method released
     mov [rbp - MDL_RES], rax
-    mov rdi, [rbp - MDL_READ]
-    XDECREF_V rdi, rcx
-    mov rdi, [rbp - MDL_RI]
-    XDECREF_V rdi, rcx
+    mov rdi, [rbp - MDL_FILE]
+    DECREF_V rdi, rcx
     mov rax, [rbp - MDL_RES]
     leave
     ret
-
-.mdl_bad_read_type:
-    SET_EXC exc_TypeError_type, "file.read() returned non-bytes"
-    jmp .mdl_cleanup_fail
-.mdl_no_read:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .mdl_fail
-    mov rdi, [rbp - MDL_FILE]
-    mov rsi, [rbp - MDL_NAME]
-    xor edx, edx
-    call set_no_attribute
-    jmp .mdl_fail
-.mdl_cleanup_fail:
-    mov rdi, [rbp - MDL_READ]
-    XDECREF_V rdi, rcx
-    mov rdi, [rbp - MDL_RI]
-    XDECREF_V rdi, rcx
-.mdl_fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-.mdl_args:
+.not_bytes:
+    mov rdx, rdi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "file.read() returned not bytes but %T"
+    call exc_format
+    mov rdi, [rbp - MDL_RES]
+    DECREF_V rdi, rcx
+    jmp .fail
+.args:
     CSTRING rdi, "marshal.load() takes exactly one argument ("
     CSTRING rdx, " given)"
-    extern set_type_error_counted
     call set_type_error_counted
-    jmp .mdl_fail
+.fail:
+    RET_NULL
+    leave
+    ret
 END_FUNC marshal_load_fn
 
 ;; ============================================================================
