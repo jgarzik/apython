@@ -12,6 +12,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern fmod
 extern float_divmod
 extern set_exception
 extern str_from_cstr
@@ -847,13 +848,45 @@ DEF_FUNC float_floordiv, FB_FRAME
     je .floordiv_zero
 .floordiv_nonzero:
 
+    ; From the remainder, as CPython's _float_div_mod has it.  The quotient
+    ; itself rounds, up to an integer it never reached: 1.0 / 0.1 is 10.0, and
+    ; 1.0 // 0.1 is 9.0.
     movsd xmm0, [rbp - FB_LEFT]
-    divsd xmm0, xmm1
-    ; Floor: round toward negative infinity
-    roundsd xmm0, xmm0, 1     ; 1 = floor
+    call fmod wrt ..plt
+    movsd xmm1, [rbp - FB_LEFT]
+    movsd xmm2, [rbp - FB_RIGHT]
+    movapd xmm3, xmm1
+    subsd xmm3, xmm0
+    divsd xmm3, xmm2            ; an integer, or next to one
+    xorpd xmm4, xmm4
+    ucomisd xmm0, xmm4
+    je .floordiv_exact          ; a NaN is 0 by this too, and changes nothing
+    movq rax, xmm0
+    movq rcx, xmm2
+    xor rax, rcx
+    jns .floordiv_exact
+    subsd xmm3, [rel const_one_f]    ; the remainder has the other sign
+.floordiv_exact:
+    ucomisd xmm3, xmm4
+    jp .floordiv_have
+    je .floordiv_zero_quotient
+    roundsd xmm0, xmm3, 9       ; the floor
+    subsd xmm3, xmm0
+    ucomisd xmm3, [rel fb_half]
+    jbe .floordiv_done
+    addsd xmm0, [rel const_one_f]
+.floordiv_done:
     call float_from_f64
     leave
     ret
+.floordiv_have:
+    movapd xmm0, xmm3
+    jmp .floordiv_done
+.floordiv_zero_quotient:
+    divsd xmm1, xmm2            ; a zero with the sign of the true quotient
+    andpd xmm1, [rel fh_sign_mask]
+    movapd xmm0, xmm1
+    jmp .floordiv_done
 
 .floordiv_zero:
     SET_EXC exc_ZeroDivisionError_type, "float floor division by zero"
@@ -879,7 +912,6 @@ DEF_FUNC float_mod, FB_FRAME
     ; and signed zero matching b's sign when the remainder is zero.
     movsd xmm0, [rbp - FB_LEFT]
     movsd xmm1, [rbp - FB_RIGHT]
-    extern fmod
     call fmod wrt ..plt
     ucomisd xmm0, xmm0
     jp .mod_done                    ; NaN stays NaN
@@ -2423,6 +2455,7 @@ fi_neg_two63: dq 0xc3e0000000000000   ; -(2.0**63)
 pos_inf:     dq 0x7ff0000000000000
 neg_inf:     dq 0xfff0000000000000
 const_one_f:  dq 0x3ff0000000000000   ; 1.0 in IEEE 754
+fb_half:      dq 0.5
 
 align 8
 global float_number_methods
