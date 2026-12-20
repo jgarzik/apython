@@ -780,9 +780,17 @@ DEF_FUNC_BARE op_end_async_for
     ; the unwinder does not double-release the exception while current_exception
     ; still points to it.
     PUBLISH_SP_VM
-    ; raise_exception_obj takes ownership of the reference VPOP transferred
-    ; off the stack (it does not add a reference).
-    call raise_exception_obj
+    mov rax, [r15 + ThreadState.current_exception]
+    mov [r15 + ThreadState.current_exception], rdi  ; the stack's reference
+    test rax, rax
+    jz .eaf_unwind
+    mov rdi, rax
+    call obj_decref
+.eaf_unwind:
+    ; As RERAISE: this frame is in the traceback already.
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    mov qword [r15 + ThreadState.mon_is_reraise], 1
+    jmp eval_exception_unwind
 
 .eaf_stop:
     ; StopAsyncIteration — pop exc and aiter, jump forward

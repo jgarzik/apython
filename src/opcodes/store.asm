@@ -450,8 +450,14 @@ DEF_FUNC_BARE op_delete_deref
     mov rdi, [rax + PyCellObject.ob_ref]
     mov qword [rax + PyCellObject.ob_ref], 0
     OBJ_UNLOCK rax
+    test rdi, rdi
+    jz .dd_unbound
     DECREF_V_LEAF rdi, rsi
     DISPATCH
+.dd_unbound:
+    PUBLISH_FRAME
+    mov edi, ecx
+    call unbound_local_raise    ; does not return
 END_FUNC op_delete_deref
 
 ;; ============================================================================
