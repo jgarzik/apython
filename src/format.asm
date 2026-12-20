@@ -343,6 +343,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     inc r14
     jmp .fs_prec_loop
 .fs_prec_done:
+    cmp byte [r13 + r14 - 1], '.'
+    je .fs_no_precision
     ; CPython's precision is a C int, and it says so.
     cmp r15, 0x7FFFFFFF
     ja .fs_prec_too_big
@@ -1122,12 +1124,17 @@ DEF_FUNC format_apply_spec, FS_FRAME
     leave
     ret
 
+.fs_no_precision:
+    mov r15d, 1
+    jmp .fs_bad_spec_of_type
 .fs_bad_spec:
+    xor r15d, r15d
+.fs_bad_spec_of_type:
     ; CPython names both the spec and the type: "Invalid format specifier
     ; '*#012' for object of type 'int'".  This named neither, so the one
     ; message a mistyped spec produces said nothing about what was mistyped.
     ; r15 does not hold the value's type yet: it is assigned after the parse,
-    ; and this is reached from inside it.
+    ; and this is reached from inside it.  Here it says which message.
     mov rdi, [rbp - FS_VALUE]
     call value_type
     mov r14, rax                ; the parse is over; r14 is free
@@ -1148,6 +1155,10 @@ DEF_FUNC format_apply_spec, FS_FRAME
     IS_TYPE r14, complex_type
     jne .fs_unsupported
 .fs_bad_spec_report:
+    test r15d, r15d
+    jz .fs_bad_spec_named
+    FAIL exc_ValueError_type, "Format specifier missing precision", .fs_fail
+.fs_bad_spec_named:
     sub rsp, 256
     mov rdi, rsp
     CSTRING rsi, "Invalid format specifier '"

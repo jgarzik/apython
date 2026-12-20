@@ -353,18 +353,18 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     cmp al, '#'
     je .sm_skip_one
     cmp al, ' '
-    je .sm_skip_one
-    jmp .sm_skip_width
+    jne .sm_first_of_width
 .sm_skip_one:
     inc rcx
     cmp rcx, r12
     jge .sm_incomplete_format
     jmp .sm_skip_flags
 
-.sm_skip_width:
-    movzx eax, byte [rbx + rcx]
+.sm_first_of_width:
     cmp al, '*'
     je .sm_star_width
+.sm_skip_width:
+    movzx eax, byte [rbx + rcx]
     cmp al, '0'
     jb .sm_check_dot
     cmp al, '9'
@@ -379,11 +379,11 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jne .sm_dispatch
     inc rcx                    ; skip '.'
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
+    cmp byte [rbx + rcx], '*'
+    je .sm_star_prec
 .sm_skip_prec:
     movzx eax, byte [rbx + rcx]
-    cmp al, '*'
-    je .sm_star_prec
     cmp al, '0'
     jb .sm_dispatch
     cmp al, '9'
@@ -476,9 +476,8 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jmp .sm_error
 
 .sm_dispatch:
-    ; Skip optional C length modifiers ('h', 'l', 'L'), which CPython accepts
+    ; Skip one optional C length modifier ('h', 'l', 'L'), which CPython accepts
     ; and ignores before the conversion character (e.g. "%3ld" % 42 -> " 42").
-.sm_skip_lenmod:
     movzx eax, byte [rbx + rcx]
     cmp al, 'h'
     je .sm_eat_lenmod
@@ -490,7 +489,6 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     inc rcx
     cmp rcx, r12
     jge .sm_incomplete_format
-    jmp .sm_skip_lenmod
 .sm_after_lenmod:
     ; In bytes mode every conversion takes the spec path, so the argument is
     ; converted in exactly one place.  %% is not a conversion and takes no
@@ -507,7 +505,6 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     movzx eax, byte [rbx + rcx]
     cmp al, '%'
     jne .sm_dispatch_spec_check
-    movzx edi, al
     mov rsi, rcx
     jmp .sm_bad_conv
 .sm_dispatch_spec_check:
@@ -1113,7 +1110,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     CSTRING rsi, "format requires a mapping"
     jmp .sm_error
 
-;; .sm_bad_conv(rdi = the conversion character, rsi = its index) -- CPython's
+;; .sm_bad_conv(rsi = the byte index of the conversion character) -- CPython's
 ;; wording, which names the character twice and reports its index.  Reached
 ;; from both the spec path and the direct path on any unknown conversion.
 .sm_bad_conv:
@@ -1122,35 +1119,68 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     ; Fetch the next argument first so missing arguments report TypeError
     ; ("not enough arguments") before ValueError ("unsupported format character").
     lea rsp, [rbp - SM_FRAME - 40]
-    push rdi
+    push rsi
     push rsi
     call .sm_get_arg
-    TS_LEA rdi, ts_errbuf
-    CSTRING rsi, "unsupported format character '"
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rcx, [rsp + 8]
-    mov [rax], cl
-    inc rax
-    mov rdi, rax
-    CSTRING rsi, "' (0x"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rsp + 8]
-    extern msg_append_hex2
-    call msg_append_hex2
-    mov rdi, rax
-    CSTRING rsi, ") at index "
-    call rbt_append_cstr
-    mov rdi, rax
+    mov rdi, rbx
     mov rsi, [rsp]
-    extern msg_append_i64
-    call msg_append_i64
-    mov byte [rax], 0
+    extern ucase_utf8_get
+    call ucase_utf8_get
+    ; Its index in characters: the bytes before it that start one.
+    xor r8d, r8d
+    xor esi, esi
+.sm_bad_conv_count:
+    cmp rsi, [rsp]
+    jge .sm_bad_conv_counted
+    movzx edx, byte [rbx + rsi]
+    and edx, 0xc0
+    inc rsi
+    cmp edx, 0x80
+    je .sm_bad_conv_count
+    inc r8
+    jmp .sm_bad_conv_count
+.sm_bad_conv_counted:
     add rsp, 16
-    lea rdi, [rel exc_ValueError_type]
-    TS_LEA rsi, ts_errbuf
+    mov ecx, eax                ; a str shows '?' for what does not print
+    mov edx, eax
+    lea esi, [rax - 31]
+    cmp esi, 126 - 31
+    jbe .sm_bad_conv_raise
+    cmp qword [rbp-SM_ISBYTES], 0
+    jne .sm_bad_conv_bytes
+    mov edx, '?'
+    jmp .sm_bad_conv_raise
+.sm_bad_conv_bytes:
+    cmp eax, 0x80
+    jb .sm_bad_conv_raise
+    lea rdi, [rel exc_OverflowError_type]
+    CSTRING rsi, "character argument not in range(0x110000)"
     jmp .sm_error
+.sm_bad_conv_raise:
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "unsupported format character '%c' (0x%x) at index %d"
+    extern exc_format
+    call exc_format
+    jmp .sm_conv_failed
+
+.sm_sc_refused:
+    ; A bytes format says this of a float conversion whatever went wrong.
+    cmp qword [rbp-SM_ISBYTES], 0
+    je .sm_conv_failed
+    movzx eax, byte [rbp-SM_CONV]
+    or eax, 0x20
+    sub eax, 'e'
+    cmp eax, 'g' - 'e'
+    ja .sm_conv_failed
+    lea rsp, [rbp - SM_FRAME - 40]
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "float argument required, not %T"
+    mov rdx, [rbp-SM_VALUE]
+    call exc_format
+    jmp .sm_conv_failed
 
 .sm_key_raised:
     ; The mapping's own __getitem__ raised; the key is still ours.
@@ -1273,7 +1303,6 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     inc rsi
     jmp .sm_sc_scan
 .sm_sc_bad:
-    mov rdi, [rsp]              ; the conversion character
     mov rsi, [rsp + 8]          ; its index in the format
     add rsp, 16
     jmp .sm_bad_conv
@@ -1444,6 +1473,8 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jmp .sm_sc_copy_loop
 
 .sm_sc_copy_dot:
+    cmp byte [rbp-SM_CONV], 'c'
+    je .sm_sc_copy_done         ; a precision does not cut a character off
     mov qword [rbp-SM_SAWDOT], 1
     jmp .sm_sc_copy_keep
 
@@ -1490,6 +1521,14 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     jmp .sm_sc_copy_next
 
 .sm_sc_copy_done:
+    ; "%.f" asks for no digits, which a format spec has to spell out.
+    cmp qword [rbp-SM_SAWDOT], 0
+    je .sm_sc_precision_done
+    cmp byte [rdi + r10 - 1], '.'
+    jne .sm_sc_precision_done
+    mov byte [rdi + r10], '0'
+    inc r10
+.sm_sc_precision_done:
 
     ; The conversion letter, mapped onto a spec type.
     mov rcx, [rbp-SM_CONV]
@@ -1537,7 +1576,7 @@ DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov rsi, [rbp-SM_CONV]
     extern fmt_percent_coerce
     call fmt_percent_coerce
-    ERR_NULL .sm_conv_failed    ; refused, or a raising __index__ or __float__
+    ERR_NULL .sm_sc_refused     ; or a raising __index__ or __float__
     mov [rbp-SM_VALUE], rax
     mov [rbp-SM_OWNVAL], rdx
     mov rcx, [rbp-SM_CONV]
