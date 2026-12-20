@@ -54,7 +54,7 @@ extern ap_strlen
 extern par_for_target
 extern par_params
 extern int_from_cstr_base
-extern strtod
+extern strtod_c
 
 extern bool_false
 extern ellipsis_singleton
@@ -953,7 +953,7 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
 .float:
     mov rdi, [rbp - PN_BUF]
     lea rsi, [rbp - PN_END]
-    call strtod wrt ..plt
+    call strtod_c
     mov rax, [rbp - PN_END]
     cmp byte [rax], 0                   ; strtod must have consumed all of it
     jne .bad
@@ -973,7 +973,7 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     mov byte [rdi - 1], 0
     mov rdi, [rbp - PN_BUF]
     lea rsi, [rbp - PN_END]
-    call strtod wrt ..plt
+    call strtod_c
     mov rax, [rbp - PN_END]
     cmp byte [rax], 0                   ; strtod must have consumed all of it
     jne .bad

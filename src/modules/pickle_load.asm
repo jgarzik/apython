@@ -83,7 +83,7 @@ extern str_from_cstr_heap
 extern str_intern
 extern str_new_heap
 extern str_type
-extern strtod
+extern strtod_c
 extern strtol
 extern tuple_new_from_stack
 extern tuple_type
@@ -1129,7 +1129,7 @@ DEF_FUNC_LOCAL ul_float, UFL_FRAME
     mov dword [rax], 0
     mov rdi, r12
     lea rsi, [rbp - UFL_END]
-    call strtod wrt ..plt
+    call strtod_c
     mov rcx, [rbp - UFL_END]
     cmp rcx, r12
     je .not_float
@@ -1808,7 +1808,7 @@ END_FUNC ul_decode_as
 ;; ul_text(rdi = UTF-8, rsi = its length, rdx = an error handler or 0)
 ;;   -> rax = a str, owned
 ;; Fails: 0
-DEF_FUNC_LOCAL ul_text, 8       ; + 3 pushes = 32, 16-aligned
+DEF_FUNC ul_text, 8       ; + 3 pushes = 32, 16-aligned
     push r12
     push r13
     push r14

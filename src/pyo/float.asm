@@ -22,7 +22,8 @@ extern exc_ValueError_type
 
 ; libc functions for float formatting
 extern snprintf
-extern strtod
+extern snprintf_c
+extern strtod_c
 
 ; GMP for int-to-double conversion
 
@@ -366,8 +367,7 @@ DEF_FUNC float_format_spec, FS_FRAME
     mov esi, FS_BUFSZ
     mov ecx, [rbp - FS_PREC]         ; precision
     movsd xmm0, [rbp - FS_VALUE]      ; value
-    mov eax, 1                ; 1 xmm register
-    call snprintf wrt ..plt
+    call snprintf_c
 
     ; snprintf returns the full required length; when a large result (such as
     ; format(1e300, '.2f')) exceeds the 48-byte stack buffer, re-render into a
@@ -392,8 +392,7 @@ DEF_FUNC float_format_spec, FS_FRAME
     mov rdx, [rbp - FS_FMT]
     mov ecx, [rbp - FS_PREC]
     movsd xmm0, [rbp - FS_VALUE]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
     mov rdi, [rbp - FS_HEAP]
     call str_from_cstr
     mov [rbp - FS_VALUE], rax   ; the string, across the free
@@ -1413,8 +1412,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, 17
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rsi, [rbp - FRN_BUF]
     call float_parse_exp10       ; -> eax = the decimal exponent
@@ -1435,12 +1433,11 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, r8d
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rdi, [rbp - FRN_BUF]
     xor esi, esi
-    call strtod wrt ..plt
+    call strtod_c
     ; A finite x whose rounded value is not finite: round(DBL_MAX, -308) is
     ; 2e308.  CPython raises rather than answering an infinity it was not
     ; given.
@@ -1473,8 +1470,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, 17
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rsi, [rbp - FRN_BUF]
     xor ecx, ecx
@@ -1512,7 +1508,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     call snprintf wrt ..plt
     lea rdi, [rbp - FRN_BUF]
     xor esi, esi
-    call strtod wrt ..plt
+    call strtod_c
     jmp .frn_apply_sign
 
 .frn_zero:

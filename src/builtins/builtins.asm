@@ -2732,9 +2732,9 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, [rbp - BF_START]
 
     ; Call strtod(str, &endptr)
-    extern strtod
+    extern strtod_c
     lea rsi, [rbp - BF_ENDPTR]                ; &endptr at [rbp - BF_ENDPTR]
-    call strtod wrt ..plt
+    call strtod_c
     ; xmm0 = parsed value, [rbp - BF_ENDPTR] = endptr
 
     ; Check endptr > start (parsed something)
