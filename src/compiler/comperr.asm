@@ -19,6 +19,7 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
+extern exc_set_field
 extern dict_get
 extern obj_call_n
 extern str_from_cstr_heap
@@ -27,8 +28,6 @@ extern exc_SyntaxError_type
 extern exc_IndentationError_type
 extern exc_TabError_type
 extern tuple_new
-extern dict_new
-extern dict_set
 extern str_from_cstr
 extern obj_decref
 extern str_new_heap
@@ -254,23 +253,18 @@ DEF_FUNC comp_attach_location, AL_FRAME
 
 .bare:
     ; The tuple's six fields as attributes of their own.
-    cmp qword [r12 + PyExceptionObject.exc_dict], 0
-    jne .have_dict
-    call dict_new
-    mov [r12 + PyExceptionObject.exc_dict], rax
-.have_dict:
     xor r13d, r13d
 .next_attr:
     lea rax, [rel al_attrs]
     mov rdi, [rax + r13*8]
     call str_from_cstr
     mov [rbp - AL_OUTER], rax
-    mov rdi, [r12 + PyExceptionObject.exc_dict]
+    mov rdi, r12
     mov rsi, rax
     mov rdx, [rbp - AL_INNER]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov rdx, [rdx + r13*8]
-    call dict_set               ; err: a str key compares and hashes itself
+    call exc_set_field
     mov rdi, [rbp - AL_OUTER]
     call obj_decref
     inc r13d

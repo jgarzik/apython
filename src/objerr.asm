@@ -18,6 +18,7 @@
 %include "builtindoc.inc"
 
 ; --- the message primitives, which stay in object.asm ---
+extern exc_set_field
 extern wrapper_wording
 extern msg_append_i64
 extern rbt_append_cstr
@@ -1478,7 +1479,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .rna_pending_raise
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
     test rdi, rdi
     jz .rna_pending_fill
     CSTRING rdi, "name"
@@ -1486,7 +1487,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     test rax, rax
     jz .rna_pending_raise
     mov r12, rax
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
     mov rsi, r12
     call dict_get
     ERR_DICT_GET .rna_name_raised   ; from the register: an exception IS pending here
@@ -2375,32 +2376,20 @@ END_FUNC exc_store_named
 ;; ============================================================================
 ESF_EXC   equ 8
 ESF_VAL   equ 16
-ESF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+ESF_KEY   equ 24
+ESF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL exc_store_field, ESF_FRAME
-    push rbx
     mov [rbp - ESF_EXC], rdi
     mov [rbp - ESF_VAL], rdx
     mov rdi, rsi
     call str_intern_cstr
-    mov rbx, rax
-    mov rsi, rax
+    mov [rbp - ESF_KEY], rax
     mov rdi, [rbp - ESF_EXC]
+    mov rsi, rax
     mov rdx, [rbp - ESF_VAL]
-    test rdx, rdx
-    jz .absent
-    xor ecx, ecx
-    call exc_setattr            ; err: none of them is a checked field
-    jmp .stored
-.absent:
-    mov rdi, [rdi + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .stored
-    extern dict_del_opt
-    call dict_del_opt           ; err: a str key; -1 is that it was not there
-.stored:
-    mov rdi, rbx
+    call exc_set_field
+    mov rdi, [rbp - ESF_KEY]
     call obj_decref
-    pop rbx
     leave
     ret
 END_FUNC exc_store_field

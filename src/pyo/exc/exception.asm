@@ -23,6 +23,8 @@ extern set_type_error_with_name
 extern dict_get_mro
 extern dict_get
 extern dict_set
+extern dict_del_opt
+extern type_lookup_cached
 extern set_exception
 extern type_is_subtype
 extern exc_repr
@@ -96,14 +98,12 @@ DEF_FUNC exc_new, EN_FRAME
     mov qword [rax + PyExceptionObject.exc_args], 0
     mov qword [rax + PyExceptionObject.exc_dict], 0
     mov qword [rax + PyExceptionObject.exc_suppress], 0
-    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .init_args
+    mov qword [rax + PyExceptionObject.exc_fields], 0
     mov r13, rax
     mov rdi, rax
-    extern oserror_zero_fields
-    call oserror_zero_fields
+    extern exc_tail_zero
+    call exc_tail_zero
     mov rax, r13
-.init_args:
 
     ; INCREF the message
     INCREF_V r12, r13
@@ -346,13 +346,14 @@ DEF_FUNC exc_dealloc, ED_FRAME
     jz .no_dict
     call obj_decref
 .no_dict:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .save_type
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    test rdi, rdi
+    jz .no_fields
+    call obj_decref
+.no_fields:
     mov rdi, rbx
-    extern oserror_clear
-    call oserror_clear
-.save_type:
+    extern exc_tail_clear
+    call exc_tail_clear
 
     ; Save ob_type before freeing: gc_dealloc reads it, then frees.  A frame
     ; slot rather than a push, so both calls below stay 16-aligned.
@@ -474,6 +475,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rsi, [rel exc_StopIteration_type]
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
+    jz .not_value
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_has_member
+    test eax, eax
     jnz .get_value
 .not_value:
 
@@ -522,13 +528,15 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jz .not_unicode_attr
-    ; An explicit assignment wins, as it does for SyntaxError's.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .uni_from_args
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
+    call exc_has_member         ; UnicodeError itself has none of them
+    test eax, eax
+    jz .not_syntax_attr
+    ; An explicit assignment wins, as it does for SyntaxError's.
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
     test rax, rax
     jnz .found_in_dict
 .uni_from_args:
@@ -625,16 +633,17 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jz .not_syntax_attr
-    ; An explicit `e.lineno = 3` wins, the way .get_code lets one win.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .syn_from_args
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
+    call exc_has_member         ; a subclass may say otherwise
+    test eax, eax
+    jz .not_syntax_attr
+    ; An explicit `e.lineno = 3` wins, the way .get_code lets one win.
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
     test rax, rax
     jnz .found_in_dict
-.syn_from_args:
     cmp r14d, 7
     je .return_none
     mov rax, [rbx + PyExceptionObject.exc_args]
@@ -693,9 +702,8 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call dict_get_mro
     test rax, rax
     jz .eg_type_next
-    ; Skip self-referential getset descriptors published by init_attrs.asm
-    ; (whose gs_get == exc_getattr) so they fall through to .not_found
-    ; defaults instead of recursing or leaking the descriptor object.
+    ; A descriptor whose getter is exc_getattr is one of the members, which is
+    ; what was assigned or a default of .not_found's.
     V_TEST_PTR rax, rdx
     ja .eg_type_found
     mov rcx, rax
@@ -704,6 +712,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jne .eg_type_found
     mov rdi, rax
     call obj_decref
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
+    test rax, rax
+    jnz .found_in_dict
+    jmp .not_found
 .eg_type_next:
     MRO_NEXT r14, r13
     jmp .eg_type_walk
@@ -712,12 +726,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov r13, rax
     V_TEST_PTR r13, rdx
     ja .eg_try_dict_over_type
-    ; exc_setattr stores __slots__ names in exc_dict, so a member_descr_type
-    ; must consult exc_dict rather than returning the raw descriptor object.
-    mov rcx, [r13 + PyObject.ob_type]
-    extern member_descr_type
-    IS_TYPE rcx, member_descr_type
-    je .eg_try_dict_over_type
     mov rdi, r13
     extern attr_is_data_descr
     call attr_is_data_descr
@@ -761,7 +769,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; AttributeError's .name and .obj, and ImportError's .name and .path, are
     ; C members in CPython: unset they read as None, not as a miss.  Only the
     ; DEFAULT is answered here -- a raise site that fills one puts it in
-    ; exc_dict, which the walk above has already consulted.
+    ; exc_fields, which the walk above has already consulted.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "name"
     call str_data_cmp
@@ -795,7 +803,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jmp .eg_miss
 
 .eg_system_exit_code:
-    ; SystemExit.code default when neither the MRO nor exc_dict overrides it:
+    ; SystemExit.code default when neither the MRO nor exc_fields overrides it:
     ; args[0] when len(args) == 1, the whole args tuple when len(args) > 1,
     ; and None when args is empty.
     mov rdi, rbx
@@ -807,7 +815,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
 
 .eg_import_msg:
     ; ImportError.msg, a C member in CPython: args[0] when there is exactly
-    ; one argument, else None.  An assigned msg is in exc_dict, found above.
+    ; one argument, else None.  An assigned msg is in exc_fields, found above.
     ; numpy's import-time fallback reads it off the ImportError it catches.
     mov rdi, rbx
     lea rsi, [rel exc_ImportError_type]
@@ -1080,17 +1088,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .get_value:
-    ; Check exc_dict first so `e.value = ...` overrides exc_args[0].
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .gv_from_args
+    ; `e.value = ...` overrides exc_args[0].
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get               ; err: 0 with pending exception checked below
+    call exc_field
     test rax, rax
     jnz .found_in_dict
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .not_found
-.gv_from_args:
     ; Return exc_args[0] if args is non-empty, else None
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax
@@ -1114,6 +1117,162 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     leave
     ret
 END_FUNC exc_getattr_where
+
+;; exc_has_member(rdi = exception, rsi = an interned name) -> eax = 1 when its
+;;   type has a member of that name that no subclass hides
+DEF_FUNC_LOCAL exc_has_member
+    mov rdi, [rdi + PyObject.ob_type]
+    call type_lookup_cached
+    V_TEST_PTR rax, rcx
+    ja .none
+    mov rdi, rax
+    xor edx, edx
+    GETSET_OF rax, .drop
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
+    sete dl
+.drop:
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.none:
+    xor eax, eax
+    leave
+    ret
+END_FUNC exc_has_member
+
+;; exc_field(rdi = exception, rsi = name) -> rax = what was assigned to that
+;;   member, an owned Value, or 0
+DEF_FUNC exc_field
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
+    xor eax, eax
+    test rdi, rdi
+    jz .out
+    call dict_get               ; err: a str key; 0 is that it was not there
+.out:
+    leave
+    ret
+END_FUNC exc_field
+
+;; exc_set_field(rdi = exception, rsi = a member's name, rdx = a Value, or 0 to
+;;               have none) -> nothing
+ESF_NAME  equ 8
+ESF_VAL   equ 16
+ESF_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC exc_set_field, ESF_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - ESF_NAME], rsi
+    mov [rbp - ESF_VAL], rdx
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    test rdx, rdx
+    jz .absent
+    test rdi, rdi
+    jnz .store
+    call dict_new
+    mov [rbx + PyExceptionObject.exc_fields], rax
+    mov rdi, rax
+.store:
+    mov rsi, [rbp - ESF_NAME]
+    mov rdx, [rbp - ESF_VAL]
+    call dict_set               ; err: a str key compares and hashes itself
+    jmp .out
+.absent:
+    test rdi, rdi
+    jz .out
+    call dict_del_opt           ; err: a str key; -1 is that it was not there
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC exc_set_field
+
+;; exc_set_member(rdi = exception, rsi = a member's name, rdx = a Value, or 0 to
+;;                delete) -> rax = 0
+;; Fails: -1
+;; One deleted reads as None.  UnicodeError's start and end are C integers.
+ESM_EXC   equ 8
+ESM_NAME  equ 16
+ESM_VAL   equ 24
+ESM_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL exc_set_member, ESM_FRAME
+    mov [rbp - ESM_EXC], rdi
+    mov [rbp - ESM_NAME], rsi
+    mov [rbp - ESM_VAL], rdx
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "start"
+    call str_data_cmp
+    test eax, eax
+    jz .number
+    mov rdi, [rbp - ESM_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "end"
+    call str_data_cmp
+    test eax, eax
+    jz .number
+    cmp qword [rbp - ESM_VAL], 0
+    jne .store
+    ; Deleted is None.  One that __reduce__ lists, and leaves out when it is
+    ; unset, has no other default to hide.
+    CSTRING rsi, "name"
+    call .is_named
+    jz .store
+    CSTRING rsi, "path"
+    call .is_named
+    jz .store
+    CSTRING rsi, "name_from"
+    call .is_named
+    jz .store
+    LOAD_NONE rax
+    mov [rbp - ESM_VAL], rax
+.store:
+    mov rdi, [rbp - ESM_EXC]
+    mov rsi, [rbp - ESM_NAME]
+    mov rdx, [rbp - ESM_VAL]
+    call exc_set_field
+    xor eax, eax
+    leave
+    ret
+.number:
+    mov rdi, [rbp - ESM_VAL]
+    test rdi, rdi
+    jz .no_delete
+    extern dec_ssize
+    call dec_ssize              ; err: edx says
+    test edx, edx
+    js .fail
+    mov rdi, rax
+    call val_from_i64
+    mov [rbp - ESM_VAL], rax
+    mov rdi, [rbp - ESM_EXC]
+    mov rsi, [rbp - ESM_NAME]
+    mov rdx, rax
+    call exc_set_field
+    mov rdi, [rbp - ESM_VAL]
+    DECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
+.no_delete:
+    SET_EXC exc_TypeError_type, "can't delete numeric/char attribute"
+.fail:
+    mov rax, -1
+    leave
+    ret
+
+; .is_named(rsi = a C string) -> ZF when ESM_NAME is that
+.is_named:
+    sub rsp, 8
+    mov rdi, [rbp - ESM_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    call str_data_cmp
+    add rsp, 8
+    test eax, eax
+    ret
+END_FUNC exc_set_member
 
 ;; ============================================================================
 ;; exc_setattr(PyExceptionObject *exc, PyStrObject *name, PyObject *value, int value_tag)
@@ -1217,8 +1376,54 @@ DEF_FUNC exc_setattr, ESA_FRAME
     call str_data_cmp
     test eax, eax
     jz .esa_dict
-    ; ap_strcmp clobbers the argument registers, so the value and its tag come
-    ; back from the frame.
+
+.esa_by_type:
+    ; What the class says about the name: a member of this type, then a
+    ; __slots__ name, property or other data descriptor, then the dict.
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, r12
+    call type_lookup_cached
+    V_TEST_PTR rax, rcx
+    ja .esa_in_dict
+    mov [rbp - ESA_NAME], rax
+    mov rcx, rax
+    GETSET_OF rcx, .esa_descriptor
+    CMP_SYM qword [rcx + PyGetSetDescrObject.gs_get], exc_getattr
+    jne .esa_descriptor
+    mov rdi, rax
+    call obj_decref
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - ESA_VAL]
+    call exc_set_member         ; err: handed on
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_descriptor:
+    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_descr_set]
+    test rcx, rcx
+    jz .esa_not_data
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, [rbp - ESA_VAL]
+    call rcx                    ; err: handed on, once the descriptor is released
+    mov rdi, [rbp - ESA_NAME]
+    mov [rbp - ESA_NAME], rax
+    call obj_decref
+    mov rax, [rbp - ESA_NAME]
+    movsxd rax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_not_data:
+    mov rdi, rax
+    call obj_decref
+.esa_in_dict:
+    cmp qword [rbp - ESA_VAL], 0
+    je .esa_delete_dict
     mov rsi, r12
     mov rdx, [rbp - ESA_VAL]
     mov rcx, [rbp - ESA_TAG]
@@ -1314,12 +1519,12 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jz .esa_del_slot
 .esa_del_chk_dict:
     cmp qword [r12 + PyStrObject.ob_size], 8
-    jne .esa_delete_dict
+    jne .esa_by_type
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
     call str_data_cmp
     test eax, eax
-    jnz .esa_delete_dict
+    jnz .esa_by_type
 .esa_del_slot:
     FAIL exc_TypeError_type, "attribute may not be deleted", .esa_fail
 .esa_del_args:
@@ -1330,7 +1535,6 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jz .esa_del_missing
     mov rdi, rax
     mov rsi, r12
-    extern dict_del_opt
     call dict_del_opt         ; err: the key is an attribute name, a str
     test eax, eax
     jnz .esa_del_missing
@@ -3283,13 +3487,11 @@ DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     jz .et_no_type
     VISIT_PTR rax
 .et_no_type:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .done
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    call gc_visit_inst_dict
     mov rdi, rbx
-    extern oserror_traverse
-    call oserror_traverse
-.done:
+    extern exc_tail_traverse
+    call exc_tail_traverse
 
     pop rbx
     leave
@@ -3340,12 +3542,14 @@ DEF_FUNC exc_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     jz .no_dict_gc
     call obj_decref
 .no_dict_gc:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .done
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    mov qword [rbx + PyExceptionObject.exc_fields], 0
+    test rdi, rdi
+    jz .no_fields_gc
+    call obj_decref
+.no_fields_gc:
     mov rdi, rbx
-    call oserror_clear
-.done:
+    call exc_tail_clear
 
     pop rbx
     leave

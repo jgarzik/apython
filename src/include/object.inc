@@ -1577,6 +1577,7 @@ struc PyExceptionObject
     .exc_args:      resq 1  ; +64: ptr to args tuple or NULL
     .exc_dict:      resq 1  ; +72: ptr to instance dict or NULL (for custom attrs)
     .exc_suppress:  resq 1  ; +80: __suppress_context__ (set by `raise .. from`)
+    .exc_fields:    resq 1  ; +88: ptr to a dict of assigned members or NULL
 endstruc
 
 ; OSError's native fields follow the BaseException header.
@@ -1600,7 +1601,8 @@ struc PyExceptionGroupObject
     .exc_args:      resq 1  ; +64
     .exc_dict:      resq 1  ; +72: ptr to instance dict or NULL
     .exc_suppress:  resq 1  ; +80: __suppress_context__
-    .eg_exceptions: resq 1  ; +88: tuple of sub-exceptions
+    .exc_fields:    resq 1  ; +88
+    .eg_exceptions: resq 1  ; +96: tuple of sub-exceptions
 endstruc
 
 ; Identical traceback entries printed before "[Previous line repeated N more

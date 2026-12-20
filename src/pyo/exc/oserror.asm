@@ -111,20 +111,24 @@ DEF_FUNC oserror_str, OSF_FRAME
     ret
 END_FUNC oserror_str
 
-;; oserror_zero_fields(rdi = exception) -> void
-;; The OSError extension and the heap subclass slots above it hold Values.
-DEF_FUNC_BARE oserror_zero_fields
+;; exc_tail_zero(rdi = exception) -> void
+;; What lies past the base layout -- OSError's fields, a group's exceptions, the
+;; __slots__ of a subclass -- is all Values.
+DEF_FUNC_BARE exc_tail_zero
     mov rdx, [rdi + PyObject.ob_type]
     mov rdx, [rdx + PyTypeObject.tp_basicsize]
     sub rdx, PyExceptionObject_size
+    jle .none
     add rdi, PyExceptionObject_size
     xor esi, esi
     extern ap_memset
     jmp ap_memset
-END_FUNC oserror_zero_fields
+.none:
+    ret
+END_FUNC exc_tail_zero
 
-;; oserror_traverse(rdi = exception, r14 = visitor) -> void
-DEF_FUNC oserror_traverse
+;; exc_tail_traverse(rdi = exception, r14 = visitor) -> void
+DEF_FUNC exc_tail_traverse
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
@@ -143,10 +147,10 @@ DEF_FUNC oserror_traverse
     pop rbx
     leave
     ret
-END_FUNC oserror_traverse
+END_FUNC exc_tail_traverse
 
-;; oserror_clear(rdi = exception) -> void
-DEF_FUNC oserror_clear
+;; exc_tail_clear(rdi = exception) -> void
+DEF_FUNC exc_tail_clear
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
@@ -166,7 +170,7 @@ DEF_FUNC oserror_clear
     pop rbx
     leave
     ret
-END_FUNC oserror_clear
+END_FUNC exc_tail_clear
 
 ;; oserror_install_members(rdi = OSError type dict) -> void
 OIM_NAME equ 8

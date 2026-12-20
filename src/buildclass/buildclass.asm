@@ -1661,7 +1661,7 @@ TFP_RSP   equ 40 + TFP_SUB
     extern exc_dealloc
     lea rax, [rel exc_dealloc]
     mov [r12 + PyTypeObject.tp_dealloc], rax
-    ; Exception getattr/setattr for custom attributes via exc_dict
+    ; Exception getattr/setattr for custom attributes via exc_dict and exc_fields
     extern exc_getattr
     extern exc_setattr
     lea rax, [rel exc_getattr]
@@ -1689,16 +1689,10 @@ TFP_RSP   equ 40 + TFP_SUB
     jz .bc_no_set_base
     extern eg_dealloc
     extern eg_getattr
-    extern eg_traverse
-    extern eg_clear
     lea rax, [rel eg_dealloc]
     mov [r12 + PyTypeObject.tp_dealloc], rax
     lea rax, [rel eg_getattr]
     mov [r12 + PyTypeObject.tp_getattr], rax
-    lea rax, [rel eg_traverse]
-    mov [r12 + PyTypeObject.tp_traverse], rax
-    lea rax, [rel eg_clear]
-    mov [r12 + PyTypeObject.tp_clear], rax
     jmp .bc_no_set_base
 
 .bc_check_int_sub:

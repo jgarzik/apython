@@ -12,7 +12,9 @@
 %include "object.inc"
 
 extern dict_new
-extern dict_del_opt
+extern exc_field
+extern exc_ImportError_type
+extern str_intern_cstr
 extern dict_set_str
 extern ap_free
 extern ap_malloc
@@ -599,7 +601,7 @@ END_FUNC exc_base_str
 ;; ============================================================================
 ;; ues_get_field(rdi = exc, rsi = cstr name, rdx = fallback arg index)
 ;; -> rax = borrowed Value, or 0 if absent
-;; Checks exc_dict first (explicit attribute assignments win), then exc_args.
+;; Checks exc_fields first (explicit attribute assignments win), then exc_args.
 ;; ============================================================================
 UGF_EXC   equ 8
 UGF_IDX   equ 16
@@ -608,7 +610,7 @@ UGF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL ues_get_field, UGF_FRAME
     mov [rbp - UGF_EXC], rdi
     mov [rbp - UGF_IDX], rdx
-    mov rax, [rdi + PyExceptionObject.exc_dict]
+    mov rax, [rdi + PyExceptionObject.exc_fields]
     test rax, rax
     jz .ugf_args
     mov rdi, rsi
@@ -617,7 +619,7 @@ DEF_FUNC_LOCAL ues_get_field, UGF_FRAME
     jz .ugf_args
     mov [rbp - UGF_KEY], rax
     mov rdi, [rbp - UGF_EXC]
-    mov rdi, [rdi + PyExceptionObject.exc_dict]
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
     mov rsi, rax
     call dict_get               ; err: str key lookup never raises
     push rax
@@ -651,7 +653,7 @@ END_FUNC ues_get_field
 ;; unicode_error_str(rdi = the exception) -> rax = PyStrObject*, or 0
 ;;
 ;; Formats UnicodeEncodeError, UnicodeDecodeError, and UnicodeTranslateError
-;; from their attributes (exc_dict overrides take precedence over exc_args).
+;; from their attributes (exc_fields overrides take precedence over exc_args).
 ;; ============================================================================
 UES_EXC     equ 8
 UES_KIND    equ 16          ; 0 = encode, 1 = decode, 2 = translate
@@ -969,8 +971,10 @@ END_FUNC unicode_error_str
 ;;   arguments, a dict that the caller owns; 0 for nothing, or when it raised
 ;; Fails: 0
 ;;
-;; AttributeError's has the arguments too, and leaves `obj` out, which is often
-;; something no pickle could hold (GH-103352).
+;; The instance dict.  ImportError adds its members but for msg.  AttributeError
+;; adds its name and arguments, and leaves `obj` out, which is often something
+;; no pickle could hold (GH-103352).  No other exception adds what was assigned
+;; to its members.
 ;; ============================================================================
 ERS_SELF  equ 8
 ERS_DICT  equ 16
@@ -980,56 +984,122 @@ DEF_FUNC exc_reduce_state, ERS_FRAME
     mov [rbp - ERS_SELF], rdi
     lea rsi, [rel exc_AttributeError_type]
     call exc_isinstance         ; err: static type
-    mov rdi, [rbp - ERS_SELF]
-    mov rdi, [rdi + PyExceptionObject.exc_dict]
     test eax, eax
     jnz .attribute_error
-    xor eax, eax
-    test rdi, rdi
+    mov rdi, [rbp - ERS_SELF]
+    lea rsi, [rel exc_ImportError_type]
+    call exc_isinstance         ; err: static type
+    test eax, eax
+    jnz .import_error
+.plain:
+    mov rdi, [rbp - ERS_SELF]
+    mov rax, [rdi + PyExceptionObject.exc_dict]
+    test rax, rax
     jz .out
-    cmp qword [rdi + PyDictObject.ob_size], 0
-    je .out
-    mov rax, rdi
     INCREF rax
 .out:
     leave
     ret
 
+.import_error:
+    mov rdi, [rbp - ERS_SELF]
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
+    test rdi, rdi
+    jz .plain
+    call .copy_dict
+    test rax, rax
+    jz .out
+    CSTRING rsi, "name"
+    call .add_field
+    CSTRING rsi, "path"
+    call .add_field
+    CSTRING rsi, "name_from"
+    call .add_field
+    mov rdi, [rbp - ERS_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    je .empty
+    mov rax, rdi
+    leave
+    ret
+.empty:
+    ; Only msg was assigned, and there is no dict.
+    call obj_decref
+    RET_NULL
+    leave
+    ret
+
 .attribute_error:
+    call .copy_dict
+    test rax, rax
+    jz .out
+    CSTRING rsi, "name"
+    call .add_field
+    mov rdx, [rbp - ERS_SELF]
+    mov rdx, [rdx + PyExceptionObject.exc_args]
+    test rdx, rdx
+    jz .no_args
+    CSTRING rsi, "args"
+    call .add
+.no_args:
+    mov rax, [rbp - ERS_DICT]
+    leave
+    ret
+
+; .copy_dict() -> rax = ERS_DICT = a dict of the caller's, or 0
+.copy_dict:
+    sub rsp, 8
+    mov rdi, [rbp - ERS_SELF]
+    mov rdi, [rdi + PyExceptionObject.exc_dict]
     test rdi, rdi
     jz .fresh
-    call dict_copy_shallow
-    ERR_NULL .out
+    call dict_copy_shallow      ; err: 0 is the answer
     jmp .have_copy
 .fresh:
     call dict_new
 .have_copy:
     mov [rbp - ERS_DICT], rax
-    CSTRING rdi, "obj"
-    call str_from_cstr_heap
+    add rsp, 8
+    ret
+
+; .add_field(rsi = a member's name, a C string): into ERS_DICT, if it was assigned
+.add_field:
+    sub rsp, 8
+    mov rdi, rsi
+    call str_intern_cstr
     mov [rbp - ERS_KEY], rax
-    mov rdi, [rbp - ERS_DICT]
+    mov rdi, [rbp - ERS_SELF]
     mov rsi, rax
-    call dict_del_opt           ; err: a str key; -1 is that it was not there
+    call exc_field
+    test rax, rax
+    jz .added
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ERS_DICT]
+    mov rsi, [rbp - ERS_KEY]
+    mov rdx, rax
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+.added:
     mov rdi, [rbp - ERS_KEY]
     call obj_decref
-    mov rdx, [rbp - ERS_SELF]
-    mov rdx, [rdx + PyExceptionObject.exc_args]
-    test rdx, rdx
-    jz .no_args
-    CSTRING rdi, "args"
-    call str_from_cstr_heap
+    add rsp, 8
+    ret
+
+; .add(rsi = a C string, rdx = a Value): into ERS_DICT
+.add:
+    push rdx
+    mov rdi, rsi
+    call str_intern_cstr
     mov [rbp - ERS_KEY], rax
     mov rdi, [rbp - ERS_DICT]
     mov rsi, rax
-    mov rdx, [rbp - ERS_SELF]
-    mov rdx, [rdx + PyExceptionObject.exc_args]
+    mov rdx, [rsp]
     call dict_set_str
     mov rdi, [rbp - ERS_KEY]
     call obj_decref
-.no_args:
-    mov rax, [rbp - ERS_DICT]
-    leave
+    add rsp, 8
     ret
 END_FUNC exc_reduce_state
 
