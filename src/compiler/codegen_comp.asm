@@ -41,8 +41,6 @@ extern obj_decref
 extern str_from_cstr_heap
 extern sym_at
 extern comp_error_node
-extern sym_get
-extern sym_add
 extern sym_scope_of
 extern sym_flags_of
 extern sym_is_function_like
@@ -325,7 +323,10 @@ DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     mov rax, [rbp - CB2_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
-    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS | CO_NESTED
+    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
+    mov rdi, r12
+    extern cg_note_nested
+    call cg_note_nested
     mov dword [r12 + CompUnit.argcount], 1      ; the implicit .0
 
     ; A comprehension containing `async for` or `await` is a coroutine (or, if
@@ -1401,8 +1402,6 @@ cm_setcomp:  db "<setcomp>", 0
 cm_dictcomp: db "<dictcomp>", 0
 cm_genexpr:  db "<genexpr>", 0
 cm_dot_zero: db ".0", 0
-cm_super:    db "super", 0
-cm_class:    db "__class__", 0
 
 section .text
 
@@ -1461,12 +1460,9 @@ END_FUNC cm_buf_has_str
 ;; sym_comp_finalize_inline(rdi = Comp *c, esi = comp_scope, edx = comp_node)
 ;;   -> nothing
 ;;
-;; Marks sync list/set/dict comprehensions with SCF_INLINED and propagates
-;; zero-arg super() / __class__ usage up to an enclosing method inside a class.
+;; Marks sync list/set/dict comprehensions with SCF_INLINED.
 ;; ============================================================================
-SCFI_NODE  equ 24
-SCFI_CUR   equ 32
-SCFI_FRAME equ 40                       ; + 3 pushes = 64
+SCFI_FRAME equ 8                        ; + 3 pushes = 32
 global sym_comp_finalize_inline
 DEF_FUNC sym_comp_finalize_inline, SCFI_FRAME
     push rbx
@@ -1474,7 +1470,6 @@ DEF_FUNC sym_comp_finalize_inline, SCFI_FRAME
     push r13
     mov rbx, rdi
     mov r12d, esi
-    mov [rbp - SCFI_NODE], rdx
 
     mov rdi, rbx
     mov rsi, rdx
@@ -1514,93 +1509,6 @@ DEF_FUNC sym_comp_finalize_inline, SCFI_FRAME
     mov esi, r12d
     call sym_at
     or dword [rax + Scope.flags], SCF_INLINED
-
-    ; Check whether this inlined comprehension mentions `super` or `__class__`.
-    mov rdi, rbx
-    lea rsi, [rel cm_super]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov rdx, rax
-    mov rdi, rbx
-    mov esi, r12d
-    call sym_get
-    test eax, eax
-    jnz .prop_class
-
-    mov rdi, rbx
-    lea rsi, [rel cm_class]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov rdx, rax
-    mov rdi, rbx
-    mov esi, r12d
-    call sym_get
-    test eax, eax
-    jz .done
-
-.prop_class:
-    ; Climb through any enclosing SCF_INLINED scopes to the owning unit scope.
-    mov r13d, r12d
-.climb:
-    mov rdi, rbx
-    mov esi, r13d
-    call sym_at
-    mov ecx, [rax + Scope.parent]
-    test ecx, ecx
-    jz .done
-    mov r13d, ecx
-    mov rdi, rbx
-    mov esi, r13d
-    call sym_at
-    test dword [rax + Scope.flags], SCF_INLINED
-    jnz .climb
-
-    ; If the enclosing unit is a function/lambda directly inside a class body,
-    ; record __class__ on both the class body and the method (and this comp).
-    mov ecx, [rax + Scope.kind]
-    cmp ecx, SCOPE_FUNCTION
-    je .chk_cls
-    cmp ecx, SCOPE_LAMBDA
-    jne .done
-.chk_cls:
-    mov ecx, [rax + Scope.parent]
-    test ecx, ecx
-    jz .done
-    mov [rbp - SCFI_CUR], rcx
-    mov rdi, rbx
-    mov esi, ecx
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    jne .done
-
-    mov rdi, rbx
-    lea rsi, [rel cm_class]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov rdx, rax
-    push rdx
-    push rdx                            ; 16-byte aligned
-    ; Class body binds __class__
-    mov rdi, rbx
-    mov rsi, [rbp - SCFI_CUR]
-    mov ecx, DEF_LOCAL
-    call sym_add
-    ; Enclosing method uses __class__
-    mov rdx, [rsp]
-    mov rdi, rbx
-    mov esi, r13d
-    mov ecx, DEF_USE
-    call sym_add
-    ; Comprehension itself uses __class__
-    pop rdx
-    pop rdx
-    mov rdi, rbx
-    mov esi, r12d
-    mov ecx, DEF_USE
-    call sym_add
 .done:
     pop r13
     pop r12

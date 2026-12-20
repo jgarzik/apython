@@ -1154,6 +1154,201 @@ DEF_FUNC asm_tuple_from_values, AT_FRAME
     ret
 END_FUNC asm_tuple_from_values
 
+;; asm_nparams(rdi = CompUnit *u) -> eax = how many of its locals are parameters
+DEF_FUNC_BARE_LOCAL asm_nparams
+    mov eax, [rdi + CompUnit.argcount]
+    add eax, [rdi + CompUnit.kwonly]
+    mov edx, [rdi + CompUnit.flags]
+    test edx, CO_VARARGS
+    jz .no_star
+    inc eax
+.no_star:
+    test edx, CO_VARKEYWORDS
+    jz .no_dstar
+    inc eax
+.no_dstar:
+    ret
+END_FUNC asm_nparams
+
+;; ============================================================================
+;; asm_order_locals(rdi = CompUnit *u) -> nothing
+;;
+;; Numbers the locals that are not parameters in the order the code first names
+;; them.  CPython gives a local its slot when it first emits an instruction for
+;; it, and the order shows: it is co_varnames', and locals() follows it.  The
+;; symbol table numbered them in the order its own walk met them.  One that no
+;; instruction names, as after a bare `x: int`, has no slot at all.
+;; ============================================================================
+AOL_SCOPE equ 32
+AOL_MAP   equ 40                        ; u32 new[old], then u64 names[]
+AOL_N     equ 48
+AOL_FIRST equ 56
+AOL_FRAME equ 56                        ; + 3 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL asm_order_locals, AOL_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    call asm_nparams
+    mov [rbp - AOL_FIRST], rax
+    mov rdi, [rbx + CompUnit.comp]
+    test rdi, rdi
+    jz .done
+    mov esi, [rbx + CompUnit.scope]
+    call sym_at
+    mov [rbp - AOL_SCOPE], rax
+    mov r12d, [rax + Scope.nlocals]
+    mov [rbp - AOL_N], r12
+    cmp [rbp - AOL_FIRST], r12
+    jae .done                           ; parameters only
+
+    lea rdi, [r12 + r12*2]
+    shl rdi, 2                          ; n u32s and n u64s
+    call ap_malloc
+    mov [rbp - AOL_MAP], rax
+    mov rdi, rax
+    xor ecx, ecx
+.unseen:
+    mov dword [rdi + rcx*4], -1
+    inc rcx
+    cmp rcx, r12
+    jb .unseen
+
+    ; New numbers by first use.
+    mov r13, [rbp - AOL_FIRST]          ; the next number
+    mov rdx, [rbx + CompUnit.instrs + Buf.data]
+    mov rcx, [rbx + CompUnit.instrs + Buf.len]
+    shl rcx, INSTR_SHIFT
+    add rcx, rdx                        ; the end
+    mov r8, rdx
+.number:
+    cmp r8, rcx
+    jae .numbered
+    movzx eax, byte [r8 + Instr.opcode]
+    call .names_local
+    jne .number_next
+    mov eax, [r8 + Instr.oparg]
+    cmp rax, [rbp - AOL_FIRST]
+    jb .number_next
+    cmp rax, r12
+    jae .number_next
+    cmp dword [rdi + rax*4], -1
+    jne .number_next
+    mov [rdi + rax*4], r13d
+    inc r13
+.number_next:
+    add r8, Instr_size
+    jmp .number
+.numbered:
+    ; The instructions.
+    mov r8, rdx
+.renumber:
+    cmp r8, rcx
+    jae .renumbered
+    movzx eax, byte [r8 + Instr.opcode]
+    call .names_local
+    jne .renumber_next
+    mov eax, [r8 + Instr.oparg]
+    cmp rax, [rbp - AOL_FIRST]
+    jb .renumber_next
+    cmp rax, r12
+    jae .past_locals
+    mov eax, [rdi + rax*4]
+    mov [r8 + Instr.oparg], eax
+    jmp .renumber_next
+.past_locals:                           ; a cell or a free variable
+    sub rax, r12
+    add rax, r13
+    mov [r8 + Instr.oparg], eax
+.renumber_next:
+    add r8, Instr_size
+    jmp .renumber
+.renumbered:
+
+    ; The names, in both lists.
+    mov rsi, [rbp - AOL_SCOPE]
+    mov [rsi + Scope.nlocals], r13d
+    lea rsi, [rsi + Scope.varnames]
+    call .move_names
+    mov rsi, [rbp - AOL_SCOPE]
+    lea rsi, [rsi + Scope.localsplus]
+    call .move_names
+    call ap_free
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+; .names_local(eax = opcode) -> ZF when its oparg is a local's slot.  Only eax
+; may change.
+.names_local:
+    cmp eax, OP_LOAD_FAST
+    je .is_local
+    cmp eax, OP_STORE_FAST
+    je .is_local
+    cmp eax, OP_DELETE_FAST
+    je .is_local
+    cmp eax, OP_LOAD_FAST_CHECK
+    je .is_local
+    cmp eax, OP_LOAD_FAST_AND_CLEAR
+    je .is_local
+    cmp eax, OP_LOAD_CLOSURE
+    je .is_local
+    cmp eax, OP_LOAD_DEREF
+    je .is_local
+    cmp eax, OP_STORE_DEREF
+    je .is_local
+    cmp eax, OP_DELETE_DEREF
+    je .is_local
+    cmp eax, OP_LOAD_FROM_DICT_OR_DEREF
+    je .is_local
+    cmp eax, OP_MAKE_CELL
+.is_local:
+    ret
+
+; .move_names(rsi = a Buf of names, r12 locals and whatever follows them; r13 =
+; how many locals stay; rdi = AOL_MAP) -> rdi as it was
+.move_names:
+    mov r8, [rsi + Buf.data]
+    lea r10, [rdi + r12*4]
+    xor ecx, ecx
+.gather:
+    mov eax, [rdi + rcx*4]
+    cmp rcx, [rbp - AOL_FIRST]
+    cmovb eax, ecx
+    cmp eax, -1
+    je .gathered                        ; no slot
+    mov r9, [r8 + rcx*8]
+    mov [r10 + rax*8], r9
+.gathered:
+    inc rcx
+    cmp rcx, r12
+    jb .gather
+    xor ecx, ecx
+.put_back:
+    cmp rcx, r13
+    jae .close_up
+    mov r9, [r10 + rcx*8]
+    mov [r8 + rcx*8], r9
+    inc rcx
+    jmp .put_back
+.close_up:
+    mov rax, r12
+.close_loop:
+    cmp rax, [rsi + Buf.len]
+    jae .closed
+    mov r9, [r8 + rax*8]
+    mov [r8 + rcx*8], r9
+    inc rax
+    inc rcx
+    jmp .close_loop
+.closed:
+    mov [rsi + Buf.len], rcx
+    ret
+END_FUNC asm_order_locals
+
 ;; ============================================================================
 ;; asm_assemble(Comp *c, CompUnit *u) -> rax = PyCodeObject*, or 0
 ;;
@@ -1194,6 +1389,9 @@ DEF_FUNC asm_assemble, AA_FRAME
     call asm_check_labels
     test eax, eax
     jz .bad_jump
+
+    mov rdi, r12
+    call asm_order_locals
 
     ; --- pass 0: IR peephole, jump threading & dead-code elimination ---
     mov rdi, rbx
@@ -1731,18 +1929,9 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
     ; .kwonly and .co_flags are declared and never written -- reading them
     ; made every parameter look like an ordinary local, and a captured
     ; argument then lost its place in co_varnames.
-    mov rsi, [rbp - AKB_UNIT]
-    mov ecx, [rsi + CompUnit.argcount]
-    add ecx, [rsi + CompUnit.kwonly]
-    mov edx, [rsi + CompUnit.flags]
-    test edx, CO_VARARGS
-    jz .akb_no_star
-    inc ecx
-.akb_no_star:
-    test edx, CO_VARKEYWORDS
-    jz .akb_no_dstar
-    inc ecx
-.akb_no_dstar:
+    mov rdi, [rbp - AKB_UNIT]
+    call asm_nparams
+    mov ecx, eax
     mov [rbp - AKB_NPARAM], ecx
 .sizes_done:
 

@@ -669,6 +669,23 @@ DEF_FUNC_BARE ast_rawname_at
 END_FUNC ast_rawname_at
 
 ;; ============================================================================
+;; ast_written_name(Comp *c, uint32_t idx) -> rax = the borrowed name str as the
+;;   source spells it.  A private name inside a class is bound mangled, but what
+;;   it names -- a function, a class, an alias -- is called what was written.
+;; ============================================================================
+global ast_written_name
+DEF_FUNC_BARE ast_written_name
+    mov rax, [rdi + Comp.rawnames + Buf.len]
+    cmp rsi, rax
+    jae ast_obj_at
+    mov rax, [rdi + Comp.rawnames + Buf.data]
+    mov eax, [rax + rsi*4]
+    test eax, eax
+    cmovnz esi, eax
+    jmp ast_obj_at
+END_FUNC ast_written_name
+
+;; ============================================================================
 ;; ast_obj_at(Comp *c, uint32_t idx) -> rax = the borrowed Value, or 0 when
 ;;   the index is past the end
 ;;

@@ -98,3 +98,6 @@ Threads are pthreads running bytecode in parallel with no GIL
   CPython allocates the table. An escape that does not decode in an f-string's
   format spec (`f"{a:\x}"`) raises `SyntaxError`, as it does elsewhere in a
   literal; CPython lets the bare `UnicodeDecodeError` out.
+- **`f"{a != b=:>3}"` shows the whole expression.** CPython cuts the text that
+  `=` prints at the first `!` or `:` inside the expression when a format spec
+  follows, and prints `a ` here. Both evaluate the same expression.

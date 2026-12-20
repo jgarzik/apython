@@ -762,7 +762,8 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]          ; the AST_NAME's object index
     mov rdi, rbx
-    call ast_obj_at
+    extern ast_written_name
+    call ast_written_name
     mov [rbp - CTA_NAME], rax
 
     ; Settle the value scope's layout before emitting into it.
@@ -988,7 +989,7 @@ DEF_FUNC_LOCAL cg_typealias_value, CTV_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    call ast_obj_at
+    call ast_written_name
     mov [rbp - CTV_NAME], rax
     mov rdi, rax
     call obj_incref
@@ -1003,7 +1004,15 @@ DEF_FUNC_LOCAL cg_typealias_value, CTV_FRAME
     mov rax, [rbp - CTV_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
-    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS | CO_NESTED
+    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
+    mov rdi, r12
+    extern cg_note_nested
+    call cg_note_nested
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [r12 + CompUnit.scope]
+    extern cg_set_qualname
+    call cg_set_qualname
 
     ; The same prologue every other nested unit gets: MAKE_CELL for each cell
     ; this scope owns, COPY_FREE_VARS for the ones it borrows.  Without it a

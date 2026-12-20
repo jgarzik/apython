@@ -589,10 +589,10 @@ section .text
 ;; mangled the name, so the name in the message is the mangled one, and it
 ;; never asks about '__dict__' or '__weakref__', which are not copied.
 ;;
-;; The dict is asked as the class body left it.  __module__ and __doc__ are
-;; in it by now whether the body wrote them or not, and rcx says which of the
-;; two type_from_parts put there itself; the two cells are plumbing the
-;; compiler leaves, and CPython excuses those by name as well.
+;; The dict is asked as the class body left it.  __module__ is in it by now
+;; whether the body wrote it or not, and rcx says whether type_from_parts put it
+;; there; the two cells are plumbing the compiler leaves, and CPython excuses
+;; those by name as well.
 ;;
 ;; Every item is a str and an identifier: bc_slots_validate runs first.
 ;; ============================================================================
@@ -605,7 +605,6 @@ TSC_NAME   equ 48               ; the mangled name, owned
 TSC_BUF    equ 48 + 192
 TSC_FRAME  equ 48 + 192         ; + 0 pushes = 240, 16-aligned
 TSC_FILLED_MODULE equ 1         ; buildclass.asm's TFP_FILLED_MODULE
-TSC_FILLED_DOC    equ 2         ; ... and TFP_FILLED_DOC
 global type_slots_conflict
 DEF_FUNC type_slots_conflict, TSC_FRAME
     mov [rbp - TSC_SLOTS], rdi
@@ -659,19 +658,10 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     test eax, eax
     jz .tsc_release
     test qword [rbp - TSC_FILLED], TSC_FILLED_MODULE
-    jz .tsc_not_module
-    mov rdi, [rbp - TSC_NAME]
-    lea rdi, [rdi + PyStrObject.data]
-    CSTRING rsi, "__module__"
-    call str_data_cmp
-    test eax, eax
-    jz .tsc_release
-.tsc_not_module:
-    test qword [rbp - TSC_FILLED], TSC_FILLED_DOC
     jz .tsc_conflict
     mov rdi, [rbp - TSC_NAME]
     lea rdi, [rdi + PyStrObject.data]
-    CSTRING rsi, "__doc__"
+    CSTRING rsi, "__module__"
     call str_data_cmp
     test eax, eax
     jnz .tsc_conflict

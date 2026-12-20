@@ -34,6 +34,7 @@ section .text
 ;; that answer -- fast locals, LOAD_GLOBAL, whether a name can be a cell --
 ;; turns on it, so it lives in one place.
 ;; ============================================================================
+global sym_is_function_like
 DEF_FUNC sym_is_function_like, 16
     call sym_at
     mov ecx, [rax + Scope.kind]
@@ -389,6 +390,12 @@ DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     jmp .store
 
 .nonlocal:
+    ; A module has nothing to be nonlocal TO, whatever the name.
+    mov rdi, rbx
+    mov rsi, [rbp - SCL_SCOPE]
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .at_module
     mov rdi, rbx
     mov rsi, [rbp - SCL_SCOPE]
     mov rdx, [rbp - SCL_NAME]
@@ -428,6 +435,16 @@ DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     CSTRING rax, "nonlocal binding not allowed for type parameter '"
     CSTRING rcx, "'"
     jmp .name_error
+.at_module:
+    mov rdi, rbx
+    mov rsi, [rbp - SCL_SCOPE]
+    mov rdx, [rbp - SCL_NAME]
+    CSTRING rcx, "nonlocal declaration not allowed at module level"
+    call comp_error_sym_nonlocal
+    xor eax, eax
+    pop rbx
+    leave
+    ret
 .no_binding:
     CSTRING rax, "no binding for nonlocal '"
     CSTRING rcx, "' found"

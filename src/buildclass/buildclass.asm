@@ -595,9 +595,8 @@ DEF_FUNC type_from_parts
 
 TFP_BASE  equ 48            ; the layout base: the widest of the bases
 TFP_BASES equ 56            ; the bases tuple, or NULL
-TFP_FILLED equ 64           ; which of __module__ / __doc__ were filled in here
+TFP_FILLED equ 64           ; was __module__ filled in here
 TFP_FILLED_MODULE equ 1
-TFP_FILLED_DOC    equ 2
 TFP_SLOTV equ 72            ; the tag of whatever __slots__ holds
 TFP_SLOT1 equ 80            ; a one-tuple built for `__slots__ = 'name'`, owned
 TFP_TAIL  equ 88            ; 1 when the slots go at the instance's TAIL
@@ -1137,41 +1136,6 @@ TFP_RSP   equ 40 + TFP_SUB
 .bc_have_module:
     mov rdi, [rbp - TFP_S1]
     call obj_decref
-
-    ; __doc__ is in EVERY class's own dict, None when the body wrote no
-    ; docstring -- type_dict_set_doc puts it there during PyType_Ready.  Without
-    ; it the name was simply absent and the MRO walk answered with a BASE's
-    ; docstring: `class D(W): pass` over a documented W had D.__doc__ == 'base
-    ; doc' where CPython says None, and inspect.getdoc's own inheritance walk
-    ; was therefore looking at an answer it had not chosen.
-    ;
-    ; Last of the fill-ins, which is where CPython puts it: type_dict_set_doc
-    ; runs after add_getsets, so `class D: pass` lists __doc__ after the rest
-    ; while a class with a docstring has it where the body put it.
-    lea rdi, [rel bc_doc_name]
-    call str_from_cstr_heap
-    test rax, rax
-    jz .bc_have_doc_key
-    mov [rbp - TFP_S1], rax
-    mov rdi, r15
-    mov rsi, rax
-    call dict_get
-    ERR_DICT_GET .tfp_fail_type_key
-    test rax, rax               ; owned Value; 0 is the miss
-    jz .bc_fill_doc
-    DECREF_V rax, rcx
-    jmp .bc_have_doc
-.bc_fill_doc:
-    mov rdi, r15
-    mov rsi, [rbp - TFP_S1]
-    LOAD_NONE rdx
-    call dict_set
-    ERR_M1 .tfp_fail_type_key
-    or qword [rbp - TFP_FILLED], TFP_FILLED_DOC
-.bc_have_doc:
-    mov rdi, [rbp - TFP_S1]
-    call obj_decref
-.bc_have_doc_key:
 
     ; === Parse __slots__ from class_dict ===
     ; r12=type, r15=class_dict, [rbp - TFP_BASE]=base_class
@@ -1938,6 +1902,40 @@ TFP_RSP   equ 40 + TFP_SUB
     mov rdx, [rbp - TFP_ADDWEAK]
     call bc_layout_entries
     ERR_M1 .tfp_fail_type
+
+    ; __doc__ is in EVERY class's own dict, None when the body wrote no
+    ; docstring -- type_dict_set_doc puts it there during PyType_Ready.  Without
+    ; it the name was simply absent and the MRO walk answered with a BASE's
+    ; docstring: `class D(W): pass` over a documented W had D.__doc__ == 'base
+    ; doc' where CPython says None, and inspect.getdoc's own inheritance walk
+    ; was therefore looking at an answer it had not chosen.
+    ;
+    ; Last of the fill-ins, which is where CPython puts it: type_dict_set_doc
+    ; runs after add_getsets, so `class D: pass` lists __doc__ after the rest
+    ; while a class with a docstring has it where the body put it.
+    lea rdi, [rel bc_doc_name]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .bc_have_doc_key
+    mov [rbp - TFP_S1], rax
+    mov rdi, r15
+    mov rsi, rax
+    call dict_get
+    ERR_DICT_GET .tfp_fail_type_key
+    test rax, rax               ; owned Value; 0 is the miss
+    jz .bc_fill_doc
+    DECREF_V rax, rcx
+    jmp .bc_have_doc
+.bc_fill_doc:
+    mov rdi, r15
+    mov rsi, [rbp - TFP_S1]
+    LOAD_NONE rdx
+    call dict_set
+    ERR_M1 .tfp_fail_type_key
+.bc_have_doc:
+    mov rdi, [rbp - TFP_S1]
+    call obj_decref
+.bc_have_doc_key:
 
     ; Does anything in this MRO define a __getattribute__ of its own?  Asked
     ; once, here, instead of on every attribute access.  tp_mro, tp_dict and

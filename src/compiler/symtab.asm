@@ -17,6 +17,7 @@ extern ast_at
 extern ast_child
 extern ast_obj_at
 extern ast_rawname_at
+extern sym_is_function_like
 extern buf_free
 extern buf_init
 extern buf_reserve
@@ -94,6 +95,7 @@ DEF_FUNC sym_new, SN_FRAME
     ; from; every other kind of scope has no name to speak of and keeps the 0
     ; sym_zero left, which cg_set_qualname reads as "do not guess".
     mov qword [r12 + Scope.name], 0
+    mov qword [r12 + Scope.qualname], 0
     mov rax, [rbp - SN_KIND]
     cmp eax, SCOPE_FUNCTION
     je .sn_named
@@ -306,7 +308,7 @@ SA2_NAME  equ 16
 SA2_SCOPE equ 24
 SA2_COMP  equ 32
 SA2_FRAME equ 40          ; + 1 push = 48
-DEF_FUNC sym_add, SA2_FRAME
+DEF_FUNC_LOCAL sym_add, SA2_FRAME
     push rbx
     mov [rbp - SA2_COMP], rdi
     mov [rbp - SA2_SCOPE], rsi
@@ -443,7 +445,7 @@ DEF_FUNC sym_visit, SV_FRAME
 .name_flags:
     ; Assigning to or deleting __debug__ is always a SyntaxError.
     test r8d, DEF_LOCAL
-    jz .name_store_done
+    jz .name_in_target
     push rdx
     push r8
     mov rdi, rbx
@@ -457,10 +459,10 @@ DEF_FUNC sym_visit, SV_FRAME
     pop rdx
     test eax, eax
     jz .fail
-    ; A store reached while visiting a comprehension clause's TARGET is an
-    ; iteration variable, and PEP 572 forbids a walrus from rebinding one.
-    test r8d, DEF_LOCAL
-    jz .name_store_done
+.name_in_target:
+    ; A name reached while visiting a comprehension clause's TARGET is an
+    ; iteration variable, and PEP 572 forbids a walrus from rebinding one.  A
+    ; name only read there, as a is in `for a[i] in y`, counts too.
     cmp dword [rbx + Comp.in_comp_iter], 0
     je .name_store_done
     or r8d, DEF_COMP_ITER
@@ -476,9 +478,37 @@ DEF_FUNC sym_visit, SV_FRAME
     test eax, DEF_COMP_WALRUS
     jnz .comp_inner_rebind
 .name_store_done:
+    mov [rbp - SV_NAME], rdx
     mov rdi, rbx
     mov rsi, r12
     mov rcx, r8
+    call sym_add
+    ; Reading `super` in a function counts as reading `__class__`, which is how
+    ; the zero-argument form finds its class: the source never writes the name.
+    cmp qword [rbp - SV_TMP], CTX_LOAD
+    jne .ok
+    mov rdi, [rbp - SV_NAME]
+    cmp qword [rdi + PyStrObject.ob_size], 5
+    jne .ok
+    lea rdi, [rdi + PyStrObject.data]
+    lea rsi, [rel sym_super_name]
+    call str_data_cmp
+    test eax, eax
+    jnz .ok
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_is_function_like
+    test eax, eax
+    jz .ok
+    mov rdi, rbx
+    lea rsi, [rel sym_class_name]
+    call comp_intern_cstr
+    test rax, rax
+    jz .fail
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, DEF_USE
     call sym_add
     jmp .ok
 .comp_inner_rebind:
@@ -720,21 +750,11 @@ DEF_FUNC sym_visit, SV_FRAME
     mov r8d, DEF_GLOBAL
     jmp .decl_common
 .nonlocal_decl:
-    ; A module has nothing to be nonlocal TO, and CPython says so before it
-    ; looks at any name -- spanning the whole statement, as the other
-    ; declaration errors do.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_MODULE
-    jne .nonlocal_ok
-    CSTRING rdx, "nonlocal declaration not allowed at module level"
-    jmp .out_of_scope
-.nonlocal_ok:
     mov r8d, DEF_NONLOCAL
 .decl_common:
     mov [rbp - SV_KIND], r8
     mov rax, [rbp - SV_NPTR]
+    mov [rax + AstNode.flags], r12w     ; for an error found after the walk
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - SV_N], rcx
     mov qword [rbp - SV_I], 0
@@ -873,7 +893,7 @@ DEF_FUNC sym_visit, SV_FRAME
     jz .fail
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, DEF_IMPORT | DEF_LOCAL
+    mov ecx, DEF_IMPORT
     call sym_add
     jmp .ok
 
@@ -906,7 +926,7 @@ DEF_FUNC sym_visit, SV_FRAME
     jnz .dup_param_err
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, DEF_PARAM | DEF_LOCAL
+    mov ecx, DEF_PARAM
     call sym_add
     jmp .ok
 .dup_param_err:
@@ -936,10 +956,12 @@ DEF_FUNC sym_visit, SV_FRAME
 ;; and it is a local in a function, not a global.  Nothing else visits the
 ;; name, because it hangs off .b rather than the child list.
 .handler:
+    call .visit_a
+    jz .fail
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.b]
     test ecx, ecx
-    jz .children
+    jz .handler_body
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
@@ -958,7 +980,10 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rsi, r12
     mov ecx, DEF_LOCAL | DEF_UNBOUND
     call sym_add
-    jmp .children
+.handler_body:
+    call .visit_list
+    jz .fail
+    jmp .ok
 
 ;; A pattern's names are bindings, not uses: `case x` stores into x.  They live
 ;; in .a or .b as OBJECT indices, so the generic walk must not follow them --
@@ -981,11 +1006,29 @@ DEF_FUNC sym_visit, SV_FRAME
     jmp .fail
 
 .namedexpr:
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.b]          ; the value first
-    call .visit_field
-    test eax, eax
-    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_COMP
+    je .ne_place_ok
+    mov ecx, [rax + Scope.flags]
+    test ecx, SCF_ANNOTATION
+    jz .ne_place_ok
+    CSTRING rdx, "named expression cannot be used within the definition of a generic"
+    test ecx, SCF_ANN_BOUND
+    jz .ne_ann_not_bound
+    CSTRING rdx, "named expression cannot be used within a TypeVar bound"
+    jmp .ne_ann_err
+.ne_ann_not_bound:
+    test ecx, SCF_ANN_ALIAS
+    jz .ne_ann_err
+    CSTRING rdx, "named expression cannot be used within a type alias"
+.ne_ann_err:
+    mov rdi, rbx
+    mov esi, r13d
+    call comp_error_node
+    jmp .fail
+.ne_place_ok:
 
     ; PEP 572 forbids a walrus in two places inside a comprehension (the
     ; iterable expression and rebinding a target).  The iterable rule is checked
@@ -1036,28 +1079,32 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdx, [rbp - SV_NAME]
     call sym_get
     test eax, DEF_COMP_ITER
-    jnz .ne_rebind
+    jz .ne_iter_next
+    test eax, DEF_LOCAL
+    jnz .ne_rebind                      ; not merely read in the target
+.ne_iter_next:
     mov rcx, [rbp - SV_I]
     test ecx, ecx
     jz .ne_iter_done
     mov [rbp - SV_N], rcx
     jmp .ne_iter_climb
 .ne_iter_check_ann:
+    ; Only one that left a comprehension gets here with the flag up.
     mov ecx, [rax + Scope.flags]
     test ecx, SCF_ANNOTATION
     jz .ne_iter_done
-    CSTRING rdx, "named expression cannot be used within the definition of a generic"
+    CSTRING rdx, "assignment expression within a comprehension cannot be used within the definition of a generic"
     test ecx, SCF_ANN_BOUND
-    jz .ne_ann_not_bound
-    CSTRING rdx, "named expression cannot be used within a TypeVar bound"
-    jmp .ne_ann_err
-.ne_ann_not_bound:
+    jz .ne_cann_not_bound
+    CSTRING rdx, "assignment expression within a comprehension cannot be used in a TypeVar bound"
+    jmp .ne_cann_err
+.ne_cann_not_bound:
     test ecx, SCF_ANN_ALIAS
-    jz .ne_ann_err
-    CSTRING rdx, "named expression cannot be used within a type alias"
-.ne_ann_err:
+    jz .ne_cann_err
+    CSTRING rdx, "assignment expression within a comprehension cannot be used in a type alias"
+.ne_cann_err:
     mov rdi, rbx
-    mov esi, r13d
+    mov esi, [rbp - SV_TARGET]
     call comp_error_node
     jmp .fail
 .ne_rebind:
@@ -1125,26 +1172,20 @@ DEF_FUNC sym_visit, SV_FRAME
     cmp dword [rax + Scope.kind], SCOPE_CLASS
     je .ne_in_class
 .ne_not_in_class:
-
-    ; The name first: whether the target is nonlocal or global depends on what
-    ; the enclosing scope has already SAID about it, not only on what kind of
-    ; scope it is.
+    ; Outside a comprehension the value comes before the name; inside one, the
+    ; name is declared first, as symtable_handle_namedexpr has it.
+    mov rcx, [rbp - SV_N]
+    cmp rcx, r12
+    jne .ne_bind
     mov rax, [rbp - SV_NPTR]
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_at
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_obj_at
-    mov [rbp - SV_NAME], rax
-    mov rdi, rbx
-    mov rsi, rax
-    mov edx, [rbp - SV_TARGET]
-    xor ecx, ecx
-    call sym_check_debug
+    mov edx, [rax + AstNode.b]
+    call .visit_field
     test eax, eax
     jz .fail
+.ne_bind:
 
+    ; Whether the target is nonlocal or global depends on what the enclosing
+    ; scope has already SAID about it, not only on what kind of scope it is.
     mov rdi, rbx
     mov rsi, [rbp - SV_N]
     call sym_at
@@ -1177,30 +1218,45 @@ DEF_FUNC sym_visit, SV_FRAME
     mov ecx, DEF_LOCAL
     call sym_add
 
-    ; ...and declare it in each comprehension between here and there.
-    mov r13, r12
-.ne_decl:
-    cmp r13, [rbp - SV_N]
+    ; ...and declare it in the comprehension, unless that is also where it
+    ; belongs.  One further out that does not bind the name itself finds it as
+    ; any nested scope does; one that does is the scope the name then means.
+    cmp r12, [rbp - SV_N]
     je .ok
+    cmp dword [rbx + Comp.in_comp_iter], 0
+    jne .ne_in_target
     mov ecx, DEF_NONLOCAL | DEF_COMP_WALRUS
     cmp qword [rbp - SV_I], 0
     je .ne_decl_kind
     mov ecx, DEF_GLOBAL | DEF_COMP_WALRUS
 .ne_decl_kind:
-    mov [rbp - SV_TMP], rcx
     mov rdi, rbx
-    mov rsi, r13
+    mov rsi, r12
     mov rdx, [rbp - SV_NAME]
-    mov rcx, [rbp - SV_TMP]
     call sym_add
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    ; Bound here only once the value has been seen, so that a comprehension in
+    ; the value may name the same target.
     mov rdi, rbx
-    mov rsi, r13
-    call sym_at
-    mov ecx, [rax + Scope.parent]
-    test ecx, ecx
-    jz .ok
-    mov r13, rcx
-    jmp .ne_decl
+    mov rsi, r12
+    mov rdx, [rbp - SV_NAME]
+    mov ecx, DEF_LOCAL
+    call sym_add
+    jmp .ok
+.ne_in_target:
+    ; In the `for` target itself, as in `for a[b := c] in y`: the name is one of
+    ; the target's, and so clashes with itself.
+    mov rdi, rbx
+    mov rsi, [rbp - SV_TARGET]
+    call ast_at
+    mov [rbp - SV_NPTR], rax
+    mov r13, [rbp - SV_TARGET]
+    mov rdx, [rbp - SV_NAME]
+    jmp .comp_inner_rebind
 
 .pat_capture:
     mov rax, [rbp - SV_NPTR]
@@ -1323,6 +1379,8 @@ DEF_FUNC sym_visit, SV_FRAME
     call sym_visit_defaults
     test eax, eax
     jz .fail
+    call .visit_decorators
+    jz .fail
 
     ; PEP 695: `def f[T](...)` puts the def and its annotations inside a
     ; wrapper scope that binds T.
@@ -1439,6 +1497,8 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rsi, r12
     mov ecx, DEF_LOCAL
     call sym_add
+    call .visit_decorators
+    jz .fail
 
     ; `class C[T](Base[T])` binds T in a scope of its own, and the bases are
     ; evaluated inside it -- which is the only way one may name a parameter.
@@ -1522,7 +1582,13 @@ DEF_FUNC sym_visit, SV_FRAME
     jne .children                       ; outside a function: codegen says so
 .mg_in_comp:
     ; Python 3.8+: `yield` and `yield from` are SyntaxErrors inside any
-    ; comprehension or generator expression.
+    ; comprehension or generator expression -- once what they yield is known to
+    ; be good.
+    call .visit_a
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
     mov esi, [rax + Scope.node]
     mov rdi, rbx
     call ast_at
@@ -1638,23 +1704,33 @@ DEF_FUNC sym_visit, SV_FRAME
     add qword [rbp - SV_I], 2
     jmp .cmp_loop
 
-;; Everything else: visit whatever it points at.
+;; Everything else: visit whatever it points at, in the order CPython's symtable
+;; does.  The order is that of the symbol table's own entries, and it decides
+;; which of two errors is the one reported.
 .children:
-    ; AST_TRY (clist=body, a=handlers, b=orelse, c=finalbody), AST_WITH
-    ; (clist=items, a=body), and AST_DECORATED (clist=decorators, a=target)
-    ; store their leading clauses in clist, so visit clist BEFORE a/b/c to
-    ; preserve source order for global/nonlocal declaration checks.
     mov rax, [rbp - SV_KIND]
+    cmp eax, AST_CONST
+    je .ok
+    cmp eax, AST_ALIAS
+    je .ok
+    cmp eax, AST_IF
+    je .a_c_b
+    cmp eax, AST_WHILE
+    je .a_c_b
+    cmp eax, AST_CALL
+    je .a_list_b
     cmp eax, AST_TRY
-    je .clist_first
+    je .try_order
+    cmp eax, AST_DICT
+    je .dict_order
+    cmp eax, AST_ASSIGN
+    je .list_a_b_c
     cmp eax, AST_WITH
-    je .clist_first
+    je .list_a_b_c
     cmp eax, AST_DECORATED
-    je .clist_first
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.a]
-    call .visit_field
-    test eax, eax
+    je .decorated
+
+    call .visit_a
     jz .fail
     ; Three pattern kinds keep something that is not a node index in .b: a
     ; sequence pattern's star position, a class pattern's positional count,
@@ -1668,106 +1744,106 @@ DEF_FUNC sym_visit, SV_FRAME
     je .skip_b
     cmp eax, AST_PAT_CLASS
     je .skip_b
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.b]
-    call .visit_field
-    test eax, eax
+    call .visit_b
     jz .fail
 .skip_b:
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.c]
-    call .visit_field
-    test eax, eax
+    call .visit_c
     jz .fail
-
-    ; AST_FOR keeps its `else` block in clist, with nchild left at 0, so the
-    ; list walk below never reaches it.  The whole else body therefore went
-    ; unvisited: a def in one got no scope, and compiling it segfaulted.
-    mov rax, [rbp - SV_KIND]
-    cmp eax, AST_FOR
-    jne .not_for_else
+    ; AST_FOR keeps its `else` block in clist, with nchild left at 0.
+    cmp qword [rbp - SV_KIND], AST_FOR
+    jne .list_last
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.clist]
     call .visit_field
     test eax, eax
     jz .fail
-.not_for_else:
+    jmp .ok
+.list_last:
+    call .visit_list
+    jz .fail
+    jmp .ok
 
-    ; The a/b/c fields of some kinds hold object indices rather than nodes, so
-    ; only kinds whose children really are nodes reach the list walk below.
-    mov rax, [rbp - SV_KIND]
-    cmp eax, AST_CONST
-    je .ok
-    cmp eax, AST_ALIAS
-    je .ok
-
-    mov rax, [rbp - SV_NPTR]
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - SV_N], rcx
+.a_c_b:                                 ; the test, the body, the else
+    call .visit_a
+    jz .fail
+    call .visit_c
+    jz .fail
+    call .visit_b
+    jz .fail
+    jmp .ok
+.a_list_b:                              ; the callee, its arguments, the keywords
+    call .visit_a
+    jz .fail
+    call .visit_list
+    jz .fail
+    call .visit_b
+    jz .fail
+    jmp .ok
+.decorated:                             ; the def visits them when it has bound
+    mov [rbx + Comp.sym_decorated], r13d
+    call .visit_a
+    jz .fail
+    jmp .ok
+.list_a_b_c:
+    call .visit_list
+    jz .fail
+    call .visit_a
+    jz .fail
+    call .visit_b
+    jz .fail
+    call .visit_c
+    jz .fail
+    jmp .ok
+.try_order:                             ; the else before the handlers
+    call .visit_list
+    jz .fail
+    call .visit_b
+    jz .fail
+    call .visit_a
+    jz .fail
+    call .visit_c
+    jz .fail
+    jmp .ok
+.dict_order:                            ; all the keys, then all the values
+    mov qword [rbp - SV_N], 0
+.dict_pass:
     mov qword [rbp - SV_I], 0
-.child_loop:
-    mov rax, [rbp - SV_I]
-    cmp rax, [rbp - SV_N]
-    jae .ok
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
+.dict_pair:
+    mov rsi, [rbp - SV_NPTR]
     mov rdx, [rbp - SV_I]
+    mov ecx, [rsi + AstNode.nchild]
+    cmp rdx, rcx
+    jae .dict_pass_done
+    inc rdx
     mov rdi, rbx
     call ast_child
-    mov rdx, rax
+    test eax, eax
+    jnz .dict_keyed
+    ; `**x` is (x, none): it has no key, and x is the value.
+    cmp qword [rbp - SV_N], 0
+    je .dict_next
+    mov rdx, [rbp - SV_I]
+    jmp .dict_visit
+.dict_keyed:
+    mov rdx, [rbp - SV_I]
+    add rdx, [rbp - SV_N]
+.dict_visit:
+    mov rsi, [rbp - SV_NPTR]
+    mov rdi, rbx
+    call ast_child
+    mov edx, eax
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
     test eax, eax
     jz .fail
-    inc qword [rbp - SV_I]
-    jmp .child_loop
-
-.clist_first:
-    mov rax, [rbp - SV_NPTR]
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - SV_N], rcx
-    mov qword [rbp - SV_I], 0
-.cf_loop:
-    mov rax, [rbp - SV_I]
-    cmp rax, [rbp - SV_N]
-    jae .cf_fields
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
-    mov rdx, [rbp - SV_I]
-    mov rdi, rbx
-    call ast_child
-    mov rdx, rax
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_visit
-    test eax, eax
-    jz .fail
-    inc qword [rbp - SV_I]
-    jmp .cf_loop
-.cf_fields:
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov [rbp - SV_NPTR], rax
-    mov edx, [rax + AstNode.a]
-    call .visit_field
-    test eax, eax
-    jz .fail
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.b]
-    call .visit_field
-    test eax, eax
-    jz .fail
-    mov rax, [rbp - SV_NPTR]
-    mov edx, [rax + AstNode.c]
-    call .visit_field
-    test eax, eax
-    jz .fail
+.dict_next:
+    add qword [rbp - SV_I], 2
+    jmp .dict_pair
+.dict_pass_done:
+    inc qword [rbp - SV_N]
+    cmp qword [rbp - SV_N], 2
+    jb .dict_pass
 
 .ok:
     mov eax, 1
@@ -1775,6 +1851,74 @@ DEF_FUNC sym_visit, SV_FRAME
 .fail:
     xor eax, eax
     jmp .ret
+
+; Local: the decorators of the def or class being visited.  ZF is up when one
+; failed.
+.visit_decorators:
+    sub rsp, 8
+    mov esi, [rbx + Comp.sym_decorated]
+    mov dword [rbx + Comp.sym_decorated], 0
+    test esi, esi
+    jz .vd_none
+    mov rdi, rbx
+    call ast_at
+    mov [rbp - SV_NPTR], rax
+    call .visit_list
+    jz .vd_ret
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov [rbp - SV_NPTR], rax
+.vd_none:
+    or eax, 1                           ; ZF down
+.vd_ret:
+    lea rsp, [rsp + 8]
+    ret
+
+; Local: visit a field, or the child list.  ZF is up when it failed.
+.visit_a:
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.a]
+    jmp .visit_flagged
+.visit_b:
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    jmp .visit_flagged
+.visit_c:
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.c]
+.visit_flagged:
+    sub rsp, 8
+    call .visit_field
+    add rsp, 8
+    test eax, eax
+    ret
+.visit_list:
+    mov qword [rbp - SV_I], 0
+    sub rsp, 8
+.vl_loop:
+    mov rax, [rbp - SV_NPTR]
+    mov ecx, [rax + AstNode.nchild]
+    cmp [rbp - SV_I], rcx
+    jae .vl_done
+    mov rsi, rax
+    mov rdx, [rbp - SV_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    inc qword [rbp - SV_I]
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jnz .vl_loop
+    add rsp, 8
+    test eax, eax
+    ret
+.vl_done:
+    add rsp, 8
+    or eax, 1                           ; ZF down
+    ret
 
 ; Local: visit one node-valued field, if it is a node at all.
 .visit_field:
@@ -2108,6 +2252,28 @@ DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     jmp .have_args
 .no_params:
     mov qword [rbp - SE_ARGS], 0
+    ; `class C[T]` binds __type_params__ from the wrapper's .type_params.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_typeparams_at
+    test eax, eax
+    jz .body
+    mov rdi, rbx
+    CSTRING rsi, "__type_params__"
+    call comp_intern_cstr
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, DEF_LOCAL
+    call sym_add
+    mov rdi, rbx
+    lea rsi, [rel sym_dot_type_params]
+    call comp_intern_cstr
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, DEF_USE
+    call sym_add
     jmp .body
 .have_args:
     mov rdi, rbx
@@ -2205,13 +2371,6 @@ DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     test eax, eax
     jz .fail
 .ok:
-    ; A method that mentions `super` or `__class__` needs the class itself, and
-    ; gets it through a cell the class body leaves behind.  Zero-argument
-    ; super() is exactly this and nothing else: the name is implicit, so the
-    ; symbol table has to add the use that the source never wrote.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_note_super
     mov eax, 1
     jmp .ret
 .fail:
@@ -2225,90 +2384,6 @@ DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
 END_FUNC sym_enter_function
 
 
-
-;; ============================================================================
-;; sym_note_super(Comp *c, uint32_t scope) -> rax = 1
-;; If this block mentions `super` or `__class__` and sits directly inside a
-;; class body, record a use of `__class__` here and a binding of it there.
-;; ============================================================================
-SNS_PARENT equ 24
-SNS_NAME  equ 32
-SNS_FRAME equ 48          ; + 2 pushes = 64
-DEF_FUNC_LOCAL sym_note_super, SNS_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-
-    ; Walk enclosing scopes to find a SCOPE_CLASS (skipping PEP 695
-    ; type-parameter wrappers between a generic method and its class).
-    mov ecx, r12d
-.sns_walk:
-    mov rdi, rbx
-    mov esi, ecx
-    call sym_at
-    mov ecx, [rax + Scope.parent]
-    test ecx, ecx
-    jz .done
-    mov rdi, rbx
-    mov esi, ecx
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    je .sns_found_class
-    cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .done
-    jmp .sns_walk
-.sns_found_class:
-    mov [rbp - SNS_PARENT], rcx
-
-    ; Does the block mention either name?
-    mov rdi, rbx
-    lea rsi, [rel sym_super_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov rdx, rax
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_get
-    test eax, eax
-    jnz .needs_class
-
-    mov rdi, rbx
-    lea rsi, [rel sym_class_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov rdx, rax
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_get
-    test eax, eax
-    jz .done
-
-.needs_class:
-    mov rdi, rbx
-    lea rsi, [rel sym_class_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .done
-    mov [rbp - SNS_NAME], rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    mov ecx, DEF_USE
-    call sym_add
-    mov rdi, rbx
-    mov rsi, [rbp - SNS_PARENT]
-    call sym_at
-    or dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
-.done:
-    mov eax, 1
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_note_super
 
 ;; ============================================================================
 ;; sym_note_classdict(Comp *c, uint32_t scope, uint32_t maybe_class)
@@ -2392,6 +2467,59 @@ DEF_FUNC_LOCAL sym_note_classdict, SNC_FRAME
 END_FUNC sym_note_classdict
 
 ;; ============================================================================
+;; sym_has_kwdefault(Comp *c, uint32_t args) -> eax = 1 when a keyword-only
+;;   parameter has a default, 0 when none has
+;; ============================================================================
+SHD_I     equ 32
+SHD_N     equ 40
+SHD_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL sym_has_kwdefault, SHD_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rbx
+    call ast_at
+    mov esi, [rax + AstNode.a]          ; the counts
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.a]          ; positional parameters come first
+    mov edx, ecx
+    add ecx, [rax + AstNode.c]
+    mov [rbp - SHD_I], rdx
+    mov [rbp - SHD_N], rcx
+.next:
+    mov rdx, [rbp - SHD_I]
+    cmp rdx, [rbp - SHD_N]
+    jae .none
+    inc qword [rbp - SHD_I]
+    mov r13, rdx
+    mov rdi, rbx
+    mov rsi, r12
+    call ast_at
+    mov rsi, rax
+    mov rdx, r13
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp dword [rax + AstNode.c], 0
+    je .next
+    mov eax, 1
+    jmp .ret
+.none:
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_has_kwdefault
+
+;; ============================================================================
 ;; sym_enter_typeparams(Comp *c, uint32_t parent, uint32_t node)
 ;;   -> rax = the scope the def or class should be built in, or 0 on error
 ;;
@@ -2453,6 +2581,42 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     call sym_note_classdict
     test eax, eax
     jz .stp_fail
+
+    ; The names CPython's wrapper has beside the parameters.  A class body reads
+    ; .type_params; the others are only seen in a symtable.
+    mov rdi, rbx
+    mov rsi, [rbp - STP_NODE]
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_CLASSDEF
+    je .stp_class_names
+    cmp ecx, AST_FUNCTIONDEF
+    jne .stp_names_done
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .stp_names_done
+    mov [rbp - STP_I], rsi              ; the arguments, until the loop has it
+    lea rdx, [rel sym_dot_defaults]     ; CPython adds it with or without any
+    mov ecx, DEF_PARAM
+    call .stp_add
+    mov rdi, rbx
+    mov rsi, [rbp - STP_I]
+    call sym_has_kwdefault
+    test eax, eax
+    jz .stp_names_done
+    lea rdx, [rel sym_dot_kwdefaults]
+    mov ecx, DEF_PARAM
+    call .stp_add
+    jmp .stp_names_done
+.stp_class_names:
+    lea rdx, [rel sym_dot_type_params]
+    mov ecx, DEF_LOCAL | DEF_USE
+    call .stp_add
+    lea rdx, [rel sym_dot_generic_base]
+    mov ecx, DEF_LOCAL | DEF_USE
+    call .stp_add
+.stp_names_done:
+    mov qword [rbp - STP_I], 0
 
 .stp_loop:
     mov rcx, [rbp - STP_I]
@@ -2537,6 +2701,19 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
 .stp_next:
     inc qword [rbp - STP_I]
     jmp .stp_loop
+; .stp_add(rdx = a C string, ecx = flags): a name of the wrapper's own.
+.stp_add:
+    push rcx
+    mov rdi, rbx
+    mov rsi, rdx
+    call comp_intern_cstr
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rsp]
+    call sym_add
+    pop rcx
+    ret
 .stp_reserved:
     add rsp, 8
     pop rax
@@ -2737,6 +2914,7 @@ SEC_P     equ 64          ; the scope being climbed, for the async check
 SEC_ITBL  equ 72          ; the enclosing in_comp_iterable, across this walk
 SEC_OUT   equ 80          ; the OUTERMOST comprehension of the chain, which is
                           ; what CPython blames for an async one
+SEC_TARGET equ 88         ; the enclosing in_comp_iter, across this walk
 SEC_FRAME equ 88          ; + 3 pushes = 112, and rsp 16-aligned at every call
 DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     push rbx
@@ -2752,6 +2930,10 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     ; Save in_comp_iterable across the walk without clearing it.
     mov eax, [rbx + Comp.in_comp_iterable]
     mov [rbp - SEC_ITBL], eax
+    ; The target flag is the innermost comprehension's own.
+    mov eax, [rbx + Comp.in_comp_iter]
+    mov [rbp - SEC_TARGET], eax
+    mov dword [rbx + Comp.in_comp_iter], 0
 
     ; Each comprehension keeps its own Scope so shadowing and class-scope
     ; visibility stay exact; sync list/set/dict comprehensions are then marked
@@ -2798,7 +2980,7 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, DEF_PARAM | DEF_LOCAL
+    mov ecx, DEF_PARAM
     call sym_add
 
     mov rdi, rbx
@@ -2883,18 +3065,19 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     mov rdi, rbx
     mov rsi, r13
     call ast_at
-    mov edx, [rax + AstNode.a]
+    mov edx, [rax + AstNode.b]          ; a dict comprehension's value first
+    test edx, edx
+    jz .no_value
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
     test eax, eax
     jz .fail
+.no_value:
     mov rdi, rbx
     mov rsi, r13
     call ast_at
-    mov edx, [rax + AstNode.b]          ; a dict comprehension's value
-    test edx, edx
-    jz .ok
+    mov edx, [rax + AstNode.a]
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
@@ -3019,6 +3202,8 @@ DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
 .ret:
     mov ecx, [rbp - SEC_ITBL]
     mov [rbx + Comp.in_comp_iterable], ecx
+    mov ecx, [rbp - SEC_TARGET]
+    mov [rbx + Comp.in_comp_iter], ecx
     pop r13
     pop r12
     pop rbx
@@ -3275,6 +3460,10 @@ section .rodata
 sym_debug_name: db "__debug__", 0
 sym_dot_zero: db ".0", 0
 sym_lambda_name: db "<lambda>", 0
+sym_dot_type_params: db ".type_params", 0
+sym_dot_generic_base: db ".generic_base", 0
+sym_dot_defaults: db ".defaults", 0
+sym_dot_kwdefaults: db ".kwdefaults", 0
 
 sym_super_name: db "super", 0
 global sym_class_name

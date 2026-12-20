@@ -270,8 +270,8 @@ AST_EXPR_STMT   equ 42   ; a=expr
 AST_ASSIGN      equ 43   ; clist=targets b=value
 AST_AUGASSIGN   equ 44   ; a=target b=value subkind=NB_*
 AST_ANNASSIGN   equ 45   ; a=target b=annotation c=value
-AST_IF          equ 46   ; a=test, clist=body, b=orelse block node
-AST_WHILE       equ 47   ; a=test, clist=body, b=orelse
+AST_IF          equ 46   ; a=test c=body block b=orelse block
+AST_WHILE       equ 47   ; a=test c=body block b=orelse block
 AST_FOR         equ 48   ; a=target b=iter c=body, clist=orelse block index
                          ; (nchild stays 0), subkind=is_async
 AST_BLOCK       equ 49   ; clist=statements  (an else/elif tail)
@@ -689,6 +689,8 @@ struc Comp
     ; The symbol table sets each around the one visit it covers.
     .in_comp_iter: resd 1           ; visiting a `for` TARGET: the names bound
                                     ; here are iteration variables
+    .sym_decorated: resd 1          ; the AST_DECORATED whose decorators the def
+                                    ; or class in it has yet to visit, or 0
     .in_comp_iterable: resd 1       ; visiting a clause's ITERABLE, where no
                                     ; walrus may appear at all
     ; A future statement is legal only at the top of the file: after the
@@ -884,7 +886,7 @@ DEF_ANNOT      equ 0x200
 ; so an enclosing function must box it in a cell rather than keeping it fast.
 DEF_NONINLINE_FREE equ 0x400
 ; Target of an assignment expression (`:=`) inside a comprehension, tracked in
-; every enclosing comprehension scope so a later `for` clause cannot rebind it.
+; that comprehension's scope so a later `for` clause cannot rebind it.
 DEF_COMP_WALRUS    equ 0x800
 
 ; The resolved answer, stored in bits 12..14.
@@ -929,6 +931,7 @@ struc Scope
     .node:      resd 1          ; the AST node this block belongs to
     .symbols:   resq 1          ; PyDictObject*: name -> SmallInt(flags)
     .name:      resq 1          ; PyStrObject*, borrowed from comp.objs
+    .qualname:  resq 1          ; PyStrObject*, borrowed: set by cg_set_qualname
     .argcount:  resd 1
     .posonly:   resd 1
     .kwonly:    resd 1

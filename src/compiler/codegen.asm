@@ -58,198 +58,172 @@ CE_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 section .text
 
 ;; ============================================================================
-;; cg_set_qualname(rdi = Comp*, rsi = CompUnit*, edx = scope index) -> nothing
-;;
-;; CPython's __qualname__: every enclosing scope's name, outermost first, each
-;; followed by "." if that scope is a class body and ".<locals>." otherwise,
-;; and then this unit's own name.  This compiler set it to the bare name, so a
-;; method compiled from source reported "m" where the same file's .pyc
-;; reported "C.m", and a nested function "i" rather than "o.<locals>.i".
-;; enum, dataclasses and every traceback read it.
-;;
-;; The chain comes from the SCOPE tree, not from a parent unit pointer: units
-;; are not linked to each other, and Comp.cur_unit is not maintained across
-;; the nesting.  The result is handed to the object arena, because
-;; CompUnit.qualname is a borrowed reference like the rest of them.
+;; cg_own_unit_above(rdi = Comp*, esi = scope index) -> eax = the innermost scope
+;;   around it that compiles to a code object of its own, or 0 when that is the
+;;   module.  An inlined comprehension does not count: what is written in one is
+;;   compiled into the unit the comprehension is part of.
 ;; ============================================================================
-SQ_COMP   equ 8
-SQ_UNIT   equ 16
-SQ_ACC    equ 24
-SQ_DEPTH  equ 32
-SQ_I      equ 40
-SQ_CHAIN  equ 40 + 16 * 8   ; the enclosing scope indices, innermost first
-SQ_TMP    equ SQ_CHAIN + 8  ; temporaries held across a call
-SQ_TMP2   equ SQ_CHAIN + 16
-SQ_FRAME  equ SQ_CHAIN + 24 ; 192 + 0 pushes, 16-aligned
-SQ_MAX    equ 16
-global cg_set_qualname
-DEF_FUNC cg_set_qualname, SQ_FRAME
-    mov [rbp - SQ_COMP], rdi
-    mov [rbp - SQ_UNIT], rsi
-    mov qword [rbp - SQ_DEPTH], 0
-
-    ; Walk out to the module, collecting the scopes in between.
-    mov esi, edx
-.sq_walk:
+OUA_SCOPE equ 8
+DEF_FUNC_LOCAL cg_own_unit_above, 8
+    push rbx
+    mov rbx, rdi
+.next:
+    mov rdi, rbx
+    call sym_at
+    mov esi, [rax + Scope.parent]
     test esi, esi
-    jz .sq_have_chain
-    mov rdi, [rbp - SQ_COMP]
+    jz .module
+    mov [rbp - OUA_SCOPE], rsi
+    mov rdi, rbx
     call sym_at
+    mov rsi, [rbp - OUA_SCOPE]
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .next
     cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .sq_have_chain
-    mov rdx, [rax + Scope.name]         ; this scope's own name (may be 0)
-    mov esi, [rax + Scope.parent]       ; the NEXT one out
-    test esi, esi
-    jz .sq_have_chain
-    ; If this scope's name was declared `global` in its enclosing scope, CPython
-    ; resets the qualname chain to the module root (no `<locals>` prefix).
-    test rdx, rdx
-    jz .sq_no_glob_chk
-    push rsi
-    sub rsp, 8
-    mov rdi, [rbp - SQ_COMP]
-    extern sym_get
-    call sym_get
-    add rsp, 8
-    pop rsi
-    and eax, SCOPE_MASK
-    shr eax, SCOPE_SHIFT
-    cmp eax, SYM_GLOBAL_EXPLICIT
-    je .sq_have_chain
-.sq_no_glob_chk:
-    mov rdi, [rbp - SQ_COMP]
-    push rsi
-    sub rsp, 8
-    call sym_at
-    add rsp, 8
-    pop rsi
-    cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .sq_have_chain
-    ; PEP 695 wraps a `def f[T]` or a `class C[T]` in a hidden function scope
-    ; that binds T.  It has no name and is not part of the qualname anywhere:
-    ; skip it instead of dropping the chain in .sq_drop (so
-    ; `class TopG[T]: class Nested[U]` produces "TopG.Nested" and generic
-    ; methods keep their class).  CPython's compiler_set_qualname skips the
-    ; same block.
-    push rsi
-    push rax
-    mov esi, [rax + Scope.node]
-    mov rdi, [rbp - SQ_COMP]
-    call ast_at
-    test rax, rax
-    jz .sq_not_wrapper
-    cmp byte [rax + AstNode.kind], AST_TYPEPARAMS
-    jne .sq_not_wrapper
-    pop rax
-    pop rsi
-    jmp .sq_walk                        ; skipped, and the walk goes on out
-.sq_not_wrapper:
-    pop rax
-    pop rsi
-    mov rcx, [rbp - SQ_DEPTH]
-    cmp rcx, SQ_MAX
-    jge .sq_have_chain                  ; deeper than any qualname anyone reads
-    lea rdx, [rbp - SQ_CHAIN]
-    mov [rdx + rcx*8], rsi
-    inc qword [rbp - SQ_DEPTH]
-    jmp .sq_walk
-
-.sq_have_chain:
-    cmp qword [rbp - SQ_DEPTH], 0
-    je .sq_done                         ; directly inside the module
-
-    ; Build outermost-first: name, separator, name, separator, ... own name.
-    lea rdi, [rel cg_qn_empty]
-    extern str_from_cstr_heap
-    call str_from_cstr_heap
-    mov [rbp - SQ_ACC], rax
-    mov rcx, [rbp - SQ_DEPTH]
-    mov [rbp - SQ_I], rcx
-
-.sq_build:
-    mov rcx, [rbp - SQ_I]
-    test rcx, rcx
-    jz .sq_own_name
-    dec rcx
-    mov [rbp - SQ_I], rcx
-    lea rdx, [rbp - SQ_CHAIN]
-    mov rsi, [rdx + rcx*8]
-    mov rdi, [rbp - SQ_COMP]
-    call sym_at
-    mov rsi, [rax + Scope.name]
-    test rsi, rsi
-    jz .sq_drop                         ; unnamed: give up rather than guess
-    mov rdi, [rbp - SQ_ACC]
-    extern str_concat
-    call str_concat           ; err: a scope's name is a str
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    extern obj_decref
-    call obj_decref
-    mov rax, [rbp - SQ_TMP]
-    mov [rbp - SQ_ACC], rax
-    test rax, rax
-    jz .sq_done
-
-    ; The separator this scope contributes.
-    lea rdx, [rbp - SQ_CHAIN]
-    mov rcx, [rbp - SQ_I]
-    mov rsi, [rdx + rcx*8]
-    mov rdi, [rbp - SQ_COMP]
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    je .sq_dot
-    lea rdi, [rel cg_qn_locals]
-    jmp .sq_sep
-.sq_dot:
-    lea rdi, [rel cg_qn_dot]
-.sq_sep:
-    call str_from_cstr_heap
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    mov rsi, rax
-    call str_concat           ; err: both strs were built from C strings just above
-    mov [rbp - SQ_TMP2], rax
-    mov rdi, [rbp - SQ_TMP]
-    call obj_decref
-    mov rdi, [rbp - SQ_ACC]
-    call obj_decref
-    mov rax, [rbp - SQ_TMP2]
-    mov [rbp - SQ_ACC], rax
-    test rax, rax
-    jz .sq_done
-    jmp .sq_build
-
-.sq_own_name:
-    mov rdi, [rbp - SQ_ACC]
-    mov rdx, [rbp - SQ_UNIT]
-    mov rsi, [rdx + CompUnit.name]
-    call str_concat           ; err: a scope's name is a str
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    call obj_decref
-    mov rax, [rbp - SQ_TMP]
-    test rax, rax
-    jz .sq_done
-    mov [rbp - SQ_ACC], rax
-
-    ; The arena owns it; CompUnit.qualname borrows, like every other name.
-    mov rdi, [rbp - SQ_COMP]
-    mov rsi, rax
-    call comp_keep
-    mov rax, [rbp - SQ_ACC]
-    mov rdx, [rbp - SQ_UNIT]
-    mov [rdx + CompUnit.qualname], rax
+    je .module
+    mov eax, esi
+    pop rbx
     leave
     ret
+.module:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC cg_own_unit_above
 
-.sq_drop:
-    mov rdi, [rbp - SQ_ACC]
+;; ============================================================================
+;; cg_set_qualname(rdi = Comp*, rsi = CompUnit*, edx = scope index) -> nothing
+;;
+;; CPython's __qualname__: the enclosing unit's, then ".<locals>" if that is a
+;; function or a lambda, then this unit's own name.  A unit directly inside the
+;; module has just its name, and so has a def or class whose name the enclosing
+;; block declares `global`.
+;;
+;; The scope tree says what encloses what -- units are not linked to each other
+;; -- and a unit is named before anything inside it is compiled, so each leaves
+;; its answer on its scope for the ones within.
+;;
+;; The scopes PEP 695 adds for type parameters and for their bounds are stepped
+;; over once, as CPython does: the parameters of C's method f are in f's, and f
+;; is C.f.
+;; ============================================================================
+SQ_PARENT equ 32
+SQ_SEP    equ 40
+SQ_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
+global cg_set_qualname
+DEF_FUNC cg_set_qualname, SQ_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, edx
+
+    mov esi, r13d
+    call cg_own_unit_above
+    test eax, eax
+    jz .note
+    mov [rbp - SQ_PARENT], rax
+    mov rdi, rbx
+    mov esi, eax
+    call sym_at
+    test dword [rax + Scope.flags], SCF_ANN_GENERIC | SCF_ANN_BOUND
+    jz .have_parent
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    call cg_own_unit_above
+    test eax, eax
+    jz .note
+    mov [rbp - SQ_PARENT], rax
+.have_parent:
+
+    ; `global f` in the enclosing block: f is the module's.
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    mov rdx, [rax + Scope.name]
+    test rdx, rdx
+    jz .join
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    extern sym_get
+    call sym_get
+    and eax, SCOPE_MASK
+    cmp eax, SYM_GLOBAL_EXPLICIT << SCOPE_SHIFT
+    je .note
+
+.join:
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    call sym_at
+    mov r13, rax
+    lea rdi, [rel cg_qn_dot]
+    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
+    je .sep_locals
+    cmp dword [rax + Scope.kind], SCOPE_FUNCTION
+    jne .have_sep
+    test dword [rax + Scope.flags], SCF_ANN_GENERIC | SCF_ANN_BOUND
+    jnz .have_sep
+.sep_locals:
+    lea rdi, [rel cg_qn_locals]
+.have_sep:
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - SQ_SEP], rax
+    mov rdi, [r13 + Scope.qualname]
+    mov rsi, rax
+    extern str_concat
+    call str_concat           ; err: two strs, which cannot fail
+    mov r13, rax
+    mov rdi, [rbp - SQ_SEP]
+    extern obj_decref
     call obj_decref
-.sq_done:
+    mov rdi, r13
+    mov rsi, [r12 + CompUnit.name]
+    call str_concat           ; err: two strs, which cannot fail
+    mov [rbp - SQ_SEP], rax
+    mov rdi, r13
+    call obj_decref
+    ; The arena owns it; CompUnit.qualname borrows, like every other name.
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_SEP]
+    call comp_keep
+    mov rax, [rbp - SQ_SEP]
+    mov [r12 + CompUnit.qualname], rax
+
+.note:
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    mov rcx, [r12 + CompUnit.qualname]
+    mov [rax + Scope.qualname], rcx
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC cg_set_qualname
+
+;; ============================================================================
+;; cg_note_nested(rdi = CompUnit*) -> nothing
+;; Sets CO_NESTED on a unit whose scope is inside a function.
+;; ============================================================================
+global cg_note_nested
+DEF_FUNC cg_note_nested, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + CompUnit.comp]
+    mov esi, [rbx + CompUnit.scope]
+    call sym_at
+    test dword [rax + Scope.flags], SCF_NESTED
+    jz .done
+    or dword [rbx + CompUnit.flags], CO_NESTED
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC cg_note_nested
 
 ;; ============================================================================
 ;; cg_unit_init(rdi = CompUnit*, rsi = filename, rdx = name) -> nothing
@@ -3112,6 +3086,5 @@ cg_expr_table:
 section .text
 
 section .rodata
-cg_qn_empty:  db "", 0
 cg_qn_dot:    db ".", 0
 cg_qn_locals: db ".<locals>.", 0
