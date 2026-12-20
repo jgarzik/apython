@@ -2967,7 +2967,7 @@ thread_lock_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in thread_module_create)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_WEAKREF | TYPE_FLAG_IMMUTABLETYPE ; tp_flags
+    dq TYPE_FLAG_WEAKREF | TYPE_FLAG_IMMUTABLETYPE | TYPE_FLAG_FINAL ; tp_flags
     dq 0                                ; tp_bases
     dq 0                                ; tp_traverse
     dq 0                                ; tp_clear

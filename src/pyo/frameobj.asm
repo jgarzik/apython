@@ -749,6 +749,8 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
     ERR_M1 .fsa_fail
     mov rcx, [rbp - FSA_SELF]
     mov [rcx + PyFrameObject.f_trace_opcodes], rax
+    extern opcode_trace_asked
+    or [rel opcode_trace_asked], al
     jmp .fsa_ok
 
 .fsa_lineno:

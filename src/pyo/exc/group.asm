@@ -2238,7 +2238,7 @@ exc_ExceptionGroup_type:
     dq exc_BaseExceptionGroup_type ; tp_base
     dq 0                        ; tp_dict
     dq eg_mro_tuple             ; tp_mro
-    dq TYPE_FLAG_HAVE_GC        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_MUTABLE_TYPE ; tp_flags
     dq eg_bases_tuple           ; tp_bases
     dq eg_traverse              ; tp_traverse
     dq eg_clear                 ; tp_clear

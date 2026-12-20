@@ -19,7 +19,7 @@ __all__ = ["deque", "defaultdict", "OrderedDict", "_tuplegetter"]
 
 from _collectionscore import (
     OrderedDict, deque, _deque_iterator, _deque_reverse_iterator)
-from _iocore import _opaque_base_type
+from _iocore import _final_type, _freeze_type, _opaque_base_type
 from _operator import index as _index
 import sys as _sys
 import _thread
@@ -103,8 +103,10 @@ passed to the dict constructor, including keyword arguments.
 
 
 # _tuplegetter(index, doc) -- tuple item data descriptor for namedtuple.
+@_final_type
 class _tuplegetter:
     __slots__ = ("_index", "__doc__")
+    __module__ = "collections"
 
     def __new__(cls, index, doc, /):
         idx = _index(index)
@@ -150,4 +152,6 @@ def _count_elements(mapping, iterable):
 
 import _impcore
 _impcore._as_builtins(globals())
-del _impcore
+_freeze_type(defaultdict)
+_freeze_type(_tuplegetter)
+del _impcore, _final_type, _freeze_type, _opaque_base_type

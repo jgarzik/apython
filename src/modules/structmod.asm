@@ -36,7 +36,7 @@ extern dict_set_str
 extern exc_Exception_type
 extern exc_MemoryError_type
 extern exc_TypeError_type
-extern exc_UnicodeEncodeError_type
+extern str_method_encode
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
@@ -750,7 +750,19 @@ DEF_FUNC_LOCAL st_parse_format, SPF_FRAME
     jmp .fail_cleanup
 
 .non_ascii_str:
-    FAIL exc_UnicodeEncodeError_type, "'ascii' codec can't encode non-ASCII character in struct format", .fail_cleanup
+    ; Encoding it raises the UnicodeEncodeError, with its five fields.
+    CSTRING rdi, "ascii"
+    call str_from_cstr_heap
+    ERR_NULL .fail_cleanup
+    push rax
+    push qword [rbp - SPF_FMTARG]
+    mov rdi, rsp
+    mov esi, 2
+    call str_method_encode      ; err: always 0 here, the text is not ASCII
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+    jmp .fail_cleanup
 .err_nul:
     lea rdi, [rel st_e_nul]
     call st_mod_set_error

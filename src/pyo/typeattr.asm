@@ -162,6 +162,16 @@ CPY_TPFLAGS_DICT_SUBCLASS          equ 0x20000000
 CPY_TPFLAGS_BASE_EXC_SUBCLASS      equ 0x40000000
 CPY_TPFLAGS_TYPE_SUBCLASS          equ 0x80000000
 
+;; Types whose instances the collector visits in CPython and not here.
+section .data
+align 8
+tcf_gc_types:
+    dq getset_descr_type, member_descr_type, mappingproxy_type
+    dq sre_match_type, sre_pattern_type, array_type, thread_lock_type, 0
+section .text
+extern getset_descr_type, member_descr_type, mappingproxy_type
+extern sre_match_type, sre_pattern_type, array_type, thread_lock_type
+
 ;; TGF_BIT ours, theirs -- copy one flag across, ecx holding this type's.
 %macro TGF_BIT 2
     test ecx, %1
@@ -311,6 +321,8 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
 .tcf_static_new:
     cmp qword [rbx + PyTypeObject.tp_new], 0
     jne .tcf_after_heap
+    test ecx, TYPE_FLAG_METATYPE
+    jnz .tcf_after_heap
     or eax, CPY_TPFLAGS_DISALLOW_INSTANTIATION
 .tcf_after_heap:
 
@@ -322,8 +334,21 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     jnz .tcf_no_base
     or eax, CPY_TPFLAGS_BASETYPE
 .tcf_no_base:
-    test ecx, TYPE_FLAG_HAVE_GC
+    ; object() itself is tracked here; its class says it is not.  These are the
+    ; other way round: what CPython's refer to, ours hold in another way.
+    IS_TYPE rbx, object_type
+    je .tcf_no_gc
+    test ecx, TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
+    jnz .tcf_gc
+    lea rdx, [rel tcf_gc_types]
+.tcf_gc_scan:
+    mov rsi, [rdx]
+    add rdx, 8
+    test rsi, rsi
     jz .tcf_no_gc
+    cmp rsi, rbx
+    jne .tcf_gc_scan
+.tcf_gc:
     or eax, CPY_TPFLAGS_HAVE_GC
 .tcf_no_gc:
 
@@ -382,6 +407,7 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     test eax, eax
     jz .tcf_no_exc
     or r12d, CPY_TPFLAGS_BASE_EXC_SUBCLASS
+    and r12d, ~CPY_TPFLAGS_DISALLOW_INSTANTIATION   ; made through tp_call here
 .tcf_no_exc:
     test r12d, CPY_TPFLAGS_LONG_SUBCLASS
     jnz .tcf_no_long
@@ -1770,7 +1796,6 @@ TGA_MRO_I    equ 48         ; current index in pinned tp_mro
 TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
 TGA_TMP      equ 64         ; the lone base, across tuple_new
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
-extern getset_descr_type
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
     jmp type_getattr_meta

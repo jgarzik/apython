@@ -146,11 +146,8 @@ print("no lines:", events)
 
 # --- f_trace_opcodes ------------------------------------------------------
 #
-# Not compared against CPython 3.12; doc/divergences.md says why: 3.12 accepts
-# f_trace_opcodes and then never delivers an 'opcode' event, because PEP 669
-# took the mechanism out from under the legacy hook.  apython delivers them,
-# which is what 3.11 did and what 3.13 does again.  What IS compared here is
-# that the events which are not 'opcode' are the same either way.
+# 'opcode' events begin with the first sys.settrace() after some frame has
+# asked for them: not in the run that asks, but in every one after it.
 def count_opcodes(frame, event, arg):
     if event == "call":
         frame.f_trace_opcodes = True
@@ -163,11 +160,16 @@ def tiny():
     return 1
 
 
-del events[:]
-sys.settrace(count_opcodes)
-tiny()
-sys.settrace(None)
-print("without opcodes:", [e for e in events if e != "opcode"])
+def traced(hook):
+    del events[:]
+    sys.settrace(hook)
+    tiny()
+    sys.settrace(None)
+    return list(events)
+
+
+for hook in (count_opcodes, count_opcodes, tracer, count_opcodes):
+    print("opcodes:", hook.__name__, traced(hook))
 
 
 # --- gettrace round trip -------------------------------------------------

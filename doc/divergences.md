@@ -75,16 +75,6 @@ Threads are pthreads running bytecode in parallel with no GIL
   several threads at once can lose one, as on any build without a GIL.
   `test_to_thread_concurrent` in CPython's `test_asyncio` can fail of it.
 
-## Tracing
-
-- **`f_trace_opcodes` works.** `sys.settrace` with
-  `frame.f_trace_opcodes = True` delivers an `'opcode'` event per
-  instruction. CPython 3.12 accepts the assignment and never delivers one;
-  3.11 and 3.13 do. The dispatch hook already runs per instruction while
-  tracing, so suppressing the event would add code to reproduce a
-  regression. `tests/test_settrace.py` filters `'opcode'` out of its
-  comparison.
-
 ## Interpreter identity
 
 - **`platform.python_implementation()` returns `CPython`.** `platform`

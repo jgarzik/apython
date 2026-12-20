@@ -2559,7 +2559,7 @@ odict_iter_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
     dq 0                                ; tp_bases
     dq iter_traverse_one                ; tp_traverse
     dq iter_clear_one                   ; tp_clear

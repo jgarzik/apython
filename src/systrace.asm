@@ -21,7 +21,8 @@
 ;               place so a raise from the tracer unwinds through it
 ;   'line'      the dispatch thunk, when the line changes or a jump goes
 ;               backwards
-;   'opcode'    the same thunk, when the frame asked for f_trace_opcodes
+;   'opcode'    the same thunk, when the frame asked for f_trace_opcodes, and
+;               some frame had asked before the last sys.settrace() (as in 3.12)
 ;   'return'    the top of eval_return, which is the single exit -- a return,
 ;               a yield and the unwinder's .no_handler all reach it.  rax and
 ;               current_exception between them say which of CPython's
@@ -93,6 +94,12 @@ align 8
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
 ; is tracing (one thread's settrace(None) must not disable tracing for others).
 systrace_threads: dq 0
+
+; Whether any frame was ever given a true f_trace_opcodes, and whether that had
+; happened by the last sys.settrace(f): 'opcode' events wait for the second.
+global opcode_trace_asked
+opcode_trace_asked: db 0
+opcode_trace_on:    db 0
 
 ; Non-zero once opcode_table_real holds the handlers.  Written under
 ; systrace_lock, before eval_hook_mask first becomes non-zero and so before
@@ -967,6 +974,8 @@ DEF_FUNC systrace_line, STLN_FRAME
     je .sln_none
     cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
     je .sln_none
+    cmp byte [rel opcode_trace_on], 0
+    je .sln_none
     lea rdi, [rel ev_opcode]
     LOAD_NONE rsi
     call systrace_local
@@ -1233,6 +1242,9 @@ DEF_FUNC systrace_install, STI_FRAME
     test r12, r12
     jz .sti_counted
     inc qword [rel systrace_threads]
+    ; 'opcode' events start with the first settrace() after some frame asked.
+    mov al, [rel opcode_trace_asked]
+    mov [rel opcode_trace_on], al
 .sti_counted:
     mov edi, 1
     xor esi, esi

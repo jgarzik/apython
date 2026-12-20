@@ -1230,10 +1230,8 @@ DEF_FUNC methods_init, MI_FRAME
     mov rbx, rax
     ADD_FN ga_n_or, generic_alias_method_or
     ADD_FN ga_n_ror, generic_alias_method_ror
-    extern union_method_getitem, union_method_instancecheck, union_method_subclasscheck
+    extern union_method_getitem
     ADD_FN ga_n_getitem, union_method_getitem
-    ADD_FN ga_n_instancecheck, union_method_instancecheck
-    ADD_FN ga_n_subclasscheck, union_method_subclasscheck
     extern union_type
     lea rax, [rel union_type]
     mov [rax + PyTypeObject.tp_dict], rbx

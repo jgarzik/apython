@@ -134,3 +134,44 @@ for name, f, args in (
         print(name, type(f(*args)).__name__)
     except Exception as e:
         print(name, type(e).__name__, e)
+
+# The decoder's and the encoder's own errors, with all five fields.
+import array
+import struct
+import types
+
+for name, f, args in (
+        ("odd length", array._array_reconstructor, (array.array, "u", 18, b"\xff")),
+        ("half a pair", array._array_reconstructor, (array.array, "u", 18, b"a\0\0\xd8")),
+        ("not code 'u'", array._array_reconstructor, (array.array, "i", 19, b"\0a\0b")),
+        ("not ASCII", struct.calcsize, ("\xe9",)),
+        ("union", lambda: (int | str).__instancecheck__(1), ())):
+    try:
+        print(name, f(*args))
+    except Exception as e:
+        print(name, type(e).__name__, e.args)
+print(array._array_reconstructor(array.array, "u", 19, b"\0a\0b"),
+      array._array_reconstructor(array.array, "u", 21, b"\0\0\0a\0\1\xf6\0"))
+
+# Which types may be a base, and which may be given an attribute.
+import _thread
+import collections
+import functools
+
+for t in (type(functools.lru_cache(len)), type(iter(collections.deque())),
+          type(reversed(collections.deque())), type(iter(collections.OrderedDict())),
+          type(collections.namedtuple("x", "a").a), _thread.LockType,
+          _thread._ExceptHookArgs, collections.defaultdict, ExceptionGroup,
+          types.UnionType, object, type, ValueError):
+    try:
+        type("X", (t,), {})
+        print(t, "is a base")
+    except TypeError as e:
+        print(e)
+    try:
+        t.zork = 1
+        del t.zork
+        print(t, "takes attributes")
+    except TypeError as e:
+        print(e)
+    print(hex(t.__flags__ & ~0x8b0818))     # less the layout and cache bits
