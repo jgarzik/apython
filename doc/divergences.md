@@ -49,10 +49,10 @@ accurate for apython's layout.
   biased-refcount fields, integers use 64-bit limbs, and strings are UTF-8.
   Tests that assert exact sizes (`test.support.check_sizeof`) fail.
 - **NaN-boxed immediates have value-derived identity.** Small integers and
-  floats other than NaNs are unboxed machine words rather than heap allocations, so two
-  independently unmarshaled copies of the same value have the same `id()`
+  floats other than NaNs are unboxed machine words rather than heap
+  allocations, so two independently unmarshaled copies of the same value have
+  the same `id()`
   (`test_marshal.InstancingTestCase`).
-
 - **The pickler's memo proxies cannot be made by hand.**
   `type(pickler.memo)()` is a `TypeError`. In CPython it makes an object that
   crashes the process when it is used.
