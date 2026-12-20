@@ -3,11 +3,21 @@
 import json
 import os
 import runpy
+import shutil
 import sys
 import unittest
 
 
 class RecordingResult(unittest.TextTestResult):
+    def startTest(self, test):
+        # The sweep keeps bytecode under sys.pycache_prefix, where that of a
+        # test's temporary directory outlives the directory.  The next test to
+        # write a module of the same name within one tick of the file system's
+        # clock would be given it: test_zipfile does, under CPython too.
+        if sys.pycache_prefix:
+            shutil.rmtree(sys.pycache_prefix + directory, ignore_errors=True)
+        super().startTest(test)
+
     def record(self, outcome, test, reason=""):
         # unittest sends skipped subtests to addSkip, not addSubTest.
         # Check _SubTest explicitly: ordinary TestCases can define a method
@@ -90,6 +100,7 @@ def allow_behavioral_tests(names):
 
 if __name__ == "__main__":
     module, source, event_path, *retests = sys.argv[1:]
+    directory = os.getcwd()
     with open(event_path, "w", buffering=1, encoding="utf-8") as events:
         recording = False
         run_unittest = unittest.TextTestRunner.run
