@@ -11,10 +11,6 @@ entry in the commit that fixes it and adds its test.
   way; a memoryview that is not contiguous is `BufferError`, not `TypeError`.
 - **Generators.** `throw(StopIteration)` before the first `send()` becomes
   `RuntimeError`, in coroutines and async generators too.
-- **Math.** `math.hypot` of three numbers, `math.lgamma`, `math.log` with a
-  base, and `cmath`'s `asinh`, `acosh`, `asin`, `acos`, `sqrt`, `tan` and
-  `tanh` can differ in the last place; `factorial`, `perm`, `isclose`, `rect`
-  and `nextafter` word some errors their own way.
 - **`array`.** The iterator's name, the index errors, and several messages;
   an array made from a list subclass iterates it.
 - **`struct`.** `P` takes no negative number; offset and overflow messages.

@@ -1076,7 +1076,7 @@ DEF_FUNC complex_pow, CPW_FRAME
 
 .cpw_general_math:
     ; vabs = hypot(ar,ai);  len = pow(vabs,br);  at = atan2(ai,ar)
-    ; phase = at*br;  if bi: len /= exp(at*bi), phase += bi*log(vabs)
+    ; phase = at*br;  if bi: len *= exp(-at*bi), phase += bi*log(vabs)
     and rsp, -16
     movsd xmm0, [rbp - CPW_A]
     movsd xmm1, [rbp - CPW_A + 8]
@@ -1095,14 +1095,15 @@ DEF_FUNC complex_pow, CPW_FRAME
     xorpd xmm2, xmm2
     movsd xmm1, [rbp - CPW_B + 8]
     ucomisd xmm1, xmm2
-    jp .cpw_have_polar
+    jp .cpw_complex_power
     je .cpw_have_polar
+.cpw_complex_power:
+    btc qword [rbp - CPW_PI], 63
     movsd xmm0, [rbp - CPW_PI]
     mulsd xmm0, [rbp - CPW_B + 8]
     call exp wrt ..plt
-    movsd xmm1, [rbp - CPW_RR]
-    divsd xmm1, xmm0
-    movsd [rbp - CPW_RR], xmm1
+    mulsd xmm0, [rbp - CPW_RR]
+    movsd [rbp - CPW_RR], xmm0
     movsd xmm0, [rbp - CPW_PR]
     call log wrt ..plt
     mulsd xmm0, [rbp - CPW_B + 8]
@@ -1110,7 +1111,15 @@ DEF_FUNC complex_pow, CPW_FRAME
     movsd [rbp - CPW_RI], xmm0
 
 .cpw_have_polar:
+    ; The sine of an infinity sets errno to EDOM, which CPython reads as the
+    ; error of a zero base.
     movsd xmm0, [rbp - CPW_RI]
+    movapd xmm1, xmm0
+    andpd xmm1, [rel cx_absmask]
+    ucomisd xmm1, [rel cx_inf]
+    jp .cpw_phase_ok
+    je .cpw_zero_neg_power
+.cpw_phase_ok:
     call cos wrt ..plt
     mulsd xmm0, [rbp - CPW_RR]
     movsd [rbp - CPW_N], xmm0           ; the real part, reusing the slot
