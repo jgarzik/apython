@@ -2224,7 +2224,7 @@ DEF_FUNC code_from_path, CP_FRAME
     test eax, eax
     jz .source
     mov rdi, rbx
-    call pyc_read_file
+    call pyc_read_file          ; err: 0 is this function's too
     pop rbx
     leave
     ret

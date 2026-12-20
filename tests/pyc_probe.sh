@@ -37,6 +37,7 @@ esac
 """Assemble .pyc files by hand, so one field can be given the wrong type."""
 import importlib.util
 import marshal
+import os
 import struct
 import sys
 
@@ -79,6 +80,22 @@ write("kinds_is_a_str.pyc", code_record(localspluskinds="ss"))
 write("huge_stack.pyc", code_record(stacksize=0x7FFFFFF0))
 write("huge_stack_pair.pyc", code_record(stacksize=0x7FFFFFFF,
                                          localsplusnames=("a",) * 3))
+
+
+def cut(name, data):
+    with open(os.path.join(out, name), "wb") as fh:
+        fh.write(data)
+
+
+with open(os.path.join(out, "ok.pyc"), "rb") as fh:
+    whole = fh.read()
+cut("int_alone.pyc", whole[:16] + b"i\x05\0\0\0")
+cut("truncated.pyc", whole[:60])
+cut("header_only.pyc", whole[:16])
+cut("half_header.pyc", whole[:8])
+cut("three_bytes.pyc", whole[:3])
+cut("empty.pyc", b"")
+cut("wrong_magic.pyc", b"junk" + whole[4:])
 PYEOF
 
 FAIL=0
@@ -94,8 +111,8 @@ expect_refused() {
     elif [ $status -eq 0 ]; then
         echo -e "${RED}FAIL${NC} $name: accepted"
         FAIL=$((FAIL + 1))
-    elif ! grep -q "marshal:" "$WORK/$name.err"; then
-        echo -e "${RED}FAIL${NC} $name: refused, but not by the marshal reader"
+    elif ! grep -q "$2" "$WORK/$name.err"; then
+        echo -e "${RED}FAIL${NC} $name: refused, but not as $2"
         cat "$WORK/$name.err"
         FAIL=$((FAIL + 1))
     else
@@ -115,9 +132,13 @@ fi
 
 for f in names_of_ints code_is_an_int filename_is_an_int name_is_a_tuple \
          consts_is_a_str linetable_is_a_list kinds_is_a_str \
-         huge_stack huge_stack_pair; do
-    expect_refused "$f.pyc"
+         huge_stack huge_stack_pair int_alone truncated header_only; do
+    expect_refused "$f.pyc" "^RuntimeError: Bad code object in .pyc file$"
 done
+for f in empty three_bytes wrong_magic; do
+    expect_refused "$f.pyc" "^RuntimeError: Bad magic number in .pyc file$"
+done
+expect_refused half_header.pyc "^EOFError: EOF read where not expected$"
 
 echo
 echo "crafted .pyc: $PASS refused as they should be, $FAIL wrong"

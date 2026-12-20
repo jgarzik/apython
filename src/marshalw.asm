@@ -12,10 +12,8 @@
 ;; share no code; posixdir.asm and posixid.asm sit beside posix.asm for the
 ;; same reason.
 ;;
-;; What this does NOT do, and CPython does: version 0 and 1 of the format
-;; (this always writes version 4, which is what 3.12 writes and what its own
-;; reader prefers), and the out-of-band buffer protocol, which marshal has
-;; never had.
+;; Versions 0 to 4 of the format are all written: 0 and 1 have floats in
+;; decimal, and what has been written is referred to from 3 on.
 ;; ============================================================================
 
 %include "src/include/object.inc"
@@ -30,8 +28,9 @@ MARSHAL_TYPE_TRUE             equ 0x54
 MARSHAL_TYPE_STOPITER         equ 0x53
 MARSHAL_TYPE_ELLIPSIS         equ 0x2e
 MARSHAL_TYPE_INT              equ 0x69
-MARSHAL_TYPE_INT64            equ 0x49
+MARSHAL_TYPE_FLOAT            equ 0x66
 MARSHAL_TYPE_BINARY_FLOAT     equ 0x67
+MARSHAL_TYPE_COMPLEX          equ 0x78
 MARSHAL_TYPE_BINARY_COMPLEX   equ 0x79
 MARSHAL_TYPE_LONG             equ 0x6c
 MARSHAL_TYPE_STRING           equ 0x73
@@ -58,6 +57,7 @@ MW_SET_ENTRY_KEY              equ 8
 extern dict_get
 extern ap_malloc
 extern ap_realloc
+extern snprintf_c
 extern ap_free
 extern ap_memcpy
 extern obj_decref
@@ -262,6 +262,53 @@ DEF_FUNC_LOCAL mw_bytes, MWB_FRAME
     ret
 END_FUNC mw_bytes
 
+;; mw_old_or_new(esi = the type code of a binary float or complex, edx = of one
+;;   in decimal) -> esi = the one this version has
+;; Keeps rdi.
+;; ABI: leaf
+DEF_FUNC_BARE_LOCAL mw_old_or_new
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 1
+    cmovle esi, edx
+    ret
+END_FUNC mw_old_or_new
+
+;; mw_double(rdi = the bits of a double) -> nothing; eight bytes, or before
+;;   version 2 a length of one byte and that many decimal digits
+MDB_BUF   equ 32                ; "-1.2345678901234567e+300" and a NUL
+MDB_FRAME equ 32                ; 0 pushes, 16-aligned
+DEF_FUNC_LOCAL mw_double, MDB_FRAME
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 1
+    jle .decimal
+    leave
+    jmp mw_long64
+.decimal:
+    movq xmm0, rdi
+    ucomisd xmm0, xmm0
+    jnp .number
+    mov dword [rbp - MDB_BUF], "nan"    ; without the sign C would show
+    mov eax, 3
+    jmp .write
+.number:
+    lea rdi, [rbp - MDB_BUF]
+    mov esi, MDB_BUF
+    CSTRING rdx, "%.*g"
+    mov ecx, 17
+    call snprintf_c
+.write:
+    push rax
+    push rax
+    mov edi, eax
+    call mw_byte
+    pop rsi
+    pop rsi
+    lea rdi, [rbp - MDB_BUF]
+    call mw_bytes
+    leave
+    ret
+END_FUNC mw_double
+
 ;; ============================================================================
 ;; mw_memo_find(rdi = an object pointer) -> rax = its index + 1, or 0
 ;;
@@ -449,14 +496,9 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     jmp .mwo_write_i64
 .mwo_immediate_float:
     mov [rbp - MWO_OBJ], rdi
-    mov esi, MARSHAL_TYPE_BINARY_FLOAT
-    call mw_ref
-    test eax, eax
-    jnz .mwo_out
-    mov rdi, [rbp - MWO_OBJ]
-    V_TO_F64 rdi
-    call mw_long64
-    jmp .mwo_out
+    mov rax, rdi
+    V_TO_F64 rax
+    jmp .mwo_write_float
 
 .mwo_pointer:
     test rdi, rdi
@@ -541,35 +583,39 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     jmp .mwo_out
 
 .mwo_float:
-    mov rdi, rbx
+    mov rax, [rbx + PyFloatObject.value]
+.mwo_write_float:
+    mov [rbp - MWO_N], rax
+    mov rdi, [rbp - MWO_OBJ]
     mov esi, MARSHAL_TYPE_BINARY_FLOAT
+    mov edx, MARSHAL_TYPE_FLOAT
+    call mw_old_or_new
     call mw_ref
     test eax, eax
     jnz .mwo_out
-    mov rdi, [rbx + PyFloatObject.value]
-    call mw_long64
+    mov rdi, [rbp - MWO_N]
+    call mw_double
     jmp .mwo_out
 
 .mwo_complex:
     mov rdi, rbx
     mov esi, MARSHAL_TYPE_BINARY_COMPLEX
+    mov edx, MARSHAL_TYPE_COMPLEX
+    call mw_old_or_new
     call mw_ref
     test eax, eax
     jnz .mwo_out
     mov rdi, [rbx + PyComplexObject.cval_real]
-    call mw_long64
+    call mw_double
     mov rdi, [rbx + PyComplexObject.cval_imag]
-    call mw_long64
+    call mw_double
     jmp .mwo_out
 
 .mwo_int:
-    ; A compact int is one the reader can take as 'i' or 'I'; anything wider
-    ; is GMP-backed and becomes the 15-bit-digit 'l' form.
+    ; What fits 32 bits is an 'i', and anything wider 15-bit digits, an 'l'.
     mov rdi, rbx
     INT_OBJ_I64 rdi, rax, .mwo_bigint
 .mwo_write_i64:
-    ; 'i' holds a signed 32-bit value and 'I' a signed 64-bit one; CPython
-    ; writes the narrower whenever it fits, and its own reader sign-extends.
     mov [rbp - MWO_N], rdi
     movsxd rax, edi
     cmp rax, rdi
@@ -584,12 +630,31 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     jmp .mwo_out
 .mwo_write_i64_wide:
     mov rdi, [rbp - MWO_OBJ]
-    mov esi, MARSHAL_TYPE_INT64
+    mov esi, MARSHAL_TYPE_LONG
     call mw_ref
     test eax, eax
     jnz .mwo_out
-    mov rdi, [rbp - MWO_N]
-    call mw_long64
+    mov rdx, [rbp - MWO_N]
+    mov rax, rdx
+    neg rax
+    cmovs rax, rdx
+    mov [rbp - MWO_ACC], rax            ; the magnitude
+    bsr rax, rax
+    xor edx, edx
+    mov ecx, 15
+    div rcx
+    lea edi, [rax + 1]                  ; how many digits
+    mov eax, edi
+    neg eax
+    cmp qword [rbp - MWO_N], 0
+    cmovl edi, eax
+    call mw_long
+.mwo_wide_digit:
+    mov rdi, [rbp - MWO_ACC]
+    and edi, 0x7fff
+    call mw_short
+    shr qword [rbp - MWO_ACC], 15
+    jnz .mwo_wide_digit
     jmp .mwo_out
 
 .mwo_bigint:
@@ -737,13 +802,27 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     jmp .mwo_out
 
 .mwo_tuple:
+    mov rax, [rbx + PyTupleObject.ob_size]
+    mov [rbp - MWO_N], rax
     mov rdi, rbx
+    cmp rax, 256
+    jae .mwo_long_tuple
+    mov r11, [gs:ThreadState.ts_marshal]
+    cmp qword [r11 + MarshalState.ts_mw_version], 4
+    jl .mwo_long_tuple
+    mov esi, MARSHAL_TYPE_SMALL_TUPLE
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
+    mov rdi, [rbp - MWO_N]
+    call mw_byte
+    jmp .mwo_items
+.mwo_long_tuple:
     mov esi, MARSHAL_TYPE_TUPLE
     call mw_ref
     test eax, eax
     jnz .mwo_out
-    mov rax, [rbx + PyTupleObject.ob_size]
-    mov [rbp - MWO_N], rax
+    mov rax, [rbp - MWO_N]
     mov rdi, rax
     call mw_long
     jmp .mwo_items
@@ -1353,10 +1432,7 @@ END_FUNC mw_end
 ;; marshal_dumps_fn(rdi = the argument array, rsi = how many)
 ;;   -> rax = the bytes, as a Value
 ;;
-;; marshal.dumps(value, version=4).  The version is accepted and ignored:
-;; this writes version 4, which is what 3.12 writes and what every reader
-;; since 3.4 prefers.  Writing 0 or 1 would mean a second set of writers for
-;; a format nothing reads.
+;; marshal.dumps(value, version=4).
 ;; ============================================================================
 MDS_VAL   equ 8             ; the object, across mw_begin
 MDS_VER   equ 16            ; version Value (owned if heap int, or immediate)

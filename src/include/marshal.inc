@@ -11,7 +11,6 @@ struc MarshalState
     .marshal_refs:      resq 1  ; FLAG_REF table: PyObject*[]
     .marshal_ref_count: resq 1  ;   entries in use
     .marshal_ref_cap:   resq 1  ;   capacity
-    .marshal_soft:      resq 1  ; refuse softly rather than fatally
     .marshal_error:     resq 1  ; MARSHAL_ERR_*, the first refusal recorded
     .marshal_rsp_floor: resq 1  ; how far down the machine stack it may nest
     .marshal_read:      resq 1  ; bound file.read for incremental marshal.load
