@@ -1887,6 +1887,11 @@ DEF_FUNC_LOCAL cg_delete_target, CST_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    ; What deletes each target is placed at the target.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -3320,19 +3325,18 @@ DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
-    mov rdi, r12
-    extern cg_in_except_star
-    call cg_in_except_star
+    ; What it would have left is compiled first, as CPython does, and an error
+    ; there, or an except* on the way, is the one to report.
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call cg_unwind_finallys
     test eax, eax
-    jnz .brk_estar
+    jz .ret
     mov rdi, rbx
     CSTRING rsi, "'break' outside loop"
-    call cg_error
-    xor eax, eax
-    jmp .ret
-.brk_estar:
-    mov rdi, rbx
-    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:
@@ -3395,18 +3399,18 @@ DEF_FUNC_LOCAL cg_s_continue, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
-    mov rdi, r12
-    call cg_in_except_star
+    ; What it would have left is compiled first, as CPython does, and an error
+    ; there, or an except* on the way, is the one to report.
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call cg_unwind_finallys
     test eax, eax
-    jnz .cont_estar
+    jz .ret
     mov rdi, rbx
     CSTRING rsi, "'continue' not properly in loop"
-    call cg_error
-    xor eax, eax
-    jmp .ret
-.cont_estar:
-    mov rdi, rbx
-    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:

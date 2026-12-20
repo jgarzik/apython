@@ -40,7 +40,6 @@ extern sym_at
 extern cg_nameop
 extern comp_error
 
-extern ap_memcmp
 extern str_type
 extern bytes_type
 extern exc_SyntaxError_type

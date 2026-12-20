@@ -120,29 +120,6 @@ DEF_FUNC_BARE_LOCAL cg_finally_pop
 END_FUNC cg_finally_pop
 
 ;; ============================================================================
-;; cg_in_except_star(rdi = CompUnit *u) -> eax = 1 if inside an except* body
-;; ============================================================================
-global cg_in_except_star
-DEF_FUNC_BARE cg_in_except_star
-    mov rcx, [rdi + CompUnit.finallys + Buf.len]
-    mov rdx, [rdi + CompUnit.finallys + Buf.data]
-.cies_loop:
-    test rcx, rcx
-    jz .cies_no
-    dec rcx
-    mov eax, [rdx + rcx*8]
-    cmp eax, CG_ESTAR_MARK
-    je .cies_yes
-    jmp .cies_loop
-.cies_yes:
-    mov eax, 1
-    ret
-.cies_no:
-    xor eax, eax
-    ret
-END_FUNC cg_in_except_star
-
-;; ============================================================================
 ;; cg_finally_push_here(rdi = CompUnit *u, esi = uint32_t block) -> nothing
 ;; As cg_finally_push, but stamps the entry with the handler that is current
 ;; *now* rather than with its parent.
@@ -193,7 +170,9 @@ UF_WNODE equ 128          ; a with statement's node, then its line
 UF_WLOC  equ 144          ; 16 bytes: the location to put back after it
 UF_TMP   equ 152          ; a temporary held across a call
 UF_BLOCKS equ 160         ; .nblocks on entry, restored on the way out
-UF_FRAME equ 168          ; + 3 pushes = 192, 16-aligned
+UF_LKEEP equ 168          ; the same for the loops already left
+UF_LSAVE equ 176
+UF_FRAME equ 184          ; + 3 pushes = 208, 16-aligned
 DEF_FUNC cg_unwind_finallys, UF_FRAME
     push rbx
     push r12
@@ -476,6 +455,25 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     mov rax, [rbp - UF_I]
     mov [r12 + CompUnit.finallys + Buf.len], rax
 
+    ; The loops whose iterators came off above are left too.  A `return` in the
+    ; body would pop them again, and a `break` or `continue` would name one.
+    mov qword [rbp - UF_LSAVE], 0
+    mov rdi, [r12 + CompUnit.loops + Buf.len]
+    sub rdi, [rbp - UF_J]
+    jz .fin_no_loops
+    imul rdi, rdi, LoopFrame_size
+    mov [rbp - UF_LSAVE], rdi
+    call ap_malloc
+    mov [rbp - UF_LKEEP], rax
+    mov rdi, rax
+    imul rsi, [rbp - UF_J], LoopFrame_size
+    add rsi, [r12 + CompUnit.loops + Buf.data]
+    mov rdx, [rbp - UF_LSAVE]
+    call ap_memcpy
+    mov rax, [rbp - UF_J]
+    mov [r12 + CompUnit.loops + Buf.len], rax
+.fin_no_loops:
+
     ; With a return value pending underneath, a break, continue or return
     ; inside this copy of the body has to discard it -- CPython's POP_VALUE.
     cmp qword [rbp - UF_VAL], 0
@@ -506,6 +504,22 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     call ap_memcpy
     mov rdi, [rbp - UF_KEEP]
     call ap_free
+
+    cmp qword [rbp - UF_LSAVE], 0
+    je .fin_loops_back
+    imul rdi, [rbp - UF_J], LoopFrame_size
+    add rdi, [r12 + CompUnit.loops + Buf.data]
+    mov rsi, [rbp - UF_LKEEP]
+    mov rdx, [rbp - UF_LSAVE]
+    call ap_memcpy
+    mov rax, [rbp - UF_LSAVE]
+    xor edx, edx
+    mov ecx, LoopFrame_size
+    div rcx
+    add [r12 + CompUnit.loops + Buf.len], rax
+    mov rdi, [rbp - UF_LKEEP]
+    call ap_free
+.fin_loops_back:
 
     ; .fail returns whatever rax holds, and ap_free left it undefined.
     cmp qword [rbp - UF_RES], 0
@@ -1841,6 +1855,10 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_CHECK_EG_MATCH
     xor edx, edx
@@ -2401,11 +2419,23 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     mov rdi, r12
     mov rsi, [rbp - AF_EXC]
     call cg_label_bind
+    ; At the iterable: it ends the `for`, not the body.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_END_ASYNC_FOR
     xor edx, edx
-    mov rcx, [rbp - AF_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
 
     mov rdi, rbx
     mov rsi, r13
