@@ -495,6 +495,7 @@ TS_TID    equ 8                 ; pthread_t
 TS_ATTR   equ 72                ; pthread_attr_t, 56 bytes, in 64
 TS_NEWSET equ 200               ; sigset_t, 128 bytes: everything
 TS_OLDSET equ 328               ; sigset_t: the mask to put back
+TC_STACK_ROOM equ 16 << 20      ; the usual stack of 8 MiB, and what goes with it
 TS_RC     equ 336               ; what pthread_create answered
 TS_FRAME  equ 336               ; + 2 pushes = 352, 16-aligned
 DEF_FUNC_LOCAL tc_start, TS_FRAME
@@ -571,6 +572,23 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     mov rcx, rbx
     call pthread_create
     mov [rbp - TS_RC], rax
+.ts_answered:
+    cmp eax, 11                 ; EAGAIN: perhaps no address space for the stack
+    jne .ts_created
+    mov rdi, [rel tc_stack_size]
+    add rdi, TC_STACK_ROOM
+    extern ap_span_give
+    call ap_span_give
+    test eax, eax
+    jz .ts_created              ; there is none to give, so the answer stands
+    lea rdi, [rbp - TS_TID]
+    lea rsi, [rbp - TS_ATTR]
+    lea rdx, [rel thread_entry]
+    mov rcx, rbx
+    call pthread_create
+    mov [rbp - TS_RC], rax
+    jmp .ts_answered
+.ts_created:
 
     mov edi, SIG_SETMASK
     lea rsi, [rbp - TS_OLDSET]

@@ -315,7 +315,15 @@ reservation, with per-thread caches and a libc fallback for large blocks. A
 block recycled through a free list is not a freed block, so memory checkers
 need `APYTHON_MALLOC=libc`.
 
-`ap_malloc` does not fail: without memory the process ends. A size that comes
+The reservation would count against `RLIMIT_AS`, so it is sized by that limit,
+shrinks when `setrlimit` lowers it, and gives back what no pool has used when
+libc has nothing left (`ap_span_give`).
+
+`ap_malloc` does not fail. When libc refuses a block, a piece of a reserve is
+unmapped to make room and `EB_NO_MEMORY` is set, which raises `MemoryError` at
+the thread's next check of the eval breaker. The collector maps the reserve
+again when it can; the process ends only if every piece is gone. The collector
+itself uses the reserve for its tables without raising. A size that comes
 from the running program (`bytes(n)`, `s.ljust(n)`, a length in a pickle, a
 list that has doubled again) is therefore asked about first, with `mem_fits`
 or `mem_fits_values`, which raise `MemoryError`. Asking costs nothing below

@@ -671,6 +671,8 @@ DEF_FUNC main, 8
     mov edi, r14d               ; argc
     mov rsi, r15                ; argv
     call import_init
+    extern ap_memory_init
+    call ap_memory_init
     call main_sys_options
     extern signal_default_init
     call signal_default_init

@@ -482,10 +482,12 @@ DEF_FUNC rt_attach_if_threaded, GA_FRAME
 END_FUNC rt_attach_if_threaded
 
 ;; ============================================================================
-;; eval_breaker_slow() -> eax = 1 when a signal handler raised, else 0
+;; eval_breaker_slow() -> eax = 1 when a signal handler raised or memory ran
+;;   out, else 0
 ;;
 ;; Where CHECK_EVAL_SIGNALS lands when eval_breaker is non-zero:
 ;;   1. EB_STOP_WORLD: park at STW safepoint (GC / fork / shutdown).
+;;      EB_NO_MEMORY: raise the MemoryError that ap_malloc could not.
 ;;   2. EB_SIGNAL: run pending signal handlers on the main thread only
 ;;      (worker threads never yield or block for signals).
 ;;   3. EB_BRC_MERGE: drain this thread's remote BRC merge queue.
@@ -496,6 +498,13 @@ DEF_FUNC eval_breaker_slow
     jz .ebs_signals
     call stw_safepoint
 .ebs_signals:
+    test qword [gs:ThreadState.ts_eval_breaker], EB_NO_MEMORY
+    jnz .ebs_no_memory
+    test qword [gs:ThreadState.ts_eval_breaker], EB_LOW_MEMORY
+    jz .ebs_memory_ok
+    extern ap_reserve_poll
+    call ap_reserve_poll
+.ebs_memory_ok:
     test qword [rel eval_breaker], EB_SIGNAL
     jz .ebs_brc
     mov rax, [gs:ThreadState.ts_self]
@@ -525,6 +534,13 @@ DEF_FUNC eval_breaker_slow
     call rt_try_unlatch_threading
 .ebs_none:
     xor eax, eax
+    leave
+    ret
+.ebs_no_memory:
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_NO_MEMORY
+    extern exc_MemoryError_type
+    SET_EXC exc_MemoryError_type, ""
+    mov eax, 1
     leave
     ret
 END_FUNC eval_breaker_slow

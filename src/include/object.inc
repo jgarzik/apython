@@ -57,7 +57,7 @@ INT_INLINE_MAX equ 3                         ; limbs that fit the fixed, recycle
 PyIntObject.alloc equ PyIntObject.mpz        ; 0 unless GMP owns the limbs
 PyIntObject.size  equ PyIntObject.mpz + 4    ; signed limb count; its sign is the integer's
 PyIntObject.d     equ PyIntObject.mpz + 8    ; the mpz_t's limb pointer
-INT_MAX_LIMBS  equ 1 << 28                   ; past this a result is refused
+INT_MAX_LIMBS  equ 1 << 30                   ; past this a result is refused
 ; Where GMP takes over from the limb loops in src/pyo/int_limb.asm, in limbs.
 ; Each was measured: below it the call into libgmp costs more than it saves.
 INT_STR_NATIVE_MAX equ 3                     ; decimal conversion: mpz_get_str above
@@ -1475,7 +1475,7 @@ TC_SHIFT     equ 6
 
 ; A request above this many bytes asks the system whether it can be met
 ; (mem_fits) before it is made; below it there is always room.
-MEM_ASK equ 1 << 24
+MEM_ASK equ 1 << 20
 
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion

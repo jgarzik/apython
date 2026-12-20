@@ -16,7 +16,9 @@ SYS_lstat                equ 6
 SYS_poll                 equ 7
 SYS_lseek                equ 8
 SYS_mmap                 equ 9
+SYS_mprotect             equ 10
 SYS_munmap               equ 11
+SYS_getrlimit            equ 97
 SYS_rt_sigaction         equ 13
 SYS_rt_sigprocmask       equ 14
 SYS_ioctl                equ 16

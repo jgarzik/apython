@@ -30,10 +30,7 @@
 
 extern ap_malloc
 extern ap_free
-extern malloc
-extern realloc
-extern free
-extern fatal_error
+extern ap_malloc_collector, ap_realloc_collector, ap_free_collector
 extern obj_decref
 extern obj_get_refcount
 extern obj_call_finalizer
@@ -990,9 +987,7 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     ; Allocate temporary snapshot array via libc malloc
     mov [rbp - GWG_CNT], r14
     lea rdi, [r14 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .gwg_oom
+    call ap_malloc_collector
     mov [rbp - GWG_BUF], rax
 
     ; Pass 2: snapshot + INCREF every object in generation across all 8 shards
@@ -1074,7 +1069,7 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
 
 .gwg_free:
     mov rdi, r12
-    call free wrt ..plt
+    call ap_free_collector
     jmp .gwg_done
 
 .gwg_resume_empty:
@@ -1089,10 +1084,6 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     leave
     ret
 
-.gwg_oom:
-    call stw_start_world
-    CSTRING rdi, "out of memory in gc_walk_generation"
-    call fatal_error
 END_FUNC gc_walk_generation
 
 ;; ============================================================================
@@ -1160,7 +1151,7 @@ DEF_FUNC_LOCAL gc_drain_obj_buf, 8      ; + 3 pushes = 32, 16-aligned
     jmp .gdb_loop
 .gdb_free:
     mov rdi, rbx
-    call free wrt ..plt
+    call ap_free_collector
 .gdb_done:
     pop r13
     pop r12
@@ -1204,7 +1195,7 @@ DEF_FUNC_LOCAL gc_drain_brc_buf, GBB_FRAME
     jmp .gbb_loop
 .gbb_free:
     mov rdi, rbx
-    call free wrt ..plt
+    call ap_free_collector
     xor eax, eax
 .gbb_done:
     pop r13
@@ -1717,9 +1708,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     mov [rbp - GCG_UNR_LEN], r13
     lea rdi, [r13 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .stw_a_oom
+    call ap_malloc_collector
     mov [rbp - GCG_UNR_BUF], rax
 
     ; Detach weakrefs for unreachable objects BEFORE unlinking clears
@@ -1753,11 +1742,9 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     push rdx
     mov rdi, [rbp - GCG_WR_BUF]
     lea rsi, [rdx * 8]
-    call realloc wrt ..plt
+    call ap_realloc_collector
     pop rdx
     pop rcx                             ; saved WC_LIST
-    test rax, rax
-    jz .stw_a_oom
     mov [rbp - GCG_WR_BUF], rax
     mov [rbp - GCG_WR_CAP], rdx
     mov rax, rcx
@@ -1845,7 +1832,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .wr_cb_loop
 .wr_cb_free:
     mov rdi, r12
-    call free wrt ..plt
+    call ap_free_collector
     mov qword [rbp - GCG_WR_BUF], 0
     mov qword [rbp - GCG_WR_LEN], 0
 .wr_cb_done:
@@ -2114,9 +2101,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     mov [rbp - GCG_RES_LEN], r13
     lea rdi, [r13 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .stw_b_oom
+    call ap_malloc_collector
     mov [rbp - GCG_RES_BUF], rax
 
     xor r14d, r14d
@@ -2310,7 +2295,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov rdi, [rbp - GCG_UNR_BUF]
     test rdi, rdi
     jz .no_free_unr
-    call free wrt ..plt
+    call ap_free_collector
     mov qword [rbp - GCG_UNR_BUF], 0
 .no_free_unr:
 
@@ -2391,11 +2376,6 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     leave
     ret
 
-.stw_a_oom:
-.stw_b_oom:
-    call stw_start_world
-    CSTRING rdi, "out of memory in gc_collect_gen"
-    call fatal_error
 END_FUNC gc_collect_gen
 
 ;; ============================================================================
@@ -2434,6 +2414,8 @@ DEF_FUNC gc_collect_auto
     xor edi, edi
 .collect:
     call gc_collect_gen
+    extern ap_reserve_fill
+    call ap_reserve_fill        ; err: it is tried for again at the next one
 .out:
     leave
     ret

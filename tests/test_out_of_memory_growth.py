@@ -5,9 +5,7 @@ from array import array
 from collections import deque
 
 M = 1 << 20
-# What there is to grow into: more than is in use or reserved now.
-with open("/proc/self/statm") as f:
-    LIMIT = int(f.read().split()[0]) * resource.getpagesize() + 400 * M
+LIMIT = 420 * M
 resource.setrlimit(resource.RLIMIT_AS, (LIMIT, LIMIT))
 
 

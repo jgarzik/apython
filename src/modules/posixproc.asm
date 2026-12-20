@@ -1096,6 +1096,11 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     call sys_prlimit64
     test rax, rax
     js .prl_failed
+    cmp qword [rbp - PRL_RES], 9        ; RLIMIT_AS
+    jne .prl_answer
+    extern ap_limit_changed
+    call ap_limit_changed
+.prl_answer:
 
     mov edi, 2
     call tuple_new

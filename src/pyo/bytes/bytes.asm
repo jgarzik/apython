@@ -2929,6 +2929,33 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     mov rsi, [rbp - BTC_BUF]
     mov rdx, [rbp - BTC_LEN]
 .btc_no_dunder:
+    ; bytes(n): straight into the object, where the road below needs room for
+    ; the bytes twice.
+    cmp rdx, 1
+    jne .btc_source
+    mov rdi, [rsi]
+    V_IS_INT rdi, rcx
+    jb .btc_source
+    V_TO_I64 rdi
+    cmp rdi, 1
+    jle .btc_source                     ; a refusal, or an object that is shared
+    mov rcx, [rbp - BTC_TYPE]
+    IS_TYPE rcx, bytes_type
+    jne .btc_source
+    mov [rbp - BTC_LEN], rdi
+    add rdi, PyBytesObject.data + 1
+    call mem_fits
+    ERR_NULL .btc_propagate
+    mov rdi, [rbp - BTC_LEN]
+    call bytes_new
+    mov rbx, rax
+    lea rdi, [rax + PyBytesObject.data]
+    xor esi, esi
+    mov rdx, [rbp - BTC_LEN]
+    call ap_memset
+    mov rax, rbx
+    jmp .btc_return_bytes
+.btc_source:
     mov rdi, rsi
     mov rsi, rdx
     lea rdx, [rel bytes_range_msg]

@@ -25,6 +25,8 @@ EB_RC_PROMOTE equ 64            ; promote contended shared objects to sharded RC
 ; Per-thread bits of ThreadState.ts_eval_breaker.
 EB_BRC_MERGE  equ 8             ; this thread has queued BRC merges
 EB_GC_COLLECT equ 16            ; deferred auto-GC collection on this thread
+EB_NO_MEMORY  equ 128           ; ap_malloc used its reserve: raise MemoryError
+EB_LOW_MEMORY equ 256           ; ...and it is still short: try to fill it
 
 ; ALLOW_THREADS_BEGIN -- detach the calling thread (TS_STATE_DETACHED) before
 ; a call that may block.  Clobbers every caller-saved register.

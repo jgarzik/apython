@@ -8,7 +8,7 @@ import struct
 from array import array
 
 # Small enough that nothing here takes long, large enough to load modules.
-LIMIT = 1700 << 20      # includes 1 GiB that one of the interpreters only reserves
+LIMIT = 700 << 20
 resource.setrlimit(resource.RLIMIT_AS, (LIMIT, LIMIT))
 M = 1 << 20
 

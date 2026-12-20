@@ -1098,7 +1098,7 @@ DEF_FUNC_LOCAL int_mul_views, MG_FRAME
     mov rax, V_INT(0)
     IA_LEAVE
 .too_big:
-    SET_EXC exc_MemoryError_type, "integer result too large to represent"
+    SET_EXC exc_MemoryError_type, ""
 .refused:
     xor eax, eax
     IA_LEAVE
@@ -1885,7 +1885,7 @@ DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
     neg rdx
     cmovs rdx, r13              ; |an|
     cmp rax, INT_MAX_LIMBS
-    ja .too_wide
+    ja .no_memory
     mov rbx, rdx                ; |an|
     mov r14, rcx
     and r14d, 63                ; bits
@@ -1900,7 +1900,7 @@ DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
     sbb rdi, -1                 ; and one limb for them, when there are any
 .cap_known:
     cmp rdi, INT_MAX_LIMBS
-    ja .too_wide
+    ja .no_memory
     call mem_fits_values
     ERR_NULL .refused
     call int_alloc_cap
@@ -1950,8 +1950,8 @@ DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
 .zero:
     mov rax, V_INT(0)
     IA_LEAVE
-.too_wide:
-    SET_EXC exc_OverflowError_type, "too many digits in integer"
+.no_memory:
+    SET_EXC exc_MemoryError_type, ""
 .refused:
     xor eax, eax
     IA_LEAVE

@@ -5,15 +5,6 @@
 Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
 entry in the commit that fixes it and adds its test.
 
-### Memory
-
-- Running out through many small objects ends the process where CPython raises
-  `MemoryError`: `ap_malloc` cannot fail (DESIGN.md, "Memory management").
-- A fresh process reserves 1 GiB of address space for its allocator, so it
-  needs a larger `RLIMIT_AS` than CPython does.
-- An int shift past the largest int we can hold raises `OverflowError` where
-  CPython raises `MemoryError` or succeeds (`1 << 2**34`).
-
 ### Cause not yet known
 
 - `test_zipfile` `PyZipFileTests.test_write_pyfile_bad_syntax` failed once in
