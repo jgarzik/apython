@@ -110,9 +110,12 @@ print("status propagates:", code)
 # unraisable hook and exits 120, overriding whatever status was asked for.
 def exit_time(asked):
     pr, pw = os.pipe()
+    wr, ww = os.pipe()      # closed once the reader is
     pid = os.fork()
     if pid == 0:
         os.close(pr)
+        os.close(ww)
+        os.read(wr, 1)
         os.dup2(pw, 1)
         os.close(pw)
         # stderr would carry the "Exception ignored" report, whose first line
@@ -124,7 +127,9 @@ def exit_time(asked):
             import sys
             sys.exit(asked)
     os.close(pw)
+    os.close(wr)
     os.close(pr)
+    os.close(ww)
     _, status = os.waitpid(pid, 0)
     return os.WEXITSTATUS(status) if os.WIFEXITED(status) else -1
 
