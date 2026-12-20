@@ -123,6 +123,9 @@ DEF_FUNC_LOCAL class_getitem, CGI_FRAME
     mov rdi, [rbp - CGI_TMP]
     test rdi, rdi
     jz .none
+    LOAD_NONE rax
+    cmp rdi, rax                ; None is as good as none
+    je .refuse
     lea rsi, [rbp - CGI_KEY]
     mov edx, 1
     call obj_call_n             ; err: 0 is this function's too
@@ -135,6 +138,7 @@ DEF_FUNC_LOCAL class_getitem, CGI_FRAME
 .none:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .out
+.refuse:                        ; None is immortal: nothing to release
     lea rdi, [rel exc_TypeError_type]
     CSTRING rsi, "type '%N' is not subscriptable"
     mov rdx, [rbp - CGI_CLS]

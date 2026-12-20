@@ -192,3 +192,14 @@ for make in bytes, bytearray, type("B", (bytes,), {}), type("A", (bytearray,), {
                 print(make.__name__, make(arg) == b"\0" * n)
             except (ValueError, OverflowError, MemoryError) as e:
                 print(make.__name__, type(e).__name__, e)
+
+
+# None for __class_getitem__ is as good as none.
+class Unsubscriptable(list):
+    __class_getitem__ = None
+
+
+try:
+    Unsubscriptable[int]
+except TypeError as e:
+    print(e)
