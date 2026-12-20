@@ -25,6 +25,7 @@
 %include "syscall.inc"
 %include "audit.inc"
 
+extern posix_int_arg
 extern audit_emit_typed
 %include "errno.inc"
 
@@ -516,7 +517,7 @@ DEF_FUNC_LOCAL signal_arg
     ; obj_as_index takes an unpacked (payload, tag) pair rather than a Value.
     mov rax, rdi
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .sa_fail
     test rax, rax
     js .sa_range
@@ -906,7 +907,7 @@ DEF_FUNC_LOCAL signal_method_alarm, 16
     jne .sal_thread
     mov rax, [rdi]
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .idx_fail
     mov rdi, rax
     call sys_alarm
@@ -953,7 +954,7 @@ DEF_FUNC_LOCAL signal_method_strsignal, 16
     jne .sts_argerr
     mov rax, [rdi]
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .idx_fail
     test rax, rax
     jle .sts_range
@@ -1313,7 +1314,7 @@ DEF_FUNC_LOCAL signal_method_setitimer, SSI_FRAME
 
     mov rdi, [rsp]
     mov rdi, [rdi]              ; which
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .ssi_fail
     mov rdi, rax
     add rsp, 16
@@ -1368,7 +1369,7 @@ DEF_FUNC_LOCAL signal_method_getitimer, SGI_FRAME
     cmp rsi, 1
     jne .sgi_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .idx_fail
     mov rdi, rax
     mov eax, SYS_getitimer
@@ -1474,9 +1475,26 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     jl .sits_range
     cmp rax, SIG_NSIG
     jge .sits_range
+    cmp rax, 32
+    je .sits_reserved
+    cmp rax, 33
+    je .sits_reserved
     dec rax                     ; 0-based bit index
     mov rcx, [rbp - SITS_OUT]
     bts [rcx], rax
+    jmp .sits_loop
+
+.sits_reserved:
+    ; glibc keeps these two for itself; CPython warns and leaves them out.
+    CSTRING rdi, "invalid signal number 32, please use valid_signals()"
+    CSTRING rcx, "invalid signal number 33, please use valid_signals()"
+    cmp rax, 33
+    cmove rdi, rcx
+    extern exc_RuntimeWarning_type
+    lea rsi, [rel exc_RuntimeWarning_type]
+    extern sys_emit_warning
+    call sys_emit_warning
+    ERR_M1 .sits_fail_iter
     jmp .sits_loop
 
 .sits_end:
@@ -1491,7 +1509,19 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     ret
 
 .sits_range:
-    SET_EXC exc_ValueError_type, "signal number out of range"
+    ; One too big for a C long reads as -1 does there.
+    mov rdx, -1
+    mov rcx, 0x7FFFFFFFFFFFFFFF
+    cmp rax, rcx
+    cmove rax, rdx
+    not rcx
+    cmp rax, rcx
+    cmove rax, rdx
+    mov rdx, rax
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "signal number %d out of range [1; 64]"
+    extern exc_format
+    call exc_format
 .sits_fail_iter:
     mov rdi, r12
     call obj_decref
@@ -1723,7 +1753,7 @@ DEF_FUNC_LOCAL signal_method_pthread_sigmask, PSM_FRAME
     jne .psm_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .psm_fail
     mov [rbp - PSM_HOW], rax
     mov rdi, [rbx + ARG1]
@@ -1783,7 +1813,7 @@ DEF_FUNC_LOCAL signal_method_pthread_kill, PK_FRAME
     ERR_M1 .pk_fail
     mov [rbp - PK_TID], rax
     mov rdi, [rbx + ARG1]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pk_fail
     mov r12, rax
     CSTRING rdi, "signal.pthread_kill"
@@ -2108,12 +2138,12 @@ DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     mov qword [rbp - PFS_FLAGS], 0
 
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pfs_fail
     mov [rbp - PFS_PIDFD], rax
 
     mov rdi, [rbx + ARG1]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pfs_fail
     mov [rbp - PFS_SIG], rax
 
@@ -2126,7 +2156,7 @@ DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     cmp r12, 4
     jl .pfs_do
     mov rdi, [rbx + ARG3]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pfs_fail
     mov [rbp - PFS_FLAGS], rax
 

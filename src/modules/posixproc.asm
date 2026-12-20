@@ -13,6 +13,10 @@
 %include "errno.inc"
 %include "audit.inc"
 
+extern posix_uint_arg
+extern posix_pid_arg
+extern posix_off_arg
+extern obj_as_index
 extern audit_emit_cstr0
 extern audit_emit_typed
 
@@ -429,11 +433,11 @@ DEF_FUNC posix_kill, PK_FRAME
     jl .pk_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pk_fail
     mov [rbp - PK_ARG], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .pk_fail
     mov rbx, rax
     CSTRING rdi, "os.kill"
@@ -792,11 +796,11 @@ DEF_FUNC posix_waitpid, PWP_FRAME
     jl .pwp_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pwp_fail
     mov [rbp - PWP_PID], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pwp_fail
     mov rdx, rax                    ; options
     mov rdi, [rbp - PWP_PID]        ; pid
@@ -1063,7 +1067,7 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     mov r12, rsi
 
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_PID], rax
     mov rdi, [rbx + 8]
@@ -1079,11 +1083,11 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     cmp rax, rcx
     je .prl_call
     mov rdi, rax
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_NEW], rax
     mov rdi, [rbx + 24]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_NEW + 8], rax
     lea rdx, [rbp - PRL_NEW]
@@ -1321,14 +1325,14 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     test qword [rbp - PFO_HAVE], 1
     jz .pfo_missing
     mov rdi, [rbp - PFO_PID]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pfo_fail
     mov rbx, rax                    ; rbx = pid
     xor r12d, r12d                  ; r12 = flags (default 0)
     test qword [rbp - PFO_HAVE], 2
     jz .pfo_call
     mov rdi, [rbp - PFO_FLAGS]
-    call posix_int_arg
+    call posix_uint_arg
     ERR_M1 .pfo_fail
     test rax, rax
     js .pfo_neg_flags
@@ -1526,14 +1530,14 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     jne .pts_arity
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pts_fail
     movsxd rcx, eax
     cmp rax, rcx
     jne .pts_ovf
     mov [rbp - PTS_FD], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pts_fail
     movsxd rcx, eax
     cmp rax, rcx

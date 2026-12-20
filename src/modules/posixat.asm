@@ -15,6 +15,14 @@
 %include "src/include/value.inc"
 %include "audit.inc"
 
+extern exc_format
+extern exc_OverflowError_type
+extern obj_binary_op
+extern int_is_integer
+extern tm_seconds_int
+extern posix_path_fd_arg
+extern posix_off_arg
+extern posix_int_arg
 extern audit_emit_typed
 extern audit_posix_path_val
 
@@ -25,7 +33,6 @@ extern str_from_cstr_heap
 extern bytes_new
 extern builtin_func_new
 extern obj_decref
-extern obj_as_index
 extern obj_is_true
 extern float_binop_accepts
 extern float_to_f64
@@ -153,7 +160,7 @@ DEF_FUNC_LOCAL pat_dirfd_arg, 16
     je .pda_none
     push rdi
     sub rsp, 8
-    call obj_as_index           ; err: replaced below with dir_fd-specific message
+    call posix_path_fd_arg           ; err: replaced below with dir_fd-specific message
     mov rcx, rax
     add rsp, 8
     pop rsi
@@ -306,7 +313,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov rax, [rcx + 16]
 .po_have_modev:
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .po_fail
     mov [rbp - PO_MODE], rax
 .po_no_mode:
@@ -325,7 +332,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov rax, [rcx + 8]
 .po_have_flgv:
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .po_fail
     mov [rbp - PO_FLAGS], rax
 
@@ -528,7 +535,7 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
     cmp qword [rbp - PS_FLW], 0
     je .ps_fd_cant
     mov rdi, [rbp - PS_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .ps_fail
     mov edi, eax
     lea rsi, [rbp - PS_ST]
@@ -802,7 +809,7 @@ DEF_FUNC_LOCAL pat_mkdir, PM_FRAME
     mov rax, [rcx + 8]
 .pm_have_mv:
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pm_fail
     mov [rbp - PM_MODE], rax
 .pm_no_mode:
@@ -1498,7 +1505,7 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     mov rax, [rcx + 8]
 .pch_have_mv:
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pch_fail
     mov [rbp - PCH_MODE], rax
 
@@ -1524,7 +1531,7 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     cmp qword [rbp - PCH_FLW], 0
     je .pch_fd_cant
     mov rdi, [rbp - PCH_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pch_fail
     mov rbx, rax
     CSTRING rdi, "os.chmod"
@@ -1714,7 +1721,7 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     cmp qword [rbp - PCH_FLW], 0
     je .pcw_fd_cant
     mov rdi, [rbp - PCH_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pcw_fail
     mov rbx, rax
     CSTRING rdi, "os.chown"
@@ -1893,7 +1900,7 @@ DEF_FUNC_LOCAL pat_access, PCH_FRAME
     mov rax, [rcx + 8]
 .pac_have_m:
     mov rdi, rax
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .pac_fail
     mov [rbp - PCH_MODE], rax
 
@@ -1969,7 +1976,9 @@ PTP_ISNS  equ 8
 PTP_OUT   equ 16
 PTP_SEQ   equ 24
 PTP_IDX   equ 32
-PTP_FRAME equ 48            ; + 2 pushes = 64
+PTP_SEC   equ 56
+PTP_NSEC  equ 64
+PTP_FRAME equ 64            ; + 2 pushes
 DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     push rbx
     push r12
@@ -1994,41 +2003,86 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     mov rbx, [rax + r12*8]
     cmp qword [rbp - PTP_ISNS], 0
     je .ptp_sec
-    ; Nanoseconds integer
+    ; divmod(ns, 10**9), whatever ns is
     mov rdi, rbx
-    call obj_as_index
-    ERR_M1 .ptp_fail
-    ; Floor divide by 1_000_000_000 so 0 <= tv_nsec < 1e9 even for negative ns
-    cqo
-    mov ecx, 1000000000
-    idiv rcx                    ; rax = quot, rdx = rem
-    test rdx, rdx
-    jns .ptp_store
-    dec rax
-    add rdx, rcx
+    mov rsi, V_INT(1000000000)
+    mov edx, NB_DIVMOD
+    call obj_binary_op
+    ERR_NULL .ptp_fail
+    mov rbx, rax                ; owned
+    V_TEST_PTR rax, rcx
+    ja .ptp_bad_pair
+    mov rcx, [rax + PyObject.ob_type]
+    IS_TYPE rcx, tuple_type
+    jne .ptp_bad_pair
+    cmp qword [rax + PyTupleObject.ob_size], 2
+    jne .ptp_bad_pair
+    mov rdi, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdi]
+    CSTRING rsi, "timestamp out of range for platform time_t"
+    call tm_seconds_int
+    ERR_M1 .ptp_drop_pair
+    mov [rbp - PTP_SEC], rax
+    mov rdi, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rdi + 8]
+    call posix_off_arg
+    ERR_M1 .ptp_drop_pair
+    mov [rbp - PTP_NSEC], rax
+    mov rdi, rbx
+    call obj_decref
+    mov rax, [rbp - PTP_SEC]
+    mov rdx, [rbp - PTP_NSEC]
     jmp .ptp_store
+.ptp_bad_pair:
+    mov rax, [rbp - PTP_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdx, [rax + r12*8]
+    mov rcx, rbx
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%T.__divmod__() must return a 2-tuple, not %T"
+    call exc_format
+.ptp_drop_pair:
+    DECREF_V rbx, rax
+    jmp .ptp_fail
 .ptp_sec:
-    ; Seconds float or int
+    ; A float goes down to the nanosecond; anything else is whole seconds.
     mov rdi, rbx
-    push rdi
-    push rdi
-    call float_binop_accepts
-    pop rdi
-    pop rdi
+    call int_is_integer
     test eax, eax
-    jz .ptp_bad
+    jnz .ptp_whole
+    mov rdi, rbx
+    call float_binop_accepts
+    test eax, eax
+    jz .ptp_whole
+    mov rdi, rbx
     call float_to_f64
     ucomisd xmm0, xmm0
     jp .ptp_nan
-    roundsd xmm1, xmm0, 1       ; floor
-    subsd xmm0, xmm1
+    roundsd xmm1, xmm0, 3       ; toward zero
     cvttsd2si rax, xmm1         ; tv_sec
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    je .ptp_range
+    subsd xmm0, xmm1
     mulsd xmm0, [rel pat_1e9]
+    roundsd xmm0, xmm0, 1       ; down
     cvttsd2si rdx, xmm0         ; tv_nsec
+    test rdx, rdx
+    jns .ptp_not_before
+    dec rax
+    add rdx, 1000000000
+.ptp_not_before:
     cmp rdx, 1000000000
     jl .ptp_store
     inc rax
     sub rdx, 1000000000
+    jmp .ptp_store
+.ptp_whole:
+    mov rdi, rbx
+    CSTRING rsi, "timestamp out of range for platform time_t"
+    call tm_seconds_int
+    ERR_M1 .ptp_fail
+    xor edx, edx
 .ptp_store:
     mov rcx, [rbp - PTP_OUT]
     shl r12, 4                  ; * 16
@@ -2043,10 +2097,17 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     leave
     ret
 .ptp_nan:
-    SET_EXC exc_ValueError_type, "utime: NaN is not a valid timestamp"
+    SET_EXC exc_ValueError_type, "Invalid value NaN (not a number)"
+    jmp .ptp_fail
+.ptp_range:
+    SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
     jmp .ptp_fail
 .ptp_bad:
-    SET_EXC exc_TypeError_type, "utime: 'times' must be either a tuple of two ints or None"
+    cmp qword [rbp - PTP_ISNS], 0
+    jne .ptp_bad_ns
+    FAIL exc_TypeError_type, "utime: 'times' must be either a tuple of two ints or None", .ptp_fail
+.ptp_bad_ns:
+    SET_EXC exc_TypeError_type, "utime: 'ns' must be a tuple of two ints"
 .ptp_fail:
     mov rax, -1
     pop r12
@@ -2120,9 +2181,6 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     call pat_find_kw
     test rax, rax
     jz .put_no_ns
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .put_no_ns
     mov [rbp - PUT_NSV], rax
 .put_no_ns:
     ; times (pos 1 or kw "times")
@@ -2191,7 +2249,7 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     cmp qword [rbp - PUT_FLW], 0
     je .put_fd_cant
     mov rdi, [rbp - PUT_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .put_fail
     mov rbx, rax
     CSTRING rdi, "os.utime"
@@ -2344,7 +2402,7 @@ DEF_FUNC_LOCAL pat_listdir, PLD_FRAME
     mov rax, [rdi]
     mov [rbp - PLD_PVAL], rax
     mov rdi, rax
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pld_fail
     mov rbx, rax
     CSTRING rdi, "os.listdir"
@@ -2481,7 +2539,7 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     test eax, eax
     jz .pcd_path
     mov rdi, [rbp - PCD_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pcd_fail
     mov rbx, rax
     CSTRING rdi, "os.chdir"
@@ -2576,7 +2634,7 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     mov rax, [rbx]
     mov [rbp - PTR_PVAL], rax
     mov rdi, [rbx + 8]
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .ptr_fail
     mov [rbp - PTR_LEN], rax
     mov rdi, [rbp - PTR_PVAL]
@@ -2584,7 +2642,7 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     test eax, eax
     jz .ptr_path
     mov rdi, [rbp - PTR_PVAL]
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .ptr_fail
     mov rbx, rax
     CSTRING rdi, "os.truncate"

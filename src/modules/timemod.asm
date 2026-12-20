@@ -1788,7 +1788,7 @@ DEF_TIME_CONVERT gmtime,    gmtime_r, tm_most_gmtime
 ;; Fails: -1
 TSI_MSG   equ 8
 TSI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL tm_seconds_int, TSI_FRAME
+DEF_FUNC tm_seconds_int, TSI_FRAME
     mov [rbp - TSI_MSG], rsi
     call obj_as_index
     ERR_M1 .refused

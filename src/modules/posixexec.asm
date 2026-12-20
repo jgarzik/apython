@@ -16,6 +16,7 @@
 %include "audit.inc"
 %include "clinic.inc"
 
+extern posix_path_fd_arg
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
@@ -646,7 +647,7 @@ DEF_FUNC posix_execve, PXV_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .path_or_fd
 .descriptor:
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .fail
     mov [rbp - PXV_PTR], rax
     mov qword [rbp - PXV_ISFD], 1

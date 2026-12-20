@@ -46,7 +46,6 @@ extern set_exception
 extern set_oserror
 extern set_oserror_owned
 extern exc_TypeError_type
-extern exc_format
 extern posix_path_type_err
 extern exc_ValueError_type
 extern exc_OSError_type
@@ -56,9 +55,7 @@ extern bytes_from_data
 extern bytes_type
 extern bytearray_type
 extern float_from_f64
-extern int_is_integer
 extern exc_OverflowError_type
-extern int_fits_i64
 extern list_new
 extern list_append
 extern dict_new
@@ -94,7 +91,6 @@ extern sys_pipe2
 extern sys_getdents64
 extern sys_getrandom
 extern obj_as_index
-extern obj_is_true
 extern sys_uname
 extern sys_ftruncate
 extern sys_fchmod
@@ -206,12 +202,9 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
 
 ; A whole-nanosecond timestamp: seconds * 1e9 + the nanosecond remainder.
 %macro STAT_FIELD_NS 3          ; %1 = field index, %2 = tv_sec, %3 = tv_nsec
-    mov rax, %2
-    mov ecx, 1000000000
-    imul rax, rcx
-    add rax, %3
-    mov rdi, rax
-    call val_from_i64
+    mov rdi, %2
+    mov rsi, %3
+    call posix_ns_value
     mov rdx, rax
     mov rdi, [rbp - PSR_OBJ]
     mov esi, %1
@@ -242,6 +235,26 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
     mov esi, %1
     call structseq_set          ; takes over the reference
 %endmacro
+
+;; posix_ns_value(rdi = seconds, rsi = nanoseconds) -> rax = their sum in
+;;   nanoseconds, a Value; past the year 2262 it is wider than an int64
+DEF_FUNC_BARE_LOCAL posix_ns_value
+    mov eax, 1000000000
+    imul rdi
+    add rax, rsi
+    adc rdx, 0                  ; the kernel's nanoseconds are never negative
+    mov rcx, rdx
+    sar rcx, 63
+    xor rax, rcx
+    xor rdx, rcx
+    sub rax, rcx
+    sbb rdx, rcx
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, rcx
+    extern int_from_sm2
+    jmp int_from_sm2
+END_FUNC posix_ns_value
 
 ;; posix_stat_result(rdi=StatBuf*) -> rax=stat_result object (0 on error)
 DEF_FUNC posix_stat_result, 40
@@ -662,46 +675,149 @@ DEF_FUNC posix_set_missing, PRM_FRAME
 END_FUNC posix_set_missing
 
 ;; ============================================================================
-;; posix_int_arg(rdi = a Value) -> rax = the integer it holds
-;; Fails: -1
-;;
-;; val_to_i64 trusts its caller and falls into int_to_i64, which reads
-;; PyIntObject.size unconditionally.  Every descriptor, mode and flag here
-;; went through it unchecked: posix.access(path, 0.5) dereferenced a double's
-;; raw bits, and posix.close("x") read PyStrObject.ob_length as the number --
-;; 1 for a one-character string -- and closed stdout, silently.
+;; What the functions of this module take as integers.  Each is one of
+;; CPython's converters: it accepts __index__, refuses what does not fit the C
+;; type, as os.close(2**32 + 3) would otherwise close 3, and has its own words.
+;; They answer -1 with an exception pending, for ERR_M1.
 ;; ============================================================================
-PIA_S1    equ 16            ; spill slots, by nesting depth
-PIA_FRAME equ 16            ; 8 + 8 slots, + 0 pushes = 16, 16-aligned
-DEF_FUNC posix_int_arg, PIA_FRAME
-    mov [rbp - PIA_S1], rdi
-    call int_is_integer
-    test eax, eax
-    jz .pia_bad
-    ; The width check comes FIRST.  A descriptor of 2**64 + 3 truncated to 3
-    ; and posix.close() closed someone else's file; obj_as_index refuses such
-    ; a value itself now, but it words the refusal for an index -- and a
-    ; descriptor is a C int, which is how CPython words this one.
-    mov rdi, [rbp - PIA_S1]
-    call int_fits_i64
-    test eax, eax
-    jz .pia_range
-    mov rdi, [rbp - PIA_S1]
-    call obj_as_index           ; err: its -1 and its exception are ours
-    leave                       ; which also drops the parked argument
-    ret
-.pia_range:
-    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pia_fail
-.pia_bad:
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "'%T' object cannot be interpreted as an integer"
-    mov rdx, [rbp - PIA_S1]
-    call exc_format
-.pia_fail:
-    mov rax, -1
+
+;; posix_int_arg(rdi = a Value) -> rax = it as a C int
+;; Fails: -1
+DEF_FUNC posix_int_arg
+    extern obj_as_clinic_int
+    call obj_as_clinic_int      ; err: its exception is ours
+    or rax, rdx                 ; rdx is 0, or -1 for a refusal
     leave
     ret
 END_FUNC posix_int_arg
+
+;; posix_pid_arg(rdi = a Value) -> rax = it as a pid_t, in the "i" format's words
+;; Fails: -1
+DEF_FUNC posix_pid_arg
+    extern obj_as_c_int
+    call obj_as_c_int           ; err: its exception is ours
+    or rax, rdx
+    leave
+    ret
+END_FUNC posix_pid_arg
+
+;; posix_off_arg(rdi = a Value) -> rax = it as an off_t
+;; Fails: -1
+DEF_FUNC posix_off_arg
+    extern obj_as_c_long
+    call obj_as_c_long          ; err: its exception is ours
+    or rax, rdx
+    leave
+    ret
+END_FUNC posix_off_arg
+
+;; posix_path_fd_arg(rdi = a Value) -> rax = the descriptor given for a path, or
+;;   for a dir_fd
+;; Fails: -1
+DEF_FUNC posix_path_fd_arg
+    extern obj_as_index_clamped
+    call obj_as_index_clamped
+    ERR_M1 .fail
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .range
+    leave
+    ret
+.range:
+    test rax, rax
+    js .small
+    FAIL exc_OverflowError_type, "fd is greater than maximum", .fail
+.small:
+    SET_EXC exc_OverflowError_type, "fd is less than minimum"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC posix_path_fd_arg
+
+;; posix_u64_arg(rdi = a Value) -> rax = it as an unsigned 64-bit integer, rdx = 0
+;; Fails: rdx = 1 when it is negative, 2 when it is too big, and -1 when it is
+;;   no int, which alone is reported here; it may not be just an index
+DEF_FUNC_LOCAL posix_u64_arg
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_NONE
+    je .not_int
+    cmp edx, INT_KIND_I64
+    je .small
+    mov eax, 1
+    mov edx, 2
+    mov ecx, [rdi + PyIntObject.size]
+    test ecx, ecx
+    cmovs edx, eax
+    cmp ecx, 1
+    jne .out
+    mov rax, [rdi + PyIntObject.d]
+    mov rax, [rax]
+    xor edx, edx
+.out:
+    leave
+    ret
+.small:
+    mov rax, rdi
+    xor edx, edx
+    test rax, rax
+    sets dl
+    leave
+    ret
+.not_int:
+    SET_EXC exc_TypeError_type, "an integer is required"
+    mov rdx, -1
+    leave
+    ret
+END_FUNC posix_u64_arg
+
+;; posix_uint_arg(rdi = a Value) -> rax = it as a C unsigned int
+;; Fails: -1
+DEF_FUNC posix_uint_arg
+    call posix_u64_arg          ; err: told apart by rdx
+    cmp rdx, 1
+    je .negative
+    ja .wide                    ; -1 too
+    mov ecx, eax
+    cmp rcx, rax
+    jne .range
+    leave
+    ret
+.negative:
+    FAIL exc_ValueError_type, "value must be positive", .fail
+.wide:
+    test rdx, rdx
+    js .fail
+    FAIL exc_OverflowError_type, "Python int too large to convert to C unsigned long", .fail
+.range:
+    SET_EXC exc_OverflowError_type, "Python int too large for C unsigned int"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC posix_uint_arg
+
+;; posix_dev_arg(rdi = a Value) -> rax = it as a dev_t; -1 is NODEV
+;; Fails: -1
+DEF_FUNC posix_dev_arg
+    call posix_u64_arg          ; err: told apart by rdx
+    test rdx, rdx
+    js .fail
+    jz .out
+    cmp rdx, 1
+    jne .wide
+    cmp rax, -1
+    je .out
+    FAIL exc_OverflowError_type, "can't convert negative int to unsigned", .fail
+.wide:
+    SET_EXC exc_OverflowError_type, "int too big to convert"
+.fail:
+    mov rax, -1
+.out:
+    leave
+    ret
+END_FUNC posix_dev_arg
 
 ;; posix_close(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC_LOCAL posix_close, 16
@@ -739,7 +855,7 @@ DEF_FUNC_LOCAL posix_read, PRD_FRAME
     ERR_M1 .prd_fail
     mov r12, rax                    ; fd
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .prd_fail
     mov rbx, rax                    ; n
     test rbx, rbx
@@ -794,7 +910,9 @@ DEF_FUNC_LOCAL posix_read, PRD_FRAME
     leave
     ret
 .prd_negative:
-    FAIL exc_ValueError_type, "negative read count", .prd_fail
+    mov edi, EINVAL
+    xor esi, esi
+    call set_oserror
 .prd_fail:
     xor eax, eax
     xor edx, edx
@@ -883,7 +1001,7 @@ DEF_FUNC_LOCAL posix_lseek, 16
     ERR_M1 .pls_fail
     mov r12, rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pls_fail
     push rax
     push rax
@@ -1003,12 +1121,12 @@ END_FUNC posix_umask
 ;; the pointer.  An integer arg is passed by value and the call's own return
 ;; value comes back.
 ;; ============================================================================
-PIO_BUF   equ 264           ; the 256-byte buffer, ending here
-PIO_FD    equ 272           ; below it, so neither can grow into the other
-PIO_LEN   equ 280
-PIO_REQ   equ 288
-PIO_FRAME equ 304           ; + 2 pushes = 320, 16-aligned
-PIO_MAX   equ 256
+PIO_BUF   equ 1032          ; the 1024-byte buffer, ending here
+PIO_FD    equ 1040          ; below it, so neither can grow into the other
+PIO_LEN   equ 1048
+PIO_REQ   equ 1056
+PIO_FRAME equ 1072          ; + 2 pushes = 1088, 16-aligned
+PIO_MAX   equ 1024
 
 DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     cmp rsi, 2
@@ -1025,7 +1143,7 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     ERR_M1 .pio_fail
     mov [rbp - PIO_FD], rax         ; the fd, across the next conversion
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .pio_fail
     mov [rbp - PIO_REQ], rax        ; the request (preserved across calls)
 
@@ -1071,7 +1189,7 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     cmp r12, 3
     jb .pio_call
     mov rdi, [rbx + 16]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pio_fail
     mov rdx, rax
 .pio_call:
@@ -1159,7 +1277,7 @@ DEF_FUNC_LOCAL posix_ftruncate, PFT_FRAME
     ERR_M1 .pft_fail
     mov [rbp - PFT_ARG], rax
     mov rdi, [rbx + ARG1]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pft_fail
     mov rbx, rax
     CSTRING rdi, "os.truncate"
@@ -1256,21 +1374,6 @@ END_FUNC %1
 
 POSIX_FD_INT posix_fchmod, sys_fchmod, "fchmod", "mode", 2
 
-;; posix_time_seconds(rdi = a Value) -> rax = whole seconds
-;; An int stays exact; a float truncates toward zero.
-;; Fails: -1
-DEF_FUNC_LOCAL posix_time_seconds
-    V_FLOAT_BITS_OR rdi, rax, .pts_int
-    movq xmm0, rdi
-    cvttsd2si rax, xmm0
-    leave
-    ret
-.pts_int:
-    call posix_int_arg          ; err: its -1 and its exception are ours
-    leave
-    ret
-END_FUNC posix_time_seconds
-
 ;; ============================================================================
 ;; posix.get_inheritable(fd) -> bool   /   posix.set_inheritable(fd, bool)
 ;;
@@ -1321,6 +1424,10 @@ DEF_FUNC_LOCAL posix_set_inheritable, PSI_FRAME
     call posix_int_arg
     ERR_M1 .psi_fail
     mov [rbp - PSI_FD], rax
+    mov rdi, [rbp - PSI_WANT]
+    call posix_int_arg
+    ERR_M1 .psi_fail
+    mov [rbp - PSI_WANT], rax
 
     ; Read the current flags, then set or clear FD_CLOEXEC without disturbing
     ; anything else in the word.
@@ -1329,15 +1436,9 @@ DEF_FUNC_LOCAL posix_set_inheritable, PSI_FRAME
     xor edx, edx
     call sys_fcntl
     POSIX_CHECK_RET rax, 0, .psi_fail
-    push rax                    ; the flags: a __bool__ clobbers every scratch register
-    sub rsp, 8
-    mov rdi, [rbp - PSI_WANT]
-    call obj_is_true
-    add rsp, 8
-    pop rdx
-    ERR_M1 .psi_fail
-    test eax, eax
-    jz .psi_clear_inherit
+    mov rdx, rax
+    cmp qword [rbp - PSI_WANT], 0
+    je .psi_clear_inherit
     and edx, ~FD_CLOEXEC        ; inheritable: clear close-on-exec
     jmp .psi_apply
 .psi_clear_inherit:
@@ -1488,7 +1589,7 @@ DEF_FUNC_LOCAL posix_urandom, PUR_FRAME
     test rsi, rsi
     jz .pur_argerr
     mov rdi, [rdi]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .pur_fail
     test rax, rax
     js .pur_negative

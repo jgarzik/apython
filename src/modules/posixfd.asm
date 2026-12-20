@@ -20,6 +20,8 @@
 
 section .text
 
+extern posix_path_fd_arg
+extern posix_off_arg
 extern posix_int_arg
 extern posix_path_arg
 extern int_is_integer
@@ -148,7 +150,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     cmp r12, 3
     jb .pfc_call
     mov rdi, [rbx + 16]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pfc_fail
     mov rdx, rax
 .pfc_call:
@@ -455,7 +457,7 @@ DEF_FUNC posix_statvfs, PSV_FRAME
 
 .psv_fd:
     mov rdi, [rbp - PSV_PATH]
-    call posix_int_arg
+    call posix_path_fd_arg
     ERR_M1 .psv_fail
     mov edi, eax
     lea rsi, [rbp - PSV_BUF]

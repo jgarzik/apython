@@ -26,6 +26,8 @@
 %include "posixpath.inc"
 %include "audit.inc"
 
+extern posix_pid_arg
+extern posix_off_arg
 extern obj_as_c_long
 extern mem_fits
 extern audit_emit_typed
@@ -246,11 +248,11 @@ DEF_FUNC_LOCAL posixid_setpgid, SPG_FRAME
     jne .spg_args
     mov rbx, rdi
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .spg_fail
     mov [rbp - SPG_PGRP], rax
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .spg_fail
     mov rsi, [rbp - SPG_PGRP]
     mov rdi, rax
@@ -392,7 +394,7 @@ DEF_FUNC_LOCAL posixid_sched_getaffinity, SGA_FRAME
     test rsi, rsi
     jz .sga_have_pid
     mov rdi, [rdi]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .sga_fail
     mov rbx, rax
 .sga_have_pid:
@@ -591,7 +593,7 @@ DEF_FUNC_LOCAL posixid_pread, PR_FRAME
     jne .pr_args
     mov rbx, rdi
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .pr_fail
     test rax, rax
     js .pr_negative
@@ -602,7 +604,7 @@ DEF_FUNC_LOCAL posixid_pread, PR_FRAME
     call bytes_new
     mov [rbp - PR_BUF], rax
     mov rdi, [rbx + 16]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pr_fail_buf
     mov [rbp - PR_OFF], rax
     mov rdi, [rbx]
@@ -680,7 +682,7 @@ DEF_FUNC_LOCAL posixid_pwrite, PW_FRAME
     mov [rbp - PW_DATA], rax
     mov [rbp - PW_LEN], rdx
     mov rdi, [rbx + 16]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pw_fail
     mov [rbp - PW_OFF], rax
     mov rdi, [rbx]
@@ -793,9 +795,6 @@ DEF_FUNC posix_fildes_arg, PFD_FRAME
     mov rdi, [rbp - PFD_ARG]
     call posix_int_arg
     ERR_M1 .release
-    movsxd rcx, eax
-    cmp rcx, rax
-    jne .wide
     test eax, eax
     js .negative
     mov [rbp - PFD_ARG], rax
@@ -807,9 +806,6 @@ DEF_FUNC posix_fildes_arg, PFD_FRAME
 .none:
     SET_EXC exc_TypeError_type, "argument must be an int, or have a fileno() method."
     jmp .fail
-.wide:
-    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
-    jmp .release
 .negative:
     lea rdi, [rel exc_ValueError_type]
     CSTRING rsi, "file descriptor cannot be a negative integer (%d)"
@@ -1003,14 +999,14 @@ DEF_FUNC_LOCAL posixid_sendfile, SF_FRAME
     je .sf_args
 
     mov rdi, [rbp - SF_VCNT]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .sf_fail
     mov [rbp - SF_COUNT], rax
     mov rdi, [rbp - SF_VOFF]
     LOAD_NONE rcx
     cmp rdi, rcx
     je .sf_no_offset
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .sf_fail
     mov [rbp - SF_OFFV], rax
     lea rax, [rbp - SF_OFFV]
@@ -1374,33 +1370,13 @@ DEF_FUNC_LOCAL posixid_sysconf, 16
     push r12
     cmp rsi, 1
     jne .psc_args
-    mov rbx, [rdi]
-    V_TEST_PTR rbx, rax
-    ja .psc_int
-    mov rax, [rbx + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    jne .psc_int
-    ; Look up str in pid_sysconf_table
-    lea r12, [rel pid_sysconf_table]
-.psc_find:
-    mov rsi, [r12]
-    test rsi, rsi
-    jz .psc_unknown
-    lea rdi, [rbx + PyStrObject.data]
-    call str_data_cmp
-    test eax, eax
-    jz .psc_found
-    add r12, 16
-    jmp .psc_find
-.psc_found:
-    mov rbx, [r12 + 8]
-    jmp .psc_call
-.psc_int:
-    mov rdi, rbx
-    call posix_int_arg
-    ERR_M1 .psc_fail
+    mov rdi, [rdi]
+    lea rsi, [rel pid_sysconf_table]
+    extern psys_lookup_name
+    call psys_lookup_name       ; err: rdx == -1 checked below
+    test rdx, rdx
+    js .psc_fail
     mov rbx, rax
-.psc_call:
     call __errno_location
     mov dword [rax], 0
     mov rdi, rbx
@@ -1423,8 +1399,6 @@ DEF_FUNC_LOCAL posixid_sysconf, 16
     pop rbx
     leave
     ret
-.psc_unknown:
-    FAIL exc_ValueError_type, "unrecognized configuration name", .psc_fail
 .psc_args:
     FAIL exc_TypeError_type, "sysconf() takes exactly 1 argument", .psc_fail
 .psc_fail:
@@ -1789,7 +1763,7 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     cmp rsi, 1
     jne .gpi_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .gpi_fail
     mov edi, eax
     call getpgid
@@ -1819,7 +1793,7 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     cmp rsi, 1
     jne .gsi_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .gsi_fail
     mov edi, eax
     call getsid
@@ -2610,7 +2584,7 @@ END_FUNC sched_param_new
 
 ;; pid_extract_sched_param(rdi = Value) -> eax = priority, edx = 0 / -1
 ;; Fails: 0
-DEF_FUNC_LOCAL pid_extract_sched_param, 16
+DEF_FUNC pid_extract_sched_param, 16
     V_TEST_PTR rdi, rax
     ja .pesp_type
     mov rax, [rdi + PyObject.ob_type]
@@ -2630,7 +2604,7 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     SET_EXC exc_OverflowError_type, "sched_priority out of range"
     jmp .pesp_fail
 .pesp_type:
-    SET_EXC exc_TypeError_type, "param must be a sched_param object"
+    SET_EXC exc_TypeError_type, "must have a sched_param object"
 .pesp_fail:
     mov edx, -1
     leave
@@ -2668,7 +2642,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     cmp rsi, 1
     jne .spmin_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .spmin_fail
     mov edi, eax
     call sched_get_priority_min
@@ -2698,7 +2672,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     cmp rsi, 1
     jne .spmax_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .spmax_fail
     mov edi, eax
     call sched_get_priority_max
@@ -2728,7 +2702,7 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     cmp rsi, 1
     jne .sgs_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .sgs_fail
     mov edi, eax
     call sched_getscheduler
@@ -2765,11 +2739,11 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     jne .sss_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .sss_fail
     mov [rbp - SSS_PID], eax
     mov rdi, [rbx + 8]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .sss_fail
     mov [rbp - SSS_POL], eax
     mov rdi, [rbx + 16]
@@ -2817,7 +2791,7 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     cmp rsi, 1
     jne .sgp_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .sgp_fail
     mov edi, eax
     lea rsi, [rbp - SGP_PAR]
@@ -2869,7 +2843,7 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     jne .ssp_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .ssp_fail
     mov r12d, eax
     mov rdi, [rbx + 8]
@@ -2915,7 +2889,7 @@ DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
     cmp rsi, 1
     jne .srri_argerr
     mov rdi, [rdi]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .srri_fail
     mov edi, eax
     lea rsi, [rbp - SRRI_SEC]   ; struct timespec (16 bytes)
@@ -2957,7 +2931,7 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     jne .ssa_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call obj_as_index
+    call posix_pid_arg
     ERR_M1 .ssa_fail
     mov [rbp - SSA_PID], rax
 

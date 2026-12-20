@@ -26,6 +26,7 @@
 %include "attach.inc"
 %include "audit.inc"
 
+extern posix_path_fd_arg
 extern audit_emit_typed
 extern audit_posix_path_val
 %include "syscall.inc"
@@ -78,7 +79,6 @@ extern sys_open
 extern sys_stat
 extern str_data_cmp
 extern bool_false
-extern obj_as_index
 extern sys_dup
 extern sys_lseek
 
@@ -820,7 +820,7 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     mov [rbp - PSD_ISBYTES], rcx    ; a bytes path gets bytes names and paths
     jmp .psd_prefix
 .psd_int_fd:
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .psd_fail
     mov [rbp - PSD_DIRFD], rax
     CSTRING rdi, "os.scandir"

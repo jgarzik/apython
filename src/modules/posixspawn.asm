@@ -12,28 +12,34 @@
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "audit.inc"
+%include "clinic.inc"
+%include "posix.inc"
+%include "posixpath.inc"
 
 extern audit_emit_typed
+extern clinic_bind
+extern exc_SystemError_type
+extern int_unwrap
+extern list_from_iterable
+extern obj_as_c_int
+extern obj_as_c_long
+extern pid_extract_sched_param
+extern posix_int_arg
+extern ps_replace_exc
 extern audit_posix_path_val
 
 extern dict_set_str
 extern str_from_cstr_heap
 extern builtin_func_new
 extern obj_decref
-extern obj_as_index
 extern obj_is_true
 extern set_oserror
-extern set_exception
 extern exc_TypeError_type
-extern str_data_cmp
 extern posix_path_arg
-extern get_iterator
-extern call_iternext
 extern tuple_type
 extern xv_args_env
 extern xv_free
 extern sig_iterable_to_sigset
-extern sched_param_type
 extern posix_spawn
 extern posix_spawnp
 extern posix_spawn_file_actions_init
@@ -49,6 +55,8 @@ extern posix_spawnattr_setsigdefault
 extern posix_spawnattr_setschedparam
 extern posix_spawnattr_setschedpolicy
 extern posix_spawnattr_destroy
+
+PSP_NARGS             equ 10        ; path, argv, env and the keywords
 
 ; Python os.POSIX_SPAWN_* action selectors
 PY_SPAWN_OPEN         equ 0
@@ -67,172 +75,203 @@ C_SPAWN_SETSID        equ 128
 section .text
 
 ;; ============================================================================
-;; psp_parse_file_actions(rdi = iterable Value, rsi = posix_spawn_file_actions_t*)
-;;   -> 0 / -1
+;; psp_file_action(rdi = one action, rsi = posix_spawn_file_actions_t*)
+;;   -> rax = 0, with it added
 ;; Fails: -1
 ;; ============================================================================
 PFA_FA    equ 8
-PFA_ITER  equ 16
-PFA_ITEM  equ 24
-PFA_FD1   equ 32
-PFA_FD2   equ 40
-PFA_FLAG  equ 48
-PFA_MODE  equ 56
-PFA_POWN  equ 64
-PFA_PSTR  equ 72
-PFA_FRAME equ 80            ; + 2 pushes = 96
-DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
+PFA_FD    equ 16
+PFA_FLAG  equ 24
+PFA_OWNED equ 32
+PFA_PATH  equ 40
+PFA_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL psp_file_action, PFA_FRAME
     push rbx
-    push r12
     mov [rbp - PFA_FA], rsi
-
-    call get_iterator
-    ERR_NULL .pfa_fail
-    mov [rbp - PFA_ITER], rax
-    mov r12, rax
-
-.pfa_loop:
-    mov rdi, r12
-    call call_iternext          ; err: checked at .pfa_end
-    test rax, rax
-    jz .pfa_end
-    mov [rbp - PFA_ITEM], rax
-    V_TEST_PTR rax, rcx
-    ja .pfa_bad_type
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, tuple_type
-    jne .pfa_bad_type
-    mov rbx, [rax + PyTupleObject.ob_size]
-    test rbx, rbx
-    jz .pfa_bad_type
-
-    ; Action code = tuple[0]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rdx]
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
-
+    V_TEST_PTR rdi, rax
+    ja .not_tuple
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, tuple_type
+    je .tuple
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jz .not_tuple
+.tuple:
+    cmp qword [rdi + PyTupleObject.ob_size], 0
+    je .not_tuple
+    mov rbx, rdi
+    mov rdi, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rdi]
+    call obj_as_c_long          ; err: rdx is negative then
+    test rdx, rdx
+    js .fail
     cmp rax, PY_SPAWN_OPEN
-    je .pfa_open
+    je .open
     cmp rax, PY_SPAWN_CLOSE
-    je .pfa_close
+    je .close
     cmp rax, PY_SPAWN_DUP2
-    je .pfa_dup2
-    jmp .pfa_bad_type
+    je .dup2
+    FAIL exc_TypeError_type, "Unknown file_actions identifier", .fail
 
-.pfa_open:
-    cmp rbx, 5
-    jne .pfa_bad_type
-    mov rax, [rbp - PFA_ITEM]
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rbx + 8]          ; fd
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
-    mov [rbp - PFA_FD1], rax
-    mov rdi, [rbx + 24]         ; oflag
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
-    mov [rbp - PFA_FLAG], rax
-    mov rdi, [rbx + 32]         ; mode
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
-    mov [rbp - PFA_MODE], rax
-    mov qword [rbp - PFA_POWN], 0
-    mov rdi, [rbx + 16]         ; path
+.open:
+    cmp qword [rbx + PyTupleObject.ob_size], 5
+    jne .bad_open
+    mov edi, 1
+    call .int_item
+    js .fail
+    mov [rbp - PFA_FD], rax
+    mov rdi, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rdi + 2*8]
     xor esi, esi
     mov edx, -1
     call posix_path_arg
-    ERR_NULL .pfa_item_fail
-    mov [rbp - PFA_PSTR], rax
-    mov [rbp - PFA_POWN], rdx
+    ERR_NULL .fail
+    mov [rbp - PFA_PATH], rax
+    mov [rbp - PFA_OWNED], rdx
+    mov edi, 3
+    call .int_item
+    js .open_release
+    mov [rbp - PFA_FLAG], rax
+    ; The mode keeps its low bits, and has to be an int and not just index.
+    mov rdi, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rdi + 4*8]
+    call int_unwrap
+    cmp edx, INT_KIND_NONE
+    je .bad_mode
+    mov eax, edi
+    cmp edx, INT_KIND_I64
+    je .have_mode
+    mov rcx, [rdi + PyIntObject.d]
+    mov eax, [rcx]
+    mov ecx, eax
+    neg ecx
+    cmp dword [rdi + PyIntObject.size], 0
+    cmovl eax, ecx
+.have_mode:
     mov rdi, [rbp - PFA_FA]
-    mov esi, [rbp - PFA_FD1]
-    mov rdx, [rbp - PFA_PSTR]
+    mov esi, [rbp - PFA_FD]
+    mov rdx, [rbp - PFA_PATH]
     mov ecx, [rbp - PFA_FLAG]
-    mov r8d, [rbp - PFA_MODE]
+    mov r8d, eax
     call posix_spawn_file_actions_addopen
     mov ebx, eax
-    mov rdi, [rbp - PFA_POWN]
-    test rdi, rdi
-    jz .pfa_open_no_own
-    call obj_decref
-.pfa_open_no_own:
-    test ebx, ebx
-    jnz .pfa_oserr
-    jmp .pfa_next
+    POSIX_PATH_DONE [rbp - PFA_OWNED]
+    mov eax, ebx
+    jmp .added
+.bad_mode:
+    SET_EXC exc_TypeError_type, "A open file_action tuple must have 5 elements"
+.open_release:
+    POSIX_PATH_DONE [rbp - PFA_OWNED]
+    jmp .fail
 
-.pfa_close:
-    cmp rbx, 2
-    jne .pfa_bad_type
-    mov rax, [rbp - PFA_ITEM]
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rbx + 8]
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
+.close:
+    cmp qword [rbx + PyTupleObject.ob_size], 2
+    jne .bad_close
+    mov edi, 1
+    call .int_item
+    js .fail
     mov rdi, [rbp - PFA_FA]
     mov esi, eax
     call posix_spawn_file_actions_addclose
-    test eax, eax
-    jnz .pfa_oserr_eax
-    jmp .pfa_next
+    jmp .added
 
-.pfa_dup2:
-    cmp rbx, 3
-    jne .pfa_bad_type
-    mov rax, [rbp - PFA_ITEM]
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov rdi, [rbx + 8]
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
-    mov [rbp - PFA_FD1], rax
-    mov rdi, [rbx + 16]
-    call obj_as_index
-    ERR_M1 .pfa_item_fail
+.dup2:
+    cmp qword [rbx + PyTupleObject.ob_size], 3
+    jne .bad_dup2
+    mov edi, 1
+    call .int_item
+    js .fail
+    mov [rbp - PFA_FD], rax
+    mov edi, 2
+    call .int_item
+    js .fail
     mov rdi, [rbp - PFA_FA]
-    mov esi, [rbp - PFA_FD1]
+    mov esi, [rbp - PFA_FD]
     mov edx, eax
     call posix_spawn_file_actions_adddup2
+
+.added:                         ; eax = 0 or an errno
     test eax, eax
-    jnz .pfa_oserr_eax
-
-.pfa_next:
-    mov rdi, [rbp - PFA_ITEM]
-    DECREF_V rdi, rcx
-    jmp .pfa_loop
-
-.pfa_end:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .pfa_fail_iter
-    mov rdi, r12
-    call obj_decref
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.pfa_oserr_eax:
-    mov ebx, eax
-.pfa_oserr:
-    mov edi, ebx
+    jz .out
+    mov edi, eax
     xor esi, esi
     call set_oserror
-    jmp .pfa_item_fail
-.pfa_bad_type:
-    SET_EXC exc_TypeError_type, "Each file_actions element must be a valid action tuple"
-.pfa_item_fail:
-    mov rdi, [rbp - PFA_ITEM]
-    DECREF_V rdi, rcx
-.pfa_fail_iter:
-    mov rdi, r12
-    call obj_decref
-.pfa_fail:
+    jmp .fail
+.bad_open:
+    FAIL exc_TypeError_type, "A open file_action tuple must have 5 elements", .fail
+.bad_close:
+    FAIL exc_TypeError_type, "A close file_action tuple must have 2 elements", .fail
+.bad_dup2:
+    FAIL exc_TypeError_type, "A dup2 file_action tuple must have 3 elements", .fail
+.not_tuple:
+    SET_EXC exc_TypeError_type, "Each file_actions element must be a non-empty tuple"
+.fail:
     mov rax, -1
+.out:
+    pop rbx
+    leave
+    ret
+
+; edi = an index into the tuple -> rax = that item as a C int; SF set when it
+; is none, with the error pending.
+.int_item:
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rax + rdi*8]
+    sub rsp, 8
+    call obj_as_c_int           ; err: the flags say
+    add rsp, 8
+    test rdx, rdx
+    ret
+END_FUNC psp_file_action
+
+;; ============================================================================
+;; psp_file_actions(rdi = the argument, rsi = posix_spawn_file_actions_t*)
+;;   -> rax = 0, with every action in it added
+;; Fails: -1
+;; ============================================================================
+PFS_FA    equ 8
+PFS_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL psp_file_actions, PFS_FRAME
+    push rbx
+    push r12
+    mov [rbp - PFS_FA], rsi
+    call list_from_iterable
+    ERR_NULL .not_iterable
+    mov rbx, rax
+    xor r12d, r12d
+.each:
+    cmp r12, [rbx + PyListObject.ob_size]
+    jae .done
+    mov rax, [rbx + PyListObject.ob_item]
+    mov rdi, [rax + r12*8]
+    mov rsi, [rbp - PFS_FA]
+    call psp_file_action
+    ERR_M1 .release
+    inc r12
+    jmp .each
+.done:
+    xor eax, eax
+.release:
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    jmp .out
+.not_iterable:
+    ; A TypeError is reworded; anything else is the iterator's own.
+    mov rax, [gs:ThreadState.current_exception]
+    lea rdi, [rel exc_TypeError_type]
+    cmp [rax + PyObject.ob_type], rdi
+    jne .fail
+    CSTRING rsi, "file_actions must be a sequence or None"
+    call ps_replace_exc
+.fail:
+    mov rax, -1
+.out:
     pop r12
     pop rbx
     leave
     ret
-END_FUNC psp_parse_file_actions
+END_FUNC psp_file_actions
 
 ;; ============================================================================
 ;; posix_spawn_common(rdi = args, rsi = nargs, edx = is_spawnp) -> pid or 0
@@ -240,8 +279,6 @@ END_FUNC psp_parse_file_actions
 ;; ============================================================================
 PSC_IS_P    equ 8
 PSC_ARGS    equ 16
-PSC_NPOS    equ 24
-PSC_KW      equ 32
 PSC_PATH    equ 40
 PSC_POWN    equ 48
 PSC_ARGV    equ 56
@@ -251,7 +288,7 @@ PSC_HAS_FA  equ 80
 PSC_HAS_AT  equ 88
 PSC_PID     equ 96
 PSC_SPARM   equ 104         ; struct sched_param (4 bytes)
-PSC_KW_FA   equ 112
+PSC_KW_FA   equ 112         ; the keyword arguments, 0 when not given
 PSC_KW_PG   equ 120
 PSC_KW_RST  equ 128
 PSC_KW_SID  equ 136
@@ -261,145 +298,43 @@ PSC_KW_SCH  equ 160
 PSC_FA      equ 240         ; posix_spawn_file_actions_t (80 bytes)
 PSC_ATTR    equ 576         ; posix_spawnattr_t (336 bytes)
 PSC_SIGSET  equ 704         ; sigset_t (128 bytes)
-PSC_FRAME   equ 720         ; + 2 pushes = 736, 16-aligned
+PSC_SLOTS   equ PSC_SIGSET + PSP_NARGS*8    ; what clinic_bind fills in
+PSC_FRAME   equ ((PSC_SLOTS + 15) / 16) * 16 ; + 2 pushes = 16-aligned
 DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     push rbx
     push r12
 
     mov [rbp - PSC_IS_P], rdx
-    mov [rbp - PSC_ARGS], rdi
     mov qword [rbp - PSC_POWN], 0
     mov qword [rbp - PSC_ARGV], 0
     mov qword [rbp - PSC_ENVP], 0
     mov qword [rbp - PSC_FLAGS], 0
     mov qword [rbp - PSC_HAS_FA], 0
     mov qword [rbp - PSC_HAS_AT], 0
-    mov qword [rbp - PSC_KW_FA], 0
-    mov qword [rbp - PSC_KW_PG], 0
-    mov qword [rbp - PSC_KW_RST], 0
-    mov qword [rbp - PSC_KW_SID], 0
-    mov qword [rbp - PSC_KW_SMK], 0
-    mov qword [rbp - PSC_KW_SDF], 0
-    mov qword [rbp - PSC_KW_SCH], 0
+    test edx, edx
+    lea rdx, [rel psp_spec]
+    lea rax, [rel psp_spec_p]
+    cmovnz rdx, rax
+    lea rcx, [rbp - PSC_SLOTS]
+    call clinic_bind
+    ERR_M1 .psc_cleanup_fail
+    lea rax, [rbp - PSC_SLOTS]
+    mov [rbp - PSC_ARGS], rax
+    mov rcx, [rax + 3*8]
+    mov [rbp - PSC_KW_FA], rcx
+    mov rcx, [rax + 4*8]
+    mov [rbp - PSC_KW_PG], rcx
+    mov rcx, [rax + 5*8]
+    mov [rbp - PSC_KW_RST], rcx
+    mov rcx, [rax + 6*8]
+    mov [rbp - PSC_KW_SID], rcx
+    mov rcx, [rax + 7*8]
+    mov [rbp - PSC_KW_SMK], rcx
+    mov rcx, [rax + 8*8]
+    mov [rbp - PSC_KW_SDF], rcx
+    mov rcx, [rax + 9*8]
+    mov [rbp - PSC_KW_SCH], rcx
 
-    ; Extract pending keyword names
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov [rbp - PSC_KW], rax
-    mov rdx, rsi
-    test rax, rax
-    jz .psc_check_pos
-    sub rdx, [rax + PyTupleObject.ob_size]
-.psc_check_pos:
-    mov [rbp - PSC_NPOS], rdx
-    cmp rdx, 3
-    jne .psc_argerr
-
-    ; Parse keyword arguments if present
-    mov rax, [rbp - PSC_KW]
-    test rax, rax
-    jz .psc_kw_done
-    mov r12, [rax + PyTupleObject.ob_size]
-    xor ebx, ebx
-.psc_kw_loop:
-    cmp rbx, r12
-    jge .psc_kw_done
-    mov rax, [rbp - PSC_KW]
-    mov rcx, [rax + PyTupleObject.ob_item]
-    mov r8, [rcx + rbx*8]
-    ; Value at args[npos + rbx]
-    mov r9, [rbp - PSC_NPOS]
-    add r9, rbx
-    mov rax, [rbp - PSC_ARGS]
-    mov r9, [rax + r9*8]
-
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "file_actions"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k1
-    mov [rbp - PSC_KW_FA], r9
-    jmp .psc_kw_next
-.psc_k1:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "setpgroup"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k2
-    mov [rbp - PSC_KW_PG], r9
-    jmp .psc_kw_next
-.psc_k2:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "resetids"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k3
-    mov [rbp - PSC_KW_RST], r9
-    jmp .psc_kw_next
-.psc_k3:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "setsid"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k4
-    mov [rbp - PSC_KW_SID], r9
-    jmp .psc_kw_next
-.psc_k4:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "setsigmask"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k5
-    mov [rbp - PSC_KW_SMK], r9
-    jmp .psc_kw_next
-.psc_k5:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "setsigdef"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_k6
-    mov [rbp - PSC_KW_SDF], r9
-    jmp .psc_kw_next
-.psc_k6:
-    push r9
-    push r8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "scheduler"
-    call str_data_cmp
-    pop r8
-    pop r9
-    test eax, eax
-    jnz .psc_badkw
-    mov [rbp - PSC_KW_SCH], r9
-.psc_kw_next:
-    inc rbx
-    jmp .psc_kw_loop
-
-.psc_kw_done:
     ; 1. Convert path (args[0])
     mov rax, [rbp - PSC_ARGS]
     mov rdi, [rax]
@@ -412,6 +347,28 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     ERR_NULL .psc_cleanup_fail
     mov [rbp - PSC_PATH], rax
     mov [rbp - PSC_POWN], rdx
+
+    ; resetids
+    mov rdi, [rbp - PSC_KW_RST]
+    test rdi, rdi
+    jz .psc_no_rst
+    call obj_is_true
+    ERR_M1 .psc_cleanup_fail
+    test eax, eax
+    jz .psc_no_rst
+    or qword [rbp - PSC_FLAGS], C_SPAWN_RESETIDS
+.psc_no_rst:
+
+    ; setsid
+    mov rdi, [rbp - PSC_KW_SID]
+    test rdi, rdi
+    jz .psc_no_sid
+    call obj_is_true
+    ERR_M1 .psc_cleanup_fail
+    test eax, eax
+    jz .psc_no_sid
+    or qword [rbp - PSC_FLAGS], C_SPAWN_SETSID
+.psc_no_sid:
 
     ; 2. argv and the environment (args[1], args[2])
     mov rax, [rbp - PSC_ARGS]
@@ -454,7 +411,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     mov qword [rbp - PSC_HAS_FA], 1
     mov rdi, [rbp - PSC_KW_FA]
     lea rsi, [rbp - PSC_FA]
-    call psp_parse_file_actions
+    call psp_file_actions
     ERR_M1 .psc_cleanup_fail
 .psc_no_fa:
 
@@ -465,36 +422,11 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     jnz .psc_oserr_eax
     mov qword [rbp - PSC_HAS_AT], 1
 
-    ; resetids
-    mov rdi, [rbp - PSC_KW_RST]
-    test rdi, rdi
-    jz .psc_no_rst
-    call obj_is_true
-    ERR_M1 .psc_cleanup_fail
-    test eax, eax
-    jz .psc_no_rst
-    or qword [rbp - PSC_FLAGS], C_SPAWN_RESETIDS
-.psc_no_rst:
-
-    ; setsid
-    mov rdi, [rbp - PSC_KW_SID]
-    test rdi, rdi
-    jz .psc_no_sid
-    call obj_is_true
-    ERR_M1 .psc_cleanup_fail
-    test eax, eax
-    jz .psc_no_sid
-    or qword [rbp - PSC_FLAGS], C_SPAWN_SETSID
-.psc_no_sid:
-
     ; setpgroup
     mov rdi, [rbp - PSC_KW_PG]
     test rdi, rdi
     jz .psc_no_pg
-    LOAD_NONE rax
-    cmp rdi, rax
-    je .psc_no_pg
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]
     mov esi, eax
@@ -534,47 +466,31 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     or qword [rbp - PSC_FLAGS], C_SPAWN_SETSIGDEF
 .psc_no_sdf:
 
-    ; scheduler = (policy_or_None, sched_param)
+    ; scheduler = (policy or None, sched_param)
     mov rdi, [rbp - PSC_KW_SCH]
     test rdi, rdi
     jz .psc_no_sch
-    LOAD_NONE rax
-    cmp rdi, rax
-    je .psc_no_sch
     V_TEST_PTR rdi, rcx
-    ja .psc_bad_sch
+    ja .psc_sch_type
     mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .psc_bad_sch
+    IS_TYPE rcx, tuple_type
+    je .psc_sch_tuple
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jz .psc_sch_type
+.psc_sch_tuple:
     cmp qword [rdi + PyTupleObject.ob_size], 2
     jne .psc_bad_sch
     mov rbx, [rdi + PyTupleObject.ob_item]
-    ; param = rbx[1] must be sched_param
     mov rdi, [rbx + 8]
-    V_TEST_PTR rdi, rcx
-    ja .psc_bad_sch
-    mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel sched_param_type]
-    cmp rcx, rdx
-    jne .psc_bad_sch
-    mov rcx, [rdi + PyTupleObject.ob_item]
-    mov rdi, [rcx]
-    call obj_as_index
-    ERR_M1 .psc_cleanup_fail
+    call pid_extract_sched_param    ; err: edx == -1 checked below
+    cmp edx, -1
+    je .psc_cleanup_fail
     mov [rbp - PSC_SPARM], eax
-    lea rdi, [rbp - PSC_ATTR]
-    lea rsi, [rbp - PSC_SPARM]
-    call posix_spawnattr_setschedparam
-    test eax, eax
-    jnz .psc_oserr_eax
-    or qword [rbp - PSC_FLAGS], C_SPAWN_SETSCHEDPARAM
-    ; policy = rbx[0]
     mov rdi, [rbx]
     LOAD_NONE rax
     cmp rdi, rax
-    je .psc_no_sch
-    call obj_as_index
+    je .psc_sch_param
+    call posix_int_arg
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]
     mov esi, eax
@@ -582,6 +498,13 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     test eax, eax
     jnz .psc_oserr_eax
     or qword [rbp - PSC_FLAGS], C_SPAWN_SETSCHEDULER
+.psc_sch_param:
+    lea rdi, [rbp - PSC_ATTR]
+    lea rsi, [rbp - PSC_SPARM]
+    call posix_spawnattr_setschedparam
+    test eax, eax
+    jnz .psc_oserr_eax
+    or qword [rbp - PSC_FLAGS], C_SPAWN_SETSCHEDPARAM
 .psc_no_sch:
 
     ; Apply flags to spawnattr
@@ -639,14 +562,10 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     xor esi, esi
     call set_oserror
     jmp .psc_cleanup_fail
+.psc_sch_type:
+    FAIL exc_SystemError_type, "new style getargs format but argument is not a tuple", .psc_cleanup_fail
 .psc_bad_sch:
-    SET_EXC exc_TypeError_type, "scheduler must be a (policy, sched_param) 2-tuple"
-    jmp .psc_cleanup_fail
-.psc_badkw:
-    SET_EXC exc_TypeError_type, "posix_spawn() got an unexpected keyword argument"
-    jmp .psc_cleanup_fail
-.psc_argerr:
-    SET_EXC exc_TypeError_type, "posix_spawn() takes 3 positional arguments"
+    SET_EXC exc_TypeError_type, "A scheduler tuple must have two elements"
 .psc_cleanup_fail:
     call .psc_cleanup_res
     RET_NULL
@@ -750,6 +669,11 @@ psp_n_spawnp:      db "posix_spawnp", 0
 psp_c_OPEN:        db "POSIX_SPAWN_OPEN", 0
 psp_c_CLOSE:       db "POSIX_SPAWN_CLOSE", 0
 psp_c_DUP2:        db "POSIX_SPAWN_DUP2", 0
+
+CLINIC_SPEC psp_spec, "posix_spawn", 3, 3, 3, 3, "file_actions", "setpgroup", "resetids", "setsid", "setsigmask", \
+    "setsigdef", "scheduler"
+CLINIC_SPEC psp_spec_p, "posix_spawnp", 3, 3, 3, 3, "file_actions", "setpgroup", "resetids", "setsid", "setsigmask", \
+    "setsigdef", "scheduler"
 
 align 8
 psp_consts:

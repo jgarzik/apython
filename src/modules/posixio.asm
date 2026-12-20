@@ -13,6 +13,10 @@
 %include "errno.inc"
 %include "audit.inc"
 
+extern posix_uint_arg
+extern posix_path_fd_arg
+extern posix_off_arg
+extern posix_int_arg
 extern audit_emit_typed
 extern audit_posix_path_val
 extern audit_hook_count
@@ -120,7 +124,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_parse_fd:
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_FD], rax
 
@@ -129,14 +133,14 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     jz .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + ARG2]
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_OFF], rax
     cmp qword [rbp - IOV_NARGS], 4
     jl .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + ARG3]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_FLAGS], rax
 
@@ -540,13 +544,13 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 .zc_convert:
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_SRC], rax
 
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax + ARG1]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_DST], rax
 
@@ -564,7 +568,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_osrc
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_OSRC], rax
     lea rax, [rbp - ZC_OSRC]
@@ -577,7 +581,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_odst
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_ODST], rax
     lea rax, [rbp - ZC_ODST]
@@ -587,7 +591,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_FLG_V]
     test rdi, rdi
     jz .zc_retry
-    call obj_as_index
+    call posix_uint_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_FLAGS], rax
 
@@ -638,7 +642,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     call set_oserror
     jmp .zc_fail
 .zc_neg:
-    SET_EXC exc_ValueError_type, "count must be non-negative"
+    SET_EXC exc_ValueError_type, "negative value for 'count' not allowed"
     jmp .zc_fail
 .zc_badkw:
     SET_EXC exc_TypeError_type, "unexpected keyword argument"
@@ -760,7 +764,7 @@ DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     ret
 .pof_int:
     mov rdi, rbx
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pof_err
     mov rcx, [rbp - POF_ISFD]
     mov qword [rcx], 1
@@ -1000,7 +1004,7 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     jl .sxa_do
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 24]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .sxa_fail
     mov [rbp - XA_FLAGS], rax
 

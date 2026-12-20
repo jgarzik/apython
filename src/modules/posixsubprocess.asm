@@ -24,7 +24,6 @@ extern clinic_bind
 extern core_publish_str
 extern dict_new
 extern environ
-extern exc_OverflowError_type
 extern exc_RuntimeError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -111,30 +110,10 @@ FD_CLOEXEC_    equ 1
 section .text
 
 ;; ============================================================================
-;; ps_int(rdi = a Value) -> rax = it as a C int
-;; Fails: -1
-;; ============================================================================
-DEF_FUNC_LOCAL ps_int
-    call posix_int_arg
-    ERR_M1 .fail
-    movsxd rcx, eax
-    cmp rcx, rax
-    jne .range
-    leave
-    ret
-.range:
-    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
-.fail:
-    mov rax, -1
-    leave
-    ret
-END_FUNC ps_int
-
-;; ============================================================================
 ;; ps_replace_exc(rdi = an exception type, rsi = a message) -> nothing
 ;; Raise this in place of what is pending.
 ;; ============================================================================
-DEF_FUNC_LOCAL ps_replace_exc
+DEF_FUNC ps_replace_exc
     push rdi
     push rsi
     call exc_fetch
@@ -853,7 +832,7 @@ DEF_FUNC_LOCAL ps_fork_exec, PFE_FRAME
     ERR_M1 .fail
     jmp .store
 .int:
-    call ps_int
+    call posix_int_arg
     ERR_M1 .fail
 .store:
     mov [rbp - PFE_TAB + rbx*8], rax
