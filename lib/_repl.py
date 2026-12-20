@@ -21,6 +21,20 @@ class Console(code.InteractiveConsole):
         except (ValueError, OSError):
             raise EOFError
         if line == "":
+            if self.buffer:
+                # What was begun is all there will be.  The prompt that follows
+                # is at the end of the input too.
+                source = "\n".join(self.buffer)
+                self.resetbuffer()
+                sys.stderr.write("\n")
+                try:
+                    program = compile(source + "\n", self.filename, "single")
+                except (SyntaxError, ValueError, OverflowError):
+                    self.showsyntaxerror(self.filename)
+                else:
+                    self.runcode(program)
+                sys.stdout.flush()
+                sys.stderr.write(sys.ps1)
             raise EOFError
         return line.removesuffix("\n")
 
