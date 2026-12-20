@@ -5,11 +5,7 @@
 Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
 entry in the commit that fixes it and adds its test.
 
-### Cause not yet known
-
-- `test_zipfile` `PyZipFileTests.test_write_pyfile_bad_syntax` failed once in
-  a parallel sweep (empty output where `SyntaxError` was expected) and passed
-  three runs alone.
+None known.
 
 ## Performance
 

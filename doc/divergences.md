@@ -67,10 +67,10 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
-- **`ThreadPoolExecutor` may start a worker it did not need.** A future's
-  result is readable before its worker has marked itself idle, and with no GIL
-  a second `submit` can fall in between. CPython's own
-  `test_idle_thread_reuse` asserts that it does not.
+- **An executor may start a worker it did not need.** A future's result is
+  readable before its worker is marked idle, and with no GIL a second `submit`
+  can fall in between. CPython's own `test_idle_thread_reuse` and
+  `test_idle_process_reuse_one` assert that it does not.
 - **`unittest.mock` counts calls without a lock.** `call_count += 1` in
   several threads at once can lose one, as on any build without a GIL.
   `test_to_thread_concurrent` in CPython's `test_asyncio` can fail of it.
