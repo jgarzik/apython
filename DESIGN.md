@@ -380,6 +380,12 @@ directories.
   exists, so they never raise. They record the first error with
   `comp_error()` and return `0`; `compile.asm` installs the exception after
   freeing the arenas.
+- **A refused source is parsed again, for its message.** The parser stops
+  where it can go no further, which is seldom what CPython complains of.
+  `synerr.asm` runs CPython's grammar with its rules for mistakes, from
+  tables that `make regen` builds out of `synerr.gram`, and what it finds
+  replaces the error. It never runs for a source that compiles, and the
+  messages in `parse*.asm` stand only where it finds nothing.
 - **Arenas, not refcounts.** AST nodes are fixed-size records addressed by
   index, and constants live in an object arena. `CompUnit.names` and
   `.consts` borrow from that arena; enter values through `comp_intern_cstr`
