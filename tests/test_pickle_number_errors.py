@@ -1,5 +1,6 @@
 # What a pickle says of a number line that does not hold a number: the base
 # that was read, at most 200 characters, and bytes that are not UTF-8.
+import io
 import pickle
 
 LINES = [
@@ -25,3 +26,40 @@ def show(data):
 
 for line in LINES:
     show(line)
+
+
+# A length no bytes can have is refused before memory is asked for; and what a
+# file's readinto() returns has to be an int, not something like one.
+def outcome(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__, str(e)
+
+
+for n in (2**63 - 1, 2**63 - 33, 2**63 - 34, 2**62, 2**63, 2**64 - 1):
+    data = b"\x8e" + n.to_bytes(8, "little") + b"abc."
+    print("BINBYTES8", n, outcome(lambda: pickle.loads(data)))
+
+
+class Five:
+    def __index__(self):
+        return 5
+
+
+class Answers:
+    def __init__(self, answer):
+        self.f = io.BytesIO(b"\x8e" + (70000).to_bytes(8, "little")
+                            + b"q" * 70000 + b".")
+        self.read = self.f.read
+        self.readline = self.f.readline
+        self.answer = answer
+
+    def readinto(self, b):
+        self.f.readinto(b)
+        return self.answer
+
+
+for answer in (None, Five(), "a", 1.5, True, -1, 2**70, 69999, 70000):
+    print("readinto", type(answer).__name__,
+          outcome(lambda: len(pickle.load(Answers(answer)))))

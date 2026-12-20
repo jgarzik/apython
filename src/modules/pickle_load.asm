@@ -56,6 +56,7 @@ extern list_extend_from_array
 extern list_new
 extern list_type
 extern memoryview_from_object
+extern int_is_integer
 extern obj_as_index
 extern obj_decref
 extern obj_getattr_opt
@@ -469,6 +470,10 @@ DEF_FUNC_LOCAL ul_read_into, URI_FRAME
     test r12, r12
     jz .fail_array
     mov rdi, r12
+    call int_is_integer
+    test eax, eax
+    jz .not_int
+    mov rdi, r12
     call obj_as_index           ; err: seen once the count is released
     xchg r12, rax
     DECREF_V rax, rcx
@@ -486,6 +491,11 @@ DEF_FUNC_LOCAL ul_read_into, URI_FRAME
     mov rdi, [rbp - URI_ARG]
     call obj_decref
     jmp .ok
+.not_int:
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    SET_EXC exc_TypeError_type, "an integer is required"
+    jmp .fail_array
 .negative:
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fail_array
@@ -1600,18 +1610,24 @@ END_FUNC ul_read_bytes
 
 ;; ul_counted_bytes(rbx = the unpickler, edi = 1, 4 or 8) -> rax = 0
 ;; Fails: -1
+UCB_HEAD equ 33                 ; what CPython's bytes adds to its contents
 DEF_FUNC_LOCAL ul_counted_bytes
     call ul_read_size           ; err: rdx says
     test rdx, rdx
     js .fail
     test rax, rax
     js .too_long
+    mov rcx, 0x7fffffffffffffff - UCB_HEAD
+    cmp rax, rcx
+    ja .too_large
     mov rdi, rax
     call ul_read_bytes
     ERR_NULL .fail
     mov rdi, rax
     leave
     jmp ul_push
+.too_large:
+    FAIL exc_OverflowError_type, "byte string is too large", .fail
 .too_long:
     lea rdi, [rel exc_OverflowError_type]
     CSTRING rsi, "BINBYTES"
