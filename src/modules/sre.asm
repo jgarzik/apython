@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 extern val_to_i64
+extern obj_as_c_long
 %include "object.inc"
 %include "sre.inc"
 
@@ -14,6 +15,7 @@ extern dict_new
 extern dict_set
 extern module_new
 extern builtin_func_new
+extern builtin_func_new_checked
 extern exc_OverflowError_type
 extern exc_TypeError_type
 
@@ -334,167 +336,119 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     ret
 END_FUNC sre_compile_func
 
-;; ============================================================================
-;; sre_ascii_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; ============================================================================
-DEF_FUNC_LOCAL sre_ascii_iscased_func
-    cmp rsi, 1
-    jne .aic_error
-    mov rax, [rdi]              ; char value (SmallInt payload)
-    ; A-Z or a-z?
-    cmp eax, 'A'
-    jb .aic_false
-    cmp eax, 'Z'
-    jbe .aic_true
-    cmp eax, 'a'
-    jb .aic_false
-    cmp eax, 'z'
-    jbe .aic_true
-.aic_false:
-    xor eax, eax
-    RET_BOOL_RAX
-    leave
-    ret
-.aic_true:
-    mov eax, 1
-    RET_BOOL_RAX
-    leave
-    ret
-.aic_error:
-    SET_EXC exc_TypeError_type, "ascii_iscased() takes 1 argument"
-    leave
-    ret
-END_FUNC sre_ascii_iscased_func
-
-;; ============================================================================
-;; sre_ascii_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; ============================================================================
-DEF_FUNC_LOCAL sre_ascii_tolower_func
-    cmp rsi, 1
-    jne .atl_error
+;; sre_char_arg(rdi = args, rsi = nargs) -> rax = the one argument, a C int
+;; Fails: -1
+DEF_FUNC_LOCAL sre_char_arg
     mov rdi, [rdi]
-    call val_to_i64
-    cmp eax, 'A'
-    jb .atl_done
-    cmp eax, 'Z'
-    ja .atl_done
+    call obj_as_c_long          ; err: rdx, below
+    test edx, edx
+    jnz .fail
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .too_large
+    leave
+    ret
+.too_large:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC sre_char_arg
+
+;; sre_ascii_tolower_func(rdi = args, rsi = nargs) -> rax = an int
+;; Fails: 0
+DEF_FUNC_LOCAL sre_ascii_tolower_func
+    call sre_char_arg
+    ERR_M1 .fail
+    lea ecx, [rax - 'A']
+    cmp ecx, 'Z' - 'A'
+    ja .have
     add eax, 32
-.atl_done:
+.have:
     V_PACK_I64 rax, rdx
     leave
     ret
-.atl_error:
-    SET_EXC exc_TypeError_type, "ascii_tolower() takes 1 argument"
+.fail:
+    RET_NULL
     leave
     ret
 END_FUNC sre_ascii_tolower_func
 
-;; ============================================================================
-;; sre_unicode_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; True iff chr(ch) != chr(ch).lower() or chr(ch) != chr(ch).upper().
-;; ============================================================================
-DEF_FUNC_LOCAL sre_unicode_iscased_func
-    cmp rsi, 1
-    jne .uic_error
-    mov rdi, [rdi]
-    call val_to_i64
-    cmp rax, 128
-    jae .uic_uni
-    cmp eax, 'A'
-    jb .uic_false
-    cmp eax, 'Z'
-    jbe .uic_true
-    cmp eax, 'a'
-    jb .uic_false
-    cmp eax, 'z'
-    jbe .uic_true
-.uic_false:
-    xor eax, eax
-    RET_BOOL_RAX
-    leave
-    ret
-.uic_uni:
-    mov edi, eax
-    extern ucase_find
-    call ucase_find
-    test rax, rax
-    jz .uic_false
-    cmp dword [rax + 24], -1    ; UC_EXP != -1 => multi-char case mapping
-    jne .uic_true
-    cmp dword [rax + 8], 0      ; UC_UPPER delta != 0
-    jne .uic_true
-    cmp dword [rax + 12], 0     ; UC_LOWER delta != 0
-    je .uic_false
-.uic_true:
-    mov eax, 1
-    RET_BOOL_RAX
-    leave
-    ret
-.uic_error:
-    SET_EXC exc_TypeError_type, "unicode_iscased() takes 1 argument"
-    leave
-    ret
-END_FUNC sre_unicode_iscased_func
-
-;; ============================================================================
-;; sre_unicode_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; ============================================================================
+;; sre_unicode_tolower_func(rdi = args, rsi = nargs) -> rax = an int
+;; Fails: 0
 DEF_FUNC_LOCAL sre_unicode_tolower_func
-    cmp rsi, 1
-    jne .utl_error
-    mov rdi, [rdi]
-    call val_to_i64
+    call sre_char_arg
+    ERR_M1 .fail
     mov edi, eax
     extern sre_unicode_tolower
     call sre_unicode_tolower
     V_PACK_I64 rax, rdx
     leave
     ret
-.utl_error:
-    SET_EXC exc_TypeError_type, "unicode_tolower() takes 1 argument"
+.fail:
+    RET_NULL
     leave
     ret
 END_FUNC sre_unicode_tolower_func
 
-;; ============================================================================
-;; sre_getlower_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; _sre.getlower(char, flags) — same as tolower with flag check
-;; ============================================================================
-SGF_S1    equ 8             ; spill slots, by nesting depth
-SGF_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL sre_getlower_func, SGF_FRAME
-    cmp rsi, 2
-    jne .gl_error
-    mov [rbp - SGF_S1], rdi
-    mov rdi, [rdi]             ; args[0] = char
-    call val_to_i64
-    mov rdi, [rbp - SGF_S1]
-    mov [rbp - SGF_S1], rax
-    mov rdi, [rdi + ARG1]         ; args[1] = flags
-    call val_to_i64
-    mov ecx, eax
-    mov rax, [rbp - SGF_S1] ; char
-    ; If ASCII flag, use ASCII tolower
-    test ecx, SRE_FLAG_ASCII
-    jnz .gl_ascii
+;; sre_ascii_iscased_func(rdi = args, rsi = nargs) -> rax = True for a letter
+;; Fails: 0
+DEF_FUNC_LOCAL sre_ascii_iscased_func
+    call sre_char_arg
+    ERR_M1 .fail
+    or eax, 0x20
+    sub eax, 'a'
+    cmp eax, 'z' - 'a'
+    setbe al
+    movzx eax, al
+    RET_BOOL_RAX
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC sre_ascii_iscased_func
+
+;; sre_unicode_iscased_func(rdi = args, rsi = nargs) -> rax = True for a
+;;   character that upper() or lower() changes
+;; Fails: 0
+DEF_FUNC_LOCAL sre_unicode_iscased_func
+    call sre_char_arg
+    ERR_M1 .fail
+    cmp eax, 128
+    jae .unicode
+    or eax, 0x20
+    sub eax, 'a'
+    cmp eax, 'z' - 'a'
+    setbe al
+    movzx eax, al
+    jmp .have
+.unicode:
     mov edi, eax
-    call sre_unicode_tolower
-    jmp .gl_done
-.gl_ascii:
-    cmp eax, 'A'
-    jb .gl_done
-    cmp eax, 'Z'
-    ja .gl_done
-    add eax, 32
-.gl_done:
-    V_PACK_I64 rax, rdx
+    extern ucase_find
+    call ucase_find
+    test rax, rax
+    jz .have
+    mov rcx, rax
+    mov eax, 1
+    cmp dword [rcx + 24], -1    ; UC_EXP: a mapping to several characters
+    jne .have
+    cmp dword [rcx + 8], 0      ; UC_UPPER's delta
+    jne .have
+    cmp dword [rcx + 12], 0     ; UC_LOWER's
+    jne .have
+    xor eax, eax
+.have:
+    RET_BOOL_RAX
     leave
     ret
-.gl_error:
-    SET_EXC exc_TypeError_type, "getlower() takes 2 arguments"
+.fail:
+    RET_NULL
     leave
     ret
-END_FUNC sre_getlower_func
+END_FUNC sre_unicode_iscased_func
 
 ;; ============================================================================
 ;; sre_template_func(PyObject **args, int64_t nargs) -> (rax, edx)
@@ -648,11 +602,10 @@ DEF_FUNC sre_module_create, SMC_FRAME
 
     ; Functions
     MODULE_ADD_FUNC sre_compile_func,        sm_compile_name
-    MODULE_ADD_FUNC sre_ascii_iscased_func,  sm_ascii_iscased
-    MODULE_ADD_FUNC sre_ascii_tolower_func,  sm_ascii_tolower
-    MODULE_ADD_FUNC sre_unicode_iscased_func, sm_unicode_iscased
-    MODULE_ADD_FUNC sre_unicode_tolower_func, sm_unicode_tolower
-    MODULE_ADD_FUNC sre_getlower_func,       sm_getlower
+    MODULE_ADD_FUNC_N sre_ascii_iscased_func, sm_ascii_iscased, 1, 1
+    MODULE_ADD_FUNC_N sre_ascii_tolower_func, sm_ascii_tolower, 1, 1
+    MODULE_ADD_FUNC_N sre_unicode_iscased_func, sm_unicode_iscased, 1, 1
+    MODULE_ADD_FUNC_N sre_unicode_tolower_func, sm_unicode_tolower, 1, 1
     MODULE_ADD_FUNC sre_getcodesize_func,    sm_getcodesize
     MODULE_ADD_FUNC sre_template_func,       sm_template
 
@@ -698,7 +651,6 @@ sm_ascii_iscased:   db "ascii_iscased", 0
 sm_ascii_tolower:   db "ascii_tolower", 0
 sm_unicode_iscased: db "unicode_iscased", 0
 sm_unicode_tolower: db "unicode_tolower", 0
-sm_getlower:        db "getlower", 0
 sm_getcodesize:     db "getcodesize", 0
 
 sm_template:        db "template", 0

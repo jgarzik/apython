@@ -1,0 +1,102 @@
+"""What some C functions say of arguments they cannot use."""
+import _codecs
+import _imp
+import _sre
+import _thread
+import array
+import datetime
+import os
+import pickle
+import random
+import sqlite3
+import warnings
+
+warnings.simplefilter("ignore")
+
+
+def show(label, f, *args):
+    try:
+        r = repr(f(*args))
+    except Exception as e:
+        r = "%s: %s" % (type(e).__name__, e)
+    print(label, r)
+
+
+class B(bytes):
+    class Inner(float):
+        pass
+
+
+class L(list):
+    pass
+
+
+class D(datetime.date):
+    pass
+
+
+# A bound builtin goes by the class it was reached through.
+for f in (L().append, [].append, B.fromhex, bytes.fromhex, B.Inner.fromhex, D.today, B(b"").hex,
+          L.__init_subclass__, L.mro, dict.fromkeys, str.maketrans, len, L().__len__):
+    print(f.__name__, f.__qualname__)
+show("B.fromhex", B.fromhex)
+show("B.fromhex", B.fromhex, "a", "b")
+show("bytes.fromhex", bytes.fromhex)
+show("Inner.fromhex", B.Inner.fromhex, 1, 2)
+show("D.today", D.today, 1)
+show("datetime.today", datetime.datetime.today, 1)
+show("fromisoformat", D.fromisoformat)
+
+
+# __get__() of a method checks what it is given as the attribute lookup does.
+for label, method in ("set.add", set.add), ("int.__add__", int.__add__):
+    for args in (0.5,), (None,), (None, None), (None, str), (), (1, 2, 3), ("a", int):
+        show(label, method.__get__, *args)
+show("set.add", set.add.__get__({1}), 2)
+show("int.__add__", int.__add__.__get__(True), 2)
+show("int.__add__", int.__add__, "a", 2)
+
+
+class Borrowed:
+    add = set.add
+    __add__ = int.__add__
+
+
+show("Borrowed", lambda: Borrowed().add)
+show("Borrowed", lambda: Borrowed().__add__)
+show("Borrowed", lambda: Borrowed() + 1)
+
+show("open", open, os.devnull, "rb", 2**34)
+show("enumerate", lambda: list(enumerate("ab", True)))
+show("enumerate", enumerate, "ab", 1.5)
+show("list.index", [0, 0].index, 0, True)
+show("tuple.index", (0, 0).index, 0, True)
+print("__index__" in vars(bool), True.__index__())
+show("complex", complex, "\u0661_\u0662+\u0663j")
+show("complex", complex, "\u0661__\u0662")
+for f in _thread.allocate, _thread.allocate_lock:
+    show("allocate", f, 1)
+    print(f.__name__)
+for name in "ascii_iscased", "ascii_tolower", "unicode_iscased", "unicode_tolower":
+    f = getattr(_sre, name)
+    for args in ("a",), (), (65, 1), (2**31,), (-2**40,), (1.5,):
+        show(name, f, *args)
+    print([f(c) for c in (64, 65, 90, 91, 97, 122, 123, 0xe9, 0xc9, 0x130, 0xdf, 0x1234, 0x10ffff)])
+print(hasattr(_sre, "getlower"))
+show("is_builtin", _imp.is_builtin, object)
+show("source_hash", _imp.source_hash, "a", b"")
+show("source_hash", _imp.source_hash, 1, "a")
+show("fix", _imp._fix_co_filename, 1, "a")
+show("fix", _imp._fix_co_filename, show.__code__, 1)
+show("charmap_build", _codecs.charmap_build, 1)
+show("randbytes", random.randbytes, 2**62)
+show("getrandbits", random.getrandbits, -1)
+show("getrandbits", random.getrandbits, -2**40)
+con = sqlite3.connect(":memory:")
+show("connection", con)
+show("connection", con, 1)
+show("connection", con, "a", 2)
+print(type(con("select 1")))
+con.close()
+a = array.array("u", "ab")
+show("array", array._array_reconstructor, array.array, "u", 20, b"\xff\xff\xff\xff")

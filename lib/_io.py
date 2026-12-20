@@ -775,6 +775,8 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
                         % type(mode).__name__)
     if not isinstance(buffering, int):
         raise TypeError("invalid buffering: %r" % buffering)
+    if not -2**31 <= buffering < 2**31:
+        raise OverflowError("Python int too large to convert to C int")
     if encoding is not None and not isinstance(encoding, str):
         raise TypeError("invalid encoding: %r" % encoding)
     if errors is not None and not isinstance(errors, str):

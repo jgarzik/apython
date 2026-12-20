@@ -102,10 +102,11 @@ END_FUNC set_final_base
 
 ;; ============================================================================
 ;; set_descriptor_receiver(rdi = the PyBuiltinObject, rsi = the receiver
-;;                         Value)
+;;                         Value, edx = 1 when it was to be bound to it, 0
+;;                         when it was called with it)
 ;;   -> rax = 0, always, with the TypeError pending
 ;;
-;; CPython has two wordings here, and which one you get says what kind of
+;; CPython has two wordings for a call, and which one you get says what kind of
 ;; descriptor you reached:
 ;;   descriptor 'append' for 'list' objects doesn't apply to a 'tuple' object
 ;;   descriptor '__neg__' requires a 'int' object but received a 'float'
@@ -114,12 +115,14 @@ END_FUNC set_final_base
 ;; ============================================================================
 RDR_DESC  equ 8
 RDR_RECV  equ 16
+RDR_BIND  equ 24
 RDR_BUF   equ 240
 RDR_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
 global set_descriptor_receiver
 DEF_FUNC set_descriptor_receiver, RDR_FRAME
     mov [rbp - RDR_DESC], rdi
     mov [rbp - RDR_RECV], rsi
+    mov [rbp - RDR_BIND], rdx
     lea rdi, [rbp - RDR_BUF]
     CSTRING rsi, "descriptor '"
     call rbt_append_cstr
@@ -130,9 +133,12 @@ DEF_FUNC set_descriptor_receiver, RDR_FRAME
     call rbt_append_cstr
     mov rdi, rax
 
+    cmp dword [rbp - RDR_BIND], 0
+    jne .rdr_method             ; binding has the one wording for both
     mov rcx, [rbp - RDR_DESC]
     cmp qword [rcx + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
     je .rdr_wrapper
+.rdr_method:
 
     CSTRING rsi, "' for '"
     call rbt_append_cstr
@@ -348,9 +354,10 @@ DEF_FUNC_LOCAL msg_append_owner, MAO_FRAME
     jz .module
     cmp qword [rsi + PyBuiltinObject.func_self], 0
     je .have_type
+    mov rdi, [rsi + PyBuiltinObject.func_self]
+    mov rax, rdi                ; a class method's receiver is the type
     cmp qword [rsi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je .have_type
-    mov rdi, [rsi + PyBuiltinObject.func_self]
     call value_type
 .have_type:
     mov rsi, [rax + PyTypeObject.tp_name]
@@ -409,6 +416,7 @@ RBA_BUF   equ 240
 RBA_TMP   equ 248           ; a temporary held across a call
 RBA_NKW   equ 256
 RBA_ARITY equ 264           ; what builtin_arity_of answered
+RBA_CLS   equ 272           ; the class a class method was called on, or 0
 RBA_FRAME equ 272           ; + 0 pushes = 272, 16-aligned
 global set_builtin_arity
 DEF_FUNC set_builtin_arity, RBA_FRAME
@@ -417,6 +425,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov [rbp - RBA_WANT], rdx
     mov [rbp - RBA_OVER], rcx
     mov [rbp - RBA_NKW], r8
+    mov [rbp - RBA_CLS], r9
 
     ; A slot wrapper has its own wording, and never names itself.
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
@@ -502,6 +511,9 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     cmp rax, 1
     ja .rba_bare_name
 .rba_with_owner:
+    mov rax, [rbp - RBA_CLS]
+    test rax, rax
+    jnz .rba_class_method
     mov rsi, rcx
     call msg_append_owner
     mov rdi, rax
@@ -511,6 +523,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     lea rsi, [rsi + PyStrObject.data]
     call rbt_append_cstr
     mov rdi, rax
+.rba_named:
 
     ; A fixed arity names the number; a range says "at most".
     ; Decode negative max_args <= -2 as (-raw) - 2 (kwargs-enabled bounded max).
@@ -570,6 +583,29 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - RBA_BUF]
     call set_exception
+    leave
+    ret
+
+.rba_class_method:
+    mov rsi, [rcx + PyBuiltinObject.func_name]
+    mov rdi, rax
+    extern receiver_qualname
+    call receiver_qualname
+    ERR_NULL .rba_out
+    mov [rbp - RBA_CLS], rax
+    lea rdi, [rbp - RBA_BUF]
+    lea rsi, [rax + PyStrObject.data]
+    cmp qword [rax + PyStrObject.ob_size], 128
+    jb .rba_class_fits
+    CSTRING rsi, "?"
+.rba_class_fits:
+    call rbt_append_cstr
+    xchg rax, [rbp - RBA_CLS]
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - RBA_CLS]
+    jmp .rba_named
+.rba_out:
     leave
     ret
 

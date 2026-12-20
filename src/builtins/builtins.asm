@@ -428,6 +428,7 @@ DEF_FUNC_BARE builtin_func_call
     mov rdi, rbx
     mov rcx, [rbx + PyBuiltinObject.min_args]
     xor r9d, r9d
+    mov rsi, r12                ; the arguments
     call .bfc_arity_helper
     xor eax, eax
     jmp .bfc_bound_cleanup
@@ -436,6 +437,7 @@ DEF_FUNC_BARE builtin_func_call
     mov r12, rax
     mov rdi, rbx
     mov r9d, 1
+    mov rsi, r12                ; the arguments
     call .bfc_arity_helper
     xor eax, eax
 .bfc_bound_cleanup:
@@ -462,7 +464,8 @@ DEF_FUNC_BARE builtin_func_call
     pop rbp
     ret
 .bfc_arity_helper:
-    ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many, rdi=self)
+    ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many,
+    ; rdi=self, rsi=args)
     jmp .bfc_arity
 
 .bfc_no_receiver:
@@ -477,6 +480,7 @@ DEF_FUNC_BARE builtin_func_call
     pop rsi
     pop rdi
     mov rsi, [rsi]              ; the receiver
+    xor edx, edx
     extern set_descriptor_receiver
     jmp set_descriptor_receiver     ; rdi = the descriptor; its 0 is ours
 
@@ -514,6 +518,7 @@ DEF_FUNC_BARE builtin_func_call
     ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
 .bfc_arity:
+    xor r11d, r11d
     xor eax, eax
     xchg rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
@@ -529,11 +534,17 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_arity_counted       ; a module's function: there is no self
     dec rcx                     ; self counts in neither number
     dec rdx
+    js .bfc_arity_counted
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    jne .bfc_arity_counted
+    test qword [rdi + PyBuiltinObject.func_flags], BF_STATIC
+    cmovz r11, [rsi]            ; the class it was called on, which goes in front
 .bfc_arity_counted:
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r9                 ; which way it was wrong
     mov r8, r10                 ; and how many keywords came with them
+    mov r9, r11
     extern set_builtin_arity
     jmp set_builtin_arity       ; rdi = the descriptor; its 0 is ours
 END_FUNC builtin_func_call

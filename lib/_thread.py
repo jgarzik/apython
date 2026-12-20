@@ -29,7 +29,7 @@ _count = _core._count
 LockType = _core.LockType
 lock = LockType
 allocate_lock = _core.allocate_lock
-allocate = allocate_lock
+allocate = _core.allocate
 RLock = _core.RLock
 
 

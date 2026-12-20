@@ -115,6 +115,8 @@ extern lru_cache_type
     dq lru_cache_type
 extern partial_type
     dq partial_type
+extern pk_proxy_type
+    dq pk_proxy_type
 extern pickler_type
     dq pickler_type
 extern profiler_entry_type
@@ -163,6 +165,8 @@ extern times_result_type
     dq times_result_type
 extern uname_result_type
     dq uname_result_type
+extern ul_proxy_type
+    dq ul_proxy_type
 extern unpickler_type
     dq unpickler_type
 extern waitid_result_type

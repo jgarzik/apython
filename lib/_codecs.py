@@ -777,6 +777,9 @@ iso8859_1_decode = latin_1_decode
 
 def charmap_build(decoding_table):
     """The str -> {codepoint: byte} mapping an encoding table is used through."""
+    if not isinstance(decoding_table, str):
+        raise TypeError("charmap_build() argument must be str, not "
+                        + type(decoding_table).__name__)
     table = {}
     for i, ch in enumerate(decoding_table):
         if ch != "￾":

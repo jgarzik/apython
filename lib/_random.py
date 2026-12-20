@@ -114,6 +114,8 @@ class Random:
                 raise TypeError(
                     "'%s' object cannot be interpreted as an integer"
                     % (type(k).__name__,)) from None
+        if not -2**31 <= k < 2**31:
+            raise OverflowError("Python int too large to convert to C int")
         if k < 0:
             raise ValueError("number of bits must be non-negative")
         if k <= 32:

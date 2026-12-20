@@ -1154,6 +1154,7 @@ DEF_FUNC builtin_should_bind, BSB_FRAME
     mov rdi, [rbp - BSB_FN]
     mov rsi, [rbp - BSB_RECV]
     extern set_descriptor_receiver
+    mov edx, 1
     call set_descriptor_receiver
     mov rax, -1
     leave

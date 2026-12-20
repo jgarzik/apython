@@ -28,6 +28,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern snprintf
 extern mem_fits
 extern dict_set_str
 extern dict_new
@@ -2194,7 +2195,9 @@ END_FUNC array_method_fromunicode
 ATU_ARR   equ 8
 ATU_BUF   equ 16
 ATU_BYTES equ 24
-ATU_FRAME equ 40            ; + 1 push (rbx) = 48, 16-aligned
+ATU_MSG_SIZE equ 64
+ATU_MSG   equ 88
+ATU_FRAME equ 88            ; + 1 push (rbx) = 96, 16-aligned
 global array_tounicode_str
 DEF_FUNC array_tounicode_str, ATU_FRAME
     push rbx
@@ -2335,9 +2338,18 @@ DEF_FUNC array_tounicode_str, ATU_FRAME
     leave
     ret
 .atu_unlock_bad_cp:
+    mov [rbp - ATU_BYTES], rax
     OBJ_UNLOCK rbx
-    FAIL exc_ValueError_type, \
-         "character is not in range [U+0000; U+10ffff]", .atu_fail
+    lea rdi, [rbp - ATU_MSG]
+    mov esi, ATU_MSG_SIZE
+    CSTRING rdx, "character U+%x is not in range [U+0000; U+10ffff]"
+    mov ecx, [rbp - ATU_BYTES]
+    xor eax, eax
+    call snprintf wrt ..plt
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rbp - ATU_MSG]
+    call set_exception
+    jmp .atu_fail
 .atu_unlock_nomem:
     OBJ_UNLOCK rbx
     FAIL exc_MemoryError_type, "out of memory", .atu_fail

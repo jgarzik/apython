@@ -605,7 +605,7 @@ def _lstrip_sql_bytes(b, pos=0):
 
 
 @_opaque_type
-class _Statement:
+class Statement:
     __module__ = "sqlite3"
     __slots__ = ("_h", "_is_dml")
 
@@ -1714,7 +1714,7 @@ class Connection:
 
     def _prepare_statement(self, sql):
         if not isinstance(sql, str):
-            raise TypeError(f"must be str, not {type(sql).__name__}")
+            raise TypeError(f"argument 1 must be str, not {type(sql).__name__}")
         raw = str.encode(sql, "utf-8")
         db_h = self._db
         max_len = _core.limit(db_h, SQLITE_LIMIT_SQL_LENGTH, -1)
@@ -1744,14 +1744,14 @@ class Connection:
                 or head.startswith(b"delete")
                 or head.startswith(b"replace")
             )
-        return _Statement._from_handle(stmt_h, is_dml)
+        return Statement._from_handle(stmt_h, is_dml)
 
     def __call__(self, *args):
         self._check_thread()
         self._check_connection()
         if len(args) != 1:
             raise TypeError(
-                f"Connection.__call__() takes exactly 1 argument ({len(args)} given)"
+                f"function takes exactly 1 argument ({len(args)} given)"
             )
         return self._prepare_statement(args[0])
 

@@ -19,6 +19,18 @@ acquire_lock = _impcore.acquire_lock
 release_lock = _impcore.release_lock
 lock_held = _impcore.lock_held
 
+_CodeType = type((lambda: None).__code__)
+
+
+def _index(value):
+    if isinstance(value, int):
+        return value
+    index = getattr(type(value), "__index__", None)
+    if index is None:
+        raise TypeError("'%s' object cannot be interpreted as an integer"
+                        % type(value).__name__)
+    return index(value)
+
 
 # The two the interpreter wires up itself rather than through the module
 # table's creator function.  CPython marks the same pair with a NULL initfunc
@@ -34,6 +46,9 @@ def is_builtin(name):
     CPython's three-valued answer, and the middle one is not about __main__:
     it means "in the table, with no initfunc", which is `sys` and `builtins`.
     """
+    if not isinstance(name, str):
+        raise TypeError("is_builtin() argument must be str, not "
+                        + type(name).__name__)
     if name in _ALREADY_MADE:
         return -1
     return 1 if name in _sys.builtin_module_names else 0
@@ -230,8 +245,9 @@ def source_hash(key, source):
     another interpreter may read.  This is siphash13, which is what CPython
     3.11+ uses for it.
     """
+    key = _index(key)
     if isinstance(source, str):
-        source = source.encode("utf-8")
+        raise TypeError("a bytes-like object is required, not 'str'")
     return _siphash13(key & _MASK, 0, bytes(source)).to_bytes(8, "little")
 
 
@@ -242,6 +258,12 @@ def _fix_co_filename(code, path):
     since, or was compiled under a relative name, the loader calls this so
     that tracebacks name the file where it is.
     """
+    if type(code) is not _CodeType:
+        raise TypeError("_fix_co_filename() argument 1 must be code, not "
+                        + type(code).__name__)
+    if not isinstance(path, str):
+        raise TypeError("_fix_co_filename() argument 2 must be str, not "
+                        + type(path).__name__)
     _impcore.fix_co_filename(code, path)
 
 

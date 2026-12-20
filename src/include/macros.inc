@@ -714,6 +714,34 @@ ARG15 equ 120
     add rsp, 16
 %endmacro
 
+; The same, for a function whose argument count is checked for it.
+%macro MODULE_ADD_FUNC_N 4      ; %1 = implementation, %2 = name, %3 = least, %4 = most
+    sub rsp, 16
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    mov edx, %3
+    mov ecx, %4
+    call builtin_func_new_checked
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    mov [rsp + 8], rax
+    lea rdi, [rel %2]
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov [rsp], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    extern dict_set_str
+    call dict_set_str           ; a module's own dict, before it is published
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+%endmacro
+
 ; Same as MODULE_ADD_FUNC, opting the function into keyword arguments (BF_KWARGS).
 %macro MODULE_ADD_FUNC_KW 2     ; %1 = implementation, %2 = NUL-terminated name
     sub rsp, 16

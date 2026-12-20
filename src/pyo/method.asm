@@ -361,6 +361,57 @@ DEF_FUNC_LOCAL method_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC method_dealloc
 
+extern obj_getattr_opt
+
+;; ============================================================================
+;; receiver_qualname(rdi = what a builtin is bound to, rsi = its name, a str)
+;;   -> rax = "T.name", an owned str
+;; Fails: 0
+;;
+;; T is the receiver when that is a class, and else the receiver's own class,
+;; which can be below the one that has the method.
+;; ============================================================================
+RQN_NAME  equ 8
+RQN_TYPE  equ 16                ; the class's __qualname__; %S's two arguments
+RQN_ARGS  equ 32
+RQN_FRAME equ 32                ; 0 pushes, 16-aligned
+DEF_FUNC receiver_qualname, RQN_FRAME
+    mov [rbp - RQN_NAME], rsi
+    V_TEST_PTR rdi, rax
+    ja .by_type
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    mov rax, rdi
+    jnz .have_class
+.by_type:
+    extern value_type
+    call value_type
+.have_class:
+    mov [rbp - RQN_TYPE], rax
+    CSTRING rdi, "__qualname__"
+    extern str_intern_cstr
+    call str_intern_cstr        ; the table's, borrowed
+    mov rdi, [rbp - RQN_TYPE]
+    mov rsi, rax
+    call obj_getattr_opt
+    ERR_NULL .out
+    mov [rbp - RQN_TYPE], rax
+    mov [rbp - RQN_ARGS], rax
+    mov rax, [rbp - RQN_NAME]
+    mov [rbp - RQN_ARGS + 8], rax
+    CSTRING rdi, "%S.%S"
+    lea rsi, [rbp - RQN_ARGS]
+    extern str_vformat
+    call str_vformat            ; err: passed on
+    mov rdi, [rbp - RQN_TYPE]
+    mov [rbp - RQN_TYPE], rax
+    call obj_decref
+    mov rax, [rbp - RQN_TYPE]
+.out:
+    leave
+    ret
+END_FUNC receiver_qualname
+
 ;; ============================================================================
 ;; method_getattr(rdi = bound method, rsi = name str) -> rax = Value, or NULL
 ;;
@@ -666,7 +717,6 @@ mr_builtin_instance:
     mov rcx, [rcx + PyMethodObject.im_self]
     push rdi
     mov rdi, rcx
-    extern value_type
     call value_type
     pop rdi
     test rax, rax
@@ -743,7 +793,6 @@ MFN_NAME  equ 16
 MFN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 extern str_from_cstr_heap
 extern str_type
-extern obj_getattr_opt
 DEF_FUNC_LOCAL mr_func_name, MFN_FRAME
     mov [rbp - MFN_FUNC], rdi
     CSTRING rdi, "__qualname__"

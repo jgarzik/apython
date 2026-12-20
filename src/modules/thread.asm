@@ -2791,9 +2791,10 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
 
-    ; Export _thread.allocate_lock (0 args, __module__ = "_thread") and LockType
+    ; _thread.allocate_lock and its older name, and LockType
+%macro ADD_ALLOCATE 1
     lea rdi, [rel tc_allocate_lock]
-    lea rsi, [rel tl_n_allocate_lock]
+    lea rsi, [rel %1]
     xor edx, edx
     xor ecx, ecx
     call builtin_func_new_checked
@@ -2801,7 +2802,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rdi, [rel tc_mod_thread]
     call str_from_cstr_heap
     mov [rbx + PyBuiltinObject.func_module], rax
-    lea rdi, [rel tl_n_allocate_lock]
+    lea rdi, [rel %1]
     call str_intern_cstr
     mov rdi, r12
     mov rsi, rax
@@ -2809,6 +2810,9 @@ DEF_FUNC thread_module_create, TMC_FRAME
     call dict_set_str           ; err: new module dict
     mov rdi, rbx
     call obj_decref
+%endmacro
+    ADD_ALLOCATE tl_n_allocate_lock
+    ADD_ALLOCATE tl_n_allocate
 
     lea rdi, [rel tl_n_LockType]
     call str_intern_cstr
@@ -3012,6 +3016,7 @@ rl_s_locked:          db "locked", 0
 rl_s_unlocked:        db "unlocked", 0
 rl_fmt_repr:          db "<%s %s object owner=%ld count=%lu at 0x%lx>", 0
 tl_n_allocate_lock:   db "allocate_lock", 0
+tl_n_allocate:        db "allocate", 0
 tl_n_LockType:        db "LockType", 0
 tl_n_acquire:         db "acquire", 0
 tl_n_acquire_lock:    db "acquire_lock", 0

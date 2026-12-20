@@ -303,9 +303,24 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_qualname:
-    ; A method is qualified by the type that owns it.
+    ; A method is qualified by the type that owns it, or a bound one by its
+    ; receiver's own class.
     cmp qword [rbx + PyBuiltinObject.func_owner], 0
     je .bfg_name
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    test rdi, rdi
+    jz .bfg_qual_owner
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
+    je .bfg_qual_owner
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfg_qual_owner
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    extern receiver_qualname
+    call receiver_qualname      ; err: 0 is the answer then
+    pop rbx
+    leave
+    ret
+.bfg_qual_owner:
     mov rdi, [rbx + PyBuiltinObject.func_owner]
     call type_short_name
     mov rsi, rax
@@ -1332,24 +1347,37 @@ END_FUNC type_stamp_methods
 ;;
 global builtin_func_method_get
 DEF_FUNC builtin_func_method_get
-    cmp rsi, 2
-    jl .bfg_bad
-    cmp rsi, 3
-    jg .bfg_bad
-    mov rax, [rdi]              ; args[0] = the method
-    mov rsi, [rdi + ARG1]          ; args[1] = the instance
+    mov rcx, rsi
+    cmp rcx, 2
+    jb .bfg_few
+    cmp rcx, 3
+    ja .bfg_many
+    mov rsi, [rdi + ARG1]       ; the instance
     IS_NONE rsi
-    je .bfg_self
-    mov rdi, rax
-    call method_new
+    jne .bfg_bind
+    cmp rcx, 2
+    je .bfg_invalid
+    mov rax, [rdi + ARG1 + 8]   ; its type
+    IS_NONE rax
+    je .bfg_invalid
+    xor esi, esi                ; None and a type: the method as it stands
+.bfg_bind:
+    mov rdi, [rdi]
+    leave
+    jmp method_descr_tp_descr_get   ; err: 0 is the answer then
+.bfg_invalid:
+    SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
     leave
     ret
-.bfg_self:
-    INCREF rax
+.bfg_few:
+    SET_EXC exc_TypeError_type, " expected at least 1 argument, got 0"
     leave
     ret
-.bfg_bad:
-    SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
+.bfg_many:
+    lea rdx, [rcx - 1]
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, " expected at most 2 arguments, got %d"
+    call exc_format
     leave
     ret
 END_FUNC builtin_func_method_get
