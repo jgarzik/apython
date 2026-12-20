@@ -1093,6 +1093,7 @@ DEF_FUNC main, 8
     call compile_source
     mov r13, rax
     mov rdi, r12
+    xor r12d, r12d              ; no code object yet, for the cleanup at exit
     call obj_decref
     pop rdi
     pop rdi
