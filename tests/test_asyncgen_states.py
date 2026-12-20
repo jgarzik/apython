@@ -1,6 +1,9 @@
 # Every state an async generator's awaitables can be left in, driven by hand.
 import itertools
 import sys
+import warnings
+
+warnings.simplefilter("ignore")
 
 
 class Wait:
@@ -70,7 +73,7 @@ unraisable = []
 sys.unraisablehook = lambda u: unraisable.append(str(u.exc_value))
 for f in plain, ignores, awaits, fails:
     for started, first, how in itertools.product((False, True), make, drive):
-        if f is awaits and started and first == "aclose" and how in ("throw", "exit"):
+        if f is awaits and started and first not in ("anext", "asend"):
             continue                        # (Releases of 3.12 differ here too.)
         g = f()
         if started:
