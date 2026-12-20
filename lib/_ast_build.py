@@ -277,13 +277,16 @@ def _b_joinedstr(r, p):
                 and isinstance(out[-1].value, str)):
             last = out[-1]
             merged = _ast.Constant(
-                last.value + piece.value, None,
+                last.value + piece.value, last.kind,
                 lineno=last.lineno, col_offset=last.col_offset,
                 end_lineno=piece.end_lineno,
                 end_col_offset=piece.end_col_offset)
             out[-1] = merged
         else:
             out.append(piece)
+    # An empty literal has had its say about where a merged one begins.
+    out = [piece for piece in out
+           if not (isinstance(piece, _ast.Constant) and piece.value == "")]
     return _ast.JoinedStr(out, **p)
 
 

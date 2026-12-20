@@ -288,8 +288,14 @@ DEF_FUNC_BARE_LOCAL lex_str_prefix
     cmp al, 'f'
     je .ret_fmt
     cmp al, 'u'
-    je .ret_unicode                     ; u'' records Constant.kind = 'u'
+    je .unicode
     mov rax, -1
+    ret
+
+.unicode:
+    xor eax, eax                        ; U'' is a plain literal
+    cmp byte [rdi], 'u'
+    je .ret_unicode                     ; u'' records Constant.kind = 'u'
     ret
 
 .two:

@@ -65,6 +65,15 @@ for pattern in ['[*a, *b]', '*a, *b', '(*a, 1, *b, *c)', '[1, [*a, *b], *c, *d]'
     show('  compiled', lambda: type(compile(source, 'f', 'exec')).__name__)
     show('  its tree', lambda: type(compile(ast.parse(source), 'f', 'exec')).__name__)
 
+# A literal's kind is 'u' for that letter alone, and its first piece's.
+for source in ['U"a"', 'u"a"', 'U"a" "b"', 'u"a" "b"', '"a" u"b"', 'U"a" u"b"', 'u"a" U"b"',
+               'u"a" f"b"', 'U"a" f"b"', 'f"b" u"a"', 'f"{x}" u"a"', 'u"a" f"{x}"',
+               'U"a" f"{x}" u"c"', 'u"" f"b"', '"" f"b"', 'u"" f"{x}"', 'u"" f""', 'u"" "a"',
+               'f"" u"b"', 'f"{x}" u"" "b"', 'f"{x}" "" u"b" f"{y}"', '"" "" f"" f"b" ""',
+               'f"b" ""', 'u"" "" f"{x}" "" u""', 'f"a{x}" "" "b"', 'f"a{x}b" ""']:
+    show(source, lambda: ast.dump(ast.parse(source), include_attributes=True))
+    show('  unparsed', lambda: ast.unparse(ast.parse(source)))
+
 # Backslashes in f-strings: one warning for each before a brace, and one more
 # for each literal piece.
 for source in [r'f"\{a}\{b}"', r'f"{a:\{b}\}"', r'f"\d{a}\q"', r'f"\d\q{a}"', r'f"{a:\d\q{b}\w}\z"',

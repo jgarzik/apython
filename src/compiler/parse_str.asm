@@ -1014,7 +1014,12 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     test eax, eax
     jz .fail
     cmp qword [rbp - PFA_BUF + Buf.len], 0
+    jne .have_text
+    ; No text, no piece -- but a tree says where a merged one begins and ends,
+    ; so _ast_build gets this one, and drops it after.
+    cmp dword [rbx + Comp.want_ast], 0
     je .empty_plain
+.have_text:
     mov rdi, [rbp - PFA_BUF + Buf.data]
     mov rsi, [rbp - PFA_BUF + Buf.len]
     call comp_intern
