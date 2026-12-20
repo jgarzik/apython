@@ -2655,10 +2655,9 @@ DEF_FUNC_LOCAL sys_getallocatedblocks_func
 END_FUNC sys_getallocatedblocks_func
 
 ;; ============================================================================
-;; The stack-trampoline functions, as CPython has them where it was built
-;; without PY_HAVE_PERF_TRAMPOLINE: there is nothing to activate.
+;; The stack-trampoline functions: perf.asm does the work.
 ;;
-;; sys_activate_trampoline_func(args, nargs) -> 0, with ValueError or TypeError
+;; sys_activate_trampoline_func(args, nargs) -> None
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL sys_activate_trampoline_func
@@ -2670,17 +2669,34 @@ DEF_FUNC_LOCAL sys_activate_trampoline_func
     ja .sat_type
     mov rcx, [rax + PyObject.ob_type]
     IS_TYPE rcx, str_type
-    je .sat_unavailable
+    je .sat_str
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jnz .sat_unavailable
+    jnz .sat_str
 .sat_type:
     CSTRING rdi, `activate_stack_trampoline() argument must be str, not \x01`
     call set_type_error_with_name
     RET_NULL
     leave
     ret
-.sat_unavailable:
-    SET_EXC exc_ValueError_type, "perf trampoline not available"
+.sat_str:
+    cmp qword [rax + PyStrObject.ob_size], 4
+    jne .sat_backend
+    cmp dword [rax + PyStrObject.data], "perf"
+    jne .sat_backend
+    extern perf_activate
+    call perf_activate          ; err: eax, below
+    test eax, eax
+    js .sat_failed
+    LOAD_NONE rax
+    leave
+    ret
+.sat_backend:
+    lea rdx, [rax + PyStrObject.data]
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "invalid backend: %s"
+    extern exc_format
+    call exc_format
+.sat_failed:
     RET_NULL
     leave
     ret
@@ -2698,6 +2714,8 @@ END_FUNC sys_activate_trampoline_func
 DEF_FUNC_LOCAL sys_deactivate_trampoline_func
     test rsi, rsi
     jnz .sdt_args
+    extern perf_deactivate
+    call perf_deactivate
     LOAD_NONE rax
     leave
     ret
@@ -2710,13 +2728,16 @@ DEF_FUNC_LOCAL sys_deactivate_trampoline_func
     ret
 END_FUNC sys_deactivate_trampoline_func
 
-;; sys_is_trampoline_active_func(args, nargs) -> False
+;; sys_is_trampoline_active_func(args, nargs) -> True or False
 ;; Fails: 0
 DEF_FUNC_LOCAL sys_is_trampoline_active_func
     test rsi, rsi
     jnz .sita_args
-    lea rax, [rel bool_false]
-    INCREF rax
+    extern perf_active
+    xor eax, eax
+    cmp byte [rel perf_active], 0
+    setne al
+    RET_BOOL_RAX
     leave
     ret
 .sita_args:

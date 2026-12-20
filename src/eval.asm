@@ -292,6 +292,9 @@ section .text.hot
 ;; eval_frame(rdi=PyFrame*) -> rax=Value (0 with exception pending on unwind)
 ;; ============================================================================
 DEF_FUNC eval_frame
+    cmp byte [rel perf_active], 0
+    jne .perf
+.entered:
     SAVE_EVAL_REGS
     mov r15, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
 
@@ -420,6 +423,11 @@ DEF_FUNC eval_frame
     ; that function's alignment padding on every frame entry.
     DISPATCH
 
+.perf:
+    extern perf_eval_frame, perf_active
+    leave
+    jmp perf_eval_frame         ; which comes back through eval_frame_plain
+
 .eval_resume:
     ; Generator resume: use saved IP and stack pointer
     mov r13, [r12 + PyFrame.stack_ptr]
@@ -474,6 +482,15 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_sp], r13
     jmp eval_exception_unwind
 END_FUNC eval_frame
+
+;; ============================================================================
+;; eval_frame_plain(rdi=PyFrame*) -> rax=Value (0 with exception pending)
+;; eval_frame for a caller that has been through perf_eval_frame.
+;; ============================================================================
+global eval_frame_plain
+DEF_FUNC eval_frame_plain
+    jmp eval_frame.entered
+END_FUNC eval_frame_plain
 
 ;; ============================================================================
 ;; eval_frame_inline(rdi=PyFrame*, rax=PyCodeObject*, r12=caller PyFrame*,
@@ -535,10 +552,38 @@ DEF_FUNC_BARE eval_frame_inline  ; lint: aligned-entry
     jmp .efi_exc_ready
 
 .efi_trace_call:
+    cmp byte [rel perf_active], 0
+    jne .efi_perf
     call systrace_call
     test eax, eax
     js .efi_trace_raised
     DISPATCH
+
+.efi_perf:
+    ; perf names a frame by a return address, so this frame has to be a call:
+    ; undo the entry, make it, and resume the caller as eval_return would.
+    dec qword [r15 + ThreadState.recursion_depth]
+    mov rbx, r12
+    pop rdi                     ; our reference to the handled exception
+    pop qword [r15 + ThreadState.eval_co_consts]
+    pop qword [r15 + ThreadState.eval_co_names]
+    pop qword [r15 + ThreadState.eval_base_rsp]
+    mov r12, [rbx + PyFrame.prev_frame]
+    mov [r15 + ThreadState.eval_saved_r12], r12
+    test rdi, rdi
+    jz .efi_perf_call
+    call obj_decref
+.efi_perf_call:
+    mov r13d, [rbx + PyFrame.entry_kind]
+    mov dword [rbx + PyFrame.entry_kind], FRAME_ENTRY_CALL
+    mov rdi, rbx
+    call eval_frame
+    mov [rbx + PyFrame.entry_kind], r13d
+    mov r9, rbx
+    xor r11d, r11d              ; no exception waits to be released
+    mov rbx, [r12 + PyFrame.disp_ip]
+    mov r13, [r12 + PyFrame.disp_sp]
+    jmp eval_inline_resume
 
 .efi_recursion_error:
     mov [r12 + PyFrame.disp_ip], rbx

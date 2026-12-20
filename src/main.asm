@@ -2557,6 +2557,7 @@ END_FUNC main_parse_trace_frames
 DEF_FUNC_LOCAL main_start_diagnostics
     push rbx
     push r12
+    call main_start_perf
     xor ebx, ebx                           ; allocation traceback depth
     movzx r12d, byte [rel main_sysflags + SF_DEV_MODE]
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
@@ -2629,6 +2630,43 @@ DEF_FUNC_LOCAL main_start_diagnostics
     call main_config_error
     ud2
 END_FUNC main_start_diagnostics
+
+;; main_start_perf() -> nothing; -X perf, or PYTHONPERFSUPPORT set to a number
+;;   other than 0, turns the perf trampolines on
+MSP_END   equ 8
+MSP_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_start_perf, MSP_FRAME
+    CSTRING rdi, "perf"
+    call main_find_xoption
+    test rax, rax
+    jnz .on
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .out
+    CSTRING rdi, "PYTHONPERFSUPPORT"
+    call main_env_set
+    jz .out
+    mov rdi, rax
+    lea rsi, [rbp - MSP_END]
+    mov edx, 10
+    call strtol wrt ..plt
+    mov rcx, [rbp - MSP_END]
+    cmp byte [rcx], 0
+    jne .out
+    test rax, rax
+    jz .out
+.on:
+    extern perf_activate
+    call perf_activate          ; err: eax, below
+    test eax, eax
+    js .failed
+.out:
+    leave
+    ret
+.failed:
+    CSTRING rdi, "can't initialize the perf trampoline"
+    call main_config_error
+    ud2
+END_FUNC main_start_perf
 
 ;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
 MCE_MSG   equ 8
@@ -3424,6 +3462,7 @@ help_env_msg:
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
     db "PYTHONPATH        : ':'-separated list of directories prefixed to the default module search path", 10
     db "PYTHONPLATLIBDIR  : override sys.platlibdir", 10
+    db 'PYTHONPERFSUPPORT: support the Linux "perf" profiler (-X perf)', 10
     db "PYTHONPROFILEIMPORTTIME: show how long each import takes (-X importtime)", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
@@ -3444,6 +3483,7 @@ help_xopt_msg:
     db "-X int_max_str_digits=N: limit the size of int<->str conversions", 10
     db "-X no_debug_ranges    : don't include extra location information in code objects", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
+    db '-X perf               : support the Linux "perf" profiler; also PYTHONPERFSUPPORT=1', 10
     db "-X tracemalloc[=N]    : trace Python allocations, keeping N frames (default 1)", 10
     db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10
     db "-X warn_default_encoding: warn when encoding=None is used", 10

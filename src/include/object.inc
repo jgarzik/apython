@@ -523,7 +523,8 @@ struc PyCodeObject
     .co_quickened:      resd 1  ; +124: 1 once code_quicken has run on co_code
     .co_linetable:      resq 1  ; +128: ptr to bytes (PEP 626 table) or NULL
     .co_monitoring:     resq 1  ; +136: PyCodeMonitoring* or NULL (PEP 669)
-    .co_code:                   ; +144: bytecode (variable)
+    .co_perf:           resq 1  ; +144: its perf trampoline, or 0 (src/perf.asm)
+    .co_code:                   ; +152: bytecode (variable)
 endstruc
 
 ; PEP 669 per-code monitoring state (attached lazily to PyCodeObject.co_monitoring)

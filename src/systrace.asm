@@ -72,7 +72,8 @@ extern eval_s1_hook_thunk
 ;                                   Values, or 0 for "not set"
 ;   tracing_depth                   non-zero while a callback is running:
 ;                                   nothing inside one is traced
-;   systrace_any                    non-zero when either hook is installed.
+;   systrace_any                    non-zero when either hook is installed,
+;                                   or perf trampolines are on (perf.asm).
 ;                                   eval_frame and eval_return test this one
 ;                                   word rather than two, so the cost of
 ;                                   tracing being off is a single
@@ -228,9 +229,8 @@ END_FUNC ehs_sync_tables
 global systrace_after_fork_child
 DEF_FUNC systrace_after_fork_child
     mov dword [rel systrace_lock], 0
-    xor eax, eax
-    cmp qword [gs:ThreadState.systrace_any], 0
-    setne al
+    mov rax, [gs:ThreadState.systrace_any]
+    and eax, SYSTRACE_ANY_HOOK
     mov [rel systrace_threads], rax
     mov edi, 1
     mov esi, eax
@@ -244,15 +244,14 @@ END_FUNC systrace_after_fork_child
 ;; systrace_recount() -> nothing (systrace_any updated)
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL systrace_recount
-    xor eax, eax
     cmp qword [gs:ThreadState.sys_tracefunc], 0
     jne .src_on
     cmp qword [gs:ThreadState.sys_profilefunc], 0
-    je .src_store
+    jne .src_on
+    lock and qword [gs:ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    ret
 .src_on:
-    mov eax, 1
-.src_store:
-    mov [gs:ThreadState.systrace_any], rax
+    lock or qword [gs:ThreadState.systrace_any], SYSTRACE_ANY_HOOK
     ret
 END_FUNC systrace_recount
 
@@ -1240,15 +1239,15 @@ DEF_FUNC systrace_install, STI_FRAME
     cmp qword [rel systrace_threads], 0
     setne sil
     call eval_hooks_set_locked
-    xor eax, eax
     cmp qword [rbx + ThreadState.sys_tracefunc], 0
     jne .sti_any
     cmp qword [rbx + ThreadState.sys_profilefunc], 0
-    je .sti_store
+    jne .sti_any
+    lock and qword [rbx + ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    jmp .sti_stored
 .sti_any:
-    mov eax, 1
-.sti_store:
-    mov [rbx + ThreadState.systrace_any], rax
+    lock or qword [rbx + ThreadState.systrace_any], SYSTRACE_ANY_HOOK
+.sti_stored:
     RT_UNLOCK systrace_lock
     ; The old function last: releasing it can run Python.
     mov rdi, [rbp - STI_OLD]
@@ -1275,15 +1274,15 @@ DEF_FUNC sysprofile_install, 8  ; + 1 push = 16, 16-aligned
     mov rbx, rdi
     mov rdi, [rbx + ThreadState.sys_profilefunc]
     mov [rbx + ThreadState.sys_profilefunc], rsi
-    xor eax, eax
     test rsi, rsi
     jnz .spi_any
     cmp qword [rbx + ThreadState.sys_tracefunc], 0
-    je .spi_store
+    jne .spi_any
+    lock and qword [rbx + ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    jmp .spi_stored
 .spi_any:
-    mov eax, 1
-.spi_store:
-    mov [rbx + ThreadState.systrace_any], rax
+    lock or qword [rbx + ThreadState.systrace_any], SYSTRACE_ANY_HOOK
+.spi_stored:
     test rdi, rdi
     jz .spi_done
     DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted

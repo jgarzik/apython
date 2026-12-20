@@ -107,6 +107,7 @@ DEF_FUNC code_new, CN_FRAME
     mov [r12 + PyCodeObject.co_firstlineno], eax
     mov dword [r12 + PyCodeObject.co_quickened], 0
     mov qword [r12 + PyCodeObject.co_monitoring], 0
+    mov qword [r12 + PyCodeObject.co_perf], 0
 
     ; co_nlocals is DERIVED from the kinds, not taken from the spec: it is the
     ; number of CO_FAST_LOCAL slots, which is exactly len(co_varnames), and

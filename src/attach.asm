@@ -51,6 +51,8 @@ extern tracemalloc_fork_done
 extern faultdump_thread_exit, faultdump_after_fork, faulthandler_after_fork
 extern faulthandler_install_altstack
 extern systrace_after_fork_child
+extern perf_after_fork_child
+extern perf_active
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
 extern gc_fork_collect_peers
@@ -225,6 +227,8 @@ DEF_FUNC tstate_link
     mov [rcx + ThreadState.ts_prev], rax
 .tl_head:
     mov [rel tstate_list_head], rax
+    movzx ecx, byte [rel perf_active]
+    or [rax + ThreadState.systrace_any], rcx
     mov ecx, [rax + ThreadState.ts_tid]
     cmp ecx, RT_TID_REVOKED_CAP
     jae .tl_no_rev
@@ -259,6 +263,8 @@ DEF_FUNC tstate_link_started
     mov [rcx + ThreadState.ts_prev], rax
 .tls_head:
     mov [rel tstate_list_head], rax
+    movzx ecx, byte [rel perf_active]
+    or [rax + ThreadState.systrace_any], rcx
     mov ecx, [rax + ThreadState.ts_tid]
     cmp ecx, RT_TID_REVOKED_CAP
     jae .tls_no_rev
@@ -649,6 +655,7 @@ rt_fork_reset_table:
     dq tracemalloc_fork_done
     dq thread_running_reset
     dq systrace_after_fork_child
+    dq perf_after_fork_child
     dq monitoring_after_fork_child
     dq brc_reset_after_fork
     dq sharded_rc_reset_after_fork

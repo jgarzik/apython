@@ -49,6 +49,10 @@ TS_NUMBUF_SIZE equ 32
 
 TUPLE_POOL_SIZES equ 19         ; the longest tuple a free list keeps
 
+; ThreadState.systrace_any: what eval_frame has to see to on entry and exit.
+SYSTRACE_ANY_HOOK equ 1         ; sys.settrace or sys.setprofile is in use
+SYSTRACE_ANY_PERF equ 2         ; perf trampolines are on, for every thread
+
 struc ThreadState
     ; ---- line 0: the dispatch loop's words --------------------------------
     .current_exception:   resq 1  ; PyExceptionObject* or NULL -- IN FLIGHT
@@ -85,7 +89,7 @@ struc ThreadState
     .tracing_depth:       resq 1  ; non-zero inside a trace/profile callback
     .sys_tracefunc:       resq 1  ; sys.settrace function, Value or 0
     .sys_profilefunc:     resq 1  ; sys.setprofile function, Value or 0
-    .systrace_any:        resq 1  ; either of the two is set
+    .systrace_any:        resq 1  ; SYSTRACE_ANY_* bits, changed atomically
     .ts_trace_event:      resq 1  ; active trace event: 1=call,2=line,3=return,4=exc,5=op
     .ts_trace_frame:      resq 1  ; PyFrame* currently being traced by systrace_invoke
     .ts_trace_flocals:    resq 1  ; non-zero if trace callback accessed frame.f_locals

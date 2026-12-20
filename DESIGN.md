@@ -168,6 +168,11 @@ Callee-saved registers hold VM state across the direct-threaded dispatch loop:
   clearing the last copies them back. The thunk un-fuses superinstructions
   and de-specializes call and iteration opcodes so every event is observed,
   then reaches the handler through `opcode_table_real`.
+- **Frames for `perf`.** A Python call normally pushes no machine frame, so a
+  profiler sees one eval loop. With `-X perf` or
+  `sys.activate_stack_trampoline("perf")`, `eval_frame_inline` makes each call a
+  real one through a few bytes of code that belong to its code object, which
+  `/tmp/perf-PID.map` names (`src/perf.asm`).
 
 ## Per-thread state
 

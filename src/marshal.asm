@@ -1833,6 +1833,7 @@ mdo_code:
     mov [r13 + PyCodeObject.co_firstlineno], eax
     mov dword [r13 + PyCodeObject.co_quickened], 0
     mov qword [r13 + PyCodeObject.co_monitoring], 0
+    mov qword [r13 + PyCodeObject.co_perf], 0
 
     ; Bytecode length and positional-only arg count
     mov dword [r13 + PyCodeObject.co_code_len], r14d
