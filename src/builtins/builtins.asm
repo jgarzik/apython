@@ -284,10 +284,28 @@ DEF_FUNC_BARE builtin_func_call
     test r9, r9
     jz .bfc_keywords_ok
     test qword [rdi + PyBuiltinObject.func_flags], BF_KWARGS
-    jnz .bfc_keywords_ok
-    extern set_builtin_no_kwargs
-    xor esi, esi
-    jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
+    jnz .bfc_keywords_given
+    extern builtin_call_by_name
+    xor ecx, ecx
+    jmp builtin_call_by_name    ; its 0 is ours
+.bfc_keywords_given:
+    cmp dword [rdi + PyBuiltinObject.func_flags + BF_ROW_SHIFT / 8], 1
+    je .bfc_keywords_ok         ; nobody has their names
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    extern builtin_check_keywords
+    call builtin_check_keywords ; err: tested below, after the pops
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jnz .bfc_keywords_refused
 .bfc_keywords_ok:
     ; Check min_args (0 = no check)
     mov rcx, [rdi + PyBuiltinObject.min_args]
@@ -391,12 +409,29 @@ DEF_FUNC_BARE builtin_func_call
     test rcx, rcx
     jz .bfc_bound_keywords_ok
     test qword [rbx + PyBuiltinObject.func_flags], BF_KWARGS
-    jnz .bfc_bound_keywords_ok
+    jnz .bfc_bound_keywords_given
     mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
     mov rdi, rbx
-    mov esi, 1
-    call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
+    mov rsi, rax
+    mov rdx, r14
+    mov ecx, 1
+    call builtin_call_by_name    ; err: 0 is this function's too
     jmp .bfc_bound_cleanup
+.bfc_bound_keywords_given:
+    cmp dword [rbx + PyBuiltinObject.func_flags + BF_ROW_SHIFT / 8], 1
+    je .bfc_bound_keywords_ok
+    mov r12, rax                ; the arguments
+    mov r13, r8                 ; the positional count
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r14
+    call builtin_check_keywords ; err: told apart below
+    movsxd rcx, eax
+    xor eax, eax                ; what a refusal answers
+    test rcx, rcx
+    jnz .bfc_bound_cleanup
+    mov rax, r12
+    mov r8, r13
 .bfc_bound_keywords_ok:
     mov rcx, [rbx + PyBuiltinObject.min_args]
     test rcx, rcx
@@ -467,6 +502,10 @@ DEF_FUNC_BARE builtin_func_call
     ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many,
     ; rdi=self, rsi=args)
     jmp .bfc_arity
+
+.bfc_keywords_refused:
+    RET_NULL
+    ret
 
 .bfc_no_receiver:
     mov qword [gs:ThreadState.kw_names_pending], 0

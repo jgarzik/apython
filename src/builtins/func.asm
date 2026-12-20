@@ -13,6 +13,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "builtindoc.inc"
+%include "clinic.inc"
 %include "opcodes.inc"
 
 extern type_short_name
@@ -599,6 +600,169 @@ DEF_FUNC builtin_check_required, BCR_FRAME
 END_FUNC builtin_check_required
 
 ;; ============================================================================
+;; builtin_keyword_row(rdi = PyBuiltinObject*) -> rax = the upper half of its
+;;   func_flags, which it looks up once
+;; ============================================================================
+DEF_FUNC_LOCAL builtin_keyword_row, 8   ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov eax, [rbx + PyBuiltinObject.func_flags + BF_ROW_SHIFT / 8]
+    test eax, eax
+    jnz .out
+    ; Of a class's own function, whether the class comes first varies; a
+    ; wrapped Python function checks for itself.
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    jae .none
+    call builtin_arity_row
+    test rax, rax
+    jz .none
+    cmp qword [rax + BuiltinDoc.params], 0
+    je .none
+    extern builtins_doc_table
+    lea rcx, [rel builtins_doc_table]
+    sub rax, rcx
+    xor edx, edx
+    mov ecx, BuiltinDoc_size
+    div rcx
+    add rax, 2
+    jmp .found
+.none:
+    mov eax, 1
+.found:
+    mov rcx, rax
+    shl rcx, BF_ROW_SHIFT
+    lock or [rbx + PyBuiltinObject.func_flags], rcx
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_keyword_row
+
+;; ============================================================================
+;; builtin_check_keywords(rdi = PyBuiltinObject*, rsi = args, self included,
+;;   rdx = nargs, keyword values included) -> eax = 0, it takes the keywords
+;;   pending as far as is known
+;; Fails: -1, and none are pending
+;; ============================================================================
+BCK_ARGS  equ 8
+BCK_NARGS equ 16
+BCK_FRAME equ 24                        ; + 1 push = 32, 16-aligned
+DEF_FUNC builtin_check_keywords, BCK_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - BCK_ARGS], rsi
+    mov [rbp - BCK_NARGS], rdx
+    call builtin_keyword_row
+    sub rax, 2
+    js .fits
+    imul rax, rax, BuiltinDoc_size
+    lea rcx, [rel builtins_doc_table]
+    mov rdx, [rcx + rax + BuiltinDoc.params]
+    mov rdi, [rbp - BCK_ARGS]
+    mov rsi, [rbp - BCK_NARGS]
+    call builtin_takes_self
+    lea rdi, [rdi + rax*8]
+    sub rsi, rax
+    extern clinic_check
+    call clinic_check                   ; err: -1 is this function's too
+    jmp .out
+.fits:
+    xor eax, eax
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_check_keywords
+
+;; ============================================================================
+;; builtin_call_by_name(rdi = a PyBuiltinObject without BF_KWARGS, rsi = args,
+;;   self included, rdx = nargs, keyword values included, ecx = 1 if it is
+;;   bound) -> rax = what it returns
+;; Fails: 0
+;;
+;; Put the keywords pending where the function reads its arguments, which are
+;; all positional to it.  It finds 0 for a parameter left out before one that
+;; was given: only the hex() methods have two that may be.
+;; ============================================================================
+BBN_ARGS  equ 8
+BBN_NARGS equ 16
+BBN_BOUND equ 24
+BBN_SPEC  equ 32
+BBN_SELF  equ 40 + 32 * 8               ; self, then what clinic_bind fills in
+BBN_FRAME equ BBN_SELF                  ; + 1 push = 304, 16-aligned
+DEF_FUNC builtin_call_by_name, BBN_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - BBN_ARGS], rsi
+    mov [rbp - BBN_NARGS], rdx
+    mov [rbp - BBN_BOUND], rcx
+    call builtin_keyword_row
+    sub rax, 2
+    js .none_taken
+    imul rax, rax, BuiltinDoc_size
+    lea rcx, [rel builtins_doc_table]
+    mov rdx, [rcx + rax + BuiltinDoc.params]
+    mov rax, [rdx + ClinicSpec.maxpos]
+    cmp rax, [rdx + ClinicSpec.total]
+    jne .none_taken
+    mov [rbp - BBN_SPEC], rdx
+    mov rdi, [rbp - BBN_ARGS]
+    mov rsi, [rbp - BBN_NARGS]
+    mov rax, [rdi]
+    mov [rbp - BBN_SELF], rax
+    call builtin_takes_self
+    lea rdi, [rdi + rax*8]
+    sub rsi, rax
+    mov [rbp - BBN_ARGS], rax
+    lea rcx, [rbp - BBN_SELF + 8]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .failed
+    mov rax, [rbp - BBN_SPEC]
+    mov rax, [rax + ClinicSpec.total]
+.last:
+    cmp qword [rbp - BBN_SELF + rax*8], 0
+    jne .counted
+    dec rax
+    jnz .last
+.counted:
+    mov rcx, [rbp - BBN_ARGS]           ; 1 when there is a self
+    lea rsi, [rax + rcx]
+    lea rdi, [rbp - BBN_SELF + 8]
+    shl rcx, 3
+    sub rdi, rcx
+    mov rdx, rbx
+    call [rbx + PyBuiltinObject.func_ptr]
+.out:
+    pop rbx
+    leave
+    ret
+.failed:
+    RET_NULL
+    jmp .out
+.none_taken:
+    mov rdi, rbx
+    mov rsi, [rbp - BBN_BOUND]
+    extern set_builtin_no_kwargs
+    call set_builtin_no_kwargs          ; its 0 is ours
+    jmp .out
+END_FUNC builtin_call_by_name
+
+;; builtin_takes_self(rbx = PyBuiltinObject*) -> rax = 1 if the first argument is
+;;   a self, which its parameters do not count, else 0
+;; ABI: leaf
+;; No other register changes.
+DEF_FUNC_BARE_LOCAL builtin_takes_self
+    xor eax, eax
+    cmp qword [rbx + PyBuiltinObject.func_owner], 0
+    je .out
+    test qword [rbx + PyBuiltinObject.func_flags], BF_STATIC
+    setz al
+.out:
+    ret
+END_FUNC builtin_takes_self
+
+;; ============================================================================
 ;; builtin_resolve_arity(rdi = PyBuiltinObject*, max_args BUILTIN_MAX_UNKNOWN)
 ;;   -> nothing; its counts are CPython's, or it is marked as having no limit
 ;; ============================================================================
@@ -620,7 +784,7 @@ DEF_FUNC builtin_resolve_arity, BRA_FRAME
     and ecx, BAR_STYLE
     test eax, BAR_NO_KEYWORDS
     jz .keywords
-    and qword [rbx + PyBuiltinObject.func_flags], ~BF_KWARGS
+    lock and qword [rbx + PyBuiltinObject.func_flags], ~BF_KWARGS
 .keywords:
     test ecx, ecx
     jz .unlimited                       ; nothing but how it refuses them
@@ -647,7 +811,7 @@ DEF_FUNC builtin_resolve_arity, BRA_FRAME
     je .fewest_counted
     cmp qword [rbx + PyBuiltinObject.func_owner], 0
     jne .store                          ; a method sees to it itself
-    or qword [rbx + PyBuiltinObject.func_flags], BF_REQUIRED
+    lock or qword [rbx + PyBuiltinObject.func_flags], BF_REQUIRED
 .fewest_counted:
     cmp qword [rbx + PyBuiltinObject.func_owner], 1
     sbb rdx, -1
@@ -774,6 +938,8 @@ DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
     mov ecx, BF_BOUND | BF_DEFINING
 .bbn_settle:
     lock or [rbx + PyBuiltinObject.func_flags], rcx
+    mov rdi, rbx
+    call builtin_keyword_row
 .bbn_settled:
 
     mov edi, PyBuiltinObject_size

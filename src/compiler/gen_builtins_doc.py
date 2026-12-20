@@ -9,6 +9,7 @@ Harvests __text_signature__ and __doc__ directly from CPython 3.12's own
 builtins, core builtin types, and native stdlib modules into a sorted rodata
 table looked up via binary search by (owner_cstr, name_cstr).
 """
+import ast
 import builtins
 import collections
 import ctypes
@@ -62,7 +63,7 @@ import weakref
 if sys.version_info[:2] != (3, 12):
     sys.exit("must be run under CPython 3.12; got %s" % sys.version.split()[0])
 
-entries = {}  # (owner, name) -> (sig_or_None, doc_or_None, arity, required)
+entries = {}  # (owner, name) -> (sig_or_None, doc_or_None, arity, required, spec)
 
 # How CPython words a wrong argument count, which depends on how the function
 # parses its arguments: the BAR_* styles builtins/doc.asm defines.
@@ -190,6 +191,81 @@ def fewest_of(name, call, sig, arity):
     return (len(asked), ",".join(asked)) if asked else (None, None)
 
 
+# Functions with keywords but no text signature.
+UNSIGNED = {
+    "getsizeof": "(object, default=None)",
+}
+
+
+def spec_of(name, call, sig, arity):
+    """What a ClinicSpec says of it, (fname, forname, posonly, minpos, maxpos,
+    required, total, names from posonly up), or None unless CPython's own
+    refusals of an unknown keyword are what clinic_bind would make of that."""
+    sig = sig or UNSIGNED.get(name)
+    if not sig or call is None or arity & 64 or name in NOT_ASKED:
+        return None
+    try:
+        args = ast.parse("def f%s: 0" % re.sub(
+            r"<[^<>]*>", "0", re.sub(r"\$\w+, ?/?,? ?|\$\w+", "", sig,
+                                     count=1))).body[0].args
+    except SyntaxError:
+        return None
+    if args.vararg or args.kwarg:
+        return None
+    posonly = len(args.posonlyargs)
+    maxpos = posonly + len(args.args)
+    minpos = maxpos - len(args.defaults)
+    total = maxpos + len(args.kwonlyargs)
+    required = maxpos + args.kw_defaults.count(None)
+    names = [a.arg for a in args.args + args.kwonlyargs]
+    if not names or total > 32 or None in args.kw_defaults[required - maxpos:]:
+        return None
+    for fname, forname in (name + "()",) * 2, ("function", "this function"):
+        spec = fname, forname, posonly, minpos, maxpos, required, total, names
+        for count in *range(total + 1), 40:
+            try:
+                call(*[None] * count, zzz=1)
+            except TypeError as e:
+                # Some convert what they were given before they look further.
+                if str(e) != refusal_of(spec, count) and not re.search(
+                        r"'NoneType' object|, not None(Type)?$", str(e)):
+                    break
+            except BaseException:
+                break
+            else:
+                break
+        else:
+            return spec
+    return None
+
+
+def refusal_of(spec, count):
+    """clinic_bind's message for that many arguments and zzz=1."""
+    fname, forname, posonly, minpos, maxpos, required, total, names = spec
+
+    def plural(n):
+        return "" if n == 1 else "s"
+    if count + 1 > total:
+        return "%s takes at most %d %sargument%s (%d given)" % (
+            fname, total, "" if count else "keyword ", plural(total), count + 1)
+    if count > maxpos:
+        if not maxpos:
+            return "%s takes no positional arguments" % fname
+        return "%s takes %s %d positional argument%s (%d given)" % (
+            fname, "at most" if minpos < maxpos else "exactly", maxpos,
+            plural(maxpos), count)
+    fewest = min(posonly, minpos)
+    if count < fewest:
+        return "%s takes %s %d positional argument%s (%d given)" % (
+            fname, "at least" if fewest < maxpos else "exactly", fewest,
+            plural(fewest), count)
+    for i in range(max(count, posonly), total):
+        if i < minpos or maxpos <= i < required:
+            return "%s missing required argument '%s' (pos %d)" % (
+                fname, names[i - posonly], i + 1)
+    return "'zzz' is an invalid keyword argument for %s" % forname
+
+
 def takes_defining_class(obj):
     """Whether a C method asked for the class that defines it: METH_METHOD in
     the ml_flags of its PyMethodDef, which is the fifth word of the object."""
@@ -217,7 +293,8 @@ def record(owner, name, obj, call=None):
         fewest, required = fewest_of(name, call, sig, arity)
         if fewest is not None:
             arity |= fewest + 1 << 32
-        entries[key] = (sig, doc, arity, required)
+        entries[key] = (sig, doc, arity, required,
+                        spec_of(name, call, sig, arity))
 
 
 # 1. Builtins module (owner = "")
@@ -468,10 +545,16 @@ def intern_str(s):
 sorted_keys = sorted(entries.keys(), key=lambda kv: (kv[0].encode("utf-8"), kv[1].encode("utf-8")))
 
 rows = []
+specs = {}  # a row of words -> its label
 for owner, name in sorted_keys:
-    sig, doc, arity, required = entries[(owner, name)]
+    sig, doc, arity, required, spec = entries[(owner, name)]
+    if spec is not None:
+        *words, names = spec
+        spec = (intern_str(words[0]), intern_str(words[1]),
+                *map(str, words[2:]), *map(intern_str, names))
+        spec = specs.setdefault(spec, "bdoc_p_%d" % len(specs))
     rows.append((intern_str(owner), intern_str(name), intern_str(sig), intern_str(doc), arity,
-                 intern_str(required)))
+                 intern_str(required), spec or "0"))
 
 out = []
 w = out.append
@@ -554,10 +637,14 @@ w("END_FUNC builtin_doc_lookup")
 w("")
 w("section .rodata")
 w("align 8")
+w("global builtins_doc_table")
 w("builtins_doc_table:")
 for row in rows:
     w("    dq " + ", ".join(map(str, row)))
 w(f"BUILTINS_DOC_COUNT equ {len(rows)}")
+w("")
+for spec, lbl in specs.items():         # each a ClinicSpec
+    w(f"{lbl}: dq " + ", ".join(spec))
 w("")
 
 for lbl, b in str_list:

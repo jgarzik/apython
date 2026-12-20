@@ -213,6 +213,30 @@ DEF_FUNC clinic_bind, CB_FRAME
     jmp .out
 END_FUNC clinic_bind
 
+;; ============================================================================
+;; clinic_check(rdi = args without self, rsi = nargs, keyword values included,
+;;              rdx = a ClinicSpec of 32 parameters at most) -> rax = 0
+;; Fails: -1
+;;
+;; clinic_bind for a function that goes on to bind them itself: kw_names_pending
+;; is consumed only with an error.
+;; ============================================================================
+CCH_KW    equ 8
+CCH_OUT   equ 16 + 32 * 8
+CCH_FRAME equ CCH_OUT       ; + 0 pushes = 272, 16-aligned
+DEF_FUNC clinic_check, CCH_FRAME
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - CCH_KW], rax
+    lea rcx, [rbp - CCH_OUT]
+    call clinic_bind
+    ERR_M1 .out
+    mov rcx, [rbp - CCH_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+.out:
+    leave
+    ret
+END_FUNC clinic_check
+
 ;; cb_find(rdi = a parameter's index; rbx, r12, r13, r15 as in clinic_bind)
 ;;   -> rax = the Value its name was given, or 0
 CBF_NAME  equ 8

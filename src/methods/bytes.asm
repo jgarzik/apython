@@ -142,8 +142,10 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     call obj_as_index            ; converted before the separator is looked at
     ERR_M1 .bh_fail
 .bh_have_group:
-    mov [rbp - BH_GROUP], rax
     mov rdi, [rbp - BH_TMP]
+    test rdi, rdi
+    jz .bh_no_sep               ; given bytes_per_sep= alone
+    mov [rbp - BH_GROUP], rax
     call bh_sep_char             ; refuses anything but a 1-char str
     ERR_M1 .bh_fail
     mov [rbp - BH_SEP], rax

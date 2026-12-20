@@ -11,6 +11,8 @@ struc BuiltinDoc
                                 ; than the fewest it takes << 32; or 0
     .required:  resq 1          ; "a,b": what it must be given, when it says
                                 ; which one is missing; or 0
+    .params:    resq 1          ; a ClinicSpec (clinic.inc), when CPython words
+                                ; what is wrong with its keywords by that; or 0
 endstruc
 
 ;; How CPython words a wrong argument count.
