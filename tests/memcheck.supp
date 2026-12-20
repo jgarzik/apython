@@ -12,3 +12,13 @@
    socketcall.bind(my_addr.sun_path)
    fun:sys_bind
 }
+
+# For an ioctl it does not know, Memcheck takes the size of the argument from
+# the request's bits.  The tests pass requests that mean nothing, and the
+# kernel refuses those before it looks at the argument.
+{
+   ioctl-unknown-request
+   Memcheck:Param
+   ioctl(generic)
+   fun:sys_ioctl
+}
