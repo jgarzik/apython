@@ -857,33 +857,27 @@ END_FUNC signal_method_default_int_handler
 
 ;; ============================================================================
 ;; signal_method_raise_signal(args, nargs) -> None
-;; raise_signal(signum): send the signal to this process.
+;; raise_signal(signum): send the signal to this thread.
 ;; Fails: 0
 ;; ============================================================================
-SMRS_S1   equ 24            ; spill slots, by nesting depth
-SMRS_FRAME equ 32           ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL signal_method_raise_signal, SMRS_FRAME
+DEF_FUNC_LOCAL signal_method_raise_signal
     cmp rsi, 1
     jne .sr_argerr
     mov rdi, [rdi]
-    call signal_arg
-    ERR_NULL .sr_fail
-    mov [rbp - SMRS_S1], rax
-    extern sys_getpid
-    call sys_getpid
-    mov rsi, [rbp - SMRS_S1]
-    mov rdi, rax
-    extern sys_kill
-    call sys_kill
-    test rax, rax
-    js .sr_oserror
+    call posix_int_arg
+    ERR_M1 .sr_fail
+    mov edi, eax
+    extern raise
+    call raise                  ; this thread's, where kill() is the process's
+    test eax, eax
+    jnz .sr_oserror
     LOAD_NONE rax
     INCREF rax
     leave
     ret
 .sr_oserror:
-    neg rax
-    mov rdi, rax
+    call __errno_location
+    mov edi, [rax]
     xor esi, esi
     call set_oserror
     jmp .sr_fail
