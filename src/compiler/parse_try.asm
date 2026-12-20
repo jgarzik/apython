@@ -26,6 +26,7 @@ extern ast_claim_typecomment
 extern ast_span_at
 extern par_advance
 extern par_expr
+extern par_expr_star
 extern par_finish_list
 extern par_kind
 extern par_peek
@@ -425,6 +426,8 @@ DEF_FUNC ps_with, PT2_FRAME
     mov qword [rbp - PT2_PAREN], 0
 
 .item_loop:
+    mov eax, [rbp - PT2_PAREN]          ; `with (*a, b):` is a tuple
+    mov [rbx + Comp.star_ok], eax
     mov rdi, rbx
     mov esi, BP_WALRUS
     call par_expr
@@ -438,7 +441,7 @@ DEF_FUNC ps_with, PT2_FRAME
     mov esi, eax
     call ast_at
     cmp byte [rax + AstNode.kind], AST_STARRED
-    je .restore_plain                   ; `with (*a, b):` is a tuple
+    je .restore_plain
 .expression:
     mov rdi, rbx
     call par_kind
@@ -448,7 +451,7 @@ DEF_FUNC ps_with, PT2_FRAME
     call par_advance
     mov rdi, rbx
     mov esi, BP_COMPARE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rsi, rax

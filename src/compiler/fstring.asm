@@ -29,7 +29,7 @@ extern comp_intern
 extern comp_lex_span
 
 extern ast_span_at
-extern par_expr
+extern par_expr_star
 extern par_finish_list
 extern exc_SyntaxError_type
 extern par_syntax_error
@@ -50,6 +50,7 @@ FS2_NODE  equ 80
 FS2_BUF   equ 112         ; a Buf lives here
 FS2_SWARN equ 120         ; saved Comp.str_warned across nested f-strings
 FS2_TOONEST equ 128       ; TF_STR_TOO_NESTED copied before Comp.tokens grows
+FS2_MODE  equ 136         ; saved Comp.fstr_mode, likewise
 FS2_FRAME equ 152         ; + 3 pushes = 176
 
 section .text
@@ -136,6 +137,36 @@ END_FUNC fs_end
 
 
 ;; ============================================================================
+;; fs_warn_brace(rdi = Comp*, rsi = a backslash with a brace after it,
+;;               rdx = the f-string's packed line, rcx = where that line begins)
+;;   -> nothing; a SyntaxWarning, each time: only other escapes have one for
+;;      a whole literal piece (Comp.str_warned)
+;; ============================================================================
+FWB_AT    equ 8
+FWB_FRAME equ 8                         ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL fs_warn_brace, FWB_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - FWB_AT], rsi
+    mov rdi, rdx
+    mov rdx, rcx
+    call fs_pos
+    mov edx, eax                        ; lineno
+    mov rax, [rbp - FWB_AT]
+    CSTRING rsi, "invalid escape sequence '\{'"
+    cmp byte [rax + 1], '{'
+    je .emit
+    CSTRING rsi, "invalid escape sequence '\}'"
+.emit:
+    mov rdi, rbx
+    extern comp_warn
+    call comp_warn
+    pop rbx
+    leave
+    ret
+END_FUNC fs_warn_brace
+
+;; ============================================================================
 ;; par_fstring_pieces(Comp *c, Token *t, uint64_t mark) -> rax = 1 ok, 0 error
 ;;
 ;; Appends this f-string token's literal pieces and replacement fields to the
@@ -151,6 +182,8 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov eax, [rbx + Comp.str_warned]
     mov [rbp - FS2_SWARN], eax
     mov dword [rbx + Comp.str_warned], 0
+    mov eax, [rbx + Comp.fstr_mode]
+    mov [rbp - FS2_MODE], rax
 
     TOK_POS rsi
     mov [rbp - FS2_LINE], rcx
@@ -196,6 +229,12 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     jne .have_quotes
     mov edx, 3
 .have_quotes:
+    mov rax, [rbp - FS2_RAW]            ; FSM_RAW
+    cmp edx, 1
+    jne .have_mode
+    or eax, FSM_ONE_LINE
+.have_mode:
+    mov [rbx + Comp.fstr_mode], eax
     add r12, rdx
     cmp qword [rbp - FS2_TOONEST], 0
     jnz .have_quotes_end
@@ -250,26 +289,11 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     cmp dl, '}'
     jne .escape_ordinary
 .escape_brace_warn:
-    cmp dword [rbx + Comp.str_warned], 0
-    jne .raw_backslash
-    mov dword [rbx + Comp.str_warned], 1
-    push rdx
-    sub rsp, 8
-    mov rdi, [rbp - FS2_LINE]
-    mov rsi, r12
-    mov rdx, [rbp - FS2_LBASE]
-    call fs_pos
-    mov edx, eax                        ; lineno
-    add rsp, 8
-    pop rax                             ; '{' or '}'
-    CSTRING rsi, "invalid escape sequence '\{'"
-    cmp al, '{'
-    je .ebw_emit
-    CSTRING rsi, "invalid escape sequence '\}'"
-.ebw_emit:
     mov rdi, rbx
-    extern comp_warn
-    call comp_warn
+    mov rsi, r12
+    mov rdx, [rbp - FS2_LINE]
+    mov rcx, [rbp - FS2_LBASE]
+    call fs_warn_brace
     jmp .raw_backslash
 .escape_ordinary:
     ; The literal parts of an f-string take the ordinary escapes -- all of
@@ -296,6 +320,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     jmp .scan
 
 .brace_close:
+    mov dword [rbx + Comp.str_warned], 0    ; a piece ends here
     ; `}}` is a literal brace; a lone `}` is an error, as in CPython.
     lea rax, [r12 + 1]
     cmp rax, [rbp - FS2_END]
@@ -309,6 +334,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     jmp .scan
 
 .brace_open:
+    mov dword [rbx + Comp.str_warned], 0    ; a piece ends here
     ; `{{` is a literal brace.
     lea rax, [r12 + 1]
     cmp rax, [rbp - FS2_END]
@@ -334,6 +360,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov r8, [rbp - FS2_LINE]
     mov r9, [rbp - FS2_LBASE]
     call par_fstring_field
+    mov dword [rbx + Comp.str_warned], 0    ; and another begins
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -442,6 +469,8 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
 .ret:
     mov ecx, [rbp - FS2_SWARN]
     mov [rbx + Comp.str_warned], ecx
+    mov ecx, [rbp - FS2_MODE]
+    mov [rbx + Comp.fstr_mode], ecx
     pop r13
     pop r12
     pop rbx
@@ -479,9 +508,14 @@ FF_FEND  equ 144         ; just past its '}'
 FF_NODE  equ 152
 FF_DELIM equ 160         ; delimiter char ending the expression ('}', '!', ':', '=')
 FF_START_TOK equ 168     ; saved token index of expression start
-FF_UNTERM equ 176        ; 1 if checking an unclosed field before reporting '}'
+FF_UNTERM equ 176        ; what to report once the expression is found good:
+                         ; 1 = no '}', 2 = nested too deep, 3 = something else
+                         ; than '}' at FF_STOP, 4 = a newline at FF_STOP
 FF_OLDTC equ 184         ; Comp.tok_count before comp_lex_span
+FF_STOP  equ 192
 FF_SKIP  equ 232         ; an FsSkip, at [rbp-232, rbp-192)
+FF_NESTED equ 240        ; 1 = the spec has had a field of its own, 2 = it has
+                         ; had its newline
 FF_FRAME equ 248         ; + 3 pushes = 272, 16-aligned
 DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     push rbx
@@ -902,6 +936,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
 .spec_after_conv:
     inc r12
     mov [rbp - FF_SSTART], r12
+    mov qword [rbp - FF_NESTED], 0
 .spec_scan:
     cmp r12, r13
     jae .unterminated
@@ -910,8 +945,40 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     je .spec_deeper
     cmp al, '}'
     je .spec_maybe_close
+    cmp al, 10
+    je .spec_newline
+.spec_next:
     inc r12
     jmp .spec_scan
+.spec_newline:
+    ; Between single quotes a newline ends the text of the spec, and then only
+    ; fields and the '}' may follow; after a field it is the f-string's own.
+    test dword [rbx + Comp.fstr_mode], FSM_ONE_LINE
+    jz .spec_next
+    mov [rbp - FF_STOP], r12
+    mov qword [rbp - FF_UNTERM], 4
+    cmp qword [rbp - FF_NESTED], 0
+    jne .parse_expr_span
+    mov qword [rbp - FF_UNTERM], 0
+    mov [rbp - FF_SEND], r12
+.spec_blank:
+    inc r12
+    cmp r12, r13
+    jae .unterminated
+    movzx eax, byte [r12]
+    cmp al, '}'
+    je .close_expr_done
+    mov qword [rbp - FF_NESTED], 2      ; or more fields, with nothing between
+    cmp al, '{'
+    je .spec_deeper
+    cmp al, ' '
+    je .spec_blank
+    lea ecx, [rax - 9]
+    cmp ecx, 13 - 9                     ; tab, newline, form feed, return
+    jbe .spec_blank
+    mov [rbp - FF_STOP], r12
+    mov qword [rbp - FF_UNTERM], 3
+    jmp .parse_expr_span
 .spec_deeper:
     ; A nested field inside a spec is a field, not a brace to count: f"{v:{"}"}}"
     ; has a `}` inside a string inside it, so a simple depth counter would close
@@ -928,7 +995,14 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     test rax, rax
     jz .spec_nested_fail
     mov r12, rax
+    cmp qword [rbp - FF_NESTED], 2
+    je .spec_after_field
+    mov qword [rbp - FF_NESTED], 1
     jmp .spec_scan
+.spec_after_field:
+    mov [rbp - FF_SEND], r12
+    dec r12
+    jmp .spec_blank
 .spec_nested_fail:
     cmp qword [rbp - FF_SKIP + FsSkip.err], FSE_TOO_NESTED
     je .spec_too_nested
@@ -1020,7 +1094,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     call pf_yield
     jmp .expr_parsed
 .expr_not_yield:
-    call par_expr
+    call par_expr_star
 .expr_parsed:
     test rax, rax
     jz .expr_failed
@@ -1055,7 +1129,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     je .expr_lambda_err
     mov rdi, rbx
     mov esi, BP_WALRUS
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .expr_failed
     mov rdi, rbx
@@ -1131,7 +1205,63 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov [rbx + Comp.tok_idx], edx
     cmp qword [rbp - FF_UNTERM], 2
     je .too_nested
-    jmp .unterminated
+    jb .unterminated
+    mov rsi, [rbp - FF_STOP]
+    mov rdx, [rbp - FF_LBASE]
+    call fs_walk                        ; rsi = lines down, rdx = its beginning
+    cmp qword [rbp - FF_UNTERM], 4
+    je .spec_cut_off
+    mov ecx, [rbp - FF_LINE]
+    add ecx, esi
+    mov r9d, ecx
+    mov rsi, [rbp - FF_STOP]
+    mov r8, rsi
+    sub r8, rdx
+    mov r10d, r8d
+.stop_word:
+    inc r10d                            ; a name is one token
+    movzx eax, byte [rsi]
+    call fs_is_ident_cont
+    test eax, eax
+    jz .stop_span
+    inc rsi
+    cmp rsi, [rbp - FF_END]
+    jae .stop_span
+    movzx eax, byte [rsi]
+    call fs_is_ident_cont
+    test eax, eax
+    jnz .stop_word
+.stop_span:
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "f-string: expecting '}', or format specs"
+    call comp_error_span
+    jmp .fail
+.spec_cut_off:
+    ; CPython's tokenizer says this, of the f-string's first character.
+    mov r12d, [rbp - FF_LINE]
+    add r12d, esi
+    call comp_msg_start
+    mov [rbp - FF_STOP], rax
+    mov rdi, rax
+    CSTRING rsi, "unterminated f-string literal (detected at line "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov esi, r12d
+    extern comp_msg_i64
+    call comp_msg_i64
+    mov rdi, rax
+    CSTRING rsi, ")"
+    call comp_msg_cstr
+    mov rdx, [rbp - FF_STOP]
+    mov ecx, [rbp - FF_LINE]
+    mov r8d, [rbp - FF_LINE + 4]        ; where the token is, packed with it
+    mov r9d, ecx
+    mov r10d, r8d
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
 .too_nested:
     mov rdi, rbx
     CSTRING rsi, "too many nested f-strings"
@@ -1422,7 +1552,8 @@ FSP_LBASE equ 40
 FSP_PSTART equ 48
 FSP_NODE  equ 56
 FSP_BUF   equ 88
-FSP_FRAME equ 88          ; + 3 pushes = 112
+FSP_LOOSE equ 96          ; whether there has been a newline: then blanks go
+FSP_FRAME equ 104         ; + 3 pushes = 128
 DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     push rbx
     push r12
@@ -1433,6 +1564,7 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     mov [rbp - FSP_END], rdx
     mov [rbp - FSP_LINE], rcx
     mov [rbp - FSP_LBASE], r8
+    mov qword [rbp - FSP_LOOSE], 0
     lea rdi, [rbp - FSP_BUF]
     mov esi, 1
     call buf_init
@@ -1445,32 +1577,64 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     je .field
     cmp al, 92
     je .spec_escape
+    cmp al, 10
+    je .spec_newline
+.spec_byte:
     lea rdi, [rbp - FSP_BUF]
     mov esi, eax
     call buf_push_u8
     inc qword [rbp - FSP_P]
     jmp .scan
+.spec_newline:
+    ; par_fstring_field let one through between single quotes: what is blank
+    ; from there to each field that follows is no part of the spec.
+    test dword [rbx + Comp.fstr_mode], FSM_ONE_LINE
+    jz .spec_byte
+    call .flush
+    test eax, eax
+    jz .fail
+    mov qword [rbp - FSP_LOOSE], 1
+.spec_blank:
+    mov r12, [rbp - FSP_P]
+    cmp r12, [rbp - FSP_END]
+    jae .flush_last
+    cmp byte [r12], '{'
+    je .scan
+    inc qword [rbp - FSP_P]
+    jmp .spec_blank
 .spec_escape:
+    ; CPython decodes the escapes of a spec in a raw f-string too.  Before a brace, the spec's own '}' among them, it is no escape.
     lea rax, [r12 + 1]
     cmp rax, [rbp - FSP_END]
-    jae .spec_esc_one
+    jae .spec_esc_brace
     movzx edx, byte [rax]
     cmp dl, '{'
-    je .spec_esc_lit_bs
+    je .spec_esc_brace
     cmp dl, '}'
     jne .spec_esc_one
-.spec_esc_lit_bs:
-    lea rdi, [rbp - FSP_BUF]
-    mov esi, 92
-    call buf_push_u8
-    inc qword [rbp - FSP_P]
-    jmp .scan
+.spec_esc_brace:
+    test dword [rbx + Comp.fstr_mode], FSM_RAW
+    jnz .spec_esc_kept
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - FSP_LINE]
+    mov rcx, [rbp - FSP_LBASE]
+    call fs_warn_brace
+.spec_esc_kept:
+    mov eax, 92
+    jmp .spec_byte
 .spec_esc_one:
     mov rdi, rbx
     lea rsi, [rbp - FSP_BUF]
     mov rdx, r12
     inc rdx
     mov rcx, [rbp - FSP_END]
+    cmp byte [rdx], 'N'
+    jne .spec_esc_to
+    test dword [rbx + Comp.fstr_mode], FSM_RAW
+    jz .spec_esc_to
+    lea rcx, [rdx + 1]                  ; the brace of a raw one is a field's
+.spec_esc_to:
     xor r8d, r8d
     mov r9, [rbp - FSP_PSTART]
     call par_escape_one
@@ -1491,6 +1655,7 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     mov r8, [rbp - FSP_LINE]
     mov r9, [rbp - FSP_LBASE]
     call par_fstring_field
+    mov dword [rbx + Comp.str_warned], 0    ; and another begins
     dec dword [rbx + Comp.fspec_depth]
     test rax, rax
     jz .fail
@@ -1499,6 +1664,8 @@ DEF_FUNC_LOCAL par_fstring_spec, FSP_FRAME
     call ast_push
     mov rax, [rbp - FSP_P]
     mov [rbp - FSP_PSTART], rax
+    cmp qword [rbp - FSP_LOOSE], 0
+    jne .spec_blank
     jmp .scan
 .flush_last:
     call .flush
@@ -1671,4 +1838,3 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     leave
     ret
 END_FUNC par_fstring_debug_text
-

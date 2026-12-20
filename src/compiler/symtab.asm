@@ -592,8 +592,8 @@ DEF_FUNC sym_visit, SV_FRAME
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rbp - SV_NAME]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
+    extern comp_msg_name
+    call comp_msg_name
     pop rdx
     pop rax
     mov rdi, rbx
@@ -830,8 +830,7 @@ DEF_FUNC sym_visit, SV_FRAME
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rsp + 16]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
+    call comp_msg_name
     mov rdi, rax
     mov rsi, [rsp + 24]
     call comp_msg_cstr
@@ -1086,9 +1085,8 @@ DEF_FUNC sym_visit, SV_FRAME
     call comp_msg_cstr
     pop rsi
     pop rsi
-    add rsi, PyStrObject.data
     mov rdi, rax
-    call comp_msg_cstr
+    call comp_msg_name
     mov rdi, rax
     CSTRING rsi, "'"
     call comp_msg_cstr
@@ -1228,6 +1226,18 @@ DEF_FUNC sym_visit, SV_FRAME
 .pat_keyword:
     ; .a is the keyword's name (an object); .b is the sub-pattern.
     mov rax, [rbp - SV_NPTR]
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.b]
     mov rdi, rbx
     mov rsi, r12
@@ -1243,11 +1253,18 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - SV_N], rcx
-    mov rcx, [rbp - SV_TMP]
-    mov esi, ecx
+    mov esi, [rbp - SV_TMP]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    mov [rbp - SV_TMP], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    mov rdx, [rbp - SV_TMP]
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -2556,9 +2573,8 @@ DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     call comp_msg_cstr
     pop rsi
     pop rsi
-    add rsi, PyStrObject.data
     mov rdi, rax
-    call comp_msg_cstr
+    call comp_msg_name
     mov rdi, rax
     CSTRING rsi, "'"
     call comp_msg_cstr

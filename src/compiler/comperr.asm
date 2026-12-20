@@ -590,6 +590,7 @@ section .text
 ;; ============================================================================
 ;; comp_msg_start() -> rax = the message buffer, empty
 ;; comp_msg_cstr(rdi = a position in it, rsi = text) -> rax = the new position
+;; comp_msg_name(rdi = a position in it, rsi = a str) -> rax = likewise
 ;; comp_msg_i64(rdi = a position in it, rsi = a number) -> rax = likewise
 ;;
 ;; Some of CPython's syntax errors name something the source decides: the line
@@ -605,6 +606,7 @@ section .text
 DEF_FUNC_BARE comp_msg_start
     TS_LEA rax, ts_errbuf
     mov byte [rax], 0
+    mov qword [gs:ThreadState.ts_errname], 0
     ret
 END_FUNC comp_msg_start
 
@@ -617,6 +619,100 @@ DEF_FUNC comp_msg_cstr
     leave
     ret
 END_FUNC comp_msg_cstr
+
+;; ============================================================================
+;; comp_msg_name(rdi = a position in the buffer, rsi = PyStrObject *name)
+;;   -> rax = the NUL it wrote
+;;
+;; A name of the program's own, which may be of any length and the buffer is
+;; not: a long one is left out, one byte that no UTF-8 text has marks its
+;; place, and comp_msg_exc puts it there.  The compilation owns the str, and a
+;; message has room for one.
+;; ============================================================================
+CMN_INLINE equ 80           ; what rbt_append_cstr takes whole
+global comp_msg_name
+DEF_FUNC comp_msg_name
+    cmp qword [rsi + PyStrObject.ob_size], CMN_INLINE
+    ja .long
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+    leave
+    ret
+.long:
+    mov [gs:ThreadState.ts_errname], rsi
+    mov word [rdi], 0x00ff
+    lea rax, [rdi + 1]
+    leave
+    ret
+END_FUNC comp_msg_name
+
+;; ============================================================================
+;; comp_msg_exc(rdi = PyTypeObject *type, rsi = const char *msg)
+;;   -> rax = a new exception whose message is msg with its long name put in
+;; ============================================================================
+CME_TYPE  equ 8
+CME_MSG   equ 16
+CME_LEN   equ 24
+CME_BUF   equ 32
+CME_AT    equ 40
+CME_FRAME equ 48
+extern exc_from_cstr
+global comp_msg_exc
+DEF_FUNC comp_msg_exc, CME_FRAME
+    mov [rbp - CME_TYPE], rdi
+    mov [rbp - CME_MSG], rsi
+    xor ecx, ecx
+    mov rdx, -1
+.scan:
+    mov al, [rsi + rcx]
+    test al, al
+    jz .scanned
+    cmp al, 0xff
+    cmove rdx, rcx
+    inc rcx
+    jmp .scan
+.scanned:
+    cmp rdx, -1
+    je .plain
+    mov [rbp - CME_AT], rdx
+    mov [rbp - CME_LEN], rcx
+    mov rdi, [gs:ThreadState.ts_errname]
+    test rdi, rdi
+    jz .plain                           ; a byte of the source, not the mark
+    add rcx, [rdi + PyStrObject.ob_size]
+    mov rdi, rcx
+    call ap_malloc
+    mov [rbp - CME_BUF], rax
+    mov rdi, rax
+    mov rsi, [rbp - CME_MSG]
+    mov rcx, [rbp - CME_AT]
+    rep movsb
+    mov rax, [gs:ThreadState.ts_errname]
+    lea rsi, [rax + PyStrObject.data]
+    mov rcx, [rax + PyStrObject.ob_size]
+    rep movsb
+    mov rsi, [rbp - CME_MSG]
+    mov rcx, [rbp - CME_AT]
+    lea rsi, [rsi + rcx + 1]            ; past the mark
+    neg rcx
+    add rcx, [rbp - CME_LEN]            ; and with the NUL
+    rep movsb
+    mov rdi, [rbp - CME_TYPE]
+    mov rsi, [rbp - CME_BUF]
+    call exc_from_cstr
+    mov rdi, [rbp - CME_BUF]
+    mov [rbp - CME_BUF], rax
+    call ap_free
+    mov rax, [rbp - CME_BUF]
+    leave
+    ret
+.plain:
+    mov rdi, [rbp - CME_TYPE]
+    mov rsi, [rbp - CME_MSG]
+    call exc_from_cstr
+    leave
+    ret
+END_FUNC comp_msg_exc
 
 ;; ============================================================================
 ;; comp_msg_i64(rdi = a position in the buffer, rsi = a number) -> rax = the

@@ -64,7 +64,6 @@ extern cg_emit
 extern cg_expr
 extern cg_unit_free
 extern cg_unit_init
-extern exc_from_cstr
 extern exc_set_context
 extern par_expect
 extern par_expr
@@ -527,7 +526,8 @@ DEF_FUNC comp_set_pending, CSP_FRAME
 
     mov rdi, [rbx + Comp.err + CompErr.type]
     mov rsi, [rbx + Comp.err + CompErr.msg]
-    call exc_from_cstr
+    extern comp_msg_exc
+    call comp_msg_exc
     mov [rbp - CSP_EXC], rax
 
     ; A syntax error carries where it happened, in CPython's shape:

@@ -93,3 +93,8 @@ Threads are pthreads running bytecode in parallel with no GIL
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
+- **Two malformed inputs raise another exception.** A pickle that stores memo
+  entry N far past anything its length could justify raises `MemoryError`;
+  CPython allocates the table. An escape that does not decode in an f-string's
+  format spec (`f"{a:\x}"`) raises `SyntaxError`, as it does elsewhere in a
+  literal; CPython lets the bare `UnicodeDecodeError` out.

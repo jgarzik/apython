@@ -491,6 +491,10 @@ struc CompWarn
 endstruc
 COMP_MAX_WARNS equ 16
 
+; What Comp.fstr_mode says of an f-string.
+FSM_RAW      equ 1
+FSM_ONE_LINE equ 2              ; its quotes are single ones
+
 ; What Comp.post_parse says is under way.
 COMP_PARSE   equ 0
 COMP_SYMTAB  equ 1
@@ -710,7 +714,7 @@ struc Comp
     ; Four of these and a pad, so the fields below keep their alignment: the
     ; struct is a run of resd and an odd count shifts everything after it.
     .future_barry: resd 1          ; CO_FUTURE_BARRY_AS_BDFL or zero
-    .str_warned: resd 1             ; 1 after emitting first escape warning per literal
+    .str_warned: resd 1             ; 1 after the first escape warning of a literal piece
     ; A decorated def or class starts at its first decorator's line
     ; (compiler_function, compiler_class): cg_s_decorated names the node and
     ; the line, and the unit built for THAT node takes the line as its own.
@@ -722,6 +726,8 @@ struc Comp
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
+    .fstr_mode: resd 1              ; FSM_*, of the f-string being parsed
+    .star_ok:   resd 1              ; par_expr_star: the next one may be `*x`
     .want_ast:  resd 1              ; the tree itself is what was asked for
     .pat_irref: resd 1              ; codegen_match.asm: whether the pattern
                                     ; being checked may match everything

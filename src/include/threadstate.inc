@@ -163,6 +163,8 @@ struc ThreadState
     .ts_udn_active:       resq 1  ; unicodenorm active UdnTables*
     .ts_udn_pending_tables: resq 1 ; unicodenorm pending UdnTables*
     .ts_errbuf:           resb TS_ERRBUF_SIZE ; primary error/format scratch
+    .ts_errname:          resq 1  ; borrowed str a compiler message names, for
+                                  ; the 0xff in ts_errbuf to stand for
     .ts_err_dyn:          resq 1  ; growable per-thread C-string error buffer (libc)
     .ts_err_dyn_cap:      resq 1  ; byte capacity of ts_err_dyn
     .ts_numbuf:           resb TS_NUMBUF_SIZE ; integer formatting scratch

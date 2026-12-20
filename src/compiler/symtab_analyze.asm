@@ -200,7 +200,8 @@ END_FUNC sym_enclosing_binds
 
 ;; ============================================================================
 ;; sym_enclosing_binds_ex(Comp *c, uint32_t scope, PyStrObject *name,
-;;                        int is_nonlocal) -> rax = scope index, 0, or -1
+;;                        int is_nonlocal) -> rax = scope index, 0, -1, or,
+;;                        for `nonlocal`, -2 when a type parameter has the name
 ;; ============================================================================
 SEB_NAME  equ 16
 SEB_CUR   equ 24
@@ -312,7 +313,12 @@ DEF_FUNC_LOCAL sym_enclosing_binds_ex, SEB_FRAME
     mov rsi, r12
     call sym_at
     test dword [rax + Scope.flags], SCF_ANNOTATION
-    jnz .none
+    jz .found_bind
+    mov rax, -2
+    pop r12
+    pop rbx
+    leave
+    ret
 .found_bind:
     mov rax, r12
     pop r12
@@ -388,6 +394,8 @@ DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     mov rdx, [rbp - SCL_NAME]
     mov ecx, 1                          ; skip PEP 695 annotation scopes
     call sym_enclosing_binds_ex
+    cmp rax, -2
+    je .type_param
     test rax, rax
     jle .no_binding
     mov ecx, SYM_FREE
@@ -416,6 +424,10 @@ DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     CSTRING rax, "name '"
     CSTRING rcx, "' is nonlocal and global"
     jmp .name_error
+.type_param:
+    CSTRING rax, "nonlocal binding not allowed for type parameter '"
+    CSTRING rcx, "'"
+    jmp .name_error
 .no_binding:
     CSTRING rax, "no binding for nonlocal '"
     CSTRING rcx, "' found"
@@ -429,8 +441,8 @@ DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rbp - SCL_NAME]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
+    extern comp_msg_name
+    call comp_msg_name
     mov rdi, rax
     mov rsi, [rbp - SCL_SUF]
     call comp_msg_cstr
@@ -1508,4 +1520,3 @@ DEF_FUNC sym_lp_free_index, 8
     leave
     ret
 END_FUNC sym_lp_free_index
-

@@ -1608,6 +1608,9 @@ def _decode_source(data, filename="<string>", is_file=False):
         if cookie is not None:
             break
 
+    if cookie is None and not has_bom and not is_file:
+        return None
+
     def _normal_name(name):
         low = name.lower().replace("_", "-")
         if low == "utf-8" or low.startswith("utf-8-"):

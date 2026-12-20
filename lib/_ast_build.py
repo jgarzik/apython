@@ -491,20 +491,13 @@ def _b_pat_value(r, p):
 
 
 def _b_pat_capture(r, p):
+    if r[SUB]:                          # `*name`, in a sequence
+        return _ast.MatchStar(r[A] or None, **p)
     return _ast.MatchAs(None, r[A] or None, **p)
 
 
 def _b_pat_sequence(r, p):
-    items = list(r[CH] or [])
-    star = r[B]                 # 1 + the index of the starred element, or 0
-    out = []
-    for i, child in enumerate(items):
-        node = _node(child)
-        if star and i == star - 1:
-            name = node.name if isinstance(node, _ast.MatchAs) else None
-            node = _ast.MatchStar(name, **_pos(child))
-        out.append(node)
-    return _ast.MatchSequence(out, **p)
+    return _ast.MatchSequence([_node(child) for child in r[CH] or []], **p)
 
 
 def _b_pat_mapping(r, p):

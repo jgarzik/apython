@@ -425,7 +425,7 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     cmp eax, TOK_STAR
     jne .ann_expr
     test r12, 2
-    jz .ann_bad_star
+    jz .ann_expr                        ; which refuses it
     mov rdi, rbx
     call par_peek
     TOK_POS rax
@@ -507,10 +507,6 @@ DEF_FUNC_LOCAL par_one_param, POP_FRAME
     pop rbx
     leave
     ret
-.ann_bad_star:
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop r13
@@ -1824,4 +1820,3 @@ DEF_FUNC ps_decorated, PDC_FRAME
     leave
     ret
 END_FUNC ps_decorated
-

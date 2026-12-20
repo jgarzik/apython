@@ -42,6 +42,7 @@ extern par_dotted_name
 extern par_advance
 extern par_expect
 extern par_expr
+extern par_expr_star
 extern par_finish_list
 extern par_kind
 extern par_peek
@@ -738,10 +739,6 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     test eax, eax
     jz .bad_target
     mov rdi, rbx
-    call par_kind
-    cmp eax, TOK_STAR
-    je .ann_bad_star
-    mov rdi, rbx
     mov esi, BP_WALRUS
     call par_expr                       ; the annotation
     test rax, rax
@@ -909,7 +906,7 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
 
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PX2_FIRST], rax
@@ -945,7 +942,7 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     je .tuple_done
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -1077,7 +1074,7 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
 .loop:
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rsi, rax
@@ -1824,6 +1821,7 @@ PNF_I     equ 24
 PNF_N     equ 32
 PNF_NAME  equ 40            ; the feature name being checked
 PNF_ALIAS equ 48            ; the AST_ALIAS node currently being checked
+PNF_TAIL  equ 56            ; what follows a name cut short, NUL-terminated
 PNF_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     push rbx
@@ -1961,20 +1959,53 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ret
 
 .pnf_unknown:
-    ; "future feature <name> is not defined", with the name in it.  The buffer
-    ; is static because CompErr keeps the POINTER rather than a copy, so a
-    ; stack one is freed before the message is ever read -- which showed as
-    ; three bytes of stack garbage where the feature name belonged.
-    TS_LEA rdi, ts_errbuf
-    CSTRING rsi, "future feature "
-    call pnf_append
+    ; "future feature <name> is not defined", with as much of the name as
+    ; CPython's %.100s takes: the whole characters of 100 bytes, and U+FFFD
+    ; for one cut short.
+    mov rdi, [rbp - PNF_NAME]
+    mov dword [rbp - PNF_TAIL], 0
+    mov rsi, [rdi + PyStrObject.ob_size]
+    cmp rsi, 100
+    jbe .pnf_named
+    mov esi, 100
+    mov al, [rdi + PyStrObject.data + rsi]
+    and al, 0xc0
+    cmp al, 0x80
+    jne .pnf_cut
+.pnf_whole:
+    dec rsi
+    mov al, [rdi + PyStrObject.data + rsi]
+    and al, 0xc0
+    cmp al, 0x80
+    je .pnf_whole
+    mov dword [rbp - PNF_TAIL], 0x00bdbfef
+.pnf_cut:
+    add rdi, PyStrObject.data
+    extern str_new_heap
+    call str_new_heap
+    mov rdi, rbx
+    mov rsi, rax
+    extern ast_obj
+    call ast_obj
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov [rbp - PNF_NAME], rax
+.pnf_named:
+    call comp_msg_start
     mov rdi, rax
-    mov rax, [rbp - PNF_NAME]
-    lea rsi, [rax + PyStrObject.data]
-    call pnf_append
+    CSTRING rsi, "future feature "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - PNF_NAME]
+    extern comp_msg_name
+    call comp_msg_name
+    mov rdi, rax
+    lea rsi, [rbp - PNF_TAIL]
+    call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, " is not defined"
-    call pnf_append
+    call comp_msg_cstr
     mov rdi, rbx
     mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
@@ -2023,33 +2054,7 @@ DEF_FUNC_LOCAL pnf_known, 8
     ret
 END_FUNC pnf_known
 
-;; ============================================================================
-;; pnf_append(rdi = where to write, rsi = a C string) -> rax = the NUL
-;; Bounded by pnf_buf's end; a feature name is an identifier and short, but
-;; the bound is what keeps a long one from running past it.
-;; ============================================================================
-DEF_FUNC_LOCAL pnf_append
-    mov rax, rdi
-    TS_LEA rcx, ts_errbuf
-    add rcx, PNF_BUFLEN - 1
-.pa_loop:
-    cmp rax, rcx
-    jae .pa_done
-    mov dl, [rsi]
-    test dl, dl
-    jz .pa_done
-    mov [rax], dl
-    inc rax
-    inc rsi
-    jmp .pa_loop
-.pa_done:
-    mov byte [rax], 0
-    leave
-    ret
-END_FUNC pnf_append
-
 section .bss
-PNF_BUFLEN equ 128
 
 section .rodata
 ; The ten, NUL-separated and NUL-NUL terminated.  CPython's __future__.py
@@ -2681,7 +2686,7 @@ DEF_FUNC par_for_target, PFT_FRAME
 
     mov rdi, rbx
     mov esi, BP_COMPARE                 ; above `in`, so the loop keyword ends it
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PFT_FIRST], rax
@@ -2706,7 +2711,7 @@ DEF_FUNC par_for_target, PFT_FRAME
     je .close
     mov rdi, rbx
     mov esi, BP_COMPARE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx

@@ -278,23 +278,35 @@ END_FUNC cg_generic_wrap
 ;; cg_generic_name(rdi = the def's or class's name str)
 ;;   -> rax = "<generic parameters of NAME>", owned, or 0
 ;; ============================================================================
-CGN_BUF   equ 208
-CGN_FRAME equ 216           ; + 1 push = 224, 16-aligned
+CGN_LEFT  equ 8
+CGN_RIGHT equ 16
+CGN_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL cg_generic_name, CGN_FRAME
     push rbx
     mov rbx, rdi
-    lea rdi, [rbp - CGN_BUF]
-    CSTRING rsi, "<generic parameters of "
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rbx + PyStrObject.data]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, ">"
-    call rbt_append_cstr
-    lea rdi, [rbp - CGN_BUF]
+    CSTRING rdi, "<generic parameters of "
     call str_from_cstr_heap
+    mov [rbp - CGN_LEFT], rax
+    mov rdi, rax
+    mov rsi, rbx
+    extern str_concat
+    call str_concat             ; err: two strs, which cannot fail
+    mov rbx, rax
+    mov rdi, [rbp - CGN_LEFT]
+    call obj_decref
+    CSTRING rdi, ">"
+    call str_from_cstr_heap
+    mov [rbp - CGN_RIGHT], rax
+    mov [rbp - CGN_LEFT], rbx
+    mov rdi, rbx
+    mov rsi, rax
+    call str_concat             ; err: two strs, which cannot fail
+    mov rbx, rax
+    mov rdi, [rbp - CGN_LEFT]
+    call obj_decref
+    mov rdi, [rbp - CGN_RIGHT]
+    call obj_decref
+    mov rax, rbx
     pop rbx
     leave
     ret
