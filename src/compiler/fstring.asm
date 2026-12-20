@@ -788,34 +788,17 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
 
 .have_conv:
     mov [rbp - FF_CONV], rdx
-.conv_ws:
-    cmp r12, r13
-    jae .unterminated
-    movzx eax, byte [r12]
-    cmp al, ' '
-    je .conv_ws_step
-    cmp al, 9
-    je .conv_ws_step
-    cmp al, 10
-    je .conv_ws_step
-    cmp al, '#'
-    je .conv_comment
+    mov rdi, r12
+    mov rsi, r13
+    call fs_skip_blanks
+    mov r12, rdi
+    cmp eax, -1
+    je .unterminated
     cmp al, ':'
     je .spec_after_conv
     cmp al, '}'
     je .close_with_end
     jmp .expect_colon_or_rbrace
-.conv_ws_step:
-    inc r12
-    jmp .conv_ws
-.conv_comment:
-    inc r12
-    cmp r12, r13
-    jae .unterminated
-    cmp byte [r12], 10
-    jne .conv_comment
-    inc r12
-    jmp .conv_ws
 
 .conv_leading_ws:
     ; Whitespace immediately after '!': if only ws before '}'/':' -> missing;
@@ -923,39 +906,25 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     test eax, eax
     jnz .empty_expr
     inc r12
-    ; Advance across spaces, tabs, newlines, and comments up to '}' / ':' / '!';
-    ; par_fstring_debug_text strips comment bodies (#...\n) while keeping
-    ; surrounding whitespace and newlines (matching CPython's f"{1+2 = # c\n  }").
-.debug_after_ws:
-    cmp r12, r13
-    jae .debug_unterm
-    movzx eax, byte [r12]
+    ; What is blank up to the '}', ':' or '!' belongs to the text that is
+    ; shown, less its comments (par_fstring_debug_text).
+    mov rdi, r12
+    mov rsi, r13
+    call fs_skip_blanks
+    mov r12, rdi
+    cmp eax, -1
+    je .debug_ended
     cmp al, '}'
     je .debug_close
     cmp al, ':'
     je .debug_spec
     cmp al, '!'
     je .debug_conv
-    cmp al, '#'
-    je .debug_comment
-    cmp al, ' '
-    je .debug_skip_one
-    cmp al, 9
-    je .debug_skip_one
-    cmp al, 10
-    je .debug_skip_one
-    cmp al, 13
-    je .debug_skip_one
     jmp .bad_conv
-.debug_comment:
-    inc r12
-    cmp r12, r13
-    jae .unterminated
-    cmp byte [r12], 10
-    jne .debug_comment
-.debug_skip_one:
-    inc r12
-    jmp .debug_after_ws
+.debug_ended:
+    test edx, edx
+    jnz .unterminated
+    jmp .debug_unterm
 .debug_close:
     mov [rbp - FF_WSEND], r12
     jmp .close_with_end
@@ -1385,6 +1354,7 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     mov rcx, [rbp - FF_LINE]
     mov r8, [rbp - FF_WSEND]
     mov r9, [rbp - FF_LBASE]
+    mov r10, [rbp - FF_START_TOK]
     call par_fstring_debug_text
     test rax, rax
     jz .fail
@@ -1555,35 +1525,62 @@ DEF_FUNC_BARE_LOCAL fs_is_ident_cont
     ret
 END_FUNC fs_is_ident_cont
 
-;; Helper: fs_span_is_empty(rdi = start, rsi = end) -> eax = 1 if only ws/comments
-DEF_FUNC_BARE_LOCAL fs_span_is_empty
-.loop:
+;; fs_skip_blanks(rdi = where, rsi = the end) -> rdi = the first byte that is
+;;   no blank, eax = that byte; or rdi = rsi, eax = -1, and edx = 1 when it was
+;;   in a comment that the end came
+;; Clobbers: rax, rdx, rdi
+;; Blanks are spaces, tabs, newlines, form feeds, lines continued by a
+;; backslash, and comments: what the tokenizer passes over in a field.
+DEF_FUNC_BARE fs_skip_blanks
+.next:
+    xor edx, edx
     cmp rdi, rsi
-    jae .yes
+    jae .at_end
     movzx eax, byte [rdi]
     cmp al, ' '
-    je .next
-    cmp al, 9
-    je .next
-    cmp al, 10
-    je .next
-    cmp al, 13
-    je .next
+    je .step
     cmp al, '#'
     je .comment
-    xor eax, eax
-    ret
+    cmp al, 92
+    je .continued
+    cmp al, 11
+    je .found                   ; a vertical tab is none
+    lea edx, [rax - 9]
+    cmp edx, 13 - 9             ; tab, newline, form feed, return
+    ja .found
+.step:
+    inc rdi
+    jmp .next
+.continued:
+    lea rdx, [rdi + 1]
+    cmp rdx, rsi
+    jae .found
+    cmp byte [rdx], 10
+    jne .found
+    add rdi, 2
+    jmp .next
 .comment:
     inc rdi
     cmp rdi, rsi
-    jae .yes
+    jae .in_comment
     cmp byte [rdi], 10
     jne .comment
-.next:
-    inc rdi
-    jmp .loop
-.yes:
-    mov eax, 1
+    jmp .step
+.in_comment:
+    mov edx, 1
+.at_end:
+    mov eax, -1
+.found:
+    ret
+END_FUNC fs_skip_blanks
+
+;; fs_span_is_empty(rdi = start, rsi = end) -> eax = 1 when it is all blanks
+DEF_FUNC_LOCAL fs_span_is_empty
+    call fs_skip_blanks
+    cmp eax, -1
+    sete al
+    movzx eax, al
+    leave
     ret
 END_FUNC fs_span_is_empty
 
@@ -1786,7 +1783,8 @@ END_FUNC par_fstring_spec
 ;; par_fstring_debug_text(Comp *c, const char *start, const char *end,
 ;;                        int line, const char *wsend, const char *line_start)
 ;;   -> rax = an AST_CONST holding "<source>=", or 0
-;; What `f"{x=}"` prints before the value.
+;; What `f"{x=}"` prints before the value: the source without its comments.
+;; r10 = the first of the tokens the expression was read as.
 ;; ============================================================================
 FD_START equ 16
 FD_END   equ 24
@@ -1794,6 +1792,7 @@ FD_LINE  equ 32
 FD_WSEND equ 40           ; end of the spaces after the `=`
 FD_LBASE equ 48           ; where the f-string's line begins
 FD_NODE  equ 56
+FD_TOK   equ 64
 FD_BUF   equ 96           ; a Buf lives here, so it comes last
 DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     push rbx
@@ -1804,6 +1803,7 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     mov [rbp - FD_LINE], rcx
     mov [rbp - FD_WSEND], r8
     mov [rbp - FD_LBASE], r9
+    mov [rbp - FD_TOK], r10
     lea rdi, [rbp - FD_BUF]
     mov esi, 1
     call buf_init
@@ -1812,9 +1812,34 @@ DEF_FUNC_LOCAL par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     cmp r12, [rbp - FD_END]
     jae .done
     movzx esi, byte [r12]
+    cmp sil, '#'
+    je .copy_hash
+.copy_byte:
     lea rdi, [rbp - FD_BUF]
     call buf_push_u8
     inc r12
+    jmp .copy
+.copy_hash:
+    ; Within a token, which is a string, it is text; elsewhere a comment.
+    mov rax, [rbp - FD_TOK]
+    shl rax, TOKEN_SHIFT
+    add rax, [rbx + Comp.tokens + Buf.data]
+.copy_token:
+    cmp word [rax + Token.kind], TOK_ENDMARKER
+    je .copy_comment
+    mov rdx, r12
+    sub rdx, [rax + Token.start]
+    mov ecx, [rax + Token.len]
+    cmp rdx, rcx
+    jb .copy_byte
+    add rax, Token_size
+    jmp .copy_token
+.copy_comment:
+    inc r12
+    cmp r12, [rbp - FD_END]
+    jae .done
+    cmp byte [r12], 10
+    jne .copy_comment
     jmp .copy
 .done:
     lea rdi, [rbp - FD_BUF]

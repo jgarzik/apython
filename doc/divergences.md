@@ -100,7 +100,9 @@ Threads are pthreads running bytecode in parallel with no GIL
   literal; CPython lets the bare `UnicodeDecodeError` out.
 - **`f"{a != b=:>3}"` shows the whole expression.** CPython cuts the text that
   `=` prints at the first `!` or `:` inside the expression when a format spec
-  follows, and prints `a ` here. Both evaluate the same expression.
+  follows, and prints `a ` here. It also takes a `#` in a string for a comment
+  (`f"{'#'=}"`), and in a format spec begins the text of a second field where
+  the first began (`f"{a:{b}{c=}}"`). All evaluate the same expressions.
 - **`{{` opens a field everywhere in a format spec.** So it does in the first
   3.12 releases; later ones read it as a literal brace once a nested field has
   come before it (`f"{a:{b}{{c}"`).

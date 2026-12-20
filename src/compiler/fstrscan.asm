@@ -569,32 +569,14 @@ DEF_FUNC fs_scan_field, FSF_FRAME
 
 .fsf_spec_start:
     ; Reject empty expression before ':' (e.g. f'{:}' or nested F'{[F'{:'}...]).
-    mov rcx, [rbp - FSF_START]
-.fsf_emp_loop:
-    cmp rcx, rbx
-    jae .fsf_empty_colon
-    movzx eax, byte [rcx]
-    cmp al, ' '
-    je .fsf_emp_next
-    cmp al, 9
-    je .fsf_emp_next
-    cmp al, 10
-    je .fsf_emp_next
-    cmp al, 13
-    je .fsf_emp_next
-    cmp al, '#'
-    je .fsf_emp_cmt
+    mov rdi, [rbp - FSF_START]
+    mov rsi, rbx
+    extern fs_skip_blanks
+    call fs_skip_blanks
+    cmp eax, -1
+    je .fsf_empty_colon
     mov qword [rbp - FSF_SPEC], 1
     jmp .fsf_advance
-.fsf_emp_cmt:
-    inc rcx
-    cmp rcx, rbx
-    jae .fsf_empty_colon
-    cmp byte [rcx], 10
-    jne .fsf_emp_cmt
-.fsf_emp_next:
-    inc rcx
-    jmp .fsf_emp_loop
 .fsf_empty_colon:
     cmp qword [r13 + FsSkip.err], FSE_OK
     jne .fsf_failed

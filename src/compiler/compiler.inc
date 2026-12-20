@@ -628,7 +628,7 @@ struc Lexer
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
     .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
     .async_depth:  resd 1   ; Python 3.5-3.6: indent_top of enclosing async def, or -1
-    .lex_pad:      resd 1
+    .in_field:     resd 1   ; an f-string's field is being read: more source follows
 endstruc
 
 ;; ===========================================================================
