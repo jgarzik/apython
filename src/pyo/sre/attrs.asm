@@ -21,6 +21,7 @@ extern type_stamp_methods
 extern sre_pattern_type
 extern sre_match_type
 extern sre_scanner_type
+extern sre_template_type
 
 section .rodata
 CLINIC_SPEC sre_spec_split, "split", 0, 1, 2, 2, "string", "maxsplit"
@@ -312,6 +313,14 @@ DEF_FUNC sre_types_init, 8      ; + 1 push = 16, 16-aligned
     mov rdx, rbx
     call core_publish_str
     SRE_TYPE sre_scanner_type
+
+    call dict_new
+    mov rbx, rax
+    CSTRING rdi, "__module__"
+    CSTRING rsi, "_sre"
+    mov rdx, rbx
+    call core_publish_str
+    SRE_TYPE sre_template_type
     pop rbx
     leave
     ret

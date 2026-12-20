@@ -798,4 +798,5 @@ static_versioned_types:
     VER_TYPE sre_match_type
     VER_TYPE sre_pattern_type
     VER_TYPE sre_scanner_type
+    VER_TYPE sre_template_type
     dq 0

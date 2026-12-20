@@ -100,6 +100,7 @@ extern mpd_issnan
 extern mpd_issubnormal
 extern mpd_iszero
 extern mpd_parse_fmt_str
+extern str_check_utf8
 extern mpd_qabs
 extern mpd_qadd
 extern mpd_qand
@@ -1503,6 +1504,9 @@ DEF_FUNC_LOCAL dec_method_format, DFM_FRAME
     ja .not_str
     mov rax, [r12 + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rcx, .not_str
+    mov rdi, r12
+    call str_check_utf8
+    ERR_M1 .release
     lea rsi, [r12 + PyStrObject.data]
     mov rdi, [r12 + PyStrObject.ob_size]
     test rdi, rdi

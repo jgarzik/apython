@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "statictype.inc"
 %include "sre.inc"
 %include "clinic.inc"
 
@@ -18,7 +19,8 @@ extern exc_RuntimeError_type
 extern int_is_integer
 extern int_view
 extern list_type
-extern obj_as_c_long
+extern obj_as_clinic_int
+extern type_type
 extern obj_as_index
 extern obj_decref
 extern set_type_error_with_name
@@ -128,8 +130,10 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     call clinic_bind
     ERR_M1 .fail
     lea rdi, [rbp - SC_OUT + 8*SCO_FLAGS]
-    call sre_char_arg
-    ERR_M1 .fail
+    mov rdi, [rdi]
+    call obj_as_clinic_int      ; err: rdx tells -1 from a failure
+    test edx, edx
+    jnz .fail
     mov [rbp - SC_FLAGS], rax
     SC_WANT SCO_CODE, TYPE_FLAG_LIST_SUBCLASS, list_type, 'code', 'list'
     mov rdi, [rbp - SC_OUT + 8*SCO_GROUPS]
@@ -254,31 +258,13 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     ret
 END_FUNC sre_compile_func
 
-;; sre_char_arg(rdi = args, rsi = nargs) -> rax = the one argument, a C int
-;; Fails: -1
-DEF_FUNC_LOCAL sre_char_arg
-    mov rdi, [rdi]
-    call obj_as_c_long          ; err: rdx, below
-    test edx, edx
-    jnz .fail
-    movsxd rcx, eax
-    cmp rcx, rax
-    jne .too_large
-    leave
-    ret
-.too_large:
-    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
-.fail:
-    mov rax, -1
-    leave
-    ret
-END_FUNC sre_char_arg
-
 ;; sre_ascii_tolower_func(rdi = args, rsi = nargs) -> rax = an int
 ;; Fails: 0
 DEF_FUNC_LOCAL sre_ascii_tolower_func
-    call sre_char_arg
-    ERR_M1 .fail
+    mov rdi, [rdi]
+    call obj_as_clinic_int      ; err: rdx tells -1 from a failure
+    test edx, edx
+    jnz .fail
     lea ecx, [rax - 'A']
     cmp ecx, 'Z' - 'A'
     ja .have
@@ -296,11 +282,14 @@ END_FUNC sre_ascii_tolower_func
 ;; sre_unicode_tolower_func(rdi = args, rsi = nargs) -> rax = an int
 ;; Fails: 0
 DEF_FUNC_LOCAL sre_unicode_tolower_func
-    call sre_char_arg
-    ERR_M1 .fail
+    mov rdi, [rdi]
+    call obj_as_clinic_int      ; err: rdx tells -1 from a failure
+    test edx, edx
+    jnz .fail
     mov edi, eax
     extern sre_unicode_tolower
     call sre_unicode_tolower
+    cdqe
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -313,8 +302,10 @@ END_FUNC sre_unicode_tolower_func
 ;; sre_ascii_iscased_func(rdi = args, rsi = nargs) -> rax = True for a letter
 ;; Fails: 0
 DEF_FUNC_LOCAL sre_ascii_iscased_func
-    call sre_char_arg
-    ERR_M1 .fail
+    mov rdi, [rdi]
+    call obj_as_clinic_int      ; err: rdx tells -1 from a failure
+    test edx, edx
+    jnz .fail
     or eax, 0x20
     sub eax, 'a'
     cmp eax, 'z' - 'a'
@@ -333,8 +324,10 @@ END_FUNC sre_ascii_iscased_func
 ;;   character that upper() or lower() changes
 ;; Fails: 0
 DEF_FUNC_LOCAL sre_unicode_iscased_func
-    call sre_char_arg
-    ERR_M1 .fail
+    mov rdi, [rdi]
+    call obj_as_clinic_int      ; err: rdx tells -1 from a failure
+    test edx, edx
+    jnz .fail
     cmp eax, 128
     jae .unicode
     or eax, 0x20
@@ -370,7 +363,9 @@ END_FUNC sre_unicode_iscased_func
 
 ;; ============================================================================
 ;; sre_template_func(PyObject **args, int64_t nargs) -> (rax, edx)
-;; _sre.template(pattern, template) -> template (validated passthrough)
+;; _sre.template(pattern, template) -> an SRE_Template
+;; It holds nothing: re.sub and Match.expand parse templates on their own, so
+;; nothing reads one.
 ;; Validates that template is an odd-length list whose odd-indexed entries are
 ;; non-negative integers, matching CPython's _sre.template() error checks.
 ;; Fails: 0
@@ -417,8 +412,11 @@ DEF_FUNC_LOCAL sre_template_func, 8     ; + 3 pushes = 32, 16-aligned
     add r13, 2
     jmp .tmpl_loop
 .tmpl_ok:
-    mov rax, rbx
-    INCREF_V rax, rdx
+    mov edi, PyObject_size
+    call ap_malloc
+    INIT_OBJ_RC rax
+    lea rcx, [rel sre_template_type]
+    mov [rax + PyObject.ob_type], rcx
     pop r13
     pop r12
     pop rbx
@@ -583,3 +581,12 @@ sm_MAXREPEAT:       db "MAXREPEAT", 0
 sm_MAXGROUPS:       db "MAXGROUPS", 0
 sm_copyright:       db "copyright", 0
 sm_copyright_val:   db "_sre for apython", 0
+
+section .data
+TYPE_BEGIN sre_template_type, sm_template_type, PyObject_size
+    TYPE_SLOT tp_dealloc, ap_free
+    TYPE_SLOT tp_flags, TYPE_FLAG_FINAL
+TYPE_END
+
+section .rodata
+sm_template_type: db "_sre.SRE_Template", 0

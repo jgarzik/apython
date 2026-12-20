@@ -137,6 +137,8 @@ extern sre_pattern_type
     dq sre_pattern_type
 extern sre_scanner_type
     dq sre_scanner_type
+extern sre_template_type
+    dq sre_template_type
 extern stat_result_type
     dq stat_result_type
 extern statvfs_result_type

@@ -2,12 +2,8 @@
 
 ## Known defects
 
-Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
-entry in the commit that fixes it and adds its test.
-
-- **`decimal`.** `__pow__()` without an argument, and `format()` with a fill
-  that has no UTF-8.
-- **`_tokenize`, `_sre.template`.** Message and type differences.
+None recorded. Reproduce a defect against CPython 3.12 before adding it here,
+and delete the entry in the commit that fixes it and adds its test.
 
 ## Performance
 
