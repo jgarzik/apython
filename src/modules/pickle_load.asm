@@ -19,6 +19,7 @@ extern __errno_location
 extern ap_free
 extern ap_memcpy
 extern ap_realloc
+extern ap_strlen
 extern audit_emit_cstr2
 extern bool_false
 extern bool_true
@@ -58,6 +59,7 @@ extern memoryview_from_object
 extern obj_as_index
 extern obj_decref
 extern obj_getattr_opt
+extern obj_repr
 extern pk_call0
 extern pk_call1
 extern pk_call2
@@ -82,6 +84,7 @@ extern snprintf
 extern str_from_cstr_heap
 extern str_intern
 extern str_new_heap
+extern str_new_slice
 extern str_type
 extern strtod_c
 extern strtol
@@ -453,6 +456,7 @@ DEF_FUNC_LOCAL ul_read_into, URI_FRAME
     mov rsi, [rbp - URI_LEFT]
     call bytearray_new
     mov [rbp - URI_ARG], rax
+    ERR_NULL .fail
     mov rdi, rax
     call memoryview_from_object ; err: a bytearray always has a view
     mov [rbp - URI_VIEW], rax
@@ -918,23 +922,116 @@ UL_INT ul_binint, 4, movsxd rax, dword [rax]
 UL_INT ul_binint1, 1, movzx eax, byte [rax]
 UL_INT ul_binint2, 2, movzx eax, word [rax]
 
+;; ============================================================================
 ;; ul_not_int(rdi = the text, esi = the base) -> rax = -1, always
-;; What int() says, unless something more exact is pending already.
-DEF_FUNC_LOCAL ul_not_int, 8    ; + 1 push = 16, 16-aligned
-    push rsi
+;; What int() says, unless something more exact is pending already.  Base 0
+;; is reported as the base the text's prefix chose, and as 0 when the digits
+;; are good and the leading zero is what is wrong.  Neither the text nor its
+;; repr goes past 200.
+;; ============================================================================
+UNI_BASE  equ 8
+UNI_TEXT  equ 16
+UNI_MOST  equ 200
+UNI_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL ul_not_int, UNI_FRAME
+    push r12
     cmp qword [gs:ThreadState.current_exception], 0
     jne .done
-    call str_from_cstr_heap
-    mov rcx, rax
-    mov rdx, [rsp]
-    mov [rsp], rax
+    mov r12, rdi
+    test esi, esi
+    jnz .have_base
+    mov rax, rdi
+.space:
+    movzx ecx, byte [rax]
+    inc rax
+    cmp ecx, ' '
+    je .space
+    lea edx, [rcx - 9]
+    cmp edx, 4                  ; tab to carriage return
+    jbe .space
+    cmp ecx, '+'
+    je .signed
+    cmp ecx, '-'
+    jne .prefix
+.signed:
+    movzx ecx, byte [rax]
+    inc rax
+.prefix:
+    mov esi, 10
+    cmp ecx, '0'
+    jne .have_base
+    movzx ecx, byte [rax]
+    or ecx, 0x20
+    mov eax, 16
+    cmp ecx, 'x'
+    cmove esi, eax
+    mov eax, 8
+    cmp ecx, 'o'
+    cmove esi, eax
+    mov eax, 2
+    cmp ecx, 'b'
+    cmove esi, eax
+    cmp esi, 10
+    jne .have_base
+    call int_from_cstr_base     ; err: not a number in base 10 either
+    mov esi, 10
+    test rax, rax
+    jz .have_base
+    DECREF_V rax, rcx
+    xor esi, esi
+.have_base:
+    mov [rbp - UNI_BASE], rsi
+    mov rdi, r12
+    call ap_strlen
+    mov esi, UNI_MOST
+    cmp rax, rsi
+    cmovb rsi, rax
+    mov rdi, r12
+    xor edx, edx
+    call ul_text
+    ERR_NULL .done
+    mov r12, rax
+    mov rdi, rax
+    call obj_repr               ; err: seen once the text is released
+    xchg r12, rax
+    mov rdi, rax
+    call obj_decref
+    test r12, r12
+    jz .done
+    ; Its first 200 characters: up to the lead byte of the one after.
+    mov rsi, [r12 + PyStrObject.ob_size]
+    xor edx, edx                ; the byte
+    xor ecx, ecx                ; the characters before it
+.count:
+    cmp rdx, rsi
+    jae .cut
+    movzx eax, byte [r12 + PyStrObject.data + rdx]
+    and eax, 0xc0
+    cmp eax, 0x80
+    je .next
+    cmp ecx, UNI_MOST
+    je .cut
+    inc ecx
+.next:
+    inc rdx
+    jmp .count
+.cut:
+    mov rdi, r12
+    xor esi, esi
+    call str_new_slice
+    mov [rbp - UNI_TEXT], rax
+    mov rdi, r12
+    call obj_decref
     lea rdi, [rel exc_ValueError_type]
-    CSTRING rsi, "invalid literal for int() with base %d: %R"
+    CSTRING rsi, "invalid literal for int() with base %d: %S"
+    mov rdx, [rbp - UNI_BASE]
+    mov rcx, [rbp - UNI_TEXT]
     call exc_format
-    mov rdi, [rsp]
+    mov rdi, [rbp - UNI_TEXT]
     call obj_decref
 .done:
     mov rax, -1
+    pop r12
     leave
     ret
 END_FUNC ul_not_int
@@ -1092,6 +1189,41 @@ DEF_FUNC_LOCAL ul_binfloat
     ret
 END_FUNC ul_binfloat
 
+;; ul_not_float(rdi = the text, esi = whether it is a number, but too large)
+;;   -> rax = -1, always, with the ValueError or the OverflowError
+UNF_TEXT  equ 8
+UNF_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL ul_not_float, UNF_FRAME
+    push r12
+    mov r12d, esi
+    mov [rbp - UNF_TEXT], rdi
+    call ap_strlen
+    mov esi, UNI_MOST
+    cmp rax, rsi
+    cmovb rsi, rax
+    mov rdi, [rbp - UNF_TEXT]
+    lea rdx, [rel ul_replace]
+    call ul_text
+    ERR_NULL .done
+    mov rdx, rax
+    mov [rbp - UNF_TEXT], rax
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "could not convert string to float: '%S'"
+    test r12d, r12d
+    jz .raise
+    lea rdi, [rel exc_OverflowError_type]
+    CSTRING rsi, "value too large to convert to float: '%S'"
+.raise:
+    call exc_format
+    mov rdi, [rbp - UNF_TEXT]
+    call obj_decref
+.done:
+    mov rax, -1
+    pop r12
+    leave
+    ret
+END_FUNC ul_not_float
+
 ;; ============================================================================
 ;; ul_float(rbx = the unpickler) -> rax = 0; FLOAT: what repr() writes
 ;; Fails: -1
@@ -1164,15 +1296,13 @@ DEF_FUNC_LOCAL ul_float, UFL_FRAME
     SET_EXC exc_ValueError_type, "could not convert string to float"
     jmp .fail
 .not_float:
-    CSTRING rsi, "could not convert string to float: '%s'"
-    lea rdi, [rel exc_ValueError_type]
+    xor esi, esi
     jmp .raise
 .too_large:
-    CSTRING rsi, "value too large to convert to float: '%s'"
-    lea rdi, [rel exc_OverflowError_type]
+    mov esi, 1
 .raise:
-    mov rdx, r12
-    call exc_format
+    mov rdi, r12
+    call ul_not_float
 .fail:
     mov rax, -1
     pop r12
@@ -1532,10 +1662,12 @@ DEF_FUNC_LOCAL ul_bytearray8, 8 ; + 1 push = 16, 16-aligned
     mov r12, rax
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rax + PyBytesObject.ob_size]
-    call bytearray_new
+    call bytearray_new          ; err: seen once the bytes are released
     xchg r12, rax
     mov rdi, rax
     call obj_decref
+    test r12, r12
+    jz .fail
     mov rdi, r12
     pop r12
     leave
@@ -3843,6 +3975,7 @@ ul_empty:         db 0
 ul_ascii:         db "ASCII", 0
 ul_utf8:          db "utf-8", 0
 ul_surrogatepass: db "surrogatepass", 0
+ul_replace:       db "replace", 0
 ul_raw_escape:    db "raw-unicode-escape", 0
 ul_codecs:        db "_codecs", 0
 ul_escape_decode: db "escape_decode", 0

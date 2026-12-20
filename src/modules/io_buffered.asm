@@ -877,8 +877,7 @@ DEF_FUNC buf_raw_read_into, BRRI_FRAME
     xor edi, edi
     mov rsi, [rbp - BRRI_N]
     call bytearray_new
-    test rax, rax
-    jz .brri_drop_meth_oom
+    ERR_NULL .brri_drop_meth_oom
     mov [rbp - BRRI_BA], rax
     mov rdi, rax
     call memoryview_from_object

@@ -228,7 +228,7 @@ DEF_FUNC_LOCAL bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-align
     jne .bfb_passthrough        ; not a bytes: hand it back untouched
     mov rsi, [rbx + PyBytesObject.ob_size]
     lea rdi, [rbx + PyBytesObject.data]
-    call bytearray_new
+    call bytearray_new          ; err: passed on
     pop rbx
     leave
     ret

@@ -1624,7 +1624,7 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     ; would be a circular dependency from here.
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbx + PyBytesObject.ob_size]
-    call bytearray_new
+    call bytearray_new          ; err: passed on
     mov [rbp - BMOD_RES], rax
     mov rdi, rbx
     call obj_decref
