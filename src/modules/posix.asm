@@ -1452,7 +1452,7 @@ DEF_FUNC_LOCAL posix_set_inheritable, PSI_FRAME
 
     ; Read the current flags, then set or clear FD_CLOEXEC without disturbing
     ; anything else in the word.
-    mov rdi, rax
+    mov rdi, [rbp - PSI_FD]
     mov esi, F_GETFD
     xor edx, edx
     call sys_fcntl

@@ -1978,7 +1978,7 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
 .mn_err:
     call __errno_location
     mov edi, [rax]
-    mov rsi, [rbp - MK_PVAL]
+    xor esi, esi                ; CPython names no file here
     call set_oserror
     jmp .mn_fail
 .mn_fail_own:

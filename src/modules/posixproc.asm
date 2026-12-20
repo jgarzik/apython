@@ -1020,13 +1020,22 @@ DEF_FUNC posix_waitstatus_to_exitcode, 16
     neg rax
     jmp pw_ret_int
 .pwe_bad:
-    SET_EXC exc_ValueError_type, "Invalid wait status"
+    mov edx, eax
+    CSTRING rsi, "invalid wait status: %d"
+    cmp al, 0x7f
+    jne .pwe_raise
+    movzx edx, ah
+    CSTRING rsi, "process stopped by delivery of signal %d"
+.pwe_raise:
+    movsxd rdx, edx
+    lea rdi, [rel exc_ValueError_type]
+    extern exc_format
+    call exc_format
+    xor eax, eax
     leave
     ret
 .pwe_argerr:
     SET_EXC exc_TypeError_type, "waitstatus_to_exitcode() takes exactly 1 argument"
-    leave
-    ret
 .pwe_fail:
     xor eax, eax
     leave
