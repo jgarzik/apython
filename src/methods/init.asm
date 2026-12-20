@@ -1605,10 +1605,6 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___rmul__, list_method_rmul, 2, 2
     ADD_FN_N mn___imul__, list_method_imul, 2, 2
 
-    ; Unhashable: the name has to BE None, not resolve to object's.
-    mov rdi, rbx
-    lea rsi, [rel mn___hash__]
-    call dict_add_none
 
     extern list_method_lt
     ADD_FN_N mn___lt__, list_method_lt, 2, 2
@@ -1688,10 +1684,6 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___ror__, dict_method_ror, 2, 2
     ADD_FN_N mn___ior__, dict_method_ior, 2, 2
 
-    ; Unhashable: the name has to BE None, not resolve to object's.
-    mov rdi, rbx
-    lea rsi, [rel mn___hash__]
-    call dict_add_none
 
     extern dict_method_lt
     ADD_FN_N mn___lt__, dict_method_lt, 2, 2
@@ -1816,10 +1808,6 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___isub__, set_method_isub, 2, 2
     ADD_FN_N mn___ixor__, set_method_ixor, 2, 2
 
-    ; Unhashable: the name has to BE None, not resolve to object's.
-    mov rdi, rbx
-    lea rsi, [rel mn___hash__]
-    call dict_add_none
 
     extern set_method_lt
     ADD_FN_N mn___lt__, set_method_lt, 2, 2
@@ -2434,10 +2422,6 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___mod__, bytearray_method_mod, 2, 2
     ADD_FN_N mn___rmod__, bytearray_method_rmod, 2, 2
 
-    ; Unhashable: the name has to BE None, not resolve to object's.
-    mov rdi, rbx
-    lea rsi, [rel mn___hash__]
-    call dict_add_none
 
     ; Registered per type rather than through the shared helper: each call
     ; builds its own builtin object, so type_stamp_methods gives each its own

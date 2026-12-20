@@ -20,6 +20,7 @@
 %include "value.inc"
 %include "opcodes.inc"
 
+extern hash_not_implemented
 extern dict_get
 extern dict_contains
 extern dict_iter_type
@@ -1021,7 +1022,7 @@ dict_keys_view_type:
     dq dict_view_dealloc        ; tp_dealloc
     dq dict_view_repr           ; tp_repr
     dq dict_view_repr           ; tp_str
-    dq 0                        ; tp_hash
+    dq hash_not_implemented                        ; tp_hash
     dq 0                        ; tp_call
     dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr
@@ -1097,7 +1098,7 @@ dict_items_view_type:
     dq dict_view_dealloc        ; tp_dealloc
     dq dict_view_repr           ; tp_repr
     dq dict_view_repr           ; tp_str
-    dq 0                        ; tp_hash
+    dq hash_not_implemented                        ; tp_hash
     dq 0                        ; tp_call
     dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr
@@ -1136,7 +1137,7 @@ odict_keys_view_type:
     dq dict_view_dealloc        ; tp_dealloc
     dq dict_view_repr           ; tp_repr
     dq dict_view_repr           ; tp_str
-    dq 0                        ; tp_hash
+    dq hash_not_implemented                        ; tp_hash
     dq 0                        ; tp_call
     dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr
@@ -1208,7 +1209,7 @@ odict_items_view_type:
     dq dict_view_dealloc        ; tp_dealloc
     dq dict_view_repr           ; tp_repr
     dq dict_view_repr           ; tp_str
-    dq 0                        ; tp_hash
+    dq hash_not_implemented                        ; tp_hash
     dq 0                        ; tp_call
     dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr

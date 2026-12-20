@@ -9,6 +9,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 
+extern hash_not_implemented
 extern dict_get
 extern dict_set
 extern dict_set_str
@@ -2912,7 +2913,7 @@ cell_type:
     dq cell_dealloc           ; tp_dealloc
     dq cell_repr              ; tp_repr
     dq cell_repr              ; tp_str
-    dq 0                      ; tp_hash
+    dq hash_not_implemented                      ; tp_hash
     dq 0                      ; tp_call
     dq cell_getattr           ; tp_getattr
     dq cell_setattr           ; tp_setattr

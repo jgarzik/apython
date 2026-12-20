@@ -2101,6 +2101,9 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     jz .bic2_do_extend
     mov rdi, [rbp - BAO_SELF]
     BA_REFUSE_IF_EXPORTED rdi, .bic2_fail
+    ; Added to itself, it is exported for as long as it is read.
+    cmp rdi, [rbp - BAO_ARG]
+    je .bic2_itself
 .bic2_do_extend:
     mov rdi, [rbp - BAO_SELF]
     mov rsi, [rbp - BAO_ARG]
@@ -2110,6 +2113,8 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     INCREF rax
     leave
     ret
+.bic2_itself:
+    FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bic2_fail
 .bic2_not_impl:
     ; The same refusal sq_concat gives, and for the same reason: declining
     ; leaves the generic operand message, which says nothing about

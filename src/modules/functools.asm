@@ -12,6 +12,7 @@
 %include "sync.inc"
 
 
+extern exc_AttributeError_type
 extern add_class_getitem
 extern add_method_to_dict_checked
 extern ap_free
@@ -339,9 +340,9 @@ KWR_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     mov [rbp - KWR_OP], rdx
     V_TEST_PTR rsi, rax
-    ja .decline
+    ja .other_type
     IS_OBJ_TYPE rsi, keywrapper_type
-    jne .decline
+    jne .other_type
 
     mov rax, [rdi + PyKeyWrapperObject.kw_obj]
     test rax, rax
@@ -383,12 +384,10 @@ DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     INCREF rax
     leave
     ret
-.decline:
-    xor eax, eax                        ; NULL with no exception = NotImplemented
-    leave
-    ret
 .no_obj:
-    FAIL exc_TypeError_type, "other argument must be K instance", .fail
+    FAIL exc_AttributeError_type, "object", .fail
+.other_type:
+    SET_EXC exc_TypeError_type, "other argument must be K instance"
 .fail:
     xor eax, eax
     leave

@@ -1943,14 +1943,10 @@ section .text
 ;; requires BOTH to be namespaces -- a subclass counts -- and then asks the
 ;; two dicts.
 ;; ============================================================================
-extern dict_richcompare
+extern obj_richcompare
+extern hash_not_implemented
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
-    cmp edx, 2                  ; PY_EQ
-    je .nrc_op_ok
-    cmp edx, 3                  ; PY_NE
-    jne .nrc_notimpl
-.nrc_op_ok:
     V_TEST_PTR rsi, r8
     ja .nrc_notimpl
 
@@ -1971,7 +1967,7 @@ DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
     mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
     mov rsi, [rsi + PySimpleNamespaceObject.ns_dict]
     leave
-    jmp dict_richcompare        ; a pointer is its own Value
+    jmp obj_richcompare         ; a pointer is its own Value
 
 .nrc_notimpl:
     RET_NULL
@@ -1996,7 +1992,7 @@ namespace_type:
     dq namespace_dealloc            ; tp_dealloc
     dq namespace_repr               ; tp_repr
     dq namespace_repr               ; tp_str
-    dq 0                            ; tp_hash
+    dq hash_not_implemented                            ; tp_hash
     dq 0                            ; tp_call
     dq namespace_getattr            ; tp_getattr
     dq namespace_setattr            ; tp_setattr

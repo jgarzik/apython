@@ -34,6 +34,9 @@ extern bko_getitem_name
 extern bko_name_in_table
 extern bko_name_is
 extern bko_type_in_table
+extern dict_add_none
+extern hash_not_implemented
+extern mn___hash__
 extern bko_wrapper_names
 extern builtin_func_new
 extern builtin_func_repr_unknown_str
@@ -1480,6 +1483,21 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov rbx, [rdi + PyTypeObject.tp_dict]
     test rbx, rbx
     jz .tsm_done
+
+    ; __hash__ is None where there is no hash to have, for whoever asks by name
+    ; -- on the first type to have none, as any other dunder.
+    CMP_SYM qword [rdi + PyTypeObject.tp_hash], hash_not_implemented
+    jne .tsm_hashed
+    mov rcx, [rdi + PyTypeObject.tp_base]
+    test rcx, rcx
+    jz .tsm_no_hash
+    CMP_SYM qword [rcx + PyTypeObject.tp_hash], hash_not_implemented
+    je .tsm_hashed
+.tsm_no_hash:
+    mov rdi, rbx
+    lea rsi, [rel mn___hash__]
+    call dict_add_none
+.tsm_hashed:
     OBJ_LOCK rbx
 
     mov r12, [rbx + PyDictObject.entries]
