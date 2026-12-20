@@ -38,6 +38,7 @@ extern random_module_create
 extern mmap_module_create
 extern multiprocessing_module_create
 extern bisect_module_create
+extern blake2_module_create
 extern bz2_module_create
 extern collectionscore_module_create
 extern crypt_module_create
@@ -139,6 +140,7 @@ bm_n_queue:    db "_queue", 0
 bm_n_contextvars: db "_contextvars", 0
 bm_n_decimal: db "_decimal", 0
 bm_n_zoneinfo: db "_zoneinfo", 0
+bm_n_blake2:   db "_blake2", 0
 bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
 bm_n_marshal:  db "marshal", 0
@@ -205,6 +207,7 @@ builtin_module_table:
     dq bm_n_contextvars, contextvars_module_create
     dq bm_n_decimal, decimal_module_create
     dq bm_n_zoneinfo, zoneinfo_module_create
+    dq bm_n_blake2,   blake2_module_create
     dq bm_n_randomcore, random_module_create
     dq bm_n_signal,   signal_module_create
     dq bm_n_socket,   socket_module_create

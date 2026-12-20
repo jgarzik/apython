@@ -44,7 +44,7 @@ class _Immutable(type):
     `test_hashlib.test_readonly_types` asserts exactly that, for every
     constructor it knows, and a plain Python class is mutable -- so the
     refusal has to come from a metaclass.  Instances are unaffected; it is the
-    TYPE that is frozen.  _md5, _sha1, _sha2 and _blake2 each carry a copy,
+    TYPE that is frozen.  _md5, _sha1 and _sha2 each carry a copy,
     rather than sharing one from somewhere, because every one of these modules
     has to be importable on its own.
     """

@@ -11,7 +11,7 @@
 # succeeds, so every digest except blake2 starts coming from OpenSSL.  That is
 # why the interesting assertion here is an EQUALITY one: the same message
 # hashed through OpenSSL and through lib/_sha2.py, lib/_sha3.py and
-# lib/_blake2.py must agree, byte for byte, for all fourteen algorithms.  Two
+# _blake2 must agree, byte for byte, for all fourteen algorithms.  Two
 # independent implementations agreeing is worth more than either matching a
 # printed constant.
 #

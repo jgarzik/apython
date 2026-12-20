@@ -45,6 +45,7 @@ import _datetime
 import _heapq
 import _io
 import errno
+import _blake2
 import _hashlib
 import _sre
 import _curses
@@ -309,6 +310,7 @@ core_types = [
       if isinstance(t, type) and t.__module__ == "itertools"),
     operator.itemgetter, operator.attrgetter, operator.methodcaller,
     _hashlib.HASH, _hashlib.HASHXOF, _hashlib.HMAC,
+    _blake2.blake2b, _blake2.blake2s,
     object, type, int, bool, float, complex, str, bytes, bytearray,
     list, tuple, dict, set, frozenset, range, slice, memoryview,
     reversed, enumerate, zip, filter, map,
@@ -424,6 +426,7 @@ instances = [
     _zoneinfo.ZoneInfo("UTC"),
     _random.Random(), _queue.SimpleQueue(), _struct.Struct("i"),
     zlib.compressobj(), zlib.decompressobj(), _hashlib.openssl_md5(),
+    _blake2.blake2b(), _blake2.blake2s(),
     collections.OrderedDict(), collections.defaultdict(),
 ]
 

@@ -4,7 +4,7 @@
 ; hold one OpenSSL context and nothing else that OpenSSL can answer: the name,
 ; the sizes and the kind are asked of the EVP_MD in it.  hashlib.py and
 ; hmac.py use this module for everything it has, and fall back to lib/_md5.py
-; and its neighbours.
+; and its neighbours.  blake2.asm uses the view, lock and hex helpers here.
 ;
 ; A context is not safe to use from two threads, so each object has a lock.
 ; It is a futex word of its own rather than OBJ_LOCK: a large update detaches
@@ -18,6 +18,7 @@
 %include "sync.inc"
 %include "methodinit.inc"
 %include "clinic.inc"
+%include "hashlib.inc"
 
 extern ap_free
 extern ap_malloc
@@ -101,14 +102,6 @@ extern PKCS5_PBKDF2_HMAC
 EVP_MD_FLAG_XOF equ 0x0002      ; openssl/evp.h: shake, not a fixed width
 EVP_MAX_MD_SIZE equ 64
 INT_MAX         equ 0x7fffffff
-HC_DETACH_FROM  equ 2048        ; hashing this much is worth letting others run
-
-struc PyHashObject              ; HASH, HASHXOF and HMAC
-    OB_HEAD
-    .ctx:   resq 1              ; EVP_MD_CTX*, or an HMAC's HMAC_CTX*
-    .lock:  resq 1              ; the futex word hc_lock takes
-endstruc
-
 ; A digest hashlib has a name of its own for.  Any other is OpenSSL's to name.
 struc HcDigest
     .name:  resq 1              ; hashlib's name, C string
@@ -245,7 +238,7 @@ END_FUNC hc_failed
 HCV_OBJ   equ 8
 HCV_VIEW  equ 16
 HCV_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL hc_view, HCV_FRAME
+DEF_FUNC hc_view, HCV_FRAME
     mov [rbp - HCV_OBJ], rdi
     mov [rbp - HCV_VIEW], rsi
     call value_type
@@ -332,7 +325,7 @@ END_FUNC hc_view_arg
 ;; hc_view_release(rdi = Py_buffer*) -> nothing; one with no exporter is nothing
 ;;   to release
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL hc_view_release
+DEF_FUNC_BARE hc_view_release
     cmp qword [rdi + Py_buffer.obj], 0
     jne PyBuffer_Release
     ret
@@ -346,7 +339,7 @@ END_FUNC hc_view_release
 ;; ============================================================================
 HCL_OBJ   equ 8
 HCL_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL hc_lock, HCL_FRAME
+DEF_FUNC hc_lock, HCL_FRAME
 %ifndef HELGRIND
     xor eax, eax
     mov edx, 1
@@ -369,7 +362,7 @@ END_FUNC hc_lock
 ;; ============================================================================
 ;; hc_unlock(rdi = PyHashObject*) -> nothing
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL hc_unlock
+DEF_FUNC_BARE hc_unlock
     add rdi, PyHashObject.lock
     jmp rt_mutex_unlock
 END_FUNC hc_unlock
@@ -1027,7 +1020,7 @@ END_FUNC hc_final
 ;; ============================================================================
 HHX_ARG   equ 8
 HHX_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC_LOCAL hc_hex, HHX_FRAME
+DEF_FUNC hc_hex, HHX_FRAME
     push rbx
     xor eax, eax
     test rdi, rdi

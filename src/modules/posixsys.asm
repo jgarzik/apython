@@ -837,7 +837,7 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     V_IS_INT r12, rax
     jae .efw_imm_r12
     mov rdi, r12
-    lea rsi, [rbp - EFW_LIMB]
+    lea r8, [rbp - EFW_LIMB]
     extern int_view
     call int_view               ; rax = limbs*, rdx = signed count
     test rdx, rdx
