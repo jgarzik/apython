@@ -32,7 +32,10 @@ class F:
 
 for f in (time.localtime, time.gmtime, time.ctime):
     for v in (2**2000, -2**2000, 2**63, -2**63, 2**62, 1e300, float("nan"), float("inf"), "a", None, I(5), I(2**70), F(1.5), 2**40, 1j):
-        t(f.__name__, f, v)
+        if v is None:           # now
+            print(f.__name__, type(f(v)).__name__)
+        else:
+            t(f.__name__, f, v)
 for v in (2**2000, 2**63, 1e300, -1, -1.5, float("nan"), "a", None, I(0), F(0.0), -2**70): t("sleep", time.sleep, v)
 for v in ((2**70,)*9, (2**40, 1, 1, 0, 0, 0, 0, 1, 0), (1,)*8, (2000, 2**40, 1, 0, 0, 0, 0, 1, 0), ("a",)*9): t("mk", time.mktime, v); t("sf", time.strftime, "%Y", v); t("as", time.asctime, v)
 for v in (time.clock_getres, time.clock_gettime):
