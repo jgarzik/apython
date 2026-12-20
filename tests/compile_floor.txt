@@ -12,6 +12,7 @@ test_abstract_and_str_subclass
 test_adaptive_search
 test_aiter_anext
 test_align_paths
+test_annassign_target
 test_annotations
 test_argument_counts
 test_argument_errors
@@ -20,6 +21,7 @@ test_argument_order
 test_arithmetic
 test_arity_messages
 test_arity_wording
+test_array_arguments
 test_array_file
 test_array_parity
 test_array
@@ -45,6 +47,7 @@ test_asyncgen_hooks
 test_async_gen
 test_asyncgen_set_edges
 test_async_gen_sleep
+test_asyncgen_states
 test_asyncio_native_future
 test_asyncio_native_loop
 test_asyncio_native_task
@@ -88,6 +91,7 @@ test_binop_concat_declines
 test_binop_matrix
 test_binop_right_slot
 test_bitwise
+test_blake2
 test_bool_arith
 test_bool
 test_buffer_io_review
@@ -102,6 +106,7 @@ test_builtin_errors
 test_builtin_frames
 test_builtin_func_attrs
 test_builtin_hostile
+test_builtin_keyword_names
 test_builtin_kwargs
 test_builtin_kwargs_reject
 test_builtin_mappings_await
@@ -112,6 +117,7 @@ test_builtins_doctest_parity
 test_builtins_exc_code_repr
 test_builtins_extra
 test_builtins
+test_builtin_subclass_keywords
 test_builtin_subclass
 test_builtin_type_dicts
 test_builtin_type_methods
@@ -162,6 +168,7 @@ test_cjk_codec_tables
 test_class_annotations
 test_classcell_not_a_cell
 test_class_construction_errors
+test_class_dict_order
 test_class_doc_entry
 test_classes
 test_class_instance_base
@@ -178,6 +185,7 @@ test_cli_interactive
 test_cli
 test_close_range_fallback
 test_closures
+test_cmath_bits
 test_cmath_fixes
 test_cmath
 test_cmdline_warnoptions
@@ -219,6 +227,7 @@ test_compile_class
 test_compile_comp_if
 test_compile_decorated_async
 test_compile_depth
+test_compiled_names
 test_compile_docstring
 test_compile_empty_unit_lines
 test_compile_error_dropped
@@ -282,6 +291,7 @@ test_complex_literals
 test_complex
 test_comprehension_inline
 test_constant_merging
+test_constructor_keywords
 test_container_dunders
 test_container_operator_names
 test_container_repr_dunder
@@ -393,6 +403,7 @@ test_errno
 test_error_boundaries
 test_error_context
 test_error_messages
+test_error_places
 test_err_utf8_long
 test_eval_tuple
 test_exc_buffer_slot
@@ -417,8 +428,10 @@ test_exception_group_subclass
 test_exception_init
 test_exception_instance_dict
 test_exception_kwargs
+test_exception_members
 test_exception_metatype
 test_exception_mixin_dict
+test_exception_new_init
 test_exception_new
 test_exception_notes
 test_exception_runtime_edges
@@ -442,6 +455,7 @@ test_external_review_fixes
 test_fails_contract
 test_faulthandler_native
 test_faulthandler
+test_fcntl_arguments
 test_fileio
 test_final_types
 test_float_as_integer_ratio
@@ -450,6 +464,7 @@ test_float_bool_gaps
 test_float_compare_spec
 test_float_complex_subclass
 test_float_conversions
+test_float_floordiv
 test_float_format_diff
 test_float_fromhex_grammar
 test_float_fromhex
@@ -465,6 +480,7 @@ test_folded_const_intern
 test_for_iter_list_reuse
 test_for_iter_protocol
 test_for_loops
+test_format_errors
 test_format_fields
 test_format_field_temp
 test_format_float_spec
@@ -490,6 +506,7 @@ test_frozen_modules
 test_frozenset_descriptors
 test_frozenset_hash
 test_frozenset
+test_fstring_blanks
 test_fstring_build
 test_fstring_eof_tokenize
 test_fstring_parity
@@ -544,6 +561,7 @@ test_generic_alias_subst
 test_generic_alias_value
 test_generics_typing
 test_gen_exc_info
+test_genexp_of_lambda
 test_gen_return2
 test_gen_return
 test_gen_throw_signature
@@ -610,6 +628,7 @@ test_int_bytes_wide
 test_int_compare_spec
 test_int_crossing
 test_int_deprecations
+test_int_digit_limit
 test_internal_type_fields
 test_int_freelist
 test_int_from_bytes
@@ -626,9 +645,11 @@ test_int_str_unicode_sign
 test_int_subclass_index
 test_int_subclass_methods
 test_int_subclass_new
+test_int_too_large_for_float
 test_int_truediv
 test_int_truediv_spec
 test_io_buffered_missing_method
+test_ioctl_long_buffer
 test_io_enter_closed
 test_io_exc_re_errors
 test_io_module
@@ -664,10 +685,12 @@ test_itertools
 test_itertools_semantics
 test_itertools_tail
 test_join_iterable_raises
+test_json_edges
 test_kwargs
 test_layout_conflict
 test_lazy_builtins
 test_lazy_instance_dict
+test_leaving_finally
 test_lexer_literals_utf8_offsets
 test_list_bulk
 test_list_error_exits
@@ -688,6 +711,7 @@ test_load_attr_property_ic
 test_load_attr_slot_spec
 test_load_from_dict_or_globals
 test_long_name_error
+test_loop_exit_jumps
 test_lru_cache_threaded
 test_lsprof_classmethod_structseq
 test_lsprof_method_wrapper
@@ -695,6 +719,7 @@ test_lsprof_native
 test_lzma
 test_main_builtins_module
 test_maketrans
+test_many_names
 test_map_multi
 test_mappingproxy_call
 test_mappingproxy_generic
@@ -703,6 +728,7 @@ test_marshal_dumps_interned
 test_marshal_formats
 test_marshal_hostile
 test_marshal_interned
+test_marshal_limits
 test_marshal_module
 test_marshal_parity
 test_marshal_unhashable
@@ -714,6 +740,7 @@ test_match_mapping_keys
 test_match_mapping_types
 test_match
 test_match_validation_and_bindings
+test_math_bits
 test_math_edges
 test_math_hypot_gamma
 test_math_more
@@ -788,7 +815,9 @@ test_next_non_iterator
 test_next_propagates
 test_none_bool_singleton
 test_none
+test_nonlocal_places
 test_nonmapping_namespace
+test_nul_in_name
 test_nul_paths
 test_number_real_imag
 test_number_where_object
@@ -834,8 +863,11 @@ test_os_write_buffer
 test_out_of_memory_growth
 test_out_of_memory
 test_ownership_steal
+test_parser_edges
 test_path_arg_refusals
 test_path_trace_gaps
+test_pattern_syntax
+test_pattern_wildcard
 test_pending_exception
 test_pep646
 test_pep695_classdict
@@ -861,11 +893,13 @@ test_phase6_repl
 test_phase6_startup
 test_phase7_compiler
 test_phase7_runtime
+test_pickle_ast_queue
 test_pickle_builtins
 test_pickle_io_reduce
 test_pickle_module
 test_pickle_native_engine
 test_pickle_native
+test_pickle_number_errors
 test_poll_eintr
 test_pop_except_release
 test_posix_bytes_paths
@@ -875,6 +909,7 @@ test_posix_edges_p8
 test_posix_exec_args
 test_posix_files
 test_posix_identity
+test_posix_int_arguments
 test_posix_more
 test_posix_parity_gaps
 test_posix_path_errors
@@ -886,6 +921,8 @@ test_posix
 test_posix_scandir
 test_posix_select_fcntl_syslog_gaps
 test_posixshmem
+test_posix_spawn_arguments
+test_posix_status_errors
 test_posixsubprocess_fork_exec
 test_posixsubprocess_validation
 test_pow_dunder
@@ -1026,6 +1063,7 @@ test_signal_eintr
 test_signal_fsize
 test_signal_phase2
 test_signal
+test_signal_sets
 test_signal_siginterrupt
 test_signal_wakeup_fd
 test_sigpipe_ignored
@@ -1081,11 +1119,14 @@ test_sre_bytes
 test_sre_decode_cache
 test_sre_groupdict_refcount
 test_sre_hashlib_stdlib_gaps
+test_sre_helpers
 test_sre_position
 test_sre
 test_sre_scanner_and_boundary
+test_sre_validate
 test_ssl_basic
 test_ssl_shapes
+test_star_places
 test_startup_errors
 test_startup_metadata
 test_static_bases
@@ -1130,6 +1171,7 @@ test_str_subclass_exact
 test_str_subclass_slots
 test_str_translate_mapping
 test_str_translate
+test_struct_arguments
 test_struct_binascii
 test_struct_module
 test_struct_native
@@ -1158,6 +1200,7 @@ test_super_immediate
 test_super_module_bytecode
 test_super_object
 test_super_proxy
+test_symtable_shape
 test_syntax_error_args
 test_syntax_error_location
 test_syntax_error_offset
@@ -1208,7 +1251,10 @@ test_thread_text_flags
 test_thread_unlatch_promote
 test_thread_unlatch
 test_thread_weakref_brc
+test_throw_arguments
 test_throw_handled_context
+test_throw_unstarted
+test_time_arguments
 test_time_clock_info
 test_time_clocks
 test_time_localtime_oserror
@@ -1258,6 +1304,7 @@ test_unbound_zero_args
 test_uncallable_bind_lifetime
 test_uncaught_exception_name
 test_unexpected_kwarg_message
+test_unhashable_types
 test_unicode_case
 test_unicodedata
 test_unicodedecodeerror_args
@@ -1282,11 +1329,13 @@ test_unpack_unicode
 test_unraisable
 test_utf16_utf32
 test_utf8_validate_boundaries
+test_utime_values
 test_value_funnel_guards
 test_value_typeconfusion
 test_venv_copies
 test_venv_zippath
 test_view_and_slots
+test_walrus_places
 test_warning_registry
 test_warnings_edges
 test_warnings_filters
@@ -1306,6 +1355,7 @@ test_weakref_subclass_kwargs
 test_weakref_types
 test_with_exit_raises
 test_with_exit_traceback
+test_wrapper_arguments
 test_wrong_answers
 test_yield_from_dict_iter
 test_zero_valued_lookup
