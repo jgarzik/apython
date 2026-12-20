@@ -22,6 +22,8 @@
 %include "object.inc"
 %include "sre.inc"
 
+extern obj_hash
+extern set_type_error_with_name
 extern dict_get_quiet
 extern dict_get
 extern set_exception
@@ -355,11 +357,12 @@ DEF_FUNC sre_template_parse, TP_FRAME
     ; The pieces take the TEMPLATE's kind, not the pattern's: CPython's
     ; parse_template builds its literals from the replacement it scans, so a
     ; str replacement for a bytes pattern parses to str pieces, and the
-    ; mismatch surfaces only when a substitution joins them.  The caller has
-    ; already refused anything that is neither a str nor a bytes.
+    ; mismatch surfaces only when a substitution joins them.
     ; bytes keeps its data at +32 and str at +48; ob_size is at +24 in
     ; both.
     xor ecx, ecx
+    V_TEST_PTR rdi, rax
+    ja .tp_wrong_type
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, str_type
     je .tp_str_data
@@ -370,6 +373,8 @@ DEF_FUNC sre_template_parse, TP_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .tp_kind_bytes
     ; Any other bytes-like buffer (bytearray, memoryview, array): PyObject_GetBuffer.
+    cmp qword [rax + PyTypeObject.tp_as_buffer], 0
+    je .tp_wrong_type
     mov qword [rbp - TP_ISBYTES], 1
     lea rsi, [rbp - TP_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
@@ -1028,6 +1033,15 @@ DEF_FUNC sre_template_parse, TP_FRAME
     RET_NULL
     leave
     ret
+.tp_wrong_type:
+    ; CPython caches what it parses, so an unhashable one fails as that, and
+    ; then decodes what is not a str.
+    call obj_hash
+    ERR_M1 .tp_fail
+    mov rsi, [rbp - TP_TMPL]
+    CSTRING rdi, `decoding to str: need a bytes-like object, \x01 found`
+    call set_type_error_with_name
+    jmp .tp_fail
 .tp_raised:
     call .tp_release
     jmp .tp_fail

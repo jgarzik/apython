@@ -5,10 +5,6 @@
 Each was reproduced against CPython 3.12.12 unless marked otherwise. Delete an
 entry in the commit that fixes it and adds its test.
 
-- **`re`.** `_sre.compile` runs a code list without checking it, which can
-  write out of bounds. `re.sub` does not hold the buffer it reads, counts the
-  callback's results from 0, and words a replacement of the wrong type its own
-  way; a memoryview that is not contiguous is `BufferError`, not `TypeError`.
 - **Generators.** `throw(StopIteration)` before the first `send()` becomes
   `RuntimeError`, in coroutines and async generators too.
 - **`array`.** The iterator's name, the index errors, and several messages;

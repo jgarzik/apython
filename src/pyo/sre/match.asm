@@ -30,7 +30,7 @@ extern exc_TypeError_type
 extern exc_IndexError_type
 extern str_type
 extern type_type
-extern sre_utf8_codepoint_to_byte
+extern str_cp_offset
 
 ;; ============================================================================
 ;; sre_match_new(SRE_State* state, SRE_PatternObject* pattern,
@@ -303,8 +303,7 @@ DEF_FUNC_LOCAL sre_match_repr, MRP_FRAME
     jbe .mrp_whole
     mov rdi, rax
     mov esi, 50
-    extern str_cp_offset
-    call str_cp_offset
+        call str_cp_offset
     mov rdx, rax
     jmp .mrp_copy
 .mrp_whole:
@@ -522,38 +521,15 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     ret
 
 .group_unicode:
-    ; Unicode mode: use shared UTF-8 walker to find byte offsets
-    mov rax, [rbx + SRE_MatchObject.string]
-    mov rsi, [rax + PyStrObject.ob_size]   ; total byte length
-    lea rdi, [rax + PyStrObject.data]
-
-    ; Find byte offset for start codepoint index (r12)
-    mov rdx, r12               ; target = start codepoint idx
-    xor ecx, ecx               ; start_byte = 0
-    xor r8d, r8d               ; start_cp = 0
-    push rdi                   ; save str ptr
-    push rsi                   ; save byte len
-    call sre_utf8_codepoint_to_byte
-    mov r14, rax               ; r14 = start byte offset
-
-    ; Find byte offset for end codepoint index (r13)
-    pop rsi                    ; restore byte len
-    pop rdi                    ; restore str ptr
-    mov rdx, r13               ; target = end codepoint idx
-    mov rcx, r14               ; start_byte = start offset
-    mov r8, r12                ; start_cp = start idx
-    call sre_utf8_codepoint_to_byte
-    ; rax = end byte offset, r14 = start byte offset
-
-    ; Create substring from byte offsets, from the live data -- see the note
-    ; at .group_ascii.
-    push rax
-    sub rsp, 8
-    mov rdi, rbx
-    call match_data_base
-    add rsp, 8
-    mov rdi, rax
-    pop rax
+    mov rdi, [rbx + SRE_MatchObject.string]
+    mov rsi, r12
+    call str_cp_offset
+    mov r14, rax
+    mov rdi, [rbx + SRE_MatchObject.string]
+    mov rsi, r13
+    call str_cp_offset
+    mov rdi, [rbx + SRE_MatchObject.string]
+    add rdi, PyStrObject.data
     add rdi, r14
     mov rsi, rax
     sub rsi, r14
@@ -1257,29 +1233,6 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
     ERR_M1 .ex_fail
     mov rax, [rbp - EX_TMPL]
 
-    V_TEST_PTR rax, rcx
-    ja .ex_type
-    ; A str SUBCLASS is a str.  An exact-type compare here refused
-    ; m.expand(S(template)) for `class S(str)`, where CPython expands it and
-    ; hands back a plain str -- and a template is exactly the sort of thing a
-    ; program keeps in a str subclass of its own.
-    ; And a bytes template for a bytes pattern: the two kinds must agree, as
-    ; they do everywhere else in the engine.
-    mov rcx, [rax + PyObject.ob_type]
-    mov rdx, [rbp - EX_SELF]
-    mov rdx, [rdx + SRE_MatchObject.pattern]
-    cmp qword [rdx + SRE_PatternObject.is_bytes], 0
-    jne .ex_want_bytes
-    REQUIRE_STR_TYPE rcx, rdx, .ex_type
-    jmp .ex_kind_ok
-.ex_want_bytes:
-    extern bytes_type
-    IS_TYPE rcx, bytes_type
-    je .ex_kind_ok
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jz .ex_type
-.ex_kind_ok:
-
     mov rdi, rax
     mov rax, [rbp - EX_SELF]
     mov rsi, [rax + SRE_MatchObject.pattern]
@@ -1299,8 +1252,6 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
     leave
     ret
 
-.ex_type:
-    FAIL exc_TypeError_type, "expected str instance", .ex_fail
 .ex_fail:
     xor eax, eax
     leave

@@ -14,11 +14,18 @@
 %include "macros.inc"
 %include "object.inc"
 %include "sre.inc"
+%include "attach.inc"
 
 extern ap_malloc
+extern eval_breaker
+extern signal_run_pending
+extern stw_safepoint
+extern tstate_main_ptr
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
+extern bytes_type
+extern set_type_error_with_name
 extern obj_decref
 extern obj_incref
 extern exc_RuntimeError_type
@@ -101,17 +108,21 @@ DEF_FUNC sre_state_init, SSI_FRAME
     mov [rbx + SRE_State.is_bytes], eax
     test rax, rax
     jz .ssi_str_data
+    ; A bytes does not change; any other buffer is held while it is read.
     mov rdi, r13
-    call bytes_like_ptr_len
-    test ecx, ecx
+    mov rcx, [r13 + PyObject.ob_type]
+    lea rax, [r13 + PyBytesObject.data]
+    mov r10, [r13 + PyBytesObject.ob_size]
+    IS_TYPE rcx, bytes_type
+    je .ssi_have_bytes_fast
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .ssi_have_bytes_fast
-    mov rdi, r13
     lea rsi, [rbx + SRE_State.buf_view]
     xor edx, edx                ; PyBUF_SIMPLE
     extern PyObject_GetBuffer
     call PyObject_GetBuffer     ; err: negative return checked below -> .ssi_fail
     test eax, eax
-    js .ssi_fail
+    js .ssi_no_buffer
     mov rax, [rbx + SRE_State.buf_view + Py_buffer.buf]
     mov r10, [rbx + SRE_State.buf_view + Py_buffer.len]
 .ssi_have_bytes_fast:
@@ -402,6 +413,9 @@ DEF_FUNC sre_state_init, SSI_FRAME
     pop rbx
     leave
     ret
+.ssi_no_buffer:
+    mov rdi, r13
+    call sre_not_string
 .ssi_fail:
     mov rax, -1
     jmp .ssi_out
@@ -471,14 +485,28 @@ extern bytes_new
     FAIL exc_TypeError_type, "cannot use a bytes pattern on a string-like object", .srs_fail
 
 .srs_not_string:
-    extern set_type_error_with_name
-    mov rsi, rbx
-    CSTRING rdi, `expected string or bytes-like object, got '\x01'`
-    call set_type_error_with_name
+    mov rdi, rbx
+    call sre_not_string
 .srs_fail:
     mov rax, -1
     jmp .srs_out
 END_FUNC sre_require_subject
+
+;; sre_not_string(rdi = a Value) -> rax = 0, the TypeError for what is neither
+;;   a str nor a buffer pending in place of any other
+SNS_VAL   equ 8
+SNS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC sre_not_string, SNS_FRAME
+    mov [rbp - SNS_VAL], rdi
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    XDECREF_V rdi, rcx
+    mov rsi, [rbp - SNS_VAL]
+    CSTRING rdi, `expected string or bytes-like object, got '\x01'`
+    call set_type_error_with_name
+    leave
+    ret
+END_FUNC sre_not_string
 
 ;; ============================================================================
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
@@ -517,103 +545,6 @@ DEF_FUNC sre_new_slice
     leave
     ret
 END_FUNC sre_new_slice
-
-;; ============================================================================
-;; sre_concat(rdi = a Value, rsi = a Value, edx = 1 for bytes) -> a Value
-;; Fails: 0
-;;
-;; str_concat for one kind and bytes concatenation for the other.  Both take
-;; over neither reference: the caller owns what it passed in, as str_concat
-;; has it.
-;; ============================================================================
-SCC_A     equ 8
-SCC_B     equ 16
-SCC_ADATA equ 24
-SCC_ALEN  equ 32
-SCC_BDATA equ 40
-SCC_BLEN  equ 48
-SCC_OUT   equ 56
-SCC_FRAME equ 64            ; + 0 pushes = 64
-global sre_concat
-DEF_FUNC sre_concat, SCC_FRAME
-    test edx, edx
-    jnz .scc_bytes
-    ; str_concat's message is the one `'a' + 5` gets; CPython reports this
-    ; from the join that assembles the result, and names the item.
-    mov [rbp - SCC_B], rsi
-    V_TEST_PTR rsi, rax
-    ja .scc_str_type_error
-    mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .scc_str_type_error
-    extern str_concat
-    call str_concat           ; err: both were just checked to be exact strs
-    leave
-    ret
-.scc_str_type_error:
-    mov rsi, [rbp - SCC_B]
-    lea rdi, [rel scc_notstr]
-    call set_type_error_with_name
-    jmp .scc_fail
-.scc_bytes:
-    ; Validate both operands (one may be a callable replacement's return value)
-    ; and extract bytes-like storage via bytes_like_ptr_len so bytearray
-    ; replacements work as in CPython.
-    mov [rbp - SCC_A], rdi
-    mov [rbp - SCC_B], rsi
-    call bytes_like_ptr_len     ; rdi, the left
-    test ecx, ecx
-    jz .scc_type_error
-    mov [rbp - SCC_ADATA], rax
-    mov [rbp - SCC_ALEN], r10
-    mov rdi, [rbp - SCC_B]
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .scc_type_error
-    mov [rbp - SCC_BDATA], rax
-    mov [rbp - SCC_BLEN], r10
-
-    mov rdi, [rbp - SCC_ALEN]
-    add rdi, [rbp - SCC_BLEN]
-    call bytes_new
-    test rax, rax
-    jz .scc_fail
-    mov [rbp - SCC_OUT], rax
-    lea rdi, [rax + PyBytesObject.data]
-    mov rsi, [rbp - SCC_ADATA]
-    mov rdx, [rbp - SCC_ALEN]
-    call ap_memcpy
-    mov rax, [rbp - SCC_OUT]
-    lea rdi, [rax + PyBytesObject.data]
-    add rdi, [rbp - SCC_ALEN]
-    mov rsi, [rbp - SCC_BDATA]
-    mov rdx, [rbp - SCC_BLEN]
-    call ap_memcpy
-    mov rax, [rbp - SCC_OUT]
-    leave
-    ret
-.scc_fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-.scc_type_error:
-    ; CPython reports this from the join that builds the result, naming the
-    ; offending type: "sequence item 0: expected a bytes-like object, int
-    ; found".  The item index is not knowable here; the rest is.
-    mov rsi, [rbp - SCC_B]
-    lea rdi, [rel scc_notbytes]
-    call set_type_error_with_name
-    jmp .scc_fail
-END_FUNC sre_concat
-
-section .rodata
-scc_notbytes:
-    db "sequence item 0: expected a bytes-like object, ", 1, " found", 0
-scc_notstr:
-    db "sequence item 0: expected str instance, ", 1, " found", 0
-section .text
 
 ;; ============================================================================
 ;; sre_empty(edx = 1 for bytes) -> rax = "" or b""
@@ -759,19 +690,13 @@ END_FUNC sre_state_reset_marks
 
 ;; ============================================================================
 ;; sre_state_set_mark(rdi = SRE_State* state, rsi = i64 mark_id, rdx = i64 pos) -> nothing
-;; Set a mark (group boundary) in the state.
+;; Set a mark (group boundary) in the state.  sre_validate has bounded mark_id
+;; by the number of groups and one more.
 ;; ============================================================================
-SRE_MAX_MARKS equ 4096
 DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = state, rsi = mark_id, rdx = pos
     push rbx
     mov rbx, rdi
-
-    ; A group index out of a crafted pattern is unbounded, and growing to
-    ; twice it asks the allocator for whatever it says.  No compiled pattern
-    ; has a thousand groups; CPython's own limit is 100 in a single pattern.
-    cmp rsi, SRE_MAX_MARKS
-    jae .mark_refuse
 
     ; Ensure marks array is large enough
     mov rcx, [rbx + SRE_State.marks_count]
@@ -840,14 +765,6 @@ DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     pop rbx
     leave
     ret
-
-.mark_refuse:
-    ; Nothing to set, and nothing to say: a match either succeeds or does
-    ; not, and this one will not.  The engine treats an unset mark as -1
-    ; already, so leaving it alone is the same answer as never reaching here.
-    pop rbx
-    leave
-    ret
 END_FUNC sre_state_set_mark
 
 ;; ============================================================================
@@ -886,9 +803,9 @@ END_FUNC sre_string_len
 ;; sre_match(SRE_State* state, u32* pattern) -> 0/1
 ;; Core recursive match engine.
 ;;
-;; It reports its one error -- the recursion limit -- as 0 with
-;; SRE_State.error set and the RuntimeError pending, not through a return
-;; value of its own: twenty sites in here recurse and read the answer as a
+;; It reports its errors -- the recursion limit, and what a signal handler
+;; raised -- as 0 with SRE_State.error set and the exception pending, not
+;; through a return value of its own: twenty sites in here recurse and read the answer as a
 ;; boolean, and a failure is the path that already releases what each holds.
 ;; A caller outside this file reads the flag after a 0; sre_search does.
 ;;
@@ -950,29 +867,13 @@ DEF_FUNC sre_match, SM_MFRAME
     inc dword [r12 + SRE_State.match_depth]
 
 .dispatch:
-    ; Safepoint check for STW GC/fork during long regex backtracking loops.
-    extern stw_requested
-    cmp dword [rel stw_requested], 0
-    jne .sre_stw_park
-    ; The program counter has to be inside the pattern.  The opcode was
-    ; bounded and the pc never was, so a crafted program whose last word is
-    ; not SUCCESS or FAILURE simply walked off the end of the code array and
-    ; kept dispatching on whatever followed it.  _sre.compile() does not
-    ; validate its input -- that is the private API test_sre.py feeds by hand,
-    ; and the one CPython segfaults on -- so the engine has to.
-    mov rax, [r12 + SRE_State.pattern]
-    test rax, rax
-    jz .pc_unchecked            ; no pattern object: an internal sub-match
-    mov rcx, [rax + SRE_PatternObject.code]
-    mov rdx, [rax + SRE_PatternObject.code_len]
-    shl rdx, 2                  ; words to bytes
-    add rdx, rcx                ; one past the end
-    cmp rbx, rcx
-    jb .op_failure
-    cmp rbx, rdx
-    jae .op_failure
-.pc_unchecked:
-
+    ; A backtracking match can run for hours: it stops for the collector and for
+    ; a fork, and runs the handlers of the signals that arrive.
+    cmp qword [rel eval_breaker], 0
+    jne .sre_break
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+.sre_step:
     mov eax, [rbx]             ; opcode
     add rbx, 4                 ; advance past opcode
 
@@ -983,10 +884,23 @@ DEF_FUNC sre_match, SM_MFRAME
     lea rcx, [rel .op_table]
     jmp [rcx + rax*8]
 
-.sre_stw_park:
-    extern stw_safepoint
+.sre_break:
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+    test qword [rel eval_breaker], EB_STOP_WORLD
+    jz .sre_signals
     call stw_safepoint
-    jmp .dispatch
+.sre_signals:
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .sre_step
+    mov rax, [gs:ThreadState.ts_self]
+    cmp rax, [rel tstate_main_ptr]
+    jne .sre_step
+    call signal_run_pending
+    test eax, eax
+    jz .sre_step
+    mov dword [r12 + SRE_State.error], 1
+    jmp .op_failure
 
     align 8
 .op_table:
@@ -2818,48 +2732,6 @@ DEF_FUNC sre_search, SRS_FRAME
     leave
     ret
 END_FUNC sre_search
-
-
-;; ============================================================================
-;; sre_utf8_codepoint_to_byte(char* str, i64 byte_len, i64 target_cp_idx,
-;;                             i64 start_byte, i64 start_cp_idx) -> i64 byte_offset
-;; Walk UTF-8 bytes from (start_byte, start_cp_idx) until codepoint count
-;; reaches target_cp_idx. Returns the byte offset.
-;; rdi = string start, rsi = total byte length, rdx = target codepoint index,
-;; rcx = starting byte offset, r8 = starting codepoint index
-;; Returns: value (byte offset at target codepoint in rax)
-;; ============================================================================
-DEF_FUNC_BARE sre_utf8_codepoint_to_byte
-    mov rax, rcx               ; byte offset
-    mov r9, r8                 ; codepoint count
-.u8walk:
-    cmp r9, rdx
-    jge .u8done
-    cmp rax, rsi
-    jge .u8done
-    movzx r10d, byte [rdi + rax]
-    cmp r10b, 0x80
-    jb .u8_1
-    cmp r10b, 0xe0
-    jb .u8_2
-    cmp r10b, 0xf0
-    jb .u8_3
-    add rax, 4
-    jmp .u8inc
-.u8_1:
-    inc rax
-    jmp .u8inc
-.u8_2:
-    add rax, 2
-    jmp .u8inc
-.u8_3:
-    add rax, 3
-.u8inc:
-    inc r9
-    jmp .u8walk
-.u8done:
-    ret
-END_FUNC sre_utf8_codepoint_to_byte
 
 section .rodata
 ; (category tables are inline in sre_category above)
