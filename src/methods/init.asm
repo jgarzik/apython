@@ -1530,7 +1530,8 @@ DEF_FUNC methods_init, MI_FRAME
     GEN_GETSET_RW gs___qualname__,  gen_get_qualname, gen_set_qualname
     GEN_GETSET gs_ag_frame,      gen_get_frame
     GEN_GETSET gs_ag_code,       gen_get_code
-    GEN_GETSET gs_ag_running,    gen_get_running
+    extern async_gen_get_running
+    GEN_GETSET gs_ag_running,    async_gen_get_running
     GEN_GETSET gs_ag_await,      gen_get_yieldfrom
     GEN_GETSET gs_ag_suspended,  gen_get_suspended
     ADD_FN_N mn___del__, gen_method_del, 1, 1

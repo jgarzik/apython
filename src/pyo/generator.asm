@@ -128,6 +128,7 @@ DEF_FUNC gen_new
     mov qword [r12 + PyGenObject.ag_hooks_done], 0
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.ag_closed], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
     mov rdi, r12
@@ -276,6 +277,7 @@ DEF_FUNC coro_new, CN_FRAME
     mov qword [r12 + PyGenObject.ag_hooks_done], 0   ; see gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.ag_closed], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
     mov rsi, [gs:ThreadState.coroutine_origin_depth]
@@ -331,6 +333,7 @@ DEF_FUNC async_gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_started], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.ag_closed], 0
     mov qword [r12 + PyGenObject.cr_origin], 0
 
     mov rdi, r12
@@ -635,16 +638,15 @@ DEF_FUNC_LOCAL gen_running_error
 END_FUNC gen_running_error
 
 ;; ============================================================================
-;; async_gen_init_hooks(rdi = an async generator) -> nothing
+;; async_gen_init_hooks(rdi = an async generator) -> eax = 1
 ;;
 ;; PEP 525's firstiter, fired once per generator, and the finalizer snapshotted
-;; beside it.  Anything the hook raises is left pending: the caller is building
-;; an asend wrapper and has no way to report, and CPython's own
-;; async_gen_init_hooks propagates it from the same place.
+;; beside it.  What the hook raises, the method that was called raises.
+;; Fails: 0
 ;; ============================================================================
 AGIH_GEN   equ 8
 AGIH_FRAME equ 16           ; 0 pushes, 16-aligned
-DEF_FUNC_LOCAL async_gen_init_hooks, AGIH_FRAME
+DEF_FUNC async_gen_init_hooks, AGIH_FRAME
     cmp qword [rdi + PyGenObject.ag_hooks_done], 0
     jne .agih_done
     mov qword [rdi + PyGenObject.ag_hooks_done], 1
@@ -670,9 +672,14 @@ DEF_FUNC_LOCAL async_gen_init_hooks, AGIH_FRAME
     extern obj_call_n
     call obj_call_n
     add rsp, 16
-    ERR_NULL .agih_done
+    ERR_NULL .agih_fail
     DECREF_V rax, rcx
 .agih_done:
+    mov eax, 1
+    leave
+    ret
+.agih_fail:
+    RET_NULL
     leave
     ret
 END_FUNC async_gen_init_hooks
@@ -683,9 +690,8 @@ END_FUNC async_gen_init_hooks
 ;; by SEND, actually resumes the async generator.
 ;; rdi = async generator
 ;; Returns: owned (AsyncGenASend* in rax)
+;; Fails: 0
 ;; ============================================================================
-
-
 DEF_FUNC async_gen_iternext, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi               ; rbx = async generator
@@ -696,6 +702,7 @@ DEF_FUNC async_gen_iternext, 8            ; 1 pushes, so rsp is 16-aligned
     ; is kept on the generator, so one collected later is still closed by the
     ; loop that started it.
     call async_gen_init_hooks
+    ERR_NULL .agin_ret
 
     ; Allocate AsyncGenASend wrapper
     mov edi, AsyncGenASend_size
@@ -714,7 +721,7 @@ DEF_FUNC async_gen_iternext, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; INCREF the async generator (wrapper holds a ref)
     INCREF rbx
-
+.agin_ret:
     pop rbx
     leave
     ret
@@ -1098,7 +1105,11 @@ DEF_FUNC gen_dealloc, GD_FRAME
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gd_check_suspended
     IS_OBJ_TYPE rbx, coro_type
-    jne .gd_just_free
+    je .gd_unawaited
+    cmp qword [rbx + PyGenObject.ag_finalizer], 0
+    je .gd_just_free
+    jmp .gd_check_suspended             ; iterated, but never driven
+.gd_unawaited:
     mov rdi, rbx
     extern gc_mark_finalized
     call gc_mark_finalized
@@ -1130,8 +1141,12 @@ DEF_FUNC gen_dealloc, GD_FRAME
     ; the hook exists so that the loop which started the generator schedules
     ; an aclose of its own, and CPython's gen_finalize makes the same choice.
     ; Only an async generator ever has this field set.
+    ; One that is closed already has been through that.
     cmp qword [rbx + PyGenObject.ag_finalizer], 0
-    jne .gd_hand_over
+    je .gd_close
+    cmp qword [rbx + PyGenObject.ag_closed], 0
+    je .gd_hand_over
+.gd_close:
 
     mov rdi, rbx
     call gen_dealloc_close
@@ -1267,7 +1282,10 @@ DEF_FUNC gen_method_del, GMD_FRAME
     DUNDER_EXC_SAVE r12
     mov qword [gs:ThreadState.current_exception], 0
     cmp qword [rbx + PyGenObject.ag_finalizer], 0
-    jne .gmd_hand_over
+    je .gmd_close
+    cmp qword [rbx + PyGenObject.ag_closed], 0
+    je .gmd_hand_over
+.gmd_close:
     mov rdi, rbx
     call gen_dealloc_close
     jmp .gmd_finish
@@ -1566,12 +1584,8 @@ DEF_FUNC_LOCAL gt_is_generator_exit
     V_TEST_PTR rdi, rax
     ja .gige_no
     mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, exc_metatype
-    je .gige_class
-    IS_TYPE rax, user_type_metatype
-    je .gige_class
-    IS_TYPE rax, type_type
-    je .gige_class
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jnz .gige_class
     mov rdi, rax                ; an instance: ask about its type
 .gige_class:
     lea rsi, [rel exc_GeneratorExit_type]
@@ -1586,22 +1600,23 @@ DEF_FUNC_LOCAL gt_is_generator_exit
 END_FUNC gt_is_generator_exit
 
 ;; ============================================================================
-;; gt_throw_by_name(rdi = the sub-iterator, rsi = the exception, class or
-;;                  instance) -> rax/edx = what its throw answered, or 0
+;; gt_throw_by_name(rdi = the sub-iterator, rsi = Value *args, rdx = how many)
+;;   -> rax = what its throw answered, or 0; ecx = 1 when it has none
 ;;
 ;; PEP 380's fallback for a sub-iterator that is not a generator: look for a
-;; `throw` method and call it.  Not having one is allowed and means the
-;; exception is raised in the delegating generator instead, which is what the
-;; 0/0 answer here asks the caller to do -- so it is told apart from a throw
-;; that RAISED by whether anything is pending.
+;; `throw` method and call it with the arguments as they were given.  Not
+;; having one is allowed and means the exception is raised in the delegating
+;; generator instead.
 ;; ============================================================================
 GTBN_IT   equ 8
-GTBN_EXC  equ 16
+GTBN_ARGS equ 16
 GTBN_TMP  equ 24
+GTBN_N    equ 32
 GTBN_FRAME equ 32           ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
     mov [rbp - GTBN_IT], rdi
-    mov [rbp - GTBN_EXC], rsi
+    mov [rbp - GTBN_ARGS], rsi
+    mov [rbp - GTBN_N], rdx
     CSTRING rdi, "throw"
     call str_from_cstr_heap
     test rax, rax
@@ -1616,8 +1631,8 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
     cmp qword [rbp - GTBN_IT], 0
     je .gtbn_absent
     mov rdi, [rbp - GTBN_IT]
-    lea rsi, [rbp - GTBN_EXC]       ; the one-Value argument array
-    mov edx, 1
+    mov rsi, [rbp - GTBN_ARGS]
+    mov rdx, [rbp - GTBN_N]
     call obj_call_n             ; err: .gtbn_raised, below
     mov [rbp - GTBN_TMP], rax
     mov rdi, [rbp - GTBN_IT]
@@ -1657,26 +1672,45 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
 END_FUNC gt_throw_by_name
 
 ;; ============================================================================
-;; gen_throw(PyGenObject *gen, PyObject *exc_type) -> Value
-;; Throw an exception into a generator/coroutine.
-;; If gi_frame == NULL → re-raise (generator exhausted).
-;; Sets current_exception, pushes dummy value onto frame stack,
-;; resumes eval_frame → exception unwind finds handler or propagates.
-;; On yield: return yielded value. On exhaustion: return NULL.
-;; rdi = generator, rsi = exc_type (PyTypeObject*)
+;; gen_throw(rdi = a generator or coroutine, rsi = an exception class or
+;;           instance) -> one Value, or 0
+;; gen_throw_args with one argument.
+;; ============================================================================
+GTO_EXC   equ 8
+GTO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC gen_throw, GTO_FRAME
+    mov [rbp - GTO_EXC], rsi
+    lea rsi, [rbp - GTO_EXC]
+    mov edx, 1
+    call gen_throw_args
+    leave
+    ret
+END_FUNC gen_throw
+
+;; ============================================================================
+;; gen_throw_args(rdi = a generator or coroutine, rsi = Value *args,
+;;                rdx = how many, 1 to 3) -> one Value, or 0
+;;
+;; throw(typ[, val[, tb]]).  The arguments go down a chain of `yield from` as
+;; they are, and only the generator at the end of it looks at them: one that
+;; refuses them is not entered, and the generator delegating to it sees the
+;; TypeError.  What comes out is the next value yielded, or 0: what the
+;; generator let out is pending, or nothing is and it returned.
 ;; ============================================================================
 GT_SAVED_EXC equ 24    ; the caller's pending exception, put aside
 GT_YF        equ 32    ; the sub-iterator, when this is a delegation
 GT_SAVED_F   equ 40    ; caller's eval_saved_r12 across delegation
 GT_STARTED   equ 48    ; gi_started as it was found
+GT_N         equ 56    ; how many arguments
 GT_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
-DEF_FUNC gen_throw, GT_FRAME
+DEF_FUNC gen_throw_args, GT_FRAME
     push rbx
     push r12
     push r13
 
     mov rbx, rdi               ; rbx = generator
-    mov r12, rsi               ; r12 = exc_type
+    mov r12, rsi               ; r12 = the arguments
+    mov [rbp - GT_N], rdx
 
     ; Check if generator is exhausted
     mov r13, [rbx + PyGenObject.gi_frame]
@@ -1718,7 +1752,7 @@ DEF_FUNC gen_throw, GT_FRAME
     ; GeneratorExit is the exception: the child is CLOSED rather than thrown
     ; into, so its `except GeneratorExit` sees its own close.  That is
     ; CPython's close_on_genexit, and gen_close reaches here through it.
-    mov rdi, r12
+    mov rdi, [r12]
     call gt_is_generator_exit
     test eax, eax
     jz .gt_forward
@@ -1740,14 +1774,14 @@ DEF_FUNC gen_throw, GT_FRAME
     je .gt_forward_gen
     IS_TYPE rcx, coro_type
     je .gt_forward_gen
-    lea rdx, [rel async_gen_type]
-    cmp rcx, rdx
+    IS_TYPE rcx, async_gen_type
     je .gt_forward_gen
     ; Anything else answers a `throw` method, or does not -- `yield from
     ; [1,2,3]` delegates to a list iterator, which has none, and then the
     ; exception is raised here as though there were no delegation at all.
     mov rdi, rax
     mov rsi, r12
+    mov rdx, [rbp - GT_N]
     call gt_throw_by_name
     test ecx, ecx
     jnz .gt_unlink_local        ; no throw method: raise it here instead
@@ -1756,7 +1790,8 @@ DEF_FUNC gen_throw, GT_FRAME
 .gt_forward_gen:
     mov rdi, [rbp - GT_YF]
     mov rsi, r12
-    call gen_throw
+    mov rdx, [rbp - GT_N]
+    call gen_throw_args
 
 .gt_child_done:
     mov rcx, [rbp - GT_SAVED_F]
@@ -1812,64 +1847,25 @@ DEF_FUNC gen_throw, GT_FRAME
     jmp .gt_resume
 
 .gt_local:
-    ; Mark as running, and as started: what gi_suspended asks is whether the
-    ; body has been entered, which instr_ptr cannot say.
     mov qword [rbx + PyGenObject.gi_running], 1
-    mov qword [rbx + PyGenObject.gi_started], 1
-    ; throw() takes either an exception class or an already-built instance.
-    ; This always called exc_new on it, so g.throw(ValueError("x")) built an
-    ; exception whose type was the *instance* -- and `except ValueError`
-    ; inside the generator never matched, so every throw came back out as a
-    ; re-raise.
-    mov rax, [r12 + PyObject.ob_type]
-    extern exc_metatype
-    IS_TYPE rax, exc_metatype
-    je .gt_from_class
-    extern user_type_metatype
-    IS_TYPE rax, user_type_metatype
-    je .gt_from_class
-    lea rcx, [rel type_type]
-    cmp rax, rcx
-    je .gt_from_class
-
-    ; Already an instance: take a reference and use it as-is.
-    mov rdi, r12
-    call obj_incref
-    mov rax, r12
-    jmp .gt_have_exc
-
-.gt_from_class:
-    ; Instantiate via normal call protocol so custom __new__ runs, and verify
-    ; the result is a BaseException instance.  Any error from instantiation or
-    ; validation is thrown into the generator at the suspended yield.
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, r12
-    xor esi, esi
-    xor edx, edx
-    call obj_call_n             ; err: 0 leaves exc pending and flows into .gt_resume
-    ERR_NULL .gt_resume
-    V_TEST_PTR rax, rcx
-    ja .gt_bad_exc_inst
-    push rax
-    sub rsp, 8
-    mov rdi, [rax + PyObject.ob_type]
-    extern type_is_exc_subclass
-    call type_is_exc_subclass
-    add rsp, 8
-    pop rdi
-    test eax, eax
-    jz .gt_bad_exc_inst_ptr
-    mov rax, rdi
-    jmp .gt_have_exc
-
-.gt_bad_exc_inst:
-    mov rdi, rax
-.gt_bad_exc_inst_ptr:
-    DECREF_V rdi, rcx
-    SET_EXC exc_TypeError_type, "calling exception class should have returned an instance of BaseException"
+    mov rsi, [rbp - GT_N]
+    extern throw_make_exc
+    call throw_make_exc                 ; err: told apart by edx
+    test rax, rax
+    jnz .gt_enter
+    test edx, edx
+    jnz .gt_enter_raised                ; its constructor's, thrown instead
+    mov qword [rbx + PyGenObject.gi_running], 0
+    jmp .gt_refused
+.gt_enter_raised:
+    mov qword [rbx + PyGenObject.gi_started], 1
     jmp .gt_resume
-
-.gt_have_exc:
+.gt_enter:
+    ; As started: what gi_suspended asks is whether the body has been entered,
+    ; which instr_ptr cannot say.
+    mov qword [rbx + PyGenObject.gi_started], 1
     mov [gs:ThreadState.current_exception], rax
 
 .gt_resume:
@@ -1980,48 +1976,34 @@ DEF_FUNC gen_throw, GT_FRAME
     ret
 
 .gt_exhausted:
-    ; An already-exhausted coroutine rejects throw() with RuntimeError just
-    ; like send(), rather than re-raising the thrown exception.
+    ; Finished.  The exception is raised as it would have been, except that a
+    ; coroutine refuses, as it does send().
+    mov rdi, r12
+    mov rsi, [rbp - GT_N]
+    call throw_make_exc                 ; err: told apart by edx
+    mov rdi, rax
+    test rax, rax
+    jnz .gt_exhausted_have
+    test edx, edx
+    jz .gt_refused                      ; no exception at all
     mov rax, [rbx + PyObject.ob_type]
     IS_TYPE rax, coro_type
-    jne .gt_exh_not_coro
-    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
-    RET_NULL
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-.gt_exh_not_coro:
-    ; Generator is exhausted -- re-raise the exception.
-    ;
-    ; throw() takes a class OR an already-built instance, and this arm used
-    ; to call exc_new on both.  Handed an instance that made an exception
-    ; whose exc_type was the INSTANCE, and the next `except ValueError` read
-    ; tp_base off it -- a segfault in type_mro_next, several frames away.
-    ; The live path above learned this; this one had not.
-    mov rax, [r12 + PyObject.ob_type]
-    IS_TYPE rax, exc_metatype
-    je .gt_exh_from_class
-    IS_TYPE rax, user_type_metatype
-    je .gt_exh_from_class
-    IS_TYPE rax, type_type
-    je .gt_exh_from_class
-    ; Already an instance: raise it as it stands.
-    mov rdi, r12
-    call obj_incref
-    mov rdi, r12
-    jmp .gt_exh_raise
-.gt_exh_from_class:
-    mov rdi, r12               ; exc_type
-    xor esi, esi
-    xor edx, edx
-    call exc_new
-    mov rdi, rax
-.gt_exh_raise:
+    jne .gt_refused
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    jmp .gt_exhausted_coro
+.gt_exhausted_have:
+    mov rax, [rbx + PyObject.ob_type]
+    IS_TYPE rax, coro_type
+    je .gt_exhausted_coro
     extern exc_install
-    call exc_install            ; pending; the (0, 0) below is how a caller
-    RET_NULL                    ; is told the throw came straight back out
+    call exc_install
+    jmp .gt_refused
+.gt_exhausted_coro:
+    call obj_decref
+    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+.gt_refused:
+    RET_NULL
     pop r13
     pop r12
     pop rbx
@@ -2037,7 +2019,7 @@ DEF_FUNC gen_throw, GT_FRAME
     pop rbx
     leave
     ret
-END_FUNC gen_throw
+END_FUNC gen_throw_args
 
 ;; ============================================================================
 ;; gen_yf(rdi = the generator) -> rax = the sub-iterator it is delegating to,
@@ -2448,6 +2430,19 @@ DEF_FUNC coro_get_origin
     ret
 END_FUNC coro_get_origin
 
+;; async_gen_get_running(rdi = PyGenObject*) -> rax = bool singleton (owned)
+;; ag_running: whether an awaitable is in the middle of driving it, not whether
+;; its frame is executing.
+DEF_FUNC_BARE async_gen_get_running
+    mov rcx, [rdi + PyGenObject.ag_running_async]
+    lea rax, [rel bool_false]
+    lea rdx, [rel bool_true]
+    test rcx, rcx
+    cmovnz rax, rdx
+    INCREF rax
+    ret
+END_FUNC async_gen_get_running
+
 ;; gen_get_running(rdi = PyGenObject*) -> rax = bool singleton (owned)
 DEF_FUNC gen_get_running
     mov rax, [rdi + PyGenObject.gi_running]
@@ -2621,8 +2616,9 @@ END_FUNC _gen_close_impl
 ;; Implements gen.throw(typ[, val[, tb]]) and coroutine.throw().
 ;; throw_args_exc in asyncgen.asm settles the arguments, for agen.athrow() as well.
 ;; Fails: 0
-GTI_EXC   equ 8             ; what throw_args_exc answered
-GTI_OWNED equ 16            ; non-zero when GTI_EXC is a reference of ours
+GTI_EXC   equ 8             ; what the generator returned
+GTI_ARGS  equ 16
+GTI_N     equ 24
 GTI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global _gen_throw_impl
 DEF_FUNC _gen_throw_impl, GTI_FRAME
@@ -2631,25 +2627,18 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     mov rbx, [rdi]            ; rbx = gen
     add rdi, 8                ; self is not one of them
     dec rsi
-    lea rdx, [rel gti_name]
-    lea rcx, [rel gti_deprecated]
-    extern throw_args_exc
-    call throw_args_exc
+    mov [rbp - GTI_ARGS], rdi
+    mov [rbp - GTI_N], rsi
+    mov rdi, rsi
+    lea rsi, [rel gti_name]
+    lea rdx, [rel gti_deprecated]
+    extern throw_args_check
+    call throw_args_check
     ERR_NULL .gti_propagate
-    mov [rbp - GTI_EXC], rax
-    mov [rbp - GTI_OWNED], rdx
     mov rdi, rbx
-    mov rsi, rax
-    call gen_throw            ; takes a reference of its own
-    cmp qword [rbp - GTI_OWNED], 0
-    je .gti_dropped
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - GTI_EXC]
-    call obj_decref
-    add rsp, 8
-    pop rax
-.gti_dropped:
+    mov rsi, [rbp - GTI_ARGS]
+    mov rdx, [rbp - GTI_N]
+    call gen_throw_args
     test rax, rax
     jnz .gti_ret
 
@@ -3121,7 +3110,7 @@ DEF_FUNC async_gen_method_anext
     test rsi, rsi
     jz .agdn_error
     mov rdi, [rdi]
-    call async_gen_iternext
+    call async_gen_iternext             ; err: its answer is this one's
     leave
     ret
 .agdn_error:
