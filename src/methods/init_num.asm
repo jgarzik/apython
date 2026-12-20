@@ -10,7 +10,7 @@
 
 extern dict_set_str
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new_checked
 extern builtin_method_format
 extern classmethod_descriptor_type
@@ -135,7 +135,7 @@ DEF_FUNC init_num_types, INN_FRAME
     ; type by asking whether __new__ is in its __dict__.
     mov rdi, rbx
     lea rsi, [rel int_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     ADD_FN_N mn_bit_length, int_method_bit_length, 1, 1
 
@@ -345,7 +345,7 @@ DEF_FUNC init_num_types, INN_FRAME
 
     mov rdi, rbx
     lea rsi, [rel complex_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     ADD_FN_N mn_conjugate, complex_method_conjugate, 1, 1
 
@@ -366,7 +366,7 @@ DEF_FUNC init_num_types, INN_FRAME
     mov rsi, rax
     lea rdx, [rel complex_type]
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_DOUBLE_RO
     CSTRING rcx, "the real part of a complex number"
     mov [rax + PyMemberDescrObject.md_doc], rcx
     mov rdx, rax
@@ -388,7 +388,7 @@ DEF_FUNC init_num_types, INN_FRAME
     mov rsi, rax
     lea rdx, [rel complex_type]
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_DOUBLE_RO
     CSTRING rcx, "the imaginary part of a complex number"
     mov [rax + PyMemberDescrObject.md_doc], rcx
     mov rdx, rax
@@ -455,7 +455,7 @@ DEF_FUNC init_num_types, INN_FRAME
     ; looks the name up in __dict__ to pick its data type.
     mov rdi, rbx
     lea rsi, [rel float_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     ADD_FN_N mn_is_integer, float_method_is_integer, 1, 1
 

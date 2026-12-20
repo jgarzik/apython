@@ -1,10 +1,7 @@
 # What a forked child does and does not inherit.
 #
-# _posixsubprocess.fork_exec takes twenty-two arguments and the ones it cannot
-# honour matter more than the ones it can: a caller who passed `env=` to keep
-# a secret from the child, or `user=` to drop privileges, must not be handed a
-# child that quietly did neither.  So the environment is real, close_fds is
-# real, and everything to do with credentials raises.
+# A caller who passed `env=` to keep a secret from the child, or `user=` to drop
+# privileges, must not be handed a child that quietly did neither.
 import _posixsubprocess
 import posix
 
@@ -108,7 +105,7 @@ print("-- and the errno the child reports is the errno the caller sees")
 import errno
 import os
 
-path = "/tmp/apython-noexec-probe"
+path = "/tmp/apython-noexec-probe-%d" % os.getpid()
 with open(path, "w") as fh:
     fh.write("#!/bin/sh\nexit 0\n")
 os.chmod(path, 0o644)

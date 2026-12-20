@@ -35,7 +35,7 @@ extern int_type
 extern bool_type
 extern float_type
 extern str_from_cstr
-extern ap_strcmp
+extern str_data_cmp
 extern ap_memcpy
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
@@ -219,7 +219,7 @@ CPS_XLAT  equ 88            ; the Unicode-to-ASCII copy, or 0
 CPS_FRAME equ 96            ; + 0 pushes = 96, 16-byte aligned
 
 extern ap_free
-extern strtod
+extern strtod_c
 extern exc_ValueError_type
 
 DEF_FUNC complex_parse_string, CPS_FRAME
@@ -277,9 +277,8 @@ DEF_FUNC complex_parse_string, CPS_FRAME
     lea rdi, [rcx + 1]
     call ap_malloc
     mov [rbp - CPS_BUF], rax
+    mov rsi, [rbp - CPS_START]  ; the ASCII copy, where there is one
     mov [rbp - CPS_START], rax
-    mov rsi, [rbp - CPS_OBJ]
-    lea rsi, [rsi + PyStrObject.data]
     mov rcx, [rbp - CPS_LEN]
     mov rdi, rax                ; the write cursor
     xor r8, r8                  ; the read index
@@ -341,7 +340,7 @@ DEF_FUNC complex_parse_string, CPS_FRAME
     ; z = <float> at the cursor, if there is one.
     mov rdi, [rbp - CPS_S]
     lea rsi, [rbp - CPS_END]
-    call cps_strtod             ; xmm0 = z
+    call strtod_strict             ; xmm0 = z
     mov rax, [rbp - CPS_END]
     cmp rax, [rbp - CPS_S]
     je .cps_no_leading_float
@@ -375,7 +374,7 @@ DEF_FUNC complex_parse_string, CPS_FRAME
     ; <float><signed-float>j, or <float><sign>j
     mov rdi, [rbp - CPS_S]
     lea rsi, [rbp - CPS_END]
-    call cps_strtod
+    call strtod_strict
     mov rax, [rbp - CPS_END]
     cmp rax, [rbp - CPS_S]
     je .cps_bare_sign
@@ -526,13 +525,13 @@ DEF_FUNC_BARE_LOCAL cps_skip_space
     ret
 END_FUNC cps_skip_space
 
-;; cps_strtod(rdi = s, rsi = &endptr) -> xmm0 = the value
+;; strtod_strict(rdi = s, rsi = &endptr) -> xmm0 = the value
 ;;
 ;; strtod, minus the two things glibc accepts and CPython does not: a hex
 ;; float ("0x10" is a malformed complex, not 16) and a nan payload.  Both are
 ;; refused by reporting that nothing was consumed, which is already how the
 ;; grammar says "not a <float>".
-DEF_FUNC_LOCAL cps_strtod
+DEF_FUNC strtod_strict
     push rbx
     push r12
     mov rbx, rdi
@@ -571,7 +570,7 @@ DEF_FUNC_LOCAL cps_strtod
 .cst_call:
     mov rdi, rbx
     mov rsi, r12
-    call strtod wrt ..plt
+    call strtod_c
     ; Preserve explicit sign on NaN (e.g. complex("-nan") -> copysign == -1.0).
     ucomisd xmm0, xmm0
     jnp .cst_ret
@@ -597,7 +596,7 @@ DEF_FUNC_LOCAL cps_strtod
     pop rbx
     leave
     ret
-END_FUNC cps_strtod
+END_FUNC strtod_strict
 
 section .rodata
 align 8
@@ -1077,7 +1076,7 @@ DEF_FUNC complex_pow, CPW_FRAME
 
 .cpw_general_math:
     ; vabs = hypot(ar,ai);  len = pow(vabs,br);  at = atan2(ai,ar)
-    ; phase = at*br;  if bi: len /= exp(at*bi), phase += bi*log(vabs)
+    ; phase = at*br;  if bi: len *= exp(-at*bi), phase += bi*log(vabs)
     and rsp, -16
     movsd xmm0, [rbp - CPW_A]
     movsd xmm1, [rbp - CPW_A + 8]
@@ -1096,14 +1095,15 @@ DEF_FUNC complex_pow, CPW_FRAME
     xorpd xmm2, xmm2
     movsd xmm1, [rbp - CPW_B + 8]
     ucomisd xmm1, xmm2
-    jp .cpw_have_polar
+    jp .cpw_complex_power
     je .cpw_have_polar
+.cpw_complex_power:
+    btc qword [rbp - CPW_PI], 63
     movsd xmm0, [rbp - CPW_PI]
     mulsd xmm0, [rbp - CPW_B + 8]
     call exp wrt ..plt
-    movsd xmm1, [rbp - CPW_RR]
-    divsd xmm1, xmm0
-    movsd [rbp - CPW_RR], xmm1
+    mulsd xmm0, [rbp - CPW_RR]
+    movsd [rbp - CPW_RR], xmm0
     movsd xmm0, [rbp - CPW_PR]
     call log wrt ..plt
     mulsd xmm0, [rbp - CPW_B + 8]
@@ -1111,7 +1111,15 @@ DEF_FUNC complex_pow, CPW_FRAME
     movsd [rbp - CPW_RI], xmm0
 
 .cpw_have_polar:
+    ; The sine of an infinity sets errno to EDOM, which CPython reads as the
+    ; error of a zero base.
     movsd xmm0, [rbp - CPW_RI]
+    movapd xmm1, xmm0
+    andpd xmm1, [rel cx_absmask]
+    ucomisd xmm1, [rel cx_inf]
+    jp .cpw_phase_ok
+    je .cpw_zero_neg_power
+.cpw_phase_ok:
     call cos wrt ..plt
     mulsd xmm0, [rbp - CPW_RR]
     movsd [rbp - CPW_N], xmm0           ; the real part, reusing the slot
@@ -1242,8 +1250,7 @@ DEF_FUNC complex_repr, CR_FRAME
     ; delegating the '-' loses the separator entirely and (nan-nanj) rendered
     ; as (nannanj).  CPython formats the part with Py_DTSF_SIGN, which gives
     ; a NaN '+' whatever its sign.  Only reachable through complex("nan-nanj"):
-    ; a float immediate cannot hold a negative NaN, since V_FROM_F64
-    ; canonicalises one, but a complex stores raw doubles.
+    ; a complex stores raw doubles, so a negative NaN gets here as it is.
     movq xmm0, rax
     ucomisd xmm0, xmm0
     jnp .cr_imag_signed         ; ordered: a real negative, sign and all
@@ -1293,7 +1300,7 @@ CRA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL complex_repr_append, CRA_FRAME
     mov [rbp - CRA_CUR], rdi
     mov rdi, rsi
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_repr             ; rax = PyStrObject*
     mov [rbp - CRA_STR], rax
     mov rdx, [rax + PyStrObject.ob_size]
@@ -1343,11 +1350,11 @@ DEF_FUNC_LOCAL complex_hash, CH_FRAME
     mov rax, [rdi + PyComplexObject.cval_imag]
     mov [rbp - CH_IMAG], rax
     mov rdi, [rdi + PyComplexObject.cval_real]
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_hash
     mov rbx, rax
     mov rdi, [rbp - CH_IMAG]
-    V_FROM_F64 rdi, rdx
+    V_FROM_F64_TMP rdi, rdx
     call float_hash
     mov ecx, 1000003
     imul rax, rcx
@@ -1397,7 +1404,7 @@ DEF_FUNC_LOCAL complex_compare, CC_FRAME
     jp .cc_false                ; imag is NaN -> never equal to int
     jne .cc_false               ; imag != 0.0 -> never equal to int
     mov rdi, [rbp - CC_A]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     mov rsi, [rbp - CC_RSAVE]
     mov edx, [rbp - CC_OP]
     extern float_compare
@@ -1459,13 +1466,13 @@ DEF_FUNC_LOCAL complex_getattr, CG_FRAME
 
     mov rdi, rax
     lea rsi, [rel cx_name_real]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cg_real
 
     mov rdi, [rbp - CG_NAME]
     lea rsi, [rel cx_name_imag]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cg_imag
 

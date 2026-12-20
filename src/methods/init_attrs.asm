@@ -21,10 +21,10 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
-extern dict_add_getattr
 extern dict_add_builtin_func
 extern type_stamp_methods
 extern dict_view_reversed
@@ -100,7 +100,10 @@ DEF_FUNC attr_types_init, ATI_FRAME
     mov rsi, [rax + rcx*8]
     mov rdi, [rbp - ATI_DICT]
     mov rdx, [rbx + ATTR_ROW_GETATTR]
-    call dict_add_getattr
+    mov rcx, [rbx + ATTR_ROW_TYPE]
+    mov rcx, [rcx + PyTypeObject.tp_setattr]
+    extern dict_add_getattr_rw
+    call dict_add_getattr_rw            ; a type with no tp_setattr has no setter
     inc qword [rbp - ATI_NAME]
     jmp .ati_name_loop
 
@@ -127,6 +130,14 @@ DEF_FUNC attr_types_init, ATI_FRAME
     mov ecx, 1
     mov r8d, -1
     call add_method_to_dict_checked_kw
+    extern code_method_co_lines
+    extern code_method_co_positions
+    extern code_method_varname_from_oparg
+    lea rbx, [rel code_type]
+    mov rbx, [rbx + PyTypeObject.tp_dict]
+    ADD_FN_N an_co_lines, code_method_co_lines, 1, 1
+    ADD_FN_N an_co_positions, code_method_co_positions, 1, 1
+    ADD_FN_N an_co_varname, code_method_varname_from_oparg, 2, 2
     lea rdi, [rel code_type]
     call type_stamp_methods
 
@@ -181,7 +192,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern ellipsis_method_new
     mov rdi, rbx
     lea rsi, [rel ellipsis_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel ellipsis_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -198,7 +209,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern notimpl_method_new
     mov rdi, rbx
     lea rsi, [rel notimpl_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     lea rax, [rel notimpl_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -220,7 +231,7 @@ DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME
     extern none_method_new
     mov rdi, rbx
     lea rsi, [rel none_method_new]
-    call add_new_staticmethod
+    call dict_add_new
     ; NoneType.__doc__ is None (do not inherit object.__doc__).
     CSTRING rdi, "__doc__"
     extern str_intern_cstr
@@ -513,7 +524,7 @@ an_co_qualname: db "co_qualname", 0
 an_co_filename: db "co_filename", 0
 an_co_consts:   db "co_consts", 0
 an_co_names:    db "co_names", 0
-an_co_lpnames:  db "co_localsplusnames", 0
+an_co_adaptive: db "_co_code_adaptive", 0
 an_co_varnames: db "co_varnames", 0
 an_co_cellvars: db "co_cellvars", 0
 an_co_freevars: db "co_freevars", 0
@@ -529,16 +540,17 @@ an_co_exctable: db "co_exceptiontable", 0
 an_co_code:     db "co_code", 0
 an_co_lines:    db "co_lines", 0
 an_co_positions: db "co_positions", 0
+an_co_varname:  db "_varname_from_oparg", 0
 an_co_lnotab:   db "co_lnotab", 0
 an_co_replace:  db "replace", 0
 
 align 8
 code_attr_names:
     dq an_co_name, an_co_qualname, an_co_filename, an_co_consts, an_co_names
-    dq an_co_lpnames, an_co_varnames, an_co_cellvars, an_co_freevars
+    dq an_co_adaptive, an_co_varnames, an_co_cellvars, an_co_freevars
     dq an_co_firstln, an_co_flags, an_co_nlocals, an_co_stacksize
     dq an_co_argcount, an_co_posonly, an_co_kwonly, an_co_linetable
-    dq an_co_exctable, an_co_code, an_co_lines, an_co_positions, an_co_lnotab
+    dq an_co_exctable, an_co_code, an_co_lnotab
 CODE_ATTR_COUNT equ ($ - code_attr_names) / 8
 
 ; --- builtin functions & descriptors ----------------------------------------
@@ -570,7 +582,7 @@ an_m_func:      db "__func__", 0
 an_m_wrapped:   db "__wrapped__", 0
 align 8
 method_attr_names:
-    dq an_m_func, an_b_self, an_b_name, an_b_qualname, an_b_doc, an_b_module
+    dq an_m_func, an_b_self, an_b_doc
 METHOD_ATTR_COUNT equ ($ - method_attr_names) / 8
 
 an_tb_frame:    db "tb_frame", 0
@@ -581,46 +593,6 @@ align 8
 tb_attr_names:
     dq an_tb_frame, an_tb_lasti, an_tb_lineno, an_tb_next
 TB_ATTR_COUNT equ ($ - tb_attr_names) / 8
-
-an_sm_group:    db "group", 0
-an_sm_groups:   db "groups", 0
-an_sm_gdict:    db "groupdict", 0
-an_sm_start:    db "start", 0
-an_sm_end:      db "end", 0
-an_sm_span:     db "span", 0
-an_sm_expand:   db "expand", 0
-an_sm_pos:      db "pos", 0
-an_sm_endpos:   db "endpos", 0
-an_sm_lastidx:  db "lastindex", 0
-an_sm_lastgrp:  db "lastgroup", 0
-an_sm_re:       db "re", 0
-an_sm_string:   db "string", 0
-an_sm_regs:     db "regs", 0
-align 8
-sre_match_attr_names:
-    dq an_sm_group, an_sm_groups, an_sm_gdict, an_sm_start, an_sm_end
-    dq an_sm_span, an_sm_expand, an_sm_pos, an_sm_endpos, an_sm_lastidx
-    dq an_sm_lastgrp, an_sm_re, an_sm_string, an_sm_regs
-SRE_MATCH_ATTR_COUNT equ ($ - sre_match_attr_names) / 8
-
-an_sp_search:   db "search", 0
-an_sp_match:    db "match", 0
-an_sp_fullm:    db "fullmatch", 0
-an_sp_split:    db "split", 0
-an_sp_findall:  db "findall", 0
-an_sp_finditer: db "finditer", 0
-an_sp_sub:      db "sub", 0
-an_sp_subn:     db "subn", 0
-an_sp_flags:    db "flags", 0
-an_sp_gindex:   db "groupindex", 0
-an_sp_pattern:  db "pattern", 0
-an_sp_scanner:  db "scanner", 0
-align 8
-sre_pat_attr_names:
-    dq an_sp_search, an_sp_match, an_sp_fullm, an_sp_split, an_sp_findall
-    dq an_sp_finditer, an_sp_sub, an_sp_subn, an_sp_flags, an_sm_groups
-    dq an_sp_gindex, an_sp_pattern, an_sp_scanner
-SRE_PAT_ATTR_COUNT equ ($ - sre_pat_attr_names) / 8
 
 an_se_msg:      db "msg", 0
 an_se_filename: db "filename", 0
@@ -648,7 +620,7 @@ an_ie_path:     db "path", 0
 an_ie_nfrom:    db "name_from", 0
 align 8
 importerr_attr_names:
-    dq an_ie_name, an_ie_path, an_ie_nfrom
+    dq an_se_msg, an_ie_name, an_ie_path, an_ie_nfrom
 IMPORTERR_ATTR_COUNT equ ($ - importerr_attr_names) / 8
 
 an_si_value:    db "value", 0
@@ -656,6 +628,12 @@ align 8
 stopiter_attr_names:
     dq an_si_value
 STOPITER_ATTR_COUNT equ ($ - stopiter_attr_names) / 8
+
+an_sx_code:     db "code", 0
+align 8
+sysexit_attr_names:
+    dq an_sx_code
+SYSEXIT_ATTR_COUNT equ ($ - sysexit_attr_names) / 8
 
 an_ae_obj:      db "obj", 0
 align 8
@@ -668,13 +646,7 @@ nameerr_attr_names:
     dq an_ie_name
 NAMEERR_ATTR_COUNT equ ($ - nameerr_attr_names) / 8
 
-an_sl_start:    db "start", 0
-an_sl_stop:     db "stop", 0
-an_sl_step:     db "step", 0
 align 8
-slice_attr_names:
-    dq an_sl_start, an_sl_stop, an_sl_step
-SLICE_ATTR_COUNT equ ($ - slice_attr_names) / 8
 
 an_pr_fget:     db "fget", 0
 an_pr_fset:     db "fset", 0
@@ -755,15 +727,13 @@ attr_type_table:
     ATTR_ROW union_type,             union_getattr,          union_attr_names,   UNION_ATTR_COUNT
     ATTR_ROW method_type,            method_getattr,         method_attr_names,  METHOD_ATTR_COUNT
     ATTR_ROW traceback_type,         traceback_getattr,      tb_attr_names,      TB_ATTR_COUNT
-    ATTR_ROW sre_match_type,         sre_match_getattr,      sre_match_attr_names, SRE_MATCH_ATTR_COUNT
-    ATTR_ROW sre_pattern_type,       sre_pattern_getattr,    sre_pat_attr_names, SRE_PAT_ATTR_COUNT
     ATTR_ROW exc_SyntaxError_type,   exc_getattr,            syntaxerr_attr_names, SYNTAXERR_ATTR_COUNT
     ATTR_ROW exc_BaseExceptionGroup_type, eg_getattr,        eg_attr_names,      EG_ATTR_COUNT
     ATTR_ROW exc_ImportError_type,   exc_getattr,            importerr_attr_names, IMPORTERR_ATTR_COUNT
     ATTR_ROW exc_StopIteration_type, exc_getattr,            stopiter_attr_names, STOPITER_ATTR_COUNT
+    ATTR_ROW exc_SystemExit_type,    exc_getattr,            sysexit_attr_names, SYSEXIT_ATTR_COUNT
     ATTR_ROW exc_AttributeError_type, exc_getattr,           attrerr_attr_names, ATTRERR_ATTR_COUNT
     ATTR_ROW exc_NameError_type,     exc_getattr,            nameerr_attr_names, NAMEERR_ATTR_COUNT
-    ATTR_ROW slice_type,             slice_getattr,          slice_attr_names,   SLICE_ATTR_COUNT
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
     extern classmethod_descriptor_type
     extern classmethod_descr_getattr
@@ -827,4 +797,6 @@ static_versioned_types:
     VER_TYPE traceback_type
     VER_TYPE sre_match_type
     VER_TYPE sre_pattern_type
+    VER_TYPE sre_scanner_type
+    VER_TYPE sre_template_type
     dq 0

@@ -21,6 +21,7 @@
 extern ast_at
 extern cg_generic_wrap
 extern comp_keep
+extern tuple_new
 extern ast_child
 extern cg_set_loc
 extern ast_obj_at
@@ -443,50 +444,24 @@ DEF_FUNC cg_function, CF_FRAME
     mov ecx, [rax + AstNode.b]
     mov [rbp - CF_ARGS], rcx
 
-    ; Save enclosing cur_scope (may be an inlined comprehension's scope!) and
-    ; fix this scope's variable layout before anything is emitted into it.
-    mov eax, [rbx + Comp.cur_scope]
-    mov [rbp - CF_OLDSCP], rax
-    mov rax, [rbp - CF_SCOPE]
-    mov [rbx + Comp.cur_scope], eax
-    mov rdi, rbx
-    mov rsi, [rbp - CF_SCOPE]
-    mov rdx, [rbp - CF_ARGS]
-    call sym_finalize
-    test eax, eax
-    jz .fail
-
-    ; --- compile the body first so the nested code object lands in the
-    ;     enclosing co_consts before default literals (matching CPython's
-    ;     constant ordering that test_dis inspects) ---
-    mov rdi, rbx
-    lea rsi, [rbp - CF_UNIT]
-    mov rdx, r13
-    mov rcx, [rbp - CF_FLAGS]
-    and ecx, 1                          ; bit 0 = is_lambda
-    call cg_compile_body
-    mov [rbp - CF_CODE], rax
-    test rax, rax
-    jz .fail
-    ; CompUnit.consts holds a BORROWED pointer; the arena owns this reference.
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_obj
-
-    ; Reserve the child code object's constant slot in the enclosing unit.
-    mov rdi, [rbp - CF_PARENT]
-    mov rsi, [rbp - CF_CODE]
-    call cg_const
-    mov [rbp - CF_CIDX], rax
-
-    ; Restore caller's scope for defaults/annotations/closure evaluation.
-    mov eax, [rbp - CF_OLDSCP]
-    mov [rbx + Comp.cur_scope], eax
-
-    ; --- defaults are evaluated HERE unless bit 1 (skip_defaults) is set ---
+    ; The body's code object goes into the enclosing co_consts after whatever the
+    ; defaults and the annotations put there -- but before the one tuple that
+    ; positional defaults make when all are constants, which CPython's optimizer
+    ; appends last.
+    mov qword [rbp - CF_CIDX], -1
     mov qword [rbp - CF_I], 0
     test qword [rbp - CF_FLAGS], 2
     jnz .cf_after_defaults
+    mov rdi, rbx
+    mov rsi, [rbp - CF_ARGS]
+    call cg_const_defaults
+    test rax, rax
+    jz .cf_defaults
+    call .body
+    jz .fail
+
+.cf_defaults:
+    ; --- defaults are evaluated HERE unless bit 1 (skip_defaults) is set ---
     mov rdi, rbx
     mov rsi, [rbp - CF_PARENT]
     mov rdx, [rbp - CF_ARGS]
@@ -516,6 +491,12 @@ DEF_FUNC cg_function, CF_FRAME
     cmp rax, -1
     je .fail
     or [rbp - CF_I], rax
+
+    cmp qword [rbp - CF_CIDX], 0
+    jge .cf_have_body
+    call .body
+    jz .fail
+.cf_have_body:
 
     ; --- the closure tuple, if the body captured anything ---
     mov rdi, rbx
@@ -550,7 +531,150 @@ DEF_FUNC cg_function, CF_FRAME
     pop rbx
     leave
     ret
+
+; .body(CF_*) -> ZF up on failure.  Compiles the function and reserves its slot
+; in the enclosing co_consts, CF_CIDX.
+.body:
+    sub rsp, 8
+    ; Save enclosing cur_scope (may be an inlined comprehension's scope!) and
+    ; fix this scope's variable layout before anything is emitted into it.
+    mov eax, [rbx + Comp.cur_scope]
+    mov [rbp - CF_OLDSCP], rax
+    mov rax, [rbp - CF_SCOPE]
+    mov [rbx + Comp.cur_scope], eax
+    mov rdi, rbx
+    mov rsi, [rbp - CF_SCOPE]
+    mov rdx, [rbp - CF_ARGS]
+    call sym_finalize
+    test eax, eax
+    jz .body_ret
+
+    mov rdi, rbx
+    lea rsi, [rbp - CF_UNIT]
+    mov rdx, r13
+    mov rcx, [rbp - CF_FLAGS]
+    and ecx, 1                          ; bit 0 = is_lambda
+    call cg_compile_body
+    mov [rbp - CF_CODE], rax
+    test rax, rax
+    jz .body_ret
+    ; CompUnit.consts holds a BORROWED pointer; the arena owns this reference.
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_obj
+
+    ; Reserve the child code object's constant slot in the enclosing unit.
+    mov rdi, [rbp - CF_PARENT]
+    mov rsi, [rbp - CF_CODE]
+    call cg_const
+    mov [rbp - CF_CIDX], rax
+
+    ; Back in the caller's scope for the closure.
+    mov eax, [rbp - CF_OLDSCP]
+    mov [rbx + Comp.cur_scope], eax
+    or eax, 1                           ; ZF down
+.body_ret:
+    lea rsp, [rsp + 8]
+    ret
 END_FUNC cg_function
+
+;; ============================================================================
+;; cg_const_defaults(rdi = Comp*, rsi = the arguments node, or 0)
+;;   -> rax = the tuple of the positional defaults when there are some and all are
+;;      constants, kept by the arena; 0 when not
+;; ============================================================================
+CDF_ARGS  equ 32
+CDF_N     equ 40
+CDF_TUP   equ 48
+CDF_FIRST equ 56
+CDF_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL cg_const_defaults, CDF_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - CDF_ARGS], rsi
+    test rsi, rsi
+    jz .none
+    call ast_at
+    mov esi, [rax + AstNode.a]          ; the counts
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.a]
+    mov [rbp - CDF_N], rcx
+    ; Back from the last: defaults are a suffix.
+    mov r12, rcx
+.scan:
+    test r12, r12
+    jz .scanned
+    lea rdx, [r12 - 1]
+    call .default_at
+    test esi, esi
+    jz .scanned
+    mov rdi, rbx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .none
+    dec r12
+    jmp .scan
+.scanned:
+    mov rdi, [rbp - CDF_N]
+    sub rdi, r12
+    jz .none
+    mov [rbp - CDF_FIRST], r12
+    call tuple_new
+    mov [rbp - CDF_TUP], rax
+.fill:
+    cmp r12, [rbp - CDF_N]
+    jae .filled
+    mov rdx, r12
+    call .default_at
+    mov rdi, rbx
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    INCREF_V rax, rcx
+    mov rdx, [rbp - CDF_TUP]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov rcx, r12
+    sub rcx, [rbp - CDF_FIRST]
+    mov [rdx + rcx*8], rax
+    inc r12
+    jmp .fill
+.filled:
+    mov rdi, rbx
+    mov rsi, [rbp - CDF_TUP]
+    call comp_keep
+    mov rax, [rbp - CDF_TUP]
+    jmp .ret
+.none:
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+; .default_at(rdx = parameter index) -> esi = its default's node, or 0
+.default_at:
+    mov r13, rdx
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, [rbp - CDF_ARGS]
+    call ast_at
+    mov rsi, rax
+    mov rdx, r13
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    add rsp, 8
+    ret
+END_FUNC cg_const_defaults
 
 ;; ============================================================================
 ;; cg_defaults(Comp *c, CompUnit *u, uint32_t args) -> rax = MAKE_FUNCTION bits
@@ -600,6 +724,22 @@ DEF_FUNC cg_defaults, CD2_FRAME
     mov [rbp - CD2_NKW], rcx
 
     ; --- positional defaults, as a tuple ---
+    mov rdi, rbx
+    mov rsi, r13
+    call cg_const_defaults
+    test rax, rax
+    jz .pos_each
+    mov rdi, [rbp - CD2_UNIT]
+    mov rsi, rax
+    call cg_const
+    mov rdx, rax
+    mov rdi, [rbp - CD2_UNIT]
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - CD2_LINE]
+    call cg_emit
+    or qword [rbp - CD2_BITS], MAKE_FUNC_DEFAULTS
+    jmp .kwdefaults
+.pos_each:
     xor r12d, r12d                      ; how many there are
     mov qword [rbp - CD2_I], 0
 .pos_loop:
@@ -1413,7 +1553,8 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    call ast_obj_at
+    extern ast_written_name
+    call ast_written_name
     INCREF rax
     jmp .have_name
 .lambda_name:
@@ -1452,12 +1593,9 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     mov qword [rbp - CB_ARGS], 0
     jmp .not_class_flags
 .check_nested_flag:
-    mov rdi, rbx
-    mov rsi, [rbp - CB_SCOPE]
-    call sym_at
-    test dword [rax + Scope.flags], SCF_NESTED
-    jz .not_class_flags
-    or dword [r12 + CompUnit.flags], CO_NESTED
+    mov rdi, r12
+    extern cg_note_nested
+    call cg_note_nested
 .not_class_flags:
     mov rdi, rbx
     mov rsi, r12
@@ -1496,6 +1634,7 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     mov ecx, CO_ASYNC_GENERATOR
 .have_kind:
     or dword [r12 + CompUnit.flags], ecx
+    inc dword [r12 + CompUnit.nblocks]  ; the handler around the whole body
     mov rdi, r12
     mov esi, OP_RETURN_GENERATOR
     xor edx, edx
@@ -1581,25 +1720,26 @@ DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     call cg_classdict_prologue
     cmp rax, -1
     je .fail
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_docstring
-    test eax, eax
-    jz .fail
-    ; ...and __annotations__ before anything annotates into it.
+    ; __annotations__ before anything annotates into it, and then the docstring.
     mov rdi, rbx
     mov rsi, r13
     extern cg_has_annotation_body
     call cg_has_annotation_body
     test eax, eax
-    jz .body_start
+    jz .class_doc
     mov rdi, r12
     mov esi, OP_SETUP_ANNOTATIONS
     xor edx, edx
     xor ecx, ecx
     call cg_emit
     or byte [rax + Instr.flags], IF_NOLINE
+.class_doc:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_docstring
+    test eax, eax
+    jz .fail
 .body_start:
 
     ; --- body ---
@@ -1894,6 +2034,7 @@ END_FUNC cg_return_none
 ;; cg_s_functiondef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 CSF_BEFORE equ 8
+CSF_VALUE equ 16          ; the returned value's node
 CSF_LINE  equ 32
 CSF_FRAME equ 40          ; + 3 pushes = 64
 DEF_FUNC cg_s_functiondef, CSF_FRAME
@@ -2033,6 +2174,23 @@ DEF_FUNC cg_s_return, CSF_FRAME
     ; the value it is returning is already on the stack while that happens.
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     mov [rbp - CSF_BEFORE], rax         ; before-unwind instr count
+    ; What leaves the blocks is the `return`, but when it returns a constant
+    ; CPython has it all at the constant.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov eax, [rax + AstNode.a]
+    mov [rbp - CSF_VALUE], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    jne .ret_unwind
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CSF_VALUE]
+    call cg_set_loc
+.ret_unwind:
     mov rdi, rbx
     mov rsi, r12
     xor edx, edx
@@ -2614,7 +2772,7 @@ DEF_FUNC cg_class_value, CC4_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    call ast_obj_at
+    call ast_written_name
     mov rdi, r12
     mov rsi, rax
     call cg_const
@@ -2975,6 +3133,7 @@ END_FUNC cg_s_decorated
 ;; cg_class_prologue(rdi = Comp*, rsi = CompUnit*, rdx = name, ecx = line) -> eax = 1 ok, 0 error
 ;;     LOAD_NAME __name__ ; STORE_NAME __module__
 ;;     LOAD_CONST 'C'     ; STORE_NAME __qualname__
+;;     LOAD .type_params  ; STORE_NAME __type_params__     for `class C[T]`
 ;; ============================================================================
 CQ_NAME  equ 24
 CQ_LINE  equ 32
@@ -3056,6 +3215,44 @@ DEF_FUNC_LOCAL cg_class_prologue, CQ_FRAME
     mov rcx, [rbp - CQ_LINE]
     call cg_emit
 
+    ; `class C[T]`: the wrapper left the parameters in a cell.
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    mov rdi, rbx
+    mov esi, [rax + Scope.node]
+    extern ast_typeparams_at
+    call ast_typeparams_at
+    test eax, eax
+    jz .cq_ok
+    mov rdi, rbx
+    extern cg_dot_type_params
+    lea rsi, [rel cg_dot_type_params]
+    call comp_intern_cstr
+    test rax, rax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    mov ecx, CTX_LOAD
+    xor r8d, r8d
+    call cg_nameop
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    CSTRING rsi, "__type_params__"
+    call comp_intern_cstr
+    test rax, rax
+    jz .fail
+    mov rdi, r12
+    mov rsi, rax
+    call cg_name
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_STORE_NAME
+    mov rcx, [rbp - CQ_LINE]
+    call cg_emit
+.cq_ok:
     mov eax, 1
     jmp .cq_ret
 .fail:

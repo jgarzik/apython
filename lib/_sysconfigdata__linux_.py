@@ -93,6 +93,7 @@ build_time_vars = {
     "BLDLIBRARY": "",
     "PY_CFLAGS": "",
     "PY_CORE_CFLAGS": "",
+    "PY_HAVE_PERF_TRAMPOLINE": 1,
     "PY_LDFLAGS": "",
     "AR": "",
     "ARFLAGS": "",

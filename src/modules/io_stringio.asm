@@ -8,8 +8,11 @@
 %include "macros.inc"
 %include "object.inc"
 %include "io.inc"
+%include "clinic.inc"
 
 ; --- from io.asm / io_bytesio.asm ---
+extern exc_MemoryError_type
+extern mem_fits
 extern dict_set_str
 extern io_bases1
 extern io_set_number
@@ -43,7 +46,7 @@ extern ap_free
 extern ap_memcpy
 extern ap_memmove
 extern ap_memset
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_new
 extern dict_copy_shallow
 extern dict_method_update
@@ -70,7 +73,6 @@ extern type_stamp_methods
 extern type_type
 extern gc_visit_inst_dict
 extern dunder_call_1
-extern math_bind_kw_named
 
 global io_make_stringio
 global io_stringio_type
@@ -91,14 +93,7 @@ sio_a_newlines:         db "newlines", 0
 sio_a_doc:              db "__doc__", 0
 sio_doc_str:            db "StringIO(initial_value='', newline='\n')", 10, "--", 10, 10, "Text I/O implementation using an in-memory buffer.", 0
 
-sio_kw_initval:         db "initial_value", 0
-sio_kw_newline:         db "newline", 0
-sio_kw_fn:              db "StringIO", 0
 align 8
-sio_init_kwnames:
-    dq sio_kw_initval
-    dq sio_kw_newline
-    dq 0
 
 sio_nl_lf_s:            db 10, 0
 sio_nl_cr_s:            db 13, 0
@@ -110,7 +105,6 @@ sio_msg_closed:         db "I/O operation on closed file", 0
 sio_msg_str_prefix:     db "string argument expected, got '", 0
 sio_msg_nl_type:        db "newline must be str or None, not ", 0
 sio_msg_init_type:      db "initial_value must be str or None, not ", 0
-sio_msg_bad_nl:         db "illegal newline value", 0
 sio_msg_nonzero_seek:   db "Can't do nonzero cur-relative seeks", 0
 sio_msg_neg_pos:        db "position value cannot be negative", 0
 sio_msg_setstate_t:     db "StringIO.__setstate__ argument should be 4-tuple", 0
@@ -298,7 +292,7 @@ END_FUNC sio_parse_size_or_none
 
 ;; ============================================================================
 ;; sio_reserve(rdi = self, rsi = needed_bytes) -> eax = 1 ok, 0 OOM
-;; Doubling growth with 64-byte floor and 0x7fffffff cap.
+;; Doubling growth with 64-byte floor.
 ;; ============================================================================
 DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     push rbx
@@ -307,9 +301,6 @@ DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     mov r12, rsi
     test r12, r12
     js .sr_fail
-    mov eax, 0x7fffffff
-    cmp r12, rax
-    jg .sr_fail
     cmp r12, [rbx + PyStringIOObject.sio_cap]
     jle .sr_ok
     mov rax, [rbx + PyStringIOObject.sio_cap]
@@ -322,6 +313,11 @@ DEF_FUNC_LOCAL sio_reserve, 16  ; + 2 pushes = 32, 16-aligned
     jge .sr_have_cap
     mov rax, r12
 .sr_have_cap:
+    mov rsi, rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .sr_fail
+    mov rax, rsi
     mov rdi, [rbx + PyStringIOObject.sio_buf]
     mov rsi, rax
     mov r12, rax
@@ -975,7 +971,7 @@ DEF_FUNC stringio_write_utf8, SWU_FRAME
     call set_exception
     jmp .swu_fail
 .swu_oom:
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .swu_fail:
     mov rax, -1
     pop r14
@@ -1329,8 +1325,10 @@ DEF_FUNC_LOCAL sio_parse_newline, 8 ; + 1 push = 16, 16-aligned
     ret
 .spn_badval:
     lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rel sio_msg_bad_nl]
-    call set_exception
+    CSTRING rsi, "illegal newline value: %R"
+    mov rdx, rbx
+    extern exc_format
+    call exc_format
     mov rax, -1
     pop rbx
     leave
@@ -1342,13 +1340,10 @@ END_FUNC sio_parse_newline
 ;; Fails: 0
 ;; ============================================================================
 SI_SELF     equ 8
-SI_INITVAL  equ 16
-SI_NEWLINE  equ 24
+SI_INITVAL  equ 24              ; and newline above it
+SI_NEWLINE  equ 16
 SI_NLMODE   equ 32
-; math_bind_kw_named out slots (2 slots at ascending addresses: -56=init, -48=nl)
-SI_KW_NL    equ 48
-SI_KW_INIT  equ 56
-SI_FRAME    equ 64              ; + 2 pushes = 80, 16-aligned
+SI_FRAME    equ 32              ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL stringio_init_fn, SI_FRAME
     push rbx
     push r12
@@ -1357,70 +1352,14 @@ DEF_FUNC_LOCAL stringio_init_fn, SI_FRAME
     mov rbx, [rdi + ARG0]
     mov [rbp - SI_SELF], rbx
 
-    ; Defaults: initial_value = 0 (empty), newline = 0 (default "\n")
-    mov qword [rbp - SI_INITVAL], 0
-    mov qword [rbp - SI_NEWLINE], 0
-
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .si_with_kw
-
-    ; Positional-only fast path: nargs in {1, 2, 3}
-    cmp rsi, 1
-    je .si_have_args
-    cmp rsi, 2
-    je .si_pos2
-    cmp rsi, 3
-    je .si_pos3
-    FAIL exc_TypeError_type, "StringIO() takes at most 2 positional arguments", .si_fail
-.si_pos3:
-    mov rax, [rdi + ARG2]
-    mov [rbp - SI_NEWLINE], rax
-.si_pos2:
-    mov rax, [rdi + ARG1]
-    mov [rbp - SI_INITVAL], rax
-    jmp .si_have_args
-
-.si_with_kw:
-    mov qword [rbp - SI_KW_INIT], 0
-    mov qword [rbp - SI_KW_NL], 0
-    lea r12, [rdi + ARG1]
-    mov rdi, r12
+    add rdi, 8
     dec rsi
-    lea rdx, [rel sio_init_kwnames]
-    lea rcx, [rbp - SI_KW_INIT]
-    lea r8, [rel sio_kw_fn]
-    call math_bind_kw_named
+    lea rdx, [rel stringio_spec]
+    lea rcx, [rbp - SI_INITVAL]
+    extern clinic_bind
+    call clinic_bind
     ERR_M1 .si_fail
-    ; rax = n_pos (excluding self)
-    cmp rax, 2
-    jg .si_too_many
-    mov rcx, [rbp - SI_KW_INIT]
-    mov [rbp - SI_INITVAL], rcx
-    mov rcx, [rbp - SI_KW_NL]
-    mov [rbp - SI_NEWLINE], rcx
-    test rax, rax
-    jz .si_have_args
-    ; Positional arg 0 -> initial_value
-    cmp qword [rbp - SI_INITVAL], 0
-    jne .si_dup_init
-    mov rcx, [r12 + ARG0]
-    mov [rbp - SI_INITVAL], rcx
-    cmp rax, 1
-    je .si_have_args
-    ; Positional arg 1 -> newline
-    cmp qword [rbp - SI_NEWLINE], 0
-    jne .si_dup_nl
-    mov rcx, [r12 + ARG1]
-    mov [rbp - SI_NEWLINE], rcx
-    jmp .si_have_args
-.si_dup_init:
-    FAIL exc_TypeError_type, "argument for StringIO() given by name ('initial_value') and position (1)", .si_fail
-.si_dup_nl:
-    FAIL exc_TypeError_type, "argument for StringIO() given by name ('newline') and position (2)", .si_fail
-.si_too_many:
-    FAIL exc_TypeError_type, "StringIO() takes at most 2 positional arguments", .si_fail
 
-.si_have_args:
     ; Validate newline (0 means default "\n" -> SIO_NL_LF)
     mov rdi, [rbp - SI_NEWLINE]
     test rdi, rdi
@@ -1496,7 +1435,7 @@ DEF_FUNC_LOCAL stringio_init_fn, SI_FRAME
     jmp .si_fail
 .si_unlock_oom:
     OBJ_UNLOCK rbx
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .si_fail
 .si_argerr:
     SET_EXC exc_TypeError_type, "StringIO.__init__() missing self"
@@ -2887,7 +2826,7 @@ DEF_FUNC_LOCAL stringio_setstate_fn, SSS_FRAME
     ret
 .sss_unlock_oom:
     OBJ_UNLOCK rbx
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .sss_fail
 .sss_closed:
     lea rdi, [rel exc_ValueError_type]
@@ -3004,7 +2943,7 @@ DEF_FUNC io_make_stringio, MSI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel stringio_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,        stringio_init_fn
     IO_METHOD im_n_read,           stringio_read_fn
     IO_METHOD sio_n_readline,      stringio_readline_fn
@@ -3066,6 +3005,9 @@ DEF_FUNC io_make_stringio, MSI_FRAME
     mov rbx, rax
     mov rdi, rbx
     call type_stamp_methods
+    mov rdi, rbx
+    extern type_name_module
+    call type_name_module
     mov rdi, [rbp - MSI_NAME]
     call obj_decref
     mov rdi, [rbp - MSI_BASES]
@@ -3091,3 +3033,6 @@ DEF_FUNC io_make_stringio, MSI_FRAME
     leave
     ret
 END_FUNC io_make_stringio
+
+section .rodata
+CLINIC_SPEC stringio_spec, "StringIO", 0, 0, 2, 2, "initial_value", "newline"

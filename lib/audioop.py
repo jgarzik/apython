@@ -851,3 +851,7 @@ def adpcm2lin(fragment, width, state):
 
         out += _from16(valpred, width)
     return bytes(out), (valpred, index)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

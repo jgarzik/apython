@@ -27,7 +27,8 @@ extern errno_module_create
 extern posix_module_create
 extern pwd_module_create
 extern io_module_create
-extern itertoolscore_module_create
+extern itertools_module_create
+extern operator_module_create
 extern posixshmem_module_create
 extern gc_module_create
 extern grp_module_create
@@ -37,11 +38,15 @@ extern random_module_create
 extern mmap_module_create
 extern multiprocessing_module_create
 extern bisect_module_create
+extern blake2_module_create
 extern bz2_module_create
+extern collectionscore_module_create
 extern crypt_module_create
+extern csv_module_create
 extern ctypes_module_create
 extern curses_module_create
 extern curses_panel_module_create
+extern datetime_module_create
 extern dbm_module_create
 extern elementtree_module_create
 extern functools_module_create
@@ -54,6 +59,9 @@ extern lzma_module_create
 extern opcode_module_create
 extern pickle_module_create
 extern queue_module_create
+extern contextvars_module_create
+extern decimal_module_create
+extern zoneinfo_module_create
 extern unicodedata_module_create
 extern socket_module_create
 extern marshal_module_init
@@ -67,6 +75,8 @@ extern stat_module_create
 extern statistics_module_create
 extern struct_module_create
 extern symtable_module_create
+extern tokenize_module_create
+extern posixsubprocess_module_create
 extern syslog_module_create
 extern pyexpat_module_create
 extern thread_module_create
@@ -95,7 +105,8 @@ bm_n_weakref:  db "_weakref", 0
 bm_n_posix:    db "posix", 0
 bm_n_pwd:      db "pwd", 0
 bm_n_io:       db "_iocore", 0
-bm_n_itertoolscore: db "_itertoolscore", 0
+bm_n_itertools: db "itertools", 0
+bm_n_operator: db "_operator", 0
 bm_n_posixshmem: db "_posixshmem", 0
 bm_n_gc:       db "gc", 0
 bm_n_grp:      db "grp", 0
@@ -106,10 +117,13 @@ bm_n_mmapcore: db "_mmapcore", 0
 bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bisect:   db "_bisect", 0
 bm_n_bz2core: db "_bz2core", 0
+bm_n_collectionscore: db "_collectionscore", 0
 bm_n_crypt:   db "_crypt", 0
+bm_n_csv:     db "_csv", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_curses:  db "_curses", 0
 bm_n_curses_panel: db "_curses_panel", 0
+bm_n_datetime: db "_datetime", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_elementtree: db "_elementtree", 0
 bm_n_faulthandler: db "_faulthandler", 0
@@ -123,18 +137,24 @@ bm_n_lzmacore: db "_lzmacore", 0
 bm_n_opcode:   db "_opcode", 0
 bm_n_pickle: db "_pickle", 0
 bm_n_queue:    db "_queue", 0
+bm_n_contextvars: db "_contextvars", 0
+bm_n_decimal: db "_decimal", 0
+bm_n_zoneinfo: db "_zoneinfo", 0
+bm_n_blake2:   db "_blake2", 0
 bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
 bm_n_marshal:  db "marshal", 0
 bm_n_signal:   db "_signalcore", 0
 bm_n_spwd:     db "spwd", 0
 bm_n_zlib:     db "_zlibcore", 0
-bm_n_hashlib:  db "_hashlibcore", 0
+bm_n_hashlib:  db "_hashlib", 0
 bm_n_ssl:      db "_sslcore", 0
 bm_n_stat:     db "_stat", 0
 bm_n_statistics: db "_statistics", 0
 bm_n_struct:     db "_struct", 0
 bm_n_symtable: db "_symtable", 0
+bm_n_tokenize: db "_tokenize", 0
+bm_n_posixsubprocess: db "_posixsubprocess", 0
 bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
 bm_n_thread:   db "_threadcore", 0
@@ -155,10 +175,13 @@ builtin_module_table:
     dq bm_n_asyncio,  asyncio_module_create
     dq bm_n_bisect,   bisect_module_create
     dq bm_n_bz2core,  bz2_module_create
+    dq bm_n_collectionscore, collectionscore_module_create
     dq bm_n_crypt,    crypt_module_create
+    dq bm_n_csv,      csv_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_curses,   curses_module_create
     dq bm_n_curses_panel, curses_panel_module_create
+    dq bm_n_datetime, datetime_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_elementtree, elementtree_module_create
     dq bm_n_faulthandler, faulthandler_module_create
@@ -168,7 +191,8 @@ builtin_module_table:
     dq bm_n_heapq,    heapq_module_create
     dq bm_n_impcore,  impcore_module_create
     dq bm_n_io,       io_module_create
-    dq bm_n_itertoolscore, itertoolscore_module_create
+    dq bm_n_itertools, itertools_module_create
+    dq bm_n_operator, operator_module_create
     dq bm_n_json,     json_module_create
     dq bm_n_locale,   locale_module_create
     dq bm_n_lsprof,   lsprof_module_create
@@ -180,6 +204,10 @@ builtin_module_table:
     dq bm_n_posixshmem, posixshmem_module_create
     dq bm_n_pyexpat,  pyexpat_module_create
     dq bm_n_queue,    queue_module_create
+    dq bm_n_contextvars, contextvars_module_create
+    dq bm_n_decimal, decimal_module_create
+    dq bm_n_zoneinfo, zoneinfo_module_create
+    dq bm_n_blake2,   blake2_module_create
     dq bm_n_randomcore, random_module_create
     dq bm_n_signal,   signal_module_create
     dq bm_n_socket,   socket_module_create
@@ -192,6 +220,8 @@ builtin_module_table:
     dq bm_n_symtable, symtable_module_create
     dq bm_n_testtracemalloc, testtracemalloc_module_create
     dq bm_n_thread,   thread_module_create
+    dq bm_n_tokenize, tokenize_module_create
+    dq bm_n_posixsubprocess, posixsubprocess_module_create
     dq bm_n_tracemalloc, tracemalloc_module_create
     dq bm_n_uuid,     uuid_module_create
     dq bm_n_warnings, warnings_module_create

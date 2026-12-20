@@ -9,22 +9,23 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "threadstate.inc"
 %include "sync.inc"
 %include "structmod.inc"
 
+extern mem_fits
 extern PyBuffer_Release
 extern PyObject_GetBuffer
 extern add_method_to_dict_checked
 extern add_method_to_dict_checked_kw
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern ap_realloc
 extern builtin_func_new_checked
 extern builtin_func_new_kw
 extern builtin_next_fn
-extern bytearray_type
 extern bytes_new
 extern bytes_type
 extern descr_alloc
@@ -35,16 +36,16 @@ extern dict_set_str
 extern exc_Exception_type
 extern exc_MemoryError_type
 extern exc_TypeError_type
-extern exc_UnicodeEncodeError_type
+extern str_method_encode
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern gc_visit_inst_dict
 extern getset_descr_new
 extern math_bind_kw_named
 extern module_new
 extern obj_as_index
+extern obj_as_index_seq
 extern obj_decref
 extern set_exception
 extern set_type_error_with_name
@@ -90,8 +91,8 @@ END_FUNC st_mod_set_error
 ;; st_get_ro_buf(rdi = obj Value, rsi = Py_buffer* view)
 ;;   -> rax = ptr (or 0 on error), rdx = byte len
 ;;
-;; Fast-paths exact bytes and exact bytearray (leaving view->obj = 0).
-;; Falls back to PyObject_GetBuffer(obj, view, PyBUF_SIMPLE).
+;; Exact bytes are read where they are (view->obj = 0); anything else gives a
+;; buffer, which keeps a bytearray from being resized while it is read.
 ;; Fails: 0
 ;; ============================================================================
 SRB_VIEW  equ 8
@@ -104,21 +105,9 @@ DEF_FUNC_LOCAL st_get_ro_buf, SRB_FRAME
     ja .general
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, bytes_type
-    jne .chk_ba
+    jne .general
     mov rdx, [rdi + PyBytesObject.ob_size]
     lea rax, [rdi + PyBytesObject.data]
-    leave
-    ret
-
-.chk_ba:
-    IS_TYPE rax, bytearray_type
-    jne .general
-    mov rdx, [rdi + PyByteArrayObject.ob_size]
-    mov rax, [rdi + PyByteArrayObject.ob_bytes]
-    test rax, rax
-    jnz .ba_ok
-    lea rax, [rel st_empty_buf]
-.ba_ok:
     leave
     ret
 
@@ -606,6 +595,8 @@ DEF_FUNC_LOCAL st_parse_format, SPF_FRAME
     mov [rcx + StructCode.op], r8b
     mov al, byte [rbp - SPF_BIG]
     mov [rcx + StructCode.big], al
+    mov al, byte [rbp - SPF_NATIVE]
+    mov [rcx + StructCode.native], al
     mov [rcx + StructCode.letter], r11b
     mov rax, [rbp - SPF_SIZE]
     mov [rcx + StructCode.offset], rax
@@ -750,7 +741,19 @@ DEF_FUNC_LOCAL st_parse_format, SPF_FRAME
     jmp .fail_cleanup
 
 .non_ascii_str:
-    FAIL exc_UnicodeEncodeError_type, "'ascii' codec can't encode non-ASCII character in struct format", .fail_cleanup
+    ; Encoding it raises the UnicodeEncodeError, with its five fields.
+    CSTRING rdi, "ascii"
+    call str_from_cstr_heap
+    ERR_NULL .fail_cleanup
+    push rax
+    push qword [rbp - SPF_FMTARG]
+    mov rdi, rsp
+    mov esi, 2
+    call str_method_encode      ; err: always 0 here, the text is not ASCII
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+    jmp .fail_cleanup
 .err_nul:
     lea rdi, [rel st_e_nul]
     call st_mod_set_error
@@ -985,30 +988,10 @@ DEF_FUNC_LOCAL struct_traverse, 8 ; + 3 pushes (rbx, r12, r13) = 32, 16-aligned
     push r12
     push r13
     mov rbx, rdi
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyStructObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rcx, [rbx + PyObject.ob_type]
-    cmp r13, [rcx + PyTypeObject.tp_dictoffset]
-    je .vt_dict
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    jmp .vt_next
-.vt_dict:
-    mov rdi, [rbx + r13]
-    call gc_visit_inst_dict
-.vt_next:
-    add r13, 8
-    jmp .vt_loop
-.done:
+    mov rdi, rbx
+    mov esi, PyStructObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx
@@ -1095,72 +1078,33 @@ DEF_FUNC_LOCAL struct_method_new, SDN_FRAME
     ret
 END_FUNC struct_method_new
 
+extern clinic_bind
+CLINIC_SPEC st_spec_Struct, "Struct", 0, 1, 1, 1, "format"
+
 ;; ============================================================================
 ;; struct_method_init(rdi = args, rsi = nargs) -> rax = None or 0
 ;; Struct.__init__(self, format)
 ;; Fails: 0
 ;; ============================================================================
-SMI_ARGS  equ 8
-SMI_OUT0  equ 16                ; format (1 kw slot)
+SMI_SELF  equ 8
+SMI_FMT   equ 16                ; the spec's one slot
 SMI_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL struct_method_init, SMI_FRAME
-    mov [rbp - SMI_ARGS], rdi
-    ; Fast path: no kwargs and nargs == 2
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .kw
-    cmp rsi, 2
-    jne .arity_err
-    mov rdi, [rdi]              ; self
-    mov rsi, [rbp - SMI_ARGS]
-    mov rsi, [rsi + ARG1]       ; format
-    jmp .do_init
-
-.kw:
-    ; args[0] is self; bind remaining args[1..nargs-1] against ["format"]
-    cmp rsi, 1
-    jl .arity_err
-    mov qword [rbp - SMI_OUT0], 0
-    add rdi, 8
+    mov rax, [rdi]
+    mov [rbp - SMI_SELF], rax
+    add rdi, ARG1
     dec rsi
-    lea rdx, [rel st_kw_format]
-    lea rcx, [rbp - SMI_OUT0]
-    lea r8, [rel st_n_Struct]
-    call math_bind_kw_named
+    lea rdx, [rel st_spec_Struct]
+    lea rcx, [rbp - SMI_FMT]
+    call clinic_bind
     ERR_M1 .fail
-    ; rax = npos (after self)
-    cmp rax, 1
-    jg .too_many
-    test rax, rax
-    jz .chk_fmt
-    cmp qword [rbp - SMI_OUT0], 0
-    jne .dup_arg
-    mov rcx, [rbp - SMI_ARGS]
-    mov rcx, [rcx + ARG1]
-    mov [rbp - SMI_OUT0], rcx
-.chk_fmt:
-    mov rsi, [rbp - SMI_OUT0]
-    test rsi, rsi
-    jz .missing_fmt
-    mov rdi, [rbp - SMI_ARGS]
-    mov rdi, [rdi]              ; self
-
-.do_init:
-    call st_parse_format        ; err: eax == 0 checked via ERR_NULL below
+    mov rdi, [rbp - SMI_SELF]
+    mov rsi, [rbp - SMI_FMT]
+    call st_parse_format
     ERR_NULL .fail
-    LOAD_NONE rax
-    INCREF rax
+    RET_NONE
     leave
     ret
-
-.arity_err:
-    cmp rsi, 1
-    jle .missing_fmt
-.too_many:
-    FAIL exc_TypeError_type, "Struct() takes at most 1 argument", .fail
-.dup_arg:
-    FAIL exc_TypeError_type, "argument for Struct() given by name ('format') and position (1)", .fail
-.missing_fmt:
-    FAIL exc_TypeError_type, "Struct() missing required argument 'format' (pos 1)", .fail
 .fail:
     RET_NULL
     leave
@@ -1215,6 +1159,8 @@ DEF_FUNC_LOCAL st_pack_core, SPC_FRAME
     jne .bad_nargs
 
     mov rdi, [rdi + PyStructObject.s_size]
+    call mem_fits
+    ERR_NULL .refused
     call bytes_new
     mov [rbp - SPC_OUT], rax
 
@@ -1246,6 +1192,7 @@ DEF_FUNC_LOCAL st_pack_core, SPC_FRAME
     call snprintf wrt ..plt
     lea rdi, [rbp - SPC_BUF]
     call st_mod_set_error
+.refused:
     RET_NULL
     leave
     ret
@@ -1287,7 +1234,8 @@ DEF_FUNC_LOCAL st_pack_into_core, SPIC_FRAME
 
     ; 3. Offset conversion & bounds check
     mov rdi, [rbp - SPIC_OFF]
-    call obj_as_index           ; err: checked via ERR_M1 below
+    xor esi, esi                ; the usual words for what is no index
+    call obj_as_index_seq       ; err: checked via ERR_M1 below
     ERR_M1 .fail_pop_rel
     mov [rbp - SPIC_ORIG], rax
     pop rdx                     ; buflen
@@ -1811,7 +1759,9 @@ DEF_FUNC_LOCAL struct_method_pack_into
     leave
     ret
 .too_few:
-    FAIL exc_TypeError_type, "pack_into expected at least 2 arguments", .fail
+    lea rdi, [rsi - 1]
+    call st_pack_into_too_few
+    jmp .fail
 .no_kw:
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "Struct.pack_into() takes no keyword arguments", .fail
@@ -1995,12 +1945,26 @@ DEF_FUNC_LOCAL st_fn_pack, SFP_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "_struct.pack() takes no keyword arguments", .fail
 .no_fmt:
-    FAIL exc_TypeError_type, "pack expected at least 1 argument, got 0", .fail
+    FAIL exc_TypeError_type, "missing format argument", .fail
 .fail:
     RET_NULL
     leave
     ret
 END_FUNC st_fn_pack
+
+;; st_pack_into_too_few(rdi = how many of buffer and offset were given)
+;;   -> nothing; struct.error is pending
+DEF_FUNC_LOCAL st_pack_into_too_few
+    CSTRING rax, "pack_into expected buffer argument"
+    test rdi, rdi
+    jz .raise
+    CSTRING rax, "pack_into expected offset argument"
+.raise:
+    mov rdi, rax
+    call st_mod_set_error
+    leave
+    ret
+END_FUNC st_pack_into_too_few
 
 ;; st_fn_pack_into(rdi = args, rsi = nargs) -> rax = None or 0
 ;; Fails: 0
@@ -2008,8 +1972,7 @@ SFPI_ARGS  equ 8
 SFPI_NARGS equ 16
 SFPI_ST    equ 24
 SFPI_RES   equ 32
-SFPI_MSG   equ 112              ; 80-byte snprintf buffer at [rbp - 112]
-SFPI_FRAME equ 112              ; + 0 pushes = 112, 16-aligned
+SFPI_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
     cmp qword [gs:ThreadState.kw_names_pending], 0
     jne .no_kw
@@ -2039,15 +2002,20 @@ DEF_FUNC_LOCAL st_fn_pack_into, SFPI_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     FAIL exc_TypeError_type, "_struct.pack_into() takes no keyword arguments", .fail
 .too_few:
-    mov rcx, rsi
-    lea rdi, [rbp - SFPI_MSG]
-    mov esi, 80
-    lea rdx, [rel st_e_mod_pi_min]
-    xor eax, eax
-    call snprintf wrt ..plt
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - SFPI_MSG]
-    call set_exception
+    test rsi, rsi
+    jz .no_fmt
+    mov [rbp - SFPI_NARGS], rsi
+    mov rdi, [rdi]
+    call st_cache_get           ; a bad format is reported first
+    ERR_NULL .fail
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - SFPI_NARGS]
+    dec rdi
+    call st_pack_into_too_few
+    jmp .fail
+.no_fmt:
+    FAIL exc_TypeError_type, "missing format argument", .fail
 .fail:
     RET_NULL
     leave
@@ -2437,7 +2405,7 @@ DEF_FUNC struct_module_create, SMC_FRAME
     ; __new__ (staticmethod) and __init__ (kw-accepting)
     mov rdi, rbx
     lea rsi, [rel struct_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel st_n_dunder_init]
@@ -2726,13 +2694,8 @@ st_n_iter_unpack: db "iter_unpack", 0
 st_n_clearcache:  db "_clearcache", 0
 st_n_lenhint:     db "__length_hint__", 0
 
-st_kw_str_format: db "format", 0
 st_kw_str_buffer: db "buffer", 0
 st_kw_str_offset: db "offset", 0
-
-align 8
-st_kw_format:
-    dq st_kw_str_format, 0
 
 align 8
 st_kw_unpack_from:
@@ -2747,7 +2710,6 @@ st_e_toolong:     db "total struct size too long", 0
 st_e_dangling:    db "repeat count given without format specifier", 0
 st_e_pack_nargs:  db "pack expected %lld items for packing (got %lld)", 0
 st_e_pi_nargs:    db "pack_into expected %lld items for packing (got %lld)", 0
-st_e_mod_pi_min:  db "pack_into expected at least 3 arguments, got %lld", 0
 st_e_unpack_len:  db "unpack requires a buffer of %lld bytes", 0
 st_e_off_oob:     db "offset %lld out of range for %lld-byte buffer", 0
 st_e_pi_space:    db "pack_into requires a buffer of at least %llu bytes for packing %lld bytes at offset %lld (actual buffer size is %lld)", 0

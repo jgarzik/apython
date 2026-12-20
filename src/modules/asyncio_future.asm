@@ -18,7 +18,7 @@
 %include "value.inc"
 
 extern add_class_getitem
-extern ap_strcmp
+extern str_data_cmp
 extern async_add_getset
 extern async_add_method
 extern async_call_method
@@ -874,7 +874,10 @@ DEF_FUNC future_finalize_impl, FFIN_FRAME
     ; Build "<TypeName> exception was never retrieved"
     mov rdi, [rbp - FFIN_FUT]
     mov rax, [rdi + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
+    mov rdi, rax
+    extern type_short_name
+    call type_short_name
+    mov rsi, rax
     TS_LEA rdi, ts_errbuf
     call rbt_append_cstr
     mov rdi, rax
@@ -993,7 +996,7 @@ DEF_FUNC_LOCAL future_method_init, FI_FRAME
     mov [rbp - FI_LOOP], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_loop]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .do_init
@@ -1221,7 +1224,7 @@ DEF_FUNC_LOCAL future_method_cancel, FC_FRAME
     mov [rbp - FC_MSG], r9
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_msg]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .do_cancel
@@ -1383,7 +1386,7 @@ DEF_FUNC_LOCAL future_method_add_done_callback, FMA_FRAME
     mov rdx, [rdx]
     lea rdi, [rdx + PyStrObject.data]
     lea rsi, [rel fkw_context]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_kw
     jmp .have_args
@@ -2539,6 +2542,9 @@ DEF_FUNC async_future_init, AFI_FRAME
 
     ; Patch layout and lifecycle slots on Future.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFutureObject_size
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     lea rax, [rel future_dealloc]
     mov [rbx + PyTypeObject.tp_dealloc], rax
     lea rax, [rel future_traverse]

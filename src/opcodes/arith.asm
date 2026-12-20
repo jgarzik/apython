@@ -22,16 +22,21 @@ section .text.hot
 
 section .text.hot
 
+extern obj_unary_op
+extern dunder_call_2
+extern eval_exception_unwind
+extern float_binop_accepts
+extern notimpl_singleton
+extern rbt_append_cstr
+extern type_is_subtype
+extern value_type
 extern str_type
-extern int_is_integer
 extern obj_is_true
 extern bool_true
 extern bool_false
 extern int_type
 extern float_type
 extern float_number_methods
-extern raise_exception
-extern exc_TypeError_type
 extern obj_decref
 extern opcode_table
 
@@ -39,9 +44,6 @@ extern opcode_table
 ;; After 4 pushes (32 bytes, 16-byte aligned):
 BO_RIGHT equ 0
 BO_LEFT  equ 8
-; The pad, put to work: "the right slot was tried for a concat; if it declined,
-; the left's sq_concat is still owed a turn" (.binop_try_dunder reads it).
-BO_SEQFB equ 16
 ; The op index, pushed under the operands for the error path at the end.
 BO_OP    equ 24
 BO_SIZE  equ 32
@@ -87,219 +89,6 @@ CO_SIZE  equ 32
     jmp .cmp_raised
 %endmacro
 
-; A dunder that answers the NotImplemented singleton is DECLINING, exactly as
-; a slot declines with a NULL Value -- the protocol is supposed to move on to
-; the reflected form and then to TypeError.  All three dunder calls below
-; handed it back as the result instead, so `B() + C()` for a B whose __add__
-; returns NotImplemented printed NotImplemented rather than calling C.__radd__.
-; (rax, edx) hold the returned Value; r9 holds the op code and does not
-; survive obj_decref.
-%macro DUNDER_NULL_RAISED 0
-    cmp qword [r15 + ThreadState.current_exception], 0
-    jne .binop_subclass_raised
-%endmacro
-
-%macro BINOP_DECLINED 1         ; %1 = where to go when it declined
-    extern notimpl_singleton
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
-    jne %%kept
-    push r9
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop r9
-    jmp %1
-%%kept:
-%endmacro
-
-section .text.hot
-
-;; ============================================================================
-;; op_binary_op - Perform a binary operation
-;;
-;; ecx = NB_* argument (operation selector)
-;; Pops right (b) then left (a), dispatches through type's tp_as_number.
-;; Followed by 1 CACHE entry (2 bytes) that must be skipped.
-;; ============================================================================
-;; ============================================================================
-;; binop_is_number(rdi = Value) -> eax 0/1
-;; True for the types float arithmetic may coerce with: int/float immediates,
-;; heap ints, bools, and int/float subclasses.  Shared with float_binop_accepts.
-;; ============================================================================
-DEF_FUNC_BARE binop_is_number
-    extern float_binop_accepts
-    jmp float_binop_accepts
-END_FUNC binop_is_number
-
-
-;; ============================================================================
-;; binop_left_wrapper(rdi = left Value, edx = op index 0..25)
-;;   -> rax = the slots.asm binary wrapper the LEFT operand's type holds for
-;;      this op, or 0
-;;
-;; Clobbers rax, rcx and rdx only: op_binary_op keeps the slot offset in r8
-;; and the op index in r9 across the call.
-;; ============================================================================
-extern slot_binop_wrappers
-DEF_FUNC_BARE binop_left_wrapper
-    V_TEST_PTR rdi, rax
-    ja .blw_no
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .blw_no
-    mov ecx, edx
-    lea rdx, [rel binary_op_offsets]
-    mov rdx, [rdx + rcx*8]
-    mov rax, [rax + rdx]        ; the function this type holds for the op
-    test rax, rax
-    jz .blw_no
-    lea rdx, [rel slot_binop_wrappers]
-    cmp rax, [rdx + rcx*8]
-    jne .blw_no
-    ret
-.blw_no:
-    xor eax, eax
-    ret
-END_FUNC binop_left_wrapper
-
-;; ============================================================================
-;; binop_subclass_first(rdi = left Value, rsi = right Value,
-;;                      r8 = the byte offset into PyNumberMethods,
-;;                      r9 = the reflected dunder's C string, or 0)
-;;   -> rax = a result VALUE with ecx = 1, ecx = 0 to carry on,
-;;      or ecx = 2 when the reflected call raised
-;; ============================================================================
-BSF_LEFT  equ 8
-BSF_RIGHT equ 16
-BSF_LTYPE equ 24
-BSF_RTYPE equ 32
-BSF_RNAME equ 40
-BSF_LMETH equ 48
-BSF_EXC   equ 56
-BSF_FRAME equ 64            ; + 0 pushes = 64
-extern eval_exception_unwind
-DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
-    mov [rbp - BSF_LEFT], rdi
-    mov [rbp - BSF_RIGHT], rsi
-    mov [rbp - BSF_RNAME], r9
-    test r9, r9
-    jz .bsf_no                  ; no reflected form for this operator
-
-    call binop_type_of
-    test rax, rax
-    jz .bsf_no
-    mov [rbp - BSF_LTYPE], rax
-    mov rdi, [rbp - BSF_RIGHT]
-    call binop_type_of
-    test rax, rax
-    jz .bsf_no
-    mov [rbp - BSF_RTYPE], rax
-    cmp rax, [rbp - BSF_LTYPE]
-    je .bsf_no                  ; same type: nothing to prefer
-
-    mov rdi, [rbp - BSF_RTYPE]
-    mov rsi, [rbp - BSF_LTYPE]
-    extern type_is_subtype
-    call type_is_subtype
-    test eax, eax
-    jz .bsf_no                  ; and a PROPER one, the equality above having
-                                ; excluded the other case
-
-    ; method_is_overloaded: the right type must define the reflected name,
-    ; and not merely inherit the left type's.
-    mov rdi, [rbp - BSF_RTYPE]
-    mov rsi, [rbp - BSF_RNAME]
-    extern dunder_lookup
-    call dunder_lookup
-    test rax, rax               ; owned Value; 0 is the miss
-    jz .bsf_no
-    mov [rbp - BSF_LMETH], rax
-    mov rdi, [rbp - BSF_LTYPE]
-    mov rsi, [rbp - BSF_RNAME]
-    call dunder_lookup
-    mov r8, rax
-    mov r9, [rbp - BSF_LMETH]
-    push r8
-    push r9
-    DECREF_V r8, rcx
-    mov rdi, [rsp]
-    DECREF_V rdi, rcx
-    pop r9
-    pop r8
-    test r8, r8
-    jz .bsf_call                ; only the right type defines it
-    cmp r8, r9
-    je .bsf_no                  ; the same object: inherited, not overridden
-
-.bsf_call:
-    DUNDER_EXC_SAVE [rbp - BSF_EXC]
-    mov rdi, [rbp - BSF_RIGHT]
-    mov rsi, [rbp - BSF_LEFT]
-    mov rdx, [rbp - BSF_RNAME]
-    extern dunder_call_2
-    call dunder_call_2          ; err: 0, absent or raised, goes to .bsf_none_or_raised
-    test rax, rax
-    jz .bsf_none_or_raised
-
-    extern notimpl_singleton
-    CMP_SYM rax, notimpl_singleton
-    je .bsf_drop_notimpl
-    mov ecx, 1
-    leave
-    ret
-
-.bsf_drop_notimpl:
-    mov rdi, rax                ; dunder_call_2 hands back an owned reference
-    call obj_decref
-.bsf_no:
-    xor eax, eax
-    xor ecx, ecx
-    leave
-    ret
-
-.bsf_none_or_raised:
-    EXC_RAISED_SINCE [rbp - BSF_EXC], rcx, .bsf_raised
-    xor eax, eax
-    xor ecx, ecx
-    leave
-    ret
-.bsf_raised:
-    xor eax, eax
-    mov ecx, 2
-    leave
-    ret
-END_FUNC binop_subclass_first
-
-;; ============================================================================
-;; binop_type_of(rdi = Value) -> rax = the PyTypeObject*, or 0
-;; ============================================================================
-DEF_FUNC_LOCAL binop_type_of
-    V_IS_INT rdi, rax
-    jae .bto_int
-    V_IS_FLOAT rdi, rax
-    jb .bto_float
-    V_TEST_PTR rdi, rax
-    ja .bto_no
-    mov rax, [rdi + PyObject.ob_type]
-    leave
-    ret
-.bto_int:
-    lea rax, [rel int_type]
-    leave
-    ret
-.bto_float:
-    lea rax, [rel float_type]
-    leave
-    ret
-.bto_no:
-    xor eax, eax
-    leave
-    ret
-END_FUNC binop_type_of
-
 ;; ============================================================================
 ;; cmp_subclass_first(rdi = left Value, rsi = right Value,
 ;;                    edx = the comparison op)
@@ -324,7 +113,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     V_TEST_PTR rsi, rax
     ja .csf_no
 
-    call binop_type_of
+    call value_type
     test rax, rax
     jz .csf_no
     mov [rbp - CSF_LTYPE], rax
@@ -720,7 +509,7 @@ DEF_FUNC_BARE op_binary_op
 .binop_generic:
     ; Save operands (Values) for DECREF after call (32 bytes, 16-byte aligned)
     push rcx                   ; [rsp + BO_OP] = op index
-    push 0                     ; [rsp + BO_SEQFB] = seq fallback flag
+    sub rsp, 8
     push rdi                   ; [rsp + BO_LEFT] = left Value
     push rsi                   ; [rsp + BO_RIGHT] = right Value
 
@@ -746,341 +535,46 @@ DEF_FUNC_BARE op_binary_op
     test rax, rax
     jnz .binop_have_method
 .binop_generic_slow:
-
-    ; Look up offset in binary_op_offsets table
-    lea rax, [rel binary_op_offsets]
-    mov r8, [rax + rcx*8]      ; r8 = offset into PyNumberMethods
-    mov r9d, ecx               ; r9d = binary op code
-
-    ; A heaptype that overrides this operator carries the slots.asm wrapper
-    ; for it, and for a LEFT operand that wrapper is the whole answer.
-    mov rdi, [rsp + BO_LEFT]
-    mov edx, r9d
-    call binop_left_wrapper
-    test rax, rax
-    jz .binop_check_subclass_first
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    jmp .binop_have_method
-
-.binop_check_subclass_first:
-    ; When the right operand's type is a proper subclass of the left's and
-    ; overrides the reflected operator, the right side goes first.
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    mov r10, r8                 ; the slot offset; the call clobbers r8
-    push r9
-    push r10
-    mov eax, r9d
-    cmp eax, 13
-    jl .binop_bsf_ridx
-    sub eax, 13
-.binop_bsf_ridx:
-    extern binop_rdunder_table
-    lea r9, [rel binop_rdunder_table]
-    mov r9, [r9 + rax*8]
-    mov r8, r10
-    call binop_subclass_first
-    mov r11d, ecx
-    pop r10
-    pop r9
-    mov r8, r10
-    test r11d, r11d
-    jz .binop_no_left_wrapper
-    cmp r11d, 2
-    je .binop_subclass_raised
-    jmp .binop_have_result
-.binop_subclass_raised:
-    add rsp, BO_SIZE
-    jmp eval_exception_unwind
-.binop_no_left_wrapper:
-
-    ; Float coercion: if either operand is a float immediate AND the other
-    ; operand is accepted by float arithmetic, use float_number_methods.
-    mov rdi, [rsp + BO_LEFT]
+    ; A float beside another float or an exact int is float's own slot to
+    ; answer.  Everything else is the whole protocol.
+    mov r9d, ecx
+    cmp ecx, 13
+    jb .binop_base
+    sub r9d, 13
+.binop_base:
     V_IS_FLOAT rdi, rax
-    jae .binop_check_right_float
-    mov rdi, [rsp + BO_RIGHT]
-    call binop_is_number
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jz .no_float_coerce
-    jmp .use_float_methods
-
-.binop_check_right_float:
-    mov rsi, [rsp + BO_RIGHT]
+    jb .binop_left_float
     V_IS_FLOAT rsi, rax
-    jae .no_float_coerce
-    mov rdi, [rsp + BO_LEFT]
-    call binop_is_number
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jz .no_float_coerce
-    jmp .use_float_methods
-
-.no_float_coerce:
-    ; For NB_MULTIPLY (5/18): an integer on one side and a sequence on the
-    ; other means sq_repeat -- 3 * "ab", 3 * [1,2].
-    mov rdi, [rsp + BO_LEFT]
-    call int_is_integer
-    mov r9d, [rsp + BO_OP]
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jz .binop_not_int_left
-    ; Left is an integer — check if right has sequence methods
-    cmp r9d, 5              ; NB_MULTIPLY
-    je .binop_try_right_seq
-    cmp r9d, 18             ; NB_INPLACE_MULTIPLY
-    jne .binop_left_type
-    ; An int subclass overriding __mul__ (without __imul__) falls back to its
-    ; __mul__ before right's sq_repeat.
-    mov edx, 5
-    call binop_left_wrapper
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test rax, rax
-    jnz .binop_left_type
-
-.binop_try_right_seq:
-    ; Check right operand's tp_as_sequence->sq_repeat
-    V_TEST_PTR rsi, rax
-    ja .binop_left_type
-    mov rax, [rsi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_left_type
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-    test rax, rax
-    jz .binop_left_type
-    ; Call sq_repeat(right=sequence Value, left=count Value): swap args
-    xchg rdi, rsi
-    call rax
-    ERR_PENDING_JUMP
-    test rax, rax               ; NULL Value = NotImplemented
-    jz .binop_try_dunder
-    jmp .binop_have_result
-
-.binop_not_int_left:
-    ; A float immediate has no ob_type to read but does have slots.
-    V_IS_FLOAT rdi, rax
-    jb .binop_left_type
-    V_TEST_PTR rdi, rax
-    ja .binop_no_method
-    ; Check if left has sq_repeat and right is int (e.g. tuple*3, list*3)
-    ; Only for NB_MULTIPLY, not INPLACE (imul uses nb_imul/sq_inplace_repeat)
-    cmp r9d, 5              ; NB_MULTIPLY
-    je .binop_try_left_seq
-    jmp .binop_left_seq_done
-.binop_try_left_seq:
-    mov rdi, [rsp + BO_RIGHT]
-    call int_is_integer
-    mov r9d, [rsp + BO_OP]
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jz .binop_left_seq_done
-    ; An int subclass on the right overriding __mul__/__rmul__ gets its
-    ; reflected turn before left's sq_repeat.
-    mov rdi, rsi
-    mov edx, 5
-    call binop_left_wrapper
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test rax, rax
-    jnz .binop_left_seq_done
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_left_seq_done
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-    test rax, rax
-    jz .binop_left_seq_done
-    ; Call sq_repeat(left=sequence Value, right=count Value)
-    call rax
-    ERR_PENDING_JUMP
-    test rax, rax               ; NULL Value = NotImplemented
-    jz .binop_try_dunder
-    jmp .binop_have_result
-.binop_left_seq_done:
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .binop_have_type
-.binop_left_type:
-    ; Get type's tp_as_number method table from left operand Value
-    V_IS_INT rdi, rax
-    jae .binop_smallint_type
-    V_IS_FLOAT rdi, rax
-    jb .binop_float_type
-    V_TEST_PTR rdi, rax
-    ja .binop_no_method
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .binop_have_type
-.binop_smallint_type:
-    lea rax, [rel int_type]
-    jmp .binop_have_type
-.binop_float_type:
-    lea rax, [rel float_type]
-.binop_have_type:
-    push rax                   ; save type ptr for sq fallback
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jnz .binop_have_number
-    pop rax                    ; restore type ptr
-    jmp .binop_try_seq_fallback
-.binop_have_number:
-    mov rcx, [rax + r8]
-    test rcx, rcx
-    jnz .binop_number_ok
-    cmp qword [rsp], 0
-    je .binop_number_ok
-    mov rcx, [rsp]
-    cmp qword [rcx + PyTypeObject.tp_as_sequence], 0
-    je .binop_number_ok
-    test r9d, r9d                   ; NB_ADD
-    je .binop_seq_from_stack
-    cmp r9d, 5                  ; NB_MULTIPLY
-    je .binop_seq_from_stack
-    cmp r9d, 13                 ; NB_INPLACE_ADD
-    je .binop_seq_iadd_check
-    cmp r9d, 18                 ; NB_INPLACE_MULTIPLY
-    jne .binop_number_ok
-    ; NB_INPLACE_MULTIPLY: if left defines nb_multiply (e.g. a sequence subclass
-    ; overriding __mul__), fall back to nb_multiply before sq_inplace_repeat.
-    cmp qword [rax + PyNumberMethods.nb_multiply], 0
-    jne .binop_number_ok
-    jmp .binop_seq_from_stack
-.binop_seq_iadd_check:
-    ; NB_INPLACE_ADD: keep inherited sq_inplace_concat (e.g. list.__iadd__);
-    ; otherwise if left defines nb_add (e.g. str/tuple/bytes subclass overriding
-    ; __add__), fall back to nb_add before sq_concat.
-    mov rdx, [rcx + PyTypeObject.tp_as_sequence]
-    cmp qword [rdx + PySequenceMethods.sq_inplace_concat], 0
-    jnz .binop_seq_from_stack
-    cmp qword [rax + PyNumberMethods.nb_add], 0
-    jne .binop_number_ok
-.binop_seq_from_stack:
-    pop rax                    ; the type, for the sequence fallback
-    jmp .binop_try_seq_fallback
-.binop_number_ok:
-    add rsp, 8                 ; discard saved type ptr
-    jmp .binop_call_method
-
-.use_float_methods:
+    jae .binop_protocol
+    V_EXACT_INT_OR rdi, rax, .binop_protocol
+    jmp .binop_floats
+.binop_left_float:
+    V_IS_FLOAT rsi, rax
+    jb .binop_floats
+    V_EXACT_INT_OR rsi, rax, .binop_protocol
+.binop_floats:
+    lea rax, [rel binary_op_offsets]
+    mov r8, [rax + r9*8]
     lea rax, [rel float_number_methods]
-
-.binop_call_method:
-    ; Get the specific method function pointer
     mov rax, [rax + r8]
     test rax, rax
-    jnz .binop_have_method
-
-    ; If inplace slot was NULL, fall back to non-inplace slot
-    cmp r9d, 13
-    jl .binop_try_right_slot
-
-    ; For a HEAPTYPE, if the base non-inplace op is handled by a slot wrapper
-    ; (e.g. a str/list/int subclass overriding __add__ or __mul__ without
-    ; __iadd__/__imul__), call that nb_* slot directly (bypassing float
-    ; coercion, matching line 759 and CPython's binary_iop1 -> binary_op1).
-    ; Note that an explicit `__i<op>__ = None` installs slot_nb_i<op> and was
-    ; already handled above.
-    mov rcx, [rsp + BO_LEFT]
-    V_TEST_PTR rcx, rax
-    ja .binop_fb_remap
-    mov rcx, [rcx + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .binop_fb_remap
-    mov rdi, [rsp + BO_LEFT]
-    mov edx, r9d
-    sub edx, 13
-    call binop_left_wrapper
-    test rax, rax
-    jz .binop_try_dunder
-    mov ecx, r9d
-    sub ecx, 13
-    lea rdx, [rel binary_op_offsets]
-    mov r8, [rdx + rcx*8]       ; effective non-inplace offset for right-slot try
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    jmp .binop_have_method
-
-.binop_fb_remap:
-    ; Map inplace op to non-inplace offset
-    mov ecx, r9d
-    sub ecx, 13                 ; inplace → base op
-    lea rdx, [rel binary_op_offsets]
-    mov rdx, [rdx + rcx*8]     ; non-inplace offset
-    ; Float coercion, on the same terms as .use_float_methods.
-    mov rdi, [rsp + BO_LEFT]
-    V_IS_FLOAT rdi, rax
-    jae .binop_fb_right_float
-    push rdx
-    push r9
-    mov rdi, [rsp + 16 + BO_RIGHT]
-    call binop_is_number
-    pop r9
-    pop rdx
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jnz .binop_fallback_float
-    jmp .binop_fb_no_float
-.binop_fb_right_float:
-    mov rsi, [rsp + BO_RIGHT]
-    V_IS_FLOAT rsi, rax
-    jae .binop_fb_no_float
-    push rdx
-    push r9
-    mov rdi, [rsp + 16 + BO_LEFT]
-    call binop_is_number
-    pop r9
-    pop rdx
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    test eax, eax
-    jnz .binop_fallback_float
-.binop_fb_no_float:
-    ; Reload type's tp_as_number
-    V_IS_INT rdi, rax
-    jae .binop_fallback_int
-    V_IS_FLOAT rdi, rax
-    jb .binop_fallback_float_type
-    V_TEST_PTR rdi, rax
-    ja .binop_try_dunder
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .binop_fallback_have_type
-.binop_fallback_float_type:
-    lea rax, [rel float_type]
-    jmp .binop_fallback_have_type
-.binop_fallback_float:
-    lea rax, [rel float_number_methods]
-    jmp .binop_fallback_have_methods
-.binop_fallback_int:
-    lea rax, [rel int_type]
-.binop_fallback_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-.binop_fallback_have_methods:
-    mov r8, rdx                ; the effective slot offset, for the right-slot try
-    test rax, rax
-    jz .binop_try_right_slot
-    mov rax, [rax + rdx]
-    test rax, rax
-    jz .binop_try_right_slot
+    jz .binop_protocol
 
 .binop_have_method:
-.binop_do_call:
-    ; Call the method: rdi = left Value, rsi = right Value
-    push r9
-    push r8
+    ; rdi = left Value, rsi = right Value
     call rax
     ERR_PENDING_JUMP
-    pop r8
-    pop r9
-    ; A NULL Value means NotImplemented: continue to right operand.
     test rax, rax
-    jz .binop_try_right_slot
+    jnz .binop_have_result
+    mov rdi, [rsp + BO_LEFT]    ; NotImplemented
+    mov rsi, [rsp + BO_RIGHT]
+    mov ecx, [rsp + BO_OP]
+
+.binop_protocol:
+    mov edx, ecx
+    extern obj_binary_op
+    call obj_binary_op
+    ERR_NULL_JUMP
 
 .binop_have_result:
     ; rax = result Value; save it while DECREFing operands
@@ -1097,414 +591,6 @@ DEF_FUNC_BARE op_binary_op
     ; Push result
     VPUSH rax
     DISPATCH_SKIP 1
-.binop_try_seq_fallback:
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_try_right_slot
-    test r9d, r9d                   ; NB_ADD
-    je .binop_seq_concat
-    cmp r9d, 13             ; NB_INPLACE_ADD
-    je .binop_seq_iconcat
-    cmp r9d, 5
-    je .binop_seq_repeat_left
-    cmp r9d, 18             ; NB_INPLACE_MULTIPLY
-    je .binop_seq_irepeat
-    jmp .binop_try_right_slot
-
-.binop_seq_iconcat:
-    cmp qword [rsp + BO_SEQFB], 0
-    jne .binop_seq_iconcat_direct
-    mov qword [rsp + BO_SEQFB], 1
-    jmp .binop_try_right_slot
-.binop_seq_iconcat_direct:
-    mov qword [rsp + BO_SEQFB], 0
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    mov rcx, [rax + PySequenceMethods.sq_inplace_concat]
-    test rcx, rcx
-    jz .binop_seq_concat_direct
-    mov rax, rcx
-    jmp .binop_seq_have_concat
-
-.binop_seq_irepeat:
-    cmp qword [rsp + BO_SEQFB], 0
-    jne .binop_seq_irepeat_direct
-    mov qword [rsp + BO_SEQFB], 1
-    jmp .binop_try_right_slot
-.binop_seq_irepeat_direct:
-    mov qword [rsp + BO_SEQFB], 0
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_dunder_start
-    mov rcx, [rax + PySequenceMethods.sq_inplace_repeat]
-    test rcx, rcx
-    jz .binop_seq_repeat_direct
-    mov rax, rcx
-    jmp .binop_seq_have_repeat
-
-.binop_seq_concat:
-    cmp qword [rsp + BO_SEQFB], 0
-    jne .binop_seq_concat_direct
-    mov qword [rsp + BO_SEQFB], 1
-    jmp .binop_try_right_slot
-.binop_seq_concat_direct:
-    mov qword [rsp + BO_SEQFB], 0
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_dunder_start
-    mov rax, [rax + PySequenceMethods.sq_concat]
-    test rax, rax
-    jz .binop_dunder_start
-.binop_seq_have_concat:
-    ; sq_concat(left Value, right Value): rdi/rsi already set
-    call rax
-    ERR_PENDING_JUMP
-    test rax, rax
-    jz .binop_dunder_start
-    jmp .binop_have_result
-
-.binop_seq_repeat_left:
-    cmp qword [rsp + BO_SEQFB], 0
-    jne .binop_seq_repeat_direct
-    mov qword [rsp + BO_SEQFB], 1
-    jmp .binop_try_right_slot
-.binop_seq_repeat_direct:
-    mov qword [rsp + BO_SEQFB], 0
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .binop_dunder_start
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-    test rax, rax
-    jz .binop_dunder_start
-.binop_seq_have_repeat:
-    ; sq_repeat(left=sequence Value, right=count Value)
-    call rax
-    ERR_PENDING_JUMP
-    test rax, rax
-    jz .binop_dunder_start
-    jmp .binop_have_result
-
-.binop_try_right_slot:
-    cmp r9d, 13
-    jl .brs_have_offset
-    mov ecx, r9d
-    sub ecx, 13                 ; inplace -> base op
-    lea rax, [rel binary_op_offsets]
-    mov r8, [rax + rcx*8]
-.brs_have_offset:
-    mov rsi, [rsp + BO_RIGHT]
-    V_IS_INT rsi, rax
-    jae .brs_int_type
-    V_IS_FLOAT rsi, rax
-    jb .brs_float_type
-    V_TEST_PTR rsi, rax
-    ja .binop_try_dunder        ; not a pointer: no type to ask
-    mov rax, [rsi + PyObject.ob_type]
-    jmp .brs_have_type
-.brs_int_type:
-    lea rax, [rel int_type]
-    jmp .brs_have_type
-.brs_float_type:
-    lea rax, [rel float_type]
-.brs_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .binop_try_dunder
-    mov rax, [rax + r8]         ; r8 = the effective nb_* slot offset
-    test rax, rax
-    jz .binop_try_dunder
-
-    push r9
-    push rax
-    mov ecx, r9d
-    cmp ecx, 13
-    jl .brs_have_base
-    sub ecx, 13
-.brs_have_base:
-    mov rdi, [rsp + 16 + BO_LEFT]
-    mov edx, ecx
-    call binop_left_wrapper
-    test rax, rax
-    jz .brs_not_shared
-    cmp rax, [rsp]
-    je .brs_shared
-.brs_not_shared:
-    pop rax
-    pop r9
-
-    mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_RIGHT]
-    push r9
-    push r8
-    call rax
-    ERR_PENDING_JUMP
-    pop r8
-    pop r9
-    test rax, rax
-    jz .binop_try_dunder        ; both sides declined
-    jmp .binop_have_result
-
-.brs_shared:
-    pop rax
-    pop r9
-
-.binop_try_dunder:
-    cmp qword [rsp + BO_SEQFB], 0
-    je .binop_dunder_start
-    mov ecx, r9d
-    cmp ecx, 13
-    je .binop_seq_iconcat_direct
-    cmp ecx, 5
-    je .binop_seq_repeat_direct
-    cmp ecx, 18
-    je .binop_seq_irepeat_direct
-    jmp .binop_seq_concat_direct
-
-.binop_dunder_start:
-    extern binop_dunder_table
-    extern binop_inplace_dunder_table
-
-    ; Check if left is heaptype
-    mov rdi, [rsp + BO_LEFT]
-    V_TEST_PTR rdi, rax
-    ja .binop_try_right_dunder
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .binop_try_right_dunder
-
-    push r9
-    sub rsp, 8                 ; 16-byte align (+16 shift)
-    mov rdi, [rsp + 16 + BO_LEFT]
-    mov edx, r9d
-    call binop_left_wrapper
-    add rsp, 8
-    pop r9
-    test rax, rax
-    jz .binop_dunder_no_wrapper
-    cmp r9d, 13
-    jl .binop_try_right_dunder
-    jmp .binop_left_dunder
-
-.binop_dunder_no_wrapper:
-    cmp r9d, 13
-    jl .binop_left_dunder
-
-    ; If left has a slot wrapper for the base op, .binop_fb_remap already ran
-    ; it when nb_i<op> was NULL; do not call __<op>__ a second time.
-    mov rdi, [rsp + BO_LEFT]
-    mov edx, r9d
-    sub edx, 13
-    call binop_left_wrapper
-    test rax, rax
-    jnz .binop_try_right_dunder
-
-    ; --- Inplace dunder probe ---
-    push r9
-    sub rsp, 8                 ; 16-byte align (+16 shift)
-    mov rdi, [rsp + 16 + BO_LEFT]
-    mov rdi, [rdi + PyObject.ob_type]
-    mov eax, r9d
-    sub eax, 13
-    lea rsi, [rel binop_inplace_dunder_table]
-    mov rsi, [rsi + rax*8]
-    call dunder_lookup
-    add rsp, 8
-    pop r9
-    test rax, rax
-    jz .binop_left_dunder
-    V_TEST_PTR rax, rcx
-    ja .binop_no_method
-    IS_NONE rax
-    je .binop_no_method
-    push r9
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop r9
-
-    ; Inplace dunder exists and is callable — call via dunder_call_2
-    push r9
-    sub rsp, 8                 ; 16-byte align (+16 shift)
-    mov eax, r9d
-    sub eax, 13
-    lea rdx, [rel binop_inplace_dunder_table]
-    mov rdx, [rdx + rax*8]
-    mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_RIGHT]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .binop_idunder_null
-    add rsp, 8
-    pop r9
-    test rax, rax
-    jz .binop_idunder_null
-    BINOP_DECLINED .binop_left_dunder
-    jmp .binop_have_result
-
-.binop_left_dunder:
-    mov eax, r9d
-    cmp eax, 13
-    jl .binop_dunder_idx
-    sub eax, 13
-.binop_dunder_idx:
-    lea rdx, [rel binop_dunder_table]
-    mov rdx, [rdx + rax*8]
-    test rdx, rdx
-    jz .binop_try_right_dunder
-
-    push r9
-    sub rsp, 8                 ; 16-byte align (+16 shift)
-    mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_RIGHT]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .binop_ldunder_null
-    add rsp, 8
-    pop r9
-    test rax, rax
-    jz .binop_ldunder_null
-    BINOP_DECLINED .binop_try_right_dunder
-    jmp .binop_have_result
-
-.binop_try_right_dunder:
-    ; Try reflected dunder on right operand
-    mov rdi, [rsp + BO_RIGHT]
-    V_TEST_PTR rdi, rax
-    ja .binop_no_method
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .binop_no_method
-
-    mov eax, r9d
-    cmp eax, 13
-    jl .binop_rdunder_idx
-    sub eax, 13
-.binop_rdunder_idx:
-    lea rdx, [rel binop_rdunder_table]
-    mov rdx, [rdx + rax*8]
-    test rdx, rdx
-    jz .binop_no_method
-
-    mov rdi, [rsp + BO_RIGHT]
-    mov rsi, [rsp + BO_LEFT]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .binop_rdunder_null
-    test rax, rax
-    jz .binop_rdunder_null
-    BINOP_DECLINED .binop_no_method
-    jmp .binop_have_result
-
-.binop_idunder_null:
-    DUNDER_NULL_RAISED
-    jmp .binop_left_dunder
-.binop_ldunder_null:
-    DUNDER_NULL_RAISED
-    jmp .binop_try_right_dunder
-.binop_rdunder_null:
-    DUNDER_NULL_RAISED
-.binop_no_method:
-    mov r9d, [rsp + BO_OP]
-    cmp r9d, 5                  ; NB_MULTIPLY
-    je .bnm_mul
-    cmp r9d, 18                 ; NB_INPLACE_MULTIPLY
-    jne .bnm_generic
-.bnm_mul:
-    mov rdi, [rsp + BO_LEFT]
-    V_TEST_PTR rdi, rax
-    ja .bnm_mul_try_right
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .bnm_mul_try_right
-    cmp qword [rax + PySequenceMethods.sq_repeat], 0
-    je .bnm_mul_try_right
-    mov rsi, [rsp + BO_RIGHT]
-    jmp .bnm_mul_msg
-.bnm_mul_try_right:
-    mov rdi, [rsp + BO_RIGHT]
-    V_TEST_PTR rdi, rax
-    ja .bnm_generic
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .bnm_generic
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-    test rax, rax
-    jz .bnm_generic
-    mov rdi, [rsp + BO_LEFT]
-    push rax
-    sub rsp, 8
-    extern binop_is_count
-    call binop_is_count
-    add rsp, 8
-    pop rcx
-    test eax, eax
-    jz .bnm_mul_right_msg
-    mov rdi, [rsp + BO_RIGHT]
-    mov rsi, [rsp + BO_LEFT]
-    call rcx
-    ERR_PENDING_JUMP
-    test rax, rax
-    jnz .binop_have_result
-.bnm_mul_right_msg:
-    mov rsi, [rsp + BO_LEFT]
-.bnm_mul_msg:
-    CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
-    extern raise_type_error_with_name
-    call raise_type_error_with_name
-    ud2
-
-.bnm_generic:
-    ; Python 2 migration hint for `print >> stream, ...`
-    cmp r9d, 9                  ; NB_RSHIFT (>>)
-    jne .bnm_no_print_hint
-    mov rax, [rsp + BO_LEFT]
-    V_TEST_PTR rax, rcx
-    ja .bnm_no_print_hint
-    mov rcx, [rax + PyObject.ob_type]
-    extern builtin_func_type
-    IS_TYPE rcx, builtin_func_type
-    jne .bnm_no_print_hint
-    mov rcx, [rax + PyBuiltinObject.func_ptr]
-    extern builtin_print
-    lea rdx, [rel builtin_print]
-    cmp rcx, rdx
-    jne .bnm_no_print_hint
-    CSTRING rdi, `unsupported operand type(s) for >>: 'builtin_function_or_method' and '\x01'. Did you mean "print(<message>, file=<output_stream>)"?`
-    mov rsi, [rsp + BO_RIGHT]
-    call raise_type_error_with_name
-    ud2
-.bnm_no_print_hint:
-    mov r10d, r9d
-    cmp r10d, 26
-    jb .bnm_have_op
-    xor r10d, r10d
-.bnm_have_op:
-    lea rax, [rel binary_op_symbols]
-    mov r10, [rax + r10*8]
-    sub rsp, 64
-    mov rdi, rsp
-    lea rsi, [rel binop_msg_prefix]
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, r10
-    call rbt_append_cstr
-    mov rdi, [rsp + 64 + BO_LEFT]
-    mov rsi, [rsp + 64 + BO_RIGHT]
-    mov rdx, rsp
-    extern raise_binop_type_error
-    call raise_binop_type_error
-    ud2
 
 .binop_try_smallint_add:
     V_IS_INT rdi, r10
@@ -2234,24 +1320,9 @@ DEF_FUNC_BARE op_unary_negative
     push rdi
     sub rsp, 8
 
-    V_IS_INT rdi, rax
-    jae .neg_smallint_type
-    V_TEST_PTR rdi, rax
-    ja .neg_type_error
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .neg_have_type
-.neg_smallint_type:
-    lea rax, [rel int_type]
-.neg_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .neg_type_error
-    mov rax, [rax + PyNumberMethods.nb_negative]
-    test rax, rax
-    jz .neg_type_error
-
-    ; Call nb_negative(rdi = operand Value) -> rax = result Value
-    call rax
+    mov esi, PyNumberMethods.nb_negative
+    CSTRING rdx, "-"
+    call obj_unary_op
     ERR_NULL_JUMP
 
     ; DECREF old operand, keeping rsp 16-byte aligned
@@ -2277,8 +1348,6 @@ DEF_FUNC_BARE op_unary_negative
     mov [r13 - 8], rdi
     DISPATCH
 
-.neg_type_error:
-    RAISE exc_TypeError_type, "bad operand type for unary -"
 END_FUNC op_unary_negative
 
 ;; ============================================================================
@@ -2299,24 +1368,9 @@ DEF_FUNC_BARE op_unary_invert
     push rdi
     sub rsp, 8                 ; 16-byte align
 
-    V_IS_INT rdi, rax
-    jae .inv_smallint_type
-    V_TEST_PTR rdi, rax
-    ja .inv_type_error
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .inv_have_type
-.inv_smallint_type:
-    lea rax, [rel int_type]
-.inv_have_type:
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .inv_type_error
-    mov rax, [rax + PyNumberMethods.nb_invert]
-    test rax, rax
-    jz .inv_type_error
-
-    ; Call nb_invert(rdi = operand Value) -> rax = result Value
-    call rax
+    mov esi, PyNumberMethods.nb_invert
+    CSTRING rdx, "~"
+    call obj_unary_op
     ERR_NULL_JUMP
     mov rdi, [rsp + 8]
     mov [rsp + 8], rax
@@ -2331,8 +1385,6 @@ DEF_FUNC_BARE op_unary_invert
     mov [r13 - 8], rdi
     DISPATCH
 
-.inv_type_error:
-    RAISE exc_TypeError_type, "bad operand type for unary ~"
 END_FUNC op_unary_invert
 
 ;; ============================================================================
@@ -2417,8 +1469,9 @@ binary_op_offsets:
     dq PyNumberMethods.nb_isub           ; NB_INPLACE_SUBTRACT (23)
     dq PyNumberMethods.nb_itrue_divide   ; NB_INPLACE_TRUE_DIVIDE (24)
     dq PyNumberMethods.nb_ixor           ; NB_INPLACE_XOR (25)
+    dq PyNumberMethods.nb_divmod         ; NB_DIVMOD (26), which no opcode has
 
-; The same 26 rows again, as the operator writes.  CPython's TypeError names
+; The same rows again, as the operator writes.  CPython's TypeError names
 ; the operator -- "unsupported operand type(s) for +: 'int' and 'str'" -- and
 ; ours was the bare prefix, because nothing anywhere mapped an op index to its
 ; symbol.
@@ -2434,7 +1487,7 @@ binary_op_symbols:
     dq bops_sub, bops_truediv, bops_xor
     dq bops_iadd, bops_iand, bops_ifloordiv, bops_ilshift, bops_imatmul
     dq bops_imul, bops_imod, bops_ior, bops_ipow, bops_irshift
-    dq bops_isub, bops_itruediv, bops_ixor
+    dq bops_isub, bops_itruediv, bops_ixor, bops_divmod
 
 section .rodata
 cops_lt:        db "<", 0
@@ -2469,10 +1522,9 @@ bops_irshift:   db ">>=", 0
 bops_isub:      db "-=", 0
 bops_itruediv:  db "/=", 0
 bops_ixor:      db "^=", 0
+bops_divmod:    db "divmod()", 0
 cmp_msg_quote:  db "'", 0
 cmp_msg_tail:   db "' not supported between instances", 0
-global binop_msg_prefix
-binop_msg_prefix: db "unsupported operand type(s) for ", 0
 global cmp_msg_open
 cmp_msg_open:     db " of '", 0
 section .data

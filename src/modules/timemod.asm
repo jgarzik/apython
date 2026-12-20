@@ -32,6 +32,7 @@ extern structseq_init_type
 extern str_new_heap
 extern tuple_type
 extern obj_as_index
+extern obj_as_c_int
 extern type_type
 extern localtime_r
 extern gmtime_r
@@ -112,17 +113,6 @@ extern daylight
     mov rdi, [rbp - TFS_OBJ]
     mov esi, %1
     call structseq_set          ; one numbering across the tuple and the tail
-%endmacro
-
-;; TIME_READ slot, tm_offset, bias -- the same field, read back.
-%macro TIME_READ 3
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + %1*8]
-    call obj_as_index
-    ERR_M1 .trs_fail            ; time_read_struct's exit: its only user
-    add rax, %3
-    mov [rbx + %2], eax
 %endmacro
 
 ; Clock IDs for clock_gettime
@@ -301,11 +291,12 @@ TCG_TS    equ 16            ; struct timespec: tv_sec, tv_nsec
 TCG_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcg_args
+    cmp rsi, 1
+    jne .tcg_args
     mov rdi, [rdi]
-    call tm_clock_id_arg
-    ERR_M1 .tcg_fail
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .tcg_fail
     mov rdi, rax
     lea rsi, [rbp - TCG_TS]
     mov eax, SYS_clock_gettime
@@ -331,7 +322,10 @@ DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     call set_oserror
     jmp .tcg_fail
 .tcg_args:
-    SET_EXC exc_TypeError_type, "clock_gettime() takes exactly 1 argument"
+    CSTRING rdi, "clock_gettime() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
 .tcg_fail:
     RET_NULL
     pop rbx
@@ -346,11 +340,12 @@ END_FUNC time_clock_gettime_func
 ;; ============================================================================
 DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcgn_args
+    cmp rsi, 1
+    jne .tcgn_args
     mov rdi, [rdi]
-    call tm_clock_id_arg
-    ERR_M1 .tcgn_fail
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .tcgn_fail
     mov rdi, rax
     lea rsi, [rbp - TCG_TS]
     mov eax, SYS_clock_gettime
@@ -373,7 +368,9 @@ DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     call set_oserror
     jmp .tcgn_fail
 .tcgn_args:
-    SET_EXC exc_TypeError_type, "clock_gettime_ns() takes exactly 1 argument"
+    CSTRING rdi, "clock_gettime() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
 .tcgn_fail:
     RET_NULL
     pop rbx
@@ -388,11 +385,12 @@ END_FUNC time_clock_gettime_ns_func
 ;; ============================================================================
 DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     push rbx
-    test rsi, rsi
-    jz .tcr_args
+    cmp rsi, 1
+    jne .tcr_args
     mov rdi, [rdi]
-    call tm_clock_id_arg
-    ERR_M1 .tcr_fail
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .tcr_fail
     mov rdi, rax
     lea rsi, [rbp - TCG_TS]
     mov eax, SYS_clock_getres
@@ -417,30 +415,15 @@ DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     call set_oserror
     jmp .tcr_fail
 .tcr_args:
-    SET_EXC exc_TypeError_type, "clock_getres() takes exactly 1 argument"
+    CSTRING rdi, "clock_getres() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
 .tcr_fail:
     RET_NULL
     pop rbx
     leave
     ret
 END_FUNC time_clock_getres_func
-
-;; ============================================================================
-;; tm_clock_id_arg(rdi = a Value) -> rax = the clock id
-;; Fails: -1
-;;
-;; An int, and nothing else.  CPython's clinic takes a clockid_t, which means
-;; __index__ is honoured; obj_as_index is that.
-;; ============================================================================
-DEF_FUNC_LOCAL tm_clock_id_arg, 16
-    ; obj_as_index takes the legacy (payload, tag) PAIR, not a Value -- hand
-    ; it only rdi and it reads whatever was in edx as the tag, which made
-    ; clock_gettime("x") an EINVAL from the syscall instead of the TypeError
-    ; it owes.
-    call obj_as_index           ; err: its -1 is this function's own
-    leave
-    ret
-END_FUNC tm_clock_id_arg
 
 ;; ============================================================================
 ;; time_thread_time_ns_func(rdi, rsi) -> rax = an int Value: the nanoseconds
@@ -516,9 +499,8 @@ extern namespace_new
 extern namespace_set
 extern bool_true
 extern bool_false
-extern set_type_error_counted
 extern set_type_error_with_name
-extern ap_strcmp
+extern str_data_cmp
 extern type_is_subtype
 
 DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
@@ -555,7 +537,7 @@ DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
     mov rdi, [rbp - TCI_ARGS]
     lea rdi, [rdi + PyStrObject.data]
     mov rsi, [rbx + TCI_NAME]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gci_found
     add rbx, TCI_ROW_SIZE
@@ -706,16 +688,15 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
 
     mov rdi, [rdi]
     mov [rbp - TSL_ARG], rdi
-    extern float_binop_accepts
-    push rdi
-    push rdi
-    call float_binop_accepts
-    pop rdi
-    pop rdi
-    test eax, eax
-    jz .sleep_type_error
-    extern float_to_f64
-    call float_to_f64           ; seconds, as a double
+    V_FLOAT_BITS_OR rdi, rax, .sleep_int
+    movq xmm0, rdi
+    jmp .sleep_seconds
+.sleep_int:
+    CSTRING rsi, "timestamp too large to convert to C _PyTime_t"
+    call tm_seconds_int
+    ERR_M1 .sleep_handler_raised
+    cvtsi2sd xmm0, rax
+.sleep_seconds:
 
     ; NaN gets its own ValueError message in CPython, distinct from negative
     ; sleep durations.
@@ -761,7 +742,7 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
 .sleep_again:
     ; The GIL is given up for the sleep: other threads run while this one
     ; waits.  Everything the syscall touches is in this frame.
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     mov eax, SYS_nanosleep
     lea rdi, [rbp - TSL_SEC]
     lea rsi, [rbp - TSL_REM]
@@ -799,8 +780,6 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     leave
     ret
 
-.sleep_type_error:
-    FAIL exc_TypeError_type, "sleep() argument must be a number", .sleep_handler_raised
 .sleep_nan:
     FAIL exc_ValueError_type, "Invalid value NaN (not a number)", .sleep_handler_raised
 .sleep_overflow:
@@ -808,8 +787,9 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     ; an int is rejected converting to _PyTime_t, a float converting back out
     ; to the platform's timespec.  The wording is what a program greps for.
     mov rax, [rbp - TSL_ARG]
-    V_IS_FLOAT rax, rcx
-    jbe .sleep_overflow_float
+    V_FLOAT_BITS_OR rax, rcx, .sleep_overflow_int
+    jmp .sleep_overflow_float
+.sleep_overflow_int:
     FAIL exc_OverflowError_type, \
           "timestamp too large to convert to C _PyTime_t", .sleep_handler_raised
 .sleep_overflow_float:
@@ -835,17 +815,12 @@ END_FUNC time_sleep_func
 ;; caches _warnings.warn and for the same reason: the import is the expensive
 ;; half and it cannot change.
 ;; ============================================================================
-;; The argument array grows UPWARD from its base, so its offset is the
-;; LARGER number: args[0] is at [rbp - TSP_ARGS] and args[1] eight bytes
-;; above it.  Writing TSP_ARGS as 8 put args[1] at [rbp], which is the saved
-;; rbp.
 ;; Fails: 0
-TSP_ARGS  equ 24            ; the two Values handed to _strptime_time
-TSP_NARGS equ 32            ; how many -- rsi does not survive the import
-TSP_TMP   equ 40
-TSP_MOD   equ 48            ; the module, and then the function, while looked up
-TSP_KW    equ 56            ; the parked kw_names_pending
-TSP_FRAME equ 72            ; + 1 push = 80, 16-aligned
+TSP_NARGS equ 8            ; how many -- rsi does not survive the import
+TSP_TMP   equ 16
+TSP_MOD   equ 24            ; the module, and then the function, while looked up
+TSP_KW    equ 32            ; the parked kw_names_pending
+TSP_FRAME equ 40            ; + 1 push = 48, 16-aligned
 extern import_module
 extern obj_call_n
 DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
@@ -894,40 +869,10 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     mov [gs:ThreadState.kw_names_pending], rax
 
 .tsp_have:
-    ; strptime(string) and strptime(string, format), which is CPython's
-    ; signature; _strptime_time has the same default.
-    mov rsi, [rbp - TSP_NARGS]
-    test rsi, rsi
-    jz .tsp_args
-    cmp rsi, 2
-    ja .tsp_args
-    mov qword [rbp - TSP_TMP], 0
-    mov rax, [rbx]
-    mov [rbp - TSP_ARGS], rax
-    cmp rsi, 2
-    jne .tsp_default_format
-    mov rax, [rbx + 8]
-    mov [rbp - TSP_ARGS + 8], rax
-    jmp .tsp_call
-.tsp_default_format:
-    lea rdi, [rel tm_strptime_default]
-    call str_from_cstr_heap
-    test rax, rax
-    jz .tsp_fail
-    mov [rbp - TSP_ARGS + 8], rax
-    mov [rbp - TSP_TMP], rax            ; ours to release
-.tsp_call:
     mov rdi, [rel tm_strptime_impl]
-    lea rsi, [rbp - TSP_ARGS]
-    mov edx, 2
+    mov rsi, rbx
+    mov rdx, [rbp - TSP_NARGS]
     call obj_call_n             ; err: 0 goes to the caller as it stands
-    mov [rbp - TSP_MOD], rax            ; the answer, across the release
-    mov rdi, [rbp - TSP_TMP]
-    test rdi, rdi
-    jz .tsp_done
-    call obj_decref
-.tsp_done:
-    mov rax, [rbp - TSP_MOD]
     pop rbx
     leave
     ret
@@ -946,14 +891,11 @@ DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     pop rbx
     leave
     ret
-.tsp_args:
-    FAIL exc_TypeError_type, "strptime() takes 1 or 2 arguments", .tsp_fail
 END_FUNC time_strptime_func
 
 section .rodata
 tm_strptime_mod:     db "_strptime", 0
 tm_strptime_attr:    db "_strptime_time", 0
-tm_strptime_default: db "%a %b %d %H:%M:%S %Y", 0
 section .bss
 ; _strptime._strptime_time, looked up once and kept for the process.
 tm_strptime_impl: resq 1
@@ -1318,6 +1260,9 @@ tm_sleep: db "sleep", 0
 tm_monotonic:    db "monotonic", 0
 tm_perf_counter: db "perf_counter", 0
 tm_localtime:    db "localtime", 0
+tm_most_gmtime:  db "gmtime() takes at most 1 argument (", 0
+tm_most_localtime: db "localtime() takes at most 1 argument (", 0
+tm_most_ctime:   db "ctime() takes at most 1 argument (", 0
 tm_gmtime:       db "gmtime", 0
 tm_mktime:       db "mktime", 0
 tm_strftime:     db "strftime", 0
@@ -1577,7 +1522,9 @@ TRS_SEQ   equ 8
 TRS_TM    equ 16
 TRS_VAL   equ 24
 TRS_NAME  equ 32
-TRS_FRAME equ 56            ; + 1 push = 64, 16-aligned
+TRS_I     equ 40
+TRS_INTS  equ 80            ; the nine fields, as C ints
+TRS_FRAME equ 88            ; + 1 push = 96, 16-aligned
 DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     push rbx
     mov [rbp - TRS_SEQ], rdi
@@ -1609,15 +1556,25 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     cmp qword [rdi + PyTupleObject.ob_size], 9
     jne .trs_short
 
-    ; tm_year: both year and (year - 1900) must fit in signed 32-bit C int.
+    ; All nine are read before one is judged.
+    mov qword [rbp - TRS_I], 0
+.trs_read:
+    mov rcx, [rbp - TRS_I]
     mov rax, [rbp - TRS_SEQ]
     mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax]
-    call obj_as_index
-    ERR_M1 .trs_fail
-    movsxd rcx, eax
-    cmp rax, rcx
-    jne .trs_ovf
+    mov rdi, [rax + rcx*8]
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .trs_fail
+    mov rcx, [rbp - TRS_I]
+    mov [rbp - TRS_INTS + rcx*4], eax
+    inc rcx
+    mov [rbp - TRS_I], rcx
+    cmp rcx, 9
+    jb .trs_read
+
+    ; tm_year: (year - 1900) must be a C int as well.
+    movsxd rax, dword [rbp - TRS_INTS + 4*0]
     sub rax, 1900
     movsxd rcx, eax
     cmp rax, rcx
@@ -1625,11 +1582,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_YEAR], eax
 
     ; tm_mon: 1..12 (0 defaults to 1 when validating)
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 1*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*1]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_mon_raw
     test rax, rax
@@ -1645,11 +1598,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_MON], eax
 
     ; tm_mday: 1..31 (0 defaults to 1 when validating)
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 2*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*2]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_mday_raw
     test rax, rax
@@ -1664,11 +1613,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_MDAY], eax
 
     ; tm_hour: 0..23
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 3*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*3]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_hour_raw
     test rax, rax
@@ -1679,11 +1624,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_HOUR], eax
 
     ; tm_min: 0..59
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 4*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*4]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_min_raw
     test rax, rax
@@ -1694,11 +1635,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_MIN], eax
 
     ; tm_sec: 0..61
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 5*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*5]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_sec_raw
     test rax, rax
@@ -1709,11 +1646,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_SEC], eax
 
     ; tm_wday: Monday-0..6 (-1 maps to 6 when validating) -> Sunday-0
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 6*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*6]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_wday_raw
     cmp rax, -1
@@ -1735,11 +1668,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_WDAY], edx
 
     ; tm_yday: 1..366 (0 defaults to 1 when validating)
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 7*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*7]
     cmp qword [rbp - TRS_VAL], 0
     je .trs_yday_raw
     test rax, rax
@@ -1755,11 +1684,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbx + TM_YDAY], eax
 
     ; tm_isdst
-    mov rax, [rbp - TRS_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + 8*8]
-    call obj_as_index
-    ERR_M1 .trs_fail
+    movsxd rax, dword [rbp - TRS_INTS + 4*8]
     mov [rbx + TM_ISDST], eax
 
     mov eax, 1
@@ -1827,8 +1752,10 @@ END_FUNC tm_set_libc_oserror
 TLT_TM    equ 64             ; a struct tm, 56 bytes
 TLT_SECS  equ 72
 TLT_FRAME equ 80            ; + 0 pushes = 80
-%macro DEF_TIME_CONVERT 2   ; %1 = the exposed name, %2 = the libc call
+%macro DEF_TIME_CONVERT 3   ; %1 = the exposed name, %2 = the libc call,
+                            ; %3 = the message for an argument too many
 DEF_FUNC time_%1_func, TLT_FRAME
+    lea rdx, [rel %3]
     call time_seconds_arg
     ERR_M1 %%fail
     mov [rbp - TLT_SECS], rax
@@ -1853,8 +1780,33 @@ DEF_FUNC time_%1_func, TLT_FRAME
     ret
 END_FUNC time_%1_func
 %endmacro
-DEF_TIME_CONVERT localtime, localtime_r
-DEF_TIME_CONVERT gmtime,    gmtime_r
+DEF_TIME_CONVERT localtime, localtime_r, tm_most_localtime
+DEF_TIME_CONVERT gmtime,    gmtime_r, tm_most_gmtime
+
+;; tm_seconds_int(rdi = a Value that is no float, rsi = the OverflowError's words)
+;;   -> rax = it as an int64
+;; Fails: -1
+TSI_MSG   equ 8
+TSI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC tm_seconds_int, TSI_FRAME
+    mov [rbp - TSI_MSG], rsi
+    call obj_as_index
+    ERR_M1 .refused
+    leave
+    ret
+.refused:
+    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [rax + PyObject.ob_type]
+    CMP_SYM rax, exc_OverflowError_type
+    jne .fail
+    lea rdi, [rel exc_OverflowError_type]
+    mov rsi, [rbp - TSI_MSG]
+    call set_exception
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC tm_seconds_int
 
 ;; time_seconds_arg(rdi = args, rsi = nargs) -> rax = int64 seconds
 ;; Optional first argument truncated to whole seconds, defaulting to now.
@@ -1864,13 +1816,13 @@ TSA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     test rsi, rsi
     jz .tsa_now
+    cmp rsi, 1
+    ja .tsa_too_many
     mov rdi, [rdi]
     LOAD_NONE rax
     cmp rdi, rax
     je .tsa_now
-    V_IS_FLOAT rdi, rax
-    ja .tsa_int
-    V_TO_F64 rdi
+    V_FLOAT_BITS_OR rdi, rax, .tsa_int
     movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .tsa_nan
@@ -1881,7 +1833,7 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     leave
     ret
 .tsa_nan:
-    SET_EXC exc_ValueError_type, "cannot convert float NaN to integer"
+    SET_EXC exc_ValueError_type, "Invalid value NaN (not a number)"
     mov rax, -1
     leave
     ret
@@ -1890,8 +1842,16 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     mov rax, -1
     leave
     ret
+.tsa_too_many:
+    mov rdi, rdx
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    mov rax, -1
+    leave
+    ret
 .tsa_int:
-    call obj_as_index           ; err: its -1 is this function's own
+    CSTRING rsi, "timestamp out of range for platform time_t"
+    call tm_seconds_int         ; err: its -1 is this function's own
     leave
     ret
 .tsa_now:
@@ -2155,6 +2115,7 @@ END_FUNC time_asctime_func
 ;; time_ctime_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
+    lea rdx, [rel tm_most_ctime]
     call time_seconds_arg
     ERR_M1 .tct_failed
     mov [rbp - TAC_SECS], rax
@@ -2240,20 +2201,22 @@ DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     jne .tcs_arity
     mov [rbp - TCS_ARGS], rdi
     mov rdi, [rdi]
-    call obj_as_index
-    ERR_M1 .tcs_fail
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .tcs_fail
     mov [rbp - TCS_CLK], rax
     mov rax, [rbp - TCS_ARGS]
     mov rdi, [rax + ARG1]
-    V_IS_FLOAT rdi, rcx
-    jb .tcs_float
-    call obj_as_index
+    V_FLOAT_BITS_OR rdi, rcx, .tcs_int
+    jmp .tcs_float
+.tcs_int:
+    CSTRING rsi, "timestamp too large to convert to C _PyTime_t"
+    call tm_seconds_int
     ERR_M1 .tcs_fail
     mov [rbp - TCS_TS], rax
     mov qword [rbp - TCS_TS + 8], 0
     jmp .tcs_call
-.tcs_float:
-    V_TO_F64 rdi
+.tcs_float:                     ; rdi = the raw bits
     movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .tcs_valerr              ; NaN
@@ -2292,7 +2255,7 @@ DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     call set_oserror
     jmp .tcs_fail
 .tcs_valerr:
-    SET_EXC exc_ValueError_type, "cannot convert float NaN to integer"
+    SET_EXC exc_ValueError_type, "Invalid value NaN (not a number)"
     jmp .tcs_fail
 .tcs_ovf:
     SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
@@ -2316,8 +2279,9 @@ DEF_FUNC_LOCAL time_clock_settime_ns_func, TCS_FRAME
     jne .tcsn_arity
     mov [rbp - TCS_ARGS], rdi
     mov rdi, [rdi]
-    call obj_as_index
-    ERR_M1 .tcsn_fail
+    call obj_as_c_int           ; err: rdx is negative then
+    test rdx, rdx
+    js .tcsn_fail
     mov [rbp - TCS_CLK], rax
     mov rax, [rbp - TCS_ARGS]
     mov rdi, [rax + ARG1]

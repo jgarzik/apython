@@ -9,7 +9,7 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern audit_emit_cstr2
 extern bytes_from_data
 extern comp_decode_bytes_source
@@ -189,11 +189,12 @@ END_FUNC comp_audit_compile
 
 ;; ============================================================================
 ;; co_raise_surrogate_err(rdi = str_obj, rsi = cp_pos) -> rax = 0
-;; Raises UnicodeEncodeError('utf-8', str_obj, pos, pos+1, 'surrogates not allowed').
+;; Raises UnicodeEncodeError('utf-8', str_obj, pos, end, 'surrogates not
+;; allowed'), end being where the run of surrogates that starts at pos stops.
 ;; ============================================================================
 CRS_ARGS  equ 40            ; 5 Values at [rbp-40 .. rbp-8]
 CRS_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL co_raise_surrogate_err, CRS_FRAME
+DEF_FUNC co_raise_surrogate_err, CRS_FRAME
     push rbx
     push r12
     mov rbx, rdi                ; str_obj
@@ -205,7 +206,30 @@ DEF_FUNC_LOCAL co_raise_surrogate_err, CRS_FRAME
     mov rax, r12
     V_PACK_I64 rax, rcx
     mov [rbp - CRS_ARGS + 16], rax
-    lea rax, [r12 + 1]
+    ; To the byte the surrogate starts at, then over the run of them.
+    lea rsi, [rbx + PyStrObject.data]
+    xor ecx, ecx                ; code points started so far, less one
+    dec rcx
+.crs_seek:
+    mov al, [rsi]
+    and al, 0xC0
+    cmp al, 0x80
+    je .crs_seek_next
+    inc rcx
+    cmp rcx, r12
+    je .crs_run
+.crs_seek_next:
+    inc rsi
+    jmp .crs_seek
+.crs_run:
+    inc rcx
+    add rsi, 3
+    cmp byte [rsi], 0xED        ; the NUL at the end stops this too
+    jne .crs_end
+    cmp byte [rsi + 1], 0xA0
+    jae .crs_run
+.crs_end:
+    mov rax, rcx
     V_PACK_I64 rax, rcx
     mov [rbp - CRS_ARGS + 24], rax
     CSTRING rdi, "surrogates not allowed"
@@ -231,6 +255,97 @@ DEF_FUNC_LOCAL co_raise_surrogate_err, CRS_FRAME
     leave
     ret
 END_FUNC co_raise_surrogate_err
+
+;; ============================================================================
+;; str_check_utf8(rdi = a str) -> rax = 0 when it can be written as UTF-8
+;; Fails: -1, with UnicodeEncodeError for its first surrogate
+;; ============================================================================
+DEF_FUNC str_check_utf8
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, [rdi + PyStrObject.ob_length]
+    je .fine                    ; ASCII
+    lea rdx, [rdi + PyStrObject.data]
+    add rcx, rdx
+    mov rsi, -1                 ; the character's index
+.next:
+    cmp rdx, rcx
+    jae .fine
+    movzx eax, byte [rdx]
+    inc rdx
+    mov r8d, eax
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    je .next
+    inc rsi
+    cmp eax, 0xED
+    jne .next
+    cmp byte [rdx], 0xA0
+    jb .next
+    call co_raise_surrogate_err ; err: it always raises
+    mov rax, -1
+    leave
+    ret
+.fine:
+    xor eax, eax
+    leave
+    ret
+END_FUNC str_check_utf8
+
+;; ============================================================================
+;; comp_check_source(rdi = the source object, rsi = its characters,
+;;                   rdx = how many bytes, ecx = 1 for a bytes-like)
+;;   -> rax = 1
+;; Fails: 0
+;;
+;; What compile(), exec() and eval() refuse before they parse anything: a NUL
+;; in either kind, and in a str a surrogate, which UTF-8 cannot spell.
+;; ============================================================================
+CKS_LEN   equ 8
+CKS_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+global comp_check_source
+DEF_FUNC comp_check_source, CKS_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - CKS_LEN], rdx
+    test ecx, ecx
+    jnz .nul                            ; a bytes-like is decoded later
+    cmp rdx, [rbx + PyStrObject.ob_length]
+    je .nul                             ; pure ASCII has no surrogates
+    xor ecx, ecx                        ; byte offset
+    xor r8d, r8d                        ; code-point index
+.scan:
+    cmp rcx, rdx
+    jae .nul
+    movzx eax, byte [r12 + rcx]
+    mov r9d, eax
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    je .next                            ; inside a character
+    inc r8
+    cmp al, 0xED
+    jne .next
+    cmp byte [r12 + rcx + 1], 0xA0
+    jb .next
+    mov rdi, rbx
+    lea rsi, [r8 - 1]
+    call co_raise_surrogate_err         ; err: its 0 is ours
+    jmp .out
+.next:
+    inc rcx
+    jmp .scan
+.nul:
+    mov rdi, r12
+    mov rsi, [rbp - CKS_LEN]
+    extern comp_check_nul_str
+    call comp_check_nul_str             ; err: its 0 is ours
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC comp_check_source
 
 ;; ============================================================================
 ;; builtin_compile_fn(args, nargs) -> Value
@@ -329,7 +444,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     lea rax, [rel co_kw_names]
     mov rcx, [rbp - CO_KWJ]
     mov rsi, [rax + rcx*8]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .co_kw_match
     inc qword [rbp - CO_KWJ]
@@ -520,8 +635,14 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jz .propagate
     jmp .co_ret_ok
 .co_text:
+    mov rdi, rbx
+    mov rsi, [rbp - CO_SRC]
+    mov rdx, [rbp - CO_SRCLEN]
+    mov rcx, [rbp - CO_ISBYTES]
+    call comp_check_source
+    ERR_NULL .propagate
     cmp qword [rbp - CO_ISBYTES], 0
-    je .co_check_str_surrogates
+    je .co_text_ready
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]
     mov rdx, r12
@@ -535,56 +656,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_SRC], rcx
     mov rcx, [rax + PyStrObject.ob_size]
     mov [rbp - CO_SRCLEN], rcx
-    jmp .co_text_ready
-.co_check_str_surrogates:
-    ; Python str source must be UTF-8 encodable (no lone surrogates U+D800..U+DFFF).
-    mov rsi, [rbp - CO_SRC]
-    mov rdx, [rbp - CO_SRCLEN]
-    cmp rdx, [rbx + PyStrObject.ob_length]
-    je .co_text_ready               ; pure ASCII cannot contain surrogates
-    xor ecx, ecx                    ; byte offset
-    xor r8d, r8d                    ; code-point index
-.co_surr_loop:
-    cmp rcx, rdx
-    jae .co_text_ready
-    movzx eax, byte [rsi + rcx]
-    cmp al, 0x80
-    jb .co_surr_1
-    cmp al, 0xE0
-    jb .co_surr_2
-    cmp al, 0xF0
-    jb .co_surr_3
-    add rcx, 4
-    inc r8
-    jmp .co_surr_loop
-.co_surr_3:
-    cmp al, 0xED
-    jne .co_surr_3_ok
-    lea r9, [rcx + 2]
-    cmp r9, rdx
-    jae .co_surr_3_ok
-    movzx eax, byte [rsi + rcx + 1]
-    cmp al, 0xA0
-    jb .co_surr_3_ok
-    cmp al, 0xBF
-    ja .co_surr_3_ok
-    ; Lone surrogate at code-point index r8 -> UnicodeEncodeError
-    mov rdi, rbx
-    mov rsi, r8
-    call co_raise_surrogate_err
-    jmp .propagate
-.co_surr_3_ok:
-    add rcx, 3
-    inc r8
-    jmp .co_surr_loop
-.co_surr_2:
-    add rcx, 2
-    inc r8
-    jmp .co_surr_loop
-.co_surr_1:
-    inc rcx
-    inc r8
-    jmp .co_surr_loop
 .co_text_ready:
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]
@@ -666,7 +737,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_RAW], rsi
     lea rsi, [rbp - CO_RAW]
     mov edx, 1
+    ; The walk is Python and recurses with the tree.
+    sub qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     call obj_call_n             ; err: .propagate, below
+    add qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     mov [rbp - CO_S1], rax
     mov rdi, [rbp - CO_RAW]
     call obj_decref

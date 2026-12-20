@@ -13,6 +13,7 @@
 
 
 ; External functions
+extern str_new
 extern dict_get
 extern dict_set
 extern dict_set_str
@@ -153,7 +154,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     ; Create before string
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep (reuse original)
@@ -168,7 +169,7 @@ DEF_FUNC str_method_partition, PT_FRAME
     sub rdx, rax              ; after_len = self_len - after_start
     lea rdi, [rbx + PyStrObject.data + rax]
     mov rsi, rdx
-    call str_new_heap
+    call str_new
     mov r13, rax             ; r13 = after
 
     ; Create 3-tuple
@@ -194,18 +195,18 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov rbx, [rbp - PT_SELF]
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART0], rax   ; before = self copy
 
     ; Create two empty strings
     CSTRING rdi, ""
     xor esi, esi
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART1], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
-    call str_new_heap
+    call str_new
     mov r13, rax             ; empty2
 
     mov edi, 3
@@ -290,7 +291,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     ; Create before string
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART0], rax   ; before
 
     ; INCREF sep
@@ -305,7 +306,7 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     sub rdx, rax
     lea rdi, [rbx + PyStrObject.data + rax]
     mov rsi, rdx
-    call str_new_heap
+    call str_new
     mov r13, rax
 
     mov edi, 3
@@ -329,18 +330,18 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     ; Return ("", "", self_copy)
     CSTRING rdi, ""
     xor esi, esi
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART0], rax   ; empty1
 
     CSTRING rdi, ""
     xor esi, esi
-    call str_new_heap
+    call str_new
     mov [rbp - PT_PART1], rax   ; empty2
 
     mov rbx, [rbp - PT_SELF]
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
-    call str_new_heap
+    call str_new
     mov r13, rax
 
     mov edi, 3
@@ -715,11 +716,12 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     push r8
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
-    call str_new_heap
+    call str_new
     mov rdi, r13
     mov rsi, rax
-    extern list_append_steal
-    call list_append_steal    ; err: a list built here is not being sorted
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .sl_append_failed
     pop r8
     pop rcx
     lea rcx, [r8 + 2]        ; skip \r\n
@@ -749,10 +751,11 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     push r8
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
-    call str_new_heap
+    call str_new
     mov rdi, r13
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .sl_append_failed
     pop r8
     pop rcx
     add r8, [rbp - SL_STEP]
@@ -768,10 +771,11 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     sub rdx, rcx
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
-    call str_new_heap
+    call str_new
     mov rdi, r13
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .sl_append_failed
 
 .sl_done:
     mov rax, r13
@@ -781,6 +785,11 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     pop rbx
     leave
     ret
+.sl_append_failed:
+    lea rsp, [rbp - SL_FRAME - 32]
+    mov rdi, r13
+    call obj_decref
+    jmp .sl_fail
 .sl_too_many:
     SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
 .sl_fail:
@@ -1179,7 +1188,8 @@ DEF_FUNC str_method_translate, TRN_FRAME
 .trn_append_r12:
     mov rdi, [rbp - TRN_LIST]
     mov rsi, r12
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .trn_fail
     jmp .trn_next
 
 .trn_ordinal:
@@ -1199,7 +1209,8 @@ DEF_FUNC str_method_translate, TRN_FRAME
     call str_new_heap
     mov rdi, [rbp - TRN_LIST]
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .trn_value_fail
     mov rdi, r12
     DECREF_V rdi, rcx
     jmp .trn_next
@@ -1218,7 +1229,8 @@ DEF_FUNC str_method_translate, TRN_FRAME
     call str_new_heap
     mov rdi, [rbp - TRN_LIST]
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .trn_fail
 
 .trn_next:
     mov rax, [rbp - TRN_CHLEN]
@@ -1732,7 +1744,7 @@ DEF_FUNC str_method_removeprefix
     add rdi, r14
     mov rsi, r13
     sub rsi, r14
-    call str_new_heap
+    call str_new
     pop r14
     pop r13
     pop r12
@@ -1754,7 +1766,7 @@ DEF_FUNC str_method_removeprefix
 .rmpfx_copy_base:
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
-    call str_new_heap
+    call str_new
     pop r14
     pop r13
     pop r12
@@ -1827,7 +1839,7 @@ DEF_FUNC str_method_removesuffix
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
     sub rsi, r14
-    call str_new_heap
+    call str_new
     pop r14
     pop r13
     pop r12
@@ -1849,7 +1861,7 @@ DEF_FUNC str_method_removesuffix
 .rmsfx_copy_base:
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r13
-    call str_new_heap
+    call str_new
     pop r14
     pop r13
     pop r12

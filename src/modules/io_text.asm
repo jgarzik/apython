@@ -12,6 +12,7 @@
 %include "io.inc"
 
 ; --- from io.asm / io_buffered.asm / io_buffered_types.asm / io_text_codec.asm ---
+extern mem_fits
 extern io_unsupported_type
 extern io_bufferedreader_type
 extern io_bufferedwriter_type
@@ -212,7 +213,7 @@ TCBF_FRAME equ 16               ; + 1 push = 24? Use 24!
 TCBF_FRAME_A equ 24             ; + 1 push = 32, 16-aligned
 DEF_FUNC tw_check_buf_fast, TCBF_FRAME_A
     push rbx
-    and dword [rdi + PyTextIOWrapperObject.t_flags], ~TW_FAST_BUF
+    TW_CLEAR rdi, TW_FAST_BUF
     mov qword [rdi + PyTextIOWrapperObject.t_buf_dict_ver], 0
     V_TEST_PTR rsi, rax
     ja .tcbf_done
@@ -258,10 +259,10 @@ DEF_FUNC tw_check_buf_fast, TCBF_FRAME_A
     mov rcx, [rbp - TCBF_DICT]
     mov rax, [rcx + PyDictObject.dk_version]
     mov [rdi + PyTextIOWrapperObject.t_buf_dict_ver], rax
-    or dword [rdi + PyTextIOWrapperObject.t_flags], TW_FAST_BUF
+    TW_SET rdi, TW_FAST_BUF
     jmp .tcbf_done
 .tcbf_nodict:
-    or dword [rdi + PyTextIOWrapperObject.t_flags], TW_FAST_BUF
+    TW_SET rdi, TW_FAST_BUF
 .tcbf_done:
     pop rbx
     leave
@@ -440,7 +441,7 @@ END_FUNC tw_reset_decoded
 DEF_FUNC tw_reset_snapshot, 8   ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_HAS_SNAPSHOT
+    TW_CLEAR rbx, TW_HAS_SNAPSHOT
     mov qword [rbx + PyTextIOWrapperObject.t_snapshot_flg], 0
     mov rdi, [rbx + PyTextIOWrapperObject.t_snapshot_b]
     test rdi, rdi
@@ -718,7 +719,8 @@ DEF_FUNC tw_writeflush, TWF_FRAME
 END_FUNC tw_writeflush
 
 ;; ============================================================================
-;; tw_pending_append(rdi = self, rsi = src, rdx = len) -> rax = 0 ok, -1 OOM
+;; tw_pending_append(rdi = self, rsi = src, rdx = len)
+;;   -> rax = the new t_pending_len, -1 OOM
 ;; Appends bytes to t_pending_buf under OBJ_LOCK (doubling growth from 8192).
 ;; ============================================================================
 TPA_SRC   equ 8
@@ -776,8 +778,8 @@ DEF_FUNC_LOCAL tw_pending_append, TPA_FRAME_A
 .tpa_memcpy:
     call ap_memcpy
 .tpa_ok:
+    mov rax, [rbx + PyTextIOWrapperObject.t_pending_len]
     OBJ_UNLOCK rbx
-    xor eax, eax
     pop rbx
     leave
     ret
@@ -870,7 +872,6 @@ DEF_FUNC textiowrapper_write_utf8, TWW_FRAME_A
     call tw_pending_append
     test rax, rax
     js .tww_oom
-    mov rax, [rbx + PyTextIOWrapperObject.t_pending_len]
     cmp rax, [rbx + PyTextIOWrapperObject.t_chunk_size]
     jl .tww_ret_nchr
     mov rdi, rbx
@@ -1176,7 +1177,6 @@ DEF_FUNC textiowrapper_write_utf8, TWW_FRAME_A
     call tw_pending_append
     test rax, rax
     js .tww_oom
-    mov rax, [rbx + PyTextIOWrapperObject.t_pending_len]
     cmp rax, [rbx + PyTextIOWrapperObject.t_chunk_size]
     jge .tww_do_flush
     test qword [rbp - TWW_FLUSH], 1
@@ -1347,7 +1347,7 @@ DEF_FUNC_LOCAL tw_read_chunk, TRC_FRAME
     mov qword [rbp - TRC_PBUF], 0
     mov qword [rbp - TRC_INOBJ], 0
 
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_READ
+    TW_SET rbx, TW_HAS_READ
 
     ; --- FAST PATH ---
     ; Inline native utf-8/ascii/latin-1 strict decoder + exact buffered stream!
@@ -1439,7 +1439,7 @@ DEF_FUNC_LOCAL tw_read_chunk, TRC_FRAME
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], rax
     mov rax, [rbp - TRC_PFLG]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
 .trc_fast_done:
     mov rdi, [rbp - TRC_RAW]
@@ -1600,7 +1600,7 @@ DEF_FUNC_LOCAL tw_read_chunk, TRC_FRAME
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], r12
     mov rax, [rbp - TRC_PFLG]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
 .trc_gen_done:
     mov rdi, [rbp - TRC_PBUF]
@@ -2277,6 +2277,11 @@ DEF_FUNC tw_read_core, TRD_FRAME
     add r9, r9
     jmp .trd_app_dbl
 .trd_app_realloc:
+    mov rdi, r9
+    mov rsi, rcx
+    call mem_fits
+    ERR_NULL .trd_fail
+    mov rcx, rsi
     mov [rbp - TRD_CAP], r9
     push r8
     push rcx

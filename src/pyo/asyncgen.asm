@@ -37,8 +37,10 @@ extern builtin_func_new
 extern type_is_subtype
 extern type_is_exc_subclass
 extern deprecation_warn
-extern type_call
 extern gen_throw
+extern gen_throw_args
+extern obj_incref
+extern obj_call_n
 extern async_gen_type
 extern async_gen_wrapped_type
 extern async_gen_asend_type
@@ -92,18 +94,6 @@ DEF_FUNC ags_iternext
     jnz .agsi_active
     cmp qword [r12 + PyGenObject.ag_running_async], 0
     jne .agsi_already_running
-    cmp qword [r12 + PyGenObject.gi_started], 0
-    jne .agsi_claim_async
-    mov rax, [rbx + AsyncGenASend.ags_sendval]
-    test rax, rax
-    jz .agsi_claim_async
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .agsi_claim_async
-    mov dword [rbx + AsyncGenASend.ags_state], 2
-    FAIL exc_TypeError_type, "can't send non-None value to a just-started async generator", .agsi_error
-
-.agsi_claim_async:
     mov qword [r12 + PyGenObject.ag_running_async], 1
     mov dword [rbx + AsyncGenASend.ags_state], 1
 
@@ -112,6 +102,22 @@ DEF_FUNC ags_iternext
     mov rdi, [r12 + PyGenObject.gi_frame]
     test rdi, rdi
     jz .agsi_gen_exhausted
+
+    ; Only None can start it.
+    cmp qword [r12 + PyGenObject.gi_started], 0
+    jne .agsi_can_send
+    mov rdi, [rbx + AsyncGenASend.ags_sendval]
+    test rdi, rdi
+    jz .agsi_can_send
+    LOAD_NONE rcx
+    cmp rdi, rcx
+    je .agsi_can_send
+    mov qword [rbx + AsyncGenASend.ags_sendval], 0
+    DECREF_V rdi, rcx
+    mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov dword [rbx + AsyncGenASend.ags_state], 2
+    FAIL exc_TypeError_type, "can't send non-None value to a just-started async generator", .agsi_error
+.agsi_can_send:
 
     ; Atomically claim gi_running (0 -> 1) before resuming across threads
     xor eax, eax
@@ -196,6 +202,7 @@ DEF_FUNC ags_iternext
     jne .agsi_aclose_return_none
 
     ; Raise StopAsyncIteration
+    mov qword [r12 + PyGenObject.ag_closed], 1
     lea rdi, [rel exc_StopAsyncIteration_type]
     xor esi, esi
     xor edx, edx
@@ -208,9 +215,7 @@ DEF_FUNC ags_iternext
     leave
     ret
 .agsi_aclose_return_none:
-    LOAD_NONE rax
-    INCREF rax
-    mov [rbx + AsyncGenASend.gi_return_value], rax
+    ; gi_return_value stays 0: None, and by name a StopIteration without one.
     RET_NULL
     pop r12
     pop rbx
@@ -241,6 +246,8 @@ DEF_FUNC ags_iternext
     mov qword [r12 + PyGenObject.gi_frame], 0
     call frame_free
 .agsi_body_raised_closed:
+    mov rdi, r12
+    call agen_note_exit
     mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
     ; During aclose(), swallow GeneratorExit / StopAsyncIteration and return None.
@@ -325,6 +332,7 @@ DEF_FUNC ags_iternext
     mov dword [rbx + AsyncGenASend.ags_state], 2
     cmp dword [rbx + AsyncGenASend.ags_aclose], 0
     jne .agsi_aclose_return_none
+    mov qword [r12 + PyGenObject.ag_closed], 1
     lea rdi, [rel exc_StopAsyncIteration_type]
     xor esi, esi
     xor edx, edx
@@ -372,6 +380,36 @@ DEF_FUNC ags_iternext
     leave
     ret
 END_FUNC ags_iternext
+
+;; ============================================================================
+;; agen_note_exit(rdi = an async generator) -> nothing
+;; It is closed if the pending exception says it ended: StopAsyncIteration or
+;; GeneratorExit.
+;; ============================================================================
+DEF_FUNC_LOCAL agen_note_exit, 8        ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ret
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .closed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_GeneratorExit_type]
+    call type_is_subtype
+    test eax, eax
+    jz .ret
+.closed:
+    mov qword [rbx + PyGenObject.ag_closed], 1
+.ret:
+    pop rbx
+    leave
+    ret
+END_FUNC agen_note_exit
 
 ;; ============================================================================
 ;; ags_iter_self(AsyncGenASend *self) -> self with INCREF
@@ -445,12 +483,8 @@ DEF_FUNC ags_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     mov qword [rbx + AsyncGenASend.ags_sendval], 0
     DECREF_V rdi, rsi
 
-    ; Release ag_running_async if this awaitable is being dropped while active
-    cmp dword [rbx + AsyncGenASend.ags_state], 1
-    jne .agsd_not_active
-    mov rax, [rbx + AsyncGenASend.ags_gen]
-    mov qword [rax + PyGenObject.ag_running_async], 0
-.agsd_not_active:
+    ; The generator stays "already running" when an awaitable is dropped in the
+    ; middle of its await, as in CPython.
     ; DECREF the async generator
     mov rdi, [rbx + AsyncGenASend.ags_gen]
     call obj_decref
@@ -482,8 +516,9 @@ END_FUNC ags_dealloc
 ;; makes the next drive resume it rather than throw again.
 ;; Fails: 0?
 ;; ============================================================================
-AGT_EXC   equ 8             ; the exception, across gen_throw
-AGT_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+AGT_ARGS   equ 8            ; athrow's arguments, a tuple
+AGT_RESULT equ 16           ; what it gave, across their release
+AGT_FRAME  equ 16           ; + 2 pushes = 32, 16-aligned
 DEF_FUNC agt_iternext, AGT_FRAME
     push rbx
     push r12
@@ -494,45 +529,39 @@ DEF_FUNC agt_iternext, AGT_FRAME
     mov eax, [rbx + AsyncGenASend.ags_state]
     cmp eax, 2
     jae .agt_reuse
+    mov r12, [rbx + AsyncGenASend.ags_gen]
+    cmp qword [r12 + PyGenObject.gi_frame], 0
+    je .agt_finished                    ; nothing to throw into: just None
     cmp eax, 1
     je .agt_resume
 
-    mov r12, [rbx + AsyncGenASend.ags_gen]
     cmp qword [r12 + PyGenObject.ag_running_async], 0
     jne .agt_already_running
+    cmp qword [r12 + PyGenObject.ag_closed], 0
+    jne .agt_closed
     mov qword [r12 + PyGenObject.ag_running_async], 1
     mov dword [rbx + AsyncGenASend.ags_state], 1
     mov dword [rbx + AsyncGenASend.ags_started], 1
 
-    ; The exception is consumed here: gen_throw takes its own reference, and
-    ; leaving it in place would make .agt_resume push it as a SENT value.
+    ; Consumed here: left in place, .agt_resume would push it as a SENT value.
     mov rsi, [rbx + AsyncGenASend.ags_sendval]
     mov qword [rbx + AsyncGenASend.ags_sendval], 0
     test rsi, rsi
     jz .agt_close
 
-    ; Deferred validation for athrow(None)
-    LOAD_NONE rcx
-    cmp rsi, rcx
-    jne .agt_throw_valid
-    mov rdi, rsi
-    call obj_decref
-    mov qword [r12 + PyGenObject.ag_running_async], 0
-    mov dword [rbx + AsyncGenASend.ags_state], 2
-    FAIL exc_TypeError_type, "exceptions must be classes or instances deriving from BaseException, not NoneType", .agt_null
-.agt_throw_valid:
-
-    mov [rbp - AGT_EXC], rsi    ; a frame slot, not a push: a lone push would
-                                ; leave gen_throw -- and every finally body it
-                                ; runs -- called eight bytes out
+    ; The arguments are looked at only now.
+    mov [rbp - AGT_ARGS], rsi
+    mov rdx, [rsi + PyTupleObject.ob_size]
+    lea rax, [rdx - 1]
+    cmp rax, 2
+    ja .agt_bad_count
+    mov rsi, [rsi + PyTupleObject.ob_item]
     mov rdi, r12
-    call gen_throw
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - AGT_EXC]
-    DECREF_V rdi, rsi
-    add rsp, 8
-    pop rax
+    call gen_throw_args
+    mov [rbp - AGT_RESULT], rax
+    mov rdi, [rbp - AGT_ARGS]
+    call obj_decref
+    mov rax, [rbp - AGT_RESULT]
 
     test rax, rax
     jz .agt_throw_done
@@ -556,14 +585,28 @@ DEF_FUNC agt_iternext, AGT_FRAME
     DECREF_REG rdi
     jmp .agt_null
 
+.agt_bad_count:
+    ; Which uses nothing up.
+    mov rdi, rdx
+    lea rsi, [rel aat_name]
+    call throw_args_check               ; err: always
+    mov rdi, [rbp - AGT_ARGS]
+    call obj_decref
+    jmp .agt_null
+
 .agt_throw_done:
     ; The generator finished.  If it did not handle the throw its exception
     ; is pending and belongs to the awaiting frame; if it swallowed it and
     ; returned, the athrow ends the way an exhausted iteration does.
+    mov rdi, r12
+    call agen_note_exit
     mov qword [r12 + PyGenObject.ag_running_async], 0
     mov dword [rbx + AsyncGenASend.ags_state], 2
     cmp qword [gs:ThreadState.current_exception], 0
     jne .agt_null
+.agt_closed:
+    mov qword [r12 + PyGenObject.ag_closed], 1
+    mov dword [rbx + AsyncGenASend.ags_state], 2
     lea rdi, [rel exc_StopAsyncIteration_type]
     xor esi, esi
     xor edx, edx
@@ -573,12 +616,11 @@ DEF_FUNC agt_iternext, AGT_FRAME
     jmp .agt_null
 
 .agt_close:
-    ; aclose(): if already exhausted or never started, close frame and return None.
+    ; aclose(): if never started, close frame and return None.
     ; Otherwise throw GeneratorExit via gen_throw so `finally: await ...` can
     ; suspend and resume cleanly across event loop turns.
+    mov qword [r12 + PyGenObject.ag_closed], 1
     mov rdi, [r12 + PyGenObject.gi_frame]
-    test rdi, rdi
-    jz .agt_close_none
     cmp qword [r12 + PyGenObject.gi_started], 0
     jne .agt_close_throw
     mov qword [r12 + PyGenObject.gi_frame], 0
@@ -625,12 +667,11 @@ DEF_FUNC agt_iternext, AGT_FRAME
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .agt_close_ret_none:
-    LOAD_NONE rax
-    INCREF rax
-    mov [rbx + AsyncGenASend.gi_return_value], rax
+    ; gi_return_value stays 0: None, and by name a StopIteration without one.
     jmp .agt_null
 .agt_close_none:
     mov qword [r12 + PyGenObject.ag_running_async], 0
+.agt_finished:
     mov dword [rbx + AsyncGenASend.ags_state], 2
     jmp .agt_close_ret_none
 
@@ -658,18 +699,22 @@ DEF_FUNC agt_iternext, AGT_FRAME
 .agt_resume:
     ; The throw has been delivered and the generator suspended on an await of
     ; its own; from here it is an ordinary resume, which is asend's job.
-    pop r12
-    pop rbx
-    leave
-    jmp ags_iternext
+    mov rdi, rbx
+    call ags_iternext                   ; err: its 0 is this one's too
+    cmp dword [rbx + AsyncGenASend.ags_aclose], 0
+    jne .agt_out
+    ; CPython's athrow() is never used up once it has suspended: driving it
+    ; again resumes the generator.
+    mov dword [rbx + AsyncGenASend.ags_state], 1
+    jmp .agt_out
 
 .agt_reuse:
     FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agt_null
 END_FUNC agt_iternext
 
 ;; ============================================================================
-;; async_gen_athrow_new(rdi = the async generator, rsi = the exception Value
-;;                      or 0 for aclose) -> rax = the awaitable, owned
+;; async_gen_athrow_new(rdi = the async generator, rsi = athrow's arguments, a
+;;                      tuple, or 0 for aclose) -> rax = the awaitable, owned
 ;; ============================================================================
 DEF_FUNC async_gen_athrow_new               ; 2 pushes, so rsp is 16-aligned
     push rbx
@@ -715,14 +760,21 @@ END_FUNC async_gen_athrow_new
 ;; which is what makes `await` on it legal.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC _agen_aclose_impl
+ACI_GEN   equ 8
+ACI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC _agen_aclose_impl, ACI_FRAME
     cmp rsi, 1
     jne .arity
     mov rdi, [rdi]
     call _agen_check_receiver
     ERR_NULL .fail
+    mov [rbp - ACI_GEN], rax
     mov rdi, rax
-    xor esi, esi                ; no exception: this is a close
+    extern async_gen_init_hooks
+    call async_gen_init_hooks
+    ERR_NULL .fail
+    mov rdi, [rbp - ACI_GEN]
+    xor esi, esi                ; no arguments: this is a close
     call async_gen_athrow_new
 .fail:
     leave
@@ -740,235 +792,93 @@ END_FUNC _agen_aclose_impl
 ;; carrying the exception rather than the GeneratorExit aclose implies.
 ;; Fails: 0
 ;; ============================================================================
-AAT_EXC   equ 8             ; the exception throw_args_exc settled on
-AAT_OWNED equ 16            ; non-zero when AAT_EXC is a reference of ours
+AAT_ARGS  equ 8
+AAT_N     equ 16
 AAT_RECV  equ 24            ; the async generator
 AAT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC _agen_athrow_impl, AAT_FRAME
-    ; The receiver first, as a method descriptor checks it: nothing below
-    ; should be built for an object that cannot take it.
-    mov [rbp - AAT_RECV], rsi           ; nargs, across the check
-    mov [rbp - AAT_EXC], rdi            ; args, likewise
+    mov [rbp - AAT_N], rsi
+    mov [rbp - AAT_ARGS], rdi
     mov rdi, [rdi]
     call _agen_check_receiver
     ERR_NULL .out
-    mov rdi, [rbp - AAT_EXC]
-    mov rsi, [rbp - AAT_RECV]
     mov [rbp - AAT_RECV], rax
-    add rdi, 8                          ; self is not one of them
-    dec rsi
-    ; CPython defers validating athrow(None) until the awaitable is actually driven.
-    cmp rsi, 1
-    jne .aat_validate
-    mov rax, [rdi]
-    LOAD_NONE rcx
-    cmp rax, rcx
-    jne .aat_validate
-    mov rdi, [rbp - AAT_RECV]
-    mov rsi, rax
-    call async_gen_athrow_new
-    jmp .out
-.aat_validate:
-    lea rdx, [rel aat_name]
-    lea rcx, [rel aat_deprecated]
-    call throw_args_exc
+    ; Only the deprecated spelling is remarked on here.  What the arguments
+    ; are is looked at when the awaitable is driven.
+    cmp qword [rbp - AAT_N], 2
+    jbe .hooks
+    lea rdi, [rel aat_deprecated]
+    call deprecation_warn
     ERR_NULL .out
-    mov [rbp - AAT_EXC], rax
-    mov [rbp - AAT_OWNED], rdx
+.hooks:
+    mov rdi, [rbp - AAT_RECV]
+    call async_gen_init_hooks
+    ERR_NULL .out
+    mov rdi, [rbp - AAT_N]
+    dec rdi
+    extern tuple_new
+    call tuple_new
+    mov rcx, [rbp - AAT_N]
+    mov rsi, [rbp - AAT_ARGS]
+    mov rdi, [rax + PyTupleObject.ob_item]
+.copy:
+    dec rcx
+    jz .copied
+    mov rdx, [rsi + rcx*8]
+    INCREF_V rdx, r8
+    mov [rdi + rcx*8 - 8], rdx
+    jmp .copy
+.copied:
+    mov [rbp - AAT_ARGS], rax
     mov rdi, [rbp - AAT_RECV]
     mov rsi, rax
-    call async_gen_athrow_new
-    cmp qword [rbp - AAT_OWNED], 0
-    je .out
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - AAT_EXC]
+    call async_gen_athrow_new           ; takes its own reference
+    mov rdi, [rbp - AAT_ARGS]
+    mov [rbp - AAT_ARGS], rax
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - AAT_ARGS]
 .out:
     leave
     ret
 END_FUNC _agen_athrow_impl
 
 ;; ============================================================================
-;; throw_args_exc(rdi = the arguments after self, rsi = how many,
-;;                rdx = the method's name, a C string,
-;;                rcx = the deprecation message, a C string)
-;;   -> rax = the exception, a class or an instance; edx = 1 when rax is a
-;;      new reference the caller must drop, 0 when it is borrowed from args
+;; throw_args_check(rdi = how many arguments follow self, rsi = the method's
+;;                  name, rdx = the message for its deprecated spelling)
+;;   -> eax = 1
 ;;
-;; The argument handling generator.throw(), coroutine.throw() and
-;; agen.athrow() share -- CPython's _gen_throw: typ[, val[, tb]], the two
-;; longer spellings deprecated, the traceback accepted (None or a traceback)
-;; and otherwise ignored as it is everywhere else in this tree, and the pair
-;; normalized the way PyErr_NormalizeException does.  A class with no value
-;; is answered as the class; the thrower instantiates it.
-;;
-;; Every refusal answers rax = 0 with the exception pending.
+;; What generator.throw(), coroutine.throw() and the async generator's
+;; awaitables ask of typ[, val[, tb]] before anything looks at them: their
+;; number, and a warning for the two longer spellings.
 ;; Fails: 0
 ;; ============================================================================
-TA_ARGS  equ 8
-TA_N     equ 16
-TA_NAME  equ 24
-TA_EXC   equ 32             ; typ, borrowed until something is built
-TA_VAL   equ 40             ; val, or 0 for absent / None
-TA_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
-global throw_args_exc
-DEF_FUNC throw_args_exc, TA_FRAME
-    mov [rbp - TA_ARGS], rdi
-    mov [rbp - TA_N], rsi
-    mov [rbp - TA_NAME], rdx
-    mov qword [rbp - TA_VAL], 0
-    cmp rsi, 1
+TA_N     equ 8
+TA_NAME  equ 16
+TA_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
+DEF_FUNC throw_args_check, TA_FRAME
+    mov [rbp - TA_N], rdi
+    mov [rbp - TA_NAME], rsi
+    cmp rdi, 1
     jl .arity
-    cmp rsi, 3
+    cmp rdi, 3
     jg .arity
-    mov rax, [rdi]
-    mov [rbp - TA_EXC], rax
-    cmp rsi, 1
-    je .classify
-
-    ; CPython warns before it does anything else, and a suite that turns
-    ; warnings into errors reads that as the deprecation firing.  The warning
-    ; runs Python code: nothing may be live in a register across it.
-    mov rdi, rcx
+    jb .maybe_warn
+.warn:
+    mov rdi, rdx
     call deprecation_warn
-    test eax, eax
-    jz .raised                  ; a filter made it an error
-    mov rdi, [rbp - TA_ARGS]
-    mov rax, [rdi + 8]
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .no_value                ; None is no value at all
-    mov [rbp - TA_VAL], rax
-.no_value:
-    cmp qword [rbp - TA_N], 3
-    jl .classify
-    mov rax, [rdi + 16]         ; the traceback: None, or one
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .classify
-    V_TEST_PTR rax, rcx
-    ja .bad_tb
-    mov rcx, [rax + PyObject.ob_type]
-    extern traceback_type
-    lea rdx, [rel traceback_type]
-    cmp rcx, rdx
-    jne .bad_tb
-
-.classify:
-    ; It has to BE an exception class or instance.  The thrower is going to
-    ; raise it, and a type_call would otherwise jump through whatever sits at
-    ; tp_call in an object of another shape -- `athrow(5, 6)` was a segfault
-    ; from ordinary Python.  A class is anything whose type is a metatype,
-    ; not one of the three metatypes we ship by pointer.
-    mov rax, [rbp - TA_EXC]
-    V_TEST_PTR rax, rcx
-    ja .not_an_exception
-    mov rcx, [rax + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jnz .a_class
-
-    ; An INSTANCE: its type must derive from BaseException, and a separate
-    ; value is refused rather than used.
-    mov rdi, rcx
-    call type_is_exc_subclass
-    test eax, eax
-    jz .not_an_exception
-    cmp qword [rbp - TA_VAL], 0
-    jne .separate_value
-    jmp .borrowed
-
-.a_class:
-    mov rdi, rax
-    call type_is_exc_subclass
-    test eax, eax
-    jz .not_an_exception
-    mov rdx, [rbp - TA_VAL]
-    test rdx, rdx
-    jz .borrowed
-
-    ; A value that is ALREADY an instance of the class is the exception, not
-    ; an argument to build one from -- _PyErr_SetObject's rule, and without it
-    ; `athrow(ValueError, ValueError('z'))` raised ValueError(ValueError('z')).
-    V_TEST_PTR rdx, rcx
-    ja .build_one
-    mov rdi, [rdx + PyObject.ob_type]
-    mov rsi, [rbp - TA_EXC]
-    call type_is_subtype
-    test eax, eax
-    jz .not_instance
-    mov rax, [rbp - TA_VAL]
-    mov [rbp - TA_EXC], rax
-    jmp .borrowed
-
-.not_instance:
-    ; A tuple is the argument list, anything else the one argument.
-    mov rdx, [rbp - TA_VAL]
-    mov rdi, [rdx + PyObject.ob_type]
-    extern tuple_type
-    lea rsi, [rel tuple_type]
-    call type_is_subtype
-    test eax, eax
-    jz .build_one
-    mov rdx, [rbp - TA_VAL]
-    mov rdi, [rbp - TA_EXC]
-    mov rsi, [rdx + PyTupleObject.ob_item]
-    mov rdx, [rdx + PyTupleObject.ob_size]
-    jmp .build
-.build_one:
-    mov rdi, [rbp - TA_EXC]
-    lea rsi, [rbp - TA_VAL]     ; a one-Value array
-    mov edx, 1
-.build:
-    call type_call
-    ERR_NULL .raised
-    ; Verify the constructed object is an instance of BaseException.
-    V_TEST_PTR rax, rcx
-    ja .ta_bad_exc_inst
-    push rax
-    sub rsp, 8
-    mov rdi, [rax + PyObject.ob_type]
-    call type_is_exc_subclass
-    add rsp, 8
-    pop rdi
-    test eax, eax
-    jz .ta_bad_exc_inst_ptr
-    mov rax, rdi
-    mov edx, 1                  ; ours: the caller drops it
+    ERR_NULL .raised            ; a filter made it an error
+.ok:
+    mov eax, 1
     leave
     ret
-.ta_bad_exc_inst:
-    mov rdi, rax
-.ta_bad_exc_inst_ptr:
-    DECREF_V rdi, rcx
-    FAIL exc_TypeError_type, "calling exception class should have returned an instance of BaseException", .raised
-
-.borrowed:
-    mov rax, [rbp - TA_EXC]
-    xor edx, edx
-    leave
-    ret
-
+.maybe_warn:
+    cmp rdi, 2
+    je .warn
+    jmp .ok
 .raised:
-    ; The warning filter or the type refused; its exception is the caller's.
     RET_NULL
     leave
     ret
-
-.separate_value:
-    FAIL exc_TypeError_type, "instance exception may not have a separate value", .raised
-
-.bad_tb:
-    FAIL exc_TypeError_type, "throw() third argument must be a traceback object", .raised
-
-.not_an_exception:
-    mov rsi, [rbp - TA_EXC]
-    CSTRING rdi, `exceptions must be classes or instances deriving from BaseException, not \x01`
-    extern set_type_error_with_name
-    call set_type_error_with_name
-    jmp .raised
 
 .arity:
     ; _PyArg_CheckPositional's wording, which names the count it got.
@@ -993,11 +903,187 @@ DEF_FUNC throw_args_exc, TA_FRAME
     TS_LEA rsi, ts_errbuf
     call set_exception
     jmp .raised
-END_FUNC throw_args_exc
+END_FUNC throw_args_check
+
+;; ============================================================================
+;; throw_make_exc(rdi = Value *args, rsi = how many, 1 to 3)
+;;   -> rax = the exception instance they name, owned, its __traceback__ set;
+;;      or 0 with edx = 1 when building it raised, and edx = 0 when the
+;;      arguments are no exception at all
+;;
+;; CPython's _gen_throw after `throw_here`: typ[, val[, tb]], where None stands
+;; for an absent val or tb.  The two failures differ: what a constructor raised
+;; is thrown into the generator, and a bad argument leaves it alone.
+;; Fails: 0
+;; ============================================================================
+TM_EXC   equ 8              ; typ, borrowed until something is built
+TM_VAL   equ 16             ; val, or 0 for absent / None
+TM_TB    equ 24             ; tb, or 0 for absent / None
+TM_CLASS equ 32             ; typ, when it was called
+TM_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
+DEF_FUNC throw_make_exc, TM_FRAME
+    mov rax, [rdi]
+    mov [rbp - TM_EXC], rax
+    mov qword [rbp - TM_VAL], 0
+    mov qword [rbp - TM_TB], 0
+    LOAD_NONE rcx
+    cmp rsi, 1
+    je .classify
+    mov rax, [rdi + ARG1]
+    cmp rax, rcx
+    je .no_value                ; None is no value at all
+    mov [rbp - TM_VAL], rax
+.no_value:
+    cmp rsi, 3
+    jl .classify
+    mov rax, [rdi + ARG2]
+    cmp rax, rcx
+    je .classify
+    V_TEST_PTR rax, rcx
+    ja .bad_tb
+    mov [rbp - TM_TB], rax
+    mov rax, [rax + PyObject.ob_type]
+    extern traceback_type
+    IS_TYPE rax, traceback_type
+    jne .bad_tb
+
+.classify:
+    ; It has to BE an exception class or instance.  A class is anything whose
+    ; type is a metatype, not one of the three metatypes we ship by pointer.
+    mov rax, [rbp - TM_EXC]
+    V_TEST_PTR rax, rcx
+    ja .not_an_exception
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jnz .a_class
+
+    ; An INSTANCE: its type must derive from BaseException, and a separate
+    ; value is refused rather than used.
+    mov rdi, rcx
+    call type_is_exc_subclass
+    test eax, eax
+    jz .not_an_exception
+    cmp qword [rbp - TM_VAL], 0
+    jne .separate_value
+    mov rdi, [rbp - TM_EXC]
+    call obj_incref
+    cmp qword [rbp - TM_TB], 0
+    je .done                    ; it keeps the traceback it has
+    jmp .set_tb
+
+.a_class:
+    mov rdi, rax
+    call type_is_exc_subclass
+    test eax, eax
+    jz .not_an_exception
+    mov rdx, [rbp - TM_VAL]
+    test rdx, rdx
+    jz .build_none
+
+    ; A value that is ALREADY an instance of the class is the exception, not
+    ; an argument to build one from -- _PyErr_SetObject's rule, and without it
+    ; `athrow(ValueError, ValueError('z'))` raised ValueError(ValueError('z')).
+    V_TEST_PTR rdx, rcx
+    ja .build_one
+    mov rdi, [rdx + PyObject.ob_type]
+    mov rsi, [rbp - TM_EXC]
+    call type_is_subtype
+    test eax, eax
+    jz .not_instance
+    mov rdi, [rbp - TM_VAL]
+    mov [rbp - TM_EXC], rdi
+    call obj_incref
+    jmp .set_tb
+
+.not_instance:
+    ; A tuple is the argument list, anything else the one argument.
+    mov rdx, [rbp - TM_VAL]
+    mov rdi, [rdx + PyObject.ob_type]
+    extern tuple_type
+    lea rsi, [rel tuple_type]
+    call type_is_subtype
+    test eax, eax
+    jz .build_one
+    mov rdx, [rbp - TM_VAL]
+    mov rsi, [rdx + PyTupleObject.ob_item]
+    mov rdx, [rdx + PyTupleObject.ob_size]
+    jmp .build
+.build_none:
+    xor esi, esi
+    xor edx, edx
+    jmp .build
+.build_one:
+    lea rsi, [rbp - TM_VAL]     ; a one-Value array
+    mov edx, 1
+.build:
+    mov rdi, [rbp - TM_EXC]
+    mov [rbp - TM_CLASS], rdi
+    call obj_call_n
+    ERR_NULL .building_raised
+    mov [rbp - TM_EXC], rax
+    ; A class is free to answer something else.
+    V_TEST_PTR rax, rcx
+    ja .not_built
+    mov rdi, [rax + PyObject.ob_type]
+    call type_is_exc_subclass
+    test eax, eax
+    jz .not_built
+.set_tb:
+    mov rax, [rbp - TM_EXC]
+    mov rdi, [rbp - TM_TB]
+    test rdi, rdi
+    jz .swap_tb
+    call obj_incref
+    mov rax, [rbp - TM_EXC]
+    mov rdi, [rbp - TM_TB]
+.swap_tb:
+    xchg rdi, [rax + PyExceptionObject.exc_tb]
+    test rdi, rdi
+    jz .done
+    call obj_decref
+.done:
+    mov rax, [rbp - TM_EXC]
+    xor edx, edx
+    leave
+    ret
+
+.not_built:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "calling %R should have returned an instance of BaseException, not %T"
+    mov rdx, [rbp - TM_CLASS]
+    mov rcx, [rbp - TM_EXC]
+    extern exc_format
+    call exc_format
+    mov rdi, [rbp - TM_EXC]
+    DECREF_V rdi, rcx
+.building_raised:
+    RET_NULL
+    mov edx, 1
+    leave
+    ret
+
+.separate_value:
+    SET_EXC exc_TypeError_type, "instance exception may not have a separate value"
+    jmp .bad
+.bad_tb:
+    SET_EXC exc_TypeError_type, "throw() third argument must be a traceback object"
+    jmp .bad
+.not_an_exception:
+    mov rsi, [rbp - TM_EXC]
+    CSTRING rdi, `exceptions must be classes or instances deriving from BaseException, not \x01`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+.bad:
+    RET_NULL
+    xor edx, edx
+    leave
+    ret
+END_FUNC throw_make_exc
 
 section .rodata
 aat_name: db "athrow", 0
 agtt_name: db "throw", 0
+agtt_deprecated: db "the (type, exc, tb) signature of throw() is deprecated, use the single-arg signature instead.", 0
 aat_deprecated: db "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.", 0
 section .bss
 section .text
@@ -1141,6 +1227,16 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     je .agss_go
     cmp dword [rax + AsyncGenASend.ags_started], 0
     jne .agss_store             ; already thrown: this is an ordinary resume
+    ; What agt_iternext refuses, it refuses whatever is sent.
+    cmp dword [rax + AsyncGenASend.ags_state], 2
+    jae .agss_go
+    mov rcx, [rax + AsyncGenASend.ags_gen]
+    cmp qword [rcx + PyGenObject.gi_frame], 0
+    je .agss_go
+    cmp qword [rcx + PyGenObject.ag_running_async], 0
+    jne .agss_go
+    cmp qword [rcx + PyGenObject.ag_closed], 0
+    jne .agss_go
     FAIL exc_RuntimeError_type, "can't send non-None value to a just-started coroutine", .agss_propagate
 
 .agss_asend:
@@ -1184,26 +1280,14 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .agss_propagate
 
-    ; The item, and with it the end of this awaitable: a second send() on the
-    ; same asend is the reuse CPython refuses.  Only the name path marks it,
-    ; because op_send reads state 1 and gi_return_value for its own
-    ; exhaustion arm and must keep finding them.
+    ; The item.
     mov rcx, [rbp - AGSS_SELF]
     mov rsi, [rcx + AsyncGenASend.gi_return_value]
     mov qword [rcx + AsyncGenASend.gi_return_value], 0   ; the reference moves
     mov [rbp - AGSS_VAL], rsi   ; ...to here, and is released below
-    mov dword [rcx + AsyncGenASend.ags_state], 2
     lea rdi, [rel exc_StopIteration_type]
-    test rsi, rsi
-    jz .agss_no_val
-    ; A bare StopIteration for None, as a generator returning None raises,
-    ; so str(e) is "" rather than "None".
-    LOAD_NONE rax
-    cmp rsi, rax
-    jne .agss_have_val
-.agss_no_val:
-    xor esi, esi
-.agss_have_val:
+    ; A yielded None is an argument like another, StopIteration(None); 0 is the
+    ; StopIteration() of an aclose().
     call exc_new
     ; exc_new took a reference of its own, so the one moved out of the
     ; wrapper is this function's to drop.  Leaving it held leaked the yielded
@@ -1251,11 +1335,15 @@ END_FUNC ags_send_core
 AGTT_SELF  equ 8
 AGTT_GEN   equ 16
 AGTT_VAL   equ 24           ; the unwrapped yield, across the box's release
-AGTT_FRAME equ 32           ; + 0 pushes = 32, 16-aligned
+AGTT_ARGS  equ 32
+AGTT_N     equ 40
+AGTT_FRAME equ 48           ; + 0 pushes = 48, 16-aligned
 global _agt_throw_impl
 DEF_FUNC _agt_throw_impl, AGTT_FRAME
-    cmp rsi, 2
-    jne .agtt_arity
+    test rsi, rsi
+    jz .agtt_receiver
+    mov [rbp - AGTT_ARGS], rdi
+    mov [rbp - AGTT_N], rsi
     mov rax, [rdi]              ; self
     V_TEST_PTR rax, rcx
     ja .agtt_receiver
@@ -1266,18 +1354,6 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     jne .agtt_receiver
 .agtt_ok:
     mov [rbp - AGTT_SELF], rax
-    ; The one argument has to be an exception class or instance, settled
-    ; before any state changes -- gen_throw reads its type without asking.
-    ; With a single argument the answer is the argument itself, borrowed.
-    mov [rbp - AGTT_VAL], rdi
-    add rdi, 8
-    mov esi, 1
-    lea rdx, [rel agtt_name]
-    xor ecx, ecx                ; no deprecated spelling to warn about
-    call throw_args_exc
-    ERR_NULL .agtt_propagate
-    mov rdi, [rbp - AGTT_VAL]
-    mov rax, [rbp - AGTT_SELF]
     mov rcx, [rax + AsyncGenASend.ags_gen]
     mov [rbp - AGTT_GEN], rcx
     mov edx, [rax + AsyncGenASend.ags_state]
@@ -1295,9 +1371,19 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; owns it, and the flag is what keeps a later drive from throwing it.
     mov dword [rax + AsyncGenASend.ags_started], 1
 
-    mov rsi, [rdi + ARG1]          ; the exception, a class or an instance
-    mov rdi, rcx
-    call gen_throw
+    ; The arguments only now: a bad one uses the awaitable up too.
+    mov rdi, [rbp - AGTT_N]
+    dec rdi
+    lea rsi, [rel agtt_name]
+    lea rdx, [rel agtt_deprecated]
+    call throw_args_check
+    ERR_NULL .agtt_finished
+    mov rdi, [rbp - AGTT_GEN]
+    mov rsi, [rbp - AGTT_ARGS]
+    add rsi, 8
+    mov rdx, [rbp - AGTT_N]
+    dec rdx
+    call gen_throw_args
     test rax, rax
     jz .agtt_finished
 
@@ -1348,9 +1434,12 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; the await as finished instead, which is CPython's rule for that mode; an
     ; athrow, and anything else, propagates.
     mov rcx, [rbp - AGTT_SELF]
-    mov rdx, [rcx + PyObject.ob_type]
-    IS_TYPE rdx, async_gen_athrow_type
-    jne .agtt_propagate
+    cmp dword [rcx + AsyncGenASend.ags_aclose], 0
+    jne .agtt_aclose
+    mov rdi, [rbp - AGTT_GEN]
+    call agen_note_exit
+    jmp .agtt_propagate
+.agtt_aclose:
     mov rdi, [gs:ThreadState.current_exception]
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_GeneratorExit_type]
@@ -1379,6 +1468,8 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     cmp dword [rcx + AsyncGenASend.ags_aclose], 0
     jne .agtt_stop_iteration
 .agtt_stop_async:
+    mov rcx, [rbp - AGTT_GEN]
+    mov qword [rcx + PyGenObject.ag_closed], 1
     lea rdi, [rel exc_StopAsyncIteration_type]
     xor esi, esi
     xor edx, edx
@@ -1388,26 +1479,17 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     jmp .agtt_propagate
 
 .agtt_stop_iteration:
-    ; Exhausted: StopIteration carrying whatever the generator returned, the
-    ; same protocol a generator's own throw() answers by name.
-    mov rcx, [rbp - AGTT_GEN]
-    mov rsi, [rcx + PyGenObject.gi_return_value]
-.agtt_stop_with:
-    ; rsi = the value the await completes with, a Value; a reference of ours
-    ; where it came from a wrapped box, and borrowed where it came from
-    ; gi_return_value -- exc_new takes its own either way.
-    lea rdi, [rel exc_StopIteration_type]
-    test rsi, rsi
-    jz .agtt_bare
-    LOAD_NONE rax
-    cmp rsi, rax
-    jne .agtt_have_val
-.agtt_bare:
+    ; A closed generator: StopIteration without a value.
     xor esi, esi
-.agtt_have_val:
-    xor edx, edx
-    call exc_new
-    mov rdi, rax
+.agtt_stop_with:
+    ; rsi = the value the await completes with, a reference of ours, or 0.
+    mov [rbp - AGTT_VAL], rsi
+    lea rdi, [rel exc_StopIteration_type]
+    call exc_new                        ; takes a reference of its own
+    mov rdi, [rbp - AGTT_VAL]
+    mov [rbp - AGTT_VAL], rax
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - AGTT_VAL]
     call exc_install
 
 .agtt_propagate:
@@ -1441,8 +1523,6 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     FAIL exc_RuntimeError_type, "cannot reuse already awaited aclose()/athrow()", .agtt_propagate
 .agtt_reuse_asend:
     FAIL exc_RuntimeError_type, "cannot reuse already awaited __anext__()/asend()", .agtt_propagate
-.agtt_arity:
-    FAIL exc_TypeError_type, "throw() takes exactly one argument", .agtt_propagate
 .agtt_receiver:
     FAIL exc_TypeError_type, "throw() requires an async generator awaitable", .agtt_propagate
 END_FUNC _agt_throw_impl
@@ -1470,11 +1550,6 @@ DEF_FUNC _ags_close_impl
     cmp rcx, rdx
     jne .agsc_receiver
 .agsc_ok:
-    cmp dword [rax + AsyncGenASend.ags_state], 1
-    jne .agsc_mark_closed
-    mov rcx, [rax + AsyncGenASend.ags_gen]
-    mov qword [rcx + PyGenObject.ag_running_async], 0
-.agsc_mark_closed:
     mov dword [rax + AsyncGenASend.ags_state], 2
     RET_NONE
     leave
@@ -1513,6 +1588,7 @@ DEF_FUNC _agen_asend_impl
 
     mov rdi, rbx
     call async_gen_iternext     ; the wrapper, with ags_sendval clear
+    ERR_NULL .done
 
     LOAD_NONE rcx
     cmp r12, rcx
@@ -1935,7 +2011,6 @@ DEF_FUNC aa_method_send, AAMS_FRAME
     mov rdi, rax
     lea rsi, [rbp - AAMS_VAL]
     mov edx, 1
-    extern obj_call_n
     call obj_call_n             ; err: tested below
     push rax
     sub rsp, 8
@@ -2364,7 +2439,7 @@ GSA_SELF  equ 8
 GSA_NAME  equ 16
 GSA_VAL   equ 24
 GSA_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-extern ap_strcmp
+extern str_data_cmp
 extern dict_get_str
 extern set_no_attribute_store
 DEF_FUNC gen_setattr, GSA_FRAME
@@ -2373,13 +2448,13 @@ DEF_FUNC gen_setattr, GSA_FRAME
     mov [rbp - GSA_VAL], rdx
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gsa_name
     mov rsi, [rbp - GSA_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gsa_qualname
     ; Known attribute in tp_dict -> "attribute '<name>' of '<type>' objects is not writable"

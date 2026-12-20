@@ -27,6 +27,9 @@ extern str_new_heap
 extern bytes_from_data
 extern bytes_utf8_check
 extern tuple_new
+extern list_append_steal
+extern list_new
+extern obj_is_true
 extern builtin_func_new
 extern obj_decref
 extern obj_as_index
@@ -204,6 +207,7 @@ sn_column_decltype:     db "column_decltype", 0
 sn_column_type:         db "column_type", 0
 sn_column_blob:         db "column_blob", 0
 sn_fetch_row:           db "fetch_row", 0
+sn_fetch_rows:          db "fetch_rows", 0
 sn_bind_count:          db "bind_count", 0
 sn_bind_name:           db "bind_name", 0
 sn_bind_null:           db "bind_null", 0
@@ -1808,6 +1812,98 @@ DEF_FUNC_LOCAL sq_fetch_row, FR_FRAME
 END_FUNC sq_fetch_row
 
 ;; ============================================================================
+;; sq_fetch_rows(rdi = args*, rsi = nargs) -> rax = (list, int)
+;; _sqlite3core.fetch_rows(stmt_h, as_bytes, maxrows) -> (rows, rc)
+;;
+;; The current row and those after it, as fetch_row reads them in mode 0 or 1,
+;; and the step that follows each.  Stops after maxrows rows if that is
+;; positive, or when a step gives something other than SQLITE_ROW.  rc is the
+;; last step's, or BAD_TEXT, with the statement still at the row that has text
+;; which is not UTF-8.
+;; ============================================================================
+SQ_BAD_TEXT equ -1
+FRS_ROW     equ 16              ; fetch_row's two arguments, also step's one
+FRS_MAX     equ 24
+FRS_ROWS    equ 32
+FRS_RC      equ 40
+FRS_FRAME   equ 48
+DEF_FUNC_LOCAL sq_fetch_rows, FRS_FRAME
+    NO_KEYWORDS_RET "_sqlite3core.fetch_rows() takes no keyword arguments", .fail
+    cmp rsi, 3
+    jne .nargs
+    mov rax, [rdi]
+    mov [rbp - FRS_ROW], rax
+    mov rax, [rdi + ARG1]
+    mov [rbp - FRS_ROW + 8], rax
+    mov esi, 2
+    call sq_arg_cint
+    ERR_M1 .fail
+    mov [rbp - FRS_MAX], rax
+    ; as_bytes may be a bool: fetch_row wants the number.
+    mov rdi, [rbp - FRS_ROW + 8]
+    call obj_is_true
+    ERR_M1 .fail
+    V_PACK_I64 rax, rcx
+    mov [rbp - FRS_ROW + 8], rax
+    xor edi, edi
+    call list_new
+    mov [rbp - FRS_ROWS], rax
+
+.loop:
+    lea rdi, [rbp - FRS_ROW]
+    mov esi, 2
+    call sq_fetch_row
+    ERR_NULL .drop
+    V_IS_INT rax, rcx
+    jae .bad_text
+    mov rdi, [rbp - FRS_ROWS]
+    mov rsi, rax
+    call list_append_steal      ; err: the list is nobody else's yet
+    lea rdi, [rbp - FRS_ROW]
+    mov esi, 1
+    call sq_step
+    ERR_NULL .drop
+    mov [rbp - FRS_RC], rax
+    mov ecx, SQLITE_ROW
+    V_PACK_I64 rcx, rdx
+    cmp rax, rcx
+    jne .done
+    mov rax, [rbp - FRS_ROWS]
+    mov rax, [rax + PyListObject.ob_size]
+    cmp rax, [rbp - FRS_MAX]
+    jne .loop
+    jmp .done
+
+.bad_text:
+    mov rax, SQ_BAD_TEXT
+    V_PACK_I64 rax, rcx
+    mov [rbp - FRS_RC], rax
+.done:
+    mov edi, 2
+    call tuple_new
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - FRS_ROWS]
+    mov [rcx], rdx
+    mov rdx, [rbp - FRS_RC]
+    mov [rcx + 8], rdx
+    leave
+    ret
+
+.nargs:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel sq_e_nargs]
+    call set_exception
+    jmp .fail
+.drop:
+    mov rdi, [rbp - FRS_ROWS]
+    call obj_decref
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC sq_fetch_rows
+
+;; ============================================================================
 ;; sq_bind_null(rdi = args*, rsi = nargs) -> rax = int rc
 ;; _sqlite3core.bind_null(stmt_h, idx) -> rc
 ;; ============================================================================
@@ -1920,9 +2016,7 @@ DEF_FUNC_LOCAL sq_bind_double, SBD_FRAME
     mov [rbp - SBD_IDX], rax
     mov rdi, [rbp - SBD_ARGS]
     mov rax, [rdi + ARG2]
-    V_IS_FLOAT rax, rcx
-    jae .bad_float
-    V_TO_F64 rax
+    V_FLOAT_BITS_OR rax, rcx, .bad_float
     mov [rbp - SBD_VAL], rax
     mov rdi, [rbp - SBD_ARGS]
     xor esi, esi
@@ -2180,6 +2274,7 @@ DEF_FUNC sqlite3_module_create, SM_FRAME
     MODULE_ADD_FUNC sq_column_type,       sn_column_type
     MODULE_ADD_FUNC sq_column_blob,       sn_column_blob
     MODULE_ADD_FUNC sq_fetch_row,         sn_fetch_row
+    MODULE_ADD_FUNC sq_fetch_rows,        sn_fetch_rows
     MODULE_ADD_FUNC sq_bind_count,        sn_bind_count
     MODULE_ADD_FUNC sq_bind_name,         sn_bind_name
     MODULE_ADD_FUNC sq_bind_null,         sn_bind_null

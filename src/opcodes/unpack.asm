@@ -23,6 +23,8 @@ extern eval_exception_unwind
 extern exc_ValueError_type
 extern get_iterator_opt
 extern list_append
+extern list_append_own
+extern mem_fits_values
 extern list_new
 extern list_type
 extern obj_decref
@@ -507,6 +509,7 @@ DEF_FUNC op_unpack_ex
     call list_copy
     mov rdi, [rbp - UEX_IPAY]
     mov [rbp - UEX_IPAY], rax
+    mov [r13], rax             ; the slot it came from owns it, for the unwinder
     push rax
     push rax
     call obj_decref
@@ -531,6 +534,9 @@ DEF_FUNC op_unpack_ex
     sub rax, rbx
     sub rax, r14
     mov [rbp - UEX_REST], rax          ; rest_count
+    mov rdi, rax
+    call mem_fits_values
+    ERR_NULL_JUMP
 
     ; Push in reverse order (top of stack = last pushed = first in sequence)
     ; Stack order (bottom to top):
@@ -587,7 +593,7 @@ DEF_FUNC op_unpack_ex
     call .ue_getitem           ; rax = Value (borrowed)
     mov rsi, rax
     mov rdi, [rbp - UEX_RESTL]
-    call list_append           ; list_append does INCREF -- err: a list built here is not being sorted
+    call list_append           ; takes its own reference -- err: there is room for all of them
     inc qword [rbp - UEX_I]
     dec qword [rbp - UEX_N]
     jmp .ue_rest_loop
@@ -654,12 +660,10 @@ DEF_FUNC op_unpack_ex
     jz .ue_gen_done
 
     ; Append to temp list
-    mov [rbp - UEX_I], rax     ; the item Value, held across list_append
     mov rdi, [rbp - UEX_TMPL]
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - UEX_I]
-    DECREF_V_VM rdi, rsi
+    call list_append_own
+    ERR_M1 .ue_gen_done         ; which finds the exception
     jmp .ue_gen_loop
 
 .ue_gen_done:
@@ -672,13 +676,14 @@ DEF_FUNC op_unpack_ex
     ; left the exception to surface somewhere unrelated.
     EXC_RAISED_SINCE [rbp - UEX_EXC], rcx, .ue_gen_raised
 
-    ; DECREF original iterable
+    ; Replace iterable with temp list, in the slot it came from too: that is
+    ; what the unwinder releases
     mov rdi, [rbp - UEX_IPAY]
-    DECREF_V_VM rdi, rsi
-
-    ; Replace iterable with temp list
     mov rax, [rbp - UEX_TMPL]
     mov [rbp - UEX_IPAY], rax
+    mov [r13], rax
+    DECREF_V_VM rdi, rsi
+    mov rax, [rbp - UEX_IPAY]
 
     ; Now fall through to .ue_list path (reload rdi — clobbered by DECREF_V above)
     mov rdi, rax
@@ -702,7 +707,6 @@ DEF_FUNC op_unpack_ex
     mov rdi, rcx
     mov rsi, rax
     mov edx, 1                  ; the target list has a star in it
-    PUBLISH_SP_VM
     call raise_unpack_count
     ud2
 

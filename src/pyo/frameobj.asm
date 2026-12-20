@@ -41,7 +41,7 @@ extern type_type
 extern dict_new
 extern frame_fast_to_locals
 extern str_from_cstr_heap
-extern ap_strcmp
+extern str_data_cmp
 extern bool_true
 extern bool_false
 extern exc_ValueError_type
@@ -66,7 +66,7 @@ extern obj_as_index
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, %1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz %%next
     mov rax, [rbp - FOG_SELF]
@@ -90,7 +90,7 @@ extern obj_as_index
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, %1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz %%next
     mov rax, [rbp - FOG_SELF]
@@ -661,28 +661,28 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "f_trace"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fsa_trace
 
     mov rdi, [rbp - FSA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_trace_lines"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fsa_lines
 
     mov rdi, [rbp - FSA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_trace_opcodes"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fsa_opcodes
 
     mov rdi, [rbp - FSA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fsa_lineno
 
@@ -749,6 +749,8 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
     ERR_M1 .fsa_fail
     mov rcx, [rbp - FSA_SELF]
     mov [rcx + PyFrameObject.f_trace_opcodes], rax
+    extern opcode_trace_asked
+    or [rel opcode_trace_asked], al
     jmp .fsa_ok
 
 .fsa_lineno:
@@ -1533,14 +1535,14 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_back"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fog_back
 
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_code"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .fog_not_code
     extern audit_emit_cstr2
@@ -1569,7 +1571,7 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .fog_not_blt
     mov rax, [rbp - FOG_SELF]
@@ -1597,7 +1599,7 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_locals"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fog_locals
 
@@ -1605,13 +1607,13 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fog_lineno
     mov rdi, [rbp - FOG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "f_lasti"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fog_lasti
 

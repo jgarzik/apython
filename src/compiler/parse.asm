@@ -54,7 +54,7 @@ extern ap_strlen
 extern par_for_target
 extern par_params
 extern int_from_cstr_base
-extern strtod
+extern strtod_c
 
 extern bool_false
 extern ellipsis_singleton
@@ -76,6 +76,8 @@ PE_MINBP equ 16
 PE_LEFT  equ 24
 PE_RULE  equ 32
 PE_START equ 40          ; the token this expression begins at
+PE_TREEH equ 48          ; Comp.tree_h as the caller had it
+PE_STAR  equ 56          ; Comp.star_ok as the caller set it
 PE_FRAME equ 56          ; + 1 push = 64
 
 section .text
@@ -661,6 +663,14 @@ DEF_FUNC par_unclosed, PU_FRAME
     ret
 END_FUNC par_unclosed
 
+;; par_expr_star(Comp *c, int min_bp) -> rax = node index, 0 on error
+;; par_expr where the grammar has a star_expression, so `*x` will do as well.
+global par_expr_star
+DEF_FUNC_BARE par_expr_star
+    mov dword [rdi + Comp.star_ok], 1
+    jmp par_expr
+END_FUNC par_expr_star
+
 ;; ============================================================================
 ;; par_expr(Comp *c, int min_bp) -> rax = node index, 0 on error
 ;;
@@ -676,8 +686,12 @@ DEF_FUNC par_expr, PE_FRAME
     ; only, so without this a pathological "((((..." walks off the stack long
     ; before anything notices.
     inc dword [rbx + Comp.depth]
-    cmp dword [rbx + Comp.depth], COMP_MAX_DEPTH
-    jae .too_deep
+    cmp dword [rbx + Comp.depth], COMP_SHALLOW
+    jae .check_depth
+.depth_ok:
+    mov eax, [rbx + Comp.tree_h]
+    mov [rbp - PE_TREEH], eax
+    mov dword [rbx + Comp.tree_h], 0
 
     ; Where the whole expression begins.  An infix node is built when its
     ; operator is reached, so ast_make stamps it with the operator's position
@@ -687,9 +701,14 @@ DEF_FUNC par_expr, PE_FRAME
     ; '(' rather than at `lambda`.  Every infix result is restamped from here.
     mov eax, [rbx + Comp.tok_idx]
     mov [rbp - PE_START], rax
+    mov eax, [rbx + Comp.star_ok]       ; for this token and no other
+    mov [rbp - PE_STAR], rax
+    mov dword [rbx + Comp.star_ok], 0
 
     mov rdi, rbx
     call par_kind
+    cmp eax, TOK_STAR
+    je .star
     lea rcx, [rel prule_table]
     imul rax, rax, PRule_size
     add rcx, rax
@@ -698,10 +717,14 @@ DEF_FUNC par_expr, PE_FRAME
     jz .no_prefix
 
     mov rdi, rbx
+    mov rsi, [rbp - PE_MINBP]
     call rax                            ; the prefix handler advances the cursor
     mov [rbp - PE_LEFT], rax
     test rax, rax
     jz .fail
+    inc dword [rbx + Comp.tree_h]       ; one above its tallest operand
+    cmp dword [rbx + Comp.tree_h], COMP_SHALLOW
+    jae .check_height
 
 .loop:
     mov rdi, rbx
@@ -728,9 +751,37 @@ DEF_FUNC par_expr, PE_FRAME
     mov edx, [rbp - PE_START]
     extern ast_start_at
     call ast_start_at
-    jmp .loop
+    inc dword [rbx + Comp.tree_h]
+    cmp dword [rbx + Comp.tree_h], COMP_SHALLOW
+    jb .loop
+.check_height:
+    mov rdi, rbx
+    call par_height_ok
+    test eax, eax
+    jnz .loop
+    jmp .fail
 
+.star:
+    ; A star takes a whole operand, and is none itself: no infix follows.
+    cmp qword [rbp - PE_STAR], 0
+    je .no_prefix
+    mov rdi, rbx
+    call pf_starred
+    mov [rbp - PE_LEFT], rax
+    test rax, rax
+    jz .fail
+    inc dword [rbx + Comp.tree_h]
+    mov rdi, rbx
+    call par_height_ok
+    test eax, eax
+    jz .fail
 .done:
+    ; The caller sees the taller of this and what it had before.
+    mov eax, [rbp - PE_TREEH]
+    cmp eax, [rbx + Comp.tree_h]
+    jbe .height_kept
+    mov [rbx + Comp.tree_h], eax
+.height_kept:
     dec dword [rbx + Comp.depth]
     mov rax, [rbp - PE_LEFT]
     pop rbx
@@ -743,10 +794,11 @@ DEF_FUNC par_expr, PE_FRAME
     call par_syntax_error
     jmp .fail
 
-.too_deep:
+.check_depth:
     mov rdi, rbx
-    CSTRING rsi, "too many nested parentheses"
-    call par_syntax_error
+    call par_depth_ok
+    test eax, eax
+    jnz .depth_ok
 .fail:
     dec dword [rbx + Comp.depth]
     xor eax, eax
@@ -754,6 +806,63 @@ DEF_FUNC par_expr, PE_FRAME
     leave
     ret
 END_FUNC par_expr
+
+;; ============================================================================
+;; par_depth_ok(rdi = Comp *c) -> eax = 1 when the parser may recurse to
+;; Comp.depth, 0 after recording the MemoryError that says it may not
+;; ============================================================================
+DEF_FUNC par_depth_ok
+    mov eax, [rdi + Comp.depth]
+    cmp eax, COMP_MAX_DEPTH
+    jae .pdo_no
+    imul rax, rax, COMP_LEVEL_STACK
+    add rax, [gs:ThreadState.eval_stack_floor]
+    cmp rsp, rax
+    jb .pdo_no
+    mov eax, 1
+    leave
+    ret
+.pdo_no:
+    extern exc_MemoryError_type
+    lea rsi, [rel exc_MemoryError_type]
+    CSTRING rdx, "Parser stack overflowed - Python source too complex to parse"
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error             ; answers the 0 this does
+    leave
+    ret
+END_FUNC par_depth_ok
+
+;; ============================================================================
+;; par_height_ok(rdi = Comp *c) -> eax = 1 when the passes after the parser
+;; may walk a tree Comp.tree_h tall, 0 after recording the RecursionError
+;;
+;; The error is worded for what was asked for: the tree itself, or the code.
+;; ============================================================================
+DEF_FUNC par_height_ok
+    mov eax, [rdi + Comp.tree_h]
+    cmp eax, COMP_MAX_HEIGHT
+    jae .pho_no
+    imul rax, rax, COMP_LEVEL_STACK
+    add rax, [gs:ThreadState.eval_stack_floor]
+    cmp rsp, rax
+    jb .pho_no
+    mov eax, 1
+    leave
+    ret
+.pho_no:
+    extern exc_RecursionError_type
+    lea rsi, [rel exc_RecursionError_type]
+    CSTRING rdx, "maximum recursion depth exceeded during compilation"
+    CSTRING rcx, "maximum recursion depth exceeded during ast construction"
+    cmp dword [rdi + Comp.want_ast], 0
+    cmovne rdx, rcx
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error             ; answers the 0 this does
+    leave
+    ret
+END_FUNC par_height_ok
 
 ;; ============================================================================
 ;; par_number(Comp *c, Token *t) -> rax = Value, or 0 with an error recorded
@@ -768,7 +877,9 @@ PN_BUF   equ 24
 PN_HEAP  equ 32
 PN_END   equ 40
 PN_SMALL equ 176         ; 128 bytes of inline scratch at [rbp - PN_SMALL]
-PN_FRAME equ 184         ; + 1 push = 192
+PN_NDIG  equ 184
+PN_MSG   equ 192
+PN_FRAME equ 200         ; + 1 push = 208
 DEF_FUNC_LOCAL par_number, PN_FRAME
     push rbx
     mov rbx, rdi
@@ -829,12 +940,18 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     test eax, TF_NUM_FLOAT
     jnz .float
 
-    ; int_from_cstr_base raises for a decimal literal past the digit limit,
-    ; and raise_exception must never be reached from the compiler: it tail-
-    ; jumps into eval_exception_unwind, which calls fatal_error when there is
-    ; no interpreter frame.  A 5000-digit literal in a file made ./apython
-    ; exit silently.  CPython reports it as a SyntaxError here too.
+    ; A literal that begins with 0 has a base prefix, which the digit limit
+    ; does not concern, or is zeros alone, however many.
     mov rdi, [rbp - PN_BUF]
+    cmp byte [rdi], '0'
+    jne .decimal
+    movzx eax, byte [rdi + 1]
+    or eax, 0x20
+    cmp al, '0' | 0x20
+    jne .len_ok
+    mov byte [rdi + 1], 0
+    jmp .len_ok
+.decimal:
     call ap_strlen
     extern sys_int_max_str_digits
     mov rcx, [rel sys_int_max_str_digits]
@@ -842,22 +959,40 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     jz .len_ok
     cmp rax, rcx
     jle .len_ok
-    ; A base prefix exempts it: only decimal conversion is quadratic.
-    mov rdi, [rbp - PN_BUF]
-    cmp byte [rdi], '0'
-    jne .too_many_digits
-    movzx eax, byte [rdi + 1]
-    or eax, 0x20
-    cmp al, 'x'
-    je .len_ok
-    cmp al, 'o'
-    je .len_ok
-    cmp al, 'b'
-    je .len_ok
-.too_many_digits:
+    mov [rbp - PN_NDIG], rax
+    call comp_msg_start
+    mov [rbp - PN_MSG], rax
+    mov rdi, rax
+    CSTRING rsi, "Exceeds the limit ("
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rel sys_int_max_str_digits]
+    extern comp_msg_i64
+    call comp_msg_i64
+    mov rdi, rax
+    CSTRING rsi, " digits) for integer string conversion: value has "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - PN_NDIG]
+    call comp_msg_i64
+    mov rdi, rax
+    CSTRING rsi, " digits; use sys.set_int_max_str_digits() to increase the limit"
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, " - Consider hexadecimal for huge integer literals"
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, " to avoid decimal conversion limits."
+    call comp_msg_cstr
+    mov rax, [rbp - PN_TOK]             ; CPython gives the line and no column
+    mov ecx, [rax + Token.lineno]
+    mov r9d, ecx
+    mov r8d, -2                         ; offset 0
+    mov r10d, -1
     mov rdi, rbx
-    CSTRING rsi, "Exceeds the limit (4300 digits) for integer string conversion - Consider hexadecimal for huge integer literals to avoid decimal conversion limits."
-    call par_syntax_error
+    lea rsi, [rel exc_SyntaxError_type]
+    mov rdx, [rbp - PN_MSG]
+    call comp_error_span
     xor eax, eax
     jmp .cleanup
 .len_ok:
@@ -872,7 +1007,7 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
 .float:
     mov rdi, [rbp - PN_BUF]
     lea rsi, [rbp - PN_END]
-    call strtod wrt ..plt
+    call strtod_c
     mov rax, [rbp - PN_END]
     cmp byte [rax], 0                   ; strtod must have consumed all of it
     jne .bad
@@ -892,7 +1027,7 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     mov byte [rdi - 1], 0
     mov rdi, [rbp - PN_BUF]
     lea rsi, [rbp - PN_END]
-    call strtod wrt ..plt
+    call strtod_c
     mov rax, [rbp - PN_END]
     cmp byte [rax], 0                   ; strtod must have consumed all of it
     jne .bad
@@ -932,6 +1067,7 @@ END_FUNC par_number
 ;; Prefix handlers.  Each consumes its own token and returns a node index.
 
 ;; pf_unary(Comp *c) -> node   -- +x, -x, ~x, not x
+PFU_MINBP equ 8
 PFU_LINE  equ 16
 PFU_OP    equ 24
 PFU_RBP   equ 32
@@ -940,6 +1076,7 @@ global pf_unary
 DEF_FUNC pf_unary, PFU_FRAME
     push rbx
     mov rbx, rdi
+    mov [rbp - PFU_MINBP], rsi
     call par_peek
     TOK_POS rax
     mov [rbp - PFU_LINE], rcx
@@ -962,6 +1099,8 @@ DEF_FUNC pf_unary, PFU_FRAME
     cmp eax, TOK_TILDE
     je .have_op
     mov edx, UOP_NOT
+    cmp qword [rbp - PFU_MINBP], BP_NOT
+    ja .misplaced                       ; `a + not b`, `-not a`
     jmp .have_op
 .arith_unary:
     ; The same row's rbp is the BINARY power, which is below `*`, `/`, `//` and
@@ -990,6 +1129,10 @@ DEF_FUNC pf_unary, PFU_FRAME
     pop rbx
     leave
     ret
+.misplaced:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -1006,7 +1149,6 @@ IB_LEFT  equ 16
 IB_LINE  equ 24
 IB_OP    equ 32
 IB_RBP   equ 40
-IB_RIGHT equ 48          ; the right operand, across the starred check
 IB_FRAME equ 56          ; + 1 push = 64, 16-aligned
 global in_binop
 DEF_FUNC in_binop, IB_FRAME
@@ -1045,31 +1187,6 @@ DEF_FUNC in_binop, IB_FRAME
     jz .fail
     mov r9, rax
 
-    ; A starred expression is not an operand: `1 +* 2` is CPython's plain
-    ; "invalid syntax" at the star.  The check belongs here rather than where
-    ; the star is parsed, because the contexts that DO take one -- `[*a]`,
-    ; `f(*a)`, `for a, *b in z` -- reach it at every binding power there is.
-    mov [rbp - IB_RIGHT], r9
-    mov rdi, rbx
-    mov esi, r9d
-    call ast_at
-    movzx ecx, byte [rax + AstNode.kind]
-    cmp ecx, AST_STARRED
-    je .ib_bad_star
-    cmp ecx, AST_DOUBLESTARRED
-    je .ib_bad_star
-    mov r9, [rbp - IB_RIGHT]
-    jmp .ib_build
-.ib_bad_star:
-    mov ecx, [rax + AstNode.lineno]
-    mov r8d, [rax + AstNode.col]
-    mov rdi, rbx
-    lea rsi, [rel exc_SyntaxError_type]
-    CSTRING rdx, "invalid syntax"
-    call comp_error
-    jmp .fail
-
-.ib_build:
     mov rdi, rbx
     mov esi, AST_BINOP
     mov rdx, [rbp - IB_OP]
@@ -1797,7 +1914,7 @@ DEF_FUNC_LOCAL par_exprlist, PL_FRAME
 
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PL_TMP], rax
@@ -1904,7 +2021,7 @@ DEF_FUNC pf_group, PG_FRAME
     jz .as_list
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -1919,6 +2036,10 @@ DEF_FUNC pf_group, PG_FRAME
     ret
 
 .as_list:
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_YIELD
+    je .yield
     mov rdi, rbx
     mov esi, TOK_RPAR
     lea rdx, [rbp - PG_COMMA]
@@ -1965,6 +2086,26 @@ DEF_FUNC pf_group, PG_FRAME
     call comp_error_node
     jmp .fail
 
+.yield:
+    mov rdi, rbx
+    call pf_yield
+    test rax, rax
+    jz .fail
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, TOK_RPAR
+    CSTRING rdx, "invalid syntax"
+    call par_expect
+    pop rcx
+    pop rcx
+    test eax, eax
+    jz .fail
+    mov rax, rcx
+    pop rbx
+    leave
+    ret
+
 .make_tuple:
     mov rdi, rbx
     mov esi, AST_TUPLE
@@ -2010,7 +2151,7 @@ DEF_FUNC pf_list, PG_FRAME
 
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov r8, rax
@@ -2045,7 +2186,7 @@ DEF_FUNC pf_list, PG_FRAME
 .maybe_forgot_comp_parens:
     mov rdi, rbx
     call par_peek_next
-    cmp word [rax + Token.kind], TOK_FOR
+    cmp eax, TOK_FOR
     jne .close
 .forgot_comp_parens:
     mov rdi, rbx
@@ -2061,7 +2202,7 @@ DEF_FUNC pf_list, PG_FRAME
     je .close                           ; a trailing comma
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2111,6 +2252,7 @@ END_FUNC pf_list
 ;; a bare `**` means a dict too.  An empty {} is a dict, not a set, because
 ;; there is no set literal for the empty set.
 ;; ============================================================================
+PD_FIRST equ 8            ; the index of the first element's first token
 PD_LINE  equ 16
 PD_MARK  equ 24
 PD_ISDICT equ 32
@@ -2142,16 +2284,18 @@ DEF_FUNC pf_dictset, PD_FRAME
     call par_kind
     cmp eax, TOK_DOUBLESTAR
     je .dict_unpack_first               ; {**m, ...}: a dict, and parse it now
+    mov eax, [rbx + Comp.tok_idx]
+    mov [rbp - PD_FIRST], rax
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov r8, rax
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COLON
-    je .dict_first
+    je .dict_first_key
     cmp eax, TOK_EQUAL
     je .dict_eq_err
     cmp eax, TOK_FOR
@@ -2191,8 +2335,26 @@ DEF_FUNC pf_dictset, PD_FRAME
     mov rdi, rbx
     call comp_error_node
     jmp .fail
+.dict_first_key:
+    mov [rbp - PD_VALUE], r8
+    mov rdi, rbx
+    mov esi, r8d
+    call ast_at
+    mov r8, [rbp - PD_VALUE]
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    jne .dict_first
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 .dict_first:
     mov [rbp - PD_KEY], r8
+    mov rdi, rbx
+    mov esi, r8d
+    mov rdx, [rbp - PD_FIRST]
+    call par_not_walrus
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     call par_peek
     mov ecx, [rax + Token.lineno]
@@ -2217,7 +2379,7 @@ DEF_FUNC pf_dictset, PD_FRAME
 .dict_value:
     add rsp, 16
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -2267,7 +2429,7 @@ DEF_FUNC pf_dictset, PD_FRAME
 .maybe_forgot_comp_parens:
     mov rdi, rbx
     call par_peek_next
-    cmp word [rax + Token.kind], TOK_FOR
+    cmp eax, TOK_FOR
     jne .close
 .forgot_comp_parens:
     mov rdi, rbx
@@ -2291,7 +2453,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     cmp eax, TOK_DOUBLESTAR
     je .dict_unpack
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -2305,7 +2467,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     test eax, eax
     jz .fail
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -2315,8 +2477,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     jmp .more
 .dict_unpack_first:
     mov rdi, rbx
-    mov esi, BP_NONE
-    call par_expr                       ; pf_starred builds the ** node
+    call pf_starred                     ; makes the ** node
     test rax, rax
     jz .fail
     mov [rbp - PD_KEY], rax
@@ -2328,7 +2489,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     jne .dict_unpack_first_push
     mov rdi, rbx
     call par_peek_next
-    cmp word [rax + Token.kind], TOK_FOR
+    cmp eax, TOK_FOR
     je .dict_unpack_comp_err
 .dict_unpack_first_push:
     mov rdi, rbx
@@ -2346,8 +2507,7 @@ DEF_FUNC pf_dictset, PD_FRAME
     jmp .fail
 .dict_unpack:
     mov rdi, rbx
-    mov esi, BP_NONE
-    call par_expr                       ; pf_starred builds the ** node
+    call pf_starred                     ; makes the ** node
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2363,7 +2523,7 @@ DEF_FUNC pf_dictset, PD_FRAME
 .set_item:
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2399,17 +2559,16 @@ DEF_FUNC pf_dictset, PD_FRAME
 END_FUNC pf_dictset
 
 ;; ============================================================================
-;; pf_starred(Comp *c) -> node   -- *x and **x
-;; Legal only inside a display, a call or a target list; the emitters reject it
-;; anywhere else, which is what makes `*x + 1` a syntax error.
+;; pf_starred(Comp *c) -> node   -- *x, and **x for a dict display
+;; The parser refuses it where the grammar has no place for it (par_expr).
 ;; ============================================================================
 ;; ============================================================================
-;; pf_starred_call(Comp *c) -> node   -- the same, for a CALL's argument list
+;; pf_starred_call(Comp *c) -> node   -- the same, in a call or a subscript
 ;;
 ;; CPython has two productions and they take different operands.  A display,
 ;; an assignment target and a for target use `star_expressions`, whose star
 ;; takes a bitwise_or -- which is what the note below is about, and why
-;; BP_STAROP cannot simply be lowered.  A call argument uses
+;; BP_STAROP cannot simply be lowered.  An argument and an index use
 ;; `starred_expression: '*' expression`, which admits or/and/not, a
 ;; comparison and a ternary, and stops only at the walrus.  So `d(*() or (1,))`
 ;; is legal there and `[*a or b]` is not, and one binding power cannot say
@@ -2427,7 +2586,8 @@ DEF_FUNC_BARE pf_starred
     jmp pf_starred_bp
 END_FUNC pf_starred
 
-;; The same star inside a call's argument list, whose operand reaches further.
+;; The same star in a call's or a subscript's list, whose operand reaches
+;; further.
 ;; pf_starred_call(Comp *c) -> node
 DEF_FUNC_BARE_LOCAL pf_starred_call
     mov esi, BP_WALRUS
@@ -2574,11 +2734,15 @@ DEF_FUNC in_attr, IA_FRAME
 END_FUNC in_attr
 
 ;; ============================================================================
-;; par_slice_piece(Comp *c) -> node, or 0 for an omitted bound
+;; par_slice_piece(Comp *c, esi = binding power) -> node, or 0 for an omitted
+;;   bound
 ;; ============================================================================
-DEF_FUNC_LOCAL par_slice_piece, 8
+PSP_BP    equ 8
+PSP_FRAME equ 24         ; + 1 push = 32
+DEF_FUNC_LOCAL par_slice_piece, PSP_FRAME
     push rbx
     mov rbx, rdi
+    mov [rbp - PSP_BP], rsi
     call par_kind
     cmp eax, TOK_COLON
     je .omitted
@@ -2587,7 +2751,7 @@ DEF_FUNC_LOCAL par_slice_piece, 8
     cmp eax, TOK_COMMA
     je .omitted
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov rsi, [rbp - PSP_BP]
     call par_expr
     pop rbx
     leave
@@ -2609,7 +2773,8 @@ SI_UPPER equ 16
 SI_STEP  equ 24
 SI_SLICE equ 32
 SI_LINE  equ 40
-SI_FRAME equ 40           ; + 1 push = 48
+SI_FIRST equ 48           ; the index of its first token
+SI_FRAME equ 56           ; + 1 push = 64
 DEF_FUNC_LOCAL par_subscript_item, SI_FRAME
     push rbx
     mov rbx, rdi
@@ -2619,8 +2784,15 @@ DEF_FUNC_LOCAL par_subscript_item, SI_FRAME
     mov qword [rbp - SI_UPPER], 0
     mov qword [rbp - SI_STEP], 0
     mov qword [rbp - SI_SLICE], 0
+    mov eax, [rbx + Comp.tok_idx]
+    mov [rbp - SI_FIRST], rax
 
     mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_STAR
+    je .starred
+    mov rdi, rbx
+    mov esi, BP_NONE
     call par_slice_piece
     mov [rbp - SI_LOWER], rax
 
@@ -2629,10 +2801,20 @@ DEF_FUNC_LOCAL par_subscript_item, SI_FRAME
     cmp eax, TOK_COLON
     jne .plain
 
+    mov rsi, [rbp - SI_LOWER]
+    test esi, esi
+    jz .lower_ok
+    mov rdi, rbx
+    mov rdx, [rbp - SI_FIRST]
+    call par_not_walrus                 ; `x[a := 1]` is an index, not a bound
+    test eax, eax
+    jz .fail
+.lower_ok:
     mov qword [rbp - SI_SLICE], 2       ; at least lower:upper
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
+    mov esi, BP_WALRUS
     call par_slice_piece
     mov [rbp - SI_UPPER], rax
 
@@ -2644,6 +2826,7 @@ DEF_FUNC_LOCAL par_subscript_item, SI_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
+    mov esi, BP_WALRUS
     call par_slice_piece
     mov [rbp - SI_STEP], rax
     jmp .make_slice
@@ -2653,6 +2836,13 @@ DEF_FUNC_LOCAL par_subscript_item, SI_FRAME
     cmp qword [rbp - SI_LOWER], 0
     je .need_index
     mov rax, [rbp - SI_LOWER]
+    pop rbx
+    leave
+    ret
+
+.starred:
+    mov rdi, rbx
+    call pf_starred_call                ; takes what one in a call does
     pop rbx
     leave
     ret
@@ -2889,8 +3079,8 @@ DEF_FUNC in_call, ICL_FRAME
     sub rsp, 8
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__debug__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     pop rdx
     pop rax
@@ -3241,6 +3431,8 @@ global pf_lambda
 DEF_FUNC pf_lambda, PLM_FRAME
     push rbx
     mov rbx, rdi
+    cmp rsi, BP_WALRUS
+    ja .misplaced                       ; `a or lambda: b`
     call par_peek
     TOK_POS rax
     mov [rbp - PLM_LINE], rcx
@@ -3285,6 +3477,9 @@ DEF_FUNC pf_lambda, PLM_FRAME
     pop rbx
     leave
     ret
+.misplaced:
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -3510,6 +3705,7 @@ DEF_FUNC_LOCAL par_peek_second_is_for, 8
     mov r12d, [rdi + Comp.tok_idx]
     mov r13, [rdi + Comp.tokens + Buf.len]
     xor ecx, ecx                        ; bracket depth
+    xor esi, esi                        ; lambdas still at their parameters
     ; Start AT the current token, not after it: `([x for x in y], z)` opens a
     ; bracket first, and skipping it would leave the inner `for` looking like a
     ; top-level one.
@@ -3538,8 +3734,22 @@ DEF_FUNC_LOCAL par_peek_second_is_for, 8
     jnz .next                           ; inside brackets: keep scanning
     cmp eax, TOK_FOR
     je .yes
+    cmp eax, TOK_LAMBDA
+    je .lambda
+    cmp eax, TOK_COLON
+    je .colon
     cmp eax, TOK_COMMA
-    je .no                              ; a tuple, not a comprehension
+    jne .next
+    test esi, esi                       ; `lambda a, b: ...` has commas of its own
+    jz .no                              ; a tuple, not a comprehension
+    jmp .next
+.lambda:
+    inc esi
+    jmp .next
+.colon:
+    test esi, esi
+    jz .next
+    dec esi
     jmp .next
 .deeper:
     inc ecx
@@ -3565,10 +3775,43 @@ DEF_FUNC_LOCAL par_peek_second_is_for, 8
 END_FUNC par_peek_second_is_for
 
 ;; ============================================================================
+;; par_not_walrus(rdi = Comp *c, esi = node, rdx = the index of the first token
+;;   read for it) -> eax = 1, or 0 with a SyntaxError recorded when the node is
+;;   an assignment expression with no parentheses of its own
+;; ============================================================================
+PNW_COMP  equ 8
+PNW_FIRST equ 16
+PNW_FRAME equ 16         ; + 0 pushes = 16
+DEF_FUNC_LOCAL par_not_walrus, PNW_FRAME
+    mov [rbp - PNW_COMP], rdi
+    mov [rbp - PNW_FIRST], rdx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_NAMEDEXPR
+    jne .fine
+    mov rdi, [rbp - PNW_COMP]
+    mov rax, [rbp - PNW_FIRST]
+    shl rax, TOKEN_SHIFT
+    add rax, [rdi + Comp.tokens + Buf.data]
+    cmp word [rax + Token.kind], TOK_LPAR
+    je .fine
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    xor eax, eax
+    leave
+    ret
+.fine:
+    mov eax, 1
+    leave
+    ret
+END_FUNC par_not_walrus
+
+;; ============================================================================
 ;; pf_yield(Comp *c) -> node   -- `yield`, `yield x`, `yield from x`
 ;;
 ;; A yield is an expression, not a statement: `x = yield v` is how a generator
-;; receives what send() passes back.
+;; receives what send() passes back.  But it is one only as the whole of a
+;; statement, the right of an assignment, or what is in parentheses, and those
+;; call this themselves.
 ;; ============================================================================
 PY_LINE  equ 8
 PY_KIND  equ 16
@@ -3624,7 +3867,7 @@ DEF_FUNC pf_yield, PY_FRAME
     mov [rbp - PY_VLINE], rcx
     mov rdi, rbx
     mov esi, BP_WALRUS
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PY_FIRST], rax
@@ -3662,7 +3905,7 @@ DEF_FUNC pf_yield, PY_FRAME
     je .tuple_done
     mov rdi, rbx
     mov esi, BP_WALRUS
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -3744,7 +3987,13 @@ DEF_FUNC pf_await, PAW_FRAME
 
     mov rdi, rbx
     call par_kind
-    cmp eax, TOK_AWAIT
+    cmp eax, TOK_AWAIT                  ; a primary, and these begin none
+    je .double
+    cmp eax, TOK_PLUS
+    je .double
+    cmp eax, TOK_MINUS
+    je .double
+    cmp eax, TOK_TILDE
     je .double
     mov rdi, rbx
     mov esi, BP_AWAIT
@@ -3805,6 +4054,12 @@ DEF_FUNC in_walrus, IW_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_NAME
     jne .bad_target
+    mov edx, [rbx + Comp.tok_idx]
+    dec edx
+    shl rdx, TOKEN_SHIFT
+    add rdx, [rbx + Comp.tokens + Buf.data]
+    cmp word [rdx + Token.kind], TOK_NAME
+    jne .bt_invalid                     ; `(a) := 1`
     mov byte [rax + AstNode.subkind], CTX_STORE
 
     mov rdi, rbx

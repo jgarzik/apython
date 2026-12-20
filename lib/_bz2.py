@@ -14,6 +14,8 @@ say so, and a sentence changed on one side without the other falls through to
 OSError rather than silently becoming the wrong class.
 """
 
+from _iocore import _opaque_type
+
 import _bz2core
 import _thread
 import _threadcore
@@ -88,10 +90,8 @@ class _Stream:
         except Exception:
             pass
 
-    def __reduce__(self):
-        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
 
-
+@_opaque_type
 class BZ2Compressor(_Stream):
     """Incremental bzip2 compression.
 
@@ -124,6 +124,7 @@ class BZ2Compressor(_Stream):
             return out
 
 
+@_opaque_type
 class BZ2Decompressor(_Stream):
     """Incremental bzip2 decompression.
 

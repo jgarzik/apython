@@ -4,7 +4,10 @@
 %include "opcodes.inc"
 %include "macros.inc"
 %include "object.inc"
+%include "statictype.inc"
 
+extern exc_MemoryError_type
+extern mem_has
 extern obj_richcompare_bool
 extern ap_malloc
 extern gc_alloc
@@ -21,6 +24,7 @@ extern str_hash
 extern obj_incref
 extern type_type
 extern tuple_type
+extern object_type
 
 ;; ============================================================================
 ;; dict_ver_refill() -> rax = first version of a fresh 4096-version block
@@ -201,16 +205,7 @@ DEF_FUNC dict_new_from_const_keys, DNCK_FRAME
     ; Track whether any value is GC-trackable (skip once already marked).
     cmp qword [rbp - DNCK_TRACK], 0
     jne .dnck_next
-    V_TEST_PTR rax, rcx
-    ja .dnck_next
-    mov rcx, [rax + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dnck_next
-    IS_TYPE rcx, tuple_type
-    jne .dnck_mark_track
-    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .dnck_next
-.dnck_mark_track:
+    GC_SKIP_UNTRACKABLE rax, rcx, .dnck_next
     mov qword [rbp - DNCK_TRACK], 1
 .dnck_next:
     inc r15
@@ -372,6 +367,7 @@ DEF_FUNC dict_release_tables, 8         ; + 1 push = 16, 16-aligned
     call ap_free
     mov rdi, [rbx + PyDictObject.dk_indices]
     call ap_free
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov qword [rbx + PyDictObject.capacity], 1
     mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
     lea rax, [rel dict_empty_entries]
@@ -434,6 +430,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
     mov [rbx + PyDictObject.entries], rcx
     lea rcx, [rel dict_empty_indices]
     mov [rbx + PyDictObject.dk_indices], rcx
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov qword [rbx + PyDictObject.capacity], 1
     mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
 
@@ -487,6 +484,7 @@ DEF_FUNC dict_alloc_tables
     push r12
     mov rbx, rdi
     mov r12, rsi
+    inc qword [rbx + PyDictObject.dk_resizes]
     mov [rbx + PyDictObject.capacity], r12
 
     ; dense entries, zero-filled (capacity is a power of 2 >= 8, so
@@ -1266,15 +1264,8 @@ DEF_FUNC dict_get_with_index, 8      ; + 1 push = 16, 16-aligned
 END_FUNC dict_get_with_index
 
 ;; ============================================================================
-;; dict_find_slot(rdi=dict, rsi=key, rdx=hash, rcx=key_tag)
-;;   -> rax = entry ptr, rdx = 1 if existing key found, 0 if empty/tombstone slot
-;; Internal helper used by dict_set.
-;; Tombstone reuse: if no match found but a tombstone was seen, returns it
-;; instead of the empty slot, so inserts reclaim deleted entries.
-;; ============================================================================
-
-;; ============================================================================
-;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> void
+;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> eax = 1, or 0 with
+;;   the dict as it was when there is no memory for that many
 ;; Reallocate tables to rsi capacity and rehash all live entries
 ;; ============================================================================
 DR_DICT  equ 8
@@ -1288,6 +1279,10 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     push r14
     mov rbx, rdi
     mov r12, rsi                ; the capacity asked for
+    imul rdi, rsi, DICT_ENTRY_SIZE + 8
+    call mem_has
+    test eax, eax
+    jz .dr_out
     mov [rbp - DR_DICT], rbx
     mov rax, [rbx + PyDictObject.entries]
     mov [rbp - DR_OLDE], rax
@@ -1395,10 +1390,11 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     HG_HAPPENS_BEFORE rbx
     mov [rbx + PyDictObject.dk_nentries], r14
     mov rdi, [rbp - DR_OLDE]
-    lea rax, [rel dict_empty_entries]
-    cmp rdi, rax
-    je .dr_out
+    CMP_SYM rdi, dict_empty_entries
+    je .dr_rebuilt
     call ap_free
+.dr_rebuilt:
+    mov eax, 1
 .dr_out:
     pop r14
     pop r13
@@ -1409,7 +1405,8 @@ DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
 END_FUNC dict_resize_to
 
 ;; ============================================================================
-;; dict_resize(rdi = dict) -> void
+;; dict_resize(rdi = dict) -> eax = 1, or 0 with the dict as it was when there
+;;   is no memory for more
 ;;
 ;; Rebuild at whatever capacity the live count warrants: double it when the
 ;; dict is at least half full, and otherwise keep it, which compacts a table
@@ -1485,6 +1482,18 @@ DS_KEY   equ 16
 DS_VAL   equ 24
 DS_STEAL equ 32            ; bit 0 = steal val, bit 1 = steal key
 DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+; DICT_FULL_AT count, capacity reg, label
+; On to the label when a table of that capacity does not hold count entries.
+; Clobbers rax, rcx.
+%macro DICT_FULL_AT 3
+    lea rax, [%1]
+    mov rcx, %2
+    shr rcx, 2
+    lea rcx, [rcx + rcx*2]      ; capacity * 3/4
+    cmp rax, rcx
+    ja %3
+%endmacro
+
 ;; dict_append_string_entries(rdi = reserved destination, rsi = source) -> source index
 ;; Fast prefix of DICT_UPDATE. Matching hashes and shared dictionaries use
 ;; the general merge, which handles overwrites and equality.
@@ -1514,11 +1523,12 @@ DEF_FUNC dict_append_string_entries, 8   ; + 5 pushes = 48, 16-aligned
     mov r12, [rsi + PyDictObject.entries]
     mov r13, [rsi + PyDictObject.dk_nentries]
     mov r14, [rdi + PyDictObject.capacity]
-    dec r14
     mov r15, [rdi + PyDictObject.dk_nentries]
+    xor r10d, r10d
+    DICT_FULL_AT r15 + r13, r14, .done  ; no memory for that: dict_set says so
+    dec r14
     mov r8, [rdi + PyDictObject.dk_indices]
     mov r9, [rdi + PyDictObject.entries]
-    xor r10d, r10d
 .loop:
     cmp r10, r13
     jae .done
@@ -1611,8 +1621,10 @@ DEF_FUNC dict_merge_fast_st, 8          ; + 5 pushes = 48, 16-aligned
     mov dword [rbx + PyDictObject.dk_kind], 0
 .dmf_kind_ok:
     mov r14, [rbx + PyDictObject.capacity]
-    dec r14                             ; mask
     mov r15, [rbx + PyDictObject.dk_nentries]
+    xor r10d, r10d
+    DICT_FULL_AT r15 + r13, r14, .dmf_done  ; no memory for that: dict_set says so
+    dec r14                             ; mask
     mov r8, [rbx + PyDictObject.dk_indices]
     mov r9, [rbx + PyDictObject.entries]
     xor r10d, r10d                      ; src index
@@ -1699,42 +1711,21 @@ END_FUNC dict_merge_fast_st
 ;; ============================================================================
 ;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;
-;; CPython's _PyDict_MaybeUntrack, from the other end: it untracks during a
-;; collection, and this never tracks in the first place until there is a
-;; reason to.  Either is what makes `gc.is_tracked({})` and
-;; `gc.is_tracked({1: 2})` False -- a dict of numbers and strings cannot be
-;; part of a cycle, so walking it during every collection buys nothing.
-;;
-;; "Trackable" is CPython's _PyObject_GC_MAY_BE_TRACKED: an immediate is not,
-;; a str or bytes is not, and a tuple counts only while it is tracked itself.
-;; gc_track is idempotent, so this is safe to call on every insertion.
+;; Track a dict from the moment it holds something that could be part of a
+;; cycle (GC_SKIP_UNTRACKABLE).  A dict of numbers and strings cannot, so
+;; walking it in every collection buys nothing; a full collection untracks a
+;; dict that has gone back to that (src/gc.asm).  gc_track is idempotent, so
+;; this is safe to call on every insertion.
 ;; ============================================================================
 DEF_FUNC_BARE dict_maybe_track
     cmp qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .dmt_ret                ; already in a generation
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jnz .dmt_ret                ; private instance __dict__: owner traverses inline
-    ; Check key (rsi): immediates and non-GC types (str, bytes, None, bool) are not trackable.
-    V_TEST_PTR rsi, rcx
-    ja .dmt_check_val
-    mov rcx, [rsi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dmt_check_val
-    IS_TYPE rcx, tuple_type
-    jne .dmt_do_track
-    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    jne .dmt_do_track
+    GC_SKIP_UNTRACKABLE rsi, rcx, .dmt_check_val
+    jmp .dmt_do_track
 .dmt_check_val:
-    ; Check value (rdx).
-    V_TEST_PTR rdx, rcx
-    ja .dmt_ret
-    mov rcx, [rdx + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .dmt_ret
-    IS_TYPE rcx, tuple_type
-    jne .dmt_do_track
-    cmp qword [rdx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .dmt_ret
+    GC_SKIP_UNTRACKABLE rdx, rcx, .dmt_ret
 .dmt_do_track:
     jmp gc_track
 .dmt_ret:
@@ -1993,6 +1984,8 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
 
     mov rdi, rbx
     call dict_resize
+    test eax, eax
+    jz .ds_no_memory
 
     ; The slot is stale after a rebuild, and the replacement is found by
     ; PROBING FOR AN EMPTY ONE rather than by looking the key up again.
@@ -2057,6 +2050,9 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     pop rbx
     leave
     ret
+.ds_no_memory:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_MemoryError_type, ""
 .ds_raised:
     ; A key's __eq__ or __hash__ raised.  Nothing was stored; caller keeps refs.
     mov rax, -1
@@ -2124,8 +2120,9 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     mov dword [rbx + PyDictObject.dk_kind], 0
 .dsd_kind_known:
 
-    ; Ensure room for one more dense entry.
-    mov rax, [rbx + PyDictObject.dk_nentries]
+    ; Room for one more, counting deleted slots as dict_set_impl does.
+    mov rax, [rbx + PyDictObject.ob_size]
+    add rax, [rbx + PyDictObject.dk_tombstones]
     inc rax
     mov rcx, [rbx + PyDictObject.capacity]
     mov rdx, rcx
@@ -2136,6 +2133,8 @@ DEF_FUNC dict_setdefault, DSD_FRAME
 
     mov rdi, rbx
     call dict_resize
+    test eax, eax
+    jz .dsd_no_memory
     mov rcx, [rbx + PyDictObject.capacity]
     dec rcx
     mov r12, r13
@@ -2186,6 +2185,9 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     leave
     ret
 
+.dsd_no_memory:
+    OBJ_UNLOCK rbx
+    SET_EXC exc_MemoryError_type, ""
 .dsd_raised:
     RET_NULL
     pop r13
@@ -2246,6 +2248,11 @@ DEF_FUNC dict_dealloc                   ; 4 pushes = 32, 16-aligned
     jz .dde_no_idx
     call ap_free
 .dde_no_idx:
+    ; gc_dealloc counts a free; an instance's own dict was never counted.
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .dde_counted
+    inc qword [gs:ThreadState.ts_gen0_count]
+.dde_counted:
     mov rdi, rbx
     call gc_dealloc
     pop r14
@@ -2661,7 +2668,7 @@ END_FUNC dict_iter_next
 ;; ============================================================================
 ;; dict_iter_dealloc(rdi=PyDictIterObject *self) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2926,6 +2933,8 @@ dict_iter_name: db "dict_keyiterator", 0
 dict_value_iter_name: db "dict_valueiterator", 0
 dict_item_iter_name: db "dict_itemiterator", 0
 dict_rev_iter_name: db "dict_reversekeyiterator", 0
+dict_rev_value_iter_name: db "dict_reversevalueiterator", 0
+dict_rev_item_iter_name: db "dict_reverseitemiterator", 0
 
 dict_name_str: db "dict", 0
 
@@ -2980,6 +2989,7 @@ dict_number_methods:
 
 ; Dict sequence methods (for 'in' operator)
 align 8
+global dict_sequence_methods
 dict_sequence_methods:
     dq dict_len                 ; sq_length
     dq 0                        ; sq_concat
@@ -3145,44 +3155,19 @@ dict_item_iter_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
-; Dict reverse key iterator type
-align 8
-global dict_rev_iter_type
-dict_rev_iter_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq dict_rev_iter_name       ; tp_name
-    dq PyDictIterObject_size    ; tp_basicsize
-    dq dict_iter_dealloc        ; tp_dealloc (reuse forward iter dealloc)
-    dq 0                        ; tp_repr
-    dq 0                        ; tp_str
-    dq 0                        ; tp_hash
-    dq 0                        ; tp_call
-    dq 0                        ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq dict_iter_self           ; tp_iter (return self)
-    dq dict_rev_iter_next       ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
-    dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
-    dq iter_clear_one                        ; tp_clear
-    dq 0 ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-    dq 0                        ; tp_version
-    dq 0                        ; tp_descr_get
-    dq 0                        ; tp_descr_set
-
+%macro REV_ITER_TYPE 2          ; type, its name
+TYPE_BEGIN %1, %2, PyDictIterObject_size
+    TYPE_SLOT tp_dealloc, dict_iter_dealloc
+    TYPE_SLOT tp_iter, dict_iter_self
+    TYPE_SLOT tp_iternext, dict_rev_iter_next
+    TYPE_SLOT tp_flags, TYPE_FLAG_HAVE_GC
+    TYPE_SLOT tp_traverse, iter_traverse_one
+    TYPE_SLOT tp_clear, iter_clear_one
+TYPE_END
+%endmacro
+REV_ITER_TYPE dict_rev_iter_type, dict_rev_iter_name
+REV_ITER_TYPE dict_rev_value_iter_type, dict_rev_value_iter_name
+REV_ITER_TYPE dict_rev_item_iter_type, dict_rev_item_iter_name
 
 section .rodata
 
@@ -3204,8 +3189,10 @@ section .rodata
 ;; page tables rather than by argument.
 ;; ============================================================================
 align 8
+global dict_empty_indices
 dict_empty_indices:
     dq DICT_IX_EMPTY
+global dict_empty_entries
 dict_empty_entries:
     times DICT_ENTRY_SIZE / 8 dq 0
 
@@ -3233,6 +3220,18 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
     mov r13, [rbx + PyDictObject.dk_nentries]
     test r13, r13
     jz .done
+    cmp dword [rbx + PyDictObject.dk_kind], 0
+    je .loop
+
+    ; Every key is a str: nothing to visit.  A deleted entry's value is 0.
+.str_loop:
+    mov rdi, [r12 + DictEntry.value]
+    VISIT_V rdi, rsi
+    add r12, DICT_ENTRY_SIZE
+    dec r13
+    jnz .str_loop
+    jmp .done
+
 .loop:
     dec r13
     ; Check for empty/tombstone

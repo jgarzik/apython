@@ -19,9 +19,12 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern set_type_error_with_name
 extern dict_get_mro
 extern dict_get
 extern dict_set
+extern dict_del_opt
+extern type_lookup_cached
 extern set_exception
 extern type_is_subtype
 extern exc_repr
@@ -41,7 +44,7 @@ extern type_repr
 extern type_type
 extern tuple_new
 extern tuple_type
-extern ap_strcmp
+extern str_data_cmp
 extern dict_new
 extern eg_dealloc
 extern exc_BaseExceptionGroup_type
@@ -95,14 +98,12 @@ DEF_FUNC exc_new, EN_FRAME
     mov qword [rax + PyExceptionObject.exc_args], 0
     mov qword [rax + PyExceptionObject.exc_dict], 0
     mov qword [rax + PyExceptionObject.exc_suppress], 0
-    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .init_args
+    mov qword [rax + PyExceptionObject.exc_fields], 0
     mov r13, rax
     mov rdi, rax
-    extern oserror_zero_fields
-    call oserror_zero_fields
+    extern exc_tail_zero
+    call exc_tail_zero
     mov rax, r13
-.init_args:
 
     ; INCREF the message
     INCREF_V r12, r13
@@ -345,13 +346,14 @@ DEF_FUNC exc_dealloc, ED_FRAME
     jz .no_dict
     call obj_decref
 .no_dict:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .save_type
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    test rdi, rdi
+    jz .no_fields
+    call obj_decref
+.no_fields:
     mov rdi, rbx
-    extern oserror_clear
-    call oserror_clear
-.save_type:
+    extern exc_tail_clear
+    call exc_tail_clear
 
     ; Save ob_type before freeing: gc_dealloc reads it, then frees.  A frame
     ; slot rather than a push, so both calls below stay 16-aligned.
@@ -384,6 +386,7 @@ END_FUNC exc_getattr
 ;; exc_getattr_where(rdi = exception, rsi = name, rdx = origin out or 0,
 ;;                   rcx = allow unbound methods) -> Value, or 0
 EGW_ORIGIN equ 8
+EGW_UNBND  equ 16
 EGW_FRAME  equ 16               ; + 4 pushes = 48, 16-aligned
 DEF_FUNC exc_getattr_where, EGW_FRAME
     push rbx
@@ -392,6 +395,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     push r14
 
     mov [rbp - EGW_ORIGIN], rdx ; save origin-out ptr for .found_in_dict
+    mov [rbp - EGW_UNBND], rcx
     test rdx, rdx
     jz .egw_no_origin
     mov qword [rdx], 0
@@ -427,35 +431,35 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
 
     ; Check "args"
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_args
 
     ; Check "__context__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_context
 
     ; Check "__cause__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_cause
 
     ; Check "__suppress_context__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_suppress
 
     ; Check "__traceback__"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_tb
 
@@ -464,12 +468,17 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; instance attribute in exc_dict.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "value"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .not_value
     mov rdi, rbx
     lea rsi, [rel exc_StopIteration_type]
     call exc_isinstance         ; err: a static type is never refused
+    test eax, eax
+    jz .not_value
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_has_member
     test eax, eax
     jnz .get_value
 .not_value:
@@ -483,31 +492,31 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "encoding"
     xor r14d, r14d
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "object"
     mov r14d, 1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "start"
     mov r14d, 2
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end"
     mov r14d, 3
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "reason"
     mov r14d, 4
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .uni_attr
     jmp .not_unicode_attr
@@ -519,13 +528,15 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jz .not_unicode_attr
-    ; An explicit assignment wins, as it does for SyntaxError's.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .uni_from_args
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
+    call exc_has_member         ; UnicodeError itself has none of them
+    test eax, eax
+    jz .not_syntax_attr
+    ; An explicit assignment wins, as it does for SyntaxError's.
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
     test rax, rax
     jnz .found_in_dict
 .uni_from_args:
@@ -569,49 +580,49 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "msg"
     xor r14d, r14d
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "filename"
     mov r14d, 1
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "lineno"
     mov r14d, 2
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "offset"
     mov r14d, 3
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "text"
     mov r14d, 4
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end_lineno"
     mov r14d, 5
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "end_offset"
     mov r14d, 6
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "print_file_and_line"
     mov r14d, 7
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .syn_attr
     jmp .not_syntax_attr
@@ -622,16 +633,17 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jz .not_syntax_attr
-    ; An explicit `e.lineno = 3` wins, the way .get_code lets one win.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .syn_from_args
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
+    call exc_has_member         ; a subclass may say otherwise
+    test eax, eax
+    jz .not_syntax_attr
+    ; An explicit `e.lineno = 3` wins, the way .get_code lets one win.
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
     test rax, rax
     jnz .found_in_dict
-.syn_from_args:
     cmp r14d, 7
     je .return_none
     mov rax, [rbx + PyExceptionObject.exc_args]
@@ -645,7 +657,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rax, [rcx]
     jmp .syn_have
 .syn_loc:
-    ; Anything short of a real tuple in args[1] means the attribute is absent,
+    ; Anything short of a tuple or list in args[1] means the attribute is absent,
     ; which is None -- `SyntaxError('boom')` has a msg and no location.
     cmp qword [rax + PyTupleObject.ob_size], 2
     jl .return_none
@@ -656,7 +668,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
+    je .syn_loc_seq
+    extern list_type
+    IS_TYPE rcx, list_type
     jne .return_none
+.syn_loc_seq:                   ; the two keep ob_size and ob_item alike
     movsxd rcx, r14d
     cmp [rax + PyTupleObject.ob_size], rcx
     jl .return_none
@@ -686,19 +702,22 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call dict_get_mro
     test rax, rax
     jz .eg_type_next
-    ; Skip self-referential getset descriptors published by init_attrs.asm
-    ; (whose gs_get == exc_getattr) so they fall through to .not_found
-    ; defaults instead of recursing or leaking the descriptor object.
+    ; A descriptor whose getter is exc_getattr is one of the members, which is
+    ; what was assigned or a default of .not_found's.
     V_TEST_PTR rax, rdx
     ja .eg_type_found
-    mov rcx, [rax + PyObject.ob_type]
-    extern getset_descr_type
-    IS_TYPE rcx, getset_descr_type
-    jne .eg_type_found
-    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
+    mov rcx, rax
+    GETSET_OF rcx, .eg_type_found
+    CMP_SYM qword [rcx + PyGetSetDescrObject.gs_get], exc_getattr
     jne .eg_type_found
     mov rdi, rax
     call obj_decref
+    mov rdi, rbx
+    mov rsi, r12
+    call exc_field
+    test rax, rax
+    jnz .found_in_dict
+    jmp .not_found
 .eg_type_next:
     MRO_NEXT r14, r13
     jmp .eg_type_walk
@@ -707,12 +726,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov r13, rax
     V_TEST_PTR r13, rdx
     ja .eg_try_dict_over_type
-    ; exc_setattr stores __slots__ names in exc_dict, so a member_descr_type
-    ; must consult exc_dict rather than returning the raw descriptor object.
-    mov rcx, [r13 + PyObject.ob_type]
-    extern member_descr_type
-    IS_TYPE rcx, member_descr_type
-    je .eg_try_dict_over_type
     mov rdi, r13
     extern attr_is_data_descr
     call attr_is_data_descr
@@ -756,41 +769,41 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; AttributeError's .name and .obj, and ImportError's .name and .path, are
     ; C members in CPython: unset they read as None, not as a miss.  Only the
     ; DEFAULT is answered here -- a raise site that fills one puts it in
-    ; exc_dict, which the walk above has already consulted.
+    ; exc_fields, which the walk above has already consulted.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_name_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "obj"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_attr_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "path"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "name_from"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_default
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "msg"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_import_msg
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "code"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .eg_system_exit_code
     jmp .eg_miss
 
 .eg_system_exit_code:
-    ; SystemExit.code default when neither the MRO nor exc_dict overrides it:
+    ; SystemExit.code default when neither the MRO nor exc_fields overrides it:
     ; args[0] when len(args) == 1, the whole args tuple when len(args) > 1,
     ; and None when args is empty.
     mov rdi, rbx
@@ -802,7 +815,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
 
 .eg_import_msg:
     ; ImportError.msg, a C member in CPython: args[0] when there is exactly
-    ; one argument, else None.  An assigned msg is in exc_dict, found above.
+    ; one argument, else None.  An assigned msg is in exc_fields, found above.
     ; numpy's import-time fallback reads it off the ImportError it catches.
     mov rdi, rbx
     lea rsi, [rel exc_ImportError_type]
@@ -946,6 +959,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .fit_bind:
+    cmp qword [rbp - EGW_UNBND], 0
+    je .fit_bind_it
+    mov rcx, [rbp - EGW_ORIGIN]
+    mov qword [rcx], 2          ; the caller pushes the two separately
+    jmp .fit_raw
+.fit_bind_it:
     push rax
     sub rsp, 8
     mov rdi, rax
@@ -1069,17 +1088,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .get_value:
-    ; Check exc_dict first so `e.value = ...` overrides exc_args[0].
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .gv_from_args
+    ; `e.value = ...` overrides exc_args[0].
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get               ; err: 0 with pending exception checked below
+    call exc_field
     test rax, rax
     jnz .found_in_dict
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .not_found
-.gv_from_args:
     ; Return exc_args[0] if args is non-empty, else None
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax
@@ -1103,6 +1117,162 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     leave
     ret
 END_FUNC exc_getattr_where
+
+;; exc_has_member(rdi = exception, rsi = an interned name) -> eax = 1 when its
+;;   type has a member of that name that no subclass hides
+DEF_FUNC_LOCAL exc_has_member
+    mov rdi, [rdi + PyObject.ob_type]
+    call type_lookup_cached
+    V_TEST_PTR rax, rcx
+    ja .none
+    mov rdi, rax
+    xor edx, edx
+    GETSET_OF rax, .drop
+    CMP_SYM qword [rax + PyGetSetDescrObject.gs_get], exc_getattr
+    sete dl
+.drop:
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.none:
+    xor eax, eax
+    leave
+    ret
+END_FUNC exc_has_member
+
+;; exc_field(rdi = exception, rsi = name) -> rax = what was assigned to that
+;;   member, an owned Value, or 0
+DEF_FUNC exc_field
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
+    xor eax, eax
+    test rdi, rdi
+    jz .out
+    call dict_get               ; err: a str key; 0 is that it was not there
+.out:
+    leave
+    ret
+END_FUNC exc_field
+
+;; exc_set_field(rdi = exception, rsi = a member's name, rdx = a Value, or 0 to
+;;               have none) -> nothing
+ESF_NAME  equ 8
+ESF_VAL   equ 16
+ESF_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC exc_set_field, ESF_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - ESF_NAME], rsi
+    mov [rbp - ESF_VAL], rdx
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    test rdx, rdx
+    jz .absent
+    test rdi, rdi
+    jnz .store
+    call dict_new
+    mov [rbx + PyExceptionObject.exc_fields], rax
+    mov rdi, rax
+.store:
+    mov rsi, [rbp - ESF_NAME]
+    mov rdx, [rbp - ESF_VAL]
+    call dict_set               ; err: a str key compares and hashes itself
+    jmp .out
+.absent:
+    test rdi, rdi
+    jz .out
+    call dict_del_opt           ; err: a str key; -1 is that it was not there
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC exc_set_field
+
+;; exc_set_member(rdi = exception, rsi = a member's name, rdx = a Value, or 0 to
+;;                delete) -> rax = 0
+;; Fails: -1
+;; One deleted reads as None.  UnicodeError's start and end are C integers.
+ESM_EXC   equ 8
+ESM_NAME  equ 16
+ESM_VAL   equ 24
+ESM_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL exc_set_member, ESM_FRAME
+    mov [rbp - ESM_EXC], rdi
+    mov [rbp - ESM_NAME], rsi
+    mov [rbp - ESM_VAL], rdx
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "start"
+    call str_data_cmp
+    test eax, eax
+    jz .number
+    mov rdi, [rbp - ESM_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "end"
+    call str_data_cmp
+    test eax, eax
+    jz .number
+    cmp qword [rbp - ESM_VAL], 0
+    jne .store
+    ; Deleted is None.  One that __reduce__ lists, and leaves out when it is
+    ; unset, has no other default to hide.
+    CSTRING rsi, "name"
+    call .is_named
+    jz .store
+    CSTRING rsi, "path"
+    call .is_named
+    jz .store
+    CSTRING rsi, "name_from"
+    call .is_named
+    jz .store
+    LOAD_NONE rax
+    mov [rbp - ESM_VAL], rax
+.store:
+    mov rdi, [rbp - ESM_EXC]
+    mov rsi, [rbp - ESM_NAME]
+    mov rdx, [rbp - ESM_VAL]
+    call exc_set_field
+    xor eax, eax
+    leave
+    ret
+.number:
+    mov rdi, [rbp - ESM_VAL]
+    test rdi, rdi
+    jz .no_delete
+    extern dec_ssize
+    call dec_ssize              ; err: edx says
+    test edx, edx
+    js .fail
+    mov rdi, rax
+    call val_from_i64
+    mov [rbp - ESM_VAL], rax
+    mov rdi, [rbp - ESM_EXC]
+    mov rsi, [rbp - ESM_NAME]
+    mov rdx, rax
+    call exc_set_field
+    mov rdi, [rbp - ESM_VAL]
+    DECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
+.no_delete:
+    SET_EXC exc_TypeError_type, "can't delete numeric/char attribute"
+.fail:
+    mov rax, -1
+    leave
+    ret
+
+; .is_named(rsi = a C string) -> ZF when ESM_NAME is that
+.is_named:
+    sub rsp, 8
+    mov rdi, [rbp - ESM_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    call str_data_cmp
+    add rsp, 8
+    test eax, eax
+    ret
+END_FUNC exc_set_member
 
 ;; ============================================================================
 ;; exc_setattr(PyExceptionObject *exc, PyStrObject *name, PyObject *value, int value_tag)
@@ -1148,7 +1318,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_not_class
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .esa_not_class
     mov rdi, rbx
@@ -1175,27 +1345,27 @@ DEF_FUNC exc_setattr, ESA_FRAME
     ; fields in sync.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_args
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_cause
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_context
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_tb
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_suppress
     ; And `e.__dict__ = {...}` REPLACES the dict rather than putting an entry
@@ -1203,11 +1373,57 @@ DEF_FUNC exc_setattr, ESA_FRAME
     ; what every other object does.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_dict
-    ; ap_strcmp clobbers the argument registers, so the value and its tag come
-    ; back from the frame.
+
+.esa_by_type:
+    ; What the class says about the name: a member of this type, then a
+    ; __slots__ name, property or other data descriptor, then the dict.
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, r12
+    call type_lookup_cached
+    V_TEST_PTR rax, rcx
+    ja .esa_in_dict
+    mov [rbp - ESA_NAME], rax
+    mov rcx, rax
+    GETSET_OF rcx, .esa_descriptor
+    CMP_SYM qword [rcx + PyGetSetDescrObject.gs_get], exc_getattr
+    jne .esa_descriptor
+    mov rdi, rax
+    call obj_decref
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - ESA_VAL]
+    call exc_set_member         ; err: handed on
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_descriptor:
+    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_descr_set]
+    test rcx, rcx
+    jz .esa_not_data
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, [rbp - ESA_VAL]
+    call rcx                    ; err: handed on, once the descriptor is released
+    mov rdi, [rbp - ESA_NAME]
+    mov [rbp - ESA_NAME], rax
+    call obj_decref
+    mov rax, [rbp - ESA_NAME]
+    movsxd rax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.esa_not_data:
+    mov rdi, rax
+    call obj_decref
+.esa_in_dict:
+    cmp qword [rbp - ESA_VAL], 0
+    je .esa_delete_dict
     mov rsi, r12
     mov rdx, [rbp - ESA_VAL]
     mov rcx, [rbp - ESA_TAG]
@@ -1266,7 +1482,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_tb
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_args
 .esa_del_chk_tb:
@@ -1274,7 +1490,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_cause
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_cause:
@@ -1282,7 +1498,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_ctx
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_ctx:
@@ -1290,7 +1506,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_supp
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_supp:
@@ -1298,17 +1514,17 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jne .esa_del_chk_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .esa_del_slot
 .esa_del_chk_dict:
     cmp qword [r12 + PyStrObject.ob_size], 8
-    jne .esa_delete_dict
+    jne .esa_by_type
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
-    jnz .esa_delete_dict
+    jnz .esa_by_type
 .esa_del_slot:
     FAIL exc_TypeError_type, "attribute may not be deleted", .esa_fail
 .esa_del_args:
@@ -1319,7 +1535,6 @@ DEF_FUNC exc_setattr, ESA_FRAME
     jz .esa_del_missing
     mov rdi, rax
     mov rsi, r12
-    extern dict_del_opt
     call dict_del_opt         ; err: the key is an attribute name, a str
     test eax, eax
     jnz .esa_del_missing
@@ -1625,9 +1840,9 @@ ETC_EXC   equ 8
 ETC_ARGS  equ 16
 ETC_NARGS equ 24
 ETC_KWFAM equ 32            ; 0 none, 1 AttributeError, 2 ImportError, 3 NameError
-ETC_KW1   equ 40            ; the 'name' keyword's value, or 0
+ETC_KW1   equ 56            ; the 'name' keyword's value, or 0
 ETC_KW2   equ 48            ; 'obj' for AttributeError, 'path' for ImportError
-ETC_KW3   equ 56            ; 'name_from' for ImportError
+ETC_KW3   equ 40            ; 'name_from' for ImportError
 ETC_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
 ;; ============================================================================
 ;; exc_method_init(args, nargs) -> None -- BaseException.__init__
@@ -1642,6 +1857,7 @@ ETC_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
 ;; ============================================================================
 EMI_SELF  equ 8
 EMI_TUP   equ 16
+EMI_REPL  equ 24            ; what exc_validate_ctor_args put for args[1], or 0
 EMI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 global exc_method_init
@@ -1665,7 +1881,15 @@ DEF_FUNC exc_method_init, EMI_FRAME
     lea rbx, [rdi + ARG1]
     dec rsi
     mov [rbp - EMI_TUP], rsi
-    mov rdi, rsi
+    mov rdx, rsi
+    mov rsi, rbx
+    mov rdi, [rbp - EMI_SELF]
+    mov rdi, [rdi + PyObject.ob_type]
+    extern exc_validate_ctor_args
+    call exc_validate_ctor_args
+    ERR_M1 .emi_fail
+    mov [rbp - EMI_REPL], rax
+    mov rdi, [rbp - EMI_TUP]
     call tuple_new
     test rax, rax
     jz .emi_none
@@ -1681,6 +1905,15 @@ DEF_FUNC exc_method_init, EMI_FRAME
     inc rdx
     jmp .emi_copy
 .emi_copied:
+    mov rax, [rbp - EMI_REPL]
+    test rax, rax
+    jz .emi_store
+    mov rdi, [r8 + ARG1]
+    mov [r8 + ARG1], rax        ; whose reference the tuple takes
+    mov [rbp - EMI_REPL], rcx
+    DECREF_V rdi, rax
+    mov rcx, [rbp - EMI_REPL]
+.emi_store:
     mov rdi, [rbp - EMI_SELF]
     mov rsi, [rdi + PyExceptionObject.exc_args]
     mov [rdi + PyExceptionObject.exc_args], rcx
@@ -1697,8 +1930,9 @@ DEF_FUNC exc_method_init, EMI_FRAME
 .emi_keywords:
     mov rax, [rax + PyObject.ob_type]
     mov rsi, [rax + PyTypeObject.tp_name]
-    xor edi, edi
-    call exc_set_bad_keyword
+    extern exc_set_no_keywords
+    call exc_set_no_keywords
+.emi_fail:
     xor eax, eax
     pop rbx
     leave
@@ -1771,14 +2005,11 @@ DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
 END_FUNC exc_method_with_traceback
 
 ;; ============================================================================
-;; exc_method_new(args, nargs) -> a bare exception of args[0]'s type
+;; exc_method_new(args, nargs, rdx = the builtin) -> a bare exception of
+;;   args[0]'s type, or 0
+;; Fails: 0
 ;;
-;; BaseException.__new__.  CPython has one and this tree did not, so
-;; `ValueError.__new__(ValueError)` resolved up the MRO to object.__new__ --
-;; which is a different function with a different rule.  It happened to work
-;; while object.__new__ accepted anything; once it started refusing types
-;; whose allocation it does not own, every `cls.__new__(cls)` on an exception
-;; became a TypeError.  copyreg and unittest both write that idiom.
+;; The __new__ of BaseException and of the exceptions in exc_new_types.
 ;;
 ;; The remaining arguments become `.args`, as CPython's does -- `__init__` is
 ;; what interprets them, and `__new__` only has to record them.
@@ -1789,33 +2020,25 @@ EMN_ARGS  equ 24
 EMN_NARGS equ 32
 EMN_TUP   equ 40
 EMN_I     equ 48
+EMN_OWNER equ 56            ; the type whose __new__ this is
 EMN_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
+DEF_FUNC exc_method_new, EMN_FRAME
     push rbx
-    test rsi, rsi
-    jz .emn_no_type
     mov [rbp - EMN_NARGS], rsi
     mov [rbp - EMN_ARGS], rdi
-    mov rbx, [rdi]              ; args[0] = the class
-    ; ...if it IS a class.  Nothing checked, so `ValueError("x").__new__(V)`
-    ; -- which reaches here with the INSTANCE in args[0], because the wrapper
-    ; below binds -- built an exception whose exc_type was an instance and
-    ; aborted with "double free or corruption" when it was freed.
-    V_TEST_PTR rbx, rax
-    ja .emn_not_a_type
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .emn_not_a_type
-    mov rdi, rbx
-    lea rsi, [rel exc_BaseException_type]
-    call type_is_subtype
-    test eax, eax
-    jz .emn_not_an_exc
+    mov rax, [rdx + PyBuiltinObject.func_owner]
+    mov [rbp - EMN_OWNER], rax
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, rax
+    extern new_check_class
+    call new_check_class        ; a type, and a subtype of the owner
+    ERR_NULL .emn_fail
+    mov rbx, rax                ; the class
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jnz .emn_oserror
 
-    ; BaseExceptionGroup subclasses delegate here via super().__new__(cls, msg,
-    ; excs); dispatch them to eg_new so eg_exceptions is properly populated.
+    ; An exception group needs its exceptions, which its own __new__ takes.
     mov rdi, rbx
     lea rsi, [rel exc_BaseExceptionGroup_type]
     call type_is_subtype
@@ -1823,6 +2046,15 @@ DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     jnz .emn_group
 
     mov [rbp - EMN_TYPE], rbx
+
+    ; __init__ reads the keywords; here they are only not positional.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .emn_positional
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rcx, [rax + PyTupleObject.ob_size]
+    sub [rbp - EMN_NARGS], rcx
+.emn_positional:
 
     ; A bare instance: no message, so exc_new builds an empty args tuple.
     mov rdi, rbx
@@ -1875,20 +2107,14 @@ DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     leave
     ret
 .emn_fail:
-    xor eax, eax
+    RET_NULL
     pop rbx
     leave
     ret
-.emn_no_type:
-    FAIL exc_TypeError_type, \
-          "BaseException.__new__(): not enough arguments", .emn_fail
-.emn_not_a_type:
-    mov rsi, rbx
-    CSTRING rdi, `BaseException.__new__(X): X is not a type object (\x01)`
-    extern set_type_error_with_name
-    call set_type_error_with_name
-    jmp .emn_fail
 .emn_group:
+    lea rsi, [rel exc_BaseExceptionGroup_type]
+    cmp [rbp - EMN_OWNER], rsi
+    jne .emn_not_safe
     ; Hand the whole call on, minus the class, which eg_type_call takes as its
     ; first argument in the tp_new shape rather than in the args array.
     mov rdi, rbx
@@ -1901,19 +2127,13 @@ DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     extern eg_type_call
     jmp eg_type_call
 
-.emn_not_an_exc:
-    ; raise_type_error_with_TYPENAME: the argument here IS a class, so the
-    ; name wanted is its own and not its type's, which is always "type".
-    mov rsi, rbx
-    CSTRING rdi, \
-        `BaseException.__new__(\x01): \x01 is not a subtype of BaseException`
-    extern set_type_error_with_typename
-    call set_type_error_with_typename
-    jmp .emn_fail
 .emn_oserror:
-    mov rsi, rbx
-    CSTRING rdi, `BaseException.__new__(\x01) is not safe, use OSError.__new__()`
-    call set_type_error_with_typename
+    lea rsi, [rel exc_OSError_type]
+.emn_not_safe:
+    mov rdi, [rbp - EMN_OWNER]
+    mov edx, 3
+    extern set_new_bad_class
+    call set_new_bad_class
     jmp .emn_fail
 END_FUNC exc_method_new
 
@@ -1939,7 +2159,6 @@ EAN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 extern list_new
 extern list_append
-extern list_type
 
 DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     cmp rsi, 2
@@ -2108,47 +2327,10 @@ END_FUNC exc_add_note_cstr
 ;; ============================================================================
 EIM_KEY   equ 8
 EIM_FN    equ 16
-EIM_TMP   equ 24            ; the staticmethod, across the decref
 EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; EXC_ADD_METHOD impl, "name" -- register a method entry in BaseException's
 ;; tp_dict (rbx holds the dict).
-;; EXC_ADD_STATIC impl, "name" -- the same, wrapped in a staticmethod so that
-;; reading it off an INSTANCE does not bind the instance as its first argument.
-%macro EXC_ADD_STATIC 2
-    CSTRING rdi, %2
-    call str_from_cstr_heap
-    mov [rbp - EIM_KEY], rax
-    lea rdi, [rel %1]
-    CSTRING rsi, %2
-    extern builtin_func_new_kw
-    call builtin_func_new_kw
-    mov [rbp - EIM_FN], rax
-    sub rsp, 16
-    mov [rsp], rax
-    ; The class to build, which staticmethod_construct no longer ignores.
-    extern staticmethod_type
-    lea rdi, [rel staticmethod_type]
-    mov rsi, rsp
-    mov edx, 1
-    extern staticmethod_construct
-    call staticmethod_construct
-    add rsp, 16
-    mov [rbp - EIM_TMP], rax
-    mov rdi, [rbp - EIM_FN]
-    call obj_decref             ; the staticmethod holds it now
-    mov rax, [rbp - EIM_TMP]
-    mov [rbp - EIM_FN], rax
-    mov rdi, rbx
-    mov rsi, [rbp - EIM_KEY]
-    mov rdx, rax
-    call dict_set
-    mov rdi, [rbp - EIM_KEY]
-    call obj_decref
-    mov rdi, [rbp - EIM_FN]
-    call obj_decref
-%endmacro
-
 %macro EXC_ADD_METHOD_KW 2
     CSTRING rdi, %2
     call str_from_cstr_heap
@@ -2204,7 +2386,6 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ERD_SELF  equ 8
 ERD_ARGS  equ 16
 ERD_STATE equ 24
-ERD_OWN   equ 32
 ERD_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
@@ -2229,40 +2410,36 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
 .erd_args_ready:
     mov [rbp - ERD_ARGS], rax           ; owned; ir_reduce_tuple takes it
 
-    ; Build optional state dict (AttributeError omits 'obj' per GH-103352).
     mov rdi, [rbp - ERD_SELF]
     extern exc_reduce_state
-    call exc_reduce_state               ; rax = dict or 0, rdx = 1 if owned
+    call exc_reduce_state       ; err: asked below; 0 is mostly "nothing"
     mov [rbp - ERD_STATE], rax
-    mov [rbp - ERD_OWN], rdx
-    test rax, rax
-    jz .erd_no_state
-    mov rdx, rax
-    mov ecx, 1
-    jmp .erd_build
-.erd_no_state:
-    xor edx, edx
+    ERR_PENDING .erd_drop_args
+    mov rdx, [rbp - ERD_STATE]
     xor ecx, ecx
-.erd_build:
+    test rdx, rdx
+    setnz cl
     mov rsi, [rbp - ERD_ARGS]
     mov rdi, [rbp - ERD_SELF]
     mov rdi, [rdi + PyObject.ob_type]   ; type(self), borrowed
     extern ir_reduce_tuple
     call ir_reduce_tuple
-    cmp qword [rbp - ERD_OWN], 0
-    je .erd_ret_check
-    push rax
-    sub rsp, 8
+    mov [rbp - ERD_ARGS], rax
     mov rdi, [rbp - ERD_STATE]
+    test rdi, rdi
+    jz .erd_no_state
     call obj_decref
-    add rsp, 8
-    pop rax
+.erd_no_state:
+    mov rax, [rbp - ERD_ARGS]
 .erd_ret_check:
     test rax, rax
     jz .erd_failed
     leave
     ret
 
+.erd_drop_args:
+    mov rdi, [rbp - ERD_ARGS]
+    call obj_decref
 .erd_failed:
     xor eax, eax
     xor edx, edx
@@ -2356,6 +2533,10 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
     extern exc_method_setstate
     EXC_ADD_METHOD exc_method_setstate, "__setstate__"
+    extern dict_add_new
+    mov rdi, rbx
+    lea rsi, [rel exc_method_new]
+    call dict_add_new
     ; Stamp the owner on it, which is what makes builtin_func_call check the
     ; receiver.  Without it `BaseException.__init__([], 'a')` wrote a tuple
     ; into a list's 57th byte -- exc_args' offset -- and released whatever
@@ -2363,14 +2544,6 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     lea rdi, [rel exc_BaseException_type]
     extern type_stamp_methods
     call type_stamp_methods
-
-    ; __new__ goes in after the stamp AND inside a staticmethod.  Its first
-    ; argument is the class being built, not a BaseException, so the receiver
-    ; check the stamp installs would refuse every correct call -- and a bare
-    ; builtin function BINDS on instance access, which put the instance in
-    ; args[0] for `ValueError("x").__new__(ValueError)`.  A staticmethod is
-    ; what CPython makes __new__, and it is what stops both.
-    EXC_ADD_STATIC exc_method_new, "__new__"
 
     call dict_new
     test rax, rax
@@ -2382,9 +2555,11 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD oserror_reduce, "__reduce__"
     EXC_ADD_METHOD_KW oserror_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    mov rdi, rbx
+    lea rsi, [rel oserror_method_new]
+    call dict_add_new
     lea rdi, [rel exc_OSError_type]
     call type_stamp_methods
-    EXC_ADD_STATIC oserror_method_new, "__new__"
     mov rdi, rbx
     extern oserror_install_members
     call oserror_install_members
@@ -2399,6 +2574,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_ImportError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    EXC_ADD_METHOD exc_method_reduce, "__reduce__"
     lea rdi, [rel exc_ImportError_type]
     call type_stamp_methods
 
@@ -2409,6 +2585,9 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_AttributeError_type + PyTypeObject.tp_dict], rbx
     EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     EXC_ADD_METHOD exc_method_str, "__str__"
+    EXC_ADD_METHOD exc_method_reduce, "__reduce__"
+    extern attribute_error_getstate
+    EXC_ADD_METHOD attribute_error_getstate, "__getstate__"
     lea rdi, [rel exc_AttributeError_type]
     call type_stamp_methods
 
@@ -2498,7 +2677,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     xor r12d, r12d
 .eim_sub_loop:
     cmp r12, EXC_INIT_SUB_COUNT
-    jge .eim_out
+    jge .eim_new
     lea rax, [rel exc_init_subtypes]
     mov r13, [rax + r12 * 8]
     mov rbx, [r13 + PyTypeObject.tp_dict]
@@ -2521,6 +2700,19 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     call type_stamp_methods
     inc r12
     jmp .eim_sub_loop
+.eim_new:
+    lea r12, [rel exc_new_types]
+.eim_new_loop:
+    mov r13, [r12]
+    test r13, r13
+    jz .eim_out
+    mov rdi, [r13 + PyTypeObject.tp_dict]
+    lea rsi, [rel exc_method_new]
+    call dict_add_new
+    mov rdi, r13
+    call type_stamp_methods
+    add r12, 8
+    jmp .eim_new_loop
 .eim_out:
     pop r13
     pop r12
@@ -2530,6 +2722,48 @@ DEF_FUNC exc_install_methods, EIM_FRAME
 END_FUNC exc_install_methods
 
 section .rodata
+align 8
+; The exceptions with a __new__ of their own; the rest inherit one.
+exc_new_types:
+    dq exc_ArithmeticError_type
+    dq exc_AssertionError_type
+    dq exc_BufferError_type
+    dq exc_BytesWarning_type
+    dq exc_DeprecationWarning_type
+    dq exc_EOFError_type
+    dq exc_EncodingWarning_type
+    dq exc_Exception_type
+    dq exc_FloatingPointError_type
+    dq exc_FutureWarning_type
+    dq exc_GeneratorExit_type
+    dq exc_ImportWarning_type
+    dq exc_IndexError_type
+    dq exc_KeyboardInterrupt_type
+    dq exc_LookupError_type
+    dq exc_MemoryError_type
+    dq exc_NotImplementedError_type
+    dq exc_OverflowError_type
+    dq exc_PendingDeprecationWarning_type
+    dq exc_RecursionError_type
+    dq exc_ReferenceError_type
+    dq exc_ResourceWarning_type
+    dq exc_RuntimeError_type
+    dq exc_RuntimeWarning_type
+    dq exc_StopAsyncIteration_type
+    dq exc_SyntaxWarning_type
+    dq exc_SystemError_type
+    dq exc_TypeError_type
+    dq exc_UnicodeDecodeError_type
+    dq exc_UnicodeEncodeError_type
+    dq exc_UnicodeError_type
+    dq exc_UnicodeTranslateError_type
+    dq exc_UnicodeWarning_type
+    dq exc_UserWarning_type
+    dq exc_ValueError_type
+    dq exc_Warning_type
+    dq exc_ZeroDivisionError_type
+    dq 0
+
 align 8
 exc_init_subtypes:
     dq exc_Exception_type
@@ -2694,6 +2928,28 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_init
 
+;; exc_init_after_new(rdi = PyTypeObject*) -> rax = the __init__ (owned) to run
+;;   on what a Python __new__ answered, or 0
+;;
+;; exc_type_call sets .args itself, so only a Python __init__ follows it.  A
+;; __new__ of the class's own has done none of that: the inherited __init__
+;; does.  OSError's then does nothing, as CPython's oserror_use_init has it.
+DEF_FUNC exc_init_after_new
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
+    jz .any
+    call exc_user_init
+    jmp .out
+.any:
+    lea rsi, [rel exc_init_name]
+    call dunder_lookup
+    V_TEST_PTR rax, rdx
+    jbe .out
+    xor eax, eax
+.out:
+    leave
+    ret
+END_FUNC exc_init_after_new
+
 ;; exc_type_call(rdi = PyTypeObject*, rsi = args, rdx = nargs) -> rax = Value or 0
 DEF_FUNC exc_type_call, ETC_FRAME
     push rbx
@@ -2746,105 +3002,17 @@ DEF_FUNC exc_type_call, ETC_FRAME
     call exc_kw_family
     mov [rbp - ETC_KWFAM], rax
 
-    mov r12, [gs:ThreadState.kw_names_pending]
-    test r12, r12
-    jz .etc_kw_done
-    mov qword [gs:ThreadState.kw_names_pending], 0     ; consumed, however this ends
-    mov rcx, [r12 + PyTupleObject.ob_size]
-    sub [rbp - ETC_NARGS], rcx              ; .args gets the positionals only
-    cmp qword [rbp - ETC_KWFAM], 0
-    je .etc_no_keywords
-    cmp qword [rbp - ETC_KWFAM], 2
-    jne .etc_kw_loop_start
-    cmp rcx, 3
-    jle .etc_kw_loop_start
-    mov rsi, rcx
-    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
-    CSTRING rdx, " given)"
-    call set_type_error_counted
-    jmp .etc_fail
-
-.etc_kw_loop_start:
-    xor edx, edx                            ; the keyword index
-.etc_kw_loop:
-    cmp rdx, [r12 + PyTupleObject.ob_size]
-    jge .etc_kw_done
-    mov rax, [r12 + PyTupleObject.ob_item]
-    mov r8, [rax + rdx*8]                   ; the keyword's name
-    mov rax, [rbp - ETC_NARGS]
-    add rax, rdx
-    mov rcx, [rbp - ETC_ARGS]
-    mov r9, [rcx + rax*8]                   ; the value that goes with it
-
-    push rdx
-    push r8
-    push r9
-    sub rsp, 8
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name"
-    call ap_strcmp
-    test eax, eax
-    jz .etc_kw_name
-    mov r8, [rsp + 16]
-    lea rdi, [r8 + PyStrObject.data]
-    cmp qword [rbp - ETC_KWFAM], 3
-    je .etc_kw_bad              ; NameError accepts only 'name'
-    cmp qword [rbp - ETC_KWFAM], 1
-    je .etc_kw_cmp_obj
-    CSTRING rsi, "path"
-    call ap_strcmp
-    test eax, eax
-    jz .etc_kw_second
-    mov r8, [rsp + 16]
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name_from"
-    call ap_strcmp
-    test eax, eax
-    jz .etc_kw_third
-    jmp .etc_kw_bad
-.etc_kw_cmp_obj:
-    CSTRING rsi, "obj"
-    call ap_strcmp
-    test eax, eax
-    jz .etc_kw_second
-.etc_kw_bad:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    lea rdi, [r8 + PyStrObject.data]
-    mov rsi, [rbx + PyTypeObject.tp_name]
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
-    jmp .etc_fail
-.etc_kw_name:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW1], r9
-    jmp .etc_kw_next
-.etc_kw_second:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW2], r9
-    jmp .etc_kw_next
-.etc_kw_third:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - ETC_KW3], r9
-.etc_kw_next:
-    inc rdx
-    jmp .etc_kw_loop
-.etc_no_keywords:
-    xor edi, edi                ; no keyword name: the whole class is refused
-    mov rsi, [rbx + PyTypeObject.tp_name]
-    call exc_set_bad_keyword
-.etc_fail:                      ; refused before anything was built
+    mov rdi, rax
+    mov rsi, [rbp - ETC_ARGS]
+    mov rdx, [rbp - ETC_NARGS]
+    lea rcx, [rbp - ETC_KW1]
+    mov r8, rbx
+    extern exc_bind_keywords
+    call exc_bind_keywords
+    ERR_M1 .etc_fail
+    mov [rbp - ETC_NARGS], rax      ; .args gets the positionals only
+    jmp .etc_kw_done
+.etc_fail:
     xor eax, eax
     pop r12
     pop rbx
@@ -2896,7 +3064,6 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdi, rbx
     mov rsi, [rbp - ETC_ARGS]
     mov rdx, [rbp - ETC_NARGS]
-    extern exc_validate_ctor_args
     call exc_validate_ctor_args
     ERR_M1 .etc_fail
     push rax                            ; optional owned replacement for args[1]
@@ -2963,6 +3130,17 @@ DEF_FUNC exc_type_call, ETC_FRAME
     pop rdi
     test rdi, rdi
     jz .done
+    IS_OBJ_TYPE rdi, tuple_type
+    jne .repl_object
+    ; SyntaxError's location: its attributes are read out of args[1].
+    mov rax, [rbp - ETC_EXC]
+    mov rax, [rax + PyExceptionObject.exc_args]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rcx, [rax + 8]
+    mov [rax + 8], rdi
+    DECREF_V rcx, rdx
+    jmp .done
+.repl_object:
     ; Store converted bytes as .object while preserving original .args[1].
     push rdi
     sub rsp, 8
@@ -3309,13 +3487,11 @@ DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     jz .et_no_type
     VISIT_PTR rax
 .et_no_type:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .done
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    call gc_visit_inst_dict
     mov rdi, rbx
-    extern oserror_traverse
-    call oserror_traverse
-.done:
+    extern exc_tail_traverse
+    call exc_tail_traverse
 
     pop rbx
     leave
@@ -3366,12 +3542,14 @@ DEF_FUNC exc_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     jz .no_dict_gc
     call obj_decref
 .no_dict_gc:
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
-    jz .done
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
+    mov qword [rbx + PyExceptionObject.exc_fields], 0
+    test rdi, rdi
+    jz .no_fields_gc
+    call obj_decref
+.no_fields_gc:
     mov rdi, rbx
-    call oserror_clear
-.done:
+    call exc_tail_clear
 
     pop rbx
     leave

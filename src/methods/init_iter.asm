@@ -18,6 +18,7 @@
 %include "object.inc"
 
 extern dict_new
+extern add_method_to_dict_checked
 extern dict_add_builtin_func
 extern type_stamp_methods
 
@@ -80,14 +81,18 @@ DEF_FUNC iter_types_init, ITI_FRAME
     jz .iti_no_setstate
     mov rdi, [rbp - ITI_DICT]
     lea rsi, [rel mn___setstate__]
-    call dict_add_builtin_func
+    mov ecx, 2
+    mov r8d, 2
+    call add_method_to_dict_checked
 .iti_no_setstate:
     mov rdx, [rbx + ITER_ROW_HINT]
     test rdx, rdx
     jz .iti_no_hint
     mov rdi, [rbp - ITI_DICT]
     lea rsi, [rel mn___length_hint__]
-    call dict_add_builtin_func
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
 .iti_no_hint:
 
     ; The dict goes on the type, and then type_stamp_methods walks it to give
@@ -104,6 +109,19 @@ DEF_FUNC iter_types_init, ITI_FRAME
     jmp .iti_loop
 
 .iti_done:
+    lea rbx, [rel sized_iter_types]
+.iti_sized:
+    mov rax, [rbx]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    lea rsi, [rel mn___len__]
+    mov rdx, [rbx + 8]
+    call dict_add_builtin_func
+    mov rdi, [rbx]
+    call type_stamp_methods
+    add rbx, 16
+    cmp qword [rbx], 0
+    jne .iti_sized
+
     lea rax, [rel enumerate_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     extern add_class_getitem
@@ -111,7 +129,7 @@ DEF_FUNC iter_types_init, ITI_FRAME
 
     ; Expose __new__ on the subclassable builtin iterator types so
     ; super().__new__(cls, *args) reaches tp_new instead of object.__new__.
-    extern add_new_staticmethod
+    extern dict_add_new
     extern enumerate_method_new
     extern zip_method_new
     extern map_method_new
@@ -120,22 +138,22 @@ DEF_FUNC iter_types_init, ITI_FRAME
     lea rax, [rel enumerate_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel enumerate_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel zip_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel zip_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel map_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel map_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     lea rax, [rel filter_iter_type]
     mov rdi, [rax + PyTypeObject.tp_dict]
     lea rsi, [rel filter_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     pop rbx
     leave
@@ -194,6 +212,9 @@ extern dictiter_reduce
 extern dictrev_reduce
 extern reversed_length_hint
 extern seq_iter_reduce
+extern array_iter_reduce
+extern array_iter_setstate
+extern seq_iter_length_hint
 extern reversed_iter_reduce
 extern reversed_iter_setstate
 extern callable_iter_reduce
@@ -222,14 +243,32 @@ iter_type_table:
     ITER_ROW_PICKLE dict_value_iter, dictiter_reduce, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_item_iter, dictiter_reduce, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_rev_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW_PICKLE dict_rev_value_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW_PICKLE dict_rev_item_iter, dictrev_reduce, 0, dictrev_length_hint
+    ITER_ROW line_iter
+    ITER_ROW ctx_keys_iter
+    ITER_ROW ctx_values_iter
+    ITER_ROW ctx_items_iter
+    ITER_ROW positions_iter
     ITER_ROW_PICKLE enumerate_iter, enumerate_iter_reduce, 0, 0
     ITER_ROW_PICKLE zip_iter, zip_iter_reduce, zip_iter_setstate, 0
     ITER_ROW_PICKLE map_iter, map_iter_reduce, 0, 0
     ITER_ROW_PICKLE filter_iter, filter_iter_reduce, 0, 0
     ITER_ROW_PICKLE callable_iter, callable_iter_reduce, 0, 0
-    ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, 0
+    ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, seq_iter_length_hint
+    ITER_ROW_PICKLE array_iter, array_iter_reduce, array_iter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW_PICKLE list_rev_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
-    ITER_ROW sre_scanner
     ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0
 ITER_TYPE_COUNT equ ($ - iter_type_table) / ITER_ROW_SIZE
+
+;; The iterators len() takes, each with its __len__.
+extern ctx_keys_iter_method_len
+extern ctx_values_iter_method_len
+extern ctx_items_iter_method_len
+extern mn___len__
+sized_iter_types:
+    dq ctx_keys_iter_type, ctx_keys_iter_method_len
+    dq ctx_values_iter_type, ctx_values_iter_method_len
+    dq ctx_items_iter_type, ctx_items_iter_method_len
+    dq 0

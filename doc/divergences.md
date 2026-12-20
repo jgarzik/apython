@@ -5,21 +5,21 @@ what it costs. Each entry describes the tree as it is.
 
 ## Scope boundaries
 
-These CPython-specific areas are outside the mission (a standalone Python 3.12
-runtime for Linux x86-64). `tests/conformance_scope.txt` lists the excluded
-tests.
+The C API and subinterpreters are outside the mission (a standalone Python 3.12
+runtime for Linux x86-64), and the rest of this list is what cannot hold of
+another implementation. `tests/conformance_scope.txt` lists the excluded tests,
+each with its reason.
 
 - **The C API and native extension ABI.** No `Python.h`, no loading of `.so`
   extension modules, no embedding API. `_testcapi` and `_testinternalcapi`
   exist as Python modules in which every name states a true fact about this
   interpreter or raises `NotImplementedError`. CPython's C buffer test
   extension (`_testbuffer`) is likewise absent.
-- **CPython's build and debugger tooling.** GDB helpers, perf trampolines,
-  the ASDL parser, and other source-tree tools.
-- **CPython internals.** Type-cache internals, exact bytecode offsets and
-  exception-table layout (`test_dis`, `test_peepholer`), exact object sizes,
-  and bespoke CPython PEG `SyntaxError` diagnostic phrasing (`test_syntax`
-  doctest).
+- **CPython's own source tree.** GDB helpers, the ASDL parser, and other tools
+  that build or examine CPython.
+- **Exact layout.** Tests that state the size in bytes of a CPython struct, the
+  offset of an instruction (`test_dis`, `test_peepholer`), or which inline
+  cache an instruction has taken.
 - **Subinterpreters.** No multiple isolated interpreter states or
   cross-interpreter channels within one process (`test_interpreters`,
   `test__xxsubinterpreters`, `test__xxinterpchannels`).
@@ -34,6 +34,8 @@ accurate for apython's layout.
   header one word wider, where CPython reports `-1`. A `__slots__` class
   matches CPython. `gc.get_referrers` also reports an instance's `__dict__`
   as a referrer.
+- **A bound `builtin_method` has its docstring.** `re.compile("").match.__doc__`
+  is `None` in CPython, whose type hides the one the method has.
 - **Weak references live in a side table.** `__weakrefoffset__` is `-1` for a
   weak-referenceable type and `0` otherwise, never a byte offset. An inline
   head would add a field and a zeroing store to every weak-referenceable
@@ -46,13 +48,16 @@ accurate for apython's layout.
   `sys.getsizeof('abc')` differ from CPython because the header carries
   biased-refcount fields, integers use 64-bit limbs, and strings are UTF-8.
   Tests that assert exact sizes (`test.support.check_sizeof`) fail.
-- **Negative NaNs lose their sign and payload.** NaN-boxing canonicalizes
-  them to the positive quiet NaN (see [valuebox.md](valuebox.md)). Every NaN
-  still prints as `nan`.
 - **NaN-boxed immediates have value-derived identity.** Small integers and
-  floats are unboxed machine words rather than heap allocations, so two
-  independently unmarshaled copies of the same value have the same `id()`
+  floats other than NaNs are unboxed machine words rather than heap
+  allocations, so two independently unmarshaled copies of the same value have
+  the same `id()`
   (`test_marshal.InstancingTestCase`).
+- **The pickler's memo proxies cannot be made by hand.**
+  `type(pickler.memo)()` is a `TypeError`. In CPython it makes an object that
+  crashes the process when it is used.
+- **`decimal.Context.flags` and `.traps` are seen on the class.** They are
+  descriptors, where CPython's are attributes of the instance alone.
 
 ## Threads
 
@@ -62,16 +67,13 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 - **A secondary thread's frame region is smaller.** Very deep recursion
   falls back to the general frame pool sooner. It is slower, not different.
-
-## Tracing
-
-- **`f_trace_opcodes` works.** `sys.settrace` with
-  `frame.f_trace_opcodes = True` delivers an `'opcode'` event per
-  instruction. CPython 3.12 accepts the assignment and never delivers one;
-  3.11 and 3.13 do. The dispatch hook already runs per instruction while
-  tracing, so suppressing the event would add code to reproduce a
-  regression. `tests/test_settrace.py` filters `'opcode'` out of its
-  comparison.
+- **An executor may start a worker it did not need.** A future's result is
+  readable before its worker is marked idle, and with no GIL a second `submit`
+  can fall in between. CPython's own `test_idle_thread_reuse` and
+  `test_idle_process_reuse_one` assert that it does not.
+- **`unittest.mock` counts calls without a lock.** `call_count += 1` in
+  several threads at once can lose one, as on any build without a GIL.
+  `test_to_thread_concurrent` in CPython's `test_asyncio` can fail of it.
 
 ## Interpreter identity
 
@@ -84,19 +86,26 @@ Threads are pthreads running bytecode in parallel with no GIL
 
 ## Standard-library modules
 
+- **A class written in Python words a wrong call its own way.** The classes
+  of the stand-ins in `lib/` raise the same `TypeError` as CPython's for
+  arguments that do not fit, with the message a Python `__init__` gives.
+  Functions are worded as CPython's.
 - **The CJK codecs are Python.** The multibyte codecs use Python state
   machines and lazily loaded maps generated from CPython's tables. CPython's
   internal capsules for passing mappings between C extensions do not exist.
-- **`_datetime` and `_decimal` are aliases; `_zoneinfo` is absent.** `_datetime`
-  and `_decimal` re-export the pure-Python stdlib implementations so that
-  `test.support.import_fresh_module` succeeds, and `zoneinfo` uses its
-  pure-Python `zoneinfo._zoneinfo` fallback. C-extension-specific whitebox and
-  descriptor-type tests (`test_decimal` `CWhitebox`/`CCoverage`,
-  `datetime.timedelta.days` as a `member_descriptor`, and
-  `test_zoneinfo.ExtensionBuiltTest.test_cache_location`) reflect that
-  difference. See [lib/README.md](../lib/README.md).
-- **SHAKE digest lengths are validated.** `_hashlib.HASHXOF.digest(n)` and
-  `hexdigest(n)` raise `ValueError` for a negative `n` and for
-  `n >= 1 << 29`. CPython's OpenSSL wrapper raises `SystemError` for the
-  first and attempts the allocation for the second. The limits and wording
-  are those of CPython's built-in `_sha3`.
+- **Two malformed inputs raise another exception.** A pickle that stores memo
+  entry N far past anything its length could justify raises `MemoryError`;
+  CPython allocates the table. An escape that does not decode in an f-string's
+  format spec (`f"{a:\x}"`) raises `SyntaxError`, as it does elsewhere in a
+  literal; CPython lets the bare `UnicodeDecodeError` out.
+- **`f"{a != b=:>3}"` shows the whole expression.** CPython cuts the text that
+  `=` prints at the first `!` or `:` inside the expression when a format spec
+  follows, and prints `a ` here. It also takes a `#` in a string for a comment
+  (`f"{'#'=}"`), and in a format spec begins the text of a second field where
+  the first began (`f"{a:{b}{c=}}"`). All evaluate the same expressions.
+- **`{{` opens a field everywhere in a format spec.** So it does in the first
+  3.12 releases; later ones read it as a literal brace once a nested field has
+  come before it (`f"{a:{b}{{c}"`).
+- **`raise X from C` checks what calling `C` gave.** CPython 3.12 stores whatever
+  came back as `__cause__`, an `int` included; here it is the `TypeError` that
+  `raise C` is, as in later CPython releases.

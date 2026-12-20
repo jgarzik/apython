@@ -7,11 +7,16 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "attach.inc"
+%include "posixpath.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "errno.inc"
 %include "audit.inc"
 
+extern posix_uint_arg
+extern posix_path_fd_arg
+extern posix_off_arg
+extern posix_int_arg
 extern audit_emit_typed
 extern audit_posix_path_val
 extern audit_hook_count
@@ -30,7 +35,7 @@ extern set_oserror
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern ap_free
 extern posix_path_arg
@@ -119,7 +124,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_parse_fd:
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_FD], rax
 
@@ -128,14 +133,14 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     jz .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + ARG2]
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_OFF], rax
     cmp qword [rbp - IOV_NARGS], 4
     jl .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + ARG3]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .iov_fail
     mov [rbp - IOV_FLAGS], rax
 
@@ -500,7 +505,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "offset_src"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -512,7 +517,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "offset_dst"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -526,7 +531,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     push r8
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "flags"
-    call ap_strcmp
+    call str_data_cmp
     pop r8
     pop r9
     test eax, eax
@@ -539,13 +544,13 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 .zc_convert:
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_SRC], rax
 
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax + ARG1]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_DST], rax
 
@@ -563,7 +568,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_osrc
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_OSRC], rax
     lea rax, [rbp - ZC_OSRC]
@@ -576,7 +581,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .zc_no_odst
-    call obj_as_index
+    call posix_off_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_ODST], rax
     lea rax, [rbp - ZC_ODST]
@@ -586,7 +591,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_FLG_V]
     test rdi, rdi
     jz .zc_retry
-    call obj_as_index
+    call posix_uint_arg
     ERR_M1 .zc_fail
     mov [rbp - ZC_FLAGS], rax
 
@@ -637,7 +642,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     call set_oserror
     jmp .zc_fail
 .zc_neg:
-    SET_EXC exc_ValueError_type, "count must be non-negative"
+    SET_EXC exc_ValueError_type, "negative value for 'count' not allowed"
     jmp .zc_fail
 .zc_badkw:
     SET_EXC exc_TypeError_type, "unexpected keyword argument"
@@ -691,7 +696,7 @@ DEF_FUNC_LOCAL pio_parse_follow_kw, PFK_FRAME
     mov rbx, rdi
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "follow_symlinks"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pfk_badkw
     mov rax, [rbp - PFK_NPOS]
@@ -717,16 +722,22 @@ DEF_FUNC_LOCAL pio_parse_follow_kw, PFK_FRAME
     ret
 END_FUNC pio_parse_follow_kw
 
-;; pio_path_or_fd(rdi = Value, rsi = is_fd_out*, rdx = own_out*) -> rax = cstr_or_fd, r8 = 0/-1
+;; pio_path_or_fd(rdi = Value, rsi = is_fd_out*, rdx = own_out*,
+;;                rcx = "<func>: path", r8 = the accepted kinds)
+;;   -> rax = cstr_or_fd, r8 = 0/-1
 ;; Fails: -1
 POF_ISFD  equ 8
 POF_OWN   equ 16
-POF_FRAME equ 32
+POF_WHO   equ 24
+POF_KINDS equ 32
+POF_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     push rbx
     push r12
     mov [rbp - POF_ISFD], rsi
     mov [rbp - POF_OWN], rdx
+    mov [rbp - POF_WHO], rcx
+    mov [rbp - POF_KINDS], r8
     mov qword [rsi], 0
     mov qword [rdx], 0
     ; Integer immediate or int subclass -> fd
@@ -740,8 +751,8 @@ DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     jnz .pof_int
 .pof_path:
     mov rdi, rbx
-    xor esi, esi
-    mov edx, -1
+    mov rsi, [rbp - POF_WHO]
+    mov rdx, [rbp - POF_KINDS]
     call posix_path_arg
     ERR_NULL .pof_err
     mov rcx, [rbp - POF_OWN]
@@ -753,7 +764,7 @@ DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     ret
 .pof_int:
     mov rdi, rbx
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .pof_err
     mov rcx, [rbp - POF_ISFD]
     mov qword [rcx], 1
@@ -802,6 +813,8 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "getxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .gxa_fail
@@ -809,8 +822,8 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "getxattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .gxa_fail
     mov [rbp - XA_ATTR], rax
@@ -963,6 +976,8 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "setxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .sxa_fail
@@ -970,8 +985,8 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "setxattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .sxa_fail
     mov [rbp - XA_ATTR], rax
@@ -989,7 +1004,7 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     jl .sxa_do
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 24]
-    call obj_as_index
+    call posix_int_arg
     ERR_M1 .sxa_fail
     mov [rbp - XA_FLAGS], rax
 
@@ -1118,6 +1133,8 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
     mov rdi, [rax]
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "removexattr: path"
+    mov r8d, POSIX_PATH_KIND_FD
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .rxa_fail
@@ -1125,8 +1142,8 @@ DEF_FUNC_LOCAL pio_removexattr, XA_FRAME
 
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 8]
-    xor esi, esi
-    mov edx, -1
+    CSTRING rsi, "removexattr: attribute"
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .rxa_fail
     mov [rbp - XA_ATTR], rax
@@ -1238,6 +1255,8 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
     mov [rbp - XA_FLAGS], rdi
     lea rsi, [rbp - XA_ISFD]
     lea rdx, [rbp - XA_POWN]
+    CSTRING rcx, "listxattr: path"
+    mov r8d, POSIX_PATH_KIND_FD_NONE
     call pio_path_or_fd         ; err: r8 == -1 checked below
     test r8, r8
     jnz .lxa_fail

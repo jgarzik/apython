@@ -7,13 +7,14 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "clinic.inc"
 
 
 ; External functions
 extern float_type
 extern ap_malloc
 extern ap_free
-extern ap_strcmp
+extern str_data_cmp
 extern str_from_cstr
 extern str_require_str
 extern obj_decref
@@ -332,7 +333,7 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     jne .ofs_try_little
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "big"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ofs_big
 .ofs_try_little:
@@ -341,7 +342,7 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     jne .ofs_bad
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "little"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ofs_bad
     mov rax, -1
@@ -402,7 +403,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
 
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "signed"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_not_signed
     mov rdi, [rbp - ITB_KWVAL]
@@ -416,7 +417,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov r10, [rbp - ITB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "length"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_not_length
     mov rdi, [rbp - ITB_KWVAL]
@@ -430,7 +431,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov r10, [rbp - ITB_KWNAME]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "byteorder"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .itb_kw_unknown
     mov rdi, [rbp - ITB_KWVAL]
@@ -557,9 +558,9 @@ IFB_NARGS  equ 40
 IFB_ARGS   equ 48
 IFB_ORDER  equ 56       ; 1 = big-endian, -1 = little
 IFB_SIGNED  equ 64
-IFB_KWNAME  equ 72      ; the keyword being matched, and the value given for it
-IFB_KWVAL   equ 80
-IFB_BYTESKW equ 88      ; a bytes= keyword overrides args[1]
+IFB_SIGNEDKW equ 72
+IFB_KWVAL   equ 80      ; byteorder, as it was given
+IFB_BYTESKW equ 88      ; the bytes, when there are keywords, and the two above
 IFB_FRAME   equ 96          ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
@@ -584,105 +585,53 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .ifb_no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-    mov r8, rsi
-    sub r8, rcx                     ; n_pos
-    xor r9d, r9d
-.ifb_kw_loop:
-    cmp r9, rcx
-    jge .ifb_kw_done
-    mov r10, [rax + PyTupleObject.ob_item]
-    mov r10, [r10 + r9*8]
-    mov [rbp - IFB_KWNAME], r10
-    mov r11, r8
-    add r11, r9
-    push rax
-    mov rax, [rbp - IFB_ARGS]
-    mov r11, [rax + r11*8]          ; the value given for it
-    pop rax
-    mov [rbp - IFB_KWVAL], r11
-    push rax
-    push rcx
-    push r8
-    push r9
-
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "signed"
-    call ap_strcmp
-    test eax, eax
-    jnz .ifb_kw_not_signed
+    add rdi, 8
+    dec rsi
+    lea rdx, [rel from_bytes_spec]
+    lea rcx, [rbp - IFB_BYTESKW]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .ifb_failed
     mov rdi, [rbp - IFB_KWVAL]
-    call obj_is_true
-    ERR_M1 .ifb_kw_fail
-    mov [rbp - IFB_SIGNED], rax
-    jmp .ifb_kw_next
-
-.ifb_kw_not_signed:
-    mov r10, [rbp - IFB_KWNAME]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "byteorder"
-    call ap_strcmp
-    test eax, eax
-    jnz .ifb_kw_not_order
-    mov rdi, [rbp - IFB_KWVAL]
+    test rdi, rdi
+    jz .ifb_kw_signed
     call itb_order_from_str
     test rax, rax
-    jz .ifb_kw_bad_order
+    jz .ifb_order_error
     cmp rax, 2
-    je .ifb_kw_bad_type
+    je .ifb_order_type
     mov [rbp - IFB_ORDER], rax
-    jmp .ifb_kw_next
+.ifb_kw_signed:
+    mov rdi, [rbp - IFB_SIGNEDKW]
+    test rdi, rdi
+    jz .ifb_have_order
+    call obj_is_true
+    ERR_M1 .ifb_failed
+    mov [rbp - IFB_SIGNED], rax
+    jmp .ifb_have_order
+.ifb_order_type:
+    CSTRING rdi, `from_bytes() argument 'byteorder' must be str, not \x01`
+    mov rsi, [rbp - IFB_KWVAL]
+    call set_type_error_with_name
+    jmp .ifb_failed
 
-.ifb_kw_not_order:
-    mov r10, [rbp - IFB_KWNAME]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "bytes"
-    call ap_strcmp
-    test eax, eax
-    jnz .ifb_kw_unknown
-    mov r10, [rbp - IFB_KWVAL]
-    mov [rbp - IFB_BYTESKW], r10
-
-.ifb_kw_next:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    inc r9
-    jmp .ifb_kw_loop
-
-.ifb_kw_unknown:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    jmp .ifb_kw_error
-
-.ifb_kw_bad_order:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    jmp .ifb_order_error
-
-.ifb_kw_bad_type:
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
-    jmp .ifb_error
-
-.ifb_kw_done:
-    mov rsi, r8                     ; only the positionals remain
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp rsi, 2
-    jge .ifb_no_kw
-    cmp qword [rbp - IFB_BYTESKW], 0
-    je .ifb_error                   ; the value itself has to come from
-                                    ; somewhere: bytes= or args[1]
 .ifb_no_kw:
     cmp rsi, 3
     jg .ifb_too_many
+    jl .ifb_have_order
+    ; args[2] = byteorder, 'big' by default, is looked at before the bytes.
+    mov rdi, [rbp - IFB_ARGS]
+    mov rdi, [rdi + ARG2]
+    mov [rbp - IFB_KWVAL], rdi
+    mov [rbp - IFB_NARGS], rsi
+    call itb_order_from_str
+    mov rsi, [rbp - IFB_NARGS]
+    test rax, rax
+    jz .ifb_order_error
+    cmp rax, 2
+    je .ifb_order_type
+    mov [rbp - IFB_ORDER], rax
+.ifb_have_order:
 
     ; args[1] is any iterable of ints, not only a bytes: ipaddress passes a
     ; map object.  Anything that is not already a bytes goes through bytes()
@@ -730,24 +679,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_have_bytes:
     mov [rbp - IFB_BYTES], rax
 
-    ; args[2] = byteorder.  It has defaulted to 'big' since 3.11, and reading
-    ; it unconditionally walked off the end of the argument array -- which is
-    ; how ipaddress calls it.
-    cmp rsi, 3
-    jl .ifb_have_order
-    mov rdi, [rbp - IFB_ARGS]
-    mov rdi, [rdi + ARG2]            ; args[2] = byteorder
-    mov [rbp - IFB_NARGS], rsi
-    call itb_order_from_str
-    mov rsi, [rbp - IFB_NARGS]
-    test rax, rax
-    jz .ifb_order_error
-    cmp rax, 2
-    je .ifb_error
-    mov [rbp - IFB_ORDER], rax
-
-.ifb_have_order:
-    mov rax, [rbp - IFB_BYTES]
     lea rdi, [rax + PyBytesObject.data]
     mov rsi, [rax + PyBytesObject.ob_size]
     mov rdx, [rbp - IFB_ORDER]
@@ -791,8 +722,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     leave
     ret
 
-.ifb_kw_fail:
-    add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
     mov rdi, [rbp - IFB_OWNED]
     test rdi, rdi
@@ -805,10 +734,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     pop rbx
     leave
     ret
-
-.ifb_kw_error:
-    SET_EXC exc_TypeError_type, "from_bytes() got an unexpected keyword argument"
-    jmp .ifb_failed
 
 .ifb_too_many:
     dec rsi
@@ -824,7 +749,7 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     call set_type_error_with_name
     jmp .ifb_failed
 .ifb_error:
-    SET_EXC exc_TypeError_type, "from_bytes() requires (bytes, byteorder) arguments"
+    SET_EXC exc_TypeError_type, "from_bytes() missing required argument 'bytes' (pos 1)"
     jmp .ifb_failed
 
 .ifb_order_error:
@@ -914,6 +839,15 @@ END_FUNC float_self_bits
 DEF_FUNC_BARE float_method_conjugate
     sub rsp, 8                  ; a bare function: realign for the call
     mov rdi, [rdi]              ; args[0] = self
+    V_TEST_PTR rdi, rax
+    ja .fmc_bits
+    IS_OBJ_TYPE rdi, float_type
+    jne .fmc_bits
+    INCREF rdi                  ; an exact float is its own conjugate
+    mov rax, rdi
+    add rsp, 8
+    ret
+.fmc_bits:
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
     add rsp, 8
@@ -1320,6 +1254,7 @@ DEF_FUNC float_method_hex, FH_FRAME
     jmp .fh_make_str
 
 .fh_nan:
+    mov r12, [rbp - FH_BUF]     ; over the sign, which a NaN is written without
     mov byte [r12], 'n'
     mov byte [r12+1], 'a'
     mov byte [r12+2], 'n'
@@ -1907,6 +1842,10 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     lea rsi, [rbp - FFH_RES]
     mov edx, 1
     call obj_call_n             ; err: 0 goes to the caller as it stands
+    mov rdi, [rbp - FFH_RES]
+    mov [rbp - FFH_RES], rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - FFH_RES]
     pop r13
     pop r12
     pop rbx
@@ -1958,13 +1897,13 @@ DEF_FUNC float_classmethod_getformat, 8   ; 1 pushes, so rsp is 16-aligned
 
     mov rdi, rbx
     CSTRING rsi, "double"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fgf_ieee
 
     mov rdi, rbx
     CSTRING rsi, "float"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .fgf_bad
 
@@ -2232,7 +2171,7 @@ END_FUNC float_method_ceil
 ;; and this boxes the double and tail-jumps to float_int.
 DEF_FUNC_BARE_LOCAL float_method_to_int
     movq rdi, xmm0
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     extern float_int
     jmp float_int
 END_FUNC float_method_to_int
@@ -2242,3 +2181,7 @@ section .rodata
 align 16
 cx_meth_signmask: dq 0x8000000000000000, 0x8000000000000000
 section .text
+
+section .rodata
+CLINIC_SPEC from_bytes_spec, "from_bytes", 0, 1, 2, 2, "bytes", "byteorder", \
+            "signed"

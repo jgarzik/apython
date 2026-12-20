@@ -1227,7 +1227,7 @@ END_FUNC et_method_deepcopy
 
 ;; ============================================================================
 ;; et_method_getstate(rdi = args, rsi = nargs) -> dict state or 0
-;; Returns {'tag': tag, 'attrib': attrib, '_children': children, 'text': text, 'tail': tail}
+;; Returns {'tag': tag, '_children': children, 'attrib': attrib, 'text': text, 'tail': tail}
 ;; ============================================================================
 EGS_SELF  equ 8
 EGS_DICT  equ 16
@@ -1254,31 +1254,6 @@ DEF_FUNC_LOCAL et_method_getstate, EGS_FRAME
     mov rdi, [rbp - EGS_KEY]
     call obj_decref
 
-    ; 'attrib'
-    lea rdi, [rel et_k_attrib]
-    call str_from_cstr_heap
-    mov [rbp - EGS_KEY], rax
-    mov r8, [rbp - EGS_SELF]
-    mov rdx, [r8 + PyElementObject.el_attrib]
-    test rdx, rdx
-    jnz .have_attr
-    call dict_new
-    mov [rbp - EGS_VAL], rax
-    mov rdi, [rbp - EGS_DICT]
-    mov rsi, [rbp - EGS_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - EGS_VAL]
-    call obj_decref
-    jmp .done_attr
-.have_attr:
-    mov rdi, [rbp - EGS_DICT]
-    mov rsi, [rbp - EGS_KEY]
-    call dict_set_str
-.done_attr:
-    mov rdi, [rbp - EGS_KEY]
-    call obj_decref
-
     ; '_children'
     lea rdi, [rel et_k_children]
     call str_from_cstr_heap
@@ -1302,6 +1277,31 @@ DEF_FUNC_LOCAL et_method_getstate, EGS_FRAME
     mov rsi, [rbp - EGS_KEY]
     call dict_set_str
 .done_ch:
+    mov rdi, [rbp - EGS_KEY]
+    call obj_decref
+
+    ; 'attrib'
+    lea rdi, [rel et_k_attrib]
+    call str_from_cstr_heap
+    mov [rbp - EGS_KEY], rax
+    mov r8, [rbp - EGS_SELF]
+    mov rdx, [r8 + PyElementObject.el_attrib]
+    test rdx, rdx
+    jnz .have_attr
+    call dict_new
+    mov [rbp - EGS_VAL], rax
+    mov rdi, [rbp - EGS_DICT]
+    mov rsi, [rbp - EGS_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - EGS_VAL]
+    call obj_decref
+    jmp .done_attr
+.have_attr:
+    mov rdi, [rbp - EGS_DICT]
+    mov rsi, [rbp - EGS_KEY]
+    call dict_set_str
+.done_attr:
     mov rdi, [rbp - EGS_KEY]
     call obj_decref
 

@@ -59,8 +59,8 @@ extern udn_index_count
 extern udn_pool
 extern udn_pairs
 extern udn_pair_count
-extern udn_ccc
-extern udn_ccc_count
+extern udn_class_index
+extern udn_classes
 extern udn_tags
 extern udn_raw_index
 extern udn_raw_count
@@ -83,8 +83,8 @@ struc UdnTables
     .pool:        resq 1
     .pairs:       resq 1
     .pair_count:  resq 1
-    .ccc:         resq 1
-    .ccc_count:   resq 1
+    .class_index: resq 1
+    .classes:     resq 1
     .raw_index:   resq 1
     .raw_count:   resq 1
     .raw_pool:    resq 1
@@ -101,12 +101,73 @@ UDN_ROW_CL   equ 8
 UDN_ROW_KO   equ 12
 UDN_ROW_KL   equ 16
 
-; The lowest code point with a nonzero combining class (U+0300), which is also
-; the lowest second character of any canonical pair, and the lowest code point
-; with a decomposition (U+00A0).  Both hold in every table here, 3.2.0
-; included, so ASCII and most of Latin-1 skip the binary searches.
-UDN_FIRST_CCC    equ 0x300
-UDN_FIRST_DECOMP equ 0xA0
+; The word of each code point: its canonical combining class in the low byte,
+; and in the high one these flags.  Each of the first four says that a string
+; with the character in it may not be in that form already; a string with none
+; of them is, whatever order its characters come in.  gen_unicodenorm.py has
+; the same five.
+CLS_NFD    equ 0x100
+CLS_NFKD   equ 0x200
+CLS_NFC    equ 0x400
+CLS_NFKC   equ 0x800
+CLS_SECOND equ 0x1000               ; can be the second half of a pair
+
+; UDN_CLASS: eax = the class word of the code point in edi.  r10 and r11 hold
+; the two tables, from UDN_CLASS_TABLES.  Clobbers edx.
+%macro UDN_CLASS_TABLES 0
+    mov r11, [gs:ThreadState.ts_udn_active]
+    mov r10, [r11 + UdnTables.class_index]
+    mov r11, [r11 + UdnTables.classes]
+%endmacro
+%macro UDN_CLASS 0
+    mov eax, edi
+    shr eax, 8
+    movzx eax, byte [r10 + rax]     ; which block of 256
+    shl eax, 8
+    movzx edx, dil
+    add eax, edx
+    movzx eax, word [r11 + rax*2]
+%endmacro
+
+; The code point at rsi, in edi; rsi moves past it.  The bytes are a str's, so
+; they are well formed.  Clobbers eax and edx.  %1 = where an ASCII one goes.
+%macro UDN_DECODE 1
+    movzx edi, byte [rsi]
+    inc rsi
+    cmp edi, 0x80
+    jb %1
+    movzx edx, byte [rsi]
+    inc rsi
+    and edx, 0x3F
+    cmp edi, 0xE0
+    jae %%longer
+    and edi, 0x1F
+    shl edi, 6
+    or edi, edx
+    jmp %%have
+%%longer:
+    movzx eax, byte [rsi]
+    inc rsi
+    and eax, 0x3F
+    shl edx, 6
+    or edx, eax
+    cmp edi, 0xF0
+    jae %%four
+    and edi, 0x0F
+    shl edi, 12
+    or edi, edx
+    jmp %%have
+%%four:
+    movzx eax, byte [rsi]
+    inc rsi
+    and eax, 0x3F
+    shl edx, 6
+    or edx, eax
+    and edi, 0x07
+    shl edi, 18
+    or edi, edx
+%%have:
+%endmacro
 
 ; Hangul, from UAX #15's own names.
 SBASE  equ 0xAC00
@@ -127,48 +188,9 @@ struc UdnBuf
 endstruc
 
 ;; ============================================================================
-;; udn_ccc_of(rdi = a code point) -> rax = its canonical combining class
-;;
-;; Zero for all but 922 code points, so only those are in the table and a miss
-;; is the answer rather than an error.
-;; ============================================================================
-DEF_FUNC_BARE_LOCAL udn_ccc_of
-    cmp edi, UDN_FIRST_CCC          ; nothing below has a combining class
-    jb .zero
-    mov r11, [gs:ThreadState.ts_udn_active]
-    mov r8, [r11 + UdnTables.ccc]
-    mov r9, [r11 + UdnTables.ccc_count]
-    xor rcx, rcx                    ; lo
-.loop:
-    cmp rcx, r9
-    jae .zero
-    mov rax, r9
-    sub rax, rcx
-    shr rax, 1
-    add rax, rcx                    ; mid
-    mov edx, [r8 + rax*8]
-    cmp edx, edi
-    je .found
-    jb .go_right
-    mov r9, rax
-    jmp .loop
-.go_right:
-    lea rcx, [rax + 1]
-    jmp .loop
-.found:
-    mov eax, [r8 + rax*8 + 4]
-    ret
-.zero:
-    xor eax, eax
-    ret
-END_FUNC udn_ccc_of
-
-;; ============================================================================
 ;; udn_row_for(rdi = a code point) -> rax = the udn_index row, or 0
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL udn_row_for
-    cmp edi, UDN_FIRST_DECOMP       ; nothing below decomposes
-    jb .none
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.index]
     mov r9, [r11 + UdnTables.index_count]
@@ -245,8 +267,6 @@ DEF_FUNC_BARE_LOCAL udn_compose_pair
     ret
 
 .table:
-    cmp esi, UDN_FIRST_CCC          ; no canonical pair ends below a combiner
-    jb .none
     mov r10, rdi
     shl r10, 21
     or r10, rsi                     ; the packed key
@@ -469,50 +489,39 @@ END_FUNC udn_decompose_cp
 ;; Stability is the specification, not a choice: three marks of equal class
 ;; must keep their written order, and an unstable sort changes the string.
 ;; ============================================================================
-UDR_BUF equ 8
-UDR_I   equ 16
-UDR_J   equ 24
-UDR_CC  equ 32
-UDR_FRAME equ 40                    ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL udn_reorder, UDR_FRAME
-    push rbx
-    mov [rbp - UDR_BUF], rdi
-    mov qword [rbp - UDR_I], 1
+DEF_FUNC_BARE_LOCAL udn_reorder
+    mov r8, [rdi + UdnBuf.data]
+    mov r9, [rdi + UdnBuf.len]
+    UDN_CLASS_TABLES
+    mov ecx, 1
 .outer:
-    mov rdi, [rbp - UDR_BUF]
-    mov rax, [rbp - UDR_I]
-    cmp rax, [rdi + UdnBuf.len]
+    cmp rcx, r9
     jae .done
-    mov rbx, [rdi + UdnBuf.data]
-    mov edi, [rbx + rax*4]
-    call udn_ccc_of
-    mov [rbp - UDR_CC], rax
-    test rax, rax
+    mov edi, [r8 + rcx*4]
+    UDN_CLASS
+    movzx esi, al
+    test esi, esi
     jz .next                        ; a starter never moves
-    mov rax, [rbp - UDR_I]
-    mov [rbp - UDR_J], rax
+    push rcx
 .inner:
-    mov rax, [rbp - UDR_J]
-    cmp rax, 1
-    jb .next
-    dec rax
-    mov edi, [rbx + rax*4]
-    call udn_ccc_of
-    cmp rax, [rbp - UDR_CC]
-    jbe .next                       ; in order, and equal classes do not swap
-    mov rax, [rbp - UDR_J]
-    mov ecx, [rbx + rax*4]
-    mov edx, [rbx + rax*4 - 4]
-    mov [rbx + rax*4], edx
-    mov [rbx + rax*4 - 4], ecx
-    dec qword [rbp - UDR_J]
+    test rcx, rcx
+    jz .placed
+    mov edi, [r8 + rcx*4 - 4]
+    UDN_CLASS
+    movzx eax, al
+    cmp eax, esi
+    jbe .placed                     ; in order, and equal classes do not swap
+    mov eax, [r8 + rcx*4]
+    mov [r8 + rcx*4], edi
+    mov [r8 + rcx*4 - 4], eax
+    dec rcx
     jmp .inner
+.placed:
+    pop rcx
 .next:
-    inc qword [rbp - UDR_I]
+    inc rcx
     jmp .outer
 .done:
-    pop rbx
-    leave
     ret
 END_FUNC udn_reorder
 
@@ -529,83 +538,72 @@ END_FUNC udn_reorder
 ;; first one is attached to.
 ;; ============================================================================
 UDK_BUF     equ 8
-UDK_OUT     equ 16
-UDK_IN      equ 24
-UDK_STARTER equ 32                  ; index into the OUTPUT, or -1
-UDK_LASTCC  equ 40
-UDK_CC      equ 48
-UDK_CP      equ 56
-UDK_FRAME   equ 56                  ; + 1 push = 64, 16-aligned
+UDK_LASTCC  equ 16                  ; the class of the last one emitted
+UDK_CC      equ 24
+UDK_FRAME   equ 24                  ; + 5 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL udn_compose, UDK_FRAME
-    push rbx
+    push rbx                        ; the array
+    push r12                        ; the input index
+    push r13                        ; the input length
+    push r14                        ; the output index
+    push r15                        ; the last starter's, in the output, or -1
     mov [rbp - UDK_BUF], rdi
     mov rbx, [rdi + UdnBuf.data]
-    cmp qword [rdi + UdnBuf.len], 0
-    je .done
-
-    mov edi, [rbx]
-    call udn_ccc_of
-    mov [rbp - UDK_LASTCC], rax
-    mov qword [rbp - UDK_STARTER], -1
-    test rax, rax
-    jnz .first_stored
-    mov qword [rbp - UDK_STARTER], 0
-.first_stored:
-    mov qword [rbp - UDK_OUT], 1
-    mov qword [rbp - UDK_IN], 1
+    mov r13, [rdi + UdnBuf.len]
+    xor r12d, r12d
+    xor r14d, r14d
+    mov r15, -1
+    mov qword [rbp - UDK_LASTCC], 0
 
 .loop:
-    mov rax, [rbp - UDK_IN]
-    mov rcx, [rbp - UDK_BUF]
-    cmp rax, [rcx + UdnBuf.len]
+    cmp r12, r13
     jae .done
-    mov edi, [rbx + rax*4]
-    mov [rbp - UDK_CP], rdi
-    call udn_ccc_of
-    mov [rbp - UDK_CC], rax
-
-    cmp qword [rbp - UDK_STARTER], 0
-    jl .emit
+    mov edi, [rbx + r12*4]
+    UDN_CLASS_TABLES
+    UDN_CLASS
+    movzx ecx, al
+    mov [rbp - UDK_CC], rcx
+    test eax, CLS_SECOND
+    jz .emit
+    test r15, r15
+    js .emit
     ; Not blocked: either the previous character was a starter, or its class
     ; is strictly below this one's.
     mov rax, [rbp - UDK_LASTCC]
     test rax, rax
     jz .try_compose
-    cmp rax, [rbp - UDK_CC]
+    cmp rax, rcx
     jae .emit
 .try_compose:
-    mov rcx, [rbp - UDK_STARTER]
-    mov edi, [rbx + rcx*4]
-    mov rsi, [rbp - UDK_CP]
+    mov esi, edi
+    mov edi, [rbx + r15*4]
     call udn_compose_pair
     test eax, eax
     jz .emit
-    mov rcx, [rbp - UDK_STARTER]
-    mov [rbx + rcx*4], eax          ; the starter becomes the composite
-    inc qword [rbp - UDK_IN]
+    mov [rbx + r15*4], eax          ; the starter becomes the composite
+    inc r12
     jmp .loop                       ; LASTCC is unchanged: nothing was emitted
 
 .emit:
-    mov rax, [rbp - UDK_OUT]
-    mov rcx, [rbp - UDK_CP]
-    mov [rbx + rax*4], ecx
-    cmp qword [rbp - UDK_CC], 0
-    jne .emit_mark
-    mov [rbp - UDK_STARTER], rax    ; a new starter to fold into
+    mov eax, [rbx + r12*4]
+    mov [rbx + r14*4], eax
+    mov rcx, [rbp - UDK_CC]
+    mov [rbp - UDK_LASTCC], rcx
+    test rcx, rcx
+    jnz .emit_mark
+    mov r15, r14                    ; a new starter to fold into
 .emit_mark:
-    mov rax, [rbp - UDK_CC]
-    mov [rbp - UDK_LASTCC], rax
-    inc qword [rbp - UDK_OUT]
-    inc qword [rbp - UDK_IN]
+    inc r14
+    inc r12
     jmp .loop
 
 .done:
     mov rcx, [rbp - UDK_BUF]
-    cmp qword [rcx + UdnBuf.len], 0
-    je .empty
-    mov rax, [rbp - UDK_OUT]
-    mov [rcx + UdnBuf.len], rax
-.empty:
+    mov [rcx + UdnBuf.len], r14
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -619,10 +617,8 @@ END_FUNC udn_compose
 ;; array twice to save at most three quarters of a temporary.
 ;; ============================================================================
 UDE_BUF  equ 8
-UDE_BYTES equ 16
-UDE_OUT  equ 24
-UDE_I    equ 32
-UDE_FRAME equ 40                    ; + 1 push = 48, 16-aligned
+UDE_OUT  equ 16
+UDE_FRAME equ 24                    ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL udn_encode, UDE_FRAME
     push rbx
     mov [rbp - UDE_BUF], rdi
@@ -632,87 +628,81 @@ DEF_FUNC_LOCAL udn_encode, UDE_FRAME
     test rax, rax
     jz .oom
     mov rbx, rax
-    mov [rbp - UDE_BYTES], rax
-    mov qword [rbp - UDE_OUT], 0
-    mov qword [rbp - UDE_I], 0
+    mov rdi, rax                    ; where the next byte goes
+    mov rcx, [rbp - UDE_BUF]
+    mov rsi, [rcx + UdnBuf.data]
+    mov rcx, [rcx + UdnBuf.len]
+    lea rcx, [rsi + rcx*4]          ; one past the last code point
 
 .loop:
-    mov rcx, [rbp - UDE_BUF]
-    mov rax, [rbp - UDE_I]
-    cmp rax, [rcx + UdnBuf.len]
+    cmp rsi, rcx
     jae .finish
-    mov rdx, [rcx + UdnBuf.data]
-    mov eax, [rdx + rax*4]
-    mov rcx, [rbp - UDE_OUT]
-
+    mov eax, [rsi]
+    add rsi, 4
     cmp eax, 0x80
     jae .two
-    mov [rbx + rcx], al
-    inc rcx
-    jmp .stored
+    mov [rdi], al
+    inc rdi
+    jmp .loop
 .two:
     cmp eax, 0x800
     jae .three
     mov edx, eax
     shr edx, 6
     or edx, 0xC0
-    mov [rbx + rcx], dl
+    mov [rdi], dl
     and eax, 0x3F
     or eax, 0x80
-    mov [rbx + rcx + 1], al
-    add rcx, 2
-    jmp .stored
+    mov [rdi + 1], al
+    add rdi, 2
+    jmp .loop
 .three:
     cmp eax, 0x10000
     jae .four
     mov edx, eax
     shr edx, 12
     or edx, 0xE0
-    mov [rbx + rcx], dl
+    mov [rdi], dl
     mov edx, eax
     shr edx, 6
     and edx, 0x3F
     or edx, 0x80
-    mov [rbx + rcx + 1], dl
+    mov [rdi + 1], dl
     and eax, 0x3F
     or eax, 0x80
-    mov [rbx + rcx + 2], al
-    add rcx, 3
-    jmp .stored
+    mov [rdi + 2], al
+    add rdi, 3
+    jmp .loop
 .four:
     mov edx, eax
     shr edx, 18
     or edx, 0xF0
-    mov [rbx + rcx], dl
+    mov [rdi], dl
     mov edx, eax
     shr edx, 12
     and edx, 0x3F
     or edx, 0x80
-    mov [rbx + rcx + 1], dl
+    mov [rdi + 1], dl
     mov edx, eax
     shr edx, 6
     and edx, 0x3F
     or edx, 0x80
-    mov [rbx + rcx + 2], dl
+    mov [rdi + 2], dl
     and eax, 0x3F
     or eax, 0x80
-    mov [rbx + rcx + 3], al
-    add rcx, 4
-.stored:
-    mov [rbp - UDE_OUT], rcx
-    inc qword [rbp - UDE_I]
+    mov [rdi + 3], al
+    add rdi, 4
     jmp .loop
 
 .finish:
+    mov rsi, rdi
+    sub rsi, rbx
     mov rdi, rbx
-    mov rsi, [rbp - UDE_OUT]
     call str_new_heap
-    push rax
-    push rax                        ; twice: rsp stays 16-byte aligned
+    mov [rbp - UDE_OUT], rax
     mov rdi, rbx
     call ap_free
-    pop rax
-    pop rcx
+    mov rax, [rbp - UDE_OUT]
     pop rbx
     leave
     ret
@@ -730,24 +720,25 @@ END_FUNC udn_encode
 ;; udn_normalize_str(rdi = PyStrObject*, esi = compatibility, edx = compose)
 ;;   -> rax = a new PyStrObject*, or 0 with an exception pending
 ;;
-;; The whole of UAX #15 for one string.  An ASCII string is already in every
-;; one of the four forms -- no character below U+0080 has a decomposition, a
-;; combining class or a composition partner -- so it is handed straight back
-;; with a reference of its own, which is what CPython does too and is by far
-;; the most common case.
+;; The whole of UAX #15 for one string.  One whose characters all lack this
+;; form's CLS_ flag is in the form already, and is handed straight back with a
+;; reference of its own, as CPython does.  That is every ASCII string, and most
+;; others for NFC.
 ;; ============================================================================
 UNS_STR   equ 8
 UNS_K     equ 16
 UNS_C     equ 24
-UNS_PTR   equ 32
-UNS_END   equ 40
 ; The struct goes LAST and its offset is derived, not picked: a hand-chosen
 ; one silently overlaps the scalars above it the first time UdnBuf grows, and
 ; the symptom is one field reading as garbage.
-UNS_BUF   equ 40 + UdnBuf_size
-UNS_FRAME equ UNS_BUF + 8           ; + 1 push = 80, 16-aligned
+UNS_BUF   equ 24 + UdnBuf_size
+UNS_FRAME equ UNS_BUF               ; + 4 pushes = 80, 16-aligned
 DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
     push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
     mov [rbp - UNS_STR], rdi
     mov [rbp - UNS_K], rsi
     mov [rbp - UNS_C], rdx
@@ -755,9 +746,38 @@ DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
     ; ASCII is already normalized in all four forms.
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]
-    jne .general
+    je .as_it_is
+
+    mov r14d, CLS_NFD               ; what makes a character need step 1
+    test esi, esi
+    jz .have_step1
+    mov r14d, CLS_NFKD
+.have_step1:
+    mov ecx, r14d                   ; and what makes the string need anything
+    test edx, edx
+    jz .have_form
+    shl ecx, 2                      ; CLS_NFD -> CLS_NFC, and the K pair
+.have_form:
+    lea rsi, [rdi + PyStrObject.data]
+    lea r13, [rsi + rax]            ; one past the last byte
+    mov r12, rsi
+    UDN_CLASS_TABLES
+.check:
+    cmp rsi, r13
+    jae .as_it_is
+    UDN_DECODE .check
+    UDN_CLASS
+    test eax, ecx
+    jz .check
+    jmp .general
+
+.as_it_is:
+    mov rdi, rbx
     call obj_incref
-    mov rax, [rbp - UNS_STR]
+    mov rax, rbx
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -771,67 +791,31 @@ DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
     ; Step 1, walking the UTF-8 directly: str_cp_at would re-scan from the
     ; start for every index, which is quadratic on exactly the strings that
     ; reach here.
-    mov rdi, [rbp - UNS_STR]
-    lea rax, [rdi + PyStrObject.data]
-    mov [rbp - UNS_PTR], rax
-    add rax, [rdi + PyStrObject.ob_size]
-    mov [rbp - UNS_END], rax
 .decode_loop:
-    mov rcx, [rbp - UNS_PTR]
-    cmp rcx, [rbp - UNS_END]
+    cmp r12, r13
     jae .decoded
-    movzx eax, byte [rcx]
-    test al, 0x80
-    jz .one_byte
-    mov edx, eax
-    and edx, 0xE0
-    cmp edx, 0xC0
-    je .two_bytes
-    mov edx, eax
-    and edx, 0xF0
-    cmp edx, 0xE0
-    je .three_bytes
-    ; four
-    and eax, 0x07
-    shl eax, 18
-    movzx edx, byte [rcx + 1]
-    and edx, 0x3F
-    shl edx, 12
-    or eax, edx
-    movzx edx, byte [rcx + 2]
-    and edx, 0x3F
-    shl edx, 6
-    or eax, edx
-    movzx edx, byte [rcx + 3]
-    and edx, 0x3F
-    or eax, edx
-    add qword [rbp - UNS_PTR], 4
-    jmp .have_cp
-.three_bytes:
-    and eax, 0x0F
-    shl eax, 12
-    movzx edx, byte [rcx + 1]
-    and edx, 0x3F
-    shl edx, 6
-    or eax, edx
-    movzx edx, byte [rcx + 2]
-    and edx, 0x3F
-    or eax, edx
-    add qword [rbp - UNS_PTR], 3
-    jmp .have_cp
-.two_bytes:
-    and eax, 0x1F
-    shl eax, 6
-    movzx edx, byte [rcx + 1]
-    and edx, 0x3F
-    or eax, edx
-    add qword [rbp - UNS_PTR], 2
-    jmp .have_cp
-.one_byte:
-    inc qword [rbp - UNS_PTR]
-.have_cp:
+    mov rsi, r12
+    UDN_DECODE .decode_ascii
+    mov r12, rsi
+    UDN_CLASS_TABLES
+    UDN_CLASS
+    test eax, r14d
+    jnz .decompose
+    jmp .plain
+.decode_ascii:
+    mov r12, rsi
+.plain:
+    mov rax, [rbx + UdnBuf.len]
+    cmp rax, [rbx + UdnBuf.cap]
+    jae .decompose                  ; full: udn_buf_push has to grow it
+    mov rcx, [rbx + UdnBuf.data]
+    mov [rcx + rax*4], edi
+    inc rax
+    mov [rbx + UdnBuf.len], rax
+    jmp .decode_loop
+.decompose:
+    mov esi, edi
     mov rdi, rbx
-    mov rsi, rax
     mov rdx, [rbp - UNS_K]
     call udn_decompose_cp
     test eax, eax
@@ -857,6 +841,9 @@ DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
 .no_free:
     pop rax
     pop rcx
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -868,6 +855,9 @@ DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
     call ap_free
 .no_free2:
     xor eax, eax
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -879,14 +869,14 @@ align 8
 ;; CPython's own unicodedata.
 global udn_tables_current
 udn_tables_current:
-    dq udn_index, 0, udn_pool, udn_pairs, 0, udn_ccc, 0
+    dq udn_index, 0, udn_pool, udn_pairs, 0, udn_class_index, udn_classes
     dq udn_raw_index, 0, udn_raw_pool, udn_tags
 
 ;; The frozen Unicode 3.2 copy: ucd32_tables.asm, generated from the running
 ;; CPython's own unicodedata.ucd_3_2_0.
 global udn_tables_ucd32
 udn_tables_ucd32:
-    dq ucd32_index, 0, ucd32_pool, ucd32_pairs, 0, ucd32_ccc, 0
+    dq ucd32_index, 0, ucd32_pool, udn_pairs, 0, ucd32_class_index, ucd32_classes
     dq ucd32_raw_index, 0, ucd32_raw_pool, ucd32_tags
 
 section .text
@@ -894,10 +884,8 @@ section .text
 extern ucd32_index
 extern ucd32_index_count
 extern ucd32_pool
-extern ucd32_pairs
-extern ucd32_pair_count
-extern ucd32_ccc
-extern ucd32_ccc_count
+extern ucd32_class_index
+extern ucd32_classes
 extern ucd32_raw_index
 extern ucd32_raw_count
 extern ucd32_raw_pool
@@ -907,10 +895,10 @@ extern ucd32_tags
 ;; udn_select(rdi = a UdnTables*) -> nothing: the lookups now read that
 ;;   database
 ;;
-;; The three counts are filled in here rather than in the table literals above,
+;; The counts are filled in here rather than in the table literals above,
 ;; because a `dq` of a symbol's CONTENTS is not something NASM can write: the
 ;; counts live in the generated files as words, not as addresses.  Doing it on
-;; every call is three loads and three stores against a binary search over
+;; every call is a few loads and stores against a binary search over
 ;; thousands of rows.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL udn_select
@@ -921,18 +909,14 @@ DEF_FUNC_BARE_LOCAL udn_select
     jne .ucd32
     mov rax, [rel udn_pair_count]
     mov [rdi + UdnTables.pair_count], rax
-    mov rax, [rel udn_ccc_count]
-    mov [rdi + UdnTables.ccc_count], rax
     mov rax, [rel udn_raw_count]
     mov [rdi + UdnTables.raw_count], rax
     mov rax, [rel udn_index_count]
     mov [rdi + UdnTables.index_count], rax
     ret
 .ucd32:
-    mov rax, [rel ucd32_pair_count]
+    mov rax, [rel udn_pair_count]
     mov [rdi + UdnTables.pair_count], rax
-    mov rax, [rel ucd32_ccc_count]
-    mov [rdi + UdnTables.ccc_count], rax
     mov rax, [rel ucd32_raw_count]
     mov [rdi + UdnTables.raw_count], rax
     mov rax, [rel ucd32_index_count]
@@ -985,6 +969,53 @@ DEF_FUNC_BARE ucd32_normalize
 END_FUNC ucd32_normalize
 
 ;; ============================================================================
+;; udn_form_args(rdi = args, rsi = nargs, rdx = the function's name) -> rax = 0
+;;   when they are two strs, a form and a string
+;; Fails: -1, the TypeError pending
+;; ============================================================================
+DEF_FUNC_LOCAL udn_form_args
+    cmp rsi, 2
+    jne .count
+    mov r8, rdi
+    xor ecx, ecx                ; the argument's index
+.next:
+    mov rdi, [r8 + rcx*8]
+    V_TEST_PTR rdi, rax
+    ja .type
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .is_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .type
+.is_str:
+    inc ecx
+    cmp ecx, 2
+    jb .next
+    xor eax, eax
+    leave
+    ret
+.type:
+    inc ecx
+    mov r8, rdi
+    CSTRING rsi, "%s() argument %d must be str, not %T"
+    LOAD_NONE rax
+    cmp rdi, rax
+    jne .raise
+    CSTRING rsi, "%s() argument %d must be str, not None"
+    jmp .raise
+.count:
+    mov rcx, rsi
+    CSTRING rsi, "%s expected 2 arguments, got %d"
+.raise:
+    lea rdi, [rel exc_TypeError_type]
+    extern exc_format
+    call exc_format
+    mov rax, -1
+    leave
+    ret
+END_FUNC udn_form_args
+
+;; ============================================================================
 ;; udn_normalize_body(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 ;;
@@ -993,28 +1024,15 @@ END_FUNC ucd32_normalize
 ;; untouched; each names a database and nothing else.
 ;; ============================================================================
 DEF_FUNC_LOCAL udn_normalize_body
-    cmp rsi, 2
-    jne .arity
+    push rdi
+    push rdi
+    CSTRING rdx, "normalize"
+    call udn_form_args
+    pop rdi
+    pop rdi
+    ERR_M1 .propagate
     mov rax, [rdi]                      ; the form
-    mov r10, [rdi + ARG1]                  ; the string
-    V_TEST_PTR rax, rcx
-    ja .bad_form
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, str_type
-    je .form_is_str
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bad_form
-.form_is_str:
-
-    V_TEST_PTR r10, rcx
-    ja .bad_str
-    mov rcx, [r10 + PyObject.ob_type]
-    IS_TYPE rcx, str_type
-    je .arg_is_str
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bad_str
-.arg_is_str:
-
+    mov r10, [rdi + ARG1]               ; the string
     ; "NFC", "NFD", "NFKC", "NFKD" -- four short names, so the test is the
     ; bytes rather than a table.
     lea rcx, [rax + PyStrObject.data]
@@ -1062,25 +1080,14 @@ DEF_FUNC_LOCAL udn_normalize_body
     ret
 .bad_name:
     FAIL exc_ValueError_type, "invalid normalization form", .propagate
-.bad_form:
-    FAIL exc_TypeError_type, "normalize() argument 1 must be str", .propagate
-.bad_str:
-    FAIL exc_TypeError_type, "normalize() argument 2 must be str", .propagate
-.arity:
-    FAIL exc_TypeError_type, "normalize() takes exactly 2 arguments", .propagate
 END_FUNC udn_normalize_body
 
 ;; ============================================================================
 ;; unicodedata_is_normalized(args, nargs) -> rax = a Value
 ;;   -- unicodedata.is_normalized(form, unistr)
 ;;
-;; CPython answers this from a quick check -- a per-character NFC/NFD quick-
-;; check property with a MAYBE state -- and falls back to normalising when the
-;; answer is MAYBE.  Only the fallback is here: normalise and compare, which
-;; is the same answer for every input and is what `test_unicodedata`'s
-;; conformance run over NormalizationTest.txt needs to exist at all.  The
-;; quick-check table would make it O(n) on already-normal text rather than
-;; O(n) plus an allocation; nothing in the tree is hot on it yet.
+;; Normalise and compare.  CPython's quick check is inside the first half
+;; here: a string whose characters settle the question comes straight back.
 ;; ============================================================================
 INZ_STR   equ 8
 INZ_OUT   equ 16
@@ -1111,8 +1118,13 @@ END_FUNC ucd32_is_normalized
 ;; ============================================================================
 DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     mov [rbp - INZ_FN], rax
-    cmp rsi, 2
-    jne .inz_arity
+    push rdi
+    push rsi
+    CSTRING rdx, "is_normalized"
+    call udn_form_args
+    pop rsi
+    pop rdi
+    ERR_M1 .inz_propagate
     mov r10, [rdi + ARG1]              ; the string, checked by the shared body
     mov [rbp - INZ_STR], r10
     ; Through the THUNK, not the shared body: the thunk is what names the
@@ -1164,8 +1176,6 @@ DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     RET_NULL
     leave
     ret
-.inz_arity:
-    FAIL exc_TypeError_type, "is_normalized() takes exactly 2 arguments", .inz_propagate
 END_FUNC udn_is_normalized_body
 
 ;; ============================================================================
@@ -1260,12 +1270,11 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     call udn_select
     pop rsi
     pop rdi
-    cmp rsi, 1
-    jne .arity
-    mov rdi, [rdi]
-    call ud_one_codepoint_ext
-    cmp rax, -1
-    je .type
+    CSTRING rdx, "decomposition"
+    mov ecx, 1
+    extern ud_char_arg
+    call ud_char_arg
+    ERR_M1 .fail
     mov [rbp - UDD_CP], rax
     mov qword [rbp - UDD_LEN], 0
 
@@ -1351,11 +1360,6 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     jns .uah_loop
     ret
 
-.type:
-    SET_EXC exc_TypeError_type, "decomposition() argument must be a unicode character"
-    jmp .fail
-.arity:
-    SET_EXC exc_TypeError_type, "decomposition() takes exactly 1 argument"
 .fail:
     RET_NULL
     pop r12
@@ -1364,33 +1368,3 @@ DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     ret
 END_FUNC udn_decomposition_body
 
-;; ============================================================================
-;; ud_one_codepoint_ext(rdi = a Value) -> rax = the code point, or -1
-;;
-;; unicodedata.asm's own ud_one_codepoint is file-local; this is the same test
-;; for this file, and it also answers for a Hangul syllable, which
-;; decomposition() has to handle without a table row.
-;; ============================================================================
-extern str_cp_at
-DEF_FUNC_LOCAL ud_one_codepoint_ext
-    V_TEST_PTR rdi, rax
-    ja .no
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .is_str
-    ; A str SUBCLASS is a str: CPython's unicode converter accepts one, and an
-    ; exact ob_type compare refused every entry point here for it.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .no
-.is_str:
-    cmp qword [rdi + PyStrObject.ob_length], 1
-    jne .no
-    xor esi, esi
-    call str_cp_at
-    leave
-    ret
-.no:
-    mov rax, -1
-    leave
-    ret
-END_FUNC ud_one_codepoint_ext

@@ -17,9 +17,8 @@ extern ga_name_str
 extern generic_alias_as_number
 
 ; --- the rest of the tree ---
-extern ap_free
 extern builtin_sub_alloc
-extern ap_strcmp
+extern str_data_cmp
 extern bool_false
 extern bool_true
 extern dict_get
@@ -122,8 +121,7 @@ DEF_FUNC generic_alias_new_for
     push rax
     test rbx, rbx
     jz .gan_no_orig_inc
-    mov rdi, rbx
-    call obj_incref
+    INCREF_V rbx, rcx           ; any object at all: GenericAlias(5, int)
 .gan_no_orig_inc:
     ; Transfer ownership if we allocated the wrapper tuple; else INCREF
     test r14d, r14d
@@ -131,12 +129,6 @@ DEF_FUNC generic_alias_new_for
     mov rax, r12
     INCREF_V rax, rcx
 .gan_args_owned:
-    ; A heaptype subclass is named by its instances and must be held.
-    IS_TYPE r13, generic_alias_type
-    je .gan_done
-    mov rdi, r13
-    call obj_incref
-.gan_done:
     pop rax
     pop r14
     pop r13
@@ -169,22 +161,56 @@ global generic_alias_dealloc
 DEF_FUNC generic_alias_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
-    mov rdi, [rbx + PyGenericAliasObject.ga_origin]
-    test rdi, rdi
-    jz .gad_args
-    call obj_decref
-.gad_args:
-    mov rax, [rbx + PyGenericAliasObject.ga_args]
-    test rax, rax
-    jz .gad_free
-    DECREF_V rax, rcx
-.gad_free:
+    extern gc_untrack
+    call gc_untrack
     mov rdi, rbx
-    call ap_free
+    call generic_alias_clear
+    mov rdi, rbx
+    extern gc_dealloc
+    call gc_dealloc
     pop rbx
     leave
     ret
 END_FUNC generic_alias_dealloc
+
+;; ============================================================================
+;; generic_alias_clear(rdi = the alias) -> nothing; both fields released
+;;
+;; With generic_alias_traverse, what frees a class that names itself in its
+;; own annotations: `class C: x: list[C]`.  union_type shares the pair.
+;; ============================================================================
+global generic_alias_clear
+DEF_FUNC generic_alias_clear, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    xor eax, eax
+    xchg rax, [rbx + PyGenericAliasObject.ga_origin]
+    XDECREF_V rax, rcx
+    xor eax, eax
+    xchg rax, [rbx + PyGenericAliasObject.ga_args]
+    XDECREF_V rax, rcx
+    pop rbx
+    leave
+    ret
+END_FUNC generic_alias_clear
+
+;; generic_alias_traverse(rdi = the alias, r14 = visit callback) -> nothing
+global generic_alias_traverse
+DEF_FUNC generic_alias_traverse, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + PyGenericAliasObject.ga_origin]
+    VISIT_V rax, rcx
+    mov rax, [rbx + PyGenericAliasObject.ga_args]
+    VISIT_V rax, rcx
+    mov rdi, rbx
+    mov esi, PyGenericAliasObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
+    pop rbx
+    leave
+    ret
+END_FUNC generic_alias_traverse
 
 ;; ============================================================================
 ;; generic_alias_construct(rdi = type, rsi = args, rdx = nargs)
@@ -247,7 +273,6 @@ END_FUNC generic_alias_iter
 DEF_FUNC_LOCAL ga_iter_dealloc, 8
     push rbx
     mov rbx, rdi
-    extern gc_untrack
     call gc_untrack
     mov rdi, [rbx + GAITER_OBJ]
     test rdi, rdi
@@ -256,7 +281,6 @@ DEF_FUNC_LOCAL ga_iter_dealloc, 8
     call obj_decref
 .done:
     mov rdi, rbx
-    extern gc_dealloc
     call gc_dealloc
     pop rbx
     leave
@@ -493,8 +517,6 @@ DEF_FUNC generic_alias_construct
     ; its own __repr__ and __getitem__ are never found.
     mov rcx, [rsi + ARG1]          ; the argument, whatever it is
     mov rsi, [rsi]              ; the origin
-    V_TEST_PTR rsi, rax
-    ja .gac_error
     mov rdx, rcx
     call generic_alias_new_for
     test rax, rax
@@ -537,7 +559,7 @@ END_FUNC generic_alias_method_new
 ;; ============================================================================
 DEF_FUNC generic_alias_class_getitem
     cmp rsi, 2
-    jl .gacg_bad
+    jne .gacg_bad
     mov rax, [rdi + ARG1]
     mov rdi, [rdi]
     mov rsi, rax
@@ -639,7 +661,7 @@ DEF_FUNC generic_alias_mro_entries
     call tuple_new
     add rsp, 8
     pop rdi
-    INCREF rdi
+    INCREF_V rdi, rcx
     mov rcx, [rax + PyTupleObject.ob_item]
     mov [rcx], rdi
     leave
@@ -834,7 +856,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rdi, rsi
     CSTRING rsi, "builtins"
     push rdi
-    call ap_strcmp
+    call str_data_cmp
     pop rsi
     test eax, eax
     jz .gq_mod_drop_qual            ; "builtins" is left off
@@ -1031,6 +1053,8 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     mov [rbp - GAC_SELF], rdi
     mov rax, [rdi + PyGenericAliasObject.ga_origin]
     mov rdi, rax
+    V_TEST_PTR rax, rcx
+    ja .gac_bad
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
@@ -1095,9 +1119,11 @@ DEF_FUNC generic_alias_call, GAC_FRAME
     leave
     ret
 .gac_bad:
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "generic alias is not callable"
-    call set_exception
+    mov rsi, [rbp - GAC_SELF]
+    mov rsi, [rsi + PyGenericAliasObject.ga_origin]
+    CSTRING rdi, `'\x01' object is not callable`
+    extern set_type_error_with_name
+    call set_type_error_with_name
 .gac_fail:
     RET_NULL
     leave
@@ -1128,7 +1154,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
 .gag_no_skip:
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__origin__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_origin
 
@@ -1137,7 +1163,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__args__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_args
 
@@ -1148,7 +1174,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__parameters__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gag_parameters
 
@@ -1157,14 +1183,14 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__unpacked__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .gag_unpacked
 
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__typing_unpacked_tuple_args__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .gag_unpacked_tuple_args
 
@@ -1278,10 +1304,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     ret
 .gag_origin:
     mov rax, [rbx + PyGenericAliasObject.ga_origin]
-    push rax
-    mov rdi, rax
-    call obj_incref
-    pop rax
+    INCREF_V rax, rcx
     pop rbx
     leave
     ret
@@ -2715,7 +2738,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rax
     push rcx
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     pop rcx
     pop rax
     test eax, eax
@@ -3055,7 +3078,7 @@ DEF_FUNC_LOCAL ga_is_attr_exception, 8  ; + 1 push = 16, 16-aligned
     push rdx
     sub rsp, 8
     mov rdi, rbx
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdx
     test eax, eax
@@ -3391,10 +3414,10 @@ generic_alias_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq generic_alias_traverse   ; tp_traverse
+    dq generic_alias_clear      ; tp_clear
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

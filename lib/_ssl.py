@@ -1,7 +1,7 @@
 """_ssl - TLS over OpenSSL, the module CPython's Lib/ssl.py is written against.
 
-The public half of the `_sslcore`/`_ssl` split, the same one `_zlibcore`/
-`zlib` and `_hashlibcore`/`_hashlib` use.  `src/modules/ssl.asm` is a table of
+The public half of the `_sslcore`/`_ssl` split, the same one `_sqlite3core`/
+`_sqlite3` use.  `src/modules/ssl.asm` is a table of
 libssl and libcrypto calls behind a handle table -- every row there is one C
 function, called with plain ints, strs and bytes -- and everything a program
 sees is here: _SSLContext, _SSLSocket, MemoryBIO, SSLSession, the exception
@@ -33,6 +33,7 @@ import _socketcore as _sc
 import _weakref
 import os as _os
 import time as _time
+from _iocore import _opaque_base_type, _opaque_type
 
 # --- constants, as this OpenSSL defines them -------------------------------
 
@@ -519,6 +520,7 @@ def _x509_der(x509_h):
 
 # --- the context ------------------------------------------------------------
 
+@_opaque_base_type
 class _SSLContext(metaclass=_ImmutableType):
     """The SSLContext CPython implements in C; ssl.SSLContext subclasses it."""
 
@@ -1194,6 +1196,7 @@ class _Deadline:
 
 # --- the connection ---------------------------------------------------------
 
+@_opaque_type
 class _SSLSocket(metaclass=_ImmutableType):
     """One TLS connection, over a socket or over a pair of MemoryBIOs."""
 
@@ -1833,6 +1836,7 @@ def _der_to_pem(der):
             + "\n-----END CERTIFICATE-----\n")
 
 
+@_opaque_type
 class Certificate(metaclass=_ImmutableType):
     """One X.509 certificate of a chain, held as its DER."""
 
@@ -1901,6 +1905,7 @@ def _rfc2253(der):
 
 # --- memory BIOs ------------------------------------------------------------
 
+@_opaque_type
 class MemoryBIO(metaclass=_ImmutableType):
     """A buffer OpenSSL reads from or writes to, in place of a socket."""
 
@@ -1968,6 +1973,7 @@ class MemoryBIO(metaclass=_ImmutableType):
 
 # --- sessions ---------------------------------------------------------------
 
+@_opaque_type
 class SSLSession(metaclass=_ImmutableType):
     """A TLS session, to resume on another connection."""
 
@@ -2418,3 +2424,7 @@ def _decode_cert(buf):
         if uris:
             retval['crlDistributionPoints'] = tuple(uris)
     return retval
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

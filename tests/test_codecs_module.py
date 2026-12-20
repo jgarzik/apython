@@ -115,7 +115,7 @@ for call in (lambda: codecs.lookup("no-such-codec"),
 
 # --- and the reason this matters: open() in a non-native encoding ------
 import os
-path = "@test_codecs_module_tmp"
+path = "@test_codecs_module_tmp%d" % os.getpid()
 for enc in ("utf-16", "utf-16-be", "utf-32", "cp1252", "utf-8-sig", "latin-1"):
     text = "line one\nline two\né"
     with open(path, "w", encoding=enc) as f:

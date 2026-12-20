@@ -158,7 +158,7 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + PyBuiltinObject.func_name], r13
     mov [rax + PyBuiltinObject.func_ptr], rbx
     mov qword [rax + PyBuiltinObject.min_args], 0  ; 0 = no check
-    mov qword [rax + PyBuiltinObject.max_args], -1 ; -1 = no max check
+    mov qword [rax + PyBuiltinObject.max_args], BUILTIN_MAX_UNKNOWN
     mov qword [rax + PyBuiltinObject.func_owner], 0
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_FUNCTION
     mov qword [rax + PyBuiltinObject.func_module], 0
@@ -189,7 +189,8 @@ END_FUNC builtin_func_new_kw
 ;; Like builtin_func_new but sets arg count bounds for validation.
 ;; rdx = min_args (including self), rcx = max_args:
 ;;   >= 0 : positional max (rejects keywords)
-;;   -1   : unlimited positionals (rejects keywords unless BF_KWARGS set)
+;;   -1   : unlimited positionals (rejects keywords unless BF_KWARGS set), or
+;;          CPython's limit if the first call finds it has one
 ;;   <= -2: positional max = (-max_args) - 2 (automatically sets BF_KWARGS)
 ;; ============================================================================
 DEF_FUNC builtin_func_new_checked
@@ -199,6 +200,8 @@ DEF_FUNC builtin_func_new_checked
     mov r15, rcx                ; max_args
     call builtin_func_new
     mov [rax + PyBuiltinObject.min_args], r14
+    cmp r15, -1
+    je .bfnc_done               ; left as BUILTIN_MAX_UNKNOWN
     mov [rax + PyBuiltinObject.max_args], r15
     cmp r15, -2
     jg .bfnc_done
@@ -281,9 +284,28 @@ DEF_FUNC_BARE builtin_func_call
     test r9, r9
     jz .bfc_keywords_ok
     test qword [rdi + PyBuiltinObject.func_flags], BF_KWARGS
-    jnz .bfc_keywords_ok
-    extern set_builtin_no_kwargs
-    jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
+    jnz .bfc_keywords_given
+    extern builtin_call_by_name
+    xor ecx, ecx
+    jmp builtin_call_by_name    ; its 0 is ours
+.bfc_keywords_given:
+    cmp dword [rdi + PyBuiltinObject.func_flags + BF_ROW_SHIFT / 8], 1
+    je .bfc_keywords_ok         ; nobody has their names
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    extern builtin_check_keywords
+    call builtin_check_keywords ; err: tested below, after the pops
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jnz .bfc_keywords_refused
 .bfc_keywords_ok:
     ; Check min_args (0 = no check)
     mov rcx, [rdi + PyBuiltinObject.min_args]
@@ -300,6 +322,8 @@ DEF_FUNC_BARE builtin_func_call
     cmp rcx, -1
     je .bfc_no_max_check
     jge .bfc_have_max
+    cmp rcx, BUILTIN_MAX_UNKNOWN
+    je .bfc_resolve
     neg rcx
     sub rcx, 2
 .bfc_have_max:
@@ -309,18 +333,35 @@ DEF_FUNC_BARE builtin_func_call
     ; Extract func_ptr from self
     mov rax, [rdi + PyBuiltinObject.func_ptr]
     ; Call func_ptr(args, nargs) — builtins return a Value, so this stays a
-    ; tail call.
-    mov rdi, rsi                ; args
-    mov rsi, rdx                ; nargs
+    ; tail call.  A __new__ looks in the builtin for its type.
+    xchg rdi, rsi               ; args
+    xchg rsi, rdx               ; nargs, and the builtin
     jmp rax
 
+.bfc_resolve:
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    extern builtin_resolve_arity
+    call builtin_resolve_arity
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    jmp .bfc_receiver_ok
+
 .bfc_pywrap:
-    ; Delegate verbatim to wrapped Python callable (preserving rsi, rdx, and
-    ; kw_names_pending).
-    mov rdi, [rdi + PyBuiltinObject.func_self]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    jmp rax
+    ; func_self is the Python function, not a receiver.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_receiver_ok
+    sub r8, [r9 + PyTupleObject.ob_size]
+    jmp .bfc_receiver_ok
 
 .bfc_bound:
     ; Prepend func_self to args and invoke the underlying builtin with
@@ -368,11 +409,29 @@ DEF_FUNC_BARE builtin_func_call
     test rcx, rcx
     jz .bfc_bound_keywords_ok
     test qword [rbx + PyBuiltinObject.func_flags], BF_KWARGS
-    jnz .bfc_bound_keywords_ok
+    jnz .bfc_bound_keywords_given
     mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
     mov rdi, rbx
-    call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
+    mov rsi, rax
+    mov rdx, r14
+    mov ecx, 1
+    call builtin_call_by_name    ; err: 0 is this function's too
     jmp .bfc_bound_cleanup
+.bfc_bound_keywords_given:
+    cmp dword [rbx + PyBuiltinObject.func_flags + BF_ROW_SHIFT / 8], 1
+    je .bfc_bound_keywords_ok
+    mov r12, rax                ; the arguments
+    mov r13, r8                 ; the positional count
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r14
+    call builtin_check_keywords ; err: told apart below
+    movsxd rcx, eax
+    xor eax, eax                ; what a refusal answers
+    test rcx, rcx
+    jnz .bfc_bound_cleanup
+    mov rax, r12
+    mov r8, r13
 .bfc_bound_keywords_ok:
     mov rcx, [rbx + PyBuiltinObject.min_args]
     test rcx, rcx
@@ -384,6 +443,8 @@ DEF_FUNC_BARE builtin_func_call
     cmp rcx, -1
     je .bfc_bound_call
     jge .bfc_bound_have_max
+    cmp rcx, BUILTIN_MAX_UNKNOWN
+    je .bfc_bound_call          ; bound by something that did not look it up
     neg rcx
     sub rcx, 2
 .bfc_bound_have_max:
@@ -393,6 +454,7 @@ DEF_FUNC_BARE builtin_func_call
     mov r12, rax                ; remember new_args buffer
     mov rdi, rax                ; args
     mov rsi, r14                ; nargs + 1
+    mov rdx, rbx
     mov rax, [rbx + PyBuiltinObject.func_ptr]
     call rax
     jmp .bfc_bound_cleanup
@@ -401,6 +463,7 @@ DEF_FUNC_BARE builtin_func_call
     mov rdi, rbx
     mov rcx, [rbx + PyBuiltinObject.min_args]
     xor r9d, r9d
+    mov rsi, r12                ; the arguments
     call .bfc_arity_helper
     xor eax, eax
     jmp .bfc_bound_cleanup
@@ -409,6 +472,7 @@ DEF_FUNC_BARE builtin_func_call
     mov r12, rax
     mov rdi, rbx
     mov r9d, 1
+    mov rsi, r12                ; the arguments
     call .bfc_arity_helper
     xor eax, eax
 .bfc_bound_cleanup:
@@ -435,8 +499,13 @@ DEF_FUNC_BARE builtin_func_call
     pop rbp
     ret
 .bfc_arity_helper:
-    ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many, rdi=self)
+    ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many,
+    ; rdi=self, rsi=args)
     jmp .bfc_arity
+
+.bfc_keywords_refused:
+    RET_NULL
+    ret
 
 .bfc_no_receiver:
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -450,6 +519,7 @@ DEF_FUNC_BARE builtin_func_call
     pop rsi
     pop rdi
     mov rsi, [rsi]              ; the receiver
+    xor edx, edx
     extern set_descriptor_receiver
     jmp set_descriptor_receiver     ; rdi = the descriptor; its 0 is ours
 
@@ -457,26 +527,70 @@ DEF_FUNC_BARE builtin_func_call
     ; "list.append() takes exactly one argument (0 given)".  Both of these
     ; said "function takes at most N arguments" -- with a literal N, and
     ; naming neither the method nor what it was actually given.
+    test qword [rdi + PyBuiltinObject.func_flags], BF_REQUIRED
+    jnz .bfc_required
     mov rcx, [rdi + PyBuiltinObject.min_args]
     xor r9d, r9d                ; too few
     jmp .bfc_arity
+.bfc_required:
+    ; 5 pushes from DEF_FUNC_BARE entry leave rsp 16-aligned.
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    mov rsi, r8
+    mov rdx, r9
+    extern builtin_check_required
+    call builtin_check_required ; err: tested below, after the pops
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jz .bfc_no_min_check        ; the keywords have the rest
+    RET_NULL
+    mov [gs:ThreadState.kw_names_pending], rax
+    ret
 .bfc_too_many:
     ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
 .bfc_arity:
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    xor r11d, r11d
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .bfc_arity_keywords
+    mov rax, [rax + PyTupleObject.ob_size]
+.bfc_arity_keywords:
+    mov r10, rax
     mov rdx, r8                 ; the positional count, which is what is wrong
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfc_arity_counted
+    mov rax, [rdi + PyBuiltinObject.func_owner]
+    or rax, [rdi + PyBuiltinObject.func_kind]
+    jz .bfc_arity_counted       ; a module's function: there is no self
     dec rcx                     ; self counts in neither number
     dec rdx
+    js .bfc_arity_counted
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    jne .bfc_arity_counted
+    test qword [rdi + PyBuiltinObject.func_flags], BF_STATIC
+    cmovz r11, [rsi]            ; the class it was called on, which goes in front
+.bfc_arity_counted:
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r9                 ; which way it was wrong
+    mov r8, r10                 ; and how many keywords came with them
+    mov r9, r11
     extern set_builtin_arity
     jmp set_builtin_arity       ; rdi = the descriptor; its 0 is ours
 END_FUNC builtin_func_call
 
 
-;; bko_name_in_table(rdi = a NULL-terminated table of C strings) -> eax
+;; bko_name_in_table(rdi = a NULL-terminated table of BKO_NAME rows)
+;;   -> eax = the row's WRAP_*, or 0
 ;; rbx holds the name being looked for; the caller keeps it there.
 global bko_name_in_table
 DEF_FUNC bko_name_in_table
@@ -497,10 +611,10 @@ DEF_FUNC bko_name_in_table
     inc rcx
     jmp .bnt_cmp
 .bnt_next:
-    add r8, 8
+    add r8, 16
     jmp .bnt_loop
 .bnt_yes:
-    mov eax, 1
+    mov eax, [r8 + 8]
     leave
     ret
 .bnt_no:
@@ -556,10 +670,10 @@ DEF_FUNC bko_type_in_table
 END_FUNC bko_type_in_table
 
 section .rodata
-%macro BKO_NAME 1
+%macro BKO_NAME 2               ; a slot wrapper's name, what it takes
     %%s: db %1, 0
     section .data
-    dq %%s
+    dq %%s, %2
     section .rodata
 %endmacro
 
@@ -568,66 +682,83 @@ align 8
 global bko_wrapper_names
 bko_wrapper_names:
 section .rodata
-BKO_NAME "__abs__"
-BKO_NAME "__add__"
-BKO_NAME "__and__"
-BKO_NAME "__bool__"
-BKO_NAME "__call__"
-BKO_NAME "__delattr__"
-BKO_NAME "__delitem__"
-BKO_NAME "__divmod__"
-BKO_NAME "__eq__"
-BKO_NAME "__float__"
-BKO_NAME "__floordiv__"
-BKO_NAME "__ge__"
-BKO_NAME "__get__"
-BKO_NAME "__getattribute__"
-BKO_NAME "__gt__"
-BKO_NAME "__hash__"
-BKO_NAME "__iadd__"
-BKO_NAME "__iand__"
-BKO_NAME "__imul__"
-BKO_NAME "__index__"
-BKO_NAME "__init__"
-BKO_NAME "__int__"
-BKO_NAME "__invert__"
-BKO_NAME "__ior__"
-BKO_NAME "__isub__"
-BKO_NAME "__iter__"
-BKO_NAME "__ixor__"
-BKO_NAME "__le__"
-BKO_NAME "__len__"
-BKO_NAME "__lshift__"
-BKO_NAME "__lt__"
-BKO_NAME "__mod__"
-BKO_NAME "__mul__"
-BKO_NAME "__ne__"
-BKO_NAME "__neg__"
-BKO_NAME "__next__"
-BKO_NAME "__or__"
-BKO_NAME "__pos__"
-BKO_NAME "__pow__"
-BKO_NAME "__radd__"
-BKO_NAME "__rand__"
-BKO_NAME "__rdivmod__"
-BKO_NAME "__repr__"
-BKO_NAME "__rfloordiv__"
-BKO_NAME "__rlshift__"
-BKO_NAME "__rmod__"
-BKO_NAME "__rmul__"
-BKO_NAME "__ror__"
-BKO_NAME "__rpow__"
-BKO_NAME "__rrshift__"
-BKO_NAME "__rshift__"
-BKO_NAME "__rsub__"
-BKO_NAME "__rtruediv__"
-BKO_NAME "__rxor__"
-BKO_NAME "__setattr__"
-BKO_NAME "__setitem__"
-BKO_NAME "__str__"
-BKO_NAME "__sub__"
-BKO_NAME "__truediv__"
-BKO_NAME "__xor__"
+BKO_NAME "__abs__", WRAP_NONE
+BKO_NAME "__add__", WRAP_ONE
+BKO_NAME "__aiter__", WRAP_NONE
+BKO_NAME "__and__", WRAP_ONE
+BKO_NAME "__anext__", WRAP_NONE
+BKO_NAME "__await__", WRAP_NONE
+BKO_NAME "__bool__", WRAP_NONE
+BKO_NAME "__buffer__", WRAP_ONE_GAP
+BKO_NAME "__call__", WRAP_ANY
+BKO_NAME "__del__", WRAP_NONE
+BKO_NAME "__delattr__", WRAP_ONE
+BKO_NAME "__delete__", WRAP_ONE
+BKO_NAME "__delitem__", WRAP_ONE
+BKO_NAME "__divmod__", WRAP_ONE
+BKO_NAME "__eq__", WRAP_ONE
+BKO_NAME "__float__", WRAP_NONE
+BKO_NAME "__floordiv__", WRAP_ONE
+BKO_NAME "__ge__", WRAP_ONE
+BKO_NAME "__get__", WRAP_ONE_OR_TWO
+BKO_NAME "__getattribute__", WRAP_ONE
+BKO_NAME "__gt__", WRAP_ONE
+BKO_NAME "__hash__", WRAP_NONE
+BKO_NAME "__iadd__", WRAP_ONE
+BKO_NAME "__iand__", WRAP_ONE
+BKO_NAME "__ifloordiv__", WRAP_ONE
+BKO_NAME "__ilshift__", WRAP_ONE
+BKO_NAME "__imatmul__", WRAP_ONE
+BKO_NAME "__imod__", WRAP_ONE
+BKO_NAME "__imul__", WRAP_REPEAT
+BKO_NAME "__index__", WRAP_NONE
+BKO_NAME "__init__", WRAP_ANY
+BKO_NAME "__int__", WRAP_NONE
+BKO_NAME "__invert__", WRAP_NONE
+BKO_NAME "__ior__", WRAP_ONE
+BKO_NAME "__ipow__", WRAP_ONE_OR_TWO
+BKO_NAME "__irshift__", WRAP_ONE
+BKO_NAME "__isub__", WRAP_ONE
+BKO_NAME "__iter__", WRAP_NONE
+BKO_NAME "__itruediv__", WRAP_ONE
+BKO_NAME "__ixor__", WRAP_ONE
+BKO_NAME "__le__", WRAP_ONE
+BKO_NAME "__len__", WRAP_NONE
+BKO_NAME "__lshift__", WRAP_ONE
+BKO_NAME "__lt__", WRAP_ONE
+BKO_NAME "__matmul__", WRAP_ONE
+BKO_NAME "__mod__", WRAP_ONE
+BKO_NAME "__mul__", WRAP_REPEAT
+BKO_NAME "__ne__", WRAP_ONE
+BKO_NAME "__neg__", WRAP_NONE
+BKO_NAME "__next__", WRAP_NONE
+BKO_NAME "__or__", WRAP_ONE
+BKO_NAME "__pos__", WRAP_NONE
+BKO_NAME "__pow__", WRAP_ONE_OR_TWO
+BKO_NAME "__radd__", WRAP_ONE
+BKO_NAME "__rand__", WRAP_ONE
+BKO_NAME "__rdivmod__", WRAP_ONE
+BKO_NAME "__release_buffer__", WRAP_ONE_GAP
+BKO_NAME "__repr__", WRAP_NONE
+BKO_NAME "__rfloordiv__", WRAP_ONE
+BKO_NAME "__rlshift__", WRAP_ONE
+BKO_NAME "__rmatmul__", WRAP_ONE
+BKO_NAME "__rmod__", WRAP_ONE
+BKO_NAME "__rmul__", WRAP_REPEAT
+BKO_NAME "__ror__", WRAP_ONE
+BKO_NAME "__rpow__", WRAP_ONE_OR_TWO
+BKO_NAME "__rrshift__", WRAP_ONE
+BKO_NAME "__rshift__", WRAP_ONE
+BKO_NAME "__rsub__", WRAP_ONE
+BKO_NAME "__rtruediv__", WRAP_ONE
+BKO_NAME "__rxor__", WRAP_ONE
+BKO_NAME "__set__", WRAP_TWO
+BKO_NAME "__setattr__", WRAP_TWO
+BKO_NAME "__setitem__", WRAP_TWO
+BKO_NAME "__str__", WRAP_NONE
+BKO_NAME "__sub__", WRAP_ONE
+BKO_NAME "__truediv__", WRAP_ONE
+BKO_NAME "__xor__", WRAP_ONE
 section .data
     dq 0
 
@@ -751,7 +882,7 @@ END_FUNC pr_format_i64
 ;; ============================================================================
 PSR_SINK  equ 8
 PSR_FRAME equ 16            ; 0 pushes, 16-aligned
-DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
+DEF_FUNC print_sink_resolve, PSR_FRAME
     extern sys_module_obj
     mov rax, [rel sys_module_obj]
     test rax, rax
@@ -2287,7 +2418,12 @@ DEF_FUNC builtin_float, BF_FRAME
     test rax, rax
     jz .float_dunder_raised
     V_IS_FLOAT rax, rdx
-    jae .float_dunder_wrong     ; it answered, but not with a float
+    jb .float_dunder_ok
+    V_TEST_PTR rax, rdx
+    ja .float_dunder_wrong      ; it answered, but not with a float
+    IS_OBJ_TYPE rax, float_type
+    jne .float_dunder_wrong
+.float_dunder_ok:
     leave
     ret
 
@@ -2338,7 +2474,7 @@ DEF_FUNC builtin_float, BF_FRAME
 .float_dunder_wrong:
     ; Falling through to the generic path was worse than wrong: rdi held the
     ; unpacked PAYLOAD of whatever __float__ returned rather than the object,
-    ; so `def __float__(self): return 1` had binop_is_number read ob_type off
+    ; so `def __float__(self): return 1` had float_binop_accepts read ob_type off
     ; address 1.
     ;
     ; CPython names BOTH classes here -- "Wrong.__float__ returned non-float
@@ -2474,8 +2610,8 @@ DEF_FUNC builtin_float, BF_FRAME
     ; float(None) and float([1]) quietly produced 0.0.
     mov [rbp - BF_S1], rdi
     mov [rbp - BF_S2], rdi
-    extern binop_is_number
-    call binop_is_number
+    extern float_binop_accepts
+    call float_binop_accepts
     mov rdi, [rbp - BF_S2]
     mov rdi, [rbp - BF_S1]
     test eax, eax
@@ -2498,12 +2634,10 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .float_bad_type
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .float_bad_type
-    call rcx                    ; returns int Value, or 0 on error
-    test rax, rax
-    jz .float_dunder_raised
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .float_bad_type
+    call obj_as_index_object
+    ERR_NULL .float_dunder_raised
     mov [rbp - BF_RET], rax
     lea rdi, [rbp - BF_RET]
     mov esi, 1
@@ -2649,9 +2783,9 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, [rbp - BF_START]
 
     ; Call strtod(str, &endptr)
-    extern strtod
+    extern strtod_c
     lea rsi, [rbp - BF_ENDPTR]                ; &endptr at [rbp - BF_ENDPTR]
-    call strtod wrt ..plt
+    call strtod_c
     ; xmm0 = parsed value, [rbp - BF_ENDPTR] = endptr
 
     ; Check endptr > start (parsed something)

@@ -21,7 +21,8 @@ extern exc_OverflowError_type
 extern exc_restore
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern list_append
+extern list_append_own
+extern mem_fits_values
 extern list_new
 extern list_type
 extern mbuf_from_object
@@ -592,10 +593,10 @@ DEF_FUNC_LOCAL mv_nd_tolist_rec, MNLR_FRAME
     mov rcx, [rax + rdx*8]
     mov [rbp - MNLR_STRD], rcx
 
-    xor edi, edi
+    mov rdi, [rbp - MNLR_N]
+    call mem_fits_values
+    ERR_NULL .mnlr_fail
     call list_new
-    test rax, rax
-    jz .mnlr_fail
     mov [rbp - MNLR_OUT], rax
 
     xor ebx, ebx
@@ -614,12 +615,8 @@ DEF_FUNC_LOCAL mv_nd_tolist_rec, MNLR_FRAME
     ERR_NULL .mnlr_drop_fail
     mov rdi, [rbp - MNLR_OUT]
     mov rsi, rax
-    push rsi
-    sub rsp, 8
-    call list_append            ; err: internal list cannot be under sort
-    add rsp, 8
-    pop rsi
-    DECREF_V rsi, rcx
+    call list_append_own
+    ERR_M1 .mnlr_drop_fail
     inc rbx
     jmp .mnlr_loop
 .mnlr_done:

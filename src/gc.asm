@@ -30,10 +30,7 @@
 
 extern ap_malloc
 extern ap_free
-extern malloc
-extern realloc
-extern free
-extern fatal_error
+extern ap_malloc_collector, ap_realloc_collector, ap_free_collector
 extern obj_decref
 extern obj_get_refcount
 extern obj_call_finalizer
@@ -52,6 +49,7 @@ extern coro_type
 extern gen_gc_finalize
 extern weakref_live
 extern weakref_detach_for_gc
+extern weakref_trash_clear
 extern weakref_run_callbacks
 extern rt_threaded
 extern rt_mutex_lock
@@ -114,6 +112,9 @@ global gc_gen2_threshold
 gc_gen2_threshold: dq 10
 global gc_gen2_collections
 gc_gen2_collections: dq 0
+; What the last full pass left, and what the middle ones have added since.
+gc_long_lived_total: dq 0
+gc_long_lived_pending: dq 0
 
 ; GC state
 global gc_enabled
@@ -491,7 +492,7 @@ END_FUNC gc_list_merge_from_shard
 
 ;; ============================================================================
 ;; gc_alloc(rdi=size, rsi=type) -> PyObject*
-;; Allocate a GC-tracked object. Prepends PyGC_Head, returns obj pointer.
+;; Allocate an object with a PyGC_Head before it, not tracked yet.
 ;; ============================================================================
 DEF_FUNC gc_alloc
     push rbx
@@ -516,37 +517,64 @@ DEF_FUNC gc_alloc
     HG_MUTEX_INIT_POST rax
 %endif
 
+    ; Count it, and past the threshold ask for a collection at the next
+    ; safepoint: the caller is halfway through building something, and may
+    ; hold a lock.
+    mov rcx, [gs:ThreadState.ts_gen0_count]
+    inc rcx
+    mov [gs:ThreadState.ts_gen0_count], rcx
+    cmp rcx, [rel gc_gen0_threshold]
+    jg .schedule
+    cmp byte [rel rt_threaded], 0
+    je .out
+    test cl, 63                         ; now and then, what they all have
+    jnz .out
+    call gc_get_gen0_count
+    cmp rax, [rel gc_gen0_threshold]
+    jg .schedule
+.out:
     mov rax, rbx
     pop r12
     pop rbx
     leave
     ret
+.schedule:
+    cmp qword [rel gc_gen0_threshold], 0
+    je .out
+    cmp qword [rel gc_enabled], 0
+    je .out
+    cmp qword [rel gc_collecting], 0
+    jne .out
+    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    jnz .out
+%ifdef HELGRIND
+    mov rax, [gs:ThreadState.ts_self]
+    lea rax, [rax + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    jmp .out
 END_FUNC gc_alloc
 
 ;; ============================================================================
-;; gc_track(rdi=obj) -> nothing
-;; Add object to current thread's shard gen0 tracking list. May trigger GC.
-;; Fast bare leaf path when rt_threaded == 0 (no frame, no callee-saved pushes,
-;; no nested call; shard 1 is fixed for single-threaded main, except post-fork
-;; where ts_tid may differ — still read ts_tid into edx once without frame).
+;; gc_track(rdi = obj) -> nothing, with rdx = 0
+;; Link an object into the youngest generation: this thread's own list, with
+;; no lock and no atomic, unless another thread has or had a share in it.
+;; Tracking one that is tracked already changes nothing.
 ;; ============================================================================
 DEF_FUNC_BARE gc_track
     lea rax, [rdi - GC_HEAD_SIZE]
     cmp byte [rel rt_threaded], 0
-    je .gt_local
-
-    ; Threaded fast path: if obj is owned by this thread and has never been
-    ; referenced remotely (ob_ref_shared == 0), link into our private ts_gen0
-    ; with zero locks and zero atomics.
+    je .local
     mov ecx, [rdi + PyObject.ob_tid]
     cmp ecx, [gs:ThreadState.ts_tid]
-    jne .gt_threaded
+    jne .threaded
     cmp dword [rdi + PyObject.ob_ref_shared], 0
-    jne .gt_threaded
+    jne .threaded
 
-.gt_local:
+.local:
     cmp qword [rax + PyGC_Head.gc_next], 0
-    jne .gt_fast_ret
+    jne .fast_ret
 
     mov rsi, [gs:ThreadState.ts_self]
     lea rsi, [rsi + ThreadState.ts_gen0]
@@ -563,71 +591,11 @@ DEF_FUNC_BARE gc_track
     lea r8, [rax + GC_TAG_LOCAL]
     mov [r9 + PyGC_Head.gc_next], r8
     mov [rsi + PyGC_Head.gc_prev], rax
-
-    mov rax, [gs:ThreadState.ts_gen0_count]
-    inc rax
-    mov [gs:ThreadState.ts_gen0_count], rax
-    cmp rax, [rel gc_gen0_threshold]
-    jg .gt_fast_trigger
-    cmp byte [rel rt_threaded], 0
-    je .gt_fast_ret
-    test eax, 63
-    jnz .gt_fast_ret
-    jmp .gt_local_check_sum
-.gt_fast_ret:
-    xor edx, edx                        ; preserve 0 expectation
-    ret
-
-.gt_local_check_sum:
-    cmp qword [rel gc_enabled], 0
-    je .gt_fast_ret
-    cmp qword [rel gc_collecting], 0
-    jne .gt_fast_ret
-    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
-    jnz .gt_fast_ret
-    push rbp
-    mov rbp, rsp
-    call gc_get_gen0_count
-    cmp rax, [rel gc_gen0_threshold]
-    jle .gt_local_sum_done
-%ifdef HELGRIND
-    mov rax, [gs:ThreadState.ts_self]
-    lea rax, [rax + ThreadState.ts_eval_breaker]
-    HG_DISABLE_CHECKING rax, 8
-%endif
-    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
-.gt_local_sum_done:
-    xor edx, edx
-    leave
-    ret
-
-.gt_fast_trigger:
-    cmp qword [rel gc_enabled], 0
-    je .gt_fast_ret
-    cmp qword [rel gc_collecting], 0
-    jne .gt_fast_ret
-    cmp byte [rel rt_threaded], 0
-    jne .gt_local_defer
-    push rbp
-    mov rbp, rsp
-    xor edi, edi
-    call gc_collect_gen
-    xor edx, edx
-    leave
-    ret
-.gt_local_defer:
-    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
-    jnz .gt_fast_ret
-%ifdef HELGRIND
-    mov rax, [gs:ThreadState.ts_self]
-    lea rax, [rax + ThreadState.ts_eval_breaker]
-    HG_DISABLE_CHECKING rax, 8
-%endif
-    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+.fast_ret:
     xor edx, edx
     ret
 
-.gt_threaded:
+.threaded:
     push rbp
     mov rbp, rsp
     sub rsp, 8                          ; + 3 pushes = 32, 16-aligned
@@ -654,135 +622,22 @@ DEF_FUNC_BARE gc_track
     or r8, r13
     xor eax, eax
     lock cmpxchg [rbx + PyGC_Head.gc_next], r8
-    jnz .gt_unlock_already
+    jnz .unlock
 
     mov rdi, rbx
     mov rdx, r13
     call gc_list_append_shard
-
-    inc qword [r12 + GCS_COUNT]
-    mov rbx, [r12 + GCS_COUNT]
-
+.unlock:
     lea rdi, [r12 + GCS_LOCK]
     call rt_mutex_unlock
 
-    ; Trigger when this shard exceeds threshold, or every 64th alloc check sum.
-    mov rax, rbx
-    cmp rax, [rel gc_gen0_threshold]
-    jg .gt_maybe_collect
-    test eax, 63
-    jnz .gt_done
-    call gc_get_gen0_count
-    cmp rax, [rel gc_gen0_threshold]
-    jle .gt_done
-
-.gt_maybe_collect:
-    cmp qword [rel gc_enabled], 0
-    je .gt_done
-    cmp qword [rel gc_collecting], 0
-    jne .gt_done
-    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
-    jnz .gt_done
-
-    ; Never run stw_stop_world() synchronously from gc_track() while threaded:
-    ; the caller may hold a leaf OBJ_LOCK (e.g. list_copy, list_slice), which
-    ; would ABBA-deadlock with an attached thread waiting on that same lock.
-    ; Defer auto-GC to THIS thread's next VM safepoint via ts_eval_breaker.
-%ifdef HELGRIND
-    mov rax, [gs:ThreadState.ts_self]
-    lea rax, [rax + ThreadState.ts_eval_breaker]
-    HG_DISABLE_CHECKING rax, 8
-%endif
-    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
-    jmp .gt_done
-
-.gt_unlock_already:
-    lea rdi, [r12 + GCS_LOCK]
-    call rt_mutex_unlock
-
-.gt_done:
-    xor edx, edx                ; preserve 0 expectation of callers
+    xor edx, edx
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC gc_track
-
-;; ============================================================================
-;; gc_track_pooled(rdi=obj) -> nothing
-;; Link a freelist-reused GC object (tuple/slice pool hit) back into current
-;; thread's shard gen0 list WITHOUT incrementing GCS_COUNT or triggering GC
-;; (matching CPython's freelist _PyObject_GC_TRACK semantics).
-;; ============================================================================
-global gc_track_pooled
-DEF_FUNC_BARE gc_track_pooled
-    lea rax, [rdi - GC_HEAD_SIZE]
-    cmp byte [rel rt_threaded], 0
-    je .gtp_local
-    mov ecx, [rdi + PyObject.ob_tid]
-    cmp ecx, [gs:ThreadState.ts_tid]
-    jne .gtp_threaded
-    cmp dword [rdi + PyObject.ob_ref_shared], 0
-    jne .gtp_threaded
-
-.gtp_local:
-    cmp qword [rax + PyGC_Head.gc_next], 0
-    jne .gtp_fast_ret
-
-    mov rsi, [gs:ThreadState.ts_self]
-    lea rsi, [rsi + ThreadState.ts_gen0]
-
-    lea r8, [rsi + GC_TAG_LOCAL]
-    mov [rax + PyGC_Head.gc_next], r8
-    mov r9, [rsi + PyGC_Head.gc_prev]
-    and r9, GC_PREV_MASK
-    mov [rax + PyGC_Head.gc_prev], r9
-    lea r8, [rax + GC_TAG_LOCAL]
-    mov [r9 + PyGC_Head.gc_next], r8
-    mov [rsi + PyGC_Head.gc_prev], rax
-.gtp_fast_ret:
-    xor edx, edx
-    ret
-
-.gtp_threaded:
-    push rbp
-    mov rbp, rsp
-    sub rsp, 8                          ; + 3 pushes = 32, 16-aligned
-    push rbx
-    push r12
-    push r13
-
-    mov rbx, rax
-    mov r13d, [gs:ThreadState.ts_tid]
-    and r13d, GC_SHARD_MASK
-    mov eax, r13d
-    shl eax, 6
-    lea r12, [rel gc_shards]
-    add r12, rax
-
-    lea rdi, [r12 + GCS_LOCK]
-    call rt_mutex_lock
-
-    cmp qword [rbx + PyGC_Head.gc_next], 0
-    jne .gtp_unlock
-
-    mov rdi, rbx
-    lea rsi, [r12 + GCS_GEN0]
-    mov rdx, r13
-    call gc_list_append_shard
-
-.gtp_unlock:
-    lea rdi, [r12 + GCS_LOCK]
-    call rt_mutex_unlock
-
-    xor edx, edx
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC gc_track_pooled
 
 ;; ============================================================================
 ;; gc_untrack(rdi=obj) -> nothing
@@ -1132,9 +987,7 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     ; Allocate temporary snapshot array via libc malloc
     mov [rbp - GWG_CNT], r14
     lea rdi, [r14 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .gwg_oom
+    call ap_malloc_collector
     mov [rbp - GWG_BUF], rax
 
     ; Pass 2: snapshot + INCREF every object in generation across all 8 shards
@@ -1216,7 +1069,7 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
 
 .gwg_free:
     mov rdi, r12
-    call free wrt ..plt
+    call ap_free_collector
     jmp .gwg_done
 
 .gwg_resume_empty:
@@ -1231,10 +1084,6 @@ DEF_FUNC gc_walk_generation, GWG_FRAME
     leave
     ret
 
-.gwg_oom:
-    call stw_start_world
-    CSTRING rdi, "out of memory in gc_walk_generation"
-    call fatal_error
 END_FUNC gc_walk_generation
 
 ;; ============================================================================
@@ -1302,7 +1151,7 @@ DEF_FUNC_LOCAL gc_drain_obj_buf, 8      ; + 3 pushes = 32, 16-aligned
     jmp .gdb_loop
 .gdb_free:
     mov rdi, rbx
-    call free wrt ..plt
+    call ap_free_collector
 .gdb_done:
     pop r13
     pop r12
@@ -1310,6 +1159,51 @@ DEF_FUNC_LOCAL gc_drain_obj_buf, 8      ; + 3 pushes = 32, 16-aligned
     leave
     ret
 END_FUNC gc_drain_obj_buf
+
+;; gc_drain_brc_buf(rdi = PyObject** buf, rsi = count) -> rax = objects freed
+;;
+;; gc_drain_obj_buf for the dead objects brc_drain_all_stw returned.  A thread
+;; that holds a Python lock takes them onto its own queue instead: their
+;; finalizers may want that lock (brc_drain_if_safe).
+GBB_N     equ 8
+GBB_FRAME equ 8                 ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL gc_drain_brc_buf, GBB_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    extern brc_locks_held
+    call brc_locks_held
+    test rax, rax
+    jg .gbb_requeue
+    mov [rbp - GBB_N], r12
+    mov rdi, rbx
+    mov rsi, r12
+    call gc_drain_obj_buf
+    mov rax, [rbp - GBB_N]
+    jmp .gbb_done
+.gbb_requeue:
+    xor r13d, r13d
+.gbb_loop:
+    cmp r13, r12
+    jae .gbb_free
+    mov rdi, [rbx + r13 * 8]
+    extern brc_requeue_dead
+    call brc_requeue_dead
+    inc r13
+    jmp .gbb_loop
+.gbb_free:
+    mov rdi, rbx
+    call ap_free_collector
+    xor eax, eax
+.gbb_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_drain_brc_buf
 
 ;; ============================================================================
 ;; The gc.set_debug() reporting.  Goes to stderr via sys_write without
@@ -1706,40 +1600,63 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .phase4_loop
 .phase4_done:
 
-    ; Untrack plain tuples in GCG_YOUNG whose elements are all non-GC or
-    ; already-untracked plain tuples (CPython's untrack_tuples /
-    ; _PyTuple_MaybeUntrack).  Walking forward in allocation order untracks
+    ; Untrack the plain tuples in GCG_YOUNG that hold nothing that could be
+    ; part of a cycle (CPython's untrack_tuples) and, in a full collection,
+    ; the dicts (untrack_dicts).  Walking forward in allocation order untracks
     ; nested tuple trees (e.g. binary trees) bottom-up in a single pass.
     extern tuple_type
-    lea r8, [rel tuple_type]
+    extern object_type
+    extern dict_type
+    xor r14d, r14d                      ; those that stay tracked
     mov rbx, [r12 + PyGC_Head.gc_next]
 .ut_loop:
     cmp rbx, r12
     je .ut_done
+    inc r14
     mov r13, [rbx + PyGC_Head.gc_next]  ; save next before possible unlink
     lea rdi, [rbx + GC_HEAD_SIZE]
-    cmp [rdi + PyObject.ob_type], r8
-    jne .ut_next
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, tuple_type
+    jne .ut_not_tuple
     mov rcx, [rdi + PyTupleObject.ob_size]
-    test rcx, rcx
-    jz .ut_unlink
     mov rsi, [rdi + PyTupleObject.ob_item]
 .ut_elem:
     dec rcx
-    js .ut_unlink                       ; every element is atomic or untracked
+    js .ut_unlink                       ; nothing in it could make a cycle
     mov rax, [rsi + rcx * 8]
     test rax, rax
     jz .ut_next                         ; NULL = half-built tuple: keep tracked!
-    V_TEST_PTR rax, rdx
-    ja .ut_elem                         ; SmallInt / float immediate
-    mov rdx, [rax + PyObject.ob_type]
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
-    jz .ut_elem                         ; atomic non-GC, non-type object
-    cmp rdx, r8                         ; only trust untracked exact tuple_type
-    jne .ut_next
-    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    je .ut_elem
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_elem
     jmp .ut_next
+
+.ut_not_tuple:
+    cmp dword [rbp - GCG_GEN], 2
+    jne .ut_next
+    IS_TYPE rax, dict_type
+    jne .ut_next
+    ; A namespace with inline caches on it stays: their stores do not all ask
+    ; whether the dict is tracked.
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .ut_next
+    mov rcx, [rdi + PyDictObject.dk_nentries]
+    mov rsi, [rdi + PyDictObject.entries]
+.ut_entry:
+    dec rcx
+    js .ut_unlink
+    mov rax, [rsi + DictEntry.value]
+    test rax, rax
+    jz .ut_entry_next                   ; deleted
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_key
+    jmp .ut_next
+.ut_key:
+    mov rax, [rsi + DictEntry.key]
+    test rax, rax
+    jz .ut_entry_next
+    GC_SKIP_UNTRACKABLE rax, rdx, .ut_entry_next
+    jmp .ut_next
+.ut_entry_next:
+    add rsi, DICT_ENTRY_SIZE
+    jmp .ut_entry
 .ut_unlink:
     mov rax, [rbx + PyGC_Head.gc_prev]
     and rax, GC_PREV_MASK
@@ -1750,10 +1667,21 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov [r13 + PyGC_Head.gc_prev], rax
     mov qword [rbx + PyGC_Head.gc_next], 0
     and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    dec r14
 .ut_next:
     mov rbx, r13
     jmp .ut_loop
 .ut_done:
+    mov ecx, [rbp - GCG_GEN]
+    dec ecx
+    js .counted                         ; the youngest: too early to say
+    jg .counted_all
+    add [rel gc_long_lived_pending], r14
+    jmp .counted
+.counted_all:
+    mov qword [rel gc_long_lived_pending], 0
+    mov [rel gc_long_lived_total], r14
+.counted:
 
     ; Promote reachable GCG_YOUNG immediately into shard 0's target generation
     mov eax, [rbp - GCG_TGEN]
@@ -1780,9 +1708,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     mov [rbp - GCG_UNR_LEN], r13
     lea rdi, [r13 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .stw_a_oom
+    call ap_malloc_collector
     mov [rbp - GCG_UNR_BUF], rax
 
     ; Detach weakrefs for unreachable objects BEFORE unlinking clears
@@ -1795,6 +1721,8 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     cmp rbx, r15
     je .snap_wr_done
     mov r13, [rbx + PyGC_Head.gc_next]
+    lea rdi, [rbx + GC_HEAD_SIZE]
+    call weakref_trash_clear
     lea rdi, [rbx + GC_HEAD_SIZE]
     call weakref_detach_for_gc
     test rax, rax
@@ -1814,11 +1742,9 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     push rdx
     mov rdi, [rbp - GCG_WR_BUF]
     lea rsi, [rdx * 8]
-    call realloc wrt ..plt
+    call ap_realloc_collector
     pop rdx
     pop rcx                             ; saved WC_LIST
-    test rax, rax
-    jz .stw_a_oom
     mov [rbp - GCG_WR_BUF], rax
     mov [rbp - GCG_WR_CAP], rdx
     mov rax, rcx
@@ -1870,7 +1796,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     sub rsp, 8
     mov rdi, [rbp - GCG_BRC_BUF]
     mov rsi, [rbp - GCG_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
     mov rdi, [rbp - GCG_QSBR_BUF]
@@ -1906,7 +1832,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .wr_cb_loop
 .wr_cb_free:
     mov rdi, r12
-    call free wrt ..plt
+    call ap_free_collector
     mov qword [rbp - GCG_WR_BUF], 0
     mov qword [rbp - GCG_WR_LEN], 0
 .wr_cb_done:
@@ -2175,9 +2101,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     mov [rbp - GCG_RES_LEN], r13
     lea rdi, [r13 * 8]
-    call malloc wrt ..plt
-    test rax, rax
-    jz .stw_b_oom
+    call ap_malloc_collector
     mov [rbp - GCG_RES_BUF], rax
 
     xor r14d, r14d
@@ -2228,7 +2152,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     ; Drop deferred BRC objects and temp +1 refs on resurrected objects unlocked
     mov rdi, [rbp - GCG_BRC_BUF]
     mov rsi, [rbp - GCG_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
     mov rdi, [rbp - GCG_QSBR_BUF]
@@ -2371,9 +2295,18 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov rdi, [rbp - GCG_UNR_BUF]
     test rdi, rdi
     jz .no_free_unr
-    call free wrt ..plt
+    call ap_free_collector
     mov qword [rbp - GCG_UNR_BUF], 0
 .no_free_unr:
+
+    ; A full pass empties this thread's free lists too.
+    cmp dword [rbp - GCG_GEN], 2
+    jne .pools_kept
+    extern list_pool_drain, slice_pool_drain, tuple_pool_drain
+    call list_pool_drain
+    call slice_pool_drain
+    call tuple_pool_drain
+.pools_kept:
 
     test qword [rel gc_debug], GC_DEBUG_STATS
     jz .no_stats_done
@@ -2385,11 +2318,6 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gcd_puts
 .no_stats_done:
 
-    ; Record stats, reset gen0 allocation counters, and release gc_collecting
-    ; BEFORE cascading to gen1/gen2.  Resetting GCS_COUNT here (at the end of
-    ; collection, right before clearing gc_collecting) prevents allocations made
-    ; while gc_collecting == 1 (e.g. during finalizers or by peer threads) from
-    ; leaving a shard above threshold on the very next gc_track().
     mov rax, [rbp - GCG_FOUND]
     mov ecx, [rbp - GCG_GEN]
     imul rcx, rcx, 24
@@ -2408,73 +2336,25 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gc_invoke_callbacks
 .no_cb_stop:
 
-    cmp byte [rel rt_threaded], 0
-    jne .gc_zero_cnts_mt
-    mov qword [gs:ThreadState.ts_gen0_count], 0
-    lea rcx, [rel gc_shards]
-    xor edx, edx
-.gc_zero_cnts:
-    mov qword [rcx + GCS_COUNT], 0
-    add rcx, GC_SHARD_STRIDE
-    inc edx
-    cmp edx, GC_NSHARDS
-    jb .gc_zero_cnts
-    jmp .gc_zero_done
-
-.gc_zero_cnts_mt:
-    mov qword [gs:ThreadState.ts_gen0_count], 0
-    lea rbx, [rel gc_shards]
-    xor r12d, r12d
-.gc_zero_mt_loop:
-    lea rdi, [rbx + GCS_LOCK]
-    call rt_mutex_lock
-    mov qword [rbx + GCS_COUNT], 0
-    lea rdi, [rbx + GCS_LOCK]
-    call rt_mutex_unlock
-    add rbx, GC_SHARD_STRIDE
-    inc r12d
-    cmp r12d, GC_NSHARDS
-    jb .gc_zero_mt_loop
-
-.gc_zero_done:
-    ; Update gen1/gen2 collection counters while gc_collecting is still held,
-    ; recording any cascaded generation in ebx before releasing gc_collecting.
-    xor ebx, ebx
+    ; One more pass for the generation above; those up to this one start over.
     mov eax, [rbp - GCG_GEN]
-    test eax, eax
-    jz .check_gen1
-    mov qword [rel gc_gen1_collections], 0
     cmp eax, 1
-    je .inc_gen2_colls
-    mov qword [rel gc_gen2_collections], 0
-    jmp .release_collecting
-
-.check_gen1:
+    ja .full_pass
+    je .middle_pass
     inc qword [rel gc_gen1_collections]
-    mov rax, [rel gc_gen1_collections]
-    cmp rax, [rel gc_gen1_threshold]
-    jl .release_collecting
-    mov qword [rel gc_gen1_collections], 0
-    mov ebx, 1
     jmp .release_collecting
-
-.inc_gen2_colls:
-    inc qword [rel gc_gen2_collections]
-    mov rax, [rel gc_gen2_collections]
-    cmp rax, [rel gc_gen2_threshold]
-    jl .release_collecting
+.full_pass:
     mov qword [rel gc_gen2_collections], 0
-    mov ebx, 2
+    jmp .older_reset
+.middle_pass:
+    inc qword [rel gc_gen2_collections]
+.older_reset:
+    mov qword [rel gc_gen1_collections], 0
 
 .release_collecting:
     mov qword [gs:ThreadState.gc_collect_rsp], 0
     HG_HAPPENS_BEFORE_SYM gc_collecting
     mov qword [rel gc_collecting], 0
-
-    test ebx, ebx
-    jz .collect_done
-    mov edi, ebx
-    call gc_collect_gen
 
 .collect_done:
     mov rax, [rbp - GCG_FOUND]
@@ -2496,12 +2376,50 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     leave
     ret
 
-.stw_a_oom:
-.stw_b_oom:
-    call stw_start_world
-    CSTRING rdi, "out of memory in gc_collect_gen"
-    call fatal_error
 END_FUNC gc_collect_gen
+
+;; ============================================================================
+;; gc_collect_auto() -> nothing
+;; What a safepoint runs when gc_alloc() asked for a collection: one pass, over
+;; the oldest generation past its threshold and the younger ones with it.
+;;
+;; A full pass costs in proportion to all that lives, so it also waits until a
+;; quarter as many objects again have come through the middle generation since
+;; the last one.  Otherwise building n objects would take time in n squared.
+;; ============================================================================
+DEF_FUNC gc_collect_auto
+    cmp qword [rel gc_enabled], 0
+    je .out
+    cmp qword [rel gc_collecting], 0
+    jne .out
+    mov rax, [rel gc_gen2_collections]
+    cmp rax, [rel gc_gen2_threshold]
+    jle .middle
+    mov rax, [rel gc_long_lived_total]
+    shr rax, 2
+    cmp [rel gc_long_lived_pending], rax
+    jb .middle
+    mov edi, 2
+    jmp .collect
+.middle:
+    mov rax, [rel gc_gen1_collections]
+    cmp rax, [rel gc_gen1_threshold]
+    jle .young
+    mov edi, 1
+    jmp .collect
+.young:
+    call gc_get_gen0_count
+    cmp rax, [rel gc_gen0_threshold]
+    jle .out
+    xor edi, edi
+.collect:
+    call gc_collect_gen
+    extern ap_reserve_fill
+    call ap_reserve_fill        ; err: it is tried for again at the next one
+.out:
+    leave
+    ret
+END_FUNC gc_collect_auto
 
 ;; ============================================================================
 ;; gc_invoke_callbacks(rdi = phase cstr, esi = generation, rdx = collected,
@@ -2917,6 +2835,7 @@ DEF_FUNC dict_materialize_private
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     jz .dmp_done
     lock and dword [rdi + PyDictObject.dk_flags], ~DICT_FLAG_INST_PRIVATE
+    inc qword [gs:ThreadState.ts_gen0_count]
     call gc_track
 .dmp_done:
     leave
@@ -2943,6 +2862,46 @@ DEF_FUNC gc_visit_inst_dict
     leave
     ret
 END_FUNC gc_visit_inst_dict
+
+;; ============================================================================
+;; gc_visit_subclass(rdi = object, rsi = the size its static type gives it,
+;;                   r14 = visit callback) -> nothing
+;;
+;; What a heap subclass adds to an instance of a static type: the reference to
+;; the class, and every word past the static size -- __slots__ values, and a
+;; __dict__ that may be private.  The tp_traverse of a static type that can be
+;; subclassed ends with this; for an instance of the type itself it is a no-op.
+;; ============================================================================
+DEF_FUNC gc_visit_subclass, 8           ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx + PyObject.ob_type]
+    test dword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .done
+    VISIT_PTR r13
+.word:
+    cmp r12, [r13 + PyTypeObject.tp_basicsize]
+    jae .done
+    mov rdi, [rbx + r12]
+    cmp r12, [r13 + PyTypeObject.tp_dictoffset]
+    je .dict
+    VISIT_V rdi, rax
+    jmp .next
+.dict:
+    call gc_visit_inst_dict
+.next:
+    add r12, 8
+    jmp .word
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_visit_subclass
 
 ;; ============================================================================
 ;; gc_drain_deferred_fixpoint() -> void
@@ -2984,7 +2943,8 @@ DEF_FUNC_LOCAL gc_drain_deferred_fixpoint, GDF_FRAME
 
     mov rdi, [rbp - GDF_BRC_BUF]
     mov rsi, [rbp - GDF_BRC_LEN]
-    call gc_drain_obj_buf
+    call gc_drain_brc_buf
+    mov [rbp - GDF_BRC_LEN], rax
     mov rdi, [rbp - GDF_QSBR_BUF]
     mov rsi, [rbp - GDF_QSBR_LEN]
     call ic_qsbr_decref_buf
@@ -2992,6 +2952,11 @@ DEF_FUNC_LOCAL gc_drain_deferred_fixpoint, GDF_FRAME
     mov rsi, [rbp - GDF_SRC_LEN]
     call ic_qsbr_decref_buf
 
+    ; Dead objects put back on this thread's queue are not progress.
+    mov rax, [rbp - GDF_BRC_LEN]
+    or rax, [rbp - GDF_SRC_LEN]
+    or rax, [rbp - GDF_QSBR_LEN]
+    jz .gdf_done
     dec ebx
     jnz .gdf_loop
 .gdf_done:

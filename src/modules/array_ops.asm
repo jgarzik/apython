@@ -21,6 +21,10 @@ extern array_ass_subscript_int
 extern array_tp_iter
 
 extern ap_malloc
+extern exc_format
+extern math_to_double
+extern obj_as_index_seq
+extern set_type_error_with_name
 extern ap_free
 extern ap_memcpy
 extern ap_memmove
@@ -39,10 +43,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
 extern exc_MemoryError_type
-
-; Cap repeated array byte allocations at 1 GiB so pathological `a * (maxsize//N + 1)`
-; raises MemoryError cleanly rather than exhausting host RAM.
-ARRAY_MAX_BYTES equ 0x40000000
 
 section .text
 
@@ -160,8 +160,6 @@ DEF_FUNC array_concat, AC_FRAME
     mov rax, rbx
     imul rax, rcx
     jo .ac_unlock_nomem
-    cmp rax, ARRAY_MAX_BYTES
-    ja .ac_unlock_nomem
 
     mov rdi, [rbp - AC_RES]
     mov rsi, rbx
@@ -210,7 +208,7 @@ DEF_FUNC array_concat, AC_FRAME
     mov rdi, [rbp - AC_SELF]
     mov rsi, [rbp - AC_OTHER]
     OBJ_UNLOCK2 rdi, rsi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .ac_drop
 .ac_unlock_drop:
     mov rdi, [rbp - AC_SELF]
@@ -225,7 +223,11 @@ DEF_FUNC array_concat, AC_FRAME
     leave
     ret
 .ac_not_array:
-    FAIL exc_TypeError_type, "can only append array to array", .ac_fail
+    mov rdx, [rbp - AC_OTHER]
+    CSTRING rsi, 'can only append array (not "%T") to array'
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .ac_fail
 .ac_bad_kind:
     FAIL exc_TypeError_type, "bad argument type for built-in operation", .ac_fail
 END_FUNC array_concat
@@ -259,9 +261,13 @@ DEF_FUNC array_inplace_concat, AIC_FRAME
     leave
     ret
 .aic_not_array:
-    FAIL exc_TypeError_type, "can only extend array with array", .aic_fail
+    mov rdx, [rbp - AIC_OTHER]
+    CSTRING rsi, 'can only extend array with array (not "%T")'
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .aic_fail
 .aic_bad_kind:
-    FAIL exc_TypeError_type, "bad argument type for built-in operation", .aic_fail
+    FAIL exc_TypeError_type, "can only extend with array of same kind", .aic_fail
 .aic_fail:
     xor eax, eax
     leave
@@ -323,8 +329,6 @@ DEF_FUNC array_repeat, ARP2_FRAME
     mov rdx, rax
     imul rdx, rcx               ; total bytes
     jo .ar_unlock_nomem
-    cmp rdx, ARRAY_MAX_BYTES
-    ja .ar_unlock_nomem
 
     mov rdx, rbx
     imul rdx, rcx
@@ -386,7 +390,7 @@ DEF_FUNC array_repeat, ARP2_FRAME
 .ar_unlock_nomem:
     mov rdi, [rbp - ARP2_SELF]
     OBJ_UNLOCK rdi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .ar_drop
 .ar_unlock_drop:
     mov rdi, [rbp - ARP2_SELF]
@@ -456,8 +460,6 @@ DEF_FUNC array_inplace_repeat, AIR_FRAME
     mov rdx, rax
     imul rdx, rcx               ; total bytes
     jo .air_unlock_nomem
-    cmp rdx, ARRAY_MAX_BYTES
-    ja .air_unlock_nomem
 
     mov rdx, rbx
     imul rdx, rcx
@@ -510,7 +512,7 @@ DEF_FUNC array_inplace_repeat, AIR_FRAME
 .air_unlock_nomem:
     mov rdi, [rbp - AIR_SELF]
     OBJ_UNLOCK rdi
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .air_fail
 .air_unlock_fail:
     mov rdi, [rbp - AIR_SELF]
@@ -580,6 +582,20 @@ DEF_FUNC array_contains, ACT_FRAME
 END_FUNC array_contains
 
 ;; ============================================================================
+;; array_index_arg(rdi = a subscript) -> rax = it as an i64
+;; Fails: -1
+;; ============================================================================
+global array_index_arg
+DEF_FUNC array_index_arg
+    CSTRING rsi, "array indices must be integers"
+    call obj_as_index_seq
+    ERR_M1 .fail
+.fail:
+    leave
+    ret
+END_FUNC array_index_arg
+
+;; ============================================================================
 ;; array_subscript_full(rdi = self, rsi = key Value) -> rax = Value or 0
 ;; Handles integer index and PySliceObject (contiguous and extended).
 ;; ============================================================================
@@ -605,7 +621,7 @@ DEF_FUNC array_subscript_full, ASF_FRAME
 
 .asf_int:
     mov rdi, rsi
-    call obj_as_index
+    call array_index_arg
     ERR_M1 .asf_fail
     mov rdi, [rbp - ASF_SELF]
     mov rsi, rax
@@ -767,10 +783,20 @@ DEF_FUNC array_ass_subscript_full, AASF_FRAME
     jmp array_ass_subscript_int
 
 .aasf_slice:
+    mov rdi, [rbp - AASF_KEY]
+    mov rcx, [rbp - AASF_SELF]
+    lea rsi, [rcx + PyArrayObject.ob_size]
+    call slice_indices_live     ; rax = start, rdx = stop, rcx = step
+    ERR_M1 .aasf_fail
+    mov [rbp - AASF_START], rax
+    mov [rbp - AASF_STOP], rdx
+    mov [rbp - AASF_STEP], rcx
+
+
     ; Validate and snapshot replacement array if val != NULL
     mov rbx, [rbp - AASF_VAL]
     test rbx, rbx
-    jz .aasf_indices
+    jz .aasf_settled
 
     V_TEST_PTR rbx, rax
     ja .aasf_not_array
@@ -802,16 +828,7 @@ DEF_FUNC array_ass_subscript_full, AASF_FRAME
 .aasf_val_unlock:
     OBJ_UNLOCK rbx
 
-.aasf_indices:
-    mov rdi, [rbp - AASF_KEY]
-    mov rcx, [rbp - AASF_SELF]
-    lea rsi, [rcx + PyArrayObject.ob_size]
-    call slice_indices_live     ; rax = start, rdx = stop, rcx = step
-    ERR_M1 .aasf_fail
-    mov [rbp - AASF_START], rax
-    mov [rbp - AASF_STOP], rdx
-    mov [rbp - AASF_STEP], rcx
-
+.aasf_settled:
     mov rbx, [rbp - AASF_SELF]
     OBJ_LOCK rbx
     mov r9, [rbx + PyArrayObject.ob_size]
@@ -1023,7 +1040,7 @@ DEF_FUNC array_ass_subscript_full, AASF_FRAME
     jmp .aasf_fail
 .aasf_val_unlock_nomem:
     OBJ_UNLOCK rbx
-    SET_EXC exc_MemoryError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .aasf_fail
 .aasf_unlock_fail:
     OBJ_UNLOCK rbx
@@ -1109,17 +1126,21 @@ END_FUNC array_method_mul
 
 ;; array_method_imul(rdi = args, rsi = nargs) -> rax = self or 0
 global array_method_imul
-DEF_FUNC array_method_imul
+AMI_COUNT equ 8
+AMI_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC array_method_imul, AMI_FRAME
     cmp rsi, 2
     jne .amimul_arity
     mov rsi, [rdi + ARG1]
+    mov [rbp - AMI_COUNT], rsi
     mov rdi, [rdi]
     call array_inplace_repeat   ; err: checked just below
     test rax, rax
     jnz .amimul_done
     cmp qword [gs:ThreadState.current_exception], 0
     jne .amimul_done
-    SET_EXC exc_TypeError_type, "can't multiply sequence by non-int"
+    mov rdi, [rbp - AMI_COUNT]
+    call obj_as_index           ; err: it refuses this, and names the type
     xor eax, eax
 .amimul_done:
     leave
@@ -1802,107 +1823,25 @@ DEF_FUNC array_method_deepcopy
 END_FUNC array_method_deepcopy
 
 ;; ============================================================================
-;; array_float_arg(rdi = Value) -> xmm0 = double, eax = 1 on success or 0 raising
+;; array_float_arg(rdi = Value) -> xmm0 = double, eax = 1
 ;; Fails: 0
-;; Accepts float/int/bool/subclasses, __float__, or __index__; rejects None,
-;; str, etc. with TypeError (unlike raw float_to_f64 which returns 0.0).
+;; A number, or what its __float__ or __index__ answers.
 ;; ============================================================================
 AFA_VAL   equ 8
-AFA_EXC   equ 16
-AFA_TMP   equ 24
-AFA_FRAME equ 32                ; 0 pushes, 16-aligned
-extern float_binop_accepts
-extern float_to_f64
-extern float_type
-extern dunder_call_1
-extern obj_as_index_object
+AFA_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 global array_float_arg
 DEF_FUNC array_float_arg, AFA_FRAME
     mov [rbp - AFA_VAL], rdi
-    call float_binop_accepts
+    call math_to_double
+    ERR_M1 .afa_fail
     test eax, eax
-    jz .afa_try_dunder
-    mov rdi, [rbp - AFA_VAL]
-    call float_to_f64
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .afa_fail
-    mov eax, 1
-    leave
-    ret
-
-.afa_try_dunder:
-    mov rdi, [rbp - AFA_VAL]
-    V_TEST_PTR rdi, rax
-    ja .afa_bad_type
-
-    ; Try __float__ on heap object
-    DUNDER_EXC_SAVE [rbp - AFA_EXC]
-    CSTRING rsi, "__float__"
-    call dunder_call_1          ; err: checked via DUNDER_RAISED below
-    test rax, rax
-    jnz .afa_got_float
-    DUNDER_RAISED [rbp - AFA_EXC], .afa_fail
-
-    ; No __float__: try nb_index (e.g. Intable)
-    mov rdi, [rbp - AFA_VAL]
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_number]
-    test rcx, rcx
     jz .afa_bad_type
-    cmp qword [rcx + PyNumberMethods.nb_index], 0
-    je .afa_bad_type
-    call obj_as_index_object
-    ERR_NULL .afa_fail
-    mov [rbp - AFA_TMP], rax
-    mov rdi, rax
-    call float_to_f64
-    sub rsp, 16
-    movsd [rsp], xmm0
-    mov rdi, [rbp - AFA_TMP]
-    DECREF_V rdi, rcx
-    movsd xmm0, [rsp]
-    add rsp, 16
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .afa_fail
-    mov eax, 1
-    leave
-    ret
-
-.afa_got_float:
-    ; __float__ returned owned Value in rax; must be float (or float subclass)
-    mov [rbp - AFA_TMP], rax
-    V_IS_FLOAT rax, rcx
-    jb .afa_conv_float
-    V_TEST_PTR rax, rcx
-    ja .afa_bad_dunder_ret
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel float_type]
-    cmp rcx, rdx
-    je .afa_conv_float
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
-    jz .afa_bad_dunder_ret
-.afa_conv_float:
-    mov rdi, rax
-    call float_to_f64
-    sub rsp, 16
-    movsd [rsp], xmm0
-    mov rdi, [rbp - AFA_TMP]
-    DECREF_V rdi, rcx
-    movsd xmm0, [rsp]
-    add rsp, 16
-    mov eax, 1
-    leave
-    ret
-
-.afa_bad_dunder_ret:
-    mov rdi, [rbp - AFA_TMP]
-    DECREF_V rdi, rcx
-    SET_EXC exc_TypeError_type, "__float__ returned non-float"
-    RET_NULL
     leave
     ret
 .afa_bad_type:
-    SET_EXC exc_TypeError_type, "must be real number"
+    mov rsi, [rbp - AFA_VAL]
+    CSTRING rdi, `must be real number, not \x01`
+    call set_type_error_with_name
 .afa_fail:
     RET_NULL
     leave

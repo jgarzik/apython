@@ -204,9 +204,9 @@ END_FUNC sub_list_add
 
 ;; ============================================================================
 ;; subclass_register_builtins(rdi = builtins_dict) -> void
-;; Registers all static builtin types in builtins_dict (including the entire
-;; exception hierarchy and bool) in their base type's subclass list so
-;; ArithmeticError.__subclasses__(), Exception.__subclasses__(), etc. work.
+;; Registers every static type -- those in builtins_dict, which brings the
+;; exception hierarchy and bool, and unnamed_static_types -- in its base's
+;; subclass list, for type.__subclasses__().
 ;; ============================================================================
 SRBU_DICT  equ 8
 SRBU_I     equ 16
@@ -257,11 +257,194 @@ DEF_FUNC subclass_register_builtins, SRBU_FRAME
     call subclass_register
     jmp .srbu_loop
 .srbu_done:
+    ; And the ones builtins does not name.
+    mov qword [rbp - SRBU_I], 0
+.srbu_unnamed:
+    mov rcx, [rbp - SRBU_I]
+    lea rax, [rel unnamed_static_types]
+    mov rbx, [rax + rcx*8]
+    test rbx, rbx
+    jz .srbu_unnamed_done
+    inc qword [rbp - SRBU_I]
+    mov rdi, [rbx + PyTypeObject.tp_base]
+    test rdi, rdi
+    jnz .srbu_have_base
+    lea rdi, [rel object_type]
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jz .srbu_have_base
+    extern tuple_type
+    lea rdi, [rel tuple_type]   ; a structseq, whose tp_base comes later
+.srbu_have_base:
+    RT_LOCK_GATED subclass_lock
+    mov rsi, rbx
+    call sub_list_add
+    RT_UNLOCK_GATED subclass_lock
+    jmp .srbu_unnamed
+.srbu_unnamed_done:
     pop r12
     pop rbx
     leave
     ret
 END_FUNC subclass_register_builtins
+
+section .rodata
+align 8
+; The static types CPython readies at start-up that builtins does not name.
+unnamed_static_types:
+    extern func_type
+    dq func_type
+    extern builtin_func_type
+    dq builtin_func_type
+    extern builtin_method_type
+    dq builtin_method_type
+    extern method_type
+    dq method_type
+    extern gen_type
+    dq gen_type
+    extern coro_type
+    dq coro_type
+    extern async_gen_type
+    dq async_gen_type
+    extern coro_wrapper_type
+    dq coro_wrapper_type
+    extern async_gen_wrapped_type
+    dq async_gen_wrapped_type
+    extern async_gen_asend_type
+    dq async_gen_asend_type
+    extern async_gen_athrow_type
+    dq async_gen_athrow_type
+    extern anext_awaitable_type
+    dq anext_awaitable_type
+    extern code_type
+    dq code_type
+    extern frame_object_type
+    dq frame_object_type
+    extern traceback_type
+    dq traceback_type
+    extern cell_type
+    dq cell_type
+    extern module_type
+    dq module_type
+    extern namespace_type
+    dq namespace_type
+    extern none_type
+    dq none_type
+    extern notimpl_type
+    dq notimpl_type
+    extern ellipsis_type
+    dq ellipsis_type
+    extern generic_alias_type
+    dq generic_alias_type
+    extern ga_iter_type
+    dq ga_iter_type
+    extern union_type
+    dq union_type
+    extern mappingproxy_type
+    dq mappingproxy_type
+    extern method_descriptor_type
+    dq method_descriptor_type
+    extern wrapper_descriptor_type
+    dq wrapper_descriptor_type
+    extern method_wrapper_type
+    dq method_wrapper_type
+    extern classmethod_descriptor_type
+    dq classmethod_descriptor_type
+    extern member_descr_type
+    dq member_descr_type
+    extern getset_descr_type
+    dq getset_descr_type
+    extern list_iter_type
+    dq list_iter_type
+    extern list_rev_iter_type
+    dq list_rev_iter_type
+    extern tuple_iter_type
+    dq tuple_iter_type
+    extern range_iter_type
+    dq range_iter_type
+    extern longrange_iter_type
+    dq longrange_iter_type
+    extern set_iter_type
+    dq set_iter_type
+    extern str_iter_type
+    dq str_iter_type
+    extern str_ascii_iter_type
+    dq str_ascii_iter_type
+    extern bytes_iter_type
+    dq bytes_iter_type
+    extern bytearray_iter_type
+    dq bytearray_iter_type
+    extern memoryview_iter_type
+    dq memoryview_iter_type
+    extern mbuf_type
+    dq mbuf_type
+    extern bufferwrapper_type
+    dq bufferwrapper_type
+    extern callable_iter_type
+    dq callable_iter_type
+    extern seq_iter_type
+    dq seq_iter_type
+    extern array_iter_type
+    dq array_iter_type
+    extern dict_iter_type
+    dq dict_iter_type
+    extern dict_value_iter_type
+    dq dict_value_iter_type
+    extern dict_item_iter_type
+    dq dict_item_iter_type
+    extern dict_rev_iter_type
+    dq dict_rev_iter_type
+    extern dict_rev_value_iter_type
+    dq dict_rev_value_iter_type
+    extern dict_rev_item_iter_type
+    dq dict_rev_item_iter_type
+    extern ctx_keys_iter_type
+    dq ctx_keys_iter_type
+    extern ctx_values_iter_type
+    dq ctx_values_iter_type
+    extern ctx_items_iter_type
+    dq ctx_items_iter_type
+    extern line_iter_type
+    dq line_iter_type
+    extern positions_iter_type
+    dq positions_iter_type
+    extern dict_keys_view_type
+    dq dict_keys_view_type
+    extern dict_values_view_type
+    dq dict_values_view_type
+    extern dict_items_view_type
+    dq dict_items_view_type
+    extern odict_type
+    dq odict_type
+    extern odict_iter_type
+    dq odict_iter_type
+    extern weakref_type
+    dq weakref_type
+    extern proxy_type
+    dq proxy_type
+    extern callableproxy_type
+    dq callableproxy_type
+    extern picklebuf_type
+    dq picklebuf_type
+    extern ste_type
+    dq ste_type
+    extern version_info_type
+    dq version_info_type
+    extern flags_type
+    dq flags_type
+    extern float_info_type
+    dq float_info_type
+    extern int_info_type
+    dq int_info_type
+    extern hash_info_type
+    dq hash_info_type
+    extern thread_info_type
+    dq thread_info_type
+    extern asyncgen_hooks_type
+    dq asyncgen_hooks_type
+    extern unraisable_args_type
+    dq unraisable_args_type
+    dq 0
+section .text
 
 ;; ============================================================================
 ;; subclass_register(rdi = the new type) -> void

@@ -11,6 +11,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern float_type
 extern sys_write
 extern int_to_i64
 extern int_unwrap
@@ -48,7 +49,8 @@ int_cases:
 int_cases_end:
 INT_CASE_COUNT equ (int_cases_end - int_cases) / 16
 
-; --- Group 2: floats.  (raw double bits, expected decoded bits)
+; --- Group 2: floats.  (raw double bits, what V_FROM_F64_TMP decodes to).
+; V_FROM_F64 keeps every bit: a NaN goes to the heap.
 align 16
 float_cases:
     dq 0x0000000000000000, 0x0000000000000000   ; +0.0
@@ -61,11 +63,11 @@ float_cases:
     dq 0xffefffffffffffff, 0xffefffffffffffff   ; -DBL_MAX
     dq 0x7ff0000000000000, 0x7ff0000000000000   ; +inf
     dq 0xfff0000000000000, 0xfff0000000000000   ; -inf
-    dq 0x7ff8000000000000, 0x7ff8000000000000   ; canonical quiet NaN
+    dq 0x7ff8000000000000, 0x7ff8000000000000   ; quiet NaN
     dq 0x7fffffffffffffff, 0x7fffffffffffffff   ; positive NaN, max payload
     dq 0xfff0000000000001, 0xfff0000000000001   ; negative NaN below V_NAN_LIM
-    dq 0xfff0ffffffffffff, 0xfff0ffffffffffff   ; negative NaN, last safe one
-    dq 0xfff1000000000000, 0x7ff8000000000000   ; first purified NaN
+    dq 0xfff0ffffffffffff, 0xfff0ffffffffffff   ; negative NaN, last one below tag space
+    dq 0xfff1000000000000, 0x7ff8000000000000   ; first NaN in tag space
     dq 0xfff8000000000000, 0x7ff8000000000000   ; x86 default QNaN (inf - inf)
     dq 0xffffffffffffffff, 0x7ff8000000000000   ; all-ones NaN
 float_cases_end:
@@ -183,8 +185,44 @@ DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     mov r13, [rax + rdx]            ; raw double bits
     mov r14, [rax + rdx + 8]        ; expected decoded bits
 
+    ; The temporary form is always an immediate.
+    mov rbx, r13
+    V_FROM_F64_TMP rbx, rcx
+    V_IS_FLOAT rbx, rcx
+    jae .flt_fail
+    V_TO_F64 rbx
+    cmp rbx, r14
+    jne .flt_fail
+
     mov rbx, r13
     V_FROM_F64 rbx, rcx             ; rbx = encoded Value
+%ifndef FLOAT_STRESS
+    movq xmm0, r13
+    ucomisd xmm0, xmm0
+    jnp .flt_imm
+%endif
+    ; A NaN: a float object of its own, with every bit kept.
+    V_TEST_PTR rbx, rcx
+    ja .flt_fail
+    IS_OBJ_TYPE rbx, float_type
+    jne .flt_fail
+    cmp [rbx + PyFloatObject.value], r13
+    jne .flt_fail
+    mov rax, rbx
+    V_FLOAT_BITS_OR rax, rcx, .flt_fail
+    cmp rax, r13
+    jne .flt_fail
+    mov rdi, rbx
+    call int_unwrap
+    cmp edx, INT_KIND_NONE
+    jne .flt_fail
+    cmp rdi, rbx
+    jne .flt_fail
+    DECREF_V rbx, rcx
+    inc r12
+    jmp .flt_loop
+
+.flt_imm:
 
     ; Must classify as float and neither pointer nor int immediate.
     V_IS_FLOAT rbx, rcx
@@ -194,10 +232,10 @@ DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     V_TEST_PTR rbx, rcx
     jbe .flt_fail
 
-    ; Must decode to the expected (possibly purified) bit pattern.
+    ; Must decode to the bits that went in.
     mov rax, rbx
     V_TO_F64 rax
-    cmp rax, r14
+    cmp rax, r13
     jne .flt_fail
 
     ; int_unwrap must reject floats and preserve the Value in rdi.

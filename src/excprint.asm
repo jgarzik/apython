@@ -19,7 +19,7 @@
 %include "macros.inc"
 %include "value.inc"
 
-extern ap_strcmp
+extern str_data_cmp
 extern tb_lineno_of
 
 ; TB_LINENO dst -- dst = tb_lineno of the traceback in rbx, decoded on first
@@ -134,6 +134,13 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
 .sink_ready:
     cmp qword [rbp - TPU_MSG], 0
     jnz .message_text
+    ; With neither a message nor an object there is nothing to put first.
+    mov rax, [rbp - TPU_OBJ]
+    test rax, rax
+    jz .print
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je .print
     CSTRING rdi, "Exception ignored in: "
     call tb_write_cstr
     jmp .name
@@ -151,8 +158,7 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     CSTRING rdi, " "
     call tb_write_cstr
 .name:
-    mov rdi, [rbp - TPU_EXC]
-    mov rsi, [rbp - TPU_OBJ]
+    mov rdi, [rbp - TPU_OBJ]
     call tb_unraisable_name
     jmp .print
 .message_line:
@@ -171,17 +177,16 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     ret
 END_FUNC traceback_unraisable_default_msg
 
-;; tb_unraisable_name(rdi = the exception being reported, rsi = the object to
-;; name, or 0) -> nothing -- writes "<repr>\n", or a stand-in when there is no
-;; repr to be had.  The exception is only there to be put back: a repr can raise.
-TUN_EXC   equ 8
+;; tb_unraisable_name(rdi = the object to name) -> nothing -- writes
+;; "<repr>\n", or a stand-in when there is no repr to be had.  A repr can
+;; raise: what was pending before it is set aside, and pending again after.
+TUN_PRIOR equ 8
 TUN_REPR  equ 16
 TUN_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
-    mov [rbp - TUN_EXC], rdi
-    mov rdi, rsi
-    test rdi, rdi
-    jz .tpu_unknown
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - TUN_PRIOR], rax
+    mov qword [gs:ThreadState.current_exception], 0
     call obj_repr               ; err: 0 checked below
     V_TEST_PTR rax, rdx
     ja .tpu_failed
@@ -199,24 +204,18 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     mov rdi, rax
     call obj_decref
 .tpu_failed:
-    ; A repr that raised leaves ITS exception pending; the one being reported
-    ; is what matters, so put that back.
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
     jz .tpu_failed_msg
-    mov rax, [rbp - TUN_EXC]
-    mov [gs:ThreadState.current_exception], rax
+    mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
 .tpu_failed_msg:
     CSTRING rdi, "<object repr() failed>"
     call tb_write_cstr
-    jmp .tpu_newline
-
-.tpu_unknown:
-    CSTRING rdi, "<unknown>"
-    call tb_write_cstr
 
 .tpu_newline:
+    mov rax, [rbp - TUN_PRIOR]
+    mov [gs:ThreadState.current_exception], rax
     CSTRING rdi, `\n`
     call tb_write_cstr
     leave
@@ -269,11 +268,25 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     cmp qword [rdi + PyExceptionObject.exc_tb], 0
     jne .tph_tb_ready
     mov rcx, [gs:ThreadState.eval_saved_r12]
+.tph_tb_frame:
     test rcx, rcx
     jz .tph_tb_ready
     mov rsi, [rcx + PyFrame.code]
     test rsi, rsi
     jz .tph_tb_ready
+    ; A stand-in's own frame is none of C's: the one that called it counts.
+    mov [rbp - TPH_TMP], rcx
+    mov rdi, rsi
+    extern tb_is_standin
+    call tb_is_standin
+    mov rcx, [rbp - TPH_TMP]
+    test eax, eax
+    jz .tph_tb_visible
+    mov rcx, [rcx + PyFrame.prev_frame]
+    jmp .tph_tb_frame
+.tph_tb_visible:
+    mov rsi, [rcx + PyFrame.code]
+    mov rdi, [rbp - TPH_EXC]
     mov rax, [rcx + PyFrame.disp_ip]
     test rax, rax
     jz .tph_tb_zero
@@ -1408,13 +1421,13 @@ DEF_FUNC_LOCAL tb_write_exc_typename, TWN_FRAME
 .twn_have_mod:
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__main__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .twn_qual
     mov rax, [rbp - TWN_MOD]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .twn_qual
     mov rdi, [rbp - TWN_MOD]

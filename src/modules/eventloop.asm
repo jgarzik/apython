@@ -32,7 +32,7 @@ extern gen_send
 extern gen_throw
 extern str_from_cstr
 extern type_type
-extern ap_strcmp
+extern str_data_cmp
 extern exc_new
 extern exc_RuntimeError_type
 extern exc_CancelledError_type
@@ -1082,25 +1082,25 @@ DEF_FUNC_LOCAL task_getattr
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "done"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ta_done_method
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "result"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ta_result_method
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "cancel"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ta_cancel_method
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "cancelled"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ta_cancelled_method
 

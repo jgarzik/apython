@@ -27,6 +27,7 @@
 
 
 ; --- from io_bytesio.asm / io_stringio.asm ---
+extern mem_fits
 extern dict_set
 extern dict_set_str
 extern bytesio_check
@@ -84,6 +85,14 @@ im_n_Unsupported:   db "UnsupportedOperation", 0
 im_n_BlockingIO:    db "BlockingIOError", 0
 im_n_BytesIOBuf:    db "_BytesIOBuffer", 0
 im_n_freeze_type:   db "_freeze_type", 0
+im_n_opaque_type:   db "_opaque_type", 0
+im_n_opaque_base:   db "_opaque_base_type", 0
+im_n_none_if_unset: db "_none_if_unset", 0
+im_n_final_type:    db "_final_type", 0
+global im_n_reduce
+im_n_reduce:        db "__reduce__", 0
+global im_n_reduce_ex
+im_n_reduce_ex:     db "__reduce_ex__", 0
 im_n_defbufsize:    db "DEFAULT_BUFFER_SIZE", 0
 im_n_text_encoding: db "text_encoding", 0
 global im_n_module
@@ -94,7 +103,7 @@ im_v_locale:        db "locale", 0
 section .text
 
 ;; ============================================================================
-;; io_new_type(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
+;; io_new_class(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
 ;;
 ;; A class with an empty body, built the way `class X(B): pass` is.  __module__
 ;; is set to "_io" in the namespace rather than patched afterwards, because
@@ -107,7 +116,7 @@ INT_S1    equ 32            ; S1/S2: key and value strings, then the result
 INT_S2    equ 40
 INT_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
-DEF_FUNC_LOCAL io_new_type, INT_FRAME
+DEF_FUNC_LOCAL io_new_class, INT_FRAME
     mov [rbp - INT_BASES], rsi
     call str_from_cstr_heap
     mov [rbp - INT_NAME], rax
@@ -159,6 +168,24 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ret
 .int_fail:
     xor eax, eax
+    leave
+    ret
+END_FUNC io_new_class
+
+;; ============================================================================
+;; io_new_type(rdi = name cstr, rsi = bases tuple or NULL) -> rax = type
+;;
+;; The same for what CPython has as a type in C.
+;; ============================================================================
+DEF_FUNC_LOCAL io_new_type
+    call io_new_class
+    push rax
+    push rax
+    mov rdi, rax
+    extern type_name_module
+    call type_name_module
+    pop rax
+    pop rcx
     leave
     ret
 END_FUNC io_new_type
@@ -429,7 +456,7 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov [rbp - IMC_BASE], rax
     lea rdi, [rel im_n_Unsupported]
     mov rsi, rax
-    call io_new_type
+    call io_new_class
     mov r13, rax
     mov [rel io_unsupported_type], rax   ; the raise sites in FileIO need it
     mov rdi, [rbp - IMC_BASE]
@@ -453,6 +480,10 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     MODULE_ADD_FUNC io_text_encoding_fn, im_n_text_encoding
     MODULE_ADD_FUNC io_freeze_type_fn, im_n_freeze_type
+    MODULE_ADD_FUNC io_opaque_type_fn, im_n_opaque_type
+    MODULE_ADD_FUNC io_opaque_base_type_fn, im_n_opaque_base
+    MODULE_ADD_FUNC io_final_type_fn, im_n_final_type
+    MODULE_ADD_FUNC io_none_if_unset_fn, im_n_none_if_unset
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
@@ -504,7 +535,7 @@ extern bool_true
 extern bool_false
 extern obj_is_true
 extern obj_getattr_opt
-extern ap_strcmp
+extern str_data_cmp
 extern obj_repr
 extern str_concat
 extern dict_get
@@ -977,7 +1008,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov r10, [r9 + r8*8]            ; the name
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "closefd"
-    call ap_strcmp
+    call str_data_cmp
     mov r9, [rbp - FI_S3]
     mov r8, [rbp - FI_S2]
     mov rcx, [rbp - FI_S1]
@@ -1147,10 +1178,10 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     cmp qword [rbp - FI_CLOSEFD], 0
     je .fi_closefd_path
     ; Convert via posix_path_arg so str, str subclasses, bytes, bytes
-    ; subclasses, and os.PathLike are all accepted with _io's error wording
+    ; subclasses, and os.PathLike are all accepted with the converter's wording
     ; and embedded-NUL rejection (a C path stops at its first NUL).
-    xor esi, esi                ; the whole sentence comes from the kind
-    mov edx, 3                  ; POSIX_PATH_KIND_IO: _io's own sentence
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .fi_path_refused   ; 0 with the exception already pending
     mov [rbp - FI_PATHOBJ], rdx
@@ -1436,9 +1467,9 @@ DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     je .fr_empty
 
     mov rdi, [rbp - FR_SIZE]
+    call mem_fits
+    ERR_NULL .fail
     call ap_malloc
-    test rax, rax
-    jz .fr_nomem
     mov [rbp - FR_BUF], rax
     mov rdi, [rbp - FR_SELF]
     mov rdi, [rdi + PyFileIOObject.fio_fd]
@@ -1499,8 +1530,6 @@ DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     LOAD_NONE rax
     leave
     ret
-.fr_nomem:
-    FAIL exc_OSError_type, "out of memory", .fail
 .fr_not_readable:
     call fileio_set_not_readable
     jmp .fail
@@ -1596,8 +1625,6 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov qword [rbp - FRA_LEN], 0
     mov rdi, rax
     call ap_malloc
-    test rax, rax
-    jz .fra_nomem
     mov [rbp - FRA_BUF], rax
 
 .fra_loop:
@@ -1607,12 +1634,14 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ; Full: double, so the total copying stays linear in the file's size.
     mov rax, [rbp - FRA_CAP]
     add rax, rax
+    mov rdi, rax
     mov [rbp - FRA_CAP], rax
+    call mem_fits
+    ERR_NULL .fra_nomem_free
+    mov rax, [rbp - FRA_CAP]
     mov rdi, [rbp - FRA_BUF]
     mov rsi, rax
     call ap_realloc
-    test rax, rax
-    jz .fra_nomem_free
     mov [rbp - FRA_BUF], rax
 .fra_room:
     mov rdi, [rbp - FRA_SELF]
@@ -1671,8 +1700,6 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
 .fra_nomem_free:
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-.fra_nomem:
-    SET_EXC exc_OSError_type, "out of memory"
 .fail:
     RET_NULL
     leave
@@ -3456,6 +3483,8 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     IO_METHOD im_n_flush,    fileio_flush_fn
     IO_METHOD im_n_fileno,   fileio_fileno_fn
     IO_METHOD im_n_isatty,   fileio_isatty_fn
+    IO_METHOD im_n_reduce,   io_cannot_pickle_fn
+    IO_METHOD im_n_reduce_ex, io_cannot_pickle_fn
     IO_METHOD im_n_readable, fileio_readable_fn
     IO_METHOD im_n_writable, fileio_writable_fn
     IO_METHOD im_n_seekable, fileio_seekable_fn
@@ -3532,6 +3561,9 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; room for the fields past PyInstanceObject's layout, and a dealloc that
     ; closes the descriptor before the generic one releases the dict.
     mov qword [rbx + PyTypeObject.tp_basicsize], PyFileIOObject_size
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     mov [rel io_fileio_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel fileio_base_dealloc], rax
@@ -3616,3 +3648,110 @@ DEF_FUNC_LOCAL io_freeze_type_fn
     leave
     ret
 END_FUNC io_freeze_type_fn
+
+;; ============================================================================
+;; The decorators for lib/'s stand-ins for C types.
+;;
+;; io_opaque_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type marked
+;;   TYPE_FLAG_OPAQUE and TYPE_FLAG_FINAL
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL io_opaque_type_fn
+    mov rdx, TYPE_FLAG_OPAQUE | TYPE_FLAG_FINAL
+    leave
+    jmp io_mark_type
+END_FUNC io_opaque_type_fn
+
+;; io_opaque_base_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type
+;;   marked TYPE_FLAG_OPAQUE alone: it may have subclasses
+;; Fails: 0
+DEF_FUNC_LOCAL io_opaque_base_type_fn
+    mov rdx, TYPE_FLAG_OPAQUE
+    leave
+    jmp io_mark_type
+END_FUNC io_opaque_base_type_fn
+
+;; io_final_type_fn(rdi = args, rsi = nargs) -> rax = args[0], its type marked
+;;   TYPE_FLAG_FINAL alone
+;; Fails: 0
+DEF_FUNC_LOCAL io_final_type_fn
+    mov edx, TYPE_FLAG_FINAL
+    leave
+    jmp io_mark_type
+END_FUNC io_final_type_fn
+
+;; io_none_if_unset_fn(rdi = args, rsi = nargs) -> rax = None
+;; _none_if_unset(slot): a slot of a stand-in that CPython has as a T_OBJECT
+;; member, which reads as None while nothing is in it.
+;; Fails: 0
+DEF_FUNC_LOCAL io_none_if_unset_fn
+    cmp rsi, 1
+    jne .bad
+    mov rax, [rdi + ARG0]
+    V_TEST_PTR rax, rcx
+    ja .bad
+    extern member_descr_type
+    IS_OBJ_TYPE rax, member_descr_type
+    jne .bad
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_OBJECT
+    RET_NONE
+    leave
+    ret
+.bad:
+    SET_EXC exc_TypeError_type, "a slot is expected"
+    RET_NULL
+    leave
+    ret
+END_FUNC io_none_if_unset_fn
+
+;; io_mark_type(rdi = args, rsi = nargs, rdx = flags) -> rax = args[0], a type
+;;   that now has those flags
+;; Fails: 0
+DEF_FUNC_LOCAL io_mark_type
+    cmp rsi, 1
+    jne .bad
+    mov rax, [rdi + ARG0]
+    V_TEST_PTR rax, rcx
+    ja .bad
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .bad
+    lock or [rax + PyTypeObject.tp_flags], rdx
+    push rax
+    push rax
+    mov rdi, rax
+    call type_name_module
+    pop rax
+    pop rcx
+    INCREF rax
+    leave
+    ret
+.bad:
+    SET_EXC exc_TypeError_type, "a type object is expected"
+    RET_NULL
+    leave
+    ret
+END_FUNC io_mark_type
+
+;; ============================================================================
+;; io_cannot_pickle_fn(rdi = args, rsi = nargs) -> 0 (TypeError)
+;; Fails: 0
+;; FileIO's, the buffered types' and TextIOWrapper's __reduce__ and
+;; __reduce_ex__, for every protocol.
+;; ============================================================================
+DEF_FUNC io_cannot_pickle_fn
+    mov rdi, [rdi]
+    extern value_type
+    call value_type
+    mov rdi, rax
+    extern type_short_name
+    call type_short_name
+    mov rdx, rax
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "cannot pickle '%s' instances"
+    extern exc_format
+    call exc_format
+    RET_NULL
+    leave
+    ret
+END_FUNC io_cannot_pickle_fn

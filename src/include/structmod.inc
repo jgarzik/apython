@@ -31,7 +31,8 @@ struc StructCode
     .op:      resb 1    ; +0   SC_* opcode
     .big:     resb 1    ; +1   1 if big-endian ('>'/'!'), 0 if little-endian
     .letter:  resb 1    ; +2   original format char (for range error messages)
-    .pad0:    resb 5    ; +3..7
+    .native:  resb 1    ; +3   1 for "@", the machine's own sizes
+    .pad0:    resb 4    ; +4..7
     .offset:  resq 1    ; +8   byte offset in packed buffer
     .repeat:  resq 1    ; +16  repeat count (or width for 'x'/'s'/'p')
 endstruc

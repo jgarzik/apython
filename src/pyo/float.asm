@@ -12,6 +12,8 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern fmod
+extern float_divmod
 extern set_exception
 extern str_from_cstr
 extern int_type
@@ -21,15 +23,14 @@ extern exc_ValueError_type
 
 ; libc functions for float formatting
 extern snprintf
-extern strtod
+extern snprintf_c
+extern strtod_c
 
 ; GMP for int-to-double conversion
 
 ;; ============================================================================
-;; float_from_f64(xmm0 = double) -> rax = Value
-;; ABI: leaf
-;; Clobbers: rax, rdx
-;; Encode a double in xmm0 as a NaN-boxed float Value.
+;; float_from_f64(xmm0 = double) -> rax = owned Value
+;; Encode a double in xmm0 as a float Value; a NaN is a new heap float.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64
     movq rax, xmm0
@@ -230,7 +231,11 @@ DEF_FUNC float_format_spec, FS_FRAME
     and rsp, -16              ; ensure alignment
 
     movq xmm0, rdi
-    movsd [rbp - FS_VALUE], xmm0      ; save value
+    ucomisd xmm0, xmm0
+    jnp .ffs_signed
+    btr rdi, 63                       ; a NaN is written without its sign
+.ffs_signed:
+    mov [rbp - FS_VALUE], rdi         ; save value
 
     ; Parse spec: look for optional '.', digits, then type char (f/e/g)
     ; Simple parser: find precision and type
@@ -363,8 +368,7 @@ DEF_FUNC float_format_spec, FS_FRAME
     mov esi, FS_BUFSZ
     mov ecx, [rbp - FS_PREC]         ; precision
     movsd xmm0, [rbp - FS_VALUE]      ; value
-    mov eax, 1                ; 1 xmm register
-    call snprintf wrt ..plt
+    call snprintf_c
 
     ; snprintf returns the full required length; when a large result (such as
     ; format(1e300, '.2f')) exceeds the 48-byte stack buffer, re-render into a
@@ -389,8 +393,7 @@ DEF_FUNC float_format_spec, FS_FRAME
     mov rdx, [rbp - FS_FMT]
     mov ecx, [rbp - FS_PREC]
     movsd xmm0, [rbp - FS_VALUE]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
     mov rdi, [rbp - FS_HEAP]
     call str_from_cstr
     mov [rbp - FS_VALUE], rax   ; the string, across the free
@@ -534,9 +537,8 @@ DEF_FUNC float_hash, FH_FRAME
     ret
 
 .fh_nan:
-    ; Python 3.10+ hashes NaN by object identity (matching object.__hash__,
-    ; which unboxes immediate floats via V_TO_F64 and uses the pointer for
-    ; heap float subclasses).
+    ; Python 3.10+ hashes a NaN by object identity, as object.__hash__ does.
+    ; Only V_FROM_F64_TMP makes an immediate one.
     mov rax, [rbp - FH_ORIG]
     V_TEST_PTR rax, rcx
     jbe .fh_nan_chk
@@ -659,8 +661,6 @@ DEF_FUNC_BARE float_bool
     xor eax, eax
     ret
 END_FUNC float_bool
-
-;; float_dealloc removed — floats are inline Values, no heap allocation
 
 ;; ============================================================================
 ;; float_binop_accepts(rdi = Value) -> eax = 1 when this operand
@@ -848,13 +848,45 @@ DEF_FUNC float_floordiv, FB_FRAME
     je .floordiv_zero
 .floordiv_nonzero:
 
+    ; From the remainder, as CPython's _float_div_mod has it.  The quotient
+    ; itself rounds, up to an integer it never reached: 1.0 / 0.1 is 10.0, and
+    ; 1.0 // 0.1 is 9.0.
     movsd xmm0, [rbp - FB_LEFT]
-    divsd xmm0, xmm1
-    ; Floor: round toward negative infinity
-    roundsd xmm0, xmm0, 1     ; 1 = floor
+    call fmod wrt ..plt
+    movsd xmm1, [rbp - FB_LEFT]
+    movsd xmm2, [rbp - FB_RIGHT]
+    movapd xmm3, xmm1
+    subsd xmm3, xmm0
+    divsd xmm3, xmm2            ; an integer, or next to one
+    xorpd xmm4, xmm4
+    ucomisd xmm0, xmm4
+    je .floordiv_exact          ; a NaN is 0 by this too, and changes nothing
+    movq rax, xmm0
+    movq rcx, xmm2
+    xor rax, rcx
+    jns .floordiv_exact
+    subsd xmm3, [rel const_one_f]    ; the remainder has the other sign
+.floordiv_exact:
+    ucomisd xmm3, xmm4
+    jp .floordiv_have
+    je .floordiv_zero_quotient
+    roundsd xmm0, xmm3, 9       ; the floor
+    subsd xmm3, xmm0
+    ucomisd xmm3, [rel fb_half]
+    jbe .floordiv_done
+    addsd xmm0, [rel const_one_f]
+.floordiv_done:
     call float_from_f64
     leave
     ret
+.floordiv_have:
+    movapd xmm0, xmm3
+    jmp .floordiv_done
+.floordiv_zero_quotient:
+    divsd xmm1, xmm2            ; a zero with the sign of the true quotient
+    andpd xmm1, [rel fh_sign_mask]
+    movapd xmm0, xmm1
+    jmp .floordiv_done
 
 .floordiv_zero:
     SET_EXC exc_ZeroDivisionError_type, "float floor division by zero"
@@ -880,7 +912,6 @@ DEF_FUNC float_mod, FB_FRAME
     ; and signed zero matching b's sign when the remainder is zero.
     movsd xmm0, [rbp - FB_LEFT]
     movsd xmm1, [rbp - FB_RIGHT]
-    extern fmod
     call fmod wrt ..plt
     ucomisd xmm0, xmm0
     jp .mod_done                    ; NaN stays NaN
@@ -912,10 +943,9 @@ END_FUNC float_mod
 ;; ============================================================================
 ;; float_neg / float_pos / float_abs (rdi = operand Value) -> a float Value
 ;;
-;; Only a float subclass instance reaches these; op_unary_negative flips an
-;; immediate's sign bit directly without consulting the slot.  CPython gives
-;; -F(x) and abs(F(x)) a plain float rather than an F, so returning a
-;; NaN-boxed float Value matches CPython.
+;; A heap NaN or a float subclass instance reaches these; op_unary_negative
+;; flips an immediate's sign bit without consulting the slot.  CPython gives
+;; -F(x) and abs(F(x)) a plain float rather than an F, and so does this.
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL float_neg
     V_TEST_PTR rdi, rax
@@ -957,10 +987,14 @@ END_FUNC float_abs
 DEF_FUNC_BARE_LOCAL float_pos
     V_TEST_PTR rdi, rax
     ja .fpos_immediate
+    IS_OBJ_TYPE rdi, float_type
+    je .fpos_exact
     mov rdi, [rdi + PyFloatObject.value]
     mov rax, rdi
     V_FROM_F64 rax, rdx
     ret
+.fpos_exact:
+    INCREF rdi                  ; a NaN: +x is x
 .fpos_immediate:
     mov rax, rdi                ; already a float Value
     ret
@@ -1090,9 +1124,9 @@ DEF_FUNC float_pow, FB_FRAME
     je .fpow_iw_integral
     ; Fractional: complex_pow, which already answers correctly for these.
     mov rdi, [rbp - FB_LEFT]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     mov rsi, [rbp - FB_RIGHT]
-    V_FROM_F64 rsi, rax
+    V_FROM_F64_TMP rsi, rax
     extern complex_pow
     leave
     jmp complex_pow
@@ -1410,8 +1444,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, 17
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rsi, [rbp - FRN_BUF]
     call float_parse_exp10       ; -> eax = the decimal exponent
@@ -1432,12 +1465,11 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, r8d
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rdi, [rbp - FRN_BUF]
     xor esi, esi
-    call strtod wrt ..plt
+    call strtod_c
     ; A finite x whose rounded value is not finite: round(DBL_MAX, -308) is
     ; 2e308.  CPython raises rather than answering an infinity it was not
     ; given.
@@ -1470,8 +1502,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     lea rdx, [rel fmt_e]
     mov ecx, 17
     movsd xmm0, [rbp - FRN_X]
-    mov eax, 1
-    call snprintf wrt ..plt
+    call snprintf_c
 
     lea rsi, [rbp - FRN_BUF]
     xor ecx, ecx
@@ -1509,7 +1540,7 @@ DEF_FUNC float_round_ndigits, FRN_FRAME
     call snprintf wrt ..plt
     lea rdi, [rbp - FRN_BUF]
     xor esi, esi
-    call strtod wrt ..plt
+    call strtod_c
     jmp .frn_apply_sign
 
 .frn_zero:
@@ -1989,21 +2020,21 @@ FG_SELF   equ 8
 FG_NAME   equ 16
 FG_FRAME  equ 16            ; + 0 pushes = 16
 
-extern ap_strcmp
+extern str_data_cmp
 DEF_FUNC_LOCAL float_getattr, FG_FRAME
     mov [rbp - FG_SELF], rdi
     mov [rbp - FG_NAME], rsi
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "real"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fg_real
 
     mov rdi, [rbp - FG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .fg_imag
 
@@ -2035,8 +2066,14 @@ DEF_FUNC float_get_real
     mov rax, rdi
     V_TEST_PTR rax, rcx
     ja .fgr_out                 ; already a float immediate
+    IS_OBJ_TYPE rax, float_type
+    je .fgr_exact
     mov rax, [rax + PyFloatObject.value]
     V_FROM_F64 rax, rcx
+    leave
+    ret
+.fgr_exact:
+    INCREF rax                  ; a NaN: its own real part
 .fgr_out:
     leave
     ret
@@ -2418,6 +2455,7 @@ fi_neg_two63: dq 0xc3e0000000000000   ; -(2.0**63)
 pos_inf:     dq 0x7ff0000000000000
 neg_inf:     dq 0xfff0000000000000
 const_one_f:  dq 0x3ff0000000000000   ; 1.0 in IEEE 754
+fb_half:      dq 0.5
 
 align 8
 global float_number_methods
@@ -2426,7 +2464,7 @@ float_number_methods:
     dq float_sub              ; nb_subtract     +8
     dq float_mul              ; nb_multiply     +16
     dq float_mod              ; nb_remainder    +24
-    dq 0                      ; nb_divmod       +32
+    dq float_divmod           ; nb_divmod       +32
     dq float_pow              ; nb_power        +40
     dq float_neg              ; nb_negative     +48
     dq float_pos              ; nb_positive     +56
@@ -2468,7 +2506,7 @@ float_type:
     dq type_type              ; ob_type
     dq float_name_str         ; tp_name
     dq PyFloatObject_size     ; tp_basicsize
-    dq 0                      ; tp_dealloc (inline floats, no heap alloc)
+    dq 0                      ; tp_dealloc: a heap NaN is just freed
     dq float_repr             ; tp_repr
     dq float_repr             ; tp_str (same as repr for float)
     dq float_hash             ; tp_hash

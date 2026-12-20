@@ -199,8 +199,8 @@ END_FUNC al_field
 ;; al_node(rdi = Comp*, rsi = a raw node Value) -> rax = the node index, 0 for
 ;; None, -1 on failure
 ;;
-;; Recursion is bounded by the depth of the tree _ast_load.py already walked
-;; in Python, under Python's own recursion limit.
+;; Recursion is bounded as the parser's is: by the height of the tree, which is
+;; what Comp.tree_h counts here.
 ;; ============================================================================
 ALN_KIND   equ 8
 ALN_SUB    equ 16
@@ -229,6 +229,13 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     LOAD_NONE rax
     cmp rsi, rax
     je .aln_none
+    inc dword [rbx + Comp.tree_h]
+    mov [rbp - ALN_LIST], rsi
+    extern par_height_ok
+    call par_height_ok
+    test eax, eax
+    jz .aln_fail
+    mov rsi, [rbp - ALN_LIST]
     V_TEST_PTR rsi, rax
     ja .aln_fail
     mov rax, [rsi + PyObject.ob_type]
@@ -442,6 +449,7 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     mov rdx, [rbp - ALN_TP]
     call ast_set_typeparams
 .aln_done:
+    dec dword [rbx + Comp.tree_h]
     mov rax, [rbp - ALN_IDX]
     pop r12
     pop rbx
@@ -613,7 +621,10 @@ DEF_FUNC compile_ast_input, CAI_FRAME
     mov rdi, [rbp - CAI_FN]
     lea rsi, [rbp - CAI_ARGS]
     mov edx, 3
+    ; The walk is Python and recurses with the tree.
+    sub qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     call obj_call_n             ; err: .cai_fail, below
+    add qword [gs:ThreadState.recursion_depth], COMP_PY_LEVELS
     mov [rbp - CAI_RES], rax
     mov rdi, [rbp - CAI_ARGS + 16]
     DECREF_V rdi, rcx           ; the flags, ours

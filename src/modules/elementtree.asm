@@ -12,8 +12,8 @@
 
 
 extern add_method_to_dict_checked
-extern add_new_staticmethod
-extern ap_strcmp
+extern dict_add_new
+extern str_data_cmp
 extern snprintf
 extern bool_false
 extern bool_true
@@ -351,10 +351,8 @@ END_FUNC et_element_dealloc
 ;; et_element_traverse(rdi = PyElementObject*) -> void
 ;; tp_traverse slot (apython GC ABI: visitor callback in r14).
 ;; ============================================================================
-DEF_FUNC_LOCAL et_element_traverse, 8   ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL et_element_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyElementObject.el_tag]
@@ -367,24 +365,10 @@ DEF_FUNC_LOCAL et_element_traverse, 8   ; + 3 pushes = 32, 16-aligned
     VISIT_V rdi, rax
     mov rdi, [rbx + PyElementObject.el_children]
     VISIT_PTR rdi
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13d, PyElementObject_size
-.tail_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .tail_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyElementObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -529,7 +513,7 @@ DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     mov r9, [r8 + rcx*8]
     lea rdi, [r9 + PyStrObject.data]
     lea rsi, [rel et_a_attrib]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .found_akw
     inc qword [rbp - EMA_IDX]
@@ -1853,7 +1837,7 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
 
     mov rdi, rbx
     lea rsi, [rel et_element_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel et_n_init]

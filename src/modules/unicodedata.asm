@@ -27,6 +27,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "ucd.inc"
 
 extern dict_set_str
 extern dict_new
@@ -36,6 +37,7 @@ extern str_from_cstr_heap
 extern str_new_heap
 extern str_cp_at
 extern str_type
+extern bytes_type
 extern uniname_lookup
 extern uniname_name
 extern udecimal_value
@@ -66,34 +68,182 @@ extern udp_numeric_count
 section .text
 
 ;; ============================================================================
-;; ud_one_codepoint(rdi = a Value) -> rax = the code point, or -1
+;; ud_char_arg(rdi = args, rsi = nargs, rdx = the function's name, ecx = the
+;;   most arguments it takes, 1 or 2) -> rax = the code point of the first
+;; Fails: -1, the TypeError pending
 ;;
-;; Every one of these functions takes "a character": a str of length exactly
-;; one, which is what CPython requires and what it words as
-;; "argument 1 must be a unicode character, not str" for anything longer.
+;; "A character" is a str of length exactly one, a subclass's too.
 ;; ============================================================================
-DEF_FUNC_LOCAL ud_one_codepoint
+UCA_NAME  equ 8
+UCA_MAX   equ 16
+UCA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC ud_char_arg, UCA_FRAME
+    mov [rbp - UCA_NAME], rdx
+    mov [rbp - UCA_MAX], rcx
+    test rsi, rsi
+    jle .few
+    cmp rsi, rcx
+    ja .many
+    mov rdi, [rdi]
     V_TEST_PTR rdi, rax
-    ja .udoc_no
+    ja .type
     mov rax, [rdi + PyObject.ob_type]
     IS_TYPE rax, str_type
-    je .udoc_is_str
-    ; A str SUBCLASS is a str.  CPython's unicode converter takes one, and an
-    ; exact ob_type compare refused every property here for it.
+    je .is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .udoc_no
-.udoc_is_str:
+    jz .type
+.is_str:
     cmp qword [rdi + PyStrObject.ob_length], 1
-    jne .udoc_no
+    jne .type
     xor esi, esi
     call str_cp_at
     leave
     ret
-.udoc_no:
+.type:
+    mov r8, rdi
+    mov rdx, [rbp - UCA_NAME]
+    CSTRING rsi, "%s() argument must be a unicode character, not %T"
+    CSTRING rcx, "%s() argument 1 must be a unicode character, not %T"
+    cmp qword [rbp - UCA_MAX], 1
+    cmovne rsi, rcx
+    mov rcx, r8
+    jmp .raise
+.few:
+    CSTRING r8, "%s expected at least 1 argument, got %d"
+    jmp .count
+.many:
+    CSTRING r8, "%s expected at most 2 arguments, got %d"
+.count:
+    ; A module function of one argument is refused before it is called, so a
+    ; wrong count gets here from a UCD method.
+    mov rdx, [rbp - UCA_NAME]
+    mov rcx, rsi
+    CSTRING rsi, "UCD.%s() takes exactly one argument (%d given)"
+    cmp qword [rbp - UCA_MAX], 1
+    cmovne rsi, r8
+.raise:
+    lea rdi, [rel exc_TypeError_type]
+    extern exc_format
+    call exc_format
     mov rax, -1
     leave
     ret
-END_FUNC ud_one_codepoint
+END_FUNC ud_char_arg
+
+;; ============================================================================
+;; ud_default(rdi = args, rsi = nargs, rdx = what to say) -> rax = the second
+;;   argument, owned: the answer for a character without the property
+;; Fails: 0, a ValueError pending when there is no second argument
+;; ============================================================================
+DEF_FUNC ud_default
+    cmp rsi, 2
+    jne .raise
+    mov rax, [rdi + ARG1]
+    INCREF_V rax, rcx
+    leave
+    ret
+.raise:
+    lea rdi, [rel exc_ValueError_type]
+    mov rsi, rdx
+    call set_exception
+    leave
+    ret
+END_FUNC ud_default
+
+;; ============================================================================
+;; ud_name_arg(rdi = a Value) -> rax = the bytes of a character's name,
+;;   rdx = how many
+;; Fails: 0, the TypeError pending when it is neither a str nor bytes-like
+;; ============================================================================
+UNA_VAL   equ 8
+UNA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC ud_name_arg, UNA_FRAME
+    mov [rbp - UNA_VAL], rdi
+    V_TEST_PTR rdi, rax
+    ja .type
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .is_str
+    IS_TYPE rax, str_type
+    je .is_str
+    IS_TYPE rax, bytes_type
+    je .is_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .is_bytes
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .type
+    CSTRING rsi, "lookup() argument must be read-only bytes-like object, not %T"
+    jmp .raise
+.is_bytes:
+    lea rax, [rdi + PyBytesObject.data]
+    mov rdx, [rdi + PyBytesObject.ob_size]
+    leave
+    ret
+.is_str:
+    extern str_check_utf8
+    call str_check_utf8
+    ERR_M1 .fail
+    mov rdi, [rbp - UNA_VAL]
+    lea rax, [rdi + PyStrObject.data]
+    mov rdx, [rdi + PyStrObject.ob_size]
+    leave
+    ret
+.type:
+    CSTRING rsi, "a bytes-like object is required, not '%T'"
+.raise:
+    lea rdi, [rel exc_TypeError_type]
+    mov rdx, [rbp - UNA_VAL]
+    call exc_format
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC ud_name_arg
+
+;; ============================================================================
+;; ud_undefined_name(rdi = a name's bytes, rsi = how many) -> rax = 0, the
+;;   KeyError pending
+;; ============================================================================
+DEF_FUNC ud_undefined_name
+    cmp rsi, 256
+    ja .long
+    call str_new_heap           ; a copy, which ends in a NUL
+    push rax
+    push rax
+    lea rdx, [rax + PyStrObject.data]
+    lea rdi, [rel exc_KeyError_type]
+    CSTRING rsi, "undefined character name '%s'"
+    call exc_format
+    pop rdi
+    pop rcx
+    call obj_decref
+    RET_NULL
+    leave
+    ret
+.long:
+    SET_EXC exc_KeyError_type, "name too long"
+    leave
+    ret
+END_FUNC ud_undefined_name
+
+;; ============================================================================
+;; ud_char_str(edi = a code point) -> rax = the one-character str
+;; ============================================================================
+UCS_BUF   equ 8
+UCS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC ud_char_str, UCS_FRAME
+    mov eax, edi
+    lea rdi, [rbp - UCS_BUF]
+    extern ucase_utf8_put
+    call ucase_utf8_put
+    lea rdi, [rbp - UCS_BUF]
+    mov esi, ecx
+    call str_new_heap
+    leave
+    ret
+END_FUNC ud_char_str
 
 ;; ============================================================================
 ;; unicodedata.lookup(name) -> the character with that name
@@ -102,24 +252,15 @@ END_FUNC ud_one_codepoint
 ;; algorithmic CJK family included, and its answer is the same one -- so the
 ;; two cannot drift.
 ;; ============================================================================
-UDL_BUF   equ 24            ; up to four UTF-8 bytes and a NUL
-UDL_NAME  equ 32
-UDL_LEN   equ 40
-UDL_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+UDL_NAME  equ 8
+UDL_LEN   equ 16
+UDL_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
-    cmp rsi, 1
-    jne .udl_arity
     mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .udl_type
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .udl_is_str
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .udl_type
-.udl_is_str:
-    mov rsi, [rdi + PyStrObject.ob_size]
-    lea rdi, [rdi + PyStrObject.data]
+    call ud_name_arg
+    ERR_NULL .udl_out
+    mov rdi, rax
+    mov rsi, rdx
     mov [rbp - UDL_NAME], rdi
     mov [rbp - UDL_LEN], rsi
     call uniname_lookup
@@ -169,81 +310,16 @@ DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     ret
 
 .udl_have_cp:
-
-    ; The code point as a one-character str.  The encoder is written out
-    ; rather than borrowed from chr(): chr() takes a Value and raises its own
-    ; wording, and this needs neither.
-    lea rdx, [rbp - UDL_BUF]
-    cmp rax, 0x7f
-    ja .udl_two
-    mov [rdx], al
-    mov esi, 1
-    jmp .udl_build
-.udl_two:
-    cmp rax, 0x7ff
-    ja .udl_three
-    mov ecx, eax
-    shr ecx, 6
-    or ecx, 0xc0
-    mov [rdx], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 1], al
-    mov esi, 2
-    jmp .udl_build
-.udl_three:
-    cmp rax, 0xffff
-    ja .udl_four
-    mov ecx, eax
-    shr ecx, 12
-    or ecx, 0xe0
-    mov [rdx], cl
-    mov ecx, eax
-    shr ecx, 6
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 1], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 2], al
-    mov esi, 3
-    jmp .udl_build
-.udl_four:
-    mov ecx, eax
-    shr ecx, 18
-    or ecx, 0xf0
-    mov [rdx], cl
-    mov ecx, eax
-    shr ecx, 12
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 1], cl
-    mov ecx, eax
-    shr ecx, 6
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 2], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 3], al
-    mov esi, 4
-.udl_build:
-    lea rdi, [rbp - UDL_BUF]
-    call str_new_heap
+    mov edi, eax
+    call ud_char_str
     leave
     ret
-
 .udl_miss:
-    SET_EXC exc_KeyError_type, "undefined character name"
-    leave                       ; set_exception answered 0
-    ret
-.udl_type:
-    SET_EXC exc_TypeError_type, "lookup() argument must be str"
-    leave                       ; set_exception answered 0
-    ret
-.udl_arity:
-    SET_EXC exc_TypeError_type, "lookup() takes exactly one argument"
-    leave                       ; set_exception answered 0
+    mov rdi, [rbp - UDL_NAME]
+    mov rsi, [rbp - UDL_LEN]
+    call ud_undefined_name
+.udl_out:
+    leave
     ret
 END_FUNC unicodedata_lookup
 
@@ -255,23 +331,16 @@ END_FUNC unicodedata_lookup
 ;; which is why uniname_name stops where the aliases begin.
 ;; ============================================================================
 UDN_BUF   equ 152           ; UN_BUFSZ, which uniname_name decodes into
-UDN_DEF   equ 160
+UDN_ARGS  equ 160
+UDN_NARGS equ 168
 UDN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-DEF_FUNC_LOCAL unicodedata_name, UDN_FRAME
-    cmp rsi, 1
-    jl .udn_arity
-    cmp rsi, 2
-    jg .udn_arity
-    mov qword [rbp - UDN_DEF], 0
-    cmp rsi, 2
-    jne .udn_no_default
-    mov rax, [rdi + 8]
-    mov [rbp - UDN_DEF], rax
-.udn_no_default:
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udn_type
+DEF_FUNC unicodedata_name, UDN_FRAME
+    mov [rbp - UDN_ARGS], rdi
+    mov [rbp - UDN_NARGS], rsi
+    CSTRING rdx, "name"
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .udn_fail
 
     mov rdi, rax
     lea rsi, [rbp - UDN_BUF]
@@ -287,26 +356,15 @@ DEF_FUNC_LOCAL unicodedata_name, UDN_FRAME
     ret
 
 .udn_none:
-    mov rax, [rbp - UDN_DEF]
-    test rax, rax
-    jz .udn_no_name
-    mov rdi, rax
-    INCREF_V rdi, rcx
-    mov rax, rdi
+    mov rdi, [rbp - UDN_ARGS]
+    mov rsi, [rbp - UDN_NARGS]
+    CSTRING rdx, "no such name"
+    call ud_default              ; err: 0 is this function's own
     leave
     ret
-
-.udn_no_name:
-    SET_EXC exc_ValueError_type, "no such name"
-    leave                       ; set_exception answered 0
-    ret
-.udn_type:
-    SET_EXC exc_TypeError_type, "name() argument 1 must be a unicode character"
-    leave                       ; set_exception answered 0
-    ret
-.udn_arity:
-    SET_EXC exc_TypeError_type, "name() takes 1 or 2 arguments"
-    leave                       ; set_exception answered 0
+.udn_fail:
+    RET_NULL
+    leave
     ret
 END_FUNC unicodedata_name
 
@@ -317,23 +375,16 @@ END_FUNC unicodedata_name
 ;; supports, and it is exact against the committed table -- all 680 decimal
 ;; code points agree with CPython.
 ;; ============================================================================
-UDD_DEF   equ 8
+UDD_ARGS  equ 8
+UDD_NARGS equ 16
 UDD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL unicodedata_decimal, UDD_FRAME
-    cmp rsi, 1
-    jl .udd_arity
-    cmp rsi, 2
-    jg .udd_arity
-    mov qword [rbp - UDD_DEF], 0
-    cmp rsi, 2
-    jne .udd_no_default
-    mov rax, [rdi + 8]
-    mov [rbp - UDD_DEF], rax
-.udd_no_default:
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udd_type
+DEF_FUNC unicodedata_decimal, UDD_FRAME
+    mov [rbp - UDD_ARGS], rdi
+    mov [rbp - UDD_NARGS], rsi
+    CSTRING rdx, "decimal"
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .udd_fail
     mov edi, eax
     call udecimal_value
     cmp eax, -1
@@ -344,26 +395,15 @@ DEF_FUNC_LOCAL unicodedata_decimal, UDD_FRAME
     ret
 
 .udd_none:
-    mov rax, [rbp - UDD_DEF]
-    test rax, rax
-    jz .udd_not_decimal
-    mov rdi, rax
-    INCREF_V rdi, rcx
-    mov rax, rdi
+    mov rdi, [rbp - UDD_ARGS]
+    mov rsi, [rbp - UDD_NARGS]
+    CSTRING rdx, "not a decimal"
+    call ud_default              ; err: 0 is this function's own
     leave
     ret
-
-.udd_not_decimal:
-    SET_EXC exc_ValueError_type, "not a decimal"
-    leave                       ; set_exception answered 0
-    ret
-.udd_type:
-    SET_EXC exc_TypeError_type, "decimal() argument 1 must be a unicode character"
-    leave                       ; set_exception answered 0
-    ret
-.udd_arity:
-    SET_EXC exc_TypeError_type, "decimal() takes 1 or 2 arguments"
-    leave                       ; set_exception answered 0
+.udd_fail:
+    RET_NULL
+    leave
     ret
 END_FUNC unicodedata_decimal
 
@@ -464,79 +504,11 @@ DEF_FUNC ud_eaw_wide
     ret
 END_FUNC ud_eaw_wide
 
-;; ============================================================================
-;; The three string-valued properties.  Each is the same shape: one code
-;; point in, a run lookup, and the pooled string its index names.
-;; ============================================================================
-%macro UD_STR_PROP 3            ; %1 = python name, %2 = table label, %3 = wording
-DEF_FUNC unicodedata_%1
-    cmp rsi, 1
-    jne .udsp_arity
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udsp_type
-    mov edx, eax
-    lea rdi, [rel %2_starts]
-    mov rsi, [rel %2_count]
-    call udp_run_lookup
-    lea rcx, [rel %2_strings]
-    mov rdi, [rcx + rax * 8]
-    call str_from_cstr_heap
-    leave
-    ret
-.udsp_type:
-    SET_EXC exc_TypeError_type, %3
-    leave                       ; set_exception answered 0
-    ret
-.udsp_arity:
-    SET_EXC exc_TypeError_type, %3
-    leave                       ; set_exception answered 0
-    ret
-END_FUNC unicodedata_%1
-%endmacro
-
-UD_STR_PROP category, udp_category, \
-    "category() argument must be a unicode character"
-UD_STR_PROP bidirectional, udp_bidi, \
-    "bidirectional() argument must be a unicode character"
-UD_STR_PROP east_asian_width, udp_eaw, \
-    "east_asian_width() argument must be a unicode character"
-
-;; ============================================================================
-;; The two integer-valued run properties.
-;; ============================================================================
-%macro UD_INT_PROP 3            ; %1 = python name, %2 = table label, %3 = wording
-DEF_FUNC unicodedata_%1
-    cmp rsi, 1
-    jne .udip_arity
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udip_type
-    mov edx, eax
-    lea rdi, [rel %2_starts]
-    mov rsi, [rel %2_count]
-    call udp_run_lookup
-    movsxd rdi, eax
-    call val_from_i64
-    leave
-    ret
-.udip_type:
-    SET_EXC exc_TypeError_type, %3
-    leave                       ; set_exception answered 0
-    ret
-.udip_arity:
-    SET_EXC exc_TypeError_type, %3
-    leave                       ; set_exception answered 0
-    ret
-END_FUNC unicodedata_%1
-%endmacro
-
-UD_INT_PROP combining, udp_combining, \
-    "combining() argument must be a unicode character"
-UD_INT_PROP mirrored, udp_mirrored, \
-    "mirrored() argument must be a unicode character"
+UCD_STR_PROP unicodedata_category, "category", udp_category
+UCD_STR_PROP unicodedata_bidirectional, "bidirectional", udp_bidi
+UCD_STR_PROP unicodedata_east_asian_width, "east_asian_width", udp_eaw
+UCD_INT_PROP unicodedata_combining, "combining", udp_combining
+UCD_INT_PROP unicodedata_mirrored, "mirrored", udp_mirrored
 
 ;; ============================================================================
 ;; unicodedata.digit(chr[, default]) -> the character's digit value
@@ -545,23 +517,16 @@ UD_INT_PROP mirrored, udp_mirrored, \
 ;; one, and a real miss for everything else.  Wider than decimal() -- the
 ;; superscripts and the circled digits are digits and not decimals.
 ;; ============================================================================
-UDG_DEF   equ 8
+UDG_ARGS  equ 8
+UDG_NARGS equ 16
 UDG_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL unicodedata_digit, UDG_FRAME
-    cmp rsi, 1
-    jl .udg_arity
-    cmp rsi, 2
-    jg .udg_arity
-    mov qword [rbp - UDG_DEF], 0
-    cmp rsi, 2
-    jne .udg_no_default
-    mov rax, [rdi + 8]
-    mov [rbp - UDG_DEF], rax
-.udg_no_default:
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udg_type
+DEF_FUNC unicodedata_digit, UDG_FRAME
+    mov [rbp - UDG_ARGS], rdi
+    mov [rbp - UDG_NARGS], rsi
+    CSTRING rdx, "digit"
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .udg_fail
     mov edx, eax
     lea rdi, [rel udp_digit_table]
     mov rsi, [rel udp_digit_count]
@@ -574,25 +539,15 @@ DEF_FUNC_LOCAL unicodedata_digit, UDG_FRAME
     leave
     ret
 .udg_none:
-    mov rax, [rbp - UDG_DEF]
-    test rax, rax
-    jz .udg_not_digit
-    mov rdi, rax
-    INCREF_V rdi, rcx
-    mov rax, rdi
+    mov rdi, [rbp - UDG_ARGS]
+    mov rsi, [rbp - UDG_NARGS]
+    CSTRING rdx, "not a digit"
+    call ud_default              ; err: 0 is this function's own
     leave
     ret
-.udg_not_digit:
-    SET_EXC exc_ValueError_type, "not a digit"
-    leave                       ; set_exception answered 0
-    ret
-.udg_type:
-    SET_EXC exc_TypeError_type, "digit() argument 1 must be a unicode character"
-    leave                       ; set_exception answered 0
-    ret
-.udg_arity:
-    SET_EXC exc_TypeError_type, "digit() takes 1 or 2 arguments"
-    leave                       ; set_exception answered 0
+.udg_fail:
+    RET_NULL
+    leave
     ret
 END_FUNC unicodedata_digit
 
@@ -603,23 +558,16 @@ END_FUNC unicodedata_digit
 ;; denominator, because the UCD's values include 1/3 and 1/7 and a generator
 ;; that wrote the float would be writing a rounding.
 ;; ============================================================================
-UDNM_DEF   equ 8
+UDNM_ARGS  equ 8
+UDNM_NARGS equ 16
 UDNM_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL unicodedata_numeric, UDNM_FRAME
-    cmp rsi, 1
-    jl .udnm_arity
-    cmp rsi, 2
-    jg .udnm_arity
-    mov qword [rbp - UDNM_DEF], 0
-    cmp rsi, 2
-    jne .udnm_no_default
-    mov rax, [rdi + 8]
-    mov [rbp - UDNM_DEF], rax
-.udnm_no_default:
-    mov rdi, [rdi]
-    call ud_one_codepoint
-    cmp rax, -1
-    je .udnm_type
+DEF_FUNC unicodedata_numeric, UDNM_FRAME
+    mov [rbp - UDNM_ARGS], rdi
+    mov [rbp - UDNM_NARGS], rsi
+    CSTRING rdx, "numeric"
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .udnm_fail
     mov edx, eax
     lea rdi, [rel udp_numeric_table]
     mov rsi, [rel udp_numeric_count]
@@ -634,25 +582,15 @@ DEF_FUNC_LOCAL unicodedata_numeric, UDNM_FRAME
     leave
     ret
 .udnm_none:
-    mov rax, [rbp - UDNM_DEF]
-    test rax, rax
-    jz .udnm_not_numeric
-    mov rdi, rax
-    INCREF_V rdi, rcx
-    mov rax, rdi
+    mov rdi, [rbp - UDNM_ARGS]
+    mov rsi, [rbp - UDNM_NARGS]
+    CSTRING rdx, "not a numeric character"
+    call ud_default              ; err: 0 is this function's own
     leave
     ret
-.udnm_not_numeric:
-    SET_EXC exc_ValueError_type, "not a numeric character"
-    leave                       ; set_exception answered 0
-    ret
-.udnm_type:
-    SET_EXC exc_TypeError_type, "numeric() argument 1 must be a unicode character"
-    leave                       ; set_exception answered 0
-    ret
-.udnm_arity:
-    SET_EXC exc_TypeError_type, "numeric() takes 1 or 2 arguments"
-    leave                       ; set_exception answered 0
+.udnm_fail:
+    RET_NULL
+    leave
     ret
 END_FUNC unicodedata_numeric
 
@@ -708,8 +646,8 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     ; The frozen 3.2 copy, as an attribute rather than as a module of its own:
     ; `from unicodedata import ucd_3_2_0` is how stringprep reaches it, and
     ; CPython registers it nowhere either.
-    extern ucd32_module_create
-    call ucd32_module_create
+    extern ucd32_object_create
+    call ucd32_object_create
     test rax, rax
     jz .no_ucd32
     mov rbx, rax

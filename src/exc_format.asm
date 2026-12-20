@@ -219,6 +219,33 @@ DEF_FUNC_LOCAL sb_append_i64, SBI_FRAME
 END_FUNC sb_append_i64
 
 ;; ============================================================================
+;; sb_append_hex(rdi = StrBuf*, rsi = a number) -> nothing
+;; Lowercase hex with no leading zeros.
+;; ============================================================================
+SAH_END   equ 8
+SAH_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sb_append_hex, SAH_FRAME
+    lea rcx, [rbp - SAH_END]
+.digit:
+    mov eax, esi
+    and eax, 15
+    lea edx, [rax + 'a' - 10]
+    add eax, '0'
+    cmp eax, '9'
+    cmova eax, edx
+    dec rcx
+    mov [rcx], al
+    shr rsi, 4
+    jnz .digit
+    lea rdx, [rbp - SAH_END]
+    sub rdx, rcx
+    mov rsi, rcx
+    call sb_append_bytes
+    leave
+    ret
+END_FUNC sb_append_hex
+
+;; ============================================================================
 ;; sb_finish_str(rdi = StrBuf*) -> rax = owned PyStrObject*
 ;; Releases any spilled buffer in StrBuf.
 ;; ============================================================================
@@ -312,6 +339,8 @@ END_FUNC sb_finish_thread_cstr
 ;;   %d  int64_t signed decimal
 ;;   %u  uint64_t unsigned decimal
 ;;   %R  Value -> repr(Value)
+;;   %c  a code point, as the character it is
+;;   %x  uint64_t lowercase hex; %p is the same after "0x"
 ;;   %%  literal '%'
 ;; ============================================================================
 SVF_SB     equ 32
@@ -372,6 +401,12 @@ DEF_FUNC str_vformat, SVF_FRAME
     je .svf_i64
     cmp al, 'u'
     je .svf_u64
+    cmp al, 'p'
+    je .svf_addr
+    cmp al, 'x'
+    je .svf_hex
+    cmp al, 'c'
+    je .svf_char
     cmp al, 'R'
     je .svf_repr
     ; Unknown specifier: emit literally
@@ -461,6 +496,31 @@ DEF_FUNC str_vformat, SVF_FRAME
     lea rdi, [rbp - SVF_SB]
     mov edx, 1
     call sb_append_i64
+    jmp .svf_loop
+
+.svf_char:
+    mov eax, [r13]
+    sub rsp, 16                 ; its bytes
+    mov rdi, rsp
+    extern ucase_utf8_put
+    call ucase_utf8_put
+    lea rdi, [rbp - SVF_SB]
+    mov rsi, rsp
+    mov edx, ecx
+    call sb_append_bytes
+    add rsp, 16
+    add r13, 8
+    jmp .svf_loop
+
+.svf_addr:
+    lea rdi, [rbp - SVF_SB]
+    CSTRING rsi, "0x"
+    call sb_append_cstr
+.svf_hex:
+    mov rsi, [r13]
+    add r13, 8
+    lea rdi, [rbp - SVF_SB]
+    call sb_append_hex
     jmp .svf_loop
 
 .svf_repr:

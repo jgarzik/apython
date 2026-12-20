@@ -1,7 +1,7 @@
 # hashlib's other eight digests: sha3_224/256/384/512, shake_128/256,
 # blake2b and blake2s.
 #
-# Before lib/_sha3.py and lib/_blake2.py existed, `import hashlib` SUCCEEDED
+# Before lib/_sha3.py and a _blake2 existed, `import hashlib` SUCCEEDED
 # and then printed 64 lines of tracebacks to stderr -- eight rounds of
 # logging.exception('code for hash %s was not found') -- after which
 # hashlib.sha3_256 and hashlib.blake2b did not exist at all.  What made that

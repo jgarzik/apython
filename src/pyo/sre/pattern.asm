@@ -4,35 +4,39 @@
 %include "macros.inc"
 %include "object.inc"
 %include "sre.inc"
+%include "clinic.inc"
 
-extern bytes_type
+section .rodata
+CLINIC_SPEC sre_spec_match, "match", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_fullmatch, "fullmatch", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_search, "search", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_findall, "findall", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_finditer, "finditer", 0, 1, 3, 3, "string", "pos", "endpos"
+CLINIC_SPEC sre_spec_scanner, "scanner", 0, 1, 3, 3, "string", "pos", "endpos"
+
+section .text
+
+extern exc_TypeError_type
+extern callable_iter_new
+extern obj_getattr_opt
+extern sre_args_range
+extern sre_args_split
+extern str_intern_cstr
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern obj_incref
 extern str_new_heap
-extern dict_new
 extern list_new
 extern tuple_new
 extern type_type
-extern str_type
-extern builtin_func_new
-extern builtin_func_new_kw
-extern mappingproxy_new
-extern sp_parse_spe
-extern sp_parse_split
-extern sp_parse_sub
-extern method_new
 ; SRE engine functions
 extern sre_match
-extern sre_template_parse
-extern sre_template_expand
 extern sre_state_reset_marks
 extern sre_search
 extern sre_state_init
 extern sre_state_fini
 extern sre_string_len
-extern sre_utf8_codepoint_to_byte
+extern str_cp_offset
 
 ; SRE match object
 extern sre_match_new
@@ -483,51 +487,19 @@ DEF_FUNC_LOCAL sre_pattern_do_match, PM_FRAME
     ret
 END_FUNC sre_pattern_do_match
 
-;; ============================================================================
-;; sp_arg_i64(rdi: argument Value) -> rax: int64
-;; Fails: -1
-;;
-;; Normalizes pos/endpos integer arguments (SmallInt, bool, compact heap
-;; ints, GMP ints, and int subclasses) to int64.
-;; Clobbers rax, rcx, rdx, rdi, rsi, r8-r11 like any call.
-;; ============================================================================
-extern obj_as_index
-DEF_FUNC sp_arg_i64
-    ; Preserves every register except rax; the callers keep the pattern,
-    ; the string and the argument count live across these calls.
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    push r8
-    push r9
-    push r10
-    push r11
-    call obj_as_index           ; err: -1 with OverflowError/TypeError propagated directly
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    leave
-    ret
-END_FUNC sp_arg_i64
-
 ;; sre_pattern_match_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 SPM_POS   equ 8
 SPM_END   equ 16
 SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC_LOCAL sre_pattern_match_method, SPM_FRAME
+DEF_FUNC sre_pattern_match_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]         ; user args
     dec rsi                    ; user nargs
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_match]
+    call sre_args_range
     ERR_NULL .match_fail
     mov rdi, rbx
     mov rsi, rax
@@ -548,14 +520,15 @@ END_FUNC sre_pattern_match_method
 ;; ============================================================================
 ;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_pattern_search_method, SPM_FRAME
+DEF_FUNC sre_pattern_search_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_search]
+    call sre_args_range
     ERR_NULL .search_fail
     mov rdi, rbx
     mov rsi, rax
@@ -576,14 +549,15 @@ END_FUNC sre_pattern_search_method
 ;; ============================================================================
 ;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_pattern_fullmatch_method, SPM_FRAME
+DEF_FUNC sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SPM_POS]
     lea rcx, [rbp - SPM_END]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_fullmatch]
+    call sre_args_range
     ERR_NULL .fm_fail
     mov rdi, rbx
     mov rsi, rax
@@ -679,7 +653,7 @@ END_FUNC sre_cpcache_clear_thread
 ;; Extracts substring handling both ASCII and codepoint modes.
 ;; Returns (0, None) if start or end is -1.
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_substr_from_state
+DEF_FUNC sre_substr_from_state
     ; Check for unmatched group
     cmp rsi, -1
     je .ss_none
@@ -718,30 +692,15 @@ DEF_FUNC_LOCAL sre_substr_from_state
     ret
 
 .ss_unicode:
-    ; Unicode mode: use shared UTF-8 walker to find byte offsets
-    mov rdi, [rbx + SRE_State.str_begin]
-    mov rsi, [rbx + SRE_State.str_end]
-    sub rsi, rdi               ; total byte length
-
-    ; Find byte offset for start codepoint index (r12)
-    mov rdx, r12               ; target = start codepoint idx
-    xor ecx, ecx               ; start_byte = 0
-    xor r8d, r8d               ; start_cp = 0
-    push rdi                   ; save str_begin
-    push rsi                   ; save byte_len
-    call sre_utf8_codepoint_to_byte
-    mov r14, rax               ; r14 = start byte offset
-
-    ; Find byte offset for end codepoint index (r13)
-    pop rsi                    ; restore byte_len
-    pop rdi                    ; restore str_begin
-    mov rdx, r13               ; target = end codepoint idx
-    mov rcx, r14               ; start_byte = start offset
-    mov r8, r12                ; start_cp = start idx
-    call sre_utf8_codepoint_to_byte
-    ; rax = end byte offset, r14 = start byte offset
-
-    ; Create substring from byte offsets
+    ; By way of the str's own index: a walk from the start for every piece
+    ; would make findall and split quadratic.
+    mov rdi, [rbx + SRE_State.string_obj]
+    mov rsi, r12
+    call str_cp_offset
+    mov r14, rax
+    mov rdi, [rbx + SRE_State.string_obj]
+    mov rsi, r13
+    call str_cp_offset
     mov rdi, [rbx + SRE_State.str_begin]
     add rdi, r14
     mov rsi, rax
@@ -773,12 +732,12 @@ FA_PAT      equ 8
 FA_STR      equ 16
 FA_LIST     equ 24
 FA_STATE    equ 24 + SRE_State_size   ; state base at BOTTOM of frame
-FA_POS      equ FA_STATE + 8          ; sp_parse_spe's pos out-parameter
+FA_POS      equ FA_STATE + 8          ; sre_args_range's pos out-parameter
 FA_ENDPOS   equ FA_STATE + 16         ; ...and its endpos
 FA_I        equ FA_STATE + 24         ; group index / position across calls
 FA_FRAME    equ FA_STATE + 24         ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
+DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -792,7 +751,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     dec rsi
     lea rdx, [rbp - FA_POS]
     lea rcx, [rbp - FA_ENDPOS]
-    call sp_parse_spe
+    lea r8, [rel sre_spec_findall]
+    call sre_args_range
     ERR_NULL .fa_fail_early
     mov [rbp - FA_STR], rax
 
@@ -845,8 +805,9 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rax = owned str Value
     mov rdi, r14
     mov rsi, rax
-    extern list_append_steal
-    call list_append_steal    ; err: a list built here is not being sorted
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -872,7 +833,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rax = owned Value (str or None)
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -929,7 +891,8 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; Append tuple to list (transfer ownership)
     mov rdi, r14
     mov rsi, rbx
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .fa_fail
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
 
@@ -995,1094 +958,6 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
 END_FUNC sre_pattern_findall_method
 
 ;; ============================================================================
-;; sre_pattern_sub_method(rdi = args, rsi = nargs) -> rax = str/bytes Value or 0
-;; Pattern.sub(repl, string, count=0)
-;; ============================================================================
-SUB_PAT      equ 8
-SUB_REPL     equ 16
-SUB_STR      equ 24
-SUB_COUNT    equ 32
-SUB_RESULT   equ 40
-SUB_NSUBS    equ 48
-SUB_LASTEND  equ 56
-SUB_CALLABLE equ 64
-SUB_REPL_TAG equ 72
-; The parsed replacement template, and the single literal it collapses to
-; when it names no group.  Both sit above the state struct, which starts at
-; SUB_STATE and grows downward from there.
-SUB_TMPL     equ 80
-SUB_LITERAL  equ 88
-; How many pieces CPython's list would hold so far, and the index of the
-; first that is not the pattern's kind (-1 for none) -- see .sub_mismatch.
-SUB_NPIECES  equ 96
-SUB_BADIDX   equ 104
-SUB_STATE    equ 104 + SRE_State_size
-SUB_TMP      equ SUB_STATE + 8     ; a piece being appended, owned
-SUB_TMP2     equ SUB_STATE + 16    ; sre_concat's answer, across the decrefs
-SUB_FRAME    equ SUB_STATE + 24    ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
-SUB_BASE     equ SUB_FRAME + 40       ; rsp after the prologue's five pushes
-
-DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
-    ; rdi = args (fat array), rsi = nargs
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
-    mov rax, [rdi]             ; pattern = args[0] payload
-    mov [rbp - SUB_PAT], rax
-    lea rdi, [rdi + ARG1]
-    dec rsi
-    lea rdx, [rbp - SUB_STR]
-    lea rcx, [rbp - SUB_COUNT]
-    call sp_parse_sub
-    ERR_NULL .sub_abort_out
-    mov [rbp - SUB_REPL], rax
-
-    ; PyCallable_Check: repl is callable iff it is a heap/static object whose
-    ; type has tp_call != 0 (covers functions, methods, classes, partials, etc.).
-    mov qword [rbp - SUB_CALLABLE], 0
-    mov rax, [rbp - SUB_REPL]
-    V_TEST_PTR rax, rcx
-    ja .sub_repl_not_callable
-    mov rax, [rax + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    test rax, rax
-    jz .sub_repl_not_callable
-    mov [rbp - SUB_CALLABLE], rax
-.sub_repl_not_callable:
-
-    mov qword [rbp - SUB_NSUBS], 0
-    mov qword [rbp - SUB_LASTEND], 0
-    mov qword [rbp - SUB_NPIECES], 0
-    mov qword [rbp - SUB_BADIDX], -1
-
-    ; Create the empty result -- "" or b"", whichever the pattern is.
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    extern sre_empty
-    call sre_empty
-    mov [rbp - SUB_RESULT], rax
-
-    ; A string replacement is a template, not a literal: \1, \g<name> and the
-    ; escapes all mean something.  It is parsed once here, as CPython's
-    ; _compile_template is, rather than per match.  A template that names no
-    ; group collapses to a single literal, keeping the literal fast path so
-    ; no match object is built for it.
-    mov qword [rbp - SUB_TMPL], 0
-    mov qword [rbp - SUB_LITERAL], 0
-    cmp qword [rbp - SUB_CALLABLE], 0
-    jnz .sub_have_template
-    mov rax, [rbp - SUB_REPL]
-    ; A replacement that is neither callable nor a str is CPython's
-    ; TypeError.  Falling through instead left SUB_TMPL and SUB_LITERAL at 0
-    ; and .sub_expand_repl dereferenced the NULL -- and the exact type
-    ; compare sent a str SUBCLASS down that same road, where the sibling
-    ; Match.expand went out of its way to accept one.
-    ; SUB_REPL holds a Value; non-pointer immediates and NULL fail V_TEST_PTR.
-    V_TEST_PTR rax, rcx
-    ja .sub_repl_type
-    ; A str or a bytes, whichever the pattern is: CPython parses either
-    ; against either, and a kind that differs from the pattern's fails only
-    ; when a substitution is actually made -- in the join that assembles the
-    ; result, which .sub_mismatch defers to the end.  With no match the string
-    ; comes back untouched; tabulate relies on exactly that.
-    mov rcx, [rax + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_as_buffer], 0
-    jne .sub_repl_ok
-    REQUIRE_STR_TYPE rcx, rdx, .sub_repl_type
-.sub_repl_ok:
-
-    mov rdi, rax
-    mov rsi, [rbp - SUB_PAT]
-    call sre_template_parse
-    ERR_NULL .sub_abort_nostate
-    mov [rbp - SUB_TMPL], rax
-    mov rcx, [rax + PyListObject.ob_size]
-    cmp rcx, 1
-    ja .sub_have_template       ; it names at least one group
-    jb .sub_empty_template
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rdx, [rdx]
-    V_TEST_PTR rdx, rcx
-    ja .sub_have_template
-    mov rcx, [rdx + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
-    je .sub_single_literal
-    lea rax, [rel bytes_type]
-    cmp rcx, rax
-    jne .sub_have_template
-.sub_single_literal:
-    mov [rbp - SUB_LITERAL], rdx
-    mov rdi, rdx
-    call obj_incref
-    jmp .sub_have_template
-.sub_empty_template:
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_empty
-    mov [rbp - SUB_LITERAL], rax
-    jmp .sub_have_template
-
-.sub_repl_type:
-    mov rsi, [rbp - SUB_REPL]
-    CSTRING rdi, `expected str instance, \x01 found`
-    extern set_type_error_with_name
-    call set_type_error_with_name
-.sub_abort_nostate:
-    ; Refused before the state was built: only the empty result is held.
-    mov rdi, [rbp - SUB_RESULT]
-    call obj_decref
-    jmp .sub_abort_out
-
-.sub_have_template:
-
-    ; Init state
-    lea rdi, [rbp - SUB_STATE]
-    mov rsi, [rbp - SUB_PAT]
-    mov rdx, [rbp - SUB_STR]
-    xor ecx, ecx
-    mov r8, 0x7fffffffffffffff
-    TS_LEA r9, ts_sre_cpcache          ; per-thread SRE_CpCache
-    call sre_state_init
-    ERR_M1 .sub_abort
-
-.sub_loop:
-    ; Check count limit
-    mov rax, [rbp - SUB_COUNT]
-    test rax, rax
-    jz .sub_search              ; 0 means unlimited
-    cmp [rbp - SUB_NSUBS], rax
-    jge .sub_finish
-
-.sub_search:
-    lea rdi, [rbp - SUB_STATE]
-    call sre_state_reset_marks
-    call sre_search
-    ERR_M1 .sub_abort
-    test eax, eax
-    jz .sub_finish
-
-    ; Get match start and end
-    lea rdi, [rbp - SUB_STATE]
-    mov r12, [rdi + SRE_State.str_start]  ; match start (char index)
-    mov r13, [rdi + SRE_State.str_pos]    ; match end (char index)
-
-    ; Append unmatched text preceding the match
-    mov rax, [rbp - SUB_LASTEND]
-    cmp rax, r12
-    jge .sub_no_prefix
-    ; Substring from lastend to match_start (Unicode-safe)
-    lea rdi, [rbp - SUB_STATE]
-    mov rsi, [rbp - SUB_LASTEND]
-    mov rdx, r12
-    call sre_substr_from_state
-    ; Concat with result
-    mov rdi, [rbp - SUB_RESULT]
-    mov rsi, rax
-    mov [rbp - SUB_TMP], rax    ; the piece, released below
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    extern sre_concat
-    call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    mov [rbp - SUB_TMP2], rax
-    mov rdi, [rbp - SUB_RESULT]
-    call obj_decref
-    mov rax, [rbp - SUB_TMP2]
-    mov [rbp - SUB_RESULT], rax
-    mov rdi, [rbp - SUB_TMP]
-    call obj_decref
-    cmp qword [rbp - SUB_RESULT], 0
-    je .sub_abort
-    inc qword [rbp - SUB_NPIECES]
-.sub_no_prefix:
-
-    ; Get replacement: callable or string
-    cmp qword [rbp - SUB_CALLABLE], 0
-    jnz .sub_callable_repl
-
-    ; String replacement.  A pure literal goes straight in; anything naming a
-    ; group needs a match object to read the groups from.
-    cmp qword [rbp - SUB_LITERAL], 0
-    jz .sub_expand_repl
-    mov rdi, [rbp - SUB_LITERAL]
-    call .sub_mismatch
-    jnz .sub_after_repl
-    mov rdi, [rbp - SUB_RESULT]
-    mov rsi, [rbp - SUB_LITERAL]
-    push rdi
-    push rsi
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    jmp .sub_repl_concated
-
-.sub_expand_repl:
-    push r12
-    push r13
-    lea rdi, [rbp - SUB_STATE]
-    mov rsi, [rbp - SUB_PAT]
-    mov rdx, [rbp - SUB_STR]
-    call sre_match_new
-    push rax
-    push rax                   ; a pair, so the calls stay 16-byte aligned
-    mov rdi, [rbp - SUB_TMPL]
-    mov rsi, rax
-    call sre_template_expand    ; err: tested once the match is released
-    pop rdi
-    pop rdi                    ; the match object
-    push rax
-    push rax                   ; the expansion, ours
-    call obj_decref
-    pop rsi
-    pop rsi
-    test rsi, rsi
-    jz .sub_expand_failed
-    push rsi
-    push rsi
-    mov rdi, rsi
-    call .sub_mismatch
-    jz .sub_expand_kind_ok
-    pop rdi
-    pop rdi                    ; the expansion, not wanted after all
-    call obj_decref
-    pop r13
-    pop r12
-    jmp .sub_after_repl
-.sub_expand_kind_ok:
-    mov rsi, [rsp]
-    mov rdi, [rbp - SUB_RESULT]
-    push rdi
-    push rsi
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    pop rdi
-    pop rdi                    ; the expansion again
-    push rax
-    push rax                   ; the concatenation
-    call obj_decref
-    pop rax
-    pop rax
-    pop r13
-    pop r12
-
-.sub_repl_concated:
-    mov [rbp - SUB_TMP2], rax
-    mov rdi, [rbp - SUB_RESULT]
-    call obj_decref
-    mov rax, [rbp - SUB_TMP2]
-    mov [rbp - SUB_RESULT], rax
-    test rax, rax
-    jz .sub_abort
-    jmp .sub_after_repl
-
-.sub_callable_repl:
-    ; Create match object from current state
-    push r12
-    push r13
-    lea rdi, [rbp - SUB_STATE]
-    mov rsi, [rbp - SUB_PAT]
-    mov rdx, [rbp - SUB_STR]
-    call sre_match_new
-    ; rax = match object
-    mov r14, rax               ; r14 = match
-
-    ; Build 1-arg fat array on stack: [match_payload, match_tag]
-    sub rsp, 16                ; one Value; 16 keeps rsp aligned
-    mov [rsp], r14             ; args[0] = the match object
-
-    ; Call tp_call(repl, args, 1)
-    mov rdi, [rbp - SUB_REPL]
-    mov rsi, rsp               ; args ptr
-    mov edx, 1                 ; nargs
-    mov rax, [rbp - SUB_CALLABLE]
-    call rax
-    ; tp_call returns a Value, and str_concat below takes Values: unpacking
-    ; here decoded it a second time, so a non-str replacement had its payload
-    ; used as an address.
-    add rsp, 16               ; pop fat array
-
-    ; A NULL here means the callable RAISED, and it means nothing else -- a
-    ; replacement of None is the none singleton, not 0.  Untested, the 0 went
-    ; to sre_concat as a string and the exception the caller was owed came
-    ; back as "expected str instance,  found", with the missing type name in
-    ; the middle of the message where the NULL had been.
-    test rax, rax
-    jz .sub_callable_raised
-
-    ; Save replacement string
-    push rax
-    push rax                  ; keep the stack 16-byte aligned
-
-    ; DECREF match object
-    mov rdi, r14
-    call obj_decref
-
-    ; Concat replacement with result.  sre_concat rejects anything that is
-    ; not a string of the pattern's kind -- except None, which CPython's own
-    ; sub() treats as "replace with nothing" rather than as an error.
-    pop rsi                    ; (alignment copy)
-    pop rsi                    ; the replacement Value
-    push rsi                   ; save for DECREF
-    push rsi                   ; alignment
-    LOAD_NONE rax
-    cmp rsi, rax
-    je .sub_repl_none
-    inc qword [rbp - SUB_NPIECES]
-    mov rdi, [rbp - SUB_RESULT]
-    push rdi
-    push rsi
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    push rax
-    push rax
-    mov rdi, [rbp - SUB_RESULT]
-    call obj_decref
-    pop rax
-    pop rax
-    mov [rbp - SUB_RESULT], rax
-
-.sub_repl_none:
-    ; DECREF replacement string from tp_call
-    pop rax
-    pop rax
-    mov rdi, rax
-    XDECREF_V rdi, rdx
-
-    pop r13
-    pop r12
-    cmp qword [rbp - SUB_RESULT], 0
-    je .sub_abort
-
-.sub_after_repl:
-    ; Update state
-    mov [rbp - SUB_LASTEND], r13
-    inc qword [rbp - SUB_NSUBS]
-
-    ; Advance past match -- an empty one stays put under must_advance; see
-    ; .fa_advance in findall for why.
-    lea rdi, [rbp - SUB_STATE]
-    mov dword [rdi + SRE_State.must_advance], 0
-    cmp r13, r12
-    jne .sub_advance_ok
-    mov dword [rdi + SRE_State.must_advance], 1
-.sub_advance_ok:
-    lea rdi, [rbp - SUB_STATE]
-    mov [rdi + SRE_State.str_pos], r13
-    mov [rdi + SRE_State.str_start], r13
-
-    ; Check if past end
-    lea rdi, [rbp - SUB_STATE]
-    call sre_string_len         ; r13 survives it
-    cmp r13, rax
-    ja .sub_finish
-
-    jmp .sub_loop
-
-.sub_finish:
-    mov rdi, [rbp - SUB_TMPL]
-    test rdi, rdi
-    jz .sub_tmpl_freed
-    mov qword [rbp - SUB_TMPL], 0
-    call obj_decref
-    mov rdi, [rbp - SUB_LITERAL]
-    test rdi, rdi
-    jz .sub_tmpl_freed
-    mov qword [rbp - SUB_LITERAL], 0
-    call obj_decref
-.sub_tmpl_freed:
-    ; Append remaining text after last match (Unicode-safe)
-    lea rdi, [rbp - SUB_STATE]
-    call sre_string_len
-    mov rcx, rax               ; string length
-    mov rax, [rbp - SUB_LASTEND]
-    cmp rax, rcx
-    jge .sub_done
-
-    lea rdi, [rbp - SUB_STATE]
-    mov rsi, [rbp - SUB_LASTEND]
-    mov rdx, rcx
-    call sre_substr_from_state
-    mov rdi, [rbp - SUB_RESULT]
-    mov rsi, rax
-    mov [rbp - SUB_TMP], rax    ; the piece, released below
-    mov rax, [rbp - SUB_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_concat        ; err: its 0 lands in SUB_RESULT, tested below
-    mov [rbp - SUB_TMP2], rax
-    mov rdi, [rbp - SUB_RESULT]
-    call obj_decref
-    mov rax, [rbp - SUB_TMP2]
-    mov [rbp - SUB_RESULT], rax
-    mov rdi, [rbp - SUB_TMP]
-    call obj_decref
-    cmp qword [rbp - SUB_RESULT], 0
-    je .sub_abort
-
-.sub_done:
-    cmp qword [rbp - SUB_BADIDX], -1
-    jne .sub_join_mismatch
-    lea rdi, [rbp - SUB_STATE]
-    call sre_state_fini
-
-    mov rax, [rbp - SUB_RESULT]
-
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-
-;; .sub_mismatch(rdi = a replacement piece, exactly a str or a bytes) -> ZF set
-;; when it is the pattern's kind.  Either way it is one more piece of the
-;; list CPython joins; the first that is not the pattern's kind is the item
-;; the join refuses, and its index is remembered for .sub_join_mismatch.
-;; Reached by `call` and calls nothing, so alignment is not its concern.
-.sub_mismatch:
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, bytes_type
-    sete al
-    movzx eax, al
-    mov rcx, [rbp - SUB_PAT]
-    cmp eax, [rcx + SRE_PatternObject.is_bytes]
-    je .sub_mismatch_ok
-    cmp qword [rbp - SUB_BADIDX], -1
-    jne .sub_mismatch_seen
-    mov rax, [rbp - SUB_NPIECES]
-    mov [rbp - SUB_BADIDX], rax
-.sub_mismatch_seen:
-    inc qword [rbp - SUB_NPIECES]
-    or eax, 1                   ; ZF clear: the other kind
-    ret
-.sub_mismatch_ok:
-    inc qword [rbp - SUB_NPIECES]
-    xor eax, eax                ; ZF set: the pattern's kind
-    ret
-
-.sub_join_mismatch:
-    ; The join's refusal, raised once the substitution is over, as CPython's
-    ; join_list raises it: everything this frame owns goes first.
-    mov rdi, [rbp - SUB_RESULT]
-    mov qword [rbp - SUB_RESULT], 0
-    call obj_decref
-    lea rdi, [rbp - SUB_STATE]
-    call sre_state_fini
-    lea rdx, [rel sp_join_want_str]
-    mov rax, [rbp - SUB_PAT]
-    cmp qword [rax + SRE_PatternObject.is_bytes], 0
-    je .sub_join_tail
-    lea rdx, [rel sp_join_want_bytes]
-.sub_join_tail:
-    mov rsi, [rbp - SUB_BADIDX]
-    lea rdi, [rel sp_join_item]
-    extern set_type_error_counted
-    call set_type_error_counted
-    jmp .sub_abort_out
-
-.sub_expand_failed:               ; the template raised; r12 and r13 are pushed
-    pop r13
-    pop r12
-    jmp .sub_abort
-
-.sub_callable_raised:
-    ; Give back the match the callable was handed and the two registers the
-    ; call site parked, then unwind the whole substitution.
-    mov rdi, r14
-    call obj_decref
-    pop r13
-    pop r12
-
-.sub_abort:
-    ; Every owned thing this frame holds, then the state, then NULL -- the
-    ; pending exception is already set and is what the caller must see.
-    mov rdi, [rbp - SUB_TMPL]
-    test rdi, rdi
-    jz .sub_abort_tmpl
-    mov qword [rbp - SUB_TMPL], 0
-    call obj_decref
-.sub_abort_tmpl:
-    mov rdi, [rbp - SUB_LITERAL]
-    test rdi, rdi
-    jz .sub_abort_literal
-    mov qword [rbp - SUB_LITERAL], 0
-    call obj_decref
-.sub_abort_literal:
-    mov rdi, [rbp - SUB_RESULT]
-    test rdi, rdi
-    jz .sub_abort_result
-    mov qword [rbp - SUB_RESULT], 0
-    call obj_decref
-.sub_abort_result:
-    lea rdi, [rbp - SUB_STATE]
-    call sre_state_fini
-.sub_abort_out:
-    ; Also reached with an argument still pushed, so rsp is set, not popped.
-    lea rsp, [rbp - SUB_BASE]
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-END_FUNC sre_pattern_sub_method
-
-;; ============================================================================
-;; sre_pattern_subn_method(rdi = args, rsi = nargs) -> rax = (res, count) tuple Value or 0
-;; Like sub but returns (result, count) tuple.
-;; Duplicated sub loop with count tracking.
-;; ============================================================================
-SN_PAT      equ 8
-SN_REPL     equ 16
-SN_STR      equ 24
-SN_COUNT    equ 32
-SN_RESULT   equ 40
-SN_NSUBS    equ 48
-SN_LASTEND  equ 56
-SN_CALLABLE equ 64
-SN_REPL_TAG equ 72
-SN_TMPL     equ 80
-SN_LITERAL  equ 88
-; How many pieces CPython's list would hold so far, and the index of the
-; first that is not the pattern's kind (-1 for none) -- see .subn_mismatch.
-SN_NPIECES  equ 96
-SN_BADIDX   equ 104
-SN_STATE    equ 104 + SRE_State_size
-SN_TMP      equ SN_STATE + 8      ; a piece being appended, owned
-SN_TMP2     equ SN_STATE + 16     ; sre_concat's answer, across the decrefs
-SN_FRAME    equ SN_STATE + 24     ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
-SN_BASE     equ SN_FRAME + 40         ; rsp after the prologue's five pushes
-
-DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
-    mov rax, [rdi]
-    mov [rbp - SN_PAT], rax
-    lea rdi, [rdi + ARG1]
-    dec rsi
-    lea rdx, [rbp - SN_STR]
-    lea rcx, [rbp - SN_COUNT]
-    call sp_parse_sub
-    ERR_NULL .subn_abort_out
-    mov [rbp - SN_REPL], rax
-
-    ; PyCallable_Check: repl is callable iff type(repl)->tp_call != 0.
-    mov qword [rbp - SN_CALLABLE], 0
-    mov rax, [rbp - SN_REPL]
-    V_TEST_PTR rax, rcx
-    ja .subn_repl_not_callable
-    mov rax, [rax + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    test rax, rax
-    jz .subn_repl_not_callable
-    mov [rbp - SN_CALLABLE], rax
-.subn_repl_not_callable:
-
-    mov qword [rbp - SN_NSUBS], 0
-    mov qword [rbp - SN_LASTEND], 0
-    mov qword [rbp - SN_NPIECES], 0
-    mov qword [rbp - SN_BADIDX], -1
-
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_empty
-    mov [rbp - SN_RESULT], rax
-
-    ; A string replacement is a template, not a literal: \1, \g<name> and the
-    ; escapes all mean something.  It is parsed once here, as CPython's
-    ; _compile_template is, rather than per match.  A template that names no
-    ; group collapses to a single literal, keeping the literal fast path so
-    ; no match object is built for it.
-    mov qword [rbp - SN_TMPL], 0
-    mov qword [rbp - SN_LITERAL], 0
-    cmp qword [rbp - SN_CALLABLE], 0
-    jnz .subn_have_template
-    mov rax, [rbp - SN_REPL]
-    ; As in sub: neither callable nor a str is a TypeError, and a str
-    ; subclass is a str.  Falling through left the template and the literal
-    ; both NULL for the expander to dereference.
-    ; SN_REPL holds a Value; non-pointer immediates and NULL fail V_TEST_PTR.
-    V_TEST_PTR rax, rcx
-    ja .subn_repl_type
-    ; A str or a bytes, whichever the pattern is: CPython parses either
-    ; against either, and a kind that differs from the pattern's fails only
-    ; when a substitution is actually made -- in the join that assembles the
-    ; result, which .subn_mismatch defers to the end.  With no match the string
-    ; comes back untouched; tabulate relies on exactly that.
-    mov rcx, [rax + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_as_buffer], 0
-    jne .subn_repl_ok
-    REQUIRE_STR_TYPE rcx, rdx, .subn_repl_type
-.subn_repl_ok:
-
-    mov rdi, rax
-    mov rsi, [rbp - SN_PAT]
-    call sre_template_parse
-    ERR_NULL .subn_abort_nostate
-    mov [rbp - SN_TMPL], rax
-    mov rcx, [rax + PyListObject.ob_size]
-    cmp rcx, 1
-    ja .subn_have_template       ; it names at least one group
-    jb .subn_empty_template
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rdx, [rdx]
-    V_TEST_PTR rdx, rcx
-    ja .subn_have_template
-    mov rcx, [rdx + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
-    je .subn_single_literal
-    lea rax, [rel bytes_type]
-    cmp rcx, rax
-    jne .subn_have_template
-.subn_single_literal:
-    mov [rbp - SN_LITERAL], rdx
-    mov rdi, rdx
-    call obj_incref
-    jmp .subn_have_template
-.subn_empty_template:
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_empty
-    mov [rbp - SN_LITERAL], rax
-    jmp .subn_have_template
-
-.subn_repl_type:
-    mov rsi, [rbp - SN_REPL]
-    CSTRING rdi, `expected str instance, \x01 found`
-    call set_type_error_with_name
-.subn_abort_nostate:
-    ; Refused before the state was built: only the empty result is held.
-    mov rdi, [rbp - SN_RESULT]
-    call obj_decref
-    jmp .subn_abort_out
-
-.subn_have_template:
-
-    lea rdi, [rbp - SN_STATE]
-    mov rsi, [rbp - SN_PAT]
-    mov rdx, [rbp - SN_STR]
-    xor ecx, ecx
-    mov r8, 0x7fffffffffffffff
-    TS_LEA r9, ts_sre_cpcache          ; per-thread SRE_CpCache
-    call sre_state_init
-    ERR_M1 .subn_abort
-
-.subn_loop:
-    mov rax, [rbp - SN_COUNT]
-    test rax, rax
-    jz .subn_search
-    cmp [rbp - SN_NSUBS], rax
-    jge .subn_finish
-
-.subn_search:
-    lea rdi, [rbp - SN_STATE]
-    call sre_state_reset_marks
-    call sre_search
-    ERR_M1 .subn_abort
-    test eax, eax
-    jz .subn_finish
-
-    lea rdi, [rbp - SN_STATE]
-    mov r12, [rdi + SRE_State.str_start]
-    mov r13, [rdi + SRE_State.str_pos]
-
-    mov rax, [rbp - SN_LASTEND]
-    cmp rax, r12
-    jge .subn_no_prefix
-    lea rdi, [rbp - SN_STATE]
-    mov rsi, [rbp - SN_LASTEND]
-    mov rdx, r12
-    call sre_substr_from_state
-    mov rdi, [rbp - SN_RESULT]
-    mov rsi, rax
-    mov [rbp - SN_TMP], rax    ; the piece, released below
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    mov [rbp - SN_TMP2], rax
-    mov rdi, [rbp - SN_RESULT]
-    call obj_decref
-    mov rax, [rbp - SN_TMP2]
-    mov [rbp - SN_RESULT], rax
-    mov rdi, [rbp - SN_TMP]
-    call obj_decref
-    cmp qword [rbp - SN_RESULT], 0
-    je .subn_abort
-    inc qword [rbp - SN_NPIECES]
-.subn_no_prefix:
-
-    ; Get replacement: callable or string
-    cmp qword [rbp - SN_CALLABLE], 0
-    jnz .subn_callable_repl
-
-    ; String replacement.  A pure literal goes straight in; anything naming a
-    ; group needs a match object to read the groups from.
-    cmp qword [rbp - SN_LITERAL], 0
-    jz .subn_expand_repl
-    mov rdi, [rbp - SN_LITERAL]
-    call .subn_mismatch
-    jnz .subn_after_repl
-    mov rdi, [rbp - SN_RESULT]
-    mov rsi, [rbp - SN_LITERAL]
-    push rdi
-    push rsi
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    jmp .subn_repl_concated
-
-.subn_expand_repl:
-    push r12
-    push r13
-    lea rdi, [rbp - SN_STATE]
-    mov rsi, [rbp - SN_PAT]
-    mov rdx, [rbp - SN_STR]
-    call sre_match_new
-    push rax
-    push rax                   ; a pair, so the calls stay 16-byte aligned
-    mov rdi, [rbp - SN_TMPL]
-    mov rsi, rax
-    call sre_template_expand    ; err: tested once the match is released
-    pop rdi
-    pop rdi                    ; the match object
-    push rax
-    push rax                   ; the expansion, ours
-    call obj_decref
-    pop rsi
-    pop rsi
-    test rsi, rsi
-    jz .subn_expand_failed
-    push rsi
-    push rsi
-    mov rdi, rsi
-    call .subn_mismatch
-    jz .subn_expand_kind_ok
-    pop rdi
-    pop rdi                    ; the expansion, not wanted after all
-    call obj_decref
-    pop r13
-    pop r12
-    jmp .subn_after_repl
-.subn_expand_kind_ok:
-    mov rsi, [rsp]
-    mov rdi, [rbp - SN_RESULT]
-    push rdi
-    push rsi
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    pop rdi
-    pop rdi                    ; the expansion again
-    push rax
-    push rax                   ; the concatenation
-    call obj_decref
-    pop rax
-    pop rax
-    pop r13
-    pop r12
-
-.subn_repl_concated:
-    mov [rbp - SN_TMP2], rax
-    mov rdi, [rbp - SN_RESULT]
-    call obj_decref
-    mov rax, [rbp - SN_TMP2]
-    mov [rbp - SN_RESULT], rax
-    test rax, rax
-    jz .subn_abort
-    jmp .subn_after_repl
-
-.subn_callable_repl:
-    ; Create match object
-    push r12
-    push r13
-    lea rdi, [rbp - SN_STATE]
-    mov rsi, [rbp - SN_PAT]
-    mov rdx, [rbp - SN_STR]
-    call sre_match_new
-    mov r14, rax
-
-    ; Build 1-arg fat array on stack
-    sub rsp, 16                ; one Value; 16 keeps rsp aligned
-    mov [rsp], r14
-
-    ; Call tp_call(repl, args, 1)
-    mov rdi, [rbp - SN_REPL]
-    mov rsi, rsp
-    mov edx, 1
-    mov rax, [rbp - SN_CALLABLE]
-    call rax
-    ; tp_call returns a Value, and str_concat below takes Values: unpacking
-    ; here decoded it a second time, so a non-str replacement had its payload
-    ; used as an address.
-    add rsp, 16               ; pop fat array
-
-    ; A NULL here means the callable RAISED, and it means nothing else -- a
-    ; replacement of None is the none singleton, not 0.  Untested, the 0 went
-    ; to sre_concat as a string and the exception the caller was owed came
-    ; back as "expected str instance,  found", with the missing type name in
-    ; the middle of the message where the NULL had been.
-    test rax, rax
-    jz .subn_callable_raised
-
-    ; Save replacement string
-    push rax
-    push rax                  ; keep the stack 16-byte aligned
-
-    ; DECREF match object
-    mov rdi, r14
-    call obj_decref
-
-    ; Concat replacement with result.  sre_concat rejects anything that is
-    ; not a string of the pattern's kind -- except None, which CPython's own
-    ; sub() treats as "replace with nothing" rather than as an error.
-    pop rsi                    ; (alignment copy)
-    pop rsi                    ; the replacement Value
-    push rsi                   ; save for DECREF
-    push rsi                   ; alignment
-    LOAD_NONE rax
-    cmp rsi, rax
-    je .subn_repl_none
-    inc qword [rbp - SN_NPIECES]
-    mov rdi, [rbp - SN_RESULT]
-    push rdi
-    push rsi
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    pop rsi
-    pop rdi
-    call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    push rax
-    push rax
-    mov rdi, [rbp - SN_RESULT]
-    call obj_decref
-    pop rax
-    pop rax
-    mov [rbp - SN_RESULT], rax
-
-.subn_repl_none:
-    ; DECREF replacement string from tp_call
-    pop rax
-    pop rax
-    mov rdi, rax
-    XDECREF_V rdi, rdx
-
-    pop r13
-    pop r12
-    cmp qword [rbp - SN_RESULT], 0
-    je .subn_abort
-
-.subn_after_repl:
-    mov [rbp - SN_LASTEND], r13
-    inc qword [rbp - SN_NSUBS]
-
-    lea rdi, [rbp - SN_STATE]
-    mov dword [rdi + SRE_State.must_advance], 0
-    cmp r13, r12
-    jne .subn_advance_ok
-    mov dword [rdi + SRE_State.must_advance], 1
-.subn_advance_ok:
-    lea rdi, [rbp - SN_STATE]
-    mov [rdi + SRE_State.str_pos], r13
-    mov [rdi + SRE_State.str_start], r13
-
-    lea rdi, [rbp - SN_STATE]
-    call sre_string_len         ; r13 survives it
-    cmp r13, rax
-    ja .subn_finish
-
-    jmp .subn_loop
-
-.subn_finish:
-    mov rdi, [rbp - SN_TMPL]
-    test rdi, rdi
-    jz .subn_tmpl_freed
-    mov qword [rbp - SN_TMPL], 0
-    call obj_decref
-    mov rdi, [rbp - SN_LITERAL]
-    test rdi, rdi
-    jz .subn_tmpl_freed
-    mov qword [rbp - SN_LITERAL], 0
-    call obj_decref
-.subn_tmpl_freed:
-    lea rdi, [rbp - SN_STATE]
-    call sre_string_len
-    mov rcx, rax
-    mov rax, [rbp - SN_LASTEND]
-    cmp rax, rcx
-    jge .subn_build_tuple
-
-    lea rdi, [rbp - SN_STATE]
-    mov rsi, [rbp - SN_LASTEND]
-    mov rdx, rcx
-    call sre_substr_from_state
-    mov rdi, [rbp - SN_RESULT]
-    mov rsi, rax
-    mov [rbp - SN_TMP], rax    ; the piece, released below
-    mov rax, [rbp - SN_PAT]
-    mov edx, [rax + SRE_PatternObject.is_bytes]
-    call sre_concat        ; err: its 0 lands in SN_RESULT, tested below
-    mov [rbp - SN_TMP2], rax
-    mov rdi, [rbp - SN_RESULT]
-    call obj_decref
-    mov rax, [rbp - SN_TMP2]
-    mov [rbp - SN_RESULT], rax
-    mov rdi, [rbp - SN_TMP]
-    call obj_decref
-    cmp qword [rbp - SN_RESULT], 0
-    je .subn_abort
-
-.subn_build_tuple:
-    cmp qword [rbp - SN_BADIDX], -1
-    jne .subn_join_mismatch
-    lea rdi, [rbp - SN_STATE]
-    call sre_state_fini
-
-    ; Create (result, nsubs) tuple
-    mov edi, 2
-    call tuple_new
-    mov rbx, rax
-
-    mov r8, [rbx + PyTupleObject.ob_item]       ; payloads
-
-    mov r12, [rbp - SN_RESULT]
-    INCREF r12
-    mov [r8], r12
-
-    mov rax, [rbp - SN_NSUBS]
-    V_PACK_I64 rax, r9
-    mov [r8 + 8], rax
-
-    ; DECREF result string (tuple holds a ref)
-    mov rdi, r12
-    call obj_decref
-
-    mov rax, rbx
-
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-
-;; .subn_mismatch(rdi = a replacement piece, exactly a str or a bytes) -> ZF set
-;; when it is the pattern's kind.  Either way it is one more piece of the
-;; list CPython joins; the first that is not the pattern's kind is the item
-;; the join refuses, and its index is remembered for .subn_join_mismatch.
-;; Reached by `call` and calls nothing, so alignment is not its concern.
-.subn_mismatch:
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, bytes_type
-    sete al
-    movzx eax, al
-    mov rcx, [rbp - SN_PAT]
-    cmp eax, [rcx + SRE_PatternObject.is_bytes]
-    je .subn_mismatch_ok
-    cmp qword [rbp - SN_BADIDX], -1
-    jne .subn_mismatch_seen
-    mov rax, [rbp - SN_NPIECES]
-    mov [rbp - SN_BADIDX], rax
-.subn_mismatch_seen:
-    inc qword [rbp - SN_NPIECES]
-    or eax, 1                   ; ZF clear: the other kind
-    ret
-.subn_mismatch_ok:
-    inc qword [rbp - SN_NPIECES]
-    xor eax, eax                ; ZF set: the pattern's kind
-    ret
-
-.subn_join_mismatch:
-    ; The join's refusal, raised once the substitution is over, as CPython's
-    ; join_list raises it: everything this frame owns goes first.
-    mov rdi, [rbp - SN_RESULT]
-    mov qword [rbp - SN_RESULT], 0
-    call obj_decref
-    lea rdi, [rbp - SN_STATE]
-    call sre_state_fini
-    lea rdx, [rel sp_join_want_str]
-    mov rax, [rbp - SN_PAT]
-    cmp qword [rax + SRE_PatternObject.is_bytes], 0
-    je .subn_join_tail
-    lea rdx, [rel sp_join_want_bytes]
-.subn_join_tail:
-    mov rsi, [rbp - SN_BADIDX]
-    lea rdi, [rel sp_join_item]
-    call set_type_error_counted
-    jmp .subn_abort_out
-
-.subn_expand_failed:               ; the template raised; r12 and r13 are pushed
-    pop r13
-    pop r12
-    jmp .subn_abort
-
-.subn_callable_raised:
-    mov rdi, r14
-    call obj_decref
-    pop r13
-    pop r12
-
-.subn_abort:
-    mov rdi, [rbp - SN_TMPL]
-    test rdi, rdi
-    jz .subn_abort_tmpl
-    mov qword [rbp - SN_TMPL], 0
-    call obj_decref
-.subn_abort_tmpl:
-    mov rdi, [rbp - SN_LITERAL]
-    test rdi, rdi
-    jz .subn_abort_literal
-    mov qword [rbp - SN_LITERAL], 0
-    call obj_decref
-.subn_abort_literal:
-    mov rdi, [rbp - SN_RESULT]
-    test rdi, rdi
-    jz .subn_abort_result
-    mov qword [rbp - SN_RESULT], 0
-    call obj_decref
-.subn_abort_result:
-    lea rdi, [rbp - SN_STATE]
-    call sre_state_fini
-.subn_abort_out:
-    ; Also reached with an argument still pushed, so rsp is set, not popped.
-    lea rsp, [rbp - SN_BASE]
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-END_FUNC sre_pattern_subn_method
-
-;; ============================================================================
 ;; sre_pattern_split_method(rdi = args, rsi = nargs) -> rax = list Value or 0
 ;; Pattern.split(string, maxsplit=0)
 ;; ============================================================================
@@ -2094,7 +969,7 @@ SP_LASTEND  equ 48
 SP_STATE    equ 48 + SRE_State_size  ; state base at BOTTOM of frame
 SP_FRAME    equ 48 + SRE_State_size
 
-DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
+DEF_FUNC sre_pattern_split_method, SP_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -2107,7 +982,7 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     lea rdi, [rdi + ARG1]
     dec rsi
     lea rdx, [rbp - SP_MAX]
-    call sp_parse_split
+    call sre_args_split
     ERR_NULL .split_fail_early
     mov [rbp - SP_STR], rax
     mov qword [rbp - SP_NSPLIT], 0
@@ -2162,7 +1037,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     ; Append capturing groups 1..N
     test r15d, r15d
@@ -2194,7 +1070,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
 .split_cap_append:
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     inc ebx                    ; rbx is callee-saved: it survives both calls
     jmp .split_cap_loop
@@ -2232,7 +1109,8 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .split_fail
 
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini
@@ -2263,275 +1141,6 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     leave
     ret
 END_FUNC sre_pattern_split_method
-
-;; ============================================================================
-;; sre_pattern_getattr(PyObject* self, PyObject* name) -> rax = Value
-;; ============================================================================
-DEF_FUNC sre_pattern_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self (pattern)
-    mov r12, rsi               ; name string
-
-    ; Get name as C string
-    lea rdi, [r12 + PyStrObject.data]
-
-    ; Check known attributes
-    lea rsi, [rel sp_match_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_match
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_search_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_search
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_fullmatch_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_fullmatch
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_findall_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_findall
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_sub_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_sub
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_subn_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_subn
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_split_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_split
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_pattern_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_pattern_attr
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_flags_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_flags
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_groups_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_groups
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_groupindex_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_groupindex
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_finditer_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_finditer
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_scanner_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_scanner
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_copy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_copy
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_deepcopy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .ga_copy
-
-    ; Not found
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_match:
-    lea rdi, [rel sre_pattern_match_method]
-    lea rsi, [rel sp_match_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_search:
-    lea rdi, [rel sre_pattern_search_method]
-    lea rsi, [rel sp_search_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_fullmatch:
-    lea rdi, [rel sre_pattern_fullmatch_method]
-    lea rsi, [rel sp_fullmatch_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_findall:
-    lea rdi, [rel sre_pattern_findall_method]
-    lea rsi, [rel sp_findall_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_sub:
-    lea rdi, [rel sre_pattern_sub_method]
-    lea rsi, [rel sp_sub_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_subn:
-    lea rdi, [rel sre_pattern_subn_method]
-    lea rsi, [rel sp_subn_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_split:
-    lea rdi, [rel sre_pattern_split_method]
-    lea rsi, [rel sp_split_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_finditer:
-    lea rdi, [rel sre_pattern_finditer_method]
-    lea rsi, [rel sp_finditer_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_scanner:
-    lea rdi, [rel sre_pattern_finditer_method]
-    lea rsi, [rel sp_scanner_str]
-    call builtin_func_new_kw
-    jmp .ga_bind
-.ga_copy:
-    lea rdi, [rel sre_pattern_copy_method]
-    lea rsi, [rel sp_copy_str]
-    call builtin_func_new
-
-.ga_bind:
-    ; rax = builtin func from builtin_func_new.  The name (r12) and self
-    ; (rbx) are not needed past method_new, so they carry the two results.
-    mov r12, rax                ; save func
-    mov rdi, rax                ; func
-    mov rsi, rbx                ; self (pattern)
-    call method_new
-    mov rbx, rax
-    mov rdi, r12                ; DECREF unbound func
-    call obj_decref
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_pattern_attr:
-    ; Return pattern.pattern (the regex string)
-    mov rax, [rbx + SRE_PatternObject.pattern]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_flags:
-    mov eax, [rbx + SRE_PatternObject.flags]     ; resd 1: 32-bit, zero-extends
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_groups:
-    mov eax, [rbx + SRE_PatternObject.groups]
-    movsx rax, eax
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.ga_groupindex:
-    mov rdi, [rbx + SRE_PatternObject.groupindex]
-    test rdi, rdi
-    jz .ga_empty_dict
-    call mappingproxy_new
-    pop r12
-    pop rbx
-    leave
-    ret
-.ga_empty_dict:
-    call dict_new
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call mappingproxy_new
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sre_pattern_getattr
-
-;; ============================================================================
-;; sre_strcmp(rdi = str1, rsi = str2) -> eax = 0 if equal, 1 otherwise
-;; ============================================================================
-DEF_FUNC sre_strcmp
-    ; rdi = str1, rsi = str2
-.cmp_loop:
-    movzx eax, byte [rdi]
-    movzx ecx, byte [rsi]
-    cmp al, cl
-    jne .cmp_ne
-    test al, al
-    jz .cmp_eq
-    inc rdi
-    inc rsi
-    jmp .cmp_loop
-.cmp_eq:
-    xor eax, eax
-    leave
-    ret
-.cmp_ne:
-    mov eax, 1
-    leave
-    ret
-END_FUNC sre_strcmp
-
-;; ============================================================================
-;; sre_pattern_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
-;; __copy__ / __deepcopy__ — patterns are effectively immutable.
-;; Returns self (INCREF'd).
-;; ============================================================================
-global sre_pattern_copy_method
-DEF_FUNC sre_pattern_copy_method
-    mov rax, [rdi]             ; self payload
-    INCREF rax
-    leave
-    ret
-END_FUNC sre_pattern_copy_method
 
 ;; ============================================================================
 ;; sre_pattern_hash(PyObject* self) -> i64
@@ -2659,57 +1268,91 @@ DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
 END_FUNC sre_pattern_richcompare
 
 ;; ============================================================================
-;; sre_pattern_finditer_method(rdi = args, rsi = nargs) -> rax = scanner Value or 0
-;; Pattern.finditer(string, pos=0, endpos=sys.maxsize)
-;; Returns an SRE_Scanner iterator.
+;; sre_pattern_scanner_method(rdi = args, rsi = nargs) -> rax = a scanner
+;; Fails: 0
+;;
+;; scanner(string, pos=0, endpos=sys.maxsize)
 ;; ============================================================================
-FIT_POS   equ 8
-FIT_END   equ 16
-FIT_STR   equ 24
-FIT_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-FIT_BASE  equ 48
-DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
-    push rbx
-    push r12
-    push r13
-
-    mov rbx, [rdi]             ; self = pattern
-    lea rdi, [rdi + ARG1]         ; user args
-    dec rsi                    ; user nargs
-    lea rdx, [rbp - FIT_POS]
-    lea rcx, [rbp - FIT_END]
-    call sp_parse_spe
-    ERR_NULL .fi_fail
-    mov [rbp - FIT_STR], rax
-
-    mov rdi, rax
-    mov rsi, rbx
-    extern sre_require_subject
-    call sre_require_subject
-    ERR_M1 .fi_fail
-    mov rdi, rbx               ; pattern
-    mov rsi, [rbp - FIT_STR]
-    mov rdx, [rbp - FIT_POS]
-    mov rcx, [rbp - FIT_END]
-    call sre_scanner_new        ; err: 0 returned directly to caller
-
-
-    pop r13
-    pop r12
-    pop rbx
+DEF_FUNC sre_pattern_scanner_method
+    lea rdx, [rel sre_spec_scanner]
     leave
-    ret
+    jmp sre_scanner_open
+END_FUNC sre_pattern_scanner_method
 
-.fi_fail:
-    ; Reached with the arguments still pushed, so rsp is set, not popped.
-    lea rsp, [rbp - FIT_BASE]
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
+;; ============================================================================
+;; sre_pattern_finditer_method(rdi = args, rsi = nargs) -> rax = an iterator
+;; Fails: 0
+;;
+;; finditer(string, pos=0, endpos=sys.maxsize): as in CPython, what
+;; iter(scanner.search, None) makes.
+;; ============================================================================
+FIT_SCAN  equ 8
+FIT_BOUND equ 16
+FIT_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
+    lea rdx, [rel sre_spec_finditer]
+    call sre_scanner_open
+    ERR_NULL .out
+    mov [rbp - FIT_SCAN], rax
+    CSTRING rdi, "search"
+    call str_intern_cstr
+    mov [rbp - FIT_BOUND], rax
+    mov rdi, [rbp - FIT_SCAN]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: the type has the method
+    xchg rax, [rbp - FIT_BOUND]
+    mov rdi, rax
+    call obj_decref             ; the name
+    mov rdi, [rbp - FIT_SCAN]
+    call obj_decref             ; the bound method has it
+    mov rdi, [rbp - FIT_BOUND]
+    LOAD_NONE rsi
+    call callable_iter_new
+    xchg rax, [rbp - FIT_BOUND]
+    mov rdi, rax
+    call obj_decref
+    mov rax, [rbp - FIT_BOUND]
+.out:
     leave
     ret
 END_FUNC sre_pattern_finditer_method
+
+;; sre_scanner_open(rdi = args, rsi = nargs, rdx = a ClinicSpec) -> rax = a
+;;   scanner over what the arguments say
+;; Fails: 0
+SSO_PAT   equ 8
+SSO_STR   equ 16
+SSO_POS   equ 24
+SSO_END   equ 32
+SSO_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sre_scanner_open, SSO_FRAME
+    mov r8, rdx
+    mov rax, [rdi]
+    mov [rbp - SSO_PAT], rax
+    add rdi, ARG1
+    dec rsi
+    lea rdx, [rbp - SSO_POS]
+    lea rcx, [rbp - SSO_END]
+    call sre_args_range
+    ERR_NULL .fail
+    mov [rbp - SSO_STR], rax
+    mov rdi, rax
+    mov rsi, [rbp - SSO_PAT]
+    extern sre_require_subject
+    call sre_require_subject
+    ERR_M1 .fail
+    mov rdi, [rbp - SSO_PAT]
+    mov rsi, [rbp - SSO_STR]
+    mov rdx, [rbp - SSO_POS]
+    mov rcx, [rbp - SSO_END]
+    call sre_scanner_new        ; err: its 0 is this function's own
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC sre_scanner_open
 
 ;; ============================================================================
 ;; SRE_Scanner implementation
@@ -2841,16 +1484,7 @@ DEF_FUNC_LOCAL sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligne
 END_FUNC sre_scanner_dealloc
 
 ;; ============================================================================
-;; sre_scanner_iter_self(rdi=self) -> rax (no edx, tp_iter convention)
-;; ============================================================================
-DEF_FUNC_BARE_LOCAL sre_scanner_iter_self
-    INCREF rdi
-    mov rax, rdi
-    ret
-END_FUNC sre_scanner_iter_self
-
-;; ============================================================================
-;; sre_scanner_iternext(rdi=self) -> rax = a match object, or 0
+;; sre_scanner_next(rdi=self) -> rax = a match object, or 0
 ;; Fails: 0?
 ;; Returns next match via sre_search, or NULL on exhaustion.
 ;; ============================================================================
@@ -2859,7 +1493,7 @@ SI_STATE   equ 8 + SRE_State_size
 SI_MATCH   equ SI_STATE + 8     ; the new match object, across sre_state_fini
 SI_FRAME   equ SI_STATE + 8     ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
+DEF_FUNC_LOCAL sre_scanner_next, SI_FRAME
     push rbx
     push r12
     push r13
@@ -2967,21 +1601,29 @@ DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
     lea rdi, [rbp - SI_STATE]
     call sre_state_fini
     jmp .si_exhausted
-END_FUNC sre_scanner_iternext
+END_FUNC sre_scanner_next
 
 ;; ============================================================================
 ;; sre_scanner_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.search() — same as iternext but returns None instead of NULL
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_scanner_search_method
+DEF_FUNC sre_scanner_search_method
+    cmp rsi, 1
+    jne .args
     mov rdi, [rdi]             ; self = args[0] payload
-    call sre_scanner_iternext
+    call sre_scanner_next
     ERR_PENDING .ssm_done
     ; If NULL (exhausted), return None
     test rax, rax
     jnz .ssm_done
     RET_NONE
 .ssm_done:
+    leave
+    ret
+.args:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "search() takes no arguments"
+    RET_NULL
     leave
     ret
 END_FUNC sre_scanner_search_method
@@ -2995,10 +1637,12 @@ SM2_STATE  equ 8 + SRE_State_size
 SM2_MATCH  equ SM2_STATE + 8    ; the new match object, across sre_state_fini
 SM2_FRAME  equ SM2_STATE + 8    ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
+DEF_FUNC sre_scanner_match_method, SM2_FRAME
     push rbx
     push r12
     push r13
+    cmp rsi, 1
+    jne .args
 
     mov rbx, [rdi]             ; self = args[0] payload
     mov [rbp - SM2_SELF], rbx
@@ -3076,7 +1720,7 @@ DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
 .sm2_no_match:
     lea rdi, [rbp - SM2_STATE]
     call sre_state_fini
-    ; The scan is over -- see sre_scanner_iternext's .si_no_match.
+    ; The scan is over -- see sre_scanner_next's .si_no_match.
     mov rbx, [rbp - SM2_SELF]
     mov qword [rbx + SRE_ScannerObject.pos], -1
 
@@ -3090,86 +1734,20 @@ DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
     leave
     ret
 
+.args:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    FAIL exc_TypeError_type, "match() takes no arguments", .failed
 .sm2_raised:
     lea rdi, [rbp - SM2_STATE]
     call sre_state_fini
-    xor eax, eax
+.failed:
+    RET_NULL
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC sre_scanner_match_method
-
-;; ============================================================================
-;; sre_scanner_getattr(rdi=self, rsi=name) -> (rax, edx)
-;; ============================================================================
-DEF_FUNC_LOCAL sre_scanner_getattr
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; name
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sc_match_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_match
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sc_search_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_search
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sp_pattern_str]
-    call sre_strcmp
-    test eax, eax
-    jz .sga_pattern
-
-    ; Not found
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sga_match:
-    lea rdi, [rel sre_scanner_match_method]
-    lea rsi, [rel sc_match_str]
-    call builtin_func_new
-    jmp .sga_bind
-.sga_search:
-    lea rdi, [rel sre_scanner_search_method]
-    lea rsi, [rel sc_search_str]
-    call builtin_func_new
-
-.sga_bind:
-    ; The name (r12) and self (rbx) are not needed past method_new, so they
-    ; carry the two results.
-    mov r12, rax
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    mov rbx, rax
-    mov rdi, r12
-    call obj_decref
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sga_pattern:
-    mov rax, [rbx + SRE_ScannerObject.pattern]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sre_scanner_getattr
 
 ;; ============================================================================
 ;; Type definitions
@@ -3190,11 +1768,11 @@ sre_scanner_type:
     dq 0                       ; tp_str
     dq 0                       ; tp_hash
     dq 0                       ; tp_call
-    dq sre_scanner_getattr     ; tp_getattr
+    dq 0                       ; tp_getattr
     dq 0                       ; tp_setattr
     dq 0                       ; tp_richcompare
-    dq sre_scanner_iter_self   ; tp_iter
-    dq sre_scanner_iternext    ; tp_iternext
+    dq 0                       ; tp_iter
+    dq 0                       ; tp_iternext
     dq 0                       ; tp_init
     dq 0                       ; tp_new
     dq 0                       ; tp_as_number
@@ -3229,7 +1807,7 @@ sre_pattern_type:
     dq sre_pattern_repr        ; tp_str
     dq sre_pattern_hash        ; tp_hash
     dq 0                       ; tp_call (patterns aren't directly callable)
-    dq sre_pattern_getattr     ; tp_getattr
+    dq 0                       ; tp_getattr
     dq 0                       ; tp_setattr
     dq sre_pattern_richcompare ; tp_richcompare
     dq 0                       ; tp_iter
@@ -3255,26 +1833,6 @@ sre_pattern_type:
 
 section .rodata
 sp_type_name:     db "re.Pattern", 0
-sp_join_item:      db "sequence item ", 0
-sp_join_want_str:  db ": expected str instance, bytes found", 0
-sp_join_want_bytes: db ": expected a bytes-like object, str found", 0
-sp_match_str:     db "match", 0
-sp_search_str:    db "search", 0
-sp_fullmatch_str: db "fullmatch", 0
-sp_findall_str:   db "findall", 0
-sp_finditer_str:  db "finditer", 0
-sp_sub_str:       db "sub", 0
-sp_subn_str:      db "subn", 0
-sp_split_str:     db "split", 0
-sp_pattern_str:   db "pattern", 0
-sp_flags_str:     db "flags", 0
-sp_groups_str:    db "groups", 0
-sp_groupindex_str: db "groupindex", 0
-sp_scanner_str:    db "scanner", 0
-sp_copy_str:       db "__copy__", 0
-sp_deepcopy_str:   db "__deepcopy__", 0
 
 ; Scanner type rodata
-sc_type_name:      db "re.Scanner", 0
-sc_match_str:      db "match", 0
-sc_search_str:     db "search", 0
+sc_type_name:      db "_sre.SRE_Scanner", 0

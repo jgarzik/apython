@@ -2208,6 +2208,19 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     mov eax, [rdx + Instr.line]
     test eax, eax
     jz .rc_dup_next
+    test byte [rdx + Instr.flags], IF_NOFALL
+    jz .rc_dup_append
+    ; An unconditional jump: the return goes in its place.  Aimed at a copy at
+    ; the end of the unit, a backward jump would have to turn around.
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    mov eax, [r13 + rax + Instr.oparg]
+    mov [rdx + Instr.oparg], eax
+    mov byte [rdx + Instr.opcode], OP_RETURN_CONST
+    mov byte [rdx + Instr.flags], IF_NOFALL
+    mov qword [rbp - OSN_CHG], 1
+    jmp .rc_dup_next
+.rc_dup_append:
     ; Append duplicate RETURN_CONST with line = eax, oparg = instr[rcx].oparg
     push rcx
     push r11

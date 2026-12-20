@@ -9,6 +9,8 @@
 %include "object.inc"
 
 extern int_new_compact
+extern ap_malloc
+extern float_type
 
 ;; ============================================================================
 ;; Runtime constant pool
@@ -21,6 +23,7 @@ section .rodata
 align 64
 global v_f64_off
 global v_ptr_max_m1
+global v_inf_x2
 global v_nan_lim
 global v_canon_nan
 global v_int_lo
@@ -32,6 +35,7 @@ global v_iowait_lo
 
 v_f64_off:         dq V_F64_OFF
 v_ptr_max_m1:      dq V_PTR_MAX_M1
+v_inf_x2:          dq V_INF_X2
 v_nan_lim:         dq V_NAN_LIM
 v_canon_nan:       dq V_CANON_NAN
 v_int_lo:          dq V_INT_LO
@@ -105,6 +109,62 @@ DEF_FUNC val_from_i64_p
     leave
     ret
 END_FUNC val_from_i64_p
+
+;; ============================================================================
+;; val_box_f64_p([rsp + 8] = double bits) -> [rsp + 8] = owned PyFloatObject*
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; V_FROM_F64's cold path: a NaN as an object of its own.  The argument and
+;; the result share the slot the macro pushes, so nothing else is touched, the
+;; xmm registers included -- arithmetic around the macro keeps values there.
+;; ============================================================================
+VBF_SLOT   equ 16           ; [rbp + VBF_SLOT] = the caller's pushed slot
+VBF_PUSHED equ 80           ; rbp less the frame and the nine pushes
+VBF_XMM    equ 256
+DEF_FUNC val_box_f64_p, 8           ; + 9 pushes = 80, 16-aligned
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    sub rsp, VBF_XMM
+    and rsp, -16
+%assign __vbf_i 0
+%rep 16
+    movaps [rsp + __vbf_i*16], xmm %+ __vbf_i
+%assign __vbf_i __vbf_i + 1
+%endrep
+    mov edi, PyFloatObject_size
+    call ap_malloc              ; never NULL
+    INIT_OBJ_RC rax
+    lea rcx, [rel float_type]
+    mov [rax + PyObject.ob_type], rcx
+    mov rcx, [rbp + VBF_SLOT]
+    mov [rax + PyFloatObject.value], rcx
+    mov [rbp + VBF_SLOT], rax
+%assign __vbf_i 0
+%rep 16
+    movaps xmm %+ __vbf_i, [rsp + __vbf_i*16]
+%assign __vbf_i __vbf_i + 1
+%endrep
+    lea rsp, [rbp - VBF_PUSHED]
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    leave
+    ret
+END_FUNC val_box_f64_p
 
 ;; ============================================================================
 ;; val_to_i64(rdi: Value) -> rax: int64, edx: 0 on success / 1 on failure

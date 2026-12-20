@@ -31,7 +31,7 @@
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
-extern ap_strcmp
+extern str_data_cmp
 extern builtin_dir
 extern dict_get
 extern dict_type
@@ -898,7 +898,7 @@ DEF_FUNC_LOCAL sg_is_stdlib, SIS_FRAME
     jz .sis_no
     mov rdi, [rbp - SIS_NAME]
     lea rdi, [rdi + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sis_yes
     add qword [rbp - SIS_PTR], 8
@@ -918,7 +918,7 @@ END_FUNC sg_is_stdlib
 ;;   field's value, owned, or 0 when it is unset
 ;;
 ;; AttributeError's name and obj, NameError's name, and ImportError's name
-;; and name_from live in the instance dict.  A lookup that fails is dropped
+;; and name_from live in exc_fields.  A lookup that fails is dropped
 ;; by tb_write_suggestion with everything else.
 ;; ============================================================================
 SF_DICT   equ 8
@@ -926,7 +926,7 @@ SF_KEY    equ 16
 SF_VAL    equ 24
 SF_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL sg_field, SF_FRAME
-    mov rax, [rdi + PyExceptionObject.exc_dict]
+    mov rax, [rdi + PyExceptionObject.exc_fields]
     test rax, rax
     jz .sf_none
     mov [rbp - SF_DICT], rax

@@ -15,18 +15,20 @@ section .text.hot
 
 section .text.hot
 
+extern dunder_call_2
+extern dunder_getitem
+extern dunder_setitem
+extern raise_type_error_with_name
+extern raise_type_error_with_typename
 extern dict_get
 extern dict_set
 extern dict_set_steal_kv
 extern set_add_steal
 extern get_iterator_opt
 extern obj_decref
-extern obj_is_true
 extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
-extern int_to_i64
-extern type_type
 extern list_new_filled
 extern ap_memcpy
 extern list_append_steal
@@ -97,12 +99,6 @@ MA_VAL   equ 0     ; value Value (TOS, pushed last)
 MA_KEY   equ 8     ; key Value (TOS1)
 MA_SIZE  equ 16
 
-; op_contains_op: push layout with invert at bottom [rsp+...] (16-byte aligned)
-CN_RIGHT equ 0     ; container Value
-CN_LEFT  equ 8     ; value Value
-CN_INV   equ 16    ; invert flag (0 = in, 1 = not in)
-CN_SIZE  equ 32
-
 ;; ============================================================================
 ;; op_binary_subscr(stack: obj, key) -> DISPATCH (pushes obj[key])
 ;;
@@ -144,7 +140,7 @@ DEF_FUNC_BARE op_binary_subscr
 
     ; Non-pointer Values can't be subscripted (int, float, etc.)
     V_TEST_PTR rdi, rax
-    ja .subscr_error
+    ja .try_sequence
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax
@@ -156,168 +152,12 @@ DEF_FUNC_BARE op_binary_subscr
     ; Call mp_subscript(rdi = obj, rsi = key Value) -> rax = Value
     call rax
     jmp .subscr_done
-
 .try_sequence:
-    ; Try sq_item (need to convert key to int64)
-    mov rdi, [rsp + BSUB_OBJ]  ; reload obj
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .no_subscript
-    mov rcx, [rax + PySequenceMethods.sq_item]
-    test rcx, rcx
-    jz .no_subscript
-
-    ; Convert key to int64
-    mov rdi, [rsp + BSUB_KEY]  ; key Value
-    V_IS_INT rdi, rax
-    jae .seq_key_smallint
-    call int_to_i64
-    mov rsi, rax               ; rsi = int64 index
-    jmp .seq_key_ready
-.seq_key_smallint:
-    mov rsi, rdi
-    V_TO_I64 rsi               ; rsi = int64 index
-.seq_key_ready:
-
-    mov rdi, [rsp + BSUB_OBJ]  ; reload obj
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    mov rax, [rax + PySequenceMethods.sq_item]
-    call rax
-    jmp .subscr_done
-
-.no_subscript:
-    ; Try __class_getitem__ on type objects FIRST (for MyClass[args] syntax)
-    ; obj is already verified to be a heap pointer at entry.
+    ; What is left has no mapping slot: a class, or an object that refuses.
     mov rdi, [rsp + BSUB_OBJ]
-    ; "Is this object a class?" is TYPE_FLAG_METATYPE on its type, not a
-    ; comparison against the two metatypes this tree happens to ship: a class
-    ; built by a metaclass of its own answers no to those.  os.PathLike is one
-    ; -- an ABC -- and `os.PathLike[str]` was "object is not subscriptable".
-    mov rax, [rdi + PyObject.ob_type]
-    test rax, rax
-    jz .try_getitem_dunder
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jnz .try_class_getitem
-
-.try_getitem_dunder:
-    ; Try __getitem__ on heaptype
-    mov rdi, [rsp + BSUB_OBJ]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .subscr_error
-    extern dunder_getitem
-    extern dunder_call_2
-    mov rsi, [rsp + BSUB_KEY] ; key Value
-    lea rdx, [rel dunder_getitem]
-    call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .subscr_done`
-    test rax, rax
-    jnz .subscr_done
-    jmp .subscr_error
-
-.try_class_getitem:
-    ; `type[int]` is a special case in CPython, taken before any lookup, and
-    ; type itself carries no __class_getitem__ -- hasattr(type,
-    ; "__class_getitem__") is False there and it is not in type.__dict__.
-    ; Registering one to make the subscript work made both answer yes, which
-    ; is what typing and the ABCs read to decide whether something is
-    ; subscriptable at all.
-    mov rdi, [rsp + BSUB_OBJ]
-    IS_TYPE rdi, type_type
-    jne .cgi_lookup
-    mov rsi, [rsp + BSUB_KEY]       ; key Value
-    extern generic_alias_new
-    call generic_alias_new
-    jmp .subscr_done
-
-.cgi_lookup:
-    ; obj is a type — look up __class_getitem__ in its tp_dict (walk MRO)
-    extern dunder_lookup
-    extern classmethod_type
-    mov rdi, [rsp + BSUB_OBJ]     ; obj (the type itself)
-    CSTRING rsi, "__class_getitem__"
-    call dunder_lookup
-    test rax, rax               ; owned Value; 0 is the miss
-    jz .subscr_error
-    V_TEST_PTR rax, rcx
-    ja .subscr_error
-
-    ; Check if it's a classmethod wrapper — unwrap keeping an owned ref.
-    mov rcx, [rax + PyObject.ob_type]
-    IS_TYPE rcx, classmethod_type
-    je .cgi_unwrap_cm
-    extern classmethod_descriptor_type
-    IS_TYPE rcx, classmethod_descriptor_type
-    jne .cgi_not_classmethod
-.cgi_unwrap_cm:
-
-    mov r8, [rax + PyClassMethodObject.cm_callable]
-    INCREF_V_VM r8, rcx
-    push r8
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop rax
-    V_TEST_PTR rax, rcx
-    ja .subscr_error
-
-.cgi_not_classmethod:
-    ; Call func(cls, key): tp_call(func, &[cls, key], 2)
-    mov rdi, rax
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_call]
-    test rcx, rcx
-    jnz .cgi_do_call
-    call obj_decref
-    jmp .subscr_error
-.cgi_do_call:
-    ; Save owned callable + build args array [cls, key]
-    push rdi
-    sub rsp, 8
-    sub rsp, 16
-    mov rax, [rsp + 32 + BSUB_OBJ]  ; obj (type/cls)
-    mov [rsp], rax                   ; args[0] = cls
-    mov rax, [rsp + 32 + BSUB_KEY]  ; key Value
-    mov [rsp + 8], rax               ; args[1] = key
-    mov rsi, rsp                     ; args ptr
-    mov edx, 2                       ; nargs = 2
-    call rcx
-    add rsp, 16                      ; pop args
-    mov r8, rax
-    add rsp, 8
-    pop rdi                          ; owned callable
-    push r8
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    jmp .subscr_done
-
-.subscr_error:
-    ; CPython names what was subscripted, and names a class differently from
-    ; an instance: "type 'C' is not subscriptable" against "'C' object is not
-    ; subscriptable".  A program reads the first to tell a missing
-    ; __class_getitem__ from a missing __getitem__.
-    mov rdi, [rsp + BSUB_OBJ]
-    V_TEST_PTR rdi, rax
-    ja .sub_err_instance
-    mov rax, [rdi + PyObject.ob_type]
-    test rax, rax
-    jz .sub_err_instance
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .sub_err_instance
-    mov rsi, rdi
-    extern raise_type_error_with_typename
-    CSTRING rdi, `type '\x01' is not subscriptable`
-    call raise_type_error_with_typename
-.sub_err_instance:
-    mov rsi, [rsp + BSUB_OBJ]
-    extern raise_type_error_with_name
-    CSTRING rdi, `'\x01' object is not subscriptable`
-    call raise_type_error_with_name
+    mov rsi, [rsp + BSUB_KEY]
+    extern obj_getitem
+    call obj_getitem            ; err: 0 is told apart at .subscr_done
 
 .subscr_done:
     ; rax = result Value
@@ -413,86 +253,12 @@ DEF_FUNC_BARE op_store_subscr
     jmp .store_done
 
 .store_try_seq:
-    ; Try sq_ass_item
-    mov rdi, [rsp + SSUB_OBJ]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .store_error
-    mov rcx, [rax + PySequenceMethods.sq_ass_item]
-    test rcx, rcx
-    jz .store_error
-
-    ; Convert key to int64
-    mov rdi, [rsp + SSUB_KEY]  ; key Value
-    call int_to_i64
-    mov rsi, rax               ; index
-
-    mov rdi, [rsp + SSUB_OBJ]
-    mov rdx, [rsp + SSUB_VAL]  ; value Value
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    mov rax, [rax + PySequenceMethods.sq_ass_item]
-    call rax
-    jmp .store_done
-
-.store_error:
-    ; Try __setitem__ on heaptype
-    mov rdi, [rsp + SSUB_OBJ]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .store_type_error
-
-    ; Look up __setitem__
-    extern dunder_setitem
-    mov rdi, [rsp + SSUB_OBJ]
-    mov rdi, [rdi + PyObject.ob_type]
-    lea rsi, [rel dunder_setitem]
-    call dunder_lookup
-    V_TEST_PTR rax, rdx         ; owned Value; 0 or immediate -> miss
-    ja .store_type_error
-
-    ; Call __setitem__(self, key, value) via tp_call
-    mov rcx, rax              ; owned func
-    mov rax, [rcx + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    test rax, rax
-    jnz .ssub_do_call
-    mov rdi, rcx
-    call obj_decref
-    jmp .store_type_error
-.ssub_do_call:
-    push rcx
-    sub rsp, 8
-    ; Build the args array: [self, key, value]
-    sub rsp, 32               ; three Values, rsp stays aligned
-    mov r8, [rsp + 48 + SSUB_OBJ]
-    mov [rsp], r8
-    mov r8, [rsp + 48 + SSUB_KEY]
-    mov [rsp + 8], r8
-    mov r8, [rsp + 48 + SSUB_VAL]
-    mov [rsp + 16], r8
-    mov rdi, rcx              ; callable
-    mov rsi, rsp              ; args ptr
-    mov edx, 3                ; nargs
-    call rax
-    add rsp, 32               ; pop the args array
-    mov r8, rax
-    add rsp, 8
-    pop rdi                   ; owned __setitem__ func
-    push r8
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    ERR_NULL_JUMP
-    DECREF_V_VM rax, rcx         ; discard __setitem__ return value
-    xor eax, eax
-    jmp .store_done
-
 .store_type_error:
-    RAISE exc_TypeError_type, "object does not support item assignment"
+    mov rdi, [rsp + SSUB_OBJ]
+    mov rsi, [rsp + SSUB_KEY]
+    mov rdx, [rsp + SSUB_VAL]
+    extern obj_setitem
+    call obj_setitem            ; err: -1 is told apart at .store_done
 
 .store_done:
     ; mp_ass_subscript reports failure with -1 (like tp_setattr).  On failure
@@ -1064,18 +830,11 @@ END_FUNC op_list_append
 ;; ecx = position (list at stack[-(ecx)] after pop)
 ;; Pop TOS (iterable), extend list.
 ;; ============================================================================
-; CURSOR holds the items pointer on the fast path, the iterator on the slow one
 LE_LIST     equ 8
 LE_ITERABLE equ 16
-LE_COUNT    equ 24
-LE_CURSOR   equ 32
-LE_EXC      equ 40        ; current_exception before the iteration started
-LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
-LE_TYPE     equ 56        ; the operand's type, for the message
-DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+LE_TYPE     equ 24        ; the operand's type, for the message
+DEF_FUNC op_list_extend, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
     PUBLISH_FRAME
-    ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
-
     ; TOS = iterable
     VPOP rsi                   ; rsi = iterable Value
     mov [rbp - LE_ITERABLE], rsi          ; save iterable
@@ -1145,48 +904,12 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ERR_PENDING_JUMP
     test rax, rax
     jz .extend_type_error
-    mov [rbp - LE_CURSOR], rax          ; save iterator (reusing locals slot)
-
-    DUNDER_EXC_SAVE [rbp - LE_EXC]
-.extend_generic_loop:
-    mov rdi, [rbp - LE_CURSOR]         ; iterator
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .extend_generic_done
-    mov rdi, [rbp - LE_CURSOR]
-    call rax                   ; tp_iternext(iter) → Value or NULL (0)
-    test rax, rax
-    jz .extend_generic_done    ; StopIteration
-
-    ; Append to list (steal-on-success)
-    push rax
-    sub rsp, 8                 ; 16-byte align
-    mov rdi, [rbp - LE_LIST]          ; list
-    mov rsi, rax
-    call list_append_steal
-    ERR_M1 .extend_generic_fail
-    add rsp, 16
-    jmp .extend_generic_loop
-
-.extend_generic_fail:
-    mov rdi, [rsp + 8]
-    DECREF_V_VM rdi, rsi
-    add rsp, 16
-    mov rdi, [rbp - LE_CURSOR]
-    call obj_decref
-    leave
-    jmp eval_exception_unwind
-
-.extend_generic_done:
-    ; DECREF iterator
-    mov rdi, [rbp - LE_CURSOR]
-    call obj_decref
-
-    ; tp_iternext returns NULL both on clean exhaustion and when iteration
-    ; (e.g. __next__ or legacy __getitem__) raised; distinguish the two here so
-    ; exceptions propagate immediately instead of silently truncating the list.
-    EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_generic_raised
+    mov rdi, [rbp - LE_LIST]
+    mov rsi, [rbp - LE_ITERABLE]
+    mov rdx, rax
+    extern list_extend_iter
+    call list_extend_iter
+    ERR_M1_JUMP
 
 .extend_done:
     ; DECREF iterable
@@ -1195,13 +918,6 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 
     leave
     DISPATCH
-
-.extend_generic_raised:
-    ; The iterable is not released here.  The unwinder restores r13 to the
-    ; pre-instruction value stack depth, where VPOP_VAL had not yet taken the
-    ; iterable off, so the unwind owns that reference.
-    leave
-    jmp eval_exception_unwind
 
 .extend_type_error:
     ; LIST_EXTEND is what `*x` compiles to in a display and in a call with
@@ -1292,10 +1008,11 @@ DEF_FUNC_BARE op_contains_op
     call rax
     movsxd rax, eax
     ERR_M1_JUMP
+.contains_answered:
     ; Carry (result ^ invert) in r14d across the two releases below.
     xor r14d, eax
 
-    mov rdi, [r13 - 8]              ; container (verified heap ptr above)
+    mov rdi, [r13 - 8]              ; a container that answered is an object
     DECREF_OBJ_VM rdi, rdx
     mov rdi, [r13 - 16]
     DECREF_V_VM rdi, rdx
@@ -1305,320 +1022,13 @@ DEF_FUNC_BARE op_contains_op
     DISPATCH
 
 .contains_generic:
-    mov r8d, ecx               ; save invert flag
-
-    VPOP rsi                   ; rsi = right (container Value)
-    VPOP rdi                   ; rdi = left (value to find Value)
-
-    ; 32-byte push layout (16-byte aligned): [rsp+0]=right, [rsp+8]=left, [rsp+16]=invert
-    sub rsp, 8                 ; alignment pad
-    push r8                    ; [rsp + CN_INV] = invert
-    push rdi                   ; [rsp + CN_LEFT] = left Value
-    push rsi                   ; [rsp + CN_RIGHT] = right Value
-
-    ; Check sq_contains
-    V_TEST_PTR rsi, rax
-    ja .contains_type_error
-    mov rax, [rsi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .contains_error
-    mov rax, [rax + PySequenceMethods.sq_contains]
-    test rax, rax
-    jz .contains_error
-
-    ; Call sq_contains(container, value Value) -> 0/1
-    mov rdi, [rsp + CN_RIGHT]  ; container
-    mov rsi, [rsp + CN_LEFT]   ; value Value
-    call rax
-    movsxd rax, eax
+    mov r14d, ecx
+    mov rdi, [r13 - 8]
+    mov rsi, [r13 - 16]
+    extern obj_contains
+    call obj_contains
     ERR_M1_JUMP
-    push rax                   ; save result (+16 with pad)
-    sub rsp, 8
-
-    ; DECREF both
-    mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V_VM rdi, rsi
-    mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V_VM rdi, rsi
-    add rsp, 8
-    pop rax                    ; result
-    mov rcx, [rsp + CN_INV]    ; invert
-    add rsp, CN_SIZE
-
-    ; Invert if 'not in'
-    xor eax, ecx
-
-    ; Push bool
-    test eax, eax
-    jz .contains_false
-    lea rax, [rel bool_true]
-    jmp .contains_push
-.contains_false:
-    lea rax, [rel bool_false]
-.contains_push:
-    VPUSH_PTR rax
-    DISPATCH
-
-.contains_error:
-    ; Try __contains__ on heaptype
-    mov rdi, [rsp + CN_RIGHT] ; container
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .contains_iter_fallback
-
-    extern dunder_contains
-    mov rdi, [rsp + CN_RIGHT] ; container = self
-    mov rsi, [rsp + CN_LEFT]  ; value = other Value
-    lea rdx, [rel dunder_contains]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .contains_check_blocked
-    test rax, rax
-    jz .contains_check_blocked
-
-    ; Convert result to boolean (obj_is_true)
-    push rax                   ; save result Value (+16 with pad)
-    sub rsp, 8
-    mov rdi, rax
-    extern obj_richcompare_bool
-    call obj_is_true
-    ERR_M1_JUMP                 ; __bool__ or __len__ raised
-    mov [rsp], rax             ; save truthiness in pad slot across DECREF_V
-    mov rdi, [rsp + 8]         ; result Value
-    DECREF_V_VM rdi, rsi
-    pop rax                    ; truthiness
-    add rsp, 8                 ; discard saved result
-
-    ; Continue with result in eax — DECREF operands
-    push rax                   ; +16 with pad
-    sub rsp, 8
-    mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V_VM rdi, rsi
-    mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V_VM rdi, rsi
-    add rsp, 8
-    pop rax
-    mov rcx, [rsp + CN_INV]
-    add rsp, CN_SIZE
-    xor eax, ecx
-    test eax, eax
-    jz .contains_false
-    lea rax, [rel bool_true]
-    jmp .contains_push
-
-.contains_check_blocked:
-    ; dunder_call_2 answers NULL both for "no __contains__" and for
-    ; "__contains__ is None".  In Python the second explicitly disables the
-    ; protocol, so it is a TypeError rather than licence to iterate.
-    mov rdi, [rsp + CN_RIGHT]
-    mov rdi, [rdi + PyObject.ob_type]
-    lea rsi, [rel dunder_contains]
-    call dunder_lookup
-    test rax, rax               ; owned Value; 0 is the miss
-    jz .contains_iter_fallback  ; genuinely not defined
-    IS_NONE rax
-    je .contains_type_error
-    DECREF_V_VM rax, rcx
-
-.contains_iter_fallback:
-    ; Fallback: iterate container via tp_iter, compare each element
-    mov rdi, [rsp + CN_RIGHT]   ; container (already verified ptr)
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iter]
-    test rax, rax
-    jz .contains_getitem_fallback
-    call rax                     ; tp_iter(container) → iterator
-    ERR_PENDING_JUMP
-    test rax, rax
-    jz .contains_getitem_fallback
-    mov rcx, [r15 + ThreadState.current_exception]
-    push rcx                     ; what was in flight before the loop
-    push rax                     ; save iterator (+16 shift, still 16-aligned)
-
-.contains_iter_loop:
-    ; Call tp_iternext(iterator) → rax = Value or NULL (0)
-    mov rdi, [rsp]              ; iterator
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    call rax
-    test rax, rax
-    jz .contains_iter_not_found  ; NULL = exhausted
-
-    ; Identity check: same Value bits → found
-    cmp rax, [rsp + 16 + CN_LEFT]
-    je .contains_iter_found_decref
-
-    ; Value equality via obj_richcompare_bool(elem, left, PY_EQ)
-    push rax                     ; save elem Value (+16 with pad)
-    sub rsp, 8
-    mov rdi, rax
-    mov rsi, [rsp + 32 + CN_LEFT]
-    mov edx, 2                   ; PY_EQ
-    call obj_richcompare_bool   ; err: -1 handled by caller
-    add rsp, 8
-    pop rdi                      ; elem Value
-    test eax, eax
-    jl .contains_iter_eq_raised
-    test eax, eax
-    jnz .contains_iter_found_decref_rdi
-    DECREF_V_VM rdi, rsi
-    jmp .contains_iter_loop
-
-.contains_iter_eq_raised:
-    ; __eq__ raised.  Drop the element and the iterator and let the pending
-    ; exception through rather than answering False.
-    DECREF_V_VM rdi, rsi
-    mov rdi, [rsp]               ; iterator (the unwinder resets rsp)
-    call obj_decref
-    jmp eval_exception_unwind
-
-.contains_iter_raised:
-    jmp eval_exception_unwind
-
-.contains_iter_found_decref:
-    mov rdi, rax
-.contains_iter_found_decref_rdi:
-    DECREF_V_VM rdi, rsi
-
-.contains_iter_found:
-    ; DECREF iterator: read, not popped, so the call stays aligned
-    mov rdi, [rsp]               ; iterator
-    call obj_decref
-    add rsp, 16                  ; the iterator and the saved exception
-    mov eax, 1                   ; found
-    jmp .contains_iter_result
-
-.contains_iter_not_found:
-    ; DECREF iterator: read, not popped, so the call stays aligned
-    mov rdi, [rsp]               ; iterator
-    call obj_decref
-    add rsp, 8                   ; the iterator
-    mov rcx, [r15 + ThreadState.current_exception]
-    test rcx, rcx
-    jz .contains_iter_nf_done
-    cmp rcx, [rsp]
-    jne .contains_iter_raised
-.contains_iter_nf_done:
-    add rsp, 8                   ; the saved exception
-    xor eax, eax                ; not found
-
-.contains_iter_result:
-    ; DECREF operands
-    push rax                     ; +16 with pad
-    sub rsp, 8
-    mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V_VM rdi, rsi
-    mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V_VM rdi, rsi
-    add rsp, 8
-    pop rax
-    mov rcx, [rsp + CN_INV]
-    add rsp, CN_SIZE
-    xor eax, ecx
-    test eax, eax
-    jz .contains_false
-    lea rax, [rel bool_true]
-    jmp .contains_push
-
-.contains_getitem_fallback:
-    ; Fallback: iterate via __getitem__(0), __getitem__(1), ... until IndexError
-    mov rdi, [rsp + CN_RIGHT]   ; already verified ptr
-    mov rax, [rdi + PyObject.ob_type]
-    mov rdx, [rax + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .contains_type_error
-    ; Probe __getitem__ exists by trying index 0.  [rsp + 8] = index counter,
-    ; [rsp] = DUNDER_EXC_SAVE snapshot (reuses the alignment slot).
-    push qword 0                 ; index counter at [rsp + 8]
-    DUNDER_EXC_SAVE rax
-    push rax                     ; exc snapshot at [rsp] (+16 shift total)
-
-.contains_gi_loop:
-    mov rdi, [rsp + 16 + CN_RIGHT]  ; container
-    mov rsi, [rsp + 8]              ; index (i64)
-    V_PACK_I64 rsi, rcx
-    lea rdx, [rel dunder_getitem]
-    call dunder_call_2          ; err: 0, absent or raised, goes to .contains_gi_null_result
-    test rax, rax
-    jz .contains_gi_null_result
-    ; Check for exception (IndexError = stop)
-    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
-    jmp .contains_gi_got_elem
-
-.contains_gi_null_result:
-    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
-    ; First call with index 0: if no exception and NULL, dunder not found
-    cmp qword [rsp + 8], 0
-    je .contains_gi_no_dunder
-    ; For index > 0, NULL without exception means iteration done
-    add rsp, 16
-    xor eax, eax
-    jmp .contains_iter_result
-
-.contains_gi_got_elem:
-    ; Got element Value in rax. Compare with search value.
-    cmp rax, [rsp + 16 + CN_LEFT]
-    je .contains_gi_found_decref_rax
-
-    push rax                     ; save elem Value (+16 with pad)
-    sub rsp, 8
-    mov rdi, rax
-    mov rsi, [rsp + 32 + CN_LEFT]
-    mov edx, 2                   ; PY_EQ
-    call obj_richcompare_bool   ; err: -1 handled by caller
-    add rsp, 8
-    pop rdi                      ; elem Value
-    test eax, eax
-    jl .contains_gi_eq_raised
-    test eax, eax
-    jnz .contains_gi_found_decref_rdi
-    DECREF_V_VM rdi, rsi
-    inc qword [rsp + 8]          ; index++
-    jmp .contains_gi_loop
-
-.contains_gi_eq_raised:
-    DECREF_V_VM rdi, rsi
-    add rsp, 16
-    jmp eval_exception_unwind
-
-.contains_gi_found_decref_rax:
-    mov rdi, rax
-.contains_gi_found_decref_rdi:
-    DECREF_V_VM rdi, rsi
-    add rsp, 16                  ; pop index counter + pad
-    mov eax, 1
-    jmp .contains_iter_result
-
-.contains_gi_check_exc:
-    ; Exception raised. If IndexError → not found. Otherwise re-raise.
-    extern exc_IndexError_type
-    mov rax, [r15 + ThreadState.current_exception]
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_IndexError_type]
-    cmp rcx, rdx
-    jne .contains_gi_reraise
-    ; IndexError: clear exception and return not found
-    mov rdi, rax
-    mov qword [r15 + ThreadState.current_exception], 0
-    call obj_decref
-    add rsp, 16                  ; pop index counter + pad
-    xor eax, eax
-    jmp .contains_iter_result
-
-.contains_gi_reraise:
-    add rsp, 16                  ; pop index counter + pad
-    jmp eval_exception_unwind
-
-.contains_gi_no_dunder:
-    add rsp, 16                  ; pop index counter + pad
-    ; Fall through to type error
-
-.contains_type_error:
-    mov rdi, [rsp + CN_RIGHT]
-    CSTRING rsi, "argument of type '"
-    CSTRING rdx, "' is not iterable"
-    extern raise_typed_message
-    call raise_typed_message
+    jmp .contains_answered
 END_FUNC op_contains_op
 
 ;; ============================================================================

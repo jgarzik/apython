@@ -272,8 +272,8 @@ END_FUNC ar_children
 ;; ============================================================================
 ;; ar_node(rdi = Comp*, esi = a node index) -> rax = the ten-tuple, owned
 ;;
-;; Recursion is bounded by the parser's own COMP_MAX_DEPTH: a tree it could
-;; not build is a tree this cannot be handed.
+;; Recursion is bounded by the parser's own COMP_MAX_DEPTH and COMP_MAX_HEIGHT:
+;; a tree it could not build is a tree this cannot be handed.
 ;; ============================================================================
 ARN_COMP  equ 8
 ARN_IDX   equ 16

@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 
 extern dict_get_str
 extern dict_set
@@ -10,6 +11,7 @@ extern dict_set_str
 extern ap_strlen
 extern obj_decref
 extern obj_incref
+extern str_data_cmp
 extern ap_strcmp
 extern str_from_cstr_heap
 extern str_new
@@ -1315,6 +1317,10 @@ DEF_FUNC sys_module_init, SMI_FRAME
     SYS_ADD_FUNC sys_getrefcount_func, sm_getrefcount
     SYS_ADD_FUNC sys_getallocatedblocks_func, sm_getallocatedblocks
     SYS_ADD_FUNC sys_is_finalizing_func, sm_is_finalizing
+    SYS_ADD_FUNC sys_activate_trampoline_func, sm_act_tramp
+    SYS_ADD_FUNC sys_deactivate_trampoline_func, sm_deact_tramp
+    SYS_ADD_FUNC sys_is_trampoline_active_func, sm_is_tramp
+    SYS_ADD_FUNC sys_debugmallocstats_func, sm_dbgmalloc
     SYS_ADD_FUNC sys_is_gil_enabled_func, sm_is_gil_enabled
     SYS_ADD_FUNC_KW sys_getunicodeinternedsize_func, sm_getunicodeinternedsize
     SYS_ADD_FUNC_ALIAS sys_unraisablehook_func, sm_unraisablehook, \
@@ -1948,7 +1954,7 @@ DEF_FUNC_LOCAL sys_set_int_max_str_digits_func, SIM_FRAME
     mov rax, [rax]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "maxdigits"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .set_imsd_missing
 
@@ -2316,52 +2322,26 @@ END_FUNC sys_intern_func
 ;; ============================================================================
 extern str_intern_count
 extern obj_is_true
-SGUI_ARGS  equ 8
+SGUI_IMMORTAL equ 8
 SGUI_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL sys_getunicodeinternedsize_func, SGUI_FRAME
-    mov [rbp - SGUI_ARGS], rdi
-    mov r8, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-
-    xor edi, edi                ; only_immortal = 0
-    test r8, r8
-    jz .check_no_pos
-    mov rcx, [r8 + PyTupleObject.ob_size]
-    test rcx, rcx
-    jz .check_no_pos
-
-    ; Keyword-only: nargs must equal nkw, and only _only_immortal is valid.
-    cmp rcx, 1
-    jne .bad_kw
-    cmp rsi, 1
-    jne .bad_arity
-    mov rax, [r8 + PyTupleObject.ob_item]
-    mov rax, [rax]
-    lea rdi, [rax + PyStrObject.data]
-    lea rsi, [rel sm_kw_only_immortal]
-    call ap_strcmp
-    test eax, eax
-    jnz .bad_kw
-    mov rax, [rbp - SGUI_ARGS]
-    mov rdi, [rax]
+    lea rdx, [rel interned_size_spec]
+    lea rcx, [rbp - SGUI_IMMORTAL]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .fail
+    mov rdi, [rbp - SGUI_IMMORTAL]
+    test rdi, rdi
+    jz .do_count
     call obj_is_true
     ERR_M1 .fail
     mov edi, eax
-    jmp .do_count
-
-.check_no_pos:
-    test rsi, rsi
-    jnz .bad_arity
 .do_count:
     call str_intern_count
     mov rdi, rax
     call val_from_i64
     leave
     ret
-.bad_kw:
-    FAIL exc_TypeError_type, "getunicodeinternedsize() got an unexpected keyword argument", .fail
-.bad_arity:
-    FAIL exc_TypeError_type, "getunicodeinternedsize() takes no positional arguments", .fail
 .fail:
     RET_NULL
     leave
@@ -2428,21 +2408,17 @@ sm_n_thread:      db "_thread", 0
 sm_n_imp:         db "_imp", 0
 sm_n_codecs:      db "_codecs", 0
 sm_n_collections: db "_collections", 0
-sm_n_operator:    db "_operator", 0
 sm_n_string:      db "_string", 0
 sm_n_random:      db "_random", 0
-sm_n_contextvars: db "_contextvars", 0
 sm_n_typing:      db "_typing", 0
 sm_n_atexit:      db "atexit", 0
-sm_n_itertools:   db "itertools", 0
-sm_n_tokenize:    db "_tokenize", 0
 sm_n_ast:         db "_ast", 0
 align 8
 sm_supplied_names:
     dq sm_n_thread, sm_n_imp, sm_n_codecs, sm_n_collections
-    dq sm_n_operator, sm_n_string, sm_n_random, sm_n_contextvars, sm_n_typing
-    dq sm_n_atexit, sm_n_itertools, sm_n_tokenize, sm_n_ast
-SM_SUPPLIED_COUNT equ 13
+    dq sm_n_string, sm_n_random, sm_n_typing
+    dq sm_n_atexit, sm_n_ast
+SM_SUPPLIED_COUNT equ 9
 sm_audit:         db "audit", 0
 sm_addaudithook:  db "addaudithook", 0
 sm_getfsencoding: db "getfilesystemencoding", 0
@@ -2470,10 +2446,14 @@ sm_displayhook:  db "displayhook", 0
 sm_dunder_displayhook: db "__displayhook__", 0
 sm_getrefcount:  db "getrefcount", 0
 sm_getallocatedblocks: db "getallocatedblocks", 0
+sm_act_tramp:    db "activate_stack_trampoline", 0
+sm_deact_tramp:  db "deactivate_stack_trampoline", 0
+sm_is_tramp:     db "is_stack_trampoline_active", 0
+sm_dbgmalloc:    db "_debugmallocstats", 0
+sm_dbgmalloc_fmt: db "# allocated blocks: %ld", 10, 0
 sm_is_finalizing: db "is_finalizing", 0
 sm_is_gil_enabled: db "_is_gil_enabled", 0
 sm_getunicodeinternedsize: db "getunicodeinternedsize", 0
-sm_kw_only_immortal: db "_only_immortal", 0
 sm_framework:    db "_framework", 0
 sm_empty_str:    db 0
 sm_dunder_stdout: db "__stdout__", 0
@@ -2650,6 +2630,128 @@ DEF_FUNC_LOCAL sys_getallocatedblocks_func
 END_FUNC sys_getallocatedblocks_func
 
 ;; ============================================================================
+;; The stack-trampoline functions: perf.asm does the work.
+;;
+;; sys_activate_trampoline_func(args, nargs) -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL sys_activate_trampoline_func
+    cmp rsi, 1
+    jne .sat_arity
+    mov rax, [rdi]
+    mov rsi, rax
+    V_TEST_PTR rax, rcx
+    ja .sat_type
+    mov rcx, [rax + PyObject.ob_type]
+    IS_TYPE rcx, str_type
+    je .sat_str
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .sat_str
+.sat_type:
+    CSTRING rdi, `activate_stack_trampoline() argument must be str, not \x01`
+    call set_type_error_with_name
+    RET_NULL
+    leave
+    ret
+.sat_str:
+    cmp qword [rax + PyStrObject.ob_size], 4
+    jne .sat_backend
+    cmp dword [rax + PyStrObject.data], "perf"
+    jne .sat_backend
+    extern perf_activate
+    call perf_activate          ; err: eax, below
+    test eax, eax
+    js .sat_failed
+    LOAD_NONE rax
+    leave
+    ret
+.sat_backend:
+    lea rdx, [rax + PyStrObject.data]
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "invalid backend: %s"
+    extern exc_format
+    call exc_format
+.sat_failed:
+    RET_NULL
+    leave
+    ret
+.sat_arity:
+    CSTRING rdi, "sys.activate_stack_trampoline() takes exactly one argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_activate_trampoline_func
+
+;; sys_deactivate_trampoline_func(args, nargs) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL sys_deactivate_trampoline_func
+    test rsi, rsi
+    jnz .sdt_args
+    extern perf_deactivate
+    call perf_deactivate
+    LOAD_NONE rax
+    leave
+    ret
+.sdt_args:
+    CSTRING rdi, "sys.deactivate_stack_trampoline() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_deactivate_trampoline_func
+
+;; sys_is_trampoline_active_func(args, nargs) -> True or False
+;; Fails: 0
+DEF_FUNC_LOCAL sys_is_trampoline_active_func
+    test rsi, rsi
+    jnz .sita_args
+    extern perf_active
+    xor eax, eax
+    cmp byte [rel perf_active], 0
+    setne al
+    RET_BOOL_RAX
+    leave
+    ret
+.sita_args:
+    CSTRING rdi, "sys.is_stack_trampoline_active() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_is_trampoline_active_func
+
+;; ============================================================================
+;; sys_debugmallocstats_func(args, nargs) -> None, having written what the
+;;   allocator knows to the C stderr, as CPython does
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL sys_debugmallocstats_func
+    test rsi, rsi
+    jnz .sdm_args
+    call ap_live_blocks
+    mov rdx, rax
+    mov edi, 2
+    lea rsi, [rel sm_dbgmalloc_fmt]
+    xor eax, eax                ; a varargs call with no vector arguments
+    extern dprintf
+    call dprintf wrt ..plt
+    LOAD_NONE rax
+    leave
+    ret
+.sdm_args:
+    CSTRING rdi, "sys._debugmallocstats() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    RET_NULL
+    leave
+    ret
+END_FUNC sys_debugmallocstats_func
+
+;; ============================================================================
 ;; sys_is_finalizing_func(args, nargs) -> Value: True during teardown
 ;;
 ;; Whether the interpreter is shutting down.  A finalizer is the only Python
@@ -2755,89 +2857,14 @@ END_FUNC sys_get_asyncgen_hooks_func
 ;; it; anything else must be callable.
 ;; Fails: 0
 ;; ============================================================================
-SAH_ARGS   equ 8
-SAH_NARGS  equ 16
-SAH_FIRST  equ 24           ; firstiter Value (0 = not supplied)
-SAH_FINAL  equ 32           ; finalizer Value (0 = not supplied)
-SAH_FRAME  equ 40           ; + 1 push = 48, 16-aligned
+SAH_FINAL  equ 8            ; finalizer Value (0 = not supplied)
+SAH_FIRST  equ 16           ; firstiter Value (0 = not supplied)
+SAH_FRAME  equ 16           ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
-    push rbx
-    mov [rbp - SAH_ARGS], rdi
-    mov [rbp - SAH_NARGS], rsi
-    mov qword [rbp - SAH_FIRST], 0
-    mov qword [rbp - SAH_FINAL], 0
-
-    ; The keyword names, if any, are in kw_names_pending, and the values sit
-    ; at the end of the positional array -- the shape every builtin here reads.
-    mov rbx, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-
-    ; Positional first: args[0] is firstiter, args[1] is finalizer.
-    mov rdx, [rbp - SAH_NARGS]
-    test rbx, rbx
-    jz .sah_pos_count
-    sub rdx, [rbx + PyTupleObject.ob_size]   ; the keywords are not positional
-.sah_pos_count:
-    cmp rdx, 2
-    jg .sah_too_many
-    test rdx, rdx
-    jz .sah_kw
-    mov rax, [rbp - SAH_ARGS]
-    mov rcx, [rax]
-    mov [rbp - SAH_FIRST], rcx
-    cmp rdx, 2
-    jl .sah_kw
-    mov rcx, [rax + ARG1]
-    mov [rbp - SAH_FINAL], rcx
-
-.sah_kw:
-    test rbx, rbx
-    jz .sah_apply
-    xor ecx, ecx
-.sah_kw_loop:
-    cmp rcx, [rbx + PyTupleObject.ob_size]
-    jge .sah_apply
-    mov rax, [rbx + PyTupleObject.ob_item]
-    mov rdi, [rax + rcx*8]      ; the keyword name str
-    lea rsi, [rdi + PyStrObject.data]
-    CSTRING rdi, "firstiter"
-    push rcx
-    push rsi
-    call ap_strcmp
-    pop rsi
-    pop rcx
-    test eax, eax
-    jz .sah_kw_first
-    CSTRING rdi, "finalizer"
-    push rcx
-    push rsi
-    call ap_strcmp
-    pop rsi
-    pop rcx
-    test eax, eax
-    jnz .sah_bad_keyword
-    mov esi, 1
-    jmp .sah_kw_have
-.sah_kw_first:
-    xor esi, esi
-.sah_kw_have:
-    ; The value: the keyword block sits at the tail of the positional array.
-    mov rax, [rbp - SAH_NARGS]
-    sub rax, [rbx + PyTupleObject.ob_size]
-    add rax, rcx
-    mov rdx, [rbp - SAH_ARGS]
-    mov rdi, [rdx + rax*8]
-    test esi, esi
-    jnz .sah_kw_set_final
-    mov [rbp - SAH_FIRST], rdi
-    jmp .sah_kw_next
-.sah_kw_set_final:
-    mov [rbp - SAH_FINAL], rdi
-.sah_kw_next:
-    inc rcx
-    jmp .sah_kw_loop
-
-.sah_apply:
+    lea rdx, [rel asyncgen_hooks_spec]
+    lea rcx, [rbp - SAH_FIRST]
+    call clinic_bind
+    ERR_M1 .sah_bad
     ; CPython checks & audits finalizer BEFORE firstiter when both are passed.
     mov rdi, [rbp - SAH_FINAL]
     test rdi, rdi
@@ -2858,20 +2885,11 @@ DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
 .sah_done:
     LOAD_NONE rax
     INCREF rax
-    pop rbx
     leave
     ret
 
-.sah_too_many:
-    FAIL exc_TypeError_type, "set_asyncgen_hooks() takes at most 2 arguments", .sah_bad
-.sah_bad_keyword:
-    SET_EXC exc_TypeError_type, \
-        "set_asyncgen_hooks() got an unexpected keyword argument"
 .sah_bad:
-    ; The error exit, with the pushes of whichever loop it left still out.
-    lea rsp, [rbp - SAH_FRAME - 8]
     RET_NULL
-    pop rbx
     leave
     ret
 END_FUNC sys_set_asyncgen_hooks_func
@@ -3106,3 +3124,8 @@ DEF_FUNC_LOCAL sys_setdlopenflags_func
     leave
     ret
 END_FUNC sys_setdlopenflags_func
+
+section .rodata
+CLINIC_SPEC interned_size_spec, "getunicodeinternedsize", 0, 0, 0, 0, \
+            "_only_immortal"
+CLINIC_SPEC asyncgen_hooks_spec, "", 0, 0, 2, 2, "firstiter", "finalizer"

@@ -12,8 +12,8 @@ C stack without running anything placed after it.
 
 import posix
 
-TMP = "/tmp/apython_pathlike"
-TMP2 = "/tmp/apython_pathlike2"
+TMP = "/tmp/apython_pathlike-%d" % posix.getpid()
+TMP2 = "/tmp/apython_pathlike2-%d" % posix.getpid()
 
 
 class P:
@@ -48,7 +48,7 @@ def check(label, fn):
         got = fn()
     except Exception as exc:
         got = type(exc).__name__ + ": " + str(exc)
-    print(label.ljust(34), repr(got))
+    print(label.ljust(34), repr(got).replace("-%d" % posix.getpid(), ""))
 
 
 def type_name(fn):

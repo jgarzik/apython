@@ -289,7 +289,8 @@ finally:
     sys.settrace(None)
 assert res == ["end"], res
 
-# Jumping from an 'opcode' event must fail with ValueError (on apython where opcode events fire)
+# Jumping from an 'opcode' event must fail with ValueError.  The events begin
+# with the first settrace() after a frame has asked, so this traces twice.
 def _op_target():
     x = 1
     y = 2
@@ -309,13 +310,13 @@ def _tr_op(frame, event, arg):
         return _tr_op
     return None
 
-sys.settrace(_tr_op)
-try:
-    _op_target()
-finally:
-    sys.settrace(None)
-if sys.implementation.name == "apython":
-    assert isinstance(_op_err[0], ValueError), _op_err[0]
+for _ in range(2):
+    sys.settrace(_tr_op)
+    try:
+        _op_target()
+    finally:
+        sys.settrace(None)
+assert isinstance(_op_err[0], ValueError), _op_err[0]
 print("flineno_ok")
 
 # ---------------------------------------------------------------------------

@@ -42,12 +42,12 @@ extern runtime_warn
 extern str_concat
 extern sys_modules_dict
 extern add_method_to_dict_checked
-extern add_new_staticmethod
+extern dict_add_new
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
 extern snprintf
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern bytes_like_ptr_len
 extern call_iternext
@@ -2717,6 +2717,12 @@ DEF_FUNC_LOCAL xp_feed_bytes, XFB_FRAME
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .try_bytes
+    mov [rbp - XFB_PTR], rsi
+    mov rdi, rsi
+    extern str_check_utf8
+    call str_check_utf8
+    ERR_M1 .fail
+    mov rsi, [rbp - XFB_PTR]
     ; Unicode str is stored as UTF-8 in PyStrObject.data: override any
     ; encoding="..." declaration in the XML prolog with UTF-8.
     lea rax, [rsi + PyStrObject.data]
@@ -3081,7 +3087,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
 
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_start]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_end
     or qword [rbp - XSE_FLAGS], EV_START
@@ -3090,7 +3096,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_end]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_sns
     or qword [rbp - XSE_FLAGS], EV_END
@@ -3099,7 +3105,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_start_ns]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_ens
     or qword [rbp - XSE_FLAGS], EV_START_NS
@@ -3108,7 +3114,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_end_ns]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_com
     or qword [rbp - XSE_FLAGS], EV_END_NS
@@ -3117,7 +3123,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_comment]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .c_pi
     or qword [rbp - XSE_FLAGS], EV_COMMENT
@@ -3126,7 +3132,7 @@ DEF_FUNC_LOCAL xp_method_setevents, XSE_FRAME
     mov rax, [rbp - XSE_ITEM]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel etp_ev_pi]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .bad_ev
     or qword [rbp - XSE_FLAGS], EV_PI
@@ -3278,7 +3284,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel tb_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]
@@ -3341,7 +3347,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel xp_method_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel etp_n_init]

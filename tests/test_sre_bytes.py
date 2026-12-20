@@ -11,8 +11,8 @@
 # substitutions, templates -- is built as that kind.
 #
 # This test has no CPython oracle, for the reason tests/test_sre.py gives:
-# it feeds hand-written SRE bytecode to _sre.compile, which does not validate
-# it, and CPython segfaults on some of it.  Every step asserts.
+# it feeds _sre.compile code that sets more marks than it declares, and
+# CPython segfaults on some of it.  Every step asserts.
 import _sre
 
 # MARK 0, LITERAL h e l l o, MARK 1, SUCCESS

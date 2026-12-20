@@ -14,12 +14,15 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
+extern cg_e_seq
 extern ast_at
+extern comp_error_node
 extern ast_span_at
 extern comp_keep
 extern ast_child
 extern ast_obj_at
 extern buf_free
+extern buf_slot
 extern buf_init
 extern buf_push_u32
 extern buf_reserve
@@ -37,7 +40,6 @@ extern sym_at
 extern cg_nameop
 extern comp_error
 
-extern ap_memcmp
 extern str_type
 extern bytes_type
 extern exc_SyntaxError_type
@@ -56,198 +58,172 @@ CE_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 section .text
 
 ;; ============================================================================
-;; cg_set_qualname(rdi = Comp*, rsi = CompUnit*, edx = scope index) -> nothing
-;;
-;; CPython's __qualname__: every enclosing scope's name, outermost first, each
-;; followed by "." if that scope is a class body and ".<locals>." otherwise,
-;; and then this unit's own name.  This compiler set it to the bare name, so a
-;; method compiled from source reported "m" where the same file's .pyc
-;; reported "C.m", and a nested function "i" rather than "o.<locals>.i".
-;; enum, dataclasses and every traceback read it.
-;;
-;; The chain comes from the SCOPE tree, not from a parent unit pointer: units
-;; are not linked to each other, and Comp.cur_unit is not maintained across
-;; the nesting.  The result is handed to the object arena, because
-;; CompUnit.qualname is a borrowed reference like the rest of them.
+;; cg_own_unit_above(rdi = Comp*, esi = scope index) -> eax = the innermost scope
+;;   around it that compiles to a code object of its own, or 0 when that is the
+;;   module.  An inlined comprehension does not count: what is written in one is
+;;   compiled into the unit the comprehension is part of.
 ;; ============================================================================
-SQ_COMP   equ 8
-SQ_UNIT   equ 16
-SQ_ACC    equ 24
-SQ_DEPTH  equ 32
-SQ_I      equ 40
-SQ_CHAIN  equ 40 + 16 * 8   ; the enclosing scope indices, innermost first
-SQ_TMP    equ SQ_CHAIN + 8  ; temporaries held across a call
-SQ_TMP2   equ SQ_CHAIN + 16
-SQ_FRAME  equ SQ_CHAIN + 24 ; 192 + 0 pushes, 16-aligned
-SQ_MAX    equ 16
-global cg_set_qualname
-DEF_FUNC cg_set_qualname, SQ_FRAME
-    mov [rbp - SQ_COMP], rdi
-    mov [rbp - SQ_UNIT], rsi
-    mov qword [rbp - SQ_DEPTH], 0
-
-    ; Walk out to the module, collecting the scopes in between.
-    mov esi, edx
-.sq_walk:
+OUA_SCOPE equ 8
+DEF_FUNC_LOCAL cg_own_unit_above, 8
+    push rbx
+    mov rbx, rdi
+.next:
+    mov rdi, rbx
+    call sym_at
+    mov esi, [rax + Scope.parent]
     test esi, esi
-    jz .sq_have_chain
-    mov rdi, [rbp - SQ_COMP]
+    jz .module
+    mov [rbp - OUA_SCOPE], rsi
+    mov rdi, rbx
     call sym_at
+    mov rsi, [rbp - OUA_SCOPE]
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .next
     cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .sq_have_chain
-    mov rdx, [rax + Scope.name]         ; this scope's own name (may be 0)
-    mov esi, [rax + Scope.parent]       ; the NEXT one out
-    test esi, esi
-    jz .sq_have_chain
-    ; If this scope's name was declared `global` in its enclosing scope, CPython
-    ; resets the qualname chain to the module root (no `<locals>` prefix).
-    test rdx, rdx
-    jz .sq_no_glob_chk
-    push rsi
-    sub rsp, 8
-    mov rdi, [rbp - SQ_COMP]
-    extern sym_get
-    call sym_get
-    add rsp, 8
-    pop rsi
-    and eax, SCOPE_MASK
-    shr eax, SCOPE_SHIFT
-    cmp eax, SYM_GLOBAL_EXPLICIT
-    je .sq_have_chain
-.sq_no_glob_chk:
-    mov rdi, [rbp - SQ_COMP]
-    push rsi
-    sub rsp, 8
-    call sym_at
-    add rsp, 8
-    pop rsi
-    cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .sq_have_chain
-    ; PEP 695 wraps a `def f[T]` or a `class C[T]` in a hidden function scope
-    ; that binds T.  It has no name and is not part of the qualname anywhere:
-    ; skip it instead of dropping the chain in .sq_drop (so
-    ; `class TopG[T]: class Nested[U]` produces "TopG.Nested" and generic
-    ; methods keep their class).  CPython's compiler_set_qualname skips the
-    ; same block.
-    push rsi
-    push rax
-    mov esi, [rax + Scope.node]
-    mov rdi, [rbp - SQ_COMP]
-    call ast_at
-    test rax, rax
-    jz .sq_not_wrapper
-    cmp byte [rax + AstNode.kind], AST_TYPEPARAMS
-    jne .sq_not_wrapper
-    pop rax
-    pop rsi
-    jmp .sq_walk                        ; skipped, and the walk goes on out
-.sq_not_wrapper:
-    pop rax
-    pop rsi
-    mov rcx, [rbp - SQ_DEPTH]
-    cmp rcx, SQ_MAX
-    jge .sq_have_chain                  ; deeper than any qualname anyone reads
-    lea rdx, [rbp - SQ_CHAIN]
-    mov [rdx + rcx*8], rsi
-    inc qword [rbp - SQ_DEPTH]
-    jmp .sq_walk
-
-.sq_have_chain:
-    cmp qword [rbp - SQ_DEPTH], 0
-    je .sq_done                         ; directly inside the module
-
-    ; Build outermost-first: name, separator, name, separator, ... own name.
-    lea rdi, [rel cg_qn_empty]
-    extern str_from_cstr_heap
-    call str_from_cstr_heap
-    mov [rbp - SQ_ACC], rax
-    mov rcx, [rbp - SQ_DEPTH]
-    mov [rbp - SQ_I], rcx
-
-.sq_build:
-    mov rcx, [rbp - SQ_I]
-    test rcx, rcx
-    jz .sq_own_name
-    dec rcx
-    mov [rbp - SQ_I], rcx
-    lea rdx, [rbp - SQ_CHAIN]
-    mov rsi, [rdx + rcx*8]
-    mov rdi, [rbp - SQ_COMP]
-    call sym_at
-    mov rsi, [rax + Scope.name]
-    test rsi, rsi
-    jz .sq_drop                         ; unnamed: give up rather than guess
-    mov rdi, [rbp - SQ_ACC]
-    extern str_concat
-    call str_concat           ; err: a scope's name is a str
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    extern obj_decref
-    call obj_decref
-    mov rax, [rbp - SQ_TMP]
-    mov [rbp - SQ_ACC], rax
-    test rax, rax
-    jz .sq_done
-
-    ; The separator this scope contributes.
-    lea rdx, [rbp - SQ_CHAIN]
-    mov rcx, [rbp - SQ_I]
-    mov rsi, [rdx + rcx*8]
-    mov rdi, [rbp - SQ_COMP]
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    je .sq_dot
-    lea rdi, [rel cg_qn_locals]
-    jmp .sq_sep
-.sq_dot:
-    lea rdi, [rel cg_qn_dot]
-.sq_sep:
-    call str_from_cstr_heap
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    mov rsi, rax
-    call str_concat           ; err: both strs were built from C strings just above
-    mov [rbp - SQ_TMP2], rax
-    mov rdi, [rbp - SQ_TMP]
-    call obj_decref
-    mov rdi, [rbp - SQ_ACC]
-    call obj_decref
-    mov rax, [rbp - SQ_TMP2]
-    mov [rbp - SQ_ACC], rax
-    test rax, rax
-    jz .sq_done
-    jmp .sq_build
-
-.sq_own_name:
-    mov rdi, [rbp - SQ_ACC]
-    mov rdx, [rbp - SQ_UNIT]
-    mov rsi, [rdx + CompUnit.name]
-    call str_concat           ; err: a scope's name is a str
-    mov [rbp - SQ_TMP], rax
-    mov rdi, [rbp - SQ_ACC]
-    call obj_decref
-    mov rax, [rbp - SQ_TMP]
-    test rax, rax
-    jz .sq_done
-    mov [rbp - SQ_ACC], rax
-
-    ; The arena owns it; CompUnit.qualname borrows, like every other name.
-    mov rdi, [rbp - SQ_COMP]
-    mov rsi, rax
-    call comp_keep
-    mov rax, [rbp - SQ_ACC]
-    mov rdx, [rbp - SQ_UNIT]
-    mov [rdx + CompUnit.qualname], rax
+    je .module
+    mov eax, esi
+    pop rbx
     leave
     ret
+.module:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC cg_own_unit_above
 
-.sq_drop:
-    mov rdi, [rbp - SQ_ACC]
+;; ============================================================================
+;; cg_set_qualname(rdi = Comp*, rsi = CompUnit*, edx = scope index) -> nothing
+;;
+;; CPython's __qualname__: the enclosing unit's, then ".<locals>" if that is a
+;; function or a lambda, then this unit's own name.  A unit directly inside the
+;; module has just its name, and so has a def or class whose name the enclosing
+;; block declares `global`.
+;;
+;; The scope tree says what encloses what -- units are not linked to each other
+;; -- and a unit is named before anything inside it is compiled, so each leaves
+;; its answer on its scope for the ones within.
+;;
+;; The scopes PEP 695 adds for type parameters and for their bounds are stepped
+;; over once, as CPython does: the parameters of C's method f are in f's, and f
+;; is C.f.
+;; ============================================================================
+SQ_PARENT equ 32
+SQ_SEP    equ 40
+SQ_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
+global cg_set_qualname
+DEF_FUNC cg_set_qualname, SQ_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, edx
+
+    mov esi, r13d
+    call cg_own_unit_above
+    test eax, eax
+    jz .note
+    mov [rbp - SQ_PARENT], rax
+    mov rdi, rbx
+    mov esi, eax
+    call sym_at
+    test dword [rax + Scope.flags], SCF_ANN_GENERIC | SCF_ANN_BOUND
+    jz .have_parent
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    call cg_own_unit_above
+    test eax, eax
+    jz .note
+    mov [rbp - SQ_PARENT], rax
+.have_parent:
+
+    ; `global f` in the enclosing block: f is the module's.
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    mov rdx, [rax + Scope.name]
+    test rdx, rdx
+    jz .join
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    extern sym_get
+    call sym_get
+    and eax, SCOPE_MASK
+    cmp eax, SYM_GLOBAL_EXPLICIT << SCOPE_SHIFT
+    je .note
+
+.join:
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_PARENT]
+    call sym_at
+    mov r13, rax
+    lea rdi, [rel cg_qn_dot]
+    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
+    je .sep_locals
+    cmp dword [rax + Scope.kind], SCOPE_FUNCTION
+    jne .have_sep
+    test dword [rax + Scope.flags], SCF_ANN_GENERIC | SCF_ANN_BOUND
+    jnz .have_sep
+.sep_locals:
+    lea rdi, [rel cg_qn_locals]
+.have_sep:
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - SQ_SEP], rax
+    mov rdi, [r13 + Scope.qualname]
+    mov rsi, rax
+    extern str_concat
+    call str_concat           ; err: two strs, which cannot fail
+    mov r13, rax
+    mov rdi, [rbp - SQ_SEP]
+    extern obj_decref
     call obj_decref
-.sq_done:
+    mov rdi, r13
+    mov rsi, [r12 + CompUnit.name]
+    call str_concat           ; err: two strs, which cannot fail
+    mov [rbp - SQ_SEP], rax
+    mov rdi, r13
+    call obj_decref
+    ; The arena owns it; CompUnit.qualname borrows, like every other name.
+    mov rdi, rbx
+    mov rsi, [rbp - SQ_SEP]
+    call comp_keep
+    mov rax, [rbp - SQ_SEP]
+    mov [r12 + CompUnit.qualname], rax
+
+.note:
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    mov rcx, [r12 + CompUnit.qualname]
+    mov [rax + Scope.qualname], rcx
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC cg_set_qualname
+
+;; ============================================================================
+;; cg_note_nested(rdi = CompUnit*) -> nothing
+;; Sets CO_NESTED on a unit whose scope is inside a function.
+;; ============================================================================
+global cg_note_nested
+DEF_FUNC cg_note_nested, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + CompUnit.comp]
+    mov esi, [rbx + CompUnit.scope]
+    call sym_at
+    test dword [rax + Scope.flags], SCF_NESTED
+    jz .done
+    or dword [rbx + CompUnit.flags], CO_NESTED
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC cg_note_nested
 
 ;; ============================================================================
 ;; cg_unit_init(rdi = CompUnit*, rsi = filename, rdx = name) -> nothing
@@ -274,6 +250,7 @@ DEF_FUNC cg_unit_init, CU_FRAME
     mov esi, 8
     call buf_init
     mov dword [rbx + CompUnit.cur_handler], -1
+    mov dword [rbx + CompUnit.nblocks], 0
     mov qword [rbx + CompUnit.comp], 0
     lea rdi, [rbx + CompUnit.labels]
     mov esi, 4
@@ -283,6 +260,12 @@ DEF_FUNC cg_unit_init, CU_FRAME
     call buf_init
     lea rdi, [rbx + CompUnit.names]
     mov esi, 8
+    call buf_init
+    lea rdi, [rbx + CompUnit.const_index]
+    mov esi, 4
+    call buf_init
+    lea rdi, [rbx + CompUnit.name_index]
+    mov esi, 4
     call buf_init
     lea rdi, [rbx + CompUnit.prefix]
     mov esi, 1
@@ -333,7 +316,11 @@ DEF_FUNC cg_unit_free, 8
     call buf_free
     lea rdi, [rbx + CompUnit.names]
     call buf_free
+    lea rdi, [rbx + CompUnit.name_index]
+    call buf_free
     lea rdi, [rbx + CompUnit.consts]
+    call buf_free
+    lea rdi, [rbx + CompUnit.const_index]
     call buf_free
     lea rdi, [rbx + CompUnit.labels]
     call buf_free
@@ -426,100 +413,21 @@ END_FUNC cg_emit
 ;; ============================================================================
 ;; cg_const(CompUnit *u, Value v) -> rax = index into co_consts
 ;;
-;; Deduplicates on the raw Value word.  That is exactly conservative: identical
-;; words are the same object or the same immediate, so nothing is merged that
-;; must stay distinct -- notably 1 and 1.0 and True, whose encodings differ,
-;; and 0.0 and -0.0, whose bit patterns do.  Two equal heap constants stay
-;; separate, which costs a slot and is never wrong.
+;; Equal constants share a slot.  comp_merge_const answers one Value for all of
+;; them, so comparing the raw words is enough -- and it keeps apart what == does
+;; not: 1, 1.0 and True, and 0.0 and -0.0.
 ;; ============================================================================
-;; ============================================================================
-;; cg_const(CompUnit *u, Value v) -> rax = index into co_consts
-;; Deduplicates by pointer identity and, for exact str/bytes constants, by
-;; byte content so repeated string/bytes literals share one co_consts slot.
-;; ============================================================================
-CGC_UNIT  equ 8
-CGC_VAL   equ 16
-CGC_TYPE  equ 24
-CGC_LEN   equ 32
-CGC_DATA  equ 40
-CGC_FRAME equ 40                ; + 3 pushes = 64, 16-aligned
-DEF_FUNC cg_const, CGC_FRAME
+DEF_FUNC cg_const, 8            ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
-    mov [rbp - CGC_UNIT], rdi
-    mov [rbp - CGC_VAL], rsi
-    mov qword [rbp - CGC_TYPE], 0
-
-    ; Check if rsi is an exact str or bytes object eligible for value dedup.
-    V_TEST_PTR rsi, rcx
-    ja .scan_start
-    mov rax, [rsi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .is_str
-    IS_TYPE rax, bytes_type
-    jne .scan_start
-    mov [rbp - CGC_TYPE], rax
-    mov rax, [rsi + PyBytesObject.ob_size]
-    mov [rbp - CGC_LEN], rax
-    lea rax, [rsi + PyBytesObject.data]
-    mov [rbp - CGC_DATA], rax
-    jmp .scan_start
-.is_str:
-    mov [rbp - CGC_TYPE], rax
-    mov rax, [rsi + PyStrObject.ob_size]
-    mov [rbp - CGC_LEN], rax
-    lea rax, [rsi + PyStrObject.data]
-    mov [rbp - CGC_DATA], rax
-
-.scan_start:
-    mov r12, [rbx + CompUnit.consts + Buf.len]
-    xor r13d, r13d
-.scan:
-    cmp r13, r12
-    jae .append
-    mov rdx, [rbx + CompUnit.consts + Buf.data]
-    mov rdi, [rdx + r13*8]
-    cmp rdi, [rbp - CGC_VAL]
-    je .found
-    mov rcx, [rbp - CGC_TYPE]
-    test rcx, rcx
-    jz .next
-    V_TEST_PTR rdi, rax
-    ja .next
-    cmp [rdi + PyObject.ob_type], rcx
-    jne .next
-    IS_TYPE rcx, str_type
-    jne .cmp_bytes
-    mov rdx, [rdi + PyStrObject.ob_size]
-    cmp rdx, [rbp - CGC_LEN]
-    jne .next
-    lea rdi, [rdi + PyStrObject.data]
-    jmp .do_memcmp
-.cmp_bytes:
-    mov rdx, [rdi + PyBytesObject.ob_size]
-    cmp rdx, [rbp - CGC_LEN]
-    jne .next
-    lea rdi, [rdi + PyBytesObject.data]
-.do_memcmp:
-    mov rsi, [rbp - CGC_DATA]
-    call ap_memcmp
-    test eax, eax
-    jz .found
-.next:
-    inc r13
-    jmp .scan
-.append:
+    mov rdi, [rbx + CompUnit.comp]
+    extern comp_merge_const
+    call comp_merge_const
     lea rdi, [rbx + CompUnit.consts]
-    mov rsi, [rbp - CGC_VAL]
-    call buf_push_ptr_local
-    mov r13, [rbx + CompUnit.consts + Buf.len]
-    dec r13
-.found:
-    mov rax, r13
-    pop r13
-    pop r12
+    lea rsi, [rbx + CompUnit.const_index]
+    mov rdx, rax
+    xor ecx, ecx
+    call buf_slot
     pop rbx
     leave
     ret
@@ -532,49 +440,12 @@ END_FUNC cg_const
 ;; interned into a fresh object at each occurrence, and without this co_names
 ;; would grow one entry per mention.
 ;; ============================================================================
-CN_STR   equ 16
-CN_I     equ 24
-CN_FRAME equ 24          ; + 3 pushes = 48
-DEF_FUNC cg_name, CN_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov [rbp - CN_STR], rsi
-    mov r12, [rbx + CompUnit.names + Buf.len]
-    xor r13d, r13d
-.scan:
-    cmp r13, r12
-    jae .append
-    mov rax, [rbx + CompUnit.names + Buf.data]
-    mov rdi, [rax + r13*8]
-    mov rsi, [rbp - CN_STR]
-    mov rdx, [rdi + PyStrObject.ob_size]
-    cmp rdx, [rsi + PyStrObject.ob_size]
-    jne .next
-    lea rdi, [rdi + PyStrObject.data]
-    lea rsi, [rsi + PyStrObject.data]
-    mov [rbp - CN_I], r13
-    call ap_memcmp
-    mov r13, [rbp - CN_I]
-    test eax, eax
-    jz .found
-.next:
-    inc r13
-    jmp .scan
-.append:
-    lea rdi, [rbx + CompUnit.names]
-    mov rsi, [rbp - CN_STR]
-    call buf_push_ptr_local
-    mov r13, [rbx + CompUnit.names + Buf.len]
-    dec r13
-.found:
-    mov rax, r13
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE cg_name
+    mov rdx, rsi
+    lea rsi, [rdi + CompUnit.name_index]
+    lea rdi, [rdi + CompUnit.names]
+    mov ecx, BSL_TEXT
+    jmp buf_slot
 END_FUNC cg_name
 
 ;; ============================================================================
@@ -681,6 +552,7 @@ DEF_FUNC cg_loop_push, 16
     mov [rax + LoopFrame.npop], edx
     mov edx, [rbx + CompUnit.finallys + Buf.len]
     mov [rax + LoopFrame.fdepth], edx
+    inc dword [rbx + CompUnit.nblocks]
     pop r12
     pop rbx
     leave
@@ -690,8 +562,28 @@ END_FUNC cg_loop_push
 ;; cg_loop_pop(rdi = CompUnit *u) -> nothing
 DEF_FUNC_BARE cg_loop_pop
     dec qword [rdi + CompUnit.loops + Buf.len]
+    dec dword [rdi + CompUnit.nblocks]
     ret
 END_FUNC cg_loop_pop
+
+;; ============================================================================
+;; cg_check_blocks(rdi = Comp *c, rsi = CompUnit *u, edx = node) -> eax = 1 ok, 0 error
+;; CPython gives each code object room for CO_MAXBLOCKS nested blocks: a loop,
+;; a with, a try body, a handler or a finally.  Call after opening one; the
+;; error is at `node`, the statement or clause that opened it.
+;; ============================================================================
+CO_MAXBLOCKS equ 21
+global cg_check_blocks
+DEF_FUNC_BARE cg_check_blocks
+    cmp dword [rsi + CompUnit.nblocks], CO_MAXBLOCKS
+    ja .ccb_over
+    mov eax, 1
+    ret
+.ccb_over:
+    mov esi, edx
+    CSTRING rdx, "too many statically nested blocks"
+    jmp comp_error_node         ; err: its 0 is this function's own
+END_FUNC cg_check_blocks
 
 ;; cg_loop_top(rdi = CompUnit *u) -> rax = LoopFrame*, or 0
 DEF_FUNC_BARE cg_loop_top
@@ -1470,8 +1362,8 @@ DEF_FUNC_LOCAL cg_e_name, CE_FRAME
     push rax                            ; 16-byte aligned
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__debug__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     pop rax
     pop rdx
@@ -2624,181 +2516,6 @@ DEF_FUNC cg_has_star, 8
 END_FUNC cg_has_star
 
 ;; ============================================================================
-;; cg_e_seq(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
-;;
-;; Without any unpacking this is just the elements followed by one BUILD_*.
-;; With a `*x` among them the container is built empty and extended, because
-;; BUILD_* takes a fixed count and cannot absorb an iterable of unknown length.
-;; A tuple takes the list route and is converted at the end, which is what
-;; CPython does and why INTRINSIC_LIST_TO_TUPLE exists.
-;; ============================================================================
-CS_I     equ 32
-CS_N     equ 40
-CS_LINE  equ 48
-CS_KIND  equ 56
-CS_OPEN  equ 64
-CS_ADD   equ 72
-CS_EXT   equ 80
-; The element being emitted.  It was a bare r14 -- which is the caller's, and
-; main keeps argv there across the compile, so a display anywhere in the file
-; handed back a different argv and the crash landed in sys.argv construction.
-CS_ELT   equ 88
-CS_FRAME equ 104         ; + 3 pushes = 128
-DEF_FUNC_LOCAL cg_e_seq, CS_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    movzx ecx, byte [rax + AstNode.kind]
-    mov [rbp - CS_KIND], rcx
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - CS_N], rcx
-    mov ecx, [rax + AstNode.lineno]
-    mov [rbp - CS_LINE], rcx
-
-    ; Pick the opcode trio for this container kind.
-    mov rax, [rbp - CS_KIND]
-    cmp eax, AST_LIST
-    je .as_list
-    cmp eax, AST_SET
-    je .as_set
-    ; a tuple
-    mov qword [rbp - CS_OPEN], OP_BUILD_LIST
-    mov qword [rbp - CS_ADD], OP_LIST_APPEND
-    mov qword [rbp - CS_EXT], OP_LIST_EXTEND
-    jmp .have_ops
-.as_list:
-    mov qword [rbp - CS_OPEN], OP_BUILD_LIST
-    mov qword [rbp - CS_ADD], OP_LIST_APPEND
-    mov qword [rbp - CS_EXT], OP_LIST_EXTEND
-    jmp .have_ops
-.as_set:
-    mov qword [rbp - CS_OPEN], OP_BUILD_SET
-    mov qword [rbp - CS_ADD], OP_SET_ADD
-    mov qword [rbp - CS_EXT], OP_SET_UPDATE
-.have_ops:
-
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, AST_STARRED
-    call cg_has_star
-    test eax, eax
-    jnz .unpacked
-    ; Large literals build incrementally so co_stacksize stays O(1).
-    cmp qword [rbp - CS_N], 32
-    ja .unpacked
-
-    ; The simple shape: every element, then one BUILD_*.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call cg_children
-    test eax, eax
-    jz .fail
-    mov rax, [rbp - CS_KIND]
-    mov esi, OP_BUILD_TUPLE
-    cmp eax, AST_TUPLE
-    je .emit_build
-    mov esi, OP_BUILD_LIST
-    cmp eax, AST_LIST
-    je .emit_build
-    mov esi, OP_BUILD_SET
-.emit_build:
-    mov rdi, r12
-    mov rdx, [rbp - CS_N]
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-    mov eax, 1
-    jmp .ret
-
-.unpacked:
-    mov rdi, r12
-    mov rsi, [rbp - CS_OPEN]
-    xor edx, edx
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-
-    mov qword [rbp - CS_I], 0
-.up_loop:
-    mov rax, [rbp - CS_I]
-    cmp rax, [rbp - CS_N]
-    jae .up_done
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
-    mov rdx, [rbp - CS_I]
-    mov rdi, rbx
-    call ast_child
-    mov [rbp - CS_ELT], rax
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_at
-    movzx eax, byte [rax + AstNode.kind]
-    cmp eax, AST_STARRED
-    je .up_star
-
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - CS_ELT]
-    call cg_expr
-    test eax, eax
-    jz .fail
-    mov rdi, r12
-    mov rsi, [rbp - CS_ADD]
-    mov edx, 1
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-    jmp .up_next
-
-.up_star:
-    mov rdi, rbx
-    mov rsi, [rbp - CS_ELT]
-    call ast_at
-    mov edx, [rax + AstNode.a]
-    mov rdi, rbx
-    mov rsi, r12
-    call cg_expr
-    test eax, eax
-    jz .fail
-    mov rdi, r12
-    mov rsi, [rbp - CS_EXT]
-    mov edx, 1
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-
-.up_next:
-    inc qword [rbp - CS_I]
-    jmp .up_loop
-.up_done:
-    ; A tuple was accumulated as a list; convert it.
-    cmp qword [rbp - CS_KIND], AST_TUPLE
-    jne .up_ok
-    mov rdi, r12
-    mov esi, OP_CALL_INTRINSIC_1
-    mov edx, INTRINSIC_LIST_TO_TUPLE
-    mov rcx, [rbp - CS_LINE]
-    call cg_emit
-.up_ok:
-    mov eax, 1
-    jmp .ret
-.fail:
-    xor eax, eax
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC cg_e_seq
-
-;; ============================================================================
 ;; cg_e_dict(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; The child list is key/value pairs; a `**m` entry occupies a pair whose value
 ;; slot is unused, so the walk stays uniform.  Runs of literal pairs are built
@@ -3329,6 +3046,5 @@ cg_expr_table:
 section .text
 
 section .rodata
-cg_qn_empty:  db "", 0
 cg_qn_dot:    db ".", 0
 cg_qn_locals: db ".<locals>.", 0

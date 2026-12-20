@@ -5,7 +5,16 @@
 %include "macros.inc"
 %include "object.inc"
 %include "sre.inc"
+%include "clinic.inc"
 
+section .rodata
+CLINIC_SPEC sre_spec_groups, "groups", 0, 0, 1, 1, "default"
+CLINIC_SPEC sre_spec_groupdict, "groupdict", 0, 0, 1, 1, "default"
+CLINIC_SPEC sre_spec_expand, "expand", 0, 1, 1, 1, "template"
+
+section .text
+
+extern clinic_bind
 extern dict_get
 extern dict_set
 extern set_exception
@@ -21,10 +30,7 @@ extern exc_TypeError_type
 extern exc_IndexError_type
 extern str_type
 extern type_type
-extern builtin_func_new
-extern sre_utf8_codepoint_to_byte
-extern method_new
-extern sre_strcmp
+extern str_cp_offset
 
 ;; ============================================================================
 ;; sre_match_new(SRE_State* state, SRE_PatternObject* pattern,
@@ -297,8 +303,7 @@ DEF_FUNC_LOCAL sre_match_repr, MRP_FRAME
     jbe .mrp_whole
     mov rdi, rax
     mov esi, 50
-    extern str_cp_offset
-    call str_cp_offset
+        call str_cp_offset
     mov rdx, rax
     jmp .mrp_copy
 .mrp_whole:
@@ -516,38 +521,15 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     ret
 
 .group_unicode:
-    ; Unicode mode: use shared UTF-8 walker to find byte offsets
-    mov rax, [rbx + SRE_MatchObject.string]
-    mov rsi, [rax + PyStrObject.ob_size]   ; total byte length
-    lea rdi, [rax + PyStrObject.data]
-
-    ; Find byte offset for start codepoint index (r12)
-    mov rdx, r12               ; target = start codepoint idx
-    xor ecx, ecx               ; start_byte = 0
-    xor r8d, r8d               ; start_cp = 0
-    push rdi                   ; save str ptr
-    push rsi                   ; save byte len
-    call sre_utf8_codepoint_to_byte
-    mov r14, rax               ; r14 = start byte offset
-
-    ; Find byte offset for end codepoint index (r13)
-    pop rsi                    ; restore byte len
-    pop rdi                    ; restore str ptr
-    mov rdx, r13               ; target = end codepoint idx
-    mov rcx, r14               ; start_byte = start offset
-    mov r8, r12                ; start_cp = start idx
-    call sre_utf8_codepoint_to_byte
-    ; rax = end byte offset, r14 = start byte offset
-
-    ; Create substring from byte offsets, from the live data -- see the note
-    ; at .group_ascii.
-    push rax
-    sub rsp, 8
-    mov rdi, rbx
-    call match_data_base
-    add rsp, 8
-    mov rdi, rax
-    pop rax
+    mov rdi, [rbx + SRE_MatchObject.string]
+    mov rsi, r12
+    call str_cp_offset
+    mov r14, rax
+    mov rdi, [rbx + SRE_MatchObject.string]
+    mov rsi, r13
+    call str_cp_offset
+    mov rdi, [rbx + SRE_MatchObject.string]
+    add rdi, PyStrObject.data
     add rdi, r14
     mov rsi, rax
     sub rsi, r14
@@ -744,7 +726,7 @@ END_FUNC sre_match_resolve_group_idx
 MG_TUPLE equ 8              ; the result tuple of the several-group form
 MG_I     equ 16             ; its fill index, across the calls
 MG_FRAME equ 24             ; + 3 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL sre_match_group_method, MG_FRAME
+DEF_FUNC sre_match_group_method, MG_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -847,11 +829,10 @@ END_FUNC sre_match_group_method
 ;; groups(default=None) — return all groups as a tuple.
 ;; ============================================================================
 GS_DEFAULT     equ 8
-GS_DEFAULT_TAG equ 16
 GS_I           equ 24            ; the group being filled, across the call
 GS_FRAME       equ 24            ; + 5 pushes = 64, 16-aligned
 
-DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
+DEF_FUNC sre_match_groups_method, GS_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -860,17 +841,17 @@ DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     push r15
 
     mov rbx, [rdi]             ; self = args[0] payload
-    lea r12, [rdi + ARG1]         ; user args
-    lea r13, [rsi - 1]         ; user nargs
-
-    ; default arg (default = None)
-    xor eax, eax
-    RET_NONE
-    cmp r13, 1
-    jb .groups_no_default
-    mov rax, [r12]             ; default Value
-.groups_no_default:
+    add rdi, ARG1
+    dec rsi
+    lea rdx, [rel sre_spec_groups]
+    lea rcx, [rbp - GS_DEFAULT]
+    call clinic_bind
+    ERR_M1 .groups_fail
+    cmp qword [rbp - GS_DEFAULT], 0
+    jne .groups_have_default
+    LOAD_NONE rax
     mov [rbp - GS_DEFAULT], rax
+.groups_have_default:
 
     ; Get number of groups
     mov rax, [rbx + SRE_MatchObject.pattern]
@@ -926,6 +907,10 @@ DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     ; Return empty tuple
     xor edi, edi
     call tuple_new
+    jmp .groups_out
+.groups_fail:
+    xor eax, eax
+.groups_out:
     pop r15
     pop r14
     pop r13
@@ -939,7 +924,7 @@ END_FUNC sre_match_groups_method
 ;; sre_match_start_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; start(group=0)
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -986,7 +971,7 @@ END_FUNC sre_match_start_method
 ;; sre_match_end_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; end(group=0)
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -1032,7 +1017,7 @@ END_FUNC sre_match_end_method
 ;; sre_match_span_method(self, args, nargs)
 ;; span(group=0) -> (start, end) tuple
 ;; ============================================================================
-DEF_FUNC_LOCAL sre_match_span_method
+DEF_FUNC sre_match_span_method
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1105,7 +1090,6 @@ GD_ENTRIES     equ 24
 GD_IDX         equ 32
 GD_CAP         equ 40
 GD_DEFAULT     equ 48
-GD_DEFAULT_TAG equ 56
 GD_FRAME       equ 64            ; + 4 pushes = 96, 16-aligned
 
 DEF_FUNC sre_match_groupdict_method, GD_FRAME
@@ -1118,14 +1102,17 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
     mov rax, [rdi]             ; self = args[0] payload
     mov [rbp - GD_SELF], rax
 
-    ; default arg (default = None)
-    LOAD_NONE rcx
-    lea rdx, [rsi - 1]        ; user nargs
-    cmp rdx, 1
-    jb .gd_no_default
-    mov rcx, [rdi + 8]        ; default Value
-.gd_no_default:
-    mov [rbp - GD_DEFAULT], rcx
+    add rdi, ARG1
+    dec rsi
+    lea rdx, [rel sre_spec_groupdict]
+    lea rcx, [rbp - GD_DEFAULT]
+    call clinic_bind
+    ERR_M1 .gd_fail
+    cmp qword [rbp - GD_DEFAULT], 0
+    jne .gd_have_default
+    LOAD_NONE rax
+    mov [rbp - GD_DEFAULT], rax
+.gd_have_default:
 
     ; Create result dict
     call dict_new
@@ -1216,6 +1203,7 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
     DECREF_V rax, rdx           ; the group's value
     mov rdi, [rbp - GD_RESULT]
     call obj_decref
+.gd_fail:
     xor eax, eax
     pop r14
     pop r13
@@ -1233,37 +1221,17 @@ EX_SELF   equ 8
 EX_TMPL   equ 16
 EX_FRAME  equ 32            ; + 0 pushes = 32
 
-DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
+DEF_FUNC sre_match_expand_method, EX_FRAME
     ; rdi = args (fat array), rsi = nargs
-    cmp rsi, 2
-    jne .ex_args
     mov rax, [rdi]
     mov [rbp - EX_SELF], rax
-    mov rax, [rdi + ARG1]
-    mov [rbp - EX_TMPL], rax
-
-    V_TEST_PTR rax, rcx
-    ja .ex_type
-    ; A str SUBCLASS is a str.  An exact-type compare here refused
-    ; m.expand(S(template)) for `class S(str)`, where CPython expands it and
-    ; hands back a plain str -- and a template is exactly the sort of thing a
-    ; program keeps in a str subclass of its own.
-    ; And a bytes template for a bytes pattern: the two kinds must agree, as
-    ; they do everywhere else in the engine.
-    mov rcx, [rax + PyObject.ob_type]
-    mov rdx, [rbp - EX_SELF]
-    mov rdx, [rdx + SRE_MatchObject.pattern]
-    cmp qword [rdx + SRE_PatternObject.is_bytes], 0
-    jne .ex_want_bytes
-    REQUIRE_STR_TYPE rcx, rdx, .ex_type
-    jmp .ex_kind_ok
-.ex_want_bytes:
-    extern bytes_type
-    IS_TYPE rcx, bytes_type
-    je .ex_kind_ok
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jz .ex_type
-.ex_kind_ok:
+    add rdi, ARG1
+    dec rsi
+    lea rdx, [rel sre_spec_expand]
+    lea rcx, [rbp - EX_TMPL]
+    call clinic_bind
+    ERR_M1 .ex_fail
+    mov rax, [rbp - EX_TMPL]
 
     mov rdi, rax
     mov rax, [rbp - EX_SELF]
@@ -1284,28 +1252,11 @@ DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
     leave
     ret
 
-.ex_type:
-    FAIL exc_TypeError_type, "expected str instance", .ex_fail
-.ex_args:
-    SET_EXC exc_TypeError_type, "expand() takes exactly one argument"
 .ex_fail:
     xor eax, eax
     leave
     ret
 END_FUNC sre_match_expand_method
-
-;; ============================================================================
-;; sre_match_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
-;; __copy__ / __deepcopy__ — match objects are effectively immutable.
-;; Returns self (INCREF'd).
-;; ============================================================================
-DEF_FUNC sre_match_copy_method
-    ; rdi = args (fat array), rsi = nargs
-    mov rax, [rdi]             ; self payload
-    INCREF rax
-    leave
-    ret
-END_FUNC sre_match_copy_method
 
 ;; ============================================================================
 ;; sre_match_subscript(self, key, key_tag) -> (rax, edx)
@@ -1348,302 +1299,6 @@ DEF_FUNC sre_match_method_getitem
     leave
     ret
 END_FUNC sre_match_method_getitem
-
-;; ============================================================================
-;; sre_match_getattr(PyObject* self, PyObject* name) -> rax = Value
-;; ============================================================================
-MGA_FUNC  equ 8             ; the builtin wrapper, released once bound
-MGA_BOUND equ 16            ; the bound method
-MGA_N     equ 24            ; regs: number of groups + 1
-MGA_OUTER equ 32            ; regs: the outer tuple
-MGA_I     equ 40            ; regs: the group being filled
-MGA_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC sre_match_getattr, MGA_FRAME
-    push rbx
-    push r12
-
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; name
-
-    lea rdi, [r12 + PyStrObject.data]
-
-    ; Check methods
-    lea rsi, [rel sm_group_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_group
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_groups_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_groups
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_groupdict_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_groupdict
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_start_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_start
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_end_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_end
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_span_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_span
-
-    ; Check attributes
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_re_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_re
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_string_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_string
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_pos_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_pos
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_endpos_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_endpos
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_lastindex_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_lastindex
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_lastgroup_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_lastgroup
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_regs_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_regs
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_expand_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_expand
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_copy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_copy
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel sm_deepcopy_str]
-    call sre_strcmp
-    test eax, eax
-    jz .mga_copy
-
-    ; Not found
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-    ; --- Methods (create bound methods) ---
-.mga_group:
-    lea rdi, [rel sre_match_group_method]
-    lea rsi, [rel sm_group_str]
-    jmp .mga_bind
-.mga_groups:
-    lea rdi, [rel sre_match_groups_method]
-    lea rsi, [rel sm_groups_str]
-    jmp .mga_bind
-.mga_groupdict:
-    lea rdi, [rel sre_match_groupdict_method]
-    lea rsi, [rel sm_groupdict_str]
-    jmp .mga_bind
-.mga_start:
-    lea rdi, [rel sre_match_start_method]
-    lea rsi, [rel sm_start_str]
-    jmp .mga_bind
-.mga_end:
-    lea rdi, [rel sre_match_end_method]
-    lea rsi, [rel sm_end_str]
-    jmp .mga_bind
-.mga_span:
-    lea rdi, [rel sre_match_span_method]
-    lea rsi, [rel sm_span_str]
-
-.mga_bind:
-    call builtin_func_new      ; rax = builtin func wrapper
-    mov rsi, rbx               ; rsi = self (match object)
-    mov rdi, rax               ; rdi = func
-    mov [rbp - MGA_FUNC], rax  ; save for DECREF
-    call method_new            ; rax = bound method
-    mov [rbp - MGA_BOUND], rax
-    mov rdi, [rbp - MGA_FUNC]  ; DECREF builtin func (method_new INCREF'd)
-    call obj_decref
-    mov rax, [rbp - MGA_BOUND]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-    ; --- Attributes ---
-.mga_re:
-    mov rax, [rbx + SRE_MatchObject.pattern]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_string:
-    mov rax, [rbx + SRE_MatchObject.string]
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_pos:
-    mov rax, [rbx + SRE_MatchObject.pos]
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_endpos:
-    mov rax, [rbx + SRE_MatchObject.endpos]
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_lastindex:
-    mov rax, [rbx + SRE_MatchObject.lastindex]
-    cmp rax, -1
-    je .mga_lastindex_none
-    V_PACK_I64 rax, rdx
-    pop r12
-    pop rbx
-    leave
-    ret
-.mga_lastindex_none:
-    xor eax, eax
-    RET_NONE
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_lastgroup:
-    mov rax, [rbx + SRE_MatchObject.lastgroup]
-    test rax, rax
-    jz .mga_lastgroup_none
-    INCREF rax
-    pop r12
-    pop rbx
-    leave
-    ret
-.mga_lastgroup_none:
-    xor eax, eax
-    RET_NONE
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_regs:
-    ; Build tuple of (start, end) tuples for all groups
-    mov rax, [rbx + SRE_MatchObject.pattern]
-    mov ecx, [rax + SRE_PatternObject.groups]
-    inc ecx                    ; ngroups = groups + 1
-    movsx rcx, ecx
-    mov [rbp - MGA_N], rcx
-
-    ; Create outer tuple
-    mov edi, ecx
-    call tuple_new
-    mov [rbp - MGA_OUTER], rax
-
-    mov qword [rbp - MGA_I], 0
-.mga_regs_loop:
-    mov rcx, [rbp - MGA_I]
-    cmp rcx, [rbp - MGA_N]
-    jge .mga_regs_done
-
-    ; Create inner tuple (2 elements)
-    mov edi, 2
-    call tuple_new
-    ; rax = inner tuple
-
-    ; Get start/end marks for group i
-    mov rcx, [rbp - MGA_I]
-    shl rcx, 1                 ; mark_index = i * 2
-    lea r10, [rbx + SRE_MatchObject.marks]
-    mov rdx, [r10 + rcx*8]     ; start
-    mov rcx, [r10 + rcx*8 + 8] ; end
-
-    mov r8, [rax + PyTupleObject.ob_item]
-    ; inner[0] = start, inner[1] = end
-    V_PACK_I64 rdx, r9
-    mov [r8], rdx
-    V_PACK_I64 rcx, r9
-    mov [r8 + 8], rcx
-
-    ; Set outer[i] = inner (heap ptr)
-    mov r10, [rbp - MGA_OUTER]
-    mov r10, [r10 + PyTupleObject.ob_item]       ; payloads
-    mov rcx, [rbp - MGA_I]
-    mov [r10 + rcx * 8], rax
-
-    inc qword [rbp - MGA_I]
-    jmp .mga_regs_loop
-
-.mga_regs_done:
-    mov rax, [rbp - MGA_OUTER]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.mga_expand:
-    lea rdi, [rel sre_match_expand_method]
-    lea rsi, [rel sm_expand_str]
-    jmp .mga_bind
-
-.mga_copy:
-    lea rdi, [rel sre_match_copy_method]
-    lea rsi, [rel sm_copy_str]
-    jmp .mga_bind
-END_FUNC sre_match_getattr
-
-; sre_strcmp is now shared from sre_pattern.asm (extern sre_strcmp)
 
 ;; ============================================================================
 ;; Type definition
@@ -1707,7 +1362,7 @@ sre_match_type:
     dq sre_match_repr          ; tp_str
     dq 0                       ; tp_hash
     dq 0                       ; tp_call
-    dq sre_match_getattr       ; tp_getattr
+    dq 0                       ; tp_getattr
     dq 0                       ; tp_setattr
     dq 0                       ; tp_richcompare
     dq 0                       ; tp_iter
@@ -1733,19 +1388,3 @@ sre_match_type:
 
 section .rodata
 sm_type_name:      db "re.Match", 0
-sm_group_str:      db "group", 0
-sm_groups_str:     db "groups", 0
-sm_groupdict_str:  db "groupdict", 0
-sm_start_str:      db "start", 0
-sm_end_str:        db "end", 0
-sm_span_str:       db "span", 0
-sm_re_str:         db "re", 0
-sm_string_str:     db "string", 0
-sm_pos_str:        db "pos", 0
-sm_endpos_str:     db "endpos", 0
-sm_lastindex_str:  db "lastindex", 0
-sm_lastgroup_str:  db "lastgroup", 0
-sm_regs_str:       db "regs", 0
-sm_expand_str:     db "expand", 0
-sm_copy_str:       db "__copy__", 0
-sm_deepcopy_str:   db "__deepcopy__", 0

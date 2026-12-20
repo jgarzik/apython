@@ -31,6 +31,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
@@ -38,6 +39,7 @@
 %include "errno.inc"
 
 
+extern type_add_slots
 extern bool_true
 extern bool_false
 extern ap_malloc
@@ -61,8 +63,7 @@ extern descr_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern gc_visit_inst_dict
-extern add_new_staticmethod
+extern dict_add_new
 extern builtin_func_new
 extern obj_as_index
 extern set_exception
@@ -74,7 +75,7 @@ extern exc_ValueError_type
 extern exc_OverflowError_type
 extern obj_is_true
 extern math_to_double
-extern ap_strcmp
+extern str_data_cmp
 extern snprintf
 extern builtin_func_new_checked
 extern interp_finalizing
@@ -91,6 +92,9 @@ extern rt_fork_gen
 extern rt_fork_reinit_lock
 extern rt_mutex_lock
 extern rt_mutex_unlock
+extern lock_hold
+extern lock_drop
+extern lock_forget
 extern tstate_list_lock
 extern thread_local_init_type
 extern thread_local_type
@@ -128,7 +132,8 @@ SIG_SETMASK             equ 2
 CLOCK_MONOTONIC         equ 1
 NS_PER_SEC              equ 1000000000
 SEM_SIZE                equ 32          ; sizeof(sem_t) on x86-64 glibc
-LOCK_ALLOC_SIZE         equ SEM_SIZE + 8 ; sem_t + 32-bit release guard futex
+LOCK_HOLDER             equ SEM_SIZE + 4 ; holder word (lock_hold, lock_drop)
+LOCK_ALLOC_SIZE         equ SEM_SIZE + 8 ; sem_t, 32-bit release guard, holder
 TSTATE_ALLOC            equ (ThreadState_size + 63) & ~63
 
 ; What start() hands the new thread.
@@ -146,7 +151,7 @@ struc PyOwnedLockObject
     OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
-    .pad:           resd 1  ; +60
+    .holder:        resd 1  ; +60: owner tid while held (lock_hold)
     .owner:         resq 1  ; +64
     .label:         resq 1  ; +72
     .fork_gen:      resq 1  ; +80
@@ -160,7 +165,7 @@ struc PyInternalLockObject
     OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
-    .pad:           resd 1  ; +60
+    .holder:        resd 1  ; +60: owner tid while held (lock_hold)
     .fork_gen:      resq 1  ; +64
 endstruc
 
@@ -171,8 +176,11 @@ struc PyThreadLockObject
     OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
-    .pad:           resd 1  ; +60
+    .holder:        resd 1  ; +60: owner tid while held (lock_hold)
 endstruc
+%if PyThreadLockObject.holder != LOCK_OBJ_HOLDER
+  %error PyThreadLockObject.holder moved: update LOCK_OBJ_HOLDER
+%endif
 
 ; Native _thread.RLock object: reentrant lock with POSIX semaphore, owner
 ; pthread_t, and recursion count. Subclassable, GC-tracked, weakrefable.
@@ -183,6 +191,8 @@ struc PyThreadRLockObject
     .sem_init:      resd 1  ; +60
     .owner:         resq 1  ; +64
     .count:         resq 1  ; +72
+    .holder:        resd 1  ; +80: owner tid while held (lock_hold)
+    .pad:           resd 1
 endstruc
 
 section .data
@@ -290,6 +300,13 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     call native_asyncio_clear_running_loop
     extern sre_cpcache_clear_thread
     call sre_cpcache_clear_thread
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.ts_context]
+    inc qword [gs:ThreadState.ts_context_ver]   ; what was read from it is stale
+    test rdi, rdi
+    jz .te_no_context
+    call obj_decref
+.te_no_context:
     mov rdi, [gs:ThreadState.ts_import_ns_portions]
     test rdi, rdi
     jz .te_no_ns_portions
@@ -478,6 +495,7 @@ TS_TID    equ 8                 ; pthread_t
 TS_ATTR   equ 72                ; pthread_attr_t, 56 bytes, in 64
 TS_NEWSET equ 200               ; sigset_t, 128 bytes: everything
 TS_OLDSET equ 328               ; sigset_t: the mask to put back
+TC_STACK_ROOM equ 16 << 20      ; the usual stack of 8 MiB, and what goes with it
 TS_RC     equ 336               ; what pthread_create answered
 TS_FRAME  equ 336               ; + 2 pushes = 352, 16-aligned
 DEF_FUNC_LOCAL tc_start, TS_FRAME
@@ -554,6 +572,23 @@ DEF_FUNC_LOCAL tc_start, TS_FRAME
     mov rcx, rbx
     call pthread_create
     mov [rbp - TS_RC], rax
+.ts_answered:
+    cmp eax, 11                 ; EAGAIN: perhaps no address space for the stack
+    jne .ts_created
+    mov rdi, [rel tc_stack_size]
+    add rdi, TC_STACK_ROOM
+    extern ap_span_give
+    call ap_span_give
+    test eax, eax
+    jz .ts_created              ; there is none to give, so the answer stands
+    lea rdi, [rbp - TS_TID]
+    lea rsi, [rbp - TS_ATTR]
+    lea rdx, [rel thread_entry]
+    mov rcx, rbx
+    call pthread_create
+    mov [rbp - TS_RC], rax
+    jmp .ts_answered
+.ts_created:
 
     mov edi, SIG_SETMASK
     lea rsi, [rbp - TS_OLDSET]
@@ -726,6 +761,11 @@ DEF_FUNC_LOCAL tc_lock_new, LN_FRAME
     call ap_malloc
     mov rbx, rax
     mov dword [rbx + SEM_SIZE], 0       ; release guard futex = unlocked
+    mov dword [rbx + LOCK_HOLDER], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + LOCK_HOLDER]           ; ordered by the semaphore
+    HG_DISABLE_CHECKING rcx, 4
+%endif
     mov rdi, rax
     xor esi, esi                ; not shared between processes
     mov edx, 1                  ; one holder at a time
@@ -747,7 +787,9 @@ DEF_FUNC_LOCAL tc_lock_free, LF_FRAME
     call tc_int_arg
     ERR_M1 .fail
     mov rbx, rax
-    mov rdi, rax
+    lea rdi, [rax + LOCK_HOLDER]
+    call lock_drop
+    mov rdi, rbx
     call sem_destroy
     mov rdi, rbx
     call ap_free
@@ -772,6 +814,12 @@ DEF_FUNC_LOCAL tc_lock_reinit
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + LOCK_HOLDER]
+    call lock_drop
+    add rsp, 8
+    pop rax
     mov dword [rax + SEM_SIZE], 0
     mov rdi, rax
     xor esi, esi
@@ -826,7 +874,7 @@ DEF_FUNC_LOCAL sem_acquire_ns, SAN_FRAME
     mov [rbp - SAN_TS + 8], rdx
 
 .san_wait:
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     cmp qword [rbp - SAN_TMO], 0
     jl .san_forever
     mov rdi, rbx
@@ -859,11 +907,6 @@ DEF_FUNC_LOCAL sem_acquire_ns, SAN_FRAME
     leave
     ret
 .san_taken:
-    cmp qword [gs:ThreadState.ts_brc_len], 0
-    je .san_taken_ret
-    mov rdi, [gs:ThreadState.ts_self]
-    call brc_drain_thread
-.san_taken_ret:
     lea rax, [rel bool_true]
     INCREF rax
     pop rbx
@@ -876,6 +919,38 @@ DEF_FUNC_LOCAL sem_acquire_ns, SAN_FRAME
     leave
     ret
 END_FUNC sem_acquire_ns
+
+;; lock_acquire_ns(rdi = sem_t* of a Lock, rsi = timeout_ns) -> as sem_acquire_ns
+;; Fails: 0
+LAN_NS    equ 8
+LAN_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL lock_acquire_ns, LAN_FRAME
+    push rbx
+    mov rbx, rdi
+    test rsi, rsi
+    jz .lan_acquire
+    mov eax, [gs:ThreadState.ts_tid]
+    cmp [rbx + LOCK_HOLDER], eax
+    jne .lan_acquire
+    ; Blocking on a lock this thread holds: only another thread can end that,
+    ; so it is a signal.
+    mov [rbp - LAN_NS], rsi
+    lea rdi, [rbx + LOCK_HOLDER]
+    call lock_forget
+    mov rsi, [rbp - LAN_NS]
+.lan_acquire:
+    mov rdi, rbx
+    call sem_acquire_ns         ; err: 0 is not bool_true, returned below
+    CMP_SYM rax, bool_true
+    jne .lan_ret
+    lea rdi, [rbx + LOCK_HOLDER]
+    call lock_hold
+    lea rax, [rel bool_true]    ; immortal
+.lan_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC lock_acquire_ns
 
 ;; ============================================================================
 ;; _threadcore.lock_acquire(handle, timeout_ns) -> True if taken, else False
@@ -896,7 +971,7 @@ DEF_FUNC_LOCAL tc_lock_acquire, LA_FRAME
     ERR_M1 .la_fail
     mov rdi, rax
     mov rsi, [rbp - LA_TMO]
-    call sem_acquire_ns         ; err: 0 propagated directly
+    call lock_acquire_ns        ; err: 0 propagated directly
     pop rbx
     leave
     ret
@@ -908,14 +983,17 @@ DEF_FUNC_LOCAL tc_lock_acquire, LA_FRAME
 END_FUNC tc_lock_acquire
 
 ;; ============================================================================
-;; sem_release_raw(rdi = sem_t* followed by 32-bit guard futex) -> None or 0
+;; sem_release_raw(rdi = sem_t* followed by 32-bit guard futex, rsi = holder
+;; word*) -> None or 0
 ;; Fails: 0
 ;; ============================================================================
 SRR_VAL   equ 8
-SRR_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+SRR_HOLD  equ 16
+SRR_FRAME equ 24                ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL sem_release_raw, SRR_FRAME
     push rbx
     mov rbx, rdi
+    mov [rbp - SRR_HOLD], rsi
     lea rdi, [rbx + SEM_SIZE]
     call rt_mutex_lock
     mov rdi, rbx
@@ -923,6 +1001,8 @@ DEF_FUNC_LOCAL sem_release_raw, SRR_FRAME
     call sem_getvalue
     cmp dword [rbp - SRR_VAL], 0
     jg .srr_unlocked
+    mov rdi, [rbp - SRR_HOLD]
+    call lock_drop              ; before the post: the next holder writes it
     mov rdi, rbx
     call sem_post
     lea rdi, [rbx + SEM_SIZE]
@@ -950,6 +1030,7 @@ DEF_FUNC_LOCAL tc_lock_release
     call tc_int_arg
     ERR_M1 .fail
     mov rdi, rax
+    lea rsi, [rax + LOCK_HOLDER]
     call sem_release_raw        ; err: 0 propagated directly
     leave
     ret
@@ -1092,7 +1173,11 @@ DEF_FUNC_LOCAL tc_owned_lock_new, OLN_FRAME
     lea rax, [rel owned_lock_type]
     mov [rbx + PyObject.ob_type], rax
     mov dword [rbx + PyOwnedLockObject.guard], 0
-    mov dword [rbx + PyOwnedLockObject.pad], 0
+    mov dword [rbx + PyOwnedLockObject.holder], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + PyOwnedLockObject.holder]           ; ordered by the semaphore
+    HG_DISABLE_CHECKING rcx, 4
+%endif
     mov qword [rbx + PyOwnedLockObject.owner], 0
     mov rax, [rel rt_fork_gen]
     mov [rbx + PyOwnedLockObject.fork_gen], rax
@@ -1196,6 +1281,8 @@ DEF_FUNC_LOCAL ol_enter, OLE_FRAME
     lea rdi, [rbx + PyOwnedLockObject.guard]
     call rt_mutex_lock
     mov [rbx + PyOwnedLockObject.owner], r12
+    lea rdi, [rbx + PyOwnedLockObject.holder]
+    call lock_hold
     lea rdi, [rbx + PyOwnedLockObject.guard]
     call rt_mutex_unlock
     RET_NONE
@@ -1270,6 +1357,8 @@ DEF_FUNC_LOCAL ol_exit, OLX_FRAME
     cmp dword [rbp - OLX_VAL], 0
     jg .olx_unlocked
     mov qword [rbx + PyOwnedLockObject.owner], 0
+    lea rdi, [rbx + PyOwnedLockObject.holder]
+    call lock_drop
     lea rdi, [rbx + PyOwnedLockObject.sem]
     call sem_post
     lea rdi, [rbx + PyOwnedLockObject.guard]
@@ -1340,7 +1429,11 @@ DEF_FUNC_LOCAL tc_internal_lock_new, ILN_FRAME
     lea rax, [rel internal_lock_type]
     mov [rbx + PyObject.ob_type], rax
     mov dword [rbx + PyInternalLockObject.guard], 0
-    mov dword [rbx + PyInternalLockObject.pad], 0
+    mov dword [rbx + PyInternalLockObject.holder], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + PyInternalLockObject.holder]           ; ordered by the semaphore
+    HG_DISABLE_CHECKING rcx, 4
+%endif
     mov rax, [rel rt_fork_gen]
     mov [rbx + PyInternalLockObject.fork_gen], rax
     lea rdi, [rbx + PyInternalLockObject.sem]
@@ -1412,6 +1505,8 @@ DEF_FUNC_LOCAL il_enter, ILE_FRAME
     leave
     ret
 .ile_acquired:
+    lea rdi, [rbx + PyInternalLockObject.holder]
+    call lock_hold
     RET_NONE
     pop rbx
     leave
@@ -1432,6 +1527,8 @@ DEF_FUNC_LOCAL il_exit, ILX_FRAME
     call sem_getvalue
     cmp dword [rbp - ILX_VAL], 0
     jg .ilx_unlocked
+    lea rdi, [rbx + PyInternalLockObject.holder]
+    call lock_drop
     lea rdi, [rbx + PyInternalLockObject.sem]
     call sem_post
     lea rdi, [rbx + PyInternalLockObject.guard]
@@ -1459,6 +1556,8 @@ TLD_FRAME equ 8                 ; + 1 push = 16, 16-aligned
 DEF_FUNC_LOCAL tl_dealloc, TLD_FRAME
     push rbx
     mov rbx, rdi
+    lea rdi, [rbx + PyThreadLockObject.holder]
+    call lock_drop              ; Condition.wait abandons held waiters
     lea rdi, [rbx + PyThreadLockObject.sem]
     call sem_destroy
     mov rdi, rbx
@@ -1511,7 +1610,11 @@ DEF_FUNC_LOCAL tc_allocate_lock, TAL_FRAME
     lea rax, [rel thread_lock_type]
     mov [rbx + PyObject.ob_type], rax
     mov dword [rbx + PyThreadLockObject.guard], 0
-    mov dword [rbx + PyThreadLockObject.pad], 0
+    mov dword [rbx + PyThreadLockObject.holder], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + PyThreadLockObject.holder]           ; ordered by the semaphore
+    HG_DISABLE_CHECKING rcx, 4
+%endif
     lea rdi, [rbx + PyThreadLockObject.sem]
     xor esi, esi
     mov edx, 1
@@ -1528,6 +1631,19 @@ DEF_FUNC_LOCAL tc_allocate_lock, TAL_FRAME
     leave
     ret
 END_FUNC tc_allocate_lock
+
+;; tc_sentinel_lock(rdi = args, rsi = nargs) -> rax = PyThreadLockObject* or 0
+;; Fails: 0
+;;
+;; The lock a thread holds until it exits.  It defers no merge (lock_hold).
+DEF_FUNC_LOCAL tc_sentinel_lock
+    call tc_allocate_lock
+    ERR_NULL .tsl_ret
+    mov dword [rax + PyThreadLockObject.holder], LOCK_UNTRACKED
+.tsl_ret:
+    leave
+    ret
+END_FUNC tc_sentinel_lock
 
 ;; tl_parse_acquire_args(rdi = args, rsi = nargs, rdx = out_ns_ptr) -> eax = 1 ok, 0 err
 ;; Parses acquire(self, blocking=True, timeout=-1) for both lock and RLock.
@@ -1587,7 +1703,7 @@ DEF_FUNC_LOCAL tl_parse_acquire_args, TLA_FRAME
     mov rdi, [rax + rbx*8]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel tl_kw_blocking]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tla_kw_is_blk
     mov rax, [rbp - TLA_KW]
@@ -1595,7 +1711,7 @@ DEF_FUNC_LOCAL tl_parse_acquire_args, TLA_FRAME
     mov rdi, [rax + rbx*8]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel tl_kw_timeout]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tla_kw_is_tmo
     SET_EXC exc_TypeError_type, "acquire() got an unexpected keyword argument"
@@ -1713,7 +1829,7 @@ DEF_FUNC_LOCAL tl_acquire, TLAQ_FRAME
     mov rdi, [rbp - TLAQ_SELF]
     lea rdi, [rdi + PyThreadLockObject.sem]
     mov rsi, [rbp - TLAQ_NS]
-    call sem_acquire_ns         ; err: 0 propagated directly
+    call lock_acquire_ns        ; err: 0 propagated directly
     leave
     ret
 .tlaq_fail:
@@ -1727,6 +1843,7 @@ END_FUNC tl_acquire
 DEF_FUNC_LOCAL tl_release
     NO_KEYWORDS_RET "release() takes no keyword arguments", .tlrel_fail
     mov rdi, [rdi + ARG0]
+    lea rsi, [rdi + PyThreadLockObject.holder]
     lea rdi, [rdi + PyThreadLockObject.sem]
     call sem_release_raw        ; err: 0 propagated directly
     leave
@@ -1742,6 +1859,7 @@ END_FUNC tl_release
 DEF_FUNC_LOCAL tl_exit
     NO_KEYWORDS_RET "__exit__() takes no keyword arguments", .tlx_fail
     mov rdi, [rdi + ARG0]
+    lea rsi, [rdi + PyThreadLockObject.holder]
     lea rdi, [rdi + PyThreadLockObject.sem]
     call sem_release_raw        ; err: 0 propagated directly
     leave
@@ -1781,6 +1899,12 @@ END_FUNC tl_locked
 DEF_FUNC_LOCAL tl_reinit
     NO_KEYWORDS_RET "_at_fork_reinit() takes no keyword arguments", .tlri_fail
     mov rax, [rdi + ARG0]
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyThreadLockObject.holder]
+    call lock_drop
+    add rsp, 8
+    pop rax
     mov dword [rax + PyThreadLockObject.guard], 0
     lea rdi, [rax + PyThreadLockObject.sem]
     xor esi, esi
@@ -1800,37 +1924,13 @@ END_FUNC tl_reinit
 ;; ============================================================================
 
 ;; rl_traverse(rdi = PyThreadRLockObject*) -> void
-RLT_FRAME equ 8                 ; + 3 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL rl_traverse, RLT_FRAME
+DEF_FUNC_LOCAL rl_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .rlt_done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyThreadRLockObject_size
-.rlt_loop:
-    cmp r13, r12
-    jae .rlt_done
-    mov rcx, [rbx + PyObject.ob_type]
-    cmp r13, [rcx + PyTypeObject.tp_dictoffset]
-    je .rlt_dict
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    jmp .rlt_next
-.rlt_dict:
-    mov rdi, [rbx + r13]
-    call gc_visit_inst_dict
-.rlt_next:
-    add r13, 8
-    jmp .rlt_loop
-.rlt_done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyThreadRLockObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -1877,6 +1977,9 @@ RLD_FRAME equ 8                 ; + 1 push = 16, 16-aligned
 DEF_FUNC_LOCAL rl_dealloc, RLD_FRAME
     push rbx
     mov rbx, rdi
+    lea rdi, [rbx + PyThreadRLockObject.holder]
+    call lock_drop
+    mov rdi, rbx
     call gc_untrack
     mov rdi, rbx
     call rl_clear
@@ -1920,6 +2023,11 @@ DEF_FUNC_LOCAL rl_new, RLN_FRAME
     mov dword [r12 + PyThreadRLockObject.sem_init], 0
     mov qword [r12 + PyThreadRLockObject.owner], 0
     mov qword [r12 + PyThreadRLockObject.count], 0
+    mov dword [r12 + PyThreadRLockObject.holder], 0
+%ifdef HELGRIND
+    lea rcx, [r12 + PyThreadRLockObject.holder]           ; ordered by the semaphore
+    HG_DISABLE_CHECKING rcx, 4
+%endif
     lea rdi, [r12 + PyThreadRLockObject.sem]
     xor esi, esi
     mov edx, 1
@@ -2028,6 +2136,12 @@ DEF_FUNC_LOCAL rl_acquire, RLA_FRAME
     ERR_NULL .rla_fail
     CMP_SYM rax, bool_true
     jne .rla_ret
+    push rax
+    sub rsp, 8
+    lea rdi, [rbx + PyThreadRLockObject.holder]
+    call lock_hold
+    add rsp, 8
+    pop rax
     mov [rbx + PyThreadRLockObject.owner], r12
     mov qword [rbx + PyThreadRLockObject.count], 1
 .rla_ret:
@@ -2059,6 +2173,7 @@ DEF_FUNC_LOCAL rl_release_impl, RLRI_FRAME
     dec qword [rbx + PyThreadRLockObject.count]
     jnz .rlr_ok
     mov qword [rbx + PyThreadRLockObject.owner], 0
+    lea rsi, [rbx + PyThreadRLockObject.holder]
     lea rdi, [rbx + PyThreadRLockObject.sem]
     call sem_release_raw        ; err: 0 propagated directly
     pop rbx
@@ -2120,6 +2235,7 @@ DEF_FUNC_LOCAL rl_release_save, RLRS_FRAME
     mov r13, [rbx + PyThreadRLockObject.owner]
     mov qword [rbx + PyThreadRLockObject.count], 0
     mov qword [rbx + PyThreadRLockObject.owner], 0
+    lea rsi, [rbx + PyThreadRLockObject.holder]
     lea rdi, [rbx + PyThreadRLockObject.sem]
     call sem_release_raw
     ERR_NULL .rlrs_fail
@@ -2273,7 +2389,7 @@ DEF_FUNC_LOCAL rl_acquire_restore, RLAR_FRAME
     test eax, eax
     jz .rlar_acquired
 .rlar_wait:
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     lea rdi, [rbx + PyThreadRLockObject.sem]
     call sem_wait
     mov dword [rbp - RLAR_ERR], 0
@@ -2293,11 +2409,8 @@ DEF_FUNC_LOCAL rl_acquire_restore, RLAR_FRAME
     jmp .rlar_fail
 
 .rlar_acquired:
-    cmp qword [gs:ThreadState.ts_brc_len], 0
-    je .rlar_store
-    mov rdi, [gs:ThreadState.ts_self]
-    call brc_drain_thread
-.rlar_store:
+    lea rdi, [rbx + PyThreadRLockObject.holder]
+    call lock_hold
     mov [rbx + PyThreadRLockObject.owner], r13
     mov [rbx + PyThreadRLockObject.count], r12
     RET_NONE
@@ -2394,6 +2507,12 @@ END_FUNC rl_recursion_count
 DEF_FUNC_LOCAL rl_reinit
     NO_KEYWORDS_RET "_at_fork_reinit() takes no keyword arguments", .rlrei_fail
     mov rax, [rdi + ARG0]
+    push rax
+    sub rsp, 8
+    lea rdi, [rax + PyThreadRLockObject.holder]
+    call lock_drop
+    add rsp, 8
+    pop rax
     mov dword [rax + PyThreadRLockObject.guard], 0
     mov dword [rax + PyThreadRLockObject.sem_init], 1
     mov qword [rax + PyThreadRLockObject.owner], 0
@@ -2553,7 +2672,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rax, [rel thread_lock_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
-    call type_stamp_methods
+    mov esi, SL_REPR
+    call type_add_slots
 .tmc_tl_ready:
 
     ; Initialize thread_rlock_type (_thread.RLock) tp_dict once
@@ -2564,7 +2684,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     mov rbx, rax
     mov rdi, rbx
     lea rsi, [rel rl_new]
-    call add_new_staticmethod
+    call dict_add_new
     mov rdi, rbx
     lea rsi, [rel tl_n_acquire]
     lea rdx, [rel rl_acquire]
@@ -2638,7 +2758,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rax, [rel thread_rlock_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
-    call type_stamp_methods
+    mov esi, SL_REPR
+    call type_add_slots
 .tmc_rl_ready:
 
     call thread_local_init_type
@@ -2675,6 +2796,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_count,          tc_n_count
     MODULE_ADD_FUNC tc_set_stack_size, tc_n_set_stack_size
     MODULE_ADD_FUNC tc_thread_dict,    tc_n_thread_dict
+    MODULE_ADD_FUNC tc_sentinel_lock,  tc_n_sentinel_lock
     MODULE_ADD_FUNC tc_interrupt_main, tc_n_interrupt_main
     MODULE_ADD_FUNC tc_lock_new,       tc_n_lock_new
     MODULE_ADD_FUNC tc_lock_free,      tc_n_lock_free
@@ -2687,9 +2809,10 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
 
-    ; Export _thread.allocate_lock (0 args, __module__ = "_thread") and LockType
+    ; _thread.allocate_lock and its older name, and LockType
+%macro ADD_ALLOCATE 1
     lea rdi, [rel tc_allocate_lock]
-    lea rsi, [rel tl_n_allocate_lock]
+    lea rsi, [rel %1]
     xor edx, edx
     xor ecx, ecx
     call builtin_func_new_checked
@@ -2697,7 +2820,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     lea rdi, [rel tc_mod_thread]
     call str_from_cstr_heap
     mov [rbx + PyBuiltinObject.func_module], rax
-    lea rdi, [rel tl_n_allocate_lock]
+    lea rdi, [rel %1]
     call str_intern_cstr
     mov rdi, r12
     mov rsi, rax
@@ -2705,6 +2828,9 @@ DEF_FUNC thread_module_create, TMC_FRAME
     call dict_set_str           ; err: new module dict
     mov rdi, rbx
     call obj_decref
+%endmacro
+    ADD_ALLOCATE tl_n_allocate_lock
+    ADD_ALLOCATE tl_n_allocate
 
     lea rdi, [rel tl_n_LockType]
     call str_intern_cstr
@@ -2841,7 +2967,7 @@ thread_lock_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in thread_module_create)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_WEAKREF | TYPE_FLAG_IMMUTABLETYPE ; tp_flags
+    dq TYPE_FLAG_WEAKREF | TYPE_FLAG_IMMUTABLETYPE | TYPE_FLAG_FINAL ; tp_flags
     dq 0                                ; tp_bases
     dq 0                                ; tp_traverse
     dq 0                                ; tp_clear
@@ -2908,6 +3034,7 @@ rl_s_locked:          db "locked", 0
 rl_s_unlocked:        db "unlocked", 0
 rl_fmt_repr:          db "<%s %s object owner=%ld count=%lu at 0x%lx>", 0
 tl_n_allocate_lock:   db "allocate_lock", 0
+tl_n_allocate:        db "allocate", 0
 tl_n_LockType:        db "LockType", 0
 tl_n_acquire:         db "acquire", 0
 tl_n_acquire_lock:    db "acquire_lock", 0
@@ -2924,9 +3051,10 @@ tc_mod_thread:        db "_thread", 0
 tc_n_start:           db "start", 0
 tc_n_get_ident:       db "get_ident", 0
 tc_n_get_native_id:   db "get_native_id", 0
-tc_n_count:           db "count", 0
+tc_n_count:           db "_count", 0
 tc_n_set_stack_size:  db "set_stack_size", 0
 tc_n_thread_dict:     db "thread_dict", 0
+tc_n_sentinel_lock:   db "sentinel_lock", 0
 tc_n_interrupt_main:  db "interrupt_main", 0
 tc_n_lock_new:        db "lock_new", 0
 tc_n_lock_free:       db "lock_free", 0

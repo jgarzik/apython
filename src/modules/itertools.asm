@@ -5,7 +5,10 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 
+extern int_add
+extern obj_as_index_object
 extern ap_malloc
 extern gc_alloc
 extern gc_track
@@ -22,7 +25,6 @@ extern tuple_new
 extern list_from_iterable
 extern obj_richcompare_bool
 extern set_exception
-extern int_type
 extern int_to_i64
 extern list_method_sort
 extern type_type
@@ -118,7 +120,7 @@ END_FUNC call_iternext
 ;; pending as an error, so the iterator clears it before handing NULL back.
 ;; Clobbers the caller-saved registers.
 ;; ============================================================================
-DEF_FUNC_LOCAL clear_stopiteration
+DEF_FUNC clear_stopiteration
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .cs_done
@@ -335,72 +337,25 @@ END_FUNC get_iterator_opt
 ;; iterable first and raises TypeError).  If 0 with current_exception != 0,
 ;; __index__ itself raised and the caller propagates it.
 ;; ============================================================================
-DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
-    push rbx
-    V_IS_INT rdi, rax
-    jae .eps_smallint
-    V_TEST_PTR rdi, rax
-    ja .eps_not_int
-    mov rbx, rdi
-    mov rax, [rbx + PyObject.ob_type]
-    IS_TYPE rax, int_type
-    je .eps_exact_int
-    extern bool_type
-    IS_TYPE rax, bool_type
-    je .eps_bool
+EPS_VAL   equ 8
+EPS_FRAME equ 16
+DEF_FUNC_LOCAL enum_parse_start, EPS_FRAME ; + 0 pushes = 16, 16-aligned
+    mov [rbp - EPS_VAL], rdi
+    call value_type
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
-    jnz .eps_int_sub
-    mov rcx, [rax + PyTypeObject.tp_as_number]
-    test rcx, rcx
-    jz .eps_not_int
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .eps_not_int
-    mov rdi, rbx
-    call rcx                    ; returns owned int (or subclass) Value, or 0
+    jnz .convert
+    mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
-    jz .eps_not_int             ; exception pending if __index__ raised
-    V_IS_INT rax, rdx
-    jae .eps_done
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
-    je .eps_done
-    ; Normalize int subclass / bool returned by __index__ to exact int.
-    mov rbx, rax
-    mov rdi, rbx
-    mov rsi, V_INT(0)
-    extern int_add
-    call int_add
-    push rax
-    push rax
-    mov rdi, rbx
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    jmp .eps_done
-.eps_int_sub:
-    mov rdi, rbx
-    mov rsi, V_INT(0)
-    call int_add
-    jmp .eps_done
-.eps_bool:
-    mov rax, V_INT(0)
-    CMP_SYM rbx, bool_true
-    jne .eps_done
-    mov rax, V_INT(1)
-    jmp .eps_done
-.eps_exact_int:
-    INCREF rbx
-    mov rax, rbx
-    jmp .eps_done
-.eps_smallint:
-    mov rax, rdi
-    jmp .eps_done
-.eps_not_int:
-    xor eax, eax
-.eps_done:
-    pop rbx
+    jz .no
+    cmp qword [rax + PyNumberMethods.nb_index], 0
+    je .no
+.convert:
+    mov rdi, [rbp - EPS_VAL]
+    call obj_as_index_object    ; err: 0 is this function's too
+    leave
+    ret
+.no:
+    RET_NULL
     leave
     ret
 END_FUNC enum_parse_start
@@ -502,7 +457,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     mov [rbp - EN_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     mov r11, [rbp - EN_S5]
     mov r9, [rbp - EN_S4]
@@ -550,7 +505,7 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     mov r10, [r10 + r9*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "iterable"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     mov r11, [rbp - EN_S5]
     mov r9, [rbp - EN_S4]
@@ -656,8 +611,34 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     jmp .enum_fail
 
 .enum_error:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "enumerate() requires 1 or 2 arguments"
+    ; r12 = how many arguments, the keywords with them
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    cmp r12, 2
+    ja .enum_too_many
+    test r12, r12
+    jz .enum_missing
+    CSTRING rdx, "start"                ; enumerate(start=1)
+    test rax, rax
+    jz .enum_bad_keyword
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdx, [rax + r9*8]               ; the one the search stopped at
+    add rdx, PyStrObject.data
+.enum_bad_keyword:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "'%s' is an invalid keyword argument for enumerate()"
+    extern exc_format
+    call exc_format
+    jmp .enum_fail
+.enum_missing:
+    SET_EXC exc_TypeError_type, "enumerate() missing required argument 'iterable'"
+    jmp .enum_fail
+.enum_too_many:
+    CSTRING rdi, "enumerate() takes at most 2 arguments ("
+    mov rsi, r12
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
 .enum_fail:
     mov rdi, [rbp - EN_START]
     XDECREF_V rdi, rcx
@@ -732,8 +713,8 @@ END_FUNC enumerate_iternext
 ;;
 ;; All wrapper iterators are GC-tracked so reference cycles through them are
 ;; collected.  enumerate and reversed hold one owned pointer at IT_FIELD1 (+24)
-;; and a raw integer at IT_FIELD2 (+32), so they reuse iter_traverse_one and
-;; iter_clear_one unchanged.  The other three need their own:
+;; and a raw integer at IT_FIELD2 (+32), so they share iter_sub_traverse and
+;; need no clear of their own.  The other three do:
 ;;
 ;;   filter  two owned pointers, and the first is legitimately NULL for
 ;;           filter(None, xs), so a clear must not read 0 as "already done"
@@ -758,6 +739,10 @@ DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros
 .ft_iter:
     mov rdi, [rbx + IT_FIELD2]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, ITER_OBJ_SIZE
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -786,10 +771,13 @@ END_FUNC filter_clear
 
 ;; iters_array_traverse(rdi = self) -> nothing
 ;; zip: an iterator array at IT_FIELD1 (+24) walked by a count at IT_FIELD2 (+32).
-DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+IAT_SELF  equ 8
+IAT_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL iters_array_traverse, IAT_FRAME
     push rbx
     push r12
     push r13
+    mov [rbp - IAT_SELF], rdi
     mov rbx, [rdi + IT_FIELD1]
     mov r12, [rdi + IT_FIELD2]
     test rbx, rbx
@@ -803,12 +791,29 @@ DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the m
     inc r13
     jmp .iat_loop
 .iat_done:
+    mov rdi, [rbp - IAT_SELF]
+    mov esi, ZIP_OBJ_SIZE
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC iters_array_traverse
+
+;; iter_sub_traverse(rdi = self, r14 = visit callback) -> nothing
+;; enumerate and reversed: the one iterator, and what a subclass adds
+DEF_FUNC_LOCAL iter_sub_traverse, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call iter_traverse_one
+    mov rdi, rbx
+    mov esi, ITER_OBJ_SIZE
+    call gc_visit_subclass
+    pop rbx
+    leave
+    ret
+END_FUNC iter_sub_traverse
 
 ;; iters_array_clear(rdi = self) -> nothing
 IAC_S1    equ 16            ; spill slots, by nesting depth
@@ -869,6 +874,9 @@ DEF_FUNC_LOCAL map_traverse      ; + 4 pushes = 32, 16-aligned at every VISIT ca
     inc r15
     jmp .mt_loop
 .mt_done:
+    mov rdi, rbx
+    mov esi, MAP_OBJ_SIZE
+    call gc_visit_subclass
     pop r15
     pop r13
     pop r12
@@ -962,9 +970,8 @@ END_FUNC enumerate_dealloc
 ;; builtin_zip(args, nargs) -> ZipIterObject*
 ;; Fails: 0
 ;; Supports strict= kwarg (PEP 618)
-extern ap_strcmp
+extern str_data_cmp
 extern exc_ValueError_type
-extern bool_true
 ZP_ARGS    equ 8
 ZP_NARGS   equ 16
 ZP_NPOS    equ 24
@@ -991,59 +998,25 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     test rax, rax
     jz .zip_no_kw
 
-    ; Parse kwargs
-    mov rcx, [rax + PyTupleObject.ob_size]   ; n_kw
-    mov r12, rsi
-    sub r12, rcx                              ; n_pos
-    mov [rbp - ZP_NPOS], r12
-
-    ; Iterate kwarg names
-    xor r9d, r9d
-.zip_kw_loop:
-    cmp r9, rcx
-    jge .zip_kw_done
-
-    ; Get kwarg name string ptr from tuple
-    mov r10, [rax + PyTupleObject.ob_item]        ; kw names payloads
-    mov r10, [r10 + r9*8]
-
-    ; Compute value offset: (n_pos + kw_idx) * 8
-    mov r11, r12
-    add r11, r9
-    shl r11, 3
-
-    ; Compare with "strict"
-    mov [rbp - ZP_S1], rax
-    mov [rbp - ZP_S2], rcx
-    mov [rbp - ZP_S3], r9
-    mov [rbp - ZP_S4], r11
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "strict"
-    call ap_strcmp
-    mov r10d, eax
-    mov r11, [rbp - ZP_S4]
-    mov r9, [rbp - ZP_S3]
-    mov rcx, [rbp - ZP_S2]
-    mov rax, [rbp - ZP_S1]
-    test r10d, r10d
-    jnz .zip_bad_kw
-
-    ; Extract strict value: compare against bool_true
-    mov rdi, [rbp - ZP_ARGS]
-    mov r10, [rdi + r11]            ; payload
-    lea r8, [rel bool_true]
-    cmp r10, r8
-    sete r10b
-    movzx r10d, r10b
-    mov [rbp - ZP_STRICT], r10
-
-.zip_kw_next:
-    inc r9
-    jmp .zip_kw_loop
-
-.zip_bad_kw:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "zip() got an unexpected keyword argument"
+    mov rsi, [rax + PyTupleObject.ob_size]
+    mov rdi, [rbp - ZP_NARGS]
+    sub rdi, rsi
+    mov [rbp - ZP_NPOS], rdi
+    shl rdi, 3
+    add rdi, [rbp - ZP_ARGS]                ; the keywords' values alone
+    lea rdx, [rel zip_spec]
+    lea rcx, [rbp - ZP_STRICT]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .zip_refused
+    mov rdi, [rbp - ZP_STRICT]
+    test rdi, rdi
+    jz .zip_have_npos
+    call obj_is_true
+    ERR_M1 .zip_refused
+    mov [rbp - ZP_STRICT], rax
+    jmp .zip_have_npos
+.zip_refused:
     RET_NULL
     pop r14
     pop r13
@@ -1051,10 +1024,6 @@ DEF_FUNC_LOCAL builtin_zip_for_type, ZP_FRAME
     pop rbx
     leave
     ret
-
-.zip_kw_done:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    jmp .zip_have_npos
 
 .zip_no_kw:
     mov r12, [rbp - ZP_NARGS]
@@ -1772,7 +1741,6 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
     CSTRING rdi, "filter expected 2 arguments, got "
     mov rsi, r12
     xor edx, edx
-    extern set_type_error_counted
     call set_type_error_counted
     jmp .filter_fail
 .filter_iter_failed:
@@ -1921,17 +1889,34 @@ END_FUNC filter_dealloc
 ;; Fails: 0
 ;; nargs=1: reversed(sequence)
 
+DEF_FUNC_BARE builtin_reversed
+    lea rdx, [rel reversed_iter_type]
+    jmp builtin_reversed_for_type
+END_FUNC builtin_reversed
+
+;; builtin_reversed_for_type(rdi = args, rsi = nargs, rdx = cls) -> an iterator
+;; Fails: 0
+;; An object's own __reversed__ answers whatever the class, as CPython's does.
 BR_S1     equ 16            ; spill slots, by nesting depth
-BR_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
-DEF_FUNC builtin_reversed, BR_FRAME
+BR_CLS    equ 24            ; reversed, or the subclass being made
+BR_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL builtin_reversed_for_type, BR_FRAME
     push rbx
     push r12
     push r13
-
-    NO_KEYWORDS_RET "reversed() takes no keyword arguments", .rev_fail
+    mov [rbp - BR_CLS], rdx
 
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
+    mov rax, rdx
+    NO_KEYWORDS_TP_INIT_RET reversed_iter_type, "reversed() takes no keyword arguments", .rev_fail
+    ; Keywords still pending are for a subclass's __init__.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .rev_positional
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    sub r12, [rax + PyTupleObject.ob_size]
+.rev_positional:
 
     cmp r12, 1
     jne .rev_error
@@ -2064,18 +2049,23 @@ section .text
     INCREF r12
 
     ; Allocate ReversedIterObject
-    mov edi, ITER_OBJ_SIZE
+    mov rdi, [rbp - BR_CLS]
     lea rsi, [rel reversed_iter_type]
-    call gc_alloc
+    mov edx, ITER_OBJ_SIZE
+    call descr_alloc
 
     mov [rax + IT_FIELD1], r12       ; it_seq
     mov [rax + IT_FIELD2], r13       ; it_index
+    ; A subclass instance was tracked as it was made.
+    CMP_SYM qword [rbp - BR_CLS], reversed_iter_type
+    jne .rev_tracked
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
     mov [rbp - BR_S1], rax
     mov rdi, rax
     call gc_track
     mov rax, [rbp - BR_S1]
+.rev_tracked:
 
     pop r13
     pop r12
@@ -2100,7 +2090,7 @@ section .text
     pop rbx
     leave
     ret
-END_FUNC builtin_reversed
+END_FUNC builtin_reversed_for_type
 
 ;; reversed_iternext(self) -> rax = Value or NULL
 RI_EXC   equ 8
@@ -2456,9 +2446,9 @@ END_FUNC filter_method_new
 
 ;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_reversed
+    xchg rdi, rsi               ; the arguments, and the class in rsi
+    xchg rsi, rdx               ; nargs, and the class in rdx
+    jmp builtin_reversed_for_type
 END_FUNC reversed_type_call
 
 ;; ============================================================================
@@ -2468,10 +2458,9 @@ END_FUNC reversed_type_call
 
 ;; seq_iter_new(rdi=obj) -> seq_iter_type instance
 ;; obj must be INCREFed by caller (we take ownership)
-global seq_iter_new
 SIN_S1    equ 16            ; spill slots, by nesting depth
 SIN_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
-DEF_FUNC seq_iter_new, SIN_FRAME
+DEF_FUNC_LOCAL seq_iter_new, SIN_FRAME
     push rbx
     mov rbx, rdi                   ; save obj
 
@@ -2945,7 +2934,7 @@ enumerate_iter_type:
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
+    dq iter_sub_traverse                        ; tp_traverse
     dq enumerate_clear                          ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
@@ -3173,7 +3162,7 @@ reversed_iter_type:
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq iter_traverse_one                        ; tp_traverse
+    dq iter_sub_traverse                        ; tp_traverse
     dq iter_clear_one                           ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
@@ -3221,3 +3210,5 @@ list_rev_iter_type:
     dq 0                        ; tp_descr_get
     dq 0                        ; tp_descr_set
 
+section .rodata
+CLINIC_SPEC zip_spec, "zip", 0, 0, 0, 0, "strict"

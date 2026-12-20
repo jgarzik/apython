@@ -9,6 +9,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+extern mem_fits
 extern obj_as_index
 %include "opcodes.inc"
 
@@ -603,6 +604,8 @@ DEF_FUNC_LOCAL str_pad_build, SPB_FRAME
     mov rbx, rax                    ; rbx = the byte count
 
     lea rdi, [rbx + PyStrObject.data + 1]
+    call mem_fits
+    ERR_NULL .no_memory
     call ap_malloc
     mov [rbp - SPB_OUT], rax
     INIT_OBJ_RC rax
@@ -661,6 +664,7 @@ DEF_FUNC_LOCAL str_pad_build, SPB_FRAME
 .spb_right_done:
 
     mov rax, [rbp - SPB_OUT]
+.no_memory:
     pop rbx
     leave
     ret
@@ -916,7 +920,10 @@ DEF_FUNC str_method_zfill, PA_FRAME
     sub r13, [rbp - PA_CPLEN]
     add r13, r12
 
-    ; Allocate filled with '0'
+    ; Allocate filled with '0', and then the result beside it
+    lea rdi, [r13*2]
+    call mem_fits
+    ERR_NULL .zfill_fail
     mov rdi, r13
     call ap_malloc
     mov rbx, rax

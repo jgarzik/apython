@@ -706,7 +706,7 @@ DEF_FUNC_BARE op_raise_varargs
     jnz .do_reraise
     ; Nothing is being handled - raise RuntimeError
     extern exc_RuntimeError_type
-    RAISE exc_RuntimeError_type, "No active exception to re-raise"
+    RAISE exc_RuntimeError_type, "No active exception to reraise"
     ; does not return here
 
 .do_reraise:
@@ -784,72 +784,21 @@ DEF_FUNC_BARE op_raise_varargs
     jmp .raise_bad
 
 .raise_type:
-    ; rdi = exception type.  CALL it, rather than assembling an instance
-    ; behind its back.
-    ;
-    ; exc_new allocates the object and builds its args tuple directly: it
-    ; never consults tp_new and never runs __init__.  So a class with a
-    ; constructor of its own got none of it, and `raise OSError` produced an
-    ; object with no errno attribute at all -- OSError's whole constructor,
-    ; the one that rewrites the class from the errno and fills the four named
-    ; fields, is a tp_new this was stepping around.
-    ;
-    ; The metatype's tp_call is the one call that is right for both kinds of
-    ; exception class: exc_metatype's is exc_type_call, which finds a builtin
-    ; tp_new along tp_base, and user_type_metatype's is type_call, which runs
-    ; the Python __init__ afterwards.  .raise_check_type has already proved
-    ; the metatype is one of the three, so the load is safe.
-    ;
-    ; kw_names_pending is 0 here: RAISE_VARARGS always follows a CALL that
-    ; consumed it, and exc_type_call subtracts it from nargs.
-    ; The second push is the pad this frameless handler needs, and it carries
-    ; the exception in flight before the construction -- a Python __init__
-    ; that raises comes BACK here with the object built and its own exception
-    ; pending, so rax alone does not say whether the construction succeeded.
+    ; rdi = exception type, owned.
     push rdi
-    mov rax, [r15 + ThreadState.current_exception]
+    sub rsp, 8
+    call raise_build            ; err: looked at once the class is released
+    add rsp, 8
+    pop rdi
     push rax
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    xor esi, esi              ; no arguments
-    xor edx, edx              ; nargs = 0
-    call rax
-    pop rcx                   ; the snapshot
-    pop rdi                   ; discard type (immortal, no DECREF needed)
-    test rax, rax
-    jz .raise_propagate
-    cmp rcx, [r15 + ThreadState.current_exception]
-    jne .raise_ctor_raised    ; __new__ or __init__ raised; THAT is the
-                              ; exception now, and it is already pending
-    mov rdi, rax
-
-    ; And what came back has to BE an exception.  A __new__ that answers
-    ; something else has taken the construction over, and type_call hands that
-    ; back untouched -- `class E(Exception): __new__ = lambda cls, *a: object()`
-    ; then `raise E` would otherwise install a plain object as the exception
-    ; in flight, and the first thing to read its __cause__ would not find one.
-    ; CPython refuses it with the message the non-exception operand gets, and
-    ; has a named test for it.
-    ; NULL or an int or float: nothing here holds a reference to release.
-    V_TEST_PTR rdi, rax
-    ja .raise_bad_no_decref
-    mov rax, [rdi + PyObject.ob_type]
-    test rax, rax
-    jz .raise_bad
-    push rdi
-    push rdi                  ; and a pad, as above
-    mov rdi, rax
-    call type_is_exc_subclass
-    pop rdi
-    pop rdi
-    test eax, eax
-    jz .raise_bad
-    jmp .raise_exc_obj
-
-.raise_ctor_raised:
-    ; The half-built object is dropped, as CPython drops it.
-    mov rdi, rax
+    sub rsp, 8
     call obj_decref
+    add rsp, 8
+    pop rdi
+    test rdi, rdi
+    jnz .raise_exc_obj
+    mov rdi, [rsp + 8]
+    XDECREF_V_VM rdi, rax            ; a `from` operand this raise never reached
 .raise_propagate:
     PUBLISH_SP_VM
     jmp eval_exception_unwind
@@ -874,6 +823,8 @@ DEF_FUNC_BARE op_raise_varargs
     pop rdi
     cmp rax, -1
     je .raise_bad_cause
+    cmp rax, -2
+    je .raise_cause_raised
     mov qword [rdi + PyExceptionObject.exc_suppress], 1
     mov [rdi + PyExceptionObject.exc_cause], rax
 
@@ -881,6 +832,10 @@ DEF_FUNC_BARE op_raise_varargs
     extern exc_install
     call exc_install
     jmp eval_exception_unwind
+
+.raise_cause_raised:
+    call obj_decref
+    jmp .raise_propagate
 
 .raise_bad_cause:
     ; The exception itself was fine; only the cause was not.  Release it and
@@ -910,12 +865,75 @@ END_FUNC op_raise_varargs
 
 
 ;; ============================================================================
+;; raise_build(rdi = an exception class, borrowed) -> rax = an instance, owned
+;;
+;; What `raise C` and `raise ... from C` do with a class: CALL it, rather than
+;; assemble an instance behind its back, or a class with a constructor of its
+;; own gets none of it.  The metatype's tp_call is right for both kinds of
+;; exception class: exc_metatype's finds a builtin tp_new along tp_base, and
+;; user_type_metatype's runs the Python __init__ afterwards.  kw_names_pending
+;; is 0 here: RAISE_VARARGS follows a CALL that consumed it.
+;;
+;; A __new__ is free to answer something that is no exception.  That is
+;; refused: the first thing to read its __cause__ would not find one.
+;; Fails: 0
+;; ============================================================================
+RBD_CLASS equ 8
+RBD_SNAP  equ 16                ; the exception in flight before the call
+RBD_VALUE equ 24
+RBD_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL raise_build, RBD_FRAME
+    mov [rbp - RBD_CLASS], rdi
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - RBD_SNAP], rax
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    xor esi, esi                ; no arguments
+    xor edx, edx
+    call rax
+    test rax, rax
+    jz .ret
+    mov [rbp - RBD_VALUE], rax
+    ; An __init__ that raised comes back with the object built and its own
+    ; exception pending; the half-built object is dropped.
+    mov rcx, [gs:ThreadState.current_exception]
+    cmp rcx, [rbp - RBD_SNAP]
+    jne .drop
+    V_TEST_PTR rax, rcx
+    ja .not_one
+    mov rdi, [rax + PyObject.ob_type]
+    call type_is_exc_subclass
+    test eax, eax
+    jz .not_one
+    mov rax, [rbp - RBD_VALUE]
+.ret:
+    leave
+    ret
+.not_one:
+    mov rdi, [rbp - RBD_VALUE]
+    call value_type
+    mov rcx, rax
+    mov rdx, [rbp - RBD_CLASS]
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "calling %R should have returned an instance of BaseException, not %R"
+    extern exc_format
+    call exc_format
+.drop:
+    mov rdi, [rbp - RBD_VALUE]
+    DECREF_V rdi, rcx
+    RET_NULL
+    leave
+    ret
+END_FUNC raise_build
+
+;; ============================================================================
 ;; raise_coerce_cause(rdi = the `from` operand as a Value, an owned reference
 ;;   when it is a pointer) -> rax
 ;;
 ;;   0    the operand was None: no __cause__, though the clause still
 ;;        suppresses the implicit __context__
 ;;   -1   the operand is not an exception at all; the caller raises TypeError
+;;   -2   it is a class, and calling it raised: that is pending
 ;;   else an OWNED exception instance to store as __cause__
 ;;
 ;; The reference handed in is consumed either way.  A CLASS is instantiated,
@@ -956,17 +974,15 @@ DEF_FUNC_LOCAL raise_coerce_cause, RCC_FRAME
     call type_is_exc_subclass
     test eax, eax
     jz .rcc_bad
-    ; CALL it with no arguments, for the reason .raise_type does: a cause
-    ; spelled as a class deserves its own constructor as much as the exception
-    ; being raised does, and `raise X from OSError` was reaching exc_new too.
-    ; raise_coerce_cause is entered with a real frame, so no pad is needed.
     mov rdi, rbx
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_call]
-    xor esi, esi
-    xor edx, edx
-    call rax
-    ERR_NULL_JUMP
+    call raise_build            ; err: looked at once the class is released
+    mov rdi, rbx
+    mov rbx, rax
+    call obj_decref
+    mov rax, rbx
+    test rax, rax
+    jnz .rcc_out
+    mov rax, -2
     jmp .rcc_out
 
 .rcc_instance:

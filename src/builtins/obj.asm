@@ -8,6 +8,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "attach.inc"
+%include "clinic.inc"
 
 ; External symbols used
 extern dict_get
@@ -32,7 +33,7 @@ extern str_type
 extern bytes_type
 extern bytearray_type
 extern set_type_error_counted
-extern ap_strcmp
+extern str_data_cmp
 extern set_type_error_with_name
 
 extern exc_TypeError_type
@@ -95,7 +96,9 @@ DEF_FUNC builtin_id, BID_FRAME
     ret
 
 .id_error:
-    SET_EXC exc_TypeError_type, "id() takes exactly one argument"
+    CSTRING rdx, " given)"
+    CSTRING rdi, "id() takes exactly one argument ("
+    call set_type_error_counted
     RET_NULL
     leave
     ret
@@ -126,7 +129,9 @@ DEF_FUNC builtin_hash_fn
     ret
 
 .hash_nargs_error:
-    SET_EXC exc_TypeError_type, "hash() takes exactly one argument"
+    CSTRING rdx, " given)"
+    CSTRING rdi, "hash() takes exactly one argument ("
+    call set_type_error_counted
     leave
     ret
 END_FUNC builtin_hash_fn
@@ -680,6 +685,15 @@ sum_absmask: dq 0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF
 sum_inf:     dq 0x7FF0000000000000, 0x7FF0000000000000
 section .text
 
+; The total has moved to SM_FSUM: release the Value, leaving one that owns
+; nothing.
+%macro SUM_DROP_ACC 0
+    mov rdi, [rbp - SM_ACC]
+    mov rax, V_INT(0)
+    mov [rbp - SM_ACC], rax
+    DECREF_V rdi, rcx
+%endmacro
+
 ;; 14. builtin_sum(rdi = args, rsi = nargs) - sum(iterable[, start])
 ;;   -> rax = Value
 ;; ============================================================================
@@ -716,7 +730,7 @@ DEF_FUNC builtin_sum, SM_FRAME
     mov rcx, [rcx]
     lea rdi, [rcx + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .sum_bad_kw
     ; Must have exactly 1 positional (iterable) + 1 keyword (start) = 2 total.
@@ -790,16 +804,13 @@ DEF_FUNC builtin_sum, SM_FRAME
     ; 1.0.  CPython seeds f_result from `result` before its loop for the same
     ; reason.
     ;
-    ; A float is an immediate here, so SM_ACC owns nothing and there is no
-    ; reference to hand over; a float SUBCLASS is a pointer, fails this test,
-    ; and correctly keeps the generic protocol.
-    V_TEST_F64_M [rbp - SM_ACC], rcx
-    ja .sum_loop
+    ; A float SUBCLASS keeps the generic protocol.
     mov rax, [rbp - SM_ACC]
-    V_TO_F64 rax
+    V_EXACT_FLOAT_BITS_OR rax, rcx, .sum_loop
     mov [rbp - SM_FSUM], rax
     mov qword [rbp - SM_COMP], 0        ; c = +0.0
     mov qword [rbp - SM_PHASE], 1
+    SUM_DROP_ACC
 
 .sum_loop:
     mov rdi, rbx
@@ -860,14 +871,12 @@ DEF_FUNC builtin_sum, SM_FRAME
     ; is never re-entered, because CPython's float loop is not either.
     cmp qword [rbp - SM_PHASE], 0
     jne .sum_check_done
-    V_TEST_F64_M [rbp - SM_ACC], rcx
-    ja .sum_check_done
-    mov rax, [rbp - SM_ACC]
-    V_TO_F64 rax
+    V_EXACT_FLOAT_BITS_OR rax, rcx, .sum_loop
     mov [rbp - SM_FSUM], rax
     mov qword [rbp - SM_COMP], 0        ; c = +0.0
     mov qword [rbp - SM_PHASE], 1
-    mov rax, [rbp - SM_ACC]
+    SUM_DROP_ACC
+    jmp .sum_loop
 .sum_check_done:
     test rax, rax
     jz .sum_fail
@@ -883,11 +892,21 @@ DEF_FUNC builtin_sum, SM_FRAME
     jbe .sum_c_float
     V_TEST_INT_M [rbp - SM_ITEM], rcx
     jae .sum_c_int
-    jmp .sum_c_leave
+    mov rdi, [rbp - SM_ITEM]
+    V_TEST_PTR rdi, rcx
+    ja .sum_c_leave
+    IS_OBJ_TYPE rdi, float_type
+    jne .sum_c_leave
+    mov rax, [rdi + PyFloatObject.value]        ; a NaN: keep its bits alone
+    mov [rbp - SM_ITEM], rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SM_ITEM]
+    jmp .sum_c_bits
 
 .sum_c_float:
     mov rax, [rbp - SM_ITEM]
     V_TO_F64 rax
+.sum_c_bits:
     movq xmm2, rax                      ; x
     movsd xmm0, [rbp - SM_FSUM]         ; s
     movapd xmm1, xmm0
@@ -1025,9 +1044,9 @@ MM_ITERNX equ 32
 MM_OP     equ 40
 MM_N      equ 48
 MM_EXC    equ 56
-MM_KEY    equ 64            ; the key= callable, or 0
-MM_HASDEF equ 72            ; 1 when default= was given
-MM_DEFAULT equ 80           ; its Value, borrowed from the argument array
+MM_HASDEF equ 64            ; 1 when default= was given
+MM_DEFAULT equ 72           ; its Value, borrowed from the argument array
+MM_KEY    equ 80            ; the key= callable, or 0; default above it
 MM_BESTKEY equ 88           ; key(best), owned; == MM_BEST when there is no key
 MM_CANDKEY equ 96           ; key(candidate), owned
 MM_NPOS   equ 104           ; positional count, once the keywords are split off
@@ -1110,83 +1129,30 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .mm_no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rcx, [rax + PyTupleObject.ob_size]
-    cmp rcx, 2
-    jg .mm_too_many_kw
-    mov rdx, [rbp - MM_NPOS]
-    sub rdx, rcx
-    mov [rbp - MM_NPOS], rdx
-    mov r9, [rax + PyTupleObject.ob_item]
-    xor r8d, r8d
-.mm_kw_loop:
-    cmp r8, rcx
-    jge .mm_no_kw
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [r9 + r8*8]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "key"
-    call ap_strcmp
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    mov r10, [rbp - MM_NPOS]
-    add r10, r8
-    mov r10, [rdi + r10*8]      ; the keyword's value
-    test r11d, r11d
-    jnz .mm_kw_try_default
+    mov rsi, [rax + PyTupleObject.ob_size]
+    sub [rbp - MM_NPOS], rsi
+    jz .mm_none_given
+    mov rbx, rdi
+    mov rax, [rbp - MM_NPOS]
+    lea rdi, [rdi + rax*8]
+    lea rdx, [rel min_spec]
+    lea rax, [rel max_spec]
+    cmp dword [rbp - MM_OP], PY_GT
+    cmove rdx, rax
+    lea rcx, [rbp - MM_KEY]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .mm_fail
+    mov rdi, rbx
+    cmp qword [rbp - MM_DEFAULT], 0
+    setne byte [rbp - MM_HASDEF]
     LOAD_NONE rax               ; key=None means no key, as CPython has it
-    cmp r10, rax
-    je .mm_kw_next
-    mov [rbp - MM_KEY], r10
-    jmp .mm_kw_next
-.mm_kw_try_default:
-    push rcx
-    push r8
-    push r9
-    push rdi
-    mov r10, [r9 + r8*8]
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "default"
-    call ap_strcmp
-    mov r11d, eax
-    pop rdi
-    pop r9
-    pop r8
-    pop rcx
-    test r11d, r11d
-    jnz .mm_bad_kw
-    mov r10, [rbp - MM_NPOS]
-    add r10, r8
-    mov r10, [rdi + r10*8]
-    mov [rbp - MM_DEFAULT], r10
-    mov qword [rbp - MM_HASDEF], 1
-.mm_kw_next:
-    inc r8
-    jmp .mm_kw_loop
-.mm_too_many_kw:
-    mov rsi, rcx
-    cmp dword [rbp - MM_OP], PY_GT
-    je .mm_too_many_kw_max
-    CSTRING rdi, "min() takes at most 2 keyword arguments ("
-    jmp .mm_too_many_kw_raise
-.mm_too_many_kw_max:
-    CSTRING rdi, "max() takes at most 2 keyword arguments ("
-.mm_too_many_kw_raise:
-    CSTRING rdx, " given)"
-    call set_type_error_counted
-    jmp .mm_fail
-.mm_bad_kw:
-    cmp dword [rbp - MM_OP], PY_GT
-    je .mm_bad_kw_max
-    FAIL exc_TypeError_type, "invalid keyword argument for min()", .mm_fail
-.mm_bad_kw_max:
-    FAIL exc_TypeError_type, "invalid keyword argument for max()", .mm_fail
+    cmp [rbp - MM_KEY], rax
+    jne .mm_no_kw
+    mov qword [rbp - MM_KEY], 0
+    jmp .mm_no_kw
+.mm_none_given:
+    mov qword [gs:ThreadState.kw_names_pending], 0
 .mm_no_kw:
 
     ; The key is checked here, before anything is allocated: mm_key_of raises
@@ -2667,7 +2633,10 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_OBJ]
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .fmt_own_format
+    test dword [rax + PyTypeObject.tp_flags + 4], TYPE_FLAG_OWN_FORMAT_HI
     jz .fmt_apply_spec
+.fmt_own_format:
     mov rsi, [rbp - FMT_SPEC]
     extern dunder_call_2
     lea rdx, [rel fmt_dunder_name]
@@ -3139,7 +3108,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "fromlist"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_fromlist
@@ -3147,7 +3116,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "level"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_level
@@ -3155,7 +3124,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "globals"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_globals
@@ -3163,7 +3132,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "locals"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_next
@@ -3171,7 +3140,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     mov r11, [rbp - BIM_S5]
     test eax, eax
     jnz .imp_kw_bad
@@ -3348,3 +3317,7 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     leave
     ret
 END_FUNC builtin_breakpoint
+
+section .rodata
+CLINIC_SPEC min_spec, "min", 0, 0, 0, 0, "key", "default"
+CLINIC_SPEC max_spec, "max", 0, 0, 0, 0, "key", "default"

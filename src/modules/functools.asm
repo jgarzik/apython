@@ -12,6 +12,7 @@
 %include "sync.inc"
 
 
+extern exc_AttributeError_type
 extern add_class_getitem
 extern add_method_to_dict_checked
 extern ap_free
@@ -339,9 +340,9 @@ KWR_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     mov [rbp - KWR_OP], rdx
     V_TEST_PTR rsi, rax
-    ja .decline
+    ja .other_type
     IS_OBJ_TYPE rsi, keywrapper_type
-    jne .decline
+    jne .other_type
 
     mov rax, [rdi + PyKeyWrapperObject.kw_obj]
     test rax, rax
@@ -383,12 +384,10 @@ DEF_FUNC_LOCAL keywrapper_richcompare, KWR_FRAME
     INCREF rax
     leave
     ret
-.decline:
-    xor eax, eax                        ; NULL with no exception = NotImplemented
-    leave
-    ret
 .no_obj:
-    FAIL exc_TypeError_type, "other argument must be K instance", .fail
+    FAIL exc_AttributeError_type, "object", .fail
+.other_type:
+    SET_EXC exc_TypeError_type, "other argument must be K instance"
 .fail:
     xor eax, eax
     leave
@@ -562,10 +561,8 @@ END_FUNC partial_dealloc
 
 ;; partial_traverse(rdi = self) -> void
 ;; tp_traverse slot (apython GC ABI: visitor callback in r14).
-DEF_FUNC_LOCAL partial_traverse, 8      ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL partial_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyPartialObject.p_func]
@@ -577,26 +574,10 @@ DEF_FUNC_LOCAL partial_traverse, 8      ; + 3 pushes = 32, 16-aligned
     mov rdi, [rbx + PyPartialObject.p_dict]
     extern gc_visit_inst_dict
     call gc_visit_inst_dict
-
-    ; Visit heap subclass type and any subclass __slots__ past PyPartialObject_size
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .v_tail
-    VISIT_PTR rax
-.v_tail:
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyPartialObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .vt_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyPartialObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -1421,30 +1402,6 @@ END_FUNC partial_repr
 ;; partial getsets: func, args, keywords, __dict__
 ;; ============================================================================
 
-;; partial_get_func(rdi = PyPartialObject*) -> Value
-DEF_FUNC_LOCAL partial_get_func
-    mov rax, [rdi + PyPartialObject.p_func]
-    INCREF_V rax, rcx
-    leave
-    ret
-END_FUNC partial_get_func
-
-;; partial_get_args(rdi = PyPartialObject*) -> PyTupleObject*
-DEF_FUNC_LOCAL partial_get_args
-    mov rax, [rdi + PyPartialObject.p_args]
-    INCREF rax
-    leave
-    ret
-END_FUNC partial_get_args
-
-;; partial_get_keywords(rdi = PyPartialObject*) -> PyDictObject*
-DEF_FUNC_LOCAL partial_get_keywords
-    mov rax, [rdi + PyPartialObject.p_kw]
-    INCREF rax
-    leave
-    ret
-END_FUNC partial_get_keywords
-
 ;; partial_get_dict(rdi = PyPartialObject*) -> PyDictObject* or 0
 DEF_FUNC_LOCAL partial_get_dict, 8      ; + 1 push = 16, 16-aligned
     push rbx
@@ -1514,7 +1471,7 @@ END_FUNC partial_set_dict
 
 ;; ============================================================================
 ;; partial_method_reduce(rdi = args, rsi = nargs) -> 3-tuple
-;; (type(self), (func,), (func, args, kw_or_None, dict_or_None))
+;; (type(self), (func,), (func, args, kw, dict_or_None))
 ;; ============================================================================
 PRD_T1    equ 8
 PRD_STATE equ 16
@@ -1533,7 +1490,7 @@ DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx
 
-    ; state = (func, args, kw or None, dict or None)
+    ; state = (func, args, kw, dict or None)
     mov edi, 4
     call tuple_new
     mov [rbp - PRD_STATE], rax
@@ -1548,10 +1505,6 @@ DEF_FUNC_LOCAL partial_method_reduce, PRD_FRAME
     mov [r8 + 8], rcx
 
     mov rcx, [rbx + PyPartialObject.p_kw]
-    cmp qword [rcx + PyDictObject.ob_size], 0
-    jne .have_kw
-    LOAD_NONE rcx
-.have_kw:
     INCREF rcx
     mov [r8 + 16], rcx
 
@@ -1848,63 +1801,31 @@ DEF_FUNC functools_module_create, FMC_FRAME
     call dict_new
     mov rbx, rax
 
-    ; Read-only getsets: func, args, keywords
-    lea rdi, [rel ft_n_func]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_func]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
-    lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
+    extern dict_add_member
     mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
+    lea rsi, [rel ft_n_func]
+    mov edx, PyPartialObject.p_func
+    lea rcx, [rel partial_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    mov rdi, rbx
+    lea rsi, [rel ft_n_args]
+    mov edx, PyPartialObject.p_args
+    lea rcx, [rel partial_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    mov rdi, rbx
+    lea rsi, [rel ft_n_keywords]
+    mov edx, PyPartialObject.p_kw
+    lea rcx, [rel partial_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
-    lea rdi, [rel ft_n_args]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_args]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
-    lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
+    extern slot_method_new
+    extern dict_add_new
     mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
-
-    lea rdi, [rel ft_n_keywords]
-    call str_from_cstr_heap
-    mov [rbp - FMC_KEY], rax
-    lea rdi, [rel partial_get_keywords]
-    xor esi, esi
-    mov rdx, rax
-    call getset_descr_new
-    mov [rbp - FMC_VAL], rax
-    lea rcx, [rel partial_type]
-    mov [rax + PyGetSetDescrObject.gs_owner], rcx
-    mov rdi, rbx
-    mov rsi, [rbp - FMC_KEY]
-    mov rdx, rax
-    call dict_set_str
-    mov rdi, [rbp - FMC_KEY]
-    call obj_decref
-    mov rdi, [rbp - FMC_VAL]
-    call obj_decref
+    lea rsi, [rel slot_method_new]
+    call dict_add_new
 
     ; __dict__ getset (rejects delete with TypeError)
     lea rdi, [rel ft_n_dunder_dict]

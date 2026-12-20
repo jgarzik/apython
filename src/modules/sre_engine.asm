@@ -14,17 +14,27 @@
 %include "macros.inc"
 %include "object.inc"
 %include "sre.inc"
+%include "attach.inc"
 
 extern ap_malloc
+extern eval_breaker
+extern signal_run_pending
+extern stw_safepoint
+extern tstate_main_ptr
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
+extern bytes_type
+extern set_type_error_with_name
 extern obj_decref
 extern obj_incref
 extern exc_RuntimeError_type
 extern sre_getchar
 extern sre_category
 extern sre_charset
+extern sre_item_run
+extern sre_span
+extern sre_char_span
 extern sre_at
 extern sre_ascii_tolower
 extern sre_unicode_tolower
@@ -98,17 +108,21 @@ DEF_FUNC sre_state_init, SSI_FRAME
     mov [rbx + SRE_State.is_bytes], eax
     test rax, rax
     jz .ssi_str_data
+    ; A bytes does not change; any other buffer is held while it is read.
     mov rdi, r13
-    call bytes_like_ptr_len
-    test ecx, ecx
+    mov rcx, [r13 + PyObject.ob_type]
+    lea rax, [r13 + PyBytesObject.data]
+    mov r10, [r13 + PyBytesObject.ob_size]
+    IS_TYPE rcx, bytes_type
+    je .ssi_have_bytes_fast
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
     jnz .ssi_have_bytes_fast
-    mov rdi, r13
     lea rsi, [rbx + SRE_State.buf_view]
     xor edx, edx                ; PyBUF_SIMPLE
     extern PyObject_GetBuffer
     call PyObject_GetBuffer     ; err: negative return checked below -> .ssi_fail
     test eax, eax
-    js .ssi_fail
+    js .ssi_no_buffer
     mov rax, [rbx + SRE_State.buf_view + Py_buffer.buf]
     mov r10, [rbx + SRE_State.buf_view + Py_buffer.len]
 .ssi_have_bytes_fast:
@@ -399,6 +413,9 @@ DEF_FUNC sre_state_init, SSI_FRAME
     pop rbx
     leave
     ret
+.ssi_no_buffer:
+    mov rdi, r13
+    call sre_not_string
 .ssi_fail:
     mov rax, -1
     jmp .ssi_out
@@ -468,14 +485,28 @@ extern bytes_new
     FAIL exc_TypeError_type, "cannot use a bytes pattern on a string-like object", .srs_fail
 
 .srs_not_string:
-    extern set_type_error_with_name
-    mov rsi, rbx
-    CSTRING rdi, `expected string or bytes-like object, got '\x01'`
-    call set_type_error_with_name
+    mov rdi, rbx
+    call sre_not_string
 .srs_fail:
     mov rax, -1
     jmp .srs_out
 END_FUNC sre_require_subject
+
+;; sre_not_string(rdi = a Value) -> rax = 0, the TypeError for what is neither
+;;   a str nor a buffer pending in place of any other
+SNS_VAL   equ 8
+SNS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC sre_not_string, SNS_FRAME
+    mov [rbp - SNS_VAL], rdi
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    XDECREF_V rdi, rcx
+    mov rsi, [rbp - SNS_VAL]
+    CSTRING rdi, `expected string or bytes-like object, got '\x01'`
+    call set_type_error_with_name
+    leave
+    ret
+END_FUNC sre_not_string
 
 ;; ============================================================================
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
@@ -514,103 +545,6 @@ DEF_FUNC sre_new_slice
     leave
     ret
 END_FUNC sre_new_slice
-
-;; ============================================================================
-;; sre_concat(rdi = a Value, rsi = a Value, edx = 1 for bytes) -> a Value
-;; Fails: 0
-;;
-;; str_concat for one kind and bytes concatenation for the other.  Both take
-;; over neither reference: the caller owns what it passed in, as str_concat
-;; has it.
-;; ============================================================================
-SCC_A     equ 8
-SCC_B     equ 16
-SCC_ADATA equ 24
-SCC_ALEN  equ 32
-SCC_BDATA equ 40
-SCC_BLEN  equ 48
-SCC_OUT   equ 56
-SCC_FRAME equ 64            ; + 0 pushes = 64
-global sre_concat
-DEF_FUNC sre_concat, SCC_FRAME
-    test edx, edx
-    jnz .scc_bytes
-    ; str_concat's message is the one `'a' + 5` gets; CPython reports this
-    ; from the join that assembles the result, and names the item.
-    mov [rbp - SCC_B], rsi
-    V_TEST_PTR rsi, rax
-    ja .scc_str_type_error
-    mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .scc_str_type_error
-    extern str_concat
-    call str_concat           ; err: both were just checked to be exact strs
-    leave
-    ret
-.scc_str_type_error:
-    mov rsi, [rbp - SCC_B]
-    lea rdi, [rel scc_notstr]
-    call set_type_error_with_name
-    jmp .scc_fail
-.scc_bytes:
-    ; Validate both operands (one may be a callable replacement's return value)
-    ; and extract bytes-like storage via bytes_like_ptr_len so bytearray
-    ; replacements work as in CPython.
-    mov [rbp - SCC_A], rdi
-    mov [rbp - SCC_B], rsi
-    call bytes_like_ptr_len     ; rdi, the left
-    test ecx, ecx
-    jz .scc_type_error
-    mov [rbp - SCC_ADATA], rax
-    mov [rbp - SCC_ALEN], r10
-    mov rdi, [rbp - SCC_B]
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .scc_type_error
-    mov [rbp - SCC_BDATA], rax
-    mov [rbp - SCC_BLEN], r10
-
-    mov rdi, [rbp - SCC_ALEN]
-    add rdi, [rbp - SCC_BLEN]
-    call bytes_new
-    test rax, rax
-    jz .scc_fail
-    mov [rbp - SCC_OUT], rax
-    lea rdi, [rax + PyBytesObject.data]
-    mov rsi, [rbp - SCC_ADATA]
-    mov rdx, [rbp - SCC_ALEN]
-    call ap_memcpy
-    mov rax, [rbp - SCC_OUT]
-    lea rdi, [rax + PyBytesObject.data]
-    add rdi, [rbp - SCC_ALEN]
-    mov rsi, [rbp - SCC_BDATA]
-    mov rdx, [rbp - SCC_BLEN]
-    call ap_memcpy
-    mov rax, [rbp - SCC_OUT]
-    leave
-    ret
-.scc_fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-.scc_type_error:
-    ; CPython reports this from the join that builds the result, naming the
-    ; offending type: "sequence item 0: expected a bytes-like object, int
-    ; found".  The item index is not knowable here; the rest is.
-    mov rsi, [rbp - SCC_B]
-    lea rdi, [rel scc_notbytes]
-    call set_type_error_with_name
-    jmp .scc_fail
-END_FUNC sre_concat
-
-section .rodata
-scc_notbytes:
-    db "sequence item 0: expected a bytes-like object, ", 1, " found", 0
-scc_notstr:
-    db "sequence item 0: expected str instance, ", 1, " found", 0
-section .text
 
 ;; ============================================================================
 ;; sre_empty(edx = 1 for bytes) -> rax = "" or b""
@@ -756,19 +690,13 @@ END_FUNC sre_state_reset_marks
 
 ;; ============================================================================
 ;; sre_state_set_mark(rdi = SRE_State* state, rsi = i64 mark_id, rdx = i64 pos) -> nothing
-;; Set a mark (group boundary) in the state.
+;; Set a mark (group boundary) in the state.  sre_validate has bounded mark_id
+;; by the number of groups and one more.
 ;; ============================================================================
-SRE_MAX_MARKS equ 4096
 DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = state, rsi = mark_id, rdx = pos
     push rbx
     mov rbx, rdi
-
-    ; A group index out of a crafted pattern is unbounded, and growing to
-    ; twice it asks the allocator for whatever it says.  No compiled pattern
-    ; has a thousand groups; CPython's own limit is 100 in a single pattern.
-    cmp rsi, SRE_MAX_MARKS
-    jae .mark_refuse
 
     ; Ensure marks array is large enough
     mov rcx, [rbx + SRE_State.marks_count]
@@ -837,14 +765,6 @@ DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     pop rbx
     leave
     ret
-
-.mark_refuse:
-    ; Nothing to set, and nothing to say: a match either succeeds or does
-    ; not, and this one will not.  The engine treats an unset mark as -1
-    ; already, so leaving it alone is the same answer as never reaching here.
-    pop rbx
-    leave
-    ret
 END_FUNC sre_state_set_mark
 
 ;; ============================================================================
@@ -883,9 +803,9 @@ END_FUNC sre_string_len
 ;; sre_match(SRE_State* state, u32* pattern) -> 0/1
 ;; Core recursive match engine.
 ;;
-;; It reports its one error -- the recursion limit -- as 0 with
-;; SRE_State.error set and the RuntimeError pending, not through a return
-;; value of its own: twenty sites in here recurse and read the answer as a
+;; It reports its errors -- the recursion limit, and what a signal handler
+;; raised -- as 0 with SRE_State.error set and the exception pending, not
+;; through a return value of its own: twenty sites in here recurse and read the answer as a
 ;; boolean, and a failure is the path that already releases what each holds.
 ;; A caller outside this file reads the flag after a 0; sre_search does.
 ;;
@@ -947,29 +867,13 @@ DEF_FUNC sre_match, SM_MFRAME
     inc dword [r12 + SRE_State.match_depth]
 
 .dispatch:
-    ; Safepoint check for STW GC/fork during long regex backtracking loops.
-    extern stw_requested
-    cmp dword [rel stw_requested], 0
-    jne .sre_stw_park
-    ; The program counter has to be inside the pattern.  The opcode was
-    ; bounded and the pc never was, so a crafted program whose last word is
-    ; not SUCCESS or FAILURE simply walked off the end of the code array and
-    ; kept dispatching on whatever followed it.  _sre.compile() does not
-    ; validate its input -- that is the private API test_sre.py feeds by hand,
-    ; and the one CPython segfaults on -- so the engine has to.
-    mov rax, [r12 + SRE_State.pattern]
-    test rax, rax
-    jz .pc_unchecked            ; no pattern object: an internal sub-match
-    mov rcx, [rax + SRE_PatternObject.code]
-    mov rdx, [rax + SRE_PatternObject.code_len]
-    shl rdx, 2                  ; words to bytes
-    add rdx, rcx                ; one past the end
-    cmp rbx, rcx
-    jb .op_failure
-    cmp rbx, rdx
-    jae .op_failure
-.pc_unchecked:
-
+    ; A backtracking match can run for hours: it stops for the collector and for
+    ; a fork, and runs the handlers of the signals that arrive.
+    cmp qword [rel eval_breaker], 0
+    jne .sre_break
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+.sre_step:
     mov eax, [rbx]             ; opcode
     add rbx, 4                 ; advance past opcode
 
@@ -980,10 +884,23 @@ DEF_FUNC sre_match, SM_MFRAME
     lea rcx, [rel .op_table]
     jmp [rcx + rax*8]
 
-.sre_stw_park:
-    extern stw_safepoint
+.sre_break:
+    cmp dword [r12 + SRE_State.error], 0
+    jne .op_failure
+    test qword [rel eval_breaker], EB_STOP_WORLD
+    jz .sre_signals
     call stw_safepoint
-    jmp .dispatch
+.sre_signals:
+    test qword [rel eval_breaker], EB_SIGNAL
+    jz .sre_step
+    mov rax, [gs:ThreadState.ts_self]
+    cmp rax, [rel tstate_main_ptr]
+    jne .sre_step
+    call signal_run_pending
+    test eax, eax
+    jz .sre_step
+    mov dword [r12 + SRE_State.error], 1
+    jmp .op_failure
 
     align 8
 .op_table:
@@ -1591,68 +1508,19 @@ DEF_FUNC sre_match, SM_MFRAME
     ; Loading a u32 with a 32-bit move zero-extends, so max is 4294967295 as a
     ; signed 64-bit value -- positive, and larger than any real count.
     mov r14d, [rbx]            ; skip
-    mov ecx, [rbx + 4]        ; min, zero-extended into rcx
-    mov r8d, [rbx + 8]        ; max, likewise
+    mov r8d, [rbx + 8]        ; max, zero-extended
     add rbx, 12                ; past skip/min/max, pointing at body pattern
 
-    ; First, match minimum required repetitions
-    mov r9, rcx                ; remaining minimum
-    test r9, r9
-    jz .ro_min_done
-
-.ro_min_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push rcx
-    push r14
     mov rdi, r12
-    mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop rcx
-    pop r8
-    pop r9
-    test eax, eax
-    jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
-    dec r9
-    test r9, r9
-    jnz .ro_min_loop
-.ro_min_done:
-
-    ; Now greedily match up to max
-    mov r9, rcx                ; current count = min
-    cmp r9, r8
-    jge .ro_greedy_done
-
-.ro_greedy_loop:
-    mov [rbp - SM_FRAME_TMP], r13
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push rcx
-    push r14
-    mov rdi, r12
-    mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop rcx
-    pop r8
-    pop r9
-    test eax, eax
-    jz .ro_greedy_body_fail
-    mov r13, [r12 + SRE_State.str_pos]
-    inc r9
-    cmp r9, r8
-    jl .ro_greedy_loop
-    jmp .ro_greedy_done
-
-.ro_greedy_body_fail:
-    mov r13, [rbp - SM_FRAME_TMP]
-.ro_greedy_done:
+    mov rsi, rbx
+    mov rdx, r13
+    mov ecx, r8d
+    call sre_item_run
+    mov ecx, [rbx - 8]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    mov r9, rax                ; current count
+    add r13, rax
     lea rdx, [rbx - 12]       ; skip_word_addr
     mov eax, r14d              ; skip
     lea r14, [rdx + rax*4]    ; tail pattern
@@ -1661,6 +1529,56 @@ DEF_FUNC sre_match, SM_MFRAME
 .ro_tail_loop:
     cmp r9, rcx
     je .ro_tail_direct         ; at minimum: no shorter match to try on failure
+
+    ; What the tail opens with can settle it without an attempt.  The tail has
+    ; to be inside the program first: see .dispatch.
+    mov rax, [r12 + SRE_State.pattern]
+    test rax, rax
+    jz .ro_tail_push
+    mov rdx, [rax + SRE_PatternObject.code_len]
+    shl rdx, 2
+    add rdx, [rax + SRE_PatternObject.code]
+    lea rax, [r14 + 8]
+    sub rdx, rax                ; >= 0: the opcode and one operand are inside
+    cmp rdx, -4
+    jl .ro_tail_push
+    mov eax, [r14]
+    cmp eax, SRE_OP_SUCCESS
+    je .ro_tail_success
+    cmp eax, SRE_OP_LITERAL
+    jne .ro_tail_push
+    test rdx, rdx
+    js .ro_tail_push
+
+    ; A literal: back off to where one is.
+    mov rdi, r12
+    call sre_string_len
+    mov r10, rax
+    mov r11d, [r14 + 4]
+.ro_tail_literal:
+    cmp r13, r10
+    jae .ro_tail_back
+    mov rsi, r13
+    call sre_getchar
+    cmp eax, r11d
+    je .ro_tail_push
+.ro_tail_back:
+    dec r13
+    dec r9
+    cmp r9, rcx
+    jne .ro_tail_literal
+    jmp .ro_tail_direct
+
+.ro_tail_success:
+    ; Nothing follows, so the longest run is the answer -- unless this is the
+    ; whole pattern's SUCCESS, which can still refuse a position.
+    cmp dword [rbp - SM_TOPLEVEL], 0
+    je .ro_tail_direct
+    mov eax, [r12 + SRE_State.match_all]
+    or eax, [r12 + SRE_State.must_advance]
+    jz .ro_tail_direct
+
+.ro_tail_push:
 
     mov [rbp - SM_COUNT], r9
     mov [rbp - SM_LASTPOS], rcx
@@ -1720,33 +1638,19 @@ DEF_FUNC sre_match, SM_MFRAME
     ; MIN_REPEAT_ONE skip min max [pattern] — non-greedy repeat
     mov r14d, [rbx]            ; skip
     mov ecx, [rbx + 4]        ; min
-    mov r8d, [rbx + 8]        ; max
     add rbx, 12
 
-    ; Match minimum
-    mov r9d, ecx
-    test r9d, r9d
+    ; Match the minimum, and no more
+    test ecx, ecx
     jz .mro_min_done
-.mro_min_loop:
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r8
-    push r14
-    push rcx
     mov rdi, r12
     mov rsi, rbx
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop rcx
-    pop r14
-    pop r8
-    pop r9
-    test eax, eax
-    jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
-    dec r9d
-    test r9d, r9d
-    jnz .mro_min_loop
+    mov rdx, r13
+    call sre_item_run
+    mov ecx, [rbx - 8]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    add r13, rax
 .mro_min_done:
 
     ; Calculate tail: skip_word_addr + skip*4
@@ -1803,18 +1707,15 @@ DEF_FUNC sre_match, SM_MFRAME
     mov edx, [rbx - 4]          ; zero-extended u32 max
     cmp r9, rdx
     jge .op_failure
-    mov [r12 + SRE_State.str_pos], r13
-    push r9
-    push r14
     mov rdi, r12
     mov rsi, rbx               ; body pattern
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    pop r14
-    pop r9
-    test eax, eax
+    mov rdx, r13
+    mov ecx, 1
+    call sre_item_run
+    test rax, rax
     jz .op_failure
-    mov r13, [r12 + SRE_State.str_pos]
+    inc r13
+    mov r9, [rbp - SM_COUNT]
     inc r9
     jmp .mro_tail_loop
 
@@ -2334,48 +2235,19 @@ DEF_FUNC sre_match, SM_MFRAME
 .op_possessive_repeat_one:
     ; POSSESSIVE_REPEAT_ONE skip min max item SUCCESS tail.  The item is one
     ; character wide and holds no marks, so a failed attempt has nothing to
-    ; undo; skip lands on the tail itself.  Kept in the same frame slots as
-    ; POSSESSIVE_REPEAT -- the push-based version called sre_match with rsp
-    ; 8 off in its minimum loop.
-    mov eax, [rbx]
-    mov [rbp - SM_PR_SKIP], rax
-    mov eax, [rbx + 4]
-    mov [rbp - SM_PR_MIN], rax
-    mov eax, [rbx + 8]
-    mov [rbp - SM_PR_MAX], rax
-    mov [rbp - SM_PR_START], r13
-    mov qword [rbp - SM_PR_COUNT], 0
-    add rbx, 12                ; the item
-
-.pro_loop:
-    ; 64-bit and signed: MAXREPEAT is 0xFFFFFFFF, which as an int32 is -1.
-    ; See op_repeat_one for the whole story.
-    mov rax, [rbp - SM_PR_COUNT]
-    cmp rax, [rbp - SM_PR_MAX]
-    jge .pro_done
-    mov [r12 + SRE_State.str_pos], r13
+    ; undo; skip lands on the tail itself.
     mov rdi, r12
-    mov rsi, rbx
-    xor edx, edx               ; a sub-pattern: its SUCCESS is not the match
-    call sre_match
-    test eax, eax
-    jz .pro_done
-    mov r13, [r12 + SRE_State.str_pos]
-    inc qword [rbp - SM_PR_COUNT]
-    jmp .pro_loop
-.pro_done:
-    mov rax, [rbp - SM_PR_COUNT]
-    cmp rax, [rbp - SM_PR_MIN]
-    jl .pro_fail
-    mov [r12 + SRE_State.str_pos], r13
-    mov rax, [rbp - SM_PR_SKIP]
-    lea rbx, [rbx - 12 + rax*4]    ; skip_word_addr + skip*4: the tail
+    lea rsi, [rbx + 12]        ; the item
+    mov rdx, r13
+    mov ecx, [rbx + 8]         ; max
+    call sre_item_run
+    mov ecx, [rbx + 4]         ; min
+    cmp rax, rcx
+    jb .op_failure
+    add r13, rax
+    mov eax, [rbx]
+    lea rbx, [rbx + rax*4]     ; skip_word_addr + skip*4: the tail
     jmp .dispatch
-
-.pro_fail:
-    mov r13, [rbp - SM_PR_START]
-    mov [r12 + SRE_State.str_pos], r13
-    jmp .op_failure
 
 .op_groupref_ignore:
     ; GROUPREF_IGNORE group — case-insensitive group reference
@@ -2588,7 +2460,8 @@ END_FUNC sre_match
 
 ;; ============================================================================
 ;; sre_save_marks(SRE_State* state) -> void*
-;; Save marks snapshot for backtracking. Returns malloc'd buffer.
+;; Save marks snapshot for backtracking. Returns malloc'd buffer, or 0 when no
+;; mark is set: sre_restore_marks and ap_free both take that.
 ;; ============================================================================
 DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2624,11 +2497,7 @@ DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 
 .save_empty:
-    mov edi, 24
-    call ap_malloc
-    mov qword [rax], 0
-    mov qword [rax + 8], -1
-    mov qword [rax + 16], -1
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -2650,6 +2519,14 @@ DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     ; Restore header
     mov rcx, [rbx + SRE_State.marks_size]
     mov [rbp - SRM_OLD], rcx
+    xor ecx, ecx
+    test r12, r12
+    jnz .restore_header
+    mov [rbx + SRE_State.marks_size], rcx
+    mov qword [rbx + SRE_State.lastmark], -1
+    mov qword [rbx + SRE_State.lastindex], -1
+    jmp .restore_done
+.restore_header:
     mov rcx, [r12]             ; marks_size
     mov [rbx + SRE_State.marks_size], rcx
     mov rcx, [r12 + 8]        ; lastmark
@@ -2712,11 +2589,16 @@ END_FUNC sre_restore_marks
 ;; Linear scan: try sre_match at each position from pos to endpos.  The -1
 ;; is the matcher's own exception (SRE_State.error), in all of rax.
 ;; ============================================================================
-DEF_FUNC sre_search, 40
+SRS_SET    equ 8            ; the INFO block's charset, or 0
+SRS_PREFIX equ 16           ; the first character of its prefix, or -1
+SRS_FRAME  equ 40           ; + 3 pushes = 64, 16-aligned
+DEF_FUNC sre_search, SRS_FRAME
     push rbx
     push r12
     push r13
 
+    mov qword [rbp - SRS_SET], 0
+    mov qword [rbp - SRS_PREFIX], -1
     mov r12, rdi               ; state
     mov r13, [rdi + SRE_State.str_pos]  ; starting pos
     mov [r12 + SRE_State.search_origin], r13
@@ -2740,6 +2622,26 @@ DEF_FUNC sre_search, 40
     cmp rax, rbx
     ja .search_fail
     sub rbx, rax               ; max valid start position
+    test eax, eax
+    jz .search_info_skip       ; an empty match has no first character
+    ; What a match can start with: INFO skip flags min max, then either
+    ; <prefix length> <prefix skip> <prefix> or a charset.
+    mov eax, [rcx + 8]
+    test eax, SRE_INFO_PREFIX
+    jz .search_info_charset
+    cmp rdx, 8
+    jb .search_info_skip
+    cmp dword [rcx + 20], 0
+    je .search_info_skip
+    mov eax, [rcx + 28]
+    mov [rbp - SRS_PREFIX], rax
+    jmp .search_info_skip
+.search_info_charset:
+    test eax, SRE_INFO_CHARSET
+    jz .search_info_skip
+    lea rax, [rcx + 20]
+    mov [rbp - SRS_SET], rax
+.search_info_skip:
     mov eax, [rcx + 4]         ; skip words past INFO
     inc eax
     cmp rax, rdx
@@ -2765,6 +2667,27 @@ DEF_FUNC sre_search, 40
     cmp r13, rbx
     ja .search_fail
 
+    ; Go to the next character a match can start with.
+    mov rdi, r12
+    mov rdx, r13
+    lea rcx, [rbx + 1]
+    xor r8d, r8d
+    mov rsi, [rbp - SRS_SET]
+    test rsi, rsi
+    jz .search_prefix
+    call sre_span
+    jmp .search_skipped
+.search_prefix:
+    mov rsi, [rbp - SRS_PREFIX]
+    test rsi, rsi
+    js .search_attempt
+    call sre_char_span
+.search_skipped:
+    mov r13, rax
+    cmp r13, rbx
+    ja .search_fail
+
+.search_attempt:
     ; Reset marks for each attempt
     mov rdi, r12
     call sre_state_reset_marks
@@ -2809,48 +2732,6 @@ DEF_FUNC sre_search, 40
     leave
     ret
 END_FUNC sre_search
-
-
-;; ============================================================================
-;; sre_utf8_codepoint_to_byte(char* str, i64 byte_len, i64 target_cp_idx,
-;;                             i64 start_byte, i64 start_cp_idx) -> i64 byte_offset
-;; Walk UTF-8 bytes from (start_byte, start_cp_idx) until codepoint count
-;; reaches target_cp_idx. Returns the byte offset.
-;; rdi = string start, rsi = total byte length, rdx = target codepoint index,
-;; rcx = starting byte offset, r8 = starting codepoint index
-;; Returns: value (byte offset at target codepoint in rax)
-;; ============================================================================
-DEF_FUNC_BARE sre_utf8_codepoint_to_byte
-    mov rax, rcx               ; byte offset
-    mov r9, r8                 ; codepoint count
-.u8walk:
-    cmp r9, rdx
-    jge .u8done
-    cmp rax, rsi
-    jge .u8done
-    movzx r10d, byte [rdi + rax]
-    cmp r10b, 0x80
-    jb .u8_1
-    cmp r10b, 0xe0
-    jb .u8_2
-    cmp r10b, 0xf0
-    jb .u8_3
-    add rax, 4
-    jmp .u8inc
-.u8_1:
-    inc rax
-    jmp .u8inc
-.u8_2:
-    add rax, 2
-    jmp .u8inc
-.u8_3:
-    add rax, 3
-.u8inc:
-    inc r9
-    jmp .u8walk
-.u8done:
-    ret
-END_FUNC sre_utf8_codepoint_to_byte
 
 section .rodata
 ; (category tables are inline in sre_category above)

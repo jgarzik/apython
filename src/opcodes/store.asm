@@ -38,7 +38,6 @@ extern obj_decref
 extern dict_type
 extern raise_exception
 extern eval_exception_unwind
-extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_NameError_type
 extern rt_threaded
@@ -402,13 +401,20 @@ DEF_FUNC op_store_attr, SA_FRAME
     mov rax, [rbp - SA_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .sa_class_err
-    RAISE exc_AttributeError_type, "cannot set attribute"
+    mov rdi, [rbp - SA_OBJ]
+    mov rsi, [rbp - SA_NAME]
+    extern set_store_refused
+    call set_store_refused
+    jmp eval_exception_unwind
 .sa_class_err:
-    RAISE exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    mov rdi, [rbp - SA_VAL]
+    extern set_class_store_refused
+    call set_class_store_refused
+    jmp eval_exception_unwind
 END_FUNC op_store_attr
 
 ;; ============================================================================
@@ -444,8 +450,14 @@ DEF_FUNC_BARE op_delete_deref
     mov rdi, [rax + PyCellObject.ob_ref]
     mov qword [rax + PyCellObject.ob_ref], 0
     OBJ_UNLOCK rax
+    test rdi, rdi
+    jz .dd_unbound
     DECREF_V_LEAF rdi, rsi
     DISPATCH
+.dd_unbound:
+    PUBLISH_FRAME
+    mov edi, ecx
+    call unbound_local_raise    ; does not return
 END_FUNC op_delete_deref
 
 ;; ============================================================================
@@ -665,10 +677,13 @@ DEF_FUNC op_delete_attr, DA_FRAME
     mov rax, [rbp - DA_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .da_class_err
-    RAISE exc_AttributeError_type, "cannot delete attribute"
+    mov rdi, [rbp - DA_OBJ]
+    mov rsi, [rbp - DA_NAME]
+    call set_store_refused
+    jmp eval_exception_unwind
 .da_class_err:
     RAISE exc_TypeError_type, "can't delete __class__ attribute"
 END_FUNC op_delete_attr
@@ -688,22 +703,9 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     mov [rbp - DS_OBJ], rdi    ; save obj
     mov [rbp - DS_KEY], rsi    ; save key
 
-    ; Non-pointer obj can't have items deleted
-    V_TEST_PTR rdi, rax
-    ja .ds_error
-
-    ; Call mp_ass_subscript(obj, key Value, NULL) -- a NULL value means delete
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_mapping]
-    test rax, rax
-    jz .ds_error
-    mov rax, [rax + PyMappingMethods.mp_ass_subscript]
-    test rax, rax
-    jz .ds_error
-
-    xor edx, edx               ; value = 0 (delete)
-    call rax
-    movsxd rax, eax
+    xor edx, edx               ; a deletion
+    extern obj_setitem
+    call obj_setitem            ; err: -1 is told apart below
     mov [rbp - DS_RET], rax    ; DECREF_V below clobbers it
 
     ; DECREF key and obj
@@ -712,8 +714,6 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     mov rdi, [rbp - DS_OBJ]
     DECREF_V_VM rdi, rsi
 
-    ; Check return value: mp_ass_subscript implementations such as array report
-    ; failure via SET_EXC and -1 rather than jumping directly to unwind.
     cmp qword [rbp - DS_RET], 0
     jl .ds_raised
 
@@ -729,9 +729,6 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     leave
     PUBLISH_SP_VM
     jmp eval_exception_unwind
-
-.ds_error:
-    RAISE exc_TypeError_type, "object does not support item deletion"
 END_FUNC op_delete_subscr
 
 ;; ============================================================================
@@ -762,7 +759,7 @@ STS_TYPE equ 24
 STS_FRAME equ 40                    ; 40 + 3 pushes = 64, keeps rsp 16-aligned
 
 ; The fourth CACHE word is a backoff counter (cf. CPython's ADAPTIVE_BACKOFF_*)
-; preventing sites that cannot hit -- such as STORE_ATTR in __init__ on fresh
+; preventing sites that cannot hit -- such as STORE_ATTR on fresh
 ; empty instance dicts, where guard 2 always misses -- from thrashing
 ; specialize/deopt writes into the bytecode buffer on every construction.
 STS_BACKOFF equ 6                   ; CACHE[+6], a word; +0 and +4 are in use
@@ -837,8 +834,8 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jmp .sts_name_free
 
 .sts_member:
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .sts_member_readonly
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .sts_member_readonly
     mov rax, [rdi + PyMemberDescrObject.md_offset]
     push rax
     sub rsp, 8
@@ -886,9 +883,21 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jne .sts_name_free_mt
 %endif
 
-    LOAD_INST_DICT rbx, r12, .sts_out
+    LOAD_INST_WORD rbx, r12, .sts_out
     test rbx, rbx
     jz .sts_out
+    test ebx, INST_VALUES_TAG
+    jz .sts_dict
+    mov rdi, r12
+    mov rsi, r13
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .sts_out
+    or eax, IC_INDEX_IN_KEYS
+    mov r12, rax
+    jmp .sts_install
+.sts_dict:
 
     ; Where the name sits in the dense array.
     mov rdi, rbx
@@ -898,7 +907,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     ERR_DICT_IDX .sts_out
     test rax, rax
     js .sts_out
-    cmp rax, 0xFFFF                 ; the cache field is 16 bits wide
+    cmp rax, IC_INDEX_IN_KEYS       ; the cache field has 15 bits for it
     jae .sts_out
     mov r12, rax                    ; the index
 
@@ -911,6 +920,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     cmp qword [rdx + DictEntry.value], 0
     je .sts_out
 
+.sts_install:
     ; Install: version, index, then the opcode byte last.
     mov rcx, [rbp - STS_IP]
     mov eax, [rbp - STS_VER]
@@ -941,7 +951,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     test rax, rax
     jz .sts_mt_drop_dict
     xor r8d, r8d
-    cmp rdx, 0xFFFF
+    cmp rdx, IC_INDEX_IN_KEYS
     jae .sts_mt_drop_val
     cmp rcx, r13
     jne .sts_mt_drop_val

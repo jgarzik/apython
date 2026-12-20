@@ -19,16 +19,19 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posixpath.inc"
 %include "posix.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"
 %include "audit.inc"
 
+extern posix_path_fd_arg
 extern audit_emit_typed
 extern audit_posix_path_val
 %include "syscall.inc"
 %include "errno.inc"
+%include "methodinit.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -74,9 +77,8 @@ extern sys_getdents64
 extern sys_lstat
 extern sys_open
 extern sys_stat
-extern ap_strcmp
+extern str_data_cmp
 extern bool_false
-extern obj_as_index
 extern sys_dup
 extern sys_lseek
 
@@ -274,7 +276,7 @@ DEF_FUNC_LOCAL posixdir_follow_arg, PFA_FRAME
     mov r10, [rbx + r8*8]
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "follow_symlinks"
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop r8
     pop rcx
@@ -569,14 +571,6 @@ DEF_FUNC_LOCAL direntry_method_fspath
     ret
 END_FUNC direntry_method_fspath
 
-;; direntry_method_reduce(rdi = args, rsi = nargs) -> 0 (TypeError: cannot pickle)
-DEF_FUNC_LOCAL direntry_method_reduce
-    SET_EXC exc_TypeError_type, "cannot pickle 'posix.DirEntry' object"
-    xor eax, eax
-    leave
-    ret
-END_FUNC direntry_method_reduce
-
 ;; direntry_method_stat(rdi = args, rsi = nargs) -> Value (os.stat_result)
 ;; Fails: 0
 ;; OSError, as os.stat's is, when the path cannot be stat'd -- which is what a
@@ -611,47 +605,6 @@ DEF_FUNC_LOCAL direntry_method_stat, DMS_FRAME
     leave
     ret
 END_FUNC direntry_method_stat
-
-;; ============================================================================
-;; direntry_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
-;; ============================================================================
-
-DEF_FUNC_LOCAL direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel de_n_name]
-    call ap_strcmp
-    test eax, eax
-    jnz .dga_try_path
-    mov rax, [rbx + PyDirEntryObject.de_name]
-    INCREF rax
-    jmp .dga_out
-
-.dga_try_path:
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rel de_n_path]
-    call ap_strcmp
-    test eax, eax
-    jnz .dga_methods
-    mov rax, [rbx + PyDirEntryObject.de_path]
-    INCREF rax
-    jmp .dga_out
-
-.dga_methods:
-    ; Nothing of ours: let the generic path answer, so __class__ and the rest
-    ; still work and a genuinely missing name gets the ordinary message.
-    xor eax, eax
-
-.dga_out:
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC direntry_getattr
 
 ;; ============================================================================
 ;; direntry_new_refused(rdi = type, rsi = args, rdx = nargs) -> rax = 0
@@ -859,7 +812,7 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     jnz .psd_int_fd
 .psd_path_arg:
     CSTRING rsi, "scandir: path"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    mov edx, POSIX_PATH_KIND_FD_NONE
     call posix_path_arg
     ERR_NULL .psd_fail
     mov rbx, rax
@@ -867,7 +820,7 @@ DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     mov [rbp - PSD_ISBYTES], rcx    ; a bytes path gets bytes names and paths
     jmp .psd_prefix
 .psd_int_fd:
-    call obj_as_index
+    call posix_path_fd_arg
     ERR_M1 .psd_fail
     mov [rbp - PSD_DIRFD], rax
     CSTRING rdi, "os.scandir"
@@ -1204,11 +1157,22 @@ DEF_FUNC posixdir_register, PDR_FRAME
     PD_ADD_FN de_n_inode,      direntry_method_inode
     PD_ADD_FN_KW de_n_is_junction, direntry_method_is_junction
     PD_ADD_FN de_n_fspath,     direntry_method_fspath
-    PD_ADD_FN de_n_reduce,     direntry_method_reduce
-    PD_ADD_FN de_n_reduce_ex,  direntry_method_reduce
     mov rdi, rbx
     extern add_class_getitem
     call add_class_getitem
+    mov rdi, rbx
+    lea rsi, [rel de_n_name]
+    mov edx, PyDirEntryObject.de_name
+    lea rcx, [rel direntry_type]
+    mov r8d, MD_OBJECT_RO
+    extern dict_add_member
+    call dict_add_member
+    mov rdi, rbx
+    lea rsi, [rel de_n_path]
+    mov edx, PyDirEntryObject.de_path
+    lea rcx, [rel direntry_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
 
     call dict_new
     test rax, rax
@@ -1236,7 +1200,9 @@ DEF_FUNC posixdir_register, PDR_FRAME
     ; installs the receiver check and gives the repr a method's wording.
     extern type_stamp_methods
     lea rdi, [rel direntry_type]
-    call type_stamp_methods
+    mov esi, SL_REPR
+    extern type_add_slots
+    call type_add_slots
     lea rdi, [rel scandir_iter_type]
     call type_stamp_methods
 .pdr_no_dict:
@@ -1276,8 +1242,6 @@ de_n_stat:       db "stat", 0
 de_n_inode:      db "inode", 0
 de_n_is_junction: db "is_junction", 0
 de_n_fspath:     db "__fspath__", 0
-de_n_reduce:     db "__reduce__", 0
-de_n_reduce_ex:  db "__reduce_ex__", 0
 
 sd_n_close:  db "close", 0
 sd_n_next:   db "__next__", 0
@@ -1305,7 +1269,7 @@ direntry_type:
     dq direntry_repr            ; tp_str
     dq 0                        ; tp_hash
     dq 0                        ; tp_call
-    dq direntry_getattr         ; tp_getattr
+    dq 0                        ; tp_getattr
     dq 0                        ; tp_setattr
     dq 0                        ; tp_richcompare
     dq 0                        ; tp_iter

@@ -16,7 +16,7 @@ extern obj_decref
 extern set_exception
 extern obj_incref
 extern dict_new
-extern ap_strcmp
+extern str_data_cmp
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern object_method_getattribute
@@ -795,12 +795,33 @@ DEF_FUNC_LOCAL inst_dict_get, 8         ; + 1 push = 16, 16-aligned
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .idg_mt
-    LOAD_INST_DICT rdi, rbx, .idg_miss
+    LOAD_INST_WORD rdi, rbx, .idg_miss
     test rdi, rdi
     jz .idg_miss
+    test edi, INST_VALUES_TAG
+    jnz .idg_values
+.idg_dict:
     pop rbx
     leave
     jmp dict_get
+.idg_values:
+    extern str_type
+    IS_OBJ_TYPE rsi, str_type
+    jne .idg_values_to_dict
+    mov rdi, rbx
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .idg_miss
+    mov rcx, [rbx + PyInstanceObject.inst_dict]
+    mov rax, [rcx - INST_VALUES_TAG + InstValues.values + rax*8]
+    INCREF_V rax, rcx
+    pop rbx
+    leave
+    ret
+.idg_values_to_dict:
+    LOAD_INST_DICT rdi, rbx, .idg_miss
+    jmp .idg_dict
 .idg_mt:
     OBJ_LOCK rbx
     LOAD_INST_DICT rax, rbx, .idg_mt_unlock_miss
@@ -1086,8 +1107,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     call member_check_receiver  ; refuses when the layouts do not match
     ERR_NULL .getattr_unwind
     mov rcx, [r13 + PyMemberDescrObject.md_offset]
-    cmp qword [r13 + PyMemberDescrObject.md_nullable], 2
-    je .found_slot_double
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .found_slot_field
     OBJ_LOCK rbx
     SLOT_ADDR rdx, rbx, rcx
     mov rax, [rdx]             ; slot Value
@@ -1108,9 +1129,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     je .slot_not_set
     LOAD_NONE rax
     jmp .found_slot_ret
-.found_slot_double:
-    mov rax, [rbx + rcx]
-    V_FROM_F64 rax, rdx
+.found_slot_field:
+    mov rdi, r13
+    mov rsi, rbx
+    extern member_read_field
+    call member_read_field
+    ERR_NULL .getattr_unwind
     jmp .found_slot_ret
 
 .found_getset:
@@ -1571,17 +1595,17 @@ DEF_FUNC instance_setattr, ISA_FRAME
     jne .sa_plain_name
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_set_class
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_layout_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sa_layout_weakref
 .sa_plain_name:
@@ -1591,6 +1615,22 @@ DEF_FUNC instance_setattr, ISA_FRAME
     xor r14d, r14d                      ; r14 = pinned dict to decref (0 in ST)
     cmp byte [rel rt_threaded], 0
     jne .sa_plain_mt
+    LOAD_INST_WORD rdi, rbx, .sa_no_dict_slot
+    test rdi, rdi
+    jz .sa_try_values
+    test edi, INST_VALUES_TAG
+    jz .sa_have_dict
+.sa_try_values:
+    test r13, r13
+    jz .sa_not_values           ; a deletion needs a dict
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    extern inst_values_set
+    call inst_values_set
+    test eax, eax
+    jnz .sa_ok
+.sa_not_values:
     LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
     test rdi, rdi
     jnz .sa_have_dict
@@ -1624,6 +1664,7 @@ DEF_FUNC instance_setattr, ISA_FRAME
     call dict_new
     mov r14, rax
     or dword [r14 + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    dec qword [gs:ThreadState.ts_gen0_count]    ; part of the instance, until exposed
     OBJ_LOCK rbx
     LOAD_INST_DICT rdi, rbx, .sa_unlock_no_dict
     test rdi, rdi
@@ -1725,6 +1766,11 @@ DEF_FUNC instance_setattr, ISA_FRAME
     call type_is_subtype
     test eax, eax
     jnz .sa_layout_dict_readonly
+    ; Instances that keep no dict have no such attribute to replace.
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAS_SLOTS
+    jnz .sa_no_dict_slot
+    LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
     ; Replace the instance dict outright.  CPython's subtype_setdict: only a
     ; dict (or a subclass of one) is accepted, and a DELETE clears the slot --
     ; after which the next read builds a fresh empty one, which is why
@@ -1809,46 +1855,11 @@ DEF_FUNC instance_setattr, ISA_FRAME
 .sa_no_dict_error:
 .sa_no_dict_slot:
     ; This type's instances have no dict slot -- a str subclass, or a class
-    ; with __slots__.  If the attribute exists on the type MRO (e.g. a class
-    ; attribute or method), CPython reports "'<cls>' object attribute '<name>'
-    ; is read-only"; otherwise "'<cls>' object has no attribute '<name>'".
-    mov rdi, [rbx + PyObject.ob_type]
-    mov rsi, r12
-    call type_lookup_cached
-    test rax, rax
-    jz .sa_no_dict_missing
-    DECREF_V rax, rcx
-    ; Compose "'<cls>' object attribute '<name>' is read-only" in a stack buffer.
-    sub rsp, 256
-    mov rdi, rsp
-    mov byte [rdi], "'"
-    inc rdi
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    test rsi, rsi
-    jnz .sa_ro_have_cls
-    CSTRING rsi, "object"
-.sa_ro_have_cls:
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' object attribute '"
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [r12 + PyStrObject.data]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is read-only"
-    call rbt_append_cstr
-    lea rdi, [rel exc_AttributeError_type]
-    mov rsi, rsp
-    call set_exception
-    add rsp, 256
-    jmp .sa_fail
-.sa_no_dict_missing:
+    ; with __slots__.
     mov rdi, rbx
     mov rsi, r12
-    call set_no_attribute_store ; only a store or a delete lands here
+    extern set_store_refused
+    call set_store_refused
 .sa_fail:
     mov rax, -1
     pop r14
@@ -2056,6 +2067,8 @@ DEF_FUNC instance_set_class, ISC_FRAME
 .isc_no_wr_pre:
     mov rdi, r12
     call obj_incref
+    LOAD_INST_DICT rax, rbx, .isc_no_values     ; a block means nothing to another type
+.isc_no_values:
     OBJ_LOCK rbx
     mov rdi, r12
     xchg [rbx + PyObject.ob_type], rdi
@@ -2084,7 +2097,9 @@ DEF_FUNC instance_set_class, ISC_FRAME
     SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
     jmp .isc_fail
 .isc_type_err:
-    SET_EXC exc_TypeError_type, "__class__ must be set to a class"
+    mov rdi, [rbp - ISC_NEW]
+    extern set_class_store_refused
+    call set_class_store_refused
     jmp .isc_fail
 .isc_layout_err:
     SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
@@ -2100,15 +2115,11 @@ DEF_FUNC instance_set_class, ISC_FRAME
 END_FUNC instance_set_class
 
 ;; ============================================================================
-;; object_collect_slotnames(rdi = instance) -> rax = dict / 0 / -1, edx = handled
-;;
-;; Checks cls->tp_dict["__slotnames__"] (matching CPython's _PyType_GetSlotNames
-;; fast path).  Returns:
-;;   edx = 0, rax = 0   -> no __slotnames__ on cls (caller should fall back)
-;;   edx = 1, rax = 0   -> __slotnames__ is None or yielded no attributes
-;;   edx = 1, rax = ptr -> owned dict of {name: getattr(self, name)}
-;;   rax = -1           -> error pending (TypeError, RuntimeError, or from getattr)
+;; object_collect_slotnames(rdi = instance) -> rax = a new {slot: value} of the
+;;   slots that are set, or 0 when there are none
 ;; Fails: -1
+;; The names are the class's own __slotnames__, and copyreg's to find when it
+;; has none, as _PyType_GetSlotNames has it.
 ;; ============================================================================
 OCSN_SELF  equ 8
 OCSN_LIST  equ 16
@@ -2124,8 +2135,8 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov [rbp - OCSN_SELF], rdi
     mov qword [rbp - OCSN_DICT], 0
     mov rax, [rdi + PyObject.ob_type]
-    mov rdi, [rax + PyTypeObject.tp_dict]
-    test rdi, rdi
+    ; A type no class statement made has no __slots__ to name.
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ocsn_not_handled
 
     CSTRING rdi, "__slotnames__"
@@ -2146,7 +2157,13 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     add rsp, 8
     pop rax
     test rax, rax
-    jz .ocsn_not_handled
+    jnz .ocsn_have_names
+    mov rdi, [rbp - OCSN_SELF]
+    mov rdi, [rdi + PyObject.ob_type]
+    extern reduce_slotnames
+    call reduce_slotnames
+    ERR_NULL .ocsn_err
+.ocsn_have_names:
 
     ; None -> explicitly no slots
     LOAD_NONE rcx
@@ -2242,7 +2259,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov rdi, [rbp - OCSN_LIST]
     call obj_decref
     mov rax, [rbp - OCSN_DICT]
-    mov edx, 1
     pop r12
     pop rbx
     leave
@@ -2252,7 +2268,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     mov rdi, rax
     call obj_decref
     xor eax, eax
-    mov edx, 1
     pop r12
     pop rbx
     leave
@@ -2260,7 +2275,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
 
 .ocsn_not_handled:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
@@ -2268,10 +2282,16 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
 
 .ocsn_changed:
     extern exc_RuntimeError_type
-    SET_EXC exc_RuntimeError_type, "__slotnames__ changed size during iteration"
+    SET_EXC exc_RuntimeError_type, "__slotsname__ changed size during iteration"
     jmp .ocsn_err_list
 .ocsn_bad_type:
-    SET_EXC exc_TypeError_type, "__slotnames__ should be a list or None"
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%N.__slotnames__ should be a list or None, not %T"
+    mov rdx, [rbp - OCSN_SELF]
+    mov rdx, [rdx + PyObject.ob_type]
+    mov rcx, [rbp - OCSN_LIST]
+    extern exc_format
+    call exc_format
     jmp .ocsn_err_list
 .ocsn_err_val:
     mov rdi, rbx
@@ -2288,7 +2308,6 @@ DEF_FUNC object_collect_slotnames, OCSN_FRAME
     call obj_decref
 .ocsn_err:
     mov rax, -1
-    xor edx, edx
     pop r12
     pop rbx
     leave

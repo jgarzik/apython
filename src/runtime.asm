@@ -187,15 +187,6 @@ DEF_FUNC_BARE sys_mkdir
 END_FUNC sys_mkdir
 
 ;; ============================================================================
-;; sys_rmdir(const char *path) -> int
-;; ============================================================================
-DEF_FUNC_BARE sys_rmdir
-    mov rax, SYS_rmdir
-    syscall
-    ret
-END_FUNC sys_rmdir
-
-;; ============================================================================
 ;; sys_unlink(const char *path) -> int
 ;; ============================================================================
 DEF_FUNC_BARE sys_unlink
@@ -212,34 +203,6 @@ DEF_FUNC_BARE sys_rename
     syscall
     ret
 END_FUNC sys_rename
-
-;; ============================================================================
-;; sys_symlink(const char *target, const char *linkpath) -> int
-;; ============================================================================
-global sys_symlink
-DEF_FUNC_BARE sys_symlink
-    mov rax, SYS_symlink
-    syscall
-    ret
-END_FUNC sys_symlink
-
-;; ============================================================================
-;; sys_readlink(const char *path, char *buf, size_t size) -> ssize_t
-;; ============================================================================
-DEF_FUNC_BARE sys_readlink
-    mov rax, SYS_readlink
-    syscall
-    ret
-END_FUNC sys_readlink
-
-;; ============================================================================
-;; sys_chmod(const char *path, mode_t mode) -> int
-;; ============================================================================
-DEF_FUNC_BARE sys_chmod
-    mov rax, SYS_chmod
-    syscall
-    ret
-END_FUNC sys_chmod
 
 ;; ============================================================================
 ;; sys_access(const char *path, int mode) -> int
@@ -326,48 +289,6 @@ DEF_FUNC_BARE sys_ftruncate
 END_FUNC sys_ftruncate
 
 ;; ============================================================================
-;; The eight the posix module was short of.  Each is the bare syscall; the
-;; argument checking and the OSError live in src/modules/posix.asm.
-;; sys_chdir(const char *path) -> int
-;; ============================================================================
-global sys_chdir
-DEF_FUNC_BARE sys_chdir
-    mov rax, SYS_chdir
-    syscall
-    ret
-END_FUNC sys_chdir
-
-;; ============================================================================
-;; sys_truncate(const char *path, off_t length) -> int
-;; ============================================================================
-global sys_truncate
-DEF_FUNC_BARE sys_truncate
-    mov rax, SYS_truncate
-    syscall
-    ret
-END_FUNC sys_truncate
-
-;; ============================================================================
-;; sys_link(const char *old, const char *new) -> int
-;; ============================================================================
-global sys_link
-DEF_FUNC_BARE sys_link
-    mov rax, SYS_link
-    syscall
-    ret
-END_FUNC sys_link
-
-;; ============================================================================
-;; sys_chown(const char *path, uid_t uid, gid_t gid) -> int
-;; ============================================================================
-global sys_chown
-DEF_FUNC_BARE sys_chown
-    mov rax, SYS_chown
-    syscall
-    ret
-END_FUNC sys_chown
-
-;; ============================================================================
 ;; sys_fchmod(int fd, mode_t mode) -> int
 ;; ============================================================================
 global sys_fchmod
@@ -406,20 +327,6 @@ DEF_FUNC_BARE sys_dup3
     syscall
     ret
 END_FUNC sys_dup3
-
-;; ============================================================================
-;; sys_utimensat(int dirfd, const char *path, const struct timespec times[2],
-;; int flags) -> int
-;; utime(path, times) goes through this: utimensat is the only one of the
-;; family Linux still keeps, and AT_FDCWD with a NULL times means "now".
-;; ============================================================================
-global sys_utimensat
-DEF_FUNC_BARE sys_utimensat
-    mov r10, rcx                ; the fourth syscall argument is r10, not rcx
-    mov rax, SYS_utimensat
-    syscall
-    ret
-END_FUNC sys_utimensat
 
 ;; ============================================================================
 ;; sys_uname(struct utsname *buf) -> int
@@ -1137,6 +1044,62 @@ DEF_FUNC_BARE ap_memcmp
     ret
 END_FUNC ap_memcmp
 
+section .rodata
+align 16
+hxw_digits: db "0123456789abcdef"
+hxw_nibble: times 16 db 0x0f
+section .text
+
+;; ============================================================================
+;; hex_write(rdi = where to, rsi = the bytes, rdx = how many) -> nothing
+;; Two lower-case digits for each.  Leaves r8 to r11 alone.
+;; ============================================================================
+DEF_FUNC_BARE hex_write
+    movdqa xmm3, [rel hxw_digits]
+    movdqa xmm4, [rel hxw_nibble]
+    sub rdx, 16
+    jb .short
+.vector:
+    movdqu xmm0, [rsi]
+    movdqa xmm1, xmm0
+    psrlw xmm0, 4
+    pand xmm0, xmm4             ; the high nibbles
+    pand xmm1, xmm4
+    movdqa xmm2, xmm0
+    punpcklbw xmm0, xmm1        ; high, low, high, low ...
+    punpckhbw xmm2, xmm1
+    movdqa xmm1, xmm3
+    pshufb xmm1, xmm0
+    movdqa xmm0, xmm3
+    pshufb xmm0, xmm2
+    movdqu [rdi], xmm1
+    movdqu [rdi + 16], xmm0
+    add rsi, 16
+    add rdi, 32
+    sub rdx, 16
+    jae .vector
+.short:
+    add rdx, 16
+    jz .done
+    lea rcx, [rel hxw_digits]
+    push rbx
+.byte:
+    movzx eax, byte [rsi]
+    mov ebx, eax
+    shr eax, 4
+    and ebx, 15
+    movzx eax, byte [rcx + rax]
+    mov ah, [rcx + rbx]
+    mov [rdi], ax
+    inc rsi
+    add rdi, 2
+    dec rdx
+    jnz .byte
+    pop rbx
+.done:
+    ret
+END_FUNC hex_write
+
 ;; ============================================================================
 ;; ap_memchr(rdi = buf, rsi = len, rdx = byte) -> rax = first match, or 0
 ;;
@@ -1303,6 +1266,21 @@ swar_himask:  dq 0x8080808080808080
 
 section .text
 
+;; type_short_name(rdi = PyTypeObject*) -> rax = its tp_name past the last dot
+;; ABI: leaf
+DEF_FUNC_BARE type_short_name
+    mov rax, [rdi + PyTypeObject.tp_name]
+    mov rcx, rax
+.next:
+    mov dl, [rcx]
+    inc rcx
+    cmp dl, '.'
+    cmove rax, rcx
+    test dl, dl
+    jnz .next
+    ret
+END_FUNC type_short_name
+
 ;; ============================================================================
 ;; ap_strcmp(const char *a, const char *b) -> int
 ;; 8-byte fast path with byte-at-a-time fallback, returns <0 / 0 / >0
@@ -1350,6 +1328,64 @@ DEF_FUNC_BARE ap_strcmp
 .done:
     ret
 END_FUNC ap_strcmp
+
+;; ============================================================================
+;; str_data_cmp(rdi = a str's data, rsi = a C string) -> eax = 0 if equal
+;;
+;; ap_strcmp for a name that came from a program: a str may hold a NUL, and
+;; "name\0x" is not "name".  Nothing but zero has a meaning, and the registers
+;; changed are ap_strcmp's.
+;; ABI: leaf
+;; ============================================================================
+DEF_FUNC_BARE str_data_cmp
+    push rdi
+.fast8:
+    mov rax, [rdi]
+    mov rdx, [rsi]
+    cmp rax, rdx
+    jne .byte_loop
+    mov rcx, rax
+    sub rcx, [rel swar_ones]
+    not rax
+    and rcx, rax
+    and rcx, [rel swar_himask]
+    jnz .nul_within
+    add rdi, 8
+    add rsi, 8
+    jmp .fast8
+.nul_within:
+    bsf rcx, rcx                ; the lowest one set is the first NUL
+    shr ecx, 3
+    add rdi, rcx
+.same:
+    ; Equal up to the first NUL, which has to be the one after the str's last.
+    pop rcx
+    sub rdi, rcx
+    xor eax, eax
+    cmp rdi, [rcx - PyStrObject.data + PyStrObject.ob_size]
+    setne al
+    ret
+.byte_loop:
+    movzx eax, byte [rdi]
+    cmp al, [rsi]
+    jne .differ
+    test al, al
+    jz .same
+    inc rdi
+    inc rsi
+    jmp .byte_loop
+.differ:
+    pop rcx
+    mov eax, 1
+    ret
+END_FUNC str_data_cmp
+
+;; cstr_data_cmp(rdi = a C string, rsi = a str's data) -> eax = 0 if equal
+;; ABI: leaf
+DEF_FUNC_BARE cstr_data_cmp
+    xchg rdi, rsi
+    jmp str_data_cmp
+END_FUNC cstr_data_cmp
 
 
 ;; ============================================================================
@@ -2335,11 +2371,46 @@ END_FUNC sys_exit_now
 ;; ============================================================================
 ;; sys_close_range(unsigned first, unsigned last, int flags) -> int
 ;; Linux 5.9.  The only way to shut every inherited descriptor without
-;; enumerating /proc, which is what a forked child cannot safely read.
+;; enumerating /proc, which is what a forked child cannot safely read.  An
+;; older kernel has them closed one by one, up to the limit on how many there
+;; may be.
 ;; ============================================================================
 DEF_FUNC_BARE sys_close_range
-    mov rax, SYS_close_range
+    mov eax, SYS_close_range
     syscall
+    cmp rax, -ENOSYS
+    jne .out
+    push rbx
+    push r12
+    sub rsp, 24
+    mov ebx, edi
+    mov r12d, esi
+    xor edi, edi
+    mov esi, RLIMIT_NOFILE
+    xor edx, edx
+    mov r10, rsp
+    mov eax, SYS_prlimit64
+    syscall
+    test eax, eax
+    jnz .each
+    mov rax, [rsp]              ; the soft limit: one more than the highest
+    dec rax
+    cmp r12, rax
+    cmova r12, rax
+.each:
+    cmp rbx, r12
+    ja .closed
+    mov edi, ebx
+    mov eax, SYS_close
+    syscall
+    inc ebx
+    jmp .each
+.closed:
+    xor eax, eax
+    add rsp, 24
+    pop r12
+    pop rbx
+.out:
     ret
 END_FUNC sys_close_range
 

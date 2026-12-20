@@ -8,6 +8,12 @@
 %include "sync.inc"
 %include "syscall.inc"
 %include "helgrind.inc"
+%include "opcodes.inc"
+
+extern str_type
+extern bytes_type
+extern int_type
+extern tuple_type
 
 
 extern dict_version_clock
@@ -72,6 +78,8 @@ alignb 64
 ;   +16..63 padding
 global brc_buckets
 brc_buckets:    resb (BRC_NBUCKETS * BRC_BUCKET_STRIDE)
+; Releases of a Lock by a thread other than its holder, by holder tid.
+brc_lock_credit: resd BRC_LOCK_TIDS
 alignb 64
 ; Global leaf lock serializing cold IC installs and one-shot code_quicken.
 global ic_spec_lock
@@ -838,6 +846,26 @@ DEF_FUNC ic_read_quiesce
     je .irq_done
     push rbx
     push r12
+
+    ; A detached thread is in no read section, and reattaching takes
+    ; tstate_list_lock, after which it sees what the caller published.
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov r12, [gs:ThreadState.ts_self]
+    mov rbx, [rel tstate_list_head]
+.irq_att_loop:
+    test rbx, rbx
+    jz .irq_ts_done
+    cmp rbx, r12
+    je .irq_att_next
+    cmp dword [rbx + ThreadState.ts_state], TS_STATE_DETACHED
+    jne .irq_attached
+.irq_att_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .irq_att_loop
+.irq_attached:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
     cmp byte [rel ic_membarrier_ok], 0
     je .irq_fallback
 
@@ -952,8 +980,10 @@ END_FUNC ic_qsbr_flush
 ;;
 ;; Deferred reclamation for a displaced Value removed from a DICT_FLAG_IC_SHARED
 ;; dict (module globals / builtins).  Immediates and immortal objects return in
-;; 4 instructions with zero sync; single-threaded mode decrefs immediately;
-;; threaded mode batches up to QSBR_BATCH_CAP mortal objects per ic_read_quiesce.
+;; 4 instructions with zero sync; single-threaded mode decrefs immediately.
+;; Threaded mode waits out readers (ic_read_quiesce) and decrefs, since the
+;; object may have a finalizer, or a weakref callback, or hold one that does.
+;; A str, bytes or int cannot: those batch up to QSBR_BATCH_CAP per quiesce.
 ;; ============================================================================
 global ic_retire_val
 DEF_FUNC_BARE ic_retire_val
@@ -963,6 +993,18 @@ DEF_FUNC_BARE ic_retire_val
     je .irv_ret                         ; immortal: never freed
     cmp byte [rel rt_threaded], 0
     je obj_decref                       ; single-threaded: direct tail decref
+    mov rax, [rdi + PyObject.ob_type]
+    CMP_SYM rax, str_type
+    je .irv_batch
+    CMP_SYM rax, bytes_type
+    je .irv_batch
+    CMP_SYM rax, int_type
+    je .irv_batch
+    push rdi
+    call ic_read_quiesce
+    pop rdi
+    jmp obj_decref
+.irv_batch:
     mov rax, [gs:ThreadState.ts_qsbr_buf]
     test rax, rax
     jz .irv_slow_alloc
@@ -1234,6 +1276,11 @@ DEF_FUNC brc_register_thread
     mov qword [rbx + ThreadState.ts_biased_objs + 16], 0
     mov qword [rbx + ThreadState.ts_biased_objs + 24], 0
     mov dword [rbx + ThreadState.ts_revoke_count], 0
+    cmp eax, BRC_LOCK_TIDS
+    jae .brt_no_credit
+    lea rcx, [rel brc_lock_credit]
+    mov dword [rcx + rax*4], 0          ; left by a recycled tid's last owner
+.brt_no_credit:
 %ifdef HELGRIND
     mov dword [rbx + ThreadState.ts_mutex_init], 0
     mov qword [rbx + ThreadState.ts_bias_match], -1
@@ -1314,23 +1361,76 @@ DEF_FUNC brc_unregister_thread
 END_FUNC brc_unregister_thread
 
 ;; ============================================================================
+;; brc_queue_push(rbx = ThreadState *owner, rsi = PyObject *obj) -> nothing
+;;
+;; Append obj to owner's merge queue and raise its EB_BRC_MERGE.  The caller
+;; holds owner's bucket lock.
+;; ============================================================================
+BQP_OBJ   equ 8
+BQP_CAP   equ 16
+BQP_FRAME equ 16
+DEF_FUNC_LOCAL brc_queue_push, BQP_FRAME
+    mov [rbp - BQP_OBJ], rsi
+    mov rcx, [rbx + ThreadState.ts_brc_len]
+    cmp rcx, [rbx + ThreadState.ts_brc_cap]
+    jb .bqp_store
+    ; Grow the queue via libc realloc (starts at 64 entries).
+    mov rcx, [rbx + ThreadState.ts_brc_cap]
+    lea rax, [rcx * 2]
+    mov ecx, 64
+    test rax, rax
+    cmovz rax, rcx
+    mov [rbp - BQP_CAP], rax
+    mov rdi, [rbx + ThreadState.ts_brc_buf]
+    lea rsi, [rax * 8]
+    call realloc wrt ..plt
+    test rax, rax
+    jz .bqp_oom
+    mov [rbx + ThreadState.ts_brc_buf], rax
+    mov rcx, [rbp - BQP_CAP]
+    mov [rbx + ThreadState.ts_brc_cap], rcx
+    mov rcx, [rbx + ThreadState.ts_brc_len]
+.bqp_store:
+    mov rax, [rbx + ThreadState.ts_brc_buf]
+    mov rdx, [rbp - BQP_OBJ]
+    mov [rax + rcx*8], rdx
+    inc qword [rbx + ThreadState.ts_brc_len]
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [rbx + ThreadState.ts_eval_breaker], EB_BRC_MERGE
+    leave
+    ret
+.bqp_oom:
+    CSTRING rdi, "out of memory growing BRC merge queue"
+    call fatal_error
+END_FUNC brc_queue_push
+
+;; ============================================================================
 ;; brc_enqueue(edi = owner_tid, rsi = PyObject *obj) -> eax = 1 if queued to
-;;   live owner, 0 if owner exited and merged (still alive), 2 if owner exited
-;;   and total refcount reached 0 (caller must obj_dealloc after return)
+;;   a running owner, 0 if merged here (still alive), 2 if merged here and the
+;;   total refcount reached 0 (caller must obj_dealloc after return)
 ;;
 ;; Called by a remote thread when ob_ref_shared drops below 0 on a non-merged
-;; object.  Orphan merge runs under the bucket lock so a recycled tid cannot
-;; register and touch ob_ref_local concurrently with orphan merging.
+;; object.  The caller merges for an owner that cannot: one that exited, under
+;; the bucket lock so a recycled tid cannot register meanwhile, or one that is
+;; detached, under tstate_list_lock as well so it cannot reattach.  A detached
+;; owner may stay blocked forever, and touches no refcount until it reattaches.
+;;
+;; Lock order: bucket lock, then tstate_list_lock, then a gc shard lock.
 ;; ============================================================================
 BE_TID   equ 8
 BE_OBJ   equ 16
-BE_FRAME equ 16                 ; + 2 pushes = 32, 16-aligned
+BE_PIN   equ 24                 ; 1 while tstate_list_lock is held
+BE_FRAME equ 32                 ; + 2 pushes = 48, 16-aligned
 global brc_enqueue
 DEF_FUNC brc_enqueue, BE_FRAME
     push rbx
     push r12
     mov [rbp - BE_TID], edi
     mov [rbp - BE_OBJ], rsi
+    mov qword [rbp - BE_PIN], 0
 
     mov eax, edi
     and eax, BRC_BUCKET_MASK
@@ -1353,44 +1453,20 @@ DEF_FUNC brc_enqueue, BE_FRAME
 
 .be_found:
     mov rbx, rax                        ; rbx = owner ThreadState*
-    mov rcx, [rbx + ThreadState.ts_brc_len]
-    cmp rcx, [rbx + ThreadState.ts_brc_cap]
-    jb .be_push
-    ; Grow owner's queue via libc realloc (starts at 64 entries).
-    mov rax, [rbx + ThreadState.ts_brc_cap]
-    test rax, rax
-    jnz .be_double
-    mov eax, 64
-    jmp .be_grow
-.be_double:
-    shl rax, 1
-.be_grow:
-    push rax
-    sub rsp, 8
-    mov rdi, [rbx + ThreadState.ts_brc_buf]
-    lea rsi, [rax * 8]
-    call realloc wrt ..plt
-    add rsp, 8
-    pop rcx                             ; new cap
-    test rax, rax
-    jnz .be_grown
-    CSTRING rdi, "out of memory growing BRC merge queue"
-    call fatal_error
-.be_grown:
-    mov [rbx + ThreadState.ts_brc_buf], rax
-    mov [rbx + ThreadState.ts_brc_cap], rcx
-    mov rcx, [rbx + ThreadState.ts_brc_len]
-.be_push:
-    mov rax, [rbx + ThreadState.ts_brc_buf]
-    mov rdx, [rbp - BE_OBJ]
-    mov [rax + rcx*8], rdx
-    inc qword [rbx + ThreadState.ts_brc_len]
-%ifdef HELGRIND
-    lea rax, [rbx + ThreadState.ts_eval_breaker]
-    HG_DISABLE_CHECKING rax, 8
-%endif
-    lock or qword [rbx + ThreadState.ts_eval_breaker], EB_BRC_MERGE
+    call .be_pin_detached
+    test eax, eax
+    jnz .be_merge_detached
+    mov rsi, [rbp - BE_OBJ]
+    call brc_queue_push
 
+    ; The owner may have detached since the first look.  The bucket lock still
+    ; makes this object the queue's last entry, so take it back.
+    call .be_pin_detached
+    test eax, eax
+    jz .be_queued
+    dec qword [rbx + ThreadState.ts_brc_len]
+    jmp .be_merge_detached
+.be_queued:
     mov rdi, r12
     call rt_mutex_unlock
     mov eax, 1
@@ -1399,10 +1475,41 @@ DEF_FUNC brc_enqueue, BE_FRAME
     leave
     ret
 
+.be_pin_detached:
+    ; -> eax = 1 with tstate_list_lock held if owner rbx is detached, else 0
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_state]   ; a hint, read again under the lock
+    HG_DISABLE_CHECKING rax, 4
+%endif
+    cmp dword [rbx + ThreadState.ts_state], TS_STATE_DETACHED
+    jne .be_not_detached
+    sub rsp, 8
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    cmp dword [rbx + ThreadState.ts_state], TS_STATE_DETACHED
+    je .be_pinned
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    add rsp, 8
+.be_not_detached:
+    xor eax, eax
+    ret
+.be_pinned:
+    add rsp, 8
+    mov qword [rbp - BE_PIN], 1
+    mov eax, 1
+    ret
+
+.be_merge_detached:
+    mov rdi, [rbp - BE_OBJ]
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
+    mov rdi, [rbp - BE_OBJ]
+    call gc_promote_local               ; off the detached owner's private list
+
 .be_orphan:
-    ; Owner thread exited: merge ob_ref_local into ob_ref_shared while holding
-    ; the bucket lock so a new thread registering a recycled tid cannot race on
-    ; ob_ref_local or ob_tid.
+    ; Merge ob_ref_local into ob_ref_shared for an owner that exited or that is
+    ; pinned detached.
     mov rbx, [rbp - BE_OBJ]
     mov r8d, [rbx + PyObject.ob_ref_local]
     mov dword [rbx + PyObject.ob_ref_local], 0
@@ -1420,6 +1527,11 @@ DEF_FUNC brc_enqueue, BE_FRAME
     cmp edx, REF_MERGED_BIT
     sete bl
     add ebx, ebx                        ; 2 = dead (must dealloc), 0 = alive
+    cmp qword [rbp - BE_PIN], 0
+    je .be_unpinned
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+.be_unpinned:
     mov rdi, r12
     call rt_mutex_unlock
     mov eax, ebx
@@ -1508,11 +1620,17 @@ DEF_FUNC brc_reset_after_fork
     mov ecx, (BRC_NBUCKETS * BRC_BUCKET_STRIDE) / 8
     rep stosq
     mov qword [rbx + ThreadState.ts_brc_hash_next], 0
+    call brc_locks_held                 ; registering clears the credit
+    mov [rbx + ThreadState.ts_locks_held], rax
     cmp qword [rbx + ThreadState.ts_brc_len], 0
     jne .braf_reg
     lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
 .braf_reg:
     mov dword [rel rt_tid_lock], 0
+%ifdef HELGRIND
+    lea rax, [rel rt_tid_free_len]          ; the child is the only thread
+    HG_DISABLE_CHECKING rax, 8
+%endif
     mov qword [rel rt_tid_free_len], 0
     mov byte [rel rt_threaded], 0
     mov byte [rel ic_membarrier_ok], 0
@@ -1953,6 +2071,419 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     leave
     ret
 END_FUNC brc_drain_thread
+
+;; ============================================================================
+;; Held Python locks.
+;;
+;; Merging a dead object runs its finalizers and weakref callbacks in the owner
+;; thread, at whatever point that thread had reached.  CPython runs them in the
+;; thread that dropped the object, so a callback there may take a lock the
+;; owner holds; here it would deadlock.  The owner therefore merges only while
+;; it holds no Python lock.
+;;
+;; Each lock has a 32-bit holder word: the owner tid, 0 when free, or
+;; LOCK_UNTRACKED.  Only mutual exclusion counts.  A lock that another thread
+;; released, or that its own holder blocked on, is a signal (the waiter of a
+;; Condition): it turns LOCK_UNTRACKED for good, since counting it would defer
+;; merges on a thread that guards nothing.
+;; ============================================================================
+
+;; lock_hold(rdi = holder word*) -> nothing.  The caller just took the lock.
+global lock_hold
+DEF_FUNC_BARE lock_hold
+    mov eax, [rdi]
+    test eax, eax
+    jnz .lh_used
+    mov eax, [gs:ThreadState.ts_tid]
+    cmp eax, BRC_LOCK_TIDS
+    jae .lh_ret
+    mov [rdi], eax
+    inc qword [gs:ThreadState.ts_locks_held]
+.lh_ret:
+    ret
+.lh_used:
+    ; Untracked, or released by another thread before its last holder got here.
+    jmp lock_forget
+END_FUNC lock_hold
+
+;; lock_drop(rdi = holder word*) -> nothing
+;;
+;; Called before the lock is released, or when a held lock is destroyed.
+global lock_drop
+DEF_FUNC_BARE lock_drop
+    mov eax, [rdi]
+    cmp eax, [gs:ThreadState.ts_tid]
+    jne lock_forget
+    mov dword [rdi], 0
+    jmp lock_drop_own
+END_FUNC lock_drop
+
+;; lock_drop_own() -> nothing.  This thread holds one tracked lock fewer.
+DEF_FUNC_BARE_LOCAL lock_drop_own
+    dec qword [gs:ThreadState.ts_locks_held]
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .ldo_ret
+    sub rsp, 8
+    call brc_locks_held
+    add rsp, 8
+    test rax, rax
+    jg .ldo_ret
+    ; A merge waited for this: take it at the next checkpoint, along with the
+    ; unlatch that waited for the merge.
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_BRC_MERGE
+    lock or qword [rel eval_breaker], EB_UNLATCH_THREADING
+.ldo_ret:
+    ret
+END_FUNC lock_drop_own
+
+;; lock_forget(rdi = holder word*) -> nothing
+;;
+;; The lock turned out to be a signal: stop counting it, for its holder and
+;; from now on.  A holder blocking on it races the thread releasing it, so the
+;; one whose cmpxchg lands does the accounting.
+;;
+;; If the holder is already blocked, with a queue it left unmerged on account
+;; of this lock, the calling thread merges it.  What turns out dead goes onto
+;; its own queue: no finalizer runs here, where a Python lock may be held.
+LF_TID   equ 8
+LF_FRAME equ 8                          ; + 5 pushes = 48, 16-aligned
+global lock_forget
+DEF_FUNC lock_forget, LF_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov eax, [rdi]
+    mov edx, LOCK_UNTRACKED
+.lf_cas:
+    lea ecx, [rax + 1]
+    cmp ecx, 1
+    jbe .lf_done                        ; free or already untracked
+    lock cmpxchg [rdi], edx
+    jne .lf_cas
+    cmp eax, [gs:ThreadState.ts_tid]
+    je .lf_own
+    lea rdx, [rel brc_lock_credit]
+    lock inc dword [rdx + rax*4]
+    ; The holder may have put off a merge on this lock's account.  It clears
+    ; EB_BRC_MERGE before it reads the credit, so this cannot be lost.
+    mov [rbp - LF_TID], eax
+    and eax, BRC_BUCKET_MASK
+    shl eax, 6
+    lea rbx, [rel brc_buckets]
+    add rbx, rax
+    mov rdi, rbx
+    call rt_mutex_lock
+    mov ecx, [rbp - LF_TID]
+    mov rax, [rbx + 8]
+.lf_find:
+    test rax, rax
+    jz .lf_unlock
+    cmp [rax + ThreadState.ts_tid], ecx
+    je .lf_found
+    mov rax, [rax + ThreadState.ts_brc_hash_next]
+    jmp .lf_find
+.lf_found:
+    cmp qword [rax + ThreadState.ts_brc_len], 0
+    je .lf_unlock
+    lock or qword [rax + ThreadState.ts_eval_breaker], EB_BRC_MERGE
+    mov r15, rax
+%ifdef HELGRIND
+    lea rcx, [r15 + ThreadState.ts_state]   ; a hint, read again under the lock
+    HG_DISABLE_CHECKING rcx, 4
+%endif
+    cmp dword [r15 + ThreadState.ts_state], TS_STATE_DETACHED
+    jne .lf_unlock
+    lea rdi, [rel tstate_list_lock]     ; lock order as brc_enqueue
+    call rt_mutex_lock
+    cmp dword [r15 + ThreadState.ts_state], TS_STATE_DETACHED
+    jne .lf_unpin
+    mov ecx, [rbp - LF_TID]
+    lea rdx, [rel brc_lock_credit]
+    mov ecx, [rdx + rcx*4]
+    cmp [r15 + ThreadState.ts_locks_held], rcx
+    jg .lf_unpin                        ; it holds another lock
+    mov r12, [r15 + ThreadState.ts_brc_buf]
+    mov r13, [r15 + ThreadState.ts_brc_len]
+    mov qword [r15 + ThreadState.ts_brc_buf], 0
+    mov qword [r15 + ThreadState.ts_brc_len], 0
+    mov qword [r15 + ThreadState.ts_brc_cap], 0
+    lock and qword [r15 + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
+    xor r14d, r14d                      ; next to merge
+    xor r15d, r15d                      ; dead, packed at the front of r12
+.lf_merge:
+    cmp r14, r13
+    jae .lf_merged
+    mov rdi, [r12 + r14*8]
+    inc r14
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
+    mov rdi, [r12 + r14*8 - 8]
+    call gc_promote_local
+    mov rdi, [r12 + r14*8 - 8]
+    mov r8d, [rdi + PyObject.ob_ref_local]
+    mov dword [rdi + PyObject.ob_ref_local], 0
+    mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
+    shl r8d, REF_SHARED_SHIFT
+    mov eax, [rdi + PyObject.ob_ref_shared]
+.lf_mcas:
+    mov edx, eax
+    add edx, r8d
+    and edx, ~REF_QUEUED_BIT
+    or edx, REF_MERGED_BIT
+    mov ecx, edx
+    or ecx, REF_QUEUED_BIT
+    cmp edx, REF_MERGED_BIT
+    cmove edx, ecx                      ; dead: stays queued, on our queue
+    lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
+    jne .lf_mcas
+    cmp edx, REF_MERGED_BIT | REF_QUEUED_BIT
+    jne .lf_merge
+    mov [r12 + r15*8], rdi
+    inc r15
+    jmp .lf_merge
+.lf_merged:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    mov rdi, rbx
+    call rt_mutex_unlock
+    xor ebx, ebx
+.lf_adopt:
+    cmp rbx, r15
+    jae .lf_adopted
+    mov rdi, [r12 + rbx*8]
+    inc rbx
+    call brc_queue_own
+    jmp .lf_adopt
+.lf_adopted:
+    mov rdi, r12
+    call free wrt ..plt
+    jmp .lf_done
+.lf_unpin:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+.lf_unlock:
+    mov rdi, rbx
+    call rt_mutex_unlock
+.lf_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.lf_own:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    jmp lock_drop_own
+END_FUNC lock_forget
+
+;; brc_locks_held() -> rax = Python locks this thread holds (<= 0 for none).
+;; Clobbers rcx, rdx.
+global brc_locks_held
+DEF_FUNC_BARE brc_locks_held
+    mov rax, [gs:ThreadState.ts_locks_held]
+    mov ecx, [gs:ThreadState.ts_tid]
+    cmp ecx, BRC_LOCK_TIDS
+    jae .blh_ret
+    lea rdx, [rel brc_lock_credit]
+    mov ecx, [rdx + rcx*4]
+    sub rax, rcx
+.blh_ret:
+    ret
+END_FUNC brc_locks_held
+
+;; ============================================================================
+;; brc_forget_dead_locks() -> nothing
+;;
+;; A lock that died held, with its last reference dropped by another thread,
+;; waits in this thread's queue for a merge that its own count puts off (the
+;; waiter of a Condition.wait(0) that raced a notify).  Nothing can contend for
+;; it: stop counting it.
+;;
+;; A long queue is scanned only as it doubles, which keeps queuing linear.
+;; ============================================================================
+BFD_SCAN_ALL equ 64
+BFD_FRAME    equ 8                      ; + 5 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL brc_forget_dead_locks, BFD_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, [gs:ThreadState.ts_self]
+    mov r13, [rbx + ThreadState.ts_brc_len]
+    cmp r13, BFD_SCAN_ALL
+    jbe .bfd_scan
+    lea rax, [r13 - 1]
+    test rax, r13
+    jnz .bfd_done
+.bfd_scan:
+    xor r12d, r12d
+.bfd_loop:
+    ; Re-read under the bucket lock each time: lock_forget runs without it.
+    mov eax, [rbx + ThreadState.ts_tid]
+    and eax, BRC_BUCKET_MASK
+    shl eax, 6
+    lea r14, [rel brc_buckets]
+    add r14, rax
+    mov rdi, r14
+    call rt_mutex_lock
+    xor r15d, r15d
+.bfd_next:
+    cmp r12, [rbx + ThreadState.ts_brc_len]
+    jae .bfd_unlock
+    mov rax, [rbx + ThreadState.ts_brc_buf]
+    mov rdi, [rax + r12*8]
+    inc r12
+    extern thread_lock_type
+    IS_OBJ_TYPE rdi, thread_lock_type
+    jne .bfd_next
+    HG_DISABLE_CHECKING rdi, 12
+    mov eax, [rdi + PyObject.ob_ref_shared]
+    sar eax, REF_SHARED_SHIFT
+    add eax, [rdi + PyObject.ob_ref_local]
+    jnz .bfd_next                       ; alive
+    mov r15, rdi
+.bfd_unlock:
+    mov rdi, r14
+    call rt_mutex_unlock
+    test r15, r15
+    jz .bfd_done
+    ; Only this thread merges its queue while attached, so the lock stays.
+    lea rdi, [r15 + LOCK_OBJ_HOLDER]
+    call lock_forget
+    jmp .bfd_loop
+.bfd_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC brc_forget_dead_locks
+
+;; ============================================================================
+;; brc_requeue_dead(rdi = PyObject *obj) -> nothing
+;;
+;; Drop the pin brc_drain_all_stw gave a dead object, but leave it dead in this
+;; thread's queue rather than deallocate it: the thread holds a Python lock.
+;; A weakref may have revived the object since, and then only the pin goes.
+;; ============================================================================
+BRD_OBJ   equ 8
+BRD_FRAME equ 16
+global brc_requeue_dead
+DEF_FUNC brc_requeue_dead, BRD_FRAME
+    mov [rbp - BRD_OBJ], rdi
+    mov eax, [rdi + PyObject.ob_ref_shared]
+.brd_cas:
+    mov edx, eax
+    sub edx, REF_SHARED_ONE
+    cmp edx, REF_MERGED_BIT
+    jne .brd_store
+    or edx, REF_QUEUED_BIT
+.brd_store:
+    lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
+    jne .brd_cas
+    cmp edx, REF_MERGED_BIT | REF_QUEUED_BIT
+    jne .brd_done
+    mov rdi, [rbp - BRD_OBJ]
+    call brc_queue_own
+.brd_done:
+    leave
+    ret
+END_FUNC brc_requeue_dead
+
+;; brc_queue_own(rdi = PyObject *obj, dead and flagged REF_QUEUED_BIT) -> nothing
+BQO_OBJ   equ 8
+BQO_FRAME equ 24                        ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL brc_queue_own, BQO_FRAME
+    push rbx
+    mov [rbp - BQO_OBJ], rdi
+    mov rbx, [gs:ThreadState.ts_self]
+    mov eax, [rbx + ThreadState.ts_tid]
+    and eax, BRC_BUCKET_MASK
+    shl eax, 6
+    lea rdi, [rel brc_buckets]
+    add rdi, rax
+    push rdi
+    sub rsp, 8
+    call rt_mutex_lock
+    mov rsi, [rbp - BQO_OBJ]
+    call brc_queue_push
+    add rsp, 8
+    pop rdi
+    call rt_mutex_unlock
+    pop rbx
+    leave
+    ret
+END_FUNC brc_queue_own
+
+;; ============================================================================
+;; brc_drain_if_safe() -> nothing
+;;
+;; Merge this thread's queue unless it holds a Python lock; releasing the last
+;; one raises EB_BRC_MERGE again.
+;; ============================================================================
+global brc_drain_if_safe
+DEF_FUNC brc_drain_if_safe
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
+    call brc_locks_held
+    test rax, rax
+    jle .bdi_drain
+    call brc_forget_dead_locks
+    call brc_locks_held
+    test rax, rax
+    jle .bdi_drain
+    cmp qword [gs:ThreadState.ts_brc_len], BRC_HELD_MAX
+    jb .bdi_done
+.bdi_drain:
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+.bdi_done:
+    leave
+    ret
+END_FUNC brc_drain_if_safe
+
+;; ============================================================================
+;; brc_wait_detach() -> nothing
+;;
+;; Detach before a wait of unbounded length, leaving no object queued that this
+;; thread could have merged.  A remote thread that finds its owner detached
+;; merges for it (brc_enqueue).  One that queued just before the detach is
+;; caught by reading the length after it: brc_enqueue queues and then reads the
+;; state, so at least one side sees the other.
+;; ============================================================================
+global brc_wait_detach
+DEF_FUNC brc_wait_detach
+.bwd_retry:
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .bwd_detach
+    call brc_drain_if_safe
+.bwd_detach:
+    extern rt_detach_if_threaded
+    call rt_detach_if_threaded
+    cmp byte [rel rt_threaded], 0
+    je .bwd_done
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .bwd_done
+    call brc_locks_held
+    test rax, rax
+    jg .bwd_done
+    extern rt_attach_if_threaded
+    call rt_attach_if_threaded
+    jmp .bwd_retry
+.bwd_done:
+    leave
+    ret
+END_FUNC brc_wait_detach
 
 ;; ============================================================================
 ;; brc_drain_all_stw() -> rax = libc-malloc'd PyObject** of deferred dead
@@ -2502,6 +3033,13 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     mov qword [gs:ThreadState.ts_import_ns_portions], 0
     call obj_decref
 .rfl_no_ns:
+    mov rdi, [gs:ThreadState.ts_context]
+    test rdi, rdi
+    jz .rfl_no_context
+    mov qword [gs:ThreadState.ts_context], 0
+    inc qword [gs:ThreadState.ts_context_ver]
+    call obj_decref
+.rfl_no_context:
     mov rdi, [gs:ThreadState.ts_dict]
     test rdi, rdi
     jz .rfl_no_dict
@@ -2635,10 +3173,26 @@ END_FUNC sharded_rc_read_live
 ;; Queue a contended TYPE_FLAG_SHARDED_RC object for STW promotion to
 ;; REF_TID_SHARDED.  Takes a temporary +1 ref via obj_try_incref so the object
 ;; stays alive until rc_promote_pending_stw processes it.
+;;
+;; A sharded object dies only at a collection.  That suits what lives as long as
+;; its module; a nested function, or a lambda with defaults, is made to be
+;; dropped, and would keep what it captured alive.
 ;; ============================================================================
 DEF_FUNC_LOCAL rc_promote_enqueue, 8    ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
+    extern func_type
+    IS_OBJ_TYPE rbx, func_type
+    jne .rpe_eligible
+    mov rax, [rbx + PyFuncObject.func_code]
+    test dword [rax + PyCodeObject.co_flags], CO_NESTED
+    jnz .rpe_out
+    cmp qword [rbx + PyFuncObject.func_defaults], 0
+    je .rpe_eligible
+    mov rax, [rbx + PyFuncObject.func_name]
+    cmp byte [rax + PyStrObject.data], '<'
+    je .rpe_out
+.rpe_eligible:
     lea rdi, [rel rc_promote_lock]
     call rt_mutex_lock
     mov eax, [rbx + PyObject.ob_tid]
@@ -2675,10 +3229,60 @@ DEF_FUNC_LOCAL rc_promote_enqueue, 8    ; + 1 push (rbx) = 16, 16-aligned
 .rpe_unlock:
     lea rdi, [rel rc_promote_lock]
     call rt_mutex_unlock
+.rpe_out:
     pop rbx
     leave
     ret
 END_FUNC rc_promote_enqueue
+
+;; ============================================================================
+;; rc_share_const_p(rdi = PyObject *obj, a contended code constant) -> nothing
+;; ABI: preserve
+;; Clobbers: rdi
+;;
+;; Shard the refcount of a constant several threads load, as rc_promote_enqueue
+;; does for a function they call.  Only types that cannot run code when they
+;; die, since a sharded object dies at a collection.  The last quarter of the
+;; table is left to functions, types and modules.
+;; ============================================================================
+global rc_share_const_p
+DEF_FUNC_BARE rc_share_const_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    sub rsp, 8
+    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP * 3 / 4
+    jae .rsc_done
+    cmp dword [rel rc_promote_len], RC_PROMOTE_CAP
+    jae .rsc_done
+    mov rax, [rdi + PyObject.ob_type]
+    IS_TYPE rax, str_type
+    je .rsc_share
+    IS_TYPE rax, tuple_type
+    je .rsc_share
+    IS_TYPE rax, bytes_type
+    je .rsc_share
+    IS_TYPE rax, int_type
+    jne .rsc_done
+.rsc_share:
+    call rc_promote_enqueue
+.rsc_done:
+    add rsp, 8
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rc_share_const_p
 
 ;; ============================================================================
 ;; rc_promote_pending_stw() -> nothing

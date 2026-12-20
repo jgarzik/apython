@@ -15,7 +15,7 @@ extern type_getattr
 extern type_getattr_meta
 extern type_lookup_cached
 extern dunder_name_obj
-extern ap_strcmp
+extern str_data_cmp
 extern type_repr
 extern exc_TypeError_type
 extern func_type
@@ -187,8 +187,22 @@ DEF_FUNC instance_dealloc, ID_FRAME
     ; its own finalizer resurrects keep the weakrefs that pointed at it.  If
     ; it did resurrect, obj_dealloc returned and this never ran at all.
 
-    ; Check if this is an int subclass — XDECREF int_value (tag-aware)
     mov rax, [rbx + PyObject.ob_type]
+    IF_INST_NOT_PLAIN rax, .id_any
+    mov rdi, [rbx + PyInstanceObject.inst_dict]
+    test rdi, rdi
+    jz .id_no_storage
+    test edi, INST_VALUES_TAG
+    jnz .id_values
+    call obj_decref
+    jmp .id_no_storage
+.id_values:
+    extern inst_values_free
+    call inst_values_free
+    jmp .id_no_storage
+
+.id_any:
+    ; Check if this is an int subclass — XDECREF int_value (tag-aware)
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
     jz .no_int_value
@@ -391,12 +405,15 @@ DEF_FUNC instance_dealloc, ID_FRAME
     jmp .id_no_storage
 
 .id_dict_storage:
-    ; dict_clear_gc releases the table as well as the contents -- an emptied
+    ; The base's own tp_clear: dict's, or OrderedDict's, which has a list of
+    ; nodes as well.  Either releases the table with the contents -- an emptied
     ; dict is handed back to the shared empty one -- so there is nothing left
     ; here to free.  Freeing it anyway handed free() a static address.
-    extern dict_clear_gc
+    mov rdi, rax
+    mov esi, PyTypeObject.tp_clear
+    call base_slot
     mov rdi, rbx
-    call dict_clear_gc
+    call rax
     jmp .id_no_storage
 
 .id_list_storage:
@@ -749,7 +766,7 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     jz .ird_build
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jne .ird_build
     mov rdi, [rbp - IRD_MOD]
@@ -1468,7 +1485,7 @@ DEF_FUNC type_call
     mov rsi, PyTypeObject.tp_new
     call base_slot
     test rax, rax
-    jz .tc_plain_new
+    jz .tc_no_base_new
     CMP_SYM rax, type_call
     je .tc_plain_new
     extern object_type_call
@@ -1483,6 +1500,14 @@ DEF_FUNC type_call
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
+
+.tc_no_base_new:
+    ; Not even the static type at the root of the chain has a constructor: a
+    ; subclass of one that only the interpreter may build is no more callable.
+    CSTRING rdi, `cannot create '\x01' instances`
+    mov rsi, rbx
+    call set_type_error_with_typename
+    jmp .tc_fail
 
 .tc_plain_new:
     ; Default: instance_new(type)
@@ -1927,6 +1952,10 @@ DEF_FUNC type_call
     call type_is_subtype
     test eax, eax
     jz .exc_sub_new_other
+    extern exc_init_after_new
+    mov rdi, [r14 + PyObject.ob_type]
+    call exc_init_after_new
+    jmp .exc_sub_have_init
 
 .exc_sub_have_instance:
 
@@ -1936,6 +1965,7 @@ DEF_FUNC type_call
     extern exc_user_init
     mov rdi, [r14 + PyObject.ob_type]
     call exc_user_init
+.exc_sub_have_init:
     mov [rbp - TC_EXCINIT], rax
     test rax, rax
     jz .exc_sub_no_init
@@ -2164,6 +2194,10 @@ DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     call obj_decref
 .utd_no_qualname:
 
+    mov rdi, [rbx + PyHeapType.ht_keys]
+    extern inst_keys_free
+    call inst_keys_free
+
     ; DECREF tp_base if present
     mov rdi, [rbx + PyTypeObject.tp_base]
     test rdi, rdi
@@ -2349,6 +2383,7 @@ object_type:
     dq 0                        ; tp_descr_set
 
 
+extern dict_clear_gc
 section .text
 
 ;; ============================================================================
@@ -2405,6 +2440,31 @@ DEF_FUNC instance_traverse
     push r15                    ; r14 is the visit callback, VISIT_V's own
 
     mov rbx, rdi
+    mov rax, [rbx + PyObject.ob_type]
+    IF_INST_NOT_PLAIN rax, .it_any
+    mov rdi, [rbx + PyInstanceObject.inst_dict]
+    test rdi, rdi
+    jz .it_plain_type
+    test edi, INST_VALUES_TAG
+    jnz .it_plain_values
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .it_plain_dict
+    call dict_traverse
+    jmp .it_plain_type
+.it_plain_values:
+    extern inst_values_traverse
+    call inst_values_traverse
+    jmp .it_plain_type
+.it_plain_dict:
+    call r14
+.it_plain_type:
+    mov rdi, [rbx + PyObject.ob_type]
+    test dword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .it_base_done
+    call r14
+    jmp .it_base_done
+
+.it_any:
 
     ; Visit the instance dict, wherever this family keeps it.
     ; A private (unmaterialized) instance dict is not GC-tracked separately:
@@ -2557,13 +2617,18 @@ DEF_FUNC instance_clear, 8            ; + 3 pushes = 32, 16-aligned
     mov rbx, rdi
 
     ; XDECREF + NULL the instance dict, wherever this family keeps it
-    LOAD_INST_DICT rdi, rbx, .ic_slots
+    LOAD_INST_WORD rdi, rbx, .ic_slots
     test rdi, rdi
     jz .ic_slots
     xor eax, eax
     STORE_INST_DICT rbx, rax, rcx, .ic_decref
 .ic_decref:
+    test edi, INST_VALUES_TAG
+    jnz .ic_values
     call obj_decref
+    jmp .ic_slots
+.ic_values:
+    call inst_values_free
 
 .ic_slots:
     ; Clear __slots__ values (zero before DECREF for reentrancy safety)

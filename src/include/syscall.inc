@@ -16,7 +16,9 @@ SYS_lstat                equ 6
 SYS_poll                 equ 7
 SYS_lseek                equ 8
 SYS_mmap                 equ 9
+SYS_mprotect             equ 10
 SYS_munmap               equ 11
+SYS_getrlimit            equ 97
 SYS_rt_sigaction         equ 13
 SYS_rt_sigprocmask       equ 14
 SYS_ioctl                equ 16
@@ -51,6 +53,7 @@ SYS_socketpair           equ 53
 SYS_setsockopt           equ 54
 SYS_getsockopt           equ 55
 SYS_fork                 equ 57
+SYS_vfork                equ 58
 SYS_execve               equ 59
 SYS_exit                 equ 60
 SYS_wait4                equ 61
@@ -87,7 +90,10 @@ SYS_setpgid              equ 109
 SYS_getppid              equ 110
 SYS_getpgrp              equ 111
 SYS_setsid               equ 112
+SYS_setreuid             equ 113
+SYS_setregid             equ 114
 SYS_getgroups            equ 115
+SYS_setgroups            equ 116
 SYS_sigaltstack          equ 131
 SYS_mknod                equ 133
 SYS_statfs               equ 137
@@ -122,5 +128,7 @@ SYS_io_uring_setup       equ 425
 SYS_io_uring_enter       equ 426
 SYS_pidfd_open           equ 434
 SYS_close_range          equ 436
+
+RLIMIT_NOFILE            equ 7
 
 %endif ; SYSCALL_INC

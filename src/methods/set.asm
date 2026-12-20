@@ -307,6 +307,8 @@ DEF_FUNC set_method_copy
     mov rdi, rbx
     mov rsi, r14
     call set_clone_into
+    mov rdi, rbx
+    ERR_M1 .smcp_drop
 
 .smcp_done:
     mov rax, rbx
@@ -317,10 +319,14 @@ DEF_FUNC set_method_copy
     leave
     ret
 
+.smcp_drop:
+    call obj_decref
+    jmp .smcp_fail
 .smcp_error:
     ; Unreachable now that copy is registered with its arity: the shared
     ; path names the type, "set.copy() takes no arguments (1 given)".
     SET_EXC exc_TypeError_type, "copy() takes no arguments"
+.smcp_fail:
     RET_NULL
     pop r14
     pop r13
@@ -372,6 +378,7 @@ DEF_FUNC_LOCAL set_binop_union
     mov rdi, rax
     mov rsi, r12
     call set_clone_into
+    ERR_M1 .smu_drop_result
 
     mov rdi, rbx
     mov rsi, r13
@@ -1030,10 +1037,18 @@ DEF_FUNC_LOCAL set_copy_fresh, 8        ; + 1 push = 16-aligned
     mov rsi, rbx
     call set_clone_into
     add rsp, 8
-    pop rax
+    pop rbx                     ; the copy
+    ERR_M1 .drop
+    mov rax, rbx
+.out:
     pop rbx
     leave
     ret
+.drop:
+    mov rdi, rbx
+    call obj_decref
+    RET_NULL
+    jmp .out
 END_FUNC set_copy_fresh
 
 ;; set_method_union(rdi = args, rsi = nargs) -> rax = a Value
@@ -1323,9 +1338,12 @@ DEF_FUNC set_method_symmetric_difference, 8  ; + 3 pushes = 32, 16-aligned
     mov rbx, rax
     mov rdi, rax
     mov rsi, r13
-    call set_clone_into
+    call set_clone_into         ; err: checked when the operand is released
     mov rdi, r13
+    mov r13, rax
     call obj_decref
+    mov rax, r13
+    ERR_M1 .smsd_drop_result
 
     mov rdi, rbx
     mov rsi, r12

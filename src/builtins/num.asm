@@ -7,7 +7,11 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "clinic.inc"
 
+extern str_new_heap
+extern str_vformat
+extern obj_as_index_object
 extern dict_get
 extern complex_to_parts
 extern obj_incref
@@ -18,7 +22,6 @@ extern complex_type
 extern int_to_i64
 extern obj_as_index
 extern int_base_str
-extern int_is_integer
 extern int_neg
 extern float_from_f64
 extern float_int
@@ -41,7 +44,7 @@ extern bool_true
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern builtin_int_fn
-extern ap_strcmp
+extern str_data_cmp
 
 ;; ============================================================================
 ;; 1. builtin_abs(args, nargs) - abs(x)
@@ -189,309 +192,117 @@ DEF_FUNC builtin_abs
 END_FUNC builtin_abs
 
 ;; ============================================================================
-;; builtin_divmod(args, nargs) - divmod(a, b) -> (a // b, a % b)
+;; builtin_divmod(rdi = args, rsi = how many) -> rax = divmod(a, b)
 ;; Fails: 0
 ;; ============================================================================
-DM_QTAG equ 8               ; the quotient's tag, across the remainder's call
-DM_FRAME equ 8              ; + 5 pushes = 48, 16-aligned.  DM_QTAG is a frame
-                            ; slot and not a `push` because a push here flips
-                            ; the parity for the whole remainder half of the
-                            ; body -- and nb_remainder for an int is int_mod,
-                            ; which calls GMP.  157 of the misaligned GMP
-                            ; calls in the tree arrived through here.
-DEF_FUNC builtin_divmod, DM_FRAME
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    ; 0 until there is a quotient: .divmod_fail releases r15 if non-zero.
-    xor r15d, r15d
-
+DEF_FUNC builtin_divmod
     cmp rsi, 2
-    jne .divmod_error
-
-    mov rbx, [rdi]              ; args[0] = a (Value)
-    mov r12, [rdi + ARG1]          ; args[1] = b (Value)
-
-    ; nb_divmod first (with CPython's reflected-first rule for proper
-    ; subclasses, then left's nb_divmod, then right's nb_divmod for __rdivmod__)
-    ; before falling back to // and %.
-    mov rdi, rbx
-    mov rsi, r12
-    CSTRING rdx, "__rdivmod__"
-    extern slot_binop_reflect_first
-    call slot_binop_reflect_first
-    cmp ecx, 2
-    je .divmod_fail
-    cmp ecx, 1
-    je .divmod_ret_val
-
-    mov rdi, rbx
-    extern value_number_methods
-    call value_number_methods
-    test rax, rax
-    jz .divmod_try_right_slot
-    mov rax, [rax + PyNumberMethods.nb_divmod]
-    test rax, rax
-    jz .divmod_try_right_slot
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
-    test rax, rax
-    jnz .divmod_ret_val
-
-.divmod_try_right_slot:
-    ; Try right operand's nb_divmod (handles __rdivmod__ on heaptypes, e.g.
-    ; divmod(1, testme)).  Skip when both operands have the exact same type.
-    mov rdi, rbx
-    extern value_type
-    call value_type
-    mov r13, rax
-    mov rdi, r12
-    call value_type
-    cmp rax, r13
-    je .divmod_no_slot
-    mov rdi, r12
-    call value_number_methods
-    test rax, rax
-    jz .divmod_no_slot
-    mov rax, [rax + PyNumberMethods.nb_divmod]
-    test rax, rax
-    jz .divmod_no_slot
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_no_slot
-.divmod_ret_val:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    jne .count
+    mov rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    mov edx, NB_DIVMOD
+    extern obj_binary_op
+    call obj_binary_op          ; err: 0 is this function's too
     leave
     ret
-
-.divmod_no_slot:
-    ; A zero float divisor is diagnosed here only when BOTH operands are real
-    ; (int/float), so divmod(1j, 0.0) falls through to TypeError as in CPython.
-    mov rdi, rbx
-    extern float_binop_accepts
-    call float_binop_accepts
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, r12
-    call float_binop_accepts
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, r12
-    call divmod_is_zero
-    test eax, eax
-    jz .divmod_no_float_zero
-    mov rdi, rbx
-    call divmod_is_float
-    test eax, eax
-    jnz .divmod_float_zero
-    mov rdi, r12
-    call divmod_is_float
-    test eax, eax
-    jnz .divmod_float_zero
-.divmod_no_float_zero:
-
-    ; Dispatch through the left operand's numeric protocol, the same way the //
-    ; and % operators do.
-    mov rdi, rbx
-    call value_number_methods
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_floor_divide]
-    test rax, rax
-    jz .divmod_type_error
-
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    ; A slot may decline: this branch taught int_floordiv and int_mod to
-    ; answer NULL for a non-int operand, and op_binary_op to fall back on the
-    ; other operand's slot.  divmod() is the other direct caller and was not
-    ; taught, so the NULL went into the result tuple and `divmod(7, 2.0)`
-    ; produced an object with no repr instead of (3.0, 1.0).
-    test rax, rax
-    jnz .divmod_have_quot
-    mov rdi, r12
-    call value_number_methods   ; the RIGHT operand's, as the reflected op
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_floor_divide]
-    test rax, rax
-    jz .divmod_type_error
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_type_error
-.divmod_have_quot:
-    mov r15, rax                ; r15 = quotient Value
-
-    ; Same for the remainder.
-    mov rdi, rbx
-    call value_number_methods
-    test rax, rax
-    jz .divmod_type_error
-    mov rax, [rax + PyNumberMethods.nb_remainder]
-    test rax, rax
-    jz .divmod_type_error
-
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jnz .divmod_have_rem
-    mov rdi, r12
-    call value_number_methods
-    test rax, rax
-    jz .divmod_pop_type_error
-    mov rax, [rax + PyNumberMethods.nb_remainder]
-    test rax, rax
-    jz .divmod_pop_type_error
-    mov rdi, rbx
-    mov rsi, r12
-    call rax
-    ERR_PENDING .divmod_fail
-    test rax, rax
-    jz .divmod_pop_type_error
-.divmod_have_rem:
-    mov r12, rax                ; r12 = remainder Value
-
-    ; Create 2-tuple (quotient, remainder)
-    mov edi, 2
-    extern tuple_new
-    call tuple_new
-    mov rbx, [rax + PyTupleObject.ob_item]
-    mov [rbx], r15
-    mov [rbx + 8], r12
-
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.divmod_error:
+.count:
     CSTRING rdi, "divmod expected 2 arguments, got "
     xor edx, edx
     call set_type_error_counted
-    jmp .divmod_fail
-
-.divmod_pop_type_error:
-.divmod_type_error:
-    ; Name both operands, as CPython does: with two of them, "unsupported"
-    ; alone does not say which.
-    mov rdi, rbx
-    mov rsi, r12
-    CSTRING rdx, "unsupported operand type(s) for divmod()"
-    extern set_binop_type_error
-    call set_binop_type_error
-    jmp .divmod_fail
-.divmod_float_zero:
-    extern exc_ZeroDivisionError_type
-    SET_EXC exc_ZeroDivisionError_type, "float divmod()"
-.divmod_fail:
-    ; Release the quotient when the remainder computation fails.
-    XDECREF_V r15, rsi
     RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
     leave
     ret
 END_FUNC builtin_divmod
 
-;; ============================================================================
-;; divmod_is_float(rdi = Value) -> eax = 1 for a float or a
-;; float subclass instance
-;; divmod_is_zero(rdi = Value)  -> eax = 1 for a zero int or float
-;;
-;; divmod(1.5, 0) is "float divmod()" in CPython even though the divisor is an
-;; int, so the two questions are asked separately: is the divisor zero, and is
-;; either operand a float.
-;; ============================================================================
-DEF_FUNC_LOCAL divmod_is_float
-    V_IS_FLOAT rdi, rax
-    jb .dif_yes
-    V_TEST_PTR rdi, rax
-    ja .dif_no
-    IS_OBJ_TYPE rdi, float_type
-    je .dif_yes
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
-    jz .dif_no
-.dif_yes:
-    mov eax, 1
+;; int_divmod(rdi = left Value, rsi = right Value) -> rax = (left // right,
+;;   left % right), 0 with nothing raised when either is not an int
+;; Fails: 0?
+DEF_FUNC int_divmod
+    extern it_pair
+    extern int_floordiv
+    extern int_mod
+    lea rdx, [rel int_floordiv]
+    lea rcx, [rel int_mod]
+    call divmod_pair            ; err: 0 is this function's too
     leave
     ret
-.dif_no:
-    xor eax, eax
-    leave
-    ret
-END_FUNC divmod_is_float
+END_FUNC int_divmod
 
-;; ============================================================================
-;; divmod_is_zero(rdi = Value) -> eax = 1 if zero, 0 otherwise
-;; ============================================================================
-DEF_FUNC_LOCAL divmod_is_zero
-    V_IS_INT rdi, rax
-    jae .diz_int
-    V_IS_FLOAT rdi, rax
-    jb .diz_raw
-    V_TEST_PTR rdi, rax
-    ja .diz_no
-    IS_OBJ_TYPE rdi, float_type
-    je .diz_obj
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
-    jnz .diz_obj
-    jmp .diz_no                 ; a heap int is never zero: it would be compact
-.diz_obj:
-    movsd xmm0, [rdi + PyFloatObject.value]
-    jmp .diz_test
-.diz_raw:
-    V_TO_F64 rdi
-    movq xmm0, rdi
-.diz_test:
+;; float_divmod(rdi = left Value, rsi = right Value) -> rax as int_divmod, for
+;;   a float beside a float or an int
+;; Fails: 0?
+FDM_LEFT  equ 8
+FDM_RIGHT equ 16
+FDM_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC float_divmod, FDM_FRAME
+    extern float_binop_accepts
+    extern float_floordiv
+    extern float_mod
+    mov [rbp - FDM_LEFT], rdi
+    mov [rbp - FDM_RIGHT], rsi
+    call float_binop_accepts
+    test eax, eax
+    jz .decline
+    mov rdi, [rbp - FDM_RIGHT]
+    call float_binop_accepts
+    test eax, eax
+    jz .decline
+    mov rdi, [rbp - FDM_RIGHT]
+    extern float_to_f64
+    call float_to_f64
     xorpd xmm1, xmm1
     ucomisd xmm0, xmm1
-    jp .diz_no
-    jne .diz_no
-    mov eax, 1
+    jp .divide                  ; a NaN is not zero
+    je .zero
+.divide:
+    mov rdi, [rbp - FDM_LEFT]
+    mov rsi, [rbp - FDM_RIGHT]
+    lea rdx, [rel float_floordiv]
+    lea rcx, [rel float_mod]
+    call divmod_pair            ; err: 0 is this function's too
     leave
     ret
-.diz_int:
-    V_TO_I64 rdi
-    test rdi, rdi
-    jnz .diz_no
-    mov eax, 1
-    leave
-    ret
-.diz_no:
+.zero:
+    extern exc_ZeroDivisionError_type
+    SET_EXC exc_ZeroDivisionError_type, "float divmod()"
+.decline:
     xor eax, eax
     leave
     ret
-END_FUNC divmod_is_zero
+END_FUNC float_divmod
+
+;; divmod_pair(rdi = left Value, rsi = right Value, rdx = a // slot, rcx = the
+;;   % slot of the same type) -> rax = a tuple of what they answer, or 0 with
+;;   nothing raised when the first declines
+;; Fails: 0?
+DMP_LEFT  equ 8
+DMP_RIGHT equ 16
+DMP_MOD   equ 24
+DMP_QUOT  equ 32
+DMP_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL divmod_pair, DMP_FRAME
+    mov [rbp - DMP_LEFT], rdi
+    mov [rbp - DMP_RIGHT], rsi
+    mov [rbp - DMP_MOD], rcx
+    call rdx
+    ERR_NULL .out               ; declined, or raised
+    mov [rbp - DMP_QUOT], rax
+    mov rdi, [rbp - DMP_LEFT]
+    mov rsi, [rbp - DMP_RIGHT]
+    call [rbp - DMP_MOD]
+    mov rsi, rax
+    mov rdi, [rbp - DMP_QUOT]
+    call it_pair                ; err: 0 is this function's too
+.out:
+    leave
+    ret
+END_FUNC divmod_pair
 
 ; tp_call wrappers: shift (type, args, nargs) → (args, nargs)
 global int_type_call
-ITC_FRAME  equ 16            ; + 0 pushes = 16, 16-aligned
+ITC_OUT    equ 16            ; the value and the base
+ITC_ARGS   equ 24
+ITC_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 ;; int_type_call(rdi = type, rsi = args, rdx = nargs) -> the (rax, edx) pair
 ;; Fails: 0
 DEF_FUNC int_type_call, ITC_FRAME
@@ -502,55 +313,22 @@ DEF_FUNC int_type_call, ITC_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .itc_no_kw
-    ; Have keyword args — get count
-    mov rcx, [rax + PyTupleObject.ob_size]   ; n_kw
-    mov r8, rsi
-    sub r8, rcx                               ; n_pos = nargs - n_kw
-    ; Check each keyword name
-    xor r9d, r9d                              ; index
-.itc_kw_loop:
-    cmp r9, rcx
-    jge .itc_kw_checked
-    mov r10, [rax + PyTupleObject.ob_item]        ; kw names payloads
-    mov r10, [r10 + r9*8]                          ; kw name str
-    ; Compare to "base"
-    push rdi
-    push rsi
-    push rcx
-    push rax
-    push r8
-    push r9
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "base"
-    call ap_strcmp
-    mov r11d, eax               ; save strcmp result
-    pop r9
-    pop r8
-    pop rax
-    pop rcx
-    pop rsi
-    pop rdi
-    test r11d, r11d
-    jnz .itc_kw_reject          ; not "base" → reject
-    inc r9
-    jmp .itc_kw_loop
-.itc_kw_checked:
-    ; All keywords are "base". Validate: need exactly 1 positional + 1 keyword
-    cmp rcx, 1
-    jne .itc_kw_reject
-    cmp r8, 1
-    jne .itc_kw_no_pos          ; base= without positional string → TypeError
-    ; Good: int('str', base=N) — args are already [str, base], nargs=2
-    ; Clear kw_names_pending (we consumed it)
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov [rbp - ITC_ARGS], rdi
+    lea rdx, [rel int_spec]
+    lea rcx, [rbp - ITC_OUT]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .itc_fail
+    cmp qword [rbp - ITC_OUT], 0
+    je .itc_no_value
+    mov rdi, [rbp - ITC_ARGS]
+    xor esi, esi
+    cmp qword [rbp - ITC_OUT + 8], 1
+    sbb esi, -2                             ; 2 with a base, else 1
     leave
     jmp builtin_int_fn
-.itc_kw_no_pos:
-    test r8, r8
-    jne .itc_kw_reject
-    FAIL exc_TypeError_type, "int() missing string argument", .itc_fail
-.itc_kw_reject:
-    SET_EXC exc_TypeError_type, "'x' is an invalid keyword argument for int()"
+.itc_no_value:
+    SET_EXC exc_TypeError_type, "int() missing string argument"
 .itc_fail:
     RET_NULL                    ; a tp_new answers the pair
     leave
@@ -597,12 +375,14 @@ DEF_FUNC float_type_call, FTC_FRAME
     call builtin_float          ; rax = float Value, or 0 on error
     ERR_NULL .ftc_fail
     CMP_SYM qword [rbp - FTC_TYPE], float_type
-    je .ftc_out                 ; float() itself: the immediate Value is the answer
+    je .ftc_out                 ; float() itself: the Value is the answer
 
     ; A subclass instance carries the double where float_to_f64 reads it,
     ; at the base's own offset.
-    V_TO_F64 rax
+    mov rdi, rax
+    V_FLOAT_BITS_OR rax, rcx, .ftc_fail
     mov [rbp - FTC_BITS], rax
+    DECREF_V rdi, rcx           ; a NaN is an object
     mov rdi, [rbp - FTC_TYPE]
     call builtin_sub_alloc
     mov rcx, [rbp - FTC_BITS]
@@ -926,103 +706,121 @@ DEF_FUNC builtin_chr, BC_FRAME
 END_FUNC builtin_chr
 
 ;; ============================================================================
-;; 6. builtin_hex(rdi=args, rsi=nargs) -> rax=Value (hex(n))
+;; radix_str(rdi = args, rsi = nargs, edx = the bits in a digit, ecx = the
+;;   letter after the 0, r8 = the function's refusal of another count)
+;;   -> rax = the integer written in that base
 ;; Fails: 0
 ;; ============================================================================
-HEXB_VAL   equ 8
-HEXB_STR   equ 16
-HEXB_OUT   equ 24
-HEXB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_hex, HEXB_FRAME
-    push rbx
-    push r12
+RXS_BITS   equ 8
+RXS_LETTER equ 16               ; as a C string
+RXS_INT    equ 24               ; the integer, owned
+RXS_FMT    equ 48               ; str_vformat's arguments: sign, letter, digits
+RXS_DIGITS equ 56               ; what int_base_str allocated
+RXS_END    equ 64               ; the digits of an int64 end here
+RXS_FRAME  equ 144              ; + 0 pushes = 144, 16-aligned
+DEF_FUNC_LOCAL radix_str, RXS_FRAME
     cmp rsi, 1
-    jne .hex_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_hex(2**70)
-    ; came out as "0x0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
+    jne .wrong_count
+    mov [rbp - RXS_BITS], rdx
+    mov [rbp - RXS_LETTER], rcx
     mov rdi, [rdi]
-    mov [rbp - HEXB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .hex_have_value
-    mov rdi, [rbp - HEXB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - HEXB_VAL], rax
-.hex_have_value:
-    mov rdi, [rbp - HEXB_VAL]
-    mov esi, 16
+    call obj_as_index_object
+    ERR_NULL .fail
+    V_IS_INT rax, rdx
+    jb .wide
+    V_TO_I64 rax
+    ; One digit at a time from the low end.
+    mov ecx, [rbp - RXS_BITS]
+    mov r8d, 1
+    shl r8d, cl
+    dec r8d                     ; the mask of a digit
+    mov r9, rax
+    mov rdx, rax
+    neg rdx
+    cmovs rdx, rax              ; its magnitude
+    lea r10, [rel radix_digits]
+    lea rsi, [rbp - RXS_END]
+    mov r11, rsi
+.digit:
+    mov eax, edx
+    and eax, r8d
+    mov al, [r10 + rax]
+    dec rsi
+    mov [rsi], al
+    shr rdx, cl
+    jnz .digit
+    mov al, [rbp - RXS_LETTER]
+    mov [rsi - 1], al
+    mov byte [rsi - 2], '0'
+    sub rsi, 2
+    test r9, r9
+    jns .signed
+    dec rsi
+    mov byte [rsi], '-'
+.signed:
+    mov rdi, rsi
+    neg rsi
+    add rsi, r11                ; how many characters
+    call str_new_heap
+    leave
+    ret
+.wide:
+    mov [rbp - RXS_INT], rax
+    mov rdi, rax
+    mov ecx, [rbp - RXS_BITS]
+    mov esi, 1
+    shl esi, cl
     xor edx, edx
     call int_base_str
-    mov [rbp - HEXB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .hex_positive
-    inc rbx
-.hex_positive:
-    xor ecx, ecx
-.hex_len:
-    cmp byte [rbx + rcx], 0
-    je .hex_have_len
-    inc rcx
-    jmp .hex_len
-.hex_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - HEXB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - HEXB_STR]
-    cmp byte [r8], '-'
-    jne .hex_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.hex_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'x'
-    add rdx, 2
-    xor r9d, r9d
-.hex_copy:
-    cmp r9, r12
-    jge .hex_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .hex_copy
-.hex_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - HEXB_STR]
+    mov [rbp - RXS_DIGITS], rax
+    CSTRING rdx, ""
+    cmp byte [rax], '-'
+    jne .positive
+    CSTRING rdx, "-"
+    inc rax
+.positive:
+    mov [rbp - RXS_FMT], rdx
+    lea rcx, [rbp - RXS_LETTER]
+    mov [rbp - RXS_FMT + 8], rcx
+    mov [rbp - RXS_FMT + 16], rax
+    CSTRING rdi, "%s0%s%s"
+    lea rsi, [rbp - RXS_FMT]
+    call str_vformat            ; err: passed on once the digits are released
+    mov rdi, [rbp - RXS_INT]
+    mov [rbp - RXS_INT], rax
+    call obj_decref
+    mov rdi, [rbp - RXS_DIGITS]
     call ap_free
-    mov rdi, [rbp - HEXB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - HEXB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
+    mov rax, [rbp - RXS_INT]
     leave
     ret
-
-.hex_nargs_error:
+.wrong_count:
+    mov rdi, r8
     CSTRING rdx, " given)"
-    CSTRING rdi, "hex() takes exactly one argument ("
     call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
+.fail:
     RET_NULL
-    pop r12
-    pop rbx
     leave
     ret
-END_FUNC builtin_hex
+END_FUNC radix_str
+
+%macro DEF_RADIX 3              ; %1 = the name, %2 = bits to a digit, %3 = letter
+;; builtin_%1(rdi = args, rsi = nargs) -> rax = a str
+;; Fails: 0
+DEF_FUNC_BARE builtin_%1
+    mov edx, %2
+    mov ecx, %3
+    CSTRING r8, {%str(%1), "() takes exactly one argument ("}
+    jmp radix_str
+END_FUNC builtin_%1
+%endmacro
+DEF_RADIX hex, 4, 'x'
+DEF_RADIX oct, 3, 'o'
+DEF_RADIX bin, 1, 'b'
+
+section .rodata
+radix_digits: db "0123456789abcdef"
+section .text
 
 ; Note: builtin_eval_fn lives in compiler/evalexec.asm, backed by the source
 ; compiler.
@@ -1115,7 +913,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     push r11
     lea rdi, [r11 + PyStrObject.data]
     CSTRING rsi, "number"
-    call ap_strcmp
+    call str_data_cmp
     mov edx, eax
     pop r11
     pop r10
@@ -1143,7 +941,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     push r11
     lea rdi, [r11 + PyStrObject.data]
     CSTRING rsi, "ndigits"
-    call ap_strcmp
+    call str_data_cmp
     mov edx, eax
     pop r11
     pop r10
@@ -1207,7 +1005,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ; the values that need GMP.
     roundsd xmm0, xmm0, 0
     movq rdi, xmm0
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     call float_int            ; err: the 0 is this function's own answer
     pop rbx
     leave
@@ -1577,208 +1375,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
 END_FUNC int_round_to_power10
 
 
-;; ============================================================================
-;; builtin_bin(rdi=args, rsi=nargs) -> rax=Value (bin(x))
-;; Returns binary string representation: '0b...' or '-0b...'
-;; Fails: 0
-;; ============================================================================
-global builtin_bin
-BINB_VAL   equ 8
-BINB_STR   equ 16
-BINB_OUT   equ 24
-BINB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_bin, BINB_FRAME
-    push rbx
-    push r12
-    cmp rsi, 1
-    jne .bin_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_bin(2**70)
-    ; came out as "0b0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
-    mov rdi, [rdi]
-    mov [rbp - BINB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .bin_have_value
-    mov rdi, [rbp - BINB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - BINB_VAL], rax
-.bin_have_value:
-    mov rdi, [rbp - BINB_VAL]
-    mov esi, 2
-    xor edx, edx
-    call int_base_str
-    mov [rbp - BINB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .bin_positive
-    inc rbx
-.bin_positive:
-    xor ecx, ecx
-.bin_len:
-    cmp byte [rbx + rcx], 0
-    je .bin_have_len
-    inc rcx
-    jmp .bin_len
-.bin_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - BINB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - BINB_STR]
-    cmp byte [r8], '-'
-    jne .bin_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.bin_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'b'
-    add rdx, 2
-    xor r9d, r9d
-.bin_copy:
-    cmp r9, r12
-    jge .bin_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .bin_copy
-.bin_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - BINB_STR]
-    call ap_free
-    mov rdi, [rbp - BINB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - BINB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.bin_nargs_error:
-    CSTRING rdx, " given)"
-    CSTRING rdi, "bin() takes exactly one argument ("
-    call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC builtin_bin
-
-;; ============================================================================
-;; builtin_oct(rdi=args, rsi=nargs) -> rax=Value (oct(x))
-;; Returns octal string representation: '0o...' or '-0o...'
-;; Fails: 0
-;; ============================================================================
-global builtin_oct
-OCTB_VAL   equ 8
-OCTB_STR   equ 16
-OCTB_OUT   equ 24
-OCTB_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC builtin_oct, OCTB_FRAME
-    push rbx
-    push r12
-    cmp rsi, 1
-    jne .oct_nargs_error
-
-    ; obj_as_index truncates a value too wide for int64, so builtin_oct(2**70)
-    ; came out as "0o0".  It is still what validates the argument and
-    ; honours __index__; int_base_str renders any width through GMP.
-    mov rdi, [rdi]
-    mov [rbp - OCTB_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jnz .oct_have_value
-    mov rdi, [rbp - OCTB_VAL]
-    call obj_as_index
-    ERR_M1 .idx_fail
-    V_PACK_I64 rax, rdx
-    mov [rbp - OCTB_VAL], rax
-.oct_have_value:
-    mov rdi, [rbp - OCTB_VAL]
-    mov esi, 8
-    xor edx, edx
-    call int_base_str
-    mov [rbp - OCTB_STR], rax
-
-    mov rbx, rax
-    cmp byte [rbx], '-'
-    jne .oct_positive
-    inc rbx
-.oct_positive:
-    xor ecx, ecx
-.oct_len:
-    cmp byte [rbx + rcx], 0
-    je .oct_have_len
-    inc rcx
-    jmp .oct_len
-.oct_have_len:
-    mov r12, rcx
-    lea rdi, [rcx + 8]
-    call ap_malloc
-    mov [rbp - OCTB_OUT], rax
-    xor edx, edx
-    mov r8, [rbp - OCTB_STR]
-    cmp byte [r8], '-'
-    jne .oct_no_sign
-    mov byte [rax], '-'
-    mov edx, 1
-.oct_no_sign:
-    mov byte [rax + rdx], '0'
-    mov byte [rax + rdx + 1], 'o'
-    add rdx, 2
-    xor r9d, r9d
-.oct_copy:
-    cmp r9, r12
-    jge .oct_copied
-    mov r10b, [rbx + r9]
-    mov [rax + rdx], r10b
-    inc rdx
-    inc r9
-    jmp .oct_copy
-.oct_copied:
-    mov byte [rax + rdx], 0
-
-    mov rdi, [rbp - OCTB_STR]
-    call ap_free
-    mov rdi, [rbp - OCTB_OUT]
-    call str_from_cstr
-    mov rbx, rax
-    mov r12, rdx
-    mov rdi, [rbp - OCTB_OUT]
-    call ap_free
-    mov rax, rbx
-    mov rdx, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.oct_nargs_error:
-    CSTRING rdx, " given)"
-    CSTRING rdi, "oct() takes exactly one argument ("
-    call set_type_error_counted
-.idx_fail:                      ; not an index: the exception is pending
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC builtin_oct
-
 ; const_one is read by round() and pow(); it lived in a .rodata block shared
 ; with format()'s name string, which is now in builtins_obj.asm.
 section .text
@@ -1795,92 +1391,18 @@ CTC_VAL   equ 16
 CTC_FRAME equ 16            ; + 0 pushes = 16
 
 CTC_KWV   equ 40                ; 2 Values [real, imag] at -40..-32
-CTC_KWN   equ 48                ; saved kw_names tuple
-CTC_ARGS  equ 56
-CTC_NPOS  equ 64
-CTC_FRAME_KW equ 80             ; + 2 pushes = 96, 16-aligned
+CTC_FRAME_KW equ 48             ; + 0 pushes = 48, 16-aligned
 DEF_FUNC complex_type_call, CTC_FRAME_KW
-    push rbx
-    push r12
     mov [rbp - CTC_TYPE], rdi
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .ctc_call_direct
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov [rbp - CTC_KWN], rax
-    mov [rbp - CTC_ARGS], rsi
-    mov r12, [rax + PyTupleObject.ob_size] ; n_kw
-    mov rbx, rdx
-    sub rbx, r12                ; n_pos
-    mov [rbp - CTC_NPOS], rbx
-    cmp rbx, 2
-    ja .ctc_too_many
-    mov qword [rbp - CTC_KWV], 0
-    mov qword [rbp - CTC_KWV + 8], 0
-    xor ecx, ecx
-.ctc_pos_loop:
-    cmp rcx, rbx
-    jge .ctc_pos_done
-    mov r8, [rsi + rcx*8]
-    mov [rbp - CTC_KWV + rcx*8], r8
-    inc rcx
-    jmp .ctc_pos_loop
-.ctc_pos_done:
-    xor ecx, ecx
-.ctc_kw_loop:
-    cmp rcx, r12
-    jge .ctc_kw_done
-    mov rax, [rbp - CTC_KWN]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    mov r8, [rbp - CTC_NPOS]
-    add r8, rcx
-    mov r9, [rbp - CTC_ARGS]
-    mov r9, [r9 + r8*8]
-    push rcx
-    push r9
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "real"
-    call ap_strcmp
-    test eax, eax
-    jz .ctc_kw_real
-    mov rcx, [rsp + 8]
-    mov rax, [rbp - CTC_KWN]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "imag"
-    call ap_strcmp
-    test eax, eax
-    jnz .ctc_kw_bad
-    mov edx, 1
-    jmp .ctc_kw_store
-.ctc_kw_real:
-    xor edx, edx
-.ctc_kw_store:
-    pop r9
-    pop rcx
-    cmp qword [rbp - CTC_KWV + rdx*8], 0
-    jne .ctc_kw_dup
-    mov [rbp - CTC_KWV + rdx*8], r9
-    inc rcx
-    jmp .ctc_kw_loop
-.ctc_kw_bad:
-    add rsp, 16
-    SET_EXC exc_TypeError_type, "complex() got an unexpected keyword argument"
-    jmp .ctc_kw_err
-.ctc_kw_dup:
-    SET_EXC exc_TypeError_type, "argument for complex() given by name and position"
-    jmp .ctc_kw_err
-.ctc_too_many:
-    SET_EXC exc_TypeError_type, "complex() takes at most 2 arguments"
-.ctc_kw_err:
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-.ctc_kw_done:
+    mov rdi, rsi
+    mov rsi, rdx
+    lea rdx, [rel complex_spec]
+    lea rcx, [rbp - CTC_KWV]
+    call clinic_bind
+    ERR_M1 .ctc_refused
     lea rsi, [rbp - CTC_KWV]
     cmp qword [rbp - CTC_KWV + 8], 0
     je .ctc_kw_no_imag
@@ -1922,8 +1444,10 @@ DEF_FUNC complex_type_call, CTC_FRAME_KW
     call obj_decref
     mov rax, [rbp - CTC_TYPE]
 .ctc_out:
-    pop r12
-    pop rbx
+    leave
+    ret
+.ctc_refused:
+    RET_NULL
     leave
     ret
 END_FUNC complex_type_call
@@ -2007,14 +1531,9 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     jmp .bcc_done
 
 .bcc_protocols:
-    ; Only a heaptype can carry these; a builtin that had one would already
-    ; have been recognised above.
     mov rdi, [rbp - BCC_SELF]
     V_TEST_PTR rdi, rax
     ja .bcc_no
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .bcc_no
 
     DUNDER_EXC_SAVE [rbp - BCC_EXC]
     cmp qword [rbp - BCC_DUN], 0
@@ -2075,9 +1594,9 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov rax, [rcx + PyNumberMethods.nb_float]
     test rax, rax
     jnz .bcc_call_conv
-    mov rax, [rcx + PyNumberMethods.nb_index]
-    test rax, rax
-    jz .bcc_no
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .bcc_no
+    lea rax, [rel obj_as_index_object]
 .bcc_call_conv:
     call rax                    ; rdi is still self; returns a Value
     test rax, rax
@@ -2627,3 +2146,7 @@ DEF_FUNC float_str_clean          ; 4 pushes, so rsp stays 16-aligned
     leave
     ret
 END_FUNC float_str_clean
+
+section .rodata
+CLINIC_SPEC int_spec, "int", 1, 0, 2, 2, "base"
+CLINIC_SPEC complex_spec, "complex", 0, 0, 2, 2, "real", "imag"

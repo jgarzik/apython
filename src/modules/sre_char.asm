@@ -31,299 +31,388 @@ END_FUNC sre_getchar
 ;; sre_category(u32 category_code, u32 ch) -> 0/1
 ;; Check if character matches a category.
 ;; rdi = category code, esi = character codepoint
+;;
+;; The codes come in pairs, the odd one the negation of the even one before
+;; it.  ASCII is answered from sre_ascii_categories; above it only the UNI_
+;; categories have members.
 ;; ============================================================================
-DEF_FUNC sre_category
+DEF_FUNC sre_category, 8        ; + 1 push = 16, 16-aligned
+    push rbx
     cmp edi, SRE_CATEGORY_UNI_NOT_LINEBREAK
-    ja .cat_false
-    lea rax, [rel .cat_table]
-    jmp [rax + rdi*8]
-
-.cat_table:
-    dq .cat_digit               ; 0 DIGIT
-    dq .cat_not_digit           ; 1 NOT_DIGIT
-    dq .cat_space               ; 2 SPACE
-    dq .cat_not_space           ; 3 NOT_SPACE
-    dq .cat_word                ; 4 WORD
-    dq .cat_not_word            ; 5 NOT_WORD
-    dq .cat_linebreak           ; 6 LINEBREAK
-    dq .cat_not_linebreak       ; 7 NOT_LINEBREAK
-    dq .cat_word                ; 8 LOC_WORD (same as WORD for us)
-    dq .cat_not_word            ; 9 LOC_NOT_WORD
-    dq .cat_uni_digit           ; 10 UNI_DIGIT
-    dq .cat_uni_not_digit       ; 11 UNI_NOT_DIGIT
-    dq .cat_uni_space           ; 12 UNI_SPACE
-    dq .cat_uni_not_space       ; 13 UNI_NOT_SPACE
-    dq .cat_uni_word            ; 14 UNI_WORD
-    dq .cat_uni_not_word        ; 15 UNI_NOT_WORD
-    dq .cat_uni_linebreak       ; 16 UNI_LINEBREAK
-    dq .cat_uni_not_linebreak   ; 17 UNI_NOT_LINEBREAK
-
-.cat_digit:
-    cmp esi, '0'
-    jb .cat_false
-    cmp esi, '9'
-    ja .cat_false
-    jmp .cat_true
-
-.cat_not_digit:
-    cmp esi, '0'
-    jb .cat_true
-    cmp esi, '9'
-    ja .cat_true
-    jmp .cat_false
-
-.cat_space:
-    ; \t \n \v \f \r space
-    cmp esi, ' '
-    je .cat_true
-    cmp esi, 0x09             ; \t
-    jb .cat_false
-    cmp esi, 0x0d             ; \r
-    jbe .cat_true
-    jmp .cat_false
-
-.cat_not_space:
-    cmp esi, ' '
-    je .cat_false
-    cmp esi, 0x09
-    jb .cat_true
-    cmp esi, 0x0d
-    jbe .cat_false
-    jmp .cat_true
-
-.cat_word:
-    ; [a-zA-Z0-9_]
-    cmp esi, '_'
-    je .cat_true
-    cmp esi, '0'
-    jb .cat_false
-    cmp esi, '9'
-    jbe .cat_true
-    cmp esi, 'A'
-    jb .cat_false
-    cmp esi, 'Z'
-    jbe .cat_true
-    cmp esi, 'a'
-    jb .cat_false
-    cmp esi, 'z'
-    jbe .cat_true
-    jmp .cat_false
-
-.cat_not_word:
-    cmp esi, '_'
-    je .cat_false
-    cmp esi, '0'
-    jb .cat_true
-    cmp esi, '9'
-    jbe .cat_false
-    cmp esi, 'A'
-    jb .cat_true
-    cmp esi, 'Z'
-    jbe .cat_false
-    cmp esi, 'a'
-    jb .cat_true
-    cmp esi, 'z'
-    jbe .cat_false
-    jmp .cat_true
-
-.cat_linebreak:
-    cmp esi, 0x0a              ; \n
-    je .cat_true
-    cmp esi, 0x0d              ; \r
-    je .cat_true
-    jmp .cat_false
-
-.cat_not_linebreak:
-    cmp esi, 0x0a
-    je .cat_false
-    cmp esi, 0x0d
-    je .cat_false
-    jmp .cat_true
-
-; Unicode categories — full Unicode 15.1 via uflags_of (str_case.asm)
-UF_DECIMAL_BIT equ 2
-
-.cat_uni_digit:
-    cmp esi, '0'
-    jb .cat_false
-    cmp esi, '9'
-    jbe .cat_true
+    ja .cat_unknown
     cmp esi, 128
-    jb .cat_false
+    jae .cat_wide
+    shl edi, 4                  ; 128 bits a category
+    lea rcx, [rel sre_ascii_categories]
+    add rcx, rdi
+    mov eax, esi
+    shr eax, 5
+    mov ecx, [rcx + rax*4]
+    xor eax, eax
+    bt ecx, esi
+    setc al
+    pop rbx
+    leave
+    ret
+.cat_unknown:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.cat_wide:
+    mov ebx, edi
+    and ebx, 1                  ; 1 = the answer is the opposite
+    shr edi, 1
+    cmp edi, SRE_CATEGORY_UNI_WORD / 2
+    je .cat_wide_word
+    cmp edi, SRE_CATEGORY_UNI_DIGIT / 2
+    je .cat_wide_digit
+    cmp edi, SRE_CATEGORY_UNI_SPACE / 2
+    je .cat_wide_space
+    cmp edi, SRE_CATEGORY_UNI_LINEBREAK / 2
+    je .cat_wide_linebreak
+.cat_out:                       ; not a member
+    mov eax, ebx
+    pop rbx
+    leave
+    ret
+.cat_in:
+    mov eax, ebx
+    xor eax, 1
+    pop rbx
+    leave
+    ret
+
+.cat_wide_word:
+    mov edi, esi
+    call sre_uni_isword
+    test eax, eax
+    jnz .cat_in
+    jmp .cat_out
+
+.cat_wide_digit:
     mov edi, esi
     extern uflags_of
     call uflags_of
     test eax, UF_DECIMAL_BIT
-    jnz .cat_true
-    jmp .cat_false
+    jnz .cat_in
+    jmp .cat_out
 
-.cat_uni_not_digit:
-    cmp esi, '0'
-    jb .cat_true
-    cmp esi, '9'
-    jbe .cat_false
-    cmp esi, 128
-    jb .cat_true
-    mov edi, esi
-    call uflags_of
-    test eax, UF_DECIMAL_BIT
-    jz .cat_true
-    jmp .cat_false
-
-.cat_uni_space:
-    cmp esi, ' '
-    je .cat_true
-    cmp esi, 0x09
-    jb .cat_false
-    cmp esi, 0x0d
-    jbe .cat_true
-    ; Unicode whitespace: \u0085, \u00A0, \u2000-\u200A, etc.
+.cat_wide_space:
     cmp esi, 0x85
-    je .cat_true
+    je .cat_in
     cmp esi, 0xa0
-    je .cat_true
+    je .cat_in
     cmp esi, 0x1680
-    je .cat_true
+    je .cat_in
     cmp esi, 0x2000
-    jb .cat_false
+    jb .cat_out
     cmp esi, 0x200a
-    jbe .cat_true
+    jbe .cat_in
     cmp esi, 0x2028
-    je .cat_true
+    je .cat_in
     cmp esi, 0x2029
-    je .cat_true
+    je .cat_in
     cmp esi, 0x202f
-    je .cat_true
+    je .cat_in
     cmp esi, 0x205f
-    je .cat_true
+    je .cat_in
     cmp esi, 0x3000
-    je .cat_true
-    jmp .cat_false
+    je .cat_in
+    jmp .cat_out
 
-.cat_uni_not_space:
-    ; Invert of uni_space
-    cmp esi, ' '
-    je .cat_false
-    cmp esi, 0x09
-    jb .cat_true
-    cmp esi, 0x0d
-    jbe .cat_false
-    cmp esi, 0x85
-    je .cat_false
-    cmp esi, 0xa0
-    je .cat_false
-    cmp esi, 0x1680
-    je .cat_false
-    cmp esi, 0x2000
-    jb .cat_true
-    cmp esi, 0x200a
-    jbe .cat_false
-    cmp esi, 0x2028
-    je .cat_false
-    cmp esi, 0x2029
-    je .cat_false
-    cmp esi, 0x202f
-    je .cat_false
-    cmp esi, 0x205f
-    je .cat_false
-    cmp esi, 0x3000
-    je .cat_false
-    jmp .cat_true
-
-.cat_uni_word:
-    ; ASCII word chars first
-    cmp esi, '_'
-    je .cat_true
-    cmp esi, '0'
-    jb .cat_false
-    cmp esi, '9'
-    jbe .cat_true
-    cmp esi, 'A'
-    jb .cat_false
-    cmp esi, 'Z'
-    jbe .cat_true
-    cmp esi, 'a'
-    jb .cat_false
-    cmp esi, 'z'
-    jbe .cat_true
-    ; Check Unicode letter/digit ranges
-    push rdi
-    push rsi
-    mov edi, esi
-    call sre_uni_isword
-    pop rsi
-    pop rdi
-    test eax, eax
-    jnz .cat_true
-    jmp .cat_false
-
-.cat_uni_not_word:
-    cmp esi, '_'
-    je .cat_false
-    cmp esi, '0'
-    jb .cat_true
-    cmp esi, '9'
-    jbe .cat_false
-    cmp esi, 'A'
-    jb .cat_true
-    cmp esi, 'Z'
-    jbe .cat_false
-    cmp esi, 'a'
-    jb .cat_true
-    cmp esi, 'z'
-    jbe .cat_false
-    push rdi
-    push rsi
-    mov edi, esi
-    call sre_uni_isword
-    pop rsi
-    pop rdi
-    test eax, eax
-    jnz .cat_false
-    jmp .cat_true
-
-.cat_uni_linebreak:
-    cmp esi, 0x0a
-    je .cat_true
-    cmp esi, 0x0d
-    je .cat_true
-    cmp esi, 0x0b              ; \v
-    je .cat_true
-    cmp esi, 0x0c              ; \f
-    je .cat_true
-    cmp esi, 0x85              ; NEL
-    je .cat_true
-    cmp esi, 0x2028            ; LINE SEPARATOR
-    je .cat_true
-    cmp esi, 0x2029            ; PARAGRAPH SEPARATOR
-    je .cat_true
-    jmp .cat_false
-
-.cat_uni_not_linebreak:
-    cmp esi, 0x0a
-    je .cat_false
-    cmp esi, 0x0d
-    je .cat_false
-    cmp esi, 0x0b
-    je .cat_false
-    cmp esi, 0x0c
-    je .cat_false
-    cmp esi, 0x85
-    je .cat_false
-    cmp esi, 0x2028
-    je .cat_false
-    cmp esi, 0x2029
-    je .cat_false
-
-.cat_true:
-    mov eax, 1
-    leave
-    ret
-.cat_false:
-    xor eax, eax
-    leave
-    ret
+.cat_wide_linebreak:
+    cmp esi, 0x85               ; NEL
+    je .cat_in
+    cmp esi, 0x2028             ; LINE SEPARATOR
+    je .cat_in
+    cmp esi, 0x2029             ; PARAGRAPH SEPARATOR
+    je .cat_in
+    jmp .cat_out
 END_FUNC sre_category
+
+UF_DECIMAL_BIT equ 2
+
+; A category's ASCII members as 128 bits, then those of its negation.
+%macro ASCII_CATEGORY 4
+    dd %1, %2, %3, %4
+    dd ~(%1) & 0xffffffff, ~(%2) & 0xffffffff, ~(%3) & 0xffffffff, ~(%4) & 0xffffffff
+%endmacro
+
+section .rodata
+align 16
+sre_ascii_categories:           ; indexed by SRE_CATEGORY_*
+    ASCII_CATEGORY 0, 0x03ff0000, 0, 0                          ; DIGIT
+    ASCII_CATEGORY 0x00003e00, 1, 0, 0                          ; SPACE
+    ASCII_CATEGORY 0, 0x03ff0000, 0x87fffffe, 0x07fffffe        ; WORD
+    ASCII_CATEGORY 0x00000400, 0, 0, 0                          ; LINEBREAK
+    ASCII_CATEGORY 0, 0x03ff0000, 0x87fffffe, 0x07fffffe        ; LOC_WORD
+    ASCII_CATEGORY 0, 0x03ff0000, 0, 0                          ; UNI_DIGIT
+    ASCII_CATEGORY 0xf0003e00, 1, 0, 0                          ; UNI_SPACE
+    ASCII_CATEGORY 0, 0x03ff0000, 0x87fffffe, 0x07fffffe        ; UNI_WORD
+    ASCII_CATEGORY 0x70003c00, 0, 0, 0                          ; UNI_LINEBREAK
+section .text
+
+;; ============================================================================
+;; sre_span(rdi = SRE_State*, rsi = u32* set, rdx = pos, rcx = end,
+;;          r8d = want) -> rax = the first position in [pos, end) whose
+;;          character's membership in the set is not `want`, or end
+;;
+;; The set may open with NEGATE.  One that is a single category or a single
+;; bitmap, which is most of them, is tested against its bits in place; the
+;; characters those bits do not reach, and every other set, go through
+;; sre_charset.
+;; ============================================================================
+SPN_STATE equ 8
+SPN_LIMIT equ 16                ; code points below this are in the bitmap
+SPN_FRAME equ 24                ; + 5 pushes = 64, 16-aligned
+DEF_FUNC sre_span, SPN_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rbp - SPN_STATE], rdi
+    mov r13, rsi
+    mov rbx, rdx
+    mov r12, rcx
+    mov r14d, r8d
+    cmp dword [r13], SRE_OP_NEGATE
+    jne .spn_positive
+    xor r14d, 1
+    add r13, 4
+.spn_positive:
+    xor r15d, r15d
+    xor ecx, ecx                ; no bitmap: nothing is below the limit
+    cmp dword [r13], SRE_OP_CATEGORY
+    je .spn_category
+    cmp dword [r13], SRE_OP_CHARSET
+    jne .spn_start
+    cmp dword [r13 + 4 + 32], SRE_OP_FAILURE
+    jne .spn_start
+    lea r15, [r13 + 4]
+    mov ecx, 256
+    jmp .spn_start
+.spn_category:
+    mov eax, [r13 + 4]
+    cmp eax, SRE_CATEGORY_UNI_NOT_LINEBREAK
+    ja .spn_start
+    cmp dword [r13 + 8], SRE_OP_FAILURE
+    jne .spn_start
+    shl eax, 4
+    lea r15, [rel sre_ascii_categories]
+    add r15, rax
+    mov ecx, 128
+.spn_start:
+    mov [rbp - SPN_LIMIT], rcx
+
+.spn_reload:                    ; r8 = the characters, r9d = the limit
+    mov r9d, [rbp - SPN_LIMIT]
+    mov rdi, [rbp - SPN_STATE]
+    mov r8, [rdi + SRE_State.codepoint_buf]
+    test r8, r8
+    jnz .spn_wide
+    mov r8, [rdi + SRE_State.str_begin]
+.spn_byte:
+    cmp rbx, r12
+    jae .spn_done
+    movzx eax, byte [r8 + rbx]
+    cmp eax, r9d
+    jae .spn_ask
+    mov ecx, eax
+    shr ecx, 5
+    mov edx, [r15 + rcx*4]
+    xor ecx, ecx
+    bt edx, eax
+    setc cl
+    cmp ecx, r14d
+    jne .spn_done
+    inc rbx
+    jmp .spn_byte
+
+.spn_wide:
+    cmp rbx, r12
+    jae .spn_done
+    mov eax, [r8 + rbx*4]
+    cmp eax, r9d
+    jae .spn_ask
+    mov ecx, eax
+    shr ecx, 5
+    mov edx, [r15 + rcx*4]
+    xor ecx, ecx
+    bt edx, eax
+    setc cl
+    cmp ecx, r14d
+    jne .spn_done
+    inc rbx
+    jmp .spn_wide
+
+.spn_ask:
+    mov rdi, r13
+    mov esi, eax
+    call sre_charset
+    cmp eax, r14d
+    jne .spn_done
+    inc rbx
+    jmp .spn_reload
+
+.spn_done:
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sre_span
+
+;; ============================================================================
+;; sre_char_span(rdi = SRE_State*, esi = ch, rdx = pos, rcx = end,
+;;               r8d = want) -> rax = the first position in [pos, end) where
+;;               "the character is ch" is not `want`, or end
+;; ABI: leaf
+;; ============================================================================
+DEF_FUNC_BARE sre_char_span
+    mov rax, rdx
+    mov r9, [rdi + SRE_State.codepoint_buf]
+    test r9, r9
+    jnz .csp_wide
+    mov r9, [rdi + SRE_State.str_begin]
+.csp_byte:
+    cmp rax, rcx
+    jae .csp_done
+    movzx edx, byte [r9 + rax]
+    xor r10d, r10d
+    cmp edx, esi
+    sete r10b
+    cmp r10d, r8d
+    jne .csp_done
+    inc rax
+    jmp .csp_byte
+.csp_wide:
+    cmp rax, rcx
+    jae .csp_done
+    xor r10d, r10d
+    cmp [r9 + rax*4], esi
+    sete r10b
+    cmp r10d, r8d
+    jne .csp_done
+    inc rax
+    jmp .csp_wide
+.csp_done:
+    ret
+END_FUNC sre_char_span
+
+;; ============================================================================
+;; sre_item_run(rdi = SRE_State*, rsi = u32* item, rdx = pos, rcx = max)
+;;   -> rax = how many characters from pos on match the item one after the
+;;      other, at most max
+;;
+;; The item is the body of a REPEAT_ONE and its kin: one character wide, no
+;; groups in it, and ended by SUCCESS.  A kind with no loop here is handed to
+;; sre_match a character at a time, and an error it raises is left in
+;; SRE_State.error.
+;; ============================================================================
+SIR_START equ 8
+SIR_FRAME equ 16                ; + 4 pushes = 48, 16-aligned
+DEF_FUNC sre_item_run, SIR_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov [rbp - SIR_START], rdx
+
+    ; The item has to be inside the program: see .dispatch in sre_match.
+    mov rax, [rbx + SRE_State.pattern]
+    test rax, rax
+    jz .sir_inside
+    mov rdx, [rax + SRE_PatternObject.code_len]
+    shl rdx, 2
+    add rdx, [rax + SRE_PatternObject.code]
+    cmp r12, rdx
+    jae .sir_done
+.sir_inside:
+
+    SRE_SUBJECT_LEN rbx
+    mov r14, rax                ; r14 = where the run has to end
+    sub rax, r13
+    jbe .sir_done
+    mov edx, SRE_MAXREPEAT
+    cmp rcx, rdx
+    je .sir_no_max              ; "unlimited", however long the subject
+    cmp rcx, rax
+    jae .sir_no_max
+    lea r14, [r13 + rcx]
+.sir_no_max:
+
+    mov rdi, rbx
+    mov rdx, r13
+    mov rcx, r14
+    mov r8d, 1
+    mov eax, [r12]
+    cmp eax, SRE_OP_IN
+    je .sir_in
+    cmp eax, SRE_OP_LITERAL
+    je .sir_literal
+    cmp eax, SRE_OP_NOT_LITERAL
+    je .sir_not_literal
+    cmp eax, SRE_OP_ANY
+    je .sir_any
+    cmp eax, SRE_OP_ANY_ALL
+    je .sir_any_all
+
+.sir_each:
+    cmp r13, r14
+    jae .sir_done
+    mov [rbx + SRE_State.str_pos], r13
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx                ; a sub-pattern: its SUCCESS is not the match
+    extern sre_match
+    call sre_match
+    test eax, eax
+    jz .sir_done
+    mov rax, [rbx + SRE_State.str_pos]
+    cmp rax, r13
+    jbe .sir_done               ; an item of no width, which no compiler emits
+    mov r13, rax
+    jmp .sir_each
+
+.sir_in:
+    lea rsi, [r12 + 8]          ; past IN and its skip
+    call sre_span
+    jmp .sir_have
+.sir_any:
+    mov esi, 10
+    xor r8d, r8d
+    jmp .sir_char
+.sir_not_literal:
+    xor r8d, r8d
+.sir_literal:
+    mov esi, [r12 + 4]
+.sir_char:
+    call sre_char_span
+    jmp .sir_have
+.sir_any_all:
+    mov rax, r14
+.sir_have:
+    mov r13, rax
+
+.sir_done:
+    mov rax, r13
+    sub rax, [rbp - SIR_START]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sre_item_run
 
 ;; ============================================================================
 ;; sre_charset(u32* set, u32 ch) -> 0/1

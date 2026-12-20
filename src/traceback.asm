@@ -575,10 +575,80 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
     ret
 END_FUNC code_addr2location_at
 
+section .data
+align 8
+tb_standin_len: dq 0            ; strlen(pc_dynload) once it is known
+section .text
+
+;; ============================================================================
+;; tb_is_standin(rdi = code object) -> eax = 1 when its source is a file right
+;;   in lib/, so that in CPython it is C; else 0
+;;
+;; APYTHON_STANDIN_FRAMES=1 makes the answer always 0, to see where a stand-in
+;; goes wrong.
+;; ============================================================================
+TIS_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+TIS_CODE  equ 8
+global tb_is_standin
+DEF_FUNC tb_is_standin, TIS_FRAME
+    mov rcx, [rel tb_standin_len]
+    test rcx, rcx
+    jz .measure
+.measured:
+    mov rdi, [rdi + PyCodeObject.co_filename]
+    xor eax, eax
+    cmp [rdi + PyStrObject.ob_size], rcx
+    jle .out
+    cmp byte [rdi + PyStrObject.data + rcx], '/'
+    jne .out
+    extern pc_dynload
+    lea rsi, [rel pc_dynload]
+.compare:
+    movzx edx, byte [rsi + rcx - 1]
+    cmp [rdi + PyStrObject.data + rcx - 1], dl
+    jne .out
+    dec rcx
+    jnz .compare
+    ; Only the files there: lib/test/ is Python in CPython too.
+    mov rcx, [rel tb_standin_len]
+.rest:
+    inc rcx
+    cmp rcx, [rdi + PyStrObject.ob_size]
+    jae .yes
+    cmp byte [rdi + PyStrObject.data + rcx], '/'
+    jne .rest
+    leave
+    ret
+.yes:
+    mov eax, 1
+.out:
+    leave
+    ret
+.measure:
+    mov [rbp - TIS_CODE], rdi
+    CSTRING rdi, "APYTHON_STANDIN_FRAMES"
+    extern getenv
+    call getenv wrt ..plt
+    mov rcx, 0x7fffffffffffffff     ; longer than any name
+    test rax, rax
+    jnz .known
+    lea rdi, [rel pc_dynload]
+    extern strlen
+    call strlen wrt ..plt
+    mov rcx, 0x7fffffffffffffff
+    test rax, rax
+    cmovnz rcx, rax
+.known:
+    mov [rel tb_standin_len], rcx
+    mov rdi, [rbp - TIS_CODE]
+    jmp .measured
+END_FUNC tb_is_standin
+
 ;; ============================================================================
 ;; traceback_here(rdi = exception, rsi = code object, rdx = lasti in bytes,
 ;;                rcx = live PyFrame* or 0) -> nothing
-;; Prepends a frame to the exception's traceback, as PyTraceBack_Here does.
+;; Prepends a frame to the exception's traceback, as PyTraceBack_Here does.  The
+;; frame of a stand-in for a C module gets no entry: C has none.
 ;; ============================================================================
 TH_EXC    equ 8
 TH_CODE   equ 16
@@ -592,6 +662,13 @@ DEF_FUNC traceback_here, TH_FRAME
     mov [rbp - TH_CODE], rsi
     mov [rbp - TH_LASTI], rdx
     mov [rbp - TH_FRM], rcx
+    test rsi, rsi
+    jz .th_wanted
+    mov rdi, rsi
+    call tb_is_standin
+    test eax, eax
+    jnz .th_done
+.th_wanted:
 
     ; Protect the in-flight exception across gc_alloc / frameobj_for / gc_track
     ; so a triggered GC collection running finalizers cannot collide with it.

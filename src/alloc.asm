@@ -8,12 +8,16 @@
 ; it for anything over 512 bytes.  The long comment below is the design.
 ;
 ; Below the object model, like the rest of runtime.asm was: nothing here can
-; allocate a Python object or raise a Python exception, and out of memory is
-; fatal_error rather than a return of NULL -- which is why not one of the 183
-; call sites in the tree has a failure path.
+; allocate a Python object or raise a Python exception, and ap_malloc never
+; returns NULL.  A size the running program chose is put to mem_fits first, which
+; answers with a MemoryError.  Any other request that libc refuses is met from a
+; reserve, and the eval loop raises the MemoryError at its next check of the
+; breaker; only when the reserve is used up too is it a fatal_error.
 
 %include "macros.inc"
 %include "object.inc"
+%include "syscall.inc"
+%include "attach.inc"
 
 extern fatal_error
 
@@ -57,17 +61,18 @@ extern realloc
 ;; THREE INVARIANTS HOLD THAT UP.  They are not obvious and they are not
 ;; optional:
 ;;
-;;   1. The span is mapped once and NEVER unmapped, never shrunk, and
-;;      ap_span_base / ap_span_len are never rewritten after it exists.  Were
-;;      the span ever returned to the kernel, glibc could be handed the same
-;;      addresses -- and then ap_free of a libc pointer would push it onto one
-;;      of our free lists and hand it out again as a live object.  Silent, and
-;;      total.  This is the reason pools are never returned to the OS.
+;;   1. A pool, once carved, is NEVER unmapped, and ap_span_base is never
+;;      rewritten.  Were a pool returned to the kernel, glibc could be handed
+;;      the same addresses -- and then ap_free of a libc pointer would push it
+;;      onto one of our free lists and hand it out again as a live object.
+;;      Silent, and total.  The part of the span above the last pool may go
+;;      (ap_span_give), and ap_span_len goes down BEFORE it does: whoever is
+;;      given those addresses afterwards sees the new length.
 ;;
 ;;   2. Ownership and allocation are INDEPENDENT.  Running out of span must
 ;;      not clear ap_span_len: blocks handed out before it ran out have to
 ;;      keep being freed by us forever after.  ap_state gates allocation,
-;;      ap_span_len gates ownership, and ap_span_len is write-once.
+;;      ap_span_len gates ownership, and it always covers every carved pool.
 ;;
 ;;   3. ap_span_len is a variable, not a constant.  The binary is -no-pie at
 ;;      0x400000 with glibc's brk heap just above the bss, so ordinary libc
@@ -169,7 +174,446 @@ AP_MAP_NORESERVE equ 0x4000
 AP_MMAP_ERR_LIM  equ -4095                  ; a raw syscall answers -errno
 AP_MADV_NOHUGEPAGE equ 15
 
+;; --- the reserve ------------------------------------------------------------
+AP_PIECE_SHIFT   equ 20                     ; what glibc maps to have a new heap
+AP_PIECE         equ 1 << AP_PIECE_SHIFT    ; what one refusal by libc releases
+MF_SLACK         equ 1 << 22                ; small objects that go with a big one
+AP_PIECE_LIBC    equ 1                      ; in the address: malloc's, not mmap's
+AP_PIECES_MAX    equ 64                     ; under a limit
+AP_PIECES_USUAL  equ 64                     ; without one
+AP_PIECE_LIMIT   equ 24                     ; a piece for each 16 MiB of RLIMIT_AS
+AP_POLL_EVERY    equ 1024                   ; checks of the breaker, a power of two
+
+;; The collector's table holds 8 bytes for each unreachable object, and the
+;; smallest of those, a cell and its GC head, or an empty list, take about 80.
+AP_TABLE_USUAL   equ 64 << 20
+AP_TABLE_SHARE   equ 3                      ; in 32 parts of RLIMIT_AS
+
 section .text
+
+;; ap_address_limit() -> rax = RLIMIT_AS in bytes, all ones for none
+AAL_BUF   equ 16            ; struct rlimit
+AAL_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL ap_address_limit, AAL_FRAME
+    mov qword [rbp - AAL_BUF], -1
+    mov eax, SYS_getrlimit
+    mov edi, 9                              ; RLIMIT_AS
+    lea rsi, [rbp - AAL_BUF]
+    syscall
+    mov rax, [rbp - AAL_BUF]
+    leave
+    ret
+END_FUNC ap_address_limit
+
+;; ap_reserve_target() -> rax = how many pieces the reserve should have
+DEF_FUNC_LOCAL ap_reserve_target
+    call ap_address_limit
+    cmp rax, -1
+    je .unlimited
+    shr rax, AP_PIECE_LIMIT
+    mov ecx, AP_PIECES_MAX
+    cmp rax, rcx
+    cmova rax, rcx
+    leave
+    ret
+.unlimited:
+    mov eax, AP_PIECES_USUAL
+    leave
+    ret
+END_FUNC ap_reserve_target
+
+;; ============================================================================
+;; ap_reserve_fill() -> eax = 1 when the reserve is whole; map the reserve, or what was used of it again
+;;
+;; At the start, and from the collector: that is when memory may have come back.
+;; ============================================================================
+DEF_FUNC ap_reserve_fill
+    push rbx
+    push r12
+    call ap_reserve_target
+    mov rbx, rax
+    cmp [rel ap_reserve_pieces], rbx
+    jae .arf_out
+    lea rdi, [rel ap_global_lock]
+    extern rt_mutex_lock
+    call rt_mutex_lock
+
+    ; All that is missing at once, or piece by piece.
+    mov r12, [rel ap_reserve_pieces]
+    sub r12, rbx
+    jae .arf_unlock
+    neg r12
+    xor edi, edi
+    mov rsi, r12
+    shl rsi, AP_PIECE_SHIFT
+    xor edx, edx                            ; PROT_NONE
+    mov r10d, AP_MAP_PRIVATE | AP_MAP_ANONYMOUS | AP_MAP_NORESERVE
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_mmap
+    syscall
+    cmp rax, AP_MMAP_ERR_LIM
+    jae .arf_piece
+    mov rdx, [rel ap_reserve_pieces]
+    lea rcx, [rel ap_reserve]
+.arf_record:
+    mov [rcx + rdx*8], rax
+    add rax, AP_PIECE
+    inc rdx
+    cmp rdx, rbx
+    jb .arf_record
+    mov [rel ap_reserve_pieces], rbx
+.arf_piece:
+    mov r12, [rel ap_reserve_pieces]
+    cmp r12, rbx
+    jae .arf_unlock
+    xor edi, edi
+    mov esi, AP_PIECE
+    xor edx, edx                            ; PROT_NONE
+    mov r10d, AP_MAP_PRIVATE | AP_MAP_ANONYMOUS | AP_MAP_NORESERVE
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_mmap
+    syscall
+    cmp rax, AP_MMAP_ERR_LIM
+    jb .arf_got
+    ; What was freed may be libc's still, and then only libc can find it.
+    mov edi, AP_PIECE
+    call malloc wrt ..plt
+    test rax, rax
+    jz .arf_unlock                          ; no more for now
+    or rax, AP_PIECE_LIBC
+.arf_got:
+    lea rcx, [rel ap_reserve]
+    mov [rcx + r12*8], rax
+    inc qword [rel ap_reserve_pieces]
+    jmp .arf_piece
+.arf_unlock:
+    lea rdi, [rel ap_global_lock]
+    extern rt_mutex_unlock
+    call rt_mutex_unlock
+.arf_out:
+    xor eax, eax
+    cmp [rel ap_reserve_pieces], rbx
+    setae al
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ap_reserve_fill
+
+;; ap_reserve_poll() -> nothing; from the eval breaker, while EB_LOW_MEMORY is
+;;   set: try to fill the reserve now and then
+DEF_FUNC ap_reserve_poll
+    inc qword [gs:ThreadState.ts_reserve_polls]
+    test qword [gs:ThreadState.ts_reserve_polls], AP_POLL_EVERY - 1
+    jnz .arp_out
+    call ap_reserve_fill
+    test eax, eax
+    jz .arp_out
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_LOW_MEMORY
+.arp_out:
+    leave
+    ret
+END_FUNC ap_reserve_poll
+
+;; ============================================================================
+;; ap_memory_init() -> nothing; the reserve, and the collector's table
+;; ============================================================================
+DEF_FUNC ap_memory_init
+    push rbx
+    push rbx
+    call ap_reserve_fill        ; err: what is missing is tried for again later
+    call ap_table_map
+    pop rbx
+    pop rbx
+    leave
+    ret
+END_FUNC ap_memory_init
+
+;; ap_table_map() -> nothing; map the collector's region; without one it has to do
+DEF_FUNC_LOCAL ap_table_map
+    push rbx
+    push rbx
+    call ap_table_target
+    mov rbx, rax
+    xor edi, edi
+    mov rsi, rax
+    xor edx, edx                            ; PROT_NONE
+    mov r10d, AP_MAP_PRIVATE | AP_MAP_ANONYMOUS | AP_MAP_NORESERVE
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_mmap
+    syscall
+    cmp rax, AP_MMAP_ERR_LIM
+    jae .out
+    mov [rel ap_table_base], rax
+    mov [rel ap_table_size], rbx
+.out:
+    pop rbx
+    pop rbx
+    leave
+    ret
+END_FUNC ap_table_map
+
+;; ap_table_target() -> rax = the size the collector's table should have
+DEF_FUNC_LOCAL ap_table_target
+    call ap_address_limit
+    mov ecx, AP_TABLE_USUAL
+    cmp rax, -1
+    je .usual
+    shr rax, 5
+    imul rax, rax, AP_TABLE_SHARE
+    and rax, -4096
+    leave
+    ret
+.usual:
+    mov rax, rcx
+    leave
+    ret
+END_FUNC ap_table_target
+
+;; ap_reserve_drop() -> nothing; give up one piece, of which there is one, with
+;;   ap_global_lock held
+DEF_FUNC_LOCAL ap_reserve_drop
+    mov rcx, [rel ap_reserve_pieces]
+    dec rcx
+    mov [rel ap_reserve_pieces], rcx
+    lea rax, [rel ap_reserve]
+    mov rdi, [rax + rcx*8]
+    test dil, AP_PIECE_LIBC
+    jnz .libc
+    mov esi, AP_PIECE
+    mov eax, SYS_munmap
+    syscall
+    leave
+    ret
+.libc:
+    xor rdi, AP_PIECE_LIBC
+    call free wrt ..plt
+    leave
+    ret
+END_FUNC ap_reserve_drop
+
+;; ============================================================================
+;; ap_span_give(rdi = bytes) -> eax = 1 when that much address space, or all
+;;   there was, went back to the system from the top of the span; 0 for none
+;;
+;; The span is a reservation: under RLIMIT_AS what no pool has come to yet is
+;; missing to everything else.
+;; ============================================================================
+DEF_FUNC ap_span_give
+    push rbx
+    push r12
+    lea rbx, [rdi + AP_POOL_SIZE - 1]
+    and rbx, ~(AP_POOL_SIZE - 1)
+    xor r12d, r12d
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_lock
+    cmp dword [rel ap_state], AP_ON
+    jne .asg_out
+    mov rdi, [rel ap_pool_end]
+    mov rax, rdi
+    sub rax, [rel ap_pool_next]
+    cmp rbx, rax
+    cmova rbx, rax
+    test rbx, rbx
+    jz .asg_out
+    sub rdi, rbx
+    mov [rel ap_pool_end], rdi
+    mov rax, rdi
+    sub rax, [rel ap_span_base]
+    mov [rel ap_span_len], rax              ; before the unmapping: invariant 1
+    add rdi, AP_POOL_SIZE                   ; the slop above the last pool stays
+    mov rsi, rbx
+    mov eax, SYS_munmap
+    syscall
+    inc r12d
+.asg_out:
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_unlock
+    mov eax, r12d
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ap_span_give
+
+;; ============================================================================
+;; ap_limit_changed() -> nothing; RLIMIT_AS may have come down
+;;
+;; What is only reserved is cut to what a process started under the limit would
+;; have taken.  Otherwise the pools go on for a gigabyte past the limit, and
+;; then nothing that is given back is enough.
+;; ============================================================================
+DEF_FUNC ap_limit_changed
+    push rbx
+    push rbx
+    call ap_address_limit
+    shr rax, 2
+    mov rdi, [rel ap_pool_end]
+    sub rdi, [rel ap_pool_next]
+    sub rdi, rax
+    jbe .alc_reserve
+    call ap_span_give           ; err: 0 is a thread that took a pool just now
+.alc_reserve:
+    call ap_reserve_target
+    mov rbx, rax
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_lock
+.alc_piece:
+    cmp [rel ap_reserve_pieces], rbx
+    jbe .alc_unlock
+    call ap_reserve_drop
+    jmp .alc_piece
+.alc_unlock:
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_unlock
+
+    ; The table too, unless a collection is using it.
+    mov eax, 1
+    xchg eax, [rel ap_table_busy]
+    test eax, eax
+    jnz .alc_done
+    mov rdi, [rel ap_table_base]
+    mov rsi, [rel ap_table_size]
+    mov qword [rel ap_table_base], 0
+    mov qword [rel ap_table_size], 0
+    test rsi, rsi
+    jz .alc_table
+    mov eax, SYS_munmap
+    syscall
+.alc_table:
+    call ap_table_map
+    mov dword [rel ap_table_busy], 0
+.alc_done:
+    pop rbx
+    pop rbx
+    leave
+    ret
+END_FUNC ap_limit_changed
+
+;; ============================================================================
+;; ap_more_memory(rdi = bytes) -> eax = 1 when asking libc again may work, 0 when
+;;   there is nothing left to give it
+;;
+;; libc has refused: give it some of the span, or else a piece of the reserve,
+;; and then this thread has a MemoryError coming.
+;; ============================================================================
+DEF_FUNC_LOCAL ap_more_memory
+    push rbx
+    push rbx
+    add rdi, MF_SLACK
+    call ap_span_give
+    test eax, eax
+    jnz .amm_out
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_lock
+    xor ebx, ebx
+    cmp qword [rel ap_reserve_pieces], 0
+    je .amm_unlock
+    call ap_reserve_drop
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_NO_MEMORY | EB_LOW_MEMORY
+    inc ebx
+.amm_unlock:
+    lea rdi, [rel ap_global_lock]
+    call rt_mutex_unlock
+    mov eax, ebx
+.amm_out:
+    pop rbx
+    pop rbx
+    leave
+    ret
+END_FUNC ap_more_memory
+
+;; ============================================================================
+;; ap_malloc_collector(rdi = bytes) -> rax = a block of libc's
+;;
+;; For the collector's tables.  When libc has no room there is a region mapped
+;; for one of them, and after that the reserve, with no MemoryError to follow:
+;; the collector makes room rather than taking it.  Give the block back to
+;; ap_free_collector.
+;; ============================================================================
+DEF_FUNC ap_malloc_collector
+    push rdi
+    push rdi
+    call malloc wrt ..plt
+    test rax, rax
+    jnz .out
+    mov rdi, [rsp]
+    cmp rdi, [rel ap_table_size]
+    ja .reserve
+    mov eax, 1
+    xchg eax, [rel ap_table_busy]
+    test eax, eax
+    jnz .reserve
+    mov rsi, [rel ap_table_size]
+    mov rdi, [rel ap_table_base]
+    mov edx, AP_PROT_READ | AP_PROT_WRITE
+    mov eax, SYS_mprotect
+    syscall
+    test rax, rax
+    mov rax, [rel ap_table_base]
+    jz .out
+    mov dword [rel ap_table_busy], 0
+.reserve:
+    xor edi, edi
+    mov rsi, [rsp]
+    call ap_realloc_collector
+.out:
+    leave
+    ret
+END_FUNC ap_malloc_collector
+
+;; ap_free_collector(rdi = a block of ap_malloc_collector, or 0) -> nothing
+DEF_FUNC ap_free_collector
+    test rdi, rdi
+    jz .out
+    cmp rdi, [rel ap_table_base]
+    je .table
+    call free wrt ..plt
+.out:
+    leave
+    ret
+.table:
+    mov rsi, [rel ap_table_size]
+    mov edx, 4                              ; MADV_DONTNEED
+    mov eax, SYS_madvise
+    syscall
+    mov dword [rel ap_table_busy], 0
+    leave
+    ret
+END_FUNC ap_free_collector
+
+;; ap_realloc_collector(rdi = block or 0, rsi = bytes) -> rax = the block, grown
+ARC_BITS  equ 8
+ARC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC ap_realloc_collector, ARC_FRAME
+    push rdi
+    push rsi
+    mov rax, [gs:ThreadState.ts_eval_breaker]
+    mov [rbp - ARC_BITS], rax
+.arc_ask:
+    mov rdi, [rsp + 8]
+    mov rsi, [rsp]
+    call realloc wrt ..plt
+    test rax, rax
+    jz .arc_refused
+    leave
+    ret
+.arc_refused:
+    mov rdi, [rsp]
+    call ap_more_memory
+    test eax, eax
+    jz .arc_oom
+    test qword [rbp - ARC_BITS], EB_NO_MEMORY
+    jnz .arc_ask
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_NO_MEMORY
+    jmp .arc_ask
+.arc_oom:
+    lea rdi, [rel ap_oom_msg]
+    call fatal_error        ; never returns
+END_FUNC ap_realloc_collector
 
 ;; ============================================================================
 ;; ap_span_create() -> rax = 1 if the pools are live, 0 if they never will be
@@ -179,6 +623,7 @@ section .text
 ;; all-zeroes table sends them down the cold path on its own.
 ;; ============================================================================
 AS_WANT  equ 8              ; the span this rung is asking the kernel for
+AS_LIMIT equ 16             ; a quarter of RLIMIT_AS, which no big rung may pass
 AS_FRAME equ 16             ; + 2 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL ap_span_create, AS_FRAME
     push rbx
@@ -208,6 +653,9 @@ DEF_FUNC_LOCAL ap_span_create, AS_FRAME
     jz .asc_off
 
 .asc_ladder:
+    call ap_address_limit
+    shr rax, 2
+    mov [rbp - AS_LIMIT], rax
     ; Biggest first.  MAP_NORESERVE is ignored under vm.overcommit_memory=2,
     ; and RLIMIT_AS charges the whole reservation whatever the flags say, so a
     ; single fixed size would turn a working build into "out of memory" inside
@@ -219,6 +667,11 @@ DEF_FUNC_LOCAL ap_span_create, AS_FRAME
     lea rax, [rel ap_span_ladder]
     mov rbx, [rax + r12*8]
     inc r12d
+    cmp r12d, 3
+    je .asc_take                            ; the last rung, whatever the limit
+    cmp rbx, [rbp - AS_LIMIT]
+    ja .asc_rung
+.asc_take:
     mov [rbp - AS_WANT], rbx
 
     lea rsi, [rbx + AP_SPAN_SLOP]           ; ask for the slop as well
@@ -253,8 +706,7 @@ DEF_FUNC_LOCAL ap_span_create, AS_FRAME
     mov rcx, [rbp - AS_WANT]
     add rax, rcx
     mov [rel ap_pool_end], rax
-    ; LAST, and once.  Nothing may see a length before the base is right, and
-    ; nothing may ever see it change again: see invariant 2 in the header.
+    ; LAST.  Nothing may see a length before the base is right.
     mov [rel ap_span_len], rcx
 
     mov dword [rel ap_state], AP_ON
@@ -296,7 +748,6 @@ DEF_FUNC_LOCAL ap_refill_or_new_pool
     mov rbx, rdi                            ; szidx
 
     lea rdi, [rel ap_global_lock]
-    extern rt_mutex_lock
     call rt_mutex_lock
 
     ; 1. Try refilling up to AP_BATCH blocks from ap_global_free[szidx].
@@ -328,7 +779,6 @@ DEF_FUNC_LOCAL ap_refill_or_new_pool
     add [r10 + ThreadState.ts_sc_free_count + rbx*4], ecx
 
     lea rdi, [rel ap_global_lock]
-    extern rt_mutex_unlock
     call rt_mutex_unlock
     mov eax, 1
     pop r12
@@ -534,17 +984,169 @@ DEF_FUNC_BARE ap_malloc_raw
 .aml_libc:
     push rbp
     mov rbp, rsp
+    push rdi
+    push rdi
+.aml_ask:
     call malloc wrt ..plt
     test rax, rax
-    jz .aml_oom
+    jz .aml_refused
     mov r10, [gs:ThreadState.ts_self]
     inc qword [r10 + ThreadState.ts_alloc_live]
-    pop rbp
+    leave
     ret
-.aml_oom:
+.aml_refused:
+    mov rdi, [rsp]
+    call ap_more_memory
+    mov rdi, [rsp]
+    test eax, eax
+    jnz .aml_ask
     lea rdi, [rel ap_oom_msg]
     call fatal_error        ; never returns
 END_FUNC ap_malloc_raw
+
+;; ============================================================================
+;; mem_has(rdi = bytes) -> eax = 1 when the system can give that much more, or 0
+;; Clobbers: rax, rcx
+;;
+;; For a size that comes from the program being run: bytes(n), s.ljust(n),
+;; os.read(fd, n), a length in a pickle, a list that has doubled again.
+;; ap_malloc cannot fail, so this is asked first.  mem_fits is the same with a
+;; MemoryError for the 0.  Below MEM_ASK the answer is yes without asking; above
+;; it the kernel is asked by mapping that much and giving it back, which costs
+;; far less than filling it will.  The size is taken as unsigned, so a negative
+;; one is refused.
+;; ============================================================================
+MF_RDI      equ 8
+MF_RSI      equ 16
+MF_RDX      equ 24
+MF_R8       equ 32
+MF_R9       equ 40
+MF_R10      equ 48
+MF_R11      equ 56
+MF_FRAME    equ 64              ; + 0 pushes = 64, 16-aligned
+DEF_FUNC mem_has, MF_FRAME
+    mov eax, 1
+    cmp rdi, MEM_ASK
+    ja .ask
+    leave
+    ret
+.ask:
+    mov [rbp - MF_RDI], rdi
+    mov [rbp - MF_RSI], rsi
+    mov [rbp - MF_RDX], rdx
+    mov [rbp - MF_R8], r8
+    mov [rbp - MF_R9], r9
+    mov [rbp - MF_R10], r10
+    mov [rbp - MF_R11], r11
+    mov rsi, rdi
+    shr rdi, 47
+    jnz .refuse
+    add rsi, MF_SLACK
+    mov [rbp - MF_FRAME], rsi
+.map:
+    xor edi, edi
+    mov edx, 3                  ; PROT_READ | PROT_WRITE
+    mov r10d, 0x22              ; MAP_PRIVATE | MAP_ANONYMOUS
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_mmap
+    syscall
+    cmp rax, -4095
+    jae .give
+    mov rdi, rax
+    mov rsi, [rbp - MF_FRAME]
+    mov eax, SYS_munmap
+    syscall
+    mov eax, 1
+.out:
+    mov rdi, [rbp - MF_RDI]
+    mov rsi, [rbp - MF_RSI]
+    mov rdx, [rbp - MF_RDX]
+    mov r8, [rbp - MF_R8]
+    mov r9, [rbp - MF_R9]
+    mov r10, [rbp - MF_R10]
+    mov r11, [rbp - MF_R11]
+    leave
+    ret
+.give:
+    call ap_address_limit       ; without a limit, or past it, giving is no help
+    cmp rax, -1
+    je .refuse
+    mov rdi, [rbp - MF_FRAME]
+    cmp rdi, rax
+    ja .refuse
+    call ap_span_give
+    mov rsi, [rbp - MF_FRAME]
+    test eax, eax
+    jnz .map
+.refuse:
+    ; No room for a new mapping.  There may be a free block in libc's heap.
+    mov rdi, [rbp - MF_RDI]
+    xor eax, eax
+    test rdi, rdi
+    js .out                     ; more than there can be
+    call malloc wrt ..plt
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    call free wrt ..plt
+    mov eax, 1
+    jmp .out
+END_FUNC mem_has
+
+;; mem_fits(rdi = bytes) -> rax = 1 when the system can give that much more
+;; Fails: 0
+;; Clobbers: rax, rcx
+DEF_FUNC mem_fits, MF_FRAME
+    mov eax, 1
+    cmp rdi, MEM_ASK
+    ja .ask
+    leave
+    ret
+.ask:
+    call mem_has
+    test eax, eax
+    jnz .out
+    mov [rbp - MF_RDI], rdi
+    mov [rbp - MF_RSI], rsi
+    mov [rbp - MF_RDX], rdx
+    mov [rbp - MF_R8], r8
+    mov [rbp - MF_R9], r9
+    mov [rbp - MF_R10], r10
+    mov [rbp - MF_R11], r11
+    extern exc_MemoryError_type
+    extern set_exception
+    SET_EXC exc_MemoryError_type, ""
+    mov rdi, [rbp - MF_RDI]
+    mov rsi, [rbp - MF_RSI]
+    mov rdx, [rbp - MF_RDX]
+    mov r8, [rbp - MF_R8]
+    mov r9, [rbp - MF_R9]
+    mov r10, [rbp - MF_R10]
+    mov r11, [rbp - MF_R11]
+    xor eax, eax
+.out:
+    leave
+    ret
+END_FUNC mem_fits
+
+;; mem_fits_values(rdi = how many Values) -> rax = 1 when there is room for them
+;; Fails: 0
+;; Clobbers: rax, rcx
+DEF_FUNC mem_fits_values
+    push rdi
+    push rdi
+    mov rcx, rdi
+    shr rcx, 60
+    mov rcx, -1
+    lea rdi, [rdi*8]
+    cmovnz rdi, rcx
+    call mem_fits               ; err: 0 is this one's too
+    pop rdi
+    pop rdi
+    leave
+    ret
+END_FUNC mem_fits_values
 
 ;; ============================================================================
 ;; ap_free(rdi = ptr) -> void
@@ -818,15 +1420,24 @@ DEF_FUNC_BARE ap_realloc_raw
 .arl_libc_sized:
     push rbp
     mov rbp, rsp
+    push rdi
+    push rsi
+.arl_ask:
     call realloc wrt ..plt
     test rax, rax
-    jz .arl_oom
-    pop rbp
+    jz .arl_refused
+    leave
     ret
 .arl_as_malloc:
     mov rdi, rsi
     jmp ap_malloc_raw
-.arl_oom:
+.arl_refused:
+    mov rdi, [rsp]
+    call ap_more_memory
+    mov rsi, [rsp]
+    mov rdi, [rsp + 8]
+    test eax, eax
+    jnz .arl_ask
     lea rdi, [rel ap_oom_msg]
     call fatal_error        ; never returns
 END_FUNC ap_realloc_raw
@@ -852,9 +1463,13 @@ ap_class_size:
 section .data
 align 64
 ap_span_base:  dq 0         ; base of the pool-aligned span; 0 while there is none
-ap_span_len:   dq 0         ; usable bytes.  WRITE-ONCE.  NEVER CLEARED.
+ap_span_len:   dq 0         ; usable bytes; goes down in ap_span_give alone
 ap_pool_next:  dq 0         ; the next pool to carve
 ap_pool_end:   dq 0         ; span_base + span_len
+ap_table_base:     dq 0     ; the collector's region, and its size
+ap_table_size:     dq 0
+ap_table_busy:     dq 0     ; some table is in it
+ap_reserve_pieces: dq 0     ; how many entries of ap_reserve are mapped
 ap_state:      dd AP_UNINIT
 
 align 8
@@ -875,6 +1490,7 @@ ap_global_lock:  resd 1
 ; Global overflow free lists per size class (filled by AP_BATCH spills and
 ; exiting thread flushes).
 ap_global_free:  resq AP_NCLASSES
+ap_reserve:      resq AP_PIECES_MAX     ; what ap_more_memory gives up
 alignb 64
 ; Residual live-block delta folded in by exited threads under tstate_list_lock.
 global ap_exited_live

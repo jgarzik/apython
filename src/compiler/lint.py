@@ -710,6 +710,7 @@ GENERATED = {
     'src/compiler/unicodename.asm',
     'src/compiler/unicodecase.asm',
     'src/compiler/prule.asm',
+    'src/compiler/synerr_tables.asm',
     'src/modules/unicodedataprops.asm',
     'src/modules/unicodenorm_tables.asm',
     'src/modules/ucd32_tables.asm',
@@ -1665,7 +1666,7 @@ R15_WRITE = re.compile(
     r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM|_LEAF)?|'
     r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|DECREF_OBJ(?:_VM|_LEAF)?|'
     r'INIT_OBJ_RC_S|V_IS_INT|V_IS_FLOAT|'
-    r'V_TEST_PTR|V_FROM_F64|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
+    r'V_TEST_PTR|V_FROM_F64|V_FROM_F64_TMP|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
 )
 
 
@@ -1822,7 +1823,7 @@ LEAF_PRESERVE_MACROS = frozenset(('OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UN
 _WRITE_DST_RE = re.compile(
     r'^(?:lock\s+)?(?:mov|movzx|movsx|movsxd|lea|add|sub|xor|or|and|inc|dec|'
     r'not|neg|shl|shr|sar|sal|rol|ror|imul|cmov\w+|set\w+|bsf|bsr|pop|bswap|'
-    r'INCREF_OBJ(?:_VM)?|V_FROM_I64|V_TO_I64|V_FROM_F64|V_TO_F64|V_IS_INT|'
+    r'INCREF_OBJ(?:_VM)?|V_FROM_I64|V_TO_I64|V_FROM_F64(?:_TMP)?|V_TO_F64|V_IS_INT|'
     r'V_IS_FLOAT|V_TEST_PTR|RET_NULL|RET_NONE|RET_TRUE|RET_FALSE)\b\s*(.*)$'
 )
 
@@ -1915,7 +1916,7 @@ def _written_gprs(body, preserve_syms):
                 if r:
                     written.add(r)
                 # Two-operand macros whose 2nd arg is scratch (V_IS_INT, V_TEST_PTR, V_FROM_I64, V_FROM_F64)
-                if op in ('V_IS_INT', 'V_IS_FLOAT', 'V_TEST_PTR', 'V_FROM_I64', 'V_FROM_F64'):
+                if op in ('V_IS_INT', 'V_IS_FLOAT', 'V_TEST_PTR', 'V_FROM_I64', 'V_FROM_F64', 'V_FROM_F64_TMP'):
                     parts = [p.strip() for p in rest.split(',')]
                     if len(parts) >= 2 and parts[1] in _REG64:
                         written.add(_REG64[parts[1]])
@@ -3088,7 +3089,7 @@ def _inst_use_def(code, callee_info):
     if mn in ('IS_NONE', 'IS_TYPE', 'IS_OBJ_TYPE', 'CMP_SYM'):
         return _liveness_regs_in(code[len(mn):]), set()
     if mn in ('V_TEST_PTR', 'V_IS_INT', 'V_IS_FLOAT', 'V_EXACT_INT_OR',
-              'V_FROM_F64', 'V_FROM_I64') and len(ops) >= 2 and ops[1] in _L_FULL_WRITE:
+              'V_FROM_F64', 'V_FROM_F64_TMP', 'V_FROM_I64') and len(ops) >= 2 and ops[1] in _L_FULL_WRITE:
         return _liveness_regs_in(ops[0]), {_L_REG_CANON[ops[1]]}
     if mn in ('V_TO_F64', 'V_TO_I64') and len(ops) == 1:
         return _liveness_regs_in(ops[0]), set()

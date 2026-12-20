@@ -123,7 +123,7 @@ class _Whole:
     whole input, so a truncated character at the end of THAT is an error, and
     CPython's registered decoders pass final=True for exactly this reason --
     `b"+A".decode("utf-7")` raises where `_codecs.utf_7_decode(b"+A")` does
-    not.  Not a descriptor, for the reason _Builtin is not.
+    not.  Not a descriptor, as CPython's builtin is not.
     """
 
     __slots__ = ("_fn",)
@@ -455,32 +455,6 @@ for _n, _h in (("strict", strict_errors),
 del _n, _h
 
 
-# --- the stateless codecs -------------------------------------------------
-#
-# In CPython every function below is a C builtin, and a C builtin assigned to a
-# class attribute does not bind: `_buffer_decode = codecs.utf_8_decode` in
-# encodings/utf_8.py, and `encode = codecs.utf_8_encode` in its StreamWriter,
-# stay plain callables that never see a self.  A Python `def` is a descriptor
-# and binds, so those attributes turned into methods and every call arrived
-# with one argument too many.  A plain callable object is not a descriptor, so
-# wrapping restores the C behaviour exactly where it matters.
-
-class _Builtin:
-    """A callable that is not a descriptor, the way a C function is."""
-
-    __slots__ = ("_fn", "__name__")
-
-    def __init__(self, fn):
-        self._fn = fn
-        self.__name__ = fn.__name__
-
-    def __call__(self, *args, **kw):
-        return self._fn(*args, **kw)
-
-    def __repr__(self):
-        return "<built-in function %s>" % self.__name__
-
-
 def _as_bytes(data):
     if isinstance(data, bytes):
         return data
@@ -544,7 +518,14 @@ def _call_error_handler(handler, exc, n, allow_bytes=False, offset=0):
     return replacement, resume - offset, new_obj
 
 
+def _not_str(name, value):
+    return TypeError("%s() argument 1 must be str, not %s"
+                     % (name, type(value).__name__))
+
+
 def utf_8_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_8_encode", s)
     # A str holding a lone surrogate cannot be written out as it stands, and
     # str.encode knows it: the assembly scans for one and, when it finds it,
     # calls `_encode_surrogates` below rather than coming back here.  That is
@@ -605,8 +586,6 @@ def _utf_8_encode_handled(s, errors):
                 i += 1
                 continue
         while j < n and 0xD800 <= ord(s[j]) <= 0xDFFF:
-            if errors == "surrogateescape" and 0xDC80 <= ord(s[j]) <= 0xDCFF:
-                break
             j += 1
         if handler is None:
             # Looked up only once something has actually failed, which is
@@ -705,8 +684,7 @@ def _utf_8_decode_handled(b, errors):
     return "".join(out)
 
 
-utf_8_decode = _Builtin(_utf_8_decode)
-utf_8_encode = _Builtin(utf_8_encode)
+utf_8_decode = _utf_8_decode
 
 
 def _encode_charset(codec, s, errors, limit, reason):
@@ -780,6 +758,8 @@ def _decode_charset(codec, data, errors, limit, reason):
 
 
 def ascii_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("ascii_encode", s)
     return _encode_charset("ascii", s, errors, 128,
                            "ordinal not in range(128)")
 
@@ -790,6 +770,8 @@ def ascii_decode(data, errors=None, final=False):
 
 
 def latin_1_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("latin_1_encode", s)
     return _encode_charset("latin-1", s, errors, 256,
                            "ordinal not in range(256)")
 
@@ -806,6 +788,9 @@ iso8859_1_decode = latin_1_decode
 
 def charmap_build(decoding_table):
     """The str -> {codepoint: byte} mapping an encoding table is used through."""
+    if not isinstance(decoding_table, str):
+        raise TypeError("charmap_build() argument must be str, not "
+                        + type(decoding_table).__name__)
     table = {}
     for i, ch in enumerate(decoding_table):
         if ch != "￾":
@@ -905,6 +890,8 @@ def charmap_encode(s, errors=None, mapping=None):
     replacement cannot spell either is a hard failure rather than a silent
     hole.
     """
+    if not isinstance(s, str):
+        raise _not_str("charmap_encode", s)
     if mapping is None:
         return latin_1_encode(s, errors)
     errors = errors or "strict"
@@ -1080,7 +1067,7 @@ def _escape_above(cp, out):
 
 def unicode_escape_encode(s, errors=None):
     if not isinstance(s, str):
-        raise TypeError("unicode_escape_encode() argument must be str")
+        raise _not_str("unicode_escape_encode", s)
     out = []
     for ch in s:
         cp = ord(ch)
@@ -1103,7 +1090,7 @@ def unicode_escape_encode(s, errors=None):
 
 def raw_unicode_escape_encode(s, errors=None):
     if not isinstance(s, str):
-        raise TypeError("raw_unicode_escape_encode() argument must be str")
+        raise _not_str("raw_unicode_escape_encode", s)
     out = bytearray()
     for ch in s:
         cp = ord(ch)
@@ -1216,6 +1203,9 @@ def unicode_escape_decode(data, errors=None, final=True):
                     return ("".join(out), esc_start)
                 i = fail(esc_start, n, "malformed \\N character escape")
                 continue
+            if end == i + 1:
+                i = fail(esc_start, end, "malformed \\N character escape")
+                continue
             import unicodedata
             try:
                 name_str = b[i + 1:end].decode("ascii")
@@ -1298,10 +1288,6 @@ def raw_unicode_escape_decode(data, errors=None, final=True):
 # be non-binding, not just utf-8's: ascii.py, latin_1.py and every
 # charmap-based module do `encode = codecs.<name>_encode` in their StreamWriter
 # and `decode = codecs.<name>_decode` in their StreamReader.
-for _n in ("ascii_encode", "ascii_decode", "latin_1_encode", "latin_1_decode",
-           "charmap_decode", "charmap_encode", "escape_encode", "escape_decode"):
-    globals()[_n] = _Builtin(globals()[_n])
-del _n
 
 iso8859_1_encode = latin_1_encode
 iso8859_1_decode = latin_1_decode
@@ -1341,6 +1327,8 @@ def utf_7_encode(s, errors=None):
     Anything else ends the run implicitly, which is why 'a\u2603]' comes out
     '+JgM]' and not '+JgM-]'.
     """
+    if not isinstance(s, str):
+        raise _not_str("utf_7_encode", s)
     out = bytearray()
     bits = 0
     acc = 0
@@ -1572,7 +1560,8 @@ def _decode_source(data, filename="<string>", is_file=False):
     Called from the compiler's C/ASM entry points only when the raw bytes
     start with a UTF-8 BOM or contain 'coding:'/'coding=' in the first two
     lines. Raises SyntaxError on unknown encoding, BOM/cookie mismatch, or
-    decode failure, matching CPython's Parser/tokenizer.c.
+    decode failure, matching CPython's Parser/tokenizer.c.  None means that the
+    bytes are UTF-8 already, or are to be taken for it.
     """
     b = _as_bytes(data)
     has_bom = b.startswith(b"\xef\xbb\xbf")
@@ -1619,6 +1608,9 @@ def _decode_source(data, filename="<string>", is_file=False):
         if cookie is not None:
             break
 
+    if cookie is None and not has_bom and not is_file:
+        return None
+
     def _normal_name(name):
         low = name.lower().replace("_", "-")
         if low == "utf-8" or low.startswith("utf-8-"):
@@ -1630,10 +1622,22 @@ def _decode_source(data, filename="<string>", is_file=False):
 
     if cookie is not None:
         norm = _normal_name(cookie)
-        if has_bom and norm != "utf-8":
-            raise SyntaxError(
-                "encoding problem: %s with BOM" % norm, (filename, 0, -1, None)
-            )
+        if norm == "utf-8":
+            if not has_bom:
+                return None
+        elif has_bom:
+            message = "encoding problem: %s with BOM" % norm
+            if is_file:
+                raise SyntaxError(message)
+            raise SyntaxError(message, (filename, 0, -1, None))
+        elif is_file:
+            try:
+                ci = lookup(norm)
+                if getattr(ci, "_is_text_encoding", True):
+                    return ci.incrementaldecoder("strict").decode(b, True)
+            except Exception:
+                pass
+            raise SyntaxError("encoding problem: %s" % norm)
         try:
             ci = lookup(norm)
         except LookupError:
@@ -1666,8 +1670,7 @@ def _decode_source(data, filename="<string>", is_file=False):
             raise SyntaxError(
                 "Non-UTF-8 code starting with '\\x%02x' in file %s on line %d, "
                 "but no encoding declared; see https://peps.python.org/pep-0263/ for details"
-                % (bad_byte, filename, lineno),
-                (filename, lineno, 0, None),
+                % (bad_byte, filename, lineno)
             ) from None
         raise SyntaxError(
             "(unicode error) %s" % exc, (filename, 1, 0, "")
@@ -1905,10 +1908,14 @@ def _bom_prefix(width, big):
 
 
 def utf_16_le_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_le_encode", s)
     return _utf_n_encode(s, errors, 2, False)
 
 
 def utf_16_be_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_be_encode", s)
     return _utf_n_encode(s, errors, 2, True)
 
 
@@ -1921,6 +1928,8 @@ def utf_16_be_decode(data, errors=None, final=False):
 
 
 def utf_16_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_16_encode", s)
     body, n = _utf_n_encode(s, errors, 2, False)
     return (b"\xff\xfe" + body, n)
 
@@ -1940,10 +1949,14 @@ def utf_16_decode(data, errors=None, final=False):
 
 
 def utf_32_le_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_le_encode", s)
     return _utf_n_encode(s, errors, 4, False)
 
 
 def utf_32_be_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_be_encode", s)
     return _utf_n_encode(s, errors, 4, True)
 
 
@@ -1956,6 +1969,8 @@ def utf_32_be_decode(data, errors=None, final=False):
 
 
 def utf_32_encode(s, errors=None):
+    if not isinstance(s, str):
+        raise _not_str("utf_32_encode", s)
     body, n = _utf_n_encode(s, errors, 4, False)
     return (b"\xff\xfe\x00\x00" + body, n)
 
@@ -2403,52 +2418,14 @@ def _stream_pair(codecs, encode, decode):
 
     # Assigned after the class body rather than in it, for the reason the
     # `_Whole` docstring above gives: a plain function in a class body is a
-    # method, and these take no self.  A staticmethod is what CPython's
-    # encodings modules end up with, because theirs are builtins.
+    # method, and these take no self.
     StreamWriter.encode = staticmethod(encode)
     StreamReader.decode = staticmethod(decode)
     return StreamReader, StreamWriter
 
 
-# --- what a class body may hold ---------------------------------------------
-#
-# CPython's encodings/*.py store these in class bodies -- utf_16_le.py has
-# `decode = codecs.utf_16_le_decode` inside its StreamReader, and every other
-# encoding module does the same.  That works there because CPython's _codecs
-# is C and a builtin_function_or_method is not a descriptor.  These are
-# ordinary Python functions and DID bind, so `self` arrived where the data
-# belonged and every stream read raised "cannot convert 'StreamReader' object
-# to bytes".
-#
-# staticmethod is the smallest thing that answers it: callable directly since
-# 3.10, not a descriptor in a class body, and it forwards __name__,
-# __module__, __qualname__ and __doc__ to the function underneath, so nothing
-# that introspects a codec can tell the difference.
-#
-# The list is explicit rather than a decorator on each def, so that what is
-# PUBLIC is written down in one place -- the private helpers (_utf_n_decode,
-# _as_bytes, the charmap internals) are deliberately not here, because nothing
-# outside this file may hold them in a class body.
-for _name in (
-    "ascii_encode", "ascii_decode",
-    "latin_1_encode", "latin_1_decode",
-    "iso8859_1_encode", "iso8859_1_decode",
-    "utf_8_encode", "utf_8_decode",
-    "utf_8_sig_encode", "utf_8_sig_decode",
-    "utf_7_encode", "utf_7_decode",
-    "utf_16_encode", "utf_16_decode", "utf_16_ex_decode",
-    "utf_16_le_encode", "utf_16_le_decode",
-    "utf_16_be_encode", "utf_16_be_decode",
-    "utf_32_encode", "utf_32_decode", "utf_32_ex_decode",
-    "utf_32_le_encode", "utf_32_le_decode",
-    "utf_32_be_encode", "utf_32_be_decode",
-    "unicode_escape_encode", "unicode_escape_decode",
-    "raw_unicode_escape_encode", "raw_unicode_escape_decode",
-    "escape_encode", "escape_decode",
-    "charmap_encode", "charmap_decode", "charmap_build",
-    "readbuffer_encode",
-):
-    _f = globals().get(_name)
-    if _f is not None and not isinstance(_f, staticmethod):
-        globals()[_name] = staticmethod(_f)
-del _name, _f
+# As builtins they can be held in a class body, as encodings/*.py hold them,
+# without binding.
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

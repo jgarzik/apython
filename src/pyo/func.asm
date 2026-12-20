@@ -9,6 +9,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 
+extern hash_not_implemented
 extern dict_get
 extern dict_set
 extern dict_set_str
@@ -241,6 +242,8 @@ END_FUNC func_qualname_owned
 ;; Fails: 0
 ;; ============================================================================
 extern dict_new
+extern str_data_cmp
+extern cstr_data_cmp
 extern ap_strcmp
 
 DEF_FUNC func_call
@@ -1005,7 +1008,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; Check for __kwdefaults__
     lea rdi, [rel fn_attr_kwdefaults]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_kwdefaults
 
@@ -1020,7 +1023,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; namedtuple with a `defaults=` argument had none.
     lea rdi, [rel fn_attr_defaults]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_defaults
 
@@ -1028,7 +1031,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; not in func_dict, matching CPython.
     lea rdi, [rel fn_attr_name]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_name
 
@@ -1036,13 +1039,13 @@ DEF_FUNC func_setattr, SC_FRAME
     ; (e.g. via functools.wraps) leaves func_dict untouched.
     lea rdi, [rel fn_attr_qualname]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_qualname
 
     lea rdi, [rel fn_attr_doc]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_doc
 
@@ -1050,7 +1053,7 @@ DEF_FUNC func_setattr, SC_FRAME
     ; assignment landed in func_dict and was never read back.
     lea rdi, [rel fn_attr_module]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_module
 
@@ -1059,13 +1062,13 @@ DEF_FUNC func_setattr, SC_FRAME
     ; in func_dict read back as the annotations the def was written with.
     lea rdi, [rel fn_attr_annotations]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_annotations
 
     CSTRING rdi, "__type_params__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_type_params
 
@@ -1074,31 +1077,31 @@ DEF_FUNC func_setattr, SC_FRAME
     ; whole of asyncio is behind it.
     lea rdi, [rel fn_attr_code]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_code
 
     ; __dict__ replaces func_dict (must be a dict or dict subclass; cannot be deleted).
     CSTRING rdi, "__dict__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .set_dict
 
     ; Read-only function attributes (cannot be set or deleted).
     CSTRING rdi, "__builtins__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .fsa_readonly
     CSTRING rdi, "__closure__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .fsa_readonly
     CSTRING rdi, "__globals__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .fsa_readonly
 
@@ -1656,91 +1659,91 @@ DEF_FUNC func_getattr
     ; Check for __name__
     lea rdi, [rel fn_attr_name]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_name
 
     ; Check for __qualname__
     lea rdi, [rel fn_attr_qualname]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_qualname
 
     ; Check for __kwdefaults__
     lea rdi, [rel fn_attr_kwdefaults]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_kwdefaults
 
     ; Check for __code__
     lea rdi, [rel fn_attr_code]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_code
 
     ; Check for __defaults__
     lea rdi, [rel fn_attr_defaults]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_defaults
 
     ; Check for __closure__
     lea rdi, [rel fn_attr_closure]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_closure
 
     ; Check for __globals__
     lea rdi, [rel fn_attr_globals]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_globals
 
     ; Check for __builtins__
     CSTRING rdi, "__builtins__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_builtins
 
     ; Check for __type_params__
     CSTRING rdi, "__type_params__"
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_type_params
 
     ; Check for __doc__
     lea rdi, [rel fn_attr_doc]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_doc
 
     ; Check for __module__
     lea rdi, [rel fn_attr_module]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_module
 
     ; Check for __annotations__
     lea rdi, [rel fn_attr_annotations]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_annotations
 
     ; Check for __dict__
     lea rdi, [rel fn_attr_dict]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_dict
 
@@ -2724,7 +2727,7 @@ DEF_FUNC cell_getattr
     sub rsp, 8
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cell_contents_cstr]
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdi
     test eax, eax
@@ -2767,7 +2770,7 @@ DEF_FUNC_LOCAL cell_setattr, CSA_FRAME
     mov [rbp - CSA_VAL], rdx
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel cell_contents_cstr]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .csa_other
     ; Store first, release second: old and new may be the same object.
@@ -2910,7 +2913,7 @@ cell_type:
     dq cell_dealloc           ; tp_dealloc
     dq cell_repr              ; tp_repr
     dq cell_repr              ; tp_str
-    dq 0                      ; tp_hash
+    dq hash_not_implemented                      ; tp_hash
     dq 0                      ; tp_call
     dq cell_getattr           ; tp_getattr
     dq cell_setattr           ; tp_setattr
@@ -2925,7 +2928,7 @@ cell_type:
     dq 0                      ; tp_base
     dq 0                      ; tp_dict
     dq 0                      ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
     dq 0                      ; tp_bases
     dq cell_traverse                        ; tp_traverse
     dq cell_clear                        ; tp_clear

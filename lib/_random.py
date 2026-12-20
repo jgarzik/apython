@@ -22,11 +22,13 @@ own output rather than against a distribution.
 """
 
 import _randomcore as _core
+from _iocore import _opaque_base_type
 
 _N = 624
 _MASK32 = 0xffffffff
 
 
+@_opaque_base_type
 class Random:
     """MT19937.  The five methods random.Random actually calls."""
 
@@ -47,6 +49,8 @@ class Random:
         newarg=None)` then constructs with a keyword this knows nothing
         about.
         """
+        if cls is Random and (args or kwargs):
+            raise TypeError("Random() requires 0 or 1 argument")
         self = super().__new__(cls)
         self._h = _core.new()
         self._gauss_next = None
@@ -112,6 +116,8 @@ class Random:
                 raise TypeError(
                     "'%s' object cannot be interpreted as an integer"
                     % (type(k).__name__,)) from None
+        if not -2**31 <= k < 2**31:
+            raise OverflowError("Python int too large to convert to C int")
         if k < 0:
             raise ValueError("number of bits must be non-negative")
         if k <= 32:

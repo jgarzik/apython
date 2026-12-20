@@ -12,6 +12,9 @@ class defined in Python.  Entry points map stream runtime errors to
 `zlib.error` while keeping argument-validation failures as `ValueError`.
 """
 
+from _iocore import _opaque_type
+from _operator import attrgetter as _attrgetter
+
 import sys as _sys
 import _zlibcore
 
@@ -54,6 +57,7 @@ Z_FINISH = 4
 Z_BLOCK = 5
 Z_TREES = 6
 
+__version__ = "1.0"
 ZLIB_VERSION = _zlibcore.ZLIB_VERSION
 ZLIB_RUNTIME_VERSION = _zlibcore.ZLIB_VERSION
 
@@ -104,7 +108,7 @@ def _as_ssize_t(val):
 def crc32(data, value=0):
     """The CRC-32 of data, continuing from value."""
     try:
-        return _zlibcore.crc32(_as_bytes(data), value & 0xffffffff)
+        return _zlibcore.crc32(_as_bytes(data), _as_index(value) & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
 
@@ -112,19 +116,29 @@ def crc32(data, value=0):
 def adler32(data, value=1):
     """The Adler-32 checksum of data, continuing from value."""
     try:
-        return _zlibcore.adler32(_as_bytes(data), value & 0xffffffff)
+        return _zlibcore.adler32(_as_bytes(data), _as_index(value) & 0xffffffff)
     except ValueError as e:
         raise error(str(e)) from None
+
+
+def _read_only(slot, doc=None):
+    """A field that a program can read and only this module sets."""
+    return property(_attrgetter(slot), doc=doc)
 
 
 class _Stream:
     """What Compress and Decompress share: one core handle, closed once."""
 
+    __slots__ = ("_handle",)
+
     def __init__(self, mode, level, wbits, memLevel, strategy):
         self._handle = -1
         # Invalid initialization options raise ValueError (matching CPython).
-        self._handle = _zlibcore.stream_new(
-            mode, level, wbits, memLevel, strategy)
+        try:
+            self._handle = _zlibcore.stream_new(
+                mode, level, wbits, memLevel, strategy)
+        except ValueError:
+            raise ValueError("Invalid initialization option") from None
 
     def _set_dict(self, zdict):
         try:
@@ -150,12 +164,6 @@ class _Stream:
         if h >= 0:
             _zlibcore.stream_free(h)
 
-    def __reduce__(self):
-        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
-
-    def __reduce_ex__(self, protocol):
-        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
-
     def __del__(self):
         try:
             self._close()
@@ -163,8 +171,9 @@ class _Stream:
             pass
 
 
+@_opaque_type
 class Compress(_Stream):
-    """What compressobj() returns."""
+    __slots__ = ("_flushed",)
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create 'zlib.Compress' instances")
@@ -172,6 +181,10 @@ class Compress(_Stream):
     def _init(self, level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
               wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
               strategy=Z_DEFAULT_STRATEGY, zdict=None):
+        level, method, wbits, memLevel, strategy = map(
+            _as_index, (level, method, wbits, memLevel, strategy))
+        if zdict is not None:
+            zdict = _as_bytes(zdict)
         if method != DEFLATED:
             raise ValueError("Invalid initialization option")
         _Stream.__init__(self, _DEFLATE, level, wbits, memLevel, strategy)
@@ -209,27 +222,38 @@ class Compress(_Stream):
         return self.copy()
 
 
+@_opaque_type
 class Decompress(_Stream):
-    """What decompressobj() returns."""
+    __slots__ = ("_unused", "_tail", "_eof")
+
+    unused_data = _read_only("_unused")
+    unconsumed_tail = _read_only("_tail")
+    eof = _read_only("_eof")
 
     def __new__(cls, *args, **kwargs):
         raise TypeError("cannot create 'zlib.Decompress' instances")
 
     def _init(self, wbits=MAX_WBITS, zdict=b""):
+        wbits = _as_index(wbits)
+        try:
+            zdict = _as_bytes(zdict)
+        except TypeError:
+            raise TypeError("zdict argument must support the buffer "
+                            "protocol") from None
         _Stream.__init__(self, _INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
-        self.unused_data = b""
-        self.unconsumed_tail = b""
-        self.eof = False
-        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+        self._unused = b""
+        self._tail = b""
+        self._eof = False
+        if zdict:
             self._set_dict(zdict)
 
     def _refresh(self):
         eof, tail, unused = _zlibcore.stream_state(self._handle)
-        self.eof = eof
-        self.unconsumed_tail = tail
+        self._eof = eof
+        self._tail = tail
         if unused:
-            self.unused_data += unused
+            self._unused += unused
 
     def decompress(self, data, /, max_length=0):
         max_length = _as_ssize_t(max_length)
@@ -258,9 +282,9 @@ class Decompress(_Stream):
         new_handle = _zlibcore.stream_copy(self._handle)
         clone = object.__new__(Decompress)
         clone._handle = new_handle
-        clone.unused_data = self.unused_data
-        clone.unconsumed_tail = self.unconsumed_tail
-        clone.eof = self.eof
+        clone._unused = self._unused
+        clone._tail = self._tail
+        clone._eof = self._eof
         return clone
 
     def __copy__(self):
@@ -270,26 +294,47 @@ class Decompress(_Stream):
         return self.copy()
 
 
+@_opaque_type
 class _ZlibDecompressor(_Stream):
-    """The one-shot-per-block decompressor gzip and tarfile read through."""
+    """Create a decompressor object for decompressing data incrementally.
+
+  wbits = 15
+  zdict
+     The predefined compression dictionary. This is a sequence of bytes
+     (such as a bytes object) containing subsequences that are expected
+     to occur frequently in the data that is to be compressed. Those
+     subsequences that are expected to be most common should come at the
+     end of the dictionary. This must be the same dictionary as used by the
+     compressor that produced the input data."""
+
+    __slots__ = ("_eof", "_needs_input", "_unused", "_pending")
+
+    eof = _read_only(
+        "_eof", "True if the end-of-stream marker has been reached.")
+    needs_input = _read_only(
+        "_needs_input", "True if more input is needed before more "
+        "decompressed data can be produced.")
+    unused_data = _read_only(
+        "_unused", "Data found after the end of the compressed stream.")
 
     def __init__(self, wbits=MAX_WBITS, zdict=b""):
         super().__init__(_INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
-        self.eof = False
-        self.needs_input = True
-        self.unused_data = b""
+        self._eof = False
+        self._needs_input = True
+        self._unused = b""
         self._pending = b""
-        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+        if zdict:
             self._set_dict(zdict)
 
     def decompress(self, data, max_length=-1):
-        if self.eof:
+        max_length = _as_ssize_t(max_length)
+        if self._eof:
             raise EOFError("End of stream already reached")
         if max_length == 0:
             if data:
                 self._pending += bytes(data)
-                self.needs_input = False
+                self._needs_input = False
             return b""
         if self._pending:
             data = self._pending + bytes(data)
@@ -297,10 +342,10 @@ class _ZlibDecompressor(_Stream):
         limit = 0 if max_length < 0 else max_length
         out = self._feed(data, Z_NO_FLUSH, limit)
         eof, tail, unused = _zlibcore.stream_state(self._handle)
-        self.eof = eof
+        self._eof = eof
         if unused:
-            self.unused_data += unused
-        self.needs_input = not tail and not self._pending
+            self._unused += unused
+        self._needs_input = not (eof or tail or self._pending)
         return out
 
 
@@ -322,25 +367,33 @@ def decompressobj(wbits=MAX_WBITS, zdict=b""):
 
 def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
     """Compress data in one call."""
+    data = _as_bytes(data)
     try:
         c = compressobj(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
-    except ValueError as e:
-        raise error(str(e)) from None
+    except ValueError:
+        raise error("Bad compression level") from None
     return c.compress(data) + c.flush()
 
 
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
     """Decompress data in one call."""
+    data = _as_bytes(data)
+    wbits = _as_index(wbits)
     bufsize = _as_ssize_t(bufsize)
     if bufsize < 0:
         raise ValueError("bufsize must be non-negative")
     try:
         d = decompressobj(wbits)
-    except ValueError as e:
-        raise error(str(e)) from None
+    except ValueError:
+        raise error("Error -2 while preparing to decompress data: "
+                    "inconsistent stream state") from None
     out = d.decompress(data)
     out += d.flush()
     if not d.eof:
         raise error("Error -5 while decompressing data: incomplete or "
                     "truncated stream")
     return out
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

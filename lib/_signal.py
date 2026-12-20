@@ -63,8 +63,6 @@ def set_wakeup_fd(fd, /, *, warn_on_full_buffer=True):
     """Write signal numbers to a nonblocking fd and return the previous fd."""
     return _c.set_wakeup_fd(fd, warn_on_full_buffer)
 
-
-# CPython's signal.py defines these in Python itself, so they report the
-# signal module; test_signal checks every Python-level routine it exports.
-setitimer.__module__ = getitimer.__module__ = valid_signals.__module__ = "signal"
-set_wakeup_fd.__module__ = "signal"
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

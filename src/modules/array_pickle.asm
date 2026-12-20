@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "value.inc"
 
+extern set_type_error_with_name
 extern array_type
 extern array_find_code
 extern array_new_empty_type
@@ -31,7 +32,9 @@ extern int_type
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern exc_UnicodeDecodeError_type
+extern _bytes_decode_impl
+extern exc_format
+extern array_fromunicode_str
 
 section .bss
 global array_reconstructor_func
@@ -51,8 +54,8 @@ ap_mf_size:
     db 8, 8, 8, 8               ; 10..13: U64_LE/BE, S64_LE/BE
     db 4, 4                     ; 14..15: IEEE754_FLOAT_LE/BE
     db 8, 8                     ; 16..17: IEEE754_DOUBLE_LE/BE
-    db 2, 2                     ; 18..19: UTF16_LE/BE
-    db 4, 4                     ; 20..21: UTF32_LE/BE
+    db 4, 4                     ; 18..19: UTF16_LE/BE, the size CPython asks for
+    db 8, 8                     ; 20..21: UTF32_LE/BE, likewise
 
 ; Selected native LP64 integer typecode for integer machine format codes 0..13
 ; Matches CPython's descriptors scan (last matching (itemsize, is_signed)).
@@ -61,6 +64,16 @@ ap_mf_int_tc:
     db 'H', 'H', 'h', 'h'       ; 2..3: U16 -> H, 4..5: S16 -> h
     db 'I', 'I', 'i', 'i'       ; 6..7: U32 -> I, 8..9: S32 -> i
     db 'Q', 'Q', 'q', 'q'       ; 10..11: U64 -> Q, 12..13: S64 -> q
+
+ap_codec_16le: db "utf-16-le", 0
+ap_codec_16be: db "utf-16-be", 0
+ap_codec_32le: db "utf-32-le", 0
+ap_codec_32be: db "utf-32-be", 0
+
+section .data
+align 8
+ap_mf_codecs:                   ; by machine format code, from 18
+    dq ap_codec_16le, ap_codec_16be, ap_codec_32le, ap_codec_32be
 
 section .text
 
@@ -391,105 +404,52 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     bswap rax
 .arec_fc_append:
     V_FROM_F64 rax, rdx
+    push rax
+    sub rsp, 8
     mov rdi, [rbp - AREC_OUT]
     mov rsi, rax
-    call array_append_value
+    call array_append_value     ; err: 0 checked after the item is released
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     ERR_NULL .arec_drop_fail
     inc rbx
     jmp .arec_fc_loop
 
     ; --- Slow path C: UTF-16 / UTF-32 machine formats (18..21) ---
 .arec_unicode:
+    lea rdx, [rel ap_mf_codecs]
+    mov rdi, [rdx + (rcx - 18) * 8]
+    call str_from_cstr_heap
+    ERR_NULL .arec_fail
+    mov rbx, rax
+    push rax                    ; [items, encoding]
+    push qword [rbp - AREC_ITEMS]
+    mov rdi, rsp
+    mov esi, 2
+    call _bytes_decode_impl     ; err: 0 checked after the encoding is released
+    add rsp, 16
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rbx, r12                ; the decoded str
+    test rbx, rbx
+    jz .arec_fail
     cmp qword [rbp - AREC_TC], 'u'
     jne .arec_bad_u_tc
     mov rdi, [rbp - AREC_DESCR]
     mov rsi, [rbp - AREC_TYPE]
     call array_new_empty_type
-    test rax, rax
-    jz .arec_fail
+    ERR_NULL .arec_drop_str
     mov [rbp - AREC_OUT], rax
-    mov rsi, [rbp - AREC_CNT]
-    test rsi, rsi
-    jz .arec_ok
     mov rdi, rax
-    call array_reserve
-    ERR_NULL .arec_drop_fail
-
-    mov rbx, [rbp - AREC_OUT]
-    mov rdi, [rbx + PyArrayObject.ob_data]
-    mov r12, [rbp - AREC_ITEMS]
-    lea rsi, [r12 + PyBytesObject.data]
-    mov r8, [rbp - AREC_CNT]
-    mov rcx, [rbp - AREC_MF]
-    cmp rcx, 20
-    jae .arec_utf32
-
-    ; UTF-16 LE (18) or BE (19) -> uint32 codepoints
-    xor r9d, r9d                ; input unit index
-    xor r10d, r10d              ; output codepoint count
-.arec_u16_loop:
-    cmp r9, r8
-    jge .arec_u_done
-    movzx eax, word [rsi + r9 * 2]
-    test rcx, 1
-    jz .arec_u16_w1
-    rol ax, 8
-.arec_u16_w1:
-    inc r9
-    cmp eax, 0xD800
-    jb .arec_u16_store
-    cmp eax, 0xDBFF
-    ja .arec_u16_chk_lo
-    ; High surrogate: require following low surrogate
-    cmp r9, r8
-    jge .arec_u_bad
-    movzx edx, word [rsi + r9 * 2]
-    test rcx, 1
-    jz .arec_u16_w2
-    rol dx, 8
-.arec_u16_w2:
-    inc r9
-    cmp edx, 0xDC00
-    jb .arec_u_bad
-    cmp edx, 0xDFFF
-    ja .arec_u_bad
-    sub eax, 0xD800
-    shl eax, 10
-    sub edx, 0xDC00
-    add eax, edx
-    add eax, 0x10000
-    jmp .arec_u16_store
-.arec_u16_chk_lo:
-    cmp eax, 0xDFFF
-    jbe .arec_u_bad             ; unpaired low surrogate
-.arec_u16_store:
-    mov [rdi + r10 * 4], eax
-    inc r10
-    jmp .arec_u16_loop
-
-.arec_utf32:
-    ; UTF-32 LE (20) or BE (21) -> uint32 codepoints
-    xor r10d, r10d
-.arec_u32_loop:
-    cmp r10, r8
-    jge .arec_u_done
-    mov eax, [rsi + r10 * 4]
-    test rcx, 1
-    jz .arec_u32_chk
-    bswap eax
-.arec_u32_chk:
-    cmp eax, 0x10FFFF
-    ja .arec_u_bad
-    mov edx, eax
-    and edx, 0xF800
-    cmp edx, 0xD800
-    je .arec_u_bad
-    mov [rdi + r10 * 4], eax
-    inc r10
-    jmp .arec_u32_loop
-
-.arec_u_done:
-    mov [rbx + PyArrayObject.ob_size], r10
+    mov rsi, rbx
+    call array_fromunicode_str
+    ERR_NULL .arec_drop_both
+    mov rdi, rbx
+    call obj_decref
 .arec_ok:
     mov rax, [rbp - AREC_OUT]
     pop r12
@@ -497,8 +457,6 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     leave
     ret
 
-.arec_u_bad:
-    SET_EXC exc_UnicodeDecodeError_type, "invalid unicode data in _array_reconstructor"
 .arec_drop_fail:
     mov rdi, [rbp - AREC_OUT]
     call obj_decref
@@ -511,21 +469,48 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
 .arec_arity:
     FAIL exc_TypeError_type, "_array_reconstructor() takes exactly 4 arguments", .arec_fail
 .arec_not_type:
-    FAIL exc_TypeError_type, "first argument must be a type object", .arec_fail
+    CSTRING rsi, "first argument must be a type object, not %T"
+    mov rdx, [rbx]
+    jmp .arec_type_error
 .arec_not_subtype:
-    FAIL exc_TypeError_type, "first argument is not a subtype of array.array", .arec_fail
+    CSTRING rsi, "%N is not a subtype of array.array"
+    mov rdx, [rbx]
+    jmp .arec_type_error
 .arec_bad_tc_type:
-    FAIL exc_TypeError_type, "second argument must be a unicode character", .arec_fail
+    mov rsi, [rbx + ARG1]
+    CSTRING rdi, `_array_reconstructor() argument 2 must be a unicode character, not \x02`
+    call set_type_error_with_name
+    jmp .arec_fail
 .arec_bad_tc_val:
     FAIL exc_ValueError_type, "second argument must be a valid type code", .arec_fail
 .arec_bad_mf:
     FAIL exc_ValueError_type, "third argument must be a valid machine format code.", .arec_fail
 .arec_not_bytes:
-    FAIL exc_TypeError_type, "fourth argument should be bytes", .arec_fail
+    CSTRING rsi, "fourth argument should be bytes, not %T"
+    mov rdx, [rbx + ARG3]
+.arec_type_error:
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .arec_fail
 .arec_bad_len:
     FAIL exc_ValueError_type, "string length not a multiple of item size", .arec_fail
 .arec_bad_u_tc:
-    FAIL exc_TypeError_type, "cannot use a str to initialize an array with non-'u' typecode", .arec_fail
+    movzx edx, byte [rbp - AREC_TC]
+    push rdx                    ; the code as a C string
+    push rdx
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "cannot use a str to initialize an array with typecode '%s'"
+    mov rdx, rsp
+    call exc_format
+    add rsp, 16
+.arec_drop_str:
+    mov rdi, rbx
+    call obj_decref
+    jmp .arec_fail
+.arec_drop_both:
+    mov rdi, rbx
+    call obj_decref
+    jmp .arec_drop_fail
 END_FUNC array__array_reconstructor
 
 ;; ============================================================================

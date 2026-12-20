@@ -20,9 +20,9 @@ def dump(tree, **kw):
 
     A format spec that ends with a replacement field -- `f"{a:{w}}"` -- carried
     a trailing `Constant(value='')` in its JoinedStr up to CPython 3.12.3, and
-    does not in 3.12.14; this parser reproduces the older shape, which is what
-    the local python3 answers.  An empty piece says nothing either way, so both
-    sides drop them and everything else is still compared exactly.
+    does not since; this parser follows the newer ones.  An empty piece says
+    nothing either way, so both sides drop them and everything else is still
+    compared exactly.
     """
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):

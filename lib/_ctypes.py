@@ -2807,3 +2807,7 @@ for _k in (_SimpleCData, Structure, Union, Array, _Pointer, CFuncPtr,
            PyCPointerType, PyCFuncPtrType, CArgObject, _CData):
     _k.__module__ = "_ctypes"
 del _k
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

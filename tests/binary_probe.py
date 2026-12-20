@@ -23,6 +23,7 @@ breaks it is one object among 276 -- or the linker's default:
 
 Usage: python3 tests/binary_probe.py   (APYTHON=binary, APYTHON_OBJDIR=dir)
 """
+import opcode
 import os
 import re
 import subprocess
@@ -228,25 +229,25 @@ def _parse_dq_table(path, label):
 
 
 def check_opcode_tables(errors):
-    """Keep cq_stride, cd_base_op/cd_cache_bytes, opcode_table, and opcode_names in sync."""
+    """Keep cq_stride, cd_base_op, opcode_table, and opcode_names in sync."""
     cq_stride = _parse_db_table("src/opcodes/load_ic.asm", "cq_stride")
     cd_base = _parse_db_table("src/pyo/code.asm", "cd_base_op")
-    cd_cache = _parse_db_table("src/pyo/code.asm", "cd_cache_bytes")
     op_tbl = _parse_dq_table("src/eval.asm", "opcode_table")
     op_names = _parse_dq_table("src/eval.asm", "opcode_names")
     for name, tbl in (("cq_stride", cq_stride), ("cd_base_op", cd_base),
-                      ("cd_cache_bytes", cd_cache), ("opcode_table", op_tbl),
+                      ("opcode_table", op_tbl),
                       ("opcode_names", op_names)):
         if not tbl or len(tbl) != 256:
             errors.append(f"opcode table {name} missing or not 256 entries")
             return
     for op in range(256):
         if cd_base[op] != 0:
-            expected = 2 + cd_cache[op]
+            caches = opcode._inline_cache_entries[cd_base[op]]
+            expected = 2 + 2 * caches
             if cq_stride[op] != expected:
                 errors.append(
                     f"cq_stride[{op}] ({op_tbl[op]}) = {cq_stride[op]}, "
-                    f"expected {expected} (2 + cd_cache_bytes[{op}])"
+                    f"expected {expected} (an instruction and {caches} cache words)"
                 )
         if op_tbl[op] != "op_unimplemented" and op_names[op] == "opn_unknown":
             errors.append(

@@ -15,9 +15,12 @@ if _registry is None:
     _impcore._atexit_registry = _registry
 
 
-def register(func, *args, **kwargs):
+def register(*args, **kwargs):
     """Record func to be called at exit.  Returns func, so it can be used as
     a decorator."""
+    if not args:
+        raise TypeError("register() takes at least 1 argument (0 given)")
+    func, *args = args
     if not callable(func):
         raise TypeError("the first argument must be callable")
     _registry.append((func, args, kwargs))
@@ -54,3 +57,5 @@ def _run_exitfuncs():
 
 
 _impcore._atexit_run = _run_exitfuncs
+
+_impcore._as_builtins(globals())

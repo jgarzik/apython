@@ -120,6 +120,9 @@ DEF_FUNC_BARE_LOCAL opt_num_methods
     je .is_bool
     IS_TYPE rax, complex_type
     je .is_complex
+    extern float_type
+    IS_TYPE rax, float_type             ; a folded NaN
+    je .is_float
 .none:
     xor eax, eax
     ret
@@ -277,6 +280,8 @@ DEF_FUNC_BARE opt_const_truthy
     je .check_ob_size
     IS_TYPE rax, complex_type
     je .is_complex
+    IS_TYPE rax, float_type
+    je .heap_float
 .unknown:
     mov eax, -1
     ret
@@ -287,8 +292,12 @@ DEF_FUNC_BARE opt_const_truthy
     setnz al
     movzx eax, al
     ret
+.heap_float:
+    mov rdi, [rdi + PyFloatObject.value]
+    jmp .float_bits
 .is_float:
     V_TO_F64 rdi
+.float_bits:
     movq xmm0, rdi
     xorpd xmm1, xmm1
     ucomisd xmm0, xmm1
@@ -339,11 +348,31 @@ END_FUNC opt_const_truthy
 ;; ============================================================================
 OSC_NODE  equ 16
 OSC_IDX   equ 24
-OSC_FRAME equ 24                        ; + 1 push = 32
+OSC_VAL   equ 32
+OSC_FRAME equ 40                        ; + 1 push = 48, 16-aligned
 DEF_FUNC_LOCAL opt_set_const, OSC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - OSC_NODE], rsi
+    ; A folded string is interned on comp_intern's rule, as a literal is.
+    V_TEST_PTR rdx, rax
+    ja .osc_store
+    IS_OBJ_TYPE rdx, str_type
+    jne .osc_store
+    mov [rbp - OSC_VAL], rdx
+    lea rdi, [rdx + PyStrObject.data]
+    mov rsi, [rdx + PyStrObject.ob_size]
+    extern str_all_name_chars
+    call str_all_name_chars
+    mov rdx, [rbp - OSC_VAL]
+    test eax, eax
+    jz .osc_store
+    mov rdi, rdx
+    extern str_intern_steal
+    call str_intern_steal
+    mov rdx, rax
+.osc_store:
+    mov rdi, rbx
     mov rsi, rdx
     call ast_obj                        ; rax = obj index
     mov [rbp - OSC_IDX], rax
@@ -1142,6 +1171,10 @@ DEF_FUNC_LOCAL opt_set_to_frozenset, 56 ; + 3 pushes = 80
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    extern comp_merge_const
+    call comp_merge_const
     mov rdi, [rbp - OSF_SET]
     mov rsi, rax
     call set_add                        ; err: nonzero -> .abort clears exc

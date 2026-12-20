@@ -116,7 +116,7 @@ DEF_FUNC_BARE op_load_const_s1
     VPUSH r14
     mov r14, [r15 + ThreadState.eval_co_consts]
     mov r14, [r14 + rcx * 8]
-    INCREF_V_VM r14, rdx
+    INCREF_CONST_VM r14, rdx
     DISPATCH_S1
 END_FUNC op_load_const_s1
 
@@ -181,7 +181,7 @@ DEF_FUNC_BARE op_load_fast_load_const_s1
     mov r14, [r15 + ThreadState.eval_co_consts]
     mov r14, [r14 + rdx * 8]
     INCREF_V_VM rax, r8
-    INCREF_V_VM r14, r8
+    INCREF_CONST_VM r14, r8
     mov [r13 + 8], rax
     add r13, 16
     DISPATCH_S1_SKIP 1

@@ -24,6 +24,7 @@
 %include "errno.inc"
 
 
+extern mem_fits
 extern dict_set_str
 extern dict_new
 extern module_new
@@ -89,11 +90,6 @@ extern socket_dns_register
 
 ; The largest sockaddr this file ever handles: sockaddr_un is 110 bytes.
 SOCKADDR_MAX equ 128
-
-; The largest single recv this will attempt.  ap_malloc is fatal on failure,
-; so a size that cannot be met has to be refused rather than tried; list
-; repetition draws the same line in the same place.
-SOCK_MAX_RECV equ 0x10000000
 
 ; O_CLOEXEC for a socket, which is where the accept path needs it.
 SOCK_CLOEXEC equ 0o2000000
@@ -526,7 +522,7 @@ DEF_FUNC_LOCAL sock_accept_fn, SAC_FRAME
     sub rdx, SAC_LEN
 .sa_do_accept:
     mov ecx, SOCK_CLOEXEC
-    BLOCKING_CALL sys_accept4
+    BLOCKING_WAIT_CALL sys_accept4
     SOCK_CHECK_RET rax, .sa_fail
     mov [rbp - SAC_FD], rax
 
@@ -743,9 +739,11 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     ERR_M1 .src_fail
     test rax, rax
     js .src_negative
-    cmp rax, SOCK_MAX_RECV
-    ja .src_toobig
     mov [rbp - SRC_N], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .src_fail
+    mov rax, rdi
     mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .src_fail
@@ -775,7 +773,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     mov rsi, [rbp - SRC_BUF]
     mov rdx, [rbp - SRC_N]
     mov rcx, [rbp - SRC_FLAGS]
-    BLOCKING_CALL sys_recvfrom
+    BLOCKING_WAIT_CALL sys_recvfrom
     cmp rax, -4095
     jb .src_ok
     push rax
@@ -1119,9 +1117,11 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     ERR_M1 .rmg_cleanup_fail
     test rax, rax
     js .rmg_bad_anc
-    cmp rax, SOCK_MAX_RECV
-    ja .rmg_toobig
     mov [rbp - RMG_CLEN], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .rmg_cleanup_fail
+    mov rax, rdi
     test rax, rax
     jz .rmg_no_ctrl
     mov rdi, rax
@@ -1152,7 +1152,7 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     mov rdi, [rbp - RMG_FD]
     lea rsi, [rbp - RMG_MSG]
     mov rdx, [rbp - RMG_FLAGS]
-    BLOCKING_CALL sys_recvmsg
+    BLOCKING_WAIT_CALL sys_recvmsg
     cmp rax, -4                 ; -EINTR
     jne .rmg_done
     test qword [rel eval_breaker], EB_SIGNAL
@@ -1346,9 +1346,11 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     ERR_M1 .srf_fail
     test rax, rax
     js .srf_negative
-    cmp rax, SOCK_MAX_RECV
-    ja .srf_toobig
     mov [rbp - SRF_N], rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .srf_fail
+    mov rax, rdi
     mov rdi, [rbx + ARG2]
     call sk_int_arg
     ERR_M1 .srf_fail
@@ -1373,7 +1375,7 @@ DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     sub r8, SRF_FROM
     mov r9, rbp
     sub r9, SRF_ALEN
-    BLOCKING_CALL sys_recvfrom
+    BLOCKING_WAIT_CALL sys_recvfrom
     cmp rax, -4095
     jb .srf_ok
     push rax
@@ -1486,7 +1488,7 @@ DEF_FUNC_LOCAL sock_recv_into_fn, SRI_FRAME
     mov rdx, [rbp - SRI_N]
     xor r8d, r8d
     xor r9d, r9d
-    BLOCKING_CALL sys_recvfrom
+    BLOCKING_WAIT_CALL sys_recvfrom
     mov [rbp - SRI_PTR], rax
     lea rdi, [rbp - SRI_VIEW]
     call PyBuffer_Release
@@ -1910,7 +1912,7 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     mov rdi, [rbp - SPL_FDS]
     mov rsi, [rbp - SPL_N]
     mov edx, [rbp - SPL_TMO]
-    BLOCKING_CALL sys_poll
+    BLOCKING_WAIT_CALL sys_poll
     cmp rax, -4095
     jb .spl_polled
 
@@ -2155,7 +2157,7 @@ DEF_FUNC_LOCAL sock_epoll_wait_fn, SEW_FRAME
     mov rsi, [rbp - SEW_EVS]
     mov rdx, [rbp - SEW_MAX]
     mov rcx, [rbp - SEW_TMO]
-    BLOCKING_CALL sys_epoll_wait
+    BLOCKING_WAIT_CALL sys_epoll_wait
     cmp rax, -4095
     jb .sew_waited
     cmp rax, -EINTR
@@ -2442,7 +2444,6 @@ sk_consts:
     SKCONST EPOLL_CTL_MOD, 3
     SKCONST AF_UNSPEC, 0
     SKCONST AF_UNIX, 1
-    SKCONST AF_LOCAL, 1
     SKCONST AF_INET, 2
     SKCONST AF_INET6, 10
     SKCONST AF_DECnet, 12

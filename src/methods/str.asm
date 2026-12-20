@@ -10,6 +10,9 @@
 
 
 ; External functions
+extern str_new
+extern str_char_table
+extern mem_fits
 extern str_alloc_bytes
 extern str_cp_width
 extern ap_malloc
@@ -31,13 +34,11 @@ extern set_type_error_with_name
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
-extern exc_KeyError_type
 extern str_type
 
 ; Set entry layout constants (must match set.asm)
 
 ; --- moved to a sibling file by the split ---
-extern list_method_insert
 
 section .text
 
@@ -1098,6 +1099,9 @@ DEF_FUNC str_method_replace
     cmp rdx, [rbp - RPL_ALLOC]
     jl .replace_space_ok
     shl rdx, 1
+    mov rdi, rdx
+    call mem_fits
+    ERR_NULL .replace_no_memory
     mov [rbp - RPL_ALLOC], rdx
     mov rdi, [rbp - RPL_BUF]
     mov rsi, rdx
@@ -1186,7 +1190,7 @@ DEF_FUNC str_method_replace
 .replace_make_str:
     mov rdi, [rbp - RPL_BUF]
     mov rsi, [rbp - RPL_WPOS]       ; result length
-    call str_new_heap
+    call str_new
     mov [rbp - RPL_TMP], rax
 
     mov rdi, [rbp - RPL_BUF]
@@ -1212,7 +1216,11 @@ DEF_FUNC str_method_replace
     add rax, r14               ; + self_len
     inc rax                         ; + NUL
     mov [rbp - RPL_ALLOC], rax          ; buf_alloc
-    mov rdi, rax
+    mov qword [rbp - RPL_BUF], 0
+    lea rdi, [rax*2]                ; here and in the result
+    call mem_fits
+    ERR_NULL .replace_no_memory
+    mov rdi, [rbp - RPL_ALLOC]
     call ap_malloc
     mov [rbp - RPL_BUF], rax          ; buf_ptr
     mov qword [rbp - RPL_WPOS], 0      ; write_pos = 0
@@ -1295,6 +1303,19 @@ DEF_FUNC str_method_replace
     call set_type_error_with_name
 .repl_fail:
     xor eax, eax
+    add rsp, RPL_LOCALS
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.replace_no_memory:
+    mov rdi, [rbp - RPL_BUF]
+    call ap_free
+    RET_NULL
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1446,6 +1467,8 @@ DEF_FUNC str_method_join
     ; Allocate the RESULT, not a scratch buffer.  The pieces are copied into
     ; it once; there is no second malloc, no second copy and no rescan.
     mov rdi, r15
+    call mem_fits
+    ERR_NULL .join_no_memory
     mov rsi, [rbp - SJ_CPLEN]
     call str_alloc_bytes
     mov [rbp - SJ_RESULT], rax
@@ -1657,6 +1680,13 @@ DEF_FUNC str_method_join
     leave
     ret
 
+.join_no_memory:
+    OBJ_UNLOCK r12
+    mov rdi, rbx
+    call obj_decref             ; the separator this borrowed
+    JOIN_RELEASE_TMP
+    jmp .join_fail
+
 .join_materialise_failed:
     ; Nothing to raise: whatever the iterable did is already pending, and this
     ; hands back the NULL that says so.
@@ -1797,8 +1827,8 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "sep"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax
@@ -1812,7 +1842,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov r8, [rax + rcx*8]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "maxsplit"
-    call ap_strcmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax
@@ -1980,13 +2010,18 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_u1_eof_app:
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    extern list_append_steal
-    call list_append_steal          ; err: a list built here is not being sorted
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .spi_append_failed
     jmp .spi_done
 
 .spi_u1_hit:
     mov rdi, r13
     sub rdi, r12
+    cmp rdi, 1
+    je .spi_u1_hit_one
+    cmp rdi, 2
+    jbe .spi_u1_hit_short
     mov rsi, r14
     call str_alloc_bytes
     mov rdx, r13
@@ -2012,10 +2047,22 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     call ap_memcpy
     add rsp, 8
     pop rax
+    jmp .spi_u1_hit_app
+.spi_u1_hit_short:                  ; none, or perhaps one of two bytes
+    mov rsi, rdi
+    mov rdi, r12
+    call str_new
+    jmp .spi_u1_hit_app
+.spi_u1_hit_one:
+    movzx eax, byte [r12]
+    shl eax, 6                      ; * STR_CHAR_STRIDE
+    lea rcx, [rel str_char_table]
+    add rax, rcx
 .spi_u1_hit_app:
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    call list_append_steal          ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .spi_append_failed
     lea r12, [r13 + 1]
     mov r8, [rbp - SPI_END]
     mov rax, [rbp - SPI_SEP]
@@ -2109,7 +2156,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r14                    ; piece length
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r14
-    call .spi_emit_front
+    call .spi_emit
     mov r12, r13
     cmp qword [rbp - SPI_MAX], 0
     jl .spi_sepr_loop
@@ -2119,7 +2166,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 .spi_sepr_tail:
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r12
-    call .spi_emit_front
+    call .spi_emit
     jmp .spi_done
 
     ; ---- whitespace --------------------------------------------------------
@@ -2245,7 +2292,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r13
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
-    call .spi_emit_front
+    call .spi_emit
     jmp .spi_done
 
 .spi_wsr_scan:
@@ -2265,7 +2312,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     sub rsi, r13
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
-    call .spi_emit_front
+    call .spi_emit
     mov r12, r13
     cmp qword [rbp - SPI_MAX], 0
     jl .spi_wsr_loop
@@ -2273,6 +2320,14 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     jmp .spi_wsr_loop
 
 .spi_done:
+    cmp qword [rbp - SPI_RIGHT], 0
+    je .spi_out
+    mov rax, [rbp - SPI_LIST]   ; the pieces came last first
+    mov rdi, [rax + PyListObject.ob_item]
+    mov rsi, [rax + PyListObject.ob_size]
+    extern list_reverse_values
+    call list_reverse_values
+.spi_out:
     mov rax, [rbp - SPI_LIST]
     pop r14
     pop r13
@@ -2301,6 +2356,8 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 ;; Append a piece (rdi = data, rsi = length) to the result list.
 ;; A piece, as a new str.  rdi = its bytes, rsi = its length.
 .spi_piece:
+    cmp rsi, 2
+    jbe .spi_piece_short
     cmp qword [rbp - SPI_ASCII], 0
     je .spi_piece_general
     ; This is reached by `call`, so rsp is 8 past aligned on entry and the
@@ -2318,43 +2375,30 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     call ap_memcpy
     pop rax
     ret
+.spi_piece_short:
+    jmp str_new
 .spi_piece_general:
     jmp str_new_heap
 
 .spi_emit:
     push r12
     push r13
+    sub rsp, 8                  ; aligned, the return address included
     call .spi_piece
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    call list_append_steal    ; err: a list built here is not being sorted
+    call list_append_own
+    ERR_M1 .spi_append_failed
+    add rsp, 8
     pop r13
     pop r12
     ret
 
-;; The same, but inserted at the front: the right-hand scans produce pieces
-;; in reverse.
-.spi_emit_front:
-    push r12
-    push r13
-    call .spi_piece
-    ; list.insert(0, piece), through the method's own args-array interface
-    sub rsp, 32
-    mov rcx, [rbp - SPI_LIST]
-    mov [rsp], rcx
-    mov rcx, [rel v_int_bias]       ; the Value for 0
-    mov [rsp + 8], rcx
-    mov [rsp + 16], rax
-    push rax
-    lea rdi, [rsp + 8]
-    mov esi, 3
-    call list_method_insert         ; err: a fresh list and the index 0 cannot be refused
-    pop rdi
-    add rsp, 32
+.spi_append_failed:
+    lea rsp, [rbp - SPI_FRAME - 32]
+    mov rdi, [rbp - SPI_LIST]
     call obj_decref
-    pop r13
-    pop r12
-    ret
+    jmp .spi_fail
 END_FUNC str_split_impl
 
 ;; str_method_split(rdi = args, rsi = nargs) -> rax = list Value, or 0 on error
@@ -2435,6 +2479,26 @@ END_FUNC str_method_format
 ;;                 rdx = kw_names tuple or 0) -> rax = new formatted string
 ;; Fails: 0
 ;; ============================================================================
+SFC_AUTO  equ 8
+SFC_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL str_format_core, SFC_FRAME
+    mov qword [rbp - SFC_AUTO], -1
+    mov rcx, [rdi]
+    lea r8, [rbp - SFC_AUTO]
+    mov r9d, 2
+    call fm_build               ; err: 0 is this function's too
+    leave
+    ret
+END_FUNC str_format_core
+
+;; ============================================================================
+;; fm_build(rdi, rsi, rdx = as for str_format_core, rcx = the format str,
+;;          r8 = &auto counter: -1 = unset, >= 0 = the next one, -2 = manual,
+;;          r9d = how many levels of fields there may be)
+;;   -> rax = new formatted string
+;; The spec of a field is a format of its own, one level down.
+;; Fails: 0
+;; ============================================================================
 SF_STATE  equ 24            ; {buf, used, cap} as three consecutive qwords
 SF_ARGS   equ 32
 SF_NPOS   equ 40
@@ -2447,8 +2511,11 @@ SF_SSTART equ 88
 SF_SEND   equ 96
 SF_VALUE  equ 104
 SF_SPEC   equ 112           ; the spec str, owned, while the field is formatted
-SF_FRAME  equ 120           ; + 5 pushes = 160, 16-aligned
-DEF_FUNC_LOCAL str_format_core, SF_FRAME
+SF_TEXT   equ 120           ; the format str
+SF_DEPTH  equ 128
+SF_NESTED equ 136           ; whether the spec holds a field
+SF_FRAME  equ 136           ; + 5 pushes = 176, 16-aligned
+DEF_FUNC_LOCAL fm_build, SF_FRAME
     push rbx
     push r12
     push r13
@@ -2458,9 +2525,14 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov [rbp - SF_ARGS], rdi
     mov [rbp - SF_NPOS], rsi
     mov [rbp - SF_KWN], rdx
+    mov [rbp - SF_TEXT], rcx
+    mov [rbp - SF_AUTO], r8
+    mov [rbp - SF_DEPTH], r9
     mov rbx, rdi
+    mov rax, rcx
+    test r9d, r9d
+    jz .fm_too_deep
 
-    mov rax, [rbx]
     lea r12, [rax + PyStrObject.data]
     mov r13, [rax + PyStrObject.ob_size]
 
@@ -2472,7 +2544,6 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov [rbp - SF_STATE + 16], rax
 
     xor r15d, r15d              ; cursor
-    mov qword [rbp - SF_AUTO], -1  ; -1=unset, >=0=auto next, -2=manual
 
 .fm_loop:
     cmp r15, r13
@@ -2507,7 +2578,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_open:
     lea rcx, [r15 + 1]
     cmp rcx, r13
-    jge .fm_unterminated
+    jge .fm_lone_open
     cmp byte [r12 + rcx], '{'
     jne .fm_field
     lea rdi, [rbp - SF_STATE]
@@ -2523,23 +2594,13 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov qword [rbp - SF_CONV], 0
     mov qword [rbp - SF_SSTART], 0
     mov qword [rbp - SF_SEND], 0
-    xor r14d, r14d              ; bracket depth
+    mov qword [rbp - SF_NESTED], 0
 .fm_scan_field:
     cmp r15, r13
-    jge .fm_unterminated
+    jge .fm_not_closed
     movzx eax, byte [r12 + r15]
     cmp al, '['
-    jne .fm_scan_not_open
-    mov r14d, 1                 ; inside [...] until the first ']' (brackets do not nest)
-    jmp .fm_scan_next
-.fm_scan_not_open:
-    cmp al, ']'
-    jne .fm_scan_check_end
-    xor r14d, r14d
-    jmp .fm_scan_next
-.fm_scan_check_end:
-    test r14, r14
-    jnz .fm_scan_next
+    je .fm_scan_index
     cmp al, '!'
     je .fm_field_end
     cmp al, ':'
@@ -2548,36 +2609,48 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     je .fm_field_end
     cmp al, '{'
     je .fm_unexpected_brace
-.fm_scan_next:
     inc r15
+    jmp .fm_scan_field
+.fm_scan_index:
+    inc r15                     ; anything goes up to the first ']'
+    cmp r15, r13
+    jge .fm_not_closed
+    cmp byte [r12 + r15], ']'
+    jne .fm_scan_index
     jmp .fm_scan_field
 
 .fm_field_end:
     mov [rbp - SF_FEND], r15
-    movzx eax, byte [r12 + r15]
+    cmp al, '}'
+    je .fm_after_spec
     cmp al, '!'
-    jne .fm_after_conv
+    jne .fm_spec
     inc r15
     cmp r15, r13
-    jge .fm_unterminated
-    movzx eax, byte [r12 + r15]
+    jge .fm_no_conversion
+    mov rdi, r12
+    mov rsi, r15
+    call ucase_utf8_get
     mov [rbp - SF_CONV], rax
-    inc r15
-.fm_after_conv:
+    add r15, rcx
     cmp r15, r13
-    jge .fm_unterminated
+    jge .fm_spec_not_closed
     movzx eax, byte [r12 + r15]
+    cmp al, '}'
+    je .fm_after_spec
     cmp al, ':'
-    jne .fm_after_spec
+    jne .fm_after_conversion
+.fm_spec:
     inc r15
     mov [rbp - SF_SSTART], r15
-    xor r14d, r14d
+    xor r14d, r14d              ; how many braces are open
 .fm_scan_spec:
     cmp r15, r13
-    jge .fm_unterminated
+    jge .fm_spec_not_closed
     movzx eax, byte [r12 + r15]
     cmp al, '{'
     jne .fm_spec_not_open
+    mov qword [rbp - SF_NESTED], 1
     inc r14
     jmp .fm_spec_next
 .fm_spec_not_open:
@@ -2592,10 +2665,6 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_spec_end:
     mov [rbp - SF_SEND], r15
 .fm_after_spec:
-    cmp r15, r13
-    jge .fm_unterminated
-    cmp byte [r12 + r15], '}'
-    jne .fm_unterminated
     inc r15                     ; past the closing brace
 
     mov rdi, [rbp - SF_ARGS]
@@ -2605,7 +2674,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     add rcx, [rbp - SF_FSTART]
     mov r8, [rbp - SF_FEND]
     sub r8, [rbp - SF_FSTART]
-    lea r9, [rbp - SF_AUTO]
+    mov r9, [rbp - SF_AUTO]
     call fm_resolve_full
     ERR_NULL .fm_fail
     mov [rbp - SF_VALUE], rax
@@ -2647,15 +2716,16 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_bad_conv:
     mov rdi, [rbp - SF_VALUE]
     DECREF_V rdi, rcx
-    TS_LEA rdi, ts_errbuf
-    CSTRING rsi, "Unknown conversion specifier "
-    call rbt_append_cstr
-    mov cl, byte [rbp - SF_CONV]
-    mov [rax], cl
-    mov byte [rax + 1], 0
+    mov rdx, [rbp - SF_CONV]
     lea rdi, [rel exc_ValueError_type]
-    TS_LEA rsi, ts_errbuf
-    call set_exception
+    CSTRING rsi, "Unknown conversion specifier %c"
+    lea eax, [rdx - 33]
+    cmp eax, 126 - 33
+    jbe .fm_raise_conv
+    CSTRING rsi, "Unknown conversion specifier \x%x"
+.fm_raise_conv:
+    extern exc_format
+    call exc_format
     jmp .fm_fail
 .fm_no_conv:
 
@@ -2668,19 +2738,17 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     mov rsi, rcx
     call str_new_heap
     mov [rbp - SF_SPEC], rax
-    ; A spec can hold fields of its own -- "{:{}}" and "{:>{width}}" -- and
-    ; they are formatted with the same arguments before the spec is applied.
-    ; The scanner already counts braces to find the end of the spec; nothing
-    ; substituted them, so format_apply_spec was handed "{}" and rejected it.
-    mov rdi, rax
-    mov rsi, [rbp - SF_ARGS]
-    mov rdx, [rbp - SF_NPOS]
-    mov rcx, [rbp - SF_KWN]
-    lea r8, [rbp - SF_AUTO]
-    call fm_expand_spec
-    ERR_PENDING .fm_fail_spec
-    test rax, rax
-    jz .fm_spec_plain
+    cmp qword [rbp - SF_NESTED], 0
+    je .fm_spec_plain
+    mov rcx, rax
+    mov rdi, [rbp - SF_ARGS]
+    mov rsi, [rbp - SF_NPOS]
+    mov rdx, [rbp - SF_KWN]
+    mov r8, [rbp - SF_AUTO]
+    mov r9, [rbp - SF_DEPTH]
+    dec r9
+    call fm_build
+    ERR_NULL .fm_fail_spec
     mov rdi, [rbp - SF_SPEC]
     mov [rbp - SF_SPEC], rax    ; the expansion is what gets released
     call obj_decref
@@ -2740,8 +2808,20 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_unexpected_brace:
     SET_EXC exc_ValueError_type, "unexpected '{' in field name"
     jmp .fm_fail
-.fm_unterminated:
+.fm_lone_open:
     SET_EXC exc_ValueError_type, "Single '{' encountered in format string"
+    jmp .fm_fail
+.fm_not_closed:
+    SET_EXC exc_ValueError_type, "expected '}' before end of string"
+    jmp .fm_fail
+.fm_no_conversion:
+    SET_EXC exc_ValueError_type, "end of string while looking for conversion specifier"
+    jmp .fm_fail
+.fm_after_conversion:
+    SET_EXC exc_ValueError_type, "expected ':' after conversion specifier"
+    jmp .fm_fail
+.fm_spec_not_closed:
+    SET_EXC exc_ValueError_type, "unmatched '{' in format spec"
     jmp .fm_fail
 
 .fm_fail_spec:
@@ -2752,6 +2832,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_fail:
     mov rdi, [rbp - SF_STATE]   ; the output buffer
     call ap_free
+.fm_failed:
     RET_NULL
     pop r15
     pop r14
@@ -2761,11 +2842,15 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     leave
     ret
 
+.fm_too_deep:
+    SET_EXC exc_ValueError_type, "Max string recursion exceeded"
+    jmp .fm_failed
+
 .fm_done:
-    ; Reuse exact str self or args[1] when formatted output is byte-identical
+    ; Reuse the format itself or args[1], an exact str, when formatted output is byte-identical
     mov r12, [rbp - SF_STATE]
     mov r13, [rbp - SF_STATE + 8]
-    mov r15, [rbx]              ; self
+    mov r15, [rbp - SF_TEXT]
     IS_OBJ_TYPE r15, str_type
     jne .fm_chk_arg0
     cmp [r15 + PyStrObject.ob_size], r13
@@ -2816,7 +2901,7 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
     pop rbx
     leave
     ret
-END_FUNC str_format_core
+END_FUNC fm_build
 
 ;; ============================================================================
 ;; fm_resolve_field(rdi = args, rsi = npos, rdx = kw_names or 0,
@@ -2876,6 +2961,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     ; format_map() rejects empty and all-digit positional field names.
     test r8, r8
     jz .rf_map_positional
+    xor r12d, r12d
     xor ecx, ecx
 .rf_map_digits:
     cmp rcx, r8
@@ -2886,6 +2972,11 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     jb .rf_map_lookup
     cmp al, '9'
     ja .rf_map_lookup
+    imul r12, r12, 10
+    jo .rf_huge_index
+    sub eax, '0'
+    add r12, rax
+    jo .rf_huge_index
     inc rcx
     jmp .rf_map_digits
 .rf_map_positional:
@@ -2899,7 +2990,7 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     mov rax, [rbp - RF_ARGS]
     mov rdi, [rax + ARG1]          ; mapping = args[1]
     mov rsi, rbx
-    call fm_lookup
+    call obj_getitem            ; err: checked below
     mov r12, rax
     test r12, r12
     jnz .rf_map_done
@@ -2988,7 +3079,10 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     ret
 
 .rf_index_error:
-    SET_EXC exc_IndexError_type, "Replacement index out of range for positional args tuple"
+    lea rdi, [rel exc_IndexError_type]
+    CSTRING rsi, "Replacement index %d out of range for positional args tuple"
+    mov rdx, r12
+    call exc_format
     jmp .rf_fail
 .rf_key_error:
     mov rdi, [rbp - RF_NAME]
@@ -3030,7 +3124,6 @@ FRF_START equ 64
 FRF_TMP   equ 72            ; a temporary held across a call
 FRF_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
 
-extern exc_AttributeError_type
 DEF_FUNC_LOCAL fm_resolve_full, FRF_FRAME
     push rbx
     push r12
@@ -3136,14 +3229,14 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     mov r12, rax
     mov rdi, rbx
     mov rsi, r12
-    extern obj_getattr_opt
-    call obj_getattr_opt        ; err: .frf_no_attr preserves non-AttributeError
+    extern pk_getattr
+    call pk_getattr             ; err: checked once the name is released
     mov [rbp - FRF_TMP], rax
     mov rdi, r12
     call obj_decref
     mov rax, [rbp - FRF_TMP]
     test rax, rax
-    jz .frf_no_attr
+    jz .frf_fail
     xchg rbx, rax               ; the new object where a release cannot
     DECREF_V rax, rcx           ; reach it: the old one may be a temporary
     jmp .frf_suffix
@@ -3167,7 +3260,7 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     mov rcx, [rbp - FRF_START]
     mov r12, [rbp - FRF_POS]
     cmp rcx, r12
-    je .frf_key_str
+    je .frf_empty_attr
     xor r8d, r8d                ; the parsed index
 .frf_key_digits:
     cmp rcx, r12
@@ -3201,14 +3294,13 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     inc qword [rbp - FRF_POS]   ; past the ']'
     mov rdi, rbx
     mov rsi, r12
-    call fm_subscript
+    extern obj_getitem
+    call obj_getitem            ; err: checked once the key is released
     mov [rbp - FRF_TMP], rax
     DECREF_V r12, rcx
     mov rax, [rbp - FRF_TMP]
-    cmp rax, -1
-    je .frf_not_subscriptable
     test rax, rax
-    jz .frf_item_miss
+    jz .frf_fail
     xchg rbx, rax               ; the new object where a release cannot
     DECREF_V rax, rcx           ; reach it: the old one may be a temporary
     jmp .frf_suffix
@@ -3226,19 +3318,8 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
 .frf_empty_attr:
     SET_EXC exc_ValueError_type, "Empty attribute in format string"
     jmp .frf_fail
-.frf_no_attr:
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .frf_fail
-    SET_EXC exc_AttributeError_type, "no such attribute in a format field"
-    jmp .frf_fail
-.frf_not_subscriptable:
-    SET_EXC exc_TypeError_type, "object is not subscriptable"
-    jmp .frf_fail
-.frf_item_miss:                 ; no such item -- or __getitem__ raised, and that stands
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .frf_fail
 .frf_bad_item:
-    SET_EXC exc_KeyError_type, "no such item in a format field"
+    SET_EXC exc_ValueError_type, "Missing ']' in format string"
 .frf_fail:
     DECREF_V rbx, rcx           ; the object so far, which this owned
 .frf_fail_out:
@@ -3248,221 +3329,6 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     leave
     ret
 END_FUNC fm_apply_suffix
-
-;; ============================================================================
-;; fm_subscript(rdi = the object, rsi = the key Value) -> rax = Value, or 0
-;; A "{0[k]}" lookup: the mapping protocol when the object has one, and
-;; nothing otherwise.
-;; ============================================================================
-DEF_FUNC_LOCAL fm_subscript
-    V_TEST_PTR rdi, rax
-    ja .fms_no_protocol
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_mapping]
-    test rax, rax
-    jz .fms_no_protocol
-    mov rax, [rax + PyMappingMethods.mp_subscript]
-    test rax, rax
-    jz .fms_no_protocol
-    call rax                    ; 0 with the exception pending when __getitem__
-    leave                       ; raised: the caller tells that from a miss
-    ret
-.fms_no_protocol:
-    ; -1, not 0: "this object cannot be subscripted at all" is a TypeError in
-    ; CPython and "no such key" is a KeyError.
-    mov rax, -1
-    leave
-    ret
-END_FUNC fm_subscript
-
-;; ============================================================================
-;; fm_expand_spec(rdi = the spec str, rsi = args, rdx = npos, rcx = kw_names,
-;;                r8 = &auto counter) -> rax = a new str, or 0 when the spec
-;; holds no fields at all and can be used as it stands.
-;;
-;; "{:{}}" and "{:>{width}}": the spec is itself a format string, formatted
-;; with the same arguments one level down.
-;; Fails: 0?
-;; ============================================================================
-FES_SPEC  equ 8
-FES_ARGS  equ 16
-FES_NPOS  equ 24
-FES_KWN   equ 32
-FES_AUTO  equ 40
-FES_POS   equ 48
-FES_START equ 56
-FES_STATE equ 80            ; {buf, used, cap} for fmtbuf_append
-FES_VAL   equ 88            ; a nested field's value, owned, while it is formatted
-FES_NSPEC equ 96            ; its spec str, owned; the result str at the end
-FES_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
-
-DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
-    push rbx
-    push r12
-    mov [rbp - FES_SPEC], rdi
-    mov [rbp - FES_ARGS], rsi
-    mov [rbp - FES_NPOS], rdx
-    mov [rbp - FES_KWN], rcx
-    mov [rbp - FES_AUTO], r8
-
-    ; Nothing to do unless there is a brace.
-    mov rbx, rdi
-    mov r12, [rbx + PyStrObject.ob_size]
-    xor ecx, ecx
-.fes_look:
-    cmp rcx, r12
-    jge .fes_nothing
-    cmp byte [rbx + PyStrObject.data + rcx], '{'
-    je .fes_build
-    inc rcx
-    jmp .fes_look
-.fes_nothing:
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.fes_build:
-    mov qword [rbp - FES_STATE], 0
-    mov qword [rbp - FES_STATE + 8], 0
-    mov qword [rbp - FES_STATE + 16], 0
-    mov qword [rbp - FES_POS], 0
-.fes_loop:
-    mov rcx, [rbp - FES_POS]
-    cmp rcx, r12
-    jge .fes_finish
-    movzx eax, byte [rbx + PyStrObject.data + rcx]
-    cmp al, '{'
-    je .fes_field
-    inc qword [rbp - FES_POS]
-    lea rdi, [rbp - FES_STATE]
-    lea rsi, [rbx + PyStrObject.data + rcx]
-    mov edx, 1
-    call fmtbuf_append
-    jmp .fes_loop
-
-.fes_field:
-    inc rcx
-    mov [rbp - FES_START], rcx
-    mov rdx, -1                 ; offset of ':' inside nested field, or -1
-.fes_field_scan:
-    cmp rcx, r12
-    jge .fes_unterminated
-    movzx eax, byte [rbx + PyStrObject.data + rcx]
-    cmp al, '}'
-    je .fes_field_end
-    cmp al, '{'
-    je .fes_max_recursion
-    cmp al, ':'
-    jne .fes_scan_next
-    cmp rdx, -1
-    jne .fes_scan_next
-    mov rdx, rcx
-.fes_scan_next:
-    inc rcx
-    jmp .fes_field_scan
-.fes_field_end:
-    mov [rbp - FES_POS], rcx
-    push rdx                    ; save colon position (rsp 8-off)
-    sub rsp, 8                  ; 16-aligned
-    mov r8, rcx
-    cmp rdx, -1
-    cmovne r8, rdx
-    sub r8, [rbp - FES_START]
-    mov rdi, [rbp - FES_ARGS]
-    mov rsi, [rbp - FES_NPOS]
-    mov rdx, [rbp - FES_KWN]
-    lea rcx, [rbx + PyStrObject.data]
-    add rcx, [rbp - FES_START]
-    mov r9, [rbp - FES_AUTO]
-    call fm_resolve_full
-    ERR_NULL .fes_fail_colon
-    pop rdx                     ; discard padding
-    pop rdx                     ; colon position or -1
-    cmp rdx, -1
-    je .fes_plain_nested
-    mov [rbp - FES_VAL], rax
-    lea rdi, [rbx + PyStrObject.data + rdx + 1]
-    mov rsi, [rbp - FES_POS]
-    sub rsi, rdx
-    dec rsi
-    call str_new_heap
-    mov [rbp - FES_NSPEC], rax
-    sub rsp, 16                 ; the two-Value argument array
-    mov rcx, [rbp - FES_VAL]
-    mov [rsp], rcx              ; val
-    mov [rsp + 8], rax          ; spec str
-    mov rdi, rsp
-    mov esi, 2
-    call builtin_format_fn      ; err: 0 checked below
-    add rsp, 16
-    mov r12, rax
-    mov rdi, [rbp - FES_NSPEC]
-    call obj_decref
-    mov rdi, [rbp - FES_VAL]
-    DECREF_V rdi, rcx
-    test r12, r12
-    jz .fes_fail
-    jmp .fes_append_nested
-.fes_fail_colon:
-    add rsp, 16
-    jmp .fes_fail
-.fes_plain_nested:
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call obj_str                ; err: 0 checked below
-    mov r12, rax
-    add rsp, 8
-    pop rdi
-    DECREF_V rdi, rcx
-    test r12, r12
-    jz .fes_fail                ; str() of the field raised
-.fes_append_nested:
-    lea rdi, [rbp - FES_STATE]
-    lea rsi, [r12 + PyStrObject.data]
-    mov rdx, [r12 + PyStrObject.ob_size]
-    call fmtbuf_append
-    mov rdi, r12
-    call obj_decref
-    mov r12, [rbx + PyStrObject.ob_size]
-    inc qword [rbp - FES_POS]   ; past the '}'
-    jmp .fes_loop
-
-.fes_finish:
-    mov rdi, [rbp - FES_STATE]
-    mov rsi, [rbp - FES_STATE + 8]
-    call str_new_heap
-    mov [rbp - FES_NSPEC], rax
-    mov rdi, [rbp - FES_STATE]
-    test rdi, rdi
-    jz .fes_out
-    call ap_free
-.fes_out:
-    mov rax, [rbp - FES_NSPEC]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.fes_max_recursion:
-    SET_EXC exc_ValueError_type, "Max string recursion exceeded"
-    jmp .fes_fail
-.fes_unterminated:
-    SET_EXC exc_ValueError_type, "unmatched '{' in format spec"
-.fes_fail:
-    mov rdi, [rbp - FES_STATE]
-    test rdi, rdi
-    jz .fes_fail_out
-    call ap_free
-.fes_fail_out:
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC fm_expand_spec
 
 ;; fm_name_equals(rdi = NUL-terminated name, rsi = bytes, rdx = length) -> eax
 DEF_FUNC_LOCAL fm_name_equals
@@ -3489,41 +3355,6 @@ DEF_FUNC_LOCAL fm_name_equals
     leave
     ret
 END_FUNC fm_name_equals
-
-;; ============================================================================
-;; fm_lookup(rdi = mapping, rsi = key str) -> rax = owned Value, or 0
-;; Dispatches through tp_as_mapping->mp_subscript so dicts, dict subclasses
-;; with __missing__/__getitem__, and arbitrary mappings all follow PyObject_GetItem.
-;; ============================================================================
-DEF_FUNC_LOCAL fm_lookup
-    V_TEST_PTR rdi, rax
-    ja .fml_none
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_mapping]
-    test rax, rax
-    jz .fml_none
-    mov rax, [rax + PyMappingMethods.mp_subscript]
-    test rax, rax
-    jz .fml_none
-    call rax                    ; err: 0 with exception pending propagated to caller
-    leave
-    ret
-.fml_none:
-    push rdi
-    push rdi
-    call value_type
-    mov rsi, rax
-    CSTRING rdi, `'\x01' object is not subscriptable`
-    call type_name_message
-    mov rsi, rax
-    lea rdi, [rel exc_TypeError_type]
-    call set_exception
-    pop rdi
-    pop rdi
-    xor eax, eax
-    leave
-    ret
-END_FUNC fm_lookup
 
 ;; ============================================================================
 ;; str_method_format_map(rdi = args, rsi = nargs) -> rax = a formatted str

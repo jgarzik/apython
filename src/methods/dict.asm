@@ -391,6 +391,7 @@ DEF_FUNC dict_method_update, DU_FRAME
     ; exact high-water mark, rather than capacity, which at the 3/4 load
     ; factor is a third more slots and after deletions is unbounded.
     extern dict_reserve
+extern exc_MemoryError_type
     mov rdi, rbx
     mov rsi, [r12 + PyDictObject.ob_size]
     call dict_reserve
@@ -952,7 +953,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, rbx
     mov rsi, [rbp - DFK_VAL]
     mov edx, 1                     ; source is set/frozenset (16-byte entries)
-    call dict_fromkeys_table
+    call dict_fromkeys_table       ; err: 0 sentinel returned directly to caller
     pop r13
     pop r12
     pop rbx
@@ -962,7 +963,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, rbx
     mov rsi, [rbp - DFK_VAL]
     xor edx, edx                   ; source is dict (24-byte entries)
-    call dict_fromkeys_table
+    call dict_fromkeys_table       ; err: 0 sentinel returned directly to caller
     pop r13
     pop r12
     pop rbx
@@ -1109,6 +1110,7 @@ END_FUNC dict_classmethod_fromkeys
 ;; ============================================================================
 ;; dict_fromkeys_table(rdi = exact dict/set/frozenset, rsi = val Value,
 ;;                     edx = 0 if dict else 1 if set/frozenset) -> new dict
+;; Fails: 0
 ;;
 ;; Reuses cached key hashes from an exact dict/set/frozenset so __hash__ is
 ;; never called again. Keys in the source table are already unique.
@@ -1187,6 +1189,11 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     ; Insert each unique (hash, key) directly into the fresh dict
     mov r12, [rbp - DFKT_BUF]
     mov r13, [rbp - DFKT_CNT]
+    mov rax, [rbx + PyDictObject.capacity]
+    shr rax, 2
+    lea rax, [rax + rax*2]
+    cmp r13, rax
+    ja .dfkt_no_memory
     xor r14d, r14d
 .dfkt_ins_loop:
     cmp r14, r13
@@ -1267,6 +1274,21 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
 .dfkt_unlock_empty:
     OBJ_UNLOCK rbx
     jmp .dfkt_ret
+.dfkt_no_memory:
+    ; The table could not grow.  Give back the keys not stolen, and the dict.
+    dec r13
+    js .dfkt_keys_given
+    mov rax, r13
+    shl rax, 4
+    mov rdi, [r12 + rax + 8]
+    DECREF_V rdi, rax
+    jmp .dfkt_no_memory
+.dfkt_keys_given:
+    mov rdi, rbx
+    call obj_decref
+    mov qword [rbp - DFKT_DICT], 0
+    SET_EXC exc_MemoryError_type, ""
+    jmp .dfkt_free_buf
 END_FUNC dict_fromkeys_table
 
 ;; ============================================================================

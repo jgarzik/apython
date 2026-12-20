@@ -6,11 +6,19 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
+%include "builtindoc.inc"
+extern clinic_bind
+extern type_attr_doc
 extern str_type
 extern generic_alias_dealloc
+extern bool_true
+extern bool_false
+extern generic_alias_traverse
+extern generic_alias_clear
 
 extern descr_alloc
-extern ap_strcmp
+extern str_data_cmp
 extern ap_malloc
 extern gc_track
 extern gc_dealloc
@@ -22,6 +30,9 @@ extern set_exception
 extern rbt_typename
 extern rbt_append_cstr
 extern exc_TypeError_type
+extern exc_OverflowError_type
+extern obj_as_index
+extern runtime_warn
 extern exc_AttributeError_type
 extern obj_call_n
 extern method_new
@@ -317,71 +328,13 @@ DEF_FUNC property_construct, PC_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .pc_positional
-    mov r13, [rax + PyTupleObject.ob_size]      ; n_kw
-    mov r14, r12
-    sub r14, r13                                ; n_pos
-    xor ecx, ecx
-.pc_kw_loop:
-    cmp rcx, r13
-    jge .pc_kw_done
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]                      ; the keyword's name
-    mov rsi, r14
-    add rsi, rcx
-    mov rsi, [rbx + rsi*8]                      ; the value given for it
-    lea rdi, [rdx + PyStrObject.data]
-
-    push rax
-    push rcx
-    push rsi
-    push rdi
-    CSTRING rsi, "fget"
-    call ap_strcmp
-    test eax, eax
-    jz .pc_kw_slot0
-    mov rdi, [rsp]
-    CSTRING rsi, "fset"
-    call ap_strcmp
-    test eax, eax
-    jz .pc_kw_slot1
-    mov rdi, [rsp]
-    CSTRING rsi, "fdel"
-    call ap_strcmp
-    test eax, eax
-    jz .pc_kw_slot2
-    mov rdi, [rsp]
-    CSTRING rsi, "doc"
-    call ap_strcmp
-    test eax, eax
-    jnz .pc_kw_bad
-    mov edx, 3
-    jmp .pc_kw_store
-.pc_kw_slot0:
-    xor edx, edx
-    jmp .pc_kw_store
-.pc_kw_slot1:
-    mov edx, 1
-    jmp .pc_kw_store
-.pc_kw_slot2:
-    mov edx, 2
-.pc_kw_store:
-    mov rsi, [rsp + 8]                          ; the value
-    mov [rsp + 32 + rdx*8], rsi                 ; past the four pushes
-    pop rdi
-    pop rsi
-    pop rcx
-    pop rax
-    inc rcx
-    jmp .pc_kw_loop
-.pc_kw_bad:
-    pop rdi
-    pop rsi
-    pop rcx
-    pop rax
-    jmp .pc_kw_error
-.pc_kw_done:
-    mov r12, r14                                ; only the positionals remain
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rbx
+    mov rsi, r12
+    lea rdx, [rel property_spec]
+    mov rcx, rsp
+    call clinic_bind
+    ERR_M1 .pc_fail
+    jmp .pc_pos_done
 
 .pc_positional:
     cmp r12, 4
@@ -391,8 +344,6 @@ DEF_FUNC property_construct, PC_FRAME
     cmp rcx, r12
     jge .pc_pos_done
     mov rax, [rbx + rcx*8]
-    cmp qword [rsp + rcx*8], 0
-    jne .pc_dup_error
     mov [rsp + rcx*8], rax
     inc rcx
     jmp .pc_pos_loop
@@ -552,13 +503,6 @@ DEF_FUNC property_construct, PC_FRAME
     CSTRING rdx, " given)"
     CSTRING rdi, "property() takes at most 4 arguments ("
     call set_type_error_counted
-    jmp .pc_fail
-
-.pc_dup_error:
-    FAIL exc_TypeError_type, "property() got multiple values for an argument", .pc_fail
-
-.pc_kw_error:
-    SET_EXC exc_TypeError_type, "property() got an unexpected keyword argument"
 .pc_fail:
     ; Reached with the four collected arguments on the stack, and from the
     ; keyword loop with its own four above them: cut back to the saved
@@ -937,6 +881,47 @@ DEF_FUNC member_descr_new, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC member_descr_new
 
 ;; ============================================================================
+;; dict_add_member(rdi = a type's dict, rsi = the name as a C string,
+;;                 rdx = the field's offset, rcx = the type, borrowed,
+;;                 r8 = an MD_* kind) -> nothing
+;;
+;; CPython's PyMemberDef: a field of a native type, read through a descriptor.
+;; ============================================================================
+extern str_intern_cstr
+extern dict_set_str
+DAM_DICT  equ 8
+DAM_OFF   equ 16
+DAM_TYPE  equ 24
+DAM_KIND  equ 32
+DAM_NAME  equ 40
+DAM_DESCR equ 48
+DAM_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC dict_add_member, DAM_FRAME
+    mov [rbp - DAM_DICT], rdi
+    mov [rbp - DAM_OFF], rdx
+    mov [rbp - DAM_TYPE], rcx
+    mov [rbp - DAM_KIND], r8
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - DAM_NAME], rax
+    mov rdi, [rbp - DAM_OFF]
+    mov rsi, rax
+    mov rdx, [rbp - DAM_TYPE]
+    call member_descr_new       ; which takes the name
+    mov [rbp - DAM_DESCR], rax
+    mov rcx, [rbp - DAM_KIND]
+    mov [rax + PyMemberDescrObject.md_nullable], rcx
+    mov rdi, [rbp - DAM_DICT]
+    mov rsi, [rbp - DAM_NAME]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - DAM_DESCR]
+    call obj_decref
+    leave
+    ret
+END_FUNC dict_add_member
+
+;; ============================================================================
 ;; member_descr_repr(rdi = the descriptor) -> "<member 'x' of 'S' objects>"
 ;;
 ;; CPython's wording (matching method descriptor repr), naming both the slot and
@@ -1028,10 +1013,13 @@ extern obj_repr
 MPC_ARG   equ 8
 MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
-    cmp rdx, 1
-    jne .mpc_arity
-    mov rdi, [rsi]                  ; the mapping
-    mov [rbp - MPC_ARG], rdi
+    mov rdi, rsi
+    mov rsi, rdx
+    lea rdx, [rel mpc_spec]
+    lea rcx, [rbp - MPC_ARG]
+    call clinic_bind
+    ERR_M1 .mpc_fail
+    mov rdi, [rbp - MPC_ARG]        ; the mapping
     V_TEST_PTR rdi, rax
     ja .mpc_error
     mov rax, [rdi + PyObject.ob_type]
@@ -1051,9 +1039,6 @@ DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
     mov rsi, [rbp - MPC_ARG]
     CSTRING rdi, `mappingproxy() argument must be a mapping, not \x01`
     call set_type_error_with_name
-    jmp .mpc_fail
-.mpc_arity:
-    SET_EXC exc_TypeError_type, "mappingproxy() takes exactly 1 argument"
 .mpc_fail:
     RET_NULL
     leave
@@ -1366,28 +1351,28 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_name
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_qualname
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_objclass
 
     mov rdi, [rbp - GDA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .gda_doc
 .gda_miss:
@@ -1458,7 +1443,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     jz .gda_doc_static
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .gda_doc_chk_wr
     CSTRING rdi, "dictionary for instance variables"
@@ -1470,7 +1455,7 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     mov rdx, [rax + PyGetSetDescrObject.gs_name]
     lea rdi, [rdx + PyStrObject.data]
     CSTRING rsi, "__weakref__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .gda_doc_none
     CSTRING rdi, "list of weak references to the object"
@@ -1478,20 +1463,10 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     leave
     ret
 .gda_doc_static:
-    mov rdi, [rcx + PyTypeObject.tp_name]
-    test rdi, rdi
-    jz .gda_doc_none
-    lea rsi, [rdx + PyStrObject.data]
-    extern builtin_doc_lookup
-    call builtin_doc_lookup
-    test rax, rax
-    jz .gda_doc_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
-    test rdi, rdi
-    jz .gda_doc_none
-    call str_from_cstr
+    mov rdi, rcx
+    mov rsi, rdx
     leave
-    ret
+    jmp type_attr_doc
 .gda_doc_none:
     LOAD_NONE rax
     INCREF rax
@@ -1903,6 +1878,181 @@ DEF_FUNC member_check_receiver, MCR_FRAME
 END_FUNC member_check_receiver
 
 ;; ============================================================================
+;; member_read_field(rdi = a descriptor of a kind from MD_READONLY up,
+;;                   rsi = an instance of its class) -> rax = the Value, owned
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC member_read_field
+    mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    mov rax, [rdi + PyMemberDescrObject.md_nullable]
+    cmp eax, MD_ACCESSOR
+    je .accessor
+    cmp eax, MD_OBJECT_RO
+    je .object
+    cmp eax, MD_BOOL_RO
+    je .bool
+    cmp eax, MD_I64_RO
+    je .i64
+    cmp eax, MD_INT
+    jae .int
+    mov rax, [rsi + rcx]
+    V_FROM_F64 rax, rdx
+    leave
+    ret
+.object:
+    OBJ_LOCK rsi
+    mov rax, [rsi + rcx]
+    INCREF_V rax, rdx
+    OBJ_UNLOCK rsi
+    test rax, rax
+    jnz .out
+    LOAD_NONE rax
+.out:
+    leave
+    ret
+.bool:
+    cmp byte [rsi + rcx], 0
+    lea rax, [rel bool_true]
+    lea rcx, [rel bool_false]
+    cmove rax, rcx
+    leave
+    ret
+.i64:
+    mov rdi, [rsi + rcx]
+    leave
+    jmp val_from_i64
+.int:
+    movsxd rdi, dword [rsi + rcx]
+    leave
+    jmp val_from_i64
+.accessor:
+    mov rdi, rcx
+    leave
+    jmp getset_descr_get
+END_FUNC member_read_field
+
+;; ============================================================================
+;; obj_as_c_long(rdi = Value) -> rax = it as an int64, rdx = 0
+;; Fails: rdx = -1
+;; CPython's PyLong_AsLong: __index__, and OverflowError in its words.
+;; ============================================================================
+DEF_FUNC obj_as_c_long
+    call obj_as_index           ; err: -1 is looked into at .maybe
+    cmp rax, -1
+    je .maybe
+.ok:
+    xor edx, edx
+    leave
+    ret
+.maybe:
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .ok
+    mov rax, [rcx + PyObject.ob_type]
+    CMP_SYM rax, exc_OverflowError_type
+    jne .fail
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C long"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_c_long
+
+;; ============================================================================
+;; obj_as_clinic_int(rdi = Value) -> rax = it as a C int, rdx = 0
+;; Fails: rdx = -1
+;; CPython's PyLong_AsInt, whose words are not those of the "i" format
+;; (obj_as_c_int).
+;; ============================================================================
+DEF_FUNC obj_as_clinic_int
+    call obj_as_index           ; err: -1 is looked into at .maybe
+    cmp rax, -1
+    je .maybe
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .range
+.ok:
+    xor edx, edx
+    leave
+    ret
+.maybe:
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .ok
+    mov rcx, [rcx + PyObject.ob_type]
+    CMP_SYM rcx, exc_OverflowError_type
+    jne .fail
+.range:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_clinic_int
+
+;; ============================================================================
+;; obj_as_c_int(rdi = Value) -> rax = it as a C int, rdx = 0
+;; Fails: rdx = -1
+;; ============================================================================
+DEF_FUNC obj_as_c_int
+    call obj_as_c_long          ; err: rdx is negative then
+    test rdx, rdx
+    js .out
+    movsxd rcx, eax
+    cmp rcx, rax
+    jne .range
+.out:
+    leave
+    ret
+.range:
+    test rax, rax
+    js .small
+    FAIL exc_OverflowError_type, "signed integer is greater than maximum", .fail
+.small:
+    SET_EXC exc_OverflowError_type, "signed integer is less than minimum"
+.fail:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC obj_as_c_int
+
+;; ============================================================================
+;; member_store_int(rdi = where, rsi = a Value, or 0 to delete) -> rax = 0
+;; Fails: -1
+;; The store half of MD_INT, CPython's T_INT.
+;; ============================================================================
+MSI_WHERE equ 8
+MSI_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL member_store_int, MSI_FRAME
+    mov [rbp - MSI_WHERE], rdi
+    test rsi, rsi
+    jz .delete
+    mov rdi, rsi
+    call obj_as_c_long          ; err: rdx says
+    test rdx, rdx
+    js .fail
+    mov rcx, [rbp - MSI_WHERE]
+    mov [rcx], eax
+    movsxd rcx, eax
+    cmp rcx, rax
+    je .ok
+    CSTRING rdi, "Truncation of value to int"
+    call runtime_warn
+    test eax, eax
+    jz .fail
+.ok:
+    xor eax, eax
+    leave
+    ret
+.delete:
+    SET_EXC exc_TypeError_type, "can't delete numeric/char attribute"
+.fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC member_store_int
+
+;; ============================================================================
 ;; member_descr_get(rdi = the descriptor, rsi = the instance Value)
 ;;   -> rax = the slot's Value, owned; 0 with the exception pending when the
 ;;      slot has never been assigned or the receiver is of the wrong layout
@@ -1924,8 +2074,8 @@ DEF_FUNC member_descr_get, MDG_FRAME
     mov rdi, [rbp - MDG_SELF]
     mov rsi, [rbp - MDG_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .mdg_double
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .mdg_field
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
     mov rax, [rdx]
@@ -1935,11 +2085,9 @@ DEF_FUNC member_descr_get, MDG_FRAME
     OBJ_UNLOCK rsi
     leave
     ret
-.mdg_double:
-    mov rax, [rsi + rcx]
-    V_FROM_F64 rax, rdx
+.mdg_field:
     leave
-    ret
+    jmp member_read_field
 .mdg_unlock_unset:
     OBJ_UNLOCK rsi
 
@@ -1984,8 +2132,8 @@ DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     ERR_NULL .mds_fail
 
     mov rdi, [rbp - MDS_SELF]
-    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
-    je .mds_readonly
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_READONLY
+    jae .mds_readonly
     mov rsi, [rbp - MDS_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi
@@ -2013,6 +2161,25 @@ DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     ret
 
 .mds_readonly:
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_INT
+    jne .mds_refuse
+    mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    mov rdi, [rbp - MDS_RECV]
+    add rdi, rcx
+    mov rsi, [rbp - MDS_VAL]
+    leave
+    jmp member_store_int
+.mds_refuse:
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], MD_ACCESSOR
+    jne .mds_no_setter
+    mov rdi, [rdi + PyMemberDescrObject.md_offset]
+    cmp qword [rdi + PyGetSetDescrObject.gs_set], 0
+    je .mds_no_setter
+    mov rsi, [rbp - MDS_RECV]
+    mov rdx, [rbp - MDS_VAL]
+    leave
+    jmp getset_descr_set
+.mds_no_setter:
     SET_EXC exc_AttributeError_type, "readonly attribute"
     mov rax, -1
     leave
@@ -2044,7 +2211,7 @@ END_FUNC member_descr_set
 MDA_SELF  equ 8
 MDA_NAME  equ 16            ; the name str, across ap_strcmp
 MDA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
+DEF_FUNC member_descr_getattr, MDA_FRAME
     mov [rbp - MDA_SELF], rdi
     test rsi, rsi
     jz .mda_miss
@@ -2055,7 +2222,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_name
@@ -2063,7 +2230,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_qualname
@@ -2071,14 +2238,14 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     lea rdi, [rsi + PyStrObject.data]
     mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_objclass
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mda_doc
 .mda_miss:
@@ -2103,10 +2270,19 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     mov rax, [rbp - MDA_SELF]
     mov rdi, [rax + PyMemberDescrObject.md_doc]
     test rdi, rdi
-    jz .mda_doc_none
+    jz .mda_doc_table
     call str_from_cstr_heap
     leave
     ret
+.mda_doc_table:
+    mov rdi, [rax + PyMemberDescrObject.md_owner]
+    mov rsi, [rax + PyMemberDescrObject.md_name]
+    test rdi, rdi
+    jz .mda_doc_none
+    test dword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .mda_doc_none
+    leave
+    jmp type_attr_doc
 .mda_doc_none:
     LOAD_NONE rax
     leave
@@ -2400,6 +2576,7 @@ END_FUNC mappingproxy_method_new
 
 section .rodata
 
+CLINIC_SPEC mpc_spec, "mappingproxy", 0, 1, 1, 1, "mapping"
 sm_name_str: db "staticmethod", 0
 align 8
 cm_name_str: db "classmethod", 0
@@ -2647,7 +2824,7 @@ DEF_FUNC_LOCAL property_setattr, PSA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .psa_readonly
 
@@ -3054,10 +3231,10 @@ union_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq TYPE_FLAG_FINAL              ; tp_flags
+    dq TYPE_FLAG_FINAL | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq generic_alias_traverse   ; tp_traverse
+    dq generic_alias_clear      ; tp_clear
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -3230,6 +3407,10 @@ DEF_FUNC_LOCAL staticmethod_traverse, 8
 .smt_dict:
     mov rdi, [rbx + PyStaticMethodObject.sm_dict]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, PyStaticMethodObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -3264,6 +3445,9 @@ DEF_FUNC_LOCAL classmethod_traverse, 8
 .cmt_dict:
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     VISIT_PTR rdi
+    mov rdi, rbx
+    mov esi, PyClassMethodObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -3297,6 +3481,9 @@ DEF_FUNC_LOCAL property_traverse, 8        ; rsp 16-aligned at the call the macr
     VISIT_V rax, rcx
     mov rax, [rbx + PyPropertyObject.prop_doc]
     VISIT_V rax, rcx
+    mov rdi, rbx
+    mov esi, PyPropertyObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -3344,3 +3531,6 @@ END_FUNC property_clear
 
 section .rodata
 pc_doc_name: db "__doc__", 0
+
+section .rodata
+CLINIC_SPEC property_spec, "property", 0, 0, 4, 4, "fget", "fset", "fdel", "doc"

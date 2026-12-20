@@ -270,8 +270,8 @@ AST_EXPR_STMT   equ 42   ; a=expr
 AST_ASSIGN      equ 43   ; clist=targets b=value
 AST_AUGASSIGN   equ 44   ; a=target b=value subkind=NB_*
 AST_ANNASSIGN   equ 45   ; a=target b=annotation c=value
-AST_IF          equ 46   ; a=test, clist=body, b=orelse block node
-AST_WHILE       equ 47   ; a=test, clist=body, b=orelse
+AST_IF          equ 46   ; a=test c=body block b=orelse block
+AST_WHILE       equ 47   ; a=test c=body block b=orelse block
 AST_FOR         equ 48   ; a=target b=iter c=body, clist=orelse block index
                          ; (nchild stays 0), subkind=is_async
 AST_BLOCK       equ 49   ; clist=statements  (an else/elif tail)
@@ -404,6 +404,10 @@ struc Buf
 endstruc                ; 32
 BUF_MIN_CAP equ 64
 
+; buf_slot's modes
+BSL_TEXT equ 1                  ; strs, the same when they read the same
+BSL_FIND equ 2                  ; do not append
+
 ;; ===========================================================================
 ;; Arena - bump allocation, released wholesale.  A compilation is a bounded
 ;; episode, so the AST and the symbol table never need individual frees.  The
@@ -491,6 +495,15 @@ struc CompWarn
 endstruc
 COMP_MAX_WARNS equ 16
 
+; What Comp.fstr_mode says of an f-string.
+FSM_RAW      equ 1
+FSM_ONE_LINE equ 2              ; its quotes are single ones
+
+; What Comp.post_parse says is under way.
+COMP_PARSE   equ 0
+COMP_SYMTAB  equ 1
+COMP_CODEGEN equ 2
+
 struc CompErr
     .type:   resq 1  ; +0  exception type object
     .msg:    resq 1  ; +8  const char*
@@ -499,8 +512,15 @@ struc CompErr
     .set:    resd 1  ; +24  non-zero once an error is recorded
     .end_lineno: resd 1  ; +28  the end of the span the error covers, which
     .end_col:    resd 1  ; +32  comp_error defaults to the one character at
-    .pad:        resd 1  ; +36  (lineno, col) -- CPython narrows some errors
-endstruc                 ;      to a whole token or a whole subexpression
+    .exact:  resd 1  ; +36  (lineno, col) -- CPython narrows some errors
+                     ;      to a whole token or a whole subexpression
+    .text:   resq 1  ; +40  with .exact, which synerr.asm sets, the line as a
+                     ;      str that is owned here, and the numbers above are
+                     ;      the ones to report
+    .bare:   resd 1  ; +48  1 = the exception's args are the message alone, as
+    .pad:    resd 1  ;      CPython has it for what its symbol table refuses;
+                     ;      where it was is in the attributes only
+endstruc
 
 ; Compilation modes, matching CPython's start symbols.  SINGLE compiles
 ; exactly as EXEC -- there is no PRINT_EXPR here, so the interactive echo is
@@ -514,10 +534,28 @@ CMODE_FUNC_TYPE equ 3
 PYCF_DONT_IMPLY_DEDENT       equ 0x0200
 PYCF_ALLOW_INCOMPLETE_INPUT  equ 0x4000
 
-; The parser's own recursion guard.  apython's recursion_depth counts Python
-; frames only, so deeply nested parentheses would otherwise blow the machine
-; stack before anything noticed.
-COMP_MAX_DEPTH equ 200
+; The front end's own recursion guards.  ThreadState.recursion_depth counts
+; Python frames only, so a source that nests deeply would otherwise run off the
+; machine stack before anything noticed.  Both are where CPython gives up.
+;
+; COMP_MAX_DEPTH bounds the parser's recursion, which a prefix operator, a
+; conditional or an `elif` deepens: a MemoryError, as CPython's parser raises.
+; COMP_MAX_HEIGHT bounds the TREE, which a chain (`a.b.c`, `a + b + c`)
+; deepens without any recursion in the parser, and every later pass walks by
+; recursion: a RecursionError.
+;
+; COMP_LEVEL_STACK is more machine stack than any pass uses for one level, so
+; that a thread with a small stack, or one already deep in calls, is refused
+; sooner rather than overrun.  Neither bound is looked at before
+; COMP_SHALLOW levels.
+COMP_MAX_DEPTH   equ 5971
+COMP_MAX_HEIGHT  equ 9997
+COMP_SHALLOW     equ 100
+COMP_LEVEL_STACK equ 640
+; How many Python frames past the recursion limit lib/_ast_build.py and
+; lib/_ast_load.py may use, which walk a tree by recursion: CPython does both
+; in C, where the limit does not count them.
+COMP_PY_LEVELS   equ COMP_MAX_HEIGHT * 4
 
 ;; ===========================================================================
 ;; Pratt binding powers.  Higher binds tighter; a handler that recurses at its
@@ -590,7 +628,7 @@ struc Lexer
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
     .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
     .async_depth:  resd 1   ; Python 3.5-3.6: indent_top of enclosing async def, or -1
-    .lex_pad:      resd 1
+    .in_field:     resd 1   ; an f-string's field is being read: more source follows
 endstruc
 
 ;; ===========================================================================
@@ -655,6 +693,8 @@ struc Comp
     ; The symbol table sets each around the one visit it covers.
     .in_comp_iter: resd 1           ; visiting a `for` TARGET: the names bound
                                     ; here are iteration variables
+    .sym_decorated: resd 1          ; the AST_DECORATED whose decorators the def
+                                    ; or class in it has yet to visit, or 0
     .in_comp_iterable: resd 1       ; visiting a clause's ITERABLE, where no
                                     ; walrus may appear at all
     ; A future statement is legal only at the top of the file: after the
@@ -680,7 +720,7 @@ struc Comp
     ; Four of these and a pad, so the fields below keep their alignment: the
     ; struct is a run of resd and an odd count shifts everything after it.
     .future_barry: resd 1          ; CO_FUTURE_BARRY_AS_BDFL or zero
-    .str_warned: resd 1             ; 1 after emitting first escape warning per literal
+    .str_warned: resd 1             ; 1 after the first escape warning of a literal piece
     ; A decorated def or class starts at its first decorator's line
     ; (compiler_function, compiler_class): cg_s_decorated names the node and
     ; the line, and the unit built for THAT node takes the line as its own.
@@ -692,11 +732,25 @@ struc Comp
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
     .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .psu_what:  resq 1              ; SUITE_FOR expected-after text
+    .fstr_mode: resd 1              ; FSM_*, of the f-string being parsed
+    .star_ok:   resd 1              ; par_expr_star: the next one may be `*x`
+    .want_ast:  resd 1              ; the tree itself is what was asked for
+    .pat_irref: resd 1              ; codegen_match.asm: whether the pattern
+                                    ; being checked may match everything
     .psu_line:  resd 1              ; SUITE_FOR header line number
-    .post_parse: resd 1             ; non-zero once lex/parse finished (symtab/codegen)
+    .post_parse: resd 1             ; COMP_PARSE, then COMP_SYMTAB, COMP_CODEGEN
+    ; Where fs_walk last stood: each piece of an f-string is placed by counting
+    ; lines from where the f-string begins, and the next is usually just ahead.
+    .fs_base:   resq 1              ; the start the count is from, or 0
+    .fs_at:     resq 1
+    .fs_start:  resq 1              ; of the line fs_at is on
+    .fs_lines:  resq 1              ; newlines between fs_base and fs_at
+    .const_cache: resq 1            ; constmerge.asm's dict, or 0; owned
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
-    .warn_pad:  resd 1
+    .tree_h:    resd 1              ; the height of the tallest expression tree
+                                    ; built so far inside the par_expr now
+                                    ; running (COMP_MAX_HEIGHT)
     .warns:     resb CompWarn_size * COMP_MAX_WARNS
     .lex:       resb Lexer_size
 endstruc
@@ -751,10 +805,13 @@ struc CompUnit
     .handlers:  resb Buf_size   ; Handler[]
     .finallys:  resb Buf_size   ; per enclosing block: (handler << 32) | node
     .cur_handler: resd 1        ; index into .handlers, -1 = unprotected
-    .pad4:      resd 1
+    .nblocks:   resd 1          ; statically nested blocks open, as CPython counts them
     .labels:    resb Buf_size   ; int32[]: label id -> instruction index, -1 unbound
     .consts:    resb Buf_size   ; Value[]   (borrowed)
     .names:     resb Buf_size   ; PyStrObject*[] (borrowed)
+    .const_index: resb Buf_size ; u32[]: buf_slot's table over .consts, its .len
+                                ; how many of them it holds
+    .name_index: resb Buf_size  ; the same over .names
     .prefix:    resb Buf_size   ; uint8[]: EXTENDED_ARG words per instruction
     .flags:     resd 1
     .argcount:  resd 1
@@ -842,7 +899,7 @@ DEF_ANNOT      equ 0x200
 ; so an enclosing function must box it in a cell rather than keeping it fast.
 DEF_NONINLINE_FREE equ 0x400
 ; Target of an assignment expression (`:=`) inside a comprehension, tracked in
-; every enclosing comprehension scope so a later `for` clause cannot rebind it.
+; that comprehension's scope so a later `for` clause cannot rebind it.
 DEF_COMP_WALRUS    equ 0x800
 
 ; The resolved answer, stored in bits 12..14.
@@ -877,6 +934,8 @@ SCF_ANN_BOUND   equ 0x80        ; PEP 695 TypeVar bound / constraint thunk scope
 SCF_ANN_ALIAS   equ 0x100       ; PEP 695 type alias value thunk scope
 SCF_ANNOTATION  equ SCF_ANN_GENERIC | SCF_ANN_BOUND | SCF_ANN_ALIAS
 SCF_NESTED      equ 0x200       ; enclosed in a function/lambda/comp scope (for CO_NESTED)
+SCF_ASYNC_MISUSED equ 0x400     ; an asynchronous comprehension with no async
+                                ; function around it, for codegen to refuse
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none
@@ -885,6 +944,7 @@ struc Scope
     .node:      resd 1          ; the AST node this block belongs to
     .symbols:   resq 1          ; PyDictObject*: name -> SmallInt(flags)
     .name:      resq 1          ; PyStrObject*, borrowed from comp.objs
+    .qualname:  resq 1          ; PyStrObject*, borrowed: set by cg_set_qualname
     .argcount:  resd 1
     .posonly:   resd 1
     .kwonly:    resd 1
@@ -893,6 +953,8 @@ struc Scope
     .cellvars:  resb Buf_size
     .freevars:  resb Buf_size
     .localsplus: resb Buf_size  ; varnames ++ new cellvars ++ freevars
+    .var_index: resb Buf_size   ; buf_slot's table over .varnames
+    .lp_index:  resb Buf_size   ; and over .localsplus
     .children:  resb Buf_size   ; u32 scope indices, in source order
     .nlocals:   resd 1          ; == len(varnames)
     .ncells:    resd 1

@@ -28,27 +28,8 @@ def _caller(depth=2):
         return None
 
 
-class _IdFunc:
-    """Non-descriptor callable stand-in for CPython's C _typing._idfunc.
-
-    typing.py assigns `NewType.__call__ = _idfunc`. A Python function would
-    act as a descriptor and bind `self` as a second argument on call; an
-    instance with `__call__` does not bind and matches CPython's arity.
-    """
-
-    __slots__ = ()
-    __module__ = "_typing"
-    __name__ = "_idfunc"
-    __qualname__ = "_idfunc"
-
-    def __call__(self, x, /):
-        return x
-
-    def __repr__(self):
-        return "<built-in function _idfunc>"
-
-
-_idfunc = _IdFunc()
+def _idfunc(x, /):
+    return x
 
 
 class TypeVar:
@@ -76,6 +57,9 @@ class TypeVar:
 
     def __init__(self, name, *constraints, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
+        if not isinstance(name, str):
+            raise TypeError("typevar() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
         if infer_variance and (covariant or contravariant):
@@ -296,6 +280,9 @@ scope can be pickled.
 
     def __init__(self, name, *, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
+        if not isinstance(name, str):
+            raise TypeError("paramspec() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
         if infer_variance and (covariant or contravariant):
@@ -393,6 +380,9 @@ class TypeVarTuple:
         raise TypeError("Cannot subclass an instance of TypeVarTuple")
 
     def __init__(self, name):
+        if not isinstance(name, str):
+            raise TypeError("typevartuple() argument 'name' must be str, not %s"
+                            % (type(name).__name__,))
         self._name = name
         def_mod = _caller()
         if def_mod != "typing":
@@ -757,3 +747,4 @@ def _set_function_type_params(func, params):
 
 import _impcore
 _impcore._register_type_alias_type(TypeAliasType)
+_impcore._as_builtins(globals())

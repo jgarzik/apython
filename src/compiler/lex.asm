@@ -136,7 +136,7 @@ END_FUNC lex_emit
 ;; The read may cross the end of the identifier but never the end of the
 ;; buffer: comp.src carries a NUL-padded tail for exactly this.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL lex_keyword
+DEF_FUNC_BARE lex_keyword
     mov eax, TOK_NAME
     cmp rsi, 2
     jb .done
@@ -223,7 +223,7 @@ END_FUNC lex_operator
 ;; everywhere -- but carrying a flag lets the parser test a bit at each
 ;; statement boundary instead of doing a string compare.
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL lex_soft
+DEF_FUNC_BARE lex_soft
     xor eax, eax
     cmp rsi, 1
     je .one
@@ -288,8 +288,14 @@ DEF_FUNC_BARE_LOCAL lex_str_prefix
     cmp al, 'f'
     je .ret_fmt
     cmp al, 'u'
-    je .ret_unicode                     ; u'' records Constant.kind = 'u'
+    je .unicode
     mov rax, -1
+    ret
+
+.unicode:
+    xor eax, eax                        ; U'' is a plain literal
+    cmp byte [rdi], 'u'
+    je .ret_unicode                     ; u'' records Constant.kind = 'u'
     ret
 
 .two:
@@ -535,6 +541,10 @@ DEF_FUNC lex_run, LR_FRAME
     mov dword [r14 + Lexer.indents], 0
     mov dword [r14 + Lexer.alt_indents], 0
     mov dword [r14 + Lexer.async_depth], -1
+    xor eax, eax
+    test rsi, rsi
+    setnz al
+    mov [r14 + Lexer.in_field], eax
     ; A span is a fragment in the middle of a line -- an f-string's replacement
     ; field -- so it does not begin a logical line.  Starting it at one would
     ; read `f'{ x }'`'s leading space as an indent.
@@ -1068,7 +1078,10 @@ DEF_FUNC lex_run, LR_FRAME
     inc r12
 .cont_advance:
     cmp r12, r13
-    jae .cont_eof_nl
+    jb .cont_joined
+    cmp dword [r14 + Lexer.in_field], 0
+    je .cont_eof_nl
+.cont_joined:
     inc dword [r14 + Lexer.lineno]
     mov [r14 + Lexer.line_start], r12
     jmp .scan

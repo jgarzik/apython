@@ -19,21 +19,14 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_strcmp
+extern property_type
+extern str_data_cmp
 extern obj_decref
 extern method_new
-extern builtin_func_new
 extern bool_true
 extern bool_false
 extern set_exception
 extern value_type
-
-section .data
-align 8
-; Cached builtin function singletons for property.setter/getter/deleter
-_prop_setter_cache: dq 0
-_prop_getter_cache: dq 0
-_prop_deleter_cache: dq 0
 
 section .rodata
 descr_func_name: db "__func__", 0
@@ -49,7 +42,7 @@ section .text
 
 ;; ============================================================================
 ;; property_getattr(PyPropertyObject *self, PyObject *name) -> rax = Value
-;; Handles: "setter", "getter", "deleter", "fget", "fset", "fdel"
+;; Handles: "fget", "fset", "fdel"
 ;; ============================================================================
 DEF_FUNC property_getattr
     push rbx
@@ -62,51 +55,30 @@ DEF_FUNC property_getattr
     ; name is a PyStrObject — get its data pointer
     lea rdi, [r12 + PyStrObject.data]
 
-    ; Check "setter"
-    CSTRING rsi, "setter"
-    call ap_strcmp
-    test eax, eax
-    jz .pga_setter
-
-    ; Check "getter"
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "getter"
-    call ap_strcmp
-    test eax, eax
-    jz .pga_getter
-
-    ; Check "deleter"
-    lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "deleter"
-    call ap_strcmp
-    test eax, eax
-    jz .pga_deleter
-
     ; Check "__doc__"
-    lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_doc
 
     ; Check "fget"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fget"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fget
 
     ; Check "fset"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fset"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fset
 
     ; Check "fdel"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "fdel"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pga_fdel
 
@@ -116,28 +88,6 @@ DEF_FUNC property_getattr
     pop rbx
     leave
     ret
-
-.pga_setter:
-    ; Return bound method: method_new(prop_setter_builtin, self)
-    call _get_prop_setter_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    jmp .pga_done
-
-.pga_getter:
-    call _get_prop_getter_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    jmp .pga_done
-
-.pga_deleter:
-    call _get_prop_deleter_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    jmp .pga_done
 
 .pga_fget:
     mov rax, [rbx + PyPropertyObject.prop_get]
@@ -179,69 +129,6 @@ DEF_FUNC property_getattr
     leave
     ret
 END_FUNC property_getattr
-
-;; ============================================================================
-;; Lazy-init helpers for property setter/getter/deleter builtin singletons
-;; Each returns a borrowed ref to a cached PyBuiltinObject.
-;; ============================================================================
-
-;; _get_prop_setter_builtin() -> PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_prop_setter_builtin
-    mov rax, [rel _prop_setter_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _prop_setter_impl]
-    CSTRING rsi, "setter"
-    call builtin_func_new
-    extern property_type
-    lea rcx, [rel property_type]
-    mov [rax + PyBuiltinObject.func_owner], rcx
-    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
-    mov dword [rax + PyObject.ob_ref_shared], 0
-    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    mov [rel _prop_setter_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_prop_setter_builtin
-
-;; _get_prop_getter_builtin() -> PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_prop_getter_builtin
-    mov rax, [rel _prop_getter_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _prop_getter_impl]
-    CSTRING rsi, "getter"
-    call builtin_func_new
-    lea rcx, [rel property_type]
-    mov [rax + PyBuiltinObject.func_owner], rcx
-    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
-    mov dword [rax + PyObject.ob_ref_shared], 0
-    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    mov [rel _prop_getter_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_prop_getter_builtin
-
-;; _get_prop_deleter_builtin() -> PyBuiltinObject* (borrowed)
-DEF_FUNC_LOCAL _get_prop_deleter_builtin
-    mov rax, [rel _prop_deleter_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel _prop_deleter_impl]
-    CSTRING rsi, "deleter"
-    call builtin_func_new
-    lea rcx, [rel property_type]
-    mov [rax + PyBuiltinObject.func_owner], rcx
-    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
-    mov dword [rax + PyObject.ob_ref_shared], 0
-    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    mov [rel _prop_deleter_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_prop_deleter_builtin
 
 ;; ============================================================================
 ;; property_copy(rdi = old, rsi = get_or_0, rdx = set_or_0, rcx = del_or_0)
@@ -354,11 +241,11 @@ DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
 END_FUNC property_copy
 
 ;; ============================================================================
-;; _prop_setter_impl(args, nargs) -> rax = copied property Value or 0
+;; property_method_setter(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
 extern method_one_arg_check
-DEF_FUNC_LOCAL _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC property_method_setter, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.setter() takes no keyword arguments"
@@ -378,13 +265,13 @@ DEF_FUNC_LOCAL _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC _prop_setter_impl
+END_FUNC property_method_setter
 
 ;; ============================================================================
-;; _prop_getter_impl(args, nargs) -> rax = copied property Value or 0
+;; property_method_getter(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC property_method_getter, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.getter() takes no keyword arguments"
@@ -404,13 +291,13 @@ DEF_FUNC_LOCAL _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC _prop_getter_impl
+END_FUNC property_method_getter
 
 ;; ============================================================================
-;; _prop_deleter_impl(args, nargs) -> rax = copied property Value or 0
+;; property_method_deleter(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC property_method_deleter, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.deleter() takes no keyword arguments"
@@ -430,7 +317,7 @@ DEF_FUNC_LOCAL _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
     pop rbx
     leave
     ret
-END_FUNC _prop_deleter_impl
+END_FUNC property_method_deleter
 
 ;; ============================================================================
 ;; descr_func_attr(wrapper, PyStrObject *name) -> Value
@@ -457,7 +344,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov [rbp - DF_NAME], rsi    ; a push here would unalign rsp for ap_strcmp
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_func_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .have
     ; __wrapped__ is the same slot under CPython 3.10's second name, and
@@ -465,7 +352,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_wrapped_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .have
 
@@ -473,7 +360,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_dict_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .get_dict
 
@@ -495,25 +382,25 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_qualname]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_doc]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .forward
     mov rsi, [rbp - DF_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_fwd_module]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jne .none
 
@@ -587,13 +474,13 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     ; Reject __func__ and __wrapped__ (readonly attributes)
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_func_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_readonly
     mov rsi, [rbp - DFS_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_wrapped_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_readonly
 
@@ -601,7 +488,7 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     mov rsi, [rbp - DFS_NAME]
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel descr_dict_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     je .dfs_set_dict
 

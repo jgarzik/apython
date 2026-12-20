@@ -10,6 +10,9 @@
 %include "io.inc"
 
 ; --- from io.asm / io_buffered.asm / io_text_codec.asm / io_text.asm ---
+extern im_n_reduce
+extern im_n_reduce_ex
+extern io_cannot_pickle_fn
 extern dict_set
 extern dict_set_str
 extern io_bases1
@@ -55,8 +58,8 @@ extern im_a_closed
 
 ; --- runtime / objects ---
 extern ap_free
-extern ap_strcmp
-extern add_new_staticmethod
+extern str_data_cmp
+extern dict_add_new
 extern builtin_func_new
 extern property_type
 extern property_construct
@@ -113,7 +116,6 @@ tw_n_fileno:            db "fileno", 0
 tw_n_isatty:            db "isatty", 0
 tw_n_dealloc_warn:      db "_dealloc_warn", 0
 tw_n_repr:              db "__repr__", 0
-tw_n_getstate:          db "__getstate__", 0
 tw_n_iter:              db "__iter__", 0
 tw_n_next:              db "__next__", 0
 tw_n_read1_chk:         db "read1", 0
@@ -158,8 +160,6 @@ tw_reconf_kwnames:
     dq tw_kw_encoding, tw_kw_errors, tw_kw_newline
     dq tw_kw_line_buf, tw_kw_write_thru, 0
 
-tw_msg_bad_nl_type:     db "illegal newline type", 0
-tw_msg_bad_nl_val:      db "illegal newline value", 0
 tw_msg_closed_read_t:   db "read from closed file", 0
 tw_msg_closed_op:       db "I/O operation on closed file.", 0
 tw_msg_closed_tell:     db "tell on closed file", 0
@@ -173,7 +173,6 @@ tw_msg_bad_whence:      db "unsupported whence", 0
 tw_msg_neg_seek:        db "negative seek position", 0
 tw_msg_reconf_read:     db "It is not possible to set the encoding or newline of stream after the first read", 0
 tw_msg_bad_chunk:       db "a strictly positive integer is required", 0
-tw_msg_no_pickle:       db "cannot pickle '_io.TextIOWrapper' object", 0
 tw_msg_str_expected:    db "write() argument must be str", 0
 tw_msg_int_ovf:         db "Python int too large to convert to C int", 0
 tw_msg_repr_lt:         db "<", 0
@@ -227,11 +226,15 @@ DEF_FUNC_LOCAL tw_parse_size_or_none, 8 ; + 1 push = 16, 16-aligned
 END_FUNC tw_parse_size_or_none
 
 ;; ============================================================================
-;; tw_parse_newline(rdi = nl_val) -> eax = TW_NL_* (0..4) or -1 on error
+;; tw_parse_newline(rdi = nl_val, rsi = the function named when it is refused)
+;;   -> eax = TW_NL_* (0..4) or -1 on error
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL tw_parse_newline, 8 ; + 1 push = 16, 16-aligned
+TPN_FUNC  equ 8
+TPN_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL tw_parse_newline, TPN_FRAME
     push rbx
+    mov [rbp - TPN_FUNC], rsi
     mov rbx, rdi
     IS_NONE rbx
     je .tpn_none
@@ -284,22 +287,49 @@ DEF_FUNC_LOCAL tw_parse_newline, 8 ; + 1 push = 16, 16-aligned
     leave
     ret
 .tpn_badtype:
+    mov rdx, [rbp - TPN_FUNC]
+    mov rcx, rbx
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel tw_msg_bad_nl_type]
-    call set_exception
-    mov rax, -1
-    pop rbx
-    leave
-    ret
+    CSTRING rsi, "%s() argument 'newline' must be str or None, not %T"
+    jmp .tpn_raise
 .tpn_badval:
+    mov rdx, rbx
     lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rel tw_msg_bad_nl_val]
-    call set_exception
+    CSTRING rsi, "illegal newline value: %S"
+.tpn_raise:
+    extern exc_format
+    call exc_format
     mov rax, -1
     pop rbx
     leave
     ret
 END_FUNC tw_parse_newline
+
+;; tw_ask_buffer(rdi = self, rsi = a method's name) -> rax = 1 when the
+;;   buffer's method answers with something true, else 0
+;; Fails: -1
+DEF_FUNC_LOCAL tw_ask_buffer
+    push rbx
+    push r12
+    mov rdi, [rdi + PyTextIOWrapperObject.t_buffer]
+    call buf_call_method_0
+    ERR_NULL .fail
+    mov r12, rax
+    mov rdi, rax
+    call obj_is_true            ; err: -1 is this one's too
+    movsxd rbx, eax
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    mov rax, rbx
+    jmp .out
+.fail:
+    mov rax, -1
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tw_ask_buffer
 
 ;; ============================================================================
 ;; tw_configure_inner(rdi = self, rsi = enc_str, rdx = err_str, ecx = nl_mode,
@@ -374,7 +404,7 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     mov rax, [rbx + PyTextIOWrapperObject.t_errors]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel tw_str_strict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .tc_classify_enc
     or dword [rbx + PyTextIOWrapperObject.t_flags], TW_STRICT_ERR
@@ -384,32 +414,17 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     call tw_classify_encoding
     mov [rbx + PyTextIOWrapperObject.t_fast_enc], eax
 
-    ; If seekable and writable and buffer.tell() != 0, tell stateful encoder (BOM)
-    ; Fast encodings (utf-8/ascii/latin-1) are stateless -> skip tell() + encoder!
+    ; Somewhere into the buffer, an encoder is told to write no BOM.  The fast
+    ; encodings have none, but a new wrapper asks for the position all the same.
+    mov ecx, [rbx + PyTextIOWrapperObject.t_flags]
+    and ecx, TW_SEEKABLE | TW_WRITABLE
+    cmp ecx, TW_SEEKABLE | TW_WRITABLE
+    jne .tc_ok
     test eax, eax
+    jz .tc_tell
+    test dword [rbx + PyTextIOWrapperObject.t_flags], TW_OK
     jnz .tc_ok
-    test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
-    jz .tc_ok
-    mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
-    lea rsi, [rel im_n_writable]
-    call buf_call_method_0
-    ERR_NULL .tc_fail
-    mov rdi, rax
-    push rdi
-    sub rsp, 8
-    call obj_is_true            ; err: -1 checked below
-    mov rdx, rax
-    add rsp, 8
-    pop rdi
-    push rdx
-    sub rsp, 8
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rdx
-    cmp rdx, -1
-    je .tc_fail
-    test rdx, rdx
-    jz .tc_ok
+.tc_tell:
     mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
     lea rsi, [rel im_n_tell]
     call buf_call_method_0
@@ -430,6 +445,8 @@ DEF_FUNC_LOCAL tw_configure_inner, TCI_FRAME
     je .tc_fail
     test rdx, rdx
     jz .tc_ok
+    cmp dword [rbx + PyTextIOWrapperObject.t_fast_enc], 0
+    jne .tc_ok
     mov rdi, rbx
     call tw_get_encoder         ; err: ignore LookupError like lib/_io.py
     ERR_NULL .tc_clear_lookup
@@ -587,6 +604,7 @@ DEF_FUNC_LOCAL tw_init_fn, TWI_FRAME_A
     mov rdi, [rbp - TWI_KW_NL]
     test rdi, rdi
     jz .twi_nl_def
+    CSTRING rsi, "TextIOWrapper"
     call tw_parse_newline
     ERR_M1 .twi_fail
     mov [rbp - TWI_NL], rax
@@ -651,24 +669,25 @@ DEF_FUNC_LOCAL tw_init_fn, TWI_FRAME_A
     DECREF_V rdi, rcx
 
 .twi_probe_buf:
-    ; Check seekable and hasattr(buffer, "read1")
-    mov rdi, [rbx + PyTextIOWrapperObject.t_buffer]
+    ; Ask the buffer what it can do, in CPython's order.
+    and dword [rbx + PyTextIOWrapperObject.t_flags], ~(TW_SEEKABLE | TW_TELLING | TW_HAS_READ1 | TW_HAS_READ | TW_WRITABLE)
+    mov rdi, rbx
+    lea rsi, [rel im_n_readable]
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    mov rdi, rbx
+    lea rsi, [rel im_n_writable]
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    test eax, eax
+    jz .twi_ask_seekable
+    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_WRITABLE
+.twi_ask_seekable:
+    mov rdi, rbx
     lea rsi, [rel im_n_seekable]
-    call buf_call_method_0
-    ERR_NULL .twi_fail_drop_cfg
-    mov r12, rax
-    mov rdi, r12
-    call obj_is_true            ; err: -1 checked below
-    push rax
-    sub rsp, 8
-    mov rdi, r12
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
-    cmp rax, -1
-    je .twi_fail_drop_cfg
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~(TW_SEEKABLE | TW_TELLING | TW_HAS_READ1 | TW_HAS_READ)
-    test rax, rax
+    call tw_ask_buffer
+    ERR_M1 .twi_fail_drop_cfg
+    test eax, eax
     jz .twi_chk_read1
     or dword [rbx + PyTextIOWrapperObject.t_flags], (TW_SEEKABLE | TW_TELLING)
 
@@ -837,6 +856,7 @@ DEF_FUNC_LOCAL tw_reconfigure_fn, TWR_FRAME
     mov rdi, [rbp - TWR_KW_NL]
     test rdi, rdi
     jz .twr_keep_nl_mode
+    CSTRING rsi, "reconfigure"
     call tw_parse_newline
     ERR_M1 .twr_fail
     mov [rbp - TWR_NL], rax
@@ -1213,7 +1233,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     jne .ttn_subclass
 
     ; Disable telling during iteration
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    TW_CLEAR rbx, TW_TELLING
 
     ; Fast open check: if t_dec_str is non-empty and unconsumed, stream was open!
     ; (Still verify TW_OK and buffer not closed when buffer is empty or detached.)
@@ -1265,7 +1285,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     call tw_reset_snapshot
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
     jz .ttn_ret_eof
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    TW_SET rbx, TW_TELLING
 .ttn_ret_eof:
     RET_NULL
     pop rbx
@@ -1273,7 +1293,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     ret
 
 .ttn_subclass:
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    TW_CLEAR rbx, TW_TELLING
     mov rdi, rbx
     lea rsi, [rel tw_n_readline]
     call dunder_call_1
@@ -1301,7 +1321,7 @@ DEF_FUNC_LOCAL tw_tp_iternext, 8 ; + 1 push = 16, 16-aligned
     call tw_reset_snapshot
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
     jz .ttn_ret_eof
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    TW_SET rbx, TW_TELLING
     jmp .ttn_ret_eof
 .ttn_sub_drop:
     mov rdi, rdx
@@ -2010,7 +2030,7 @@ DEF_FUNC_LOCAL tw_seek_fn, TSK_FRAME_A
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], rax
     mov rax, [rbp - TSK_LIMBS + 8]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
     ; If chars_to_skip > 0: feed bytes_to_feed and skip chars_to_skip!
     cmp qword [rbp - TSK_LIMBS + 24], 0
@@ -2049,7 +2069,7 @@ DEF_FUNC_LOCAL tw_seek_fn, TSK_FRAME_A
     mov [rbx + PyTextIOWrapperObject.t_snapshot_b], rax
     mov rax, [rbp - TSK_LIMBS + 8]
     mov [rbx + PyTextIOWrapperObject.t_snapshot_flg], rax
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_HAS_SNAPSHOT
+    TW_SET rbx, TW_HAS_SNAPSHOT
 
     mov rcx, [rbp - TSK_LIMBS + 24] ; chars_to_skip
     cmp [r12 + PyStrObject.ob_length], rcx
@@ -2184,10 +2204,14 @@ DEF_FUNC_LOCAL tw_flush_fn, 8   ; + 1 push = 16, 16-aligned
     ERR_NULL .twfl_fail
     DECREF_V rax, rcx
 .twfl_done:
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_TELLING
+    ; telling = seekable, with no moment at which another thread's tell() could
+    ; find it off.
     test dword [rbx + PyTextIOWrapperObject.t_flags], TW_SEEKABLE
-    jz .twfl_ret
-    or dword [rbx + PyTextIOWrapperObject.t_flags], TW_TELLING
+    jz .twfl_not_telling
+    TW_SET rbx, TW_TELLING
+    jmp .twfl_ret
+.twfl_not_telling:
+    TW_CLEAR rbx, TW_TELLING
 .twfl_ret:
     RET_NONE
     pop rbx
@@ -2406,7 +2430,7 @@ DEF_FUNC_LOCAL tw_detach_fn, 8  ; + 1 push = 16, 16-aligned
     test rax, rax
     jz .twdt_detached
     mov qword [rbx + PyTextIOWrapperObject.t_buffer], 0
-    and dword [rbx + PyTextIOWrapperObject.t_flags], ~TW_FAST_BUF
+    TW_CLEAR rbx, TW_FAST_BUF
     pop rbx
     leave
     ret
@@ -2901,21 +2925,6 @@ DEF_FUNC_LOCAL tw_chunk_size_set_fn, 8 ; + 1 push = 16, 16-aligned
     leave
     ret
 END_FUNC tw_chunk_size_set_fn
-
-;; ============================================================================
-;; tw_getstate_fn(rdi = args, rsi = nargs) -> TypeError
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL tw_getstate_fn, 8 ; + 1 push = 16, 16-aligned
-    push rbx
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel tw_msg_no_pickle]
-    call set_exception
-    RET_NULL
-    pop rbx
-    leave
-    ret
-END_FUNC tw_getstate_fn
 
 ;; ============================================================================
 ;; tw_repr_append(rdi = acc str owned, rsi = cstr to append) -> rax = new str or 0
@@ -3430,7 +3439,7 @@ DEF_FUNC io_make_text_types, MTT_FRAME
 
     mov rdi, rbx
     lea rsi, [rel tw_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,        tw_init_fn
     IO_METHOD_KW tw_n_reconfigure, tw_reconfigure_fn
     IO_METHOD im_n_write,          tw_write_fn
@@ -3451,7 +3460,8 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     IO_METHOD tw_n_isatty,         tw_isatty_fn
     IO_METHOD tw_n_dealloc_warn,   tw_dealloc_warn_fn
     IO_METHOD tw_n_repr,           tw_repr_fn
-    IO_METHOD tw_n_getstate,       tw_getstate_fn
+    IO_METHOD im_n_reduce,         io_cannot_pickle_fn
+    IO_METHOD im_n_reduce_ex,      io_cannot_pickle_fn
 
     IO_PROPERTY tw_a_encoding,       tw_encoding_get_fn
     IO_PROPERTY tw_a_errors,         tw_errors_get_fn
@@ -3521,6 +3531,9 @@ DEF_FUNC io_make_text_types, MTT_FRAME
     call obj_decref
 
     mov qword [rbx + PyTypeObject.tp_basicsize], PyTextIOWrapperObject_size
+    mov rdi, rbx
+    extern type_mark_opaque
+    call type_mark_opaque
     mov [rel io_textiowrapper_type], rbx
     mov rax, [rbx + PyTypeObject.tp_dealloc]
     mov [rel tw_base_dealloc], rax
@@ -3579,12 +3592,12 @@ DEF_FUNC_LOCAL tw_set_finalizing
     leave
     ret
 .set_true:
-    or dword [rdi + PyTextIOWrapperObject.t_flags], TW_FINALIZING
+    TW_SET rdi, TW_FINALIZING
     xor eax, eax
     leave
     ret
 .set_false:
-    and dword [rdi + PyTextIOWrapperObject.t_flags], ~TW_FINALIZING
+    TW_CLEAR rdi, TW_FINALIZING
     xor eax, eax
     leave
     ret

@@ -22,6 +22,7 @@ section .text.hot
 
 section .text.hot
 
+extern obj_unary_op
 extern dict_get_mro
 extern dict_get
 extern dict_set
@@ -951,33 +952,17 @@ extern str_from_cstr_heap
     mov rax, [r13 - 8]
     V_TEST_PTR rax, rcx
     ja .ci1_pos_done            ; an int or float immediate: +x is x
-    mov rcx, [rax + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_number]
-    test rcx, rcx
-    jz .ci1_pos_error
-    mov rcx, [rcx + PyNumberMethods.nb_positive]
-    test rcx, rcx
-    jz .ci1_pos_error
-    push rax
-    push rax                    ; twice: keep rsp 16-byte aligned
-    mov rdi, rax                ; a pointer is its own Value
-    call rcx                    ; nb_positive returns a Value, or NULL
-    ERR_PENDING_JUMP
-    test rax, rax
-    jz .ci1_pos_declined        ; a slot may decline; storing the NULL put a
-    mov [r13 - 8], rax          ; raw 0 on the value stack for later to find
-    pop rdi
-    pop rdi                     ; rdi = the operand, still owned
+    mov rdi, rax
+    mov esi, PyNumberMethods.nb_positive
+    CSTRING rdx, "+"
+    call obj_unary_op
+    ERR_NULL_JUMP
+    mov rdi, [r13 - 8]
+    mov [r13 - 8], rax
     DECREF_V_VM rdi, rcx
 
 .ci1_pos_done:
     DISPATCH
-
-.ci1_pos_declined:
-    pop rdi
-    pop rdi
-.ci1_pos_error:
-    RAISE exc_TypeError_type, "bad operand type for unary +"
 
 .ci1_list_to_tuple:
     ; Convert list to tuple

@@ -57,7 +57,7 @@ INT_INLINE_MAX equ 3                         ; limbs that fit the fixed, recycle
 PyIntObject.alloc equ PyIntObject.mpz        ; 0 unless GMP owns the limbs
 PyIntObject.size  equ PyIntObject.mpz + 4    ; signed limb count; its sign is the integer's
 PyIntObject.d     equ PyIntObject.mpz + 8    ; the mpz_t's limb pointer
-INT_MAX_LIMBS  equ 1 << 28                   ; past this a result is refused
+INT_MAX_LIMBS  equ 1 << 30                   ; past this a result is refused
 ; Where GMP takes over from the limb loops in src/pyo/int_limb.asm, in limbs.
 ; Each was measured: below it the call into libgmp costs more than it saves.
 INT_STR_NATIVE_MAX equ 3                     ; decimal conversion: mpz_get_str above
@@ -339,7 +339,10 @@ struc PyDictObject
     .dk_kind:  resd 1     ; +80: 1 while all keys are exact str
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
     .dk_keys_version: resq 1 ; +88: structural key version (insert/delete/clear only)
-    .dk_pad:   resq 2     ; +96..+111: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
+    ; Counts the tables this dict has been given, so that OrderedDict can tell
+    ; that entries moved.  Never initialised here: only a change means anything.
+    .dk_resizes: resq 1   ; +96
+    .dk_pad:   resq 1     ; +104: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
 endstruc
 
 DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
@@ -520,7 +523,8 @@ struc PyCodeObject
     .co_quickened:      resd 1  ; +124: 1 once code_quicken has run on co_code
     .co_linetable:      resq 1  ; +128: ptr to bytes (PEP 626 table) or NULL
     .co_monitoring:     resq 1  ; +136: PyCodeMonitoring* or NULL (PEP 669)
-    .co_code:                   ; +144: bytecode (variable)
+    .co_perf:           resq 1  ; +144: its perf trampoline, or 0 (src/perf.asm)
+    .co_code:                   ; +152: bytecode (variable)
 endstruc
 
 ; PEP 669 per-code monitoring state (attached lazily to PyCodeObject.co_monitoring)
@@ -663,6 +667,19 @@ struc PyMappingProxyObject
     .mp_mapping: resq 1 ; +24: the wrapped dict (owned)
 endstruc
 
+;; What a member descriptor reads, CPython's PyMemberDef type.  Everything from
+;; MD_READONLY up refuses a store and a delete, but for MD_INT.
+MD_OBJECT_EX    equ 0           ; a Value; unset is an AttributeError
+MD_OBJECT       equ 1           ; a Value; unset reads as None
+MD_READONLY     equ 2
+MD_DOUBLE_RO    equ 2           ; a C double
+MD_OBJECT_RO    equ 3           ; a Value; unset reads as None
+MD_BOOL_RO      equ 4           ; a byte
+MD_I64_RO       equ 5           ; a C long
+MD_INT          equ 6           ; a C int, and the one that takes a store
+MD_INT_RO       equ 7           ; a C int
+MD_ACCESSOR     equ 8           ; md_offset is an owned getset that answers for it
+
 struc PyMemberDescrObject
     OB_HEAD
     ; The byte offset of the slot within an instance.  NEGATIVE for a slot at
@@ -673,7 +690,7 @@ struc PyMemberDescrObject
     ; The class it was built for, borrowed -- the type owns the dict that
     ; owns this.  Only the repr reads it: "<member 'x' of 'S' objects>".
     .md_owner:  resq 1  ; +40
-    .md_nullable: resq 1 ; 0 = T_OBJECT_EX, 1 = nullable T_OBJECT, 2 = readonly T_DOUBLE
+    .md_nullable: resq 1 ; +48: an MD_* kind
     .md_doc:    resq 1  ; +56: optional C string docstring ptr, or 0
 endstruc
 
@@ -851,6 +868,7 @@ struc PyGenObject
     .gi_qualname: resq 1     ; +88: writable __qualname__ override (owned str or 0)
     .ag_running_async: resq 1 ; +96: 1 while an async gen awaitable is active
     .cr_origin: resq 1       ; +104: origin tuple for coroutines (owned), or 0
+    .ag_closed: resq 1       ; +112: 1 once aclose() began or the body ended
 endstruc
 
 ; File object (for sys.stdout, sys.stderr, sys.stdin)
@@ -988,7 +1006,42 @@ struc PyHeapType
     .ht_structseq: resq 1
     .ht_qualname:  resq 1
     .ht_init_func: resq 1   ; 0=unspecializable, 1=trivial object.__init__, else borrowed PyFuncObject*
+    .ht_keys:      resq 1   ; owned InstKeys*, 0 until an instance needs one
 endstruc
+
+; The attributes of a plain instance (src/pyo/instance_values.asm).  InstKeys
+; is the attribute names of a type in the order its instances set them;
+; InstValues is the values of the first `count` of them for one instance.
+INST_KEYS_MAX equ 30
+struc InstKeys
+    .count:  resd 1
+    .misses: resd 1         ; what setting names in another order has cost
+    .names:  resq INST_KEYS_MAX     ; owned, interned PyStrObject*
+endstruc
+struc InstValues
+    .count:    resd 1
+    .capacity: resd 1
+    .values:                ; Value[capacity], the first count of them set
+endstruc
+INST_VALUES_TAG equ 1       ; added to an InstValues* in an inst_dict word
+
+; In the inline caches (ic_guards.inc): the flag on an attribute index that is
+; one into the InstKeys, and where LOAD_ATTR_METHOD_WITH_VALUES keeps whether
+; the method's name is among them.
+IC_INDEX_IN_KEYS  equ 0x8000
+IC_METHOD_IN_KEYS equ 14
+
+; IF_INST_NOT_PLAIN type, label
+; On to the label unless instances of this type are a header and the word for
+; their __dict__: no __slots__, and nothing of a builtin base's.
+%macro IF_INST_NOT_PLAIN 2
+    cmp qword [%1 + PyTypeObject.tp_dictoffset], PyInstanceObject.inst_dict
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_basicsize], PyInstanceObject_size
+    jne %2
+    cmp qword [%1 + PyTypeObject.tp_tailslots], 0
+    jne %2
+%endmacro
 
 HT_INIT_TRIVIAL     equ 1
 HT_QUALNAME         equ PyHeapType.ht_qualname
@@ -1283,6 +1336,17 @@ TYPE_FLAG_MUTABLE_TYPE     equ (1 << 35)
 TYPE_FLAG_HAS_ABSTRACTMETHODS equ (1 << 36)
 TYPE_FLAG_EXC_SUBCLASS        equ (1 << 37)
 TYPE_FLAG_IMMUTABLETYPE       equ (1 << 38)
+; A heaptype that stands for one of CPython's C types and keeps more than its
+; dict and slots show: object.__reduce_ex__ refuses it and what derives from it.
+TYPE_FLAG_OPAQUE_BIT          equ 39
+TYPE_FLAG_OPAQUE              equ (1 << TYPE_FLAG_OPAQUE_BIT)
+; A heap type whose tp_name has its module in front, as a static type's has;
+; its __name__ is what follows the last dot.
+TYPE_FLAG_MODULE_IN_NAME      equ (1 << 41)
+; A static type whose dict has a __format__ that is not the spec
+; mini-language's.  It is bit 8 of the upper half.
+TYPE_FLAG_OWN_FORMAT_HI       equ (1 << 8)
+TYPE_FLAG_OWN_FORMAT          equ (TYPE_FLAG_OWN_FORMAT_HI << 32)
 
 TYPE_FLAG_BUILTIN_SUB_MASK equ \
     (TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \
@@ -1302,6 +1366,15 @@ PY_EQ equ 2
 PY_NE equ 3
 PY_GT equ 4
 PY_GE equ 5
+
+; What obj_search answers.
+SEARCH_CONTAINS equ 0
+SEARCH_COUNT    equ 1
+SEARCH_INDEX    equ 2
+
+; An operator index past the opcode's own: obj_binary_op's for divmod().
+NB_DIVMOD equ 26
+NB_CONCAT equ 0x100             ; a flag: name the failure as a concatenation
 
 ;; ============================================================================
 ;; PyFrame
@@ -1400,6 +1473,10 @@ TC_OWNER     equ 32
 TC_SEQ       equ 40             ; 64-bit seqlock counter (even=stable, odd=writing)
 TC_ENTRY     equ 64
 TC_SHIFT     equ 6
+
+; A request above this many bytes asks the system whether it can be met
+; (mem_fits) before it is made; below it there is always room.
+MEM_ASK equ 1 << 20
 
 ; The frame pool: four size classes, each a singly-linked freelist whose next
 ; link lives in the block's first word, capped so a burst of deep recursion
@@ -1501,6 +1578,7 @@ struc PyExceptionObject
     .exc_args:      resq 1  ; +64: ptr to args tuple or NULL
     .exc_dict:      resq 1  ; +72: ptr to instance dict or NULL (for custom attrs)
     .exc_suppress:  resq 1  ; +80: __suppress_context__ (set by `raise .. from`)
+    .exc_fields:    resq 1  ; +88: ptr to a dict of assigned members or NULL
 endstruc
 
 ; OSError's native fields follow the BaseException header.
@@ -1524,7 +1602,8 @@ struc PyExceptionGroupObject
     .exc_args:      resq 1  ; +64
     .exc_dict:      resq 1  ; +72: ptr to instance dict or NULL
     .exc_suppress:  resq 1  ; +80: __suppress_context__
-    .eg_exceptions: resq 1  ; +88: tuple of sub-exceptions
+    .exc_fields:    resq 1  ; +88
+    .eg_exceptions: resq 1  ; +96: tuple of sub-exceptions
 endstruc
 
 ; Identical traceback entries printed before "[Previous line repeated N more
@@ -1574,10 +1653,30 @@ struc PyBuiltinObject
 endstruc
 
 BF_KWARGS             equ 1
+BF_REQUIRED           equ 2   ; keywords may make up min_args, and the one missing is named
+BF_DEFINING           equ 4   ; binding it makes a builtin_method (BAR_DEFINING)
+BF_BOUND              equ 8   ; it was bound before, so BF_DEFINING is settled
+BF_STATIC             equ 16  ; a static method of a type: its __self__ is None
+; The upper half says where its parameters are named (builtin_check_keywords):
+; 0 not looked up, 1 nowhere, else a row of builtins_doc_table and 2.
+BF_ROW_SHIFT          equ 32
+; max_args of a builtin registered with no counts and not yet called: the first
+; call looks CPython's limit up (builtin_resolve_arity).  The specialized call
+; paths leave such a one alone, so to them it is never seen.
+BUILTIN_MAX_UNKNOWN   equ -0x40000000
 
 BUILTIN_KIND_FUNCTION equ 0
 BUILTIN_KIND_METHOD   equ 1
 BUILTIN_KIND_WRAPPER  equ 2
+; What a slot wrapper takes besides self, by CPython's wrapper function for the
+; slot.  GAP is the wording of PyArg_UnpackTuple given an empty name.
+WRAP_NONE             equ 1
+WRAP_ONE              equ 2
+WRAP_ONE_GAP          equ 3
+WRAP_REPEAT           equ 4   ; WRAP_ONE_GAP where the slot is a sequence's
+WRAP_ONE_OR_TWO       equ 5
+WRAP_TWO              equ 6
+WRAP_ANY              equ 7
 ; Wrapped in a classmethod or a staticmethod, so it belongs to the TYPE
 ; rather than to an instance: int.from_bytes, float.fromhex, dict.fromkeys,
 ; str.maketrans.  CPython's METH_CLASS and METH_STATIC both repr this way --

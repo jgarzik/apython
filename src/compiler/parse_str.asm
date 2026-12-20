@@ -414,6 +414,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, r13
     mov rsi, r12
     sub rsi, r13
+    jz .named_malformed                 ; "\N{}", and the '}' is not part of it
     inc r12
     mov [rbp - PSE_P], r12
     call uniname_lookup
@@ -577,6 +578,77 @@ DEF_FUNC par_escape_one, PSE_FRAME
 END_FUNC par_escape_one
 
 ;; ============================================================================
+;; par_check_utf8(Comp *c, Token *t, const char *start, const char *end)
+;;   -> eax = 1, what a string token has between its quotes is UTF-8, or 0 with
+;;      the error recorded
+;; ============================================================================
+PCU_TOK   equ 8
+PCU_START equ 16
+PCU_END   equ 24
+PCU_FRAME equ 24            ; + 1 push = 32, 16-aligned
+global par_check_utf8
+DEF_FUNC par_check_utf8, PCU_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - PCU_TOK], rsi
+    mov [rbp - PCU_START], rdx
+    mov [rbp - PCU_END], rcx
+    mov rdi, rdx
+    mov rsi, rcx
+    sub rsi, rdx
+    extern bytes_utf8_check
+    call bytes_utf8_check
+    cmp rax, -1
+    je .good
+    mov rsi, [rbp - PCU_START]
+    lea rdx, [rsi + rax]
+    mov rax, [rbp - PCU_TOK]
+    mov r8d, [rax + Token.lineno]
+    mov r9d, [rax + Token.col]
+    mov rdi, rbx
+    mov rcx, [rbp - PCU_END]
+    extern comp_error_bad_utf8
+    call comp_error_bad_utf8
+    mov rdi, [rbp - PCU_TOK]
+    call par_token_end
+    mov [rbx + Comp.err + CompErr.end_lineno], eax
+    mov [rbx + Comp.err + CompErr.end_col], edx
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.good:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC par_check_utf8
+
+;; ============================================================================
+;; par_token_end(Token *t) -> eax = the line it ends on, edx = the column past it
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL par_token_end
+    mov eax, [rdi + Token.lineno]
+    mov edx, [rdi + Token.col]
+    mov rsi, [rdi + Token.start]
+    mov ecx, [rdi + Token.len]
+    add rcx, rsi
+.byte:
+    cmp rsi, rcx
+    jae .done
+    inc edx
+    cmp byte [rsi], 10
+    jne .next
+    inc eax
+    xor edx, edx
+.next:
+    inc rsi
+    jmp .byte
+.done:
+    ret
+END_FUNC par_token_end
+
+;; ============================================================================
 ;; par_string_body(Comp *c, Token *t, Buf *out) -> rax = 1 ok, 0 error
 ;;
 ;; Decodes one string token into `out`.  The token still carries its prefix and
@@ -655,98 +727,13 @@ DEF_FUNC_LOCAL par_string_body, PB_FRAME
     ; byte sequences in in-memory compile(b"'\xff'", ...) raise SyntaxError.
     cmp qword [rbp - PB_BYTES], 0
     jne .loop
-    mov rcx, r12
-.pb_u8_loop:
-    cmp rcx, r13
-    jae .loop
-    movzx eax, byte [rcx]
-    test al, 0x80
-    jz .pb_u8_1
-    cmp al, 0xC2
-    jb .pb_u8_bad
-    cmp al, 0xE0
-    jb .pb_u8_2
-    cmp al, 0xF0
-    jb .pb_u8_3
-    cmp al, 0xF5
-    jae .pb_u8_bad
-    lea r8, [rcx + 4]
-    cmp r8, r13
-    ja .pb_u8_bad
-    movzx edx, byte [rcx + 1]
-    mov r9d, edx
-    and r9d, 0xC0
-    cmp r9d, 0x80
-    jne .pb_u8_bad
-    cmp al, 0xF0
-    jne .pb_u8_4hi
-    cmp dl, 0x90
-    jb .pb_u8_bad
-.pb_u8_4hi:
-    cmp al, 0xF4
-    jne .pb_u8_4tail
-    cmp dl, 0x90
-    jae .pb_u8_bad
-.pb_u8_4tail:
-    movzx edx, byte [rcx + 2]
-    and edx, 0xC0
-    cmp edx, 0x80
-    jne .pb_u8_bad
-    movzx edx, byte [rcx + 3]
-    and edx, 0xC0
-    cmp edx, 0x80
-    jne .pb_u8_bad
-    add rcx, 4
-    jmp .pb_u8_loop
-.pb_u8_3:
-    lea r8, [rcx + 3]
-    cmp r8, r13
-    ja .pb_u8_bad
-    movzx edx, byte [rcx + 1]
-    mov r9d, edx
-    and r9d, 0xC0
-    cmp r9d, 0x80
-    jne .pb_u8_bad
-    cmp al, 0xE0
-    jne .pb_u8_3sur
-    cmp dl, 0xA0
-    jb .pb_u8_bad
-.pb_u8_3sur:
-    cmp al, 0xED
-    jne .pb_u8_3tail
-    cmp dl, 0xA0
-    jae .pb_u8_bad
-.pb_u8_3tail:
-    movzx edx, byte [rcx + 2]
-    and edx, 0xC0
-    cmp edx, 0x80
-    jne .pb_u8_bad
-    add rcx, 3
-    jmp .pb_u8_loop
-.pb_u8_2:
-    lea r8, [rcx + 2]
-    cmp r8, r13
-    ja .pb_u8_bad
-    movzx edx, byte [rcx + 1]
-    and edx, 0xC0
-    cmp edx, 0x80
-    jne .pb_u8_bad
-    add rcx, 2
-    jmp .pb_u8_loop
-.pb_u8_1:
-    inc rcx
-    jmp .pb_u8_loop
-.pb_u8_bad:
-    mov rax, [rbp - PB_TOK]
-    mov r8d, [rax + Token.lineno]
-    mov r9d, [rax + Token.col]
     mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rcx
+    mov rsi, [rbp - PB_TOK]
+    mov rdx, r12
     mov rcx, r13
-    extern comp_error_bad_utf8
-    call comp_error_bad_utf8
-    jmp .failed
+    call par_check_utf8
+    test eax, eax
+    jz .failed
 
 .loop:
     mov r12, [rbp - PB_P]
@@ -1027,7 +1014,12 @@ DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     test eax, eax
     jz .fail
     cmp qword [rbp - PFA_BUF + Buf.len], 0
+    jne .have_text
+    ; No text, no piece -- but a tree says where a merged one begins and ends,
+    ; so _ast_build gets this one, and drops it after.
+    cmp dword [rbx + Comp.want_ast], 0
     je .empty_plain
+.have_text:
     mov rdi, [rbp - PFA_BUF + Buf.data]
     mov rsi, [rbp - PFA_BUF + Buf.len]
     call comp_intern
@@ -1118,6 +1110,7 @@ PEE_LEN   equ 24
 PEE_WHY   equ 32
 PEE_BYTES equ 40
 PEE_MSG   equ 48            ; the message buffer
+PEE_TOK   equ 56
 PEE_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     push rbx
@@ -1128,6 +1121,37 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     mov [rbp - PEE_LEN], rcx
     mov [rbp - PEE_WHY], r8
     mov [rbp - PEE_BYTES], r9
+    test r9, r9
+    jnz .pee_counted
+    ; The codec gets the content with each character past ASCII written as an
+    ; escape of ten, and a backslash before one of them as one of six.
+    lea rdx, [rsi + rdx]                ; the backslash
+.pee_count:
+    cmp rsi, rdx
+    jae .pee_counted
+    movzx eax, byte [rsi]
+    inc rsi
+    cmp al, 92
+    jne .pee_plain
+    movzx eax, byte [rsi]
+    test al, al
+    js .pee_backslash
+    inc rsi                             ; what it escapes is ASCII
+    jmp .pee_count
+.pee_backslash:
+    add qword [rbp - PEE_POS], 5
+    jmp .pee_count
+.pee_plain:
+    cmp al, 0x80
+    jb .pee_count
+    cmp al, 0xC0
+    jae .pee_lead
+    dec qword [rbp - PEE_POS]
+    jmp .pee_count
+.pee_lead:
+    add qword [rbp - PEE_POS], 9
+    jmp .pee_count
+.pee_counted:
 
     call comp_msg_start
     mov [rbp - PEE_MSG], rax
@@ -1176,12 +1200,29 @@ DEF_FUNC_LOCAL par_escape_error, PEE_FRAME
     ; The span is the whole string token, which is the one the parser is on.
     mov rdi, rbx
     call par_peek
+    mov [rbp - PEE_TOK], rax
+    mov rdi, rax
+    call par_token_end
+    mov r9d, eax
+    mov r10d, edx
+    mov rdi, [rbp - PEE_TOK]
+    mov ecx, [rdi + Token.lineno]
+    mov r8d, [rdi + Token.col]
+    ; An f-string's pieces are decoded once its closing quotes are read.
+    test word [rdi + Token.flags], TF_STR_FMT
+    jz .pee_spanned
+    mov rax, [rdi + Token.start]
+    mov esi, [rdi + Token.len]
+    movzx edi, byte [rax + rsi - 1]
+    mov ecx, r9d
+    lea r8d, [r10d - 1]
+    cmp [rax + rsi - 2], dil
+    jne .pee_spanned
+    cmp [rax + rsi - 3], dil
+    jne .pee_spanned
+    sub r8d, 2
+.pee_spanned:
     mov rdx, [rbp - PEE_MSG]            ; the message
-    mov ecx, [rax + Token.lineno]
-    mov r8d, [rax + Token.col]
-    mov r9d, ecx
-    mov r10d, [rax + Token.len]
-    add r10d, r8d
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     call comp_error_span

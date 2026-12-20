@@ -58,6 +58,7 @@ Trade-offs that shape the rest of this document:
 | `src/include/` | Struct layouts (`object.inc`, `threadstate.inc`) and macros (`macros.inc`, `value.inc`, `sync.inc`) |
 | `src/*.asm` | Runtime services: allocator, GC, synchronization, import, marshal, slots, tracebacks, tracing |
 | `stdlib/`, `lib/` | CPython's `Lib/`, and Python stand-ins for its C modules |
+| `vendor/` | libmpdec, unmodified C, built and linked in under `decimal` |
 
 No hand-written `.asm` file exceeds 128 KB; split a file along an existing
 seam before it reaches the cap.
@@ -95,6 +96,25 @@ Layout facts that code elsewhere depends on:
 - **Weak references** hold a borrowed referent that is zeroed on death. Links
   live in a side table, and `obj_dealloc` consults it only while any weak
   reference is live.
+
+### Instance attributes
+
+The `__dict__` word of a plain instance (a header and that word: no
+`__slots__`, no builtin base) is 0, a dict, or a tagged pointer to an
+`InstValues` block that holds only the values. The names are in the type's
+`InstKeys`, which only grows, so an index means the same name for the life of
+the type, and a block always holds the type's first names in order
+(`src/pyo/instance_values.asm`).
+
+- `LOAD_INST_DICT` replaces a block by a private dict, so code that uses it
+  needs to know nothing of blocks. Only hot paths read the word with
+  `LOAD_INST_WORD` and handle the block themselves.
+- Blocks are made and changed only while the process has one thread. With
+  more, they are only exchanged for dicts, under a lock.
+- The dict that replaces a block has the same order, so an index in an inline
+  cache (`IC_INDEX_IN_KEYS`) is good for both.
+- A method cache records at install time whether the name is in `InstKeys`.
+  Adding a name there that the type defines changes the type's version.
 
 ## Eval loop
 
@@ -148,6 +168,11 @@ Callee-saved registers hold VM state across the direct-threaded dispatch loop:
   clearing the last copies them back. The thunk un-fuses superinstructions
   and de-specializes call and iteration opcodes so every event is observed,
   then reaches the handler through `opcode_table_real`.
+- **Frames for `perf`.** A Python call normally pushes no machine frame, so a
+  profiler sees one eval loop. With `-X perf` or
+  `sys.activate_stack_trampoline("perf")`, `eval_frame_inline` makes each call a
+  real one through a few bytes of code that belong to its code object, which
+  `/tmp/perf-PID.map` names (`src/perf.asm`).
 
 ## Per-thread state
 
@@ -173,9 +198,22 @@ core, `src/attach.asm` thread attachment and fork safety, and
 - **Biased reference counting.** The owning thread increments and decrements
   `ob_ref_local` non-atomically. Other threads update `ob_ref_shared`
   atomically; a remote decrement that goes negative queues the object to its
-  owner for merging. Shared callables, types, and descriptors move to
-  per-thread refcount shards to avoid contention. Static singletons, built-in
-  methods, and interned strings are immortal.
+  owner for merging, or merges it on the spot if the owner is detached. Shared
+  callables, types, and descriptors move to per-thread refcount shards to
+  avoid contention, and then die only at a collection; nested functions never
+  do, since they are made to be dropped. A code constant that several threads
+  load is sharded too (`rc_share_const_p`), if its type cannot run code when it
+  dies. Static singletons, built-in methods,
+  and interned strings are immortal.
+- **Finalizers and held locks.** CPython runs a finalizer in the thread that
+  dropped the last reference. Here a merge runs it in the owner, which may hold
+  a Python lock the finalizer wants. `ThreadState.ts_locks_held` counts those
+  locks, and an owner merges (`brc_drain_if_safe`) only when it holds none;
+  releasing the last raises `EB_BRC_MERGE` again. A lock that another thread
+  releases is a signal, not mutual exclusion, and stops being counted. Enter a
+  wait of unbounded length through `ALLOW_THREADS_BEGIN_WAIT` or
+  `BLOCKING_WAIT_CALL`, which merge first: an object still queued when its
+  owner blocks outlives its last reference for the whole wait.
 - **Adaptive asymmetric biased object locks.** `OBJ_LOCK` guards each mutable
   container and user instance as a strictly leaf critical section (never held
   across a Python callback, a blocking syscall, or a decref that may reach
@@ -189,7 +227,7 @@ core, `src/attach.asm` thread attachment and fork safety, and
   threshold are bulk-revoked so future allocations start pre-inflated and
   pre-existing handed-off objects inflate without further `membarrier` IPIs.
 - **Concurrent inline caches and type cache.** Inline caches (including
-  `OP_LOAD_ATTR_SLOT` for `__slots__` reads) stay active with threads running.
+  `OP_LOAD_ATTR_SLOT` for `__slots__` reads and `OP_LOAD_ATTR_MODULE`) stay active with threads running.
   Cold installs serialize under `ic_spec_lock` and publish once. Lock-free
   readers bracket IC and seqlock-guarded `type_lookup_cached` reads with
   `ts_ic_active` (`IC_READ_LOCK_VM`), a thread-local store; rare mutators
@@ -201,8 +239,9 @@ core, `src/attach.asm` thread attachment and fork safety, and
   `ts_gen0` list and promote to shared shards if the object becomes shared or
   during collection. The cycle collector stops the world for reachability,
   snapshot, and weakref detach; weakref callbacks, finalizers, and `tp_clear`
-  run afterward with the world started. While threaded, an automatic collection
-  is deferred to the next eval-breaker check so it never runs under a leaf lock.
+  run afterward with the world started. An automatic collection waits for the
+  next eval-breaker check, so it never runs under a leaf lock or halfway
+  through native code.
 - **Eval-breaker checks.** `CHECK_EVAL_SIGNALS` polls on `RESUME`, backward
   jumps, and call returns. Long native loops (the regex engine, sort) poll
   too. Signal handlers run on the main thread.
@@ -276,17 +315,43 @@ reservation, with per-thread caches and a libc fallback for large blocks. A
 block recycled through a free list is not a freed block, so memory checkers
 need `APYTHON_MALLOC=libc`.
 
+The reservation would count against `RLIMIT_AS`, so it is sized by that limit,
+shrinks when `setrlimit` lowers it, and gives back what no pool has used when
+libc has nothing left (`ap_span_give`).
+
+`ap_malloc` does not fail. When libc refuses a block, a piece of a reserve is
+unmapped to make room and `EB_NO_MEMORY` is set, which raises `MemoryError` at
+the thread's next check of the eval breaker. The collector maps the reserve
+again when it can; the process ends only if every piece is gone. The collector
+itself uses the reserve for its tables without raising. A size that comes
+from the running program (`bytes(n)`, `s.ljust(n)`, a length in a pickle, a
+list that has doubled again) is therefore asked about first, with `mem_fits`
+or `mem_fits_values`, which raise `MemoryError`. Asking costs nothing below
+`MEM_ASK`. A function that grows a table returns the failure and leaves the
+table as it was; a loop that appends to a list it is building checks each
+append (`list_append_own`).
+
 Reference counting frees most objects immediately. `src/gc.asm` is a
 generational cycle collector for the rest. A type that sets
 `TYPE_FLAG_HAVE_GC` must allocate every instance with `gc_alloc`, free with
 `gc_dealloc`, and track it; a mixed type corrupts the heap, because
-`gc_dealloc` backs up over the GC head.
+`gc_dealloc` backs up over the GC head. `gc_alloc` counts allocations, except
+those a free list serves, and `gc_collect_auto` picks the generation by
+CPython's rules; a full pass also waits until the long-lived objects have grown
+by a quarter.
 
 ## Standard library and import
 
 `stdlib/` is CPython's `Lib/`, vendored unmodified. `lib/` follows it on
 `sys.path` and holds Python stand-ins for CPython's C modules, so nothing in
 `lib/` can shadow a vendored module.
+
+A stand-in ends with `_impcore._as_builtins(globals())`. Each function that
+`src/builtins/doc.asm` lists for the module becomes a
+`builtin_function_or_method` around the Python one. It then does not bind when
+a class holds it, as `selectors` holds `select.select`, and its docstring,
+signature and argument errors are CPython's. Tracebacks leave out the files
+right in `lib/`, as CPython's have no entry for C.
 
 A C-library module is usually split in two: a native core in `src/modules/`
 (`_<name>core`) that owns syscalls, C ABIs, and hot loops, and a Python
@@ -298,6 +363,10 @@ fast path and a bootstrap finder for the modules needed before `importlib`
 exists. apython reads and writes `.pyc` files under its own `apython-312`
 cache tag, so it never shares compiled bytecode with a CPython using the same
 directories.
+
+The program itself, whether a file, standard input, or `-c`, is compiled after
+`site` has run, so its `SyntaxError` reaches a `sys.excepthook` that `site`
+set, and its coding line may name a codec that `site` registered.
 
 ## Source compiler
 
@@ -316,6 +385,12 @@ directories.
   exists, so they never raise. They record the first error with
   `comp_error()` and return `0`; `compile.asm` installs the exception after
   freeing the arenas.
+- **A refused source is parsed again, for its message.** The parser stops
+  where it can go no further, which is seldom what CPython complains of.
+  `synerr.asm` runs CPython's grammar with its rules for mistakes, from
+  tables that `make regen` builds out of `synerr.gram`, and what it finds
+  replaces the error. It never runs for a source that compiles, and the
+  messages in `parse*.asm` stand only where it finds nothing.
 - **Arenas, not refcounts.** AST nodes are fixed-size records addressed by
   index, and constants live in an object arena. `CompUnit.names` and
   `.consts` borrow from that arena; enter values through `comp_intern_cstr`

@@ -253,22 +253,10 @@ DEF_FUNC_LOCAL sq_traverse, 8           ; + 3 pushes = 32, 16-aligned
     jmp .buf_loop
 
 .v_type:
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PySimpleQueueObject_size
-.tail_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .tail_loop
-
-.done:
+    mov rdi, rbx
+    mov esi, PySimpleQueueObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop r13
     pop r12
     pop rbx
@@ -711,7 +699,7 @@ DEF_FUNC_LOCAL sq_method_get, SMG_FRAME
     mov [rbp - SMG_TS + 8], rdx
 
 .wait_loop:
-    ALLOW_THREADS_BEGIN
+    ALLOW_THREADS_BEGIN_WAIT
     cmp qword [rbp - SMG_HASTMO], 0
     je .wait_forever
     mov rdi, [rbx + PySimpleQueueObject.sq_sem]
@@ -1057,7 +1045,7 @@ simplequeue_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in queue_module_create)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC | TYPE_FLAG_OPAQUE ; tp_flags
     dq 0                                ; tp_bases
     dq sq_traverse                      ; tp_traverse
     dq sq_clear_slot                    ; tp_clear

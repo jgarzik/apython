@@ -18,8 +18,10 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "builtindoc.inc"
 %include "value.inc"
 
+extern str_intern_steal
 extern dict_get_mro
 extern dict_set
 extern dict_set_str
@@ -29,7 +31,7 @@ extern str_from_cstr
 extern user_type_metatype
 extern func_type
 extern method_new
-extern ap_strcmp
+extern str_data_cmp
 extern str_type
 extern dict_new
 extern dict_del_opt
@@ -138,7 +140,7 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
 END_FUNC tya_fetch
 
 ;; CPython's Py_TPFLAGS_*, for the bits this tree can answer honestly.
-CPY_TPFLAGS_COMPAT                 equ 0x00000002
+CPY_TPFLAGS_STATIC_BUILTIN         equ 0x00000002
 CPY_TPFLAGS_SEQUENCE               equ 0x00000020
 CPY_TPFLAGS_MAPPING                equ 0x00000040
 CPY_TPFLAGS_DISALLOW_INSTANTIATION equ 0x00000080
@@ -159,6 +161,16 @@ CPY_TPFLAGS_UNICODE_SUBCLASS       equ 0x10000000
 CPY_TPFLAGS_DICT_SUBCLASS          equ 0x20000000
 CPY_TPFLAGS_BASE_EXC_SUBCLASS      equ 0x40000000
 CPY_TPFLAGS_TYPE_SUBCLASS          equ 0x80000000
+
+;; Types whose instances the collector visits in CPython and not here.
+section .data
+align 8
+tcf_gc_types:
+    dq getset_descr_type, member_descr_type, mappingproxy_type
+    dq sre_match_type, sre_pattern_type, array_type, thread_lock_type, 0
+section .text
+extern getset_descr_type, member_descr_type, mappingproxy_type
+extern sre_match_type, sre_pattern_type, array_type, thread_lock_type
 
 ;; TGF_BIT ours, theirs -- copy one flag across, ecx holding this type's.
 %macro TGF_BIT 2
@@ -279,7 +291,7 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     mov rcx, [rdi + PyTypeObject.tp_flags]
     ; READY, and the compatibility bit every CPython type carries.  A type
     ; that can be asked for its flags at all is ready by construction here.
-    mov eax, CPY_TPFLAGS_READY | CPY_TPFLAGS_COMPAT
+    mov eax, CPY_TPFLAGS_READY
 
     test ecx, TYPE_FLAG_HEAPTYPE
     jz .tcf_static
@@ -293,6 +305,14 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     ; A static type is immutable unless TYPE_FLAG_MUTABLE_TYPE is set, and
     ; CPython stamps VALID_VERSION_TAG on the ones it has readied.  A static
     ; type with no tp_new disallows instantiation.
+    mov r12d, eax
+    extern type_has_heap_twin
+    call type_has_heap_twin
+    test eax, eax
+    mov eax, CPY_TPFLAGS_HEAPTYPE
+    mov edx, CPY_TPFLAGS_STATIC_BUILTIN
+    cmovz eax, edx
+    or eax, r12d
     or eax, CPY_TPFLAGS_VALID_VERSION_TAG
     mov rdx, TYPE_FLAG_MUTABLE_TYPE
     test rcx, rdx
@@ -301,6 +321,8 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
 .tcf_static_new:
     cmp qword [rbx + PyTypeObject.tp_new], 0
     jne .tcf_after_heap
+    test ecx, TYPE_FLAG_METATYPE
+    jnz .tcf_after_heap
     or eax, CPY_TPFLAGS_DISALLOW_INSTANTIATION
 .tcf_after_heap:
 
@@ -312,8 +334,21 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     jnz .tcf_no_base
     or eax, CPY_TPFLAGS_BASETYPE
 .tcf_no_base:
-    test ecx, TYPE_FLAG_HAVE_GC
+    ; object() itself is tracked here; its class says it is not.  These are the
+    ; other way round: what CPython's refer to, ours hold in another way.
+    IS_TYPE rbx, object_type
+    je .tcf_no_gc
+    test ecx, TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
+    jnz .tcf_gc
+    lea rdx, [rel tcf_gc_types]
+.tcf_gc_scan:
+    mov rsi, [rdx]
+    add rdx, 8
+    test rsi, rsi
     jz .tcf_no_gc
+    cmp rsi, rbx
+    jne .tcf_gc_scan
+.tcf_gc:
     or eax, CPY_TPFLAGS_HAVE_GC
 .tcf_no_gc:
 
@@ -372,6 +407,7 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     test eax, eax
     jz .tcf_no_exc
     or r12d, CPY_TPFLAGS_BASE_EXC_SUBCLASS
+    and r12d, ~CPY_TPFLAGS_DISALLOW_INSTANTIATION   ; made through tp_call here
 .tcf_no_exc:
     test r12d, CPY_TPFLAGS_LONG_SUBCLASS
     jnz .tcf_no_long
@@ -977,7 +1013,7 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
     jmp .tsb_fail
 .tsb_final_err:
-    mov rdi, [rbx + PyTypeObject.tp_name]
+    mov rdi, rbx
     extern set_final_base
     call set_final_base
     jmp .tsb_fail
@@ -1209,7 +1245,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1223,7 +1259,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1234,7 +1270,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__bases__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1252,7 +1288,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1276,7 +1312,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1288,7 +1324,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1297,7 +1333,7 @@ DEF_FUNC type_setattr
     push rsi
     push rdx
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     pop rdx
     pop rsi
     test eax, eax
@@ -1316,19 +1352,19 @@ DEF_FUNC type_setattr
     push rdx
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ts_special_audit_emit
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ts_special_audit_emit
     mov rax, [rsp + 8]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .ts_special_audit_skip
 .ts_special_audit_emit:
@@ -1523,6 +1559,14 @@ DEF_FUNC type_setattr
     sub rcx, PyStrObject.data
     mov rdi, rcx
     call obj_decref
+    mov rax, TYPE_FLAG_MODULE_IN_NAME
+    test [rbx + PyTypeObject.tp_flags], rax
+    jz .ts_rename_done
+    not rax
+    lock and [rbx + PyTypeObject.tp_flags], rax
+    mov rdi, rbx
+    extern type_name_module
+    call type_name_module
 .ts_rename_done:
     xor eax, eax
     pop rcx
@@ -1721,6 +1765,20 @@ DEF_FUNC_LOCAL ts_imm_append
     ret
 END_FUNC ts_imm_append
 
+; TGA_DROP_GETSET label -- rax is an owned Value from the type's own dict.  A
+; getset there describes the type's INSTANCES, and the metatype's descriptor of
+; the same name outranks it: release it and go to label.
+%macro TGA_DROP_GETSET 1
+    V_TEST_PTR rax, rcx
+    ja %%keep
+    mov rcx, rax
+    GETSET_OF rcx, %%keep
+    mov rdi, rax
+    call obj_decref
+    jmp %1
+%%keep:
+%endmacro
+
 ;; ============================================================================
 ;; type_getattr(PyTypeObject *self, PyObject *name) -> PyObject*
 ;; Look up an attribute on a type object itself (class variables).
@@ -1830,7 +1888,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len1
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_class
 .tga_len1:
@@ -1840,7 +1898,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len_name
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tga_name_str]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_name
 .tga_len_name:
@@ -1854,7 +1912,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len2
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_qualname
 .tga_len2:
@@ -1863,7 +1921,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len3
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__module__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_module
 .tga_len3:
@@ -1872,7 +1930,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len4
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_dict
 .tga_len4:
@@ -1881,7 +1939,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len5
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__mro__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_mro
 .tga_len5:
@@ -1890,7 +1948,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len6
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__bases__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_bases
 .tga_len6:
@@ -1899,7 +1957,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len7
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__base__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_base
 .tga_len7:
@@ -1912,7 +1970,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len8
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__basicsize__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_basicsize
 .tga_len8:
@@ -1921,7 +1979,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len9
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__itemsize__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_itemsize
 .tga_len9:
@@ -1930,7 +1988,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len10
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dictoffset__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_dictoffset
 .tga_len10:
@@ -1939,7 +1997,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len11
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__weakrefoffset__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_weakrefoffset
 .tga_len11:
@@ -1952,7 +2010,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len12
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__flags__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_return_flags
 .tga_len12:
@@ -1968,7 +2026,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len13
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__annotations__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_annotations
 .tga_len13:
@@ -1977,7 +2035,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len14
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__abstractmethods__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_abstractmethods
 .tga_len14:
@@ -1986,7 +2044,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len15
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__type_params__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_type_params
 .tga_len15:
@@ -1995,7 +2053,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len16
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_text_sig
 .tga_len16:
@@ -2004,7 +2062,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_len17
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .tga_doc
 .tga_len17:
@@ -2297,6 +2355,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call dict_get_mro
     test rax, rax
     jz .tga_module_builtin
+    TGA_DROP_GETSET .tga_module_builtin
     pop r12
     pop rbx
     leave
@@ -2325,6 +2384,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, r8
     extern str_new_heap
     call str_new_heap
+    mov rdi, rax
+    call str_intern_steal
     pop r12
     pop rbx
     leave
@@ -2346,7 +2407,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, rbx
     call dict_get_mro               ; a Value; 0 is the only miss
     test rax, rax
-    jnz .tga_found
+    jz .tga_ann_try_meta
+    TGA_DROP_GETSET .tga_really_really_not_found
+    jmp .tga_found
 .tga_ann_try_meta:
     mov qword [rbp - TGA_FALLBACK], 1
     jmp .tga_meta_start
@@ -2422,7 +2485,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
-    call str_from_cstr_heap
+    call str_intern_cstr
     pop r12
     pop rbx
     leave
@@ -2467,6 +2530,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 .tga_name_heap:
+    mov rax, TYPE_FLAG_MODULE_IN_NAME
+    test rcx, rax
+    jz .tga_name_whole
+    mov rdi, r12
+    extern type_short_name
+    call type_short_name
+    mov rdi, rax
+.tga_name_whole:
     extern str_intern_cstr
     call str_intern_cstr
     pop r12
@@ -2752,7 +2823,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rsi, rbx
     call dict_get_mro
     test rax, rax
-    jnz .tga_ret_owned
+    jz .tga_ts_static
+    TGA_DROP_GETSET .tga_ts_static
+    jmp .tga_ret_owned
 .tga_ts_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ts_from_doc
@@ -2762,7 +2835,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
-    mov rdi, [rax + 16]                 ; BDOC_SIG
+    mov rdi, [rax + BuiltinDoc.sig]
     test rdi, rdi
     jz .tga_ret_none
     call str_from_cstr_heap
@@ -2884,7 +2957,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jnz .tga_ret_owned
     LOAD_NONE rcx
     cmp rax, rcx
-    jne .tga_ret_owned
+    jne .tga_doc_own
     mov rdi, rax
     call obj_decref
 .tga_doc_static:
@@ -2896,10 +2969,33 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
-    mov rdi, [rax + 24]                 ; BDOC_DOC
+    mov rdi, [rax + BuiltinDoc.doc]
     test rdi, rdi
     jz .tga_ret_none
     call str_from_cstr_heap
+    jmp .tga_ret_owned
+
+.tga_doc_own:
+    ; A static type's docstring comes before a __doc__ descriptor it keeps for
+    ; its instances; with no docstring, the descriptor is the answer.
+    V_TEST_PTR rax, rcx
+    ja .tga_ret_owned
+    mov rcx, rax
+    GETSET_OF rcx, .tga_ret_owned
+    mov [rbp - TGA_TMP], rax
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    call type_doc_row_lookup
+    test rax, rax
+    jz .tga_doc_descr
+    mov rdi, [rax + BuiltinDoc.doc]
+    test rdi, rdi
+    jz .tga_doc_descr
+    call str_from_cstr_heap
+    xchg rax, [rbp - TGA_TMP]
+    mov rdi, rax
+    call obj_decref
+.tga_doc_descr:
+    mov rax, [rbp - TGA_TMP]
     jmp .tga_ret_owned
 
 .tga_ret_none:

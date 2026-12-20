@@ -127,8 +127,12 @@ print("has usr    :", "usr" in names)
 print("no dot     :", "." not in names and ".." not in names)
 print("all str    :", all(type(n).__name__ == "str" for n in names))
 print("no dups    :", len(set(names)) == len(names))
-# The default is ".", as os.listdir()'s is.
+# The default is ".", as os.listdir()'s is.  The tests beside this one write
+# to the directory they all start in, so it is asked of one nobody writes to.
+_start = posix.getcwd()
+posix.chdir("/usr")
 print("default    :", sorted(posix.listdir()) == sorted(posix.listdir(".")))
+posix.chdir(_start)
 # A big directory needs more than one getdents64 round, which is where a
 # mis-sized d_reclen walks off the end of the buffer.
 big = posix.listdir("/usr/lib")
@@ -277,7 +281,7 @@ print("the other fields are ints:", type(_st.st_mode).__name__,
 
 import posix
 
-_D = "/tmp/apython-symlink-test"
+_D = "/tmp/apython-symlink-test-%d" % posix.getpid()
 for _p in (_D + "/link", _D + "/target"):
     try:
         posix.unlink(_p)
@@ -322,7 +326,7 @@ for label, fn in (
     try:
         fn()
     except OSError as e:
-        print(label, "|", e)
+        print(label, "|", str(e).replace("-%d" % posix.getpid(), ""))
 
 posix.unlink(_D + "/dangling")
 posix.unlink(_D + "/link")

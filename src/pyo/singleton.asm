@@ -8,8 +8,10 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_divmod
 extern str_from_cstr
 extern int_add
+extern int_get_real
 extern int_sub
 extern int_mul
 extern int_mod
@@ -203,15 +205,15 @@ DEF_FUNC_LOCAL bool_getattr
     ; Compare name against "real"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "real"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .real
 
     ; Compare name against "imag"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .imag
 
@@ -221,13 +223,13 @@ DEF_FUNC_LOCAL bool_getattr
     ; neither name lives in one.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "numerator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .real                    ; True.numerator is 1, as True.real is
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "denominator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .denominator
 
@@ -293,7 +295,7 @@ BI_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
 global bool_invert
 DEF_FUNC bool_invert, BI_FRAME
     mov [rbp - BI_SELF], rdi
-    CSTRING rdi, "Bitwise inversion '~' on bool is deprecated. This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int."
+    CSTRING rdi, "Bitwise inversion '~' on bool is deprecated and will be removed in Python 3.16. This returns the bitwise inversion of the underlying int object and is usually not what you expect from negating a bool. Use the 'not' operator for boolean negation or ~int(x) if you really want the bitwise inversion of the underlying int."
     extern deprecation_warn
     call deprecation_warn       ; err: 0 means warning raised an exception
     test eax, eax
@@ -328,7 +330,7 @@ bool_number_methods:
     dq int_sub              ; nb_subtract
     dq int_mul              ; nb_multiply
     dq int_mod              ; nb_remainder
-    dq 0                    ; nb_divmod
+    dq int_divmod           ; nb_divmod
     dq int_power            ; nb_power
     dq int_neg              ; nb_negative
     dq bool_positive        ; nb_positive
@@ -344,7 +346,7 @@ bool_number_methods:
     dq 0                    ; nb_float
     dq int_floordiv         ; nb_floor_divide
     dq int_true_divide      ; nb_true_divide
-    dq 0                    ; nb_index
+    dq int_get_real         ; nb_index: 0 or 1
     dq 0                        ; nb_iadd         +168
     dq 0                        ; nb_isub         +176
     dq 0                        ; nb_imul         +184

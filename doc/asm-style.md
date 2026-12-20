@@ -279,6 +279,10 @@ mov qword [rsi + Token.len], 0  ; wrong, lint error
 Declare every field at its real width. Never widen a field to `resq` to quiet
 lint.
 
+A `str` may hold a NUL, so compare its data with a C string through
+`str_data_cmp` (the `str`'s data in `rdi`) or `cstr_data_cmp` (in `rsi`).
+`ap_strcmp` takes `"name\0x"` for `"name"`; it is for two C strings.
+
 ### Headers
 
 ```nasm
@@ -388,7 +392,10 @@ operands must be distinct registers.
 | `V_IS_FLOAT v, scratch` | `jb` = float immediate |
 | `V_TEST_PTR_M`, `V_TEST_INT_M`, `V_TEST_F64_M` `m64, scratch` | The same tests on a `Value` in memory |
 | `V_EXACT_INT_OR v, scratch, label` | Branch unless `v` is an exact `int` (immediate or heap, not `bool` or a subclass) |
-| `V_FROM_F64 bits, scratch` | Float bits to `Value`, in place; canonicalizes tag-space NaNs |
+| `V_FROM_F64 bits, scratch` | Float bits to an **owned** `Value`, in place; a NaN becomes a heap object |
+| `V_FROM_F64_TMP bits, scratch` | The same for a borrowed argument that never reaches Python; owns nothing |
+| `V_FLOAT_BITS_OR v, scratch, label` | Any float, immediate, heap, or subclass, to raw bits; branches otherwise |
+| `V_EXACT_FLOAT_BITS_OR v, scratch, label` | The same, refusing a subclass |
 | `V_TO_F64 v`, `V_TO_I64 v` | `Value` to raw bits or int64, in place; the caller knows the kind |
 | `V_FROM_I64 i, scratch, ovf_label` | int64 to `Value`; branches out of range, and the caller boxes |
 | `V_PACK_I64 i, scratch` | int64 to `Value`, boxing out of range. Contains a `call`; scratch is not `rax` |
@@ -504,6 +511,7 @@ These load `rax` only; write the epilogue and `ret` yourself.
 | `BINOP_REQUIRE_LEFT` | First instruction of a binary slot that must validate its left operand |
 | `MRO_NEXT walker, origin` | Step an MRO walk. Calls; `walker` is not `rdi`, `origin` is not `rsi` |
 | `LOAD_INST_DICT dst, inst, none_lbl`, `STORE_INST_DICT inst, val, scratch, none_lbl` | Instance `__dict__` access for any layout |
+| `LOAD_INST_WORD dst, inst, none_lbl` | The same word without making a dict of an `InstValues` block |
 | `SLOT_ADDR dst, inst, off` | Address of a `__slots__` word, including tail slots |
 | `ENTRY_CLASSIFY entry, empty, tomb` | Classify a `DictEntry`; falls through if occupied |
 | `VISIT_V v, scratch`, `VISIT_PTR p` | `tp_traverse` helpers. They `call r14`, the collector's visit callback, so a traverse must not use `r14` |
@@ -513,6 +521,8 @@ These load `rax` only; write the epilogue and `ret` yourself.
 | `ADD_FN name_sym, impl`, `ADD_FN_KW` | Register a method in the type dict in `rbx` |
 | `ADD_FN_N name_sym, impl, min, max`, `ADD_FN_NK` | The same with arity checked at call time |
 | `GEN_GETSET name_sym, getter`, `GEN_GETSET_RW name_sym, getter, setter` | Register a getset descriptor in the type dict in `rbx` |
+| `CLINIC_SPEC label, "fname", posonly, minpos, maxpos, required, names...` | What a built-in takes. `clinic_bind` sorts a call with keywords into one slot per parameter and refuses it in CPython's words; use it instead of a loop over `kw_names_pending` |
+| `type_add_slots(type, SL_* bits)` | Add the operators the type fills in as slots, `__repr__` or `__eq__` say, and stamp its dictionary; `src/methods/init_slots.asm` has the table for the core types |
 
 ### Hot and cold code
 
@@ -583,7 +593,7 @@ Mixing the two double-decrefs the slot.
   arity matches, and the code object is a plain function. `__code__` is
   mutable.
 - **Back off only sites that can never hit**, such as `STORE_ATTR` on a fresh
-  instance dict in `__init__`. Backoff on a polymorphic site that hits in
+  instance dict. Backoff on a polymorphic site that hits in
   streaks is a measured loss.
 - **Fix every copy.** A specialized handler is a second copy of the generic
   logic; a fix applied to one shows the bug only on warm sites.

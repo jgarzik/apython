@@ -34,6 +34,14 @@ NASMFLAGS += -DINT_STRESS_BOX=$(INT_STRESS_THRESHOLD)
 VARIANT_PARTS += int-stress-$(INT_STRESS_THRESHOLD)
 endif
 
+# FLOAT_STRESS=1 makes every float a heap PyFloatObject, as only a NaN is
+# otherwise, so the normal suite finds code that forgets to release a float or
+# takes one to be an immediate.
+ifdef FLOAT_STRESS
+NASMFLAGS += -DFLOAT_STRESS
+VARIANT_PARTS += float-stress
+endif
+
 # NO_INT_FREELIST=1 sends every heap integer back to libc instead of onto
 # int.asm's free list.  Do this when running under valgrind: a recycled block
 # is not a freed one, so a use-after-free on an integer is invisible while the
@@ -136,6 +144,12 @@ LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,-z,relro,-z,now -Wl,--fatal-warnings -l
 SRCS = $(wildcard src/*.asm) $(wildcard src/*/*.asm) $(wildcard src/*/*/*.asm)
 # Objects mirror the source tree under build/$(VARIANT)/.
 OBJS = $(SRCS:src/%.asm=$(OBJDIR)/%.o)
+# libmpdec, the arithmetic under src/modules/decimal*.asm, is CPython's copy
+# unchanged (tools/vendor_libmpdec.sh) and is linked in.  mpdecimal.h wants a
+# pyconfig.h to exist; vendor/include has one.
+MPDEC_OBJS = $(patsubst vendor/%.c,$(OBJDIR)/vendor/%.o,$(wildcard vendor/libmpdec/*.c))
+OBJS += $(MPDEC_OBJS)
+MPDEC_CFLAGS = -O2 -DCONFIG_64=1 -DASM=1 -Ivendor/include -Ivendor/libmpdec
 HEADERS = $(wildcard src/include/*.inc) $(wildcard src/compiler/*.inc)
 
 # Flag stamp per variant directory so NASMFLAGS changes still trigger rebuilds.
@@ -159,7 +173,7 @@ endif
 
 # (PYTHON defined above for dependency generation)
 
-.PHONY: all install uninstall clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
+.PHONY: all install uninstall clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind check-memcheck lib-pyc
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
 
@@ -184,6 +198,8 @@ regen:
 	$(PYTHON) src/compiler/gen_tables.py > src/compiler/tables.asm.new
 	mv src/compiler/tables.asm.new src/compiler/tables.asm
 	$(PYTHON) src/compiler/gen_prule.py
+	$(PYTHON) src/compiler/gen_synerr.py > src/compiler/synerr_tables.asm.new
+	mv src/compiler/synerr_tables.asm.new src/compiler/synerr_tables.asm
 	$(PYTHON) src/compiler/gen_unicodename.py > src/compiler/unicodename.asm.new
 	mv src/compiler/unicodename.asm.new src/compiler/unicodename.asm
 	$(PYTHON) src/compiler/gen_unicodecase.py > src/compiler/unicodecase.asm.new
@@ -254,6 +270,10 @@ uninstall:
 $(OBJDIR)/%.o: src/%.asm $(FALLBACK_HEADERS) $(FLAGSTAMP)
 	@mkdir -p $(@D)
 	$(NASM) $(NASMFLAGS) -o $@ $<
+
+$(OBJDIR)/vendor/%.o: vendor/%.c $(wildcard vendor/libmpdec/*.h) vendor/include/pyconfig.h
+	@mkdir -p $(@D)
+	$(CC) $(MPDEC_CFLAGS) -c -o $@ $<
 
 ifeq ($(HAS_DEPS),1)
 include $(DEPSFILE)
@@ -367,6 +387,11 @@ check-round: $(TARGET)
 check-helgrind:
 	$(MAKE) HELGRIND=1 NO_INT_FREELIST=1 apython-no-int-freelist-helgrind
 	@APYTHON=./apython-no-int-freelist-helgrind bash tests/helgrind_probe.sh
+
+# Run Valgrind Memcheck over the differential suite and the CPython corpus.
+check-memcheck:
+	$(MAKE) NO_INT_FREELIST=1 apython-no-int-freelist
+	@$(PYTHON) tools/memcheck.py
 
 # CPython test suite targets
 # The CPython-derived test corpus.  One list, used by both the compile step

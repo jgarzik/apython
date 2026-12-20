@@ -885,6 +885,8 @@ class _Loader:
                 raise ValueError("MatchValue cannot match %s"
                                  % type(val).__name__)
             return
+        if isinstance(v, _ast.JoinedStr):
+            return                      # the compiler refuses it
         if isinstance(v, _ast.Attribute):
             self._check_dotted_name(v, allow_bare_name=False)
             return
@@ -937,18 +939,20 @@ class _Loader:
     def p_matchsequence(self, n, p):
         items = self.seq(n, "patterns")
         star = 0
+        more = 0                        # the compiler refuses a second one
         ch = []
         for i, x in enumerate(items):
             if isinstance(x, _ast.MatchStar):
                 if star:
-                    raise ValueError("can't use MatchStar more than once")
-                star = i + 1
+                    more = 1
+                else:
+                    star = i + 1
                 xp = self.pos(x, "pattern")
                 ch.append(_raw(PAT_CAPTURE, 1, xp,
                                self.capture_name(self.opt(x, "name"))))
             else:
                 ch.append(self.pattern(x))
-        return _raw(PAT_SEQUENCE, 0, p, None, star, ch=ch)
+        return _raw(PAT_SEQUENCE, more, p, None, star, ch=ch)
 
     def p_matchmapping(self, n, p):
         keys = self.seq(n, "keys")

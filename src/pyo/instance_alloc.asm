@@ -39,7 +39,6 @@ extern obj_incref
 extern obj_decref
 extern dict_alloc_tables
 extern str_set_length
-extern builtin_int_fn
 extern builtin_str_fn
 extern tuple_type_call
 extern int_type
@@ -88,9 +87,8 @@ DEF_FUNC int_sub_new, ISN_FRAME
     push rbx
     push r12
     mov [rbp - ISN_TYPE], rdi
-    mov rdi, rsi
-    mov rsi, rdx
-    call builtin_int_fn
+    extern int_type_call
+    call int_type_call          ; which reads only the arguments
     ERR_NULL .isn_fail
     mov [rbp - ISN_VAL], rax
 

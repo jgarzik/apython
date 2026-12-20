@@ -88,7 +88,7 @@ DEF_FUNC_BARE op_return_const
     PUBLISH_FRAME
     mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]
-    INCREF_V_VM rax, rdx
+    INCREF_CONST_VM rax, rdx
     mov qword [r12 + PyFrame.instr_ptr], 0  ; mark frame as "returned" (not yielded)
     jmp eval_return
 END_FUNC op_return_const
@@ -325,7 +325,10 @@ DEF_FUNC op_format_value, FV_FRAME
     ja .fv_spec_not_ptr
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .fv_own_format
+    test dword [rax + PyTypeObject.tp_flags + 4], TYPE_FLAG_OWN_FORMAT_HI
     jz .fv_spec_not_ptr
+.fv_own_format:
     mov rsi, [rbp - FV_SPEC]
     V_TEST_PTR rsi, rax
     ja .fv_type_error

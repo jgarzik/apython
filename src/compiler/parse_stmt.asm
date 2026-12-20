@@ -26,6 +26,7 @@ extern ast_set_ctx
 extern exc_SyntaxError_type
 extern comp_msg_start
 extern comp_msg_cstr
+extern str_data_cmp
 extern ap_strcmp
 extern ast_child
 extern comp_error_node
@@ -42,6 +43,7 @@ extern par_dotted_name
 extern par_advance
 extern par_expect
 extern par_expr
+extern par_expr_star
 extern par_finish_list
 extern par_kind
 extern par_peek
@@ -349,12 +351,12 @@ DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
 
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "print"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pps_report
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "exec"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pps_no
 
@@ -533,7 +535,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov [rbp - PE2_PAREN], rcx
 
     mov rdi, rbx
-    call par_exprlist_stmt              ; an expression, or a bare tuple
+    call par_rhs              ; an expression, or a bare tuple
     test rax, rax
     jz .fail
     mov [rbp - PE2_FIRST], rax
@@ -599,7 +601,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov rdi, rbx
     call par_advance                    ; consume '='
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov [rbp - PE2_FIRST], rax
@@ -683,7 +685,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     jne .bad_aug_target
 .aug_ok:
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov r9, rax
@@ -714,6 +716,8 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     je .ann_bad_tuple
     cmp eax, AST_LIST
     je .ann_bad_list
+    cmp eax, AST_STARRED
+    je .ann_bad_star
     jmp .ann_target_ok
 .ann_bad_tuple:
     mov rdi, rbx
@@ -735,10 +739,6 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     call ast_set_ctx
     test eax, eax
     jz .bad_target
-    mov rdi, rbx
-    call par_kind
-    cmp eax, TOK_STAR
-    je .ann_bad_star
     mov rdi, rbx
     mov esi, BP_WALRUS
     call par_expr                       ; the annotation
@@ -769,7 +769,7 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_rhs
     test rax, rax
     jz .fail
     mov rdx, rax
@@ -846,6 +846,29 @@ DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
 END_FUNC par_expr_stmt
 
 ;; ============================================================================
+;; par_rhs(Comp *c) -> node, or 0: a statement that is an expression, or what
+;;   an assignment assigns, either of which can be a yield
+;; ============================================================================
+extern pf_yield
+DEF_FUNC_LOCAL par_rhs, 8               ; + 1 push = 16
+    push rbx
+    mov rbx, rdi
+    call par_kind
+    mov rdi, rbx
+    cmp eax, TOK_YIELD
+    je .yield
+    call par_exprlist_stmt
+    pop rbx
+    leave
+    ret
+.yield:
+    call pf_yield
+    pop rbx
+    leave
+    ret
+END_FUNC par_rhs
+
+;; ============================================================================
 ;; par_exprlist_stmt(Comp *c) -> node
 ;; An expression, or a bare comma-separated tuple: `a, b` and `x = 1, 2` both
 ;; need one, and neither has brackets to delimit it.  Unparenthesised `:=` is
@@ -884,7 +907,7 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
 
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PX2_FIRST], rax
@@ -893,18 +916,6 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     jne .single
-    ; `yield from x, y` is invalid syntax (unparenthesised yield from cannot
-    ; be an element of a tuple).
-    mov rdi, rbx
-    mov rsi, [rbp - PX2_FIRST]
-    call ast_at
-    cmp byte [rax + AstNode.kind], AST_YIELDFROM
-    jne .start_tuple
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
-    jmp .fail
-.start_tuple:
 
     mov rdi, rbx
     call ast_mark
@@ -930,11 +941,9 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     je .tuple_done
     cmp eax, TOK_RPAR
     je .tuple_done
-    cmp eax, TOK_YIELD
-    je .yield_after_comma
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -959,10 +968,6 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     pop rbx
     leave
     ret
-.yield_after_comma:
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -1070,7 +1075,7 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
 .loop:
     mov rdi, rbx
     mov esi, BP_NONE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rsi, rax
@@ -1359,7 +1364,7 @@ DEF_FUNC_LOCAL ps_raise, PK_FRAME
     je .build
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1371,7 +1376,7 @@ DEF_FUNC_LOCAL ps_raise, PK_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1614,7 +1619,14 @@ DEF_FUNC_LOCAL ps_from, PFR_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_IMPORT
-    je .no_module
+    jne .module
+    cmp qword [rbp - PFR_LEVEL], 0
+    jne .no_module
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
+.module:
     mov rdi, rbx
     call par_dotted_name
     test rax, rax
@@ -1810,6 +1822,7 @@ PNF_I     equ 24
 PNF_N     equ 32
 PNF_NAME  equ 40            ; the feature name being checked
 PNF_ALIAS equ 48            ; the AST_ALIAS node currently being checked
+PNF_TAIL  equ 56            ; what follows a name cut short, NUL-terminated
 PNF_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     push rbx
@@ -1836,7 +1849,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     jz .pnf_done
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__future__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_done
 
@@ -1877,7 +1890,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ; `braces` has had its own answer since 3.0 and is not "is not defined".
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "braces"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .pnf_braces
 
@@ -1892,7 +1905,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     mov rax, [rbp - PNF_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "annotations"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_barry
     mov dword [rbx + Comp.future_anno], 1
@@ -1901,7 +1914,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     mov rax, [rbp - PNF_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "barry_as_FLUFL"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .pnf_next
     mov dword [rbx + Comp.future_barry], CO_FUTURE_BARRY_AS_BDFL
@@ -1914,16 +1927,20 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ret
 
 .pnf_late:
+    ; For codegen to refuse when it gets to it.
     mov rdi, rbx
     mov esi, [rbp - PNF_NODE]
-    CSTRING rdx, "from __future__ imports must occur at the beginning of the file"
-    call comp_error_node
+    call ast_at
+    mov dword [rax + AstNode.c], 1
     pop rbx
     leave
     ret
 
+; CPython looks at the features when the whole file has parsed, and refuses
+; them as its symbol table does.
 .pnf_star:
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "future feature * is not defined"
     call comp_error_node
@@ -1934,6 +1951,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
 .pnf_braces:
     ; CPython's own wording, and it has never been anything else.
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "not a chance"
     call comp_error_node
@@ -1942,21 +1960,55 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     ret
 
 .pnf_unknown:
-    ; "future feature <name> is not defined", with the name in it.  The buffer
-    ; is static because CompErr keeps the POINTER rather than a copy, so a
-    ; stack one is freed before the message is ever read -- which showed as
-    ; three bytes of stack garbage where the feature name belonged.
-    TS_LEA rdi, ts_errbuf
-    CSTRING rsi, "future feature "
-    call pnf_append
+    ; "future feature <name> is not defined", with as much of the name as
+    ; CPython's %.100s takes: the whole characters of 100 bytes, and U+FFFD
+    ; for one cut short.
+    mov rdi, [rbp - PNF_NAME]
+    mov dword [rbp - PNF_TAIL], 0
+    mov rsi, [rdi + PyStrObject.ob_size]
+    cmp rsi, 100
+    jbe .pnf_named
+    mov esi, 100
+    mov al, [rdi + PyStrObject.data + rsi]
+    and al, 0xc0
+    cmp al, 0x80
+    jne .pnf_cut
+.pnf_whole:
+    dec rsi
+    mov al, [rdi + PyStrObject.data + rsi]
+    and al, 0xc0
+    cmp al, 0x80
+    je .pnf_whole
+    mov dword [rbp - PNF_TAIL], 0x00bdbfef
+.pnf_cut:
+    add rdi, PyStrObject.data
+    extern str_new_heap
+    call str_new_heap
+    mov rdi, rbx
+    mov rsi, rax
+    extern ast_obj
+    call ast_obj
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov [rbp - PNF_NAME], rax
+.pnf_named:
+    call comp_msg_start
     mov rdi, rax
-    mov rax, [rbp - PNF_NAME]
-    lea rsi, [rax + PyStrObject.data]
-    call pnf_append
+    CSTRING rsi, "future feature "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - PNF_NAME]
+    extern comp_msg_name
+    call comp_msg_name
+    mov rdi, rax
+    lea rsi, [rbp - PNF_TAIL]
+    call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, " is not defined"
-    call pnf_append
+    call comp_msg_cstr
     mov rdi, rbx
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
     mov esi, [rbp - PNF_ALIAS]
     TS_LEA rdx, ts_errbuf
     call comp_error_node
@@ -2003,33 +2055,7 @@ DEF_FUNC_LOCAL pnf_known, 8
     ret
 END_FUNC pnf_known
 
-;; ============================================================================
-;; pnf_append(rdi = where to write, rsi = a C string) -> rax = the NUL
-;; Bounded by pnf_buf's end; a feature name is an identifier and short, but
-;; the bound is what keeps a long one from running past it.
-;; ============================================================================
-DEF_FUNC_LOCAL pnf_append
-    mov rax, rdi
-    TS_LEA rcx, ts_errbuf
-    add rcx, PNF_BUFLEN - 1
-.pa_loop:
-    cmp rax, rcx
-    jae .pa_done
-    mov dl, [rsi]
-    test dl, dl
-    jz .pa_done
-    mov [rax], dl
-    inc rax
-    inc rsi
-    jmp .pa_loop
-.pa_done:
-    mov byte [rax], 0
-    leave
-    ret
-END_FUNC pnf_append
-
 section .bss
-PNF_BUFLEN equ 128
 
 section .rodata
 ; The ten, NUL-separated and NUL-NUL terminated.  CPython's __future__.py
@@ -2381,8 +2407,8 @@ END_FUNC par_statement_any
 ;; ============================================================================
 ;; ps_if(rdi=Comp *c) -> rax = AST_IF node, 0 error (`if` / `elif` / `else`)
 ;; An `elif` is parsed as an `if` nested inside the outer one's else block,
-;; which is what makes an arbitrarily long chain need no special handling in
-;; either the parser or the code generator.
+;; which is what makes a chain need no special handling in either the parser or
+;; the code generator.  The chain is as long as COMP_MAX_DEPTH lets it be.
 ;; ============================================================================
 PIF_LINE  equ 16
 PIF_TEST  equ 24
@@ -2439,8 +2465,15 @@ DEF_FUNC_LOCAL ps_if, PIF_FRAME
     mov rdi, rbx
     call ast_mark
     mov [rbp - PIF_MARK], rax
+    inc dword [rbx + Comp.depth]
+    mov rdi, rbx
+    extern par_depth_ok
+    call par_depth_ok
+    test eax, eax
+    jz .too_deep
     mov rdi, rbx
     call ps_if
+    dec dword [rbx + Comp.depth]
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2473,6 +2506,8 @@ DEF_FUNC_LOCAL ps_if, PIF_FRAME
     pop rbx
     leave
     ret
+.too_deep:
+    dec dword [rbx + Comp.depth]
 .fail:
     xor eax, eax
     pop rbx
@@ -2652,7 +2687,7 @@ DEF_FUNC par_for_target, PFT_FRAME
 
     mov rdi, rbx
     mov esi, BP_COMPARE                 ; above `in`, so the loop keyword ends it
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov [rbp - PFT_FIRST], rax
@@ -2677,7 +2712,7 @@ DEF_FUNC par_for_target, PFT_FRAME
     je .close
     mov rdi, rbx
     mov esi, BP_COMPARE
-    call par_expr
+    call par_expr_star
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -2742,8 +2777,6 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     je .build
     cmp eax, TOK_DEDENT
     je .build
-    cmp eax, TOK_YIELD
-    je .yield_err
     mov rdi, rbx
     call par_exprlist_stmt
     test rax, rax
@@ -2760,10 +2793,6 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     pop rbx
     leave
     ret
-.yield_err:
-    mov rdi, rbx
-    CSTRING rsi, "invalid syntax"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx

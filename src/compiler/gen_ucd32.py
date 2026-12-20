@@ -30,8 +30,8 @@ if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
     sys.exit("gen_ucd32.py must run on CPython 3.12")
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
-from gen_unicodenorm import build, emit_decomp, emit_raw, emit_comp, \
-    emit_combining                                  # noqa: E402
+from gen_unicodenorm import build, emit_decomp, emit_raw, \
+    emit_classes                                    # noqa: E402
 
 MAX = 0x110000
 UCD = unicodedata.ucd_3_2_0
@@ -121,11 +121,14 @@ def main():
     emit_int_runs("ucd32_combining", runs(UCD.combining))
     emit_int_runs("ucd32_mirrored", runs(UCD.mirrored))
 
-    canon, compat, comp, combining, raw = build(UCD)
+    canon, compat, _, _, raw = build(UCD)
     emit_decomp("ucd32", canon, compat)
     emit_raw("ucd32", raw)
-    emit_comp("ucd32", comp)
-    emit_combining("ucd32", combining)
+    # CPython orders and composes 3.2.0 text by the CURRENT combining classes
+    # and pairs (nfd_nfkd and nfc_nfkc in unicodedata.c), whatever
+    # ucd_3_2_0.combining() answers, so there is no pair table here.
+    _, _, comp, combining, _ = build(unicodedata)
+    emit_classes("ucd32", UCD, comp, combining)
 
 
 if __name__ == "__main__":

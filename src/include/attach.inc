@@ -25,6 +25,8 @@ EB_RC_PROMOTE equ 64            ; promote contended shared objects to sharded RC
 ; Per-thread bits of ThreadState.ts_eval_breaker.
 EB_BRC_MERGE  equ 8             ; this thread has queued BRC merges
 EB_GC_COLLECT equ 16            ; deferred auto-GC collection on this thread
+EB_NO_MEMORY  equ 128           ; ap_malloc used its reserve: raise MemoryError
+EB_LOW_MEMORY equ 256           ; ...and it is still short: try to fill it
 
 ; ALLOW_THREADS_BEGIN -- detach the calling thread (TS_STATE_DETACHED) before
 ; a call that may block.  Clobbers every caller-saved register.
@@ -51,6 +53,22 @@ EB_GC_COLLECT equ 16            ; deferred auto-GC collection on this thread
     extern rt_blocking_call
     lea rax, [rel %1]
     call rt_blocking_call
+%endmacro
+
+; ALLOW_THREADS_BEGIN_WAIT -- ALLOW_THREADS_BEGIN for a wait of unbounded
+; length.  First merges the objects other threads dropped, so none outlives its
+; last reference for as long as the wait lasts.  Finalizers and weakref
+; callbacks run here: the caller holds no leaf lock and no borrowed reference.
+%macro ALLOW_THREADS_BEGIN_WAIT 0
+    extern brc_wait_detach
+    call brc_wait_detach
+%endmacro
+
+; BLOCKING_WAIT_CALL fn -- BLOCKING_CALL with the same merge first.
+%macro BLOCKING_WAIT_CALL 1
+    extern rt_blocking_wait_call
+    lea rax, [rel %1]
+    call rt_blocking_wait_call
 %endmacro
 
 %endif ; ATTACH_INC

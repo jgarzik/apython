@@ -47,6 +47,7 @@ extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
+extern exc_format
 extern recursion_limit
 extern set_exception
 extern str_byte_to_cp
@@ -400,7 +401,7 @@ END_FUNC js_parse_hex4
 ;; Fails: 0
 ;; ============================================================================
 SSR_DOC    equ 8
-SSR_BEGIN  equ 16                       ; byte offset of opening '"' (start - 1)
+SSR_BEGIN  equ 16                       ; byte offset of the first character
 SSR_STRICT equ 24
 SSR_OUT    equ 32
 SSR_BASE   equ 40                       ; &doc->data[0]
@@ -413,8 +414,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     push rbx
     push r12
     mov [rbp - SSR_DOC], rdi
-    lea rax, [rsi - 1]
-    mov [rbp - SSR_BEGIN], rax
+    mov [rbp - SSR_BEGIN], rsi
     mov [rbp - SSR_STRICT], rdx
     mov [rbp - SSR_OUT], rcx
 
@@ -641,7 +641,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     ; Need 4 hex digits at rbx..rbx+3
     lea rax, [rbx + 4]
     cmp rax, r12
-    ja .bad_u4
+    jae .bad_u4
     mov rdi, rbx
     call js_parse_hex4
     test eax, eax
@@ -655,7 +655,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     ja .emit_cp
     lea rcx, [rbx + 6]
     cmp rcx, r12
-    ja .emit_cp
+    jae .emit_cp
     cmp byte [rbx], '\'
     jne .emit_cp
     cmp byte [rbx + 1], 'u'
@@ -687,7 +687,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     jmp .slow_loop
 
 .bad_u4:
-    lea rsi, [rbx - 2]
+    lea rsi, [rbx - 1]          ; CPython points at the 'u'
     sub rsi, [rbp - SSR_BASE]
     mov rdi, [rbp - SSR_DOC]
     call str_byte_to_cp
@@ -720,7 +720,7 @@ DEF_FUNC_LOCAL js_scanstring_raw, SSR_FRAME
     call str_byte_to_cp
     lea rdi, [rel js_err_unterm]
     mov rsi, [rbp - SSR_DOC]
-    mov rdx, rax
+    lea rdx, [rax - 1]                  ; the quote before it
     call js_raise_errmsg
     jmp .fail
 
@@ -784,12 +784,12 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     test ecx, ecx
     jz .bad_str
 .chk_end:
-    ; CPython scanstring requires 0 < end <= len(doc)
+    ; 0 <= end <= len(doc)
     mov rcx, [rbp - SSF_DOC]
     test rax, rax
-    jle .bad_end
+    js .bad_end
     cmp rax, [rcx + PyStrObject.ob_length]
-    jg .unterm_end
+    jg .bad_end
 
     mov rdi, rcx
     mov rsi, rax
@@ -824,17 +824,12 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     leave
     ret
 
-.unterm_end:
-    mov rdi, [rbp - SSF_END]
-    call obj_as_index                   ; err: already validated as index above
-    dec rax
-    lea rdi, [rel js_err_unterm]
-    mov rsi, [rbp - SSF_DOC]
-    mov rdx, rax
-    call js_raise_errmsg
-    jmp .fail
 .bad_str:
-    FAIL exc_TypeError_type, "first argument must be a string", .fail
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "first argument must be a string, not %T"
+    mov rdx, [rbp - SSF_DOC]
+    call exc_format
+    jmp .fail
 .bad_end:
     FAIL exc_ValueError_type, "end is out of bounds", .fail
 .fail:
@@ -1211,7 +1206,7 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
 .do_object:
     mov rax, [gs:ThreadState.c_recursion_depth]
     cmp rax, [rel recursion_limit]
-    jge .rec_err
+    jge .deep_object
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rdi, [rbp - JSO_SCN]
     mov rsi, [rbp - JSO_DOC]
@@ -1462,8 +1457,10 @@ DEF_FUNC_LOCAL js_scan_once, JSO_FRAME
     mov rdi, rax
     call js_raise_stop_iter
     jmp .fail
+.deep_object:
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded while decoding a JSON object from a unicode string", .fail
 .rec_err:
-    FAIL exc_RecursionError_type, "maximum recursion depth exceeded", .fail
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded while decoding a JSON array from a unicode string", .fail
 .fail:
     RET_NULL
     leave
@@ -1981,7 +1978,10 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
 .bad_nargs:
     FAIL exc_TypeError_type, "Scanner.__call__() takes exactly 2 arguments", .fail
 .bad_str:
-    FAIL exc_TypeError_type, "first argument must be a string", .fail
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "first argument must be a string, not %T"
+    mov rdx, [rbp - SC_DOC]
+    call exc_format
 .fail:
     xor eax, eax
     leave

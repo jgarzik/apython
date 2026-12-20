@@ -28,12 +28,14 @@ extern ast_at
 extern ast_child
 extern ast_obj_at
 extern sym_at
+extern comp_error_node
 extern comp_intern_cstr
 extern cg_const
 extern comp_keep
 extern cg_emit
 extern cg_emit_jump
 extern cg_emit_jump_back
+extern cg_check_blocks
 extern cg_loop_pop
 extern cg_loop_push
 extern cg_loop_top
@@ -453,13 +455,15 @@ DEF_FUNC cg_store, CSV_FRAME
 
 .two_stars:
     mov rdi, rbx
-    CSTRING rsi, "multiple starred expressions in assignment"
-    call cg_error
+    mov rsi, r13
+    CSTRING rdx, "multiple starred expressions in assignment"
+    call comp_error_node
     jmp .fail
 .starred_top:
     mov rdi, rbx
-    CSTRING rsi, "starred assignment target must be in a list or tuple"
-    call cg_error
+    mov rsi, r13
+    CSTRING rdx, "starred assignment target must be in a list or tuple"
+    call comp_error_node
     jmp .fail
 .bad:
     mov rdi, rbx
@@ -758,7 +762,8 @@ DEF_FUNC_LOCAL cg_s_typealias, CTA_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]          ; the AST_NAME's object index
     mov rdi, rbx
-    call ast_obj_at
+    extern ast_written_name
+    call ast_written_name
     mov [rbp - CTA_NAME], rax
 
     ; Settle the value scope's layout before emitting into it.
@@ -984,7 +989,7 @@ DEF_FUNC_LOCAL cg_typealias_value, CTV_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    call ast_obj_at
+    call ast_written_name
     mov [rbp - CTV_NAME], rax
     mov rdi, rax
     call obj_incref
@@ -999,7 +1004,15 @@ DEF_FUNC_LOCAL cg_typealias_value, CTV_FRAME
     mov rax, [rbp - CTV_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
-    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS | CO_NESTED
+    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
+    mov rdi, r12
+    extern cg_note_nested
+    call cg_note_nested
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [r12 + CompUnit.scope]
+    extern cg_set_qualname
+    call cg_set_qualname
 
     ; The same prologue every other nested unit gets: MAKE_CELL for each cell
     ; this scope owns, COPY_FREE_VARS for the ones it borrows.  Without it a
@@ -1553,6 +1566,105 @@ DEF_FUNC cg_has_annotation, HA_FRAME
     ret
 END_FUNC cg_has_annotation
 
+;; cg_eval_drop(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; The expression's value, dropped.
+DEF_FUNC_LOCAL cg_eval_drop
+    push rbx
+    push r12
+    mov r12, rsi
+    mov rsi, rdx
+    push rdi
+    push rdx
+    call ast_at
+    mov ebx, [rax + AstNode.lineno]
+    pop rdx
+    pop rdi
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, rbx
+    call cg_emit
+    mov eax, 1
+.fail:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_eval_drop
+
+;; cg_probe_index(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; What is between the brackets of a target that nothing is stored into: each
+;; bound of a slice and each element of a tuple evaluated, and dropped.
+CPI_NODE  equ 8
+CPI_I     equ 16
+CPI_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL cg_probe_index, CPI_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - CPI_NODE], rdx
+    mov qword [rbp - CPI_I], 0
+    mov rsi, rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_SLICE
+    je .bound
+    cmp ecx, AST_TUPLE
+    je .element
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CPI_NODE]
+    call cg_eval_drop
+    jmp .ret
+.bound:
+    mov rdi, rbx
+    mov rsi, [rbp - CPI_NODE]
+    call ast_at
+    mov rcx, [rbp - CPI_I]
+    cmp rcx, 3
+    jae .ok
+    inc qword [rbp - CPI_I]
+    mov edx, [rax + AstNode.a + rcx*4]
+    test edx, edx
+    jz .bound
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_eval_drop
+    test eax, eax
+    jnz .bound
+    jmp .ret
+.element:
+    mov rdi, rbx
+    mov rsi, [rbp - CPI_NODE]
+    call ast_at
+    mov rdx, [rbp - CPI_I]
+    cmp edx, [rax + AstNode.nchild]
+    jae .ok
+    inc qword [rbp - CPI_I]
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_child
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_probe_index
+    test eax, eax
+    jnz .element
+    jmp .ret
+.ok:
+    mov eax, 1
+.ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_probe_index
+
 ;; cg_s_annassign(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
 ;; `x: T` and `x: T = v`
 ;;
@@ -1596,7 +1708,41 @@ DEF_FUNC_LOCAL cg_s_annassign, CST_FRAME
     call cg_store
     test eax, eax
     jz .fail
+    jmp .target_done
 .no_value:
+    ; A target that is not a name is still looked at, in any kind of block:
+    ; `a[f()]: int` calls f, and `a.b: int` needs a.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    mov edx, [rax + AstNode.b]
+    mov [rbp - CST_SPILL], rdx
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    cmp ecx, AST_ATTRIBUTE
+    je .probe_object
+    cmp ecx, AST_SUBSCRIPT
+    jne .target_done
+    call cg_eval_drop
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_SPILL]
+    call cg_probe_index
+    test eax, eax
+    jz .fail
+    jmp .target_done
+.probe_object:
+    call cg_eval_drop
+    test eax, eax
+    jz .fail
+.target_done:
 
     ; Only a module or class body evaluates the annotation.
     mov rdi, rbx
@@ -1741,6 +1887,11 @@ DEF_FUNC_LOCAL cg_delete_target, CST_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    ; What deletes each target is placed at the target.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -2418,6 +2569,8 @@ DEF_FUNC_LOCAL cg_s_importfrom, CIF_FRAME
     mov [rbp - CIF_LINE], rcx
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - CIF_N], rcx
+    cmp dword [rax + AstNode.c], 0
+    jne .late_future
 
     ; level
     movzx esi, byte [rax + AstNode.subkind]
@@ -2601,6 +2754,11 @@ DEF_FUNC_LOCAL cg_s_importfrom, CIF_FRAME
     call cg_emit
     mov eax, 1
     jmp .ret
+.late_future:
+    mov rdi, rbx
+    mov rsi, r13
+    CSTRING rdx, "from __future__ imports must occur at the beginning of the file"
+    call comp_error_node
 .fail:
     xor eax, eax
 .ret:
@@ -2877,6 +3035,12 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     mov rdx, [rbp - CST_I]              ; continue
     xor ecx, ecx                        ; nothing to pop
     call cg_loop_push
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_check_blocks
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13
@@ -3031,6 +3195,12 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
     mov rdx, [rbp - CST_I]              ; continue
     mov ecx, 1                          ; break must drop the iterator
     call cg_loop_push
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_check_blocks
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, r13
@@ -3155,19 +3325,18 @@ DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
-    mov rdi, r12
-    extern cg_in_except_star
-    call cg_in_except_star
+    ; What it would have left is compiled first, as CPython does, and an error
+    ; there, or an except* on the way, is the one to report.
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call cg_unwind_finallys
     test eax, eax
-    jnz .brk_estar
+    jz .ret
     mov rdi, rbx
     CSTRING rsi, "'break' outside loop"
-    call cg_error
-    xor eax, eax
-    jmp .ret
-.brk_estar:
-    mov rdi, rbx
-    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:
@@ -3230,18 +3399,18 @@ DEF_FUNC_LOCAL cg_s_continue, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
-    mov rdi, r12
-    call cg_in_except_star
+    ; What it would have left is compiled first, as CPython does, and an error
+    ; there, or an except* on the way, is the one to report.
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call cg_unwind_finallys
     test eax, eax
-    jnz .cont_estar
+    jz .ret
     mov rdi, rbx
     CSTRING rsi, "'continue' not properly in loop"
-    call cg_error
-    xor eax, eax
-    jmp .ret
-.cont_estar:
-    mov rdi, rbx
-    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:

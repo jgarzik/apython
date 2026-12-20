@@ -1,13 +1,8 @@
-; posixproc.asm - the process primitives: fork, exec, wait and signal
+; posixproc.asm - the process primitives: fork, wait and signal
 ;
-; Process primitives for the posix module: fork, execv, _exit, kill, setsid,
-; waitpid/W* status helpers, and PEP 3143's fork hooks.
-;
-; `_posixsubprocess.fork_exec` is written on top of them in lib/, which is
-; where the argument marshalling and the error pipe belong -- CPython's is C
-; only because it must run between fork and exec, where almost nothing is
-; safe to call, and the same is true of a Python function that allocates
-; nothing new.
+; fork and PEP 3143's fork hooks, _exit, kill, setsid, and waitpid with the W*
+; status helpers.  exec is posixexec.asm's, posix_spawn posixspawn.asm's, and
+; subprocess's fork_exec() posixsubprocess.asm's.
 
 %include "macros.inc"
 %include "object.inc"
@@ -18,11 +13,13 @@
 %include "errno.inc"
 %include "audit.inc"
 
+extern posix_uint_arg
+extern posix_pid_arg
+extern posix_off_arg
+extern obj_as_index
 extern audit_emit_cstr0
 extern audit_emit_typed
-extern audit_posix_path_val
 
-extern sys_execve
 extern sys_exit_now
 extern sys_kill
 extern sys_setsid
@@ -34,16 +31,10 @@ extern bool_true
 extern bool_false
 extern posix_int_arg
 extern posix_path_arg
-extern posix_embedded_nul
 extern posix_set_missing
 extern set_oserror
 extern list_append
-extern list_type
-extern dict_type
-extern tuple_type
-extern str_type
-extern ap_strcmp
-extern environ
+extern str_data_cmp
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_RuntimeError_type
@@ -57,9 +48,8 @@ extern rt_is_multithreaded
 
 global posix_fork
 global posix_warn_fork_threads
-global posix_raw_fork
+global posix_fork_hooked
 global posix_run_fork_hooks
-global posix_execv
 global posix_exit_now
 global posix_abort
 global posix_kill
@@ -129,110 +119,76 @@ pm_fork_warn_fmt: db "This process (pid=%d) is multi-threaded, use of %s() may l
 section .text
 
 ;; ============================================================================
-;; posix.fork() -> 0 in the child, the child's pid in the parent
-;;
-;; The four primitives a subprocess needs, and nothing more: fork, execv,
-;; _exit and kill.  `_posixsubprocess.fork_exec` is written on top of them in
-;; lib/, which is where the argument marshalling and the error pipe belong --
-;; CPython's is C only because it must run between fork and exec, where
-;; almost nothing is safe to call, and the same is true of a Python function
-;; that allocates nothing new.
-;;
-;; PEP 3143's hooks run around it.  CPython registers its own in C so that
-;; its locks are reacquired in the child; the only caller here is random.py,
-;; which reseeds so a forked child does not repeat the parent's stream.
+;; posix_fork(rdi = args, rsi = nargs) -> rax = 0 in the child, the child's pid
+;;   in the parent; os.fork()
+;; Fails: 0
 ;; ============================================================================
 PFK_PID   equ 8
-PFK_FRAME equ 16            ; + 1 push = 24... one more word to land right
-DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
-    push rbx
+PFK_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC posix_fork, PFK_FRAME
     cmp qword [rel interp_finalizing], 0
-    jne .pfk_finalizing
+    jne .finalizing
     CSTRING rdi, "os.fork"
     call audit_emit_cstr0
-    ERR_M1 .pfk_fail
-    ; `before` runs in reverse registration order, as CPython's does.
+    ERR_M1 .fail
+    call posix_fork_hooked
+    POSIX_CHECK_RET rax, 0, .fail
+    test rax, rax
+    jz .ret_pid
+    mov [rbp - PFK_PID], rax
+    CSTRING rdi, "fork"
+    call posix_warn_fork_threads
+    mov rax, [rbp - PFK_PID]
+.ret_pid:
+    V_PACK_I64 rax, rdx
+    leave
+    ret
+.finalizing:
+    SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC posix_fork
+
+;; ============================================================================
+;; posix_fork_hooked() -> rax = 0 in the child, the child's pid in the parent,
+;;   or -errno
+;;
+;; A fork that Python code goes on running after: the os.register_at_fork()
+;; hooks run around it, `before` in reverse order of registration, and the
+;; child's import lock, signals and event loop start afresh.
+;; ============================================================================
+PFH_PID   equ 8
+PFH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC posix_fork_hooked, PFH_FRAME
     mov rdi, [rel pm_atfork_before]
     mov esi, 1
     call posix_run_fork_hooks
-
     extern imp_fork_before, imp_fork_after_parent, imp_fork_after_child
     call imp_fork_before
-
     extern rt_fork
-    call rt_fork               ; glibc's fork, and the GIL reset in the child
-    mov [rbp - PFK_PID], rax
+    call rt_fork                ; glibc's fork, and the runtime reset in the child
+    mov [rbp - PFH_PID], rax
     test rax, rax
-    jl .pfk_failed_unlock
-
-    test rax, rax
-    jz .pfk_child_reset
+    jz .child
     call imp_fork_after_parent
     mov rdi, [rel pm_atfork_parent]
-    jmp .pfk_have_list
-.pfk_child_reset:
+    jmp .after
+.child:
     call imp_fork_after_child
     extern signal_after_fork_child
     call signal_after_fork_child
     extern native_asyncio_clear_running_loop
     call native_asyncio_clear_running_loop
     mov rdi, [rel pm_atfork_child]
-.pfk_have_list:
+.after:
     xor esi, esi
     call posix_run_fork_hooks
-
-    mov rax, [rbp - PFK_PID]
-    test rax, rax
-    jz .pfk_ret_pid
-    CSTRING rdi, "fork"
-    call posix_warn_fork_threads
-    mov rax, [rbp - PFK_PID]
-.pfk_ret_pid:
-    V_PACK_I64 rax, rdx
-    pop rbx
+    mov rax, [rbp - PFH_PID]
     leave
     ret
-.pfk_finalizing:
-    SET_EXC exc_RuntimeError_type, "can't fork at interpreter shutdown"
-    jmp .pfk_fail
-.pfk_failed_unlock:
-    call imp_fork_after_parent
-    mov rax, [rbp - PFK_PID]
-    POSIX_CHECK_RET rax, 0, .pfk_fail
-.pfk_fail:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-END_FUNC posix_fork
-
-;; ============================================================================
-;; posix._raw_fork() -> 0 in the child, the child's pid in the parent
-;;
-;; Fork for _posixsubprocess.fork_exec without invoking os.register_at_fork
-;; Python hooks (matching CPython's C _posixsubprocess).
-;; ============================================================================
-DEF_FUNC posix_raw_fork, 16
-    call rt_fork
-    test rax, rax
-    jl .prfk_failed
-    jnz .prfk_ret
-    call signal_after_fork_child
-    call native_asyncio_clear_running_loop
-    xor eax, eax
-.prfk_ret:
-    V_PACK_I64 rax, rdx
-    leave
-    ret
-.prfk_failed:
-    POSIX_CHECK_RET rax, 0, .prfk_fail
-.prfk_fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-END_FUNC posix_raw_fork
+END_FUNC posix_fork_hooked
 
 ;; ============================================================================
 ;; posix_run_fork_hooks(rdi = a list or 0, esi = 1 to walk it backwards)
@@ -350,7 +306,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]              ; the keyword's name
     add rdi, PyStrObject.data
     CSTRING rsi, "before"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jz .prf_before
@@ -359,7 +315,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "after_in_parent"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jz .prf_parent
@@ -368,7 +324,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "after_in_child"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PRF_I]
     test eax, eax
     jnz .prf_unexpected
@@ -477,11 +433,11 @@ DEF_FUNC posix_kill, PK_FRAME
     jl .pk_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pk_fail
     mov [rbp - PK_ARG], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call obj_as_index
     ERR_M1 .pk_fail
     mov rbx, rax
     CSTRING rdi, "os.kill"
@@ -572,562 +528,6 @@ DEF_FUNC posix_setsid
     ret
 END_FUNC posix_setsid
 
-;; ============================================================================
-;; posix.execv(path, args) -> does not return on success
-;; posix.execve(path, args, env) -> likewise, with the environment given
-;;
-;; The argv array is built on the machine stack rather than the heap: this
-;; runs in a freshly forked child, where the allocator's locks belong to a
-;; thread that no longer exists.  There is one thread here, so that is
-;; theatre -- but the array has to outlive nothing, and the stack is where it
-;; naturally goes.
-;;
-;; Without a third argument the child inherits this process's environment,
-;; which glibc already keeps as the NULL-terminated array execve wants.  With
-;; one it gets exactly that list and nothing else -- which is the whole point
-;; of `subprocess.run(env=...)`, and dropping it would hand the child every
-;; variable the caller was trying to keep from it.
-;; ============================================================================
-PXV_PATH  equ 8
-PXV_ARGS  equ 16
-PXV_N     equ 24
-PXV_OWNED equ 32            ; what posix_path_arg asked us to release
-PXV_NARGS equ 40
-PXV_MAX   equ 256
-; The vector grows UPWARD from its base, so its slot is the DEEPEST one --
-; naming it 32 put the first pointer over PXV_ARGS and the second over
-; PXV_PATH.
-; Two vectors: argv, then envp above it.  Each grows UPWARD from its base, so
-; each slot names the DEEPEST word -- naming argv's 32 put its first pointer
-; over PXV_ARGS and its second over PXV_PATH.
-PXV_ENVBUF_SLOT equ 48
-PXV_ISFD  equ 56
-PXV_FD    equ 64
-PXV_VEC   equ 72 + (PXV_MAX + 1) * 8
-PXV_ENV   equ PXV_VEC + (PXV_MAX + 1) * 8
-PXV_FRAME equ ((PXV_ENV + 15) / 16) * 16 + 8    ; + 1 push (rbx) = 16-aligned
-DEF_FUNC posix_execv, PXV_FRAME
-    push rbx
-    mov qword [rbp - PXV_OWNED], 0
-    mov qword [rbp - PXV_ENVBUF_SLOT], 0
-    mov qword [rbp - PXV_ISFD], 0
-    cmp rsi, 2
-    jl .pxv_argerr
-    mov [rbp - PXV_NARGS], rsi
-    mov rbx, rdi
-
-    ; execve(fd, args, env): accept an integer fd via execveat(AT_EMPTY_PATH).
-    cmp rsi, 3
-    jl .pxv_path_only
-    mov rdi, [rbx]
-    V_IS_INT rdi, rax
-    jae .pxv_as_fd
-    V_TEST_PTR rdi, rax
-    ja .pxv_path_only
-    mov rax, [rdi + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
-    jz .pxv_path_only
-.pxv_as_fd:
-    extern obj_as_index
-    call obj_as_index
-    ERR_M1 .pxv_fail
-    mov [rbp - PXV_FD], rax
-    mov qword [rbp - PXV_ISFD], 1
-    jmp .pxv_have_target
-.pxv_path_only:
-    mov rdi, [rbx]
-    xor esi, esi
-    mov edx, -1                         ; every kind posix_path_arg takes
-    call posix_path_arg
-    ERR_NULL .pxv_fail
-    mov [rbp - PXV_PATH], rax
-    mov [rbp - PXV_OWNED], rdx
-.pxv_have_target:
-
-    mov rdi, [rbx + 8]
-    lea rsi, [rbp - PXV_VEC]
-    call pxv_string_vector
-    ERR_NULL .pxv_fail
-    mov rax, [rbp - PXV_VEC]
-    test rax, rax
-    jz .pxv_empty_args
-    cmp byte [rax], 0
-    je .pxv_empty_arg0
-
-    ; The environment: the caller's when there is one, this process's when
-    ; there is not.  Accept plain dicts, lists/tuples of "K=V", AND arbitrary
-    ; Mappings (like os.environ = _Environ) via psp_build_env.
-    mov rdx, [rel environ]
-    cmp qword [rbp - PXV_NARGS], 3
-    jl .pxv_have_env
-    mov rdi, [rbx + 16]
-    V_TEST_PTR rdi, rax
-    ja .pxv_env_std
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    je .pxv_env_std
-    lea rcx, [rel list_type]
-    cmp rax, rcx
-    je .pxv_env_std
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    je .pxv_env_std
-    extern psp_build_env
-    call psp_build_env
-    ERR_NULL .pxv_fail
-    mov rdx, rax
-    push rdx
-    sub rsp, 8
-    mov rdi, [rbx]
-    mov rsi, [rbp - PXV_OWNED]
-    call audit_posix_path_val
-    mov rdx, rax
-    CSTRING rdi, "os.exec"
-    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ)
-    mov rcx, [rbx + ARG1]
-    mov r8, [rbx + ARG2]
-    call audit_emit_typed       ; err: tested below before exec/free
-    test rax, rax
-    jns .pxv_map_run
-    add rsp, 8
-    pop rdi
-    extern psp_free_strvec
-    call psp_free_strvec
-    jmp .pxv_fail
-.pxv_map_run:
-    mov rdx, [rsp + 8]
-    cmp qword [rbp - PXV_ISFD], 0
-    jne .pxv_map_execveat
-    mov rdi, [rbp - PXV_PATH]
-    lea rsi, [rbp - PXV_VEC]
-    call sys_execve
-    jmp .pxv_map_done
-.pxv_map_execveat:
-    mov r10, rdx                        ; envp
-    mov rdi, [rbp - PXV_FD]
-    CSTRING rsi, ""
-    lea rdx, [rbp - PXV_VEC]            ; argv
-    mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, SYS_execveat
-    syscall
-.pxv_map_done:
-    pop r8
-    pop rdi
-    push rax
-    sub rsp, 8
-    call psp_free_strvec
-    add rsp, 8
-    pop rax
-    POSIX_CHECK_RET rax, 0, .pxv_fail
-.pxv_env_std:
-    lea rsi, [rbp - PXV_ENV]
-    lea rdx, [rbp - PXV_ENVBUF_SLOT]
-    call pxv_env_vector
-    ERR_NULL .pxv_fail
-    lea rdx, [rbp - PXV_ENV]
-.pxv_have_env:
-    push rdx
-    sub rsp, 8
-    mov rdi, [rbx]
-    mov rsi, [rbp - PXV_OWNED]
-    call audit_posix_path_val
-    mov rdx, rax
-    CSTRING rdi, "os.exec"
-    mov esi, AUDIT_D3(AUDIT_T_OBJ, AUDIT_T_OBJ, AUDIT_T_OBJ)
-    mov rcx, [rbx + ARG1]
-    LOAD_NONE r8
-    cmp qword [rbp - PXV_NARGS], 3
-    jl .pxv_aud_go
-    mov r8, [rbx + ARG2]
-.pxv_aud_go:
-    call audit_emit_typed       ; err: tested below after pop
-    mov rcx, rax
-    add rsp, 8
-    pop rdx
-    test rcx, rcx
-    js .pxv_fail
-    cmp qword [rbp - PXV_ISFD], 0
-    jne .pxv_do_execveat
-    mov rdi, [rbp - PXV_PATH]
-    lea rsi, [rbp - PXV_VEC]
-    call sys_execve
-    jmp .pxv_after_exec
-.pxv_do_execveat:
-    mov r10, rdx                        ; envp
-    mov rdi, [rbp - PXV_FD]
-    CSTRING rsi, ""
-    lea rdx, [rbp - PXV_VEC]            ; argv
-    mov r8d, 0x1000                     ; AT_EMPTY_PATH
-    mov eax, SYS_execveat
-    syscall
-.pxv_after_exec:
-    ; Only ever reached on failure.
-    POSIX_CHECK_RET rax, 0, .pxv_fail
-.pxv_fail:
-    mov rdi, [rbp - PXV_ENVBUF_SLOT]
-    test rdi, rdi
-    jz .pxv_no_envbuf
-    mov esi, PXV_ENVBUF
-    extern sys_munmap
-    call sys_munmap
-.pxv_no_envbuf:
-    ; A PathLike's resolved path: nothing released it on any of these exits.
-    mov rdi, [rbp - PXV_OWNED]
-    test rdi, rdi
-    jz .pxv_fail_out
-    call obj_decref
-.pxv_fail_out:
-    xor eax, eax
-    xor edx, edx
-    pop rbx
-    leave
-    ret
-.pxv_argerr:
-    PM_MISSING "execv", "args", 2, .pxv_fail
-.pxv_empty_args:
-    FAIL exc_ValueError_type, "execv() arg 2 must not be empty", .pxv_fail
-.pxv_empty_arg0:
-    FAIL exc_ValueError_type, "execv() arg 2 first element cannot be empty", .pxv_fail
-END_FUNC posix_execv
-
-;; pxv_str_or_bytes_data(rdi = Value) -> rax = cstr ptr (0 if not str/bytes), rdx = byte len
-DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
-    V_TEST_PTR rdi, rax
-    ja .psbd_no
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .psbd_str
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jnz .psbd_str
-    extern bytes_type
-    IS_TYPE rax, bytes_type
-    je .psbd_bytes
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jnz .psbd_bytes
-.psbd_no:
-    xor eax, eax
-    xor edx, edx
-    ret
-.psbd_str:
-    mov rdx, [rdi + PyStrObject.ob_size]
-    lea rax, [rdi + PyStrObject.data]
-    ret
-.psbd_bytes:
-    mov rdx, [rdi + PyBytesObject.ob_size]
-    lea rax, [rdi + PyBytesObject.data]
-    ret
-END_FUNC pxv_str_or_bytes_data
-
-;; ============================================================================
-;; pxv_string_vector(rdi = a list or tuple of str, rsi = where to build it)
-;;   -> rax = 1, or 0 with a TypeError or ValueError pending
-;; Fails: 0
-;;
-;; A NULL-terminated char*[] pointing INTO the strings, which is what execve
-;; takes.  Nothing is copied: the strings outlive the call, because the call
-;; either replaces the process or fails.
-;; ============================================================================
-PSV_SEQ   equ 8
-PSV_OUT   equ 16
-PSV_N     equ 24
-PSV_FRAME equ 32            ; + 1 push = 40... one word more to land right
-DEF_FUNC_LOCAL pxv_string_vector, 40    ; + 1 push = 48, 16-aligned
-    push rbx
-    mov [rbp - PSV_OUT], rsi
-    mov rax, rdi
-    V_TEST_PTR rax, rcx
-    ja .psv_seqerr
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
-    je .psv_have_seq
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .psv_seqerr
-.psv_have_seq:
-    mov [rbp - PSV_SEQ], rax
-    mov rcx, [rax + PyTupleObject.ob_size]  ; list and tuple agree here
-    cmp rcx, PXV_MAX
-    jae .psv_toomany
-    mov [rbp - PSV_N], rcx
-
-    xor r10d, r10d
-.psv_loop:
-    cmp r10, [rbp - PSV_N]
-    jge .psv_done
-    mov rax, [rbp - PSV_SEQ]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + r10*8]
-    call pxv_str_or_bytes_data
-    test rax, rax
-    jz .psv_seqerr
-    push r10
-    push rax
-    mov rdi, rax
-    mov rsi, rdx
-    call posix_embedded_nul
-    pop rdi
-    pop r10
-    test eax, eax
-    jnz .psv_nul
-    mov rax, [rbp - PSV_OUT]
-    mov [rax + r10*8], rdi
-    inc r10
-    jmp .psv_loop
-.psv_done:
-    mov rax, [rbp - PSV_OUT]
-    mov qword [rax + r10*8], 0
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-.psv_seqerr:
-    FAIL exc_TypeError_type, "execv() takes a sequence of strings", .psv_fail
-.psv_toomany:
-    FAIL exc_ValueError_type, "execv() was given too many strings", .psv_fail
-.psv_nul:
-    FAIL exc_ValueError_type, "embedded null byte", .psv_fail
-.psv_fail:
-    RET_NULL
-    pop rbx
-    leave
-    ret
-END_FUNC pxv_string_vector
-
-;; ============================================================================
-;; pxv_env_vector(rdi = a mapping or a sequence of "K=V" strings,
-;;                rsi = where to build it) -> rax = 1, or 0 with an exception
-;; Fails: 0
-;;
-;; CPython's execve takes a MAPPING, and the strings it hands the kernel are
-;; "key=value" pairs it builds itself.  _posixsubprocess already has that list
-;; form -- subprocess.py assembles it -- so both are accepted, and a dict is
-;; flattened into a scratch buffer here.
-;;
-;; The buffer is fixed because this may run in a freshly forked child, where
-;; allocating is the one thing a program is told not to do.  Overflowing it is
-;; a refusal rather than a truncation: a child that ran with HALF an
-;; environment is worse than one that did not run.
-;; ============================================================================
-PEV_MAP   equ 8
-PEV_OUT   equ 16
-PEV_N     equ 24
-PEV_POS   equ 32
-PEV_I     equ 40
-PEV_BUF   equ 48            ; per-call mmap'd 64 KiB buffer (fork- and thread-safe)
-PEV_BUF_OUT equ 56          ; caller's slot for cleanup on execve failure
-PEV_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
-DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov [rbp - PEV_MAP], rdi
-    mov [rbp - PEV_OUT], rsi
-    mov [rbp - PEV_BUF_OUT], rdx
-    mov qword [rbp - PEV_BUF], 0
-
-    V_TEST_PTR rbx, rax
-    ja .pev_bad
-    mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    jne .pev_sequence
-
-    ; Map a private 64 KiB anonymous buffer via raw syscall (async-signal and
-    ; post-fork safe without touching any allocator lock).
-    xor edi, edi
-    mov esi, PXV_ENVBUF
-    mov edx, 3                          ; PROT_READ | PROT_WRITE
-    mov ecx, 0x22                       ; MAP_PRIVATE | MAP_ANONYMOUS
-    mov r8, -1
-    xor r9d, r9d
-    extern sys_mmap
-    call sys_mmap
-    cmp rax, -4095
-    jae .pev_full
-    mov [rbp - PEV_BUF], rax
-    mov rcx, [rbp - PEV_BUF_OUT]
-    mov [rcx], rax
-
-    mov qword [rbp - PEV_POS], 0
-    mov qword [rbp - PEV_I], 0
-    OBJ_LOCK rbx
-    mov rax, [rbx + PyDictObject.ob_size]
-    cmp rax, PXV_MAX
-    jae .pev_unlock_toomany
-    xor r12d, r12d                      ; how many pointers are written
-.pev_loop:
-    mov rcx, [rbp - PEV_I]
-    cmp rcx, [rbx + PyDictObject.capacity]
-    jge .pev_unlock_done
-    mov rax, [rbx + PyDictObject.entries]
-    imul rdx, rcx, DictEntry_size
-    mov rdi, [rax + rdx + DictEntry.key]
-    test rdi, rdi
-    jz .pev_next                        ; empty, or a tombstone
-    mov rsi, [rax + rdx + DictEntry.value]
-
-    push rsi
-    sub rsp, 8
-    call pxv_str_or_bytes_data
-    test rax, rax
-    jz .pev_unlock_bad_pop2
-    mov r8, rax                         ; key ptr
-    mov r9, rdx                         ; key len
-    mov rdi, [rsp + 8]                  ; val obj
-    push r8
-    push r9
-    call pxv_str_or_bytes_data
-    pop r9
-    pop r8
-    add rsp, 16
-    test rax, rax
-    jz .pev_unlock_bad
-    mov r10, rax                        ; val ptr
-    mov r11, rdx                        ; val len
-
-    push r8
-    push r9
-    push r10
-    push r11
-    mov rdi, r8
-    mov rsi, r9
-    call posix_embedded_nul
-    test eax, eax
-    jnz .pev_unlock_nul4
-    mov rdi, [rsp + 8]                  ; val ptr
-    mov rsi, [rsp]                      ; val len
-    call posix_embedded_nul
-    test eax, eax
-    jnz .pev_unlock_nul4
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-
-    xor eax, eax
-.pev_eq_scan:
-    cmp rax, r9
-    jge .pev_eq_ok
-    cmp byte [r8 + rax], '='
-    je .pev_unlock_badname0
-    inc rax
-    jmp .pev_eq_scan
-.pev_eq_ok:
-
-    ; This entry's text starts where the buffer has got to.
-    mov rax, [rbp - PEV_OUT]
-    mov rcx, [rbp - PEV_POS]
-    mov rdx, [rbp - PEV_BUF]
-    add rdx, rcx
-    mov [rax + r12*8], rdx
-    inc r12
-
-    push r10
-    sub rsp, 8
-    mov rdi, r8
-    call pev_append
-    add rsp, 8
-    pop r10
-    test eax, eax
-    jz .pev_unlock_full
-    mov rcx, [rbp - PEV_POS]
-    mov rdx, [rbp - PEV_BUF]
-    mov byte [rdx + rcx], '='
-    inc qword [rbp - PEV_POS]
-    mov rdi, r10
-    call pev_append
-    test eax, eax
-    jz .pev_unlock_full
-    mov rcx, [rbp - PEV_POS]
-    mov rdx, [rbp - PEV_BUF]
-    mov byte [rdx + rcx], 0
-    inc qword [rbp - PEV_POS]
-.pev_next:
-    inc qword [rbp - PEV_I]
-    jmp .pev_loop
-.pev_unlock_done:
-    OBJ_UNLOCK rbx
-.pev_done:
-    mov rax, [rbp - PEV_OUT]
-    mov qword [rax + r12*8], 0
-    mov eax, 1
-    pop r12
-    pop rbx
-    leave
-    ret
-.pev_unlock_bad_pop2:
-    add rsp, 16
-.pev_unlock_bad:
-    OBJ_UNLOCK rbx
-    jmp .pev_bad
-.pev_unlock_toomany:
-.pev_unlock_full:
-    OBJ_UNLOCK rbx
-    jmp .pev_full
-.pev_unlock_nul4:
-    add rsp, 32
-    OBJ_UNLOCK rbx
-    SET_EXC exc_ValueError_type, "embedded null byte"
-    jmp .pev_fail
-.pev_unlock_badname0:
-    OBJ_UNLOCK rbx
-    SET_EXC exc_ValueError_type, "illegal environment variable name"
-    jmp .pev_fail
-
-.pev_sequence:
-    mov rdi, rbx
-    mov rsi, [rbp - PEV_OUT]
-    call pxv_string_vector      ; err: its 0 and its exception are ours
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.pev_bad:
-    FAIL exc_TypeError_type, \
-        "execve() arg 3 must be a mapping of str to str", .pev_fail
-.pev_toomany:
-.pev_full:
-    FAIL exc_ValueError_type, "execve() environment is too large", .pev_fail
-.pev_nul:
-    SET_EXC exc_ValueError_type, "embedded null byte"
-.pev_fail_pop2:
-    add rsp, 16                 ; the key and the value, parked for the scan
-.pev_fail:
-    RET_NULL
-    pop r12
-    pop rbx
-    leave
-    ret
-
-; Local: append a NUL-terminated string to the scratch buffer, advancing
-; PEV_POS in this frame.  eax = 0 when it would not fit.
-pev_append:
-    mov rcx, [rbp - PEV_POS]
-    mov rdx, [rbp - PEV_BUF]
-.pea_loop:
-    cmp rcx, PXV_ENVBUF - 2
-    jae .pea_full
-    movzx eax, byte [rdi]
-    test al, al
-    jz .pea_done
-    mov [rdx + rcx], al
-    inc rcx
-    inc rdi
-    jmp .pea_loop
-.pea_done:
-    mov [rbp - PEV_POS], rcx
-    mov eax, 1
-    ret
-.pea_full:
-    RET_NULL
-    ret
-END_FUNC pxv_env_vector
-
-PXV_ENVBUF equ 65536
-
 section .text
 
 ;; ============================================================================
@@ -1150,8 +550,6 @@ section .text
 ;;   posix_putenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;;   posix_unsetenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;; ============================================================================
-POSIX_PATH_KIND_PLAIN equ 0     ; matches posixpath.asm
-
 %macro PXE_PATH_DONE 1          ; %1 = a frame slot holding what rdx returned
     mov rdi, %1
     test rdi, rdi
@@ -1182,16 +580,16 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     mov rbx, rdi
 
     mov rdi, [rbx]
-    CSTRING rsi, "putenv: name"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .ppe_fail
     mov [rbp - PPE_NAME], rax
     mov [rbp - PPE_ON], rdx
 
     mov rdi, [rbx + ARG1]
-    CSTRING rsi, "putenv: value"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .ppe_fail
     mov [rbp - PPE_VALUE], rax
@@ -1267,8 +665,8 @@ DEF_FUNC_LOCAL posix_unsetenv, PUE_FRAME
     mov rbx, rdi
 
     mov rdi, [rbx]
-    CSTRING rsi, "unsetenv: name"
-    mov edx, POSIX_PATH_KIND_PLAIN
+    xor esi, esi
+    xor edx, edx
     call posix_path_arg
     ERR_NULL .pue_fail
     mov [rbp - PUE_NAME], rax
@@ -1348,7 +746,7 @@ DEF_FUNC posix_wait, PW_FRAME
     mov qword [rbp - PW_STATUS], 0
     xor edx, edx
     xor ecx, ecx
-    BLOCKING_CALL sys_wait4
+    BLOCKING_WAIT_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pw_fail
     mov [rbp - PW_PID], rax
     mov edi, 2
@@ -1398,18 +796,18 @@ DEF_FUNC posix_waitpid, PWP_FRAME
     jl .pwp_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pwp_fail
     mov [rbp - PWP_PID], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pwp_fail
     mov rdx, rax                    ; options
     mov rdi, [rbp - PWP_PID]        ; pid
     lea rsi, [rbp - PWP_STATUS]
     mov qword [rbp - PWP_STATUS], 0
     xor ecx, ecx                    ; no rusage
-    BLOCKING_CALL sys_wait4
+    BLOCKING_WAIT_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pwp_fail
     mov [rbp - PWP_PID], rax
     mov edi, 2
@@ -1622,13 +1020,22 @@ DEF_FUNC posix_waitstatus_to_exitcode, 16
     neg rax
     jmp pw_ret_int
 .pwe_bad:
-    SET_EXC exc_ValueError_type, "Invalid wait status"
+    mov edx, eax
+    CSTRING rsi, "invalid wait status: %d"
+    cmp al, 0x7f
+    jne .pwe_raise
+    movzx edx, ah
+    CSTRING rsi, "process stopped by delivery of signal %d"
+.pwe_raise:
+    movsxd rdx, edx
+    lea rdi, [rel exc_ValueError_type]
+    extern exc_format
+    call exc_format
+    xor eax, eax
     leave
     ret
 .pwe_argerr:
     SET_EXC exc_TypeError_type, "waitstatus_to_exitcode() takes exactly 1 argument"
-    leave
-    ret
 .pwe_fail:
     xor eax, eax
     leave
@@ -1669,7 +1076,7 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     mov r12, rsi
 
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_PID], rax
     mov rdi, [rbx + 8]
@@ -1685,11 +1092,11 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     cmp rax, rcx
     je .prl_call
     mov rdi, rax
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_NEW], rax
     mov rdi, [rbx + 24]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .prl_failed_nomem
     mov [rbp - PRL_NEW + 8], rax
     lea rdx, [rbp - PRL_NEW]
@@ -1702,6 +1109,11 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     call sys_prlimit64
     test rax, rax
     js .prl_failed
+    cmp qword [rbp - PRL_RES], 9        ; RLIMIT_AS
+    jne .prl_answer
+    extern ap_limit_changed
+    call ap_limit_changed
+.prl_answer:
 
     mov edi, 2
     call tuple_new
@@ -1884,7 +1296,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "pid"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PFO_I]
     test eax, eax
     jz .pfo_kw_pid
@@ -1892,7 +1304,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "flags"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PFO_I]
     test eax, eax
     jnz .pfo_badkw
@@ -1922,14 +1334,14 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     test qword [rbp - PFO_HAVE], 1
     jz .pfo_missing
     mov rdi, [rbp - PFO_PID]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pfo_fail
     mov rbx, rax                    ; rbx = pid
     xor r12d, r12d                  ; r12 = flags (default 0)
     test qword [rbp - PFO_HAVE], 2
     jz .pfo_call
     mov rdi, [rbp - PFO_FLAGS]
-    call posix_int_arg
+    call posix_uint_arg
     ERR_M1 .pfo_fail
     test rax, rax
     js .pfo_neg_flags
@@ -2127,14 +1539,14 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     jne .pts_arity
     mov rbx, rdi
     mov rdi, [rbx]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pts_fail
     movsxd rcx, eax
     cmp rax, rcx
     jne .pts_ovf
     mov [rbp - PTS_FD], rax
     mov rdi, [rbx + 8]
-    call posix_int_arg
+    call posix_pid_arg
     ERR_M1 .pts_fail
     movsxd rcx, eax
     cmp rax, rcx
@@ -2189,11 +1601,9 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov rdi, [rbx]
-    call posix_int_arg
+    extern posix_fildes_arg
+    call posix_fildes_arg
     ERR_M1 .psns_fail
-    movsxd rcx, eax
-    cmp rax, rcx
-    jne .psns_ovf
     mov [rbp - PSNS_FD], rax
     xor esi, esi
     cmp r12, 2

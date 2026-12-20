@@ -27,7 +27,6 @@ extern rbt_append_cstr
 extern str_from_cstr
 extern str_new_heap
 extern func_type
-extern builtin_func_type
 extern type_type
 extern exc_TypeError_type
 extern set_exception
@@ -60,8 +59,7 @@ DEF_FUNC_BARE method_new
     lea rcx, [rel method_descriptor_type]
     cmp rax, rcx
     je .mn_bound_builtin
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
+    IS_BUILTIN_TYPE rax
     je .mn_bound_builtin
     jmp method_new_exact
 .mn_bound_builtin:
@@ -120,9 +118,16 @@ DEF_FUNC_LOCAL method_wrapper_new, MWN_FRAME
     mov rbx, rdi                ; wrapper_descriptor
     mov r12, rsi                ; self Value
 
-    mov edi, PyMethodObject_size
+    ; TYPE_FLAG_BUILTIN_FUNC promises a readable func_ptr, and the readers that
+    ; look for one particular function rely on it.  This has none: a zero word
+    ; past the fields says so.
+%if PyBuiltinObject.func_ptr != PyMethodObject_size
+  %error a method-wrapper needs its zero word at PyBuiltinObject.func_ptr
+%endif
+    mov edi, PyMethodObject_size + 8
     lea rsi, [rel method_wrapper_type]
     call gc_alloc
+    mov qword [rax + PyBuiltinObject.func_ptr], 0
     mov [rax + PyMethodObject.im_func], rbx
     mov [rax + PyMethodObject.im_self], r12
 
@@ -356,6 +361,57 @@ DEF_FUNC_LOCAL method_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC method_dealloc
 
+extern obj_getattr_opt
+
+;; ============================================================================
+;; receiver_qualname(rdi = what a builtin is bound to, rsi = its name, a str)
+;;   -> rax = "T.name", an owned str
+;; Fails: 0
+;;
+;; T is the receiver when that is a class, and else the receiver's own class,
+;; which can be below the one that has the method.
+;; ============================================================================
+RQN_NAME  equ 8
+RQN_TYPE  equ 16                ; the class's __qualname__; %S's two arguments
+RQN_ARGS  equ 32
+RQN_FRAME equ 32                ; 0 pushes, 16-aligned
+DEF_FUNC receiver_qualname, RQN_FRAME
+    mov [rbp - RQN_NAME], rsi
+    V_TEST_PTR rdi, rax
+    ja .by_type
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    mov rax, rdi
+    jnz .have_class
+.by_type:
+    extern value_type
+    call value_type
+.have_class:
+    mov [rbp - RQN_TYPE], rax
+    CSTRING rdi, "__qualname__"
+    extern str_intern_cstr
+    call str_intern_cstr        ; the table's, borrowed
+    mov rdi, [rbp - RQN_TYPE]
+    mov rsi, rax
+    call obj_getattr_opt
+    ERR_NULL .out
+    mov [rbp - RQN_TYPE], rax
+    mov [rbp - RQN_ARGS], rax
+    mov rax, [rbp - RQN_NAME]
+    mov [rbp - RQN_ARGS + 8], rax
+    CSTRING rdi, "%S.%S"
+    lea rsi, [rbp - RQN_ARGS]
+    extern str_vformat
+    call str_vformat            ; err: passed on
+    mov rdi, [rbp - RQN_TYPE]
+    mov [rbp - RQN_TYPE], rax
+    call obj_decref
+    mov rax, [rbp - RQN_TYPE]
+.out:
+    leave
+    ret
+END_FUNC receiver_qualname
+
 ;; ============================================================================
 ;; method_getattr(rdi = bound method, rsi = name str) -> rax = Value, or NULL
 ;;
@@ -373,8 +429,8 @@ DEF_FUNC method_getattr, MG_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__self__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .mg_self
 
@@ -384,7 +440,7 @@ DEF_FUNC method_getattr, MG_FRAME
     mov rsi, [rbp - MG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__func__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_func
 
@@ -393,7 +449,7 @@ DEF_FUNC method_getattr, MG_FRAME
     mov rsi, [rbp - MG_NAME]
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_no_attr
 
@@ -661,7 +717,6 @@ mr_builtin_instance:
     mov rcx, [rcx + PyMethodObject.im_self]
     push rdi
     mov rdi, rcx
-    extern value_type
     call value_type
     pop rdi
     test rax, rax
@@ -738,7 +793,6 @@ MFN_NAME  equ 16
 MFN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 extern str_from_cstr_heap
 extern str_type
-extern obj_getattr_opt
 DEF_FUNC_LOCAL mr_func_name, MFN_FRAME
     mov [rbp - MFN_FUNC], rdi
     CSTRING rdi, "__qualname__"
@@ -1061,33 +1115,33 @@ DEF_FUNC method_wrapper_getattr, MWG_FRAME
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__self__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_self
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__name__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__qualname__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__objclass__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__doc__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__text_signature__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mwg_fwd
 
@@ -1151,32 +1205,6 @@ DEF_FUNC_LOCAL method_clear, 8            ; 1 pushes, so rsp is 16-aligned
     leave
     ret
 END_FUNC method_clear
-
-;; ============================================================================
-;; method.__get__(self, obj, objtype=None) -> self
-;;
-;; A bound method is already bound, so binding it again answers itself -- which
-;; is CPython's method_descr_get, and what makes `hasattr(c.m, '__get__')` True
-;; there.  It matters because that is how inspect, enum and dataclasses ask
-;; whether something is a descriptor, and a bound method stored in a class body
-;; must stay the method it already is.
-;; Fails: 0
-;; ============================================================================
-global method_method_get
-DEF_FUNC method_method_get
-    cmp rsi, 2
-    jl .mdg_arity
-    cmp rsi, 3
-    jg .mdg_arity
-    mov rax, [rdi]              ; args[0] = self, the bound method
-    INCREF_V rax, rcx
-    leave
-    ret
-.mdg_arity:
-    SET_EXC exc_TypeError_type, "__get__() takes 2 or 3 arguments"
-    leave
-    ret
-END_FUNC method_method_get
 
 extern new_from_slot
 

@@ -24,6 +24,7 @@
 
 PYCF_ALLOW_TOP_LEVEL_AWAIT equ 0x2000
 
+extern str_intern_cstr
 extern dict_get
 extern dict_set
 extern set_exception
@@ -63,7 +64,6 @@ extern cg_emit
 extern cg_expr
 extern cg_unit_free
 extern cg_unit_init
-extern exc_from_cstr
 extern exc_set_context
 extern par_expect
 extern par_expr
@@ -230,6 +230,9 @@ DEF_FUNC comp_init, CI_FRAME
     call buf_init
     mov dword [rbx + Comp.want_tc], 0
     mov dword [rbx + Comp.pending_tc], 0
+    mov dword [rbx + Comp.tree_h], 0
+    mov dword [rbx + Comp.want_ast], 0
+    mov qword [rbx + Comp.const_cache], 0
     mov dword [rbx + Comp.feature_ver], 12
     mov dword [rbx + Comp.allow_suite_tc], 0
     lea rdi, [rbx + Comp.scopes]
@@ -284,8 +287,8 @@ END_FUNC comp_init
 ;; ============================================================================
 ;; comp_free(rdi = Comp *c) -> nothing
 ;; Releases everything a compilation allocated, on the success and failure
-;; paths alike.  comp.objs is the only refcounted holding, which is exactly why
-;; every PyObject the front end builds is put there.
+;; paths alike.  comp.objs holds every PyObject the front end builds, and
+;; Comp.const_cache its own references to the constants that were merged.
 ;; ============================================================================
 DEF_FUNC comp_free, 8
     push rbx
@@ -309,6 +312,12 @@ DEF_FUNC comp_free, 8
     mov r12, [rbx + Comp.objs + Buf.data]   ; obj_dealloc clobbers caller-saved
     jmp .obj_loop
 .objs_done:
+    mov rdi, [rbx + Comp.const_cache]
+    test rdi, rdi
+    jz .no_const_cache
+    mov qword [rbx + Comp.const_cache], 0
+    call obj_decref
+.no_const_cache:
 
     mov rdi, rbx
     call sym_free_all
@@ -507,15 +516,18 @@ END_FUNC comp_name_obj
 ;; ============================================================================
 CSP_EXC   equ 16
 CSP_FRAME equ 24
+extern syn_explain
 DEF_FUNC comp_set_pending, CSP_FRAME
     push rbx
     mov rbx, rdi
     cmp dword [rbx + Comp.err + CompErr.set], 0
     je .none
+    call syn_explain            ; rdi = the Comp still
 
     mov rdi, [rbx + Comp.err + CompErr.type]
     mov rsi, [rbx + Comp.err + CompErr.msg]
-    call exc_from_cstr
+    extern comp_msg_exc
+    call comp_msg_exc
     mov [rbp - CSP_EXC], rax
 
     ; A syntax error carries where it happened, in CPython's shape:
@@ -617,7 +629,7 @@ DEF_FUNC par_eval_root, PER_FRAME
     mov [rbp - PER_LINE], rcx
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -650,7 +662,7 @@ DEF_FUNC par_eval_root, PER_FRAME
     cmp eax, TOK_ENDMARKER
     je .tuple_done
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -942,6 +954,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     call comp_init
     mov rax, [rbp - CAR_WANTTC]
     mov [rbx + Comp.want_tc], eax
+    mov dword [rbx + Comp.want_ast], 1
     mov rax, [rbp - CAR_FV]
     test eax, eax
     jle .car_fv_default
@@ -1216,7 +1229,7 @@ DEF_FUNC compile_source_ex, CS_FRAME
     test rax, rax
     jz .failed
     mov [rbp - CS_ROOT], rax
-    mov dword [rbx + Comp.post_parse], 1
+    mov dword [rbx + Comp.post_parse], COMP_SYMTAB
 
     ; The symbol table has to run before anything is emitted: it is what
     ; decides whether each name is a fast local, a cell, a free variable or a
@@ -1242,6 +1255,7 @@ DEF_FUNC compile_source_ex, CS_FRAME
     call sym_finalize
     test eax, eax
     jz .failed
+    mov dword [rbx + Comp.post_parse], COMP_CODEGEN
 
     ; Constant folding & AST peephole rewrites run after symbol analysis and
     ; before codegen (compile_ast_raw returns before this, keeping ast.parse
@@ -2194,11 +2208,9 @@ END_FUNC path_is_pyc
 ;; compile leaves its exception pending, exactly as pyc_read_file's callers
 ;; already expect.
 ;; ============================================================================
-CP_DEC   equ 8
-CP_SRC   equ 16
-CP_LEN   equ 24
-CP_FILE  equ 32
-CP_FRAME equ 40           ; + 1 push = 48
+CP_SRC   equ 8
+CP_LEN   equ 16
+CP_FRAME equ 24           ; + 1 push = 32, 16-aligned
 DEF_FUNC code_from_path, CP_FRAME
     push rbx
     mov rbx, rdi
@@ -2210,7 +2222,7 @@ DEF_FUNC code_from_path, CP_FRAME
     test eax, eax
     jz .source
     mov rdi, rbx
-    call pyc_read_file
+    call pyc_read_file          ; err: 0 is this function's too
     pop rbx
     leave
     ret
@@ -2223,77 +2235,96 @@ DEF_FUNC code_from_path, CP_FRAME
     jz .fail
     mov [rbp - CP_SRC], rax
 
-    mov rdi, rbx
-    call str_from_cstr_heap
-    test rax, rax
-    jz .free_src
-    mov [rbp - CP_FILE], rax
-
-    mov rdi, [rbp - CP_SRC]
-    mov rsi, [rbp - CP_LEN]
     ; -x: skip the first line of source (preserving line numbers with a blank line)
     extern main_skip_first_line
     cmp byte [rel main_skip_first_line], 0
     je .no_skip_line
     mov byte [rel main_skip_first_line], 0
+    mov rsi, [rbp - CP_LEN]
     xor ecx, ecx
 .skip_first_loop:
     cmp rcx, rsi
-    jae .skip_first_done
-    mov r8b, [rdi + rcx]
-    cmp r8b, 10
-    je .skip_first_done
-    mov byte [rdi + rcx], ' '
+    jae .no_skip_line
+    cmp byte [rax + rcx], 10
+    je .no_skip_line
+    mov byte [rax + rcx], ' '
     inc rcx
     jmp .skip_first_loop
-.skip_first_done:
 .no_skip_line:
-    mov qword [rbp - CP_DEC], 0
-    mov rdx, [rbp - CP_FILE]
-    mov ecx, 1
-    extern comp_decode_bytes_source
-    call comp_decode_bytes_source
-    ERR_NULL .cp_dec_fail
-    cmp rax, 1
-    je .cp_raw_src
-    mov [rbp - CP_DEC], rax
-    lea rdi, [rax + PyStrObject.data]
-    mov rsi, [rax + PyStrObject.ob_size]
-    jmp .cp_compile
-.cp_raw_src:
-    mov rdi, [rbp - CP_SRC]
+
+    mov rdi, rax
     mov rsi, [rbp - CP_LEN]
-.cp_compile:
-    mov rdx, [rbp - CP_FILE]
-    mov ecx, CMODE_EXEC
-    call compile_source
+    mov rdx, rbx
+    call code_from_source       ; err: 0 is this function's too
     mov rbx, rax
-    mov rdi, [rbp - CP_DEC]
-    test rdi, rdi
-    jz .cp_no_dec
-    call obj_decref
-.cp_no_dec:
-    mov rdi, [rbp - CP_FILE]
-    call obj_decref
     mov rdi, [rbp - CP_SRC]
     call ap_free
     mov rax, rbx
     pop rbx
     leave
     ret
-.cp_dec_fail:
-    mov rdi, [rbp - CP_FILE]
-    call obj_decref
-
-.free_src:
-    mov rdi, [rbp - CP_SRC]
-    call ap_free
 .fail:
     xor eax, eax
     pop rbx
     leave
     ret
 END_FUNC code_from_path
+
+;; ============================================================================
+;; code_from_source(rdi = the bytes of a program read from a file or standard
+;;                  input, rsi = how many, rdx = its name, a C string)
+;;   -> rax = PyCodeObject*, or 0 with the exception pending
+;; The bytes are the caller's, and are decoded as their coding line asks.
+;; Fails: 0
+;; ============================================================================
+CFS_DEC   equ 8
+CFS_SRC   equ 16
+CFS_LEN   equ 24
+CFS_FILE  equ 32
+CFS_FRAME equ 40           ; + 1 push = 48, 16-aligned
+DEF_FUNC code_from_source, CFS_FRAME
+    push rbx
+    mov [rbp - CFS_SRC], rdi
+    mov [rbp - CFS_LEN], rsi
+    mov qword [rbp - CFS_DEC], 0
+    xor ebx, ebx
+    mov rdi, rdx
+    call str_from_cstr_heap
+    mov [rbp - CFS_FILE], rax
+    mov rdi, [rbp - CFS_SRC]
+    mov rsi, [rbp - CFS_LEN]
+    mov rdx, rax
+    mov ecx, 1
+    extern comp_decode_bytes_source
+    call comp_decode_bytes_source
+    ERR_NULL .done
+    mov rdi, [rbp - CFS_SRC]
+    mov rsi, [rbp - CFS_LEN]
+    cmp rax, 1
+    je .compile
+    mov [rbp - CFS_DEC], rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rax + PyStrObject.ob_size]
+.compile:
+    mov rdx, [rbp - CFS_FILE]
+    mov ecx, CMODE_EXEC
+    extern syn_source_is_file
+    mov byte [rel syn_source_is_file], 1
+    call compile_source         ; err: 0 is this function's too
+    mov byte [rel syn_source_is_file], 0
+    mov rbx, rax
+    mov rdi, [rbp - CFS_DEC]
+    test rdi, rdi
+    jz .done
+    call obj_decref
+.done:
+    mov rdi, [rbp - CFS_FILE]
+    call obj_decref
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC code_from_source
 
 ;; ============================================================================
 ;; (was compiler/evalexec.asm)
@@ -2321,7 +2352,8 @@ EV_BLT   equ 48
 EV_OWNLOC equ 56         ; a locals dict we materialised, ours to release
 EV_DEC   equ 64          ; decoded PyStrObject* for PEP 263 bytes source, or 0
 EV_CLOS  equ 72          ; exec's closure= tuple (borrowed), or 0
-EV_FRAME equ 88          ; + 3 pushes = 112
+EV_ISBYTES equ 80        ; the source is a bytes-like
+EV_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 
 section .bss
 ; Set by ev_resolve_ns when it had to build the locals mapping itself; the
@@ -2476,7 +2508,7 @@ DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
     push r12
     mov rbx, rdi
     lea rdi, [rel ev_builtins_name]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov r12, rax
 
     mov rdi, rbx
@@ -2716,6 +2748,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     je .have_code
     mov rdi, rbx
     lea rsi, [rbp - EV_CODE]
+    extern comp_check_source
     extern comp_extract_source_buf
     call comp_extract_source_buf        ; err: rax==0 && rdx!=0 jumps to .propagate
     test rax, rax
@@ -2727,8 +2760,15 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     mov qword [rbp - EV_DEC], 0
     mov r12, rax
     mov r13, [rbp - EV_CODE]
-    test rdx, rdx
-    jz .strip
+    mov [rbp - EV_ISBYTES], rdx
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, edx
+    mov rdx, r13
+    call comp_check_source
+    ERR_NULL .propagate
+    cmp qword [rbp - EV_ISBYTES], 0
+    je .strip
     ; bytes-like source may carry a PEP 263 coding cookie or UTF-8 BOM.
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
@@ -2930,8 +2970,15 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     mov qword [rbp - EV_DEC], 0
     mov r12, rax
     mov r13, [rbp - EV_CODE]
-    test rdx, rdx
-    jz .ex_have_src
+    mov [rbp - EV_ISBYTES], rdx
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, edx
+    mov rdx, r13
+    call comp_check_source
+    ERR_NULL .propagate
+    cmp qword [rbp - EV_ISBYTES], 0
+    je .ex_have_src
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
     push rax

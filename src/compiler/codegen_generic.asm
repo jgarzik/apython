@@ -108,7 +108,8 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     mov esi, [rax + AstNode.a]
 .cgw_have_name_idx:
     mov rdi, rbx
-    call ast_obj_at
+    extern ast_written_name
+    call ast_written_name
     mov rdi, rax
     call cg_generic_name
     test rax, rax
@@ -278,23 +279,35 @@ END_FUNC cg_generic_wrap
 ;; cg_generic_name(rdi = the def's or class's name str)
 ;;   -> rax = "<generic parameters of NAME>", owned, or 0
 ;; ============================================================================
-CGN_BUF   equ 208
-CGN_FRAME equ 216           ; + 1 push = 224, 16-aligned
+CGN_LEFT  equ 8
+CGN_RIGHT equ 16
+CGN_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL cg_generic_name, CGN_FRAME
     push rbx
     mov rbx, rdi
-    lea rdi, [rbp - CGN_BUF]
-    CSTRING rsi, "<generic parameters of "
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rbx + PyStrObject.data]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, ">"
-    call rbt_append_cstr
-    lea rdi, [rbp - CGN_BUF]
+    CSTRING rdi, "<generic parameters of "
     call str_from_cstr_heap
+    mov [rbp - CGN_LEFT], rax
+    mov rdi, rax
+    mov rsi, rbx
+    extern str_concat
+    call str_concat             ; err: two strs, which cannot fail
+    mov rbx, rax
+    mov rdi, [rbp - CGN_LEFT]
+    call obj_decref
+    CSTRING rdi, ">"
+    call str_from_cstr_heap
+    mov [rbp - CGN_RIGHT], rax
+    mov [rbp - CGN_LEFT], rbx
+    mov rdi, rbx
+    mov rsi, rax
+    call str_concat             ; err: two strs, which cannot fail
+    mov rbx, rax
+    mov rdi, [rbp - CGN_LEFT]
+    call obj_decref
+    mov rdi, [rbp - CGN_RIGHT]
+    call obj_decref
+    mov rax, rbx
     pop rbx
     leave
     ret
@@ -313,14 +326,12 @@ END_FUNC cg_generic_name
 ;;     BUILD_TUPLE n
 ;;     <the def or the class>
 ;;     SWAP 2; CALL_INTRINSIC_2 4          a function takes its parameters
-;;     COPY 1; SWAP 3; SWAP 2; STORE_ATTR  a class is given them by name
+;;     SWAP 2; POP_TOP                     a class body has taken them
 ;;     RETURN_VALUE
 ;;
-;; The two differ because CPython's class form threads the tuple through a
-;; cell so the class BODY can see it and pass Generic[T] as a base.  Nothing
-;; here consumes Generic, so the tuple is set on the finished class instead --
-;; which gives the same __type_params__ and leaves the MRO without the extra
-;; base.
+;; The two differ because a class BODY sees its parameters: the tuple is stored
+;; in the cell `.type_params`, and cg_class_prologue binds __type_params__ from
+;; it before anything in the body runs.
 ;; ============================================================================
 CGB_LINE  equ 32
 CGB_SCOPE equ 40
@@ -353,7 +364,7 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    call ast_obj_at
+    call ast_written_name
     mov [rbp - CGB_NAMEOBJ], rax
 .cgb_not_alias:
 
@@ -392,7 +403,15 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rax, [rbp - CGB_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
-    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS | CO_NESTED
+    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
+    mov rdi, r12
+    extern cg_note_nested
+    call cg_note_nested
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [r12 + CompUnit.scope]
+    extern cg_set_qualname
+    call cg_set_qualname
 
     ; The same prologue every other nested unit gets: MAKE_CELL for each cell
     ; this scope owns, COPY_FREE_VARS for the ones it borrows.  Without it a
@@ -439,6 +458,28 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rcx, [rbp - CGB_LINE]
     call cg_emit
 
+    cmp qword [rbp - CGB_CLASS], 1
+    jne .cgb_emit
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 1
+    mov rcx, [rbp - CGB_LINE]
+    call cg_emit
+    mov rdi, rbx
+    lea rsi, [rel cg_dot_type_params]
+    call comp_intern_cstr
+    test rax, rax
+    jz .cgb_fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    mov ecx, CTX_STORE
+    xor r8d, r8d
+    call cg_nameop
+    test eax, eax
+    jz .cgb_fail
+.cgb_emit:
+
     ; The def, the class or the alias itself, emitted into this unit rather
     ; than the one outside -- which is the whole point of the wrapper.
     cmp qword [rbp - CGB_CLASS], 2
@@ -472,33 +513,15 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     call cg_class_value
     test eax, eax
     jz .cgb_fail
-    ; [params, cls] -> [cls, params, cls] -> STORE_ATTR leaves [cls]
-    mov rdi, r12
-    mov esi, OP_COPY
-    mov edx, 1
-    mov rcx, [rbp - CGB_LINE]
-    call cg_emit
-    mov rdi, r12
-    mov esi, OP_SWAP
-    mov edx, 3
-    mov rcx, [rbp - CGB_LINE]
-    call cg_emit
+    ; [params, cls] -> [cls]
     mov rdi, r12
     mov esi, OP_SWAP
     mov edx, 2
     mov rcx, [rbp - CGB_LINE]
     call cg_emit
-    mov rdi, rbx
-    lea rsi, [rel cg_type_params_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .cgb_fail
     mov rdi, r12
-    mov rsi, rax
-    call cg_name
-    mov rdx, rax
-    mov rdi, r12
-    mov esi, OP_STORE_ATTR
+    mov esi, OP_POP_TOP
+    xor edx, edx
     mov rcx, [rbp - CGB_LINE]
     call cg_emit
     jmp .cgb_return
@@ -620,17 +643,7 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     add rsp, 8
     pop rsi
     mov rdi, rbx
-    extern ast_rawname_at
-    call ast_rawname_at
-    test eax, eax
-    jz .ctp_use_mangled
-    mov rdi, rbx
-    mov esi, eax
-    call ast_obj_at
-    jmp .ctp_have_raw
-.ctp_use_mangled:
-    mov rax, [rbp - CTP_NAME]
-.ctp_have_raw:
+    call ast_written_name
     ; LOAD_CONST 'T' (unmangled runtime TypeVar.__name__)
     mov rdi, r12
     mov rsi, rax
@@ -777,17 +790,7 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
     mov [rbp - CBT_SCOPE], rcx
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    push rsi
-    sub rsp, 8
-    call ast_rawname_at
-    add rsp, 8
-    pop rsi
-    test eax, eax
-    jz .cbt_lookup
-    mov esi, eax
-.cbt_lookup:
-    mov rdi, rbx
-    call ast_obj_at
+    call ast_written_name
     mov [rbp - CBT_NAME], rax
     mov rdi, rax
     call obj_incref
@@ -811,7 +814,13 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
     mov rax, [rbp - CBT_LINE]
     mov [r12 + CompUnit.firstline], eax
     mov [r12 + CompUnit.curline], eax
-    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS | CO_NESTED
+    mov dword [r12 + CompUnit.flags], CO_OPTIMIZED | CO_NEWLOCALS
+    mov rdi, r12
+    call cg_note_nested
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, [r12 + CompUnit.scope]
+    call cg_set_qualname
 
     ; The same prologue every other nested unit gets: MAKE_CELL for each cell
     ; this scope owns, COPY_FREE_VARS for the ones it borrows.  Without it a
@@ -872,7 +881,8 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
 END_FUNC cg_bound_thunk
 
 section .rodata
-cg_type_params_name: db "__type_params__", 0
+global cg_dot_type_params
+cg_dot_type_params: db ".type_params", 0
 cg_defaults_name:    db "__defaults__", 0
 cg_kwdefaults_name:  db "__kwdefaults__", 0
 section .text

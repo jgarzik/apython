@@ -55,7 +55,10 @@ run_one() {
     name="$(basename "$t" .py)"
     local log="$TMPDIR/$name.log"
     local status="$TMPDIR/$name.rc"
-    if APYTHON_MALLOC=libc valgrind --tool=helgrind \
+    # Fair scheduling: otherwise a thread that spins can keep Valgrind's one
+    # run lock for good, and the thread it waits for never runs.
+    if APYTHON_MALLOC=libc timeout 900 valgrind --tool=helgrind \
+            --fair-sched=yes \
             --history-level=approx \
             --error-exitcode=42 \
             --log-file="$log" \

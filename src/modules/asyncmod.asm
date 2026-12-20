@@ -15,7 +15,7 @@
 %include "eventloop.inc"
 
 extern dict_set_str
-extern ap_strcmp
+extern str_data_cmp
 extern obj_is_true
 extern task_type
 extern ap_malloc
@@ -172,13 +172,7 @@ DEF_FUNC asyncio_sleep_func, ASF_FRAME
     je .as_int
     test edx, edx
     jnz .as_type_error
-    V_IS_FLOAT rax, rcx
-    jbe .as_float
-    jmp .as_type_error
-
-.as_float:
-    ; Value is an immediate float representing seconds
-    V_TO_F64 rax
+    V_FLOAT_BITS_OR rax, rcx, .as_type_error
     movq xmm0, rax
     ; Multiply by 1e9 to get nanoseconds
     movsd xmm1, [rel async_1e9]
@@ -416,12 +410,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     je .wf_int_timeout
     test edx, edx
     jnz .wf_type_error
-    V_IS_FLOAT rax, rcx
-    jbe .wf_float_timeout
-    jmp .wf_type_error
-
-.wf_float_timeout:
-    V_TO_F64 rax
+    V_FLOAT_BITS_OR rax, rcx, .wf_type_error
     movq xmm0, rax
     movsd xmm1, [rel async_1e9]
     mulsd xmm0, xmm1
@@ -716,7 +705,7 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov [rbp - AGF_S3], r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "return_exceptions"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax               ; the verdict, before the pops overwrite rax
     mov r9, [rbp - AGF_S3]
     mov rdx, [rbp - AGF_S2]

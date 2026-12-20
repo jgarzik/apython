@@ -12,6 +12,7 @@ the slice protocol, PEP 688 `__buffer__`, and every default.
 import os as _os
 
 import _mmapcore as _core
+from _iocore import _opaque_base_type
 
 error = OSError
 
@@ -84,6 +85,7 @@ __all__ = ["mmap", "error", "ACCESS_DEFAULT", "ACCESS_READ", "ACCESS_WRITE",
            "MAP_POPULATE", "MAP_STACK", "PAGESIZE", "ALLOCATIONGRANULARITY"]
 
 
+@_opaque_base_type
 class mmap:
     """A file, or anonymous memory, seen as a mutable sequence of bytes."""
 

@@ -35,6 +35,7 @@
 %include "opcodes.inc"
 %include "value.inc"
 
+extern builtin_len
 extern dict_get
 extern tuple_new
 extern list_new
@@ -356,6 +357,7 @@ DEF_SEQITER_REDUCE str_ascii_iter, ir_empty_str,       0
 DEF_SEQITER_REDUCE bytes_iter,     ir_empty_tuple,     0
 DEF_SEQITER_REDUCE bytearray_iter, ir_empty_tuple,     0
 DEF_SEQITER_REDUCE seq_iter,       ir_empty_tuple,     0
+DEF_SEQITER_REDUCE array_iter,     ir_empty_tuple,     0
 
 ;; ============================================================================
 ;; seqiter_setstate(rdi = args Value[], rsi = nargs) -> rax = None
@@ -464,6 +466,65 @@ DEF_FUNC seqiter_length_hint, SLH_FRAME
     ret
 END_FUNC seqiter_length_hint
 
+
+;; ============================================================================
+;; seq_iter_length_hint(rdi = args, rsi = nargs) -> rax = how many are left, an
+;;   int; NotImplemented when the sequence has no length; or 0
+;; Fails: 0
+;; ============================================================================
+SQH_SELF  equ 8
+SQH_SEQ   equ 16
+SQH_LEN   equ 24
+SQH_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC seq_iter_length_hint, SQH_FRAME
+    mov rdi, [rdi]
+    mov [rbp - SQH_SELF], rdi
+    mov rax, [rdi + PyListIterObject.it_seq]
+    test rax, rax
+    jz .none_left
+    mov [rbp - SQH_SEQ], rax
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel slh_dunder_len]
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    jz .no_length
+    lea rdi, [rbp - SQH_SEQ]
+    mov esi, 1
+    call builtin_len
+    ERR_NULL .out
+    mov [rbp - SQH_LEN], rax
+    mov rdi, rax
+    call int_to_i64
+    xchg rax, [rbp - SQH_LEN]
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SQH_LEN]
+    mov rcx, [rbp - SQH_SELF]
+    cmp qword [rcx + PyListIterObject.it_seq], 0
+    je .none_left               ; __len__ ran it to its end
+    sub rax, [rcx + PyListIterObject.it_index]
+    js .none_left
+    V_PACK_I64 rax, rcx
+.out:
+    leave
+    ret
+.none_left:
+    xor eax, eax
+    V_PACK_I64 rax, rcx
+    leave
+    ret
+.no_length:
+    extern notimpl_singleton
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+    leave
+    ret
+END_FUNC seq_iter_length_hint
+
+section .rodata
+slh_dunder_len: db "__len__", 0
+section .text
 
 ;; ============================================================================
 ;; ir_getattr_builtin() -> rax = the `getattr` builtin, borrowed, or 0
@@ -630,6 +691,21 @@ DEF_FUNC builtin_func_reduce
     leave
     ret
 END_FUNC builtin_func_reduce
+
+;; ============================================================================
+;; member_descr_reduce(rdi = args Value[], rsi = nargs, 1) -> rax = a Value
+;; Fails: 0
+;;
+;; (getattr, (__objclass__, __name__)), as every descriptor reduces.
+;; ============================================================================
+DEF_FUNC member_descr_reduce
+    mov rax, [rdi]
+    mov rdi, [rax + PyMemberDescrObject.md_owner]
+    mov rsi, [rax + PyMemberDescrObject.md_name]
+    call ir_bound_reduce
+    leave
+    ret
+END_FUNC member_descr_reduce
 
 ;; ============================================================================
 ;; method_reduce(rdi = args Value[], rsi = nargs) -> rax = a Value
@@ -1636,7 +1712,6 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     mov [rbp - RLH_SEQ], rcx
     lea rdi, [rbp - RLH_SEQ]
     mov esi, 1
-    extern builtin_len
     call builtin_len            ; err: 0 propagates __len__ exceptions
     ERR_NULL .rlh_fail
     push rax
@@ -1993,10 +2068,9 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     OBJ_UNLOCK rbx
     mov rdi, [rbp - TIR_LIST]
     mov rsi, [rbp - TIR_KEY]
-    extern list_append
-    call list_append            ; err: tested below
-    mov rdi, [rbp - TIR_KEY]
-    DECREF_V rdi, rdx
+    extern list_append_own
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_grab_val:
     mov r8, [rax + DictEntry.value]
@@ -2005,9 +2079,8 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     OBJ_UNLOCK rbx
     mov rdi, [rbp - TIR_LIST]
     mov rsi, [rbp - TIR_KEY]
-    call list_append            ; err: list_append on fresh list
-    mov rdi, [rbp - TIR_KEY]
-    DECREF_V rdi, rdx
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_grab_item:
     mov r9, [rax + DictEntry.value]
@@ -2025,12 +2098,10 @@ DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
     mov r9, [rbp - TIR_VAL]
     mov [rdx], r8               ; steals key ref
     mov [rdx + 8], r9           ; steals val ref
-    mov r12, rax
     mov rdi, [rbp - TIR_LIST]
-    mov rsi, r12
-    call list_append            ; err: fresh list
-    mov rdi, r12
-    call obj_decref
+    mov rsi, rax
+    call list_append_own
+    ERR_M1 .tir_drop_list
     jmp .tir_loop
 .tir_item_oom:
     mov rdi, [rbp - TIR_KEY]

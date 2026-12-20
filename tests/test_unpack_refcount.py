@@ -1,3 +1,5 @@
+import sys
+
 # A failing UNPACK_SEQUENCE released the sequence twice.
 #
 # The handler pops the sequence off the value stack with VPOP_VAL, which
@@ -72,3 +74,23 @@ for _ in range(5):
 ok = [1, 2]
 p, q = ok
 print(p, q, ok)
+
+
+# A starred unpack that fails for too few values keeps no reference either.
+def starred(x):
+    before = sys.getrefcount(x)
+    for _ in range(100):
+        try:
+            a, b, *c, d = x
+        except ValueError as e:
+            message = str(e)
+    return sys.getrefcount(x) - before, message
+
+
+class Seq:
+    def __getitem__(self, i):
+        return (0, 1)[i]
+
+
+for x in [1, object()], (1, object()), {1: 2}, {3}, iter([1]), Seq():
+    print(type(x).__name__, starred(x))

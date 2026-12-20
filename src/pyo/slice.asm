@@ -14,7 +14,6 @@
 extern set_exception
 extern gc_alloc
 extern gc_track
-extern gc_track_pooled
 extern gc_dealloc
 extern obj_decref
 extern str_from_cstr
@@ -23,7 +22,7 @@ extern exc_ValueError_type
 extern type_type
 extern exc_TypeError_type
 extern obj_as_index_clamped_msg
-extern ap_strcmp
+extern str_data_cmp
 
 ;; ============================================================================
 ;; slice_new(rdi=start Value, rsi=stop Value, rdx=step Value) -> PySliceObject*
@@ -58,7 +57,7 @@ DEF_FUNC slice_new, 8            ; + 3 pushes = 32, 16-aligned
     mov [rax + PySliceObject.stop], r12
     mov [rax + PySliceObject.step], r13
     mov rdi, rax
-    call gc_track_pooled
+    call gc_track
     mov rax, [rbp - SN_TEMPOBJ]
     pop r13
     pop r12
@@ -622,7 +621,7 @@ END_FUNC slice_indices_live
 ;; Returns start, stop, step attributes.
 ;; rdi = self, rsi = name (PyStrObject*)
 ;; ============================================================================
-DEF_FUNC slice_getattr
+DEF_FUNC_LOCAL slice_getattr
     push rbx
     push r12
     mov rbx, rdi               ; rbx = self (slice object)
@@ -630,19 +629,19 @@ DEF_FUNC slice_getattr
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "start"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_start
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "stop"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_stop
 
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "step"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .sg_step
 
@@ -1005,21 +1004,6 @@ section .rodata
 smi_arity_msg: db "slice.indices() takes exactly one argument (", 0
 section .text
 END_FUNC slice_method_indices
-
-;; The three fields as getset descriptors, so they are on the TYPE as well as
-;; on the instance.  slice_getattr answers them for an instance and is faster,
-;; but `hasattr(slice, "start")` and dir(slice) go through the type's dict.
-%macro DEF_SLICE_GETTER 1
-DEF_FUNC slice_get_%1
-    mov rax, [rdi + PySliceObject.%1]
-    INCREF_V rax, rdx
-    leave
-    ret
-END_FUNC slice_get_%1
-%endmacro
-DEF_SLICE_GETTER start
-DEF_SLICE_GETTER stop
-DEF_SLICE_GETTER step
 
 ;; ============================================================================
 ;; slice_type_call(self, args, nargs) -> (rax, edx)

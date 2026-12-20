@@ -20,7 +20,9 @@ class statement in a module that has no keyword arguments anywhere in it.
 import posix
 import sys
 
-tmp = "/tmp/apython_import_kwargs_pkg"
+sys.dont_write_bytecode = True     # so that the directory can go at the end
+
+tmp = "/tmp/apython_import_kwargs_pkg-%d" % posix.getpid()
 for d in (tmp, tmp + "/pkg", tmp + "/kwpkg"):
     try:
         posix.mkdir(d, 0o755)

@@ -49,6 +49,8 @@ extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
+extern exc_isinstance
+extern exc_format
 extern recursion_limit
 extern set_exception
 extern set_type_error_with_typename
@@ -298,11 +300,13 @@ DEF_FUNC_LOCAL json_encode_str_into_buf, ESB_FRAME
     cmp eax, '\'
     je .esc_bs
     cmp eax, 0x7F
-    jbe .plain_byte
+    jb .plain_byte
 
-    ; Non-ASCII UTF-8 byte (>= 0x80)
+    ; DEL, or the first byte of a longer character
     cmp qword [rbp - ESB_ASC], 0
     je .plain_byte                      ; ensure_ascii=False: pass UTF-8 straight through
+    cmp eax, 0x7F
+    je .ctrl                            ; not printable, so \u007f
 
     ; Decode UTF-8 sequence starting at rbx -> code point in eax, advance rbx
     cmp eax, 0xE0
@@ -392,7 +396,7 @@ DEF_FUNC_LOCAL json_encode_str_into_buf, ESB_FRAME
     cmp qword [rbp - ESB_ASC], 0
     je .run_next
     cmp eax, 0x7F
-    ja .run_emit
+    jae .run_emit
 .run_next:
     inc rbx
     jmp .run_scan
@@ -529,7 +533,10 @@ DEF_FUNC_LOCAL json_encode_basestring_common, EBC_FRAME
     call ap_free
     jmp .fail
 .bad_type:
-    FAIL exc_TypeError_type, "first argument must be a string", .fail
+    mov rdx, rdi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "first argument must be a string, not %T"
+    call exc_format
 .fail:
     xor eax, eax
     leave
@@ -829,12 +836,26 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
 .bad_nargs:
     FAIL exc_TypeError_type, "make_encoder() takes exactly 9 arguments", .fail
 .bad_markers:
-    ; Exact message checked by test_json.test_speedups.test_bad_markers_argument_to_encoder
-    FAIL exc_TypeError_type, "make_encoder() argument 1 must be dict or None, not int", .fail
+    mov rdx, rdi
+    CSTRING rsi, "make_encoder() argument 1 must be dict or None, not %T"
+.bad_type:
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    jmp .fail
 .bad_ksep:
-    FAIL exc_TypeError_type, "make_encoder() argument 5 must be str", .fail
+    mov edx, 5
+    mov rcx, [rbx + ARG4]
+    jmp .bad_sep
 .bad_isep:
-    FAIL exc_TypeError_type, "make_encoder() argument 6 must be str", .fail
+    mov edx, 6
+    mov rcx, [rbx + ARG5]
+.bad_sep:
+    CSTRING rsi, "make_encoder() argument %d must be str, not %T"
+    LOAD_NONE rax
+    cmp rcx, rax
+    jne .bad_type
+    CSTRING rsi, "make_encoder() argument %d must be str, not None"
+    jmp .bad_type
 .fail:
     xor eax, eax
     pop rbx
@@ -1255,7 +1276,7 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
     dec qword [gs:ThreadState.c_recursion_depth]
     jmp .fail
 .rec_err:
-    FAIL exc_RecursionError_type, "maximum recursion depth exceeded", .fail
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded while encoding a JSON object", .fail
 .fail:
     mov rax, -1
     leave
@@ -1395,7 +1416,7 @@ DEF_FUNC_LOCAL enc_write_seq, EWSQ_FRAME
     dec qword [gs:ThreadState.c_recursion_depth]
     jmp .fail
 .rec_err:
-    FAIL exc_RecursionError_type, "maximum recursion depth exceeded", .fail
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded while encoding a JSON object", .fail
 .fail:
     mov rax, -1
     leave
@@ -1592,7 +1613,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     call list_new
     mov [rbp - ECD_LIST], rax
 
-    ; Exact dict fast path vs dict subclass .items()
+    ; An exact dict's entries, or what a subclass's items() gives
     mov rdi, [rbp - ECD_DCT]
     IS_OBJ_TYPE rdi, dict_type
     jne .sub_items
@@ -1672,15 +1693,14 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     jz .fail_list
     mov [rbp - ECD_TUP], rax
     mov rdi, rax
-    call get_iterator                   ; err: checked via test rax, rax after decref
+    call get_iterator
+    ERR_NULL .not_iterable
     push rax
     sub rsp, 8
     mov rax, [rbp - ECD_TUP]
     DECREF_V rax, rcx
     add rsp, 8
     pop rax
-    test rax, rax
-    jz .fail_list
     mov [rbp - ECD_ITER], rax
 .it_loop:
     mov rdi, [rbp - ECD_ITER]
@@ -1744,6 +1764,21 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     mov rax, [rbp - ECD_LIST]
     leave
     ret
+.not_iterable:
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_TypeError_type]
+    call exc_isinstance         ; err: none, the second is a type
+    test eax, eax
+    jz .drop_items
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%T.items() returned a non-iterable (type %T)"
+    mov rdx, [rbp - ECD_DCT]
+    mov rcx, [rbp - ECD_TUP]
+    call exc_format
+.drop_items:
+    mov rax, [rbp - ECD_TUP]
+    DECREF_V rax, rcx
+    jmp .fail_list
 .fail_iter:
     mov rax, [rbp - ECD_ITER]
     DECREF_V rax, rcx
@@ -1774,9 +1809,7 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
     mov [rbp - EWD_BUF], rsi
     mov [rbp - EWD_DCT], rdx
 
-    ; Empty exact dict fast path
-    IS_OBJ_TYPE rdx, dict_type
-    jne .non_empty
+    ; Empty, whatever the items() of a subclass would say
     cmp qword [rdx + PyDictObject.ob_size], 0
     jne .non_empty
     mov rdi, rsi
@@ -1822,6 +1855,13 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
     jae .close
     mov r8, [rax + PyListObject.ob_item]
     mov r9, [r8 + rcx*8]                ; (key, val) tuple
+    V_TEST_PTR r9, r8
+    ja .bad_pair
+    mov r8, [r9 + PyObject.ob_type]
+    test qword [r8 + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jz .bad_pair
+    cmp qword [r9 + PyTupleObject.ob_size], 2
+    jne .bad_pair
     mov [rbp - EWD_PAIR], r9
     mov r8, [r9 + PyTupleObject.ob_item]
     mov rdx, [r8]                       ; key
@@ -1903,6 +1943,8 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
     leave
     ret
 
+.bad_pair:
+    FAIL exc_ValueError_type, "items must return 2-tuples", .fail_items
 .fail_pop:
     add rsp, 16
 .fail_items:
@@ -1916,7 +1958,7 @@ DEF_FUNC_LOCAL enc_write_dict, EWD_FRAME
     dec qword [gs:ThreadState.c_recursion_depth]
     jmp .fail
 .rec_err:
-    FAIL exc_RecursionError_type, "maximum recursion depth exceeded", .fail
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded while encoding a JSON object", .fail
 .fail:
     mov rax, -1
     leave

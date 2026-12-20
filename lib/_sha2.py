@@ -13,6 +13,8 @@ parameterised, because the rotate amounts are the algorithm and hiding them
 behind a table would make neither easier to check against the standard.
 """
 
+from _iocore import _opaque_type
+
 _K256 = (
     0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1,
     0x923F82A4, 0xAB1C5ED5, 0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3,
@@ -81,7 +83,7 @@ class _Immutable(type):
     `test_hashlib.test_readonly_types` asserts it for every constructor it
     knows.  A plain Python class is mutable, so the refusal comes from here.
     Instances are unaffected; it is the TYPE that is frozen.  Each of _md5,
-    _sha1, _sha3 and _blake2 carries its own copy, because every one of these
+    _sha1 and _sha3 carries its own copy, because every one of these
     modules has to be importable on its own.
     """
 
@@ -236,18 +238,22 @@ def _make(cls, name, h, block_size, digest_size, wide, data=b"", *,
 # `name.split("_")[0] in repr(m).lower()`, and `<_sha2._Sha2 object at ...>`
 # does not contain "sha224".  CPython's builtin module has SHA224Type and
 # friends for the same reason and with the same emptiness.
+@_opaque_type
 class SHA224Type(_Sha2):
     pass
 
 
+@_opaque_type
 class SHA256Type(_Sha2):
     pass
 
 
+@_opaque_type
 class SHA384Type(_Sha2):
     pass
 
 
+@_opaque_type
 class SHA512Type(_Sha2):
     pass
 
@@ -266,3 +272,7 @@ def sha384(data=b"", *, usedforsecurity=True):
 
 def sha512(data=b"", *, usedforsecurity=True):
     return _make(SHA512Type, "sha512", _H512, 128, 64, True, data)
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

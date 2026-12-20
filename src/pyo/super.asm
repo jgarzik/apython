@@ -36,34 +36,9 @@ extern exc_AttributeError_type
 ; table, so this is a guard rather than a case that happens.
 SUP_MSG_MAX equ 240
 
-section .text
+extern str_data_cmp
 
-;; ============================================================================
-;; sup_streq(rdi = a NUL-terminated string, rsi = another) -> eax = 0 if equal
-;;
-;; The attribute names below are interned, but comparing the bytes costs
-;; nothing and does not depend on that being true of the argument.
-;; ============================================================================
-DEF_FUNC_LOCAL sup_streq
-.loop:
-    movzx eax, byte [rdi]
-    movzx ecx, byte [rsi]
-    cmp eax, ecx
-    jne .differ
-    test eax, eax
-    jz .same
-    inc rdi
-    inc rsi
-    jmp .loop
-.same:
-    xor eax, eax
-    leave
-    ret
-.differ:
-    mov eax, 1
-    leave
-    ret
-END_FUNC sup_streq
+section .text
 
 ;; ============================================================================
 ;; sup_error(rdi = exc_type, rsi = template, rdx = subst or 0) -> void
@@ -455,7 +430,7 @@ DEF_FUNC_LOCAL super_frame_class, SFC_FRAME
     push r10
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sup_class_name]
-    call sup_streq
+    call str_data_cmp
     pop r10
     pop r8
     mov r9, r12
@@ -523,9 +498,9 @@ DEF_FUNC super_construct, SN_FRAME
     ; For a strict subclass of super (e.g. `class mysuper(super)`), allocate an
     ; uninitialized instance of that subclass and let super.__init__ parse args
     ; (matching CPython's super_new / super_init split and descriptors.asm).
-    lea rax, [rel super_type]
-    cmp rdi, rax
+    IS_TYPE rdi, super_type
     jne .sn_alloc_sub
+    NO_KEYWORDS_RET "super() takes no keyword arguments", .sn_fail
 
     test rdx, rdx
     je .sn_zero_arg
@@ -852,28 +827,28 @@ DEF_FUNC super_own_attr, SOA_FRAME
 
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_self]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .soa_self
 
     mov rdi, [rbp - SOA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_thisclass]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .soa_thisclass
 
     mov rdi, [rbp - SOA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_selfclass]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .soa_selfclass
 
     mov rdi, [rbp - SOA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_class]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .soa_class
 
@@ -927,21 +902,21 @@ DEF_FUNC_LOCAL super_getattr, SG_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     lea rsi, [rel sup_a_self]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .sg_self
 
     mov rdi, [rbp - SG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_thisclass]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .sg_thisclass
 
     mov rdi, [rbp - SG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_selfclass]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .sg_selfclass
 
@@ -950,7 +925,7 @@ DEF_FUNC_LOCAL super_getattr, SG_FRAME
     mov rdi, [rbp - SG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     lea rsi, [rel sup_a_class]
-    call sup_streq
+    call str_data_cmp
     test eax, eax
     jz .sg_class
 

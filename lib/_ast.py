@@ -47,6 +47,9 @@ class AST:
         for name, value in kwargs.items():
             setattr(self, name, value)
 
+    def __reduce__(self):
+        return type(self), (), self.__dict__
+
 
 class mod(AST):
     'mod = Module(stmt* body, type_ignore* type_ignores)\n    | Interactive(stmt* body)\n    | Expression(expr body)\n    | FunctionType(expr* argtypes, expr returns)'

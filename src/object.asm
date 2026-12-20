@@ -4,11 +4,17 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_fits_i64
+extern exc_OverflowError_type
+extern exc_IndexError_type
+extern __gmpz_cmp_si
+extern str_vformat
+extern deprecation_warn
 extern dict_get_mro
 extern ap_free
 extern str_from_cstr
 extern dict_new
-extern ap_strcmp
+extern str_data_cmp
 extern str_type
 extern bool_false
 extern bool_true
@@ -226,6 +232,9 @@ DEF_FUNC_BARE obj_dealloc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
     jz .no_weakrefs
     extern weakref_live
+    ; Unlocked: this object's own weakrefs were counted before its last
+    ; reference could go, and no others matter.
+    HG_DISABLE_CHECKING_SYM weakref_live, 8
     cmp qword [rel weakref_live], 0
     je .no_weakrefs
     extern weakref_clear_for
@@ -674,8 +683,10 @@ OAI_MODE  equ 8             ; 0 = refuse what will not fit, 1 = clamp to it,
 ; subscript says "list indices must be integers or slices, not float" and
 ; names the container as well as the key.
 OAI_MSG   equ 16
-OAI_GOT   equ 24            ; what a bad __index__ answered, held to be named
-OAI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+OAI_GOT   equ 24            ; the int __index__ answered, owned, or 0
+OAI_ITEM  equ 32            ; what was given, to be named
+OAI_RES   equ 40
+OAI_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC obj_as_index, OAI_FRAME
     mov qword [rbp - OAI_MODE], 0
     xor esi, esi
@@ -683,6 +694,8 @@ oai_body:
     mov [rbp - OAI_MSG], rsi
     V_IS_INT rdi, rax
     jae .oai_immediate
+    mov qword [rbp - OAI_GOT], 0
+    mov [rbp - OAI_ITEM], rdi
     V_TEST_PTR rdi, rax
     ja .oai_error
     ; An int subclass wraps an int inside a PyInstanceObject layout rather than
@@ -714,43 +727,34 @@ oai_body:
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
     jz .oai_error
-    mov rax, [rax + PyNumberMethods.nb_index]
-    test rax, rax
-    jz .oai_error
-    call rax                    ; nb_index returns a Value
-    ERR_PENDING .oai_fail       ; it raised: that exception stands
-    ; __index__ must itself return an int; one level only, so a class whose
-    ; __index__ returns another such class is an error rather than a loop.
-    V_IS_INT rax, rdx
-    jae .oai_dunder_imm
-    V_TEST_PTR rax, rdx
-    ja .oai_bad_index
-    mov rcx, [rax + PyObject.ob_type]
-    REQUIRE_INT_TYPE rcx, rsi, .oai_bad_index
+    cmp qword [rax + PyNumberMethods.nb_index], 0
+    je .oai_error
+    call obj_as_index_object    ; an exact int, owned
+    ERR_NULL .oai_fail
     mov rdi, rax
-    call int_unwrap             ; __index__ may itself return an int subclass
-    cmp edx, INT_KIND_I64
-    je .oai_unwrapped_imm
-    jmp .oai_to_i64
-.oai_dunder_imm:
-    V_TO_I64 rax
-    leave
-    ret
+    V_IS_INT rax, rdx
+    jae .oai_immediate
+    mov [rbp - OAI_GOT], rax
 
 ;; A heap int, which may be wider than an index.  int_to_i64 truncates
 ;; through __gmpz_get_si, so `[1][2**70]` answered [1]'s first element and
 ;; `chr(2**70)` answered "\x00" -- a wrong ANSWER, not a refusal.  CPython
 ;; raises here; a SLICE bound is the exception, and clamps.
 .oai_to_i64:
-    push rdi
-    push rdi
-    extern int_fits_i64
+    mov [rbp - OAI_RES], rdi
     call int_fits_i64
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - OAI_RES]
     test eax, eax
     jz .oai_too_wide
     call int_to_i64
+.oai_release:
+    mov rdi, [rbp - OAI_GOT]
+    test rdi, rdi
+    jz .oai_out
+    mov [rbp - OAI_RES], rax
+    call obj_decref
+    mov rax, [rbp - OAI_RES]
+.oai_out:
     leave
     ret
 
@@ -758,44 +762,36 @@ oai_body:
     cmp qword [rbp - OAI_MODE], 1
     je .oai_clamp
     cmp qword [rbp - OAI_MODE], 2
-    je .oai_too_wide_seq
-    extern exc_OverflowError_type
-    FAIL exc_OverflowError_type, \
-        "Python int too large to convert to C ssize_t", .oai_fail
+    jae .oai_too_wide_seq
+    SET_EXC exc_OverflowError_type, \
+        "Python int too large to convert to C ssize_t"
+    jmp .oai_wide_refused
 .oai_too_wide_seq:
     ; CPython passes the exception TYPE to PyNumber_AsSsize_t, and every
     ; sequence subscript passes IndexError: `[1][2**70]` is an IndexError
     ; there, not an OverflowError, and the sentence is a different one.
-    extern exc_IndexError_type
-    FAIL exc_IndexError_type, \
-        "cannot fit 'int' into an index-sized integer", .oai_fail
+    lea rdi, [rel exc_IndexError_type]
+    je .oai_cannot_fit
+    lea rdi, [rel exc_OverflowError_type]
+.oai_cannot_fit:
+    CSTRING rsi, "cannot fit '%T' into an index-sized integer"
+    mov rdx, [rbp - OAI_ITEM]
+    call exc_format
+.oai_wide_refused:
+    mov rax, -1
+    jmp .oai_release
 .oai_clamp:
     ; A slice bound past either end is that end, which is what CPython's
     ; _PyEval_SliceIndex does.  The sign is the mpz's: a heap int this wide
     ; always has one.
     lea rdi, [rdi + PyIntObject.mpz]
-    extern __gmpz_cmp_si
     xor esi, esi
     call __gmpz_cmp_si wrt ..plt
     test eax, eax
     mov rax, 0x7FFFFFFFFFFFFFFF
-    jns .oai_clamped
+    jns .oai_release
     mov rax, 0x8000000000000000
-.oai_clamped:
-    leave
-    ret
-
-.oai_bad_index:
-    ; Name what it did return.  CPython says "__index__ returned non-int
-    ; (type str)", and the word that identifies the mistake was the one
-    ; missing.
-    mov [rbp - OAI_GOT], rax
-    mov rsi, rax
-    lea rdi, [rel oai_bad_index_msg]
-    call set_type_error_with_name
-    mov rdi, [rbp - OAI_GOT]
-    DECREF_V rdi, rcx           ; named; nb_index handed it over owned
-    jmp .oai_fail
+    jmp .oai_release
 
 .oai_error:
     ; Name the type.  This is the single funnel for every __index__ context --
@@ -826,6 +822,7 @@ END_FUNC obj_as_index
 OAO_ARG   equ 8
 OAO_GOT   equ 16
 OAO_RES   equ 24
+OAO_KIND  equ 32
 OAO_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global obj_as_index_object
 DEF_FUNC obj_as_index_object, OAO_FRAME
@@ -877,10 +874,28 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     mov [rbp - OAO_GOT], rax
     mov rdi, rax
     call int_unwrap
+    mov [rbp - OAO_RES], rdi
+    mov [rbp - OAO_KIND], rdx
     cmp edx, INT_KIND_I64
-    je .oao_dunder_i64
+    je .oao_strict
     cmp edx, INT_KIND_GMP
     jne .oao_bad_ptr
+.oao_strict:
+    CSTRING rdi, "__index__ returned non-int (type %T).  The ability to return an instance of a strict subclass of int is deprecated, and may be removed in a future version of Python."
+    lea rsi, [rbp - OAO_GOT]
+    call str_vformat
+    ERR_NULL .oao_drop
+    mov [rbp - OAO_ARG], rax
+    lea rdi, [rax + PyStrObject.data]
+    call deprecation_warn
+    mov rdi, [rbp - OAO_ARG]
+    mov [rbp - OAO_ARG], rax
+    call obj_decref
+    cmp dword [rbp - OAO_ARG], 0
+    je .oao_drop
+    mov rdi, [rbp - OAO_RES]
+    cmp dword [rbp - OAO_KIND], INT_KIND_I64
+    je .oao_dunder_i64
     INCREF rdi
     mov [rbp - OAO_RES], rdi
     mov rdi, [rbp - OAO_GOT]
@@ -900,6 +915,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     mov rsi, [rbp - OAO_GOT]
     lea rdi, [rel oai_bad_index_msg]
     call set_type_error_with_name
+.oao_drop:
     mov rdi, [rbp - OAO_GOT]
     call obj_decref
     RET_NULL
@@ -982,39 +998,9 @@ END_FUNC obj_as_index_msg
 
 section .rodata
 oai_not_an_index: db "'", 1, "' object cannot be interpreted as an integer", 0
+src_not_a_count: db "can't multiply sequence by non-int of type '", 1, "'", 0
 oai_bad_index_msg: db "__index__ returned non-int (type ", 1, ")", 0
 section .text
-
-;; ============================================================================
-;; value_number_methods(rdi = Value) -> rax = PyNumberMethods*, or 0
-;;
-;; Resolve a Value's numeric protocol table, immediates included.  Callers that
-;; want an arithmetic slot need this rather than assuming int: builtin_divmod
-;; called int_floordiv unconditionally, so divmod(1.5, 1.5) crashed even though
-;; 1.5 // 1.5 has always worked.
-;; ============================================================================
-DEF_FUNC_BARE value_number_methods
-    V_IS_INT rdi, rax
-    jae .vnm_int
-    V_IS_FLOAT rdi, rax
-    jb .vnm_float
-    V_TEST_PTR rdi, rax
-    ja .vnm_none
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    ret
-.vnm_int:
-    lea rax, [rel int_type]
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    ret
-.vnm_float:
-    lea rax, [rel float_type]
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    ret
-.vnm_none:
-    xor eax, eax
-    ret
-END_FUNC value_number_methods
 
 ;; ============================================================================
 ;; value_type(rdi = Value) -> rax = PyTypeObject*, or 0 for a NULL Value
@@ -1732,93 +1718,14 @@ END_FUNC binop_is_count
 ;; seq_repeat_count(rsi = the count, a Value) -> rax = the count as an i64
 ;; Fails: -1
 ;;
-;; Shared by every sequence's sq_repeat and sq_inplace_repeat (matching
-;; CPython's sequence_repeat / PyNumber_AsSsize_t): accepts __index__ and
-;; raises OverflowError("cannot fit 'int' into an index-sized integer") when
-;; the count exceeds int64 range rather than truncating.
+;; For every sequence's sq_repeat and sq_inplace_repeat.  obj_as_index, with
+;; what CPython's PyNumber_Multiply says of a count that is none.
 ;; ============================================================================
-SRC_ARG   equ 8             ; the count as the caller passed it, for the message
-SRC_HELD  equ 16            ; an __index__ result, owned across the conversion
-SRC_FRAME equ 32            ; + 0 pushes = 16-aligned
-DEF_FUNC seq_repeat_count, SRC_FRAME
-    mov [rbp - SRC_ARG], rsi
-    mov qword [rbp - SRC_HELD], 0
-    V_IS_INT rsi, rax
-    jae .src_have_int
-    V_TEST_PTR rsi, rax
-    ja .src_bad
-    mov rax, [rsi + PyObject.ob_type]
-    IS_TYPE rax, int_type
-    je .src_have_int
-    IS_TYPE rax, bool_type
-    je .src_have_int
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    test rcx, TYPE_FLAG_INT_SUBCLASS
-    jnz .src_have_int
-
-    ; Not an int.  __index__ makes it one, exactly where a subscript would.
-    mov rcx, [rax + PyTypeObject.tp_as_number]
-    test rcx, rcx
-    jz .src_bad
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .src_bad
+DEF_FUNC seq_repeat_count, OAI_FRAME
     mov rdi, rsi
-    call rcx                    ; nb_index answers a Value
-    ERR_PENDING .src_fail
-    test rax, rax
-    jz .src_bad
-    mov [rbp - SRC_HELD], rax
-    mov rsi, rax
-    ; and it has to BE an int; one level only, as obj_as_index does it.
-    V_IS_INT rsi, rax
-    jae .src_have_int
-    V_TEST_PTR rsi, rax
-    ja .src_bad_index
-    mov rax, [rsi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .src_bad_index
-
-.src_have_int:
-    mov rdi, rsi
-    push rdi
-    push rdi
-    call int_fits_i64
-    pop rdi
-    pop rdi
-    test eax, eax
-    jz .src_overflow
-    call int_to_i64
-    mov [rbp - SRC_ARG], rax    ; the answer, across the release below
-    call .src_release
-    mov rax, [rbp - SRC_ARG]
-    leave
-    ret
-
-;; Give back the __index__ result, if there was one.  Every exit needs it.
-.src_release:
-    mov rdi, [rbp - SRC_HELD]
-    test rdi, rdi
-    jz .src_release_done
-    mov qword [rbp - SRC_HELD], 0
-    XDECREF_V rdi, rax
-.src_release_done:
-    ret
-
-.src_bad_index:
-    call .src_release
-    FAIL exc_TypeError_type, "__index__ returned non-int", .src_fail
-.src_overflow:
-    call .src_release
-    FAIL exc_OverflowError_type, "cannot fit 'int' into an index-sized integer", .src_fail
-.src_bad:
-    call .src_release
-    mov rsi, [rbp - SRC_ARG]
-    CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
-    call set_type_error_with_name
-.src_fail:
-    mov rax, -1
-    leave
-    ret
+    mov qword [rbp - OAI_MODE], 3
+    lea rsi, [rel src_not_a_count]
+    jmp oai_body
 END_FUNC seq_repeat_count
 
 
@@ -1847,14 +1754,14 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .oga_class
 
     mov rdi, [rbp - OGA_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .oga_dict
 
@@ -2148,46 +2055,34 @@ DEF_FUNC obj_richcompare_bool, ORB_FRAME
     ret
 END_FUNC obj_richcompare_bool
 
-;; ============================================================================
-;; obj_binary_op(rdi = left Value, rsi = right Value, edx = op index, 0..12)
-;; -> rax = result Value, or 0 with an exception pending
-;;
-;; CPython's PyNumber_Add and its siblings, made callable.  The whole protocol
-;; lived inside op_binary_op, which pops from r13 and leaves through DISPATCH,
-;; so no builtin could reach it: sum() hardcoded int_add/float_add and
-;; min()/max() hardcoded a type ladder.  Both then read a declining slot's NULL
-;; Value as the answer, and a NULL on the value stack surfaces as a failure in
-;; whatever runs next -- sum([1j, 2j]) reported "build_string expects str".
-;;
-;; The order is binary_op1's: the left type's slot, the right type's same slot,
-;; then the sequence fallback, then the dunder pair on a heaptype, then
-;; TypeError.  Only the non-inplace half, 0..12; nothing that reduces a
-;; sequence needs the other one.
-;; ============================================================================
 OBO_LEFT  equ 8
 OBO_RIGHT equ 16
 OBO_OP    equ 24
-OBO_OFF   equ 32
+OBO_BASE  equ 32            ; the op itself, or the one an in-place one is of
 OBO_EXC   equ 40
-OBO_FRAME equ 48            ; + 0 pushes = 48
+OBO_LTYPE equ 48
+OBO_LSLOT equ 56
+OBO_RSLOT equ 64            ; 0 once it has had its turn
+OBO_FLAGS equ 72            ; the operator as it was asked for, NB_CONCAT included
+OBO_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
 extern binary_op_offsets
-extern binop_dunder_table
-extern binop_rdunder_table
 extern notimpl_singleton
-extern dunder_call_2
 
-; After a slot, a sequence method or a dunder: a Value that is not
-; NotImplemented is the answer; NotImplemented is released and, like a NULL
-; with nothing raised, hands the pair to the next candidate.  The dunder arms
-; call Python-level methods by name, and `1.5 + Decimal(1)` reaches
-; Decimal.__radd__, which RETURNS NotImplemented -- sum(), math.prod and
-; math.sumprod all handed that object back as the sum.  Flags from a
-; `test rax, rax` on entry.
+; After a slot: a Value that is not NotImplemented is the answer;
+; NotImplemented is released and, like a NULL with nothing raised, hands the
+; pair to the next candidate.
+%macro OBO_CALL 1               ; %1 = the function
+    mov rdi, [rbp - OBO_LEFT]
+    mov rsi, [rbp - OBO_RIGHT]
+    call %1
+    OBO_ANSWERED
+%endmacro
+
 %macro OBO_ANSWERED 0
+    test rax, rax
     jz %%null
-    lea rcx, [rel notimpl_singleton]
-    cmp rax, rcx
+    CMP_SYM rax, notimpl_singleton
     jne .obo_done
     mov rdi, rax
     call obj_decref
@@ -2197,263 +2092,253 @@ extern dunder_call_2
 %%next:
 %endmacro
 
-;; obj_binary_op(rdi=left, rsi=right, edx=op 0..12) -> rax=Value (0 on error)
+; -> rax = type %1's slot at offset %2, or 0
+%macro OBO_SLOT 2
+    mov rax, [%1 + PyTypeObject.tp_as_number]
+    test rax, rax
+    jz %%none
+    mov rax, [rax + %2]
+%%none:
+%endmacro
+
+;; ============================================================================
+;; obj_binary_op(rdi = left Value, rsi = right Value, edx = an NB_* index, the
+;;   in-place ones from 13 and NB_DIVMOD included, with NB_CONCAT or not)
+;;   -> rax = the result Value
 ;; Fails: 0
+;;
+;; CPython's binary_iop1 and binary_op1, then what PyNumber_Add and
+;; PyNumber_Multiply do for a sequence, then the TypeError.  The operator itself
+;; (op_binary_op), _operator, sum() and everything else that applies one to two
+;; objects come here, so there is one order in which the operands are asked.
+;;
+;; The two types' slots are called at most once each.  A class's slot is a
+;; wrapper (slots.asm) which asks both __op__ and __rop__, so when both types
+;; hold the same one there is nobody left to ask after it.
+;; ============================================================================
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi
-    movsxd rdx, edx
+    mov [rbp - OBO_FLAGS], rdx
+    movzx edx, dl
     mov [rbp - OBO_OP], rdx
-    lea rax, [rel binary_op_offsets]
-    mov rax, [rax + rdx*8]
-    mov [rbp - OBO_OFF], rax    ; the nb_* offset both slot tries use
 
-    ; Hold a strong reference to both operands for the duration, as
-    ; obj_richcompare_bool does and for the same reason: a slot or a dunder
-    ; runs arbitrary Python, and the caller's operands are usually borrowed
-    ; slots in an array that call can reach.
+    ; A slot runs arbitrary Python, and the caller's operands are usually
+    ; borrowed slots in an array that Python can reach.
     INCREF_V rdi, rax
     INCREF_V rsi, rax
-
     DUNDER_EXC_SAVE [rbp - OBO_EXC]
 
-    ; --- the subclass-first rule ---
-    ; When the RIGHT operand's type is a proper subclass of the left's and
-    ; overrides the reflected name, it goes first.  op_binary_op has always
-    ; done this; this function is what every builtin that adds two objects
-    ; calls, and it went straight to the left type's slot -- so
-    ; `1 + MyInt(3)` was right and `sum([1, 2, MyInt(3)])` was not.
-    ;
-    ; Only the forward half, 0..12, reaches here, and binop_rdunder_table is
-    ; indexed the same way.
+    call value_type
+    mov [rbp - OBO_LTYPE], rax
     mov rdx, [rbp - OBO_OP]
-    lea rax, [rel binop_rdunder_table]
-    mov rdx, [rax + rdx*8]
-    mov rdi, [rbp - OBO_LEFT]
-    mov rsi, [rbp - OBO_RIGHT]
-    extern slot_binop_reflect_first
-    call slot_binop_reflect_first
-    test ecx, ecx
-    jz .obo_left_slot
-    cmp ecx, 2
-    je .obo_error               ; the reflected call raised
-    jmp .obo_done
-
-.obo_left_slot:
-    ; --- the left type's slot ---
-    mov rdi, [rbp - OBO_LEFT]
-    call value_type
+    cmp rdx, 13
+    jb .obo_base
+    cmp rdx, NB_DIVMOD
+    je .obo_base
+    lea rcx, [rel binary_op_offsets]
+    mov rcx, [rcx + rdx*8]
+    sub rdx, 13
+    mov [rbp - OBO_BASE], rdx
+    OBO_SLOT rax, rcx
     test rax, rax
-    jz .obo_right_slot
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .obo_right_slot
-    mov rcx, [rbp - OBO_OFF]
-    mov rax, [rax + rcx]
-    test rax, rax
-    jz .obo_right_slot
-    mov rdi, [rbp - OBO_LEFT]
-    mov rsi, [rbp - OBO_RIGHT]
-    call rax
-    test rax, rax
-    OBO_ANSWERED
-
-.obo_right_slot:
-    ; The left slot declined.  The right type gets the same slot with the
-    ; operands still in their original order -- the only route by which a
-    ; numeric type the left side has never heard of can answer.
-    mov rdi, [rbp - OBO_RIGHT]
-    call value_type
-    test rax, rax
-    jz .obo_seq
-    mov rax, [rax + PyTypeObject.tp_as_number]
-    test rax, rax
-    jz .obo_seq
-    mov rcx, [rbp - OBO_OFF]
-    mov rax, [rax + rcx]
-    test rax, rax
-    jz .obo_seq
-    mov rdi, [rbp - OBO_LEFT]
-    mov rsi, [rbp - OBO_RIGHT]
-    call rax
-    test rax, rax
-    OBO_ANSWERED
-
-.obo_seq:
-    ; sq_concat for +, sq_repeat for *, off the left operand -- what makes
-    ; sum(list_of_lists, []) work.
-    mov rcx, [rbp - OBO_OP]
-    test rcx, rcx                   ; NB_ADD
-    je .obo_seq_have_op
-    cmp rcx, 5                  ; NB_MULTIPLY
-    jne .obo_dunder
-.obo_seq_have_op:
-    mov rdi, [rbp - OBO_LEFT]
-    call value_type
-    test rax, rax
-    jz .obo_dunder
+    jz .obo_no_inplace
+    OBO_CALL rax
+    jmp .obo_slots
+.obo_no_inplace:
+    ; A subclass of a sequence has the base's += in its number slot as well, so
+    ; `l += x` extends before x.__radd__ is asked; for a list it is after.
+    test rdx, rdx               ; NB_ADD
+    jnz .obo_slots
+    mov rax, [rbp - OBO_LTYPE]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .obo_slots
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
-    jz .obo_dunder
-    mov rcx, [rbp - OBO_OP]
-    test rcx, rcx
-    jnz .obo_seq_repeat
-    mov rax, [rax + PySequenceMethods.sq_concat]
-    jmp .obo_seq_call
-.obo_seq_repeat:
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-.obo_seq_call:
+    jz .obo_slots
+    mov rax, [rax + PySequenceMethods.sq_inplace_concat]
     test rax, rax
-    jz .obo_dunder
-    mov rdi, [rbp - OBO_LEFT]
-    mov rsi, [rbp - OBO_RIGHT]
-    call rax
-    test rax, rax
-    OBO_ANSWERED
+    jz .obo_slots
+    OBO_CALL rax
+    jmp .obo_slots
+.obo_base:
+    mov [rbp - OBO_BASE], rdx
 
-.obo_dunder:
-    ; __add__ on the left, then __radd__ on the right.  A heaptype's binary
-    ; dunders have no nb_* slot of their own -- slots.asm installs only the
-    ; unary ones -- so this arm, not the two above, is what serves a user
-    ; class.  The tag argument is heap ptr because V_PACK leaves a Value
-    ; alone under it, which is what the operands already are.
-    mov rdi, [rbp - OBO_LEFT]
-    V_TEST_PTR rdi, rax
-    ja .obo_rdunder          ; an immediate has no dunders
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .obo_rdunder
-    mov rcx, [rbp - OBO_OP]
-    lea rdx, [rel binop_dunder_table]
-    mov rdx, [rdx + rcx*8]
-    test rdx, rdx
-    jz .obo_rdunder
-    mov rsi, [rbp - OBO_RIGHT]
-    call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
-    test rax, rax
-    OBO_ANSWERED
-
-.obo_rdunder:
+.obo_slots:
+    mov qword [rbp - OBO_RSLOT], 0
     mov rdi, [rbp - OBO_RIGHT]
-    V_TEST_PTR rdi, rax
-    ja .obo_unsupported          ; an immediate has no dunders
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .obo_unsupported
-    mov rcx, [rbp - OBO_OP]
-    lea rdx, [rel binop_rdunder_table]
-    mov rdx, [rdx + rcx*8]
+    call value_type
+    mov rdi, rax
+    mov rsi, [rbp - OBO_LTYPE]
+    mov rdx, [rbp - OBO_BASE]
+    lea rcx, [rel binary_op_offsets]
+    mov rcx, [rcx + rdx*8]
+    OBO_SLOT rsi, rcx
+    mov [rbp - OBO_LSLOT], rax
+    cmp rdi, rsi
+    je .obo_left
+    mov rdx, rax
+    OBO_SLOT rdi, rcx
+    cmp rax, rdx
+    je .obo_left                ; the same function answers for both
+    mov [rbp - OBO_RSLOT], rax
+    test rax, rax
+    jz .obo_left
     test rdx, rdx
-    jz .obo_unsupported
-    mov rsi, [rbp - OBO_LEFT]   ; reflected: the right operand is self
-    call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
+    jz .obo_right
+    call type_is_subtype        ; a subclass on the right goes first
+    test eax, eax
+    jz .obo_left
+    mov rax, [rbp - OBO_RSLOT]
+    mov qword [rbp - OBO_RSLOT], 0
+    OBO_CALL rax
+.obo_left:
+    mov rax, [rbp - OBO_LSLOT]
     test rax, rax
-    OBO_ANSWERED
+    jz .obo_right
+    OBO_CALL rax
+.obo_right:
+    mov rax, [rbp - OBO_RSLOT]
+    test rax, rax
+    jz .obo_seq
+    OBO_CALL rax
 
-.obo_unsupported:
-    ; Multiplication still has PyNumber_Multiply's sequence tail.  A left
-    ; sequence was offered the right operand above and declined it, so the
-    ; right was not a count; a right sequence has not been asked at all, and
-    ; `1 * "ab"` -- math.prod(["ab"]) starts from the int 1 -- is its repeat.
-    cmp qword [rbp - OBO_OP], 5  ; NB_MULTIPLY
-    jne .obo_unsupported_msg
-    mov rdi, [rbp - OBO_LEFT]
-    call obo_sq_repeat
+.obo_seq:
+    mov rcx, [rbp - OBO_BASE]
+    test rcx, rcx                ; NB_ADD
+    je .obo_concat
+    cmp rcx, 5                   ; NB_MULTIPLY
+    je .obo_repeat
+    jmp .obo_unsupported_msg
+
+.obo_concat:
+    mov rax, [rbp - OBO_LTYPE]
+    mov rdx, [rax + PyTypeObject.tp_as_sequence]
+    test rdx, rdx
+    jz .obo_unsupported_msg
+    mov rax, [rdx + PySequenceMethods.sq_inplace_concat]
+    cmp qword [rbp - OBO_OP], 13
+    jb .obo_concat_plain
     test rax, rax
-    jnz .obo_right_not_count
-    mov rdi, [rbp - OBO_RIGHT]
-    call obo_sq_repeat
+    jnz .obo_concat_call
+.obo_concat_plain:
+    mov rax, [rdx + PySequenceMethods.sq_concat]
     test rax, rax
     jz .obo_unsupported_msg
-    mov [rbp - OBO_OFF], rax    ; the offset slot is finished with
+.obo_concat_call:
+    OBO_CALL rax
+    jmp .obo_unsupported_msg
+
+.obo_repeat:
+    mov rax, [rbp - OBO_LTYPE]
+    mov rdx, [rax + PyTypeObject.tp_as_sequence]
+    test rdx, rdx
+    jz .obo_repeat_right
+    mov rax, [rdx + PySequenceMethods.sq_inplace_repeat]
+    cmp qword [rbp - OBO_OP], 13
+    jb .obo_repeat_plain
+    test rax, rax
+    jnz .obo_repeat_call
+    mov rax, [rdx + PySequenceMethods.sq_repeat]
+    test rax, rax
+    jz .obo_unsupported_msg     ; *= does not ask the right one after a left
+    jmp .obo_repeat_call        ; with sequence methods, where * does
+.obo_repeat_plain:
+    mov rax, [rdx + PySequenceMethods.sq_repeat]
+    test rax, rax
+    jz .obo_repeat_right
+.obo_repeat_call:
+    OBO_CALL rax
+    mov rdi, [rbp - OBO_RIGHT]
+    jmp .obo_not_count
+.obo_repeat_right:
+    cmp qword [rbp - OBO_OP], 13
+    jb .obo_repeat_right_ask
+    mov rax, [rbp - OBO_LTYPE]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .obo_unsupported_msg    ; a class always has sequence methods
+.obo_repeat_right_ask:
+    mov rdi, [rbp - OBO_RIGHT]
+    call value_type
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    test rax, rax
+    jz .obo_unsupported_msg
+    mov rax, [rax + PySequenceMethods.sq_repeat]
+    test rax, rax
+    jz .obo_unsupported_msg
+    mov [rbp - OBO_RSLOT], rax
     mov rdi, [rbp - OBO_LEFT]
     call binop_is_count
     test eax, eax
     jz .obo_left_not_count
     mov rdi, [rbp - OBO_RIGHT]  ; sq_repeat(sequence, count)
     mov rsi, [rbp - OBO_LEFT]
-    call [rbp - OBO_OFF]
-    test rax, rax
+    call [rbp - OBO_RSLOT]
     OBO_ANSWERED
-    jmp .obo_unsupported_msg
-.obo_right_not_count:
-    mov rdi, [rbp - OBO_RIGHT]
-    jmp .obo_not_count
 .obo_left_not_count:
     mov rdi, [rbp - OBO_LEFT]
 .obo_not_count:
-    ; CPython's sequence_repeat wording, set rather than raised for the same
-    ; reason as below.
-    call value_type
-    mov rsi, rax
-    CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
-    call type_name_message
-    mov rsi, rax
+    mov rdx, rdi
     lea rdi, [rel exc_TypeError_type]
-    call set_exception
+    CSTRING rsi, "can't multiply sequence by non-int of type '%T'"
+    call exc_format
     jmp .obo_error
 
 .obo_unsupported_msg:
-    ; SET_EXC, not RAISE: .obo_done below still has to release both operands,
-    ; and an unwind from here would never reach it.  The message names the
-    ; operator and both types, as CPython's does -- it was the bare prefix,
-    ; so `sum([1, "a"])` said nothing about what it could not add.
-    mov rcx, [rbp - OBO_OP]
-    cmp rcx, 26
-    jb .obo_have_op
-    xor ecx, ecx
-.obo_have_op:
-    extern binary_op_symbols
-    lea rax, [rel binary_op_symbols]
-    mov rcx, [rax + rcx*8]
-    mov [rbp - OBO_OFF], rcx    ; the offset slot is finished with
-    sub rsp, 128                ; the prefix and the operator, as one string
-    mov rdi, rsp
-    extern binop_msg_prefix
-    lea rsi, [rel binop_msg_prefix]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - OBO_OFF]
-    call rbt_append_cstr
-    mov rdi, [rbp - OBO_LEFT]
-    mov rsi, [rbp - OBO_RIGHT]
-    mov rdx, rsp
-    xor ecx, ecx                ; the default ": '" before the first name
-    call compose_binop_type_error
-    mov rsi, rax
+    test dword [rbp - OBO_FLAGS], NB_CONCAT
+    jz .obo_operator
     lea rdi, [rel exc_TypeError_type]
-    call set_exception
-    add rsp, 128
+    CSTRING rsi, "'%T' object can't be concatenated"
+    mov rdx, [rbp - OBO_LEFT]
+    call exc_format
+    jmp .obo_error
+.obo_operator:
+    ; Python 2's `print >> stream, ...` gets a hint.
+    cmp qword [rbp - OBO_OP], 9  ; NB_RSHIFT
+    jne .obo_no_hint
+    mov rax, [rbp - OBO_LTYPE]
+    extern builtin_func_type
+    CMP_SYM rax, builtin_func_type
+    jne .obo_no_hint
+    mov rax, [rbp - OBO_LEFT]
+    mov rax, [rax + PyBuiltinObject.func_ptr]
+    extern builtin_print
+    CMP_SYM rax, builtin_print
+    jne .obo_no_hint
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel obo_print_hint]
+    mov rdx, [rbp - OBO_RIGHT]
+    call exc_format
+    jmp .obo_error
+.obo_no_hint:
+    mov rax, [rbp - OBO_OP]
+    extern binary_op_symbols
+    lea rdx, [rel binary_op_symbols]
+    mov rdx, [rdx + rax*8]
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "unsupported operand type(s) for %s: '%T' and '%T'"
+    mov rcx, [rbp - OBO_LEFT]
+    mov r8, [rbp - OBO_RIGHT]
+    call exc_format
 
 .obo_error:
     xor eax, eax
 
 .obo_done:
-    mov [rbp - OBO_OP], rax     ; the op is finished with; reuse the slot
+    mov [rbp - OBO_RSLOT], rax
     mov rdi, [rbp - OBO_LEFT]
     DECREF_V rdi, rdx
     mov rdi, [rbp - OBO_RIGHT]
     DECREF_V rdi, rdx
-    mov rax, [rbp - OBO_OP]
+    mov rax, [rbp - OBO_RSLOT]
     leave
     ret
 END_FUNC obj_binary_op
 
-;; obo_sq_repeat(rdi = a Value) -> rax = its type's sq_repeat, or 0
-DEF_FUNC_LOCAL obo_sq_repeat
-    call value_type
-    test rax, rax
-    jz .osr_done
-    mov rax, [rax + PyTypeObject.tp_as_sequence]
-    test rax, rax
-    jz .osr_done
-    mov rax, [rax + PySequenceMethods.sq_repeat]
-.osr_done:
-    leave
-    ret
-END_FUNC obo_sq_repeat
-
 section .rodata
+obo_print_hint:
+    db "unsupported operand type(s) for >>: 'builtin_function_or_method' and '%T'. "
+    db `Did you mean "print(<message>, file=<output_stream>)"?`, 0
 align 8
 orb_unorderable_msgs:
     dq orb_msg_lt, orb_msg_le, orb_msg_eq, orb_msg_eq, orb_msg_gt, orb_msg_ge
@@ -2851,6 +2736,18 @@ DEF_FUNC type_repr, TR_FRAME
     ; the bare name was printed, so every class repr differed from CPython's.
     ; Builtins live in "builtins" and are shown unqualified.
     mov rdi, [rbp - TR_TYPE]
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tr_ask_module
+    ; A static type's tp_name carries the module already: "collections.deque".
+    mov rsi, [rdi + PyTypeObject.tp_name]
+.tr_find_dot:
+    movzx eax, byte [rsi]
+    inc rsi
+    cmp al, '.'
+    je .tr_name
+    test al, al
+    jnz .tr_find_dot
+.tr_ask_module:
     mov rdi, [rdi + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tr_name
@@ -2879,7 +2776,7 @@ DEF_FUNC type_repr, TR_FRAME
     CSTRING rsi, "builtins"
     push rax
     push rdx
-    call ap_strcmp
+    call str_data_cmp
     mov ecx, eax                ; the verdict, before the restores overwrite it
     pop rdx
     pop rax

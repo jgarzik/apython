@@ -21,7 +21,8 @@
 ;               place so a raise from the tracer unwinds through it
 ;   'line'      the dispatch thunk, when the line changes or a jump goes
 ;               backwards
-;   'opcode'    the same thunk, when the frame asked for f_trace_opcodes
+;   'opcode'    the same thunk, when the frame asked for f_trace_opcodes, and
+;               some frame had asked before the last sys.settrace() (as in 3.12)
 ;   'return'    the top of eval_return, which is the single exit -- a return,
 ;               a yield and the unwinder's .no_handler all reach it.  rax and
 ;               current_exception between them say which of CPython's
@@ -50,6 +51,10 @@
 %include "opcodes.inc"
 
 
+extern bound_builtin_new
+extern method_descriptor_type
+extern type_is_subtype
+extern value_type
 extern obj_call_n
 extern method_type
 extern obj_decref
@@ -68,7 +73,8 @@ extern eval_s1_hook_thunk
 ;                                   Values, or 0 for "not set"
 ;   tracing_depth                   non-zero while a callback is running:
 ;                                   nothing inside one is traced
-;   systrace_any                    non-zero when either hook is installed.
+;   systrace_any                    non-zero when either hook is installed,
+;                                   or perf trampolines are on (perf.asm).
 ;                                   eval_frame and eval_return test this one
 ;                                   word rather than two, so the cost of
 ;                                   tracing being off is a single
@@ -88,6 +94,12 @@ align 8
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
 ; is tracing (one thread's settrace(None) must not disable tracing for others).
 systrace_threads: dq 0
+
+; Whether any frame was ever given a true f_trace_opcodes, and whether that had
+; happened by the last sys.settrace(f): 'opcode' events wait for the second.
+global opcode_trace_asked
+opcode_trace_asked: db 0
+opcode_trace_on:    db 0
 
 ; Non-zero once opcode_table_real holds the handlers.  Written under
 ; systrace_lock, before eval_hook_mask first becomes non-zero and so before
@@ -224,9 +236,8 @@ END_FUNC ehs_sync_tables
 global systrace_after_fork_child
 DEF_FUNC systrace_after_fork_child
     mov dword [rel systrace_lock], 0
-    xor eax, eax
-    cmp qword [gs:ThreadState.systrace_any], 0
-    setne al
+    mov rax, [gs:ThreadState.systrace_any]
+    and eax, SYSTRACE_ANY_HOOK
     mov [rel systrace_threads], rax
     mov edi, 1
     mov esi, eax
@@ -240,15 +251,14 @@ END_FUNC systrace_after_fork_child
 ;; systrace_recount() -> nothing (systrace_any updated)
 ;; ============================================================================
 DEF_FUNC_BARE_LOCAL systrace_recount
-    xor eax, eax
     cmp qword [gs:ThreadState.sys_tracefunc], 0
     jne .src_on
     cmp qword [gs:ThreadState.sys_profilefunc], 0
-    je .src_store
+    jne .src_on
+    lock and qword [gs:ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    ret
 .src_on:
-    mov eax, 1
-.src_store:
-    mov [gs:ThreadState.systrace_any], rax
+    lock or qword [gs:ThreadState.systrace_any], SYSTRACE_ANY_HOOK
     ret
 END_FUNC systrace_recount
 
@@ -541,16 +551,18 @@ DEF_FUNC_LOCAL systrace_profile, 48
 END_FUNC systrace_profile
 
 ;; ============================================================================
-;; systrace_c_callable(rdi = the callable Value) -> rax = the builtin, or 0
+;; systrace_c_callable(rdi = the callable Value, rsi = its arguments, rdx = how
+;;                     many) -> rax = what the c_* events name, owned, or 0
 ;;
-;; The profile hook's c_* events are for C functions only, and the argument
-;; they carry is the function itself.  A builtin bound to an instance is an
-;; ordinary method object here where CPython has a second builtin type, so
-;; both shapes have to be unwrapped.
+;; They are for C functions only, and carry the function itself.  A method
+;; called through its type is named bound to its first argument, as CPython
+;; names it, and is passed over when that is not one it takes.  So is a slot
+;; wrapper.
 ;; ============================================================================
-global systrace_c_callable
-DEF_FUNC_BARE systrace_c_callable
-    xor eax, eax
+SCB_ARGS  equ 16
+SCB_FRAME equ 24                ; + 1 push = 32, 16-aligned
+DEF_FUNC systrace_c_callable, SCB_FRAME
+    push rbx
     cmp qword [gs:ThreadState.sys_profilefunc], 0
     je .scc_no
     cmp qword [gs:ThreadState.tracing_depth], 0
@@ -558,22 +570,46 @@ DEF_FUNC_BARE systrace_c_callable
     V_TEST_PTR rdi, rcx
     ja .scc_no
     mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .scc_yes
-    lea rdx, [rel method_type]
-    cmp rcx, rdx
-    jne .scc_no
+    IS_TYPE rcx, method_type
+    jne .scc_unwrapped
+    lea rsi, [rdi + PyMethodObject.im_self]
+    mov edx, 1
     mov rdi, [rdi + PyMethodObject.im_func]
-    test rdi, rdi
-    jz .scc_no
     V_TEST_PTR rdi, rcx
     ja .scc_no
     mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .scc_no
-.scc_yes:
+.scc_unwrapped:
     mov rax, rdi
+    IS_BUILTIN_TYPE rcx
+    je .scc_yes
+    IS_TYPE rcx, method_descriptor_type
+    jne .scc_no
+    test rdx, rdx
+    jz .scc_no
+    mov rbx, rdi
+    mov rdi, [rsi]
+    mov [rbp - SCB_ARGS], rdi
+    call value_type
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .scc_bind
+    call type_is_subtype
+    test eax, eax
+    jz .scc_no
+.scc_bind:
+    mov rdi, rbx
+    mov rsi, [rbp - SCB_ARGS]
+    call bound_builtin_new
+    jmp .scc_out
+.scc_yes:
+    INCREF rax
+    jmp .scc_out
 .scc_no:
+    xor eax, eax
+.scc_out:
+    pop rbx
+    leave
     ret
 END_FUNC systrace_c_callable
 
@@ -938,6 +974,8 @@ DEF_FUNC systrace_line, STLN_FRAME
     je .sln_none
     cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
     je .sln_none
+    cmp byte [rel opcode_trace_on], 0
+    je .sln_none
     lea rdi, [rel ev_opcode]
     LOAD_NONE rsi
     call systrace_local
@@ -1204,21 +1242,24 @@ DEF_FUNC systrace_install, STI_FRAME
     test r12, r12
     jz .sti_counted
     inc qword [rel systrace_threads]
+    ; 'opcode' events start with the first settrace() after some frame asked.
+    mov al, [rel opcode_trace_asked]
+    mov [rel opcode_trace_on], al
 .sti_counted:
     mov edi, 1
     xor esi, esi
     cmp qword [rel systrace_threads], 0
     setne sil
     call eval_hooks_set_locked
-    xor eax, eax
     cmp qword [rbx + ThreadState.sys_tracefunc], 0
     jne .sti_any
     cmp qword [rbx + ThreadState.sys_profilefunc], 0
-    je .sti_store
+    jne .sti_any
+    lock and qword [rbx + ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    jmp .sti_stored
 .sti_any:
-    mov eax, 1
-.sti_store:
-    mov [rbx + ThreadState.systrace_any], rax
+    lock or qword [rbx + ThreadState.systrace_any], SYSTRACE_ANY_HOOK
+.sti_stored:
     RT_UNLOCK systrace_lock
     ; The old function last: releasing it can run Python.
     mov rdi, [rbp - STI_OLD]
@@ -1245,15 +1286,15 @@ DEF_FUNC sysprofile_install, 8  ; + 1 push = 16, 16-aligned
     mov rbx, rdi
     mov rdi, [rbx + ThreadState.sys_profilefunc]
     mov [rbx + ThreadState.sys_profilefunc], rsi
-    xor eax, eax
     test rsi, rsi
     jnz .spi_any
     cmp qword [rbx + ThreadState.sys_tracefunc], 0
-    je .spi_store
+    jne .spi_any
+    lock and qword [rbx + ThreadState.systrace_any], ~SYSTRACE_ANY_HOOK
+    jmp .spi_stored
 .spi_any:
-    mov eax, 1
-.spi_store:
-    mov [rbx + ThreadState.systrace_any], rax
+    lock or qword [rbx + ThreadState.systrace_any], SYSTRACE_ANY_HOOK
+.spi_stored:
     test rdi, rdi
     jz .spi_done
     DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted

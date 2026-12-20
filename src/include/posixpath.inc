@@ -15,11 +15,6 @@
 POSIX_PATH_KIND_PLAIN   equ 0
 POSIX_PATH_KIND_FD      equ 1
 POSIX_PATH_KIND_FD_NONE equ 2
-; _io words the same refusal its own way -- "expected str, bytes or
-; os.PathLike object, not NoneType" -- and open() has to say what CPython's
-; open() says, so the whole sentence comes from there rather than the
-; "<who> should be ..." shape the posix entry points share.
-POSIX_PATH_KIND_IO      equ 3
 
 ;; ============================================================================
 ;; posix_path_arg(rdi = Value) -> rax = const char *, rdx = an object the
@@ -84,6 +79,16 @@ POSIX_PATH_KIND_IO      equ 3
     jmp %4
 %%ok:
     POSIX_PATH_DONE %3
+%endmacro
+
+; ID_ARG "uid", .fail -- the Value in rdi as a uid or a gid, in rax.
+%macro ID_ARG 2                 ; %1 = the name for the messages, %2 = the
+                                ; caller's error exit
+    extern posix_id_arg
+    CSTRING rsi, %1
+    call posix_id_arg           ; err: -2 checked below
+    cmp rax, -2
+    je %2
 %endmacro
 
 %endif ; POSIXPATH_INC

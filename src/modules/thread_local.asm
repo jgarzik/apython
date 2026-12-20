@@ -13,7 +13,7 @@
 
 extern ap_malloc
 extern ap_free
-extern ap_strcmp
+extern str_data_cmp
 extern snprintf
 extern obj_decref
 extern obj_call_n
@@ -39,13 +39,12 @@ extern descr_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern gc_visit_inst_dict
 extern weakref_type
 extern weakref_clear_for
 extern ref_deref
 extern getset_descr_type
 extern builtin_func_new
-extern add_new_staticmethod
+extern dict_add_new
 extern add_method_to_dict_checked
 extern set_no_attribute
 extern set_exception
@@ -103,7 +102,7 @@ DEF_FUNC_LOCAL tloc_is_dict_key, 8 ; + 1 push = 16, 16-aligned
     jne .slow
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tloc_s_dunder_dict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     setz al
     movzx eax, al
@@ -449,10 +448,8 @@ END_FUNC local_ldict
 ;; ============================================================================
 ;; local_traverse(rdi = PyThreadLocalObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL local_traverse, 8    ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL local_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyThreadLocalObject.args]
@@ -461,32 +458,10 @@ DEF_FUNC_LOCAL local_traverse, 8    ; + 3 pushes = 32, 16-aligned
     VISIT_PTR rdi
     mov rdi, [rbx + PyThreadLocalObject.dummies]
     VISIT_PTR rdi
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyThreadLocalObject_size
-.vt_loop:
-    cmp r13, r12
-    jae .done
-    mov rcx, [rbx + PyObject.ob_type]
-    cmp r13, [rcx + PyTypeObject.tp_dictoffset]
-    je .vt_dict
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    jmp .vt_next
-.vt_dict:
-    mov rdi, [rbx + r13]
-    call gc_visit_inst_dict
-.vt_next:
-    add r13, 8
-    jmp .vt_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyThreadLocalObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -1174,7 +1149,7 @@ DEF_FUNC thread_local_init_type, 8  ; + 1 push = 16, 16-aligned
 
     mov rdi, rbx
     lea rsi, [rel local_new]
-    call add_new_staticmethod
+    call dict_add_new
 
     mov rdi, rbx
     lea rsi, [rel tloc_n_getattribute]

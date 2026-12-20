@@ -714,6 +714,34 @@ ARG15 equ 120
     add rsp, 16
 %endmacro
 
+; The same, for a function whose argument count is checked for it.
+%macro MODULE_ADD_FUNC_N 4      ; %1 = implementation, %2 = name, %3 = least, %4 = most
+    sub rsp, 16
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    mov edx, %3
+    mov ecx, %4
+    call builtin_func_new_checked
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    mov [rsp + 8], rax
+    lea rdi, [rel %2]
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov [rsp], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    extern dict_set_str
+    call dict_set_str           ; a module's own dict, before it is published
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+%endmacro
+
 ; Same as MODULE_ADD_FUNC, opting the function into keyword arguments (BF_KWARGS).
 %macro MODULE_ADD_FUNC_KW 2     ; %1 = implementation, %2 = NUL-terminated name
     sub rsp, 16
@@ -912,6 +940,18 @@ ARG15 equ 120
     cmp qword [%1 + PyObject.ob_type], %2
 %endmacro
 
+; ZF when a type-pointer register holds the type of a builtin function or of a
+; bound builtin method: builtin_function_or_method, or its subclass
+; builtin_method.
+%macro IS_BUILTIN_TYPE 1        ; %1 = type reg
+    extern builtin_func_type
+    extern builtin_method_type
+    cmp %1, builtin_func_type
+    je %%is
+    cmp %1, builtin_method_type
+%%is:
+%endmacro
+
 ; Load the None singleton (immortal) into a register.  Clobbers only %1.
 %macro LOAD_NONE 1              ; %1 = dest
     extern none_singleton
@@ -969,6 +1009,22 @@ ARG15 equ 120
     dec qword [gs:ThreadState.c_recursion_depth]
 %endmacro
 
+; GETSET_OF reg, label
+; reg is a descriptor: go to label unless it is a getset, or a member over one
+; (MD_ACCESSOR), whose getset replaces it.
+%macro GETSET_OF 2
+    extern getset_descr_type
+    IS_OBJ_TYPE %1, getset_descr_type
+    je %%have
+    extern member_descr_type
+    IS_OBJ_TYPE %1, member_descr_type
+    jne %2
+    cmp qword [%1 + PyMemberDescrObject.md_nullable], MD_ACCESSOR
+    jne %2
+    mov %1, [%1 + PyMemberDescrObject.md_offset]
+%%have:
+%endmacro
+
 ; Instance __dict__ access via the type's tp_dictoffset (rather than a fixed
 ; +24).  Subclasses of list, tuple, dict, or set embed the base layout first
 ; so the dict offset varies by family; str and bytes subclasses store the dict
@@ -977,6 +1033,30 @@ ARG15 equ 120
 ; LOAD_INST_DICT dest, inst, none_label -- dest gets the dict pointer, or the
 ; label is taken when this type's instances have no dict slot.
 %macro LOAD_INST_DICT 3
+    mov %1, [%2 + PyObject.ob_type]
+    mov %1, [%1 + PyTypeObject.tp_dictoffset]
+    test %1, %1
+    jz %3
+    cmp %1, TP_DICT_AT_TAIL
+    je %%tail
+    mov %1, [%2 + %1]
+    test %1, INST_VALUES_TAG
+    jz %%done
+    push %2
+    extern inst_values_to_dict_p
+    call inst_values_to_dict_p
+    pop %1
+    jmp %%done
+%%tail:
+    INST_DICT_TAIL %1, %2
+    mov %1, [%1]
+%%done:
+%endmacro
+
+; LOAD_INST_WORD dst, inst, none_label
+; As LOAD_INST_DICT, but leaves an instance's InstValues block a block: dst is
+; a PyDictObject*, 0, or an InstValues* with INST_VALUES_TAG.
+%macro LOAD_INST_WORD 3
     mov %1, [%2 + PyObject.ob_type]
     mov %1, [%1 + PyTypeObject.tp_dictoffset]
     test %1, %1
@@ -1194,6 +1274,27 @@ TP_DICT_AT_TAIL equ -1
     test qword [%1 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz %3                       ; a static type has no head to read
 %%not_a_type:
+%endmacro
+
+; Can the value be part of a reference cycle?  CPython's
+; _PyObject_GC_MAY_BE_TRACKED: an immediate cannot, nor an object whose type
+; the collector does not follow, a static type, a plain object(), or a tuple
+; that is itself untracked.  %1 = the value, %2 = scratch, %3 = label to take
+; when it cannot.  The including file needs tuple_type and object_type.
+%macro GC_SKIP_UNTRACKABLE 3
+    V_TEST_PTR %1, %2
+    ja %3
+    mov %2, [%1 + PyObject.ob_type]
+    test qword [%2 + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
+    jz %3
+    GC_SKIP_STATIC_TYPE %1, %2, %3
+    IS_TYPE %2, object_type
+    je %3
+    IS_TYPE %2, tuple_type
+    jne %%may
+    cmp qword [%1 - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    je %3
+%%may:
 %endmacro
 
 ; Require that a type object is str or a str subclass; jump to %3 otherwise.

@@ -1244,57 +1244,57 @@ DEF_FUNC fileobj_getattr
 
     ; Check "write"
     lea rsi, [rel fa_write]
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .ret_write
 
     ; Check "flush"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_flush]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_flush
 
     ; Check "fileno"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_fileno]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_fileno
 
     ; Check "isatty"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_isatty]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_isatty
 
     ; Check "writable"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_writable]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_writable
 
     ; Check "readable"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_readable]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_readable
 
     ; Check "seekable"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_seekable]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_seekable
 
     ; Check "close"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_close]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_close
 
@@ -1302,90 +1302,90 @@ DEF_FUNC fileobj_getattr
     ; to use one, and it raised TypeError because neither dunder existed.
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_enter]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_enter
 
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_exit]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_exit
 
     ; Check "read"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "read"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_read
 
     ; Check "readline"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "readline"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_readline
 
     ; Check "encoding"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_encoding]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_encoding
 
     ; Check "errors"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_errors]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_errors
 
     ; Check "name"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_name]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_name
 
     ; Check "mode"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_mode]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_mode
 
     ; Check "closed"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_closed]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_closed
 
     ; Check "newlines"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_newlines]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_newlines
 
     ; Check "line_buffering"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_line_buffering]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_line_buffering
 
     ; Check "writelines"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_writelines]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_writelines
 
     ; Check "buffer"
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel fa_buffer]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ret_buffer
 

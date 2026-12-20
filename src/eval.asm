@@ -146,6 +146,7 @@ extern op_call_type_init
 extern op_call_list_append_pop
 extern op_call_list_append_pop_s1
 extern op_load_attr_slot
+extern op_load_attr_module
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
@@ -220,6 +221,7 @@ extern op_compare_op_float_s1
 extern op_compare_op_int_s1
 extern op_load_attr_instance_value_s1
 extern op_load_attr_slot_s1
+extern op_load_attr_module_s1
 extern op_load_attr_method_no_dict_s1
 extern op_is_op_s1
 extern op_store_subscr_list_int_s1
@@ -290,6 +292,9 @@ section .text.hot
 ;; eval_frame(rdi=PyFrame*) -> rax=Value (0 with exception pending on unwind)
 ;; ============================================================================
 DEF_FUNC eval_frame
+    cmp byte [rel perf_active], 0
+    jne .perf
+.entered:
     SAVE_EVAL_REGS
     mov r15, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
 
@@ -418,6 +423,11 @@ DEF_FUNC eval_frame
     ; that function's alignment padding on every frame entry.
     DISPATCH
 
+.perf:
+    extern perf_eval_frame, perf_active
+    leave
+    jmp perf_eval_frame         ; which comes back through eval_frame_plain
+
 .eval_resume:
     ; Generator resume: use saved IP and stack pointer
     mov r13, [r12 + PyFrame.stack_ptr]
@@ -472,6 +482,15 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_sp], r13
     jmp eval_exception_unwind
 END_FUNC eval_frame
+
+;; ============================================================================
+;; eval_frame_plain(rdi=PyFrame*) -> rax=Value (0 with exception pending)
+;; eval_frame for a caller that has been through perf_eval_frame.
+;; ============================================================================
+global eval_frame_plain
+DEF_FUNC eval_frame_plain
+    jmp eval_frame.entered
+END_FUNC eval_frame_plain
 
 ;; ============================================================================
 ;; eval_frame_inline(rdi=PyFrame*, rax=PyCodeObject*, r12=caller PyFrame*,
@@ -533,10 +552,38 @@ DEF_FUNC_BARE eval_frame_inline  ; lint: aligned-entry
     jmp .efi_exc_ready
 
 .efi_trace_call:
+    cmp byte [rel perf_active], 0
+    jne .efi_perf
     call systrace_call
     test eax, eax
     js .efi_trace_raised
     DISPATCH
+
+.efi_perf:
+    ; perf names a frame by a return address, so this frame has to be a call:
+    ; undo the entry, make it, and resume the caller as eval_return would.
+    dec qword [r15 + ThreadState.recursion_depth]
+    mov rbx, r12
+    pop rdi                     ; our reference to the handled exception
+    pop qword [r15 + ThreadState.eval_co_consts]
+    pop qword [r15 + ThreadState.eval_co_names]
+    pop qword [r15 + ThreadState.eval_base_rsp]
+    mov r12, [rbx + PyFrame.prev_frame]
+    mov [r15 + ThreadState.eval_saved_r12], r12
+    test rdi, rdi
+    jz .efi_perf_call
+    call obj_decref
+.efi_perf_call:
+    mov r13d, [rbx + PyFrame.entry_kind]
+    mov dword [rbx + PyFrame.entry_kind], FRAME_ENTRY_CALL
+    mov rdi, rbx
+    call eval_frame
+    mov [rbx + PyFrame.entry_kind], r13d
+    mov r9, rbx
+    xor r11d, r11d              ; no exception waits to be released
+    mov rbx, [r12 + PyFrame.disp_ip]
+    mov r13, [r12 + PyFrame.disp_sp]
+    jmp eval_inline_resume
 
 .efi_recursion_error:
     mov [r12 + PyFrame.disp_ip], rbx
@@ -1917,7 +1964,7 @@ opcode_table:
     dq op_return_generator   ; 75  = RETURN_GENERATOR
     dq op_load_attr_slot     ; 76  = LOAD_ATTR_SLOT (specialized)
     dq op_load_attr_property ; 77  = LOAD_ATTR_PROPERTY (specialized)
-    dq op_unimplemented      ; 78
+    dq op_load_attr_module   ; 78  = LOAD_ATTR_MODULE (specialized)
     dq op_unimplemented      ; 79
     dq op_unimplemented      ; 80
     dq op_load_attr_method_no_dict     ; 81 = LOAD_ATTR_METHOD_NO_DICT (specialized)
@@ -2159,7 +2206,9 @@ opcode_table_s1:
     dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
     S1_SPILL 74, 75
     dq op_load_attr_slot_s1      ; 76  = LOAD_ATTR_SLOT
-    S1_SPILL 77, 80
+    S1_SPILL 77
+    dq op_load_attr_module_s1    ; 78  = LOAD_ATTR_MODULE
+    S1_SPILL 79, 80
     dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
     S1_SPILL 82
     dq op_return_value_s1        ; 83  = RETURN_VALUE
@@ -2501,6 +2550,7 @@ opn_FOR_ITER_RANGE: db "FOR_ITER_RANGE", 0
 opn_LOAD_ATTR_INSTANCE_VALUE: db "LOAD_ATTR_INSTANCE_VALUE", 0
 opn_LOAD_ATTR_SLOT: db "LOAD_ATTR_SLOT", 0
 opn_LOAD_ATTR_PROPERTY: db "LOAD_ATTR_PROPERTY", 0
+opn_LOAD_ATTR_MODULE: db "LOAD_ATTR_MODULE", 0
 opn_LOAD_ATTR_METHOD_WITH_VALUES: db "LOAD_ATTR_METHOD_WITH_VALUES", 0
 opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
 opn_LOAD_GLOBAL_MODULE: db "LOAD_GLOBAL_MODULE", 0
@@ -2640,7 +2690,7 @@ opcode_names:
     dq opn_RETURN_GENERATOR           ; 75
     dq opn_LOAD_ATTR_SLOT             ; 76
     dq opn_LOAD_ATTR_PROPERTY         ; 77
-    dq opn_unknown                    ; 78
+    dq opn_LOAD_ATTR_MODULE           ; 78
     dq opn_unknown                    ; 79
     dq opn_unknown                    ; 80
     dq opn_LOAD_ATTR_METHOD_NO_DICT   ; 81

@@ -14,6 +14,7 @@ separate CPU cores with per-object locking and biased reference counting.
 
 import sys as _sys
 import _threadcore as _core
+from _iocore import _final_type
 
 error = RuntimeError
 
@@ -23,13 +24,12 @@ TIMEOUT_MAX = 9223372036.0
 
 get_ident = _core.get_ident
 get_native_id = _core.get_native_id
-_count = _core.count
+_count = _core._count
 
 
 LockType = _core.LockType
-lock = LockType
 allocate_lock = _core.allocate_lock
-allocate = allocate_lock
+allocate = _core.allocate
 RLock = _core.RLock
 
 
@@ -137,42 +137,52 @@ def _set_sentinel():
     Thread.join then waits by trying to take it again, which succeeds only
     once the thread that asked for it is gone.  The bootstrap releases it;
     for the main thread, threading._shutdown does.
+
+    A thread holds this for its whole life, so it is not an ordinary lock: one
+    of those puts off merging the objects other threads dropped.
     """
-    sentinel = allocate_lock()
+    sentinel = _core.sentinel_lock()
     _core.thread_dict().setdefault("sentinels", []).append(sentinel)
     return sentinel
 
 
-class _ExceptHookArgs(tuple):
-    """The named 4-tuple threading.excepthook is handed.
+def _field(index):
+    return property(lambda self: self[index])
 
-    CPython's is a structseq; the fields are what the stdlib reads."""
+
+@_final_type
+class _ExceptHookArgs(tuple):
+    """ExceptHookArgs
+
+Type used to pass arguments to threading.excepthook."""
 
     __slots__ = ()
+    __module__ = "_thread"
+    n_fields = n_sequence_fields = 4
+    n_unnamed_fields = 0
+    __match_args__ = ("exc_type", "exc_value", "exc_traceback", "thread")
 
-    def __new__(cls, seq):
-        return tuple.__new__(cls, seq)
+    def __new__(cls, sequence, dict=None):
+        try:
+            sequence = tuple(sequence)
+        except TypeError:
+            raise TypeError("constructor requires a sequence") from None
+        if len(sequence) != 4:
+            raise TypeError("_thread._ExceptHookArgs() takes a 4-sequence "
+                            "(%d-sequence given)" % len(sequence))
+        return tuple.__new__(cls, sequence)
 
-    @property
-    def exc_type(self):
-        return self[0]
+    exc_type, exc_value, exc_traceback, thread = map(_field, range(4))
 
-    @property
-    def exc_value(self):
-        return self[1]
-
-    @property
-    def exc_traceback(self):
-        return self[2]
-
-    @property
-    def thread(self):
-        return self[3]
+    def __reduce__(self):
+        return type(self), (tuple(self), {})
 
     def __repr__(self):
         return ("_thread._ExceptHookArgs(exc_type=%r, exc_value=%r, "
-                "exc_traceback=%r, thread=%r)"
-                % (self[0], self[1], self[2], self[3]))
+                "exc_traceback=%r, thread=%r)" % tuple(self))
+
+
+del _field
 
 
 def _excepthook(args):
@@ -181,6 +191,8 @@ def _excepthook(args):
     threading imports this in preference to a pure-Python fallback. A
     SystemExit is silent, as it is in CPython.
     """
+    if type(args) is not _ExceptHookArgs:
+        raise TypeError("_thread.excepthook argument type must be ExceptHookArgs")
     if args.exc_type is SystemExit:
         return
     stderr = getattr(_sys, "stderr", None)
@@ -226,15 +238,19 @@ def _setswitchinterval(interval):
     _core.set_interval(int(interval * 1e9))
 
 
-_getswitchinterval.__name__ = _getswitchinterval.__qualname__ = "getswitchinterval"
-_setswitchinterval.__name__ = _setswitchinterval.__qualname__ = "setswitchinterval"
+import _impcore
+_impcore._as_builtins(globals())
 
 
 def _install_sys():
     import sys
 
-    sys.getswitchinterval = _getswitchinterval
-    sys.setswitchinterval = _setswitchinterval
+    names = {"__name__": "sys", "getswitchinterval": _getswitchinterval,
+             "setswitchinterval": _setswitchinterval}
+    _impcore._as_builtins(names)
+    sys.getswitchinterval = names["getswitchinterval"]
+    sys.setswitchinterval = names["setswitchinterval"]
 
 
 _install_sys()
+del _impcore, _final_type

@@ -20,6 +20,8 @@
 
 section .text
 
+extern posix_path_fd_arg
+extern posix_off_arg
 extern posix_int_arg
 extern posix_path_arg
 extern int_is_integer
@@ -39,7 +41,7 @@ extern sys_flock
 extern sys_ioctl
 extern sys_dup2
 extern sys_dup3
-extern ap_strcmp
+extern str_data_cmp
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type
@@ -148,7 +150,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     cmp r12, 3
     jb .pfc_call
     mov rdi, [rbx + 16]
-    call posix_int_arg
+    call posix_off_arg
     ERR_M1 .pfc_fail
     mov rdx, rax
 .pfc_call:
@@ -455,7 +457,7 @@ DEF_FUNC posix_statvfs, PSV_FRAME
 
 .psv_fd:
     mov rdi, [rbp - PSV_PATH]
-    call posix_int_arg
+    call posix_path_fd_arg
     ERR_M1 .psv_fail
     mov edi, eax
     lea rsi, [rbp - PSV_BUF]
@@ -617,7 +619,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "inheritable"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jz .pd2_kw_inh
@@ -625,7 +627,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "fd"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jz .pd2_kw_fd
@@ -633,7 +635,7 @@ DEF_FUNC posix_dup2, PD2_FRAME
     mov rdi, [rax + rcx*8]
     add rdi, PyStrObject.data
     CSTRING rsi, "fd2"
-    call ap_strcmp
+    call str_data_cmp
     mov rcx, [rbp - PD2_I]
     test eax, eax
     jnz .pd2_badkw

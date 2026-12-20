@@ -11,424 +11,348 @@
 ; udp_run_lookup and the normalization engine is unicodenorm.asm's, pointed at
 ; the other table set by udn_select.
 ;
-; Only what something reads is here.  `stringprep` uses category,
-; bidirectional and normalize; `test_unicodedata` adds east_asian_width and
-; mirrored; combining and decomposition come with the engine.  The names and
-; the numeric values are not: nothing asks the 3.2 database for them, and each
-; would be a second copy of a table larger than all of these together.
+; A method of unicodedata.UCD has the object before its arguments, and is a
+; function of the same shape as the module's once UCD_METHOD has stepped past it.
 
 %include "macros.inc"
 %include "object.inc"
 %include "value.inc"
+%include "ucd.inc"
+%include "statictype.inc"
 
-extern dict_set_str
-extern dict_new
-extern obj_decref
-extern str_from_cstr_heap
-extern str_type
-extern str_cp_at
-extern builtin_func_new
-extern exc_TypeError_type
-extern set_exception
-extern udp_run_lookup
-extern ucd32_normalize
-extern ucd32_decomposition
-extern ucd32_is_normalized
-
-extern ucd32_category_starts
-extern ucd32_category_count
-extern ucd32_category_strings
-extern ucd32_bidi_starts
 extern ucd32_bidi_count
+extern ucd32_bidi_starts
 extern ucd32_bidi_strings
-extern ucd32_eaw_starts
-extern ucd32_eaw_count
-extern ucd32_eaw_strings
-extern ucd32_combining_starts
+extern ucd32_category_count
+extern ucd32_category_starts
+extern ucd32_category_strings
 extern ucd32_combining_count
-extern ucd32_mirrored_starts
+extern ucd32_combining_starts
+extern ucd32_decomposition
+extern ucd32_eaw_count
+extern ucd32_eaw_starts
+extern ucd32_eaw_strings
+extern ucd32_is_normalized
 extern ucd32_mirrored_count
+extern ucd32_mirrored_starts
+extern ucd32_normalize
+extern add_method_to_dict_checked
+extern dict_add_member
+extern dict_new
+extern exc_TypeError_type
+extern str_from_cstr_heap
+extern type_stamp_methods
+extern type_type
+extern ud_char_arg
+extern ud_char_str
+extern ud_default
+extern ud_name_arg
+extern ud_undefined_name
+extern udp_run_lookup
+extern unicodedata_decimal
+extern unicodedata_digit
+extern unicodedata_name
+extern unicodedata_numeric
+extern val_from_i64
+
+struc PyUCDObject
+    OB_HEAD
+    .version: resq 1
+endstruc
 
 section .text
 
-;; ============================================================================
-;; ucd32_one_codepoint(rdi = a Value) -> rax = the code point, or -1
-;;
-;; The same "a str of length exactly one" test unicodedata.asm applies, whose
-;; own copy is file-local to it.
-;; ============================================================================
-DEF_FUNC_LOCAL ucd32_one_codepoint
-    V_TEST_PTR rdi, rax
-    ja .no
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .is_str
-    ; A str SUBCLASS is a str, as in unicodenorm.asm.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .no
-.is_str:
-    cmp qword [rdi + PyStrObject.ob_length], 1
-    jne .no
-    xor esi, esi
-    call str_cp_at
-    leave
-    ret
-.no:
-    mov rax, -1
-    leave
-    ret
-END_FUNC ucd32_one_codepoint
+UCD_STR_PROP ucd32_category, "category", ucd32_category
+UCD_STR_PROP ucd32_bidirectional, "bidirectional", ucd32_bidi
+UCD_STR_PROP ucd32_east_asian_width, "east_asian_width", ucd32_eaw
+UCD_INT_PROP ucd32_combining, "combining", ucd32_combining
+UCD_INT_PROP ucd32_mirrored, "mirrored", ucd32_mirrored
 
 ;; ============================================================================
-;; The three string-valued properties and the two integer ones, in the shape
-;; unicodedata.asm gives the current database's -- one code point in, a run
-;; lookup, and either the pooled string its index names or the number itself.
+;; ucd32_assigned(edi = a code point) -> ZF clear when 3.2 had assigned it
 ;; ============================================================================
-%macro UCD32_STR_PROP 3         ; %1 = python name, %2 = table label, %3 = wording
-DEF_FUNC ucd32_%1
-    cmp rsi, 1
-    jne .arity
-    mov rdi, [rdi]
-    call ucd32_one_codepoint
-    cmp rax, -1
-    je .type
-    mov edx, eax
-    lea rdi, [rel %2_starts]
-    mov rsi, [rel %2_count]
-    call udp_run_lookup
-    lea rcx, [rel %2_strings]
-    mov rdi, [rcx + rax * 8]
-    call str_from_cstr_heap
-    leave
-    ret
-.type:
-.arity:
-    SET_EXC exc_TypeError_type, %3      ; rax = 0, the failed call's answer
-    leave
-    ret
-END_FUNC ucd32_%1
-%endmacro
-
-UCD32_STR_PROP category, ucd32_category, \
-    "category() argument must be a unicode character"
-UCD32_STR_PROP bidirectional, ucd32_bidi, \
-    "bidirectional() argument must be a unicode character"
-UCD32_STR_PROP east_asian_width, ucd32_eaw, \
-    "east_asian_width() argument must be a unicode character"
-
-%macro UCD32_INT_PROP 3         ; %1 = python name, %2 = table label, %3 = wording
-DEF_FUNC ucd32_%1
-    cmp rsi, 1
-    jne .arity
-    mov rdi, [rdi]
-    call ucd32_one_codepoint
-    cmp rax, -1
-    je .type
-    mov edx, eax
-    lea rdi, [rel %2_starts]
-    mov rsi, [rel %2_count]
-    call udp_run_lookup
-    movsxd rdi, eax
-    call val_from_i64
-    leave
-    ret
-.type:
-.arity:
-    SET_EXC exc_TypeError_type, %3      ; rax = 0, the failed call's answer
-    leave
-    ret
-END_FUNC ucd32_%1
-%endmacro
-
-UCD32_INT_PROP combining, ucd32_combining, \
-    "combining() argument must be a unicode character"
-UCD32_INT_PROP mirrored, ucd32_mirrored, \
-    "mirrored() argument must be a unicode character"
-
-;; ============================================================================
-;; ucd32_lookup(name) -> single-character str in Unicode 3.2.0, or KeyError
-;;
-;; Unicode 3.2.0 has no name aliases and no named sequences: reject any name
-;; whose official uniname_name(cp) does not match (case-insensitively), and
-;; reject any code point whose 3.2.0 category is "Cn" (unassigned).
-;; ============================================================================
-U32L_NAME  equ 8
-U32L_LEN   equ 16
-U32L_CP    equ 24
-U32L_UTF8  equ 32               ; 8 bytes scratch [rbp-32..rbp-25]
-U32L_BUF   equ 160              ; 128 bytes official name buffer [rbp-160..rbp-33]
-U32L_FRAME equ 160              ; + 0 pushes = 160, 16-aligned
-DEF_FUNC_LOCAL ucd32_lookup, U32L_FRAME
-    cmp rsi, 1
-    jne .u32l_arity
-    mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .u32l_type
-    mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, str_type
-    je .u32l_is_str
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .u32l_type
-.u32l_is_str:
-    mov rsi, [rdi + PyStrObject.ob_size]
-    lea rdi, [rdi + PyStrObject.data]
-    mov [rbp - U32L_NAME], rdi
-    mov [rbp - U32L_LEN], rsi
-    extern uniname_lookup
-    call uniname_lookup
-    cmp rax, -1
-    je .u32l_miss
-    mov [rbp - U32L_CP], rax
-
-    ; Verify official name matches (rejects aliases).
-    mov rdi, rax
-    lea rsi, [rbp - U32L_BUF]
-    mov edx, 128
-    extern uniname_name
-    call uniname_name
-    cmp rax, [rbp - U32L_LEN]
-    jne .u32l_miss
-    mov rdi, [rbp - U32L_NAME]
-    lea rsi, [rbp - U32L_BUF]
-    xor ecx, ecx
-.u32l_cmp:
-    cmp rcx, rax
-    jae .u32l_chk_cat
-    movzx edx, byte [rdi + rcx]
-    cmp dl, 'a'
-    jb .u32l_up
-    cmp dl, 'z'
-    ja .u32l_up
-    sub dl, 32
-.u32l_up:
-    cmp dl, byte [rsi + rcx]
-    jne .u32l_miss
-    inc rcx
-    jmp .u32l_cmp
-
-.u32l_chk_cat:
-    ; Reject code points unassigned in Unicode 3.2.0 (category == "Cn").
-    mov edx, [rbp - U32L_CP]
+DEF_FUNC_LOCAL ucd32_assigned
+    mov edx, edi
     lea rdi, [rel ucd32_category_starts]
     mov rsi, [rel ucd32_category_count]
     call udp_run_lookup
     lea rcx, [rel ucd32_category_strings]
     mov rcx, [rcx + rax * 8]
     cmp word [rcx], 'Cn'
-    jne .u32l_encode
-    cmp byte [rcx + 2], 0
-    je .u32l_miss
+    leave
+    ret
+END_FUNC ucd32_assigned
 
-.u32l_encode:
-    mov rax, [rbp - U32L_CP]
-    lea rdx, [rbp - U32L_UTF8]
-    cmp rax, 0x7f
-    ja .u32l_two
-    mov [rdx], al
-    mov esi, 1
-    jmp .u32l_build
-.u32l_two:
-    cmp rax, 0x7ff
-    ja .u32l_three
-    mov ecx, eax
-    shr ecx, 6
-    or ecx, 0xc0
-    mov [rdx], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 1], al
-    mov esi, 2
-    jmp .u32l_build
-.u32l_three:
-    cmp rax, 0xffff
-    ja .u32l_four
-    mov ecx, eax
-    shr ecx, 12
-    or ecx, 0xe0
-    mov [rdx], cl
-    mov ecx, eax
-    shr ecx, 6
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 1], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 2], al
-    mov esi, 3
-    jmp .u32l_build
-.u32l_four:
-    mov ecx, eax
-    shr ecx, 18
-    or ecx, 0xf0
-    mov [rdx], cl
-    mov ecx, eax
-    shr ecx, 12
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 1], cl
-    mov ecx, eax
-    shr ecx, 6
-    and ecx, 0x3f
-    or ecx, 0x80
-    mov [rdx + 2], cl
-    and eax, 0x3f
-    or eax, 0x80
-    mov [rdx + 3], al
-    mov esi, 4
-.u32l_build:
-    lea rdi, [rbp - U32L_UTF8]
-    extern str_new_heap
-    call str_new_heap
+;; ============================================================================
+;; ucd32_lookup(name) -> the character 3.2 gave that name
+;; Fails: 0
+;;
+;; 3.2 has no aliases and no named sequences, so what the current database
+;; finds must have the name looked for, whatever its case, as its own.
+;; ============================================================================
+U32L_NAME  equ 8
+U32L_LEN   equ 16
+U32L_CP    equ 24
+U32L_BUF   equ 160              ; 128 bytes, and room for uniname_name's NUL
+U32L_FRAME equ 160              ; + 0 pushes = 160, 16-aligned
+DEF_FUNC_LOCAL ucd32_lookup, U32L_FRAME
+    cmp rsi, 1
+    jne .arity
+    mov rdi, [rdi]
+    call ud_name_arg
+    ERR_NULL .out
+    mov [rbp - U32L_NAME], rax
+    mov [rbp - U32L_LEN], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    extern uniname_lookup
+    call uniname_lookup
+    cmp rax, -1
+    je .miss
+    mov [rbp - U32L_CP], rax
+    mov rdi, rax
+    lea rsi, [rbp - U32L_BUF]
+    mov edx, 128
+    extern uniname_name
+    call uniname_name
+    cmp rax, [rbp - U32L_LEN]
+    jne .miss
+    mov rdi, [rbp - U32L_NAME]
+    lea rsi, [rbp - U32L_BUF]
+    xor ecx, ecx
+.compare:
+    cmp rcx, rax
+    jae .same
+    movzx edx, byte [rdi + rcx]
+    cmp dl, 'a'
+    jb .upper
+    cmp dl, 'z'
+    ja .upper
+    sub dl, 32
+.upper:
+    cmp dl, byte [rsi + rcx]
+    jne .miss
+    inc rcx
+    jmp .compare
+.same:
+    mov edi, [rbp - U32L_CP]
+    call ucd32_assigned
+    je .miss
+    mov edi, [rbp - U32L_CP]
+    call ud_char_str
     leave
     ret
-.u32l_miss:
-    extern exc_KeyError_type
-    SET_EXC exc_KeyError_type, "undefined character name"
+.miss:
+    mov rdi, [rbp - U32L_NAME]
+    mov rsi, [rbp - U32L_LEN]
+    call ud_undefined_name
+.out:
     leave
     ret
-.u32l_type:
-    SET_EXC exc_TypeError_type, "lookup() argument must be str"
-    leave
-    ret
-.u32l_arity:
-    SET_EXC exc_TypeError_type, "lookup() takes exactly one argument"
+.arity:
+    lea rdi, [rel exc_TypeError_type]
+    mov rdx, rsi
+    CSTRING rsi, "UCD.lookup() takes exactly one argument (%d given)"
+    extern exc_format
+    call exc_format
     leave
     ret
 END_FUNC ucd32_lookup
 
 ;; ============================================================================
-;; ucd32_module_create() -> rax = the module object, or 0
-;;
-;; A real module rather than a namespace, because `stringprep` does
-;; `from unicodedata import ucd_3_2_0 as unicodedata` and then uses it exactly
-;; as it would the module -- and because `unidata_version` has to read '3.2.0'
-;; off it, which the assert on its second line checks.
-;;
-;; It is NOT registered in sys.modules: CPython's is an attribute of
-;; unicodedata and nothing else, so `import ucd_3_2_0` fails there too.
+;; UCD32_WITH_DEFAULT name, "what to say" -- a function of a character and what
+;; to answer for one without the property.  None that 3.2 had not assigned has
+;; it and the rest have what they have now; digit() alone never looks.
 ;; ============================================================================
-UMC_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
-global ucd32_module_create
-DEF_FUNC ucd32_module_create, UMC_FRAME
-    push rbx
-    push r12
-    call dict_new
-    test rax, rax
-    jz .fail
-    mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
-
-    MODULE_ADD_FUNC ucd32_category, u32_n_category
-    MODULE_ADD_FUNC ucd32_bidirectional, u32_n_bidirectional
-    MODULE_ADD_FUNC ucd32_east_asian_width, u32_n_eaw
-    MODULE_ADD_FUNC ucd32_combining, u32_n_combining
-    MODULE_ADD_FUNC ucd32_mirrored, u32_n_mirrored
-    MODULE_ADD_FUNC ucd32_normalize, u32_n_normalize
-    MODULE_ADD_FUNC ucd32_decomposition, u32_n_decomposition
-    MODULE_ADD_FUNC ucd32_is_normalized, u32_n_is_normalized
-    MODULE_ADD_FUNC ucd32_lookup, u32_n_lookup
-
-    lea rdi, [rel u32_n_version]
-    call str_from_cstr_heap
-    mov rbx, rax
-    lea rdi, [rel u32_v_version]
-    call str_from_cstr_heap
-    mov rdi, r12
-    mov rsi, rbx
-    mov rdx, rax
-    push rax
-    push rax                    ; twice: rsp stays 16-byte aligned
-    call dict_set_str
-    pop rdi
-    pop rax
-    call obj_decref
-    mov rdi, rbx
-    call obj_decref
-
-    lea rdi, [rel u32_name]
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rdi, rax
-    mov rsi, r12
-    lea rdx, [rel ucd_type]
-    xor ecx, ecx
-    extern module_new_of
-    call module_new_of
-    push rax
-    push rax
-    mov rdi, rbx
-    call obj_decref
-    mov rdi, r12
-    call obj_decref
-    pop rax
-    pop rcx
-    pop r12
-    pop rbx
+U32D_ARGS  equ 8
+U32D_NARGS equ 16
+U32D_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+%macro UCD32_WITH_DEFAULT 2
+DEF_FUNC_LOCAL ucd32_%1, U32D_FRAME
+    mov [rbp - U32D_ARGS], rdi
+    mov [rbp - U32D_NARGS], rsi
+    CSTRING rdx, %str(%1)
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .fail
+    mov edi, eax
+    call ucd32_assigned
+    mov rdi, [rbp - U32D_ARGS]
+    mov rsi, [rbp - U32D_NARGS]
+    je .unassigned
+    call unicodedata_%1
+    leave
+    ret
+.unassigned:
+    CSTRING rdx, %2
+    call ud_default              ; err: 0 is this function's own
     leave
     ret
 .fail:
-    xor eax, eax
+    RET_NULL
+    leave
+    ret
+END_FUNC ucd32_%1
+%endmacro
+
+UCD32_WITH_DEFAULT name, "no such name"
+UCD32_WITH_DEFAULT numeric, "not a numeric character"
+UCD32_WITH_DEFAULT decimal, "not a decimal"
+
+;; ============================================================================
+;; ucd32_old_decimal(chr[, default]) -> its decimal value
+;; Fails: 0
+;;
+;; 3.2 still called the superscripts, the subscripts and the Ethiopic digits
+;; decimals; now they are digits only.
+;; ============================================================================
+U32O_ARGS  equ 8
+U32O_NARGS equ 16
+U32O_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL ucd32_old_decimal, U32O_FRAME
+    mov [rbp - U32O_ARGS], rdi
+    mov [rbp - U32O_NARGS], rsi
+    CSTRING rdx, "decimal"
+    mov ecx, 2
+    call ud_char_arg
+    ERR_M1 .fail
+    mov rdi, [rbp - U32O_ARGS]
+    mov rsi, [rbp - U32O_NARGS]
+    lea rcx, [rel ucd32_old_decimals]
+.next:
+    mov edx, eax
+    sub edx, [rcx]
+    cmp edx, [rcx + 4]
+    jb .digit
+    add rcx, 8
+    cmp dword [rcx], 0
+    jne .next
+    call ucd32_decimal
+    leave
+    ret
+.digit:
+    call unicodedata_digit
+    leave
+    ret
+.fail:
+    RET_NULL
+    leave
+    ret
+END_FUNC ucd32_old_decimal
+
+;; UCD_METHOD name, function -- ucd_method_name(rdi = args, rsi = nargs), which
+;; is the function without the object
+%macro UCD_METHOD 2
+DEF_FUNC_BARE_LOCAL ucd_method_%1
+    add rdi, 8
+    dec rsi
+    jmp %2
+END_FUNC ucd_method_%1
+%endmacro
+
+UCD_METHOD bidirectional, ucd32_bidirectional
+UCD_METHOD category, ucd32_category
+UCD_METHOD combining, ucd32_combining
+UCD_METHOD decimal, ucd32_old_decimal
+UCD_METHOD decomposition, ucd32_decomposition
+UCD_METHOD digit, unicodedata_digit
+UCD_METHOD east_asian_width, ucd32_east_asian_width
+UCD_METHOD is_normalized, ucd32_is_normalized
+UCD_METHOD lookup, ucd32_lookup
+UCD_METHOD mirrored, ucd32_mirrored
+UCD_METHOD name, ucd32_name
+UCD_METHOD normalize, ucd32_normalize
+UCD_METHOD numeric, ucd32_numeric
+
+;; ============================================================================
+;; ucd32_object_create() -> rax = unicodedata.ucd_3_2_0, with its type ready
+;;
+;; `stringprep` takes it for the module itself, and asserts on its second line
+;; that `unidata_version` reads '3.2.0' off it.
+;; ============================================================================
+DEF_FUNC ucd32_object_create
+    push rbx
+    push r12
+    cmp qword [rel ucd_type + PyTypeObject.tp_dict], 0
+    jne .ready
+    lea rdi, [rel ucd_version]
+    call str_from_cstr_heap
+    mov [rel ucd_object + PyUCDObject.version], rax
+    call dict_new
+    mov rbx, rax
+    xor r12d, r12d
+.method:
+    lea rax, [rel ucd_methods]
+    mov rdi, rbx
+    mov rsi, [rax + r12]
+    mov rdx, [rax + r12 + 8]
+    mov ecx, 1
+    mov r8, -1                  ; each counts its own
+    call add_method_to_dict_checked
+    add r12d, 16
+    cmp r12d, ucd_methods_end - ucd_methods
+    jb .method
+    mov rdi, rbx
+    CSTRING rsi, "unidata_version"
+    mov edx, PyUCDObject.version
+    lea rcx, [rel ucd_type]
+    mov r8d, MD_OBJECT_RO
+    call dict_add_member
+    lea rdi, [rel ucd_type]
+    mov [rdi + PyTypeObject.tp_dict], rbx
+    call type_stamp_methods
+.ready:
+    lea rax, [rel ucd_object]
     pop r12
     pop rbx
     leave
     ret
-END_FUNC ucd32_module_create
+END_FUNC ucd32_object_create
 
 section .rodata
-u32_name:              db "unicodedata.ucd_3_2_0", 0
-u32_n_category:        db "category", 0
-u32_n_bidirectional:   db "bidirectional", 0
-u32_n_eaw:             db "east_asian_width", 0
-u32_n_combining:       db "combining", 0
-u32_n_mirrored:        db "mirrored", 0
-u32_n_normalize:       db "normalize", 0
-u32_n_decomposition:   db "decomposition", 0
-u32_n_is_normalized:   db "is_normalized", 0
-u32_n_lookup:          db "lookup", 0
-u32_n_version:         db "unidata_version", 0
-u32_v_version:         db "3.2.0", 0
-ucd_type_name:         db "unicodedata.UCD", 0
+ucd_version:   db "3.2.0", 0
+ucd_type_name: db "unicodedata.UCD", 0
+align 8
+;; first code point, how many, for what was a decimal in 3.2 and is not now
+ucd32_old_decimals:
+    dd 0xb2, 2, 0xb9, 1, 0x1369, 9, 0x2070, 1, 0x2074, 6, 0x2080, 10, 0, 0
+ucd_methods:
+    dq ucd_n_bidirectional, ucd_method_bidirectional
+    dq ucd_n_category, ucd_method_category
+    dq ucd_n_combining, ucd_method_combining
+    dq ucd_n_decimal, ucd_method_decimal
+    dq ucd_n_decomposition, ucd_method_decomposition
+    dq ucd_n_digit, ucd_method_digit
+    dq ucd_n_east_asian_width, ucd_method_east_asian_width
+    dq ucd_n_is_normalized, ucd_method_is_normalized
+    dq ucd_n_lookup, ucd_method_lookup
+    dq ucd_n_mirrored, ucd_method_mirrored
+    dq ucd_n_name, ucd_method_name
+    dq ucd_n_normalize, ucd_method_normalize
+    dq ucd_n_numeric, ucd_method_numeric
+ucd_methods_end:
+ucd_n_bidirectional: db "bidirectional", 0
+ucd_n_category: db "category", 0
+ucd_n_combining: db "combining", 0
+ucd_n_decimal: db "decimal", 0
+ucd_n_decomposition: db "decomposition", 0
+ucd_n_digit: db "digit", 0
+ucd_n_east_asian_width: db "east_asian_width", 0
+ucd_n_is_normalized: db "is_normalized", 0
+ucd_n_lookup: db "lookup", 0
+ucd_n_mirrored: db "mirrored", 0
+ucd_n_name: db "name", 0
+ucd_n_normalize: db "normalize", 0
+ucd_n_numeric: db "numeric", 0
 
 section .data
+TYPE_BEGIN ucd_type, ucd_type_name, PyUCDObject_size
+    TYPE_SLOT tp_flags, TYPE_FLAG_FINAL
+TYPE_END
+
 align 8
-extern type_type
-extern module_dealloc
-extern module_repr
-extern module_getattr
-extern module_setattr
-extern module_traverse
-extern module_clear_gc
-global ucd_type
-ucd_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq ucd_type_name            ; tp_name
-    dq PyModuleObject_size      ; tp_basicsize
-    dq module_dealloc           ; tp_dealloc
-    dq module_repr              ; tp_repr
-    dq module_repr              ; tp_str
-    dq 0                        ; tp_hash
-    dq 0                        ; tp_call
-    dq module_getattr           ; tp_getattr
-    dq module_setattr           ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new (disallows instantiation)
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_SHARDED_RC ; tp_flags
-    dq 0                        ; tp_bases
-    dq module_traverse          ; tp_traverse
-    dq module_clear_gc          ; tp_clear
-    dq PyModuleObject.mod_dict  ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-    dq 0                        ; tp_version
-    dq 0                        ; tp_descr_get
-    dq 0                        ; tp_descr_set
+ucd_object:
+istruc PyUCDObject
+    at PyObject.ob_ref_local, dq 0x00000000FFFFFFFF ; immortal
+    at PyObject.ob_type, dq ucd_type
+iend

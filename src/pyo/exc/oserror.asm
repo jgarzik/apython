@@ -111,20 +111,24 @@ DEF_FUNC oserror_str, OSF_FRAME
     ret
 END_FUNC oserror_str
 
-;; oserror_zero_fields(rdi = exception) -> void
-;; The OSError extension and the heap subclass slots above it hold Values.
-DEF_FUNC_BARE oserror_zero_fields
+;; exc_tail_zero(rdi = exception) -> void
+;; What lies past the base layout -- OSError's fields, a group's exceptions, the
+;; __slots__ of a subclass -- is all Values.
+DEF_FUNC_BARE exc_tail_zero
     mov rdx, [rdi + PyObject.ob_type]
     mov rdx, [rdx + PyTypeObject.tp_basicsize]
     sub rdx, PyExceptionObject_size
+    jle .none
     add rdi, PyExceptionObject_size
     xor esi, esi
     extern ap_memset
     jmp ap_memset
-END_FUNC oserror_zero_fields
+.none:
+    ret
+END_FUNC exc_tail_zero
 
-;; oserror_traverse(rdi = exception, r14 = visitor) -> void
-DEF_FUNC oserror_traverse
+;; exc_tail_traverse(rdi = exception, r14 = visitor) -> void
+DEF_FUNC exc_tail_traverse
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
@@ -143,10 +147,10 @@ DEF_FUNC oserror_traverse
     pop rbx
     leave
     ret
-END_FUNC oserror_traverse
+END_FUNC exc_tail_traverse
 
-;; oserror_clear(rdi = exception) -> void
-DEF_FUNC oserror_clear
+;; exc_tail_clear(rdi = exception) -> void
+DEF_FUNC exc_tail_clear
     push rbx
     push r12
     mov rax, [rdi + PyObject.ob_type]
@@ -166,7 +170,7 @@ DEF_FUNC oserror_clear
     pop rbx
     leave
     ret
-END_FUNC oserror_clear
+END_FUNC exc_tail_clear
 
 ;; oserror_install_members(rdi = OSError type dict) -> void
 OIM_NAME equ 8
@@ -189,7 +193,7 @@ DEF_FUNC oserror_install_members, OIM_FRAME
     lea rdx, [rel exc_OSError_type]
     extern member_descr_new
     call member_descr_new
-    mov qword [rax + PyMemberDescrObject.md_nullable], 1
+    mov qword [rax + PyMemberDescrObject.md_nullable], MD_OBJECT
     mov rdx, rax
     mov rsi, [rbp - OIM_NAME]
     mov rdi, rbx
@@ -492,9 +496,8 @@ DEF_FUNC oserror_method_new, 8
     jmp .return
 .no_keywords:
     mov rsi, [rdi + PyTypeObject.tp_name]
-    xor edi, edi
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
+    extern exc_set_no_keywords
+    call exc_set_no_keywords
     jmp .failed
 .no_type:
     extern exc_TypeError_type
@@ -556,8 +559,7 @@ DEF_FUNC oserror_method_init, OMI_FRAME
     jmp .return
 .no_keywords:
     mov rsi, [rbx + PyTypeObject.tp_name]
-    xor edi, edi
-    call exc_set_bad_keyword
+    call exc_set_no_keywords
     xor eax, eax
 .return:
     pop rbx
@@ -566,12 +568,15 @@ DEF_FUNC oserror_method_init, OMI_FRAME
 END_FUNC oserror_method_init
 
 ;; oserror_is_number(rdi = Value) -> eax = boolean, as in PyNumber_Check
-DEF_FUNC_LOCAL oserror_is_number
+DEF_FUNC oserror_is_number
     extern value_type
     call value_type
     test qword [rax + PyTypeObject.tp_flags], \
         TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_COMPLEX_SUBCLASS
     jnz .yes
+    extern bool_type
+    IS_TYPE rax, bool_type      ; which carries no int flag
+    je .yes
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .no
@@ -727,8 +732,8 @@ DEF_FUNC oserror_is_field, 16
     test rsi, rsi
     jz .written
     mov rdi, r12
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jz .found
     add rbx, 8
@@ -739,7 +744,7 @@ DEF_FUNC oserror_is_field, 16
 .written:
     mov rdi, r12
     lea rsi, [rel oserror_n_written]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     setz al
     movzx eax, al

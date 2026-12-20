@@ -11,12 +11,16 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern dict_new
+extern exc_field
+extern exc_ImportError_type
+extern str_intern_cstr
+extern dict_set_str
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
 extern bytes_type
 extern dict_copy_shallow
-extern dict_del
 extern dict_get
 extern exc_AttributeError_type
 extern exc_KeyError_type
@@ -597,7 +601,7 @@ END_FUNC exc_base_str
 ;; ============================================================================
 ;; ues_get_field(rdi = exc, rsi = cstr name, rdx = fallback arg index)
 ;; -> rax = borrowed Value, or 0 if absent
-;; Checks exc_dict first (explicit attribute assignments win), then exc_args.
+;; Checks exc_fields first (explicit attribute assignments win), then exc_args.
 ;; ============================================================================
 UGF_EXC   equ 8
 UGF_IDX   equ 16
@@ -606,7 +610,7 @@ UGF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL ues_get_field, UGF_FRAME
     mov [rbp - UGF_EXC], rdi
     mov [rbp - UGF_IDX], rdx
-    mov rax, [rdi + PyExceptionObject.exc_dict]
+    mov rax, [rdi + PyExceptionObject.exc_fields]
     test rax, rax
     jz .ugf_args
     mov rdi, rsi
@@ -615,7 +619,7 @@ DEF_FUNC_LOCAL ues_get_field, UGF_FRAME
     jz .ugf_args
     mov [rbp - UGF_KEY], rax
     mov rdi, [rbp - UGF_EXC]
-    mov rdi, [rdi + PyExceptionObject.exc_dict]
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
     mov rsi, rax
     call dict_get               ; err: str key lookup never raises
     push rax
@@ -649,7 +653,7 @@ END_FUNC ues_get_field
 ;; unicode_error_str(rdi = the exception) -> rax = PyStrObject*, or 0
 ;;
 ;; Formats UnicodeEncodeError, UnicodeDecodeError, and UnicodeTranslateError
-;; from their attributes (exc_dict overrides take precedence over exc_args).
+;; from their attributes (exc_fields overrides take precedence over exc_args).
 ;; ============================================================================
 UES_EXC     equ 8
 UES_KIND    equ 16          ; 0 = encode, 1 = decode, 2 = translate
@@ -963,9 +967,14 @@ DEF_FUNC unicode_error_str, UES_FRAME
 END_FUNC unicode_error_str
 
 ;; ============================================================================
-;; exc_reduce_state(rdi = PyExceptionObject *self)
-;; -> rax = dict (or 0 if empty), rdx = 1 if owned copy else 0 if borrowed
-;; For AttributeError, omits 'obj' from the pickled state (GH-103352).
+;; exc_reduce_state(rdi = an exception) -> rax = what a pickle keeps besides its
+;;   arguments, a dict that the caller owns; 0 for nothing, or when it raised
+;; Fails: 0
+;;
+;; The instance dict.  ImportError adds its members but for msg.  AttributeError
+;; adds its name and arguments, and leaves `obj` out, which is often something
+;; no pickle could hold (GH-103352).  No other exception adds what was assigned
+;; to its members.
 ;; ============================================================================
 ERS_SELF  equ 8
 ERS_DICT  equ 16
@@ -973,66 +982,136 @@ ERS_KEY   equ 24
 ERS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC exc_reduce_state, ERS_FRAME
     mov [rbp - ERS_SELF], rdi
-    mov rax, [rdi + PyExceptionObject.exc_dict]
-    test rax, rax
-    jz .ers_none
-    cmp qword [rax + PyDictObject.ob_size], 0
-    je .ers_none
-    mov [rbp - ERS_DICT], rax
-
-    ; Only AttributeError strips 'obj'
     lea rsi, [rel exc_AttributeError_type]
     call exc_isinstance         ; err: static type
     test eax, eax
-    jz .ers_borrowed
-
-    CSTRING rdi, "obj"
-    call str_from_cstr_heap
+    jnz .attribute_error
+    mov rdi, [rbp - ERS_SELF]
+    lea rsi, [rel exc_ImportError_type]
+    call exc_isinstance         ; err: static type
+    test eax, eax
+    jnz .import_error
+.plain:
+    mov rdi, [rbp - ERS_SELF]
+    mov rax, [rdi + PyExceptionObject.exc_dict]
     test rax, rax
-    jz .ers_borrowed
+    jz .out
+    INCREF rax
+.out:
+    leave
+    ret
+
+.import_error:
+    mov rdi, [rbp - ERS_SELF]
+    mov rdi, [rdi + PyExceptionObject.exc_fields]
+    test rdi, rdi
+    jz .plain
+    call .copy_dict
+    test rax, rax
+    jz .out
+    CSTRING rsi, "name"
+    call .add_field
+    CSTRING rsi, "path"
+    call .add_field
+    CSTRING rsi, "name_from"
+    call .add_field
+    mov rdi, [rbp - ERS_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    je .empty
+    mov rax, rdi
+    leave
+    ret
+.empty:
+    ; Only msg was assigned, and there is no dict.
+    call obj_decref
+    RET_NULL
+    leave
+    ret
+
+.attribute_error:
+    call .copy_dict
+    test rax, rax
+    jz .out
+    CSTRING rsi, "name"
+    call .add_field
+    mov rdx, [rbp - ERS_SELF]
+    mov rdx, [rdx + PyExceptionObject.exc_args]
+    test rdx, rdx
+    jz .no_args
+    CSTRING rsi, "args"
+    call .add
+.no_args:
+    mov rax, [rbp - ERS_DICT]
+    leave
+    ret
+
+; .copy_dict() -> rax = ERS_DICT = a dict of the caller's, or 0
+.copy_dict:
+    sub rsp, 8
+    mov rdi, [rbp - ERS_SELF]
+    mov rdi, [rdi + PyExceptionObject.exc_dict]
+    test rdi, rdi
+    jz .fresh
+    call dict_copy_shallow      ; err: 0 is the answer
+    jmp .have_copy
+.fresh:
+    call dict_new
+.have_copy:
+    mov [rbp - ERS_DICT], rax
+    add rsp, 8
+    ret
+
+; .add_field(rsi = a member's name, a C string): into ERS_DICT, if it was assigned
+.add_field:
+    sub rsp, 8
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - ERS_KEY], rax
+    mov rdi, [rbp - ERS_SELF]
+    mov rsi, rax
+    call exc_field
+    test rax, rax
+    jz .added
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ERS_DICT]
+    mov rsi, [rbp - ERS_KEY]
+    mov rdx, rax
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+.added:
+    mov rdi, [rbp - ERS_KEY]
+    call obj_decref
+    add rsp, 8
+    ret
+
+; .add(rsi = a C string, rdx = a Value): into ERS_DICT
+.add:
+    push rdx
+    mov rdi, rsi
+    call str_intern_cstr
     mov [rbp - ERS_KEY], rax
     mov rdi, [rbp - ERS_DICT]
     mov rsi, rax
-    call dict_get               ; err: str key lookup never raises
-    test rax, rax
-    jz .ers_drop_key_borrowed
-
-    ; Copy exc_dict and delete 'obj'
-    mov rdi, [rbp - ERS_DICT]
-    call dict_copy_shallow      ; err: checked below
-    test rax, rax
-    jz .ers_drop_key_borrowed
-    mov [rbp - ERS_DICT], rax
-    mov rdi, rax
-    mov rsi, [rbp - ERS_KEY]
-    call dict_del               ; err: key is known present
+    mov rdx, [rsp]
+    call dict_set_str
     mov rdi, [rbp - ERS_KEY]
     call obj_decref
-    mov rax, [rbp - ERS_DICT]
-    cmp qword [rax + PyDictObject.ob_size], 0
-    jne .ers_owned
-    mov rdi, rax
-    call obj_decref
-    jmp .ers_none
-
-.ers_drop_key_borrowed:
-    mov rdi, [rbp - ERS_KEY]
-    call obj_decref
-.ers_borrowed:
-    mov rax, [rbp - ERS_DICT]
-    xor edx, edx
-    leave
-    ret
-.ers_owned:
-    mov edx, 1
-    leave
-    ret
-.ers_none:
-    xor eax, eax
-    xor edx, edx
-    leave
+    add rsp, 8
     ret
 END_FUNC exc_reduce_state
+
+;; ============================================================================
+;; attribute_error_getstate(rdi = args, rsi = nargs) -> rax = the state, or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC attribute_error_getstate
+    mov rdi, [rdi]
+    leave
+    jmp exc_reduce_state
+END_FUNC attribute_error_getstate
 
 ;; ============================================================================
 ;; exc_method_setstate(rdi = args Value[], rsi = nargs) -> None or 0
@@ -1159,13 +1238,15 @@ END_FUNC evca_is_str
 
 ;; ============================================================================
 ;; exc_validate_ctor_args(rdi = PyTypeObject*, rsi = args, rdx = nargs)
-;;   -> rax = 0 (ok), -1 (TypeError pending), or owned PyBytesObject* to replace
-;;      args[1] for UnicodeDecodeError(encoding, bytearray, ...)
+;;   -> rax = 0 (ok), -1 (an exception pending), or an owned object to replace
+;;      args[1]: the bytes of UnicodeDecodeError(encoding, bytearray, ...), or
+;;      the tuple of SyntaxError(msg, iterable)
 ;; Fails: -1
 ;; ============================================================================
 EVCA_TYPE  equ 8
 EVCA_ARGS  equ 16
 EVCA_NARGS equ 24
+EVCA_OWNED equ 32           ; a tuple made of args[1], or 0
 EVCA_FRAME equ 40           ; + 1 push = 48, 16-aligned
 global exc_validate_ctor_args
 DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
@@ -1173,6 +1254,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     mov [rbp - EVCA_TYPE], rdi
     mov [rbp - EVCA_ARGS], rsi
     mov [rbp - EVCA_NARGS], rdx
+    mov qword [rbp - EVCA_OWNED], 0
 
     cmp rdx, 2
     jne .evca_chk_uni
@@ -1183,33 +1265,51 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     mov rax, [rbp - EVCA_ARGS]
     mov rbx, [rax + ARG1]                  ; args[1] = info sequence
     V_TEST_PTR rbx, rcx
-    ja .evca_ok
+    ja .evca_to_tuple
     mov rax, [rbx + PyObject.ob_type]
     IS_TYPE rax, tuple_type
     je .evca_chk_len
     extern list_type
     IS_TYPE rax, list_type
     je .evca_chk_len
-    IS_TYPE rax, str_type
-    jne .evca_ok
+.evca_to_tuple:
+    ; Any other iterable: the location attributes are read back out of args,
+    ; so the tuple made of it has to stay there.
+    mov rdi, rbx
+    extern tuple_from_iterable
+    call tuple_from_iterable
+    ERR_NULL .evca_err
+    mov rbx, rax
+    mov [rbp - EVCA_OWNED], rax
 .evca_chk_len:
-    ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
-    mov rcx, [rbx + PyTupleObject.ob_size]
-    cmp rcx, 4
-    je .evca_ok
-    cmp rcx, 6
-    je .evca_ok
-    cmp rcx, 5
+    ; PyTupleObject and PyListObject both have ob_size at +24.
+    mov rsi, [rbx + PyTupleObject.ob_size]
+    cmp rsi, 4
+    je .evca_loc_ok
+    cmp rsi, 6
+    je .evca_loc_ok
+    cmp rsi, 5
     je .evca_need_end_off
-    cmp rcx, 4
-    jl .evca_too_few
-    SET_EXC exc_TypeError_type, "function takes at most 6 arguments"
-    jmp .evca_err
-.evca_too_few:
-    SET_EXC exc_TypeError_type, "function takes at least 4 arguments"
-    jmp .evca_err
+    CSTRING rdi, "function takes at least 4 arguments ("
+    jb .evca_loc_count
+    CSTRING rdi, "function takes at most 6 arguments ("
+.evca_loc_count:
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .evca_loc_err
+.evca_loc_ok:
+    mov rax, [rbp - EVCA_OWNED]
+    pop rbx
+    leave
+    ret
 .evca_need_end_off:
     SET_EXC exc_TypeError_type, "end_offset must be provided when end_lineno is provided"
+.evca_loc_err:
+    mov rdi, [rbp - EVCA_OWNED]
+    test rdi, rdi
+    jz .evca_err
+    call obj_decref
 .evca_err:
     mov rax, -1
     pop rbx
@@ -1280,7 +1380,7 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
     jmp .evca_ok
 .evca_ute_chk:
     cmp qword [rbp - EVCA_NARGS], 4
-    jne .evca_uni_arity
+    jne .evca_translate_arity
     mov rbx, [rbp - EVCA_ARGS]
     mov rdi, [rbx]
     call evca_is_str
@@ -1354,8 +1454,16 @@ DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
 .evca_ude_bad:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
     jmp .evca_err
+.evca_translate_arity:
+    mov rsi, [rbp - EVCA_NARGS]
+    CSTRING rdi, "function takes exactly 4 arguments ("
+    jmp .evca_uni_count
 .evca_uni_arity:
-    SET_EXC exc_TypeError_type, "function takes exactly 5 arguments"
+    mov rsi, [rbp - EVCA_NARGS]
+    CSTRING rdi, "function takes exactly 5 arguments ("
+.evca_uni_count:
+    CSTRING rdx, " given)"
+    call set_type_error_counted
     jmp .evca_err
 .evca_uni_type:
     SET_EXC exc_TypeError_type, "invalid argument type for UnicodeError"
@@ -1379,9 +1487,9 @@ EKI_SELF  equ 8
 EKI_ARGS  equ 16
 EKI_NPOS  equ 24
 EKI_FAM   equ 32
-EKI_KW1   equ 40
+EKI_KW1   equ 56            ; the three exc_bind_keywords fills
 EKI_KW2   equ 48
-EKI_KW3   equ 56
+EKI_KW3   equ 40
 EKI_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
 global exc_kw_method_init
 DEF_FUNC exc_kw_method_init, EKI_FRAME
@@ -1404,120 +1512,16 @@ DEF_FUNC exc_kw_method_init, EKI_FRAME
     call exc_kw_family
     mov [rbp - EKI_FAM], rax
 
-    mov r12, [gs:ThreadState.kw_names_pending]
-    test r12, r12
-    jz .eki_kw_done
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rcx, [r12 + PyTupleObject.ob_size]
-    sub [rbp - EKI_NPOS], rcx
-    cmp qword [rbp - EKI_FAM], 0
-    je .eki_no_kw
-    cmp qword [rbp - EKI_FAM], 2
-    jne .eki_kw_start
-    cmp rcx, 3
-    jle .eki_kw_start
-    mov rsi, rcx
-    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
-    CSTRING rdx, " given)"
-    extern set_type_error_counted
-    call set_type_error_counted
-    jmp .eki_fail
-
-.eki_kw_start:
-    xor edx, edx
-.eki_kw_loop:
-    cmp rdx, [r12 + PyTupleObject.ob_size]
-    jge .eki_kw_done
-    mov rax, [r12 + PyTupleObject.ob_item]
-    mov r8, [rax + rdx*8]
-    mov rax, [rbp - EKI_NPOS]
-    add rax, rdx
-    mov rcx, [rbp - EKI_ARGS]
-    mov r9, [rcx + rax*8]
-
-    push rdx
-    push r8
-    push r9
-    sub rsp, 8
-    cmp qword [r8 + PyStrObject.ob_size], 4
-    jne .eki_chk_2
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name"
-    extern ap_strcmp
-    call ap_strcmp
-    test eax, eax
-    jz .eki_kw_name
-.eki_chk_2:
-    mov r8, [rsp + 16]
-    cmp qword [rbp - EKI_FAM], 3
-    je .eki_kw_bad
-    cmp qword [rbp - EKI_FAM], 1
-    je .eki_chk_obj
-    cmp qword [r8 + PyStrObject.ob_size], 4
-    jne .eki_chk_nf
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "path"
-    call ap_strcmp
-    test eax, eax
-    jz .eki_kw_second
-.eki_chk_nf:
-    mov r8, [rsp + 16]
-    cmp qword [r8 + PyStrObject.ob_size], 9
-    jne .eki_kw_bad
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "name_from"
-    call ap_strcmp
-    test eax, eax
-    jz .eki_kw_third
-    jmp .eki_kw_bad
-.eki_chk_obj:
-    cmp qword [r8 + PyStrObject.ob_size], 3
-    jne .eki_kw_bad
-    lea rdi, [r8 + PyStrObject.data]
-    CSTRING rsi, "obj"
-    call ap_strcmp
-    test eax, eax
-    jz .eki_kw_second
-.eki_kw_bad:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    lea rdi, [r8 + PyStrObject.data]
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    extern exc_set_bad_keyword
-    call exc_set_bad_keyword
-    jmp .eki_fail
-.eki_kw_name:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW1], r9
-    jmp .eki_kw_next
-.eki_kw_second:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW2], r9
-    jmp .eki_kw_next
-.eki_kw_third:
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rdx
-    mov [rbp - EKI_KW3], r9
-.eki_kw_next:
-    inc rdx
-    jmp .eki_kw_loop
-
-.eki_no_kw:
-    xor edi, edi
-    mov rax, [rbx + PyObject.ob_type]
-    mov rsi, [rax + PyTypeObject.tp_name]
-    call exc_set_bad_keyword
+    mov rdi, rax
+    mov rsi, [rbp - EKI_ARGS]
+    mov rdx, [rbp - EKI_NPOS]
+    lea rcx, [rbp - EKI_KW1]
+    mov r8, [rbx + PyObject.ob_type]
+    extern exc_bind_keywords
+    call exc_bind_keywords
+    ERR_M1 .eki_fail
+    mov [rbp - EKI_NPOS], rax
+    jmp .eki_kw_done
 .eki_fail:
     RET_NULL
     pop r12

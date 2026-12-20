@@ -4,15 +4,7 @@
 # and any program in a pipeline that relies on being killed by it ran for ever.
 #
 # CPython's fork_exec resets SIGPIPE, SIGXFZ and SIGXFSZ to SIG_DFL in the
-# child when restore_signals is true, which is Popen's default.  That is what
-# the flag means; this tree documented it as having nothing to restore.
-#
-# _posixsubprocess.fork_exec is the level tested here, because `subprocess`
-# itself is CPython's and not on the path of an in-tree run -- and CPython's
-# own _posixsubprocess is a C module whose signature this one only matches
-# where subprocess.py calls it, so there is no CPython to diff against.  The
-# expected output is recorded in tests/expected/, and every step below
-# asserts, so the recording is a transcript of a verified run.
+# child when restore_signals is true, which is Popen's default.
 
 import os
 import signal
@@ -30,7 +22,7 @@ def child_sigign(restore):
         [b"/bin/sh"], True, (w, ew), None, None,
         -1, -1, -1, w, -1, -1,
         er, ew, restore, False,
-        -1, -1, None, -1, -1, None)
+        -1, None, None, None, -1, None, True)
     os.close(w)
     os.close(ew)
     out = b""

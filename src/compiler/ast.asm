@@ -27,6 +27,8 @@
 %include "macros.inc"
 %include "object.inc"
 %include "compiler.inc"
+extern str_hash
+extern ap_memcmp
 extern par_peek
 extern par_advance
 
@@ -669,6 +671,23 @@ DEF_FUNC_BARE ast_rawname_at
 END_FUNC ast_rawname_at
 
 ;; ============================================================================
+;; ast_written_name(Comp *c, uint32_t idx) -> rax = the borrowed name str as the
+;;   source spells it.  A private name inside a class is bound mangled, but what
+;;   it names -- a function, a class, an alias -- is called what was written.
+;; ============================================================================
+global ast_written_name
+DEF_FUNC_BARE ast_written_name
+    mov rax, [rdi + Comp.rawnames + Buf.len]
+    cmp rsi, rax
+    jae ast_obj_at
+    mov rax, [rdi + Comp.rawnames + Buf.data]
+    mov eax, [rax + rsi*4]
+    test eax, eax
+    cmovnz esi, eax
+    jmp ast_obj_at
+END_FUNC ast_written_name
+
+;; ============================================================================
 ;; ast_obj_at(Comp *c, uint32_t idx) -> rax = the borrowed Value, or 0 when
 ;;   the index is past the end
 ;;
@@ -842,6 +861,180 @@ DEF_FUNC buf_free, 8            ; the 8 pads to a 16-aligned rsp at the call
     leave
     ret
 END_FUNC buf_free
+
+;; ============================================================================
+;; buf_slot(rdi = Buf *values, rsi = Buf *index, rdx = a Value,
+;;          ecx = BSL_TEXT | BSL_FIND)
+;;   -> rax = its first position in values, where it is appended if it is new;
+;;      or, with BSL_FIND, -1
+;;
+;; Two entries are the same when their words are or, with BSL_TEXT, when they
+;; are strs that read the same.  A short list is searched as it is.  A long one
+;; has a hash table of positions over it: index.data is u32[index.cap], a power
+;; of two, with -1 for a free place, and it covers the first index.len entries
+;; of values.  So values may grow behind its back, but may not be reordered.
+;; ============================================================================
+BSL_LINEAR equ 16           ; entries searched without a table
+
+BSL_MODE   equ 48
+BSL_I      equ 56
+BSL_VALUE  equ 64
+BSL_FRAME  equ 72           ; + 5 pushes = 112, 16-aligned
+DEF_FUNC buf_slot, BSL_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov [rbp - BSL_MODE], rcx
+    cmp qword [rbx + Buf.len], BSL_LINEAR
+    jae .table
+
+    xor r14d, r14d
+.scan:
+    cmp r14, [rbx + Buf.len]
+    jae .append
+    mov rdi, r14
+    call .same
+    je .found
+    inc r14
+    jmp .scan
+.append:
+    mov r14, -1
+    test dword [rbp - BSL_MODE], BSL_FIND
+    jnz .found
+    mov rdi, rbx
+    mov rsi, r13
+    call buf_push_ptr
+    mov r14, [rbx + Buf.len]
+    dec r14
+.found:
+    mov rax, r14
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.table:
+    ; What values has and the table has not, and room for one more at no more
+    ; than half full.
+    mov rax, [rbx + Buf.len]
+    inc rax
+    add rax, rax
+    cmp rax, [r12 + Buf.cap]
+    ja .grow
+.catch_up:
+    mov rax, [r12 + Buf.len]
+    cmp rax, [rbx + Buf.len]
+    jae .look
+    mov [rbp - BSL_I], rax
+    mov [rbp - BSL_VALUE], r13
+    mov rcx, [rbx + Buf.data]
+    mov r13, [rcx + rax*8]
+    call .probe
+    mov r13, [rbp - BSL_VALUE]
+    cmp r14, -1
+    jne .caught_up                      ; the same as an earlier one
+    mov rax, [rbp - BSL_I]
+    mov [r15], eax
+.caught_up:
+    inc qword [r12 + Buf.len]
+    jmp .catch_up
+.look:
+    call .probe
+    cmp r14, -1
+    jne .found
+    test dword [rbp - BSL_MODE], BSL_FIND
+    jnz .found
+    mov rax, [rbx + Buf.len]
+    mov [r15], eax
+    inc qword [r12 + Buf.len]
+    jmp .append
+
+.grow:
+    lea rdi, [rax + rax]
+    dec rdi
+    bsr rcx, rdi                        ; a power of two from 2 to 4 times it
+    mov edi, 1
+    shl rdi, cl
+    mov r14, rdi
+    mov rdi, r12
+    call buf_free
+    lea rdi, [r14*4]
+    call ap_malloc
+    mov [r12 + Buf.data], rax
+    mov [r12 + Buf.cap], r14
+    mov qword [r12 + Buf.len], 0
+    mov rdi, rax
+    mov rcx, r14
+    mov eax, -1
+    rep stosd
+    jmp .catch_up
+
+; .probe(r13 = a Value) -> r14 = its position, or -1 with r15 = where to put it
+.probe:
+    sub rsp, 8
+    test dword [rbp - BSL_MODE], BSL_TEXT
+    jz .hash_word
+    mov rdi, r13
+    call str_hash
+    jmp .hashed
+.hash_word:
+    mov rax, 0x9E3779B97F4A7C15
+    imul rax, r13
+    shr rax, 32
+.hashed:
+    mov r15, rax
+.probe_next:
+    mov rcx, [r12 + Buf.cap]
+    dec rcx
+    and r15, rcx
+    mov rdx, [r12 + Buf.data]
+    mov r14d, [rdx + r15*4]
+    cmp r14d, -1
+    je .probe_free
+    mov rdi, r14
+    call .same
+    je .probe_done
+    inc r15
+    jmp .probe_next
+.probe_free:
+    mov r14, -1
+    mov rcx, [r12 + Buf.data]
+    lea r15, [rcx + r15*4]
+.probe_done:
+    add rsp, 8
+    ret
+
+; .same(rdi = a position, r13 = a Value) -> ZF
+.same:
+    mov rax, [rbx + Buf.data]
+    mov rdi, [rax + rdi*8]
+    cmp rdi, r13
+    je .same_ret
+    test dword [rbp - BSL_MODE], BSL_TEXT
+    jz .differ
+    mov rdx, [rdi + PyStrObject.ob_size]
+    cmp rdx, [r13 + PyStrObject.ob_size]
+    jne .same_ret
+    lea rdi, [rdi + PyStrObject.data]
+    lea rsi, [r13 + PyStrObject.data]
+    sub rsp, 8
+    call ap_memcmp
+    add rsp, 8
+    test eax, eax
+    ret
+.differ:
+    test rsp, rsp                       ; ZF down
+.same_ret:
+    ret
+END_FUNC buf_slot
 
 ;; ============================================================================
 ;; buf_grow(rdi = Buf *b, rsi = size_t need) -> nothing

@@ -17,7 +17,6 @@
 extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
-extern builtin_func_type
 extern clock_gettime
 extern dict_new
 extern dict_set_str
@@ -528,7 +527,7 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     V_TEST_PTR rdi, rax
     ja .lnu_incref
     mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .lnu_is_builtin
     IS_TYPE rax, method_descriptor_type
     jne .lnu_incref
@@ -1050,7 +1049,7 @@ DEF_FUNC_LOCAL lsprof_resolve_cfunc, 8  ; + 1 push = 16, 16-aligned
     V_TEST_PTR rdi, rax
     ja .lrc_no
     mov rax, [rdi + PyObject.ob_type]
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .lrc_is_builtin
     IS_TYPE rax, method_descriptor_type
     jne .lrc_no
@@ -2129,32 +2128,16 @@ END_FUNC lsprof_tp_dealloc
 ;; ============================================================================
 ;; lsprof_tp_traverse(rdi = PyProfilerObject*) -> void (visitor in r14)
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_tp_traverse, 8    ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL lsprof_tp_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    push r13
     mov rbx, rdi
 
     mov rdi, [rbx + PyProfilerObject.external_timer]
     VISIT_V rdi, rax
-
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    VISIT_PTR rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov r12, [rcx + PyTypeObject.tp_basicsize]
-    mov r13, PyProfilerObject_size
-.tail_loop:
-    cmp r13, r12
-    jae .done
-    mov rdi, [rbx + r13]
-    VISIT_V rdi, rax
-    add r13, 8
-    jmp .tail_loop
-.done:
-    pop r13
-    pop r12
+    mov rdi, rbx
+    mov esi, PyProfilerObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
     pop rbx
     leave
     ret

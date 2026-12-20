@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "sync.inc"
 
+extern str_intern
 extern builtin_func_type
 extern dict_get
 extern dict_set
@@ -24,7 +25,8 @@ extern str_type
 extern dict_new
 extern type_type
 extern none_singleton
-extern ap_strcmp
+extern str_data_cmp
+extern cstr_data_cmp
 extern str_from_cstr_heap
 extern obj_call_n
 extern exc_AttributeError_type
@@ -47,6 +49,51 @@ DEF_FUNC module_new
 END_FUNC module_new
 
 ;; ============================================================================
+;; module_intern_names(rdi = a module no Python has seen) -> nothing
+;;
+;; Make every name in its dict the interned string, as CPython's
+;; PyDict_SetItemString does.  The code that reads a name holds that string, and
+;; the inline caches compare the two by address.
+;; ============================================================================
+MIN_LEFT  equ 8
+MIN_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC module_intern_names, MIN_FRAME
+    push rbx
+    push r12
+    test rdi, rdi
+    jz .done
+    IS_OBJ_TYPE rdi, module_type
+    jne .done
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rax, [rdi + PyDictObject.dk_nentries]
+    mov [rbp - MIN_LEFT], rax
+    mov rbx, [rdi + PyDictObject.entries]
+.next:
+    dec qword [rbp - MIN_LEFT]
+    js .done
+    mov rdi, [rbx + DictEntry.key]
+    test rdi, rdi
+    jz .skip
+    V_TEST_PTR rdi, rax
+    ja .skip
+    IS_OBJ_TYPE rdi, str_type
+    jne .skip
+    mov r12, rdi
+    call str_intern
+    mov [rbx + DictEntry.key], rax
+    mov rdi, r12
+    call obj_decref
+.skip:
+    add rbx, DICT_ENTRY_SIZE
+    jmp .next
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_intern_names
+
+;; ============================================================================
 ;; module_new_of(rdi = name_str, rsi = dict or NULL, rdx = the type,
 ;;               ecx = 1 to write __name__ and __doc__) -> PyModuleObject*
 ;; ============================================================================
@@ -54,8 +101,7 @@ MNO_FILL  equ 8
 MNO_RES   equ 16            ; the new module
 MNO_TMP   equ 24            ; its size, then a key str, across calls
 MNO_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-global module_new_of
-DEF_FUNC module_new_of, MNO_FRAME
+DEF_FUNC_LOCAL module_new_of, MNO_FRAME
     push rbx
     push r12
     push r13
@@ -119,7 +165,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; and reading a module's own __name__ is ordinary code, not introspection.
     ; CPython's module init writes it into the dict for the same reason.
     lea rdi, [rel mod_name_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
@@ -131,7 +177,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; __doc__ = None when absent (preserving any pre-populated docstring such
     ; as builtins.__doc__).
     lea rdi, [rel mod_doc_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     mov [rbp - MNO_TMP], rax
     mov rdi, r12
     mov rsi, rax
@@ -154,9 +200,23 @@ DEF_FUNC module_new_of, MNO_FRAME
     ; Stamp __module__ on every module-level builtin function in this dict
     ; that does not already carry one (so time.sleep, math.sin, posix.getpid,
     ; etc. report their owning module and pickle by reference).
+    test rbx, rbx
+    jz .mn_tracked
+    mov rdi, rbx
+    call module_public_name
+    mov [rbp - MNO_TMP], rax
+    mov rdi, r12
+    mov rsi, rax
+    xor edx, edx
+    cmp rax, rbx
+    setne dl
+    call module_stamp_builtins
     mov rdi, r12
     mov rsi, rbx
+    xor edx, edx
     call module_stamp_builtins
+    mov rdi, [rbp - MNO_TMP]
+    call obj_decref
 
 .mn_tracked:
     mov rdi, [rbp - MNO_RES]
@@ -170,12 +230,127 @@ DEF_FUNC module_new_of, MNO_FRAME
     ret
 END_FUNC module_new_of
 
+section .rodata
+msb_core0: db "_asyncio_native", 0
+msb_public0: db "_asyncio", 0
+msb_core1: db "_faulthandler", 0
+msb_public1: db "faulthandler", 0
+msb_core2: db "_impcore", 0
+msb_public2: db "_imp", 0
+msb_core3: db "_signalcore", 0
+msb_public3: db "_signal", 0
+msb_core4: db "_threadcore", 0
+msb_public4: db "_thread", 0
+msb_own0: db "create_builtin", 0
+msb_own1: db "dump_traceback", 0
+msb_own2: db "dump_traceback_later", 0
+msb_own3: db "enable", 0
+msb_own4: db "find_frozen", 0
+msb_own5: db "getitimer", 0
+msb_own6: db "interrupt_main", 0
+msb_own7: db "register", 0
+msb_own8: db "set_wakeup_fd", 0
+msb_own9: db "setitimer", 0
+msb_own10: db "unregister", 0
+;; The module that re-exports each private core's functions.
+align 8
+msb_public_names:
+    dq msb_core0, msb_public0
+    dq msb_core1, msb_public1
+    dq msb_core2, msb_public2
+    dq msb_core3, msb_public3
+    dq msb_core4, msb_public4
+    dq 0
+;; The functions of those cores that lib/ wraps and does not re-export: they
+;; take other arguments than the public functions of the same name.
+msb_wrapped_names:
+    dq msb_own0
+    dq msb_own1
+    dq msb_own2
+    dq msb_own3
+    dq msb_own4
+    dq msb_own5
+    dq msb_own6
+    dq msb_own7
+    dq msb_own8
+    dq msb_own9
+    dq msb_own10
+    dq 0
+section .text
+
 ;; ============================================================================
-;; module_stamp_builtins(rdi = mod_dict, rsi = name_str) -> void
+;; module_public_name(rdi = a module's name, a str) -> rax = the name its
+;;   functions go by, a str, owned: a module in lib/ built on a private core
+;;   re-exports the core's functions, which are the public module's
+;; ============================================================================
+DEF_FUNC_LOCAL module_public_name
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rbx, [rel msb_public_names]
+.next:
+    mov rsi, [rbx]
+    test rsi, rsi
+    jz .as_is
+    lea rdi, [r12 + PyStrObject.data]
+    call str_data_cmp
+    test eax, eax
+    jz .found
+    add rbx, 16
+    jmp .next
+.found:
+    mov rdi, [rbx + 8]
+    call str_from_cstr_heap
+    jmp .done
+.as_is:
+    mov rax, r12
+    INCREF rax
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_public_name
+
+;; ============================================================================
+;; module_is_wrapped_name(rdi = a str) -> eax = 1 when msb_wrapped_names has it
+;; ============================================================================
+DEF_FUNC_LOCAL module_is_wrapped_name
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rbx, [rel msb_wrapped_names]
+.next:
+    mov rsi, [rbx]
+    test rsi, rsi
+    jz .no
+    lea rdi, [r12 + PyStrObject.data]
+    call str_data_cmp
+    add rbx, 8
+    test eax, eax
+    jnz .next
+    mov eax, 1
+    jmp .done
+.no:
+    xor eax, eax
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_is_wrapped_name
+
+;; ============================================================================
+;; module_stamp_builtins(rdi = mod_dict, rsi = name_str, edx = 1 to pass over
+;;   what msb_wrapped_names has) -> void
 ;; Set PyBuiltinObject.func_module = name_str on every plain builtin function
 ;; in mod_dict that has no func_module and no func_owner yet.
 ;; ============================================================================
-DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
+MSB_PUBLIC equ 8
+MSB_IDX    equ 16
+MSB_FUNC   equ 24
+MSB_FRAME  equ 24               ; + 3 pushes = 48, 16-aligned
+DEF_FUNC module_stamp_builtins, MSB_FRAME
     push rbx
     push r12
     push r13
@@ -185,14 +360,14 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     jz .done
     mov rbx, rdi                        ; dict
     mov r13, rsi                        ; name_str
+    mov [rbp - MSB_PUBLIC], rdx
     OBJ_LOCK rbx
     mov r12, [rbx + PyDictObject.entries]
     test r12, r12
     jz .unlock
-    mov rcx, [rbx + PyDictObject.capacity]
     xor r8d, r8d
 .loop:
-    cmp r8, rcx
+    cmp r8, [rbx + PyDictObject.capacity]
     jge .unlock
     mov rax, r8
     imul rax, DICT_ENTRY_SIZE
@@ -209,6 +384,17 @@ DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
     jne .next
     cmp qword [rax + PyBuiltinObject.func_module], 0
     jne .next
+    cmp qword [rbp - MSB_PUBLIC], 0
+    je .stamp
+    mov [rbp - MSB_IDX], r8
+    mov [rbp - MSB_FUNC], rax
+    mov rdi, [rax + PyBuiltinObject.func_name]
+    call module_is_wrapped_name
+    mov r8, [rbp - MSB_IDX]
+    test eax, eax
+    jnz .next
+    mov rax, [rbp - MSB_FUNC]
+.stamp:
     mov [rax + PyBuiltinObject.func_module], r13
     INCREF r13
 .next:
@@ -227,8 +413,7 @@ END_FUNC module_stamp_builtins
 ;; ============================================================================
 ;; module_dealloc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-global module_dealloc
-DEF_FUNC module_dealloc
+DEF_FUNC_LOCAL module_dealloc
     push rbx
     push r12
     mov rbx, rdi
@@ -270,7 +455,7 @@ DEF_FUNC_LOCAL mg_getattr_name
     test rax, rax
     jnz .mgn_done
     CSTRING rdi, "__getattr__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .mgn_done                ; 0, and the caller treats it as "no hook"
     mov rdx, rax
@@ -301,7 +486,7 @@ DEF_FUNC_LOCAL mg_dir_name
     test rax, rax
     jnz .mdn_done
     CSTRING rdi, "__dir__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .mdn_done
     mov rdx, rax
@@ -518,7 +703,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .normal_lookup
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel ma_dunder_dict]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .normal_lookup
 
@@ -561,7 +746,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .mg_chk_getattr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__annotations__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .mg_chk_getattr
     call dict_new
@@ -592,7 +777,7 @@ DEF_FUNC module_getattr, MG_FRAME
     jne .mg_load_getattr
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel mg_dunder_getattr]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mg_really_not_found
 .mg_load_getattr:
@@ -730,13 +915,13 @@ DEF_FUNC module_setattr
     sub rsp, 8
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ms_dict_readonly_pop
     mov rax, [rsp + 16]         ; saved rsi (name)
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     add rsp, 8
     pop rdx
     pop rsi
@@ -994,7 +1179,7 @@ DEF_FUNC module_repr, MR_FRAME
     mov [rbp - MR_TMP], r8
     mov [rbp - MR_TMP2], r9
     mov [rbp - MR_TMP3], rsi
-    call ap_strcmp
+    call cstr_data_cmp
     mov rsi, [rbp - MR_TMP3]
     mov r9, [rbp - MR_TMP2]
     mov r8, [rbp - MR_TMP]
@@ -1289,89 +1474,116 @@ END_FUNC namespace_new
 
 ;; ============================================================================
 ;; namespace_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = Value
-;;
-;; types.SimpleNamespace(**kwargs).  There was no tp_new at all, so calling the
-;; type fell through to the ordinary class-construction path: the object came
-;; from instance_new with no ns_dict -- "namespace has no attribute storage" on
-;; the first assignment -- and was then freed at the object pointer by
-;; namespace_dealloc, sixteen bytes above the block gc_alloc had handed out.
-;;
-;; CPython takes keywords only, and says so.
 ;; Fails: 0
+;;
+;; types.SimpleNamespace(**kwargs).  A subclass gets an empty one, for its
+;; __init__ to fill: the arguments are that one's to judge.
 ;; ============================================================================
-NTC_TYPE  equ 8
-NTC_NS    equ 16
-NTC_ARGS  equ 24
-NTC_NARGS equ 32
-NTC_KW    equ 40
-NTC_I     equ 48
-NTC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+NTC_NS    equ 8
+NTC_ARGS  equ 16
+NTC_NARGS equ 24
+NTC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL namespace_type_call, NTC_FRAME
-    mov [rbp - NTC_TYPE], rdi
     mov [rbp - NTC_ARGS], rsi
     mov [rbp - NTC_NARGS], rdx
-
-    ; The keywords, taken now: a tp_new is expected to consume them, and
-    ; type_call hands __init__ its own saved copy.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - NTC_KW], rax
+    mov rax, rdi
+    CMP_SYM rax, namespace_type
+    je .exact
     mov qword [gs:ThreadState.kw_names_pending], 0
-    xor ecx, ecx
-    test rax, rax
-    jz .ntc_no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-.ntc_no_kw:
-    ; nargs counts the keyword VALUES too; whatever is left is positional.
-    mov rdx, [rbp - NTC_NARGS]
-    sub rdx, rcx
-    test rdx, rdx
-    jnz .ntc_positional
-
-    mov rdi, [rbp - NTC_TYPE]
     call namespace_alloc
-    test rax, rax
-    jz .ntc_fail
+    leave
+    ret
+.exact:
+    call namespace_alloc
     mov [rbp - NTC_NS], rax
-
-    ; Every keyword becomes an attribute.  With no positionals the values
-    ; start at args[0], in the order the names are in.
-    mov qword [rbp - NTC_I], 0
-.ntc_kw_loop:
-    mov rax, [rbp - NTC_KW]
-    test rax, rax
-    jz .ntc_done
-    mov rcx, [rbp - NTC_I]
-    cmp rcx, [rax + PyTupleObject.ob_size]
-    jge .ntc_done
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rsi, [rdx + rcx*8]                  ; the name
-    mov rdx, [rbp - NTC_ARGS]
-    mov rdx, [rdx + rcx*8]                  ; the value
-    mov rdi, [rbp - NTC_NS]
-    mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
-    call dict_set
-    ERR_M1 .ntc_set_raised
-    inc qword [rbp - NTC_I]
-    jmp .ntc_kw_loop
-
-.ntc_done:
+    mov rdi, rax
+    mov rsi, [rbp - NTC_ARGS]
+    mov rdx, [rbp - NTC_NARGS]
+    call namespace_update
+    ERR_M1 .failed
     mov rax, [rbp - NTC_NS]
     leave
     ret
-
-.ntc_fail:
-    xor eax, eax
-    xor edx, edx
+.failed:
+    mov rdi, [rbp - NTC_NS]
+    call obj_decref
+    RET_NULL
     leave
     ret
-
-.ntc_positional:
-    FAIL exc_TypeError_type, "no positional arguments expected", .ntc_fail
-.ntc_set_raised:
-    mov rdi, [rbp - NTC_NS]     ; the namespace being filled
-    call obj_decref
-    jmp .ntc_fail
 END_FUNC namespace_type_call
+
+;; ============================================================================
+;; namespace_update(rdi = a namespace, rsi = args, rdx = nargs, the pending
+;;                  keywords among them) -> rax = 0
+;; Fails: -1
+;;
+;; Every keyword becomes an attribute, and there may be nothing else.
+;; ============================================================================
+NSU_KW    equ 8
+NSU_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL namespace_update, NSU_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    xor eax, eax
+    xchg rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - NSU_KW], rax
+    xor r13d, r13d
+    xor ecx, ecx
+    test rax, rax
+    jz .counted
+    mov rcx, [rax + PyTupleObject.ob_size]
+.counted:
+    cmp rdx, rcx
+    jne .positional
+.keyword:
+    cmp r13, rcx
+    jge .done
+    mov rax, [rbp - NSU_KW]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + r13*8]
+    mov rdx, [r12 + r13*8]
+    mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
+    call dict_set
+    ERR_M1 .out
+    inc r13
+    mov rax, [rbp - NSU_KW]
+    mov rcx, [rax + PyTupleObject.ob_size]
+    jmp .keyword
+.positional:
+    SET_EXC exc_TypeError_type, "no positional arguments expected"
+    mov rax, -1
+    jmp .out
+.done:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC namespace_update
+
+;; ============================================================================
+;; namespace_method_init(rdi = args, rsi = nargs) -> rax = None, or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC namespace_method_init
+    lea rdx, [rsi - 1]
+    lea rsi, [rdi + ARG1]
+    mov rdi, [rdi]
+    call namespace_update
+    ERR_M1 .failed
+    RET_NONE
+    leave
+    ret
+.failed:
+    RET_NULL
+    leave
+    ret
+END_FUNC namespace_method_init
 
 ;; namespace_set(rdi = ns, rsi = name cstr, rdx = value Value) -> void
 ;; Helper for building one from assembly; steals nothing, INCREFs via dict_set.
@@ -1405,6 +1617,8 @@ NSD_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL namespace_dealloc, NSD_FRAME
     push rbx
     mov rbx, rdi
+    extern gc_untrack
+    call gc_untrack
     mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
     test rdi, rdi
     jz .nsd_free
@@ -1425,10 +1639,43 @@ DEF_FUNC_LOCAL namespace_dealloc, NSD_FRAME
     ret
 END_FUNC namespace_dealloc
 
+;; ============================================================================
+;; namespace_traverse(rdi = self, r14 = the visitor) -> nothing
+;; The attributes, and for a subclass its class and its __slots__.
+;; ============================================================================
+DEF_FUNC_LOCAL namespace_traverse, 8    ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PySimpleNamespaceObject.ns_dict]
+    extern gc_visit_inst_dict
+    call gc_visit_inst_dict
+    mov rdi, rbx
+    mov esi, PySimpleNamespaceObject_size
+    extern gc_visit_subclass
+    call gc_visit_subclass
+    pop rbx
+    leave
+    ret
+END_FUNC namespace_traverse
+
+;; namespace_clear(rdi = self) -> rax = 0
+DEF_FUNC_LOCAL namespace_clear
+    xor eax, eax
+    xchg rax, [rdi + PySimpleNamespaceObject.ns_dict]
+    test rax, rax
+    jz .nsc_done
+    mov rdi, rax
+    call obj_decref
+.nsc_done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC namespace_clear
+
 ;; namespace_getattr(rdi = self, rsi = name) -> Value or NULL
 NSG_NAME  equ 8
 NSG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC_LOCAL namespace_getattr, NSG_FRAME
+DEF_FUNC namespace_getattr, NSG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - NSG_NAME], rsi
@@ -1439,7 +1686,7 @@ DEF_FUNC_LOCAL namespace_getattr, NSG_FRAME
     ; caller add attributes in bulk.  vars(ns) asks the same question.
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__dict__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .nsg_lookup
     mov rax, [rbx + PySimpleNamespaceObject.ns_dict]
@@ -1696,14 +1943,10 @@ section .text
 ;; requires BOTH to be namespaces -- a subclass counts -- and then asks the
 ;; two dicts.
 ;; ============================================================================
-extern dict_richcompare
+extern obj_richcompare
+extern hash_not_implemented
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
-    cmp edx, 2                  ; PY_EQ
-    je .nrc_op_ok
-    cmp edx, 3                  ; PY_NE
-    jne .nrc_notimpl
-.nrc_op_ok:
     V_TEST_PTR rsi, r8
     ja .nrc_notimpl
 
@@ -1724,7 +1967,7 @@ DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
     mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
     mov rsi, [rsi + PySimpleNamespaceObject.ns_dict]
     leave
-    jmp dict_richcompare        ; a pointer is its own Value
+    jmp obj_richcompare         ; a pointer is its own Value
 
 .nrc_notimpl:
     RET_NULL
@@ -1749,7 +1992,7 @@ namespace_type:
     dq namespace_dealloc            ; tp_dealloc
     dq namespace_repr               ; tp_repr
     dq namespace_repr               ; tp_str
-    dq 0                            ; tp_hash
+    dq hash_not_implemented                            ; tp_hash
     dq 0                            ; tp_call
     dq namespace_getattr            ; tp_getattr
     dq namespace_setattr            ; tp_setattr
@@ -1764,10 +2007,10 @@ namespace_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                            ; tp_bases
-    dq 0                            ; tp_traverse
-    dq 0                            ; tp_clear
+    dq namespace_traverse           ; tp_traverse
+    dq namespace_clear              ; tp_clear
     ; ns_dict IS the instance dict, and saying so is what lets the generic
     ; machinery find it: object.__getstate__ reads tp_dictoffset, so with a
     ; zero here `copy.copy(SimpleNamespace(a=1))` answered `namespace()` --
@@ -1790,8 +2033,7 @@ section .text
 ;; ============================================================================
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
-global module_traverse
-DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL module_traverse, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1799,13 +2041,9 @@ DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below
     VISIT_PTR rdi
     mov rdi, [rbx + PyModuleObject.mod_name]
     VISIT_PTR rdi
-    ; ModuleType heap subclasses hold a counted reference to ob_type.
-    mov rax, [rbx + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .no_type
-    VISIT_PTR rax
-.no_type:
-
+    mov rdi, rbx
+    mov esi, PyModuleObject_size
+    call gc_visit_subclass
     pop rbx
     leave
     ret
@@ -1814,8 +2052,7 @@ END_FUNC module_traverse
 ;; ============================================================================
 ;; module_clear_gc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-global module_clear_gc
-DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1836,7 +2073,7 @@ section .text
 ;; MTN_SET_NONE key -- one dict entry bound to None, on the module in MTN_MOD.
 %macro MTN_SET_NONE 1
     lea rdi, [rel %1]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     push rax                    ; pad
     mov rcx, [rbp - MTN_MOD]
@@ -1898,7 +2135,7 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     push rcx
     push rcx                    ; pad
     lea rdi, [rel mod_doc_key]
-    call str_from_cstr_heap
+    call str_intern_cstr
     pop rcx
     pop rcx
     mov rsi, rax
@@ -1916,8 +2153,8 @@ DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     ; CPython's module.__init__ leaves these three in the dict as None, and
     ; sorted(m.__dict__) is how a test notices they are missing.  A module the
     ; import system builds gets real ones written over these.
-    MTN_SET_NONE mtn_loader_key
     MTN_SET_NONE mtn_package_key
+    MTN_SET_NONE mtn_loader_key
     MTN_SET_NONE mtn_spec_key
     mov rax, [rbp - MTN_MOD]
     leave
@@ -1967,7 +2204,7 @@ END_FUNC module_type_new
     push rsi
     push rdi
     lea rdi, [rel %1]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     push rax                    ; pad
     mov rcx, [rbp - MMI_SELF]
@@ -2112,8 +2349,8 @@ DEF_FUNC module_method_init, MMI_FRAME
 .mmi_no_doc:
     MMI_SET_NONE mod_doc_key
 .mmi_rest:
-    MMI_SET_NONE mtn_loader_key
     MMI_SET_NONE mtn_package_key
+    MMI_SET_NONE mtn_loader_key
     MMI_SET_NONE mtn_spec_key
 
     LOAD_NONE rax
@@ -2136,23 +2373,25 @@ DEF_FUNC module_method_init, MMI_FRAME
     ret
 END_FUNC module_method_init
 
-extern new_from_slot
 
 ;; ============================================================================
 ;; namespace_method_new(args, nargs) -> Value    -- types.SimpleNamespace.__new__
 ;;
-;; types.SimpleNamespace keeps its constructor in tp_new and had no entry of its own in
-;; tp_dict, so `types.SimpleNamespace.__new__` resolved along the MRO to object.__new__ and
-;; was refused.  That is every `super().__new__(cls, ...)` in a subclass, and
-;; every copy, deepcopy and pickle of one, since the reduce protocol
-;; reconstructs through __new__.  The slot called is the OWNER's, so a Python
-;; subclass defining __new__ does not re-enter itself.
+;; SimpleNamespace.__new__ ignores every argument but the class: they are
+;; __init__'s.
+;; Fails: 0
 ;; ============================================================================
 DEF_FUNC namespace_method_new
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel namespace_type]
-    call new_from_slot          ; err: its 0 is this __new__'s own
+    extern new_check_class
+    call new_check_class
+    ERR_NULL .out
+    mov rdi, rax
+    call namespace_alloc
+.out:
     leave
     ret
 END_FUNC namespace_method_new

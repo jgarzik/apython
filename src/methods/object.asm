@@ -15,6 +15,7 @@
 %include "opcodes.inc"
 
 ; External functions
+extern exc_ValueError_type
 extern frozenset_type
 extern require_self_refused
 extern int_is_integer
@@ -301,173 +302,6 @@ DEF_FUNC object_method_dir
 END_FUNC object_method_dir
 
 ;; ============================================================================
-;; object.__reduce_ex__(self, protocol) / object.__reduce__(self)
-;;   -> rax = the reduction tuple, as a Value
-;;
-;; Delegated to lib/_reduce.py, which is where CPython's Python half of this
-;; lives -- and where the protocol-2 half CPython writes in C has been written
-;; to join it.  Assembling a
-;; five-tuple here would mean calling back into Python for
-;; __getnewargs_ex__, __getstate__ and the list/dict iterators anyway, and a
-;; reduction assembled wrongly does not fail: it makes a pickle that
-;; unpickles into the wrong object.
-;;
-;; Needed by copy.copy(x) (which calls cls.__reduce_ex__(x, 4)), deepcopy, and
-;; pickling of ordinary instances (e.g. tarfile.TarInfo).
-;;
-;; object.__reduce__(self) is protocol 0, as CPython's is.
-;; Fails: 0
-;; ============================================================================
-;; ============================================================================
-;; object_method_reduce(rdi = args, rsi = nargs) -> rax = tuple Value
-;; object.__reduce__(self): invokes _reduce.object_reduce_ex(self, None) so an
-;; overridden __reduce__ can safely delegate to object.__reduce__(self) without
-;; recursing back into itself.
-;; Fails: 0
-;; ============================================================================
-ORX_ARGS  equ 16            ; two Values: args[0] = self, args[1] = protocol
-ORX_FN    equ 24
-ORX_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC object_method_reduce, ORX_FRAME
-    cmp rsi, 1
-    jne .or_bad_nargs
-    mov rax, [rdi]
-    mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    LOAD_NONE rax
-    INCREF rax
-    mov [rbp - ORX_ARGS + 8], rax   ; args[1] = None sentinel (skip override check)
-    jmp object_method_reduce_ex.orx_dispatch
-.or_bad_nargs:
-    SET_EXC exc_TypeError_type, "object.__reduce__() takes no arguments"
-    RET_NULL
-    leave
-    ret
-END_FUNC object_method_reduce
-
-;; ============================================================================
-;; object_method_reduce_ex(rdi = args, rsi = nargs) -> rax = tuple Value
-;; object.__reduce_ex__(self, protocol=0): invokes _reduce.object_reduce_ex.
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC object_method_reduce_ex, ORX_FRAME
-    cmp rsi, 2
-    jne .orx_nargs
-    mov rax, [rdi]
-    mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    push rdi
-    sub rsp, 8
-    mov rdi, [rdi + ARG1]
-    extern obj_as_index
-    call obj_as_index
-    ERR_M1 .orx_fail
-    add rsp, 8
-    pop rdi
-.orx_have_proto:
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call val_from_i64
-    add rsp, 8
-    add rsp, 8                  ; the pushed protocol is not needed again
-    mov [rbp - ORX_ARGS + 8], rax   ; args[1] = the protocol
-.orx_dispatch:
-    call object_reduce_impl
-    test rax, rax
-    jz .orx_failed
-    mov rdi, rax
-    lea rsi, [rbp - ORX_ARGS]
-    mov edx, 2
-    extern obj_call_n
-    call obj_call_n             ; err: 0 goes to the caller as it stands
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ORX_ARGS + 8]
-    DECREF_V rdi, rcx           ; the protocol int/None
-    add rsp, 8
-    pop rax
-    leave
-    ret
-
-.orx_failed:
-    mov rdi, [rbp - ORX_ARGS + 8]
-    DECREF_V rdi, rcx
-    SET_EXC exc_TypeError_type, "cannot pickle this object: _reduce is not available"
-    jmp .orx_fail
-.orx_nargs:
-    SET_EXC exc_TypeError_type, "object.__reduce_ex__() takes exactly one argument"
-.orx_fail:
-    RET_NULL
-    leave
-    ret
-END_FUNC object_method_reduce_ex
-
-;; ============================================================================
-;; object_reduce_impl() -> rax = _reduce.object_reduce_ex, borrowed, or 0
-;;
-;; Looked up lazily and cached for the life of the process, the way
-;; co_ast_builder caches _ast._from_raw and for the same reason: builtins are
-;; built long before the import system can run.
-;; ============================================================================
-section .data
-omr_cached: dq 0
-section .rodata
-omr_mod:  db "_reduce", 0
-omr_attr: db "object_reduce_ex", 0
-section .text
-
-;; object_reduce_impl() -> rax = _reduce.object_reduce_ex (borrowed) or 0
-ORI_KEY   equ 8
-ORI_MOD   equ 16
-ORI_VAL   equ 24
-ORI_FRAME equ 32            ; + 0 pushes = 32
-DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
-    mov rax, [rel omr_cached]
-    test rax, rax
-    jnz .ori_out
-
-    lea rdi, [rel omr_mod]
-    extern str_from_cstr_heap
-    call str_from_cstr_heap
-    mov [rbp - ORI_KEY], rax
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    extern import_module
-    call import_module          ; err: its 0 is tested below, once the name is released
-    mov [rbp - ORI_MOD], rax
-    mov rdi, [rbp - ORI_KEY]
-    call obj_decref
-    mov rax, [rbp - ORI_MOD]
-    test rax, rax
-    jz .ori_fail
-
-    lea rdi, [rel omr_attr]
-    call str_from_cstr_heap
-    mov [rbp - ORI_KEY], rax
-    mov rdi, [rbp - ORI_MOD]
-    mov rdi, [rdi + PyModuleObject.mod_dict]
-    mov rsi, rax
-    extern dict_get
-    call dict_get           ; err: a 0 goes to .ori_fail either way, with whatever is pending
-    mov [rbp - ORI_VAL], rax
-    mov rdi, [rbp - ORI_KEY]
-    call obj_decref
-    mov rdi, [rbp - ORI_MOD]
-    call obj_decref             ; sys.modules keeps the module alive
-    mov rax, [rbp - ORI_VAL]
-    V_TEST_PTR rax, rdx
-    ja .ori_fail
-    mov [rel omr_cached], rax       ; cache owns ref from dict_get
-.ori_out:
-    leave
-    ret
-.ori_fail:
-    xor eax, eax
-    leave
-    ret
-END_FUNC object_reduce_impl
-
-;; ============================================================================
 ;; object_method_init(rdi = args, rsi = nargs) -> rax = None Value
 ;; Fails: 0
 extern str_from_cstr
@@ -601,8 +435,21 @@ DEF_FUNC object_method_init_subclass
     leave
     ret
 .omis_bad:
-    SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
-    RET_NULL
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    je .omis_positional
+    mov rsi, [rdi]              ; the class being made
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    CSTRING rdi, `\x01.__init_subclass__() takes no keyword arguments`
+    call set_type_error_with_typename   ; rax = 0
+    leave
+    ret
+.omis_positional:
+    lea rcx, [rsi - 1]
+    mov rdx, [rdi]
+    lea rdi, [rel exc_TypeError_type]
+    extern exc_format
+    CSTRING rsi, "%N.__init_subclass__() takes no arguments (%d given)"
+    call exc_format             ; rax = 0
     leave
     ret
 END_FUNC object_method_init_subclass
@@ -854,6 +701,17 @@ END_FUNC %1_method_iter
 extern range_obj_type
 
 ; list and tuple already have hand-written ones.
+extern deque_type
+extern deque_iter_type
+extern deque_rev_iter_type
+DEF_DUNDER_LEN deque
+DEF_DUNDER_ITER deque
+extern odict_type
+extern odict_iter_type
+extern odict_keys_view_type
+extern odict_values_view_type
+extern odict_items_view_type
+DEF_DUNDER_ITER odict
 DEF_DUNDER_LEN dict
 DEF_DUNDER_LEN str
 ;; ============================================================================
@@ -1021,19 +879,50 @@ extern dict_iter_type
 extern dict_value_iter_type
 extern dict_item_iter_type
 extern dict_rev_iter_type
+extern ctx_items_iter_type
+extern ctx_values_iter_type
+extern ctx_keys_iter_type
+extern positions_iter_type
+extern line_iter_type
+extern dict_rev_item_iter_type
+extern dict_rev_value_iter_type
 extern enumerate_iter_type
 extern zip_iter_type
 extern map_iter_type
 extern filter_iter_type
 extern callable_iter_type
 extern seq_iter_type
+extern array_iter_type
+extern csv_reader_type
 extern reversed_iter_type
 extern list_rev_iter_type
-extern sre_scanner_type
 extern scandir_iter_type
 
 DEF_DUNDER_ITER list_iter
 DEF_DUNDER_NEXT list_iter
+
+;; itertools' iterators, whose types are in src/modules/itertools*.asm
+%macro DEF_ITERTOOLS_DUNDERS 1-*
+%rep %0
+extern itertools_%1_type
+DEF_DUNDER_ITER itertools_%1
+DEF_DUNDER_NEXT itertools_%1
+%rotate 1
+%endrep
+%endmacro
+DEF_ITERTOOLS_DUNDERS accumulate, batched, chain, combinations, combinations_with_replacement, compress, count, cycle, dropwhile, filterfalse, groupby
+DEF_ITERTOOLS_DUNDERS islice, pairwise, permutations, product, repeat, starmap, takewhile, zip_longest, _grouper, _tee
+DEF_DUNDER_STRREPR itertools_count, repr, "__repr__"
+DEF_DUNDER_STRREPR itertools_repeat, repr, "__repr__"
+extern operator_itemgetter_type
+extern operator_attrgetter_type
+extern operator_methodcaller_type
+DEF_DUNDER_STRREPR operator_itemgetter, repr, "__repr__"
+DEF_DUNDER_STRREPR operator_attrgetter, repr, "__repr__"
+DEF_DUNDER_STRREPR operator_methodcaller, repr, "__repr__"
+DEF_DUNDER_CALL operator_itemgetter
+DEF_DUNDER_CALL operator_attrgetter
+DEF_DUNDER_CALL operator_methodcaller
 DEF_DUNDER_ITER tuple_iter
 DEF_DUNDER_NEXT tuple_iter
 DEF_DUNDER_ITER range_iter
@@ -1046,6 +935,14 @@ DEF_DUNDER_ITER str_ascii_iter
 DEF_DUNDER_NEXT str_ascii_iter
 DEF_DUNDER_ITER bytes_iter
 DEF_DUNDER_NEXT bytes_iter
+DEF_DUNDER_ITER deque_iter
+DEF_DUNDER_NEXT deque_iter
+DEF_DUNDER_ITER odict_iter
+DEF_DUNDER_NEXT odict_iter
+DEF_DUNDER_ITER csv_reader
+DEF_DUNDER_NEXT csv_reader
+DEF_DUNDER_ITER deque_rev_iter
+DEF_DUNDER_NEXT deque_rev_iter
 DEF_DUNDER_ITER bytearray_iter
 DEF_DUNDER_NEXT bytearray_iter
 DEF_DUNDER_ITER memoryview_iter
@@ -1060,6 +957,23 @@ DEF_DUNDER_ITER dict_item_iter
 DEF_DUNDER_NEXT dict_item_iter
 DEF_DUNDER_ITER dict_rev_iter
 DEF_DUNDER_NEXT dict_rev_iter
+DEF_DUNDER_ITER ctx_items_iter
+DEF_DUNDER_NEXT ctx_items_iter
+DEF_DUNDER_LEN ctx_items_iter
+DEF_DUNDER_ITER ctx_values_iter
+DEF_DUNDER_NEXT ctx_values_iter
+DEF_DUNDER_LEN ctx_values_iter
+DEF_DUNDER_ITER ctx_keys_iter
+DEF_DUNDER_NEXT ctx_keys_iter
+DEF_DUNDER_LEN ctx_keys_iter
+DEF_DUNDER_ITER positions_iter
+DEF_DUNDER_NEXT positions_iter
+DEF_DUNDER_ITER line_iter
+DEF_DUNDER_NEXT line_iter
+DEF_DUNDER_ITER dict_rev_item_iter
+DEF_DUNDER_NEXT dict_rev_item_iter
+DEF_DUNDER_ITER dict_rev_value_iter
+DEF_DUNDER_NEXT dict_rev_value_iter
 DEF_DUNDER_ITER enumerate_iter
 DEF_DUNDER_NEXT enumerate_iter
 DEF_DUNDER_ITER zip_iter
@@ -1072,12 +986,12 @@ DEF_DUNDER_ITER callable_iter
 DEF_DUNDER_NEXT callable_iter
 DEF_DUNDER_ITER seq_iter
 DEF_DUNDER_NEXT seq_iter
+DEF_DUNDER_ITER array_iter
+DEF_DUNDER_NEXT array_iter
 DEF_DUNDER_ITER reversed_iter
 DEF_DUNDER_NEXT reversed_iter
 DEF_DUNDER_ITER list_rev_iter
 DEF_DUNDER_NEXT list_rev_iter
-DEF_DUNDER_ITER sre_scanner
-DEF_DUNDER_NEXT sre_scanner
 DEF_DUNDER_ITER scandir_iter
 DEF_DUNDER_NEXT scandir_iter
 
@@ -1521,6 +1435,23 @@ DEF_FUNC %1_method_%2, DB_FRAME
     mov rdi, [rbp - DB_ARGV]
     test eax, eax
     jz %%notimpl
+    mov rax, [rdi + 16]
+    LOAD_NONE rcx
+    cmp rax, rcx
+    je %%modulus_ok
+%if %8 == 2
+    SET_EXC exc_ValueError_type, "complex modulo"
+    RET_NULL
+    leave
+    ret
+%else
+    mov rdi, rax
+    call %5
+    mov rdi, [rbp - DB_ARGV]
+    test eax, eax
+    jz %%notimpl
+%endif
+%%modulus_ok:
 %endif
 %if %4
     ; Reflected: self is the BASE's right operand, so the pair swaps.
@@ -1764,12 +1695,12 @@ DEF_DUNDER_BINARY complex, truediv, nb_true_divide, 0, dunder_operand_is_complex
 ; The operand is checked before the modulus, as int's is: complex's slot
 ; declines a non-complex operand outright, so `z.__pow__("x", 0)` is
 ; NotImplemented rather than a complaint about the modulus.
-DEF_DUNDER_BINARY complex, pow, nb_power, 0, dunder_operand_is_complex, 0, builtin_pow_fn, 1
+DEF_DUNDER_BINARY complex, pow, nb_power, 0, dunder_operand_is_complex, 0, builtin_pow_fn, 2
 DEF_DUNDER_BINARY complex, radd, nb_add, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rsub, nb_subtract, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rmul, nb_multiply, 1, dunder_operand_is_complex
 DEF_DUNDER_BINARY complex, rtruediv, nb_true_divide, 1, dunder_operand_is_complex
-DEF_DUNDER_BINARY complex, rpow, nb_power, 1, dunder_operand_is_complex, 0, builtin_pow_fn, 1
+DEF_DUNDER_BINARY complex, rpow, nb_power, 1, dunder_operand_is_complex, 0, builtin_pow_fn, 2
 DEF_DUNDER_UNARY complex, neg, nb_negative
 DEF_DUNDER_UNARY complex, pos, nb_positive
 DEF_DUNDER_UNARY complex, abs, nb_absolute
@@ -1836,231 +1767,6 @@ DEF_FUNC object_method_getattribute, OGA2_FRAME
     ret
 END_FUNC object_method_getattribute
 
-;; object.__getstate__(self) -> self.__dict__, the pair (dict, slots), or None
-;;
-;; CPython 3.11+ answers a two-tuple for a class with __slots__: (None,
-;; {name: value}), or (the instance dict, {slots}) when it has both.  Only
-;; the plain dict form was here, so every __slots__ class answered None and
-;; pickling one through __getstate__ lost every slot it had.
-;;
-;; There is no name-carrying slot walk anywhere else -- instance_traverse and
-;; instance_dealloc walk the same words by OFFSET, which is all they need --
-;; so the names come from where they are actually recorded: the member
-;; descriptors in each type's dict along the MRO.
-;; Fails: 0
-OGS_SELF  equ 8
-OGS_DICT  equ 16
-OGS_SLOTS equ 24
-OGS_TUP   equ 32
-OGS_FRAME equ 48            ; + 0 pushes = 48
-global object_method_getstate
-DEF_FUNC object_method_getstate, OGS_FRAME
-    cmp rsi, 1
-    jne .ogs_bad
-    mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .ogs_none
-    mov [rbp - OGS_SELF], rdi
-
-    ; The instance dict, if this class has one.  An empty one is None, as
-    ; CPython has it.
-    mov qword [rbp - OGS_DICT], 0
-    LOAD_INST_DICT rax, rdi, .ogs_no_dict
-    test rax, rax
-    jz .ogs_no_dict
-    cmp qword [rax + PyDictObject.ob_size], 0
-    je .ogs_no_dict
-    mov [rbp - OGS_DICT], rax
-    mov rdi, rax
-    extern dict_materialize_private
-    call dict_materialize_private
-.ogs_no_dict:
-
-    ; The slots: honor cls.__slotnames__ if present, else walk MRO slots.
-    mov rdi, [rbp - OGS_SELF]
-    extern object_collect_slotnames
-    call object_collect_slotnames
-    ERR_M1 .ogs_err
-    test edx, edx
-    jnz .ogs_have_slots
-    mov rdi, [rbp - OGS_SELF]
-    call object_collect_slots   ; -> rax = a dict, or 0 when there are none
-.ogs_have_slots:
-    mov [rbp - OGS_SLOTS], rax
-    test rax, rax
-    jnz .ogs_pair
-
-    ; No slots: the plain dict form.
-    mov rax, [rbp - OGS_DICT]
-    test rax, rax
-    jz .ogs_none
-    INCREF rax
-    leave
-    ret
-
-.ogs_pair:
-    ; (dict_or_None, {slots}).  The tuple takes over the slots dict this
-    ; built, and a reference to the instance dict.
-    mov edi, 2
-    extern tuple_new
-    call tuple_new
-    mov [rbp - OGS_TUP], rax
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rcx, [rbp - OGS_DICT]
-    test rcx, rcx
-    jnz .ogs_pair_dict
-    LOAD_NONE rcx
-.ogs_pair_dict:
-    INCREF rcx
-    mov [rdx], rcx
-    mov rcx, [rbp - OGS_SLOTS]
-    mov [rdx + 8], rcx          ; the reference object_collect_slots returned
-    mov rax, [rbp - OGS_TUP]
-    leave
-    ret
-.ogs_none:
-    LOAD_NONE rax
-    INCREF rax
-    leave
-    ret
-.ogs_bad:
-    SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
-.ogs_err:
-    RET_NULL
-    leave
-    ret
-END_FUNC object_method_getstate
-
-;; ============================================================================
-;; object_collect_slots(rdi = an instance) -> rax = a new dict of the slots
-;; that are set, or 0 when there are none
-;;
-;; Walks the MRO, and each type's dict, for member descriptors -- which are
-;; where a __slots__ name is recorded, one per slot, built by type_from_parts.
-;; The value is read the way instance_getattr's .found_slot reads it,
-;; including its convention that a 0 word means the slot was never assigned.
-;;
-;; CPython's order is the MRO's: the most derived class's slots first.
-;; ============================================================================
-OCS_SELF  equ 8
-OCS_DICT  equ 16
-OCS_TYPE  equ 24
-OCS_WALK  equ 32
-OCS_ENT   equ 40
-OCS_DESCR equ 48
-OCS_IDX   equ 56
-OCS_VAL   equ 64
-OCS_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL object_collect_slots, OCS_FRAME
-    mov [rbp - OCS_SELF], rdi
-    mov rax, [rdi + PyObject.ob_type]
-    mov [rbp - OCS_TYPE], rax
-    mov [rbp - OCS_WALK], rax
-    mov qword [rbp - OCS_DICT], 0
-
-.ocs_type_loop:
-    mov rax, [rbp - OCS_WALK]
-    test rax, rax
-    jz .ocs_done
-    ; Only a CLASS has __slots__.  A builtin's tp_dict holds member
-    ; descriptors of its own -- func_type has one for __globals__ -- and
-    ; taking those for slots made `f.__getstate__()` on a function answer a
-    ; dict holding the whole module namespace.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .ocs_next_type
-    ; Not rbx: that is the eval loop's bytecode IP, and this function does
-    ; not save it.
-    mov rdx, [rax + PyTypeObject.tp_dict]
-    test rdx, rdx
-    jz .ocs_next_type
-    mov [rbp - OCS_ENT], rdx        ; save tp_dict ptr
-    mov qword [rbp - OCS_IDX], 0
-
-.ocs_entry_loop:
-    mov r8, [rbp - OCS_ENT]
-    OBJ_LOCK r8
-    mov rax, [rbp - OCS_IDX]
-    cmp rax, [r8 + PyDictObject.capacity]
-    jge .ocs_unlock_next_type
-    mov rcx, [r8 + PyDictObject.entries]
-    test rcx, rcx
-    jz .ocs_unlock_next_type
-    imul rax, DICT_ENTRY_SIZE
-    add rax, rcx
-    mov rdx, [rax + DictEntry.key]
-    test rdx, rdx
-    jz .ocs_unlock_next_entry
-    mov rax, [rax + DictEntry.value]
-    V_TEST_PTR rax, rcx
-    ja .ocs_unlock_next_entry
-    extern member_descr_type
-    lea rcx, [rel member_descr_type]
-    cmp [rax + PyObject.ob_type], rcx
-    jne .ocs_unlock_next_entry
-
-    ; Pin member descriptor under OBJ_LOCK(tp_dict), then release tp_dict
-    ; before locking self (preserving instance -> dict lock order) so a
-    ; concurrent slot write cannot free the slot Value before we INCREF it.
-    INCREF rax
-    mov [rbp - OCS_DESCR], rax
-    OBJ_UNLOCK r8
-
-    mov rcx, [rax + PyMemberDescrObject.md_offset]
-    mov r8, [rbp - OCS_SELF]
-    OBJ_LOCK r8
-    SLOT_ADDR rdi, r8, rcx
-    mov rdx, [rdi]
-    test rdx, rdx
-    jz .ocs_slot_empty
-    INCREF_V rdx, rcx
-    OBJ_UNLOCK r8
-    mov [rbp - OCS_VAL], rdx
-
-    ; Make the dict on the first slot that is actually set
-    cmp qword [rbp - OCS_DICT], 0
-    jne .ocs_have_dict
-    extern dict_new
-    call dict_new
-    mov [rbp - OCS_DICT], rax
-.ocs_have_dict:
-    mov rax, [rbp - OCS_DESCR]
-    mov rdx, [rbp - OCS_VAL]
-    mov rsi, [rax + PyMemberDescrObject.md_name]
-    mov rdi, [rbp - OCS_DICT]
-    extern dict_set_str
-    call dict_set_str           ; a dict made here, keyed by slot names
-    mov rdi, [rbp - OCS_VAL]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - OCS_DESCR]
-    call obj_decref
-    jmp .ocs_next_entry
-
-.ocs_slot_empty:
-    OBJ_UNLOCK r8
-    mov rdi, [rbp - OCS_DESCR]
-    call obj_decref
-    jmp .ocs_next_entry
-
-.ocs_unlock_next_entry:
-    OBJ_UNLOCK r8
-.ocs_next_entry:
-    inc qword [rbp - OCS_IDX]
-    jmp .ocs_entry_loop
-
-.ocs_unlock_next_type:
-    OBJ_UNLOCK r8
-.ocs_next_type:
-    mov rax, [rbp - OCS_WALK]
-    MRO_NEXT rax, [rbp - OCS_TYPE]
-    mov [rbp - OCS_WALK], rax
-    jmp .ocs_type_loop
-
-.ocs_done:
-    mov rax, [rbp - OCS_DICT]
-    leave
-    ret
-END_FUNC object_collect_slots
-
 ;; object.__subclasshook__(cls, subclass) -> NotImplemented
 ;;
 ;; "I have no opinion", which is what the structural ABCs override and what
@@ -2086,6 +1792,12 @@ DEF_SEQ_DUNDER  list, add,   list_concat
 DEF_SEQ_DUNDER  list, mul,   list_repeat, count
 DEF_SEQ_RDUNDER list, rmul,  list_repeat, count
 DEF_SEQ_DUNDER  list, imul,  list_inplace_repeat, count
+
+DEF_SEQ_DUNDER  deque, add,  deque_concat
+DEF_SEQ_DUNDER  deque, iadd, deque_inplace_concat
+DEF_SEQ_DUNDER  deque, mul,  deque_repeat, count
+DEF_SEQ_RDUNDER deque, rmul, deque_repeat, count
+DEF_SEQ_DUNDER  deque, imul, deque_inplace_repeat, count
 
 DEF_SEQ_DUNDER  str, add,      str_concat
 DEF_SEQ_DUNDER  str, mul,      str_repeat, count
@@ -2117,6 +1829,9 @@ DEF_DUNDER_BINARY bytearray, rmod, nb_remainder, 1, dunder_operand_is_bytes
 DEF_DUNDER_BINARY dict, or,  nb_or, 0, dunder_operand_any
 DEF_DUNDER_BINARY dict, ror, nb_or, 1, dunder_operand_any
 DEF_SEQ_DUNDER    dict, ior, dict_nb_ior
+DEF_DUNDER_BINARY odict, or,  nb_or, 0, dunder_operand_any
+DEF_DUNDER_BINARY odict, ror, nb_or, 1, dunder_operand_any
+DEF_SEQ_DUNDER    odict, ior, odict_ior
 
 ;; Set and frozenset each register their own eight operator descriptors so
 ;; each accepts only its own receiver type (rejecting e.g.
@@ -2214,6 +1929,8 @@ DEF_DUNDER_STRREPR dict, repr, "__repr__"
 DEF_DUNDER_STRREPR set, repr, "__repr__"
 DEF_DUNDER_STRREPR frozenset, repr, "__repr__"
 DEF_DUNDER_STRREPR bytearray, repr, "__repr__"
+DEF_DUNDER_STRREPR deque, repr, "__repr__"
+DEF_DUNDER_STRREPR odict, repr, "__repr__"
 DEF_DUNDER_STRREPR bool, repr, "__repr__"
 DEF_DUNDER_STRREPR range_obj, repr, "__repr__"
 DEF_DUNDER_STRREPR slice, repr, "__repr__"
@@ -2234,6 +1951,9 @@ DEF_DUNDER_ITER memoryview
 DEF_DUNDER_ITER dict_keys_view
 DEF_DUNDER_ITER dict_values_view
 DEF_DUNDER_ITER dict_items_view
+DEF_DUNDER_ITER odict_keys_view
+DEF_DUNDER_ITER odict_values_view
+DEF_DUNDER_ITER odict_items_view
 DEF_DUNDER_LEN dict_keys_view
 DEF_DUNDER_LEN dict_values_view
 DEF_DUNDER_LEN dict_items_view
@@ -2675,6 +2395,8 @@ DEF_RICHCMP_PAIR bytearray
 DEF_RICHCMP_PAIR complex
 DEF_RICHCMP_PAIR memoryview
 DEF_RICHCMP_PAIR slice
+DEF_RICHCMP_PAIR deque
+DEF_RICHCMP_PAIR odict
 DEF_RICHCMP_PAIR range
 DEF_DUNDER_HASH range
 DEF_DUNDER_HASH memoryview
@@ -2827,22 +2549,30 @@ DEF_FUNC new_check_class, NCC_FRAME
     inc r11
     jmp .ncc_mro_loop
 .ncc_mro_object:
+    xor edx, edx
     mov rax, [r10 + PyTypeObject.tp_new]
     jmp .ncc_check_new
 .ncc_walk_base:
     extern base_slot
     mov rsi, PyTypeObject.tp_new
     call base_slot                      ; fallback when tp_mro is absent
+    xor edx, edx
 .ncc_check_new:
     test rax, rax
     jz .ncc_ok                          ; no static base with one at all
     cmp rax, [rbx + PyTypeObject.tp_new]
+    je .ncc_ok
+    ; OrderedDict inherits dict's __new__, though its own constructor is the
+    ; one its type is called through.
+    CMP_SYM rdx, odict_type
     jne .ncc_not_safe
-    jmp .ncc_ok
+    lea rdx, [rel dict_type]
+    mov rax, [rdx + PyTypeObject.tp_new]
+    jmp .ncc_check_new
 .ncc_static:
+    mov rdx, rdi
     mov rax, [rdi + PyTypeObject.tp_new]
-    cmp rax, [rbx + PyTypeObject.tp_new]
-    jne .ncc_not_safe
+    jmp .ncc_check_new
 .ncc_ok:
     mov rax, [rbp - NCC_ARGS]
     mov rax, [rax]
@@ -2950,9 +2680,10 @@ END_FUNC new_from_slot
 ;; is a question about the OWNER.  So each type gets four lines that name it,
 ;; and `list.__new__(dict)` stops answering `{}`.
 ;; ============================================================================
-%macro NEW_THUNK 3-4            ; %1 = symbol, %2 = owner type, %3 = the body,
+%macro NEW_THUNK 3-4 none           ; %1 = symbol, %2 = owner type, %3 = the body,
                                 ; %4 = the message when the type takes NO
-                                ; keywords at all
+                                ; keywords at all, or the word `keywords` when
+                                ; the body reads them
 DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     push rbx
     push r12
@@ -2963,7 +2694,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     mov rdx, r12
     call new_check_class        ; refuses a bad class argument; rax = cls
     ERR_NULL %%fail
-%if %0 >= 4
+%ifstr %4
     NO_KEYWORDS_TP_INIT_RET %2, %4, %%fail
     ; Any remaining keywords passed NO_KEYWORDS_TP_INIT_RET because a subclass
     ; overrides __init__: strip them from nargs so immutable __new__ bodies
@@ -2974,6 +2705,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     sub r12, [rax + PyTupleObject.ob_size]
 %%kw_stripped:
 %endif
+%ifnidn %4, keywords
     ; __new__ CONSUMES the keywords, which is the contract type_call states --
     ; it hands them back to __init__ from its own saved copy.  Leaving them set
     ; gave them to whatever the body calls next: a frozenset subclass's
@@ -2981,6 +2713,7 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     ; `class FS(frozenset)` with its own __init__ was refused under update's
     ; name before its __init__ ever ran.
     mov qword [gs:ThreadState.kw_names_pending], 0
+%endif
     mov rdi, rbx
     mov rsi, r12
     call %3
@@ -3003,10 +2736,10 @@ NEW_THUNK tuple_method_new,     tuple_type,     container_method_new, "tuple() t
 NEW_THUNK dict_method_new,      dict_type,      container_method_new
 NEW_THUNK set_method_new,       set_type,       container_method_new
 NEW_THUNK frozenset_method_new, frozenset_type, container_method_new, "frozenset() takes no keyword arguments"
-NEW_THUNK int_method_new,       int_type,       scalar_method_new
-NEW_THUNK str_method_new,       str_type,       scalar_method_new
+NEW_THUNK int_method_new,       int_type,       scalar_method_new, keywords
+NEW_THUNK str_method_new,       str_type,       scalar_method_new, keywords
 NEW_THUNK float_method_new,     float_type,     scalar_method_new, "float() takes no keyword arguments"
-NEW_THUNK complex_method_new,   complex_type,   scalar_method_new
+NEW_THUNK complex_method_new,   complex_type,   scalar_method_new, keywords
 NEW_THUNK module_method_new,    module_type,    module_tp_new
 
 ;; bytes_method_new(rdi = args including cls, rsi = total count) -> Value
@@ -3041,3 +2774,100 @@ DEF_FUNC bytes_method_new
     ret
 END_FUNC bytes_method_new
 
+;; The date types, whose objects are all real ones: no immediates to unbox.
+extern timedelta_type
+extern date_type
+extern dtime_type
+extern datetime_type
+extern timezone_type
+extern iso_calendar_type
+DEF_DUNDER_STRREPR iso_calendar, repr, "__repr__"
+DEF_DUNDER_STRREPR timedelta, repr, "__repr__"
+DEF_DUNDER_STRREPR timedelta, str, "__str__"
+DEF_DUNDER_HASH timedelta
+DEF_RICHCMP_PAIR timedelta
+DEF_DUNDER_STRREPR date, repr, "__repr__"
+DEF_DUNDER_STRREPR date, str, "__str__"
+DEF_DUNDER_HASH date
+DEF_RICHCMP_PAIR date
+DEF_DUNDER_STRREPR dtime, repr, "__repr__"
+DEF_DUNDER_STRREPR dtime, str, "__str__"
+DEF_DUNDER_HASH dtime
+DEF_RICHCMP_PAIR dtime
+DEF_DUNDER_STRREPR datetime, repr, "__repr__"
+DEF_DUNDER_STRREPR datetime, str, "__str__"
+DEF_DUNDER_HASH datetime
+DEF_RICHCMP_PAIR datetime
+DEF_DUNDER_STRREPR timezone, repr, "__repr__"
+DEF_DUNDER_STRREPR timezone, str, "__str__"
+DEF_DUNDER_HASH timezone
+DEF_RICHCMP_PAIR timezone
+extern zoneinfo_type
+DEF_DUNDER_STRREPR zoneinfo, repr, "__repr__"
+DEF_DUNDER_STRREPR zoneinfo, str, "__str__"
+DEF_DUNDER_BINARY timedelta, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY date, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY date, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY date, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY date, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY datetime, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY datetime, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY datetime, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY datetime, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, mul, nb_multiply, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rmul, nb_multiply, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, mod, nb_remainder, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rmod, nb_remainder, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, floordiv, nb_floor_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rfloordiv, nb_floor_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, truediv, nb_true_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rtruediv, nb_true_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, divmod, nb_divmod, 0, dunder_operand_any
+DEF_DUNDER_BINARY timedelta, rdivmod, nb_divmod, 1, dunder_operand_any
+DEF_DUNDER_UNARY timedelta, neg, nb_negative
+DEF_DUNDER_UNARY timedelta, pos, nb_positive
+DEF_DUNDER_UNARY timedelta, abs, nb_absolute
+DEF_DUNDER_BOOL timedelta
+
+extern pycontext_type
+extern contextvar_type
+extern contexttoken_type
+extern tokenmissing_type
+DEF_DUNDER_LEN pycontext
+DEF_DUNDER_ITER pycontext
+DEF_RICHCMP_PAIR pycontext
+DEF_SEQ_DUNDER pycontext, getitem, context_subscript
+DEF_DUNDER_STRREPR contextvar, repr, "__repr__"
+DEF_DUNDER_HASH contextvar
+DEF_DUNDER_STRREPR contexttoken, repr, "__repr__"
+DEF_DUNDER_STRREPR tokenmissing, repr, "__repr__"
+
+; decimal.Decimal.  Only an int converts to one, which its slots decide.
+extern decimal_type
+DEF_DUNDER_STRREPR decimal, repr, "__repr__"
+DEF_DUNDER_STRREPR decimal, str, "__str__"
+DEF_DUNDER_HASH decimal
+DEF_RICHCMP_PAIR decimal
+DEF_DUNDER_BINARY decimal, add, nb_add, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, radd, nb_add, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, sub, nb_subtract, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rsub, nb_subtract, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, mul, nb_multiply, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rmul, nb_multiply, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, mod, nb_remainder, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rmod, nb_remainder, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, truediv, nb_true_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rtruediv, nb_true_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, floordiv, nb_floor_divide, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rfloordiv, nb_floor_divide, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, divmod, nb_divmod, 0, dunder_operand_any
+DEF_DUNDER_BINARY decimal, rdivmod, nb_divmod, 1, dunder_operand_any
+DEF_DUNDER_BINARY decimal, pow, nb_power, 0, dunder_operand_any, 0, dec_pow_args, 0
+DEF_DUNDER_BINARY decimal, rpow, nb_power, 1, dunder_operand_any, 0, dec_pow_args, 0
+DEF_DUNDER_UNARY decimal, neg, nb_negative
+DEF_DUNDER_UNARY decimal, pos, nb_positive
+DEF_DUNDER_UNARY decimal, abs, nb_absolute
+DEF_DUNDER_BOOL decimal

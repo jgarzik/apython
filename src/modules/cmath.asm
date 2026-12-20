@@ -1,31 +1,33 @@
 ; cmath.asm - the `cmath` module: the math functions over complex numbers.
 ;
 ; The same shape as src/modules/math.asm, which is the file to read first: one
-; funnel that turns an argument into the machine's own representation, one
-; that turns the result back, and a macro per arity so that each function is
-; the two calls and the libm name between them.
-;
-; What differs is the representation.  A C99 `double complex` is two SSE
-; eightbytes under the SysV ABI -- passed in xmm0 and xmm1, returned in xmm0
-; and xmm1 -- which is exactly how a PyComplexObject's two doubles already
-; arrive from complex_to_parts and leave through complex_from_doubles.  So
-; `csqrt` and its sixteen siblings are reached directly, with no marshalling
-; at all, the same way math.asm reaches `sqrt`.
-;
-; The branch cuts are libm's, and they are C99's, which is where CPython took
-; its own from: the cut for sqrt and log runs along the negative real axis and
-; is continuous with the SECOND quadrant, so csqrt(-1 + 0j) is +1j and
-; csqrt(-1 - 0j) is -1j.  That is why the sign of a zero matters here in a way
-; it does not in math.asm, and why tests/test_cmath.py is driven from
-; CPython's own cmath_testcases.txt rather than from a handful of values.
-;
-; Not here: `isclose`, which is a comparison rather than a function of one
-; complex number, and the four predicates, which are -- but all five read the
-; parts rather than calling libm, so they are written out below.
+; funnel that turns an argument into two doubles, one that turns the result
+; back, and a macro for the functions of one complex number.  The numeric work
+; is cmathfun.asm's, which reports an error in eax.
 
 %include "macros.inc"
 %include "object.inc"
+%include "cmathfun.inc"
+%include "clinic.inc"
 
+extern cf_acos
+extern cf_acosh
+extern cf_asin
+extern cf_asinh
+extern cf_atan
+extern cf_atanh
+extern cf_cos
+extern cf_cosh
+extern cf_exp
+extern cf_log
+extern cf_log10
+extern cf_rect
+extern cf_sin
+extern cf_sinh
+extern cf_sqrt
+extern cf_tan
+extern cf_tanh
+extern clinic_bind
 extern dict_new
 extern dict_set
 extern module_new
@@ -41,20 +43,11 @@ extern bool_false
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
-extern set_exception
+extern exc_format
 extern math_to_double
 
 section .text
 
-;; ============================================================================
-;; cm_arg1(rdi = args, rsi = nargs, rdx = the name for the message)
-;;   -> xmm0 = the real part, xmm1 = the imaginary part
-;;
-;; The wrong arity and an argument that is not a number are refused there.
-;; The accepted set is complex_to_parts': complex, float, int, bool and their
-;; subclasses, which is what `complex()` itself takes and what CPython's cmath
-;; accepts -- it reaches __complex__ and __float__ too, which this does not.
-;; ============================================================================
 CM1_PARTS equ 16            ; the two doubles, ascending
 CM1_ARG   equ 24            ; the argument, for the message
 CM1_OK    equ 32            ; complex_to_parts' verdict, across the release
@@ -187,113 +180,35 @@ DEF_FUNC_LOCAL cm_arg1, CM1_FRAME
 END_FUNC cm_arg1
 
 ;; ============================================================================
-;; cm_ret(edi = 1 when this function can OVERFLOW, xmm0/xmm1 = the result,
-;;        xmm2/xmm3 = the argument it came from)
-;;   -> rax = the complex, as a Value
+;; cm_result(xmm0, xmm1 = a result, eax = CF_E*) -> rax = it as a complex Value
 ;; Fails: 0
-;;
-;; math_ret_1's counterpart, and the same rule: the decision is made from the
-;; argument and the result alone, with no errno.  A FINITE argument that gives
-;; an INFINITE result is an error, and which error is the one thing a function
-;; has to declare -- exp, cosh and sinh run out of range, and CPython reports
-;; OverflowError for those; log, log10, atan and atanh have a singularity, and
-;; it reports ValueError.
-;;
-;; libm does not raise: clog(0) is -inf and catanh(1) is inf, and handing
-;; those back would be a wrong ANSWER where CPython has an exception.
 ;; ============================================================================
-CMR_RES   equ 16            ; the result's two doubles
-CMR_OVF   equ 24
-CMR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL cm_ret, CMR_FRAME
-    mov [rbp - CMR_OVF], rdi
-    movsd [rbp - CMR_RES], xmm0
-    movsd [rbp - CMR_RES + 8], xmm1
-
-    ; Domain/range checks matching CPython's cmathmodule.c:
-    ; 1. If neither input part is NaN and either result part is NaN -> ValueError
-    ;    (catches cos/sin/tan/exp/cosh/sinh/tanh/rect on ±inf).
-    ; 2. If both input parts are finite and either result part is ±inf ->
-    ;    OverflowError (CMR_OVF != 0) or ValueError (CMR_OVF == 0).
-    mov rcx, 0x7ff0000000000000
-    movq rax, xmm2
-    btr rax, 63
-    cmp rax, rcx
-    ja .cmr_build               ; input real is NaN -> NaN output is expected
-    movq rdx, xmm3
-    btr rdx, 63
-    cmp rdx, rcx
-    ja .cmr_build               ; input imag is NaN -> NaN output is expected
-
-    ; Neither input is NaN: any NaN in the output is a domain error (FE_INVALID).
-    movq r8, xmm0
-    btr r8, 63
-    cmp r8, rcx
-    ja .cmr_domain
-    movq r9, xmm1
-    btr r9, 63
-    cmp r9, rcx
-    ja .cmr_domain
-
-    ; If either input was ±inf, an infinite result is allowed.
-    cmp rax, rcx
-    je .cmr_build
-    cmp rdx, rcx
-    je .cmr_build
-
-    ; Both inputs finite: infinite output is range/domain error.
-    cmp r8, rcx
-    je .cmr_error
-    cmp r9, rcx
-    je .cmr_error
-
-.cmr_build:
-    movsd xmm0, [rbp - CMR_RES]
-    movsd xmm1, [rbp - CMR_RES + 8]
+DEF_FUNC_LOCAL cm_result
+    test eax, eax
+    jnz .error
     call complex_from_doubles
     leave
     ret
-
-.cmr_domain:
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .cmr_fail
-
-.cmr_error:
-    cmp qword [rbp - CMR_OVF], 0
-    jne .cmr_overflow
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .cmr_fail
-.cmr_overflow:
+.error:
+    cmp eax, CF_ERANGE
+    je .range
+    FAIL exc_ValueError_type, "math domain error", .fail
+.range:
     SET_EXC exc_OverflowError_type, "math range error"
-.cmr_fail:
+.fail:
     RET_NULL
     leave
     ret
-END_FUNC cm_ret
+END_FUNC cm_result
 
-;; ============================================================================
-;; One function per libm entry point.  `%2 wrt ..plt` is how math.asm reaches
-;; glibc, and `and rsp, -16` before it is why: glibc's float paths use aligned
-;; SSE stores, and a handler is entered at the opposite parity from a function.
-;; ============================================================================
-CM_A      equ 16            ; the argument's two doubles, kept for cm_ret
-CM_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
-
-%macro CMATH_UNARY 3        ; %1 = python name, %2 = libm symbol,
-                            ; %3 = 1 when an infinite result is an OVERFLOW
-DEF_FUNC cmath_%1, CM_FRAME
+; CMATH_UNARY name -- cmath.name(z) over cf_name
+%macro CMATH_UNARY 1
+DEF_FUNC cmath_%1
     lea rdx, [rel cm_n_%1]
     call cm_arg1
     ERR_M1 %%fail
-    movsd [rbp - CM_A], xmm0
-    movsd [rbp - CM_A + 8], xmm1
-    and rsp, -16
-    extern %2
-    call %2 wrt ..plt
-    mov edi, %3
-    movsd xmm2, [rbp - CM_A]
-    movsd xmm3, [rbp - CM_A + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
+    call cf_%1
+    call cm_result              ; err: its 0 is this function's 0
     leave
     ret
 %%fail:
@@ -303,272 +218,99 @@ DEF_FUNC cmath_%1, CM_FRAME
 END_FUNC cmath_%1
 %endmacro
 
-CMATH_UNARY sqrt,  csqrt,  0
-CMATH_UNARY exp,   cexp,   1
-CMATH_UNARY log10, clog10, 0
-CMATH_UNARY acos,  cacos,  0
-CMATH_UNARY asin,  casin,  0
-CMATH_UNARY atan,  catan,  0
-CMATH_UNARY cos,   ccos,   1
-CMATH_UNARY sin,   csin,   1
-CMATH_UNARY asinh, casinh, 0
-CMATH_UNARY atanh, catanh, 0
-CMATH_UNARY cosh,  ccosh,  1
-CMATH_UNARY sinh,  csinh,  1
+CMATH_UNARY sqrt
+CMATH_UNARY exp
+CMATH_UNARY log10
+CMATH_UNARY acos
+CMATH_UNARY asin
+CMATH_UNARY atan
+CMATH_UNARY cos
+CMATH_UNARY sin
+CMATH_UNARY tan
+CMATH_UNARY acosh
+CMATH_UNARY asinh
+CMATH_UNARY atanh
+CMATH_UNARY cosh
+CMATH_UNARY sinh
+CMATH_UNARY tanh
 
 ;; ============================================================================
-;; cmath.acosh(z) -> complex
-;; CPython special value: acosh(±0.0, nan) = (nan, nan) (glibc gives pi/2 imag).
+;; cmath_log(rdi = args, rsi = nargs) -> rax = cmath.log(z[, base]), a Value
 ;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL cmath_acosh, CM_FRAME
-    lea rdx, [rel cm_n_acosh]
-    call cm_arg1
-    ERR_M1 .cah_fail
-    movsd [rbp - CM_A], xmm0
-    movsd [rbp - CM_A + 8], xmm1
-    mov rcx, 0x7ff0000000000000
-    movq rax, xmm0
-    btr rax, 63
-    test rax, rax
-    jnz .cah_libm
-    movq rax, xmm1
-    btr rax, 63
-    cmp rax, rcx
-    jbe .cah_libm
-    movsd xmm0, xmm1
-    call complex_from_doubles
-    leave
-    ret
-.cah_libm:
-    and rsp, -16
-    extern cacosh
-    call cacosh wrt ..plt
-    xor edi, edi
-    movsd xmm2, [rbp - CM_A]
-    movsd xmm3, [rbp - CM_A + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-.cah_fail:
-    RET_NULL
-    leave
-    ret
-END_FUNC cmath_acosh
-
-;; ============================================================================
-;; cmath.tanh(z) -> complex
-;; CPython special values: tanh(±0.0, ±inf) -> ValueError, tanh(±0.0, nan) -> (nan, nan).
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL cmath_tanh, CM_FRAME
-    lea rdx, [rel cm_n_tanh]
-    call cm_arg1
-    ERR_M1 .cth_fail
-    movsd [rbp - CM_A], xmm0
-    movsd [rbp - CM_A + 8], xmm1
-    mov rcx, 0x7ff0000000000000
-    movq rax, xmm0
-    btr rax, 63
-    test rax, rax
-    jnz .cth_libm
-    movq rax, xmm1
-    btr rax, 63
-    cmp rax, rcx
-    jb .cth_libm
-    je .cth_domain
-    movsd xmm0, xmm1
-    call complex_from_doubles
-    leave
-    ret
-.cth_domain:
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .cth_fail
-.cth_libm:
-    and rsp, -16
-    extern ctanh
-    call ctanh wrt ..plt
-    xor edi, edi
-    movsd xmm2, [rbp - CM_A]
-    movsd xmm3, [rbp - CM_A + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-.cth_fail:
-    RET_NULL
-    leave
-    ret
-END_FUNC cmath_tanh
-
-;; ============================================================================
-;; cmath.tan(z) -> complex
-;; CPython special values: tan(±inf, ±0.0) -> ValueError, tan(nan, ±0.0) -> (nan, nan).
-;; Fails: 0
-;; ============================================================================
-DEF_FUNC_LOCAL cmath_tan, CM_FRAME
-    lea rdx, [rel cm_n_tan]
-    call cm_arg1
-    ERR_M1 .ct_fail
-    movsd [rbp - CM_A], xmm0
-    movsd [rbp - CM_A + 8], xmm1
-    mov rcx, 0x7ff0000000000000
-    movq rax, xmm1
-    btr rax, 63
-    test rax, rax
-    jnz .ct_libm
-    movq rax, xmm0
-    btr rax, 63
-    cmp rax, rcx
-    jb .ct_libm
-    je .ct_domain
-    movsd xmm1, xmm0
-    call complex_from_doubles
-    leave
-    ret
-.ct_domain:
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .ct_fail
-.ct_libm:
-    and rsp, -16
-    extern ctan
-    call ctan wrt ..plt
-    xor edi, edi
-    movsd xmm2, [rbp - CM_A]
-    movsd xmm3, [rbp - CM_A + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-.ct_fail:
-    RET_NULL
-    leave
-    ret
-END_FUNC cmath_tan
-
-;; ============================================================================
-;; cmath.log(z[, base]) -> the natural logarithm, or the one to that base
 ;;
-;; The two-argument form is log(z)/log(base), as CPython computes it -- and
-;; not clog(z)/clog(base) with a real base, because the division would lose
-;; the exactness of log(1000, 10).
+;; With a base, the quotient of two logarithms.  An error in the first is then
+;; forgotten, which is what CPython's reset of errno comes to: log(0, 2) is an
+;; infinity.
 ;; ============================================================================
 CML_Z     equ 16
 CML_B     equ 32
-CML_ARG   equ 48            ; the argument, for cm_ret's domain rule
+CML_ARGS  equ 40
+CML_N     equ 48
+CML_CODE  equ 56
 CML_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL cmath_log, CML_FRAME
-    cmp rsi, 1
-    jl .cml_arity
-    cmp rsi, 2
-    jg .cml_arity
-    mov [rbp - CML_B], rsi      ; the count, kept across the first conversion
-    mov [rbp - CML_B + 8], rdi  ; and the args pointer
-
+    lea rax, [rsi - 1]
+    cmp rax, 1
+    ja .arity
+    mov [rbp - CML_ARGS], rdi
+    mov [rbp - CML_N], rsi
     mov esi, 1
     lea rdx, [rel cm_n_log]
     call cm_arg1
-    ERR_M1 .cml_fail
-    ; The ARGUMENT is kept too, not just the running value: cm_ret's domain
-    ; rule reads it, and log(0) -- a finite argument giving an infinite
-    ; answer -- is exactly the case it exists for.
-    movsd [rbp - CML_ARG], xmm0
-    movsd [rbp - CML_ARG + 8], xmm1
-
-    and rsp, -16
-    extern clog
-    call clog wrt ..plt
+    ERR_M1 .fail
+    call cf_log
+    cmp qword [rbp - CML_N], 2
+    jne .have
     movsd [rbp - CML_Z], xmm0
     movsd [rbp - CML_Z + 8], xmm1
 
-    cmp qword [rbp - CML_B], 2
-    jne .cml_done
-
-    mov rdi, [rbp - CML_B + 8]
-    mov rdi, [rdi + 8]          ; args[1], the base
+    mov rdi, [rbp - CML_ARGS]
+    mov rdi, [rdi + ARG1]
     lea rsi, [rbp - CML_B]
     call cm_to_parts
-    ERR_M1 .cml_fail
+    ERR_M1 .fail
     test eax, eax
-    jz .cml_type
-    ; base == 0+0j -> math domain error
-    mov rax, [rbp - CML_B]
-    mov rdx, [rbp - CML_B + 8]
-    btr rax, 63
-    btr rdx, 63
-    or rax, rdx
-    jz .cml_domain
+    jz .type
     movsd xmm0, [rbp - CML_B]
     movsd xmm1, [rbp - CML_B + 8]
-    and rsp, -16
-    call clog wrt ..plt
-    ; log(base) == 0+0j (base == 1+0j) -> math domain error
-    movq rax, xmm0
-    movq rdx, xmm1
-    btr rax, 63
-    btr rdx, 63
-    or rax, rdx
-    jz .cml_domain
-    ; (a+bi) / (c+di), with the numerator in the frame.
-    movsd xmm2, xmm0            ; c
-    movsd xmm3, xmm1            ; d
-    movsd xmm0, [rbp - CML_Z]   ; a
+    call cf_log
+    movapd xmm2, xmm0
+    movapd xmm3, xmm1
+    movsd xmm0, [rbp - CML_Z]
     movsd xmm1, [rbp - CML_Z + 8]
+    movq rcx, xmm2              ; a divisor of zero is an error of its own
+    movq rdx, xmm3
+    or rcx, rdx
+    add rcx, rcx
+    jz .domain
+    mov [rbp - CML_CODE], rax
     call cm_div
-    ; Check overflow only when both z and base are finite (and z != 0).
-    mov rcx, 0x7ff0000000000000
-    mov rax, [rbp - CML_ARG]
-    btr rax, 63
-    cmp rax, rcx
-    jae .cml_ret2
-    mov rdx, [rbp - CML_ARG + 8]
-    btr rdx, 63
-    cmp rdx, rcx
-    jae .cml_ret2
-    or rax, rdx
-    jz .cml_ret2
-    mov rax, [rbp - CML_B]
-    btr rax, 63
-    cmp rax, rcx
-    jae .cml_ret2
-    mov rdx, [rbp - CML_B + 8]
-    btr rdx, 63
-    cmp rdx, rcx
-    jae .cml_ret2
-    movq rax, xmm0
-    btr rax, 63
-    cmp rax, rcx
-    je .cml_range
-    movq rdx, xmm1
-    btr rdx, 63
-    cmp rdx, rcx
-    je .cml_range
-.cml_ret2:
-    call complex_from_doubles
+    mov rax, [rbp - CML_CODE]
+.have:
+    call cm_result              ; err: its 0 is this function's 0
     leave
     ret
-.cml_domain:
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .cml_fail
-.cml_range:
-    SET_EXC exc_OverflowError_type, "math range error"
-    jmp .cml_fail
-.cml_done:
-    xor edi, edi                ; a singularity, not an overflow
-    movsd xmm2, [rbp - CML_ARG]
-    movsd xmm3, [rbp - CML_ARG + 8]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-
-.cml_type:
-    mov rdi, [rbp - CML_B + 8]
-    mov rsi, [rdi + 8]
+.domain:
+    FAIL exc_ValueError_type, "math domain error", .fail
+.type:
+    mov rdi, [rbp - CML_ARGS]
+    mov rsi, [rdi + ARG1]
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
-    jmp .cml_fail
-.cml_arity:
-    SET_EXC exc_TypeError_type, "log() takes 1 or 2 arguments"
-.cml_fail:
-    xor eax, eax
+    jmp .fail
+.arity:
+    mov rcx, rsi
+    lea rdx, [rel cm_log_few]
+    test rsi, rsi
+    jz .raise
+    lea rdx, [rel cm_log_many]
+.raise:
+    mov rsi, rdx
+    mov rdx, rcx
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+.fail:
+    RET_NULL
     leave
     ret
 END_FUNC cmath_log
@@ -622,24 +364,55 @@ DEF_FUNC_BARE_LOCAL cm_div
     ret
 END_FUNC cm_div
 
+;; cm_float(xmm0 = a double) -> rax = it as a Value; a NaN is CPython's Py_NAN
+;; whatever its sign was
+DEF_FUNC_BARE_LOCAL cm_float
+    ucomisd xmm0, xmm0
+    jnp .cf_number
+    mov rax, V_CANON_NAN
+    movq xmm0, rax
+.cf_number:
+    jmp float_from_f64
+END_FUNC cm_float
+
 ;; ============================================================================
 ;; cmath.phase(z) -> the argument, in radians: atan2(imag, real)
+;;
+;; One that underflows to zero is out of range, as glibc's errno makes it for
+;; CPython; polar() does not look.
 ;; ============================================================================
-DEF_FUNC_LOCAL cmath_phase
+CPH_X     equ 8
+CPH_Y     equ 16
+CPH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL cmath_phase, CPH_FRAME
     lea rdx, [rel cm_n_phase]
     call cm_arg1
-    ERR_M1 .cph_fail
-    movsd xmm2, xmm0
-    movsd xmm0, xmm1            ; atan2 takes (y, x)
-    movsd xmm1, xmm2
-    and rsp, -16
+    ERR_M1 .fail
+    movsd [rbp - CPH_X], xmm0
+    movsd [rbp - CPH_Y], xmm1
+    movapd xmm2, xmm0
+    movapd xmm0, xmm1
+    movapd xmm1, xmm2
     extern atan2
     call atan2 wrt ..plt
-    movq rdi, xmm0
-    call float_from_f64
+    pxor xmm1, xmm1
+    ucomisd xmm0, xmm1
+    jne .have
+    jp .have
+    mov rax, [rbp - CPH_Y]
+    add rax, rax
+    jz .have
+    mov rax, [rbp - CPH_X]
+    btr rax, 63
+    mov rcx, 0x7ff0000000000000
+    cmp rax, rcx
+    jae .have
+    FAIL exc_OverflowError_type, "math range error", .fail
+.have:
+    call cm_float
     leave
     ret
-.cph_fail:
+.fail:
     xor eax, eax
     leave
     ret
@@ -677,16 +450,14 @@ DEF_FUNC_LOCAL cmath_polar, CMP_FRAME
     SET_EXC exc_OverflowError_type, "math range error"
     jmp .cmp_fail
 .cmp_hypot_ok:
-    movq rdi, xmm0
-    call float_from_f64
+    call cm_float
     mov [rbp - CMP_TUP], rax
 
     movsd xmm0, [rbp - CMP_R + 8]
     movsd xmm1, [rbp - CMP_R]
     and rsp, -16
     call atan2 wrt ..plt
-    movq rdi, xmm0
-    call float_from_f64
+    call cm_float
     mov [rbp - CMP_R], rax
 
     mov edi, 2
@@ -712,105 +483,44 @@ END_FUNC cmath_polar
 ;; cmath.rect(r, phi) -> r * (cos(phi) + sin(phi)j)
 ;; ============================================================================
 CRT_R     equ 8
-CRT_PHI   equ 16
-CRT_COS   equ 24
-CRT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+CRT_ARGS  equ 16
+CRT_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     cmp rsi, 2
-    jne .cmr_arity
-    mov rax, rdi
-    mov rdi, [rax]
-    mov [rbp - CRT_PHI], rax
+    jne .arity
+    mov [rbp - CRT_ARGS], rdi
+    mov rdi, [rdi]
     call math_to_double
-    ERR_M1 .cmr_fail
+    ERR_M1 .fail
     test eax, eax
-    jz .cmr_type
+    jz .type_r
     movsd [rbp - CRT_R], xmm0
-    mov rax, [rbp - CRT_PHI]
-    mov rdi, [rax + 8]
+    mov rdi, [rbp - CRT_ARGS]
+    mov rdi, [rdi + ARG1]
     call math_to_double
-    ERR_M1 .cmr_fail
+    ERR_M1 .fail
     test eax, eax
-    jz .cmr_type
-    movsd [rbp - CRT_PHI], xmm0
-
-    ; CPython cmath.rect special values for inf/nan/zero
-    mov rcx, 0x7ff0000000000000
-    mov rax, [rbp - CRT_R]
-    btr rax, 63                 ; |r|
-    movq rdx, xmm0
-    btr rdx, 63                 ; |phi|
-    cmp rax, rcx
-    jne .cmr_chk_rzero
-    cmp rdx, rcx
-    jb .cmr_chk_pzero
-    je .cmr_domain              ; rect(±inf, ±inf) -> ValueError
-    ; rect(±inf, nan) -> (+inf, nan)
-    movq xmm0, rcx
-    movsd xmm1, [rbp - CRT_PHI]
-    call complex_from_doubles
-    leave
-    ret
-.cmr_chk_rzero:
-    test rax, rax
-    jnz .cmr_chk_pzero
-    cmp rdx, rcx
-    jb .cmr_libm
-    ; rect(±0.0, ±inf/nan) -> (0.0, 0.0)
-    xorpd xmm0, xmm0
-    xorpd xmm1, xmm1
-    call complex_from_doubles
-    leave
-    ret
-.cmr_chk_pzero:
-    test rdx, rdx
-    jnz .cmr_libm
-    cmp rax, rcx
-    jb .cmr_libm
-    ; rect(±inf/nan, ±0.0) -> (r, signed_zero)
+    jz .type_phi
+    movapd xmm1, xmm0
     movsd xmm0, [rbp - CRT_R]
-    xorpd xmm1, xmm1
-    cmp rax, rcx
-    ja .cmr_pzero_ret           ; r is nan -> (nan, +0.0)
-    mov rax, [rbp - CRT_R]
-    xor rax, [rbp - CRT_PHI]
-    mov rdx, 0x8000000000000000
-    and rax, rdx
-    movq xmm1, rax
-.cmr_pzero_ret:
-    call complex_from_doubles
+    call cf_rect
+    call cm_result              ; err: its 0 is this function's 0
     leave
     ret
-.cmr_domain:
-    SET_EXC exc_ValueError_type, "math domain error"
-    jmp .cmr_fail
-
-.cmr_libm:
-    movsd xmm0, [rbp - CRT_PHI]
-    and rsp, -16
-    extern cos
-    call cos wrt ..plt
-    movsd [rbp - CRT_COS], xmm0
-    movsd xmm0, [rbp - CRT_PHI]
-    and rsp, -16
-    extern sin
-    call sin wrt ..plt
-    mulsd xmm0, [rbp - CRT_R]   ; the imaginary part
-    movsd xmm1, xmm0
-    movsd xmm0, [rbp - CRT_COS]
-    mulsd xmm0, [rbp - CRT_R]   ; the real part
-    mov edi, 1                  ; r * cos(phi) can run out of range
-    movsd xmm2, [rbp - CRT_R]
-    movsd xmm3, [rbp - CRT_PHI]
-    call cm_ret                 ; err: its 0 is this function's 0
-    leave
-    ret
-.cmr_type:
-    SET_EXC exc_TypeError_type, "rect() arguments must be real numbers"
-    jmp .cmr_fail
-.cmr_arity:
-    SET_EXC exc_TypeError_type, "rect() takes exactly two arguments"
-.cmr_fail:
+.type_phi:
+    add qword [rbp - CRT_ARGS], 8
+.type_r:
+    mov rsi, [rbp - CRT_ARGS]
+    mov rsi, [rsi]
+    CSTRING rdi, `must be real number, not \x01`
+    call set_type_error_with_name
+    jmp .fail
+.arity:
+    mov rdx, rsi
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel cm_rect_args]
+    call exc_format
+.fail:
     xor eax, eax
     leave
     ret
@@ -906,9 +616,7 @@ END_FUNC cm_isfinite_test
 ;; ============================================================================
 ;; cmath.isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0) -> True or False
 ;;
-;; math.isclose over the complex magnitude, and it shares that function's
-;; keyword binder rather than growing a second one.  The rule is CPython's,
-;; and so is the ORDER it applies it in: both tolerances are converted and
+;; math.isclose over the complex magnitude.  The rule is CPython's, and so is the ORDER it applies it in: both tolerances are converted and
 ;; range-checked before anything is decided, so isclose(1, 1, rel_tol="x") is
 ;; a TypeError and not True, and a negative tolerance is a ValueError even
 ;; when the two values are equal.
@@ -921,39 +629,34 @@ CIC_A     equ 16            ; a's two doubles
 CIC_B     equ 32            ; b's
 CIC_REL   equ 40
 CIC_ABS   equ 48
-CIC_KWOUT equ 64            ; two slots, ascending
-CIC_DIFF  equ 72
-CIC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
+CIC_OUT   equ 80            ; a, b, rel_tol and abs_tol, ascending
+CIC_DIFF  equ 88
+CIC_ARG   equ 96            ; what is being converted, for the message
+CIC_FRAME equ 96            ; + 0 pushes = 96, 16-aligned
 DEF_FUNC_LOCAL cmath_isclose, CIC_FRAME
-    mov qword [rbp - CIC_KWOUT], 0
-    mov qword [rbp - CIC_KWOUT + 8], 0
-    mov [rbp - CIC_DIFF], rdi   ; the args array, across the binder
-    lea rdx, [rel cm_isclose_kwnames]
-    lea rcx, [rbp - CIC_KWOUT]
-    extern math_bind_kw
-    call math_bind_kw
+    lea rdx, [rel cic_spec]
+    lea rcx, [rbp - CIC_OUT]
+    call clinic_bind
     ERR_M1 .cic_fail
-    cmp rax, 2
-    jne .cic_args
-
-    mov rdi, [rbp - CIC_DIFF]
-    mov rdi, [rdi]
+    mov rdi, [rbp - CIC_OUT]
+    mov [rbp - CIC_ARG], rdi
     lea rsi, [rbp - CIC_A]
     call cm_to_parts
     ERR_M1 .cic_fail
     test eax, eax
     jz .cic_type
-    mov rdi, [rbp - CIC_DIFF]
-    mov rdi, [rdi + 8]
+    mov rdi, [rbp - CIC_OUT + 8]
+    mov [rbp - CIC_ARG], rdi
     lea rsi, [rbp - CIC_B]
     call cm_to_parts
     ERR_M1 .cic_fail
     test eax, eax
     jz .cic_type
 
-    mov rdi, [rbp - CIC_KWOUT]
+    mov rdi, [rbp - CIC_OUT + 16]
     test rdi, rdi
     jz .cic_default_rel
+    mov [rbp - CIC_ARG], rdi
     call math_to_double
     ERR_M1 .cic_fail
     test eax, eax
@@ -964,9 +667,10 @@ DEF_FUNC_LOCAL cmath_isclose, CIC_FRAME
 .cic_have_rel:
     movsd [rbp - CIC_REL], xmm0
 
-    mov rdi, [rbp - CIC_KWOUT + 8]
+    mov rdi, [rbp - CIC_OUT + 24]
     test rdi, rdi
     jz .cic_default_abs
+    mov [rbp - CIC_ARG], rdi
     call math_to_double
     ERR_M1 .cic_fail
     test eax, eax
@@ -1057,10 +761,9 @@ DEF_FUNC_LOCAL cmath_isclose, CIC_FRAME
     SET_EXC exc_ValueError_type, "tolerances must be non-negative"
     jmp .cic_fail
 .cic_type:
-    SET_EXC exc_TypeError_type, "must be real number"
-    jmp .cic_fail
-.cic_args:
-    SET_EXC exc_TypeError_type, "isclose() takes exactly two positional arguments"
+    mov rsi, [rbp - CIC_ARG]
+    CSTRING rdi, `must be real number, not \x01`
+    call set_type_error_with_name
 .cic_fail:
     xor eax, eax
     leave
@@ -1079,10 +782,15 @@ END_FUNC cmath_isclose
     mov rbx, rax
     mov rax, %2
     V_FROM_F64 rax, rcx
+    push rax                    ; cmath.nan is an object: dict_set takes its own
+    sub rsp, 8
     mov rdi, r12
     mov rsi, rbx
     mov rdx, rax
     call dict_set
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
     mov rdi, rbx
     call obj_decref
 %endmacro
@@ -1168,6 +876,7 @@ DEF_FUNC cmath_module_create, CMC_FRAME
 END_FUNC cmath_module_create
 
 section .rodata
+align 8
 cm_name:       db "cmath", 0
 cm_n_sqrt:     db "sqrt", 0
 cm_n_exp:      db "exp", 0
@@ -1186,19 +895,17 @@ cm_n_cosh:     db "cosh", 0
 cm_n_sinh:     db "sinh", 0
 cm_n_tanh:     db "tanh", 0
 cm_n_phase:    db "phase", 0
+cm_log_few:    db "log expected at least 1 argument, got %d", 0
+cm_log_many:   db "log expected at most 2 arguments, got %d", 0
+cm_rect_args:  db "rect expected 2 arguments, got %d", 0
 cm_n_polar:    db "polar", 0
 cm_n_rect:     db "rect", 0
 cm_n_isnan:    db "isnan", 0
 cm_n_isinf:    db "isinf", 0
 cm_n_isfinite: db "isfinite", 0
 cm_n_isclose:  db "isclose", 0
-cm_kw_rel_tol: db "rel_tol", 0
-cm_kw_abs_tol: db "abs_tol", 0
+CLINIC_SPEC cic_spec, "isclose", 0, 2, 2, 2, "a", "b", "rel_tol", "abs_tol"
 align 8
-cm_isclose_kwnames:
-    dq cm_kw_rel_tol
-    dq cm_kw_abs_tol
-    dq 0
 cm_default_rel_tol: dq 0x3E112E0BE826D695      ; 1e-09
 cm_n_pi:       db "pi", 0
 cm_n_e:        db "e", 0

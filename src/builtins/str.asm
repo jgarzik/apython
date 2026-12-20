@@ -6,6 +6,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 
 extern str_type
 extern set_type_error_counted
@@ -24,7 +25,6 @@ extern value_type
 extern none_type
 extern obj_str
 extern obj_decref
-extern ap_strcmp
 
 section .rodata
 str_too_many_msg: db "str() takes at most 3 arguments (", 0
@@ -55,11 +55,10 @@ END_FUNC str_type_call
 ;; means: with an encoding, str() is a decode and takes a bytes-like object
 ;; only -- str("a", "utf-8") is an error, not a copy.
 ;; ============================================================================
-SB_OBJ   equ 8
+SB_OBJ   equ 24         ; and the other two above it
 SB_ENC   equ 16
-SB_ERR   equ 24
+SB_ERR   equ 8
 SB_NPOS  equ 32
-SB_NKW   equ 40
 SB_ARGS  equ 48
 SB_TMP   equ 56          ; the "utf-8" made here when only errors= was given
 SB_ARGV  equ 80          ; the three-slot array handed to decode:
@@ -75,7 +74,6 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov qword [rbp - SB_ERR], 0
     mov [rbp - SB_ARGS], rdi
     mov [rbp - SB_NPOS], rsi
-    mov qword [rbp - SB_NKW], 0
     mov qword [rbp - SB_TMP], 0
 
     ; Keyword arguments arrive as trailing positional slots, named by
@@ -83,63 +81,12 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .str_bind_positional
-    mov qword [gs:ThreadState.kw_names_pending], 0     ; consumed, however this ends
-    mov rcx, [rax + PyTupleObject.ob_size]
-    mov [rbp - SB_NKW], rcx
-    sub qword [rbp - SB_NPOS], rcx
-
-    xor r9d, r9d
-.str_kw_loop:
-    cmp r9, [rbp - SB_NKW]
-    jge .str_bind_positional
-    mov r10, [rax + PyTupleObject.ob_item]
-    mov r10, [r10 + r9*8]                   ; the keyword's name
-    mov r11, [rbp - SB_ARGS]
-    mov rcx, [rbp - SB_NPOS]
-    add rcx, r9
-    mov r11, [r11 + rcx*8]                  ; the value that goes with it
-
-    mov [rbp - SB_S1], rax
-    mov [rbp - SB_S2], r9
-    mov [rbp - SB_S3], r11
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "object"
-    call ap_strcmp
-    test eax, eax
-    jz .str_kw_object
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "encoding"
-    call ap_strcmp
-    test eax, eax
-    jz .str_kw_encoding
-    lea rdi, [r10 + PyStrObject.data]
-    CSTRING rsi, "errors"
-    call ap_strcmp
-    test eax, eax
-    jz .str_kw_errors
-    mov r11, [rbp - SB_S3]
-    mov r9, [rbp - SB_S2]
-    mov rax, [rbp - SB_S1]
-    lea rdi, [r10 + PyStrObject.data]
-    call str_set_bad_keyword
-    jmp .str_failed
-.str_kw_object:
-    mov rcx, [rbp - SB_S3]
-    mov [rbp - SB_OBJ], rcx
-    jmp .str_kw_next
-.str_kw_encoding:
-    mov rcx, [rbp - SB_S3]
-    mov [rbp - SB_ENC], rcx
-    jmp .str_kw_next
-.str_kw_errors:
-    mov rcx, [rbp - SB_S3]
-    mov [rbp - SB_ERR], rcx
-.str_kw_next:
-    mov r11, [rbp - SB_S3]
-    mov r9, [rbp - SB_S2]
-    mov rax, [rbp - SB_S1]
-    inc r9
-    jmp .str_kw_loop
+    lea rdx, [rel str_spec]
+    lea rcx, [rbp - SB_OBJ]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .str_failed
+    jmp .str_bound
 
 .str_bind_positional:
     ; The positional slots fill object, encoding and errors in that order.
@@ -310,7 +257,6 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     jmp .str_failed
 .str_too_many:
     mov rsi, [rbp - SB_NPOS]
-    add rsi, [rbp - SB_NKW]
     lea rdi, [rel str_too_many_msg]
     CSTRING rdx, " given)"
     call set_type_error_counted
@@ -397,29 +343,5 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     ret
 END_FUNC str_require_str_arg
 
-
-;; ============================================================================
-;; str_set_bad_keyword(rdi = the keyword's name, as a C string)
-;;   -> rax = 0, always, with the TypeError pending
-;; "'foo' is an invalid keyword argument for str()".
-;; ============================================================================
-SRK_NAME  equ 8
-SRK_BUF   equ 176
-SRK_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-DEF_FUNC_LOCAL str_set_bad_keyword, SRK_FRAME
-    mov [rbp - SRK_NAME], rdi
-    lea rdi, [rbp - SRK_BUF]
-    CSTRING rsi, "'"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SRK_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is an invalid keyword argument for str()"
-    call rbt_append_cstr
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - SRK_BUF]
-    call set_exception
-    leave
-    ret
-END_FUNC str_set_bad_keyword
+section .rodata
+CLINIC_SPEC str_spec, "str", 0, 0, 3, 3, "object", "encoding", "errors"

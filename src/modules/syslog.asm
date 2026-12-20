@@ -14,7 +14,7 @@
 %include "sync.inc"
 
 
-extern ap_strcmp
+extern str_data_cmp
 extern ap_strlen
 extern audit_emit_cstr0
 extern audit_emit_cstr1
@@ -26,13 +26,10 @@ extern dict_get_str
 extern dict_new
 extern dict_set_str
 extern exc_TypeError_type
-extern exc_UnicodeEncodeError_type
 extern exc_ValueError_type
-extern exc_install
 extern list_type
 extern module_new
 extern obj_as_index
-extern obj_call_n
 extern obj_decref
 extern set_exception
 extern str_from_cstr_heap
@@ -94,104 +91,7 @@ syslog_ident_obj: resq 1                ; owned PyStrObject* kept alive for libc
 
 section .text
 
-;; ============================================================================
-;; syslog_check_utf8(rdi = PyStrObject*) -> rax = 0 ok, -1 UnicodeEncodeError
-;; Rejects lone surrogates (WTF-8 0xED 0xA0..0xBF xx) matching PyUnicode_AsUTF8.
-;; Fails: -1
-;; ============================================================================
-SCU_ARGS  equ 40                        ; 5 Values at [rbp-40 .. rbp-8]
-SCU_FRAME equ 48                        ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL syslog_check_utf8, SCU_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    lea rsi, [rdi + PyStrObject.data]
-    mov rcx, [rdi + PyStrObject.ob_size]
-    xor edx, edx                        ; byte offset
-    xor r12d, r12d                      ; codepoint index
-.scan:
-    cmp rdx, rcx
-    jae .ok
-    movzx eax, byte [rsi + rdx]
-    cmp eax, 0x80
-    jb .adv1
-    cmp eax, 0xE0
-    jb .adv2
-    cmp eax, 0xF0
-    jae .adv4
-    ; 3-byte UTF-8/WTF-8: check 0xED 0xA0..0xBF
-    cmp eax, 0xED
-    jne .adv3
-    lea r8, [rdx + 2]
-    cmp r8, rcx
-    jae .adv3
-    movzx eax, byte [rsi + rdx + 1]
-    cmp eax, 0xA0
-    jb .adv3
-    cmp eax, 0xBF
-    jbe .surrogate
-.adv3:
-    add rdx, 3
-    inc r12
-    jmp .scan
-.adv4:
-    add rdx, 4
-    inc r12
-    jmp .scan
-.adv2:
-    add rdx, 2
-    inc r12
-    jmp .scan
-.adv1:
-    inc rdx
-    inc r12
-    jmp .scan
-.ok:
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.surrogate:
-    lea rdi, [rel sl_s_utf8]
-    call str_from_cstr_heap
-    mov [rbp - SCU_ARGS], rax
-    mov [rbp - SCU_ARGS + 8], rbx
-    mov rdi, r12
-    call val_from_i64
-    mov [rbp - SCU_ARGS + 16], rax
-    lea rdi, [r12 + 1]
-    call val_from_i64
-    mov [rbp - SCU_ARGS + 24], rax
-    lea rdi, [rel sl_s_surrogates]
-    call str_from_cstr_heap
-    mov [rbp - SCU_ARGS + 32], rax
-
-    lea rdi, [rel exc_UnicodeEncodeError_type]
-    lea rsi, [rbp - SCU_ARGS]
-    mov edx, 5
-    call obj_call_n                     ; err: checked below after releasing temp args
-    mov rbx, rax
-    mov rdi, [rbp - SCU_ARGS]
-    call obj_decref
-    mov rdi, [rbp - SCU_ARGS + 16]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - SCU_ARGS + 24]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - SCU_ARGS + 32]
-    call obj_decref
-    test rbx, rbx
-    jz .err_ret
-    mov rdi, rbx
-    call exc_install
-.err_ret:
-    mov rax, -1
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC syslog_check_utf8
+extern str_check_utf8
 
 ;; ============================================================================
 ;; syslog_get_argv() -> rax = owned PyStrObject* (basename of sys.argv[0]) or 0
@@ -296,7 +196,7 @@ DEF_FUNC_LOCAL syslog_do_openlog, SDO_FRAME
 
     test rdi, rdi
     jz .utf8_ok
-    call syslog_check_utf8
+    call str_check_utf8
     ERR_M1 .fail_ident
 .utf8_ok:
     ; Emit audit("syslog.openlog", ident_or_None, logopt, facility)
@@ -441,7 +341,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]              ; kw name PyStrObject*
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_ident]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_ident
 
@@ -450,7 +350,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_logoption]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_opt
 
@@ -459,7 +359,7 @@ DEF_FUNC_LOCAL syslog_openlog_fn, SOL_FRAME
     mov rax, [rax + rbx*8]
     lea rdi, [rax + PyStrObject.data]
     lea rsi, [rel sl_kw_facility]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .kw_is_fac
     jmp .bad_kw
@@ -618,7 +518,7 @@ DEF_FUNC_LOCAL syslog_syslog_fn, SSL_FRAME
     jz .bad_msg
 .is_str:
     mov rdi, rbx
-    call syslog_check_utf8
+    call str_check_utf8
     ERR_M1 .fail
 
     ; Reject embedded NUL bytes (matches Clinic `message: str`)
@@ -1006,8 +906,6 @@ sl_ev_syslog:     db "syslog.syslog", 0
 sl_ev_closelog:   db "syslog.closelog", 0
 sl_ev_setlogmask: db "syslog.setlogmask", 0
 
-sl_s_utf8:       db "utf-8", 0
-sl_s_surrogates: db "surrogates not allowed", 0
 sl_s_argv:       db "argv", 0
 sl_fmt_s:        db "%s", 0
 

@@ -12,6 +12,7 @@
 %include "errno.inc"
 
 ; --- from io.asm ---
+extern mem_fits
 extern io_fileio_type
 extern io_unsupported_type
 extern io_read_retry
@@ -406,6 +407,13 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     ret
 
 .ble_threaded:
+%ifdef HELGRIND
+    ; b_owner is read unlocked on purpose: only its own thread can match it.
+    lea rax, [rbx + PyBufferedObject.b_owner]
+    HG_DISABLE_CHECKING rax, 8
+    lea rax, [rbx + PyBufferedObject.b_lock_word]
+    HG_DISABLE_CHECKING rax, 4
+%endif
     ; Reset lock state after fork if generation changed
     mov rax, [rel rt_fork_gen]
     cmp [rbx + PyBufferedObject.b_fork_gen], rax
@@ -467,6 +475,10 @@ DEF_FUNC buf_lock_enter, BLE_FRAME
     ret
 
 .ble_acquired:
+%ifdef HELGRIND
+    lea rax, [rbx + PyBufferedObject.b_lock_word]
+    HG_HAPPENS_AFTER rax
+%endif
     mov [rbx + PyBufferedObject.b_owner], r12
     xor eax, eax
     pop r12
@@ -523,6 +535,10 @@ DEF_FUNC_BARE buf_lock_leave
     ret
 .bll_threaded:
     push rax
+%ifdef HELGRIND
+    lea rax, [rdi + PyBufferedObject.b_lock_word]
+    HG_HAPPENS_BEFORE rax
+%endif
     xor eax, eax
     xchg [rdi + PyBufferedObject.b_lock_word], eax
     cmp eax, 2
@@ -861,8 +877,7 @@ DEF_FUNC buf_raw_read_into, BRRI_FRAME
     xor edi, edi
     mov rsi, [rbp - BRRI_N]
     call bytearray_new
-    test rax, rax
-    jz .brri_drop_meth_oom
+    ERR_NULL .brri_drop_meth_oom
     mov [rbp - BRRI_BA], rax
     mov rdi, rax
     call memoryview_from_object
@@ -1632,6 +1647,9 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     add rsi, rax
     cmp rsi, [rbp - BRU_CAP]
     jle .bru_m_copy_small
+    mov rdi, rsi
+    call mem_fits
+    ERR_NULL .bru_m_no_memory
     mov rdi, [rbp - BRU_OUT]
     mov [rbp - BRU_CAP], rsi
     call ap_realloc
@@ -1661,9 +1679,12 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     cmovl rax, rsi
     cmp rax, r12
     cmovg rax, r12
-    mov [rbp - BRU_CAP], rax
-    mov rdi, [rbp - BRU_OUT]
+    mov rdi, rax
     mov rsi, rax
+    call mem_fits
+    ERR_NULL .bru_m_fail
+    mov [rbp - BRU_CAP], rsi
+    mov rdi, [rbp - BRU_OUT]
     push rdx
     sub rsp, 8
     call ap_realloc
@@ -1705,6 +1726,8 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     pop rbx
     leave
     ret
+.bru_m_no_memory:
+    add rsp, 16
 .bru_m_fail:
     mov rdi, [rbp - BRU_OUT]
     call ap_free
@@ -1759,6 +1782,9 @@ DEF_FUNC buf_read_unlocked, BRU_FRAME
     jge .bru_ra_read
     mov rsi, [rbp - BRU_CAP]
     add rsi, rsi
+    mov rdi, rsi
+    call mem_fits
+    ERR_NULL .bru_m_fail
     mov [rbp - BRU_CAP], rsi
     mov rdi, [rbp - BRU_OUT]
     call ap_realloc
@@ -1959,14 +1985,14 @@ END_FUNC buf_read1_unlocked
 
 ;; ============================================================================
 ;; buf_peek_unlocked(rdi = self, rsi = size) -> rax = owned bytes or 0
+;; The size is a hint nothing heeds, as in CPython: the answer is what is
+;; buffered, and only an empty buffer reads the stream, once.
 ;; Fails: 0
 ;; Caller MUST hold buf_lock_enter(self).
 ;; ============================================================================
-DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
+DEF_FUNC buf_peek_unlocked, 8   ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
     mov rbx, rdi
-    mov r12, rsi
 
     call buf_check_detached
     ERR_NULL .bpk_fail
@@ -1983,65 +2009,22 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     ERR_M1 .bpk_fail
 .bpk_no_flush:
 
-    ; want = clamp(size, 0, b_size)
-    test r12, r12
-    jns .bpk_clamp_hi
-    xor r12d, r12d
-.bpk_clamp_hi:
-    cmp r12, [rbx + PyBufferedObject.b_size]
-    cmovg r12, [rbx + PyBufferedObject.b_size]
+    ; What is buffered is the answer, however much was asked for.
+    mov rcx, [rbx + PyBufferedObject.b_read_end]
+    cmp rcx, [rbx + PyBufferedObject.b_pos]
+    jg .bpk_return_buf
 
-    ; Compute have = readahead
-    xor ecx, ecx
-    mov rdx, [rbx + PyBufferedObject.b_read_end]
-    test rdx, rdx
-    js .bpk_have_set
-    mov rax, [rbx + PyBufferedObject.b_pos]
-    mov rcx, rdx
-    sub rcx, rax
-    jns .bpk_have_set
-    xor ecx, ecx
-.bpk_have_set:
-    test rcx, rcx
-    jle .bpk_refill
-    cmp rcx, r12
-    jge .bpk_return_buf
-
-.bpk_refill:
-    ; Compact existing readahead to offset 0, then read up to b_size - have
-    test rcx, rcx
-    jz .bpk_compacted
-    mov rax, [rbx + PyBufferedObject.b_pos]
-    test rax, rax
-    jz .bpk_compacted
-    mov rdi, [rbx + PyBufferedObject.b_buf]
-    lea rsi, [rdi + rax]
-    mov rdx, rcx
-    push rcx
-    sub rsp, 8
-    call ap_memmove
-    add rsp, 8
-    pop rcx
-.bpk_compacted:
     mov qword [rbx + PyBufferedObject.b_pos], 0
-    mov [rbx + PyBufferedObject.b_read_end], rcx
-    mov rdx, [rbx + PyBufferedObject.b_size]
-    sub rdx, rcx
-    jle .bpk_return_buf
+    mov qword [rbx + PyBufferedObject.b_read_end], 0
     mov rdi, rbx
     mov rsi, [rbx + PyBufferedObject.b_buf]
-    add rsi, rcx
-    push rcx
-    sub rsp, 8
+    mov rdx, [rbx + PyBufferedObject.b_size]
     call buf_raw_read_into      ; err: -1 / -2 checked below
-    add rsp, 8
-    pop rcx
     cmp rax, -2
-    je .bpk_return_buf          ; EAGAIN: return whatever is buffered
+    je .bpk_empty               ; EAGAIN
     test rax, rax
     js .bpk_fail
-    add rcx, rax
-    mov [rbx + PyBufferedObject.b_read_end], rcx
+    mov [rbx + PyBufferedObject.b_read_end], rax
 
 .bpk_return_buf:
     mov rcx, [rbx + PyBufferedObject.b_read_end]
@@ -2054,14 +2037,12 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     add rdi, rax
     mov rsi, rcx
     call bytes_from_data
-    pop r12
     pop rbx
     leave
     ret
 .bpk_empty:
     xor edi, edi
     call bytes_new
-    pop r12
     pop rbx
     leave
     ret
@@ -2071,7 +2052,6 @@ DEF_FUNC buf_peek_unlocked, 16  ; + 2 pushes = 32, 16-aligned
     call set_exception
 .bpk_fail:
     RET_NULL
-    pop r12
     pop rbx
     leave
     ret

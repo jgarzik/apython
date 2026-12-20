@@ -6,6 +6,7 @@
 %include "compiler.inc"
 %include "errno.inc"
 
+extern str_intern_cstr
 extern dict_get_str
 extern dict_set_str
 extern bool_init
@@ -26,6 +27,7 @@ extern frame_free
 extern frame_pool_drain
 extern eval_frame
 extern code_from_path
+extern sys_exit_now
 extern fatal_error
 extern obj_decref
 extern str_from_cstr_heap
@@ -37,7 +39,6 @@ extern stat
 extern open
 extern read
 extern close
-extern snprintf
 extern strerror
 extern __errno_location
 
@@ -670,78 +671,14 @@ DEF_FUNC main, 8
     mov edi, r14d               ; argc
     mov rsi, r15                ; argv
     call import_init
+    extern ap_memory_init
+    call ap_memory_init
     call main_sys_options
     extern signal_default_init
     call signal_default_init
     call main_start_diagnostics
 
-    ; Load the file -> code object.  A .py is compiled here; anything else is
-    ; read as marshalled bytecode.  With -c there is no file: the command is
-    ; compiled in exec mode, exactly as `exec()` compiles a string.
-    mov rdi, [rel cmd_source]
-    test rdi, rdi
-    jz .load_from_path
-    push r13                    ; preserve builtins dict across -c/stdin compile
-    sub rsp, 8
-    extern ap_strlen
-    call ap_strlen
-    mov r13, rax                ; the command's length
-    ; Raw -c command bytes must be valid UTF-8 (matches CPython's run_command
-    ; failing to encode surrogate-escaped undecodable argv bytes).
-    cmp qword [rel cmd_is_stdin], 0
-    jne .cmd_utf8_ok
-    mov rax, [rel cmd_source]
-    CMP_SYM rax, main_repl_cmd
-    je .cmd_utf8_ok
-    CMP_SYM rax, main_runmodule_cmd
-    je .cmd_utf8_ok
-    CMP_SYM rax, main_runpath_cmd
-    je .cmd_utf8_ok
-    mov rdi, rax
-    mov rsi, r13
-    extern bytes_utf8_check
-    call bytes_utf8_check
-    cmp rax, -1
-    je .cmd_utf8_ok
-    add rsp, 8
-    pop r13
-    mov edi, 2
-    lea rsi, [rel main_cmd_decode_err]
-    mov edx, main_cmd_decode_err_len
-    call sys_write
-    jmp .load_failed_ret1
-.cmd_utf8_ok:
-    CSTRING rdi, "<string>"
-    cmp qword [rel cmd_is_stdin], 0
-    je .cmd_have_name
-    CSTRING rdi, "<stdin>"
-.cmd_have_name:
-    call str_from_cstr_heap
-    mov r12, rax                ; the filename compile_source records
-    mov rdi, [rel cmd_source]
-    mov rsi, r13
-    mov rdx, r12
-    mov ecx, CMODE_EXEC
-    extern compile_source
-    call compile_source
-    mov r13, rax
-    mov rdi, r12
-    call obj_decref
-    mov rax, r13
-    add rsp, 8
-    pop r13
-    jmp .have_code
-.load_from_path:
-    mov rdi, rbx
-    call code_from_path
-.have_code:
-    test rax, rax
-    jz .load_failed
-    mov r12, rax                ; r12 = code object
-
-    ; The SyntaxWarnings the compile recorded, now emitted before running main.
-    extern comp_flush_warnings
-    call comp_flush_warnings
+    xor r12d, r12d              ; no code object yet
 
     ; Create globals dict
     call dict_new
@@ -749,10 +686,10 @@ DEF_FUNC main, 8
 
     ; Set __name__ = "__main__" in globals
     lea rdi, [rel __name__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save key str
     lea rdi, [rel __main__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save value str
     mov rdx, rax                ; value = "__main__" str
     mov rsi, [rsp + 8]          ; key = "__name__" str
@@ -767,7 +704,7 @@ DEF_FUNC main, 8
     ; and reading it was a NameError.  The body's own STORE_NAME overwrites
     ; this when there is a docstring.
     lea rdi, [rel __doc__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -785,7 +722,7 @@ DEF_FUNC main, 8
     cmp qword [rel cmd_is_stdin], 0
     jne .main_no_file
     lea rdi, [rel __file__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, rbx                ; script path, as given on the command line
     extern sys_decode_argv_cstr
@@ -801,7 +738,7 @@ DEF_FUNC main, 8
     call obj_decref
     ; Set __cached__ = None, matching CPython.
     CSTRING rdi, "__cached__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -813,7 +750,7 @@ DEF_FUNC main, 8
 
     ; Set __package__ = None in globals (top-level module has no package)
     lea rdi, [rel __package__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -824,7 +761,7 @@ DEF_FUNC main, 8
 
     ; Set __spec__ = None in globals (CPython always defines __main__.__spec__)
     lea rdi, [rel __spec__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -837,7 +774,7 @@ DEF_FUNC main, 8
     extern builtins_dict_global
     extern builtins_module_obj
     lea rdi, [rel __builtins__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, [rsp + 8]         ; globals dict
     mov rsi, rax
@@ -851,7 +788,7 @@ DEF_FUNC main, 8
 
     ; Create __main__ module and register in sys.modules
     lea rdi, [rel __main__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax                    ; save "__main__" name str
     mov rdi, rax
     mov rsi, r14                ; dict = globals
@@ -952,7 +889,7 @@ DEF_FUNC main, 8
     CMP_SYM qword [rel cmd_source], main_repl_cmd
     je .stdin_meta_done
     lea rdi, [rel __file__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     CSTRING rdi, "<stdin>"
     call str_from_cstr_heap
@@ -966,7 +903,7 @@ DEF_FUNC main, 8
     pop rdi
     call obj_decref
     CSTRING rdi, "__cached__"
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     mov rdi, r14
     mov rsi, rax
@@ -1078,6 +1015,105 @@ DEF_FUNC main, 8
     js .check_uncaught
 .run_audit_done:
 
+    ; Only now, with site done and the audit events out, so that a SyntaxError
+    ; goes to the sys.excepthook site may have set, and a codec it registered
+    ; can decode the source.
+    ;
+    ; Load the file -> code object.  A .py is compiled here; anything else is
+    ; read as marshalled bytecode.  With -c there is no file: the command is
+    ; compiled in exec mode, exactly as `exec()` compiles a string.
+    mov rdi, [rel cmd_source]
+    test rdi, rdi
+    jz .load_from_path
+    cmp rdi, [rel stdin_buf]
+    jne .load_command
+    mov rsi, [rel stdin_len]
+    CSTRING rdx, "<stdin>"
+    extern code_from_source
+    call code_from_source       ; err: tested at .have_code
+    jmp .have_code
+.load_command:
+    push r13                    ; preserve builtins dict across the compile
+    sub rsp, 8
+    extern ap_strlen
+    call ap_strlen
+    mov r13, rax                ; the command's length
+    ; Raw -c command bytes must be valid UTF-8 (matches CPython's run_command
+    ; failing to encode surrogate-escaped undecodable argv bytes).
+    mov rax, [rel cmd_source]
+    CMP_SYM rax, main_repl_cmd
+    je .cmd_utf8_ok
+    CMP_SYM rax, main_runmodule_cmd
+    je .cmd_utf8_ok
+    CMP_SYM rax, main_runpath_cmd
+    je .cmd_utf8_ok
+    mov rdi, rax
+    mov rsi, r13
+    extern bytes_utf8_check
+    call bytes_utf8_check
+    cmp rax, -1
+    je .cmd_utf8_ok
+    add rsp, 8
+    pop r13
+    mov edi, 2
+    lea rsi, [rel main_cmd_decode_err]
+    mov edx, main_cmd_decode_err_len
+    call sys_write
+    mov rdi, [rel cmd_source]   ; encoding it raises the error to report
+    call sys_decode_argv_cstr
+    push rax
+    push rax
+    mov rdi, rsp
+    mov esi, 1
+    extern str_method_encode
+    call str_method_encode      ; err: always 0, the text has a surrogate
+    pop rdi
+    pop rdi
+    call obj_decref
+    jmp .check_uncaught
+.cmd_utf8_ok:
+    ; It ends in a newline, whether it was given one or not.
+    lea rdi, [r13 + 2]
+    call ap_malloc
+    push rax
+    push rax
+    mov rdi, rax
+    mov rsi, [rel cmd_source]
+    mov rcx, r13
+    rep movsb
+    mov word [rdi], 10
+    CSTRING rdi, "<string>"
+    call str_from_cstr_heap
+    mov r12, rax                ; the filename compile_source records
+    mov rdi, [rsp]
+    lea rsi, [r13 + 1]
+    mov rdx, r12
+    mov ecx, CMODE_EXEC
+    extern compile_source
+    call compile_source
+    mov r13, rax
+    mov rdi, r12
+    xor r12d, r12d              ; no code object yet, for the cleanup at exit
+    call obj_decref
+    pop rdi
+    pop rdi
+    call ap_free
+    mov rax, r13
+    add rsp, 8
+    pop r13
+    jmp .have_code
+.load_from_path:
+    mov rdi, rbx
+    call code_from_path
+.have_code:
+    test rax, rax
+    jz .load_failed
+    mov r12, rax                ; r12 = code object
+
+    ; The SyntaxWarnings the compile recorded, now emitted before running main.
+    extern comp_flush_warnings
+    call comp_flush_warnings
+
     ; Create execution frame
     ; frame_new(code, globals, builtins, locals)
     ; For module-level code, locals == globals
@@ -1096,6 +1132,7 @@ DEF_FUNC main, 8
     ; Clean up
     mov rdi, rbx
     call frame_free
+.program_ran:
     CMP_SYM qword [rel cmd_source], main_repl_cmd
     je .check_uncaught
     cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
@@ -1321,8 +1358,11 @@ DEF_FUNC main, 8
     mov rdi, r14            ; globals dict (normally released by interp_finalize_modules)
     call obj_decref
 .no_main_globals:
-    mov rdi, r12            ; code object
+    test r12, r12
+    jz .no_code                 ; the source did not compile
+    mov rdi, r12
     call obj_decref
+.no_code:
 
     ; DECREF builtins dict (after sys.modules cascade reduced its refcount)
     mov rdi, [rel builtins_dict_global]
@@ -1377,78 +1417,45 @@ DEF_FUNC main, 8
     call main_usage_error
 
 .load_failed:
-    ; A source file that failed to compile has a real SyntaxError pending, with
-    ; a line number in it; saying "failed to load" instead would throw that
-    ; away.  Nothing has run yet, so there is no traceback to print.
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .load_failed_plain
-    ; Whatever is waiting on stdout goes out before the report does.  CPython
-    ; flushes both streams in flush_io() on its way into the display routine,
-    ; and it is what puts a program's output ahead of the traceback that ended
-    ; it rather than after: the two streams are buffered differently, so
-    ; without this the order through a pipe came out inverted.  The unraisable
-    ; hook does NOT do it -- CPython's does not either.
-    push rdi
-    call fileobj_flush_std
-    pop rdi
-    call main_run_excepthook
-    mov rdi, [gs:ThreadState.current_exception]
-    call obj_decref
-    mov qword [gs:ThreadState.current_exception], 0
-    ; .exit_cleanup DECREFs the globals dict and the code object, and at this
-    ; point neither exists -- nothing has been loaded yet.  Return straight out
-    ; with the status instead.
-.load_failed_ret1:
-    mov eax, 1
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-.load_failed_plain:
+    ; An error in the source is reported as one of the program's own is.
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .program_ran
     ; CPython exits with code 2 when a script file cannot be opened.
     mov rdi, rbx
+    mov rsi, [r15]
     call main_open_error
-    ; does not return
+    mov ebx, 2
+    jmp .exit_cleanup
 END_FUNC main
 
-;; main_open_error(rdi = path cstr) -> exits 2 with CPython-style message
-MOE_BUF   equ 512
-MOE_FRAME equ 512                       ; + 0 pushes = 512, 16-aligned
+;; main_open_error(rdi = path cstr, rsi = the program's name) -> nothing; says
+;;   why errno kept it shut
+MOE_PATH  equ 8
+MOE_PROG  equ 16
+MOE_ERRNO equ 24
+MOE_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL main_open_error, MOE_FRAME
-    push rdi
-    sub rsp, 8
+    mov [rbp - MOE_PATH], rdi
+    mov [rbp - MOE_PROG], rsi
     call __errno_location
     mov eax, [rax]
+    mov ecx, ENOENT                     ; the default
     test eax, eax
-    jnz .have_err
-    mov eax, ENOENT                     ; the default
-.have_err:
-    push rax
-    sub rsp, 8
+    cmovz eax, ecx
+    mov [rbp - MOE_ERRNO], rax
     mov edi, eax
     call strerror
     mov r9, rax
-    add rsp, 8
-    pop r8                              ; errno
-    add rsp, 8
-    pop rcx                             ; path
-    lea rdi, [rbp - MOE_BUF]
-    mov esi, 510
-    lea rdx, [rel main_cant_open_fmt]
+    mov r8, [rbp - MOE_ERRNO]
+    mov rcx, [rbp - MOE_PATH]
+    mov rdx, [rbp - MOE_PROG]
+    lea rsi, [rel main_cant_open_fmt]
+    mov edi, 2
     xor eax, eax
-    call snprintf
-    mov rdx, rax
-    mov edi, 2
-    lea rsi, [rbp - MOE_BUF]
-    call sys_write
-    mov edi, 2
-    extern sys_exit_now
-    call sys_exit_now
-    ud2
+    extern dprintf
+    call dprintf wrt ..plt
+    leave
+    ret
 END_FUNC main_open_error
 
 ;; main_str_prefix(rdi = s, rsi = prefix) -> eax = 1 if s starts with prefix
@@ -1864,6 +1871,7 @@ DEF_FUNC_LOCAL main_read_stdin, MRS_FRAME
     mov rcx, [rbp - MRS_LEN]
     mov byte [rax + rcx], 0
     mov [rel stdin_buf], rax
+    mov [rel stdin_len], rcx
     leave
     ret
 .mrs_fail:
@@ -2556,6 +2564,7 @@ END_FUNC main_parse_trace_frames
 DEF_FUNC_LOCAL main_start_diagnostics
     push rbx
     push r12
+    call main_start_perf
     xor ebx, ebx                           ; allocation traceback depth
     movzx r12d, byte [rel main_sysflags + SF_DEV_MODE]
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
@@ -2628,6 +2637,43 @@ DEF_FUNC_LOCAL main_start_diagnostics
     call main_config_error
     ud2
 END_FUNC main_start_diagnostics
+
+;; main_start_perf() -> nothing; -X perf, or PYTHONPERFSUPPORT set to a number
+;;   other than 0, turns the perf trampolines on
+MSP_END   equ 8
+MSP_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL main_start_perf, MSP_FRAME
+    CSTRING rdi, "perf"
+    call main_find_xoption
+    test rax, rax
+    jnz .on
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .out
+    CSTRING rdi, "PYTHONPERFSUPPORT"
+    call main_env_set
+    jz .out
+    mov rdi, rax
+    lea rsi, [rbp - MSP_END]
+    mov edx, 10
+    call strtol wrt ..plt
+    mov rcx, [rbp - MSP_END]
+    cmp byte [rcx], 0
+    jne .out
+    test rax, rax
+    jz .out
+.on:
+    extern perf_activate
+    call perf_activate          ; err: eax, below
+    test eax, eax
+    js .failed
+.out:
+    leave
+    ret
+.failed:
+    CSTRING rdi, "can't initialize the perf trampoline"
+    call main_config_error
+    ud2
+END_FUNC main_start_perf
 
 ;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
 MCE_MSG   equ 8
@@ -2779,7 +2825,8 @@ MWSL_METH equ 32
 MWSL_ARG  equ 40
 MWSL_KW   equ 48
 MWSL_FRAME equ 48           ; + 0 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
+global main_write_stderr_line
+DEF_FUNC main_write_stderr_line, MWSL_FRAME
     mov [rbp - MWSL_STR], rdi
     mov rax, [rel sys_module_obj]
     test rax, rax
@@ -3200,7 +3247,7 @@ DEF_FUNC_LOCAL main_run_startup, MIS_FRAME
     call dict_new
     mov [rbp - MIS_DICT], rax
     lea rdi, [rel __builtins__cstr]
-    call str_from_cstr_heap
+    call str_intern_cstr
     push rax
     sub rsp, 8
     mov rdi, [rbp - MIS_DICT]
@@ -3289,7 +3336,7 @@ section .rodata
 main_runmodule_cmd: db "import _runmodule; _runmodule.run()", 0
 main_runpath_cmd:   db "import _runmodule; _runmodule.run_path()", 0
 main_dash_c_tok:    db "-c", 0
-main_cant_open_fmt: db "apython: can't open file '%s': [Errno %d] %s", 10, 0
+main_cant_open_fmt: db "%s: can't open file '%s': [Errno %d] %s", 10, 0
 version_flag:       db "--version", 0
 help_env_flag:      db "--help-env", 0
 help_xopt_flag:     db "--help-xoptions", 0
@@ -3335,7 +3382,7 @@ main_repl_cmd_len equ $ - main_repl_cmd
 main_repl_inspect_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, False)"
 main_repl_inspect_cmd_len equ $ - main_repl_inspect_cmd
     db 0
-main_cmd_decode_err: db "Unable to decode the command from the command line:", 10, "UnicodeEncodeError: 'utf-8' codec can't encode character: surrogates not allowed", 10
+main_cmd_decode_err: db "Unable to decode the command from the command line:", 10
 main_cmd_decode_err_len equ $ - main_cmd_decode_err
 
 section .bss
@@ -3353,6 +3400,7 @@ cmd_source: resq 1
 cmd_is_stdin: resq 1
 ; The stdin text, kept so it is not freed while the compile reads it.
 stdin_buf: resq 1
+stdin_len: resq 1
 main_repl_after_program: resb 1
 main_exit_sigint: resb 1
 global frozen_modules_disabled
@@ -3422,6 +3470,7 @@ help_env_msg:
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
     db "PYTHONPATH        : ':'-separated list of directories prefixed to the default module search path", 10
     db "PYTHONPLATLIBDIR  : override sys.platlibdir", 10
+    db 'PYTHONPERFSUPPORT: support the Linux "perf" profiler (-X perf)', 10
     db "PYTHONPROFILEIMPORTTIME: show how long each import takes (-X importtime)", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
@@ -3442,6 +3491,7 @@ help_xopt_msg:
     db "-X int_max_str_digits=N: limit the size of int<->str conversions", 10
     db "-X no_debug_ranges    : don't include extra location information in code objects", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
+    db '-X perf               : support the Linux "perf" profiler; also PYTHONPERFSUPPORT=1', 10
     db "-X tracemalloc[=N]    : trace Python allocations, keeping N frames (default 1)", 10
     db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10
     db "-X warn_default_encoding: warn when encoding=None is used", 10

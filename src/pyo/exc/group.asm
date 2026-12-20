@@ -17,11 +17,12 @@ extern ap_free
 extern object_type
 extern ap_malloc
 extern gc_alloc
-extern gc_dealloc
+extern exc_dealloc
+extern exc_tail_zero
 extern gc_track
 extern exc_traverse
 extern exc_clear_gc
-extern ap_strcmp
+extern str_data_cmp
 extern exc_BaseException_type
 extern exc_Exception_type
 extern exc_getattr
@@ -76,6 +77,8 @@ DEF_FUNC eg_new, EGN_FRAME
     ; given exc_dealloc, which frees through gc_dealloc at obj - GC_HEAD_SIZE.
     ; A plain ap_malloc block handed back sixteen bytes low corrupts the heap.
     mov edi, PyExceptionGroupObject_size
+    cmp rdi, [rbx + PyTypeObject.tp_basicsize]
+    cmovl rdi, [rbx + PyTypeObject.tp_basicsize]
     mov rsi, rbx
     call gc_alloc
     ; gc_alloc initializes ob_ref_local = 1, ob_tid, and ob_type, but does not
@@ -93,6 +96,11 @@ DEF_FUNC eg_new, EGN_FRAME
     mov qword [rax + PyExceptionGroupObject.exc_dict], 0
     mov qword [rax + PyExceptionGroupObject.exc_suppress], 0
     mov qword [rax + PyExceptionGroupObject.exc_args], 0
+    mov qword [rax + PyExceptionGroupObject.exc_fields], 0
+    mov [rbp - EGN_EG], rax
+    mov rdi, rax
+    call exc_tail_zero
+    mov rax, [rbp - EGN_EG]
     mov [rax + PyExceptionGroupObject.eg_exceptions], r13
 
     ; INCREF msg_str
@@ -459,117 +467,19 @@ DEF_FUNC eg_type_call, EGC_FRAME
 END_FUNC eg_type_call
 
 ;; ============================================================================
-;; eg_dealloc(rdi=PyExceptionGroupObject *eg) -> void
-;; Free exception group and DECREF all fields.
+;; eg_dealloc(rdi = a group) -> void
+;; exc_dealloc, under a name of its own: it is what tells a group's type from
+;; any other exception's.  The exceptions are a Value past the base layout, as
+;; a subclass's __slots__ are, so exc_traverse and exc_clear_gc see them too.
+;; ABI: leaf
 ;; ============================================================================
-EGD_TYPE  equ 8
-EGD_FRAME equ 24                  ; + 1 push = 32, so rsp is 16-aligned
-DEF_FUNC eg_dealloc, EGD_FRAME
-    push rbx
-    mov rbx, rdi
-
-    mov rdi, [rbx + PyExceptionGroupObject.exc_value]
-    XDECREF_V rdi, rsi
-.no_val:
-
-    ; XDECREF exc_tb
-    mov rdi, [rbx + PyExceptionGroupObject.exc_tb]
-    test rdi, rdi
-    jz .no_tb
-    call obj_decref
-.no_tb:
-
-    ; XDECREF exc_context
-    mov rdi, [rbx + PyExceptionGroupObject.exc_context]
-    test rdi, rdi
-    jz .no_ctx
-    call obj_decref
-.no_ctx:
-
-    ; XDECREF exc_cause
-    mov rdi, [rbx + PyExceptionGroupObject.exc_cause]
-    test rdi, rdi
-    jz .no_cause
-    call obj_decref
-.no_cause:
-
-    ; XDECREF exc_args
-    mov rdi, [rbx + PyExceptionGroupObject.exc_args]
-    test rdi, rdi
-    jz .no_args
-    call obj_decref
-.no_args:
-
-    ; XDECREF eg_exceptions
-    mov rdi, [rbx + PyExceptionGroupObject.eg_exceptions]
-    test rdi, rdi
-    jz .no_excs
-    call obj_decref
-.no_excs:
-
-    ; Save ob_type before freeing: gc_dealloc reads it, then frees.  A frame
-    ; slot rather than a push, so both calls below stay 16-aligned.
-    mov rax, [rbx + PyObject.ob_type]
-    mov [rbp - EGD_TYPE], rax
-
-    ; Free the object (GC-aware), matching eg_new's gc_alloc
-    mov rdi, rbx
-    call gc_dealloc
-
-    ; Release the class AFTER the instance, matching eg_new's count.
-    mov rdi, [rbp - EGD_TYPE]
-    call obj_decref
-
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE eg_dealloc
+    jmp exc_dealloc
 END_FUNC eg_dealloc
 
-;; ============================================================================
-;; eg_traverse(PyExceptionGroupObject *eg) -> visits every reference it owns
-;;
-;; A group is an exception plus one more reference -- the tuple of the
-;; exceptions it holds -- so it visits that and hands the rest to
-;; exc_traverse.  Without it a group's instances are tracked and report no
-;; outgoing references, and no cycle through one is ever collectable.
-;; ============================================================================
-DEF_FUNC eg_traverse, 8         ; + 1 push = 16, so `call r14` is aligned
-    push rbx
-    mov rbx, rdi
-
-    mov rdi, [rbx + PyExceptionGroupObject.eg_exceptions]
-    VISIT_PTR rdi
-
-    mov rdi, rbx
-    call exc_traverse
-
-    pop rbx
-    leave
-    ret
-END_FUNC eg_traverse
-
-;; ============================================================================
-;; eg_clear(PyExceptionGroupObject *eg) -> drops every reference it owns
-;; The collector's half of eg_traverse.
-;; ============================================================================
-DEF_FUNC eg_clear, 8            ; 1 push, so rsp is 16-aligned
-    push rbx
-    mov rbx, rdi
-
-    mov rdi, [rbx + PyExceptionGroupObject.eg_exceptions]
-    mov qword [rbx + PyExceptionGroupObject.eg_exceptions], 0
-    test rdi, rdi
-    jz .egc_no_excs
-    call obj_decref
-.egc_no_excs:
-
-    mov rdi, rbx
-    call exc_clear_gc
-
-    pop rbx
-    leave
-    ret
-END_FUNC eg_clear
+%if PyExceptionGroupObject.eg_exceptions != PyExceptionObject_size
+%error the two exception layouts differ
+%endif
 
 ;; ============================================================================
 ;; eg_str(PyExceptionGroupObject *eg) -> rax = str, or (0, 0)
@@ -680,14 +590,14 @@ DEF_FUNC_LOCAL eg_setattr, EST2_FRAME
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "message"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .egs_readonly
 
     mov rdi, [rbp - EST2_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "exceptions"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .egs_readonly
 
@@ -719,14 +629,14 @@ DEF_FUNC eg_getattr
     ; Check "message"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "message"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_message
 
     ; Check "exceptions"
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "exceptions"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_exceptions
 
@@ -1698,7 +1608,11 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     mov [rel exc_BaseExceptionGroup_type + PyTypeObject.tp_dict], rbx
 
     extern exc_method_init
-    EGI_ADD exc_method_init, "__init__"
+    mov rdi, rbx
+    CSTRING rsi, "__init__"
+    lea rdx, [rel exc_method_init]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
     EGI_ADD eg_method_str, "__str__"
     EGI_ADD eg_method_split, "split"
     EGI_ADD eg_method_subgroup, "subgroup"
@@ -1709,6 +1623,11 @@ DEF_FUNC eg_install_methods, EGI_FRAME
     extern add_class_getitem
     call add_class_getitem
 
+    mov rdi, rbx
+    extern exc_method_new
+    lea rsi, [rel exc_method_new]
+    extern dict_add_new
+    call dict_add_new
     lea rdi, [rel exc_BaseExceptionGroup_type]
     call type_stamp_methods
 .egi_out:
@@ -2193,8 +2112,8 @@ exc_BaseExceptionGroup_type:
     dq 0                        ; tp_mro
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq eg_traverse              ; tp_traverse
-    dq eg_clear                 ; tp_clear
+    dq exc_traverse             ; tp_traverse
+    dq exc_clear_gc             ; tp_clear
     dq PyExceptionObject.exc_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -2233,10 +2152,10 @@ exc_ExceptionGroup_type:
     dq exc_BaseExceptionGroup_type ; tp_base
     dq 0                        ; tp_dict
     dq eg_mro_tuple             ; tp_mro
-    dq TYPE_FLAG_HAVE_GC        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_MUTABLE_TYPE ; tp_flags
     dq eg_bases_tuple           ; tp_bases
-    dq eg_traverse              ; tp_traverse
-    dq eg_clear                 ; tp_clear
+    dq exc_traverse             ; tp_traverse
+    dq exc_clear_gc             ; tp_clear
     dq PyExceptionObject.exc_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

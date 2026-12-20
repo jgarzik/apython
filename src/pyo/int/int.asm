@@ -14,6 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern int_divmod
 extern set_exception
 extern type_type
 
@@ -489,9 +490,9 @@ DEF_FUNC int_power, IPW_FRAME
     cvtsi2sd xmm0, r12
 .neg_exp_have_exp:
     movq rsi, xmm0
-    V_FROM_F64 rsi, rax
+    V_FROM_F64_TMP rsi, rax
     mov rdi, [rbp - IPW_BASED]
-    V_FROM_F64 rdi, rax
+    V_FROM_F64_TMP rdi, rax
     pop r14
     pop r13
     pop r12
@@ -524,35 +525,35 @@ IG_SELF   equ 8
 IG_NAME   equ 16
 IG_FRAME  equ 16            ; + 0 pushes = 16
 
-extern ap_strcmp
+extern str_data_cmp
 DEF_FUNC int_getattr, IG_FRAME
     mov [rbp - IG_SELF], rdi
     mov [rbp - IG_NAME], rsi
 
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "real"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_self_value
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "numerator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_self_value
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "imag"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_zero
 
     mov rdi, [rbp - IG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "denominator"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .ig_one
 
@@ -687,7 +688,7 @@ int_number_methods:
     dq int_sub              ; nb_subtract     +8
     dq int_mul              ; nb_multiply     +16
     dq int_mod              ; nb_remainder    +24
-    dq 0                    ; nb_divmod       +32
+    dq int_divmod           ; nb_divmod       +32
     dq int_power            ; nb_power        +40
     dq int_neg              ; nb_negative     +48
     dq int_pos              ; nb_positive     +56

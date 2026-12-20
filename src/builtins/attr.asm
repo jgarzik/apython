@@ -13,6 +13,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern str_interned_or_self
 extern str_type
 extern exc_AttributeError_type
 extern type_is_subtype
@@ -280,6 +281,7 @@ END_FUNC builtin_hasattr
 ;; ============================================================================
 SETA_EXC equ 16     ; the exception pending before tp_setattr ran
 SETA_GENERIC equ 24 ; non-zero when this is object.__setattr__
+SETA_NAME equ 32    ; the name, owned: the interned string if there is one
 
 DEF_FUNC_BARE builtin_setattr
     xor edx, edx                       ; go through the type's tp_setattr
@@ -346,13 +348,24 @@ DEF_FUNC_LOCAL setattr_impl
     lea rax, [rel instance_setattr]
 .setattr_have_store:
 
-    push rax                           ; save the store to call
-    mov rdi, [rbx]                     ; args[0] payload (obj)
-    mov rsi, [rbx + ARG1]               ; args[1] Value (name, 8-byte stride)
-    mov rdx, [rbx + ARG2]               ; args[2] Value (value, 8-byte stride)
-    pop rax                            ; restore tp_setattr
+    mov [rbp - SETA_NAME], rax          ; the store to call, for now
+    mov rax, [rbx + ARG1]
+    cmp qword [rbp - SETA_GENERIC], 0
+    jne .own_name               ; only setattr() itself looks for the interned one
+    mov rdi, rax
+    call str_interned_or_self
+    jmp .have_name
+.own_name:
+    INCREF rax
+.have_name:
+    xchg rax, [rbp - SETA_NAME]
+    mov rdi, [rbx]
+    mov rsi, [rbp - SETA_NAME]
+    mov rdx, [rbx + ARG2]
     DUNDER_EXC_SAVE [rbp - SETA_EXC]
     call rax
+    mov rdi, [rbp - SETA_NAME]
+    call obj_decref
 
     ; tp_setattr reports failure by leaving an exception pending rather than
     ; in a return register.  Compare against the entry snapshot because
@@ -381,19 +394,21 @@ DEF_FUNC_LOCAL setattr_impl
     mov rax, [rbx + ARG1]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     test eax, eax
     jnz .setattr_no_attr_msg
-    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    mov rdi, [rbx + ARG2]
+    extern set_class_store_refused
+    call set_class_store_refused
     jmp .setattr_raised
 .setattr_no_attr_msg:
     ; CPython reports the missing attribute, not a generic "unsupported":
     ; setattr(5, "x", 1) is AttributeError: 'int' object has no attribute 'x'.
     mov rdi, [rbx]
     mov rsi, [rbx + ARG1]
-    extern set_no_attribute_store
-    call set_no_attribute_store
+    extern set_store_refused
+    call set_store_refused
     jmp .setattr_raised
 
 .setattr_error:
@@ -513,7 +528,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     mov rax, [rbp - DA2_NAME]
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__class__"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jnz .da2_no_attr_msg
     SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
@@ -521,7 +536,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
 .da2_no_attr_msg:
     mov rdi, [rbp - DA2_OBJ]
     mov rsi, [rbp - DA2_NAME]
-    call set_no_attribute_store
+    call set_store_refused
     jmp .da2_raised
 
 .da2_nargs_error:

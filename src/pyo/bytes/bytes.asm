@@ -4,11 +4,13 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern exc_isinstance
+extern value_type
+extern mem_fits
 extern str_new_heap
 extern exc_new
 extern str_from_cstr_heap
 extern type_is_subtype
-extern exc_MemoryError_type
 extern int_fits_i64
 extern set_exception
 extern ap_realloc
@@ -32,7 +34,7 @@ extern bool_type
 extern int_to_i64
 extern slice_type
 extern slice_indices
-extern ap_strcmp
+extern str_data_cmp
 
 extern bytearray_data
 extern bytearray_empty_data
@@ -78,9 +80,26 @@ END_FUNC bytes_new
 
 ;; ============================================================================
 ;; bytes_from_data(const void *data, int64_t size) -> PyBytesObject*
-;; Allocate a bytes object and copy data into it
+;; A bytes object with a copy of the data.  One byte, and none, are objects that
+;; already exist, as in CPython; nothing may write to what this returns.
 ;; ============================================================================
-DEF_FUNC bytes_from_data, 8            ; 3 pushes, so rsp is 16-aligned
+BYTES_CHAR_STRIDE equ 48
+DEF_FUNC_BARE bytes_from_data
+    cmp rsi, 1
+    ja bytes_copy_data
+    mov eax, 256                ; the empty one's entry
+    jb .shared
+    movzx eax, byte [rdi]
+.shared:
+    imul eax, eax, BYTES_CHAR_STRIDE
+    lea rcx, [rel bytes_char_table]
+    add rax, rcx
+    ret
+END_FUNC bytes_from_data
+
+;; bytes_copy_data(rdi = data, rsi = size) -> rax = a new PyBytesObject*
+;; Nothing else has it, so its maker may go on and change the bytes.
+DEF_FUNC bytes_copy_data, 8      ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -112,7 +131,30 @@ DEF_FUNC bytes_from_data, 8            ; 3 pushes, so rsp is 16-aligned
     pop rbx
     leave
     ret
-END_FUNC bytes_from_data
+END_FUNC bytes_copy_data
+
+;; bytes_char_table -- the 256 bytes objects of one byte, and then the empty
+;; one.  Immortal, like str_char_table's.  Their data never changes, but their
+;; header does: it holds the object's lock.
+section .data
+align 16
+bytes_char_table:
+%assign bci 0
+%rep 257
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq bytes_type
+%if bci < 256
+    dq 1                        ; ob_size
+    db bci
+%else
+    dq 0
+    db 0
+%endif
+    times 15 db 0               ; the NUL, and the padding to the stride
+%assign bci bci+1
+%endrep
+section .text
 
 ;; ============================================================================
 ;; bytes_dealloc(rdi=self) -> void
@@ -244,18 +286,9 @@ DEF_FUNC bytes_subscript, BS_FRAME
     jle .bs_empty
 
     ; Create new bytes
-    call bytes_new
-    mov [rbp - BS_RES], rax    ; save new bytes
-
-    ; Copy data
-    lea rsi, [rbx + PyBytesObject.data]
-    add rsi, r13               ; src = data + start
-    lea rdi, [rax + PyBytesObject.data]  ; dst
-    mov rdx, r14
-    sub rdx, r13               ; count
-    call ap_memcpy
-
-    mov rax, [rbp - BS_RES]    ; new bytes
+    mov rsi, rdi               ; count
+    lea rdi, [rbx + PyBytesObject.data + r13]
+    call bytes_from_data
     jmp .bs_slice_done
 
 .bs_step_slice:
@@ -314,8 +347,8 @@ DEF_FUNC bytes_subscript, BS_FRAME
     jmp .bs_slice_done
 
 .bs_empty:
-    xor edi, edi
-    call bytes_new
+    xor esi, esi
+    call bytes_from_data
 
 .bs_slice_done:
     pop r15
@@ -591,9 +624,9 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 
     lea rdi, [r12*4 + 32]
     add rdi, [rbp - BRI_PLEN]
+    call mem_fits
+    ERR_NULL .br_fail
     call ap_malloc
-    test rax, rax
-    jz .br_oom
     mov r13, rax                  ; the render buffer
 
     xor ecx, ecx               ; output pos
@@ -755,8 +788,7 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     pop rbx
     leave
     ret
-.br_oom:
-    SET_EXC exc_MemoryError_type, "out of memory"
+.br_fail:
     RET_NULL
     pop r15
     pop r14
@@ -1592,7 +1624,7 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     ; would be a circular dependency from here.
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbx + PyBytesObject.ob_size]
-    call bytearray_new
+    call bytearray_new          ; err: passed on
     mov [rbp - BMOD_RES], rax
     mov rdi, rbx
     call obj_decref
@@ -1743,6 +1775,9 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     mov r13, [rbx + PyBytesObject.ob_size]
     add r13, r14
     mov rdi, r13
+    call mem_fits
+    mov r13, rax                ; 0 when it raised, which .bc_release returns
+    ERR_NULL .bc_release
     call bytes_new
 
     mov r13, rax
@@ -1755,6 +1790,7 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     mov rsi, r12
     mov rdx, r14
     call ap_memcpy
+.bc_release:
     cmp qword [rbp - BCAT_VIEW + Py_buffer.obj], 0
     je .bc_ret
     lea rdi, [rbp - BCAT_VIEW]
@@ -1832,10 +1868,9 @@ DEF_FUNC bytes_repeat
     mov r14, r13
     imul r14, r12
     jo .brep_overflow
-    cmp r14, 0x10000000
-    ja .brep_toobig
-
     mov rdi, r14
+    call mem_fits
+    ERR_NULL .brep_decline
     call bytes_new
     mov r14, rax
 
@@ -1872,10 +1907,6 @@ DEF_FUNC bytes_repeat
     pop rbx
     leave
     ret
-.brep_toobig:
-    ; Too large to allocate is a MemoryError in CPython; only a count that
-    ; does not fit an index is an OverflowError.
-    FAIL exc_MemoryError_type, "", .brep_decline
 .brep_overflow:
     extern exc_OverflowError_type
     FAIL exc_OverflowError_type, "repeated bytes are too long", .brep_decline
@@ -1976,7 +2007,9 @@ END_FUNC bls_item_byte
 ;; byteslike_source(rdi=args, rsi=nargs, rdx..r9=msgs) -> rax = buf or 0, rdx = len
 ;; Fails: 0?
 ;; (0, 0) alone is "empty"; with an exception pending it is a refusal, and the
-;; temporary list and the buffer have already gone back.
+;; temporary list and the buffer have already gone back.  (0, n) is n zero
+;; bytes, for a count: the caller zeroes its own object, so there is never need
+;; of room for them twice.
 ;; Passing rsi = -1 selects iterable/buffer-only mode for a single Value at
 ;; [rdi] (used by bytearray.extend and bytearray slice assignment), skipping
 ;; the constructor's int/bool/__index__ count and str-encoding branches.
@@ -1999,7 +2032,10 @@ BLS_CONVMSG equ 80
 ; slot rather than a push, because the calls below have to stay aligned.
 BLS_IDXOBJ equ 88
 BLS_SAVE  equ 96            ; a scratch value held across one call
+BLS_HINT  equ 104           ; which of the callers that ask its length, or 0
 BLS_FRAME equ 112           ; + 2 pushes = 128, 16-aligned
+BLS_HINT_BYTES equ 2
+BLS_BYTES_MAX equ 0x7fffffffffffffff - 33     ; less CPython's bytes header
 DEF_FUNC byteslike_source, BLS_FRAME
     push rbx
     push r12
@@ -2008,6 +2044,15 @@ DEF_FUNC byteslike_source, BLS_FRAME
     mov [rbp - BLS_ENCMSG], rcx
     mov [rbp - BLS_ARITY], r8
     mov [rbp - BLS_CONVMSG], r9
+    ; The wording is the caller's, so it says which caller this is.
+    xor eax, eax
+    extern bytearray_extend_conv_msg
+    CMP_SYM r9, bytearray_extend_conv_msg
+    sete al
+    CMP_SYM r9, bytes_conv_msg
+    mov ecx, BLS_HINT_BYTES
+    cmove eax, ecx
+    mov [rbp - BLS_HINT], eax
     mov [rbp - BLS_NARGS], rsi
     mov qword [rbp - BLS_LIST], 0
     mov qword [rbp - BLS_BUF], 0
@@ -2053,97 +2098,32 @@ DEF_FUNC byteslike_source, BLS_FRAME
     ; an object fell past the buffer test into the iterable road and came back
     ; as "cannot convert 'C' object to bytes".
     ;
-    ; The slot is PEEKED and then called directly rather than going through
-    ; obj_as_index, for one reason: CPython asks PyNumber_AsSsize_t and CLEARS
-    ; a TypeError from it before falling through to PyBytes_FromObject, so an
-    ; __index__ that answers a non-int leaves the argument to be tried as an
-    ; ITERABLE.  obj_as_index raises instead, non-locally, and there would be
-    ; nothing to catch.  Two loads, and only for an argument that is none of
-    ; the four named types above.
+    ; CPython clears a TypeError from it before falling through to the buffer
+    ; and then the iterable, so an __index__ that answers a non-int leaves the
+    ; argument to be tried as those.
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .bls_not_index
-    mov rcx, [rcx + PyNumberMethods.nb_index]
-    test rcx, rcx
-    jz .bls_not_index
-    call rcx                    ; nb_index answers an owned Value
-    test rax, rax
-    jnz .bls_index_got
-    ; CPython clears TypeError from __index__ and falls through to buffer/iterable
-    ; (issues #29159 and #34974).
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    je .bls_not_index
+    mov rsi, rdi
+    call seq_repeat_count       ; its refusals are this one's, but for a TypeError
+    ERR_M1 .bls_index_failed
+    mov rbx, rax
+    jmp .bls_count_have
+.bls_index_failed:
     mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .bls_propagate
-    mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_TypeError_type]
-    call type_is_subtype
+    call exc_isinstance         ; err: static exc type cannot fail
     test eax, eax
     jz .bls_propagate
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
+    ; The road resumed at expects rdi = the argument and rax = its type.
     mov rdi, [rbp - BLS_ARGS]
     mov rdi, [rdi]
     mov rax, [rdi + PyObject.ob_type]
-    jmp .bls_not_index
-.bls_index_got:
-    mov [rbp - BLS_IDXOBJ], rax
-    V_IS_INT rax, rcx
-    jae .bls_index_immediate
-    V_TEST_PTR rax, rcx
-    ja .bls_index_not_int       ; a float immediate is not an int
-    mov rcx, [rax + PyObject.ob_type]
-    REQUIRE_INT_TYPE rcx, rsi, .bls_index_not_int
-
-    ; A heap int, which may be wider than an index.
-    mov rdi, rax
-    call int_fits_i64
-    test eax, eax
-    jz .bls_index_overflow
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call int_to_i64
-    mov rbx, rax
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call obj_decref
-    jmp .bls_count_have
-
-.bls_index_immediate:
-    V_TO_I64 rax
-    mov rbx, rax
-    jmp .bls_count_have
-
-.bls_index_not_int:
-    ; __index__ answered something that is not an int at all.  Nothing was
-    ; raised, so falling through to the iterable road IS CPython's cleared
-    ; TypeError: bytes(C()) for such a C is "cannot convert 'C' object to
-    ; bytes", unless C is also iterable, in which case it is iterated.
-    ;
-    ; The road resumed at expects rdi = the argument and rax = its TYPE, the
-    ; two the dispatch above set up.  Both were spent getting here, so both are
-    ; put back; reading a float immediate's bits as a type was a segfault.
-    mov rdi, [rbp - BLS_IDXOBJ]
-    DECREF_V rdi, rcx
-    mov rdi, [rbp - BLS_ARGS]
-    mov rdi, [rdi]
-    mov rax, [rdi + PyObject.ob_type]
-    jmp .bls_not_index
-
-.bls_index_overflow:
-    ; Named for the ORIGINAL argument, as PyNumber_AsSsize_t names it:
-    ; bytes(2**70) says 'int' and bytes(C()) says 'C'.
-    mov rdi, [rbp - BLS_IDXOBJ]
-    call obj_decref
-    mov rdi, [rbp - BLS_ARGS]
-    mov rdi, [rdi]
-    extern value_type
-    call value_type
-    mov rsi, rax
-    CSTRING rdi, `cannot fit '\x01' into an index-sized integer`
-    call type_name_message
-    mov rsi, rax
-    lea rdi, [rel exc_OverflowError_type]
-    call set_exception
-    jmp .bls_fail
 
 .bls_not_index:
     IS_TYPE rax, str_type
@@ -2196,15 +2176,17 @@ DEF_FUNC byteslike_source, BLS_FRAME
     test rbx, rbx
     js .bls_negative
     jz .bls_empty
-    lea rdi, [rbx + 8]
-    call ap_malloc
-    mov r12, rax
-    mov rdi, rax
-    xor esi, esi
-    lea rdx, [rbx + 8]
-    extern ap_memset
-    call ap_memset
-    mov rax, r12
+    cmp dword [rbp - BLS_HINT], BLS_HINT_BYTES
+    jne .bls_count_fits
+    mov rax, BLS_BYTES_MAX
+    cmp rbx, rax
+    jle .bls_count_fits
+    FAIL exc_OverflowError_type, "byte string is too large", .bls_fail
+.bls_count_fits:
+    lea rdi, [rbx + PyBytesObject.data + 8]
+    call mem_fits
+    ERR_NULL .bls_fail
+    xor eax, eax                ; no buffer: the caller zeroes its own object
     mov rdx, rbx
     pop r12
     pop rbx
@@ -2278,11 +2260,24 @@ DEF_FUNC byteslike_source, BLS_FRAME
     test rax, rax
     jz .bls_bad_type
     mov [rbp - BLS_LIST], rax   ; iterator, released by .bls_release on error
+    ; bytes() and bytearray.extend() ask how long it is; bytearray() does not.
+    cmp dword [rbp - BLS_HINT], 0
+    je .bls_hinted
     mov rdi, [rbp - BLS_ARGS]
     mov rdi, [rdi]
     extern obj_length_hint
     call obj_length_hint
     ERR_M1 .bls_hint_fail
+    mov rcx, 0x7fffffffffffffff - 33    ; the header CPython's would have
+    cmp rax, rcx
+    jbe .bls_hint_length
+    cmp dword [rbp - BLS_HINT], BLS_HINT_BYTES
+    je .bls_hint_huge
+.bls_hint_length:
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .bls_hint_fail
+.bls_hinted:
     xor ebx, ebx                ; length
     xor r12d, r12d              ; capacity
 .bls_iter_loop:
@@ -2309,6 +2304,9 @@ DEF_FUNC byteslike_source, BLS_FRAME
     mov ecx, 64
 .bls_iter_cap_ok:
     mov r12, rcx
+    lea rdi, [r12 + 8]
+    call mem_fits
+    ERR_NULL .bls_iter_no_memory
     mov rdi, [rbp - BLS_BUF]
     lea rsi, [r12 + 8]
     call ap_realloc
@@ -2374,6 +2372,11 @@ DEF_FUNC byteslike_source, BLS_FRAME
 .bls_released:
     ret
 
+.bls_iter_no_memory:
+    add rsp, 16                 ; the byte
+    jmp .bls_hint_fail
+.bls_hint_huge:
+    SET_EXC exc_OverflowError_type, "byte string is too large"
 .bls_hint_fail:
     call .bls_release
     jmp .bls_fail
@@ -2551,7 +2554,7 @@ DEF_FUNC bytes_bind_args, BBA_FRAME
     jne .next_slot
     mov rsi, [rax + rcx]
     lea rdi, [rdx + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .matched
 .next_slot:
@@ -2972,7 +2975,12 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbp - BTC_BUF]
     mov rdx, rcx
+    test rsi, rsi
+    jz .btc_zero_tail
     call ap_memcpy
+    jmp .btc_no_copy
+.btc_zero_tail:
+    call ap_memset              ; rsi = 0
 .btc_no_copy:
     mov rcx, [rbp - BTC_LEN]
     mov qword [rbx + PyBytesObject.data + rcx], 0
@@ -2984,7 +2992,29 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     jmp .btc_release_buf
 .btc_exact:
     mov rdi, [rbp - BTC_BUF]
+    test rdi, rdi
+    jz .btc_exact_zero
     mov rsi, rcx
+    call bytes_from_data
+    mov rbx, rax
+    jmp .btc_release_buf
+.btc_exact_zero:
+    test rcx, rcx
+    jz .btc_exact_empty
+    mov rdi, rcx
+    call bytes_new
+    mov rbx, rax
+    lea rdi, [rax + PyBytesObject.data]
+    xor esi, esi
+    mov rdx, [rbp - BTC_LEN]
+    extern ap_memset
+    call ap_memset
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.btc_exact_empty:
+    xor esi, esi
     call bytes_from_data
     mov rbx, rax
 .btc_release_buf:

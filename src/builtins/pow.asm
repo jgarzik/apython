@@ -5,7 +5,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+%include "clinic.inc"
 
+extern float_type
 extern set_exception
 extern __gmpz_add
 extern __gmpz_clear
@@ -74,124 +76,30 @@ POW_MEXP equ 96
 POW_MMOD equ 112
 POW_MRES equ 128
 POW_KWV  equ 160            ; 3 Values [base, exp, mod] at -160..-144
-POW_S1    equ 176           ; spill slots, by nesting depth
-POW_S2    equ 184
-POW_S3    equ 192
-POW_S4    equ 200
-POW_FRAME equ 200           ; 168 + 32 slots, + 3 pushes = 224, 16-aligned
+POW_S1    equ 168           ; a pointer held across a call
+POW_FRAME equ 168           ; + 3 pushes = 192, 16-aligned
 DEF_FUNC builtin_pow_fn, POW_FRAME
     push rbx
     push r12
     push r13
 
-    ; Parse optional keyword arguments: pow(base, exp, mod=None).
-    mov rax, [gs:ThreadState.kw_names_pending]
-    test rax, rax
-    jz .pow_no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    mov rbx, rdi                ; args
-    mov r12, rsi                ; total nargs
-    mov r13, [rax + PyTupleObject.ob_size] ; n_kw
-    mov r8, r12
-    sub r8, r13                 ; n_pos
-    cmp r8, 3
-    ja .pow_error
-    mov qword [rbp - POW_KWV], 0
-    mov qword [rbp - POW_KWV + 8], 0
-    mov qword [rbp - POW_KWV + 16], 0
-
-    ; Fill positionals first
-    xor ecx, ecx
-.pow_kw_pos:
-    cmp rcx, r8
-    jge .pow_kw_pos_done
-    mov rdx, [rbx + rcx*8]
-    mov [rbp - POW_KWV + rcx*8], rdx
-    inc rcx
-    jmp .pow_kw_pos
-.pow_kw_pos_done:
-
-    ; Fill keywords
-    xor ecx, ecx
-.pow_kw_loop:
-    cmp rcx, r13
-    jge .pow_kw_done
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]      ; kw name str
-    mov r9, r8
-    add r9, rcx
-    mov r9, [rbx + r9*8]        ; kw value
-    mov [rbp - POW_S1], rax
-    mov [rbp - POW_S2], rcx
-    mov [rbp - POW_S3], r8
-    mov [rbp - POW_S4], r9
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "base"
-    extern ap_strcmp
-    call ap_strcmp
-    test eax, eax
-    jz .pow_kw_s0
-    mov rax, [rbp - POW_S1]
-    mov rcx, [rbp - POW_S2]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "exp"
-    call ap_strcmp
-    test eax, eax
-    jz .pow_kw_s1
-    mov rax, [rbp - POW_S1]
-    mov rcx, [rbp - POW_S2]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rdx + rcx*8]
-    lea rdi, [rdx + PyStrObject.data]
-    CSTRING rsi, "mod"
-    call ap_strcmp
-    test eax, eax
-    jnz .pow_kw_bad
-    mov edx, 2
-    jmp .pow_kw_store
-.pow_kw_s0:
-    xor edx, edx
-    jmp .pow_kw_store
-.pow_kw_s1:
-    mov edx, 1
-.pow_kw_store:
-    mov r9, [rbp - POW_S4]
-    mov r8, [rbp - POW_S3]
-    mov rcx, [rbp - POW_S2]
-    mov rax, [rbp - POW_S1]
-    cmp qword [rbp - POW_KWV + rdx*8], 0
-    jne .pow_kw_dup
-    mov [rbp - POW_KWV + rdx*8], r9
-    inc rcx
-    jmp .pow_kw_loop
-.pow_kw_bad:
-    SET_EXC exc_TypeError_type, "pow() got an unexpected keyword argument"
-    jmp .pow_propagate
-.pow_kw_dup:
-    SET_EXC exc_TypeError_type, "argument for pow() given by name and position"
-    jmp .pow_propagate
-.pow_kw_done:
-    cmp qword [rbp - POW_KWV], 0
-    je .pow_missing_req
-    cmp qword [rbp - POW_KWV + 8], 0
-    je .pow_missing_req
-    lea rdi, [rbp - POW_KWV]
-    mov esi, 2
-    cmp qword [rbp - POW_KWV + 16], 0
-    je .pow_no_kw
-    mov esi, 3
-    jmp .pow_no_kw
-.pow_missing_req:
-    SET_EXC exc_TypeError_type, "pow() missing required argument"
-    jmp .pow_propagate
-
-.pow_no_kw:
+    ; By position, as almost every call is; else bind by name.
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .pow_bind
     cmp rsi, 2
     je .pow_two
     cmp rsi, 3
-    jne .pow_error
+    je .pow_three_given
+.pow_bind:
+    lea rdx, [rel pow_spec]
+    lea rcx, [rbp - POW_KWV]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .pow_propagate
+    lea rdi, [rbp - POW_KWV]
+    cmp qword [rbp - POW_KWV + 16], 0
+    je .pow_two
+.pow_three_given:
     ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
     mov rax, [rdi + ARG2]
     LOAD_NONE rcx
@@ -430,20 +338,26 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call dunder_lookup
     V_TEST_PTR rax, rdx
     ja .pow_three_gmp
-    ; If __pow__ is int's own builtin wrapper (inherited by an int subclass
-    ; without overriding __pow__), fall straight through to GMP modular pow to
-    ; avoid infinite recursion.
+    ; int's and float's own __pow__, which a subclass inherits, come back here
+    ; with three operands: calling one would be a recursion with no floor.
+    ; int's goes straight to GMP modular pow, float's to its refusal.
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .pow_three_not_int_bi
     extern method_wrapper_type
     IS_TYPE rcx, method_wrapper_type
     je .pow_three_not_int_bi
+    CMP_SYM qword [rax + PyBuiltinObject.func_owner], float_type
+    je .pow_three_float_bi
     CMP_SYM qword [rax + PyBuiltinObject.func_owner], int_type
     jne .pow_three_not_int_bi
     mov rdi, rax
     call obj_decref
     jmp .pow_three_gmp
+.pow_three_float_bi:
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_not_all_ints
 .pow_three_not_int_bi:
     mov r12, rax                ; the function (owned)
 
@@ -485,9 +399,45 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     FAIL exc_ValueError_type, "complex modulo", .pow_propagate
 
 .pow_not_all_ints:
+    ; A modulus is also for the type of the exponent, or of the modulus, to
+    ; take.  Decimal is the one type with a three-operand power of its own.
+    xor r12d, r12d
+.pow_find_decimal:
+    mov rdi, [r13 + r12*8]
+    V_TEST_PTR rdi, rax
+    ja .pow_next_operand
+    mov rdi, [rdi + PyObject.ob_type]
+    extern decimal_type
+    lea rsi, [rel decimal_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .pow_decimal
+.pow_next_operand:
+    inc r12d
+    cmp r12d, 3
+    jb .pow_find_decimal
+.pow_no_type:
     mov rdi, r13
     call pow_set_ternary_type_error
     jmp .pow_propagate
+
+.pow_decimal:
+    mov rdi, r13
+    mov esi, 3
+    extern dec_pow_args
+    call dec_pow_args
+    ERR_NULL .pow_propagate
+    CMP_SYM rax, notimpl_singleton
+    jne .pow_decimal_done
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_no_type
+.pow_decimal_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .pow_not_invertible:
     SET_EXC exc_ValueError_type, "base is not invertible for the given modulus"
@@ -500,10 +450,11 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; The error exit for everything after the four mpz_t were initialised.
     call pow_clear_mpz
     jmp .pow_propagate
-
-.pow_error:
-    FAIL exc_TypeError_type, "pow() takes 2 or 3 arguments", .pow_propagate
 END_FUNC builtin_pow_fn
+
+section .rodata
+CLINIC_SPEC pow_spec, "pow", 0, 2, 3, 3, "base", "exp", "mod"
+section .text
 
 ;; ============================================================================
 ;; pow_load_mpz(rdi = an initialised mpz_t, rsi = payload, edx = INT_KIND_*)

@@ -17,6 +17,8 @@
 %include "opcodes.inc"
 section .text.hot
 
+extern load_attr_module_install
+extern module_type
 extern dict_get_index
 extern dict_get_mro
 extern dict_get
@@ -26,6 +28,7 @@ section .text.hot
 
 extern raise_exception
 extern obj_incref
+extern exc_AttributeError_type
 extern obj_decref
 extern func_type
 extern exc_NameError_type
@@ -79,7 +82,7 @@ DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
     mov r14, [r15 + ThreadState.eval_co_consts]
     mov r14, [r14 + rcx * 8]
-    INCREF_V_VM r14, rdx
+    INCREF_CONST_VM r14, rdx
     DISPATCH_S1
 END_FUNC op_load_const
 
@@ -653,7 +656,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern module_getattr
     lea rdx, [rel module_getattr]
     cmp rax, rdx
-    je .la_getattr_as_is
+    je .la_module
     ; So does a SUPER's: super_lookup has already run the whole descriptor
     ; protocol against __self__, and what it answers is final.  Running the
     ; block below again bound `super(C, C).prop` -- the property itself, as
@@ -686,6 +689,15 @@ DEF_FUNC op_load_attr, LA_FRAME
     lea rdx, [rel structseq_getattr]
     cmp rax, rdx
     jne .la_getattr_go
+    jmp .la_getattr_as_is
+.la_module:
+    IS_OBJ_TYPE rdi, module_type
+    jne .la_getattr_as_is       ; a subclass may have a property of the name
+    mov rdx, rbx
+    call load_attr_module_install
+    lea rax, [rel module_getattr]
+    mov rdi, [rbp - LA_OBJ]
+    mov rsi, [rbp - LA_NAME]
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
 .la_getattr_go:
@@ -880,9 +892,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     V_TEST_PTR rax, rcx
     ja .la_simple_push          ; not a heap pointer
     mov rcx, [rax + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_call]
-    test rcx, rcx
-    jz .la_simple_push
+    IS_BUILTIN_TYPE rcx
+    je .la_simple_push          ; __new__, say, which is not a descriptor
+    cmp qword [rcx + PyTypeObject.tp_call], 0
+    je .la_simple_push
 
     ; Create bound method(func=attr, self=obj).  im_self stores a Value, so an
     ; immediate binds just like a heap object (e.g. `(7).bit_length`).
@@ -961,17 +974,27 @@ DEF_FUNC op_load_attr, LA_FRAME
 %endif
 
     mov rdi, [rbp - LA_OBJ]
-    LOAD_INST_DICT rsi, rdi, .la_simple_push
+    LOAD_INST_WORD rsi, rdi, .la_simple_push
     test rsi, rsi
     jz .la_simple_push
+    test esi, INST_VALUES_TAG
+    jz .la_ic_inst_dict
+    mov rsi, [rbp - LA_NAME]
+    extern inst_values_index
+    call inst_values_index
+    test rax, rax
+    js .la_simple_push
+    or eax, IC_INDEX_IN_KEYS
+    jmp .la_ic_inst_write
+.la_ic_inst_dict:
     mov rdi, rsi
     mov rsi, [rbp - LA_NAME]
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
     je .la_simple_push             ; gone already: do not cache a miss
-    cmp rax, 0xFFFF
-    ja .la_simple_push             ; the index does not fit the cache
+    cmp rax, IC_INDEX_IN_KEYS
+    jae .la_simple_push            ; the index does not fit the cache
 
     ; Ensure stored dict key matches co_names by pointer identity.
     mov rdi, [rbp - LA_OBJ]
@@ -983,6 +1006,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rdx, [rcx + DictEntry.key]
     jne .la_simple_push
 
+.la_ic_inst_write:
     mov word [rbx + 4], ax         ; CACHE[+4] = dense index
     mov rcx, [rbp - LA_TAGTYPE]
     mov ecx, [rcx + PyTypeObject.tp_version]
@@ -1086,10 +1110,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     call dict_get_with_index       ; rax=val(owned), rdx=idx, rcx=stored key
     test rax, rax
     jz .la_ic_inst_mt_miss
-    ; Check index <= 0xFFFF and key pointer identity; release lookup value.
+    ; Check that the index fits and key pointer identity; release lookup value.
     xor r8d, r8d                   ; r8d = 1 if cacheable
-    cmp rdx, 0xFFFF
-    ja .la_ic_inst_mt_drop_val
+    cmp rdx, IC_INDEX_IN_KEYS
+    jae .la_ic_inst_mt_drop_val
     cmp rcx, [rbp - LA_NAME]
     jne .la_ic_inst_mt_drop_val
     mov r8d, 1
@@ -1169,9 +1193,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_unwrap_bound_method
     ; A bound builtin_function_or_method (func_self != 0) or PYWRAP is already
     ; complete and must NOT push LA_OBJ as an extra self argument.
-    extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
+    IS_BUILTIN_TYPE rcx
     jne .la_not_bound_builtin
     cmp qword [rax + PyBuiltinObject.func_self], 0
     jne .la_not_method
@@ -1243,7 +1265,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_not_method
     IS_TYPE rax, method_wrapper_type
     je .la_not_method
-    IS_TYPE rax, builtin_func_type
+    IS_BUILTIN_TYPE rax
     je .la_not_method
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
 
@@ -1302,6 +1324,28 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, [rbp - LA_PRE_VER]
     jne .la_method_push
 %endif
+    ; Could an instance's InstValues block hide the name?
+    push rax
+    push rcx
+    push rdx
+    xor eax, eax
+    test r8, TYPE_FLAG_HEAPTYPE
+    jz .la_ic_wv_shadow
+    mov rdi, [rcx + PyHeapType.ht_keys]
+    test rdi, rdi
+    jz .la_ic_wv_shadow
+    sub rsp, 8
+    mov rsi, [rbp - LA_NAME]
+    extern inst_keys_find
+    call inst_keys_find
+    add rsp, 8
+    not rax
+    shr rax, 63
+.la_ic_wv_shadow:
+    mov r8d, eax
+    pop rdx
+    pop rcx
+    pop rax
     RT_LOCK_GATED ic_spec_lock
     cmp byte [rel rt_threaded], 0
     je .la_ic_wv_write
@@ -1309,6 +1353,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_ic_wv_unlock           ; already published in MT: keep immutable
 .la_ic_wv_write:
     mov [rbx], eax                 ; CACHE[+0] = type version
+    mov byte [rbx + IC_METHOD_IN_KEYS], r8b
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov rdx, [rdx + PyDictObject.dk_version]
@@ -2848,6 +2893,8 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     V_TEST_PTR rax, rcx
     ja .ga_done
     mov rcx, [rax + PyObject.ob_type]
+    IS_BUILTIN_TYPE rcx
+    je .ga_done                 ; __new__, say, which is not a descriptor
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .ga_done
     ; A type is callable but is not a method of its instance.
@@ -2891,6 +2938,9 @@ END_FUNC obj_getattr_raw
 ;; `isinstance(m, C)` for a module with a PEP 562 hook ended the program with
 ;; a traceback for an AttributeError nothing had raised at it.
 ;;
+;; A property, a getset or __getattribute__ that raises AttributeError is the
+;; same answer, and is told from any other failure by its type.
+;;
 ;; The same exception can be pending behind an attribute that was FOUND.  A
 ;; module's tp_getattr asks its PEP 562 hook before the type's own attributes
 ;; are consulted, so for `__class__` the hook raises, the walk goes on to find
@@ -2910,6 +2960,26 @@ DEF_FUNC obj_getattr_opt, GAO_FRAME
     call attr_miss_swallow
     mov rax, [rbp - GAO_VAL]
 .gao_out:
+    test rax, rax
+    jz .gao_absent
+.gao_ret:
+    leave
+    ret
+.gao_absent:
+    ; A property or a getset says "absent" by raising AttributeError too.
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .gao_ret
+    mov rdi, [rcx + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .gao_fail
+    xor edi, edi
+    xchg rdi, [gs:ThreadState.current_exception]
+    call obj_decref
+.gao_fail:
+    xor eax, eax
     leave
     ret
 END_FUNC obj_getattr_opt

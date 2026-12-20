@@ -23,8 +23,6 @@ R("TOK_TRUE",     prefix="pf_const")
 R("TOK_FALSE",    prefix="pf_const")
 R("TOK_NONE",     prefix="pf_const")
 R("TOK_ELLIPSIS", prefix="pf_const")
-R("TOK_YIELD",    prefix="pf_yield",
-  note="an expression, not a statement: `x = yield v` receives from send()")
 R("TOK_COLONEQUAL", infix="in_walrus", lbp="BP_WALRUS", rbp="BP_LAMBDA",
   note="right-associative, and its RHS may be a lambda but not a ternary")
 R("TOK_AWAIT",    prefix="pf_await",  rbp="BP_AWAIT",
@@ -46,11 +44,13 @@ R("TOK_TILDE", prefix="pf_unary", rbp="BP_UNARY", aux="UOP_INVERT")
 R("TOK_NOT",   prefix="pf_unary", rbp="BP_NOT",   aux="UOP_NOT",
   note="operand at BP_NOT, below BP_COMPARE: `not a == b` is `not (a == b)`")
 
-# `*` and `**` are prefixes only inside displays and calls; the handlers
-# reject them anywhere else, which is what makes `*x + 1` a syntax error.
+# `*` is a prefix in displays, calls and targets; what else it begins the
+# emitters reject.  `**` is one only where a dict display or a call looks for
+# it, as `yield` is only where a statement or a "(" does: neither has a prefix
+# here, so anywhere else it is a syntax error.
 R("TOK_STAR",       prefix="pf_starred", infix="in_binop",
   lbp="BP_TERM", rbp="BP_TERM", aux="NB_MULTIPLY")
-R("TOK_DOUBLESTAR", prefix="pf_starred", infix="in_binop",
+R("TOK_DOUBLESTAR", infix="in_binop",
   lbp="BP_POWER", rbp="BP_UNARY", aux="NB_POWER",
   note="rbp one level BELOW lbp: right-associative, and its RHS takes a unary")
 

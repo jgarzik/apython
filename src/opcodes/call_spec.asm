@@ -722,6 +722,7 @@ DEF_FUNC_BARE op_call_builtin_method
     PUBLISH_FRAME
     mov r14d, ecx                       ; r14 = nargs (free callee-saved scratch)
     mov rax, [rdi + PyBuiltinObject.func_ptr]
+    mov rdx, rdi                        ; arg3 = the builtin, for a __new__
     mov rdi, r9                         ; arg1 = args_ptr
     mov rsi, r10                        ; arg2 = total_nargs
     call rax

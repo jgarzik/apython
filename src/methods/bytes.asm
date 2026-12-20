@@ -10,6 +10,7 @@
 
 
 ; External functions
+extern mem_fits
 extern str_type
 extern bytes_new
 extern bytearray_type_call
@@ -26,7 +27,8 @@ extern ap_memcmp
 extern obj_decref
 extern str_new_heap
 extern list_new
-extern list_append
+extern list_append_own
+extern list_reverse_values
 extern list_type
 extern tuple_type
 extern set_exception
@@ -131,19 +133,23 @@ DEF_FUNC bytes_method_hex, BH_FRAME
 
     cmp rsi, 2
     jl .bh_no_sep
-    push rdi
-    push rsi
-    mov rdi, [rdi + ARG1]
+    mov rax, [rdi + ARG1]
+    mov [rbp - BH_TMP], rax
+    mov eax, 1
+    cmp rsi, 3
+    jl .bh_have_group
+    mov rdi, [rdi + ARG2]
+    call obj_as_index            ; converted before the separator is looked at
+    ERR_M1 .bh_fail
+.bh_have_group:
+    mov rdi, [rbp - BH_TMP]
+    test rdi, rdi
+    jz .bh_no_sep               ; given bytes_per_sep= alone
+    mov [rbp - BH_GROUP], rax
     call bh_sep_char             ; refuses anything but a 1-char str
-    pop rsi
-    pop rdi
     ERR_M1 .bh_fail
     mov [rbp - BH_SEP], rax
-    cmp rsi, 3
-    jl .bh_no_sep
-    mov rdi, [rdi + 16]
-    call obj_as_index
-    ERR_M1 .bh_fail
+    mov rax, [rbp - BH_GROUP]
     ; A POSITIVE group counts from the right and a negative one from the
     ; left, which is only the same when the length divides: b"abcde"
     ; groups as 61-6263-6465 one way and 6162-6364-65 the other.  Zero
@@ -168,12 +174,11 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     test rcx, rcx
     jz .bh_empty
 
-    ; Allocate temp buffer: 2 chars per byte, plus a separator between groups
     lea rdi, [rcx * 2]
     cmp qword [rbp - BH_SEP], 0
-    jl .bh_sized
-    add rdi, rcx                ; at most one separator per byte
-.bh_sized:
+    jl .bh_plain
+    ; A temporary: 2 digits for each byte, and at most one separator
+    add rdi, rcx
     mov [rbp - BH_HEXLEN], rdi
     call ap_malloc
     mov [rbp - BH_BUF], rax
@@ -189,8 +194,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     cmp r8, rcx
     jge .bh_done
     ; The separator goes before every group but the first.
-    cmp qword [rbp - BH_SEP], 0
-    jl .bh_no_group_sep
     test r8, r8
     jz .bh_no_group_sep
     push rax
@@ -257,6 +260,21 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     mov rdi, [rbp - BH_BUF]
     call ap_free
 
+    mov rax, [rbp - BH_TMP]
+    leave
+    ret
+
+.bh_plain:
+    mov rsi, rdi                ; all of it ASCII
+    extern str_alloc_bytes
+    call str_alloc_bytes
+    mov [rbp - BH_TMP], rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - BH_SELF]
+    mov rdx, [rsi + PyBytesObject.ob_size]
+    add rsi, PyBytesObject.data
+    extern hex_write
+    call hex_write
     mov rax, [rbp - BH_TMP]
     leave
     ret
@@ -2052,8 +2070,13 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     cmp rax, [rbp - BR_BUFSZ]
     jl .br_space_ok
     shl rax, 1
-    mov [rbp - BR_BUFSZ], rax
     mov [rbp - BR_TMP], rcx
+    mov rdi, rax
+    mov rsi, rax
+    call mem_fits
+    ERR_NULL .br_no_memory
+    mov rax, rsi
+    mov [rbp - BR_BUFSZ], rax
     mov rdi, [rbp - BR_BUF]
     mov rsi, rax
     call ap_realloc
@@ -2220,6 +2243,10 @@ DEF_FUNC bytes_method_replace, BR_FRAME
 .br_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
     jmp .br_fail
+.br_no_memory:
+    mov rdi, [rbp - BR_BUF]
+    call ap_free
+    jmp .br_fail
 .br_error:
     SET_EXC exc_TypeError_type, "replace() takes exactly 2 arguments"
 .br_fail:
@@ -2254,9 +2281,8 @@ BSP_SEP    equ 32           ; the separator object, for the refusal
 BSP_SEPV   equ 40           ; resolved sep Value (0 = omitted/None)
 BSP_MAXV   equ 48           ; resolved maxsplit Value (0 = omitted)
 BSP_VIEW   equ BSP_MAXV + Py_buffer_size ; 144
-BSP_ITEM   equ 152          ; a piece, owned, across list_append
-BSP_CUR    equ 160          ; the scan cursor, across the calls
-BSP_SEG    equ 168          ; the segment start, likewise
+BSP_CUR    equ 152          ; the scan cursor, across the calls
+BSP_SEG    equ 160          ; the segment start, likewise
 BSP_FRAME  equ 168          ; + 5 pushes = 208, 16-aligned
 
 DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
@@ -2306,8 +2332,8 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     push r9
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "sep"
-    extern ap_strcmp
-    call ap_strcmp
+    extern str_data_cmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax
@@ -2323,7 +2349,7 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     mov r8, [rax + rcx*8]
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "maxsplit"
-    call ap_strcmp
+    call str_data_cmp
     pop r9
     pop rcx
     test eax, eax
@@ -2435,10 +2461,8 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    mov [rbp - BSP_ITEM], rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - BSP_ITEM]
-    call obj_decref
+    call list_append_own
+    ERR_M1 .bsp_append_failed
     mov rcx, [rbp - BSP_CUR]
     cmp qword [rbp - BSP_MAX], 0
     jl .bsp_ws_scan             ; negative: no limit, never counts down
@@ -2504,10 +2528,8 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    mov [rbp - BSP_ITEM], rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - BSP_ITEM]
-    call obj_decref
+    call list_append_own
+    ERR_M1 .bsp_append_failed
     mov r11, [rbp - BSP_SEG]
     mov rcx, [rbp - BSP_CUR]
 
@@ -2532,10 +2554,8 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     call bytes_from_data
     mov rdi, r13
     mov rsi, rax
-    mov [rbp - BSP_ITEM], rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, [rbp - BSP_ITEM]
-    call obj_decref
+    call list_append_own
+    ERR_M1 .bsp_append_failed
 
     lea rdi, [rbp - BSP_VIEW]
     call PyBuffer_Release
@@ -2585,7 +2605,7 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     mov rsi, r11
     sub rsi, rcx
     sub rsi, r14
-    call .bsp_emit_front
+    call .bsp_emit
     pop r11
     pop rcx
     mov r11, rcx                ; the next piece ends where this one started
@@ -2597,12 +2617,12 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
 .bsp_sepr_head:
     mov rdi, rbx
     mov rsi, r11
-    call .bsp_emit_front
+    call .bsp_emit
     jmp .bsp_split_done
 
 .bsp_wsr_loop:
     ; rsplit() with no separator: the same pieces, but maxsplit counts from
-    ; the right, so collect from the right and insert at the front.
+    ; the right, so collect from the right and reverse the list at the end.
     ; r12 is the length here and doubles as the scan position.
     test r12, r12
     jle .bsp_split_done
@@ -2638,7 +2658,7 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     add rdi, r15
     mov rsi, r12
     sub rsi, r15
-    call .bsp_emit_front
+    call .bsp_emit
     mov r12, r15
     cmp qword [rbp - BSP_MAX], 0
     jl .bsp_wsr_loop            ; negative: no limit, never counts down
@@ -2648,6 +2668,9 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
 .bsp_split_done:
     lea rdi, [rbp - BSP_VIEW]
     call PyBuffer_Release
+    mov rdi, [r13 + PyListObject.ob_item]   ; the pieces came last first
+    mov rsi, [r13 + PyListObject.ob_size]
+    call list_reverse_values
     mov rax, r13
     pop r15
     pop r14
@@ -2673,24 +2696,22 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     mov eax, 1
     ret
 
-;; .bsp_emit_front(rdi = data, rsi = length) -- build a bytes and put it at
-;; the front of the list in r13, through list.insert's own args interface.
-.bsp_emit_front:
+;; .bsp_emit(rdi = data, rsi = length) -- append a bytes of it to r13's list
+.bsp_emit:
+    sub rsp, 8
     call bytes_from_data
-    sub rsp, 32
-    mov [rsp], r13                  ; args[0] = the list
-    mov rcx, [rel v_int_bias]       ; the Value for 0
-    mov [rsp + 8], rcx
-    mov [rsp + 16], rax
-    push rax
-    lea rdi, [rsp + 8]
-    mov esi, 3
-    extern list_method_insert
-    call list_method_insert         ; err: a fresh list and the index 0 cannot be refused
-    pop rdi
-    add rsp, 32
-    call obj_decref
+    mov rdi, r13
+    mov rsi, rax
+    call list_append_own
+    ERR_M1 .bsp_append_failed
+    add rsp, 8
     ret
+
+.bsp_append_failed:
+    lea rsp, [rbp - BSP_FRAME - 40]
+    mov rdi, r13
+    call obj_decref
+    jmp .bsp_fail
 
 .bsp_empty_sep:
     mov rdi, r13                    ; the result list, made just above
@@ -2926,6 +2947,8 @@ DEF_FUNC bytes_method_join, BJ_FRAME
 
     ; Allocate result bytes directly and copy into its payload.
     mov rdi, r13
+    call mem_fits
+    ERR_NULL .bj_fail
     call bytes_new
     mov [rbp - BJ_RES], rax
     lea r15, [rax + PyBytesObject.data]

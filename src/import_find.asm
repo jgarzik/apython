@@ -15,6 +15,7 @@
 %include "object.inc"
 
 %include "posix.inc"
+extern str_intern_cstr
 extern dict_set
 extern dict_set_str
 extern ap_memcpy
@@ -22,7 +23,6 @@ extern ap_strlen
 extern sys_getcwd
 extern ap_memcmp
 extern obj_decref
-extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
 extern list_new
@@ -1207,7 +1207,7 @@ DEF_FUNC import_make_namespace, IMN_FRAME
 ;; str, set, and released -- the shape every dunder store above it uses.
 .imn_set:
     mov [rbp - IMN_KEY], rsi
-    call str_from_cstr_heap
+    call str_intern_cstr
     test rax, rax
     jz .imn_set_done
     mov rdi, [rbp - IMN_DICT]

@@ -16,7 +16,8 @@ extern ap_malloc
 extern ap_memcpy
 extern ap_memcmp
 extern ap_memset
-extern ap_strcmp
+extern str_data_cmp
+extern cstr_data_cmp
 extern obj_decref
 extern obj_incref
 extern obj_richcompare_bool
@@ -107,6 +108,7 @@ DEF_FUNC code_new, CN_FRAME
     mov [r12 + PyCodeObject.co_firstlineno], eax
     mov dword [r12 + PyCodeObject.co_quickened], 0
     mov qword [r12 + PyCodeObject.co_monitoring], 0
+    mov qword [r12 + PyCodeObject.co_perf], 0
 
     ; co_nlocals is DERIVED from the kinds, not taken from the spec: it is the
     ; number of CO_FAST_LOCAL slots, which is exactly len(co_varnames), and
@@ -513,14 +515,14 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; Check for co_kwonlyargcount
     lea rdi, [rel co_attr_kwonlyargcount]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_kwonlyargcount
 
     ; Check for co_argcount
     lea rdi, [rel co_attr_argcount]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_argcount
 
@@ -528,55 +530,32 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; co_localsplusnames this code object keeps, by the parallel kinds string.
     lea rdi, [rel co_attr_varnames]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_varnames
 
     lea rdi, [rel co_attr_cellvars]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_cellvars
 
     lea rdi, [rel co_attr_freevars]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_freevars
-
-    ; co_positions() is a method, not a field.
-    lea rdi, [rel co_attr_positions]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_positions
-
-    ; and so is co_lines(), which dis, trace and inspect all walk.
-    lea rdi, [rel co_attr_lines]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_lines
-
-    ; _varname_from_oparg(i), which is how dis names the operand of
-    ; LOAD_FAST and its family: the oparg indexes co_localsplusnames, not
-    ; co_varnames, so a cell or a free variable is reached by the same number.
-    lea rdi, [rel co_attr_varname]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_varname
 
     ; co_code (and _co_code_adaptive, used by dis(..., adaptive=True)) returns
     ; a despecialized bytes copy of the code object's bytecode.
     lea rdi, [rel co_n_code]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_code
     lea rdi, [rel co_n_code_adaptive]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_code
 
@@ -585,16 +564,9 @@ DEF_FUNC code_getattr, CGA_FRAME
     ; some debuggers, and test_code itself.
     lea rdi, [rel co_n_lnotab]
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .return_lnotab
-
-    ; Check for replace
-    lea rdi, [rel cr_attr_replace]
-    lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
-    test eax, eax
-    jz .return_replace
 
     ; Everything else is a straight field read.  Only three of the seventeen
     ; co_* were reachable from Python, which is most of what inspect,
@@ -606,7 +578,7 @@ DEF_FUNC code_getattr, CGA_FRAME
     jz .cg_not_found
     mov [rbp - CGA_TMP], r8
     lea rsi, [r12 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     mov r8, [rbp - CGA_TMP]
     test eax, eax
     jz .cg_found
@@ -649,17 +621,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     leave
     ret
 
-.return_replace:
-    ; Bound too, for the same reason: `co.replace` names its own code object.
-    call _get_co_replace_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
 .return_lnotab:
     CSTRING rdi, "co_lnotab is deprecated, use co_lines instead."
     extern deprecation_warn
@@ -689,39 +650,6 @@ DEF_FUNC code_getattr, CGA_FRAME
     mov rsi, [rax + PyBytesObject.ob_size]
     call code_despecialize_buf
     mov rax, [rbp - CGA_TMP]
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_lines:
-    call _get_co_lines_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_varname:
-    call _get_varname_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    call method_new
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.return_positions:
-    ; A *bound* method: `code.co_positions()` and `f = code.co_positions`
-    ; must both know which code object they belong to.
-    call _get_co_positions_builtin
-    mov rdi, rax
-    mov rsi, rbx
-    extern method_new
-    call method_new
     pop r12
     pop rbx
     leave
@@ -795,7 +723,7 @@ CPO_L2    equ 64            ; start column, or -1
 CPO_L3    equ 56            ; end column, or -1
 CPO_CUR   equ 120           ; the three-word resume cursor, ascending from here
 CPO_FRAME equ 128           ; + 0 pushes = 128
-DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
+DEF_FUNC code_method_co_positions, CPO_FRAME
     cmp rsi, 1                  ; bound, so self is the only argument
     jne .cpo_args
     mov rdi, [rdi]
@@ -902,6 +830,8 @@ DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
 
 .cpo_done:
     mov rdi, [rbp - CPO_LIST]
+    extern positions_iter_type
+    lea rsi, [rel positions_iter_type]
     call code_list_iterator
     leave
     ret
@@ -916,15 +846,18 @@ DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
     FAIL exc_TypeError_type, "co_positions() takes no arguments", .cpo_failed
 END_FUNC code_method_co_positions
 
-;; code_list_iterator(rdi = owned list) -> iterator, or 0
+;; code_list_iterator(rdi = owned list, rsi = the iterator's type) -> iterator, or 0
 ;; Transfer the temporary list to the iterator and consume our reference.
 CLI_LIST  equ 8
 CLI_ITER  equ 16
 CLI_FRAME equ 16
 DEF_FUNC_LOCAL code_list_iterator, CLI_FRAME
     mov [rbp - CLI_LIST], rdi
+    mov [rbp - CLI_ITER], rsi
     extern list_iter_new
     call list_iter_new
+    mov rcx, [rbp - CLI_ITER]
+    mov [rax + PyObject.ob_type], rcx
     mov [rbp - CLI_ITER], rax
     mov rdi, [rbp - CLI_LIST]
     call obj_decref
@@ -941,7 +874,6 @@ co_n_qualname:    db "co_qualname", 0
 co_n_filename:    db "co_filename", 0
 co_n_consts:      db "co_consts", 0
 co_n_names:       db "co_names", 0
-co_n_localsplusnames: db "co_localsplusnames", 0
 co_n_firstlineno: db "co_firstlineno", 0
 co_n_flags:       db "co_flags", 0
 co_n_nlocals:     db "co_nlocals", 0
@@ -959,7 +891,6 @@ code_attr_table:
     dq co_n_filename,    PyCodeObject.co_filename,    0
     dq co_n_consts,      PyCodeObject.co_consts,      0
     dq co_n_names,       PyCodeObject.co_names,       0
-    dq co_n_localsplusnames, PyCodeObject.co_localsplusnames, 0
     dq co_n_firstlineno, PyCodeObject.co_firstlineno, 1
     dq co_n_flags,       PyCodeObject.co_flags,       1
     dq co_n_nlocals,     PyCodeObject.co_nlocals,     1
@@ -1068,35 +999,7 @@ cr_field_table:
     dq 0, 0, 0
 CR_ROW equ 24
 
-cr_attr_replace: db "replace", 0
-
-section .bss
-_co_positions_cache: resq 1
-_co_lines_cache: resq 1
-_co_replace_cache: resq 1
-_varname_cache: resq 1
-
 section .text
-
-;; ============================================================================
-;; _get_co_replace_builtin() -> rax = the one builtin behind code.replace
-;;
-;; Built on first use and kept: `co.replace` is a bound method made fresh for
-;; each code object, but the callable underneath it is the same one.
-;; ============================================================================
-DEF_FUNC_LOCAL _get_co_replace_builtin
-    mov rax, [rel _co_replace_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel code_method_replace]
-    lea rsi, [rel cr_attr_replace]
-    extern builtin_func_new_kw
-    call builtin_func_new_kw
-    mov [rel _co_replace_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_co_replace_builtin
 
 ;; ============================================================================
 ;; code_tuple_all_str(rdi = PyTupleObject*) -> rax = 0 or -1
@@ -1533,10 +1436,12 @@ DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
     IS_TYPE rax, float_type
     jne .not_float
     cmp rdi, rsi
+    je .eq                      ; a NaN is itself and no other
+    V_FLOAT_BITS_OR rdi, rcx, .ne
+    V_FLOAT_BITS_OR rsi, rcx, .ne
+    cmp rdi, rsi
     jne .ne
-    mov rax, rdi
-    V_TO_F64 rax
-    movq xmm0, rax
+    movq xmm0, rdi
     ucomisd xmm0, xmm0
     jp .ne
     jmp .eq
@@ -2243,7 +2148,7 @@ DEF_FUNC code_method_replace, CR_FRAME
     jz .cr_unknown_kw
     mov [rbp - CR_TMP], r8
     lea rsi, [r13 + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     mov r8, [rbp - CR_TMP]
     test eax, eax
     jz .cr_apply
@@ -2318,17 +2223,17 @@ DEF_FUNC code_method_replace, CR_FRAME
     ; Check the three localsplus name-tuple keywords
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_varnames"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_varnames
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_freevars"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_freevars
     lea rdi, [r13 + PyStrObject.data]
     CSTRING rsi, "co_cellvars"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .cr_set_cellvars
     FAIL exc_TypeError_type, "replace() got an unexpected keyword argument", .cr_fail_spec
@@ -2621,55 +2526,38 @@ END_FUNC code_audit_new
 ;; ============================================================================
 ;; code_despecialize_buf(rdi = buf, rsi = byte_len) -> nothing
 ;;
-;; Reverse in-place bytecode specialization (all 38 specialized opcodes across
-;; CPython slots 6..166 and apython-only slots 200..213) and zero any
-;; inline-cache payload words written into trailing CACHE entries.
+;; Give a copy of bytecode the form that Python code sees: every specialized
+;; opcode is its general one again and every CACHE word is zero.  A general
+;; opcode's are cleared too, since a site may have been specialized before.
+;; ABI: leaf
 ;; ============================================================================
-DEF_FUNC code_despecialize_buf
-    xor rcx, rcx
+DEF_FUNC_BARE code_despecialize_buf
+    xor ecx, ecx
     lea r8, [rel cd_base_op]
-    lea r9, [rel cd_cache_bytes]
-.cdb_loop:
+    lea r9, [rel op_meta]
+.next:
     lea rdx, [rcx + 2]
     cmp rdx, rsi
-    ja .cdb_done
+    ja .done
     movzx eax, byte [rdi + rcx]
-    cmp eax, 95                         ; STORE_ATTR backoff counter in CACHE
-    je .cdb_zero8
-    cmp eax, 171                        ; CALL backoff counter in CACHE
-    je .cdb_zero6
     movzx r10d, byte [r8 + rax]
     test r10d, r10d
-    jz .cdb_next
+    jz .general
     mov byte [rdi + rcx], r10b
-    movzx r10d, byte [r9 + rax]
-    test r10d, r10d
-    jz .cdb_next
-    ; Zero r10 bytes starting at rdi + rcx + 2, clamped to rsi.
-    lea r11, [rcx + 2]
-.cdb_zloop:
-    cmp r11, rsi
-    jae .cdb_zdone
-    mov byte [rdi + r11], 0
-    inc r11
-    dec r10d
-    jnz .cdb_zloop
-.cdb_zdone:
-    mov rcx, r11
-    jmp .cdb_loop
-.cdb_zero8:
-    mov r10d, 8
-    lea r11, [rcx + 2]
-    jmp .cdb_zloop
-.cdb_zero6:
-    mov r10d, 6
-    lea r11, [rcx + 2]
-    jmp .cdb_zloop
-.cdb_next:
-    add rcx, 2
-    jmp .cdb_loop
-.cdb_done:
-    leave
+    mov eax, r10d
+.general:
+    movzx r10d, byte [r9 + rax*4]   ; cache word count at op_meta[op].cache (+0)
+    mov rcx, rdx
+    lea r10, [rdx + r10*2]
+    cmp r10, rsi
+    cmova r10, rsi
+.clear:
+    cmp rcx, r10
+    jae .next
+    mov byte [rdi + rcx], 0
+    inc rcx
+    jmp .clear
+.done:
     ret
 END_FUNC code_despecialize_buf
 
@@ -2681,7 +2569,7 @@ cd_base_op:
     db 122,   0, 122,   0,   0,  25,  25, 171, 171,   0,   0,   0, 171, 171,   0,   0  ;  16.. 31
     db   0,   0, 171,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
     db   0,   0,   0,   0,   0,   0,   0,   0,   0, 107, 107,   0,   0,   0,  93,   0  ;  48.. 63
-    db  93,   0,   0,   0,   0,   0,   0,   0,   0, 106,   0,   0, 106, 106,   0,   0  ;  64.. 79
+    db  93,   0,   0,   0,   0,   0,   0,   0,   0, 106,   0,   0, 106, 106, 106,   0  ;  64.. 79
     db   0, 106, 106,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
     db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0, 116  ;  96..111
     db 116,  95,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 112..127
@@ -2693,32 +2581,16 @@ cd_base_op:
     db 122, 122, 107, 107, 107, 107, 124, 125, 124, 125, 100, 122, 122,  93, 171, 107  ; 208..223
     db 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107,   0,   0  ; 224..239
     db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
-; Trailing CACHE byte count to zero for specialized opcodes 0..255.
-cd_cache_bytes:
-    db   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   2,   0,   0,   2,   2,   0  ;   0.. 15
-    db   2,   0,   2,   0,   0,   2,   2,   6,   6,   0,   0,   0,   6,   6,   0,   0  ;  16.. 31
-    db   0,   0,   6,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   0,   2,   0  ;  48.. 63
-    db   2,   0,   0,   0,   0,   0,   0,   0,   0,  18,   0,   0,  18,  18,   0,   0  ;  64.. 79
-    db   0,  18,  18,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   8  ;  96..111
-    db   8,   8,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 112..127
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 128..143
-    db   0,   0,   0,   0,   8,   0,   0,   0,   0,   8,   0,   0,   0,   0,   0,   0  ; 144..159
-    db   2,   2,   0,   0,   0,   0,   2,   2,   0,   0,   0,   0,   0,   0,   0,   0  ; 160..175
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 176..191
-    db   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   2,   2,   2,   2,   2,   2  ; 192..207
-    db   2,   2,   2,   2,   2,   2,   0,   0,   0,   0,   0,   2,   2,   2,   6,   2  ; 208..223
-    db   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   0,   0  ; 224..239
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
 section .text
 
 ;; ============================================================================
 ;; code.co_lines() -> an iterator of (start, end, lineno)
-DEF_FUNC_LOCAL code_method_co_lines
+DEF_FUNC code_method_co_lines
     call code_lines_list
     ERR_NULL .out
     mov rdi, rax
+    extern line_iter_type
+    lea rsi, [rel line_iter_type]
     call code_list_iterator
 .out:
     leave
@@ -3037,25 +2909,6 @@ cbl_pair:
 END_FUNC code_build_lnotab
 
 ;; ============================================================================
-;; _get_co_lines_builtin() -> rax = the co_lines builtin, borrowed
-;;
-;; Made once and cached, the way the co_positions one is.
-;; ============================================================================
-DEF_FUNC_LOCAL _get_co_lines_builtin
-    mov rax, [rel _co_lines_cache]
-    test rax, rax
-    jnz .gcl_ret
-    lea rdi, [rel code_method_co_lines]
-    lea rsi, [rel co_attr_lines]
-    extern builtin_func_new
-    call builtin_func_new
-    mov [rel _co_lines_cache], rax
-.gcl_ret:
-    leave
-    ret
-END_FUNC _get_co_lines_builtin
-
-;; ============================================================================
 ;; code_method_varname_from_oparg(args, nargs) -> rax = a Value
 ;;   -- code._varname_from_oparg(i)
 ;;
@@ -3067,7 +2920,7 @@ END_FUNC _get_co_lines_builtin
 ;; Out of range is an IndexError, which is what PyTuple_GetItem raises there.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
+DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
     jne .vfo_argerr
@@ -3099,37 +2952,5 @@ DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligne
     ret
 END_FUNC code_method_varname_from_oparg
 
-;; ============================================================================
-;; _get_varname_builtin() -> rax = the _varname_from_oparg builtin, borrowed
-;; ============================================================================
-DEF_FUNC_LOCAL _get_varname_builtin
-    mov rax, [rel _varname_cache]
-    test rax, rax
-    jnz .gvn_ret
-    lea rdi, [rel code_method_varname_from_oparg]
-    lea rsi, [rel co_attr_varname]
-    call builtin_func_new
-    mov [rel _varname_cache], rax
-.gvn_ret:
-    leave
-    ret
-END_FUNC _get_varname_builtin
-
-;; _get_co_positions_builtin() -> rax = PyBuiltinObject* (cached)
-DEF_FUNC_LOCAL _get_co_positions_builtin
-    mov rax, [rel _co_positions_cache]
-    test rax, rax
-    jnz .ret
-    lea rdi, [rel code_method_co_positions]
-    lea rsi, [rel co_attr_positions]
-    call builtin_func_new
-    mov [rel _co_positions_cache], rax
-.ret:
-    leave
-    ret
-END_FUNC _get_co_positions_builtin
 
 section .rodata
-co_attr_positions: db "co_positions", 0
-co_attr_lines: db "co_lines", 0
-co_attr_varname: db "_varname_from_oparg", 0

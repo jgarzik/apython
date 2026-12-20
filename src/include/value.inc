@@ -22,12 +22,10 @@
 ;   * Non-NaN doubles span raw bits [0, 0xFFF0000000000000].  Adding 2^48
 ;     maps them to [0x0001000000000000, 0xFFF1000000000000], which collides
 ;     with neither pointer space nor tag space.
-;   * NaN purification: raw double bits >= V_NAN_LIM (0xFFF1000000000000)
-;     are negative NaNs whose encoding would land in tag space.  That set
-;     includes x86's default QNaN (0xFFF8000000000000, produced by inf-inf,
-;     0*inf, inf/inf).  They are canonicalized to V_CANON_NAN before
-;     encoding.  CPython renders every NaN as "nan" regardless of sign or
-;     payload, so this is unobservable from Python.
+;   * A NaN is a heap PyFloatObject, never an immediate.  An immediate is
+;     identified by its value, but two NaNs are different objects, and
+;     `x in [x]` depends on it; a negative NaN would land in tag space as
+;     well.  The object keeps the sign and the payload.
 ;   * Integers use a bias so that encode is one ADD and decode one SUB.
 ;     Immediate range is [-2^50, 2^50); anything wider becomes a heap
 ;     PyIntObject (Python ints are arbitrary precision anyway).
@@ -49,8 +47,9 @@
 V_F64_OFF     equ 0x0001000000000000   ; float bias (2^48)
 V_PTR_LIM     equ 0x0001000000000000   ; v < this  => pointer or NULL
 V_PTR_MAX_M1  equ 0x0000FFFFFFFFFFFE   ; (v-1) <= this => non-NULL pointer
-V_NAN_LIM     equ 0xFFF1000000000000   ; raw double bits >= this need purifying
-V_CANON_NAN   equ 0x7FF8000000000000   ; canonical quiet NaN
+V_INF_X2      equ 0xFFE0000000000000   ; 2*bits above this => NaN, either sign
+V_NAN_LIM     equ 0xFFF1000000000000   ; raw double bits >= this hit tag space
+V_CANON_NAN   equ 0x7FF8000000000000   ; what V_FROM_F64_TMP makes of those
 V_SLEEP_LO    equ 0xFFF2000000000000   ; async sleep sentinel base
 V_IOWAIT_LO   equ 0xFFF3000000000000   ; async io-wait sentinel base
 V_INT_LO          equ 0xFFF8000000000000   ; v >= this => int immediate
@@ -72,6 +71,7 @@ VH_INT_LO     equ 0xFFF8
 %ifndef VALUE_INC_NO_EXTERN
 extern v_f64_off
 extern v_ptr_max_m1
+extern v_inf_x2
 extern v_nan_lim
 extern v_canon_nan
 extern v_int_lo
@@ -82,6 +82,7 @@ extern v_sleep_lo
 extern v_iowait_lo
 extern val_from_i64
 extern val_from_i64_p
+extern val_box_f64_p
 %endif
 
 ; Return-kind constants for int_unwrap(rdi = Value) -> (rdi, edx):
@@ -140,17 +141,75 @@ INT_KIND_GMP  equ 2
 ; CONVERSION
 ; ==========================================================================
 
-; Raw IEEE-754 double bits -> Value.  Purifies tag-space NaNs.
+; Raw IEEE-754 double bits -> an OWNED Value.  A NaN becomes a new heap float,
+; so the result has to be stored, returned or DECREF_V'd like any other
+; reference.  Preserves every register but %1 and %2; never fails.
 %macro V_FROM_F64 2             ; %1 = bits in/value out, %2 = scratch
+%ifdef FLOAT_STRESS
+    jmp %%box                   ; every float a heap float: see Makefile
+%else
+    lea %2, [%1 + %1]           ; shifts the sign out
+    cmp %2, [rel v_inf_x2]
+    ja %%box
+    add %1, [rel v_f64_off]
+%endif
+%%done:
+    COLD_BEGIN
+%%box:
+    push %1                     ; the bits in, the Value out
+    call val_box_f64_p
+    pop %1
+    jmp %%done
+    COLD_END
+%endmacro
+
+; The same for a Value that only lives as an argument to something that reads
+; the number -- a repr, a hash, a comparison.  Owns nothing and never
+; allocates, so a NaN has no identity here and a negative one loses its sign.
+%macro V_FROM_F64_TMP 2         ; %1 = bits in/value out, %2 = scratch
     mov %2, [rel v_canon_nan]
     cmp %1, [rel v_nan_lim]
     cmovae %1, %2
     add %1, [rel v_f64_off]
 %endmacro
 
-; Value (known float) -> raw IEEE-754 double bits.
+; Value (known float IMMEDIATE) -> raw IEEE-754 double bits.
 %macro V_TO_F64 1               ; %1 = value in / bits out
     sub %1, [rel v_f64_off]
+%endmacro
+
+; Value -> raw double bits, branching to %3 with %1 intact unless it is a
+; float: an immediate, a heap NaN or an instance of a float subclass.  The
+; EXACT form refuses the subclass.  Borrows the reference.
+%macro V_FLOAT_BITS_OR 3        ; %1 = value in / bits out, %2 = scratch, %3 = label
+    V_IS_FLOAT %1, %2
+    jb %%imm
+    V_TEST_PTR %1, %2
+    ja %3
+    mov %2, [%1 + PyObject.ob_type]
+    test qword [%2 + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
+    jz %3
+    mov %1, [%1 + PyFloatObject.value]
+    jmp %%done
+%%imm:
+    V_TO_F64 %1
+%%done:
+%endmacro
+
+%macro V_EXACT_FLOAT_BITS_OR 3  ; %1 = value in / bits out, %2 = scratch, %3 = label
+    V_IS_FLOAT %1, %2
+    jb %%imm
+    V_TEST_PTR %1, %2
+    ja %3
+    extern float_type
+    lea %2, [rel float_type]
+    cmp [%1 + PyObject.ob_type], %2
+    jne %3
+    mov %1, [%1 + PyFloatObject.value]
+    jmp %%done
+%%imm:
+    V_TO_F64 %1
+%%done:
 %endmacro
 
 ; int64 -> Value, branching to %3 when the value does not fit the immediate
@@ -276,6 +335,9 @@ INT_KIND_GMP  equ 2
 ;;              either cold call, for lazily-published leaf handlers.  Uses
 ;;              scratch, or r11 when RCF_SAVED (scratch is restored first).
 ;;
+;; RCF_CONST    INC: the object is a code constant, so sample remote loads to
+;;              find the contended ones (rc_share_const_p).  Needs r15.
+;;
 ;; DEC's owner-zero path calls obj_decref_local_zero, which clobbers every
 ;; caller-saved register (rdi too, unless RCF_KEEPRDI).
 ;; --------------------------------------------------------------------------
@@ -283,6 +345,7 @@ INT_KIND_GMP  equ 2
 %define RCF_SAVED   2
 %define RCF_KEEPRDI 4
 %define RCF_LEAF    8
+%define RCF_CONST   16
 
 ; disp_ip publication for RCF_LEAF (internal to _RC_DEC).
 %macro _RC_LEAF_PUBLISH 2       ; %1 scratch, %2 RCF_*
@@ -320,6 +383,25 @@ INT_KIND_GMP  equ 2
     __?SECT?__
 %endmacro
 
+; A remote load of a code constant: every RC_CONST_SAMPLE-th asks for the
+; constant to be sharded.  Internal to _RC_INC; preserves all GPRs.
+RC_CONST_SAMPLE equ 64
+%macro _RC_SAMPLE_CONST 2       ; %1 object reg, %2 RCF_*
+%if (%2) & RCF_CONST
+    inc dword [r15 + ThreadState.ts_const_tick]
+    test dword [r15 + ThreadState.ts_const_tick], RC_CONST_SAMPLE - 1
+    jnz %%no
+    push rdi
+    push rdi                    ; twice: rsp stays 16-aligned
+    mov rdi, %1
+    extern rc_share_const_p
+    call rc_share_const_p
+    pop rdi
+    pop rdi
+%%no:
+%endif
+%endmacro
+
 %ifndef NO_COLD_SPLIT
 ; Hot path: owner and immortal objects never leave the caller's code; the
 ; remote and sharded arms and the dealloc calls live in .text.unlikely.
@@ -341,6 +423,7 @@ INT_KIND_GMP  equ 2
     je %%sharded
     HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    _RC_SAMPLE_CONST %1, %5
     jmp %%done
 %%sharded:
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
@@ -438,6 +521,7 @@ INT_KIND_GMP  equ 2
     je %%sharded
     HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    _RC_SAMPLE_CONST %1, %5
     jmp %%done
 %%sharded:
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
@@ -518,6 +602,11 @@ INT_KIND_GMP  equ 2
 ; Handler-only form: reads ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro INCREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
     _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE
+%endmacro
+
+; INCREF_V_VM for a Value just read from co_consts.
+%macro INCREF_CONST_VM 2        ; %1 = value, %2 = scratch (clobbered)
+    _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE | RCF_CONST
 %endmacro
 
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label

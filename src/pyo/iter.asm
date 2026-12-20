@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "statictype.inc"
 %include "opcodes.inc"
 extern set_exception
 global range_new_v
@@ -268,7 +269,7 @@ END_FUNC tuple_iter_dealloc
 ;; tuple_tp_iter(PyTupleObject *tuple) -> PyTupleIterObject*
 ;; tp_iter for tuple type
 ;; ============================================================================
-DEF_FUNC_BARE_LOCAL tuple_tp_iter
+DEF_FUNC_BARE tuple_tp_iter
     jmp tuple_iter_new
 END_FUNC tuple_tp_iter
 
@@ -867,11 +868,28 @@ DEF_FUNC_LOCAL range_obj_mp_subscript, RMS_FRAME
     ; the Value with V_PACK, which clobbers the register the tag was in.
     mov rax, rsi
     V_TEST_PTR rax, rcx
-    ja .rms_int                     ; an immediate can only be an index
+    ja .rms_immediate
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel slice_type]
     cmp rcx, rdx
     je .rms_slice
+    mov rcx, [rcx + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .rms_refuse
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    jne .rms_int
+.rms_refuse:
+    mov rdx, rsi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "range indices must be integers or slices, not %T"
+    extern exc_format
+    call exc_format
+    pop rbx
+    leave
+    ret
+.rms_immediate:
+    V_IS_INT rax, rcx
+    jb .rms_refuse
 
 .rms_int:
     cmp qword [rbx + PyRangeObject.wide], 0
@@ -1740,21 +1758,6 @@ DEF_FUNC range_method_count, RMC_FRAME
     leave
     ret
 END_FUNC range_method_count
-
-;; The three fields, as getset descriptors.  A range is immutable, so there
-;; is no setter.
-%macro DEF_RANGE_GETTER 1
-DEF_FUNC range_get_%1
-    ; The Value, not the int64 beside it: a wide bound has no int64.
-    mov rax, [rdi + PyRangeObject.v%1]
-    INCREF_V rax, rcx
-    leave
-    ret
-END_FUNC range_get_%1
-%endmacro
-DEF_RANGE_GETTER start
-DEF_RANGE_GETTER stop
-DEF_RANGE_GETTER step
 
 ;; The by-name protocol.  range answered `hasattr(range, "index")` and
 ;; `hasattr(range, "__getitem__")` with False, because range_obj_type had no
@@ -2913,12 +2916,29 @@ END_FUNC init_iter_types
 section .rodata
 
 list_iter_name: db "list_iterator", 0
+line_iter_name: db "line_iterator", 0
+positions_iter_name: db "positions_iterator", 0
 tuple_iter_name: db "tuple_iterator", 0
 range_iter_name: db "range_iterator", 0
 longrange_iter_name: db "longrange_iterator", 0
 range_obj_name: db "range", 0
 
 section .data
+;; What code.co_lines() and co_positions() answer with: a list iterator of a
+;; type of its own, over tuples made in advance.
+%macro CODE_ITER_TYPE 2         ; type, its name
+TYPE_BEGIN %1, %2, PyListIterObject_size
+    TYPE_SLOT tp_dealloc, list_iter_dealloc
+    TYPE_SLOT tp_iter, iter_self
+    TYPE_SLOT tp_iternext, list_iter_next
+    TYPE_SLOT tp_flags, TYPE_FLAG_HAVE_GC
+    TYPE_SLOT tp_traverse, iter_traverse_one
+    TYPE_SLOT tp_clear, iter_clear_one
+TYPE_END
+%endmacro
+CODE_ITER_TYPE line_iter_type, line_iter_name
+CODE_ITER_TYPE positions_iter_type, positions_iter_name
+
 ; List iterator type
 align 8
 global list_iter_type

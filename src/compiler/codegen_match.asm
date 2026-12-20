@@ -135,6 +135,16 @@ DEF_FUNC cg_s_match, SM_FRAME
     call ast_at
     mov ecx, [rax + AstNode.lineno]
     mov [rbp - SM_CLINE], rcx
+    ; Only the last case, or a guarded one, may match everything.
+    mov rcx, [rbp - SM_I]
+    inc rcx
+    xor edx, edx
+    cmp rcx, [rbp - SM_N]
+    setae dl
+    cmp dword [rax + AstNode.b], 0
+    setne cl
+    or dl, cl
+    mov [rbx + Comp.pat_irref], edx
     mov esi, [rax + AstNode.a]          ; case pattern
     mov rdi, rbx
     lea rdx, [rbp - SM_NAMES]
@@ -142,23 +152,6 @@ DEF_FUNC cg_s_match, SM_FRAME
     call pat_validate
     test eax, eax
     jz .fail
-    cmp eax, 2                          ; irrefutable?
-    jne .case_irref_ok
-    mov rdi, rbx
-    mov rsi, [rbp - SM_CASE]
-    call ast_at
-    cmp dword [rax + AstNode.b], 0      ; guarded cases are refutable
-    jne .case_irref_ok
-    mov rcx, [rbp - SM_I]
-    inc rcx
-    cmp rcx, [rbp - SM_N]
-    jae .case_irref_ok
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    CSTRING rdx, "wildcard or name capture makes remaining patterns unreachable"
-    call comp_error_node
-    jmp .fail
-.case_irref_ok:
 
     mov rdi, r12
     call cg_label_new
@@ -2025,6 +2018,44 @@ DEF_FUNC_LOCAL pat_emit_bind, PEB_FRAME
 END_FUNC pat_emit_bind
 
 ;; ============================================================================
+;; pat_name_error(rdi = Comp *c, rsi = const char *before, rdx = a str the
+;;                compilation owns, rcx = const char *after, r8d = node)
+;;   -> eax = 0
+;; Record a SyntaxError at the node with the str between the two texts.
+;; ============================================================================
+PNE_COMP  equ 8
+PNE_NAME  equ 16
+PNE_AFTER equ 24
+PNE_NODE  equ 32
+PNE_MSG   equ 40
+PNE_FRAME equ 48
+DEF_FUNC_LOCAL pat_name_error, PNE_FRAME
+    mov [rbp - PNE_COMP], rdi
+    mov [rbp - PNE_NAME], rdx
+    mov [rbp - PNE_AFTER], rcx
+    mov [rbp - PNE_NODE], r8
+    extern comp_msg_start
+    call comp_msg_start
+    mov [rbp - PNE_MSG], rax
+    mov rdi, rax
+    extern comp_msg_cstr
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - PNE_NAME]
+    extern comp_msg_name
+    call comp_msg_name
+    mov rdi, rax
+    mov rsi, [rbp - PNE_AFTER]
+    call comp_msg_cstr
+    mov rdi, [rbp - PNE_COMP]
+    mov esi, [rbp - PNE_NODE]
+    mov rdx, [rbp - PNE_MSG]
+    call comp_error_node
+    leave
+    ret
+END_FUNC pat_name_error
+
+;; ============================================================================
 ;; pat_add_name(Comp *c, uint32_t node, PyStrObject *name,
 ;;              uint64_t *names, uint64_t *nnames_ptr) -> eax = 1 ok, 0 err
 ;; Append `name` to `names`, rejecting duplicate bindings in the same pattern.
@@ -2073,9 +2104,11 @@ DEF_FUNC_LOCAL pat_add_name, PAN_FRAME
     jmp .ret
 .dup:
     mov rdi, rbx
-    mov esi, [rbp - PAN_NODE]
-    CSTRING rdx, "multiple assignments to name in pattern"
-    call comp_error_node
+    CSTRING rsi, "multiple assignments to name '"
+    mov rdx, [rbp - PAN_NAME]
+    CSTRING rcx, "' in pattern"
+    mov r8d, [rbp - PAN_NODE]
+    call pat_name_error
     xor eax, eax
     jmp .ret
 .too_many:
@@ -2093,9 +2126,48 @@ DEF_FUNC_LOCAL pat_add_name, PAN_FRAME
 END_FUNC pat_add_name
 
 ;; ============================================================================
+;; pat_unreachable(rdi = Comp *c, esi = a capture or wildcard node) -> eax = 0
+;; Record the SyntaxError for a pattern that takes everything where others
+;; follow it.
+;; ============================================================================
+PUN_NODE  equ 8
+PUN_FRAME equ 8           ; + 1 push = 16
+DEF_FUNC_LOCAL pat_unreachable, PUN_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - PUN_NODE], rsi
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .wildcard                    ; `_`, which binds nothing
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    CSTRING rsi, "name capture '"
+    mov rdx, rax
+    CSTRING rcx, "' makes remaining patterns unreachable"
+    mov r8d, [rbp - PUN_NODE]
+    call pat_name_error
+    pop rbx
+    leave
+    ret
+.wildcard:
+    mov rdi, rbx
+    mov esi, [rbp - PUN_NODE]
+    CSTRING rdx, "wildcard makes remaining patterns unreachable"
+    call comp_error_node
+    pop rbx
+    leave
+    ret
+END_FUNC pat_unreachable
+
+;; ============================================================================
 ;; pat_validate(Comp *c, uint32_t pat, uint64_t *names, uint64_t *nnames_ptr)
-;;   -> eax = 0 error (reported via comp_error_node), 1 refutable, 2 irrefutable
+;;   -> eax = 1, or 0 after recording the SyntaxError
 ;; Validate PEP 634 static rules and collect unique bound names into `names`.
+;; Comp.pat_irref says whether the pattern may match everything: a pattern
+;; inside a sequence, mapping or class always may, and an alternative only in
+;; the last place of an or-pattern that may itself.
 ;; ============================================================================
 PV2_PAT   equ 32
 PV2_NAMES equ 40
@@ -2104,7 +2176,8 @@ PV2_I     equ 56
 PV2_N     equ 64
 PV2_SEEN  equ 72
 PV2_KEY   equ 80
-PV2_IRREF equ 88
+PV2_J     equ 88
+PV2_ATTR  equ 96
 PV2_FRAME equ 104         ; + 3 pushes = 128, 16-aligned
 DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     push rbx
@@ -2121,7 +2194,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     cmp ecx, AST_PAT_CAPTURE
     je .v_capture
     cmp ecx, AST_PAT_VALUE
-    je .v_refutable
+    je .v_value
     cmp ecx, AST_PAT_AS
     je .v_as
     cmp ecx, AST_PAT_OR
@@ -2132,12 +2205,14 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     je .v_mapping
     cmp ecx, AST_PAT_CLASS
     je .v_class
-    jmp .v_refutable
+    jmp .v_ok
 
 .v_capture:
+    cmp dword [rbx + Comp.pat_irref], 0
+    je .v_unreachable
     mov esi, [rax + AstNode.a]
     test esi, esi
-    jz .v_irrefutable                   ; wildcard '_'
+    jz .v_ok                            ; wildcard '_'
     mov rdi, rbx
     call ast_obj_at
     mov rdi, rbx
@@ -2146,12 +2221,29 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rcx, [rbp - PV2_NAMES]
     mov r8, [rbp - PV2_NPTR]
     call pat_add_name
-    test eax, eax
-    jz .v_fail
-    jmp .v_irrefutable
+    jmp .v_ret
+.v_value:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_JOINEDSTR
+    jne .v_ok
+    CSTRING rdx, "patterns may only match literals and attribute lookups"
+    jmp .v_refuse
+.v_two_stars:
+    CSTRING rdx, "multiple starred names in sequence pattern"
+.v_refuse:
+    mov rdi, rbx
+    mov esi, [rbp - PV2_PAT]
+    call comp_error_node
+    jmp .v_fail
+.v_unreachable:
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call pat_unreachable
+    jmp .v_ret
 
 .v_as:
-    mov qword [rbp - PV2_IRREF], 1      ; `_ as name` is irrefutable
     mov esi, [rax + AstNode.a]
     test esi, esi
     jz .v_as_name
@@ -2161,9 +2253,6 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     call pat_validate
     test eax, eax
     jz .v_fail
-    cmp eax, 2
-    je .v_as_name
-    mov qword [rbp - PV2_IRREF], 0
 .v_as_name:
     mov rdi, rbx
     mov rsi, [rbp - PV2_PAT]
@@ -2177,11 +2266,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rcx, [rbp - PV2_NAMES]
     mov r8, [rbp - PV2_NPTR]
     call pat_add_name
-    test eax, eax
-    jz .v_fail
-    cmp qword [rbp - PV2_IRREF], 0
-    jne .v_irrefutable
-    jmp .v_refutable
+    jmp .v_ret
 
 .v_or:
     mov rdi, rbx
@@ -2192,13 +2277,15 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     jmp .v_ret
 
 .v_seq:
+    cmp byte [rax + AstNode.subkind], 0
+    jne .v_two_stars
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - PV2_N], rcx
     mov qword [rbp - PV2_I], 0
 .v_seq_loop:
     mov rax, [rbp - PV2_I]
     cmp rax, [rbp - PV2_N]
-    jae .v_refutable
+    jae .v_ok
     mov rdi, rbx
     mov rsi, [rbp - PV2_PAT]
     call ast_at
@@ -2210,6 +2297,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rsi, rax
     mov rdx, [rbp - PV2_NAMES]
     mov rcx, [rbp - PV2_NPTR]
+    mov dword [rbx + Comp.pat_irref], 1
     call pat_validate
     test eax, eax
     jz .v_fail
@@ -2220,10 +2308,44 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - PV2_N], rcx
     mov qword [rbp - PV2_I], 0
+.v_attr_loop:
+    ; No two of the attributes may be the same.
+    mov rdi, [rbp - PV2_I]
+    call .v_attr
+    test rax, rax
+    jz .v_attr_next
+    mov [rbp - PV2_ATTR], rax
+    mov rax, [rbp - PV2_I]
+    mov [rbp - PV2_J], rax
+.v_attr_other:
+    inc qword [rbp - PV2_J]
+    mov rdi, [rbp - PV2_J]
+    cmp rdi, [rbp - PV2_N]
+    jae .v_attr_next
+    call .v_attr
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - PV2_ATTR]
+    add rsi, PyStrObject.data
+    call ap_strcmp
+    test eax, eax
+    jnz .v_attr_other
+    mov rdi, rbx
+    CSTRING rsi, "attribute name repeated in class pattern: "
+    mov rdx, [rbp - PV2_ATTR]
+    CSTRING rcx, ""
+    mov r8d, [rbp - PV2_KEY]
+    call pat_name_error
+    jmp .v_fail
+.v_attr_next:
+    inc qword [rbp - PV2_I]
+    mov rax, [rbp - PV2_I]
+    cmp rax, [rbp - PV2_N]
+    jb .v_attr_loop
+    mov qword [rbp - PV2_I], 0
 .v_cls_loop:
     mov rax, [rbp - PV2_I]
     cmp rax, [rbp - PV2_N]
-    jae .v_refutable
+    jae .v_ok
     mov rdi, rbx
     mov rsi, [rbp - PV2_PAT]
     call ast_at
@@ -2243,6 +2365,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rsi, r12
     mov rdx, [rbp - PV2_NAMES]
     mov rcx, [rbp - PV2_NPTR]
+    mov dword [rbx + Comp.pat_irref], 1
     call pat_validate
     test eax, eax
     jz .v_fail
@@ -2271,6 +2394,8 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_at
+    cmp byte [rax + AstNode.kind], AST_JOINEDSTR
+    je .v_map_badkey
     cmp byte [rax + AstNode.kind], AST_CONST
     jne .v_map_knext
     mov esi, [rax + AstNode.a]
@@ -2302,11 +2427,32 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
 .v_map_dupkey:
     mov rdi, [rbp - PV2_SEEN]
     call obj_decref
+    ; The message has the key's repr, which the compilation keeps until the
+    ; message is read.
+    mov rdi, r12
+    extern obj_repr
+    call obj_repr
+    ERR_NULL .v_fail            ; too long an int, for one; left pending
     mov rdi, rbx
-    mov esi, [rbp - PV2_KEY]
-    CSTRING rdx, "mapping pattern checks duplicate key"
-    call comp_error_node
+    mov rsi, rax
+    extern ast_obj
+    call ast_obj
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov r12, rax
+    CSTRING rsi, "mapping pattern checks duplicate key ("
+    CSTRING rcx, ")"
+    mov rdx, r12
+    mov r8, [rbp - PV2_PAT]
+    mov rdi, rbx
+    call pat_name_error
     jmp .v_fail
+.v_map_badkey:
+    mov rdi, [rbp - PV2_SEEN]
+    call obj_decref
+    CSTRING rdx, "mapping pattern keys may only match literals and attribute lookups"
+    jmp .v_refuse
 .v_map_kdone:
     mov rdi, [rbp - PV2_SEEN]
     call obj_decref
@@ -2329,6 +2475,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rsi, rax
     mov rdx, [rbp - PV2_NAMES]
     mov rcx, [rbp - PV2_NPTR]
+    mov dword [rbx + Comp.pat_irref], 1
     call pat_validate
     test eax, eax
     jz .v_fail
@@ -2340,7 +2487,7 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     call ast_at
     mov esi, [rax + AstNode.b]
     test esi, esi
-    jz .v_refutable
+    jz .v_ok
     mov rdi, rbx
     call ast_obj_at
     mov rdi, rbx
@@ -2349,14 +2496,9 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     mov rcx, [rbp - PV2_NAMES]
     mov r8, [rbp - PV2_NPTR]
     call pat_add_name
-    test eax, eax
-    jz .v_fail
-    jmp .v_refutable
-
-.v_irrefutable:
-    mov eax, 2
     jmp .v_ret
-.v_refutable:
+
+.v_ok:
     mov eax, 1
     jmp .v_ret
 .v_fail:
@@ -2367,11 +2509,43 @@ DEF_FUNC_LOCAL pat_validate, PV2_FRAME
     pop rbx
     leave
     ret
+
+; .v_attr(rdi = the index of a child of the class pattern) -> rax = the name
+; of the attribute it matches, with that pattern in PV2_KEY, or 0 for one by
+; position or past the end
+.v_attr:
+    sub rsp, 8
+    cmp rdi, [rbp - PV2_N]
+    jae .v_attr_none
+    mov r12, rdi
+    mov rdi, rbx
+    mov rsi, [rbp - PV2_PAT]
+    call ast_at
+    mov rsi, rax
+    mov rdx, r12
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_KEYWORD
+    jne .v_attr_none
+    mov ecx, [rax + AstNode.b]
+    mov [rbp - PV2_KEY], rcx
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    add rsp, 8
+    ret
+.v_attr_none:
+    xor eax, eax
+    add rsp, 8
+    ret
 END_FUNC pat_validate
 
 ;; ============================================================================
 ;; pat_validate_or(Comp *c, uint32_t pat, uint64_t *names, uint64_t *nnames_ptr)
-;;   -> eax = 0 error, 1 refutable, 2 irrefutable
+;;   -> eax = 1, or 0 after recording the SyntaxError
 ;; Validate an OR pattern: reject irrefutable non-final branches and require
 ;; every alternative to bind the exact same set of names.
 ;; ============================================================================
@@ -2383,7 +2557,7 @@ PVO_I     equ 64
 PVO_START equ 72
 PVO_CNT0  equ 80
 PVO_ALTN  equ 88
-PVO_LAST  equ 96
+PVO_IRREF equ 96          ; Comp.pat_irref, for the last alternative
 PVO_J     equ 104
 PVO_K     equ 112
 PVO_ALT   equ 120 + PAT_MAX_BINDS * 8
@@ -2399,6 +2573,9 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
 
     mov rax, [rcx]
     mov [rbp - PVO_START], rax
+    mov eax, [rbx + Comp.pat_irref]
+    mov [rbp - PVO_IRREF], rax
+    mov dword [rbx + Comp.pat_irref], 0
     mov rdi, rbx
     call ast_at
     mov ecx, [rax + AstNode.nchild]
@@ -2417,12 +2594,6 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
     call pat_validate
     test eax, eax
     jz .fail
-    mov [rbp - PVO_LAST], rax
-    cmp eax, 2
-    jne .alt0_ok
-    cmp qword [rbp - PVO_N], 1
-    ja .irref_err
-.alt0_ok:
     mov rax, [rbp - PVO_NPTR]
     mov rax, [rax]
     sub rax, [rbp - PVO_START]
@@ -2443,6 +2614,12 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
     mov r12, rax
 
     mov qword [rbp - PVO_ALTN], 0
+    xor ecx, ecx
+    mov rax, [rbp - PVO_I]
+    inc rax
+    cmp rax, [rbp - PVO_N]
+    cmove ecx, [rbp - PVO_IRREF]
+    mov [rbx + Comp.pat_irref], ecx
     mov rdi, rbx
     mov rsi, r12
     lea rdx, [rbp - PVO_ALT]
@@ -2450,15 +2627,6 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
     call pat_validate
     test eax, eax
     jz .fail
-    mov [rbp - PVO_LAST], rax
-    cmp eax, 2
-    jne .check_names
-    mov rcx, [rbp - PVO_I]
-    inc rcx
-    cmp rcx, [rbp - PVO_N]
-    jb .irref_err
-
-.check_names:
     mov rax, [rbp - PVO_ALTN]
     cmp rax, [rbp - PVO_CNT0]
     jne .diff_names
@@ -2493,14 +2661,7 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
     jmp .alt_loop
 
 .done:
-    mov rax, [rbp - PVO_LAST]
-    jmp .ret
-.irref_err:
-    mov rdi, rbx
-    mov esi, r12d
-    CSTRING rdx, "wildcard or name capture makes remaining patterns unreachable"
-    call comp_error_node
-    xor eax, eax
+    mov eax, 1
     jmp .ret
 .diff_names:
     mov rdi, rbx
@@ -2516,4 +2677,3 @@ DEF_FUNC_LOCAL pat_validate_or, PVO_FRAME
     leave
     ret
 END_FUNC pat_validate_or
-

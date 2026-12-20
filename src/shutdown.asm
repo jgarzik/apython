@@ -25,7 +25,7 @@ extern sys_module_obj
 extern module_type
 extern str_type
 extern str_from_cstr_heap
-extern ap_strcmp
+extern str_data_cmp
 extern list_new
 extern list_append
 extern gc_collect_gen
@@ -166,17 +166,17 @@ DEF_FUNC_LOCAL sd_keep_module, 8        ; + 1 push = 16, 16-aligned
     lea rbx, [rdi + PyStrObject.data]
     mov rdi, rbx
     lea rsi, [rel sd_sys]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .skm_yes
     mov rdi, rbx
     lea rsi, [rel sd_builtins]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .skm_yes
     mov rdi, rbx
     lea rsi, [rel sd_dunder_builtins]
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .skm_yes
 .skm_no:
@@ -255,6 +255,9 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
     mov edi, 2
     call gc_collect_gen
+    ; Reported here, while the warnings module can still be imported.
+    extern gc_dump_shutdown_stats
+    call gc_dump_shutdown_stats
 
     ; Disable new imports (matching CPython's finalize_modules_delete_special)
     ; so __del__ finalizers cannot re-execute module bodies once modules are

@@ -12,8 +12,11 @@
 %include "object.inc"
 
 %include "io.inc"
+%include "clinic.inc"
 
 ; --- from io.asm, the half this came out of ---
+extern exc_MemoryError_type
+extern mem_fits
 extern dict_set_str
 extern io_bases1
 extern io_set_number
@@ -29,8 +32,7 @@ extern bytesio_flush_fn
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
-extern ap_strcmp
-extern add_new_staticmethod
+extern dict_add_new
 extern dict_copy_shallow
 extern dict_method_update
 extern dict_type
@@ -57,7 +59,6 @@ extern io_msg_binto
 extern ap_strlen
 extern bytes_from_data
 extern exc_BufferError_type
-extern exc_OSError_type
 extern exc_OverflowError_type
 extern exc_StopIteration_type
 extern im_a_closed
@@ -108,7 +109,6 @@ im_n_iter:       db "__iter__", 0
 im_n_next:       db "__next__", 0
 im_n_getstate:   db "__getstate__", 0
 im_n_setstate:   db "__setstate__", 0
-im_kw_initbytes: db "initial_bytes", 0
 
 section .data
 align 8
@@ -155,9 +155,6 @@ DEF_FUNC_LOCAL bytesio_reserve
     ; safe against a negative arriving from a caller that did not check.
     test r12, r12
     js .bre_fail
-    mov eax, 0x7fffffff
-    cmp r12, rax
-    jg .bre_fail
     cmp r12, [rbx + PyBytesIOObject.bio_cap]
     jle .bre_ok
     mov rax, [rbx + PyBytesIOObject.bio_cap]
@@ -170,6 +167,11 @@ DEF_FUNC_LOCAL bytesio_reserve
     jge .bre_have_cap
     mov rax, r12
 .bre_have_cap:
+    mov rsi, rax
+    mov rdi, rax
+    call mem_fits
+    ERR_NULL .bre_fail
+    mov rax, rsi
     mov rdi, [rbx + PyBytesIOObject.bio_buf]
     mov rsi, rax
     mov [rsp], rax
@@ -234,7 +236,7 @@ DEF_FUNC_LOCAL bytesio_new_fn, 8        ; + 1 push (rbx) = 16, 16-aligned
 .bn_nomem:
     mov rdi, rbx
     call obj_decref
-    FAIL exc_OSError_type, "out of memory", .bn_fail
+    FAIL exc_MemoryError_type, "", .bn_fail
 .bn_badtype:
     FAIL exc_TypeError_type, "BytesIO.__new__(X): X is not a subtype of BytesIO", .bn_fail
 .bn_argerr:
@@ -258,50 +260,17 @@ BI_VIEW   equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
 BI_FRAME  equ 112           ; + 0 pushes = 112, 16-aligned
 
 DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
     jz .bi_argerr
     mov rcx, [rdi]
     mov [rbp - BI_SELF], rcx
-    mov qword [rbp - BI_ARG], 0
-
-    ; Parse optional single argument (positional or keyword 'initial_bytes')
-    test rax, rax
-    jz .bi_pos_only
-    mov r8, [rax + PyTupleObject.ob_size]   ; nkw
-    mov r9, rsi
-    sub r9, r8                              ; npos (includes self)
-    cmp r8, 1
-    jg .bi_bad_kw
-    test r8, r8
-    jz .bi_pos_only
-    ; Verify the single keyword name is "initial_bytes"
-    push rdi
-    push r9
-    mov r10, [rax + PyTupleObject.ob_item]
-    mov r10, [r10]                          ; kw name str
-    lea rdi, [r10 + PyStrObject.data]
-    lea rsi, [rel im_kw_initbytes]
-    call ap_strcmp
-    pop r9
-    pop rdi
-    test eax, eax
-    jnz .bi_bad_kw
-    cmp r9, 1
-    jg .bi_dup_arg
-    mov rcx, [rdi + r9*8]
-    mov [rbp - BI_ARG], rcx
-    jmp .bi_args_ok
-
-.bi_pos_only:
-    cmp rsi, 2
-    jg .bi_too_many
-    jl .bi_args_ok
-    mov rcx, [rdi + 8]
-    mov [rbp - BI_ARG], rcx
-
-.bi_args_ok:
+    add rdi, 8
+    dec rsi
+    lea rdx, [rel bytesio_spec]
+    lea rcx, [rbp - BI_ARG]
+    extern clinic_bind
+    call clinic_bind
+    ERR_M1 .bi_fail
     mov rax, [rbp - BI_SELF]
     cmp qword [rax + PyBytesIOObject.bio_exports], 0
     jne .bi_exported
@@ -358,15 +327,9 @@ DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
     lea rdi, [rbp - BI_VIEW]
     call PyBuffer_Release
 .bi_nomem:
-    FAIL exc_OSError_type, "out of memory", .bi_fail
+    FAIL exc_MemoryError_type, "", .bi_fail
 .bi_exported:
     FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bi_fail
-.bi_bad_kw:
-    FAIL exc_TypeError_type, "BytesIO() got an unexpected keyword argument", .bi_fail
-.bi_dup_arg:
-    FAIL exc_TypeError_type, "argument for BytesIO() given by name ('initial_bytes') and position (1)", .bi_fail
-.bi_too_many:
-    FAIL exc_TypeError_type, "BytesIO() takes at most 1 argument", .bi_fail
 .bi_fail:
     xor eax, eax
     xor edx, edx
@@ -665,7 +628,7 @@ DEF_FUNC_LOCAL bytesio_write_fn, BW_FRAME
     jmp .bw_rel_fail
 .bw_unlock_nomem:
     OBJ_UNLOCK rdi
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
 .bw_rel_fail:
     lea rdi, [rbp - BW_VIEW]
     call PyBuffer_Release
@@ -1580,7 +1543,7 @@ DEF_FUNC_LOCAL bytesio_setstate_fn, BSS_FRAME
     jmp .bss_rel_fail
 .bss_unlock_nomem:
     OBJ_UNLOCK rdi
-    SET_EXC exc_OSError_type, "out of memory"
+    SET_EXC exc_MemoryError_type, ""
     jmp .bss_rel_fail
 .bss_bad_pos_type:
     SET_EXC exc_TypeError_type, "second item of state must be an integer"
@@ -1629,7 +1592,7 @@ DEF_FUNC io_make_bytesio, MBI_FRAME
 
     mov rdi, rbx
     lea rsi, [rel bytesio_new_fn]
-    call add_new_staticmethod
+    call dict_add_new
     IO_METHOD_KW im_n_init,    bytesio_init_fn
     IO_METHOD im_n_read,       bytesio_read_fn
     IO_METHOD im_n_read1,      bytesio_read_fn
@@ -1700,3 +1663,6 @@ DEF_FUNC io_make_bytesio, MBI_FRAME
     leave
     ret
 END_FUNC io_make_bytesio
+
+section .rodata
+CLINIC_SPEC bytesio_spec, "BytesIO", 0, 0, 1, 1, "initial_bytes"

@@ -22,6 +22,7 @@
 %include "ic_guards.inc"
 section .text.hot
 
+extern module_type
 extern opcode_table
 extern opcode_table_s1
 extern bool_true
@@ -750,10 +751,16 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     cmp edx, dword [rbx]
     jne .lai_s1_deopt
 
-    LOAD_INST_DICT rsi, rdi, .lai_s1_deopt
+    LOAD_INST_WORD rsi, rdi, .lai_s1_deopt
     test rsi, rsi
     jz .lai_s1_deopt
+    test esi, INST_VALUES_TAG
+    jz .lai_s1_dict
+    IC_GUARD_INST_VALUE .lai_s1_deopt
+    jmp .lai_s1_hit
+.lai_s1_dict:
     IC_GUARD_INST_DICT_ENTRY 1, .lai_s1_deopt
+.lai_s1_hit:
 
     CLEAR_ATTR_ERROR_PENDING_VM
     INCREF_V_VM rax, rdx
@@ -908,6 +915,106 @@ DEF_FUNC_BARE op_load_attr_slot_s1
     mov byte [rbx - 2], OP_LOAD_ATTR
     jmp op_load_attr
 END_FUNC op_load_attr_slot_s1
+
+; Load the entry the CACHE names into rax, or go to %2.  The module is in r14.
+; Uses rdx, rsi and rdi.  %1 = 1 with threads, whose dict has to be one that
+; its writers hold back for.
+%macro IC_GUARD_MODULE_ENTRY 2
+    mov rdi, [r14 + PyModuleObject.mod_dict]
+    test rdi, rdi
+    jz %2
+%if %1
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    jz %2
+%ifdef HELGRIND
+    HG_HAPPENS_AFTER rdi
+    lea rax, [rdi + PyDictObject.dk_nentries]
+    HG_DISABLE_CHECKING rax, 16
+%endif
+%endif
+    mov eax, [rbx]
+    dec rax
+    cmp rax, [rdi + PyDictObject.dk_nentries]
+    jae %2
+    mov rdi, [rdi + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rdi, rax
+    mov edx, ecx
+    shr edx, 1
+    LOAD_CO_NAMES rsi
+    mov rsi, [rsi + rdx * 8]
+    cmp [rdi + DictEntry.key], rsi
+    jne %2
+    mov rax, [rdi + DictEntry.value]
+    test rax, rax
+    jz %2
+%endmacro
+
+;; ============================================================================
+;; op_load_attr_module_s1 (78) -> DISPATCH_S1 (a module in r14 -> its value in
+;;   r14, with a NULL below for the form that is called)
+;;
+;; See op_load_attr_module.
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_module_s1
+    V_TEST_PTR r14, rax
+    ja .deopt
+    IS_OBJ_TYPE r14, module_type
+    jne .deopt
+    cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
+    jne .deopt
+%else
+    jne .threaded
+%endif
+    IC_GUARD_MODULE_ENTRY 0, .deopt
+    INCREF_V_VM rax, rdx
+.answer:
+    CLEAR_ATTR_ERROR_PENDING_VM
+    mov rdi, r14
+    mov r14, rax
+    test ecx, 1
+    jz .no_null
+    VPUSH_NULL
+.no_null:
+    mov edx, [rdi + PyObject.ob_tid]
+    cmp edx, [r15 + ThreadState.ts_tid]
+    jne .nonlocal
+    dec dword [rdi + PyObject.ob_ref_local]
+    jz .zero
+.released:
+    DISPATCH_S1_SKIP 9
+.nonlocal:
+    test edx, edx
+    jz .released                ; immortal
+    VPUSH r14
+    PUBLISH_FRAME r11
+    call obj_decref_shared_p
+    DISPATCH_SKIP 9
+.zero:
+    VPUSH r14
+    PUBLISH_FRAME r11
+    call obj_decref_local_zero
+    DISPATCH_SKIP 9
+%ifndef NO_THREADED_IC
+.threaded:
+    IC_READ_LOCK_VM
+    IC_GUARD_MODULE_ENTRY 1, .threaded_deopt
+    INCREF_V_VM rax, rdx
+    IC_READ_UNLOCK_VM
+    jmp .answer
+.threaded_deopt:
+    IC_READ_UNLOCK_VM
+%endif
+.deopt:
+    cmp byte [rel rt_threaded], 0
+    jne .keep_cache             ; a site is written once while threads run
+    mov dword [rbx], 0
+.keep_cache:
+    VPUSH r14
+    mov byte [rbx - 2], OP_LOAD_ATTR
+    jmp op_load_attr
+END_FUNC op_load_attr_module_s1
 
 ;; ============================================================================
 ;; op_load_attr_method_no_dict_s1 (81) -> DISPATCH (obj in r14 -> [method, self])

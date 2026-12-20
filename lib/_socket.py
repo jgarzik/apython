@@ -189,8 +189,9 @@ def inet_aton(ip):
     is 1.2.0.3 and "127.1" is 127.0.0.1.  argparse and half the network tools
     in the stdlib inherit that from it.
     """
-    if isinstance(ip, bytes):
-        ip = ip.decode("ascii")
+    if not isinstance(ip, str):
+        raise TypeError("inet_aton() argument 1 must be str, not %s"
+                        % (type(ip).__name__,))
     parts = ip.split(".")
     if len(parts) > 4:
         raise OSError("illegal IP address string passed to inet_aton")
@@ -1186,4 +1187,8 @@ __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
            "if_nameindex", "if_nametoindex", "if_indextoname",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
-__all__.extend([_n for _n in dir(_c) if _n.isupper() and _n in globals()])
+__all__.extend([_n for _n in dir(_c) if (_n.isupper() or _n == "AF_DECnet") and _n in globals()])
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

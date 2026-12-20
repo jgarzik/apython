@@ -24,6 +24,7 @@
 %include "attach.inc"
 %include "syscall.inc"
 
+extern module_intern_names
 extern dict_new
 extern dict_get
 extern module_new
@@ -139,6 +140,8 @@ DEF_FUNC imp_create_builtin_native, ICBN_FRAME
     test rax, rax
     jz .icbn_unlock_fail
     mov rbx, rax
+    mov rdi, rax
+    call module_intern_names
     mov rdi, [rel builtin_modules_cache]
     mov rsi, [rbp - ICBN_NAME]
     mov rdx, rbx
@@ -388,58 +391,111 @@ DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
 END_FUNC impcore_fix_co_filename
 
 ;; ============================================================================
-;; impcore_wrap_cfunc(rdi = Value *args, rsi = nargs) -> Value
-;; _impcore._wrap_cfunc(fn[, module_name]) -> builtin_function_or_method
-;; Wraps a Python function as a non-binding builtin_function_or_method so C
-;; module stand-ins in lib/*.py (such as _io.open) do not bind as methods when
-;; stored as class attributes.
+;; _impcore._as_builtins(namespace) -> None
+;; Every Python function in a module's namespace that is native in CPython
+;; becomes a builtin_function_or_method around it: one that does not bind when
+;; it is a class's attribute, and is described, and counts its arguments, as
+;; CPython's does.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
-    cmp rsi, 1
-    jb .iwc_arity
-    cmp rsi, 2
-    ja .iwc_arity
-    mov rax, [rdi]                      ; args[0] = callable
-    V_TEST_PTR rax, rcx
-    ja .iwc_not_call
-    mov rcx, [rax + PyObject.ob_type]
-    cmp qword [rcx + PyTypeObject.tp_call], 0
-    je .iwc_not_call
-
-    xor r8d, r8d                        ; modname = NULL
-    cmp rsi, 2
-    jb .iwc_make
-    mov rdx, [rdi + ARG1]
-    LOAD_NONE rcx
-    cmp rdx, rcx
-    je .iwc_make
+IAB_DICT  equ 8
+IAB_NAME  equ 16                        ; the module's
+IAB_POS   equ 24
+IAB_KEY   equ 32
+IAB_VALUE equ 40
+IAB_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
+extern dict_type
+extern func_type
+extern builtin_func_type
+DEF_FUNC_LOCAL impcore_as_builtins, IAB_FRAME
+    mov rax, [rdi]
+    IS_OBJ_TYPE rax, dict_type
+    jne .type
+    mov [rbp - IAB_DICT], rax
+    CSTRING rdi, "__name__"
+    call str_intern_cstr
+    mov rsi, rax
+    mov rdi, [rbp - IAB_DICT]
+    extern dict_get_str
+    call dict_get_str
+    test rax, rax
+    jz .type
+    mov [rbp - IAB_NAME], rax
+    mov qword [rbp - IAB_POS], 0
+.next:
+    mov rdi, [rbp - IAB_DICT]
+    mov rsi, [rbp - IAB_POS]
+    extern pk_dict_next
+    call pk_dict_next
+    test rax, rax
+    jz .done
+    mov [rbp - IAB_KEY], rax
+    mov [rbp - IAB_VALUE], rdx
+    mov [rbp - IAB_POS], rcx
     V_TEST_PTR rdx, rcx
-    ja .iwc_bad_mod
-    mov rcx, [rdx + PyObject.ob_type]
-    IS_TYPE rcx, str_type
-    jne .iwc_bad_mod
-    mov r8, rdx
-.iwc_make:
-    mov rdi, rax
-    mov rsi, r8
+    ja .release
+    IS_OBJ_TYPE rdx, func_type
+    jne .native
+    mov rdi, [rbp - IAB_NAME]
+    add rdi, PyStrObject.data
+    lea rsi, [rax + PyStrObject.data]
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jz .release
+    mov rdi, [rbp - IAB_VALUE]
+    mov rsi, [rbp - IAB_NAME]
+    mov rdx, [rbp - IAB_KEY]
     extern builtin_pywrap_new
     call builtin_pywrap_new
+    mov rdi, [rbp - IAB_VALUE]
+    mov [rbp - IAB_VALUE], rax
+    call obj_decref
+    mov rdi, [rbp - IAB_DICT]
+    mov rsi, [rbp - IAB_KEY]
+    mov rdx, [rbp - IAB_VALUE]
+    call dict_set               ; err: none, the key is there already
+.release:
+    mov rdi, [rbp - IAB_KEY]
+    call obj_decref
+    mov rdi, [rbp - IAB_VALUE]
+    DECREF_V rdi, rcx
+    jmp .next
+.done:
+    LOAD_NONE rax
+    INCREF rax
     leave
     ret
-.iwc_arity:
-    SET_EXC exc_TypeError_type, "_wrap_cfunc() takes 1 or 2 arguments"
+.native:
+    ; One of ours out of _signalcore is _signal's.
+    IS_OBJ_TYPE rdx, builtin_func_type
+    jne .release
+    mov rdi, [rdx + PyBuiltinObject.func_module]
+    test rdi, rdi
+    jz .release
+    mov rsi, [rbp - IAB_NAME]
+    mov rcx, [rsi + PyStrObject.ob_size]
+    lea rax, [rcx + 4]
+    cmp rax, [rdi + PyStrObject.ob_size]
+    jne .release
+    cmp dword [rdi + rcx + PyStrObject.data], 'core'
+    jne .release
+    add rdi, PyStrObject.data
+    add rsi, PyStrObject.data
+    repe cmpsb
+    jne .release
+    mov rax, [rbp - IAB_NAME]
+    INCREF rax
+    mov rdx, [rbp - IAB_VALUE]
+    xchg rax, [rdx + PyBuiltinObject.func_module]
+    mov rdi, rax
+    call obj_decref
+    jmp .release
+.type:
+    SET_EXC exc_TypeError_type, "_as_builtins() argument must be a module's namespace"
     leave
     ret
-.iwc_not_call:
-    SET_EXC exc_TypeError_type, "_wrap_cfunc() first argument must be callable"
-    leave
-    ret
-.iwc_bad_mod:
-    SET_EXC exc_TypeError_type, "_wrap_cfunc() module must be str or None"
-    leave
-    ret
-END_FUNC impcore_wrap_cfunc
+END_FUNC impcore_as_builtins
 
 ;; ============================================================================
 ;; impcore_make_union(args, nargs) -> types.UnionType or NotImplemented
@@ -586,7 +642,7 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_acquire_lock, imc_n_acquire_lock
     MODULE_ADD_FUNC impcore_release_lock, imc_n_release_lock
     MODULE_ADD_FUNC impcore_lock_held, imc_n_lock_held
-    MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
+    MODULE_ADD_FUNC impcore_as_builtins, imc_n_as_builtins
     MODULE_ADD_FUNC impcore_make_union, imc_n_make_union
     MODULE_ADD_FUNC impcore_register_type_alias_type, imc_n_reg_type_alias
     MODULE_ADD_FUNC impcore_write_unraisable, imc_n_write_unraisable
@@ -1114,7 +1170,7 @@ imc_n_fix_co_filename:  db "fix_co_filename", 0
 imc_n_acquire_lock:     db "acquire_lock", 0
 imc_n_release_lock:     db "release_lock", 0
 imc_n_lock_held:        db "lock_held", 0
-imc_n_wrap_cfunc:       db "_wrap_cfunc", 0
+imc_n_as_builtins:      db "_as_builtins", 0
 imc_n_make_union:       db "_make_union", 0
 imc_n_reg_type_alias:   db "_register_type_alias_type", 0
 imc_n_write_unraisable: db "_write_unraisable", 0

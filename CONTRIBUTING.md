@@ -16,6 +16,8 @@ are all welcome.
 
 ## Ground rules
 
+- **Never edit `vendor/libmpdec/`.** It is CPython's copy; re-vendor it with
+  `tools/vendor_libmpdec.sh`.
 - **Never edit `stdlib/`.** It is CPython's `Lib/`, unmodified. Re-vendor it
   with `tools/vendor_stdlib.sh`; put any needed difference in `lib/` (see
   [lib/README.md](lib/README.md)).
@@ -40,6 +42,7 @@ it.
 | `make check-stdlib` | Import ratchet over a CPython `Lib/` checkout | Touching import or built-in modules |
 | `make check-pkg` | CPython's package-style test directories (`test_email/`, `test_asyncio/`, ...) | Same |
 | `make check-helgrind` | Helgrind race detection over the threading tests | Touching locks, refcounting, or GC |
+| `make check-memcheck` | Memcheck over the differential suite and the CPython corpus | Touching refcounting, object layout, or an allocator; before a release |
 | `make check-re`, `check-dtoa`, `check-round` | Large differential corpora for regex, float `repr`, and `round` | Touching those engines |
 
 For a per-commit check, `python3 tools/fast_check.py [NAME...]` runs the
@@ -85,6 +88,7 @@ make EXC_STRICT=1 && APYTHON=./apython-exc-strict bash tests/run_tests.sh
 |------|---------------|--------|----------|
 | `EXC_STRICT=1` | `exc-strict` | Traps (`ud2`) when an instruction ends or a frame is entered with a stale pending exception | Changing exception handling |
 | `INT_STRESS=1` | `int-stress-8` | Heap-boxes every integer with `\|n\| >= 8`; fails `check-cpython`, which tests small-int identity | Changing value boxing or integer paths |
+| `FLOAT_STRESS=1` | `float-stress` | Makes every float a heap object, as only a NaN is otherwise; fails tests of a float's identity or size | Changing value boxing or float paths |
 | `NO_INT_FREELIST=1` | `no-int-freelist` | Returns freed heap integers to libc | Running under Valgrind |
 | `NO_POOL=1` | `no-pool` | Compiles out the pool allocator | Isolating allocator bugs |
 | `POOL_TINY=1` | `pool-tiny` | Shrinks the pool to 1 MiB so programs cross into libc | Changing the allocator |
@@ -117,8 +121,12 @@ Combined flags join their suffixes in `Makefile` order. Run
   APYTHON_MALLOC=libc valgrind ./apython-no-int-freelist script.py
   ```
 
+  `python3 tools/memcheck.py FILE...` does this for many programs at once.
+
   A green `make check` is not evidence of memory safety; Valgrind finds
   refcount bugs the differential suite cannot see.
+- **An error inside a stand-in.** Tracebacks leave out the files right in
+  `lib/`, as CPython's leave out C. Set `APYTHON_STANDIN_FRAMES=1` to see them.
 - **Layout-sensitive crashes.** A crash that vanishes under a debugger or a
   small edit usually depends on heap or data layout. Compare builds from
   worktree paths of equal length.

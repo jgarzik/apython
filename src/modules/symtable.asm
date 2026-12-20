@@ -18,14 +18,14 @@
 extern _bytes_decode_impl
 extern ap_free
 extern ap_malloc
-extern ap_strcmp
+extern str_data_cmp
 extern ast_at
-extern ast_obj_at
+extern ast_written_name
+extern dict_setdefault
 extern builtin_func_new_checked
 extern bytearray_type
 extern bytes_from_data
 extern bytes_type
-extern comp_error_node
 extern comp_free
 extern comp_init
 extern comp_set_pending
@@ -226,49 +226,49 @@ DEF_FUNC_LOCAL ste_getattr, STG_FRAME
 
     mov rdi, rax
     CSTRING rsi, "id"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_id
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "name"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_name
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "symbols"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_symbols
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "varnames"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_varnames
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "children"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_children
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "type"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_type
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "lineno"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_lineno
 
     mov rdi, [rbp - STG_NAME]
     CSTRING rsi, "nested"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .get_nested
 
@@ -368,13 +368,254 @@ DEF_FUNC_BARE_LOCAL ste_translate_flags
     mov ecx, edi
     and ecx, SCOPE_MASK
     or eax, ecx
-    shr ecx, SCOPE_SHIFT
-    cmp ecx, SYM_FREE
-    jne .done
-    or eax, CPY_DEF_FREE
-.done:
     ret
 END_FUNC ste_translate_flags
+
+;; ============================================================================
+;; ste_written_name(rdi = Comp*, esi = the def, class or alias node)
+;;   -> rax = its name as the source spells it, borrowed
+;; ============================================================================
+DEF_FUNC_LOCAL ste_written_name, 8
+    push rbx
+    mov rbx, rdi
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    cmp byte [rax + AstNode.kind], AST_TYPEALIAS
+    jne .have_index
+    mov rdi, rbx                        ; an alias holds an AST_NAME node
+    call ast_at
+    mov esi, [rax + AstNode.a]
+.have_index:
+    mov rdi, rbx
+    call ast_written_name
+    pop rbx
+    leave
+    ret
+END_FUNC ste_written_name
+
+;; ============================================================================
+;; ste_add_symbols(rdi = Comp*, esi = scope index, rdx = the dict, ecx = merging)
+;;   -> eax = 0, or -1
+;; Adds the names a block mentions, then those of the comprehensions inlined
+;; into it, which have no table of their own, and then the ones it only passes
+;; through to a block inside.  The first to add a name decides its flags, and
+;; the .0 of an inlined comprehension is left out.
+;; Fails: -1
+;; ============================================================================
+SAS_DICT  equ 32
+SAS_MERGE equ 40
+SAS_I     equ 48
+SAS_SCOPE equ 56
+SAS_KIND  equ 64
+SAS_ENTRY equ 72
+SAS_FRAME equ 72                        ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL ste_add_symbols, SAS_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - SAS_SCOPE], rsi
+    mov [rbp - SAS_DICT], rdx
+    mov [rbp - SAS_MERGE], rcx
+    xor ecx, ecx                        ; the ones it mentions
+    call .own
+    ERR_M1 .fail
+
+    mov qword [rbp - SAS_I], 0
+.next_child:
+    mov rdi, rbx
+    mov rsi, [rbp - SAS_SCOPE]
+    mov rdx, [rbp - SAS_I]
+    inc qword [rbp - SAS_I]
+    call ste_child
+    test eax, eax
+    jz .children_done
+    mov r13d, eax
+    mov rdi, rbx
+    mov esi, eax
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jz .next_child
+    mov rdi, rbx
+    mov esi, r13d
+    mov rdx, [rbp - SAS_DICT]
+    mov ecx, 1
+    call ste_add_symbols
+    ERR_M1 .fail
+    jmp .next_child
+.children_done:
+    mov ecx, 1                          ; the ones it passes through
+    call .own
+    ERR_M1 .fail
+    xor eax, eax
+    jmp .ret
+.fail:
+    mov eax, -1
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+; .own(ecx = 0 for the names with a DEF_ flag, 1 for the others) -> eax = 0 or -1
+.own:
+    push r14
+    mov r14d, ecx
+    mov rdi, rbx
+    mov rsi, [rbp - SAS_SCOPE]
+    call sym_at
+    mov r12, [rax + Scope.symbols]
+    mov ecx, [rax + Scope.kind]
+    mov [rbp - SAS_KIND], rcx
+    mov qword [rbp - SAS_I], 0
+    test r12, r12
+    jz .own_done
+.own_next:
+    mov rcx, [rbp - SAS_I]
+    cmp rcx, [r12 + PyDictObject.dk_nentries]
+    jge .own_done
+    inc qword [rbp - SAS_I]
+    imul rdx, rcx, DICT_ENTRY_SIZE
+    add rdx, [r12 + PyDictObject.entries]
+    mov r13, [rdx + DictEntry.key]
+    test r13, r13
+    jz .own_next
+    mov rax, [rbp - SAS_KIND]
+    cmp eax, SCOPE_CLASS
+    jne .own_flags
+    mov [rbp - SAS_ENTRY], rdx
+    lea rdi, [r13 + PyStrObject.data]   ; the compiler's cell for the namespace
+    CSTRING rsi, "__classdict__"
+    call str_data_cmp
+    test eax, eax
+    jz .own_next
+    mov rdx, [rbp - SAS_ENTRY]
+.own_flags:
+    mov rdi, [rdx + DictEntry.value]
+    V_TO_I64 rdi                        ; the compiler's own flags
+    cmp qword [rbp - SAS_MERGE], 0
+    je .own_translate
+    test edi, DEF_PARAM
+    jnz .own_next
+.own_translate:
+    call ste_translate_flags
+    xor ecx, ecx
+    test eax, (1 << CPY_SCOPE_OFF) - 1
+    setz cl
+    cmp ecx, r14d
+    jne .own_next
+    mov edi, eax
+    call val_from_i64
+    mov rdi, [rbp - SAS_DICT]
+    mov rsi, r13
+    mov rdx, rax                        ; a small int
+    call dict_setdefault
+    ERR_NULL .own_fail
+    DECREF_V rax, rcx
+    jmp .own_next
+.own_done:
+    xor eax, eax
+    pop r14
+    ret
+.own_fail:
+    mov eax, -1
+    pop r14
+    ret
+END_FUNC ste_add_symbols
+
+;; ============================================================================
+;; ste_child(rdi = Comp*, esi = scope index, rdx = i) -> eax = its i'th child
+;;   scope, or 0 past the last
+;; ============================================================================
+SCH_I equ 8
+DEF_FUNC_LOCAL ste_child, 16
+    mov [rbp - SCH_I], rdx
+    call sym_at
+    mov rdx, [rbp - SCH_I]
+    cmp rdx, [rax + Scope.children + Buf.len]
+    jae .none
+    mov rax, [rax + Scope.children + Buf.data]
+    mov eax, [rax + rdx*4]
+    leave
+    ret
+.none:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ste_child
+
+;; ============================================================================
+;; ste_add_children(rdi = Comp*, esi = scope index, rdx = the list, rcx = nested)
+;;   -> eax = 0, or -1
+;; Appends a table for each block inside this one; a comprehension inlined into
+;; it gives its own children instead.
+;; Fails: -1
+;; ============================================================================
+SAC_LIST   equ 32
+SAC_NESTED equ 40
+SAC_I      equ 48
+SAC_FRAME  equ 56                       ; + 3 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL ste_add_children, SAC_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, esi
+    mov [rbp - SAC_LIST], rdx
+    mov [rbp - SAC_NESTED], rcx
+    mov qword [rbp - SAC_I], 0
+.next:
+    mov rdi, rbx
+    mov esi, r12d
+    mov rdx, [rbp - SAC_I]
+    inc qword [rbp - SAC_I]
+    call ste_child
+    test eax, eax
+    jz .done
+    mov r13d, eax
+    mov rdi, rbx
+    mov esi, eax
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .inlined
+    mov rdi, rbx
+    mov esi, r13d
+    mov rdx, [rbp - SAC_NESTED]
+    call ste_build_tree
+    ERR_NULL .fail
+    mov r13, rax
+    mov rdi, [rbp - SAC_LIST]
+    mov rsi, rax
+    call list_append                    ; err: checked once the table is released
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, r13
+    call obj_decref
+    pop rax
+    pop rcx
+    ERR_M1 .fail
+    jmp .next
+.inlined:
+    mov rdi, rbx
+    mov esi, r13d
+    mov rdx, [rbp - SAC_LIST]
+    mov ecx, 1                          ; a comprehension nests what is in it
+    call ste_add_children
+    ERR_M1 .fail
+    jmp .next
+.done:
+    xor eax, eax
+    jmp .ret
+.fail:
+    mov eax, -1
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ste_add_children
 
 ;; ============================================================================
 ;; ste_build_tree(rdi = Comp*, esi = scope_idx, edx = nested_flag) -> ste or 0
@@ -452,9 +693,6 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     ; PEP 695 type-param wrapper scopes don't store a name in Scope.name;
     ; CPython gives them the same name as the wrapped def/class/typealias
     ; (the last child in Scope.children).
-    mov rax, [r12 + Scope.name]
-    test rax, rax
-    jnz .name_from_scope
     mov rcx, [r12 + Scope.children + Buf.len]
     test rcx, rcx
     jz .name_from_scope
@@ -462,9 +700,9 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov esi, dword [rax + rcx*4 - 4]
     mov rdi, [rbp - SBT_COMP]
     call sym_at
-    mov rax, [rax + Scope.name]
-    test rax, rax
-    jz .name_from_scope
+    mov rdi, [rbp - SBT_COMP]
+    mov esi, [rax + Scope.node]
+    call ste_written_name
     INCREF rax
     mov [rbx + STE_NAME], rax
     jmp .have_meta
@@ -479,9 +717,7 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     call ast_at
     mov esi, dword [rax + AstNode.a]
     mov rdi, [rbp - SBT_COMP]
-    call ast_obj_at
-    test rax, rax
-    jz .name_from_scope
+    call ast_written_name
     INCREF rax
     mov [rbx + STE_NAME], rax
     jmp .have_meta
@@ -554,18 +790,10 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     jmp .have_meta
 
 .name_from_scope:
-    mov rbx, [rbp - SBT_STE]
-    mov rax, [r12 + Scope.name]
-    test rax, rax
-    jz .empty_name
+    mov rdi, [rbp - SBT_COMP]
+    mov esi, [r12 + Scope.node]
+    call ste_written_name
     INCREF rax
-    mov [rbx + STE_NAME], rax
-    jmp .have_meta
-.empty_name:
-    CSTRING rdi, ""
-    call str_from_cstr_heap
-    test rax, rax
-    jz .fail_ste
     mov [rbx + STE_NAME], rax
 
 .have_meta:
@@ -576,51 +804,12 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov rbx, [rbp - SBT_STE]
     mov [rbx + STE_SYMBOLS], rax
 
-    mov r12, [rbp - SBT_SCOPE]
-    mov r12, [r12 + Scope.symbols]
-    test r12, r12
-    jz .syms_done
-    mov qword [rbp - SBT_IDX], 0
-.sym_loop:
-    mov rcx, [rbp - SBT_IDX]
-    cmp rcx, [r12 + PyDictObject.dk_nentries]
-    jge .syms_done
-    imul rdx, rcx, DICT_ENTRY_SIZE
-    add rdx, [r12 + PyDictObject.entries]
-    mov rsi, [rdx + DictEntry.key]
-    test rsi, rsi
-    jz .sym_next
-    mov rax, [rdx + DictEntry.value]
-    V_TO_I64 rax                        ; internal SmallInt flags
-    ; Reject parameter declared global or nonlocal (SyntaxError)
-    test eax, DEF_PARAM
-    jz .sym_no_conflict
-    test eax, DEF_GLOBAL
-    jnz .sym_param_global
-    test eax, DEF_NONLOCAL
-    jnz .sym_param_nonlocal
-.sym_no_conflict:
-    mov edi, eax
-    call ste_translate_flags
-    mov edi, eax
-    call val_from_i64
-    push rax
-    sub rsp, 8
-    mov rcx, [rbp - SBT_IDX]
-    imul rdx, rcx, DICT_ENTRY_SIZE
-    add rdx, [r12 + PyDictObject.entries]
-    mov rsi, [rdx + DictEntry.key]
-    mov rbx, [rbp - SBT_STE]
-    mov rdi, [rbx + STE_SYMBOLS]
+    mov rdi, [rbp - SBT_COMP]
+    mov rsi, [rbp - SBT_SCIDX]
     mov rdx, rax
-    call dict_set_str
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rcx
-.sym_next:
-    inc qword [rbp - SBT_IDX]
-    jmp .sym_loop
-.syms_done:
+    xor ecx, ecx
+    call ste_add_symbols
+    ERR_M1 .fail_ste
 
     ; Build varnames list (parameter names in CPython order for functions/lambdas)
     xor edi, edi
@@ -714,33 +903,12 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov rbx, [rbp - SBT_STE]
     mov [rbx + STE_CHILDREN], rax
 
-    mov qword [rbp - SBT_IDX], 0
-.ch_loop:
     mov rdi, [rbp - SBT_COMP]
     mov rsi, [rbp - SBT_SCIDX]
-    call sym_at
-    mov r12, rax
-    mov rcx, [rbp - SBT_IDX]
-    cmp rcx, [r12 + Scope.children + Buf.len]
-    jae .done
-    mov rax, [r12 + Scope.children + Buf.data]
-    mov esi, dword [rax + rcx*4]
-    mov rdi, [rbp - SBT_COMP]
-    mov rdx, [rbp - SBT_NEXTN]
-    call ste_build_tree
-    ERR_NULL .fail_ste
-    push rax
-    sub rsp, 8
-    mov rbx, [rbp - SBT_STE]
-    mov rdi, [rbx + STE_CHILDREN]
-    mov rsi, rax
-    call list_append
-    ERR_M1 .fail_child
-    add rsp, 8
-    pop rdi
-    call obj_decref
-    inc qword [rbp - SBT_IDX]
-    jmp .ch_loop
+    mov rdx, rax
+    mov rcx, [rbp - SBT_NEXTN]
+    call ste_add_children
+    ERR_M1 .fail_ste
 
 .done:
     mov rax, [rbp - SBT_STE]
@@ -749,24 +917,6 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     leave
     ret
 
-.sym_param_global:
-    CSTRING rdx, "name is parameter and global"
-    jmp .sym_conflict_err
-.sym_param_nonlocal:
-    CSTRING rdx, "name is parameter and nonlocal"
-.sym_conflict_err:
-    mov rdi, [rbp - SBT_COMP]
-    mov rax, [rbp - SBT_SCOPE]
-    mov esi, dword [rax + Scope.node]
-    call comp_error_node
-    mov rdi, [rbp - SBT_COMP]
-    call comp_set_pending
-    jmp .fail_ste
-
-.fail_child:
-    add rsp, 8
-    pop rdi
-    call obj_decref
 .fail_ste:
     mov rdi, [rbp - SBT_STE]
     call obj_decref
@@ -1037,17 +1187,17 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     lea rbx, [rdi + PyStrObject.data]
     mov rdi, rbx
     CSTRING rsi, "exec"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_exec
     mov rdi, rbx
     CSTRING rsi, "eval"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_eval
     mov rdi, rbx
     CSTRING rsi, "single"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .mode_single
     jmp .bad_mode_val
@@ -1114,6 +1264,7 @@ DEF_FUNC_LOCAL st_symtable_fn, STF_FRAME
     mov rdi, [rbp - STF_COMP]
     mov rsi, rax
     mov rdx, [rbp - STF_MODE]
+    mov dword [rdi + Comp.post_parse], COMP_SYMTAB
     call sym_build
     test eax, eax
     jz .comp_err

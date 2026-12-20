@@ -35,10 +35,12 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "methodinit.inc"
 
 
 extern ap_malloc
 extern ap_free
+extern cstr_data_cmp
 extern ap_strcmp
 extern obj_decref
 extern obj_repr
@@ -190,7 +192,7 @@ DEF_FUNC structseq_getattr, SSG_FRAME
     mov rdi, [rax + rcx + StructSeqField.name]
     mov rsi, [rbp - SSG_NAME]
     lea rsi, [rsi + PyStrObject.data]
-    call ap_strcmp
+    call cstr_data_cmp
     test eax, eax
     jz .ssg_found
     inc rbx
@@ -717,6 +719,15 @@ DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
 .ssc_bad_dict:
     FAIL exc_TypeError_type, "constructor takes a dict as second argument", .ssc_fail
 .ssc_argerr:
+    test rdx, rdx
+    jz .ssc_missing
+    CSTRING rdi, "structseq() takes at most 2 arguments ("
+    mov rsi, rdx
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .ssc_fail
+.ssc_missing:
     FAIL exc_TypeError_type, "structseq() missing required argument 'sequence' (pos 1)", .ssc_fail
 END_FUNC structseq_type_new
 
@@ -1182,8 +1193,16 @@ DEF_FUNC structseq_init_type, SSI_FRAME
     call dict_add_builtin_func
 
     mov rdi, [rbp - SSI_TYPE]
-    extern type_stamp_methods
-    call type_stamp_methods
+    mov esi, SL_REPR
+    mov eax, SL_REPR | SL_NEW
+    CMP_SYM qword [rdi + PyTypeObject.tp_new], structseq_disallow_new
+    cmovne esi, eax
+    extern type_add_slots
+    call type_add_slots
+    mov rdi, [rbp - SSI_TYPE]
+    mov esi, 1
+    extern type_fields_to_members
+    call type_fields_to_members
 
 .ssi_done:
     pop r13

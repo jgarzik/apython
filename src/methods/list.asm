@@ -20,9 +20,8 @@ extern ap_free
 extern list_clear
 extern list_grow_items
 extern ap_memmove
-extern ap_strcmp
+extern str_data_cmp
 extern obj_decref
-extern list_append_steal
 extern list_append_slow
 extern list_type
 extern tuple_type
@@ -246,6 +245,7 @@ DEF_FUNC list_method_insert
     shl rsi, 1
     mov rdi, rbx
     call list_grow_items
+    ERR_NULL .ins_no_memory
 .ins_no_grow:
 
     mov rax, [rbx + PyListObject.ob_item]
@@ -273,6 +273,9 @@ DEF_FUNC list_method_insert
     pop rbx
     leave
     ret
+.ins_no_memory:
+    OBJ_UNLOCK rbx
+    jmp .ins_fail
 .ins_unlock_sorting:
     mov qword [rbx + PyListObject.allocated], 0
     OBJ_UNLOCK rbx
@@ -439,7 +442,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     push rdi
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "reverse"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     pop rdi
     pop r11
@@ -486,7 +489,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     push rdi
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "key"
-    call ap_strcmp
+    call str_data_cmp
     mov r10d, eax
     pop rdi
     pop r11
@@ -1315,6 +1318,8 @@ DEF_FUNC list_method_init, LDI_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ldi_no_keywords                     ; still list's own __new__
 .ldi_kw_done:
+    cmp r12, 2
+    ja .ldi_too_many
 
     ; self = args[0]
     mov rax, [rbx]          ; self (list)
@@ -1342,6 +1347,13 @@ DEF_FUNC list_method_init, LDI_FRAME
     pop rbx
     leave
     ret
+.ldi_too_many:
+    lea rsi, [r12 - 1]
+    CSTRING rdi, "list expected at most 1 argument, got "
+    xor edx, edx
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .ldi_fail
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
 .ldi_fail:
@@ -1390,8 +1402,6 @@ END_FUNC list_method_clear
 ;; Fails: 0
 ;; ============================================================================
 LE_SELF   equ 8
-LE_ITER   equ 16
-LE_EXC    equ 24            ; current_exception before the iteration started
 LE_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
 DEF_FUNC list_method_extend, LE_FRAME
     push rbx
@@ -1473,6 +1483,7 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, rbx
     mov rsi, rcx
     call list_grow_items
+    ERR_NULL .extend_str_no_memory
 .extend_str_room:
     mov rax, [rbx + PyListObject.ob_size]
     mov rdx, [rbx + PyListObject.ob_item]
@@ -1492,6 +1503,9 @@ DEF_FUNC list_method_extend, LE_FRAME
     jb .extend_str_loop
     OBJ_UNLOCK rbx
     jmp .extend_done
+.extend_str_no_memory:
+    OBJ_UNLOCK rbx
+    jmp .extend_iter_raised
 .extend_str_sorting:
     OBJ_UNLOCK rbx
     jmp .extend_sorting
@@ -1553,50 +1567,14 @@ DEF_FUNC list_method_extend, LE_FRAME
     ERR_PENDING .extend_iter_raised     ; __iter__ raised; nothing is held yet
     test rax, rax
     jz .extend_type_error
-    mov [rbp - LE_ITER], rax
-
-    ; Consult __len__ / __length_hint__ (matching CPython's list_extend).
-    mov rdi, r12
-    extern obj_length_hint
-    call obj_length_hint
-    ERR_M1 .extend_hint_failed
-
-    DUNDER_EXC_SAVE [rbp - LE_EXC]
-.extend_iter_loop:
-    mov rdi, [rbp - LE_ITER]
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .extend_iter_done
-    mov rdi, [rbp - LE_ITER]
-    call rax                    ; tp_iternext(iter) → Value or NULL (0)
-    test rax, rax
-    jz .extend_iter_done        ; StopIteration
-
-    ; Append item to list (steal-on-success; on -1, .extend_append_failed releases it)
-    push rax
-    sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - LE_SELF]
-    mov rsi, rax
-    call list_append_steal
-    ERR_M1 .extend_append_failed
-    add rsp, 16
-    jmp .extend_iter_loop
+    mov rsi, r12
+    mov rdx, rax
+    extern list_extend_iter
+    call list_extend_iter
+    ERR_M1 .extend_iter_raised
+    jmp .extend_done
 
-.extend_iter_done:
-    ; DECREF iterator
-    mov rdi, [rbp - LE_ITER]
-    call obj_decref
-
-    EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_iter_raised
-    jmp .extend_done            ; nothing pending: an ordinary exhaustion
-
-.extend_append_failed:
-    mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
-    add rsp, 16
-    mov rdi, [rbp - LE_ITER]
-    call obj_decref
 .extend_iter_raised:
     RET_NULL    ; a NULL Value, with the exception pending
     pop r13
@@ -1621,10 +1599,6 @@ DEF_FUNC list_method_extend, LE_FRAME
     jmp .extend_iter_raised
 .extend_sorting:
     call set_list_sorting_error
-    jmp .extend_iter_raised
-.extend_hint_failed:
-    mov rdi, [rbp - LE_ITER]
-    call obj_decref
     jmp .extend_iter_raised
 END_FUNC list_method_extend
 

@@ -19,6 +19,7 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
+extern exc_set_field
 extern dict_get
 extern obj_call_n
 extern str_from_cstr_heap
@@ -27,6 +28,7 @@ extern exc_SyntaxError_type
 extern exc_IndentationError_type
 extern exc_TabError_type
 extern tuple_new
+extern str_from_cstr
 extern obj_decref
 extern str_new_heap
 extern ast_at
@@ -37,6 +39,22 @@ extern type_is_subtype
 extern import_module
 extern comp_set_pending
 extern stat
+
+section .text
+
+AL_NATTRS equ 6
+
+section .rodata
+align 8
+al_attrs:                       ; of the location tuple's fields, in order
+    dq al_a_filename, al_a_lineno, al_a_offset, al_a_text, al_a_end_lineno
+    dq al_a_end_offset
+al_a_filename:   db "filename", 0
+al_a_lineno:     db "lineno", 0
+al_a_offset:     db "offset", 0
+al_a_text:       db "text", 0
+al_a_end_lineno: db "end_lineno", 0
+al_a_end_offset: db "end_offset", 0
 
 section .text
 
@@ -85,12 +103,31 @@ DEF_FUNC comp_attach_location, AL_FRAME
     V_PACK_I64 rcx, rdx
     mov [rsi + 8], rcx
 
+    cmp dword [rbx + Comp.err + CompErr.exact], 0
+    je .convert
+    mov rax, [rbx + Comp.err + CompErr.text]
+    mov qword [rbx + Comp.err + CompErr.text], 0
+    mov [rsi + 24], rax
+    movsxd rcx, dword [rbx + Comp.err + CompErr.col]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 16], rcx
+    movsxd rcx, dword [rbx + Comp.err + CompErr.end_lineno]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 32], rcx
+    movsxd rcx, dword [rbx + Comp.err + CompErr.end_col]
+    V_PACK_I64 rcx, rdx
+    mov [rsi + 40], rcx
+    jmp .located
+.convert:
     ; Fetch the line text first so byte columns can be converted to 1-based
     ; Unicode character offsets for UTF-8 lines.  Post-parse (symtab/codegen)
     ; errors only attach source text when filename is an existing file on disk,
     ; matching CPython's _PyErr_ProgramDecodedTextObject.
-    cmp dword [rbx + Comp.post_parse], 0
+    cmp dword [rbx + Comp.err + CompErr.bare], 0
+    jne .from_file
+    cmp dword [rbx + Comp.post_parse], COMP_PARSE
     je .fetch_line
+.from_file:
     mov rdi, [rbx + Comp.filename]
     call comp_filename_is_file
     test eax, eax
@@ -158,16 +195,29 @@ DEF_FUNC comp_attach_location, AL_FRAME
     jne .end_col_ready
     mov ecx, [rbx + Comp.err + CompErr.end_lineno]
     cmp ecx, [rbx + Comp.err + CompErr.lineno]
-    jne .end_col_ready
+    je .end_col_count
+    ; On a later line: CPython still measures it on the first, and the column
+    ; goes no further than that one does.
+    test r13, r13
+    jz .end_col_ready
+    cmp rax, [r13 + PyStrObject.ob_size]
+    cmova rax, [r13 + PyStrObject.ob_size]
+.end_col_count:
+    ; One byte on and one character back, which differ from the plain count
+    ; where the line shows a U+FFFD for a byte that does not decode.
     mov rdi, r13
-    mov rsi, rax
+    lea rsi, [rax + 1]
     call comp_byte_to_char_col
+    dec rax
 .end_col_ready:
     inc rax
     V_PACK_I64 rax, rsi
     mov rdx, [rbp - AL_INNER]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 40], rax
+.located:
+    cmp dword [rbx + Comp.err + CompErr.bare], 0
+    jne .bare
 
     mov edi, 2
     call tuple_new
@@ -201,6 +251,25 @@ DEF_FUNC comp_attach_location, AL_FRAME
     call obj_decref
     jmp .done
 
+.bare:
+    ; The tuple's six fields as attributes of their own.
+    xor r13d, r13d
+.next_attr:
+    lea rax, [rel al_attrs]
+    mov rdi, [rax + r13*8]
+    call str_from_cstr
+    mov [rbp - AL_OUTER], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rbp - AL_INNER]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov rdx, [rdx + r13*8]
+    call exc_set_field
+    mov rdi, [rbp - AL_OUTER]
+    call obj_decref
+    inc r13d
+    cmp r13d, AL_NATTRS
+    jb .next_attr
 .free_inner:
     mov rdi, [rbp - AL_INNER]
     call obj_decref
@@ -218,7 +287,7 @@ END_FUNC comp_attach_location
 ;; ============================================================================
 CF_STAT  equ 144                ; struct stat (144 bytes)
 CF_FRAME equ 144                ; + 0 pushes = 144, 16-aligned
-DEF_FUNC_LOCAL comp_filename_is_file, CF_FRAME
+DEF_FUNC comp_filename_is_file, CF_FRAME
     test rdi, rdi
     jz .no
     mov rcx, [rdi + PyStrObject.ob_size]
@@ -295,6 +364,7 @@ END_FUNC comp_byte_to_char_col
 ;; The source of one line, newline included, as CPython's SyntaxError.text is.
 ;; ============================================================================
 LT_LINE  equ 16
+LT_LEN   equ 24
 LT_START equ 32
 LT_FRAME equ 40           ; + 1 push = 48
 DEF_FUNC_LOCAL comp_line_text, LT_FRAME
@@ -335,68 +405,62 @@ DEF_FUNC_LOCAL comp_line_text, LT_FRAME
     sub rdx, [rbp - LT_START]
     jz .none
     add rax, [rbp - LT_START]
-    ; Unterminated string/f-string errors carry no trailing '\n' in CPython;
-    ; unexpected EOF on line continuation always ends with '\n'.
-    mov rcx, [rbx + Comp.err + CompErr.msg]
-    test rcx, rcx
-    jz .lt_make
-    cmp dword [rcx], 'unte'
-    jne .lt_chk_eof
-    cmp dword [rcx + 4], 'rmin'
+    mov [rbp - LT_START], rax           ; from here on, where it begins
+    mov [rbp - LT_LEN], rdx
+
+    ; A line of a file is shown as it is there.  One of a string is what the
+    ; tokenizer holds: with the newline exec mode ends the source in, but
+    ; without any when a token has gone on past it.
+    cmp dword [rbx + Comp.post_parse], COMP_PARSE
     jne .lt_make
+    extern syn_source_is_file
+    cmp byte [rel syn_source_is_file], 0
+    jne .lt_make
+    cmp dword [rbx + Comp.mode], CMODE_EXEC
+    jne .lt_string
+    mov rdi, [rbx + Comp.filename]
+    call comp_filename_is_file
+    test eax, eax
+    jnz .lt_make
+.lt_string:
+    mov rax, [rbp - LT_START]
+    mov rdx, [rbp - LT_LEN]
+    mov ecx, [rbx + Comp.err + CompErr.end_lineno]
+    cmp ecx, [rbx + Comp.err + CompErr.lineno]
+    jle .lt_last
     cmp byte [rax + rdx - 1], 10
     jne .lt_make
-    dec rdx
+    dec qword [rbp - LT_LEN]
     jz .none
     jmp .lt_make
-.lt_chk_eof:
-    cmp dword [rcx], 'unex'
-    jne .lt_make
+.lt_last:
     cmp byte [rax + rdx - 1], 10
     je .lt_make
-    push rax
-    push rdx
-    mov rdi, rcx
-    CSTRING rsi, "unexpected EOF while parsing"
-    extern ap_strcmp
-    call ap_strcmp
-    pop rdx
-    pop rcx                             ; rcx = line start ptr
-    test eax, eax
-    jnz .lt_make_rcx
-    push rcx
-    push rdx
+    cmp dword [rbx + Comp.mode], CMODE_EXEC
+    jne .lt_make
     lea rdi, [rdx + 1]
     extern ap_malloc, ap_free
     call ap_malloc
-    pop rdx
-    pop rsi                             ; line start ptr
-    push rax                            ; tmp buf
-    push rdx                            ; original len
+    mov rsi, [rbp - LT_START]
+    mov [rbp - LT_START], rax
     mov rdi, rax
-    call ap_memcpy
-    pop rdx
-    pop rdi                             ; tmp buf
-    mov byte [rdi + rdx], 10
-    lea rsi, [rdx + 1]
-    push rdi
-    sub rsp, 8
+    mov rcx, [rbp - LT_LEN]
+    rep movsb
+    mov byte [rdi], 10
+    inc qword [rbp - LT_LEN]
+    mov rdi, [rbp - LT_START]
+    mov rsi, [rbp - LT_LEN]
     call ce_str_utf8_replace
-    add rsp, 8
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rbx, rax
+    mov rdi, [rbp - LT_START]
     call ap_free
-    add rsp, 8
-    pop rax
+    mov rax, rbx
     pop rbx
     leave
     ret
-.lt_make_rcx:
-    mov rax, rcx
 .lt_make:
-    mov rdi, rax
-    mov rsi, rdx
+    mov rdi, [rbp - LT_START]
+    mov rsi, [rbp - LT_LEN]
     call ce_str_utf8_replace
     pop rbx
     leave
@@ -417,7 +481,7 @@ CSUR_LEN   equ 16
 CSUR_BUF   equ 24
 CSUR_OUT   equ 32
 CSUR_FRAME equ 40           ; + 1 push (rbx) = 48, 16-aligned
-DEF_FUNC_LOCAL ce_str_utf8_replace, CSUR_FRAME
+DEF_FUNC ce_str_utf8_replace, CSUR_FRAME
     push rbx
     mov [rbp - CSUR_P], rdi
     mov [rbp - CSUR_LEN], rsi
@@ -520,6 +584,7 @@ section .text
 ;; ============================================================================
 ;; comp_msg_start() -> rax = the message buffer, empty
 ;; comp_msg_cstr(rdi = a position in it, rsi = text) -> rax = the new position
+;; comp_msg_name(rdi = a position in it, rsi = a str) -> rax = likewise
 ;; comp_msg_i64(rdi = a position in it, rsi = a number) -> rax = likewise
 ;;
 ;; Some of CPython's syntax errors name something the source decides: the line
@@ -535,6 +600,7 @@ section .text
 DEF_FUNC_BARE comp_msg_start
     TS_LEA rax, ts_errbuf
     mov byte [rax], 0
+    mov qword [gs:ThreadState.ts_errname], 0
     ret
 END_FUNC comp_msg_start
 
@@ -547,6 +613,100 @@ DEF_FUNC comp_msg_cstr
     leave
     ret
 END_FUNC comp_msg_cstr
+
+;; ============================================================================
+;; comp_msg_name(rdi = a position in the buffer, rsi = PyStrObject *name)
+;;   -> rax = the NUL it wrote
+;;
+;; A name of the program's own, which may be of any length and the buffer is
+;; not: a long one is left out, one byte that no UTF-8 text has marks its
+;; place, and comp_msg_exc puts it there.  The compilation owns the str, and a
+;; message has room for one.
+;; ============================================================================
+CMN_INLINE equ 80           ; what rbt_append_cstr takes whole
+global comp_msg_name
+DEF_FUNC comp_msg_name
+    cmp qword [rsi + PyStrObject.ob_size], CMN_INLINE
+    ja .long
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+    leave
+    ret
+.long:
+    mov [gs:ThreadState.ts_errname], rsi
+    mov word [rdi], 0x00ff
+    lea rax, [rdi + 1]
+    leave
+    ret
+END_FUNC comp_msg_name
+
+;; ============================================================================
+;; comp_msg_exc(rdi = PyTypeObject *type, rsi = const char *msg)
+;;   -> rax = a new exception whose message is msg with its long name put in
+;; ============================================================================
+CME_TYPE  equ 8
+CME_MSG   equ 16
+CME_LEN   equ 24
+CME_BUF   equ 32
+CME_AT    equ 40
+CME_FRAME equ 48
+extern exc_from_cstr
+global comp_msg_exc
+DEF_FUNC comp_msg_exc, CME_FRAME
+    mov [rbp - CME_TYPE], rdi
+    mov [rbp - CME_MSG], rsi
+    xor ecx, ecx
+    mov rdx, -1
+.scan:
+    mov al, [rsi + rcx]
+    test al, al
+    jz .scanned
+    cmp al, 0xff
+    cmove rdx, rcx
+    inc rcx
+    jmp .scan
+.scanned:
+    cmp rdx, -1
+    je .plain
+    mov [rbp - CME_AT], rdx
+    mov [rbp - CME_LEN], rcx
+    mov rdi, [gs:ThreadState.ts_errname]
+    test rdi, rdi
+    jz .plain                           ; a byte of the source, not the mark
+    add rcx, [rdi + PyStrObject.ob_size]
+    mov rdi, rcx
+    call ap_malloc
+    mov [rbp - CME_BUF], rax
+    mov rdi, rax
+    mov rsi, [rbp - CME_MSG]
+    mov rcx, [rbp - CME_AT]
+    rep movsb
+    mov rax, [gs:ThreadState.ts_errname]
+    lea rsi, [rax + PyStrObject.data]
+    mov rcx, [rax + PyStrObject.ob_size]
+    rep movsb
+    mov rsi, [rbp - CME_MSG]
+    mov rcx, [rbp - CME_AT]
+    lea rsi, [rsi + rcx + 1]            ; past the mark
+    neg rcx
+    add rcx, [rbp - CME_LEN]            ; and with the NUL
+    rep movsb
+    mov rdi, [rbp - CME_TYPE]
+    mov rsi, [rbp - CME_BUF]
+    call exc_from_cstr
+    mov rdi, [rbp - CME_BUF]
+    mov [rbp - CME_BUF], rax
+    call ap_free
+    mov rax, [rbp - CME_BUF]
+    leave
+    ret
+.plain:
+    mov rdi, [rbp - CME_TYPE]
+    mov rsi, [rbp - CME_MSG]
+    call exc_from_cstr
+    leave
+    ret
+END_FUNC comp_msg_exc
 
 ;; ============================================================================
 ;; comp_msg_i64(rdi = a position in the buffer, rsi = a number) -> rax = the
@@ -1050,7 +1210,7 @@ END_FUNC comp_flush_warnings
 CLW_TMP   equ 8
 CLW_MOD   equ 16
 CLW_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC_LOCAL cew_lookup_warn_explicit, CLW_FRAME
+DEF_FUNC cew_lookup_warn_explicit, CLW_FRAME
     mov rax, [rel cew_warn_explicit]
     test rax, rax
     jnz .clw_done
@@ -1146,6 +1306,10 @@ DEF_FUNC_BARE comp_error_span
     mov [rdi + Comp.err + CompErr.end_lineno], r9d
     mov [rdi + Comp.err + CompErr.end_col], r10d
     mov dword [rdi + Comp.err + CompErr.set], 1
+    xor eax, eax
+    cmp dword [rdi + Comp.post_parse], COMP_SYMTAB
+    sete al
+    mov [rdi + Comp.err + CompErr.bare], eax
 .already:
     xor eax, eax
     ret
@@ -1285,7 +1449,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     pop r9                              ; lineno
     push rax                            ; [rsp+8] = text
     push r9                             ; [rsp] = lineno
-    mov edi, 4
+    mov edi, 6
     call tuple_new
     test rax, rax
     jz .cds_nul_bare
@@ -1302,8 +1466,10 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     V_PACK_I64 r9, rcx
     mov rdx, [rbx + PyTupleObject.ob_item]
     mov [rdx + 8], r9
+    mov [rdx + 32], r9                  ; it ends where it starts
     mov rcx, V_INT(0)
     mov [rdx + 16], rcx
+    mov [rdx + 40], rcx
     pop rax                             ; text or 0
     test rax, rax
     jnz .cds_nul_have_txt
@@ -1582,6 +1748,10 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov rcx, [rbp - CDS_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
     mov rax, rbx
+    IS_NONE rax                 ; as they are
+    jne .cds_answered
+    mov eax, 1
+.cds_answered:
     pop r12
     pop rbx
     leave
@@ -1889,67 +2059,48 @@ DEF_FUNC comp_extract_source_buf, CESB_FRAME
 END_FUNC comp_extract_source_buf
 
 ;; ============================================================================
-;; find_nonlocal_stmt(rdi = Comp *c, esi = uint32_t node_idx, rdx = PyStrObject *name)
-;;   -> eax = AST_NONLOCAL node index in this scope declaring `name`, or 0
-;; Recurses into compound statements and blocks within the same scope without
-;; descending into nested function/class/lambda scopes.
+;; find_scope_decl(rdi = Comp *c, esi = scope index, rdx = PyStrObject *name)
+;;   -> eax = the first `global` or `nonlocal` statement of that scope naming it,
+;;      or 0
+;; sym_visit stamps each with its scope, and the node arena is in source order.
 ;; ============================================================================
-FNS_NODE  equ 8
-FNS_NAME  equ 16
-FNS_I     equ 24
-FNS_N     equ 32
-FNS_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC_LOCAL find_nonlocal_stmt, FNS_FRAME
+FSD_SCOPE equ 32
+FSD_NAME  equ 40
+FSD_I     equ 48
+FSD_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL find_scope_decl, FSD_FRAME
     push rbx
-    test esi, esi
-    jz .fns_none
+    push r12
+    push r13
     mov rbx, rdi
-    mov [rbp - FNS_NODE], rsi
-    mov [rbp - FNS_NAME], rdx
-    call ast_at
-    movzx ecx, byte [rax + AstNode.kind]
-    cmp ecx, AST_NONLOCAL
-    je .fns_check_nl
-    cmp ecx, AST_GLOBAL
-    je .fns_check_nl
-    cmp ecx, AST_BLOCK
-    je .fns_clist
-    cmp ecx, AST_HANDLER
-    je .fns_clist
-    cmp ecx, AST_CASE
-    je .fns_clist
-    cmp ecx, AST_MATCH
-    je .fns_clist
-    cmp ecx, AST_IF
-    je .fns_bc
-    cmp ecx, AST_WHILE
-    je .fns_bc
-    cmp ecx, AST_FOR
-    je .fns_for
-    cmp ecx, AST_WITH
-    je .fns_bc_clist
-    cmp ecx, AST_TRY
-    je .fns_try
-.fns_none:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-
-.fns_check_nl:
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - FNS_N], rcx
-    mov qword [rbp - FNS_I], 0
-.fns_nl_loop:
-    mov rcx, [rbp - FNS_I]
-    cmp rcx, [rbp - FNS_N]
-    jae .fns_none
+    mov [rbp - FSD_SCOPE], rsi
+    mov [rbp - FSD_NAME], rdx
+    xor r12d, r12d                      ; node 0 is the null node
+.next:
+    inc r12
+    cmp r12, [rbx + Comp.nodes + Buf.len]
+    jae .none
     mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
+    mov rsi, r12
     call ast_at
+    mov r13, rax
+    cmp byte [rax + AstNode.kind], AST_NONLOCAL
+    je .decl
+    cmp byte [rax + AstNode.kind], AST_GLOBAL
+    jne .next
+.decl:
+    movzx eax, word [rax + AstNode.flags]
+    cmp eax, [rbp - FSD_SCOPE]
+    jne .next
+    mov qword [rbp - FSD_I], 0
+.name:
+    mov rdx, [rbp - FSD_I]
+    mov ecx, [r13 + AstNode.nchild]
+    cmp rdx, rcx
+    jae .next
+    inc qword [rbp - FSD_I]
     mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - FNS_I]
+    mov rsi, r13
     extern ast_child
     call ast_child
     mov rdi, rbx
@@ -1957,158 +2108,40 @@ DEF_FUNC_LOCAL find_nonlocal_stmt, FNS_FRAME
     extern ast_obj_at
     call ast_obj_at
     mov rdi, rax
-    mov rsi, [rbp - FNS_NAME]
+    mov rsi, [rbp - FSD_NAME]
     extern sym_str_eq
     call sym_str_eq
     test eax, eax
-    jnz .fns_found_self
-    inc qword [rbp - FNS_I]
-    jmp .fns_nl_loop
-.fns_found_self:
-    mov eax, [rbp - FNS_NODE]
+    jz .name
+    mov eax, r12d
+    jmp .ret
+.none:
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
-
-.fns_try:
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-.fns_bc_clist:
-    mov esi, [rax + AstNode.b]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-    mov esi, [rax + AstNode.c]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-    jmp .fns_clist
-
-.fns_for:
-    mov esi, [rax + AstNode.c]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-    jmp .fns_clist
-
-.fns_bc:
-    mov esi, [rax + AstNode.b]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-    mov esi, [rax + AstNode.c]
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    jmp .fns_ret
-
-.fns_clist:
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - FNS_N], rcx
-    mov qword [rbp - FNS_I], 0
-.fns_cl_loop:
-    mov rcx, [rbp - FNS_I]
-    cmp rcx, [rbp - FNS_N]
-    jae .fns_none
-    mov rdi, rbx
-    mov rsi, [rbp - FNS_NODE]
-    call ast_at
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - FNS_I]
-    call ast_child
-    mov esi, eax
-    mov rdi, rbx
-    mov rdx, [rbp - FNS_NAME]
-    call find_nonlocal_stmt
-    test eax, eax
-    jnz .fns_ret
-    inc qword [rbp - FNS_I]
-    jmp .fns_cl_loop
-
-.fns_ret:
-    pop rbx
-    leave
-    ret
-END_FUNC find_nonlocal_stmt
+END_FUNC find_scope_decl
 
 ;; ============================================================================
 ;; comp_error_sym_nonlocal(rdi = Comp *c, rsi = uint32_t scope_idx,
 ;;                         rdx = PyStrObject *name, rcx = const char *msg)
 ;;   -> nothing (records SyntaxError spanning the nonlocal statement)
 ;; ============================================================================
-CSN_NAME  equ 8
 CSN_MSG   equ 16
-CSN_NODE  equ 24
-CSN_I     equ 32
-CSN_N     equ 40
-CSN_FRAME equ 56            ; + 1 push = 64, 16-aligned
+CSN_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global comp_error_sym_nonlocal
 DEF_FUNC comp_error_sym_nonlocal, CSN_FRAME
     push rbx
     mov rbx, rdi
-    mov [rbp - CSN_NAME], rdx
+    mov dword [rdi + Comp.post_parse], COMP_SYMTAB  ; a nested scope is settled
+                                ; late, and what it refuses is no different
     mov [rbp - CSN_MSG], rcx
-
-    extern sym_at
-    call sym_at
-    mov esi, [rax + Scope.node]
-    mov [rbp - CSN_NODE], rsi
-    test esi, esi
-    jz .csn_fallback
-    mov rdi, rbx
-    call ast_at
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - CSN_N], rcx
-    mov qword [rbp - CSN_I], 0
-.csn_loop:
-    mov rcx, [rbp - CSN_I]
-    cmp rcx, [rbp - CSN_N]
-    jae .csn_fallback
-    mov rdi, rbx
-    mov rsi, [rbp - CSN_NODE]
-    call ast_at
-    mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rbp - CSN_I]
-    call ast_child
-    mov esi, eax
-    mov rdi, rbx
-    mov rdx, [rbp - CSN_NAME]
-    call find_nonlocal_stmt
+    call find_scope_decl
     test eax, eax
-    jnz .csn_have_node
-    inc qword [rbp - CSN_I]
-    jmp .csn_loop
-
-.csn_have_node:
+    jz .csn_fallback
     mov esi, eax
     mov rdi, rbx
     mov rdx, [rbp - CSN_MSG]

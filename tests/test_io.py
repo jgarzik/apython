@@ -13,7 +13,7 @@ rather than a byte offset.
 import io
 import posix
 
-TMP = "/tmp/apython_io_test"
+TMP = "/tmp/apython_io_test-%d" % posix.getpid()
 
 
 def check(label, fn):
@@ -21,7 +21,7 @@ def check(label, fn):
         got = fn()
     except Exception as exc:
         got = type(exc).__name__ + ": " + str(exc)
-    print(label.ljust(34), repr(got))
+    print(label.ljust(34), repr(got).replace("-%d" % posix.getpid(), ""))
 
 
 def type_name_of(fn):

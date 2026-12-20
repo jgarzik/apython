@@ -40,3 +40,17 @@ show("True.__rpow__('x', 0)", True.__rpow__, "x", 0)
 show("(1.5).__pow__('x', 0)", (1.5).__pow__, "x", 0)
 show("(1.5).__pow__(2, 0)", (1.5).__pow__, 2, 0)
 show("(2).__rpow__('x', 3)", (2).__rpow__, "x", 3)
+
+
+# --- float's own __pow__ reached with a modulus, through a subclass: it used
+# to call pow(), which looked __pow__ up and called it again.
+class SubFloat(float):
+    pass
+
+
+for base in (SubFloat(2.5), 2.5):
+    for name in ("__pow__", "__rpow__"):
+        for args in ((2.0, 3.0), (SubFloat(2.0), 3), (2, 3)):
+            show("%s.%s%r" % (type(base).__name__, name, args),
+                 lambda: getattr(base, name)(*args))
+    show("pow(%s, 2, 3)" % type(base).__name__, lambda: pow(base, 2, 3))

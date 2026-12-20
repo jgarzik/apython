@@ -52,11 +52,18 @@ def test_unlatch_recovers_single_thread_speed():
             b.x = b.x + 1
         return b.x
 
+    def best():
+        # The best of several: another program may take the CPU during one.
+        times = []
+        for _ in range(8):
+            t0 = time.perf_counter()
+            assert attr_loop(100_000) == 100_000
+            times.append(time.perf_counter() - t0)
+        return min(times)
+
     # Untaxed baseline before any thread starts in this helper
     attr_loop(50_000)
-    t0 = time.perf_counter()
-    assert attr_loop(500_000) == 500_000
-    t_before = time.perf_counter() - t0
+    t_before = best()
 
     # Start and join a trivial thread
     t = threading.Thread(target=lambda: None)
@@ -65,9 +72,7 @@ def test_unlatch_recovers_single_thread_speed():
 
     # Let the exiting thread unlink and trigger eval_breaker unlatch
     attr_loop(50_000)
-    t0 = time.perf_counter()
-    assert attr_loop(500_000) == 500_000
-    t_after = time.perf_counter() - t0
+    t_after = best()
 
     ratio = t_after / t_before
     assert ratio < 2.0, f"expected unlatched speed recovery, got {ratio:.2f}x ({t_before*1000:.1f}ms -> {t_after*1000:.1f}ms)"

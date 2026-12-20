@@ -179,6 +179,11 @@ DEF_FUNC ps_match, PM_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PM_SUBJ], rax
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    je .lone_star
 
     mov rdi, rbx
     mov esi, TOK_COLON
@@ -251,6 +256,10 @@ DEF_FUNC ps_match, PM_FRAME
     pop rbx
     leave
     ret
+.lone_star:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -352,6 +361,7 @@ PP_MARK  equ 24
 PP_STAR  equ 32
 PP_I     equ 40
 PP_NODE  equ 48
+PP_DUP   equ 56           ; 1 when more than one is starred
 PP_FRAME equ 56           ; + 1 push = 64
 DEF_FUNC_LOCAL par_patterns, PP_FRAME
     push rbx
@@ -361,7 +371,7 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     mov [rbp - PP_LINE], rcx
 
     mov rdi, rbx
-    call par_or_pattern
+    call par_maybe_star
     test rax, rax
     jz .fail
     mov [rbp - PP_FIRST], rax
@@ -370,23 +380,35 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     je .sequence
+    mov rdi, rbx
+    mov rsi, [rbp - PP_FIRST]
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_PAT_CAPTURE
+    jne .one
+    cmp byte [rax + AstNode.subkind], 1
+    je .lone_star
+.one:
     mov rax, [rbp - PP_FIRST]
     pop rbx
     leave
     ret
+.lone_star:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 
 .sequence:
     mov rdi, rbx
     call ast_mark
     mov [rbp - PP_MARK], rax
     mov qword [rbp - PP_STAR], 0
+    mov qword [rbp - PP_DUP], 0
     mov qword [rbp - PP_I], 0
     mov rdi, rbx
     mov rsi, [rbp - PP_FIRST]
     call ast_push
     call .note_star
-    test eax, eax
-    jz .fail
 .more:
     inc qword [rbp - PP_I]
     mov rdi, rbx
@@ -402,7 +424,7 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     cmp eax, TOK_IF
     je .close
     mov rdi, rbx
-    call par_or_pattern
+    call par_maybe_star
     test rax, rax
     jz .fail
     mov [rbp - PP_FIRST], rax
@@ -410,8 +432,6 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     mov rsi, rax
     call ast_push
     call .note_star
-    test eax, eax
-    jz .fail
     jmp .more
 
 .close:
@@ -428,13 +448,14 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     call ast_at
     mov rdx, [rbp - PP_STAR]
     mov [rax + AstNode.b], edx
+    mov rdx, [rbp - PP_DUP]
+    mov [rax + AstNode.subkind], dl
     mov rax, [rbp - PP_NODE]
     pop rbx
     leave
     ret
 
 ; Local: remember where the starred element is, one-based so 0 means none.
-; Returns eax = 1 ok, 0 error (duplicate starred element).
 .note_star:
     sub rsp, 8
     mov rdi, rbx
@@ -451,16 +472,11 @@ DEF_FUNC_LOCAL par_patterns, PP_FRAME
     inc rax
     mov [rbp - PP_STAR], rax
 .ns_ok:
-    mov eax, 1
     add rsp, 8
     ret
 .ns_dup:
-    mov rdi, rbx
-    CSTRING rsi, "multiple starred names in sequence pattern"
-    call par_syntax_error
-    xor eax, eax
-    add rsp, 8
-    ret
+    mov qword [rbp - PP_DUP], 1         ; which pat_validate refuses
+    jmp .ns_ok
 
 .fail:
     xor eax, eax
@@ -566,6 +582,59 @@ DEF_FUNC_LOCAL par_or_pattern, PO_FRAME
 END_FUNC par_or_pattern
 
 ;; ============================================================================
+;; par_maybe_star(Comp *c) -> node   -- an element of a sequence, where `*rest`
+;; may stand.  It is a capture with a flag rather than a kind of its own,
+;; because only the enclosing sequence cares.
+;; ============================================================================
+PMS_LINE  equ 8
+PMS_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL par_maybe_star, PMS_FRAME
+    push rbx
+    mov rbx, rdi
+    call par_kind
+    mov rdi, rbx
+    cmp eax, TOK_STAR
+    je .star
+    call par_or_pattern
+    pop rbx
+    leave
+    ret
+.star:
+    call par_peek
+    TOK_POS rax
+    mov [rbp - PMS_LINE], rcx
+    mov rdi, rbx
+    call par_advance
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_NAME
+    jne .bad_star
+    mov rdi, rbx
+    call par_wildcard_or_name
+    test rax, rax
+    js .fail
+    mov r8, rax
+    mov rdi, rbx
+    mov esi, AST_PAT_CAPTURE
+    mov edx, 1                          ; starred
+    mov rcx, [rbp - PMS_LINE]
+    xor r9d, r9d
+    call ast_make
+    pop rbx
+    leave
+    ret
+.bad_star:
+    mov rdi, rbx
+    CSTRING rsi, "expected a name after '*' in a pattern"
+    call par_syntax_error
+.fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC par_maybe_star
+
+;; ============================================================================
 ;; par_closed_pattern(Comp *c) -> node
 ;; One pattern with no top-level `|` or `as`: a literal, a name, a group, a
 ;; sequence, a mapping, or a class pattern.
@@ -587,50 +656,29 @@ DEF_FUNC_LOCAL par_closed_pattern, CP_FRAME
     je .group
     cmp eax, TOK_LBRACE
     je .mapping
-    cmp eax, TOK_STAR
-    je .star
     cmp eax, TOK_NAME
     je .name
     ; Everything else is a value to compare against: a number, a string, or
     ; one of the three singletons.
     jmp .value
 
-;; `*rest` inside a sequence.  It is a capture with a flag rather than a kind
-;; of its own, because only the enclosing sequence cares.
-.star:
-    mov rdi, rbx
-    call par_advance
-    mov rdi, rbx
-    call par_kind
-    cmp eax, TOK_NAME
-    jne .bad_star
-    mov rdi, rbx
-    call par_wildcard_or_name
-    test rax, rax
-    js .fail
-    mov r8, rax
-    mov rdi, rbx
-    mov esi, AST_PAT_CAPTURE
-    mov edx, 1                          ; starred
-    mov rcx, [rbp - CP_LINE]
-    xor r9d, r9d
-    call ast_make
-    pop rbx
-    leave
-    ret
-.bad_star:
-    mov rdi, rbx
-    CSTRING rsi, "expected a name after '*' in a pattern"
-    call par_syntax_error
-    jmp .fail
-
 ;; A bare name captures; a dotted name is a value to compare against; a name
 ;; followed by '(' is a class pattern.
+;; `_` is the wildcard whatever follows, so `_(1)` and `_.a` are no patterns.
 .name:
+    mov rdi, rbx
+    call par_peek
+    cmp dword [rax + Token.len], 1
+    jne .not_wildcard
+    mov rcx, [rax + Token.start]
+    cmp byte [rcx], '_'
+    je .capture
+.not_wildcard:
     mov rdi, rbx
     call par_name_is_dotted_or_call
     test eax, eax
     jnz .value
+.capture:
     mov rdi, rbx
     call par_wildcard_or_name
     test rax, rax
@@ -758,6 +806,7 @@ SP_I     equ 40
 SP_ELT   equ 48
 SP_COMMA equ 56
 SP_NODE  equ 64
+SP_DUP   equ 72           ; 1 when more than one is starred
 SP_FRAME equ 72           ; + 1 push = 80
 DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     push rbx
@@ -773,6 +822,7 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     call ast_mark
     mov [rbp - SP_MARK], rax
     mov qword [rbp - SP_STAR], 0
+    mov qword [rbp - SP_DUP], 0
     mov qword [rbp - SP_I], 0
     mov qword [rbp - SP_COMMA], 0
 .loop:
@@ -781,7 +831,7 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     cmp rax, [rbp - SP_CLOSE]
     je .close
     mov rdi, rbx
-    call par_or_pattern
+    call par_maybe_star
     test rax, rax
     jz .fail
     mov [rbp - SP_ELT], rax
@@ -803,6 +853,9 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     mov rax, [rbp - SP_I]
     inc rax
     mov [rbp - SP_STAR], rax
+    jmp .not_star
+.dup_star:
+    mov qword [rbp - SP_DUP], 1         ; which pat_validate refuses
 .not_star:
     inc qword [rbp - SP_I]
 
@@ -816,6 +869,18 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     jmp .loop
 
 .close:
+    ; `(*a)` is a group, and a star is no pattern.
+    cmp qword [rbp - SP_CLOSE], TOK_RPAR
+    jne .expect
+    cmp qword [rbp - SP_COMMA], 0
+    jne .expect
+    cmp qword [rbp - SP_STAR], 0
+    je .expect
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
+.expect:
     mov rdi, rbx
     mov esi, [rbp - SP_CLOSE]
     CSTRING rdx, "invalid syntax"
@@ -852,14 +917,12 @@ DEF_FUNC_LOCAL par_sequence_pattern, SP_FRAME
     call ast_at
     mov rdx, [rbp - SP_STAR]
     mov [rax + AstNode.b], edx
+    mov rdx, [rbp - SP_DUP]
+    mov [rax + AstNode.subkind], dl
     mov rax, [rbp - SP_NODE]
     pop rbx
     leave
     ret
-.dup_star:
-    mov rdi, rbx
-    CSTRING rsi, "multiple starred names in sequence pattern"
-    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -1026,6 +1089,8 @@ DEF_FUNC_LOCAL pat_mapping_key_ok, PMK_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CONST
     je .pmk_ok
+    cmp ecx, AST_JOINEDSTR
+    je .pmk_ok                      ; which parses, for pat_validate to refuse
     cmp ecx, AST_BINOP
     je .pmk_ok                      ; a complex literal; pat_complex_ok judged it
     cmp ecx, AST_UNARYOP
@@ -1066,8 +1131,8 @@ END_FUNC pat_mapping_key_ok
 ;; and it is a shape, not a precedence -- `case 2j + 1:` is "real number
 ;; required in complex literal", `case 1 + 2:` is "imaginary number required",
 ;; and `case 1 * 2:`, `case x + 0j:` and `case 1 + -2j:` are all plain
-;; "invalid syntax".  Anything that is not a binary operation at all is fine
-;; and passes straight through.
+;; "invalid syntax".  A sign on its own takes a number only, and anything that
+;; is not an operation at all passes straight through.
 ;; ============================================================================
 PCX_NODE  equ 8
 PCX_RIGHT equ 16
@@ -1078,6 +1143,8 @@ DEF_FUNC_LOCAL pat_complex_ok, PCX_FRAME
     mov [rbp - PCX_NODE], rsi
     mov rdi, rbx
     call ast_at
+    cmp byte [rax + AstNode.kind], AST_UNARYOP
+    je .pcx_signed
     cmp byte [rax + AstNode.kind], AST_BINOP
     jne .pcx_ok
     movzx ecx, byte [rax + AstNode.subkind]
@@ -1103,6 +1170,13 @@ DEF_FUNC_LOCAL pat_complex_ok, PCX_FRAME
     je .pcx_ok
     cmp eax, 1
     je .pcx_want_imag
+    jmp .pcx_syntax
+.pcx_signed:
+    mov rdi, rbx
+    mov rsi, [rbp - PCX_NODE]
+    call pat_signed_real
+    test eax, eax
+    jnz .pcx_ok                     ; `-1`, but not `-x`
 .pcx_syntax:
     mov rdi, rbx
     CSTRING rsi, "invalid syntax"
@@ -1349,13 +1423,6 @@ DEF_FUNC_LOCAL par_class_pattern, KP_FRAME
     jz .fail
     mov [rbp - KP_NAME], rax
     mov rdi, rbx
-    mov rsi, [rbp - KP_MARK]
-    add rsi, [rbp - KP_NPOS]
-    mov rdx, rax
-    call pat_class_kw_unique
-    test eax, eax
-    jz .fail
-    mov rdi, rbx
     call par_advance                    ; '='
     mov rdi, rbx
     call par_or_pattern
@@ -1476,6 +1543,70 @@ DEF_FUNC_BARE_LOCAL pat_drop_to
 END_FUNC pat_drop_to
 
 ;; ============================================================================
+;; pat_literal_tokens(Comp *c) -> eax = 1 when what begins here can be a
+;;   literal, 0 and reported
+;;
+;; par_expr answers the same node for `(1)` as for `1`, and a pattern has no
+;; parentheses inside a value: a number follows a sign, whether the sign
+;; begins the value or joins the halves of a complex one.  Nor is `...` one of
+;; the constants a pattern may be.
+;; ============================================================================
+PLT_SAVE  equ 8
+PLT_FRAME equ 8             ; + 1 push = 16
+DEF_FUNC_LOCAL pat_literal_tokens, PLT_FRAME
+    push rbx
+    mov rbx, rdi
+    mov eax, [rbx + Comp.tok_idx]
+    mov [rbp - PLT_SAVE], rax
+    call par_kind
+    cmp eax, TOK_LPAR
+    je .bad
+    cmp eax, TOK_ELLIPSIS
+    je .bad
+    cmp eax, TOK_MINUS
+    jne .first
+    mov rdi, rbx
+    call par_advance
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_LPAR
+    je .bad
+.first:
+    cmp eax, TOK_NUMBER
+    jne .ok
+    mov rdi, rbx
+    call par_advance
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_PLUS
+    je .second
+    cmp eax, TOK_MINUS
+    jne .ok
+.second:
+    mov rdi, rbx
+    call par_advance
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_LPAR
+    je .bad
+.ok:
+    mov rax, [rbp - PLT_SAVE]
+    mov [rbx + Comp.tok_idx], eax
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.bad:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC pat_literal_tokens
+
+;; ============================================================================
 ;; par_pattern_value_expr(Comp *c) -> node
 ;; The expression a value pattern compares against: a dotted name, or a
 ;; literal.  A dotted name is read here rather than through par_expr because
@@ -1506,6 +1637,10 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     cmp eax, TOK_NAME
     je .dotted
     mov rdi, rbx
+    call pat_literal_tokens
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
     mov esi, BP_ARITH - 1
     call par_expr
     pop rbx
@@ -1527,6 +1662,7 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PV_NODE], rax
+    mov dword [rbx + Comp.tree_h], 1
 .dot_loop:
     mov rdi, rbx
     call par_kind
@@ -1548,7 +1684,13 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     test rax, rax
     jz .fail
     mov [rbp - PV_NODE], rax
-    jmp .dot_loop
+    inc dword [rbx + Comp.tree_h]
+    mov rdi, rbx
+    extern par_height_ok
+    call par_height_ok
+    test eax, eax
+    jnz .dot_loop
+    jmp .fail
 .done:
     mov rax, [rbp - PV_NODE]
     pop rbx
@@ -1588,61 +1730,6 @@ DEF_FUNC_LOCAL pat_reject_wildcard_target, PRW_FRAME
     leave
     ret
 END_FUNC pat_reject_wildcard_target
-
-;; ============================================================================
-;; pat_class_kw_unique(Comp *c, uint64_t kw_start, uint32_t name_idx) -> eax = 1 ok, 0 err
-;; Reject repeated keyword attribute names in a class pattern (`C(a=_, a=_)`).
-;; ============================================================================
-PKU_START equ 8
-PKU_NAME  equ 16
-PKU_I     equ 24
-PKU_FRAME equ 32          ; + 2 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL pat_class_kw_unique, PKU_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov [rbp - PKU_START], rsi
-    mov rdi, rbx
-    mov rsi, rdx
-    call ast_obj_at
-    mov r12, rax                        ; candidate PyStrObject*
-    mov rax, [rbp - PKU_START]
-    mov [rbp - PKU_I], rax
-.loop:
-    mov rcx, [rbp - PKU_I]
-    cmp rcx, [rbx + Comp.pending + Buf.len]
-    jae .ok
-    mov rdx, [rbx + Comp.pending + Buf.data]
-    mov esi, [rdx + rcx*4]
-    mov rdi, rbx
-    call ast_at
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_obj_at
-    lea rdi, [r12 + PyStrObject.data]
-    lea rsi, [rax + PyStrObject.data]
-    extern ap_strcmp
-    call ap_strcmp
-    test eax, eax
-    jz .dup
-    inc qword [rbp - PKU_I]
-    jmp .loop
-.dup:
-    mov rdi, rbx
-    CSTRING rsi, "attribute name repeated in class pattern"
-    call par_syntax_error
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-.ok:
-    mov eax, 1
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC pat_class_kw_unique
 
 section .rodata
 pm_match_kw: db "match", 0

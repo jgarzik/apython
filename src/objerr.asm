@@ -14,15 +14,21 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
+%include "builtindoc.inc"
 
 ; --- the message primitives, which stay in object.asm ---
+extern exc_set_field
+extern wrapper_wording
 extern msg_append_i64
 extern rbt_append_cstr
 extern rbt_typename
 
 ; --- what the messages describe ---
 extern value_type
-extern ap_strcmp
+extern type_is_subtype
+extern builtin_arity_of
+extern str_data_cmp
 
 ; --- recording ---
 extern set_exception
@@ -82,40 +88,28 @@ DEF_FUNC set_typed_message
 END_FUNC set_typed_message
 
 ;; ============================================================================
-;; set_final_base(rdi = the type's name, as a C string)
-;;   -> rax = 0, always, with the exception pending:
-;;      the message, as a TypeError
+;; set_final_base(rdi = the type) -> rax = 0, always, with the TypeError pending
 ;;
 ;; "type 'bool' is not an acceptable base type", for a type CPython gives no
 ;; Py_TPFLAGS_BASETYPE.
 ;; ============================================================================
-RFB_BUF   equ 176
-RFB_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-global set_final_base
-DEF_FUNC set_final_base, RFB_FRAME
+DEF_FUNC set_final_base
     mov rdx, rdi
-    lea rdi, [rbp - RFB_BUF]
-    CSTRING rsi, "type '"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, rdx
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is not an acceptable base type"
-    call rbt_append_cstr
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - RFB_BUF]
-    call set_exception
+    CSTRING rsi, "type '%N' is not an acceptable base type"
+    call exc_format
+    RET_NULL
     leave
     ret
 END_FUNC set_final_base
 
 ;; ============================================================================
 ;; set_descriptor_receiver(rdi = the PyBuiltinObject, rsi = the receiver
-;;                         Value)
+;;                         Value, edx = 1 when it was to be bound to it, 0
+;;                         when it was called with it)
 ;;   -> rax = 0, always, with the TypeError pending
 ;;
-;; CPython has two wordings here, and which one you get says what kind of
+;; CPython has two wordings for a call, and which one you get says what kind of
 ;; descriptor you reached:
 ;;   descriptor 'append' for 'list' objects doesn't apply to a 'tuple' object
 ;;   descriptor '__neg__' requires a 'int' object but received a 'float'
@@ -124,12 +118,14 @@ END_FUNC set_final_base
 ;; ============================================================================
 RDR_DESC  equ 8
 RDR_RECV  equ 16
+RDR_BIND  equ 24
 RDR_BUF   equ 240
 RDR_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
 global set_descriptor_receiver
 DEF_FUNC set_descriptor_receiver, RDR_FRAME
     mov [rbp - RDR_DESC], rdi
     mov [rbp - RDR_RECV], rsi
+    mov [rbp - RDR_BIND], rdx
     lea rdi, [rbp - RDR_BUF]
     CSTRING rsi, "descriptor '"
     call rbt_append_cstr
@@ -140,9 +136,12 @@ DEF_FUNC set_descriptor_receiver, RDR_FRAME
     call rbt_append_cstr
     mov rdi, rax
 
+    cmp dword [rbp - RDR_BIND], 0
+    jne .rdr_method             ; binding has the one wording for both
     mov rcx, [rbp - RDR_DESC]
     cmp qword [rcx + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
     je .rdr_wrapper
+.rdr_method:
 
     CSTRING rsi, "' for '"
     call rbt_append_cstr
@@ -231,8 +230,16 @@ DEF_FUNC set_missing_receiver, RMR_FRAME
     ; unbound method <owner>.<name>() needs an argument
     CSTRING rsi, "unbound method "
     call rbt_append_cstr
-    mov rdi, rax
-    call .rmr_owner_name
+    push rax
+    push rax
+    mov rcx, [rbp - RMR_DESC]
+    mov rdi, [rcx + PyBuiltinObject.func_owner]
+    extern type_short_name
+    call type_short_name
+    mov rsi, rax
+    pop rdi
+    pop rdi
+    call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "."
     call rbt_append_cstr
@@ -332,13 +339,68 @@ DEF_FUNC set_wrapper_arity, RWA_FRAME
 END_FUNC set_wrapper_arity
 
 ;; ============================================================================
+;; msg_append_owner(rdi = a message cursor, rsi = the PyBuiltinObject)
+;;   -> rax = the cursor, past what goes before the function's name
+;;
+;; "dict." for a method, "_struct." for a module's function, nothing for one
+;; of the builtins module's.  A bound method goes by its receiver's type, which
+;; may be a subclass of the one it was found on.
+;; ============================================================================
+MAO_CUR   equ 8
+MAO_FUNC  equ 16
+MAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL msg_append_owner, MAO_FRAME
+    mov [rbp - MAO_CUR], rdi
+    mov [rbp - MAO_FUNC], rsi
+    mov rax, [rsi + PyBuiltinObject.func_owner]
+    test rax, rax
+    jz .module
+    cmp qword [rsi + PyBuiltinObject.func_self], 0
+    je .have_type
+    mov rdi, [rsi + PyBuiltinObject.func_self]
+    mov rax, rdi                ; a class method's receiver is the type
+    cmp qword [rsi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    je .have_type
+    call value_type
+.have_type:
+    mov rsi, [rax + PyTypeObject.tp_name]
+    extern arp_short_name
+    call arp_short_name         ; "collections.deque" is just "deque" here
+.append:
+    mov rdi, [rbp - MAO_CUR]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "."
+    call rbt_append_cstr
+    leave
+    ret
+.module:
+    mov rsi, [rsi + PyBuiltinObject.func_module]
+    test rsi, rsi
+    jz .nothing
+    lea rsi, [rsi + PyStrObject.data]
+    cmp dword [rsi], 'buil'
+    jne .append
+.nothing:
+    mov rax, [rbp - MAO_CUR]
+    leave
+    ret
+END_FUNC msg_append_owner
+
+;; ============================================================================
 ;; set_builtin_arity(rdi = the PyBuiltinObject, rsi = the count given,
-;;                     rdx = the count wanted, ecx = 0 too few / 1 too many)
+;;                     rdx = the count wanted, ecx = 0 too few / 1 too many,
+;;                     r8 = how many keywords were given as well)
 ;;   -- neither count includes self
 ;;   -> rax = 0, always, with the exception pending:
 ;;      the message, as a TypeError
 ;;
-;; CPython's shapes, which differ by whether the method takes a fixed number:
+;; CPython's shapes go by how the function parses its arguments, which the
+;; table behind builtin_arity_of has for those that are CPython's too:
+;;   cbreak expected at most 1 argument, got 2
+;;   split() takes at most 2 arguments (3 given)
+;;   unpack expected 2 arguments, got 3
+;; For the rest, by whether the method takes a fixed number:
 ;;   list.append() takes exactly one argument (2 given)
 ;;   str.upper() takes no arguments (1 given)
 ;;   hex() takes at most 2 arguments (3 given)
@@ -354,53 +416,77 @@ RBA_GOT   equ 16
 RBA_WANT  equ 24
 RBA_OVER  equ 32            ; 1 = too many, 0 = too few
 RBA_BUF   equ 240
-RBA_TMP   equ 248           ; a temporary held across a call
-RBA_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
+RBA_NKW   equ 256
+RBA_ARITY equ 264           ; what builtin_arity_of answered
+RBA_CLS   equ 272           ; the class a class method was called on, or 0
+RBA_FRAME equ 272           ; + 0 pushes = 272, 16-aligned
 global set_builtin_arity
 DEF_FUNC set_builtin_arity, RBA_FRAME
     mov [rbp - RBA_DESC], rdi
     mov [rbp - RBA_GOT], rsi
     mov [rbp - RBA_WANT], rdx
     mov [rbp - RBA_OVER], rcx
+    mov [rbp - RBA_NKW], r8
+    mov [rbp - RBA_CLS], r9
 
     ; A slot wrapper has its own wording, and never names itself.
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
     jne .rba_method
-    ; ...except that the two-argument item wrappers go through CPython's
-    ; OTHER helper, whose format leaves a gap for the name it was given
-    ; empty.  __setitem__ and __delitem__ are the pair.
-    mov rsi, [rdi + PyBuiltinObject.func_name]
-    lea rdi, [rsi + PyStrObject.data]
-    CSTRING rsi, "__setitem__"
-    mov [rbp - RBA_TMP], rdx
-    call ap_strcmp
-    mov rdx, [rbp - RBA_TMP]
-    test eax, eax
-    jz .rba_wrapper_gap
-    mov rcx, [rbp - RBA_DESC]
-    mov rsi, [rcx + PyBuiltinObject.func_name]
-    lea rdi, [rsi + PyStrObject.data]
-    CSTRING rsi, "__delitem__"
-    mov [rbp - RBA_TMP], rdx
-    call ap_strcmp
-    mov rdx, [rbp - RBA_TMP]
-    test eax, eax
-    jz .rba_wrapper_gap
-    xor edx, edx
-    jmp .rba_wrapper
-.rba_wrapper_gap:
-    mov edx, 1
-.rba_wrapper:
+    call wrapper_wording
     mov rdi, [rbp - RBA_WANT]
     mov rsi, [rbp - RBA_GOT]
+    cmp eax, WRAP_ONE_OR_TWO
+    je .rba_one_or_two
+    xor edx, edx
+    cmp eax, WRAP_ONE_GAP
+    sete dl
     leave
     jmp set_wrapper_arity
+.rba_one_or_two:
+    mov rdx, rsi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, " expected at most 2 arguments, got %d"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_one_or_two_say
+    CSTRING rsi, " expected at least 1 argument, got %d"
+.rba_one_or_two_say:
+    call exc_format
+    leave
+    ret
 
 .rba_method:
+    mov rdi, [rbp - RBA_DESC]
+    call builtin_arity_of
+    mov [rbp - RBA_ARITY], rax
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_style
+    mov rcx, rax
+    shr rcx, BAR_MIN_SHIFT + 8
+    movzx ecx, cl
+    CSTRING rsi, "%s() takes at least %d positional argument%s (%d given)"
+    cmp ecx, BAR_AT_LEAST_POS
+    je .rba_positional
+    CSTRING rsi, "%s() takes exactly %d positional argument%s (%d given)"
+    cmp ecx, BAR_EXACTLY_POS
+    je .rba_positional
+.rba_style:
+    mov ecx, eax
+    and ecx, BAR_STYLE
+    shr rax, BAR_LIMIT_SHIFT
+    and eax, 0xffffff
+    cmp ecx, BAR_EXPECTED
+    je .rba_expected
+    cmp ecx, BAR_AT_MOST
+    je .rba_at_most
+    cmp ecx, BAR_EXPECTED_N
+    je .rba_expected_n
+    cmp ecx, BAR_EXACTLY
+    je .rba_exactly
+
     lea rdi, [rbp - RBA_BUF]
     mov rcx, [rbp - RBA_DESC]
     cmp qword [rcx + PyBuiltinObject.func_owner], 0
-    je .rba_bare_name
+    je .rba_module
     ; str slice-search methods (find, rfind, index, rindex, count, startswith,
     ; endswith) omit the "str." prefix in CPython's arity TypeErrors.
     CMP_SYM qword [rcx + PyBuiltinObject.func_owner], str_type
@@ -409,13 +495,21 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     jne .rba_with_owner
     cmp qword [rcx + PyBuiltinObject.max_args], 4
     je .rba_bare_name
+    jmp .rba_with_owner
+.rba_module:
+    ; A module's function of no arguments, or of exactly one, goes by its
+    ; module's name too: "_csv.list_dialects() takes no arguments (1 given)".
+    mov rax, [rcx + PyBuiltinObject.min_args]
+    cmp rax, [rcx + PyBuiltinObject.max_args]
+    jne .rba_bare_name
+    cmp rax, 1
+    ja .rba_bare_name
 .rba_with_owner:
-    mov rsi, [rcx + PyBuiltinObject.func_owner]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "."
-    call rbt_append_cstr
+    mov rax, [rbp - RBA_CLS]
+    test rax, rax
+    jnz .rba_class_method
+    mov rsi, rcx
+    call msg_append_owner
     mov rdi, rax
 .rba_bare_name:
     mov rcx, [rbp - RBA_DESC]
@@ -423,6 +517,7 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     lea rsi, [rsi + PyStrObject.data]
     call rbt_append_cstr
     mov rdi, rax
+.rba_named:
 
     ; A fixed arity names the number; a range says "at most".
     ; Decode negative max_args <= -2 as (-raw) - 2 (kwargs-enabled bounded max).
@@ -484,10 +579,88 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     call set_exception
     leave
     ret
+
+.rba_class_method:
+    mov rsi, [rcx + PyBuiltinObject.func_name]
+    mov rdi, rax
+    extern receiver_qualname
+    call receiver_qualname
+    ERR_NULL .rba_out
+    mov [rbp - RBA_CLS], rax
+    lea rdi, [rbp - RBA_BUF]
+    lea rsi, [rax + PyStrObject.data]
+    cmp qword [rax + PyStrObject.ob_size], 128
+    jb .rba_class_fits
+    CSTRING rsi, "?"
+.rba_class_fits:
+    call rbt_append_cstr
+    xchg rax, [rbp - RBA_CLS]
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - RBA_CLS]
+    jmp .rba_named
+.rba_out:
+    leave
+    ret
+
+.rba_expected:
+    CSTRING rsi, "%s expected at most %d argument%s, got %d"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_compose
+    CSTRING rsi, "%s expected at least %d argument%s, got %d"
+    mov rax, [rbp - RBA_WANT]
+    jmp .rba_compose
+.rba_expected_n:
+    CSTRING rsi, "%s expected %d argument%s, got %d"
+    jmp .rba_compose
+.rba_exactly:
+    CSTRING rsi, "%s() takes exactly %d argument%s (%d given)"
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jz .rba_compose
+    CSTRING rsi, "%s takes exactly %d argument%s (%d given)"
+    jmp .rba_compose
+.rba_at_most:
+    mov rcx, [rbp - RBA_NKW]
+    add [rbp - RBA_GOT], rcx    ; it counts the keywords too
+    CSTRING rsi, "%s() takes at most %d argument%s (%d given)"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_at_most_named
+    CSTRING rsi, "%s() takes at least %d argument%s (%d given)"
+    mov rax, [rbp - RBA_WANT]
+.rba_at_most_named:
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jz .rba_compose
+    CSTRING rsi, "%s takes at most %d argument%s (%d given)"
+    cmp qword [rbp - RBA_OVER], 0
+    jne .rba_compose
+    CSTRING rsi, "%s takes at least %d argument%s (%d given)"
+.rba_positional:
+    mov rax, [rbp - RBA_WANT]
+.rba_compose:
+    ; rsi = the format, rax = the count in it
+    CSTRING rdx, "function"
+    test byte [rbp - RBA_ARITY], BAR_UNNAMED
+    jnz .rba_subject
+    mov rdx, [rbp - RBA_DESC]
+    mov rdx, [rdx + PyBuiltinObject.func_name]
+    add rdx, PyStrObject.data
+.rba_subject:
+    mov rcx, rax
+    CSTRING r8, "s"
+    cmp rax, 1
+    jne .rba_plural
+    CSTRING r8, ""
+.rba_plural:
+    mov r9, [rbp - RBA_GOT]
+    lea rdi, [rel exc_TypeError_type]
+    call exc_format
+    leave
+    ret
 END_FUNC set_builtin_arity
 
 ;; ============================================================================
-;; set_builtin_no_kwargs(rdi = PyBuiltinObject*) -> rax = 0
+;; set_builtin_no_kwargs(rdi = PyBuiltinObject*, esi = 1 if it was called
+;;   bound to its object) -> rax = 0
 ;;
 ;; Clears kw_names_pending and raises TypeError matching CPython 3.12:
 ;;   wrapper <name>() takes no keyword arguments    (BUILTIN_KIND_WRAPPER)
@@ -496,7 +669,9 @@ END_FUNC set_builtin_arity
 ;; ============================================================================
 RNK_DESC  equ 8
 RNK_BUF   equ 240
-RNK_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
+RNK_CUR   equ 248
+RNK_BOUND equ 256
+RNK_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
 global set_builtin_no_kwargs
 DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -510,14 +685,21 @@ DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
     mov rdi, rax
     jmp .rnk_bare_name
 .rnk_not_wrapper:
-    cmp qword [rcx + PyBuiltinObject.func_owner], 0
-    je .rnk_bare_name
-    mov rsi, [rcx + PyBuiltinObject.func_owner]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "."
-    call rbt_append_cstr
+    mov [rbp - RNK_CUR], rdi
+    mov rdi, rcx
+    mov [rbp - RNK_BOUND], esi
+    call builtin_arity_of
+    mov rdi, [rbp - RNK_CUR]
+    mov rsi, [rbp - RNK_DESC]
+    cmp qword [rsi + PyBuiltinObject.func_owner], 0
+    je .rnk_may_be_bare
+    cmp dword [rbp - RNK_BOUND], 0
+    je .rnk_owner               ; a descriptor always says whose it is
+.rnk_may_be_bare:
+    test eax, BAR_BARE
+    jnz .rnk_bare_name
+.rnk_owner:
+    call msg_append_owner
     mov rdi, rax
 .rnk_bare_name:
     mov rcx, [rbp - RNK_DESC]
@@ -752,7 +934,7 @@ DEF_FUNC set_callable_arg, RCA_FRAME
     mov [rbp - RCA_HELD], rax
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "builtins"
-    call ap_strcmp
+    call str_data_cmp
     test eax, eax
     jz .rca_drop_module
     mov rdi, [rbp - RCA_CUR]
@@ -1297,7 +1479,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .rna_pending_raise
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
     test rdi, rdi
     jz .rna_pending_fill
     CSTRING rdi, "name"
@@ -1305,7 +1487,7 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     test rax, rax
     jz .rna_pending_raise
     mov r12, rax
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    mov rdi, [rbx + PyExceptionObject.exc_fields]
     mov rsi, r12
     call dict_get
     ERR_DICT_GET .rna_name_raised   ; from the register: an exception IS pending here
@@ -1317,12 +1499,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     pop rax
     test rax, rax               ; a Value; 0 is the miss
     jz .rna_pending_fill
-    ; AttributeError's constructor writes name=None and obj=None whether or
-    ; not the keywords were given (exc_store_named), so "absent" here is None
-    ; as well as missing -- CPython's members are NULL in both cases.
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .rna_pending_fill
     DECREF_V rax, rcx
     jmp .rna_pending_raise
 .rna_pending_fill:
@@ -1352,8 +1528,14 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; A module names itself rather than its type: CPython says
     ; "module 'sys' has no attribute 'zzz'", not "'module' object has ...".
     ; The name is the one thing that tells you WHICH module was asked.
-    IS_TYPE r12, module_type
-    je .rna_module
+    test r12, r12
+    jz .rna_plain
+    mov rdi, r12
+    lea rsi, [rel module_type]
+    call type_is_subtype
+    test eax, eax
+    mov rdi, [rbp - RNA_TMP]
+    jnz .rna_module
 
     ; And a class names itself, for the same reason: CPython says
     ; "type object 'C' has no attribute 'x'" where this said
@@ -1362,8 +1544,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     ; type, so its own tp_name is the one to print, and TYPE_FLAG_METATYPE on
     ; its type is what says so: it is set on `type`, on both metatypes here,
     ; and on any class deriving from type.
-    test r12, r12
-    jz .rna_plain
     mov rax, [r12 + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_METATYPE
     jnz .rna_class
@@ -1615,6 +1795,110 @@ DEF_FUNC set_no_attribute_store, RNA_FRAME
 END_FUNC set_no_attribute_store
 
 ;; ============================================================================
+;; set_store_refused(rdi = the object as a Value, rsi = the name, interned)
+;;   -> rax = 0, always, with the AttributeError pending
+;;
+;; A store or a delete on an object that keeps no such attribute.  What it says
+;; depends on what the type has under the name: a getset without a setter names
+;; its owner, anything else there is "read-only", and only a name the type does
+;; not have at all is "no attribute".
+;; ============================================================================
+SSR_OBJ   equ 8
+SSR_NAME  equ 16
+SSR_DESC  equ 24
+SSR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC set_store_refused, SSR_FRAME
+    mov [rbp - SSR_OBJ], rdi
+    mov [rbp - SSR_NAME], rsi
+    call value_type
+    test rax, rax
+    jz .absent
+    mov rdi, rax
+    mov rsi, [rbp - SSR_NAME]
+    extern type_lookup_cached
+    call type_lookup_cached
+    test rax, rax
+    jz .absent
+    V_TEST_PTR rax, rcx
+    ja .readonly
+    extern member_descr_type
+    IS_OBJ_TYPE rax, member_descr_type
+    je .member
+    extern getset_descr_type
+    IS_OBJ_TYPE rax, getset_descr_type
+    jne .release
+    cmp qword [rax + PyGetSetDescrObject.gs_set], 0
+    jne .release
+    mov [rbp - SSR_DESC], rax
+    mov rdi, rax
+    mov rsi, [rbp - SSR_OBJ]
+    xor edx, edx
+    extern getset_descr_set
+    call getset_descr_set       ; err: refusing is what it is called for
+    mov rdi, [rbp - SSR_DESC]
+    call obj_decref
+    jmp .out
+.release:
+    DECREF_V rax, rcx
+.readonly:
+    mov rdi, [rbp - SSR_OBJ]
+    call value_type
+    mov rdx, [rax + PyTypeObject.tp_name]
+    mov rcx, [rbp - SSR_NAME]
+    lea rcx, [rcx + PyStrObject.data]
+    lea rdi, [rel exc_AttributeError_type]
+    CSTRING rsi, "'%s' object attribute '%s' is read-only"
+    call exc_format
+.out:
+    xor eax, eax
+    leave
+    ret
+.member:
+    DECREF_V rax, rcx
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    leave
+    ret
+.absent:
+    mov rdi, [rbp - SSR_OBJ]
+    mov rsi, [rbp - SSR_NAME]
+    call set_no_attribute_store
+    leave
+    ret
+END_FUNC set_store_refused
+
+;; ============================================================================
+;; set_class_store_refused(rdi = the Value assigned to __class__, or 0 for a
+;;                         delete) -> rax = 0, always, with TypeError pending
+;;
+;; What a __class__ that cannot be changed says: the value is judged first, so
+;; `o.__class__ = 5` names the int whatever o is.
+;; ============================================================================
+DEF_FUNC set_class_store_refused
+    test rdi, rdi
+    jz .delete
+    V_TEST_PTR rdi, rax
+    ja .not_class
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .not_class
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    leave
+    ret
+.delete:
+    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
+    leave
+    ret
+.not_class:
+    mov rdx, rdi
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "__class__ must be set to a class, not '%T' object"
+    call exc_format
+    xor eax, eax
+    leave
+    ret
+END_FUNC set_class_store_refused
+
+;; ============================================================================
 ;; method_one_arg_check(rsi = nargs, self included, rdx = the no-keywords
 ;;                      sentence, rcx = the arity sentence up to its count)
 ;;   -> rax = 1 when the call is self and exactly one positional argument
@@ -1768,7 +2052,7 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rax + PyStrObject.data]
     mov rsi, [r9 + r10*8]
     lea rsi, [rsi + PyStrObject.data]
-    call ap_strcmp
+    call str_data_cmp
     mov r11d, eax
     pop r10
     pop r9
@@ -1933,7 +2217,6 @@ DEF_FUNC exc_kw_family, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jnz .ekf_attr
@@ -1970,53 +2253,86 @@ DEF_FUNC exc_kw_family, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_kw_family
 
+extern clinic_bind
+CLINIC_SPEC ekb_attribute, "AttributeError", 0, 0, 0, 0, "name", "obj"
+CLINIC_SPEC ekb_import, "ImportError", 0, 0, 0, 0, "name", "path", "name_from"
+CLINIC_SPEC ekb_name, "NameError", 0, 0, 0, 0, "name"
+
 ;; ============================================================================
-;; exc_set_bad_keyword(rdi = keyword C str or 0, rsi = type name C str) -> 0
+;; exc_bind_keywords(rdi = the family exc_kw_family answers, rsi = args,
+;;                   rdx = nargs, keyword values included, rcx = three slots,
+;;                   r8 = the exception type) -> rax = how many are positional
+;; Fails: -1
+;;
+;; Consumes kw_names_pending.  The slots take the family's keywords, borrowed,
+;; in the order its spec below names them; one not given stays 0.
 ;; ============================================================================
-ERB_NAME  equ 8
-ERB_TYPE  equ 16
+EKB_NPOS  equ 8
+EKB_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC exc_bind_keywords, EKB_FRAME
+    mov [rbp - EKB_NPOS], rdx
+    xor r9d, r9d
+    mov [rcx], r9
+    mov [rcx + 8], r9
+    mov [rcx + 16], r9
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .bound
+    mov r9, [rax + PyTupleObject.ob_size]
+    sub rdx, r9
+    mov [rbp - EKB_NPOS], rdx
+    test rdi, rdi
+    jz .none_taken
+    lea rsi, [rsi + rdx*8]
+    lea rdx, [rel ekb_attribute]
+    cmp edi, 2
+    jb .bind
+    lea rdx, [rel ekb_import]
+    je .bind
+    lea rdx, [rel ekb_name]
+.bind:
+    mov rdi, rsi                ; the keyword values alone
+    mov rsi, r9
+    call clinic_bind
+    ERR_M1 .failed
+.bound:
+    mov rax, [rbp - EKB_NPOS]
+    leave
+    ret
+.none_taken:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rsi, [r8 + PyTypeObject.tp_name]
+    call exc_set_no_keywords
+.failed:
+    mov rax, -1
+    leave
+    ret
+END_FUNC exc_bind_keywords
+
+;; ============================================================================
+;; exc_set_no_keywords(rsi = type name C str) -> 0
+;; ============================================================================
 ERB_BUF   equ 192
 ERB_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
-global exc_set_bad_keyword
-DEF_FUNC exc_set_bad_keyword, ERB_FRAME
-    mov [rbp - ERB_NAME], rdi
-    mov [rbp - ERB_TYPE], rsi
+DEF_FUNC exc_set_no_keywords, ERB_FRAME
     lea rdi, [rbp - ERB_BUF]
-    cmp qword [rbp - ERB_NAME], 0
-    je .erb_none_taken
-    CSTRING rsi, "'"
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is an invalid keyword argument for "
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_TYPE]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "()"
-    call rbt_append_cstr
-    jmp .erb_raise
-.erb_none_taken:
-    mov rsi, [rbp - ERB_TYPE]
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "() takes no keyword arguments"
     call rbt_append_cstr
-.erb_raise:
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - ERB_BUF]
     call set_exception
     leave
     ret
-END_FUNC exc_set_bad_keyword
+END_FUNC exc_set_no_keywords
 
 ;; ============================================================================
 ;; exc_store_named(rdi = exc, rsi = family (1=Attr, 2=Import, 3=Name),
 ;;                 rdx = v1 ('name') or 0, rcx = v2 ('obj'/'path') or 0,
 ;;                 r8 = v3 ('name_from') or 0) -> void
+;;
+;; One that is 0 is left out, and reads as None.
 ;; ============================================================================
 ESN_EXC   equ 8
 ESN_FAM   equ 16
@@ -2032,74 +2348,51 @@ DEF_FUNC exc_store_named, ESN_FRAME
     mov [rbp - ESN_V2], rcx
     mov [rbp - ESN_V3], r8
 
-    ; Family 1, 2, 3 all carry .name
-    CSTRING rdi, "name"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
-    mov rdx, [rbp - ESN_V1]
-    test rdx, rdx
-    jnz .esn_have1
-    LOAD_NONE rdx
-.esn_have1:
-    xor ecx, ecx
-    call exc_setattr            ; err: `name` is no field name
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    ; Family 3 (NameError) carries only .name
+    CSTRING rsi, "name"
+    call exc_store_field
     cmp qword [rbp - ESN_FAM], 3
-    je .esn_done
-
+    je .done
+    CSTRING rsi, "path"
+    CSTRING rcx, "obj"
     cmp qword [rbp - ESN_FAM], 1
-    je .esn_second_obj
-    CSTRING rdi, "path"
-    jmp .esn_second
-.esn_second_obj:
-    CSTRING rdi, "obj"
-.esn_second:
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    cmove rsi, rcx
     mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
     mov rdx, [rbp - ESN_V2]
-    test rdx, rdx
-    jnz .esn_have2
-    LOAD_NONE rdx
-.esn_have2:
-    xor ecx, ecx
-    call exc_setattr            ; err: nor is `path` or `obj`
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    ; Family 2 (ImportError) also carries .name_from
+    call exc_store_field
     cmp qword [rbp - ESN_FAM], 2
-    jne .esn_done
-    CSTRING rdi, "name_from"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    jne .done
+    CSTRING rsi, "name_from"
     mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
     mov rdx, [rbp - ESN_V3]
-    test rdx, rdx
-    jnz .esn_have3
-    LOAD_NONE rdx
-.esn_have3:
-    xor ecx, ecx
-    call exc_setattr            ; err: nor is `name_from`
-    add rsp, 8
-    pop rdi
-    call obj_decref
-.esn_done:
+    call exc_store_field
+.done:
     leave
     ret
 END_FUNC exc_store_named
+
+;; ============================================================================
+;; exc_store_field(rdi = exc, rsi = a name, a C string, rdx = a Value, or 0 to
+;;                 have none) -> nothing
+;; ============================================================================
+ESF_EXC   equ 8
+ESF_VAL   equ 16
+ESF_KEY   equ 24
+ESF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL exc_store_field, ESF_FRAME
+    mov [rbp - ESF_EXC], rdi
+    mov [rbp - ESF_VAL], rdx
+    mov rdi, rsi
+    call str_intern_cstr
+    mov [rbp - ESF_KEY], rax
+    mov rdi, [rbp - ESF_EXC]
+    mov rsi, rax
+    mov rdx, [rbp - ESF_VAL]
+    call exc_set_field
+    mov rdi, [rbp - ESF_KEY]
+    call obj_decref
+    leave
+    ret
+END_FUNC exc_store_field
 
 ;; ============================================================================
 ;; exc_set_import(rdi = type, rsi = msg C str, rdx = name or 0,

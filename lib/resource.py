@@ -148,6 +148,8 @@ def prlimit(pid, resource, limits=None):
 
 
 def getrusage(who):
+    import operator
+    who = operator.index(who)
     if who not in (RUSAGE_SELF, RUSAGE_CHILDREN, RUSAGE_THREAD):
         raise ValueError("invalid who parameter")
     return struct_rusage(_posix._getrusage(who))
@@ -157,3 +159,7 @@ def getpagesize():
     # posix.sysconf is not here; the page size is 4096 on every x86-64 Linux
     # this runs on, and mmap already assumes it.
     return 4096
+
+import _impcore
+_impcore._as_builtins(globals())
+del _impcore

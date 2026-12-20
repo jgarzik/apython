@@ -47,6 +47,12 @@ TS_PATH_SIZE   equ 20608
 TS_ERRBUF_SIZE equ 512
 TS_NUMBUF_SIZE equ 32
 
+TUPLE_POOL_SIZES equ 19         ; the longest tuple a free list keeps
+
+; ThreadState.systrace_any: what eval_frame has to see to on entry and exit.
+SYSTRACE_ANY_HOOK equ 1         ; sys.settrace or sys.setprofile is in use
+SYSTRACE_ANY_PERF equ 2         ; perf trampolines are on, for every thread
+
 struc ThreadState
     ; ---- line 0: the dispatch loop's words --------------------------------
     .current_exception:   resq 1  ; PyExceptionObject* or NULL -- IN FLIGHT
@@ -69,6 +75,7 @@ struc ThreadState
     .eval_stack_floor:    resq 1  ; lowest safe rsp at Python frame entry
     .ts_eval_breaker:     resq 1  ; per-thread breaker bits (EB_BRC_MERGE, EB_GC_COLLECT)
     ; ---- the rest ---------------------------------------------------------
+    .ts_reserve_polls:    resq 1  ; counts for ap_reserve_poll
     .class_kwnames_pending: resq 1  ; class keywords for __init_subclass__
     .class_kwvalues_pending: resq 1
     .class_metatype_pending: resq 1 ; the metatype type.__new__ was handed
@@ -83,7 +90,7 @@ struc ThreadState
     .tracing_depth:       resq 1  ; non-zero inside a trace/profile callback
     .sys_tracefunc:       resq 1  ; sys.settrace function, Value or 0
     .sys_profilefunc:     resq 1  ; sys.setprofile function, Value or 0
-    .systrace_any:        resq 1  ; either of the two is set
+    .systrace_any:        resq 1  ; SYSTRACE_ANY_* bits, changed atomically
     .ts_trace_event:      resq 1  ; active trace event: 1=call,2=line,3=return,4=exc,5=op
     .ts_trace_frame:      resq 1  ; PyFrame* currently being traced by systrace_invoke
     .ts_trace_flocals:    resq 1  ; non-zero if trace callback accessed frame.f_locals
@@ -120,10 +127,19 @@ struc ThreadState
     .ts_brc_buf:          resq 1  ; libc-malloc'd PyObject** BRC merge queue
     .ts_brc_len:          resq 1  ; queued object count in ts_brc_buf
     .ts_brc_cap:          resq 1  ; capacity of ts_brc_buf
+    .ts_locks_held:       resq 1  ; Python locks acquired less those this thread
+                                  ;   released (see brc_locks_held)
+    .ts_const_tick:       resd 1  ; remote constant loads, for RCF_CONST sampling
+                          resd 1
     .ts_qsbr_buf:         resq 1  ; libc-malloc'd PyObject** deferred IC retire batch
     .ts_qsbr_len:         resq 1  ; retired object count in ts_qsbr_buf
     .ts_dict:             resq 1  ; this thread's own dict, or NULL: where
                                   ;   _thread._local keeps its namespaces
+    .ts_context:          resq 1  ; the current contextvars.Context, owned, or NULL
+    .ts_context_ver:      resq 1  ; changes whenever what it maps may have
+    .ts_dec_context:      resq 1  ; decimal's current context, borrowed from
+                                  ;   .ts_context, or NULL
+    .ts_dec_context_ver:  resq 1  ; what .ts_context_ver was when it was read
     .import_path_override: resq 1 ; search path for one import, or NULL
     .comp_inherit_future: resq 1  ; PEP 563 inherited by the next compile
     .comp_optimize_override: resq 1 ; 0 = use SF_OPTIMIZE; 1/2/3 = optimize 0/1/2
@@ -147,6 +163,8 @@ struc ThreadState
     .ts_udn_active:       resq 1  ; unicodenorm active UdnTables*
     .ts_udn_pending_tables: resq 1 ; unicodenorm pending UdnTables*
     .ts_errbuf:           resb TS_ERRBUF_SIZE ; primary error/format scratch
+    .ts_errname:          resq 1  ; borrowed str a compiler message names, for
+                                  ; the 0xff in ts_errbuf to stand for
     .ts_err_dyn:          resq 1  ; growable per-thread C-string error buffer (libc)
     .ts_err_dyn_cap:      resq 1  ; byte capacity of ts_err_dyn
     .ts_numbuf:           resb TS_NUMBUF_SIZE ; integer formatting scratch
@@ -166,7 +184,7 @@ struc ThreadState
     .ts_slice_pool_head:  resq 1  ; PySliceObject freelist head
     .ts_slice_pool_count: resd 1  ; PySliceObject freelist count
     .ts_slice_pool_pad:   resd 1
-    .ts_tuple_pool:       resq 6  ; 3 x (head:8, count:4, pad:4) for 1/2/3-tuples
+    .ts_tuple_pool:       resq 2 * TUPLE_POOL_SIZES ; (head:8, count:4, pad:4) for each length from 1
     .ts_gen0:             resq 2  ; private PyGC_Head sentinel for this thread's gen0 (GC_TAG_LOCAL=7)
     .ts_gen0_count:       resq 1  ; this thread's gen0 allocation count (lock-free)
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup

@@ -299,6 +299,8 @@ DEF_FUNC op_call, CL_FRAME
     cmp rax, -1
     je .cl_spec_bi_emit
     jge .cl_spec_bi_max
+    cmp rax, BUILTIN_MAX_UNKNOWN
+    je .cl_no_spec                      ; this call is the one that finds out
     neg rax
     sub rax, 2
 .cl_spec_bi_max:
@@ -501,6 +503,8 @@ DEF_FUNC op_call, CL_FRAME
 
 .call_profiled:
     mov rdi, [rbp - CL_CALLABLE]
+    mov rsi, [rbp - CL_SAVED_RSP]
+    mov rdx, [rbp - CL_TOTAL]
     extern systrace_c_callable
     call systrace_c_callable
     mov [rbp - CL_CFUNC], rax
@@ -525,6 +529,8 @@ DEF_FUNC op_call, CL_FRAME
     mov esi, 2                              ; c_exception: a NULL Value
 .call_prof_done:
     call systrace_c_event
+    mov rdi, [rbp - CL_CFUNC]
+    call obj_decref
 
 .cleanup:
     ; PEP 669 C_RETURN / C_RAISE before args/callable are popped and DECREFed.
@@ -922,6 +928,8 @@ DEF_FUNC op_call_function_ex
     push rsi
     sub rsp, 8
     mov rdi, [rbp - CFX_FUNC]
+    mov rdx, [rbp - CFX_ARGS]
+    mov rdx, [rdx + PyVarObject.ob_size]
     call systrace_c_callable
     mov [rbp - CFX_CFUNC], rax
     test rax, rax
@@ -1071,6 +1079,8 @@ DEF_FUNC op_call_function_ex
     cmp qword [r15 + ThreadState.sys_profilefunc], 0
     je .cfex_kw_call
     mov rdi, [rbp - CFX_FUNC]
+    mov rsi, [rbp - CFX_MERGED]
+    mov rdx, [rbp - CFX_NPOS]
     call systrace_c_callable
     mov [rbp - CFX_CFUNC], rax
     test rax, rax
@@ -1184,6 +1194,8 @@ DEF_FUNC op_call_function_ex
     mov esi, 2                              ; c_exception
 .cfex_prof_post:
     call systrace_c_event
+    mov rdi, [rbp - CFX_CFUNC]
+    call obj_decref
 .cfex_no_prof_post:
     ; PEP 669 C_RETURN / C_RAISE before args/func are DECREFed
     cmp qword [rbp - CFX_MON_ARG], 0
