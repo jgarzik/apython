@@ -125,6 +125,8 @@ Combined flags join their suffixes in `Makefile` order. Run
 
   A green `make check` is not evidence of memory safety; Valgrind finds
   refcount bugs the differential suite cannot see.
+- **An error inside a stand-in.** Tracebacks leave out the files right in
+  `lib/`, as CPython's leave out C. Set `APYTHON_STANDIN_FRAMES=1` to see them.
 - **Layout-sensitive crashes.** A crash that vanishes under a debugger or a
   small edit usually depends on heap or data layout. Compare builds from
   worktree paths of equal length.

@@ -350,7 +350,8 @@ A stand-in ends with `_impcore._as_builtins(globals())`. Each function that
 `src/builtins/doc.asm` lists for the module becomes a
 `builtin_function_or_method` around the Python one. It then does not bind when
 a class holds it, as `selectors` holds `select.select`, and its docstring,
-signature and argument errors are CPython's.
+signature and argument errors are CPython's. Tracebacks leave out the files
+right in `lib/`, as CPython's have no entry for C.
 
 A C-library module is usually split in two: a native core in `src/modules/`
 (`_<name>core`) that owns syscalls, C ABIs, and hot loops, and a Python

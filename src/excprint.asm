@@ -269,11 +269,25 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     cmp qword [rdi + PyExceptionObject.exc_tb], 0
     jne .tph_tb_ready
     mov rcx, [gs:ThreadState.eval_saved_r12]
+.tph_tb_frame:
     test rcx, rcx
     jz .tph_tb_ready
     mov rsi, [rcx + PyFrame.code]
     test rsi, rsi
     jz .tph_tb_ready
+    ; A stand-in's own frame is none of C's: the one that called it counts.
+    mov [rbp - TPH_TMP], rcx
+    mov rdi, rsi
+    extern tb_is_standin
+    call tb_is_standin
+    mov rcx, [rbp - TPH_TMP]
+    test eax, eax
+    jz .tph_tb_visible
+    mov rcx, [rcx + PyFrame.prev_frame]
+    jmp .tph_tb_frame
+.tph_tb_visible:
+    mov rsi, [rcx + PyFrame.code]
+    mov rdi, [rbp - TPH_EXC]
     mov rax, [rcx + PyFrame.disp_ip]
     test rax, rax
     jz .tph_tb_zero
