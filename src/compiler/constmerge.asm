@@ -104,6 +104,8 @@ DEF_FUNC_LOCAL cm_key, CMK_FRAME
     je .cmk_frozenset
     IS_TYPE rax, complex_type
     je .cmk_complex
+    IS_TYPE rax, float_type
+    je .cmk_float
 
     ; (type, value), or (type, address).
     mov edi, 2
@@ -139,6 +141,9 @@ DEF_FUNC_LOCAL cm_key, CMK_FRAME
     INCREF rax
     mov [rbx], rax
     mov rdi, [rbp - CMK_VAL]
+    extern float_to_f64
+    call float_to_f64
+    movq rdi, xmm0              ; its bits, wherever it is kept
     call val_from_i64
     mov [rbx + 8], rax
     jmp .cmk_have
@@ -292,6 +297,8 @@ DEF_FUNC comp_merge_const, CMC_FRAME
     IS_TYPE rax, bytes_type
     je .cmc_look
     IS_TYPE rax, int_type
+    je .cmc_look
+    IS_TYPE rax, float_type
     je .cmc_look
     IS_TYPE rax, complex_type
     je .cmc_look
