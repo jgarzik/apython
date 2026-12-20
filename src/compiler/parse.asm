@@ -3705,6 +3705,7 @@ DEF_FUNC_LOCAL par_peek_second_is_for, 8
     mov r12d, [rdi + Comp.tok_idx]
     mov r13, [rdi + Comp.tokens + Buf.len]
     xor ecx, ecx                        ; bracket depth
+    xor esi, esi                        ; lambdas still at their parameters
     ; Start AT the current token, not after it: `([x for x in y], z)` opens a
     ; bracket first, and skipping it would leave the inner `for` looking like a
     ; top-level one.
@@ -3733,8 +3734,22 @@ DEF_FUNC_LOCAL par_peek_second_is_for, 8
     jnz .next                           ; inside brackets: keep scanning
     cmp eax, TOK_FOR
     je .yes
+    cmp eax, TOK_LAMBDA
+    je .lambda
+    cmp eax, TOK_COLON
+    je .colon
     cmp eax, TOK_COMMA
-    je .no                              ; a tuple, not a comprehension
+    jne .next
+    test esi, esi                       ; `lambda a, b: ...` has commas of its own
+    jz .no                              ; a tuple, not a comprehension
+    jmp .next
+.lambda:
+    inc esi
+    jmp .next
+.colon:
+    test esi, esi
+    jz .next
+    dec esi
     jmp .next
 .deeper:
     inc ecx
