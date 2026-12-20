@@ -8,9 +8,8 @@
 ; The float functions are glibc's.  -lm is already linked (the complex
 ; implementation calls hypot, pow, atan2, exp, log, cos and sin), and for the
 ; ordinary finite arguments CPython also calls glibc on Linux, so the answers
-; are the same bits.  The exceptions are called out where they arise:
-; gamma and lgamma, where CPython uses a Lanczos approximation of its own, and
-; the n-ary hypot/dist/sumprod, where it uses a scaled Neumaier sum.
+; are the same bits.  What CPython computes itself is in mathfun.asm: gamma,
+; lgamma and the norm behind hypot and dist.
 ;
 ; No errno.  CPython's math_1 sets it and then consults it, but every branch
 ; that matters is decidable from the argument and the result alone:
@@ -28,6 +27,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "opcodes.inc"
 %include "value.inc"
 
@@ -83,8 +83,9 @@ extern cbrt
 extern exp2
 extern erf
 extern erfc
-extern tgamma
-extern lgamma
+extern m_lgamma
+extern m_tgamma
+extern m_vector_norm
 extern fabs
 extern fmod
 extern remainder
@@ -110,6 +111,7 @@ extern int_dealloc
 extern smallint_to_pyint
 extern int_type
 extern ap_malloc
+extern clinic_bind
 extern __gmpz_gcd
 extern __gmpz_set_si
 extern __gmpz_lcm
@@ -119,11 +121,11 @@ extern __gmpz_fac_ui
 extern __gmpz_bin_ui
 extern __gmpz_fits_ulong_p
 extern __gmpz_fits_slong_p
+extern int_view
 extern __gmpz_get_si
 extern val_from_i64
 extern bool_type
 extern set_exception
-extern __gmpz_get_d_2exp
 extern __gmpz_get_ui
 extern get_iterator
 extern call_iternext
@@ -573,7 +575,7 @@ MATH_UNARY cbrt,   cbrt,   0
 MATH_UNARY erf,    erf,    0
 MATH_UNARY erfc,   erfc,   0
 ;; ============================================================================
-;; MATH_GAMMA name, libm_symbol
+;; MATH_GAMMA name, the function in mathfun.asm
 ;;
 ;; gamma and lgamma have poles at every non-positive integer (0.0, -0.0, -1,
 ;; -2, ...), which must raise ValueError ("math domain error") rather than
@@ -589,8 +591,7 @@ DEF_FUNC math_%1, MU_FRAME
     test eax, eax
     jnz %%domain
     movsd xmm0, [rbp - MU_X]
-    and rsp, -16                ; glibc's float paths use aligned SSE
-    call %2 wrt ..plt
+    call %2
     movsd xmm1, [rbp - MU_X]
     mov edi, 1
     call math_ret_1             ; err: its 0 is this one's
@@ -630,8 +631,8 @@ DEF_FUNC_BARE_LOCAL math_is_gamma_pole
     ret
 END_FUNC math_is_gamma_pole
 
-MATH_GAMMA gamma,  tgamma
-MATH_GAMMA lgamma, lgamma
+MATH_GAMMA gamma,  m_tgamma
+MATH_GAMMA lgamma, m_lgamma
 MATH_UNARY fabs,   fabs,   0
 
 MATH_BINARY atan2,     m_atan2
@@ -879,7 +880,7 @@ END_FUNC math_modf
 
 ;; ============================================================================
 ;; math_degrees / math_radians -- the two conversions, which are pure
-;; arithmetic and cannot fail for a finite argument.
+;; arithmetic.
 ;; ============================================================================
 %macro MATH_SCALE 2             ; %1 = name, %2 = the factor's label
 DEF_FUNC math_%1, MU_FRAME
@@ -887,10 +888,8 @@ DEF_FUNC math_%1, MU_FRAME
     call math_arg1_double
     ERR_M1 %%fail
     movsd [rbp - MU_X], xmm0
-    mulsd xmm0, [rel %2]
-    movsd xmm1, [rbp - MU_X]
-    xor edi, edi
-    call math_ret_1             ; err: its 0 is this one's
+    mulsd xmm0, [rel %2]        ; to an infinity if it must: neither raises
+    call float_from_f64
     leave
     ret
 %%fail:
@@ -1095,7 +1094,7 @@ DEF_FUNC_LOCAL math_isqrt, MIS_FRAME
 END_FUNC math_isqrt
 
 ;; ============================================================================
-;; math_factorial(n) -> n!, for a non-negative n that fits an unsigned long
+;; math_factorial(n) -> n!, for a non-negative n that fits a long
 ;; ============================================================================
 MFA_N     equ 8
 MFA_OWN   equ 16
@@ -1121,7 +1120,7 @@ DEF_FUNC_LOCAL math_factorial, MFA_FRAME
 
     mov rdi, [rbp - MFA_N]
     lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_fits_ulong_p wrt ..plt
+    call __gmpz_fits_slong_p wrt ..plt
     test eax, eax
     jz .mfa_toobig
 
@@ -1155,7 +1154,7 @@ DEF_FUNC_LOCAL math_factorial, MFA_FRAME
     mov rdi, [rbp - MFA_N]
     mov rsi, [rbp - MFA_OWN]
     call math_drop_temp
-    SET_EXC exc_OverflowError_type, "factorial() argument should not exceed 20000000000000000"
+    SET_EXC exc_OverflowError_type, "factorial() argument should not exceed 9223372036854775807"
     leave
     ret
 .mfa_type:
@@ -1367,8 +1366,12 @@ MPM_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL math_perm, MPM_FRAME
     cmp rsi, 1
     jl .mpm_args
+    je .mpm_factorial
     cmp rsi, 2
     jg .mpm_args
+    LOAD_NONE rax
+    cmp [rdi + 8], rax
+    je .mpm_factorial
     push rdi
     push rsi
     mov rdi, [rdi]
@@ -1378,29 +1381,13 @@ DEF_FUNC_LOCAL math_perm, MPM_FRAME
     mov [rbp - MPM_N], rax
     mov [rbp - MPM_OWNN], rcx
 
-    mov rsi, [rsp]
-    cmp rsi, 2
-    jl .mpm_k_is_n              ; perm(n) is n!
     mov rdi, [rsp + 8]
     mov rdi, [rdi + 8]
-    ; perm(n, None) is n! as well.
-    LOAD_NONE rax
-    cmp rdi, rax
-    je .mpm_k_is_n
     call math_index
     test rax, rax
     jz .mpm_type_k
     mov [rbp - MPM_K], rax
     mov [rbp - MPM_OWNK], rcx
-    jmp .mpm_have_k
-
-.mpm_k_is_n:
-    ; k = n, which makes bin(n, n) * n! = n!.
-    mov rax, [rbp - MPM_N]
-    mov [rbp - MPM_K], rax
-    mov qword [rbp - MPM_OWNK], 0
-
-.mpm_have_k:
     add rsp, 16
 
     mov rdi, [rbp - MPM_N]
@@ -1481,6 +1468,11 @@ DEF_FUNC_LOCAL math_perm, MPM_FRAME
 .mpm_neg_k:
     call .mpm_release
     SET_EXC exc_ValueError_type, "k must be a non-negative integer"
+    leave
+    ret
+.mpm_factorial:                 ; perm(n) and perm(n, None)
+    mov esi, 1
+    call math_factorial         ; err: its 0 is this function's 0
     leave
     ret
 .mpm_type_n:
@@ -1579,9 +1571,8 @@ END_FUNC math_ulp
 ;;   -> rax = the positional count
 ;; Fails: -1
 ;;
-;; math's three keyword-taking functions -- prod(start=), isclose(rel_tol=,
-;; abs_tol=) -- all bind the same way, and nothing else in this module took a
-;; keyword at all.  An unknown one is the failure.
+;; Where every parameter that takes a keyword takes only a keyword, as prod's
+;; start does.  An unknown one is the failure.
 ;;
 ;; math_bind_kw_named is the same with r8 = the function's name as a C string,
 ;; so an unknown keyword is worded as CPython words it:
@@ -1820,67 +1811,44 @@ END_FUNC math_prod
 ;; ============================================================================
 MIC_A     equ 8
 MIC_B     equ 16
-MIC_KWOUT equ 32            ; two slots: rel_tol and abs_tol, at -32 and -24
-MIC_REL   equ 40            ; both tolerances, converted
-MIC_ABS   equ 48
-MIC_FRAME equ 64            ; + 0 pushes = 64
+MIC_OUT   equ 48            ; a, b, rel_tol and abs_tol, ascending
+MIC_REL   equ 56            ; both tolerances, converted
+MIC_ABS   equ 64
+MIC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL math_isclose, MIC_FRAME
-    mov qword [rbp - MIC_KWOUT], 0
-    mov qword [rbp - MIC_KWOUT + 8], 0
-    lea rdx, [rel mm_isclose_kwnames]
-    lea rcx, [rbp - MIC_KWOUT]
-    push rdi
-    sub rsp, 8
-    call math_bind_kw
-    ERR_M1 .mic_fail            ; leave drops what was pushed
-    add rsp, 8
-    pop rdi
-    cmp rax, 2
-    jne .mic_args
-
-    push rdi
-    sub rsp, 8
-    mov rdi, [rdi]
-    call math_to_double
+    lea rdx, [rel mic_spec]
+    lea rcx, [rbp - MIC_OUT]
+    call clinic_bind
     ERR_M1 .mic_fail
-    test eax, eax
-    jz .mic_type
+    mov rdi, [rbp - MIC_OUT]
+    call mic_double
+    ERR_M1 .mic_fail
     movsd [rbp - MIC_A], xmm0
-    mov rdi, [rsp + 8]
-    mov rdi, [rdi + 8]
-    call math_to_double
+    mov rdi, [rbp - MIC_OUT + 8]
+    call mic_double
     ERR_M1 .mic_fail
-    test eax, eax
-    jz .mic_type
-    add rsp, 16
     movsd [rbp - MIC_B], xmm0
 
     ; Both tolerances are converted and range-checked BEFORE anything is
     ; decided, which is the order CPython's argument clinic gives it:
     ; isclose(1.0, 1.0, rel_tol="x") is a TypeError, not True, and a negative
     ; tolerance is a ValueError even when the two values are equal.
-    mov rdi, [rbp - MIC_KWOUT]
+    mov rdi, [rbp - MIC_OUT + 16]
     test rdi, rdi
     jz .mic_default_rel
-    mov [rbp - MIC_REL], rdi    ; the object, for the message if it is not one
-    call math_to_double
+    call mic_double
     ERR_M1 .mic_fail
-    test eax, eax
-    jz .mic_type_tol
     jmp .mic_have_rel
 .mic_default_rel:
     movsd xmm0, [rel mm_default_rel_tol]
 .mic_have_rel:
     movsd [rbp - MIC_REL], xmm0
 
-    mov rdi, [rbp - MIC_KWOUT + 8]
+    mov rdi, [rbp - MIC_OUT + 24]
     test rdi, rdi
     jz .mic_default_abs
-    mov [rbp - MIC_ABS], rdi
-    call math_to_double
+    call mic_double
     ERR_M1 .mic_fail
-    test eax, eax
-    jz .mic_type_tol
     jmp .mic_have_abs
 .mic_default_abs:
     xorpd xmm0, xmm0
@@ -1936,30 +1904,37 @@ DEF_FUNC_LOCAL math_isclose, MIC_FRAME
     INCREF rax
     leave
     ret
-.mic_type:
-    FAIL exc_TypeError_type, "must be real number", .mic_fail
-.mic_type_tol:
-    ; rdi still holds the tolerance that would not convert.
-    mov rsi, rdi
-    CSTRING rdi, `must be real number, not \x01`
-    call set_type_error_with_name
-    jmp .mic_fail
 .mic_negative_tol:
-    FAIL exc_ValueError_type, "tolerances must be non-negative", .mic_fail
-.mic_args:
-    SET_EXC exc_TypeError_type, "isclose() takes exactly 2 positional arguments"
+    SET_EXC exc_ValueError_type, "tolerances must be non-negative"
 .mic_fail:
     xor eax, eax
     leave
     ret
 END_FUNC math_isclose
 
+;; mic_double(rdi = a Value) -> xmm0 = it as a double, rax = 1
+;; Fails: -1
+MCD_VAL   equ 8
+MCD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL mic_double, MCD_FRAME
+    mov [rbp - MCD_VAL], rdi
+    call math_to_double         ; err: -1 is this function's too
+    test eax, eax
+    jnz .out
+    mov rsi, [rbp - MCD_VAL]
+    CSTRING rdi, `must be real number, not \x01`
+    call set_type_error_with_name
+    mov rax, -1
+.out:
+    leave
+    ret
+END_FUNC mic_double
+
 ;; ============================================================================
 ;; math.dist(p, q) -> the Euclidean distance between two points
 ;;
 ;; The differences are handed to the same routine hypot uses, so the two
-;; always agree (our n-ary hypot uses scaled sum-of-squares rather than
-;; CPython's compensated sum).
+;; always agree.
 ;; ============================================================================
 MDS_P     equ 8
 MDS_Q     equ 16
@@ -2110,13 +2085,8 @@ align 8
 mm_prod_kwnames:
     dq mm_kw_start
     dq 0
-mm_isclose_kwnames:
-    dq mm_kw_rel_tol
-    dq mm_kw_abs_tol
-    dq 0
+CLINIC_SPEC mic_spec, "isclose", 0, 2, 2, 2, "a", "b", "rel_tol", "abs_tol"
 mm_kw_start:   db "start", 0
-mm_kw_rel_tol: db "rel_tol", 0
-mm_kw_abs_tol: db "abs_tol", 0
 align 8
 mm_default_rel_tol: dq 0x3E112E0BE826D695      ; 1e-09
 section .text
@@ -2141,13 +2111,14 @@ MLG_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 ;; infinity -- and once math_to_double started reporting that overflow
 ;; honestly, an OverflowError.
 ;;
-;; Only the mpz arm can overflow; an int that fits an i64 is at most 9.2e18
-;; and converts exactly enough.
+;; Anything a double holds, rounded, takes the ordinary path: the split would
+;; differ from CPython's answer in the last place.
 ;; ============================================================================
 MLO_VAL   equ 8
 MLO_OWN   equ 16
 MLO_EXP   equ 24
 MLO_KIND  equ 32
+MLO_M     equ 40            ; the mantissa, across the release
 MLO_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL math_log_oversized, MLO_FRAME
@@ -2166,27 +2137,66 @@ DEF_FUNC_LOCAL math_log_oversized, MLO_FRAME
     mov [rbp - MLO_OWN], rcx
 
     ; Does it fit a double?  If it does, nothing here is needed.
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_fits_slong_p wrt ..plt
-    test eax, eax
-    jnz .mlo_drop_no
+    mov rdi, rax
+    lea r8, [rbp - MLO_EXP]     ; scratch for an immediate's magnitude
+    call int_view               ; rax = the limbs, rdx = how many, signed
+    cmp rdx, 16
+    jge .mlo_large
+    test rdx, rdx
+    jg .mlo_drop_no
+    jmp .mlo_domain             ; log of a non-positive integer
 
-    mov rdi, [rbp - MLO_VAL]
-    lea rdi, [rdi + PyIntObject.mpz]
-    xor esi, esi
-    call __gmpz_cmp_si wrt ..plt
-    test eax, eax
-    jle .mlo_domain             ; log of a non-positive integer
-
-    lea rdi, [rbp - MLO_EXP]
-    mov rsi, [rbp - MLO_VAL]
-    lea rsi, [rsi + PyIntObject.mpz]
-    call __gmpz_get_d_2exp wrt ..plt    ; xmm0 = m in [0.5, 1), MLO_EXP = e
+.mlo_large:
+    ; The top 64 bits, and whether anything is set below them.
+    mov rsi, [rax + rdx*8 - 8]
+    mov rdi, [rax + rdx*8 - 16]
+    bsr rcx, rsi
+    xor ecx, 63                 ; the zeros above its first bit
+    xor r9d, r9d
+    shld rsi, rdi, cl
+    shl rdi, cl
+    setnz r9b
+    lea r8, [rdx - 2]
+.mlo_sticky:
+    sub r8, 1
+    js .mlo_round
+    cmp qword [rax + r8*8], 0
+    je .mlo_sticky
+    mov r9d, 1
+.mlo_round:
+    ; m = the top 53 bits to the nearest, a half to the even one; e = the bits.
+    shl rdx, 6
+    sub rdx, rcx
+    mov rax, rsi
+    shr rax, 11
+    and esi, 0x7ff
+    cmp esi, 0x400
+    jb .mlo_rounded
+    ja .mlo_up
+    test r9d, r9d
+    jnz .mlo_up
+    test al, 1
+    jz .mlo_rounded
+.mlo_up:
+    inc rax
+.mlo_rounded:
+    cvtsi2sd xmm0, rax
+    mulsd xmm0, [rel mm_2m53]   ; in [0.5, 1]
+    ucomisd xmm0, [rel mm_one]
+    jne .mlo_normal
+    mulsd xmm0, [rel mm_half]
+    inc rdx
+.mlo_normal:
+    cmp rdx, 1024
+    jle .mlo_drop_no            ; a double holds it
+    mov [rbp - MLO_EXP], rdx
+    movsd [rbp - MLO_M], xmm0
 
     mov rdi, [rbp - MLO_VAL]
     mov rsi, [rbp - MLO_OWN]
     call math_drop_temp
 
+    movsd xmm0, [rbp - MLO_M]
     mov rax, [rbp - MLO_KIND]
     cmp rax, 1
     je .mlo_log2
@@ -2404,7 +2414,6 @@ global mm_absmask
 global mm_signbit
 global mm_inf
 global mm_n_pow
-global mm_n_nextafter
 global mm_n_ldexp
 
 ;; ============================================================================
@@ -2732,171 +2741,93 @@ END_FUNC math_fsum
 ;; math_hypot(rdi = coords, rsi = how many) -> rax = the Euclidean norm, as a
 ;;   Value; also what math_dist hands its differences to
 ;; Fails: 0
-;;
-;; Scaled for n-ary calls: the sum of squares is formed after dividing by the
-;; largest magnitude, so hypot(1e200, 1e200, ...) does not overflow on the way
-;; to its answer.  The two-argument case evaluates sqrt(x^2 + y^2) directly in
-;; x87 80-bit extended precision so finite squares never overflow or underflow.
 ;; ============================================================================
-MHY_MAX   equ 8
-MHY_SUM   equ 16
-MHY_ARGS  equ 24
-MHY_N     equ 32
-MHY_I     equ 40
-MHY_NAN   equ 48
-MHY_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+MHY_STACK equ 16                ; as many are converted on the stack
+MHY_VEC   equ 8*MHY_STACK
+MHY_BUF   equ MHY_VEC + 8       ; the magnitudes, there or in the heap
+MHY_MAX   equ MHY_VEC + 16
+MHY_NAN   equ MHY_VEC + 24
+MHY_FRAME equ MHY_VEC + 24      ; + 3 pushes = 176, 16-aligned
 DEF_FUNC_LOCAL math_hypot, MHY_FRAME
-    NO_KEYWORDS_RET "math.hypot() takes no keyword arguments", .mhy_fail
-    mov [rbp - MHY_ARGS], rdi
-    mov [rbp - MHY_N], rsi
-    mov qword [rbp - MHY_NAN], 0
-    cmp rsi, 2
-    jne .mhy_general
-
-    ; Two-argument case: evaluate sqrt(x^2 + y^2) in x87 80-bit extended
-    ; precision (64-bit significand, 15-bit exponent) so finite binary64
-    ; squares never overflow or underflow and results round to 0.5 ULP.
-    mov rdi, [rdi]
+    push rbx
+    push r12
+    push r13
+    NO_KEYWORDS_RET "math.hypot() takes no keyword arguments", .fail
+    mov rbx, rdi
+    mov r12, rsi
+    lea rax, [rbp - MHY_VEC]
+    cmp rsi, MHY_STACK
+    jbe .have_room
+    lea rdi, [rsi*8]
+    call ap_malloc
+.have_room:
+    mov [rbp - MHY_BUF], rax
+    xor eax, eax
+    mov [rbp - MHY_MAX], rax
+    mov [rbp - MHY_NAN], rax
+    xor r13d, r13d
+.convert:
+    cmp r13, r12
+    jae .converted
+    mov rdi, [rbx + r13*8]
     call math_to_double
-    ERR_M1 .mhy_fail
+    ERR_M1 .release
     test eax, eax
-    jz .mhy_type0
-    movsd [rbp - MHY_MAX], xmm0
-    mov rdi, [rbp - MHY_ARGS]
-    mov rdi, [rdi + 8]
-    call math_to_double
-    ERR_M1 .mhy_fail
-    test eax, eax
-    jz .mhy_type1
-    movsd [rbp - MHY_SUM], xmm0
-
-    ; IEEE-754 / CPython rules: any infinity wins over NaN; otherwise NaN propagates.
-    movsd xmm0, [rbp - MHY_MAX]
+    jz .bad_type
     andpd xmm0, [rel mm_absmask]
-    ucomisd xmm0, [rel mm_inf]
-    jp .mhy2_chk_yinf
-    je .mhy_infinite
-.mhy2_chk_yinf:
-    movsd xmm1, [rbp - MHY_SUM]
-    andpd xmm1, [rel mm_absmask]
-    ucomisd xmm1, [rel mm_inf]
-    jp .mhy2_chk_nan
-    je .mhy_infinite
-.mhy2_chk_nan:
-    ucomisd xmm0, xmm0
-    jp .mhy_nan
-    ucomisd xmm1, xmm1
-    jp .mhy_nan
-
-    fld qword [rbp - MHY_MAX]
-    fmul st0, st0
-    fld qword [rbp - MHY_SUM]
-    fmul st0, st0
-    faddp st1, st0
-    fsqrt
-    fstp qword [rbp - MHY_MAX]
-    movsd xmm0, [rbp - MHY_MAX]
-    call float_from_f64
-    leave
-    ret
-
-.mhy_general:
-    ; First pass: the largest magnitude, and any infinity wins outright.
-    pxor xmm0, xmm0
-    movsd [rbp - MHY_MAX], xmm0
-    mov qword [rbp - MHY_I], 0
-.mhy_max_loop:
-    mov rcx, [rbp - MHY_I]
-    cmp rcx, [rbp - MHY_N]
-    jge .mhy_have_max
-    mov rax, [rbp - MHY_ARGS]
-    mov rdi, [rax + rcx*8]
-    inc qword [rbp - MHY_I]
-    call math_to_double
-    ERR_M1 .mhy_fail            ; leave drops what was pushed
-    test eax, eax
-    jz .mhy_type_i
-    andpd xmm0, [rel mm_absmask]
-    ucomisd xmm0, [rel mm_inf]
-    jp .mhy_seen_nan
-    je .mhy_infinite
+    mov rax, [rbp - MHY_BUF]
+    movsd [rax + r13*8], xmm0
+    inc r13
     ucomisd xmm0, [rbp - MHY_MAX]
-    jbe .mhy_max_loop
+    jp .seen_nan
+    jbe .convert
     movsd [rbp - MHY_MAX], xmm0
-    jmp .mhy_max_loop
-.mhy_seen_nan:
+    jmp .convert
+.seen_nan:
     mov qword [rbp - MHY_NAN], 1
-    jmp .mhy_max_loop
+    jmp .convert
 
-.mhy_have_max:
-    cmp qword [rbp - MHY_NAN], 0
-    jne .mhy_nan
-    pxor xmm1, xmm1
-    ucomisd xmm1, [rbp - MHY_MAX]
-    je .mhy_zero
-
-    pxor xmm0, xmm0
-    movsd [rbp - MHY_SUM], xmm0
-    mov qword [rbp - MHY_I], 0
-.mhy_sum_loop:
-    mov rcx, [rbp - MHY_I]
-    cmp rcx, [rbp - MHY_N]
-    jge .mhy_total
-    mov rax, [rbp - MHY_ARGS]
-    mov rdi, [rax + rcx*8]
-    inc qword [rbp - MHY_I]
-    call math_to_double
-    ERR_M1 .mhy_fail
-    divsd xmm0, [rbp - MHY_MAX]
-    mulsd xmm0, xmm0
-    addsd xmm0, [rbp - MHY_SUM]
-    movsd [rbp - MHY_SUM], xmm0
-    jmp .mhy_sum_loop
-
-.mhy_total:
-    movsd xmm0, [rbp - MHY_SUM]
-    and rsp, -16
-    call sqrt wrt ..plt
-    mulsd xmm0, [rbp - MHY_MAX]
-    call float_from_f64
-    leave
-    ret
-
-.mhy_zero:
+.converted:
+    ; An infinity is the answer whatever else there is, then a NaN.
     movsd xmm0, [rbp - MHY_MAX]
-    call float_from_f64
-    leave
-    ret
-
-.mhy_infinite:
-    movsd xmm0, [rel mm_inf]
-    call float_from_f64
-    leave
-    ret
-.mhy_nan:
+    ucomisd xmm0, [rel mm_inf]
+    je .have
+    cmp qword [rbp - MHY_NAN], 0
+    je .norm
     movsd xmm0, [rel mm_nan]
+    jmp .have
+.norm:
+    mov rdi, [rbp - MHY_BUF]
+    mov rsi, r12
+    call m_vector_norm
+.have:
     call float_from_f64
-    leave
-    ret
-
-.mhy_type_i:
-    mov rcx, [rbp - MHY_I]
-    dec rcx
-    mov rax, [rbp - MHY_ARGS]
-    mov rsi, [rax + rcx*8]
-    jmp .mhy_type
-.mhy_type0:
-    mov rsi, [rbp - MHY_ARGS]
-    mov rsi, [rsi]
-    jmp .mhy_type
-.mhy_type1:
-    mov rsi, [rbp - MHY_ARGS]
-    mov rsi, [rsi + 8]
-.mhy_type:
+    mov rbx, rax
+    jmp .free
+.bad_type:
+    mov rsi, [rbx + r13*8]
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
-.mhy_fail:
+.release:
+    xor ebx, ebx
+.free:
+    mov rdi, [rbp - MHY_BUF]
+    lea rax, [rbp - MHY_VEC]
+    cmp rdi, rax
+    je .out
+    call ap_free
+.out:
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.fail:
     RET_NULL
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC math_hypot
@@ -3513,6 +3444,9 @@ align 8
 mm_inf:     dq 0x7ff0000000000000
 mm_nan:     dq 0x7ff8000000000000
 mm_ln2:     dq 0.6931471805599453      ; log(2.0), log2(2.0), log10(2.0):
+mm_2m53:    dq 1.1102230246251565e-16
+mm_one:     dq 1.0
+mm_half:    dq 0.5
 mm_log2_2:  dq 1.0                     ; the second term of CPython's
 mm_log10_2: dq 0.30102999566398120     ; loghelper, one per base
 mm_math_dot:  db "math.", 0

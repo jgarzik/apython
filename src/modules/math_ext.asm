@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "clinic.inc"
 %include "value.inc"
 %include "threadstate.inc"
 
@@ -25,7 +26,7 @@ extern int_unwrap
 extern obj_decref
 extern set_type_error_with_name
 extern set_exception
-extern str_data_cmp
+extern clinic_bind
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
@@ -33,7 +34,6 @@ extern mm_absmask
 extern mm_signbit
 extern mm_inf
 extern mm_n_pow
-extern mm_n_nextafter
 extern mm_n_ldexp
 
 ;; ============================================================================
@@ -110,58 +110,34 @@ DEF_FUNC math_pow, MPW_FRAME
     ret
 END_FUNC math_pow
 
+MNA_X     equ 8
+MNA_Y     equ 16
+MNA_OUT   equ 40            ; x, y and steps, ascending
+MNA_STEPS equ 24            ; the last of those
+MNA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+section .rodata
+CLINIC_SPEC mna_spec, "nextafter", 2, 2, 2, 2, "steps"
+section .text
 ;; ============================================================================
 ;; math_nextafter(x, y, *, steps=None) -> IEEE-754 float stepped toward y
 ;; Fails: 0
 ;; ============================================================================
-MNA_X     equ 8
-MNA_Y     equ 16
-MNA_STEPS equ 24
-MNA_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-global math_nextafter
 DEF_FUNC math_nextafter, MNA_FRAME
-    mov qword [rbp - MNA_STEPS], 0
-    mov rax, [gs:ThreadState.kw_names_pending]
-    test rax, rax
-    jz .mna_no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp qword [rax + PyTupleObject.ob_size], 1
-    jne .mna_bad_kw
-    cmp rsi, 3
-    jne .mna_args
-    mov rcx, [rax + PyTupleObject.ob_item]
-    mov rcx, [rcx]
-    push rdi
-    push rsi
-    lea rdi, [rcx + PyStrObject.data]
-    CSTRING rsi, "steps"
-    call str_data_cmp
-    pop rsi
-    pop rdi
-    test eax, eax
-    jnz .mna_bad_kw
-    mov rcx, [rdi + 16]
-    mov [rbp - MNA_STEPS], rcx
-    jmp .mna_parse_xy
-.mna_no_kw:
-    cmp rsi, 2
-    jne .mna_args
-.mna_parse_xy:
-    push rdi
-    sub rsp, 8
-    mov rdi, [rdi]
+    lea rdx, [rel mna_spec]
+    lea rcx, [rbp - MNA_OUT]
+    call clinic_bind
+    ERR_M1 .mna_fail
+    mov rdi, [rbp - MNA_OUT]
     call math_to_double
     ERR_M1 .mna_fail
     test eax, eax
     jz .mna_type0
     movsd [rbp - MNA_X], xmm0
-    mov rdi, [rsp + 8]
-    mov rdi, [rdi + 8]
+    mov rdi, [rbp - MNA_OUT + 8]
     call math_to_double
     ERR_M1 .mna_fail
     test eax, eax
     jz .mna_type1
-    add rsp, 16
     movsd [rbp - MNA_Y], xmm0
 
     mov rdi, [rbp - MNA_STEPS]
@@ -293,23 +269,14 @@ DEF_FUNC math_nextafter, MNA_FRAME
 .mna_steps_neg:
     SET_EXC exc_ValueError_type, "steps must be a non-negative integer"
     jmp .mna_fail
-.mna_bad_kw:
-    SET_EXC exc_TypeError_type, "nextafter() got an unexpected keyword argument"
-    jmp .mna_fail
 .mna_type0:
-    mov rsi, [rsp + 8]
-    mov rsi, [rsi]
+    mov rsi, [rbp - MNA_OUT]
     jmp .mna_type
 .mna_type1:
-    mov rsi, [rsp + 8]
-    mov rsi, [rsi + 8]
+    mov rsi, [rbp - MNA_OUT + 8]
 .mna_type:
     CSTRING rdi, `must be real number, not \x01`
     call set_type_error_with_name
-    jmp .mna_fail
-.mna_args:
-    lea rdi, [rel mm_n_nextafter]
-    call math_set_arity2
 .mna_fail:
     RET_NULL
     leave
