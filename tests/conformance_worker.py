@@ -70,18 +70,22 @@ def run_recording(runner, test):
 
 def allow_behavioral_tests(names):
     # Keep sys.implementation and every other implementation guard intact.
-    # Only lift this decorator for the definitions named by the scope file.
+    # Only lift these decorators for the definitions named by the scope file.
     from test import support
-    cpython_only = support.cpython_only
     names = frozenset(names)
 
-    def decorate(obj):
-        namespace = module if obj.__module__ == "__main__" else obj.__module__
-        if namespace + "." + obj.__qualname__ in names:
-            return obj
-        return cpython_only(obj)
+    def unless_named(decorator):
+        def decorate(obj):
+            namespace = module if obj.__module__ == "__main__" else obj.__module__
+            if namespace + "." + obj.__qualname__ in names:
+                return obj
+            return decorator(obj)
+        return decorate
 
-    support.cpython_only = decorate
+    impl_detail = support.impl_detail
+    support.cpython_only = unless_named(support.cpython_only)
+    support.impl_detail = \
+        lambda *args, **guards: unless_named(impl_detail(*args, **guards))
 
 
 if __name__ == "__main__":

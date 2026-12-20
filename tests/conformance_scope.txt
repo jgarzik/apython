@@ -1,5 +1,6 @@
 # Action, unittest test ID (or a dotted prefix ending in .*), and rationale.
-# Retest entries name definitions guarded by test.support.cpython_only.
+# Retest entries name definitions guarded by test.support.cpython_only or
+# impl_detail.
 exclude test.test_capi.* Exercises the CPython C API and its object layout.
 exclude test.test_cext.* Loads a CPython C extension.
 exclude test.test_cppext.* Loads a CPython C++ extension.
@@ -12,21 +13,17 @@ exclude test.test_call.TestCallingConventionsClassInstance.* Uses _testcapi.Meth
 exclude test.test_call.TestCallingConventionsStatic.* Uses _testcapi.MethStatic.
 exclude test.test_call.FastCallTests.* Calls the CPython C fastcall and vectorcall APIs.
 exclude test.test_call.TestPEP590.* Exercises the CPython vectorcall ABI.
-exclude test.test_call.TestRecursion.test_super_deep Mixes Python recursion with _testcapi.pyobject_fastcall.
+retest test.test_call.TestRecursion Behavioural Python test guarded by cpython_only.
 exclude test.test_type_cache.* Examines CPython type versions and specialization caches.
 exclude test.test_interpreters.* Exercises CPython subinterpreters.
 exclude test.test__xxinterpchannels.* Exercises CPython subinterpreter channels.
 exclude test.test__xxsubinterpreters.* Exercises CPython subinterpreters.
 exclude test.test_gdb.* Requires a CPython source build and its GDB helpers.
-exclude test.test_perf_profiler.* Requires CPython's perf trampoline and build configuration.
-exclude test.test_perfmaps.* Requires CPython's perf map support.
+exclude test.test_perfmaps.* Calls the C API's PyUnstable_WritePerfMapEntry.
 exclude test.test_asdl_parser.* Tests the ASDL parser used to build CPython.
 exclude test.test_fileutils.* Tests CPython's internal Python/fileutils.c _Py_normpath helper via _testinternalcapi.
 exclude test.test_importlib.extension.* Exercises dynamic loading of CPython C extension modules (.so).
 exclude test.test_peg_generator.test_c_parser.* Compiles and dynamically loads a CPython C extension parser.
-exclude test.test_monitoring.TestLineAndInstructionEvents.test_try_except Asserts exact CPython compiler bytecode offsets.
-exclude test.test_monitoring.TestInstallIncrementally.test_call_then_instruction Asserts exact CPython compiler bytecode offsets.
-exclude test.test_monitoring.TestInstallIncrementally.test_instruction_then_call Asserts exact CPython compiler bytecode offsets.
 exclude test.test_monitoring.TestBranchAndJumpEvents.test_except_star Asserts exact CPython compiler bytecode offsets.
 exclude test.test_buffer.TestPythonBufferProtocol.test_c_buffer Exercises CPython C API buffer helper _testcapi.testBuf.
 exclude test.test_ctypes.test_python_api.* Exercises CPython C API symbols through ctypes.pythonapi.
@@ -68,50 +65,29 @@ exclude test.test_sysconfig.TestSysConfig.test_srcdir Expects CPython source-tre
 exclude test.test_tools.test_makefile.TestMakefile.test_makefile_test_folders Checks CPython source-tree Makefile.pre.in.
 exclude test.test_types.SubinterpreterTests.* Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_xxtestfuzz.* Exercises CPython's _xxtestfuzz C extension fuzzer.
-exclude test.test_complex.ComplexTest.test_constructor_negative_nans_from_string NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
-exclude test.test_float.InfNanTest.test_nan_signs NaN-boxing canonicalizes negative NaNs (doc/divergences.md).
 exclude test.test_long.LongTest.test___sizeof__ Asserts CPython PyLongObject 30-bit digit sizes (doc/divergences.md).
 exclude test.test_unicode.UnicodeTest.test_raiseMemError Asserts CPython PEP-393 PyASCIIObject/PyCompactUnicodeObject struct sizes (doc/divergences.md).
 exclude test.test_marshal.InstancingTestCase.testFloat NaN-boxed float immediates have value-derived identity (doc/divergences.md).
 exclude test.test_marshal.InstancingTestCase.testInt NaN-boxed small-int immediates have value-derived identity (doc/divergences.md).
 exclude test.test_doctest.test_doctest.test_wrapped_c_func Guarded by module-level check_impl_detail(cpython=True) so undefined under apython; behavior covered in tests/test_binascii_native.py.
-exclude test.test_dis.BytecodeTests.test_disassembled Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_explicit_first_line Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.BytecodeTests.test_from_traceback_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.BytecodeTests.test_info Asserts exact CPython bytecode info layout (doc/divergences.md).
-exclude test.test_dis.CodeInfoTests.test_code_info Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
-exclude test.test_dis.CodeInfoTests.test_show_code Asserts exact CPython co_stacksize/co_consts layout (doc/divergences.md).
 exclude test.test_dis.DisTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisWithFileTests.test_bug_1333982 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_bug_708901 Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_dis Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisWithFileTests.test_disassemble_asyncwith Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_disassemble_bytes Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_disassemble_fstring Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisWithFileTests.test_disassemble_recursive Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_disassemble_str Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisWithFileTests.test_disassemble_try_finally Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.DisWithFileTests.test_disassemble_with Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.DisWithFileTests.test_kw_names Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.InstructionTests.test_doubly_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.InstructionTests.test_jumpy Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.InstructionTests.test_nested Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.InstructionTests.test_outer Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.TestDisTraceback.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.TestDisTraceback.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.TestDisTracebackWithFile.test_distb_explicit_arg Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_dis.TestDisTracebackWithFile.test_distb_last_traceback Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
-exclude test.test_dis.TestFinderMethods.test_findlabels Asserts exact CPython bytecode offsets and layout (doc/divergences.md).
 exclude test.test_peepholer.TestTranforms.test_static_swaps_match_sequence Asserts exact CPython bytecode swap sequence layout (doc/divergences.md).
 
 retest test.test_decimal.PythonAPItests.test_small_ints Behavioural Python test guarded by cpython_only.
@@ -244,7 +220,6 @@ retest test.test_pickle.PyIdPersPicklerTests.test_custom_pickler_dispatch_table_
 retest test.test_pickle.PyIdPersPicklerTests.test_pickler_reference_cycle Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.PyIdPersPicklerTests.test_unpickler_reference_cycle Behavioural Python test guarded by cpython_only.
 retest test.test_pickle.HeapTypesTests Behavioural Python test guarded by cpython_only.
-exclude test.test_pickle.HeapTypesTests.test_have_gc Checks CPython PEP-384 heaptype GC-tracking on static _pickle types.
 retest test.test_platform.PlatformTest.test__comparable_version Behavioural Python test guarded by cpython_only.
 retest test.test_poll.PollTests.test_poll_c_limits Behavioural Python test guarded by cpython_only.
 retest test.test_posix.PosixTester.test_pipe2_c_limits Behavioural Python test guarded by cpython_only.
@@ -349,7 +324,7 @@ exclude test.test_array.UnsignedLongTest.test_sizeof_without_buffer Asserts exac
 exclude test.test_array.UnsignedShortTest.test_obsolete_write_lock Exercises obsolete C buffer write-lock flag via _testcapi.
 exclude test.test_array.UnsignedShortTest.test_sizeof_with_buffer Asserts exact CPython array C-struct sizeof (doc/divergences.md).
 exclude test.test_array.UnsignedShortTest.test_sizeof_without_buffer Asserts exact CPython array C-struct sizeof (doc/divergences.md).
-exclude test.test_ast.test_ast.AST_Tests.test_ast_recursion_limit Tests CPython C-stack recursion limit constant C_RECURSION_LIMIT.
+retest test.test_ast.test_ast.AST_Tests.test_ast_recursion_limit Behavioural Python test guarded by cpython_only.
 exclude test.test_ast.test_ast.AST_Tests.test_issue31592 Expects CPython parser to invoke Python unicodedata.normalize.
 exclude test.test_atexit.SubinterpreterTest.* Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_buffer.TestBufferProtocol.* Requires CPython C buffer test extension _testbuffer.ndarray (doc/divergences.md).
@@ -359,20 +334,20 @@ exclude test.test_cmath.CMathTests.test_polar_errno Requires _testcapi.set_errno
 exclude test.test_cmd_line.CmdLineTest.test_xdev Requires _testcapi.pymem_getallocatorsname C helper.
 exclude test.test_code.CodeTest.test_newempty Requires _testcapi.code_newempty C helper.
 exclude test.test_codecs.BasicUnicodeTest.test_basics_capi Exercises CPython C API codec functions via _testcapi.
-exclude test.test_compile.TestSpecifics.test_compiler_recursion_limit Tests CPython C-stack recursion limit constant C_RECURSION_LIMIT.
-exclude test.test_compile.TestSpecifics.test_merge_code_attrs Asserts CPython compiler constant/attribute table merging internals.
-exclude test.test_compile.TestSpecifics.test_merge_constants Asserts CPython compiler constant-folding merging internals.
+retest test.test_compile.TestSpecifics.test_compiler_recursion_limit Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_merge_code_attrs Behavioural Python test guarded by cpython_only.
+retest test.test_compile.TestSpecifics.test_merge_constants Behavioural Python test guarded by cpython_only.
 retest test.test_compile.TestSpecifics.test_uses_slice_instructions Emits CPython 3.12 BINARY_SLICE/STORE_SLICE for 2-arg slices.
 retest test.test_concurrent_futures.executor.ExecutorTest.test_no_stale_references Behavioural Python test guarded by cpython_only.
 exclude test.test_coroutines.CAPITest.* Exercises CPython C API tp_await slot via _testcapi.
 exclude test.test_ctypes.test_frombuffer.Test.test_fortran_contiguous Requires _testbuffer C extension (doc/divergences.md).
-exclude test.test_ctypes.test_parameters.SimpleTypesTestCase.test_from_param_result_refcount Asserts CPython exact sys.getrefcount values.
+exclude test.test_ctypes.test_parameters.SimpleTypesTestCase.test_from_param_result_refcount Calls PyList_Append of the CPython C API from C.
 exclude test.test_ctypes.test_refcounts.* Asserts CPython exact sys.getrefcount values.
 exclude test.test_dataclasses.TestSlots.test_dataclass_slot_dict_ctype Checks CPython C-type slot/dict layout internals.
 exclude test.test_deque.TestBasic.test_sizeof Asserts exact CPython deque C-struct sizeof (doc/divergences.md).
 exclude test.test_descr.ClassPropertiesAndMethods.test_classmethods_in_c Requires CPython internal xxsubtype C extension.
-exclude test.test_descr.ClassPropertiesAndMethods.test_meth_class_get Tests CPython internal C method descriptor type.
-exclude test.test_descr.ClassPropertiesAndMethods.test_methods_in_c Tests CPython-specific internal C method error wording.
+retest test.test_descr.ClassPropertiesAndMethods.test_meth_class_get Behavioural Python test guarded by impl_detail.
+retest test.test_descr.ClassPropertiesAndMethods.test_methods_in_c Behavioural Python test guarded by impl_detail.
 exclude test.test_descr.ClassPropertiesAndMethods.test_staticmethods_in_c Requires CPython internal xxsubtype C extension.
 exclude test.test_descr.ClassPropertiesAndMethods.test_testcapi_no_segfault Exercises _testcapi C API.
 exclude test.test_descr.OperatorsTest.test_spam_dicts Requires CPython internal xxsubtype C extension.
@@ -381,31 +356,31 @@ exclude test.test_descr.SharedKeyTests.test_subclasses Tests CPython PEP-412 sha
 exclude test.test_dict.CAPITest.* Exercises CPython C API dict functions via _testcapi.
 exclude test.test_dict.DictTest.test_splittable_popitem Tests CPython PEP-412 split-table dict internals.
 exclude test.test_dict.DictTest.test_splittable_to_generic_combinedtable Tests CPython PEP-412 split-table dict internals.
-exclude test.test_dict.DictTest.test_track_dynamic Tests CPython dict GC-tracking heuristic internals.
-exclude test.test_dict.DictTest.test_track_literals Tests CPython dict GC-tracking heuristic internals.
+retest test.test_dict.DictTest.test_track_dynamic Behavioural Python test guarded by cpython_only.
+retest test.test_dict.DictTest.test_track_literals Behavioural Python test guarded by cpython_only.
 exclude test.test_dis.DisTests.test_binary_specialize Tests CPython adaptive bytecode specialization and inline caches.
 exclude test.test_dis.DisTests.test_call_specialize Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisTests.test_extended_arg_quick Tests CPython adaptive bytecode specialization and inline caches.
+retest test.test_dis.DisTests.test_extended_arg_quick Behavioural Python test guarded by cpython_only.
 exclude test.test_dis.DisTests.test_load_attr_specialize Tests CPython adaptive bytecode specialization and inline caches.
 exclude test.test_dis.DisTests.test_loop_quicken Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisTests.test_show_caches Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisTests.test_show_currinstr_with_cache Tests CPython adaptive bytecode specialization and inline caches.
+retest test.test_dis.DisTests.test_show_caches Behavioural Python test guarded by cpython_only.
+retest test.test_dis.DisTests.test_show_currinstr_with_cache Behavioural Python test guarded by cpython_only.
 exclude test.test_dis.DisTests.test_super_instructions Tests CPython adaptive bytecode specialization and inline caches.
 exclude test.test_dis.DisWithFileTests.test_binary_specialize Tests CPython adaptive bytecode specialization and inline caches.
 exclude test.test_dis.DisWithFileTests.test_call_specialize Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisWithFileTests.test_extended_arg_quick Tests CPython adaptive bytecode specialization and inline caches.
+retest test.test_dis.DisWithFileTests.test_extended_arg_quick Behavioural Python test guarded by cpython_only.
 exclude test.test_dis.DisWithFileTests.test_load_attr_specialize Tests CPython adaptive bytecode specialization and inline caches.
 exclude test.test_dis.DisWithFileTests.test_loop_quicken Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisWithFileTests.test_show_caches Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_dis.DisWithFileTests.test_show_currinstr_with_cache Tests CPython adaptive bytecode specialization and inline caches.
+retest test.test_dis.DisWithFileTests.test_show_caches Behavioural Python test guarded by cpython_only.
+retest test.test_dis.DisWithFileTests.test_show_currinstr_with_cache Behavioural Python test guarded by cpython_only.
 exclude test.test_dis.DisWithFileTests.test_super_instructions Tests CPython adaptive bytecode specialization and inline caches.
-exclude test.test_enumerate.EnumerateStartTestCase.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.EnumerateTestCase.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.SubclassTestCase.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.TestBig.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.TestEmpty.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.TestLongStart.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_enumerate.TestStart.test_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
+retest test.test_enumerate.EnumerateStartTestCase.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.EnumerateTestCase.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.SubclassTestCase.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.TestBig.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.TestEmpty.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.TestLongStart.test_tuple_reuse Behavioural Python test guarded by cpython_only.
+retest test.test_enumerate.TestStart.test_tuple_reuse Behavioural Python test guarded by cpython_only.
 exclude test.test_exceptions.ExceptionTests.testSettingException Exercises _testcapi exception C API.
 exclude test.test_exceptions.ExceptionTests.test_MemoryError Exercises _testcapi OOM injection hooks.
 exclude test.test_exceptions.ExceptionTests.test_exception_with_doc Exercises _testcapi PyErr_NewExceptionWithDoc.
@@ -417,7 +392,7 @@ exclude test.test_exceptions.ExceptionTests.test_recursion_normalizing_with_no_m
 exclude test.test_finalization.LegacyFinalizationTest.* Exercises _testcapi legacy tp_del C extension finalizers.
 exclude test.test_finalization.SimpleFinalizationTest.test_non_gc Exercises _testcapi non-GC C extension types.
 exclude test.test_finalization.SimpleFinalizationTest.test_non_gc_resurrect Exercises _testcapi non-GC C extension types.
-exclude test.test_frame.TestIncompleteFrameAreInvisible.test_sneaky_frame_object Tests CPython lazy _PyInterpreterFrame to PyFrameObject materialization.
+exclude test.test_frame.TestIncompleteFrameAreInvisible.test_sneaky_frame_object Needs a collection to start at one exact allocation, in the tracer a generator calls.
 exclude test.test_gc.GCCallbackTests.test_collect_garbage Exercises _testcapi legacy tp_del C finalizers.
 exclude test.test_gc.GCTests.test_garbage_at_shutdown Exercises _testcapi legacy tp_del C finalizers.
 exclude test.test_gc.GCTests.test_legacy_finalizer Exercises _testcapi legacy tp_del C finalizers.
@@ -443,16 +418,16 @@ exclude test.test_io.CBufferedReaderTest.test_sizeof Asserts exact CPython C _io
 exclude test.test_io.CBufferedWriterTest.test_buffer_freeing Tests CPython C _io internal buffer allocation/freeing with MockRawIO.
 exclude test.test_io.CBufferedWriterTest.test_sizeof Asserts exact CPython C _io struct sizeof (doc/divergences.md).
 exclude test.test_itertools.SizeofTest.* Asserts exact CPython itertools C-struct sizeof (doc/divergences.md).
-exclude test.test_itertools.TestBasicOps.test_combinations_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_itertools.TestBasicOps.test_combinations_with_replacement_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_itertools.TestBasicOps.test_permutations_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_itertools.TestBasicOps.test_product_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_itertools.TestBasicOps.test_zip_longest_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
-exclude test.test_itertools.TestBasicOps.test_zip_tuple_reuse Tests CPython refcount==1 tuple reuse micro-optimization.
+retest test.test_itertools.TestBasicOps.test_combinations_tuple_reuse Behavioural Python test guarded by impl_detail.
+retest test.test_itertools.TestBasicOps.test_combinations_with_replacement_tuple_reuse Behavioural Python test guarded by impl_detail.
+retest test.test_itertools.TestBasicOps.test_permutations_tuple_reuse Behavioural Python test guarded by impl_detail.
+retest test.test_itertools.TestBasicOps.test_product_tuple_reuse Behavioural Python test guarded by impl_detail.
+retest test.test_itertools.TestBasicOps.test_zip_longest_tuple_reuse Behavioural Python test guarded by impl_detail.
+retest test.test_itertools.pickle_deprecated.<locals>.inner Behavioural Python test guarded by impl_detail: test_zip_tuple_reuse, under a decorator that renames it.
 exclude test.test_marshal.CAPI_TestCase.* Exercises CPython marshal C API via _testcapi.
 exclude test.test_memoryio.CBytesIOTest.test_sizeof Asserts exact CPython BytesIO C-struct sizeof (doc/divergences.md).
 exclude test.test_multibytecodec.Test_IncrementalEncoder.test_subinterp Exercises CPython subinterpreters (_xxsubinterpreters).
-exclude test.test_optparse.TestOptionParser.test_refleak Relies on CPython exact sys.getrefcount leak checks.
+retest test.test_optparse.TestOptionParser.test_refleak Behavioural Python test guarded by impl_detail.
 exclude test.test_ordered_dict.CPythonOrderedDictSubclassTests.test_sizeof_exact Asserts exact CPython OrderedDict C-struct sizeof (doc/divergences.md).
 exclude test.test_ordered_dict.CPythonOrderedDictTests.test_sizeof_exact Asserts exact CPython OrderedDict C-struct sizeof (doc/divergences.md).
 exclude test.test_pickle.SizeofTests.* Asserts exact CPython _pickle C-struct sizeof (doc/divergences.md).
@@ -469,31 +444,31 @@ exclude test.test_subprocess.POSIXProcessTestCase.test_stopped Requires _testcap
 exclude test.test_subprocess.ProcessTestCase.test__use_vfork Checks CPython configure-time _USE_VFORK build option.
 exclude test.test_subprocess.ProcessTestCaseNoPoll.test__use_vfork Checks CPython configure-time _USE_VFORK build option.
 exclude test.test_support.TestSupport.test_copy_python_src_ignore Requires CPython source-tree Modules/ directory landmark.
-exclude test.test_syntax.SyntaxTestCase.test_async_with_statement_many_context_managers Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
-exclude test.test_syntax.SyntaxTestCase.test_error_on_parser_stack_overflow Asserts CPython PEG parser MemoryError wording on 100k unary operators.
-exclude test.test_syntax.SyntaxTestCase.test_nested_named_except_blocks Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
-exclude test.test_syntax.SyntaxTestCase.test_syntax_error_on_deeply_nested_blocks Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
-exclude test.test_syntax.SyntaxTestCase.test_with_statement_many_context_managers Asserts CPython CO_MAXBLOCKS=20 statically nested block limit.
+retest test.test_syntax.SyntaxTestCase.test_async_with_statement_many_context_managers Behavioural Python test guarded by cpython_only.
+retest test.test_syntax.SyntaxTestCase.test_error_on_parser_stack_overflow Behavioural Python test guarded by cpython_only.
+retest test.test_syntax.SyntaxTestCase.test_nested_named_except_blocks Behavioural Python test guarded by cpython_only.
+retest test.test_syntax.SyntaxTestCase.test_syntax_error_on_deeply_nested_blocks Behavioural Python test guarded by cpython_only.
+retest test.test_syntax.SyntaxTestCase.test_with_statement_many_context_managers Behavioural Python test guarded by cpython_only.
 exclude test.test_sys.SizeofTest.* Asserts exact CPython C-struct sizeof values (doc/divergences.md).
 exclude test.test_sys.SysModuleTest.test_debugmallocstats Tests CPython pymalloc sys._debugmallocstats internal diagnostics.
-exclude test.test_sys.SysModuleTest.test_refcount Asserts CPython exact sys.getrefcount values.
+retest test.test_sys.SysModuleTest.test_refcount Behavioural Python test guarded by cpython_only.
 exclude test.test_sys.SysModuleTest.test_subinterp_intern_dynamically_allocated Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_sys.SysModuleTest.test_subinterp_intern_singleton Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_sys.SysModuleTest.test_subinterp_intern_statically_allocated Exercises CPython subinterpreters (_xxsubinterpreters).
 exclude test.test_sys_settrace.SkipLineEventsTraceTestCase.test_no_line_event_after_creating_generator Requires _testcapi.settrace_to_record C helper.
-exclude test.test_sys_settrace.SkipLineEventsTraceTestCase.test_testcapi_settrace_error Exercises _testcapi settrace C API.
+retest test.test_sys_settrace.SkipLineEventsTraceTestCase.test_testcapi_settrace_error Behavioural Python test guarded by cpython_only.
 exclude test.test_sys_settrace.TestLinesAfterTraceStarted.test_no_line_event_after_creating_generator Requires _testcapi.settrace_to_record C helper.
-exclude test.test_sys_settrace.TestLinesAfterTraceStarted.test_testcapi_settrace_error Exercises _testcapi settrace C API.
+retest test.test_sys_settrace.TestLinesAfterTraceStarted.test_testcapi_settrace_error Behavioural Python test guarded by cpython_only.
 exclude test.test_sys_settrace.TestSetLocalTrace.test_no_line_event_after_creating_generator Requires _testcapi.settrace_to_record C helper.
-exclude test.test_sys_settrace.TestSetLocalTrace.test_testcapi_settrace_error Exercises _testcapi settrace C API.
-exclude test.test_sys_settrace.TraceOpcodesTestCase.test_testcapi_settrace_error Exercises _testcapi settrace C API.
+retest test.test_sys_settrace.TestSetLocalTrace.test_testcapi_settrace_error Behavioural Python test guarded by cpython_only.
+retest test.test_sys_settrace.TraceOpcodesTestCase.test_testcapi_settrace_error Behavioural Python test guarded by cpython_only.
 exclude test.test_sys_settrace.TraceTestCase.test_no_line_event_after_creating_generator Requires _testcapi.settrace_to_record C helper.
-exclude test.test_sys_settrace.TraceTestCase.test_testcapi_settrace_error Exercises _testcapi settrace C API.
+retest test.test_sys_settrace.TraceTestCase.test_testcapi_settrace_error Behavioural Python test guarded by cpython_only.
 exclude test.test_sysconfig.TestSysConfig.test_EXT_SUFFIX_in_vars Expects dynamic .so extension loader suffixes (doc/divergences.md).
 exclude test.test_sysconfig.TestSysConfig.test_triplet_in_ext_suffix Expects multiarch .so extension loader suffix (doc/divergences.md).
 exclude test.test_threading.ThreadTests.test_frame_tstate_tracing Exercises _testcapi thread-state tracing hook.
-exclude test.test_traceback.TracebackFormatTests.test_exception_group_deep_recursion_capi Exercises _testcapi exception C API.
+retest test.test_traceback.TracebackFormatTests.test_exception_group_deep_recursion_capi Behavioural Python test guarded by cpython_only.
 exclude test.test_traceback.TracebackFormatTests.test_print_exception_bad_type_capi Exercises _testcapi exception C API.
-exclude test.test_tuple.TupleTest.test_track_literals Tests CPython literal tuple GC-tracking heuristic internals.
+retest test.test_tuple.TupleTest.test_track_literals Behavioural Python test guarded by cpython_only.
 exclude test.test_weakref.ReferencesTestCase.test_cfunction Requires _testcapi.create_cfunction C helper.
 exclude test.test_xml_etree_c.SizeofTest.* Asserts exact CPython _elementtree C-struct sizeof (doc/divergences.md).

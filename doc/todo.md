@@ -20,13 +20,6 @@ entry in the commit that fixes it and adds its test.
   a parallel sweep (empty output where `SyntaxError` was expected) and passed
   three runs alone.
 
-### Conformance scope
-
-- `tests/conformance_scope.txt` excludes tests that have nothing to do with
-  the C API or subinterpreters, the two areas outside the goal. Remove rules
-  whose tests pass, and fix the rest. Tests that assert CPython's exact object
-  sizes or bytecode offsets may stay excluded.
-
 ## Performance
 
 No case in `tests/run_stdlib_bench.sh` may run below 0.5x of CPython. Run

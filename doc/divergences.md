@@ -5,20 +5,21 @@ what it costs. Each entry describes the tree as it is.
 
 ## Scope boundaries
 
-These CPython-specific areas are outside the mission (a standalone Python 3.12
-runtime for Linux x86-64). `tests/conformance_scope.txt` lists the excluded
-tests.
+The C API and subinterpreters are outside the mission (a standalone Python 3.12
+runtime for Linux x86-64), and the rest of this list is what cannot hold of
+another implementation. `tests/conformance_scope.txt` lists the excluded tests,
+each with its reason.
 
 - **The C API and native extension ABI.** No `Python.h`, no loading of `.so`
   extension modules, no embedding API. `_testcapi` and `_testinternalcapi`
   exist as Python modules in which every name states a true fact about this
   interpreter or raises `NotImplementedError`. CPython's C buffer test
   extension (`_testbuffer`) is likewise absent.
-- **CPython's build and debugger tooling.** GDB helpers, perf trampolines,
-  the ASDL parser, and other source-tree tools.
-- **CPython internals.** Type-cache internals, exact bytecode offsets and
-  exception-table layout (`test_dis`, `test_peepholer`), and exact object
-  sizes.
+- **CPython's own source tree.** GDB helpers, the ASDL parser, and other tools
+  that build or examine CPython.
+- **Exact layout.** Tests that state the size in bytes of a CPython struct, the
+  offset of an instruction (`test_dis`, `test_peepholer`), or which inline
+  cache an instruction has taken.
 - **Subinterpreters.** No multiple isolated interpreter states or
   cross-interpreter channels within one process (`test_interpreters`,
   `test__xxsubinterpreters`, `test__xxinterpchannels`).
@@ -51,6 +52,12 @@ accurate for apython's layout.
   floats other than NaNs are unboxed machine words rather than heap allocations, so two
   independently unmarshaled copies of the same value have the same `id()`
   (`test_marshal.InstancingTestCase`).
+
+- **The pickler's memo proxies cannot be made by hand.**
+  `type(pickler.memo)()` is a `TypeError`. In CPython it makes an object that
+  crashes the process when it is used.
+- **`decimal.Context.flags` and `.traps` are seen on the class.** They are
+  descriptors, where CPython's are attributes of the instance alone.
 
 ## Threads
 
